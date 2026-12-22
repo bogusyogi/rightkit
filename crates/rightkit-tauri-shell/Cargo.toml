@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-tauri-shell"
-version = "0.8.19"
+version = "0.8.20"
 edition = "2021"
 rust-version = "1.98.0"
 description = "Shared Tauri desktop shell for Right Suite apps: webview hardening, window state, native menu, tray, single instance, deep links, autostart, rich clipboard, watchdog and engine wiring."
@@ -55,6 +55,8 @@ models = ["host-services", "dep:rightkit-models"]
 # found on macOS). Adds `rightkit-credentials`; `rightkit-fs` also serves restart markers.
 pro-bridge = ["license", "dep:rightkit-credentials"]
 app-lock = ["host-services", "dep:rightkit-credentials", "rightkit-credentials/os-auth"]
+# `daemon_stream`: Tauri commands that forward a loopback daemon's session events to the webview.
+daemon-stream = ["rightkit-daemon/app-client"]
 # Authenticated macOS menu-helper & Shortcuts action transport; host supplies identities & actions.
 menubar-helper = []
 # PNG and desktop-wallpaper pixels for a natively painted surface (`image_pixels`).
@@ -62,7 +64,7 @@ image-pixels = ["dep:image"]
 
 [dependencies]
 tauri = { version = "2", features = ["tray-icon", "image-png", "image-ico"] }
-rightkit-daemon = { version = "0.9.1", path = "../rightkit-daemon" }
+rightkit-daemon = { version = "0.9.9", path = "../rightkit-daemon" }
 rightkit-job-queue = { version = "0.6.0", path = "../rightkit-job-queue", default-features = false, features = ["supervisor"], optional = true }
 rightkit-child-process = { version = "0.5.14", path = "../rightkit-child-process" }
 rightkit-app-settings = { version = "0.4.0", path = "../rightkit-app-settings", default-features = false, optional = true }

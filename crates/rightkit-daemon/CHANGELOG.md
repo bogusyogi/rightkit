@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.9.9
+
+- Additive, moved from CodeRight. `deliver_license_snapshot` with `SnapshotDeliveryError`; feature `app-client` (off by default) with `loopback::app_client` (`daemon_http_client`, `AppDaemon`, `attach_presence`, `AppPresence`, `CLOSE_EXIT_WAIT`) and `loopback::session_stream` (`StreamTransport`). Not compiled or run.
+
 ## 0.9.8
 
 - Additive. New `subscription` module for long-running event subscriptions. `EventHub<T>` fans typed events out to subscribers without blocking publishers, with an optional first snapshot and an explicit `Overflow`: unbounded, or bounded, where a slow subscriber receives `Received::Lagged` and a fresh snapshot, and events marked required are never dropped. `serve_subscription` is the subscribe method's handler body. `Subscription::spawn` is the reconnecting client, with a backoff, a stop handle and a permanent stop on a refused host identity.

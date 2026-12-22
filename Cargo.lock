@@ -10027,7 +10027,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-agent-coding-tools"
-version = "0.2.9"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -10080,7 +10080,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-agent-config"
-version = "0.1.6"
+version = "0.2.0"
 dependencies = [
  "dirs",
  "rightkit-agent-policy",
@@ -10095,7 +10095,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-agent-daemon"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "async-trait",
  "axum",
@@ -10131,7 +10131,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-agent-engine"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "rightkit-agent-engine-core",
  "rightkit-agent-engine-protocol",
@@ -10141,7 +10141,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-agent-engine-api-integrations"
-version = "0.1.6"
+version = "0.1.7"
 dependencies = [
  "rightkit-agent-config",
  "rightkit-agent-engine-runtime-middleware",
@@ -10167,7 +10167,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-agent-engine-api-workflows"
-version = "0.2.2"
+version = "0.3.0"
 dependencies = [
  "axum",
  "rightkit-agent-engine-storage",
@@ -10198,7 +10198,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-agent-engine-core"
-version = "0.2.8"
+version = "0.3.0"
 dependencies = [
  "async-trait",
  "futures",
@@ -10238,7 +10238,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-agent-engine-mobile-runtime"
-version = "0.1.4"
+version = "0.2.0"
 dependencies = [
  "async-trait",
  "git2",
@@ -10267,7 +10267,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-agent-engine-protocol"
-version = "0.4.2"
+version = "0.5.0"
 dependencies = [
  "rightkit-agent-task-contract",
  "rightkit-approvals",
@@ -10296,7 +10296,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-agent-engine-storage"
-version = "0.3.2"
+version = "0.4.0"
 dependencies = [
  "rightkit-agent-engine-protocol",
  "rightkit-crypto",
@@ -10313,7 +10313,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-agent-engine-tasks"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "rightkit-agent-engine-protocol",
  "serde",
@@ -10345,7 +10345,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-agent-learning"
-version = "0.1.2"
+version = "0.2.0"
 dependencies = [
  "rightkit-agent-engine-storage",
  "rightkit-crypto",
@@ -10367,7 +10367,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-agent-orchestration"
-version = "0.1.10"
+version = "0.2.0"
 dependencies = [
  "async-trait",
  "hex",
@@ -10414,7 +10414,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-agent-plugins"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "rightkit-agent-config",
  "rightkit-child-process",
@@ -10428,7 +10428,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-agent-policy"
-version = "0.2.5"
+version = "0.2.6"
 dependencies = [
  "globset",
  "libc 0.2.191",
@@ -10458,7 +10458,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-agent-server"
-version = "0.3.20"
+version = "0.4.0"
 dependencies = [
  "async-stream",
  "async-trait",
@@ -10545,11 +10545,12 @@ dependencies = [
 
 [[package]]
 name = "rightkit-agent-skills"
-version = "0.2.3"
+version = "0.2.4"
 dependencies = [
  "globset",
  "regex",
  "rightkit-agent-config",
+ "rightkit-agent-host-traits",
  "rightkit-fs",
  "serde",
  "serde_json",
@@ -10627,7 +10628,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-agents"
-version = "0.3.2"
+version = "0.4.0"
 dependencies = [
  "async-trait",
  "libc 0.2.191",
@@ -10918,7 +10919,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-bot-messaging"
-version = "0.3.3"
+version = "0.4.0"
 dependencies = [
  "async-trait",
  "rightkit-agent-daemon",
@@ -10999,7 +11000,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-chat-bridge"
-version = "0.2.16"
+version = "0.2.17"
 dependencies = [
  "libc 0.2.191",
  "rightkit-ai-accounts",
@@ -11026,7 +11027,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-child-process"
-version = "0.5.18"
+version = "0.5.19"
 dependencies = [
  "libc 0.2.191",
  "tokio",
@@ -11063,7 +11064,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-code-audit-commands"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "clap",
  "hex",
@@ -11085,7 +11086,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-code-audit-engine"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "async-trait",
  "ed25519-dalek",
@@ -11289,7 +11290,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-context-runtime"
-version = "0.1.10"
+version = "0.1.11"
 dependencies = [
  "clap",
  "comrak",
@@ -11348,7 +11349,7 @@ version = "0.1.0"
 
 [[package]]
 name = "rightkit-control"
-version = "0.6.12"
+version = "0.6.13"
 dependencies = [
  "cairo-rs",
  "gdk-sys",
@@ -11424,13 +11425,15 @@ dependencies = [
 
 [[package]]
 name = "rightkit-daemon"
-version = "0.9.8"
+version = "0.9.9"
 dependencies = [
  "core-foundation 0.10.1",
+ "futures-util",
  "getrandom 0.4.3",
  "mdns-sd",
  "rightkit-child-process",
  "rightkit-fs",
+ "rightkit-http",
  "rightkit-roots",
  "rightkit-sidecar",
  "security-framework",
@@ -11438,6 +11441,8 @@ dependencies = [
  "serde_json",
  "subtle",
  "tempfile",
+ "tokio",
+ "url",
  "windows 0.62.2",
  "windows-sys 0.61.2",
 ]
@@ -11924,7 +11929,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-evidence-application"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "async-trait",
  "rightkit-agent-orchestration",
@@ -11941,7 +11946,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-evidence-commands"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "clap",
  "hex",
@@ -12087,7 +12092,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-github"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "rightkit-agent-orchestration",
  "rightkit-child-process",
@@ -12153,7 +12158,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-hooks"
-version = "0.3.2"
+version = "0.4.0"
 dependencies = [
  "async-trait",
  "regex",
@@ -12302,7 +12307,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-llm"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "async-stream",
  "bytes",
@@ -12394,7 +12399,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-mail-engine"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "dirs",
  "futures",
@@ -12475,7 +12480,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-mail-tauri"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "base64 0.23.1",
  "rightkit-app-lock",
@@ -12655,7 +12660,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-memory-client"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "async-trait",
  "axum",
@@ -13325,7 +13330,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-scheduler"
-version = "0.3.2"
+version = "0.4.0"
 dependencies = [
  "jiff",
  "rightkit-agent-engine-protocol",
@@ -13513,7 +13518,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-tauri-shell"
-version = "0.8.19"
+version = "0.8.20"
 dependencies = [
  "block2",
  "image",

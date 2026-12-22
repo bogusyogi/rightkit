@@ -35,6 +35,8 @@
 //! Until it does, this crate fails closed: the shared runtime is not a candidate, and a Windows
 //! or Linux payload is untrusted. A macOS payload from Pulse verifies without them.
 
+use crate::backend::types::normalize_scope;
+use rightkit_memory_core::MemoryTier;
 use serde_json::Value;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -162,6 +164,70 @@ pub struct ContextPull {
     pub reason: Option<String>,
     /// Reason detail (object or string), `Null` when absent.
     pub detail: Value,
+}
+
+/// One delivered item of a [`ContextPull`], from `detail.sources`. `membrane.context.pull.v1`
+/// carries no source-trust label.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ContextSource {
+    pub id: String,
+    /// As Membrane gave it; `Null` when absent.
+    pub source_ref: Value,
+    /// As Membrane gave it; `Null` when absent.
+    pub source_hash: Value,
+}
+
+impl ContextPull {
+    /// The delivered items' identities; empty when Membrane named none.
+    pub fn sources(&self) -> Vec<ContextSource> {
+        let field = |source: &Value, key: &str| source.get(key).cloned().unwrap_or(Value::Null);
+        self.detail
+            .get("sources")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|source| {
+                Some(ContextSource {
+                    id: source.get("id")?.as_str()?.to_owned(),
+                    source_ref: field(source, "sourceRef"),
+                    source_hash: field(source, "sourceHash"),
+                })
+            })
+            .collect()
+    }
+}
+
+/// Where `memory push` should put a memory. An omitted field is Membrane's default (scope
+/// `global`, tier `semantic`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct MemoryPlacement<'a> {
+    /// Membrane assigns the id from the scope and name; a repeat under the same name replaces
+    /// that memory. A `membrane` older than Pulse afa5690e8 keeps the old one beside it.
+    pub name: Option<&'a str>,
+    /// A repository path, a scope slug or `global`.
+    pub scope: Option<&'a str>,
+    /// Membrane admits only [`MemoryTier::Semantic`]; another tier is refused before the push.
+    pub tier: Option<MemoryTier>,
+}
+
+/// `membrane.memory.push.v1`: what Membrane stored.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PlacedMemory {
+    pub id: String,
+    pub scope: String,
+    /// Lowercase tier name.
+    pub tier: String,
+    /// `stored`, `replayed` (this exact text was submitted before; nothing written) or
+    /// `deduplicated` (an older near-identical memory, `id`, was kept instead).
+    pub status: String,
+}
+
+/// `membrane.receipts.mark.v1`. `receipts` is empty when no receipt has the id.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ReceiptsMark {
+    pub id: String,
+    /// `{session, state, ts}` rows.
+    pub receipts: Vec<Value>,
 }
 
 /// One row of `memory list` / `memory search`.
@@ -292,6 +358,55 @@ pub trait MembraneBackend {
         repo: Option<&Path>,
     ) -> Result<ContextPull, MembraneError>;
     fn memory_push(&self, text: &str) -> Result<Value, MembraneError>;
+    /// `memory push --name --scope --tier --json --stdin`. A binary that does not know these
+    /// flags refuses the push; it is never retried without them, which would widen the scope.
+    fn memory_push_placed(
+        &self,
+        _text: &str,
+        _placement: &MemoryPlacement<'_>,
+    ) -> Result<PlacedMemory, MembraneError> {
+        Err(unsupported("memory push placement"))
+    }
+    /// [`MembraneBackend::context_pull`] with `--wire coderight --request-id`, which records a
+    /// receipt that [`MembraneBackend::receipts_mark`] names later. Use a new id per pull; a
+    /// retried submission sends the text it already has instead of pulling again.
+    fn context_pull_receipted(
+        &self,
+        _cwd: &Path,
+        _prompt: &str,
+        _budget: Option<usize>,
+        _repo: Option<&Path>,
+        _request_id: &str,
+    ) -> Result<ContextPull, MembraneError> {
+        Err(unsupported("context pull receipt"))
+    }
+    /// `receipts mark <request-id> --delivered`.
+    fn receipts_mark(&self, _request_id: &str) -> Result<ReceiptsMark, MembraneError> {
+        Err(unsupported("receipts mark"))
+    }
+    /// `adapt status --scope s`. Returns `result`.
+    fn adapt_status(&self, _scope: &str) -> Result<Value, MembraneError> {
+        Err(unsupported("adapt status"))
+    }
+    /// `adapt adjudicate-taste --manifest <file> --decisions <file> --validated-at <t>`.
+    /// Returns `result`.
+    fn adapt_adjudicate_taste(
+        &self,
+        _manifest: &Path,
+        _decisions: &Path,
+        _validated_at: &str,
+    ) -> Result<Value, MembraneError> {
+        Err(unsupported("adapt adjudicate_taste"))
+    }
+    /// `adapt mine-session --session <id>... --scope s --min-recurrence n`. Returns `result`.
+    fn adapt_mine_session(
+        &self,
+        _session_ids: &[String],
+        _scope: &str,
+        _min_recurrence: u32,
+    ) -> Result<Value, MembraneError> {
+        Err(unsupported("adapt mine_session"))
+    }
     fn memory_list(&self, limit: usize, repo: Option<&Path>) -> Result<MemoryList, MembraneError>;
     fn memory_search(
         &self,
@@ -418,6 +533,41 @@ impl MembraneBackend for Off {
     fn memory_push(&self, _: &str) -> Result<Value, MembraneError> {
         Err(self.err())
     }
+
+    fn memory_push_placed(
+        &self,
+        _: &str,
+        _: &MemoryPlacement<'_>,
+    ) -> Result<PlacedMemory, MembraneError> {
+        Err(self.err())
+    }
+
+    fn context_pull_receipted(
+        &self,
+        cwd: &Path,
+        prompt: &str,
+        budget: Option<usize>,
+        repo: Option<&Path>,
+        _: &str,
+    ) -> Result<ContextPull, MembraneError> {
+        self.context_pull(cwd, prompt, budget, repo)
+    }
+
+    fn receipts_mark(&self, _: &str) -> Result<ReceiptsMark, MembraneError> {
+        Err(self.err())
+    }
+
+    fn adapt_status(&self, _: &str) -> Result<Value, MembraneError> {
+        Err(self.err())
+    }
+
+    fn adapt_adjudicate_taste(&self, _: &Path, _: &Path, _: &str) -> Result<Value, MembraneError> {
+        Err(self.err())
+    }
+
+    fn adapt_mine_session(&self, _: &[String], _: &str, _: u32) -> Result<Value, MembraneError> {
+        Err(self.err())
+    }
     fn memory_list(&self, limit: usize, _: Option<&Path>) -> Result<MemoryList, MembraneError> {
         Ok(MemoryList {
             scope: None,
@@ -516,6 +666,51 @@ impl MembraneBackend for Unavailable {
     }
     fn memory_push(&self, text: &str) -> Result<Value, MembraneError> {
         Off::absent().memory_push(text)
+    }
+
+    fn memory_push_placed(
+        &self,
+        text: &str,
+        placement: &MemoryPlacement<'_>,
+    ) -> Result<PlacedMemory, MembraneError> {
+        Off::absent().memory_push_placed(text, placement)
+    }
+
+    fn context_pull_receipted(
+        &self,
+        cwd: &Path,
+        prompt: &str,
+        budget: Option<usize>,
+        repo: Option<&Path>,
+        request_id: &str,
+    ) -> Result<ContextPull, MembraneError> {
+        Off::absent().context_pull_receipted(cwd, prompt, budget, repo, request_id)
+    }
+
+    fn receipts_mark(&self, request_id: &str) -> Result<ReceiptsMark, MembraneError> {
+        Off::absent().receipts_mark(request_id)
+    }
+
+    fn adapt_status(&self, scope: &str) -> Result<Value, MembraneError> {
+        Off::absent().adapt_status(scope)
+    }
+
+    fn adapt_adjudicate_taste(
+        &self,
+        manifest: &Path,
+        decisions: &Path,
+        validated_at: &str,
+    ) -> Result<Value, MembraneError> {
+        Off::absent().adapt_adjudicate_taste(manifest, decisions, validated_at)
+    }
+
+    fn adapt_mine_session(
+        &self,
+        session_ids: &[String],
+        scope: &str,
+        min_recurrence: u32,
+    ) -> Result<Value, MembraneError> {
+        Off::absent().adapt_mine_session(session_ids, scope, min_recurrence)
     }
     fn memory_list(&self, limit: usize, repo: Option<&Path>) -> Result<MemoryList, MembraneError> {
         Off::absent().memory_list(limit, repo)
@@ -919,29 +1114,9 @@ fn push_repo(args: &mut Vec<String>, repo: Option<&Path>) {
     }
 }
 
-impl MembraneBackend for MembraneCli {
-    fn context_pull(
-        &self,
-        cwd: &Path,
-        prompt: &str,
-        budget: Option<usize>,
-        repo: Option<&Path>,
-    ) -> Result<ContextPull, MembraneError> {
-        let mut args = vec![
-            s("context"),
-            s("pull"),
-            s("--json"),
-            s("--cwd"),
-            cwd.to_string_lossy().into_owned(),
-            s("--prompt"),
-            s(prompt),
-        ];
-        if let Some(b) = budget {
-            args.push(s("--budget"));
-            args.push(b.to_string());
-        }
-        push_repo(&mut args, repo);
-        let doc = match self.run_json(&args, &["membrane.context.pull"]) {
+impl MembraneCli {
+    fn pull(&self, args: &[String]) -> Result<ContextPull, MembraneError> {
+        let doc = match self.run_json(args, &["membrane.context.pull"]) {
             Ok(doc) => doc,
             // Exit 3: not enrolled, recall off or no graph. Context is simply off.
             Err(MembraneError::NotAvailable(reason)) => {
@@ -967,11 +1142,229 @@ impl MembraneBackend for MembraneCli {
             detail: doc.get("detail").cloned().unwrap_or(Value::Null),
         })
     }
+}
+
+fn pull_args(
+    cwd: &Path,
+    prompt: &str,
+    budget: Option<usize>,
+    repo: Option<&Path>,
+    request_id: Option<&str>,
+) -> Vec<String> {
+    let mut args = vec![
+        s("context"),
+        s("pull"),
+        s("--json"),
+        s("--cwd"),
+        cwd.to_string_lossy().into_owned(),
+        s("--prompt"),
+        s(prompt),
+    ];
+    if let Some(b) = budget {
+        args.push(s("--budget"));
+        args.push(b.to_string());
+    }
+    push_repo(&mut args, repo);
+    if let Some(id) = request_id {
+        args.extend([s("--wire"), s("coderight"), s("--request-id"), s(id)]);
+    }
+    args
+}
+
+/// The memory text goes to standard input, never the argument list, which other processes read.
+fn placed_push_args(placement: &MemoryPlacement<'_>) -> Vec<String> {
+    let mut args = vec![s("memory"), s("push"), s("--json")];
+    if let Some(name) = placement.name {
+        args.extend([s("--name"), s(name)]);
+    }
+    if let Some(scope) = placement.scope {
+        args.extend([s("--scope"), s(scope)]);
+    }
+    if let Some(tier) = placement.tier {
+        args.extend([s("--tier"), tier.as_str().to_ascii_lowercase()]);
+    }
+    args.push(s("--stdin"));
+    args
+}
+
+/// Read a `membrane.memory.push.v1` answer and refuse one outside the asked scope. The id is
+/// whatever admission assigned.
+fn parse_placed(out: &str, placement: &MemoryPlacement<'_>) -> Result<PlacedMemory, MembraneError> {
+    let doc = parse_document(out, &["membrane.memory.push"])?;
+    let placed = PlacedMemory {
+        id: str_field(&doc, "id")?,
+        scope: str_field(&doc, "scope")?,
+        tier: str_field(&doc, "tier")?.to_ascii_lowercase(),
+        status: opt_str(&doc, "status").unwrap_or_else(|| s("stored")),
+    };
+    // A path is slugified by Membrane, so only a slug can be compared as sent.
+    let scope_differs = placement.scope.is_some_and(|scope| {
+        let scope = scope.trim();
+        !scope.contains(['/', '\\', ':']) && normalize_scope(scope) != placed.scope
+    });
+    if scope_differs {
+        return Err(MembraneError::Internal(format!(
+            "memory {} was stored in scope {}, not as asked",
+            placed.id, placed.scope
+        )));
+    }
+    Ok(placed)
+}
+
+fn search_args(query: &str, tiers: &[String], limit: usize, repo: Option<&Path>) -> Vec<String> {
+    let mut args = vec![s("memory"), s("search"), s(query)];
+    for t in tiers {
+        args.push(s("--tier"));
+        args.push(t.clone());
+    }
+    args.push(s("--limit"));
+    args.push(limit.to_string());
+    push_repo(&mut args, repo);
+    args.push(s("--json"));
+    args
+}
+
+fn receipts_mark_args(request_id: &str) -> Vec<String> {
+    vec![
+        s("receipts"),
+        s("mark"),
+        s(request_id),
+        s("--delivered"),
+        s("--json"),
+    ]
+}
+
+fn adapt_status_args(scope: &str) -> Vec<String> {
+    vec![s("adapt"), s("status"), s("--scope"), s(scope), s("--json")]
+}
+
+fn adjudicate_taste_args(manifest: &Path, decisions: &Path, validated_at: &str) -> Vec<String> {
+    vec![
+        s("adapt"),
+        s("adjudicate-taste"),
+        s("--manifest"),
+        manifest.to_string_lossy().into_owned(),
+        s("--decisions"),
+        decisions.to_string_lossy().into_owned(),
+        s("--validated-at"),
+        s(validated_at),
+        s("--json"),
+    ]
+}
+
+fn mine_session_args(session_ids: &[String], scope: &str, min_recurrence: u32) -> Vec<String> {
+    let mut args = vec![s("adapt"), s("mine-session")];
+    for id in session_ids {
+        args.extend([s("--session"), id.clone()]);
+    }
+    args.extend([
+        s("--scope"),
+        s(scope),
+        s("--min-recurrence"),
+        min_recurrence.to_string(),
+        s("--json"),
+    ]);
+    args
+}
+
+impl MembraneBackend for MembraneCli {
+    fn context_pull(
+        &self,
+        cwd: &Path,
+        prompt: &str,
+        budget: Option<usize>,
+        repo: Option<&Path>,
+    ) -> Result<ContextPull, MembraneError> {
+        self.pull(&pull_args(cwd, prompt, budget, repo, None))
+    }
+
+    fn context_pull_receipted(
+        &self,
+        cwd: &Path,
+        prompt: &str,
+        budget: Option<usize>,
+        repo: Option<&Path>,
+        request_id: &str,
+    ) -> Result<ContextPull, MembraneError> {
+        self.pull(&pull_args(cwd, prompt, budget, repo, Some(request_id)))
+    }
+
+    fn receipts_mark(&self, request_id: &str) -> Result<ReceiptsMark, MembraneError> {
+        // Exit 3 when no receipt has the id.
+        let (code, stdout, stderr) = self.run_output(&receipts_mark_args(request_id), None)?;
+        match code {
+            Some(0) | Some(EXIT_NOT_AVAILABLE) if !stdout.trim().is_empty() => {
+                let doc = parse_document(&stdout, &["membrane.receipts.mark"])?;
+                Ok(ReceiptsMark {
+                    id: opt_str(&doc, "id").unwrap_or_else(|| request_id.to_owned()),
+                    receipts: doc
+                        .get("receipts")
+                        .and_then(Value::as_array)
+                        .cloned()
+                        .unwrap_or_default(),
+                })
+            }
+            Some(EXIT_NOT_AVAILABLE) => Ok(ReceiptsMark {
+                id: request_id.to_owned(),
+                receipts: Vec::new(),
+            }),
+            _ => Err(map_exit(code, &stderr)),
+        }
+    }
+
+    fn adapt_status(&self, scope: &str) -> Result<Value, MembraneError> {
+        adapt_result(
+            &self.run(&adapt_status_args(scope))?,
+            "membrane.adapt.status",
+        )
+    }
+
+    fn adapt_adjudicate_taste(
+        &self,
+        manifest: &Path,
+        decisions: &Path,
+        validated_at: &str,
+    ) -> Result<Value, MembraneError> {
+        adapt_result(
+            &self.run(&adjudicate_taste_args(manifest, decisions, validated_at))?,
+            "membrane.adapt.adjudicate_taste",
+        )
+    }
+
+    fn adapt_mine_session(
+        &self,
+        session_ids: &[String],
+        scope: &str,
+        min_recurrence: u32,
+    ) -> Result<Value, MembraneError> {
+        adapt_result(
+            &self.run(&mine_session_args(session_ids, scope, min_recurrence))?,
+            "membrane.adapt.mine_session",
+        )
+    }
 
     fn memory_push(&self, text: &str) -> Result<Value, MembraneError> {
         // Not a versioned document in the README table; returned as one JSON value.
-        let out = self.run(&[s("memory"), s("push"), s(text)])?;
+        let out = self.run_stdin(
+            &[s("memory"), s("push"), s("--stdin")],
+            Some(text.as_bytes()),
+        )?;
         serde_json::from_str(out.trim()).map_err(|e| MembraneError::Parse(e.to_string()))
+    }
+
+    fn memory_push_placed(
+        &self,
+        text: &str,
+        placement: &MemoryPlacement<'_>,
+    ) -> Result<PlacedMemory, MembraneError> {
+        if let Some(tier) = placement.tier.filter(|tier| *tier != MemoryTier::Semantic) {
+            return Err(MembraneError::Usage(format!(
+                "memory push: Membrane admits only the semantic tier; nothing was stored as {}",
+                tier.as_str()
+            )));
+        }
+        let out = self.run_stdin(&placed_push_args(placement), Some(text.as_bytes()))?;
+        parse_placed(&out, placement)
     }
 
     fn memory_list(&self, limit: usize, repo: Option<&Path>) -> Result<MemoryList, MembraneError> {
@@ -1014,15 +1407,7 @@ impl MembraneBackend for MembraneCli {
         limit: usize,
         repo: Option<&Path>,
     ) -> Result<MemorySearch, MembraneError> {
-        let mut args = vec![s("memory"), s("search"), s(query)];
-        for t in tiers {
-            args.push(s("--tier"));
-            args.push(t.clone());
-        }
-        args.push(s("--limit"));
-        args.push(limit.to_string());
-        push_repo(&mut args, repo);
-        args.push(s("--json"));
+        let args = search_args(query, tiers, limit, repo);
         let doc = match self.run_json(&args, &["membrane.memory.search"]) {
             Ok(doc) => doc,
             Err(MembraneError::NotAvailable(_)) => return Ok(empty_search(query, limit)),
@@ -1281,6 +1666,12 @@ impl MembraneBackend for MembraneCli {
             prefix_digest: opt_str(&doc, "prefix_digest"),
         })
     }
+}
+
+fn unsupported(operation: &str) -> MembraneError {
+    MembraneError::NotAvailable(format!(
+        "{operation}: this Membrane backend does not implement it"
+    ))
 }
 
 /// The `result` of an `adapt` document.
@@ -1846,6 +2237,121 @@ mod locator_tests {
             .duration_since(UNIX_EPOCH)
             .map(|d| d.as_millis() as u64)
             .unwrap_or(0)
+    }
+
+    fn joined(args: Vec<String>) -> String {
+        args.join(" ")
+    }
+
+    #[test]
+    fn a_placed_push_sends_name_scope_and_tier_and_reads_what_was_stored() {
+        let placement = MemoryPlacement {
+            name: Some("deploy"),
+            scope: Some("D--work-repo"),
+            tier: Some(MemoryTier::Semantic),
+        };
+        assert_eq!(
+            joined(placed_push_args(&placement)),
+            "memory push --json --name deploy --scope D--work-repo --tier semantic --stdin"
+        );
+        let answer = |scope: &str| {
+            serde_json::json!({
+                "schema": "membrane.memory.push.v1",
+                "id": format!("{scope}/deploy"),
+                "scope": scope,
+                "tier": "semantic",
+            })
+            .to_string()
+        };
+        let placed = parse_placed(&answer("D--work-repo"), &placement).expect("placed");
+        assert_eq!(placed.id, "D--work-repo/deploy");
+        assert!(parse_placed(&answer("global"), &placement).is_err());
+    }
+
+    /// The `--json` answer as Pulse's `memory_push` (`membrane/src/modes.rs`) builds it: the id is
+    /// `<scope>/agent_push_<32 hex of scope and name>` (`cortex_lifecycle.rs`).
+    fn admitted(status: &str) -> String {
+        r#"{"schema":"membrane.memory.push.v1","id":"D--work-repo/agent_push_0f3a9c1d5e7b2a4c6d8e0f1a2b3c4d5e","scope":"D--work-repo","tier":"semantic","name":"deploy","keywords":[],"provenance":"outside","requestId":"9b1c","sourceRecordId":"D--work-repo:9b1c","status":"STATUS"}"#
+            .replace("STATUS", status)
+    }
+
+    #[test]
+    fn a_repeat_save_under_one_name_accepts_the_assigned_id() {
+        let placement = MemoryPlacement {
+            name: Some("deploy"),
+            scope: Some("D--work-repo"),
+            tier: Some(MemoryTier::Semantic),
+        };
+        let first = parse_placed(&admitted("stored"), &placement).expect("first");
+        let again = parse_placed(&admitted("replayed"), &placement).expect("repeat");
+        assert_eq!(first.id, again.id);
+        assert_eq!(again.status, "replayed");
+        let args = placed_push_args(&placement);
+        assert!(args.contains(&"--stdin".to_owned()));
+        assert!(!args.iter().any(|arg| arg.contains("private text")));
+    }
+
+    #[test]
+    fn an_unsupported_tier_is_refused_before_anything_runs() {
+        let placement = MemoryPlacement {
+            tier: Some(MemoryTier::Working),
+            ..MemoryPlacement::default()
+        };
+        // No such binary: reaching the spawn would be `Spawn`, not `Usage`.
+        let cli = MembraneCli::new(PathBuf::from("no-such-membrane"));
+        let refused = cli.memory_push_placed("text", &placement);
+        assert!(matches!(refused, Err(MembraneError::Usage(_))));
+    }
+
+    #[test]
+    fn a_repository_search_is_scoped_by_membrane() {
+        assert_eq!(
+            joined(search_args("q", &[], 3, Some(Path::new("/work/repo")))),
+            "memory search q --limit 3 --repo /work/repo --json"
+        );
+    }
+
+    #[test]
+    fn a_receipted_pull_and_its_mark_name_the_request_id() {
+        let args = joined(pull_args(Path::new("/r"), "p", None, None, Some("req-1")));
+        assert!(args.ends_with("--wire coderight --request-id req-1"));
+        assert_eq!(
+            joined(receipts_mark_args("req-1")),
+            "receipts mark req-1 --delivered --json"
+        );
+    }
+
+    #[test]
+    fn adapt_verbs_use_the_cli_flags() {
+        assert_eq!(
+            joined(adapt_status_args("global")),
+            "adapt status --scope global --json"
+        );
+        assert_eq!(
+            joined(adjudicate_taste_args(Path::new("m"), Path::new("d"), "t")),
+            "adapt adjudicate-taste --manifest m --decisions d --validated-at t --json"
+        );
+        assert_eq!(
+            joined(mine_session_args(&["a".into(), "b".into()], "workspace", 2)),
+            "adapt mine-session --session a --session b --scope workspace --min-recurrence 2 --json"
+        );
+    }
+
+    #[test]
+    fn a_pull_names_each_delivered_item() {
+        let pull = ContextPull {
+            text: "t".into(),
+            off_reason: None,
+            reason: None,
+            detail: serde_json::json!({"sources": [
+                {"id": "a", "sourceRef": "file:x", "sourceHash": "h"},
+                {"sourceRef": "no id"},
+            ]}),
+        };
+        let sources = pull.sources();
+        assert_eq!(sources.len(), 1);
+        assert_eq!(sources[0].id, "a");
+        assert_eq!(sources[0].source_hash, "h");
     }
 
     #[test]

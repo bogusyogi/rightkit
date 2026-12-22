@@ -125,6 +125,24 @@ pub struct HostConfig {
     pub hooks: HooksConfig,
     /// Compaction summarizer routing (`[compaction]`).
     pub compaction: CompactionConfig,
+    /// Daemon behaviour (`[daemon]`).
+    #[serde(skip_serializing_if = "DaemonConfig::is_unset")]
+    pub daemon: DaemonConfig,
+}
+
+/// `[daemon]`.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default, rename_all = "kebab-case")]
+pub struct DaemonConfig {
+    /// "Keep the engine running": the daemon stays up with no client attached. Unset means off.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub keep_resident: Option<bool>,
+}
+
+impl DaemonConfig {
+    fn is_unset(&self) -> bool {
+        self.keep_resident.is_none()
+    }
 }
 
 /// Compaction summarizer routing (`[compaction]` in `config.toml`).

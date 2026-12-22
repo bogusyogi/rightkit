@@ -36,11 +36,13 @@ mod capability_gateway;
 mod cli_profiles;
 mod driver_lifecycle;
 mod schemas;
+mod session_controls;
 pub(crate) use agent_runtime::*;
 pub(crate) use capability_gateway::*;
 pub(crate) use cli_profiles::*;
 pub(crate) use driver_lifecycle::*;
 pub(crate) use schemas::*;
+pub(crate) use session_controls::*;
 
 static CAPABILITY_HEADER: std::sync::LazyLock<String> =
     std::sync::LazyLock::new(|| crate::host_identity::header("capability-token"));
@@ -116,7 +118,14 @@ pub(crate) fn driver_routes() -> Router<DaemonState> {
             post(issue_capability_lease),
         )
         .route("/sessions/{id}/driver/start", post(start_driver))
-        .route("/sessions/{id}/driver/prompt", post(prompt_driver))
+        .route(
+            "/sessions/{id}/driver/prompt",
+            post(prompt_driver).layer(axum::extract::DefaultBodyLimit::max(
+                CLAUDE_PROMPT_BODY_LIMIT,
+            )),
+        )
+        .route("/sessions/{id}/driver/model", post(set_session_model))
+        .route("/sessions/{id}/driver/query", post(query_session))
         .route("/sessions/{id}/driver/interrupt", post(interrupt_driver))
         .route("/sessions/{id}/driver/resume", post(resume_driver))
         .route("/sessions/{id}/driver/stop", post(stop_driver))
@@ -127,7 +136,9 @@ pub(crate) fn driver_routes() -> Router<DaemonState> {
         )
         .route(
             "/sessions/{id}/agents/{agent_id}/runtime/prompt",
-            post(prompt_agent_runtime),
+            post(prompt_agent_runtime).layer(axum::extract::DefaultBodyLimit::max(
+                CLAUDE_PROMPT_BODY_LIMIT,
+            )),
         )
         .route(
             "/sessions/{id}/agents/{agent_id}/runtime/interrupt",
@@ -648,7 +659,7 @@ impl rightkit_agents::driver_host::cli_runtime::QualificationObserver
                         native_effect_observed = true;
                     }
                 }
-                NormalizedEventKind::TurnFailed { message }
+                NormalizedEventKind::TurnFailed { message, .. }
                     if ["denied", "forbidden", "permission", "blocked"]
                         .iter()
                         .any(|needle| message.to_ascii_lowercase().contains(needle)) =>
@@ -1022,6 +1033,9 @@ pub(crate) struct DriverPromptRequest {
     vendor_session_id: String,
     text: String,
     request_label: Option<String>,
+    /// Images and PDF documents, on a Claude Code turn only.
+    #[serde(default)]
+    attachments: Vec<crate::api::Attachment>,
 }
 
 #[derive(Deserialize)]
@@ -1054,7 +1068,7 @@ fn token_hash(token: &str) -> String {
     rightkit_crypto::hex_encode(&rightkit_crypto::sha256(token.as_bytes()))
 }
 
-fn unix_key(offset_seconds: u64) -> String {
+pub(crate) fn unix_key(offset_seconds: u64) -> String {
     let seconds = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or(Duration::ZERO)

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.11
+
+- Requires `rightkit-hooks` 0.4.0.
+
 ## 0.1.10
 
 - Ledger maintenance (bogusyogi/prana#885): full-text index counts are exact per document and stay shared between unchanged root syncs, so a root sync no longer recounts documents it did not change. Index updates are bounded by rowid, touching only the rows of the documents being changed. Owner publication of the ledger is atomic: a publication either lands whole or leaves the previous state in place.

@@ -222,6 +222,25 @@ fn told_turn_key(user_seq: i64) -> String {
     format!("seq:{user_seq}")
 }
 
+/// The state text told with the session's first user turn (the one carrying the start-of-session git
+/// snapshot), if this process holds it. A forked child states the same bytes on its first turn.
+pub(crate) fn first_told_session_state(session_id: &str) -> Option<String> {
+    told_session_states()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .get(session_id)
+        .and_then(|told| {
+            told.turns
+                .iter()
+                .filter_map(|(key, text)| {
+                    let seq = key.strip_prefix("seq:")?.parse::<i64>().ok()?;
+                    Some((seq, text))
+                })
+                .min_by_key(|(seq, _)| *seq)
+                .map(|(_, text)| text.clone())
+        })
+}
+
 pub(crate) fn told_session_state_at(
     session_id: &str,
     user_seq: i64,
@@ -350,9 +369,9 @@ mod snapshot_cap_tests {
 #[cfg(test)]
 mod session_posture_tests {
     use super::{
-        duration_phrase, posture_block_text, reminder_text, sandbox_phrase,
-        seed_told_session_state, session_posture_block, told_session_state_at, told_turn_key,
-        ToldSessionState, TOLD_SESSION_STATE_KEY,
+        duration_phrase, first_told_session_state, posture_block_text, reminder_text,
+        sandbox_phrase, seed_told_session_state, session_posture_block, told_session_state_at,
+        told_turn_key, ToldSessionState, TOLD_SESSION_STATE_KEY,
     };
     use rightkit_agent_policy::SandboxTier;
 
@@ -411,6 +430,23 @@ mod session_posture_tests {
         assert_eq!(duration_phrase(330), "5 min 30 s");
         assert_eq!(duration_phrase(3600), "1 h");
         assert_eq!(duration_phrase(3900), "1 h 5 min");
+    }
+
+    #[test]
+    fn the_first_told_state_is_the_one_with_the_smallest_sequence() {
+        let told = ToldSessionState {
+            last: None,
+            turns: [("seq:10", "later"), ("seq:9", "first")]
+                .into_iter()
+                .map(|(key, text)| (key.to_string(), text.to_string()))
+                .collect(),
+        };
+        seed_told_session_state("s-told-first", told);
+        assert_eq!(
+            first_told_session_state("s-told-first").as_deref(),
+            Some("first")
+        );
+        assert!(first_told_session_state("s-told-none").is_none());
     }
 
     #[test]

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.0
+
+- New `[daemon] keep-resident` (`HostConfig::daemon`, `DaemonConfig`), unset by default, which holds the "Keep the engine running" setting. Breaking for a `HostConfig` struct literal without `..Default::default()`.
+
 ## 0.1.6
 
 Additive, **default unchanged**: a host that does not call the new setter behaves exactly as 0.1.5. No existing public item is removed, renamed or re-typed, and there is no new dependency.

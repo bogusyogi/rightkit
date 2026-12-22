@@ -129,7 +129,12 @@ async fn post_qualification_matrix_run(
                     .find(|row| row.1 == capability.as_str())
                 {
                     Some(row) => (row.0.to_string(), capability.clone(), row.2, row.3),
-                    None => (format!("{capability}.observed"), capability.clone(), "{}", ""),
+                    None => (
+                        format!("{capability}.observed"),
+                        capability.clone(),
+                        "{}",
+                        "",
+                    ),
                 }
             })
             .collect()
@@ -149,6 +154,7 @@ async fn post_qualification_matrix_run(
                 arguments_json: arguments.to_string(),
             },
             permission_only: true,
+            details: None,
             response,
         };
         let (outcome, reason) = if sender.send(probe).await.is_err() {

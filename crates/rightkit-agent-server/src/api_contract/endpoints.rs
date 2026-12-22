@@ -129,6 +129,10 @@ pub(crate) fn daemon_api_endpoints() -> &'static [ApiEndpoint] {
             list.extend_from_slice(&group_15::ENDPOINT_GROUP_15_CLOUD);
         }
         list.retain(|endpoint| !removed_by_options(endpoint));
+        // A host that retired the workflow gate never mounts the workflow router (rightkit#2385).
+        if rightkit_agent_config::retired_config_keys().contains(&"features.workflows-enabled") {
+            list.retain(|endpoint| !workflow_router_path(endpoint.path));
+        }
         list
     })
 }
@@ -141,6 +145,20 @@ fn removed_by_options(endpoint: &ApiEndpoint) -> bool {
     crate::option_gated_routes::removed_by_options(endpoint.method, endpoint.path)
 }
 
+/// Whether only the workflow router (`api_workflows::build_router`) serves `path`.
+fn workflow_router_path(path: &str) -> bool {
+    path.starts_with("/workflow")
+        || path == "/runs"
+        || path.starts_with("/runs/")
+        || matches!(
+            path,
+            "/occurrences/{id}"
+                | "/approvals/{id}"
+                | "/effects/{id}"
+                | "/attempts/{id}"
+                | "/openapi.json"
+        )
+}
 /// Every endpoint any group declares, the optional groups included, whatever the host's options
 /// are. For the test that keeps `data/option-gated-routes.json` in step with these tables.
 #[cfg(test)]
@@ -206,4 +224,16 @@ const fn build_daemon_api_endpoints() -> [ApiEndpoint; DAEMON_API_ENDPOINT_COUNT
     let off15 = off14 + group_14::ENDPOINT_GROUP_14_INFERENCE.len();
     let endpoints = copy_endpoint_group(endpoints, group_14::ENDPOINT_GROUP_14_INFERENCE, off14);
     copy_endpoint_group(endpoints, group_17::ENDPOINT_GROUP_17_SERVED, off15)
+}
+
+#[cfg(test)]
+mod workflow_path_tests {
+    #[test]
+    fn a_retired_workflow_gate_drops_exactly_the_workflow_router_routes() {
+        let dropped = super::DAEMON_API_ENDPOINTS
+            .iter()
+            .filter(|endpoint| super::workflow_router_path(endpoint.path))
+            .count();
+        assert_eq!(dropped, 46);
+    }
 }

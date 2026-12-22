@@ -1,4 +1,19 @@
 # Changelog
+## 0.3.0
+
+- A steer that arrives while Stop hooks run is delivered in the same turn; new `SessionEngine::steer_message` and `close_steer_channel` let a host take back undelivered steering (bogusyogi/coderight#584).
+- `SessionEngine::authorize_external_tool_call_with_details` puts a vendor CLI's wording on the approval card.
+- `set_answer_malformed_tool_calls` (off by default): a tool call with arguments that are not JSON is answered with an error result, without approval or execution, at most twice in a row (#1984).
+- `set_compaction_pins_open_tasks` (off by default): every compaction summary ends with the open tasks this session created (#2311).
+- A streamed reply stopped by the provider's safety policy no longer runs its tool calls.
+- `turnUsage` names the provider that answered, taken from the client's `message_origin` (bogusyogi/coderight#605).
+- `PostToolUse` and `PostToolUseFailure` command hooks run in the engine and are waited for, as in Claude Code: they read the call's arguments and result, their block reason or context reaches the model, and their errors are stored as `hookError`. A call that was refused fires neither. For an MCP call their matcher sees the qualified name (`mcp__server__tool`), as `PreToolUse` does, no longer `mcp_call`. Stopping the turn stops the hooks.
+- Fixed: context from a tool-call hook reaches the model after every result of the reply. Standing between two results it made the later result read as interrupted.
+- `Stop`, `SubagentStop`, `UserPromptSubmit`, `SessionStart` and `SessionEnd` hooks read Claude Code's fields for those events on standard input.
+- Requires `rightkit-agent-coding-tools` 0.3.0.
+- Requires `rightkit-agent-config` 0.2.0.
+- Requires `rightkit-agent-engine-protocol` 0.5.0.
+- Requires `rightkit-hooks` 0.4.0.
 
 ## 0.2.8
 

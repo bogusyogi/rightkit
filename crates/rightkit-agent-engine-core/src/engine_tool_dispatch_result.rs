@@ -400,8 +400,39 @@ impl SessionEngine {
             }
         }
         if changes_durable_task_graph(&call.name) && !is_error {
+            self.note_owned_task(&call.name, &result.content);
             self.emit_durable_task_graph(sid);
         }
+    }
+
+    /// Records the task a successful `task_create` made (its result starts with the id). The
+    /// store is shared by the workspace and its records name no session, so this is what tells
+    /// this session's tasks apart.
+    pub(in crate::engine) fn note_owned_task(&mut self, tool: &str, content: &str) {
+        if tool == "task_create" {
+            if let Some(id) = content.split_whitespace().next() {
+                self.owned_task_ids.insert(id.to_string());
+            }
+        }
+    }
+
+    /// The stored tasks this session owns: those it created, and those an earlier compaction
+    /// of this transcript already listed (which carries them across a restart).
+    pub(in crate::engine) fn session_owned_tasks(
+        &self,
+    ) -> Vec<rightkit_agent_engine_protocol::TaskNode> {
+        let mut owned = self.owned_task_ids.clone();
+        for message in self.transcript.messages() {
+            if let rightkit_agent_engine_protocol::TranscriptMessage::Compact { summary, .. } =
+                message
+            {
+                owned.extend(crate::compactor::pinned_task_ids(summary));
+            }
+        }
+        rightkit_agent_coding_tools::task_tools::durable_task_nodes(&self.workspace_root)
+            .into_iter()
+            .filter(|task| owned.contains(&task.id))
+            .collect()
     }
 
     /// Publishes the workspace's durable task graph (the records `task_list` reads) as one

@@ -1,7 +1,7 @@
 use axum::{
     extract::{Path, State},
     http::{HeaderMap, StatusCode},
-    response::Json,
+    response::{IntoResponse, Json, Response},
 };
 
 use rightkit_agent_engine_core::agents::is_website_task;
@@ -1229,14 +1229,15 @@ pub(crate) async fn rewind_session(
     Path(id): Path<String>,
     headers: HeaderMap,
     body: Option<Json<RewindSessionRequest>>,
-) -> Result<Json<serde_json::Value>, StatusCode> {
-    enforce_trusted_source_authority(&headers)?;
+) -> Result<Json<serde_json::Value>, Response> {
+    enforce_trusted_source_authority(&headers).map_err(IntoResponse::into_response)?;
     // CR3 #57: each rewind removes another user turn, so a retry must replay
     // the first result rather than rewinding a second time.
     let nonce = super::idempotency::normalize_nonce(
         body.as_ref()
             .and_then(|Json(request)| request.nonce.as_deref()),
-    )?;
+    )
+    .map_err(IntoResponse::into_response)?;
     let canonical = match body.as_ref() {
         Some(Json(request)) => serde_json::json!({
             "point": request.point.as_ref().map(|point| serde_json::json!({
@@ -1254,10 +1255,22 @@ pub(crate) async fn rewind_session(
         .and_then(|live| live.storage.clone())
         .or_else(|| state.storage.clone());
     let scope_id = id.clone();
-    super::idempotency::run_idempotent(storage, &scope_id, "rewind_session", nonce, digest, || {
-        rewind_session_once(state, id, headers, body)
-    })
+    let lease = std::sync::OnceLock::new();
+    let slot = &lease;
+    super::idempotency::run_idempotent(
+        storage,
+        &scope_id,
+        "rewind_session",
+        nonce,
+        digest,
+        move || rewind_session_once(state, id, headers, body, slot),
+    )
     .await
+    // A lease refusal answers with its reason and holder; other refusals stay a bare status.
+    .map_err(|status| match lease.get() {
+        Some(refusal) => (status, Json(refusal.body())).into_response(),
+        None => status.into_response(),
+    })
 }
 
 async fn rewind_session_once(
@@ -1265,6 +1278,7 @@ async fn rewind_session_once(
     id: String,
     headers: HeaderMap,
     body: Option<Json<RewindSessionRequest>>,
+    lease: &std::sync::OnceLock<super::rewind::LeaseRefusal>,
 ) -> Result<Json<serde_json::Value>, StatusCode> {
     enforce_trusted_source_authority(&headers)?;
     if let Some(Json(request)) = body {
@@ -1280,6 +1294,12 @@ async fn rewind_session_once(
                 nth_from_end: point.nth_from_end,
                 created_at: point.created_at,
             };
+            if mode != super::rewind::RewindMode::Conversation {
+                if let Some(refusal) = super::rewind::lease_refusal(&state, &id).await {
+                    let _ = lease.set(refusal);
+                    return Err(StatusCode::CONFLICT);
+                }
+            }
             let report = super::rewind::rewind_to_message(&state, &id, &point, mode)
                 .await
                 .map_err(|error| {

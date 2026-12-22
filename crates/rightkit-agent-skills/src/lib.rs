@@ -7,6 +7,7 @@
 pub mod commands;
 pub mod custom_commands;
 pub mod draft;
+pub mod host_catalog;
 pub mod inline_shell;
 pub mod manifest;
 pub mod registry_catalog;

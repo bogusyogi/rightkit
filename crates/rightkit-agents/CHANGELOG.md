@@ -1,6 +1,37 @@
 # Changelog
 
-## 0.3.2
+## 0.4.0
+
+- rk#2414: `ClaudeExtras::json_schema` and `ClaudeLaunchExtras::json_schema` pass `--json-schema`; `structured_output` is read into `ResultSummary` and `TurnCompletedWithUsage`; `TurnFailureReason::structured_output_retries_exhausted` names the retry failure.
+- rk#2419: tool progress and summaries, subagent and background task reports, notifications, status and compaction detail reach the host as `SessionNotice`s; `tool_progress` and `tool_use_summary` are no longer skipped as housekeeping. `NormalizedEventKind::RateLimit` carries the overage, threshold, scope and credit fields in `details`.
+- rk#2409: `system/api_retry`, `session_writes_lost`, `model_refusal_fallback` and `model_refusal_no_fallback` are typed (`AgentEvent::Notice`, `NormalizedEventKind::Notice`, `HarnessProgressKind::Notice`, `SessionNotice`).
+- rk#2405: any end of a turn (interrupted, completed or failed) now clears the pending-interrupt flag in `ClaudeRootRuntime`.
+- rk#2416: every user frame sent to Claude Code carries a `uuid` (minted when the caller gives none), so the `claude` feature now enables `rightkit-agent-engine-protocol`.
+- rk#704: `discovery::probe_with` takes a `Command` customiser for its probe runs; `probe` is unchanged.
+- rk#2402: a withdrawn approval (`control_cancel_request`) is reported (`AgentEvent::ApprovalWithdrawn`, `NormalizedEventKind::ApprovalWithdrawn`, `HarnessProgressKind::ApprovalWithdrawn`). `Session` drops the pending request, so it can no longer be approved.
+- rk#2403: `keep_alive` is accepted and produces no event.
+- rk#2404: telemetry `system` subtypes (and `task_*`) no longer fail closed when they carry a tool id or another payload key.
+- rk#2405: `terminal_reason` `aborted_streaming` / `aborted_tools` marks a turn interrupted; the host event is `TurnInterrupted` even when `is_error` is set.
+- rk#2408: `ClaudeExtras::effort`, `ClaudeExtras::max_thinking_tokens` and `set_max_thinking_tokens_frame`.
+- rk#2410: `SessionInit` and `ClaudeSessionInit` carry `claude_code_version` and `api_key_source`. Breaks struct literals that name every field.
+- rk#2418 (first slice): `ClaudeExtras::setting_sources`, `continue_session`, `plugin_dirs`.
+- rk#2419 (worker slice): `RateLimitInfo` gains nine optional fields (breaks struct literals that name every field); notes checked against SDK 0.3.351.
+- rk#2406: control requests other than `can_use_tool` get one answer: `elicitation` is declined, the rest get an error (`AgentEvent::UnhandledControlRequest`, `unhandled_control_reply`). `Session` and `ClaudeRootRuntime` send it.
+- rk#2409 (slice 1): assistant `error` and the result's `stop_reason`, `terminal_reason` and `api_error_status` are read; `TurnFailed` states them in `reason`.
+- rk#2407: thinking (live and finished) and tool arguments reach the host.
+- rk#2411: approval requests carry `ApprovalDetails`; an allow can save permission updates (`Session::approve_with_updates`, `updatedPermissions` in the daemon answer). `auto` and `bypassPermissions` stay refused, also as suggested or returned updates.
+- rk#2416: `UserContent`, `user_content_frame`, `Session::send_user_content`, `ClaudeRootRuntime::send_user_content`, with size limits.
+- rk#2413: `ClaudeRootRuntime` sends `initialize` once per process and keeps account, models and commands.
+- rk#2412 (groups 1 and 2): `ControlQuery` / `ControlAnswer`, `ClaudeRootRuntime::query` and `take_control_answer`: context usage, session cost, usage, models, MCP status, reconnect, toggle.
+- Review fixes: subagent partial events arrive as `AgentEvent::SubagentStreamEvent` and are left out of the host's main turn; pending approvals are dropped (and denied) when a turn ends, and a withdrawal cannot be undone by a failed write; permission updates are rebuilt from known fields (`rebuild_permission_update`); a later good reply clears a reply error; the locked delegation launch refuses `--plugin-dir` and `--setting-sources` (`LaunchPolicyViolation::ForbiddenLaunchFlag`).
+- `ClaudeLaunchExtras` passes `effort`, `max_thinking_tokens`, `setting_sources`, `continue_session` and `plugin_dirs` to the argv.
+- Breaking: `TurnFailed` (`NormalizedEventKind`, `HarnessProgressKind`) has a `reason` field. New variants on `NormalizedEventKind` (`ApprovalWithdrawn`, `ThinkingDelta`, `ThinkingCompleted`, `ToolArgumentsDelta`, `AssistantError`), `HarnessProgressKind` (`ApprovalWithdrawn`, `ThinkingDelta`, `ThinkingCompleted`, `ToolArgumentsDelta`), `ControlKind::Query` and `AgentEvent`. New fields on `AgentEvent::ApprovalRequested` and `CanUseTool` / `ClaudePermissionRequest` (`details`), `ClaudePermissionDecision::Allow` (`updated_permissions`), `ResultSummary`, `InitializeResponse` (`commands`) and `ClaudeLaunchExtras`.
+- Behaviour: a thinking-only assistant line yields `ThinkingCompleted`, not an empty `AssistantCompleted`; a `tool_use` block start on the partial stream yields `ToolArgumentsDelta`.
+- Requires `rightkit-agent-coding-tools` 0.3.0.
+- Requires `rightkit-agent-config` 0.2.0.
+- Requires `rightkit-agent-engine-protocol` 0.5.0.
+
+## 0.3.2 (unpublished)
 
 - `signed_in_from_output` in the Cline and Grok providers returns the negated condition instead of an `if` guard around a bool literal (`clippy::needless_bool`). The result is the same for every input.
 

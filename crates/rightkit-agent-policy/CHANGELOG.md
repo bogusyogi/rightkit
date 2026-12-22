@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.6
+
+- Requires `rightkit-agent-engine-protocol` >=0.4.0, <0.6.0.
+
 ## 0.2.5
 
 - Daemon self-protection: `set_daemon_self_protection`, `daemon_self_protection`, `register_protected_state_path`, `daemon_self_protection_reason` and `daemon_self_protection_exec_reason` (SBX-2, written behind a switch that is off by default, #2025). `sandbox_denial_prompt` and `SandboxDenialPrompt` (DLG-3, same). Additive: with the switch off, behaviour is that of 0.2.4. `rightkit-agent-coding-tools` 0.2.2 calls the new functions, so it needs this release.

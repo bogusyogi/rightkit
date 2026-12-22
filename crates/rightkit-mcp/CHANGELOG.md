@@ -2,7 +2,9 @@
 
 ## 0.10.3
 
-- Requires `rightkit-llm` 0.8.0 (dependency requirement raised for the breaking `codex_originator` return; no API change here).
+- Requires `rightkit-agent-config` 0.2.0.
+- Requires `rightkit-agent-engine-protocol` >=0.4.0, <0.6.0.
+- Requires `rightkit-llm` 0.9.0.
 
 ## 0.10.2
 

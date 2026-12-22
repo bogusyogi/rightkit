@@ -17,8 +17,9 @@ use std::time::Duration;
 use serde_json::{json, Value};
 
 use crate::event::{
-    AgentEvent, ControlOutcome, ControlResponse, McpServerStatus, ParseError, PermissionDenial,
-    RateLimitInfo, ResultSummary, SessionInit, UnknownPolicy, UsageCounts,
+    AgentEvent, ApprovalDetails, AssistantError, BackgroundTask, ControlOutcome, ControlResponse,
+    McpServerStatus, ParseError, PermissionDenial, RateLimitInfo, ResultSummary, SessionInit,
+    SessionNotice, TaskUsage, UnknownPolicy, UsageCounts,
 };
 
 /// Environment name carrying a subscription OAuth token for the Claude CLI.
@@ -34,6 +35,10 @@ const SUBAGENT_TOOLS: &[&str] = &["Task", "Agent"];
 /// Permission modes the host allows on the argv. `bypassPermissions` is refused.
 pub const PERMISSION_MODES: &[&str] = &["default", "acceptEdits", "dontAsk", "plan"];
 
+/// Effort levels `--effort` accepts (`EffortLevel` in the Agent SDK).
+pub const EFFORT_LEVELS: &[&str] = &["low", "medium", "high", "xhigh", "max"];
+/// Setting files `--setting-sources` can name (`SettingSource` in the Agent SDK).
+pub const SETTING_SOURCES: &[&str] = &["user", "project", "local"];
 /// Capability a session advertises in `system/init` when it reports interrupt receipts.
 pub const INTERRUPT_RECEIPT_CAPABILITY: &str = "interrupt_receipt_v1";
 
@@ -53,6 +58,10 @@ const KNOWN_MESSAGE_TYPES: &[&str] = &[
     "control_request",
     "control_response",
     "rate_limit_event",
+    "control_cancel_request",
+    "keep_alive",
+    "tool_progress",
+    "tool_use_summary",
 ];
 
 /// Known telemetry `system` subtypes. They never fail a turn, whatever they are named.
@@ -71,6 +80,10 @@ const TELEMETRY_SUBTYPES: &[&str] = &[
     "plugin_install",
     "worker_shutting_down",
     "background_tasks_changed",
+    "notification",
+    "session_writes_lost",
+    "model_refusal_fallback",
+    "model_refusal_no_fallback",
 ];
 
 /// A non-telemetry `system` subtype containing one of these words fails closed.
@@ -151,6 +164,21 @@ pub struct ClaudeExtras {
     /// The account this launch runs on. Applied to the child environment by [`launch_env`]
     /// (`SessionConfig` applies it for Claude sessions).
     pub account: Option<ClaudeAccount>,
+    /// `--effort <level>`, one of [`EFFORT_LEVELS`].
+    pub effort: Option<String>,
+    /// `--max-thinking-tokens <n>`. Must not be zero.
+    pub max_thinking_tokens: Option<u32>,
+    /// `--setting-sources <list>`, comma-joined, each one of [`SETTING_SOURCES`]. `Some(vec![])`
+    /// emits `--setting-sources ""`, which loads none of them.
+    pub setting_sources: Option<Vec<String>>,
+    /// `--continue`: resume the most recent conversation of the working directory. Excludes
+    /// `session_id` and `resume_session_id`.
+    pub continue_session: bool,
+    /// `--plugin-dir <path>`, once per entry. An entry must not be empty or start with `-`.
+    pub plugin_dirs: Vec<String>,
+    /// `--json-schema <schema>`: a JSON object the answer must match. It comes back as
+    /// `ResultSummary::structured_output`.
+    pub json_schema: Option<String>,
 }
 
 /// The account a Claude launch runs on. Each variant sets one credential variable and removes
@@ -269,6 +297,47 @@ pub fn build_args_with(
         }
     }
 
+    if let Some(effort) = &extras.effort {
+        if !EFFORT_LEVELS.contains(&effort.as_str()) {
+            return Err(format!(
+                "effort must be one of {}",
+                EFFORT_LEVELS.join(", ")
+            ));
+        }
+    }
+    if extras.max_thinking_tokens == Some(0) {
+        return Err("max_thinking_tokens must not be zero".into());
+    }
+    if let Some(sources) = &extras.setting_sources {
+        if sources
+            .iter()
+            .any(|source| !SETTING_SOURCES.contains(&source.as_str()))
+        {
+            return Err(format!(
+                "setting source must be one of {}",
+                SETTING_SOURCES.join(", ")
+            ));
+        }
+    }
+    if extras.continue_session
+        && (options.session_id.is_some() || options.resume_session_id.is_some())
+    {
+        return Err("continue_session excludes session_id and resume_session_id".into());
+    }
+    if extras
+        .plugin_dirs
+        .iter()
+        .any(|dir| dir.trim().is_empty() || dir.starts_with('-'))
+    {
+        return Err("plugin_dirs entry must not be empty or start with '-'".into());
+    }
+
+    if let Some(schema) = &extras.json_schema {
+        if !serde_json::from_str::<Value>(schema).is_ok_and(|schema| schema.is_object()) {
+            return Err("json_schema must be a JSON object".into());
+        }
+    }
+
     let mut args: Vec<String> = [
         "--print",
         "--input-format",
@@ -294,6 +363,9 @@ pub fn build_args_with(
     }
     if let Some(id) = &options.resume_session_id {
         args.extend(["--resume".to_string(), id.clone()]);
+    }
+    if extras.continue_session {
+        args.push("--continue".into());
     }
     if extras.fork_session {
         args.push("--fork-session".into());
@@ -332,6 +404,21 @@ pub fn build_args_with(
     }
     if let Some(model) = &extras.fallback_model {
         args.extend(["--fallback-model".to_string(), model.clone()]);
+    }
+    if let Some(effort) = &extras.effort {
+        args.extend(["--effort".to_string(), effort.clone()]);
+    }
+    if let Some(tokens) = extras.max_thinking_tokens {
+        args.extend(["--max-thinking-tokens".to_string(), tokens.to_string()]);
+    }
+    if let Some(sources) = &extras.setting_sources {
+        args.extend(["--setting-sources".to_string(), sources.join(",")]);
+    }
+    if let Some(schema) = &extras.json_schema {
+        args.extend(["--json-schema".to_string(), schema.clone()]);
+    }
+    for dir in &extras.plugin_dirs {
+        args.extend(["--plugin-dir".to_string(), dir.clone()]);
     }
     if let Some(prompt) = &options.append_system_prompt {
         args.extend(["--append-system-prompt".to_string(), prompt.clone()]);
@@ -380,7 +467,12 @@ pub fn check_permission_mode(mode: &str) -> Result<(), String> {
 
 /// One stdin frame carrying a user turn, without a line break. The writer adds the break.
 pub fn user_turn_frame(text: &str) -> String {
-    json!({"type": "user", "message": {"role": "user", "content": text}}).to_string()
+    json!({
+        "type": "user",
+        "message": {"role": "user", "content": text},
+        "uuid": rightkit_agent_engine_protocol::uuid_v7(),
+    })
+    .to_string()
 }
 
 /// One stdin frame asking Claude to interrupt the running turn, without a line break.
@@ -409,6 +501,423 @@ pub fn permission_deny_frame(request_id: &str, message: &str, interrupt: bool) -
         request_id,
         json!({"behavior": "deny", "message": message, "interrupt": interrupt}),
     )
+}
+
+/// One stdin frame answering a control request with an error, without a line break.
+pub fn control_error_frame(request_id: &str, error: &str) -> String {
+    json!({
+        "type": "control_response",
+        "response": {"subtype": "error", "request_id": request_id, "error": error}
+    })
+    .to_string()
+}
+
+/// The request id and subtype of a control request this crate does not handle (anything but
+/// `can_use_tool`). `None` for other lines and for a request without an id, which cannot be
+/// answered.
+pub fn parse_unhandled_control_request(value: &Value) -> Option<(String, String)> {
+    if value.get("type").and_then(Value::as_str) != Some("control_request") {
+        return None;
+    }
+    let subtype = value
+        .get("request")
+        .and_then(|request| str_field(request, "subtype"))
+        .unwrap_or_default();
+    if subtype == "can_use_tool" {
+        return None;
+    }
+    let request_id = str_field(value, "request_id").filter(|id| !id.is_empty())?;
+    Some((request_id, subtype))
+}
+
+/// The one answer to a control request the host does not handle: an `elicitation` is declined,
+/// anything else gets an error. Never an approval.
+pub fn unhandled_control_reply(request_id: &str, subtype: &str) -> String {
+    if subtype == "elicitation" {
+        control_success_frame(request_id, json!({"action": "decline"}))
+    } else {
+        control_error_frame(
+            request_id,
+            &format!("this host does not support the '{subtype}' request"),
+        )
+    }
+}
+
+/// Where a permission update may be written (`PermissionUpdateDestination` in the Agent SDK).
+const PERMISSION_DESTINATIONS: &[&str] = &[
+    "userSettings",
+    "projectSettings",
+    "localSettings",
+    "session",
+    "cliArg",
+];
+
+/// Whether this host may send `update` (a `PermissionUpdate` of the Agent SDK) back to the
+/// CLI: see [`rebuild_permission_update`].
+pub fn check_permission_update(update: &Value) -> Result<(), String> {
+    rebuild_permission_update(update).map(|_| ())
+}
+
+/// `update` rebuilt from the fields the Agent SDK declares for its type; anything else it
+/// carried is left behind. An unknown type or destination, a malformed rule or directory, and
+/// a `setMode` outside [`PERMISSION_MODES`] (so `auto` and `bypassPermissions`) are refused.
+pub fn rebuild_permission_update(update: &Value) -> Result<Value, String> {
+    let refused = || "permission update is refused by the host".to_string();
+    let text = |key: &str| update.get(key).and_then(Value::as_str);
+    let destination = text("destination")
+        .filter(|to| PERMISSION_DESTINATIONS.contains(to))
+        .ok_or_else(refused)?;
+    let list = |key: &str| {
+        update
+            .get(key)
+            .and_then(Value::as_array)
+            .ok_or_else(refused)
+    };
+    let rule = |rule: &Value| -> Result<Value, String> {
+        let tool = str_field(rule, "toolName")
+            .filter(|name| !name.is_empty())
+            .ok_or_else(refused)?;
+        let mut built = json!({"toolName": tool});
+        match rule.get("ruleContent") {
+            None => {}
+            Some(Value::String(content)) => built["ruleContent"] = json!(content),
+            Some(_) => return Err(refused()),
+        }
+        Ok(built)
+    };
+    match text("type") {
+        Some(kind @ ("addRules" | "replaceRules" | "removeRules")) => {
+            let behavior = text("behavior")
+                .filter(|b| matches!(*b, "allow" | "deny" | "ask"))
+                .ok_or_else(refused)?;
+            let rules = list("rules")?
+                .iter()
+                .map(rule)
+                .collect::<Result<Vec<Value>, String>>()?;
+            Ok(
+                json!({"type": kind, "rules": rules, "behavior": behavior, "destination": destination}),
+            )
+        }
+        Some("setMode") => {
+            let mode = text("mode")
+                .filter(|mode| PERMISSION_MODES.contains(mode))
+                .ok_or_else(refused)?;
+            Ok(json!({"type": "setMode", "mode": mode, "destination": destination}))
+        }
+        Some(kind @ ("addDirectories" | "removeDirectories")) => {
+            let directories = list("directories")?;
+            if !directories.iter().all(Value::is_string) {
+                return Err(refused());
+            }
+            Ok(json!({"type": kind, "directories": directories, "destination": destination}))
+        }
+        _ => Err(refused()),
+    }
+}
+
+/// [`permission_allow_frame`] that also saves rules (`updatedPermissions`). Every update must
+/// pass [`check_permission_update`]. No updates gives the plain allow frame.
+pub fn permission_allow_with_updates_frame(
+    request_id: &str,
+    updated_input: &Value,
+    updates: &[Value],
+) -> Result<String, String> {
+    if updates.is_empty() {
+        return Ok(permission_allow_frame(request_id, updated_input));
+    }
+    let updates = updates
+        .iter()
+        .map(rebuild_permission_update)
+        .collect::<Result<Vec<Value>, String>>()?;
+    Ok(control_success_frame(
+        request_id,
+        json!({
+            "behavior": "allow",
+            "updatedInput": updated_input,
+            "updatedPermissions": updates
+        }),
+    ))
+}
+
+/// Largest base64 text of one attachment.
+pub const MAX_ATTACHMENT_BYTES: usize = 10 * 1024 * 1024;
+/// Largest text and base64 of one user message together.
+pub const MAX_USER_CONTENT_BYTES: usize = 32 * 1024 * 1024;
+
+/// One block of a user message. `data` is base64.
+#[derive(Clone, PartialEq, Eq)]
+pub enum UserContent {
+    Text(String),
+    Image { media_type: String, data: String },
+    Document { media_type: String, data: String },
+}
+
+impl std::fmt::Debug for UserContent {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // Prompts and attachments never reach a log line.
+        match self {
+            UserContent::Text(_) => f.write_str("UserContent::Text(<redacted>)"),
+            UserContent::Image { .. } => f.write_str("UserContent::Image(<redacted>)"),
+            UserContent::Document { .. } => f.write_str("UserContent::Document(<redacted>)"),
+        }
+    }
+}
+
+/// The `user` message of `content`. Refusals name the problem, never the content.
+pub(crate) fn user_content_value(
+    content: &[UserContent],
+    uuid: Option<&str>,
+) -> Result<Value, String> {
+    if content.is_empty() {
+        return Err("user content must not be empty".into());
+    }
+    let mut total = 0usize;
+    let mut blocks = Vec::with_capacity(content.len());
+    for block in content {
+        let (kind, media_type, data) = match block {
+            UserContent::Text(text) => {
+                total = total.saturating_add(text.len());
+                blocks.push(json!({"type": "text", "text": text}));
+                continue;
+            }
+            UserContent::Image { media_type, data } => {
+                if !media_type.starts_with("image/") {
+                    return Err("image media type must be image/*".into());
+                }
+                ("image", media_type, data)
+            }
+            UserContent::Document { media_type, data } => {
+                if media_type != "application/pdf" {
+                    return Err("document media type must be application/pdf".into());
+                }
+                ("document", media_type, data)
+            }
+        };
+        if data.len() > MAX_ATTACHMENT_BYTES {
+            return Err("attachment is over the size limit".into());
+        }
+        let base64 = !data.is_empty()
+            && data
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'/' | b'='));
+        if !base64 {
+            return Err("attachment data must be base64".into());
+        }
+        total = total.saturating_add(data.len());
+        blocks.push(json!({
+            "type": kind,
+            "source": {"type": "base64", "media_type": media_type, "data": data}
+        }));
+    }
+    if total > MAX_USER_CONTENT_BYTES {
+        return Err("user message is over the size limit".into());
+    }
+    let mut message = json!({"type": "user", "message": {"role": "user", "content": blocks}});
+    message["uuid"] = Value::String(match uuid {
+        Some(uuid) => {
+            check_id("uuid", uuid)?;
+            uuid.to_string()
+        }
+        None => rightkit_agent_engine_protocol::uuid_v7(),
+    });
+    Ok(message)
+}
+
+/// One stdin frame carrying a user turn of text, images and documents, without a line break.
+/// [`user_turn_frame`] stays the text-only form.
+pub fn user_content_frame(content: &[UserContent], uuid: Option<&str>) -> Result<String, String> {
+    user_content_value(content, uuid).map(|message| message.to_string())
+}
+
+/// How much counting `get_context_usage` does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ContextDetail {
+    Summary,
+    Full,
+}
+
+/// A typed control request about the running session.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ControlQuery {
+    ContextUsage { detail: Option<ContextDetail> },
+    SessionCost,
+    Usage { skip_behaviors: bool },
+    ListModels,
+    McpStatus,
+    McpReconnect { server_name: String },
+    McpToggle { server_name: String, enabled: bool },
+}
+
+/// The control request frame of `query`, without a line break.
+pub fn control_query_frame(request_id: &str, query: &ControlQuery) -> Result<String, String> {
+    let named = |name: &str| {
+        if name.is_empty() || name.len() > 256 {
+            Err("server name must be 1 to 256 bytes".to_string())
+        } else {
+            Ok(())
+        }
+    };
+    let request = match query {
+        ControlQuery::ContextUsage { detail } => {
+            let mut request = json!({"subtype": "get_context_usage"});
+            if let Some(detail) = detail {
+                request["detail"] = json!(match detail {
+                    ContextDetail::Summary => "summary",
+                    ContextDetail::Full => "full",
+                });
+            }
+            request
+        }
+        ControlQuery::SessionCost => json!({"subtype": "get_session_cost"}),
+        ControlQuery::Usage { skip_behaviors } => {
+            let mut request = json!({"subtype": "get_usage"});
+            if *skip_behaviors {
+                request["skip_behaviors"] = Value::Bool(true);
+            }
+            request
+        }
+        ControlQuery::ListModels => json!({"subtype": "list_models"}),
+        ControlQuery::McpStatus => json!({"subtype": "mcp_status"}),
+        ControlQuery::McpReconnect { server_name } => {
+            named(server_name)?;
+            json!({"subtype": "mcp_reconnect", "serverName": server_name})
+        }
+        ControlQuery::McpToggle {
+            server_name,
+            enabled,
+        } => {
+            named(server_name)?;
+            json!({"subtype": "mcp_toggle", "serverName": server_name, "enabled": enabled})
+        }
+    };
+    Ok(control_request_frame(request_id, request))
+}
+
+/// One category of the context window.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ContextCategory {
+    pub name: String,
+    pub tokens: u64,
+}
+
+/// The `get_context_usage` answer (the totals and categories).
+#[derive(Debug, Clone, PartialEq)]
+pub struct ContextUsage {
+    pub total_tokens: u64,
+    pub max_tokens: u64,
+    pub percentage: f64,
+    pub model: String,
+    pub categories: Vec<ContextCategory>,
+}
+
+/// The `get_usage` answer. `rate_limits` is passed through as sent.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SessionUsage {
+    pub total_cost_usd: f64,
+    pub subscription_type: Option<String>,
+    pub rate_limits_available: bool,
+    pub rate_limits: Value,
+}
+
+/// One server of the `mcp_status` answer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct McpServerDetail {
+    pub name: String,
+    /// `connected`, `failed`, `needs-auth`, `pending` or `disabled`.
+    pub status: String,
+    pub error: Option<String>,
+    pub scope: Option<String>,
+    pub tools: Vec<String>,
+}
+
+/// The parsed answer to a [`ControlQuery`].
+#[derive(Debug, Clone, PartialEq)]
+pub enum ControlAnswer {
+    ContextUsage(ContextUsage),
+    /// As sent: the Agent SDK declares no response type for `get_session_cost`.
+    SessionCost(Value),
+    Usage(SessionUsage),
+    /// As sent: the Agent SDK declares no response type for `list_models`.
+    Models(Value),
+    McpStatus(Vec<McpServerDetail>),
+    /// A reconnect or toggle that succeeded.
+    Done,
+}
+
+/// Parse the success payload that answers `query`. A missing required field is an error,
+/// never a zero.
+pub fn parse_control_answer(
+    query: &ControlQuery,
+    payload: &Value,
+) -> Result<ControlAnswer, ParseError> {
+    let missing = |field: &str| ParseError(format!("control answer: missing {field}"));
+    let count = |value: &Value, key: &str| {
+        value
+            .get(key)
+            .and_then(Value::as_u64)
+            .ok_or_else(|| missing(key))
+    };
+    let list = |key: &str| {
+        payload
+            .get(key)
+            .and_then(Value::as_array)
+            .ok_or_else(|| missing(key))
+    };
+    Ok(match query {
+        ControlQuery::ContextUsage { .. } => ControlAnswer::ContextUsage(ContextUsage {
+            total_tokens: count(payload, "totalTokens")?,
+            max_tokens: count(payload, "maxTokens")?,
+            percentage: payload
+                .get("percentage")
+                .and_then(Value::as_f64)
+                .ok_or_else(|| missing("percentage"))?,
+            model: str_field(payload, "model").unwrap_or_default(),
+            categories: list("categories")?
+                .iter()
+                .map(|item| {
+                    Ok(ContextCategory {
+                        name: str_field(item, "name").ok_or_else(|| missing("name"))?,
+                        tokens: count(item, "tokens")?,
+                    })
+                })
+                .collect::<Result<_, ParseError>>()?,
+        }),
+        ControlQuery::SessionCost => ControlAnswer::SessionCost(payload.clone()),
+        ControlQuery::Usage { .. } => ControlAnswer::Usage(SessionUsage {
+            total_cost_usd: payload
+                .pointer("/session/total_cost_usd")
+                .and_then(Value::as_f64)
+                .ok_or_else(|| missing("session.total_cost_usd"))?,
+            subscription_type: str_field(payload, "subscription_type"),
+            rate_limits_available: payload
+                .get("rate_limits_available")
+                .and_then(Value::as_bool)
+                .ok_or_else(|| missing("rate_limits_available"))?,
+            rate_limits: payload.get("rate_limits").cloned().unwrap_or(Value::Null),
+        }),
+        ControlQuery::ListModels => ControlAnswer::Models(payload.clone()),
+        ControlQuery::McpStatus => ControlAnswer::McpStatus(
+            list("mcpServers")?
+                .iter()
+                .map(|item| {
+                    Ok(McpServerDetail {
+                        name: str_field(item, "name").ok_or_else(|| missing("name"))?,
+                        status: str_field(item, "status").ok_or_else(|| missing("status"))?,
+                        error: str_field(item, "error"),
+                        scope: str_field(item, "scope"),
+                        tools: item
+                            .get("tools")
+                            .and_then(Value::as_array)
+                            .into_iter()
+                            .flatten()
+                            .filter_map(|tool| str_field(tool, "name"))
+                            .collect(),
+                    })
+                })
+                .collect::<Result<_, ParseError>>()?,
+        ),
+        ControlQuery::McpReconnect { .. } | ControlQuery::McpToggle { .. } => ControlAnswer::Done,
+    })
 }
 
 fn control_success_frame(request_id: &str, response: Value) -> String {
@@ -472,6 +981,14 @@ pub fn set_model_frame(request_id: &str, model: Option<&str>) -> Result<String, 
         request_id,
         json!({"subtype": "set_model", "model": model}),
     ))
+}
+
+/// `set_max_thinking_tokens` control request, without a line break. `None` sends `null`.
+pub fn set_max_thinking_tokens_frame(request_id: &str, max_thinking_tokens: Option<u32>) -> String {
+    control_request_frame(
+        request_id,
+        json!({"subtype": "set_max_thinking_tokens", "max_thinking_tokens": max_thinking_tokens}),
+    )
 }
 
 /// `set_permission_mode` control request, without a line break. `bypassPermissions` is refused.
@@ -546,6 +1063,16 @@ pub struct ClaudeAccountIdentity {
 pub struct InitializeResponse {
     pub account: Option<ClaudeAccountIdentity>,
     pub models: Vec<String>,
+    /// The slash commands the session offers.
+    pub commands: Vec<SlashCommand>,
+}
+
+/// One entry of the `initialize` answer's `commands`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SlashCommand {
+    pub name: String,
+    pub description: String,
+    pub argument_hint: String,
 }
 
 /// Parse the success payload of an `initialize` control response.
@@ -575,7 +1102,24 @@ pub fn parse_initialize_response(payload: &Value) -> InitializeResponse {
                 .collect()
         })
         .unwrap_or_default();
-    InitializeResponse { account, models }
+    let commands = payload
+        .get("commands")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|item| {
+            Some(SlashCommand {
+                name: str_field(item, "name")?,
+                description: str_field(item, "description").unwrap_or_default(),
+                argument_hint: str_field(item, "argumentHint").unwrap_or_default(),
+            })
+        })
+        .collect();
+    InitializeResponse {
+        account,
+        models,
+        commands,
+    }
 }
 
 /// The typed interrupt answer. `queued_user_messages` counts the messages the CLI reports as
@@ -620,6 +1164,8 @@ pub struct CanUseTool {
     pub tool_use_id: Option<String>,
     pub agent_id: Option<String>,
     pub blocked_path: Option<String>,
+    /// The CLI's wording, reason and suggested rules.
+    pub details: ApprovalDetails,
 }
 
 /// Parse a `control_request` with subtype `can_use_tool`. `None` for any other message.
@@ -635,7 +1181,30 @@ pub fn parse_can_use_tool(value: &Value) -> Option<CanUseTool> {
         tool_use_id: str_field(request, "tool_use_id"),
         agent_id: str_field(request, "agent_id"),
         blocked_path: str_field(request, "blocked_path"),
+        details: approval_details(request),
     })
+}
+
+fn approval_details(request: &Value) -> ApprovalDetails {
+    let flag = |key: &str| request.get(key).and_then(Value::as_bool).unwrap_or(false);
+    ApprovalDetails {
+        title: str_field(request, "title"),
+        display_name: str_field(request, "display_name"),
+        description: str_field(request, "description"),
+        decision_reason: str_field(request, "decision_reason"),
+        decision_reason_type: str_field(request, "decision_reason_type"),
+        mcp_server: request.get("mcp_server").filter(|v| !v.is_null()).cloned(),
+        requires_user_interaction: flag("requires_user_interaction"),
+        default_to_no: flag("default_to_no"),
+        non_blocking: flag("non_blocking"),
+        permission_suggestions: request
+            .get("permission_suggestions")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|update| rebuild_permission_update(update).ok())
+            .collect(),
+    }
 }
 
 /// The host's answer to a `can_use_tool` request.
@@ -746,6 +1315,10 @@ pub fn enable_permission_prompt(args: &mut Vec<String>) {
 pub struct StreamParser {
     subagents: HashSet<String>,
     policy: UnknownPolicy,
+    /// `can_use_tool` request ids seen and not withdrawn.
+    approvals: HashSet<String>,
+    /// The `error` of the turn's last main-thread assistant message.
+    reply_error: Option<AssistantError>,
 }
 
 impl StreamParser {
@@ -756,8 +1329,8 @@ impl StreamParser {
     /// A parser with the given unknown-message policy.
     pub fn with_policy(policy: UnknownPolicy) -> Self {
         Self {
-            subagents: HashSet::new(),
             policy,
+            ..Self::default()
         }
     }
 
@@ -792,18 +1365,53 @@ impl StreamParser {
         let mut events = Vec::new();
         match message_type.as_str() {
             "system" => self.system(&value, &mut events),
-            "stream_event" => stream_event(&value, &mut events),
+            "stream_event" => match parent {
+                None => stream_event(&value, &mut events),
+                Some(parent) => subagent_stream_event(&value, parent, &mut events),
+            },
             "assistant" => self.assistant(&value, parent, &mut events),
             "user" => self.user(&value, parent, &mut events),
             "result" => {
-                events.push(AgentEvent::ResultDetail(parse_result_summary(&value)));
+                let mut summary = parse_result_summary(&value);
+                summary.assistant_error = self.reply_error.take();
+                events.push(AgentEvent::ResultDetail(summary));
                 events.push(result_event(&value));
             }
-            "control_request" => control_request(&value, &mut events),
+            "control_request" => {
+                control_request(&value, &mut events);
+                for event in &events {
+                    if let AgentEvent::ApprovalRequested { id, .. } = event {
+                        self.approvals.insert(id.clone());
+                    }
+                }
+            }
             "control_response" => {
                 events.extend(parse_control_response(&value).map(AgentEvent::ControlResponse));
             }
             "rate_limit_event" => events.push(AgentEvent::RateLimit(parse_rate_limit(&value))),
+            // A withdrawal of a request this parser never saw is ignored.
+            "control_cancel_request" => {
+                if let Some(request_id) = str_field(&value, "request_id") {
+                    if self.approvals.remove(&request_id) {
+                        events.push(AgentEvent::ApprovalWithdrawn { request_id });
+                    }
+                }
+            }
+            "keep_alive" => {}
+            "tool_progress" => events.push(AgentEvent::Notice(SessionNotice::ToolProgress {
+                tool_use_id: str_field(&value, "tool_use_id"),
+                tool_name: str_field(&value, "tool_name"),
+                parent_tool_use_id: parent,
+                task_id: str_field(&value, "task_id"),
+                elapsed_seconds: value
+                    .get("elapsed_time_seconds")
+                    .and_then(Value::as_f64)
+                    .map(|seconds| seconds as u64),
+            })),
+            "tool_use_summary" => events.push(AgentEvent::Notice(SessionNotice::ToolUseSummary {
+                summary: str_field(&value, "summary").unwrap_or_default(),
+                tool_use_ids: string_array(&value, "preceding_tool_use_ids"),
+            })),
             _ => events.push(AgentEvent::Unknown { raw: value }),
         }
         Ok(events)
@@ -830,11 +1438,19 @@ impl StreamParser {
                     permission_mode,
                     capabilities: string_array(value, "capabilities"),
                     mcp_servers: mcp_servers(value),
+                    claude_code_version: str_field(value, "claude_code_version"),
+                    api_key_source: str_field(value, "apiKeySource"),
                 }));
             }
-            Some("compact_boundary") => events.push(AgentEvent::Compacted),
-            Some("hook_started" | "hook_response" | "status" | "thinking_tokens") => {}
-            _ => events.push(AgentEvent::Unknown { raw: value.clone() }),
+            Some("compact_boundary") => {
+                events.push(AgentEvent::Compacted);
+                events.extend(system_notice(value).map(AgentEvent::Notice));
+            }
+            Some("hook_started" | "hook_response" | "thinking_tokens") => {}
+            _ => events.push(match system_notice(value) {
+                Some(notice) => AgentEvent::Notice(notice),
+                None => AgentEvent::Unknown { raw: value.clone() },
+            }),
         }
     }
 
@@ -884,6 +1500,17 @@ impl StreamParser {
                 usage: usage_counts(usage),
             });
         }
+        let error = assistant_error(value);
+        if parent.is_none() {
+            // A later good reply clears an earlier error.
+            self.reply_error = error;
+        }
+        if let Some(error) = error {
+            events.push(AgentEvent::AssistantError {
+                error,
+                parent_tool_use_id: parent,
+            });
+        }
     }
 
     fn user(&mut self, value: &Value, parent: Option<String>, events: &mut Vec<AgentEvent>) {
@@ -931,11 +1558,12 @@ fn unknown_required_method(value: &Value, message_type: &str) -> Option<String> 
     if matches!(subtype, "init" | "compact_boundary") {
         return None;
     }
-    let telemetry = TELEMETRY_SUBTYPES.contains(&subtype) || subtype.starts_with("task_");
-    let named_required = !telemetry
-        && REQUIRED_SUBTYPE_WORDS
-            .iter()
-            .any(|word| subtype.contains(word));
+    if TELEMETRY_SUBTYPES.contains(&subtype) || subtype.starts_with("task_") {
+        return None;
+    }
+    let named_required = REQUIRED_SUBTYPE_WORDS
+        .iter()
+        .any(|word| subtype.contains(word));
     // A key counts only when it carries a value: `"tool_use_id": null` is no required payload.
     let carries_required = value.as_object().is_some_and(|object| {
         REQUIRED_PAYLOAD_KEYS
@@ -966,18 +1594,55 @@ fn stream_event(value: &Value, events: &mut Vec<AgentEvent>) {
         }
         Some("content_block_delta") => {
             let delta = event.get("delta");
-            if delta.and_then(|d| d.get("type")).and_then(Value::as_str) == Some("text_delta") {
-                let text = delta
-                    .and_then(|d| d.get("text"))
+            let field = |key: &str| {
+                delta
+                    .and_then(|d| d.get(key))
                     .and_then(Value::as_str)
                     .unwrap_or_default()
-                    .to_string();
-                events.push(AgentEvent::TextDelta { text: text.clone() });
-                events.push(AgentEvent::TextBlockDelta { index, text });
+                    .to_string()
+            };
+            match delta.and_then(|d| d.get("type")).and_then(Value::as_str) {
+                Some("text_delta") => {
+                    let text = field("text");
+                    events.push(AgentEvent::TextDelta { text: text.clone() });
+                    events.push(AgentEvent::TextBlockDelta { index, text });
+                }
+                Some("thinking_delta") => {
+                    let text = field("thinking");
+                    if !text.is_empty() {
+                        events.push(AgentEvent::ThinkingDelta { index, text });
+                    }
+                }
+                Some("input_json_delta") => {
+                    let partial_json = field("partial_json");
+                    if !partial_json.is_empty() {
+                        events.push(AgentEvent::ToolArgumentsDelta {
+                            index,
+                            partial_json,
+                        });
+                    }
+                }
+                _ => {}
             }
         }
         _ => {}
     }
+}
+
+/// A subagent's partial-message events, each wrapped with its parent. `TextDelta` is left out:
+/// `TextBlockDelta` carries the same text.
+fn subagent_stream_event(value: &Value, parent: String, events: &mut Vec<AgentEvent>) {
+    let mut inner = Vec::new();
+    stream_event(value, &mut inner);
+    events.extend(
+        inner
+            .into_iter()
+            .filter(|event| !matches!(event, AgentEvent::TextDelta { .. }))
+            .map(|event| AgentEvent::SubagentStreamEvent {
+                parent_tool_use_id: parent.clone(),
+                event: Box::new(event),
+            }),
+    );
 }
 
 fn control_request(value: &Value, events: &mut Vec<AgentEvent>) {
@@ -998,13 +1663,25 @@ fn control_request(value: &Value, events: &mut Vec<AgentEvent>) {
             tool_use_id: text("tool_use_id"),
             agent_id: text("agent_id"),
             blocked_path: text("blocked_path"),
+            details: request.map(approval_details).unwrap_or_default(),
+        });
+    } else if let Some((request_id, subtype)) = parse_unhandled_control_request(value) {
+        events.push(AgentEvent::UnhandledControlRequest {
+            request_id,
+            subtype,
         });
     }
 }
 
-/// The rate-limit report of a `rate_limit_event`. Unverified: the fields are read from
-/// `rate_limit_info` when present, otherwise from the message itself; the names follow the
-/// issue (`status`, `rateLimitType`, `resetsAt`, `utilization`, `overageStatus`, `errorCode`).
+/// The `error` of an assistant message.
+fn assistant_error(value: &Value) -> Option<AssistantError> {
+    let error = value.get("error").filter(|error| error.is_string())?;
+    Some(serde_json::from_value(error.clone()).unwrap_or(AssistantError::Unknown))
+}
+
+/// The rate-limit report of a `rate_limit_event`. The fields are read from `rate_limit_info`
+/// when present, otherwise from the message itself; the names match `SDKRateLimitInfo` in the
+/// Agent SDK's `sdk.d.ts` (0.3.351).
 pub fn parse_rate_limit(value: &Value) -> RateLimitInfo {
     let info = value.get("rate_limit_info").unwrap_or(value);
     RateLimitInfo {
@@ -1014,12 +1691,129 @@ pub fn parse_rate_limit(value: &Value) -> RateLimitInfo {
         utilization: info.get("utilization").and_then(Value::as_f64),
         overage_status: str_field(info, "overageStatus"),
         error_code: str_field(info, "errorCode"),
+        overage_resets_at: info.get("overageResetsAt").and_then(Value::as_u64),
+        overage_disabled_reason: str_field(info, "overageDisabledReason"),
+        is_using_overage: info.get("isUsingOverage").and_then(Value::as_bool),
+        overage_in_use: info.get("overageInUse").and_then(Value::as_bool),
+        overage_enabled: info.get("overageEnabled").and_then(Value::as_bool),
+        surpassed_threshold: info.get("surpassedThreshold").and_then(Value::as_f64),
+        limit_scope: str_field(info, "limitScope"),
+        can_user_purchase_credits: info.get("canUserPurchaseCredits").and_then(Value::as_bool),
+        has_chargeable_saved_payment_method: info
+            .get("hasChargeableSavedPaymentMethod")
+            .and_then(Value::as_bool),
+    }
+}
+
+fn u64_field(value: &Value, key: &str) -> Option<u64> {
+    value.get(key).and_then(Value::as_u64)
+}
+
+fn system_notice(value: &Value) -> Option<SessionNotice> {
+    Some(match value.get("subtype").and_then(Value::as_str)? {
+        "api_retry" => SessionNotice::ApiRetry {
+            attempt: u64_field(value, "attempt"),
+            max_retries: u64_field(value, "max_retries"),
+            retry_delay_ms: value
+                .get("retry_delay_ms")
+                .and_then(Value::as_f64)
+                .map(|delay| delay as u64),
+            error_status: u64_field(value, "error_status")
+                .and_then(|status| u16::try_from(status).ok()),
+            error: assistant_error(value),
+        },
+        "session_writes_lost" => SessionNotice::SessionWritesLost,
+        "model_refusal_fallback" | "model_refusal_no_fallback" => SessionNotice::ModelRefusal {
+            original_model: str_field(value, "original_model"),
+            fallback_model: str_field(value, "fallback_model"),
+            direction: str_field(value, "direction"),
+            category: str_field(value, "api_refusal_category"),
+            explanation: str_field(value, "api_refusal_explanation"),
+            message: str_field(value, "content"),
+            retracted_message_uuids: string_array(value, "retracted_message_uuids"),
+        },
+        "task_started" => SessionNotice::TaskStarted {
+            task_id: str_field(value, "task_id")?,
+            tool_use_id: str_field(value, "tool_use_id"),
+            description: str_field(value, "description"),
+            task_type: str_field(value, "task_type"),
+        },
+        "task_progress" => SessionNotice::TaskProgress {
+            task_id: str_field(value, "task_id")?,
+            tool_use_id: str_field(value, "tool_use_id"),
+            description: str_field(value, "description"),
+            last_tool_name: str_field(value, "last_tool_name"),
+            summary: str_field(value, "summary"),
+            usage: task_usage(value),
+        },
+        "task_updated" => {
+            let patch = value.get("patch").unwrap_or(&Value::Null);
+            SessionNotice::TaskUpdated {
+                task_id: str_field(value, "task_id")?,
+                status: str_field(patch, "status"),
+                description: str_field(patch, "description"),
+                error: str_field(patch, "error"),
+                is_backgrounded: patch.get("is_backgrounded").and_then(Value::as_bool),
+            }
+        }
+        "task_notification" => SessionNotice::TaskNotification {
+            task_id: str_field(value, "task_id")?,
+            tool_use_id: str_field(value, "tool_use_id"),
+            status: str_field(value, "status"),
+            summary: str_field(value, "summary"),
+            output_file: str_field(value, "output_file"),
+            usage: task_usage(value),
+        },
+        "background_tasks_changed" => SessionNotice::BackgroundTasksChanged {
+            tasks: value
+                .get("tasks")?
+                .as_array()?
+                .iter()
+                .filter_map(|task| {
+                    Some(BackgroundTask {
+                        task_id: str_field(task, "task_id")?,
+                        task_type: str_field(task, "task_type"),
+                        description: str_field(task, "description"),
+                    })
+                })
+                .collect(),
+        },
+        "notification" => SessionNotice::Notification {
+            key: str_field(value, "key"),
+            text: str_field(value, "text")?,
+            priority: str_field(value, "priority"),
+        },
+        "status" => SessionNotice::Status {
+            status: str_field(value, "status"),
+            permission_mode: str_field(value, "permissionMode"),
+            compact_result: str_field(value, "compact_result"),
+            compact_error: str_field(value, "compact_error"),
+        },
+        "compact_boundary" => {
+            let meta = value.get("compact_metadata")?;
+            SessionNotice::CompactBoundary {
+                trigger: str_field(meta, "trigger"),
+                pre_tokens: u64_field(meta, "pre_tokens"),
+                post_tokens: u64_field(meta, "post_tokens"),
+                duration_ms: u64_field(meta, "duration_ms"),
+            }
+        }
+        _ => return None,
+    })
+}
+
+fn task_usage(value: &Value) -> TaskUsage {
+    let usage = value.get("usage").unwrap_or(&Value::Null);
+    TaskUsage {
+        total_tokens: u64_field(usage, "total_tokens"),
+        tool_uses: u64_field(usage, "tool_uses"),
+        duration_ms: u64_field(usage, "duration_ms"),
     }
 }
 
 /// The detail of a `result` message: failure text, usage and per-model usage. `interrupted`
-/// is set for subtype `interrupted`, the subtype the session fixtures use for a host
-/// interrupt. Per-model keys (`inputTokens` and so on) are unverified.
+/// is set for `terminal_reason` `aborted_streaming` or `aborted_tools`, and for subtype
+/// `interrupted`, the subtype the session fixtures use for a host interrupt.
 pub fn parse_result_summary(value: &Value) -> ResultSummary {
     let subtype = str_field(value, "subtype").unwrap_or_default();
     let is_error = value
@@ -1058,12 +1852,27 @@ pub fn parse_result_summary(value: &Value) -> ResultSummary {
         })
         .unwrap_or_default();
     ResultSummary {
-        interrupted: subtype == "interrupted",
+        interrupted: subtype == "interrupted"
+            || matches!(
+                value.get("terminal_reason").and_then(Value::as_str),
+                Some("aborted_streaming" | "aborted_tools")
+            ),
         is_error,
         failure_message,
         usage: value.get("usage").map(usage_counts),
         model_usage,
         subtype,
+        stop_reason: str_field(value, "stop_reason"),
+        terminal_reason: str_field(value, "terminal_reason"),
+        api_error_status: value
+            .get("api_error_status")
+            .and_then(Value::as_u64)
+            .and_then(|status| u16::try_from(status).ok()),
+        assistant_error: None,
+        structured_output: value
+            .get("structured_output")
+            .filter(|output| !output.is_null())
+            .cloned(),
     }
 }
 
@@ -1151,7 +1960,7 @@ fn usage_counts(usage: &Value) -> UsageCounts {
     }
 }
 
-/// Per-model usage uses camelCase keys. Unverified against a recorded result.
+/// Per-model usage uses camelCase keys, as `ModelUsage` in the Agent SDK's `sdk.d.ts` does.
 fn model_usage_counts(usage: &Value) -> UsageCounts {
     let get = |key: &str| usage.get(key).and_then(Value::as_u64).unwrap_or(0);
     UsageCounts {
@@ -1171,4 +1980,353 @@ fn parent_tool_use_id(value: &Value) -> Option<String> {
 
 fn str_field(value: &Value, key: &str) -> Option<String> {
     value.get(key).and_then(Value::as_str).map(str::to_string)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn strict(line: &str) -> Result<Vec<AgentEvent>, ParseError> {
+        StreamParser::with_policy(UnknownPolicy::FailClosed).parse_line(line)
+    }
+
+    #[test]
+    fn withdrawn_approval_is_ignored() {
+        let line = r#"{"type":"control_cancel_request","request_id":"req_1"}"#;
+        assert_eq!(strict(line), Ok(Vec::new()));
+    }
+
+    #[test]
+    fn keep_alive_produces_no_event() {
+        assert_eq!(strict(r#"{"type":"keep_alive"}"#), Ok(Vec::new()));
+    }
+
+    #[test]
+    fn telemetry_with_a_tool_id_passes() {
+        for subtype in ["task_started", "task_progress", "informational"] {
+            let line = format!(
+                r#"{{"type":"system","subtype":"{subtype}","tool_use_id":"toolu_1","session_id":"s1","uuid":"u1"}}"#
+            );
+            assert!(strict(&line).is_ok(), "{subtype}");
+        }
+        let other =
+            r#"{"type":"system","subtype":"quiet","tool_use_id":"toolu_1","session_id":"s1"}"#;
+        assert!(strict(other).is_err());
+    }
+
+    #[test]
+    fn aborted_terminal_reason_marks_the_turn_interrupted() {
+        for reason in ["aborted_streaming", "aborted_tools"] {
+            let summary = parse_result_summary(&json!({
+                "type": "result", "subtype": "error_during_execution", "is_error": true,
+                "terminal_reason": reason
+            }));
+            assert!(summary.interrupted, "{reason}");
+        }
+        let completed = parse_result_summary(&json!({
+            "type": "result", "subtype": "success", "terminal_reason": "completed"
+        }));
+        assert!(!completed.interrupted);
+    }
+
+    #[test]
+    fn effort_and_thinking_budget_reach_argv_and_control_frame() {
+        let options = ClaudeOptions::default();
+        let mut extras = ClaudeExtras {
+            effort: Some("high".into()),
+            max_thinking_tokens: Some(8000),
+            ..ClaudeExtras::default()
+        };
+        let args = build_args_with(&options, &extras).unwrap().join(" ");
+        assert!(args.contains("--effort high --max-thinking-tokens 8000"));
+        let plain = build_args(&options).unwrap().join(" ");
+        assert!(!plain.contains("--effort") && !plain.contains("--max-thinking-tokens"));
+        extras.effort = Some("huge".into());
+        assert!(build_args_with(&options, &extras).is_err());
+        extras.effort = None;
+        extras.max_thinking_tokens = Some(0);
+        assert!(build_args_with(&options, &extras).is_err());
+        let frame: Value =
+            serde_json::from_str(&set_max_thinking_tokens_frame("r1", Some(8000))).unwrap();
+        assert_eq!(
+            frame["request"],
+            json!({"subtype": "set_max_thinking_tokens", "max_thinking_tokens": 8000})
+        );
+    }
+
+    #[test]
+    fn init_carries_version_and_credential_source() {
+        let line = r#"{"type":"system","subtype":"init","session_id":"s1","claude_code_version":"2.1.351","apiKeySource":"oauth"}"#;
+        let events = strict(line).unwrap();
+        assert!(events.iter().any(|event| matches!(
+            event,
+            AgentEvent::SessionInit(init)
+                if init.claude_code_version.as_deref() == Some("2.1.351")
+                    && init.api_key_source.as_deref() == Some("oauth")
+        )));
+    }
+
+    #[test]
+    fn setting_sources_continue_and_plugin_dirs_reach_argv() {
+        let options = ClaudeOptions::default();
+        let mut extras = ClaudeExtras {
+            setting_sources: Some(vec!["user".into(), "project".into()]),
+            continue_session: true,
+            plugin_dirs: vec!["/plugins/a".into(), "/plugins/b".into()],
+            ..ClaudeExtras::default()
+        };
+        let args = build_args_with(&options, &extras).unwrap().join(" ");
+        assert!(args.contains("--continue"));
+        assert!(args.contains("--setting-sources user,project"));
+        assert!(args.contains("--plugin-dir /plugins/a --plugin-dir /plugins/b"));
+        let plain = build_args(&options).unwrap().join(" ");
+        for flag in ["--continue", "--setting-sources", "--plugin-dir"] {
+            assert!(!plain.contains(flag), "{flag}");
+        }
+        let resumed = ClaudeOptions {
+            resume_session_id: Some("s1".into()),
+            ..ClaudeOptions::default()
+        };
+        assert!(build_args_with(&resumed, &extras).is_err());
+        extras.plugin_dirs = vec!["-x".into()];
+        assert!(build_args_with(&options, &extras).is_err());
+        extras.plugin_dirs.clear();
+        extras.setting_sources = Some(vec!["managed".into()]);
+        assert!(build_args_with(&options, &extras).is_err());
+    }
+
+    #[test]
+    fn rate_limit_reads_the_overage_and_credit_fields() {
+        let info = parse_rate_limit(&json!({
+            "type": "rate_limit_event",
+            "rate_limit_info": {
+                "status": "rejected", "overageResetsAt": 1_700_000_000u64,
+                "overageDisabledReason": "out_of_credits", "isUsingOverage": false,
+                "overageInUse": false, "overageEnabled": true, "surpassedThreshold": 0.9,
+                "limitScope": "group_pool", "canUserPurchaseCredits": true,
+                "hasChargeableSavedPaymentMethod": false
+            }
+        }));
+        assert_eq!(info.overage_resets_at, Some(1_700_000_000));
+        assert_eq!(
+            info.overage_disabled_reason.as_deref(),
+            Some("out_of_credits")
+        );
+        assert_eq!(info.is_using_overage, Some(false));
+        assert_eq!(info.overage_in_use, Some(false));
+        assert_eq!(info.overage_enabled, Some(true));
+        assert_eq!(info.surpassed_threshold, Some(0.9));
+        assert_eq!(info.limit_scope.as_deref(), Some("group_pool"));
+        assert_eq!(info.can_user_purchase_credits, Some(true));
+        assert_eq!(info.has_chargeable_saved_payment_method, Some(false));
+    }
+
+    #[test]
+    fn withdrawn_pending_approval_is_reported_once() {
+        let mut parser = StreamParser::with_policy(UnknownPolicy::FailClosed);
+        let ask = r#"{"type":"control_request","request_id":"req_1","request":{"subtype":"can_use_tool","tool_name":"Edit","input":{}}}"#;
+        let cancel = r#"{"type":"control_cancel_request","request_id":"req_1"}"#;
+        parser.parse_line(ask).unwrap();
+        assert_eq!(
+            parser.parse_line(cancel),
+            Ok(vec![AgentEvent::ApprovalWithdrawn {
+                request_id: "req_1".into()
+            }])
+        );
+        assert_eq!(parser.parse_line(cancel), Ok(Vec::new()));
+    }
+
+    #[test]
+    fn unhandled_control_requests_are_declined_or_errored() {
+        let line =
+            r#"{"type":"control_request","request_id":"r9","request":{"subtype":"hook_callback"}}"#;
+        assert_eq!(
+            strict(line),
+            Ok(vec![AgentEvent::UnhandledControlRequest {
+                request_id: "r9".into(),
+                subtype: "hook_callback".into()
+            }])
+        );
+        let reply: Value =
+            serde_json::from_str(&unhandled_control_reply("r9", "hook_callback")).unwrap();
+        assert_eq!(reply["response"]["subtype"], "error");
+        assert_eq!(reply["response"]["request_id"], "r9");
+        let reply: Value =
+            serde_json::from_str(&unhandled_control_reply("r8", "elicitation")).unwrap();
+        assert_eq!(reply["response"]["response"], json!({"action": "decline"}));
+    }
+
+    #[test]
+    fn a_failed_reply_states_its_reason_on_the_result() {
+        let mut parser = StreamParser::new();
+        parser
+            .parse_line(r#"{"type":"assistant","error":"billing_error","message":{"content":[]}}"#)
+            .unwrap();
+        let events = parser
+            .parse_line(r#"{"type":"result","subtype":"success","is_error":true,"stop_reason":"stop_sequence","terminal_reason":"api_error","api_error_status":402}"#)
+            .unwrap();
+        let AgentEvent::ResultDetail(summary) = &events[0] else {
+            panic!("expected the result detail");
+        };
+        assert_eq!(summary.assistant_error, Some(AssistantError::BillingError));
+        assert_eq!(summary.stop_reason.as_deref(), Some("stop_sequence"));
+        assert_eq!(summary.terminal_reason.as_deref(), Some("api_error"));
+        assert_eq!(summary.api_error_status, Some(402));
+    }
+
+    #[test]
+    fn thinking_and_tool_argument_deltas_are_events() {
+        let thinking = r#"{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"hm"}}}"#;
+        assert_eq!(
+            strict(thinking),
+            Ok(vec![AgentEvent::ThinkingDelta {
+                index: Some(0),
+                text: "hm".into()
+            }])
+        );
+        let arguments = r#"{"type":"stream_event","event":{"type":"content_block_delta","index":1,"delta":{"type":"input_json_delta","partial_json":"{\"a\""}}}"#;
+        assert_eq!(
+            strict(arguments),
+            Ok(vec![AgentEvent::ToolArgumentsDelta {
+                index: Some(1),
+                partial_json: "{\"a\"".into()
+            }])
+        );
+    }
+
+    #[test]
+    fn approval_carries_details_without_refused_modes() {
+        let value = json!({"type": "control_request", "request_id": "r1", "request": {
+            "subtype": "can_use_tool", "tool_name": "Bash", "input": {},
+            "title": "Run?", "decision_reason": "rule",
+            "permission_suggestions": [
+                {"type": "setMode", "mode": "auto", "destination": "session"},
+                {"type": "setMode", "mode": "bypassPermissions", "destination": "session"},
+                {"type": "addRules", "rules": [], "behavior": "allow", "destination": "session"}
+            ]
+        }});
+        let details = parse_can_use_tool(&value).unwrap().details;
+        assert_eq!(details.title.as_deref(), Some("Run?"));
+        assert_eq!(details.decision_reason.as_deref(), Some("rule"));
+        assert_eq!(details.permission_suggestions.len(), 1);
+        assert_eq!(details.permission_suggestions[0]["type"], "addRules");
+    }
+
+    #[test]
+    fn allow_with_updates_refuses_auto_and_bypass_modes() {
+        for mode in ["auto", "bypassPermissions"] {
+            let update = json!({"type": "setMode", "mode": mode, "destination": "session"});
+            assert!(permission_allow_with_updates_frame("r", &json!({}), &[update]).is_err());
+        }
+        let rule = json!({"type": "addRules", "rules": [{"toolName": "Read"}], "behavior": "allow", "destination": "session"});
+        let frame = permission_allow_with_updates_frame("r", &json!({}), &[rule.clone()]).unwrap();
+        let frame: Value = serde_json::from_str(&frame).unwrap();
+        assert_eq!(
+            frame["response"]["response"]["updatedPermissions"],
+            json!([rule])
+        );
+        assert_eq!(
+            permission_allow_with_updates_frame("r", &json!({}), &[]).unwrap(),
+            permission_allow_frame("r", &json!({}))
+        );
+    }
+
+    #[test]
+    fn user_content_frame_carries_blocks_and_limits_size() {
+        let image = |data: String| UserContent::Image {
+            media_type: "image/png".into(),
+            data,
+        };
+        let content = [UserContent::Text("see".into()), image("aGk=".into())];
+        let frame: Value =
+            serde_json::from_str(&user_content_frame(&content, Some("u-1")).unwrap()).unwrap();
+        assert_eq!(frame["uuid"], "u-1");
+        assert_eq!(
+            frame["message"]["content"][1],
+            json!({"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": "aGk="}})
+        );
+        let large = image("A".repeat(MAX_ATTACHMENT_BYTES + 1));
+        assert!(user_content_frame(&[large], None).is_err());
+        assert!(!format!("{:?}", content).contains("aGk="));
+    }
+
+    #[test]
+    fn user_frames_carry_a_fresh_uuid() {
+        let id = |frame: String| {
+            let frame: Value = serde_json::from_str(&frame).unwrap();
+            frame["uuid"].as_str().unwrap().to_string()
+        };
+        let content = [UserContent::Text("hi".into())];
+        let minted = id(user_content_frame(&content, None).unwrap());
+        assert_eq!(minted.len(), 36);
+        assert_ne!(id(user_turn_frame("hi")), id(user_turn_frame("hi")));
+    }
+
+    #[test]
+    fn control_queries_frame_and_parse() {
+        let query = ControlQuery::McpToggle {
+            server_name: "gw".into(),
+            enabled: false,
+        };
+        let frame: Value =
+            serde_json::from_str(&control_query_frame("r", &query).unwrap()).unwrap();
+        assert_eq!(
+            frame["request"],
+            json!({"subtype": "mcp_toggle", "serverName": "gw", "enabled": false})
+        );
+        let usage = ControlQuery::ContextUsage { detail: None };
+        let answer = parse_control_answer(
+            &usage,
+            &json!({"totalTokens": 5, "maxTokens": 10, "percentage": 50, "model": "m",
+                    "categories": [{"name": "messages", "tokens": 5}]}),
+        )
+        .unwrap();
+        assert!(matches!(answer, ControlAnswer::ContextUsage(u) if u.total_tokens == 5));
+        assert!(parse_control_answer(&usage, &json!({})).is_err());
+    }
+
+    #[test]
+    fn subagent_deltas_stay_out_of_the_main_stream() {
+        let line = r#"{"type":"stream_event","parent_tool_use_id":"toolu_a","event":{"type":"content_block_delta","index":1,"delta":{"type":"input_json_delta","partial_json":"{"}}}"#;
+        assert_eq!(
+            strict(line),
+            Ok(vec![AgentEvent::SubagentStreamEvent {
+                parent_tool_use_id: "toolu_a".into(),
+                event: Box::new(AgentEvent::ToolArgumentsDelta {
+                    index: Some(1),
+                    partial_json: "{".into()
+                })
+            }])
+        );
+    }
+
+    #[test]
+    fn a_permission_update_is_rebuilt_from_known_fields() {
+        let update = json!({"type": "addRules", "behavior": "allow", "destination": "session",
+            "mode": "bypassPermissions",
+            "rules": [{"toolName": "Bash", "ruleContent": "ls", "extra": 1}]});
+        assert_eq!(
+            rebuild_permission_update(&update).unwrap(),
+            json!({"type": "addRules", "behavior": "allow", "destination": "session",
+                "rules": [{"toolName": "Bash", "ruleContent": "ls"}]})
+        );
+        let bad = json!({"type": "addRules", "behavior": "allow", "destination": "session",
+            "rules": [{"toolName": "Bash", "ruleContent": {"any": true}}]});
+        assert!(rebuild_permission_update(&bad).is_err());
+    }
+
+    #[test]
+    fn a_good_reply_clears_an_earlier_error() {
+        let mut parser = StreamParser::new();
+        for line in [
+            r#"{"type":"assistant","error":"overloaded","message":{"content":[]}}"#,
+            r#"{"type":"assistant","message":{"content":[{"type":"text","text":"ok"}]}}"#,
+        ] {
+            parser.parse_line(line).unwrap();
+        }
+        let events = parser
+            .parse_line(r#"{"type":"result","subtype":"error_max_turns","is_error":true}"#)
+            .unwrap();
+        assert!(matches!(&events[0], AgentEvent::ResultDetail(s) if s.assistant_error.is_none()));
+    }
 }

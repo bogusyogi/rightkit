@@ -353,6 +353,7 @@ impl ResumableNdjsonDialect for CommandCodeDialect {
                     .and_then(serde_json::Value::as_str)
                     .unwrap_or("turn failed")
                     .to_string(),
+                reason: None,
             },
             "gateway.ready" => NormalizedEventKind::GatewayReady,
             // Required-but-unknown events fail closed. The
@@ -616,6 +617,7 @@ impl ResumableNdjsonDialect for CursorNdjsonDialect {
                     .and_then(serde_json::Value::as_str)
                     .unwrap_or("turn failed")
                     .to_string(),
+                reason: None,
             },
             "gateway.ready" => NormalizedEventKind::GatewayReady,
             other => {

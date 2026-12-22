@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.0
+
+- Breaking: removed the unused `deployer` module (`DeploymentSink`, `ProposalDeployer`, `RecordingSink`) (bogusyogi/rightkit#2006).
+- Requires `rightkit-agent-engine-storage` 0.4.0.
+
 ## 0.1.2
 
 - Requires `rightkit-agent-engine-storage` 0.3.0 (dependency requirement raised; no API change here).

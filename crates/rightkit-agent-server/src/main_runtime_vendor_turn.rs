@@ -164,7 +164,23 @@ fn project_vendor_event(
                 text: "Turn interrupted".to_string(),
             });
         }
-        NormalizedEventKind::TurnFailed { message } => {
+        NormalizedEventKind::ThinkingDelta { text } => {
+            sink(DaemonEvent::ReasoningDelta {
+                token: text.clone(),
+            });
+        }
+        NormalizedEventKind::ThinkingCompleted { .. } => sink(DaemonEvent::ReasoningSettled),
+        // Headless turns raise no card to withdraw; a reply error ends in the failed turn.
+        NormalizedEventKind::ApprovalWithdrawn { .. }
+        | NormalizedEventKind::ToolArgumentsDelta { .. }
+        | NormalizedEventKind::AssistantError { .. }
+        | NormalizedEventKind::Notice { .. } => {}
+        NormalizedEventKind::TurnFailed { message, reason } => {
+            if let Some(reason) = reason {
+                sink(DaemonEvent::System {
+                    text: format!("turn failed: {}", reason.subtype),
+                });
+            }
             sink(DaemonEvent::AssistantSettled);
             sink(DaemonEvent::System {
                 text: message.clone(),

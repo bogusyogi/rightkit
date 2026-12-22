@@ -397,6 +397,7 @@ impl SessionEngine {
                     "assistant_message_completed",
                     post_turn_gate.consecutive_stop_blocks(),
                     self.subagent_role.as_deref(),
+                    &final_text,
                 )
                 .await;
             match post_turn_gate.after_blocking_stop(outcome) {
@@ -456,6 +457,12 @@ impl SessionEngine {
         if self.maybe_continue_toward_goal(made_tool_progress, sid) {
             self.emit_assistant_completed(sid, Phase::Interim, final_text, reasoning);
             return AssistantCompletionOutcome::ContinueAfterGoal;
+        }
+        // A steer that arrived while the Notification and Stop hooks ran (goal continuation
+        // stands aside for it): deliver it in this turn.
+        if self.steer_is_pending() {
+            self.emit_assistant_completed(sid, Phase::Interim, final_text, reasoning);
+            return AssistantCompletionOutcome::Continue;
         }
         self.record_session_end(session_span_id, "completed", None);
         self.emit_assistant_completed(sid, Phase::Final, final_text.clone(), reasoning);

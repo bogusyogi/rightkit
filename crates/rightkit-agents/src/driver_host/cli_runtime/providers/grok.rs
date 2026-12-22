@@ -707,7 +707,10 @@ fn normalize_acp_event(
                 .and_then(serde_json::Value::as_str)
                 .unwrap_or("unknown failure")
                 .to_string();
-            NormalizedEventKind::TurnFailed { message }
+            NormalizedEventKind::TurnFailed {
+                message,
+                reason: None,
+            }
         }
         ("session/update", "session_started") | ("session/update", "sessionStarted") => {
             let vendor_session_id = params

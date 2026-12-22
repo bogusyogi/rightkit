@@ -14,7 +14,10 @@ use crate::driver_host::{
     event_key, invalid, stable_event_key, DriverHostError, DriverKind, LaunchSpec, NormalizedEvent,
     NormalizedEventKind,
 };
-use crate::event::{AgentEvent, ParseError, ResultSummary, SessionInit, UnknownPolicy};
+use crate::event::{
+    AgentEvent, ParseError, RateLimitInfo, ResultSummary, SessionInit, SessionNotice,
+    TurnFailureReason, UnknownPolicy,
+};
 use serde_json::Value;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -72,6 +75,12 @@ impl ClaudeLaunchOptions {
             resume_session_at: extras.resume_session_at.clone(),
             max_turns: extras.max_turns,
             fallback_model: extras.fallback_model.clone(),
+            effort: extras.effort.clone(),
+            max_thinking_tokens: extras.max_thinking_tokens,
+            setting_sources: extras.setting_sources.clone(),
+            continue_session: extras.continue_session,
+            plugin_dirs: extras.plugin_dirs.clone(),
+            json_schema: extras.json_schema.clone(),
             ..rk::ClaudeExtras::default()
         };
         let mut args = rk::build_args_with(&options, &rk_extras)
@@ -122,6 +131,12 @@ fn env_remove_names() -> std::collections::BTreeSet<String> {
 /// - `max_budget_usd` -> `--max-budget-usd`
 /// - `permission_mode` -> `--permission-mode` (`bypassPermissions` is refused)
 /// - `fallback_model` -> `--fallback-model` (must differ from the main model)
+/// - `effort` -> `--effort`
+/// - `max_thinking_tokens` -> `--max-thinking-tokens`
+/// - `setting_sources` -> `--setting-sources`
+/// - `continue_session` -> `--continue` (excludes a session or resume id)
+/// - `plugin_dirs` -> `--plugin-dir`, once per entry
+/// - `json_schema` -> `--json-schema`
 ///
 /// `ClaudeRunFlags::apply` also writes `--max-turns`/`--max-budget-usd`; it replaces an existing
 /// value instead of emitting a second flag, so the two can be combined with the run flag winning.
@@ -133,6 +148,12 @@ pub struct ClaudeLaunchExtras {
     pub max_budget_usd: Option<f64>,
     pub permission_mode: Option<String>,
     pub fallback_model: Option<String>,
+    pub effort: Option<String>,
+    pub max_thinking_tokens: Option<u32>,
+    pub setting_sources: Option<Vec<String>>,
+    pub continue_session: bool,
+    pub plugin_dirs: Vec<String>,
+    pub json_schema: Option<String>,
 }
 
 /// Set `flag value` in argv, replacing the value when the flag is already present.
@@ -304,14 +325,12 @@ fn parse_events(line: &str) -> Result<(String, Value, Vec<AgentEvent>), DriverHo
     Ok((message_type, value, events))
 }
 
-/// Messages the Agent SDK defines (`sdk.d.ts` of `@anthropic-ai/claude-agent-sdk` 0.3.327,
-/// Claude Code 2.1.327) that RightKit's fail-closed parser refuses as unknown, and that carry
+/// Messages the Agent SDK defines (`sdk.d.ts` of `@anthropic-ai/claude-agent-sdk` 0.3.351,
+/// Claude Code 2.1.351) that RightKit's fail-closed parser refuses as unknown, and that carry
 /// nothing the turn depends on. They are named here one by one so that a message this list does
 /// not name is still refused: fail-closed stays the rule for anything not understood. Applied
 /// only when the host turned on [`host_options::set_ignore_sdk_housekeeping_messages`].
 ///
-/// - `tool_progress`: a heartbeat while a tool runs (elapsed seconds).
-/// - `tool_use_summary`: a one-line summary of tool calls already reported.
 /// - `prompt_suggestion`: a predicted next prompt.
 /// - `active_goal`: the state of Claude Code's own `/goal`, which the host does not use.
 /// - `auth_status`: sign-in progress; a failed sign-in ends the turn through `result`.
@@ -321,8 +340,9 @@ fn parse_events(line: &str) -> Result<(String, Value, Vec<AgentEvent>), DriverHo
 /// - `system/mirror_error`: Claude Code's transcript mirror failed to save a batch.
 fn sdk_message_without_turn_effect(value: &Value, message_type: &str) -> Option<String> {
     match message_type {
-        "tool_progress" | "tool_use_summary" | "prompt_suggestion" | "active_goal"
-        | "auth_status" | "conversation_reset" => Some(message_type.to_string()),
+        "prompt_suggestion" | "active_goal" | "auth_status" | "conversation_reset" => {
+            Some(message_type.to_string())
+        }
         "system" => match value.get("subtype").and_then(Value::as_str) {
             Some(subtype @ ("permission_denied" | "mirror_error")) => {
                 Some(format!("system/{subtype}"))
@@ -377,6 +397,11 @@ fn normalize(
                         init: Some(Box::new(ClaudeSessionInit::from(init))),
                     }
                 }
+                None if notice_of(events).is_some() => NormalizedEventKind::Notice {
+                    notice: notice_of(events).ok_or_else(|| {
+                        invalid(DriverKind::Claude, "system notice carried no body")
+                    })?,
+                },
                 None => {
                     // Hooks, status updates and compaction boundaries are bookkeeping; an
                     // unknown subtype RightKit did not refuse is progress or telemetry.
@@ -404,6 +429,9 @@ fn normalize(
                 tool_name: tool.tool_name,
                 arguments: tool.arguments,
             },
+            None if is_thinking_only(events) => NormalizedEventKind::ThinkingCompleted {
+                text: thinking_of(events),
+            },
             None => NormalizedEventKind::AssistantCompleted {
                 text: events
                     .iter()
@@ -414,6 +442,12 @@ fn normalize(
                     .collect::<Vec<_>>()
                     .join(""),
             },
+        },
+        "control_cancel_request" => match value.get("request_id").and_then(Value::as_str) {
+            Some(request_id) if !request_id.is_empty() => NormalizedEventKind::ApprovalWithdrawn {
+                request_id: request_id.to_string(),
+            },
+            _ => return Ok(None),
         },
         "user" => {
             let result = events.iter().find_map(|event| match event {
@@ -469,11 +503,16 @@ fn normalize(
                 utilization: info.utilization,
                 overage_status: info.overage_status.clone(),
                 error_code: info.error_code.clone(),
+                details: has_newer_fields(info).then(|| Box::new(info.clone())),
             }
         }
         // Replay acknowledgements and permission requests are transport bookkeeping, not
         // session truth (the can_use_tool request is answered by `claude_permission`). Any
         // other top-level type was already refused by the fail-closed parser.
+        "tool_progress" | "tool_use_summary" => match notice_of(events) {
+            Some(notice) => NormalizedEventKind::Notice { notice },
+            None => return Ok(None),
+        },
         _ => return Ok(None),
     };
     Ok(Some(NormalizedEvent {
@@ -489,11 +528,51 @@ fn normalize(
 /// RightKit does not surface and is read from the raw `message_start`. Everything else on the
 /// partial-message stream is presentation-only.
 fn stream_event_kind(value: &Value, events: &[AgentEvent]) -> Option<NormalizedEventKind> {
+    // A subagent's partial stream is not part of the main turn: no text, thinking, arguments
+    // or turn start from it.
+    if value
+        .get("parent_tool_use_id")
+        .is_some_and(Value::is_string)
+    {
+        return None;
+    }
     if let Some(text) = events.iter().find_map(|event| match event {
         AgentEvent::TextDelta { text } => Some(text.clone()),
         _ => None,
     }) {
         return Some(NormalizedEventKind::AssistantDelta { text });
+    }
+    for found in events {
+        match found {
+            AgentEvent::ThinkingDelta { text, .. } => {
+                return Some(NormalizedEventKind::ThinkingDelta { text: text.clone() });
+            }
+            AgentEvent::ToolArgumentsDelta {
+                index,
+                partial_json,
+            } => {
+                return Some(NormalizedEventKind::ToolArgumentsDelta {
+                    index: *index,
+                    call_id: None,
+                    tool_name: None,
+                    partial_json: partial_json.clone(),
+                });
+            }
+            AgentEvent::ContentBlockStart {
+                index,
+                block_type,
+                id,
+                name,
+            } if block_type == "tool_use" => {
+                return Some(NormalizedEventKind::ToolArgumentsDelta {
+                    index: *index,
+                    call_id: id.clone(),
+                    tool_name: name.clone(),
+                    partial_json: String::new(),
+                });
+            }
+            _ => {}
+        }
     }
     let event = value.get("event")?;
     if event.get("type").and_then(Value::as_str) == Some("message_start") {
@@ -509,6 +588,25 @@ fn stream_event_kind(value: &Value, events: &[AgentEvent]) -> Option<NormalizedE
     None
 }
 
+fn has_newer_fields(info: &RateLimitInfo) -> bool {
+    info.overage_resets_at.is_some()
+        || info.overage_disabled_reason.is_some()
+        || info.is_using_overage.is_some()
+        || info.overage_in_use.is_some()
+        || info.overage_enabled.is_some()
+        || info.surpassed_threshold.is_some()
+        || info.limit_scope.is_some()
+        || info.can_user_purchase_credits.is_some()
+        || info.has_chargeable_saved_payment_method.is_some()
+}
+
+fn notice_of(events: &[AgentEvent]) -> Option<SessionNotice> {
+    events.iter().find_map(|event| match event {
+        AgentEvent::Notice(notice) => Some(notice.clone()),
+        _ => None,
+    })
+}
+
 fn result_summary(events: &[AgentEvent]) -> Option<&ResultSummary> {
     events.iter().find_map(|event| match event {
         AgentEvent::ResultDetail(summary) => Some(summary),
@@ -517,26 +615,59 @@ fn result_summary(events: &[AgentEvent]) -> Option<&ResultSummary> {
 }
 
 fn result_kind(summary: &ResultSummary) -> NormalizedEventKind {
+    if summary.interrupted {
+        return NormalizedEventKind::TurnInterrupted;
+    }
     if summary.is_error {
-        return NormalizedEventKind::TurnFailed {
-            message: failure_message(summary),
-        };
+        return turn_failed(summary);
     }
     match summary.subtype.as_str() {
-        "success" | "" => match &summary.usage {
-            Some(usage) => NormalizedEventKind::TurnCompletedWithUsage {
+        "success" | "" => {
+            if summary.usage.is_none() && summary.structured_output.is_none() {
+                return NormalizedEventKind::TurnCompleted;
+            }
+            let usage = summary.usage.unwrap_or_default();
+            NormalizedEventKind::TurnCompletedWithUsage {
                 prompt_tokens: saturating_u32(usage.input),
                 completion_tokens: saturating_u32(usage.output),
                 cache_read_tokens: saturating_u32(usage.cache_read),
                 cache_creation_tokens: saturating_u32(usage.cache_write),
-            },
-            None => NormalizedEventKind::TurnCompleted,
-        },
-        "interrupted" => NormalizedEventKind::TurnInterrupted,
-        _ => NormalizedEventKind::TurnFailed {
-            message: failure_message(summary),
-        },
+                structured_output: summary.structured_output.clone(),
+            }
+        }
+        _ => turn_failed(summary),
     }
+}
+
+fn turn_failed(summary: &ResultSummary) -> NormalizedEventKind {
+    NormalizedEventKind::TurnFailed {
+        message: failure_message(summary),
+        reason: Some(TurnFailureReason {
+            subtype: summary.subtype.clone(),
+            error: summary.assistant_error,
+            terminal_reason: summary.terminal_reason.clone(),
+            stop_reason: summary.stop_reason.clone(),
+            api_error_status: summary.api_error_status,
+        }),
+    }
+}
+
+fn thinking_of(events: &[AgentEvent]) -> String {
+    events
+        .iter()
+        .filter_map(|event| match event {
+            AgentEvent::Thinking { text, .. } => Some(text.as_str()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// An assistant line that carries thinking and neither text nor a tool call.
+fn is_thinking_only(events: &[AgentEvent]) -> bool {
+    !thinking_of(events).is_empty()
+        && !events
+            .iter()
+            .any(|event| matches!(event, AgentEvent::Text { .. } | AgentEvent::ToolUse { .. }))
 }
 
 fn saturating_u32(value: u64) -> u32 {
@@ -615,17 +746,56 @@ pub fn parse_claude_assistant_tool_uses(line: &str) -> Result<Vec<ClaudeToolUse>
     tool_uses_of(&events)
 }
 
-/// `ToolCallStarted` events for the second and later `tool_use` blocks of an assistant line.
-/// [`parse_claude_stream_line`] already yields the first. Sibling keys are derived from the tool
-/// call id because the message `uuid` is shared by every block and would dedupe them away.
-pub(crate) fn claude_extra_tool_use_events(
+/// The events a line implies beyond the one [`parse_claude_stream_line`] yields.
+pub(crate) fn claude_followup_events(
     line: &str,
     source_offset: u64,
 ) -> Result<Vec<NormalizedEvent>, DriverHostError> {
-    Ok(extra_tool_use_events(
-        parse_claude_assistant_tool_uses(line)?,
-        source_offset,
-    ))
+    let (message_type, value, events) = parse_events(line)?;
+    followup_events(&message_type, &value, &events, source_offset)
+}
+
+/// For an assistant line: the second and later tool calls, thinking that shares the line with
+/// text or a tool call, and a main-thread reply error.
+fn followup_events(
+    message_type: &str,
+    value: &Value,
+    events: &[AgentEvent],
+    source_offset: u64,
+) -> Result<Vec<NormalizedEvent>, DriverHostError> {
+    let mut out = extra_tool_use_events(tool_uses_of(events)?, source_offset);
+    if message_type != "assistant" {
+        return Ok(out);
+    }
+    let thinking = thinking_of(events);
+    let thinking = (!thinking.is_empty() && !is_thinking_only(events)).then_some((
+        "thinking",
+        NormalizedEventKind::ThinkingCompleted { text: thinking },
+    ));
+    let error = events.iter().find_map(|event| match event {
+        AgentEvent::AssistantError {
+            error,
+            parent_tool_use_id: None,
+        } => Some((
+            "error",
+            NormalizedEventKind::AssistantError { error: *error },
+        )),
+        _ => None,
+    });
+    let key = stable_event_key(DriverKind::Claude, message_type, value, source_offset);
+    out.extend(
+        thinking
+            .into_iter()
+            .chain(error)
+            .map(|(suffix, kind)| NormalizedEvent {
+                event_key: format!("{key}:{suffix}"),
+                driver: DriverKind::Claude,
+                source_offset,
+                vendor_method: format!("assistant/{suffix}"),
+                kind,
+            }),
+    );
+    Ok(out)
 }
 
 fn extra_tool_use_events(tools: Vec<ClaudeToolUse>, source_offset: u64) -> Vec<NormalizedEvent> {
@@ -666,6 +836,10 @@ pub struct ClaudeSessionInit {
     pub mcp_servers: Vec<ClaudeMcpServerStatus>,
     /// Protocol capabilities the CLI advertises, such as `interrupt_receipt_v1`.
     pub capabilities: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub claude_code_version: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub api_key_source: Option<String>,
 }
 
 impl ClaudeSessionInit {
@@ -692,6 +866,8 @@ impl From<&SessionInit> for ClaudeSessionInit {
                 })
                 .collect(),
             capabilities: init.capabilities.clone(),
+            claude_code_version: init.claude_code_version.clone(),
+            api_key_source: init.api_key_source.clone(),
         }
     }
 }
@@ -712,7 +888,12 @@ pub fn parse_claude_stream_events(
         out.push(event);
     }
     // Parallel tool calls: the first `tool_use` is the line's event; the rest follow here.
-    out.extend(extra_tool_use_events(tool_uses_of(&events)?, source_offset));
+    out.extend(followup_events(
+        &message_type,
+        &value,
+        &events,
+        source_offset,
+    )?);
     let cost = events.iter().find_map(|event| match event {
         AgentEvent::Result {
             cost_usd,
@@ -819,4 +1000,263 @@ pub struct ClaudeModelUsage {
     pub output_tokens: u64,
     pub cache_read_input_tokens: u64,
     pub cache_creation_input_tokens: u64,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn notice_from(line: &str) -> SessionNotice {
+        let event = parse_claude_stream_line(line, 0).unwrap().unwrap();
+        let NormalizedEventKind::Notice { notice } = event.kind else {
+            panic!("expected a notice");
+        };
+        notice
+    }
+
+    #[test]
+    fn retries_and_lost_writes_reach_the_host() {
+        assert_eq!(
+            notice_from(
+                r#"{"type":"system","subtype":"api_retry","attempt":2,"max_retries":10,"retry_delay_ms":1500.5,"error_status":529,"error":"overloaded","session_id":"s1","uuid":"u1"}"#
+            ),
+            SessionNotice::ApiRetry {
+                attempt: Some(2),
+                max_retries: Some(10),
+                retry_delay_ms: Some(1500),
+                error_status: Some(529),
+                error: Some(crate::event::AssistantError::Overloaded),
+            }
+        );
+        assert_eq!(
+            notice_from(
+                r#"{"type":"system","subtype":"session_writes_lost","session_id":"s1","uuid":"u2"}"#
+            ),
+            SessionNotice::SessionWritesLost
+        );
+    }
+
+    #[test]
+    fn model_refusal_names_the_retracted_messages() {
+        let notice = notice_from(
+            r#"{"type":"system","subtype":"model_refusal_fallback","trigger":"refusal","direction":"retry","original_model":"a","fallback_model":"b","api_refusal_category":"cyber","retracted_message_uuids":["m1","m2"],"content":"Retried","session_id":"s1","uuid":"u3"}"#,
+        );
+        let SessionNotice::ModelRefusal {
+            fallback_model,
+            retracted_message_uuids,
+            ..
+        } = notice
+        else {
+            panic!("expected a refusal");
+        };
+        assert_eq!(fallback_model.as_deref(), Some("b"));
+        assert_eq!(retracted_message_uuids, ["m1", "m2"]);
+    }
+
+    #[test]
+    fn progress_messages_reach_the_host() {
+        assert!(matches!(
+            notice_from(
+                r#"{"type":"tool_progress","tool_use_id":"toolu_1","tool_name":"Bash","parent_tool_use_id":null,"elapsed_time_seconds":12.4,"session_id":"s1","uuid":"p1"}"#
+            ),
+            SessionNotice::ToolProgress {
+                elapsed_seconds: Some(12),
+                ..
+            }
+        ));
+        assert!(matches!(
+            notice_from(
+                r#"{"type":"system","subtype":"task_progress","task_id":"t1","tool_use_id":"toolu_1","description":"Read files","usage":{"total_tokens":900,"tool_uses":3,"duration_ms":4000},"last_tool_name":"Read","session_id":"s1","uuid":"p2"}"#
+            ),
+            SessionNotice::TaskProgress { usage, .. } if usage.tool_uses == Some(3)
+        ));
+        assert!(matches!(
+            notice_from(
+                r#"{"type":"system","subtype":"status","status":"compacting","session_id":"s1","uuid":"p3"}"#
+            ),
+            SessionNotice::Status { status: Some(status), .. } if status == "compacting"
+        ));
+        assert!(matches!(
+            notice_from(
+                r#"{"type":"system","subtype":"compact_boundary","compact_metadata":{"trigger":"auto","pre_tokens":150000},"session_id":"s1","uuid":"p4"}"#
+            ),
+            SessionNotice::CompactBoundary {
+                pre_tokens: Some(150_000),
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn newer_rate_limit_fields_reach_the_host() {
+        let line = r#"{"type":"rate_limit_event","rate_limit_info":{"status":"rejected","isUsingOverage":true,"limitScope":"organization"},"session_id":"s1","uuid":"r1"}"#;
+        let event = parse_claude_stream_line(line, 0).unwrap().unwrap();
+        let NormalizedEventKind::RateLimit {
+            details: Some(details),
+            ..
+        } = event.kind
+        else {
+            panic!("expected rate-limit details");
+        };
+        assert_eq!(details.is_using_overage, Some(true));
+        assert_eq!(details.limit_scope.as_deref(), Some("organization"));
+    }
+
+    #[test]
+    fn structured_output_reaches_the_host() {
+        let line = r#"{"type":"result","subtype":"success","is_error":false,"structured_output":{"ok":true},"usage":{"input_tokens":1,"output_tokens":2},"session_id":"s1","uuid":"o1"}"#;
+        let event = parse_claude_stream_line(line, 0).unwrap().unwrap();
+        let NormalizedEventKind::TurnCompletedWithUsage {
+            structured_output, ..
+        } = event.kind
+        else {
+            panic!("expected a completed turn");
+        };
+        assert_eq!(structured_output, Some(serde_json::json!({"ok": true})));
+    }
+
+    #[test]
+    fn exhausted_schema_retries_are_a_named_outcome() {
+        let line = r#"{"type":"result","subtype":"error_max_structured_output_retries","is_error":true,"session_id":"s1","uuid":"o2"}"#;
+        let event = parse_claude_stream_line(line, 0).unwrap().unwrap();
+        let NormalizedEventKind::TurnFailed {
+            reason: Some(reason),
+            ..
+        } = event.kind
+        else {
+            panic!("expected a failed turn");
+        };
+        assert!(reason.structured_output_retries_exhausted());
+    }
+
+    #[test]
+    fn a_launch_carries_the_json_schema() {
+        let extras = rk::ClaudeExtras {
+            json_schema: Some(r#"{"type":"object"}"#.into()),
+            ..rk::ClaudeExtras::default()
+        };
+        let args = rk::build_args_with(&rk::ClaudeOptions::default(), &extras).unwrap();
+        assert!(args
+            .windows(2)
+            .any(|pair| pair == ["--json-schema", r#"{"type":"object"}"#]));
+    }
+
+    #[test]
+    fn aborted_result_is_turn_interrupted() {
+        let line = r#"{"type":"result","subtype":"error_during_execution","is_error":true,"terminal_reason":"aborted_tools","session_id":"s1","uuid":"u1"}"#;
+        let event = parse_claude_stream_line(line, 0).unwrap().unwrap();
+        assert_eq!(event.kind, NormalizedEventKind::TurnInterrupted);
+    }
+
+    #[test]
+    fn session_started_carries_version_and_credential_source() {
+        let line = r#"{"type":"system","subtype":"init","session_id":"s1","claude_code_version":"2.1.351","apiKeySource":"none","uuid":"u1"}"#;
+        let event = parse_claude_stream_line(line, 0).unwrap().unwrap();
+        let NormalizedEventKind::SessionStarted {
+            init: Some(init), ..
+        } = event.kind
+        else {
+            panic!("expected session started");
+        };
+        assert_eq!(init.claude_code_version.as_deref(), Some("2.1.351"));
+        assert_eq!(init.api_key_source.as_deref(), Some("none"));
+    }
+
+    #[test]
+    fn failed_result_carries_a_typed_reason() {
+        let line = r#"{"type":"result","subtype":"success","is_error":true,"terminal_reason":"api_error","api_error_status":401,"uuid":"u1"}"#;
+        let event = parse_claude_stream_line(line, 0).unwrap().unwrap();
+        let NormalizedEventKind::TurnFailed {
+            reason: Some(reason),
+            ..
+        } = event.kind
+        else {
+            panic!("expected a failed turn with a reason");
+        };
+        assert_eq!(reason.terminal_reason.as_deref(), Some("api_error"));
+        assert_eq!(reason.api_error_status, Some(401));
+    }
+
+    #[test]
+    fn assistant_line_yields_thinking_and_reply_error() {
+        let line = r#"{"type":"assistant","error":"rate_limit","uuid":"u1","message":{"content":[{"type":"thinking","thinking":"plan"},{"type":"text","text":"no"}]}}"#;
+        let events = parse_claude_stream_events(line, 0, None).unwrap();
+        let kinds: Vec<_> = events.into_iter().map(|event| event.kind).collect();
+        assert_eq!(
+            kinds,
+            [
+                NormalizedEventKind::AssistantCompleted { text: "no".into() },
+                NormalizedEventKind::ThinkingCompleted {
+                    text: "plan".into()
+                },
+                NormalizedEventKind::AssistantError {
+                    error: crate::event::AssistantError::RateLimit
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn tool_arguments_stream_and_withdrawals_are_normalized() {
+        let start = r#"{"type":"stream_event","uuid":"u1","event":{"type":"content_block_start","index":1,"content_block":{"type":"tool_use","id":"t1","name":"mcp__x__y"}}}"#;
+        assert_eq!(
+            parse_claude_stream_line(start, 0).unwrap().unwrap().kind,
+            NormalizedEventKind::ToolArgumentsDelta {
+                index: Some(1),
+                call_id: Some("t1".into()),
+                tool_name: Some("mcp__x__y".into()),
+                partial_json: String::new()
+            }
+        );
+        let cancel = r#"{"type":"control_cancel_request","request_id":"req_1"}"#;
+        assert_eq!(
+            parse_claude_stream_line(cancel, 0).unwrap().unwrap().kind,
+            NormalizedEventKind::ApprovalWithdrawn {
+                request_id: "req_1".into()
+            }
+        );
+    }
+
+    #[test]
+    fn launch_extras_reach_argv() {
+        let options = ClaudeLaunchOptions {
+            executable: "claude".into(),
+            cwd: ".".into(),
+            mcp_config: "{}".into(),
+            session_id: None,
+            resume_session_id: None,
+            model: None,
+        };
+        let extras = ClaudeLaunchExtras {
+            effort: Some("low".into()),
+            max_thinking_tokens: Some(100),
+            setting_sources: Some(vec!["user".into()]),
+            continue_session: true,
+            plugin_dirs: vec!["/p".into()],
+            ..ClaudeLaunchExtras::default()
+        };
+        let args = options.launch_spec_with(&extras).unwrap().args.join(" ");
+        for flag in [
+            "--effort low",
+            "--max-thinking-tokens 100",
+            "--setting-sources user",
+            "--continue",
+            "--plugin-dir /p",
+        ] {
+            assert!(args.contains(flag), "{flag}");
+        }
+    }
+
+    #[test]
+    fn a_subagent_partial_stream_is_not_the_main_turn() {
+        for event in [
+            r#"{"type":"message_start","message":{"id":"m"}}"#,
+            r#"{"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"x"}}"#,
+        ] {
+            let line = format!(
+                r#"{{"type":"stream_event","parent_tool_use_id":"toolu_a","uuid":"u","event":{event}}}"#
+            );
+            assert!(parse_claude_stream_line(&line, 0).unwrap().is_none());
+        }
+    }
 }

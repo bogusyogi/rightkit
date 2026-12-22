@@ -1,5 +1,51 @@
 # Changelog
 
+## 0.4.0
+
+- The daemon's hook runner serves URL and MCP-tool hooks only. `PostToolUse` and `PostToolUseFailure` command hooks run in the engine, which waits for them (`rightkit-agent-engine-core` 0.3.0). A process a hook leaves in the background no longer holds up the turn.
+- A role run reports its outcome in plain words ("Run finished. Sign-off passed and 2 of 2 reviewers approved.") instead of internal scores; the headless exit code recognises the new and the old wording (bogusyogi/coderight#289).
+- The API document gives the `/cli-providers` routes and `cli-delegation-policy` named schemas with their fields instead of a bare object (bogusyogi/coderight#713).
+- `GET /workspace/recent` lists the folders of stored root sessions, newest activity first (at most 50, only folders that exist and have a trust decision), instead of an empty list (bogusyogi/coderight#641).
+- **Breaking:** the workflow router no longer serves a second copy of its routes under `/v1`; only the unprefixed paths the API document lists remain (bogusyogi/coderight#557).
+- A rewind of files (`files` or `both`) and a redo are refused while another session holds a lease on an overlapping folder (a running turn or a live capability lease); `POST /sessions/{id}/rewind` answers 409 with `code: workspace_lease_held` and `holderSessionId`.
+- Claude Code approval requests carry the CLI's title, description, reason and suggestions on `toolApprovalRequested` (`details`).
+- A withdrawn approval closes its card (resolved as `cancelled`), gets no answer, and refuses a later decision. Every control request is answered at most once; other than `can_use_tool`, an elicitation is declined and the rest get an error.
+- A failed Claude Code turn's `runFailed` states its class in `kind` and the vendor codes in `hint`; live thinking is sent as reasoning `assistantDelta`.
+- `driver/prompt` and `runtime/prompt` take `attachments` (images and PDF) for Claude Code; an over-limit turn is refused whole.
+- New owner-only routes `POST /sessions/{id}/driver/model` and `POST /sessions/{id}/driver/query` (context usage, session cost, models, tool-server status).
+- A headless or TUI run waits 250 ms, then 500 ms, before reopening a dropped event stream (bogusyogi/coderight#71).
+- An external observation with `trusted: false` is refused before it is saved, so it cannot block later intakes.
+- "Keep the engine running" (`keepDaemonResident`) is saved as `[daemon] keep-resident` and read at start, so it survives a restart.
+- The Adapt `status` (`?scope=`, default `global`), `adjudicate-taste` and `insights` routes call Membrane instead of answering `adapt_not_available`; `adjudicate-taste` takes `workspaceRoot` and reads `manifest` and `decisions` only from inside it (bogusyogi/coderight#395).
+- New `host_options::set_membrane_context_delivery_receipt` (off by default): the context pull records a receipt that is marked delivered once the provider accepts the request (bogusyogi/coderight#265).
+- Provider turn evidence lists each pulled item (`membrane-item:<id>@<sourceHash>`) after the envelope digest in `loadedContextIdentities` (bogusyogi/coderight#67).
+- `memory_save` reports the stored scope and tier when the memory backend places the memory (bogusyogi/coderight#218).
+- The daemon hook launcher now writes the event JSON to a command hook's standard input, so a `"stdin": true` hook gets tool arguments too large for the environment.
+- The `memory_recall` driver tool asks the memory engine to scope by the session's repository (`recall_for_repository`); an injected memory backend must implement that method or the tool reports `repository_recall_unsupported`.
+
+- A configured provider route matched by its model name now reads its saved key and model prefix under the route's own id, not the caller's, so the turn no longer goes out without a key (rightkit#2191).
+- A host that retired `features.workflows-enabled` no longer has the 46 unmounted workflow routes in its API document (rightkit#2385).
+- A forked child's first user turn now states the session state the parent told first, git snapshot included, so the shared history is read from the provider cache.
+- New `host_options::set_resumable_interrupted_runs` (off by default): a scheduled run that was executing when the daemon stopped is stored as `interrupted` for the user to resume, not `failed`, and is not retried by itself.
+- A daemon start settles the tool calls a killed process left unfinished as `interrupted_unknown` (now written in the result summary too), without waiting for the chat to be resumed.
+- Requires `rightkit-agent-coding-tools` 0.3.0.
+- Requires `rightkit-agent-config` 0.2.0.
+- Requires `rightkit-agent-daemon` 0.3.0.
+- Requires `rightkit-agent-engine-api-workflows` 0.3.0.
+- Requires `rightkit-agent-engine-core` 0.3.0.
+- Requires `rightkit-agent-engine-protocol` 0.5.0.
+- Requires `rightkit-agent-engine-storage` 0.4.0.
+- Requires `rightkit-agent-engine-tasks` 0.4.0.
+- Requires `rightkit-agent-learning` 0.2.0.
+- Requires `rightkit-agent-orchestration` 0.2.0.
+- Requires `rightkit-agents` 0.4.0.
+- Requires `rightkit-bot-messaging` 0.4.0.
+- Requires `rightkit-github` 0.3.0.
+- Requires `rightkit-hooks` 0.4.0.
+- Requires `rightkit-llm` 0.9.0.
+- Requires `rightkit-memory-client` 0.3.0.
+- Requires `rightkit-scheduler` 0.4.0.
+
 ## 0.3.20
 
 Needs `rightkit-agent-engine-core` 0.2.8 and `rightkit-agent-coding-tools` 0.2.9.

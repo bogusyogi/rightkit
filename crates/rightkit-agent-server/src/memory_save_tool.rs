@@ -5,6 +5,7 @@
 use rightkit_agent_coding_tools::context::ToolContext;
 use rightkit_agent_coding_tools::{Tool, ToolResult};
 use rightkit_memory_client::backend::{path_to_scope, MemoryBackend, MemoryTier};
+use rightkit_memory_client::memory_save_tool::outcome_message;
 use serde_json::Value;
 use std::sync::Arc;
 
@@ -144,7 +145,7 @@ impl Tool for MemorySaveTool {
         let context = request_context.with_cancellation(cancellation);
         let result = self
             .memory
-            .try_put(&context, name, content, scope, MemoryTier::Semantic)
+            .save(&context, name, content, scope, MemoryTier::Semantic)
             .await;
         if let Some(task) = cancel_watcher {
             task.abort();
@@ -153,7 +154,10 @@ impl Tool for MemorySaveTool {
             return ToolResult::error("memory_save cancelled");
         }
         match result {
-            Ok(id) => ToolResult::ok(format!("saved memory {id}")),
+            Ok(saved) => match outcome_message(&saved, name) {
+                Ok(message) => ToolResult::ok(message),
+                Err(message) => ToolResult::error(message),
+            },
             Err(error) => ToolResult::error(format!("memory_save failed: {error}")),
         }
     }

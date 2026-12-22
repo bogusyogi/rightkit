@@ -6,14 +6,18 @@
 //!
 //! Mapping notes (the CLI is narrower than the old resident protocol):
 //!
-//! * `put`, `try_put`, `remember`: `membrane memory push <text>` stores the content bytes
-//!   verbatim. Name, scope, tier and keywords have no CLI equivalent; Pulse scopes and tiers
-//!   the memory itself. Nothing is dropped from the content.
+//! * `put`, `try_put`, `save`: `membrane memory push --name --scope --tier --json --stdin`; the
+//!   id is the one admission assigns. A binary without those flags refuses the push, and a tier
+//!   other than `semantic` is refused before it.
+//! * `remember`: `membrane memory push --stdin` stores the content bytes verbatim, unnamed and
+//!   unscoped; keywords are not sent.
 //! * `remember_consolidated`: no server-side dedupe exists. An exact (trimmed) content match
 //!   in the top search hit returns `Ok(None)`; anything else is pushed. The similarity
 //!   `threshold` is not used, so near-duplicates are kept rather than risk losing a memory.
-//! * `recall_scored`/`search`: `memory search`. The CLI takes no scope list, so `scopes` is
-//!   applied client-side to items that carry a scope; items with no scope or `global` stay.
+//! * `recall_for_repository`: `memory search --repo`; Membrane scopes the search.
+//! * `recall_scored`/`search`: `memory search`. For callers that still pass a scope list,
+//!   `scopes` is applied client-side to items that carry a scope; items with no scope or
+//!   `global` stay.
 //! * `list`: `memory list` (the `scope` argument cannot be forwarded and is ignored).
 //! * `entries`, `get_full`, `activity_json`, `embedder_dim`: no CLI equivalent, explicit error.
 //! * `record_injections`, `log_recall_with_replay`: telemetry only; Pulse records injections
@@ -23,12 +27,12 @@ use crate::backend::contract::{CallContext, MemoryBackend};
 use crate::backend::error::{MemoryBackendError, MemoryBackendErrorKind};
 use crate::backend::types::{
     normalize_scope, BackendBinding, BackendIdentity, FullMemoryRecord, JsonValue, MemoryEntry,
-    MemoryId, MemoryListRow, MemoryTier, Score,
+    MemoryId, MemoryListRow, MemoryTier, SaveOutcome, SavedMemory, Score,
 };
 use crate::membrane::{
     candidates, verify_candidates, ContextPull, LocatorRoots, MembraneBackend, MembraneCli,
-    MembraneError, MembraneOutcome, MemoryItem, Off, PayloadCandidate, PayloadRefusal, Unavailable,
-    VerifiedPayload, OFF_REASON, SIGNED_MANIFEST_FILE,
+    MembraneError, MembraneOutcome, MemoryItem, MemoryPlacement, Off, PayloadCandidate,
+    PayloadRefusal, Unavailable, VerifiedPayload, OFF_REASON, SIGNED_MANIFEST_FILE,
 };
 use async_trait::async_trait;
 use serde_json::Value;
@@ -784,15 +788,69 @@ impl MemoryBackend for MembraneMemoryBackend {
     async fn put(
         &self,
         context: &CallContext,
-        _name: &str,
+        name: &str,
         content: &str,
-        _scope: &str,
-        _tier: MemoryTier,
+        scope: &str,
+        tier: MemoryTier,
     ) -> Result<MemoryId, MemoryBackendError> {
-        let answer = self.push(context, content).await?;
-        Ok(pushed_id(&answer)
-            .or_else(|| (!_name.is_empty()).then(|| _name.to_owned()))
-            .unwrap_or_else(|| "membrane-pushed".to_owned()))
+        Ok(self.save(context, name, content, scope, tier).await?.id)
+    }
+
+    async fn save(
+        &self,
+        context: &CallContext,
+        name: &str,
+        content: &str,
+        scope: &str,
+        tier: MemoryTier,
+    ) -> Result<SavedMemory, MemoryBackendError> {
+        let text = content.to_owned();
+        let (name, scope) = (name.trim().to_owned(), scope.trim().to_owned());
+        let placed = self
+            .handle
+            .call(context, true, move |m| {
+                let placement = MemoryPlacement {
+                    name: (!name.is_empty()).then_some(name.as_str()),
+                    scope: (!scope.is_empty()).then_some(scope.as_str()),
+                    tier: Some(tier),
+                };
+                m.memory_push_placed(&text, &placement)
+            })
+            .await?;
+        let outcome = match placed.status.as_str() {
+            "replayed" => SaveOutcome::AlreadySubmitted,
+            "deduplicated" => SaveOutcome::OlderKept,
+            _ => SaveOutcome::Stored,
+        };
+        Ok(SavedMemory {
+            id: placed.id,
+            outcome,
+        })
+    }
+
+    async fn recall_for_repository(
+        &self,
+        context: &CallContext,
+        query: &str,
+        limit: usize,
+        repository: &Path,
+    ) -> Result<Vec<(MemoryEntry, Score)>, MemoryBackendError> {
+        let (query, repository) = (query.to_owned(), repository.to_path_buf());
+        let found = self
+            .handle
+            .call(context, false, move |m| {
+                m.memory_search(&query, &[], limit, Some(&repository))
+            })
+            .await?;
+        Ok(found
+            .items
+            .iter()
+            .map(|item| {
+                let entry = entry_from_item(item);
+                let score = entry.score;
+                (entry, score)
+            })
+            .collect())
     }
 
     async fn recall_scored(
@@ -973,8 +1031,7 @@ pub fn canonical_repository_scope(path: &Path) -> String {
     }
 }
 
-/// Adapt operations over `membrane adapt ...`. `status`, `adjudicate_taste` and `mine_session`
-/// have no CLI equivalent and return an explicit error.
+/// Adapt operations over `membrane adapt ...`.
 #[derive(Clone)]
 pub struct AdaptClient {
     handle: MembraneHandle,
@@ -983,10 +1040,6 @@ pub struct AdaptClient {
 impl AdaptClient {
     pub fn new(handle: MembraneHandle) -> Self {
         Self { handle }
-    }
-
-    fn unavailable(operation: &str) -> MembraneError {
-        MembraneError::NotAvailable(format!("{operation}: {NOT_AVAILABLE_VIA_CLI}"))
     }
 
     /// `adapt observe` with an `AdaptObservationRequestV1` document.
@@ -999,8 +1052,22 @@ impl AdaptClient {
         self.handle.call_blocking(|m| m.adapt_observe(&request))
     }
 
-    pub fn status(&self, _scope: impl Into<String>) -> Result<Value, MembraneError> {
-        Err(Self::unavailable("adapt status"))
+    /// `adapt status`: live Adapt progress for a scope.
+    pub fn status(&self, scope: impl Into<String>) -> Result<Value, MembraneError> {
+        let scope = scope.into();
+        self.handle.call_blocking(|m| m.adapt_status(&scope))
+    }
+
+    /// `adapt mine-session` over committed session transcripts; report only.
+    pub fn mine_session(
+        &self,
+        session_ids: Vec<String>,
+        scope: impl Into<String>,
+        min_recurrence: u32,
+    ) -> Result<Value, MembraneError> {
+        let scope = scope.into();
+        self.handle
+            .call_blocking(|m| m.adapt_mine_session(&session_ids, &scope, min_recurrence))
     }
 
     pub fn review_taste(
@@ -1023,11 +1090,13 @@ impl AdaptClient {
 
     pub fn adjudicate_taste(
         &self,
-        _manifest: std::path::PathBuf,
-        _decisions: std::path::PathBuf,
-        _validated_at: impl Into<String>,
+        manifest: std::path::PathBuf,
+        decisions: std::path::PathBuf,
+        validated_at: impl Into<String>,
     ) -> Result<Value, MembraneError> {
-        Err(Self::unavailable("adapt adjudicate_taste"))
+        let validated_at = validated_at.into();
+        self.handle
+            .call_blocking(|m| m.adapt_adjudicate_taste(&manifest, &decisions, &validated_at))
     }
 
     pub fn apply_insights(

@@ -274,10 +274,10 @@ pub(crate) async fn prompt_driver(
     Path(session_id): Path<String>,
     headers: HeaderMap,
     Json(body): Json<DriverPromptRequest>,
-) -> Result<Json<Value>, StatusCode> {
+) -> axum::response::Result<Json<Value>> {
     let (lease, _) = authorize_lease(&state, &session_id, &headers).await?;
     if lease.binding_id != body.binding_id {
-        return Err(StatusCode::FORBIDDEN);
+        return Err(StatusCode::FORBIDDEN.into());
     }
     let storage = state
         .storage
@@ -301,13 +301,21 @@ pub(crate) async fn prompt_driver(
         && !turn_ended_alive
         && !(binding.driver_kind == "claude" && binding.status == "starting")
     {
-        return Err(StatusCode::CONFLICT);
+        return Err(StatusCode::CONFLICT.into());
     }
-    let request_id = state
-        .driver_host
-        .send_prompt(&body.binding_id, &body.vendor_session_id, &body.text)
-        .await
-        .map_err(|_| StatusCode::BAD_GATEWAY)?;
+    let request_id = if body.attachments.is_empty() {
+        state
+            .driver_host
+            .send_prompt(&body.binding_id, &body.vendor_session_id, &body.text)
+            .await
+    } else {
+        let content = claude_turn_content(&body.text, &body.attachments)?;
+        state
+            .driver_host
+            .send_content(&body.binding_id, &body.vendor_session_id, &content)
+            .await
+    }
+    .map_err(|_| StatusCode::BAD_GATEWAY)?;
     if let Some(live) = state.get_session(&session_id) {
         let created_at = now_iso();
         let visible_text = body
@@ -814,6 +822,7 @@ pub(crate) fn spawn_driver_event_consumer(
 }
 
 /// Route one Claude `can_use_tool` request through the approval flow and write the answer back.
+/// A request the CLI withdraws gets its card closed and no answer.
 pub(super) async fn answer_can_use_tool_request(
     state: &DaemonState,
     binding_id: &str,
@@ -821,14 +830,94 @@ pub(super) async fn answer_can_use_tool_request(
     id: Value,
     params: &Value,
 ) {
-    let answer =
-        crate::api_sessions::approvals::answer_claude_can_use_tool(state, session_id, params).await;
+    let call_id = crate::api_sessions::approvals::claude_permission_call_id(session_id, params);
+    let request_id = id.as_str().unwrap_or_default().to_string();
+    let mut withdrawn = state
+        .driver_host
+        .bind_approval_call(binding_id, &request_id, &call_id);
+    if *withdrawn.borrow() {
+        return;
+    }
+    let answer = crate::api_sessions::approvals::answer_claude_can_use_tool(
+        state, session_id, &call_id, params,
+    );
+    tokio::pin!(answer);
+    let answer = tokio::select! {
+        biased;
+        // A closed channel means the process was replaced: the request has expired too.
+        _ = async { let _ = withdrawn.wait_for(|gone| *gone).await; } => None,
+        answer = &mut answer => Some(answer),
+    };
+    let Some(answer) = answer else {
+        // The card may not be raised yet, so keep closing it until the wait ends. Dropping its
+        // sender makes the engine resolve the card as cancelled.
+        loop {
+            if let Some(live) = state.get_session(session_id) {
+                close_approval_card(&live.pending_approvals, &call_id);
+            }
+            tokio::select! {
+                _ = &mut answer => return,
+                _ = tokio::time::sleep(Duration::from_millis(20)) => {}
+            }
+        }
+    };
     if let Err(error) = state
         .driver_host
         .respond_server_request(binding_id, id, answer)
         .await
     {
         tracing::warn!(binding_id = %binding_id, error = %error, "can_use_tool answer could not be written");
+    }
+}
+
+fn close_approval_card(
+    pending: &std::sync::Mutex<HashMap<String, tokio::sync::oneshot::Sender<bool>>>,
+    call_id: &str,
+) {
+    lock_recover(pending, "session.pending_approvals").remove(call_id);
+}
+
+#[cfg(test)]
+mod withdrawal_tests {
+    use super::*;
+
+    #[test]
+    fn withdrawal_removes_the_card_without_approving_it() {
+        let (sender, mut receiver) = tokio::sync::oneshot::channel::<bool>();
+        let pending = std::sync::Mutex::new(HashMap::from([("call-1".to_string(), sender)]));
+        close_approval_card(&pending, "call-1");
+        assert!(pending.lock().unwrap().is_empty());
+        assert!(matches!(
+            receiver.try_recv(),
+            Err(tokio::sync::oneshot::error::TryRecvError::Closed)
+        ));
+    }
+
+    #[test]
+    fn a_withdrawal_ends_only_the_wait_for_approval() {
+        let status = |previous| {
+            driver_status_after_event(
+                DriverKind::Claude,
+                previous,
+                &NormalizedEventKind::ApprovalWithdrawn {
+                    request_id: "r1".into(),
+                },
+            )
+        };
+        assert_eq!(status("waiting_for_approval"), "running");
+        assert_eq!(status("interrupted"), "interrupted");
+    }
+
+    #[test]
+    fn typed_reasons_pick_the_failure_class() {
+        use rightkit_agents::{AssistantError, TurnFailureReason};
+        let mut reason = TurnFailureReason {
+            subtype: "error_max_budget_usd".into(),
+            ..TurnFailureReason::default()
+        };
+        assert_eq!(turn_failure_kind(&reason), "budget");
+        reason.error = Some(AssistantError::RateLimit);
+        assert_eq!(turn_failure_kind(&reason), "rate_limited");
     }
 }
 
@@ -902,8 +991,26 @@ pub(crate) fn publish_driver_event_to_session(
                 },
             );
         }
-        NormalizedEventKind::TurnFailed { message } => {
-            publish_driver_failure(state, session_id, message)
+        NormalizedEventKind::TurnFailed { message, reason } => match reason {
+            Some(reason) => publish_run_failed(
+                live,
+                session_id,
+                message,
+                turn_failure_kind(&reason),
+                turn_failure_hint(&reason),
+            ),
+            None => publish_driver_failure(state, session_id, message),
+        },
+        NormalizedEventKind::ThinkingDelta { text } => {
+            live.conduit.emit(|seq| {
+                rightkit_agent_engine_protocol::ProtocolEvent::AssistantDelta {
+                    session_id: session_id.to_string(),
+                    seq,
+                    created_at: now,
+                    text,
+                    is_reasoning: true,
+                }
+            });
         }
         NormalizedEventKind::ToolResult {
             call_id,
@@ -923,8 +1030,18 @@ pub(crate) fn publish_driver_event_to_session(
             }
         }
         // Gateway execution emits the canonical host tool lifecycle.
-        // Vendor tool echoes are retained in the driver inbox only.
-        _ => {}
+        // Vendor tool echoes are retained in the driver inbox only. A withdrawal closes its
+        // card where it is raised, and a reply error is stated on the failed turn.
+        NormalizedEventKind::SessionStarted { .. }
+        | NormalizedEventKind::TurnStarted { .. }
+        | NormalizedEventKind::ThinkingCompleted { .. }
+        | NormalizedEventKind::ToolArgumentsDelta { .. }
+        | NormalizedEventKind::ToolCallStarted { .. }
+        | NormalizedEventKind::ApprovalRequested { .. }
+        | NormalizedEventKind::ApprovalWithdrawn { .. }
+        | NormalizedEventKind::AssistantError { .. }
+        | NormalizedEventKind::Notice { .. }
+        | NormalizedEventKind::GatewayReady => {}
     }
 }
 
@@ -1124,6 +1241,7 @@ pub(crate) fn account_protocol_event(
             utilization,
             overage_status,
             error_code,
+            ..
         } => {
             let who = label(account);
             Some(
@@ -1207,6 +1325,12 @@ pub(crate) fn driver_status_after_event(
         NormalizedEventKind::RateLimit { .. } | NormalizedEventKind::TurnCostReported { .. } => {
             retained_status(previous)
         }
+        NormalizedEventKind::ApprovalWithdrawn { .. } if previous == "waiting_for_approval" => {
+            "running"
+        }
+        NormalizedEventKind::ApprovalWithdrawn { .. }
+        | NormalizedEventKind::AssistantError { .. }
+        | NormalizedEventKind::Notice { .. } => retained_status(previous),
         NormalizedEventKind::TurnFailed { .. } => "failed",
         NormalizedEventKind::TurnInterrupted => "interrupted",
         NormalizedEventKind::TurnCompleted | NormalizedEventKind::TurnCompletedWithUsage { .. } => {
@@ -1236,6 +1360,22 @@ pub(crate) fn publish_driver_failure(state: &DaemonState, session_id: &str, erro
     let Some(live) = state.get_session(session_id) else {
         return;
     };
+    publish_run_failed(
+        &live,
+        session_id,
+        error,
+        "provider_error",
+        "Driver protocol failed closed; inspect the recorded version/schema.".into(),
+    );
+}
+
+fn publish_run_failed(
+    live: &crate::api::LiveSession,
+    session_id: &str,
+    error: String,
+    kind: &str,
+    hint: String,
+) {
     let seq = live.conduit.next_seq();
     live.conduit
         .publish(rightkit_agent_engine_protocol::ProtocolEvent::RunFailed {
@@ -1243,9 +1383,61 @@ pub(crate) fn publish_driver_failure(state: &DaemonState, session_id: &str, erro
             seq,
             created_at: crate::api::now_iso(),
             error,
-            kind: "provider_error".into(),
-            hint: "Driver protocol failed closed; inspect the recorded version/schema.".into(),
+            kind: kind.into(),
+            hint,
         });
+}
+
+/// The `runFailed` class of a turn whose reason Claude Code stated.
+fn turn_failure_kind(reason: &rightkit_agents::TurnFailureReason) -> &'static str {
+    use rightkit_agents::AssistantError;
+    match reason.error {
+        Some(
+            AssistantError::AuthenticationFailed
+            | AssistantError::OauthOrgNotAllowed
+            | AssistantError::AccountOnHold
+            | AssistantError::VerificationRequired
+            | AssistantError::CloudCredentialError,
+        ) => "auth",
+        Some(AssistantError::BillingError) => "budget",
+        Some(AssistantError::RateLimit | AssistantError::Overloaded) => "rate_limited",
+        Some(
+            AssistantError::InvalidRequest
+            | AssistantError::ModelNotFound
+            | AssistantError::MaxOutputTokens,
+        ) => "other",
+        Some(AssistantError::ServerError | AssistantError::Unknown) => "provider_error",
+        None => match (reason.api_error_status, reason.subtype.as_str()) {
+            (Some(401 | 403), _) => "auth",
+            (Some(429 | 529), _) => "rate_limited",
+            (_, "error_max_budget_usd") => "budget",
+            (_, "error_max_turns") => "other",
+            _ => "provider_error",
+        },
+    }
+}
+
+/// The stated reason as text. Every part is a vendor code, never prompt or reply text.
+fn turn_failure_hint(reason: &rightkit_agents::TurnFailureReason) -> String {
+    let mut parts = vec![format!("subtype={}", reason.subtype)];
+    if let Some(error) = reason
+        .error
+        .and_then(|error| serde_json::to_value(error).ok())
+        .as_ref()
+        .and_then(Value::as_str)
+    {
+        parts.push(format!("error={error}"));
+    }
+    if let Some(value) = &reason.terminal_reason {
+        parts.push(format!("terminalReason={value}"));
+    }
+    if let Some(value) = &reason.stop_reason {
+        parts.push(format!("stopReason={value}"));
+    }
+    if let Some(value) = reason.api_error_status {
+        parts.push(format!("apiErrorStatus={value}"));
+    }
+    format!("Claude Code turn failed: {}", parts.join(", "))
 }
 
 pub(crate) fn publish_verification_result(

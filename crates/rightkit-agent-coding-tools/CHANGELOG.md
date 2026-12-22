@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.3.0
+
+- The capability catalog's `apply_patch` description is the tool's own, with its worked example (bogusyogi/coderight#554).
+- Breaking: `cloud_workspace::ExecutionTargetDisclosure` has six new fields (`shell_tools`, `background`, `spend`, `retention`, `deletion`, `credentials`), filled by `disclosure_for` (bogusyogi/coderight#581).
+- With `shell::set_anchor_children_to_parent`, a managed PTY child (an operator terminal) has its process group tied to the host, so it no longer survives a killed daemon (CodeRight cr#500).
+- That tie now covers the terminal's whole session, so jobs an interactive shell put in their own process groups die with the host too (coderight#448). Needs the `rightkit-child-process` release with `tie_session_to_parent`.
+- Requires `rightkit-agent-config` 0.2.0.
+- Requires `rightkit-agent-engine-protocol` 0.5.0.
+- Requires `rightkit-child-process` 0.5.19.
+- Requires `rightkit-llm` 0.9.0.
+- Requires `rightkit-scheduler` 0.4.0.
+
 ## 0.2.9
 
 - `write_file`, `edit_file` and `multi_edit` name their effect receipt in a successful result (`Effect receipt <id>.`). `undo_edit`'s `target_receipt_id` is documented as taken "from a prior write_file/edit_file/multi_edit result", but no result carried it, so a bounded undo could not be asked for.

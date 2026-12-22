@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.0
+
+- Requires `rightkit-agent-engine-storage` 0.4.0.
+- Requires `rightkit-agent-learning` 0.2.0.
+
 ## 0.2.2
 
 - Requires `rightkit-agent-engine-storage` 0.3.0 (dependency requirement raised; no API change here).

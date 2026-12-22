@@ -117,7 +117,7 @@ extra_build = [
 ]
 
 [workspace.rightkit-agents]
-features = "driver_host"
+features = "driver_host,session"
 
 [workspace.rightkit-android]
 features = "models"

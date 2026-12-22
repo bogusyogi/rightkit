@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-daemon"
-version = "0.9.8"
+version = "0.9.9"
 edition = "2021"
 rust-version = "1.98.0"
 description = "One discovery/auth convention for Right Suite local services: service.json, ranking and takeover, current-user-only Unix socket / named pipe, per-app request allowlist."
@@ -23,6 +23,11 @@ subtle = "2.6"
 getrandom = "0.4"
 # LAN service discovery (`lan-discovery`): multicast DNS announce and browse.
 mdns-sd = { version = "0.13", optional = true }
+# `app-client`.
+rightkit-http = { version = "0.4.2", path = "../rightkit-http", default-features = false, features = ["async"], optional = true }
+tokio = { version = "1", features = ["rt", "time"], optional = true }
+futures-util = { version = "0.3", default-features = false, optional = true }
+url = { version = "2", optional = true }
 
 # Peer code-signature check (`peer_signature`, rightkit#1319): Security.framework on macOS,
 # WinVerifyTrust on Windows.
@@ -59,6 +64,10 @@ remote-loopback = []
 # service type. Off by default; it brings in `mdns-sd`, which runs one background thread per
 # announcement.
 lan-discovery = ["dep:mdns-sd"]
+# The desktop app's side of a loopback daemon (`loopback::app_client` and `loopback::session_stream`):
+# an async HTTP client, adopt-or-spawn, the presence lease and the reconnecting session event stream.
+# Off by default: it brings in tokio and `rightkit-http`'s async client.
+app-client = ["remote-loopback", "dep:rightkit-http", "dep:tokio", "dep:futures-util", "dep:url"]
 
 [[bench]]
 name = "budget"

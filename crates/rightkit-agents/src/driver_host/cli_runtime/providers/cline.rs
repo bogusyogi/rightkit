@@ -686,6 +686,7 @@ fn translate_session_update(
         "turnInterrupted" | "turn_interrupted" => NormalizedEventKind::TurnInterrupted,
         "turnFailed" | "turn_failed" => NormalizedEventKind::TurnFailed {
             message: string_field(&update_object, "message"),
+            reason: None,
         },
         "sessionReady" | "session_ready" | "sessionStarted" => {
             NormalizedEventKind::SessionStarted {

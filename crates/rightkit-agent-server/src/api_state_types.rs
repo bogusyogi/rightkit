@@ -371,6 +371,8 @@ impl LiveSession {
 pub struct DriverToolRequest {
     pub call: rightkit_agent_engine_protocol::ToolCall,
     pub permission_only: bool,
+    /// The vendor CLI's wording for a `permission_only` request's card.
+    pub details: Option<rightkit_agent_engine_protocol::ApprovalCardDetails>,
     pub response: tokio::sync::oneshot::Sender<rightkit_agent_coding_tools::ToolResult>,
 }
 

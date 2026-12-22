@@ -28,14 +28,14 @@ pub mod wire;
 
 // ── Most-used re-exports ──────────────────────────────────────────────────────
 pub use approvals::{
-    effect_binding, ApprovalEffects, ApprovalFact, ApprovalFactValue, ElicitationAction,
-    ElicitationRequest, ElicitationRequestEvent, ExecApprovalKind, ExecApprovalRequestEvent,
-    ExecPolicyAmendment, GuardianAssessmentAction, GuardianAssessmentDecisionSource,
-    GuardianAssessmentEvent, GuardianAssessmentOutcome, GuardianAssessmentStatus,
-    GuardianCommandSource, GuardianRiskLevel, GuardianUserAuthorization, NetworkApprovalContext,
-    NetworkApprovalProtocol, NetworkPolicyAmendment, NetworkPolicyRuleAction,
-    PendingApprovalContext, PermissionDecision, PermissionDecisionResult, PermissionGateRequest,
-    PermissionGateResponse, ReviewDecision,
+    effect_binding, ApprovalCardDetails, ApprovalEffects, ApprovalFact, ApprovalFactValue,
+    ElicitationAction, ElicitationRequest, ElicitationRequestEvent, ExecApprovalKind,
+    ExecApprovalRequestEvent, ExecPolicyAmendment, GuardianAssessmentAction,
+    GuardianAssessmentDecisionSource, GuardianAssessmentEvent, GuardianAssessmentOutcome,
+    GuardianAssessmentStatus, GuardianCommandSource, GuardianRiskLevel, GuardianUserAuthorization,
+    NetworkApprovalContext, NetworkApprovalProtocol, NetworkPolicyAmendment,
+    NetworkPolicyRuleAction, PendingApprovalContext, PermissionDecision, PermissionDecisionResult,
+    PermissionGateRequest, PermissionGateResponse, ReviewDecision,
 };
 pub use artifact::{ArtifactApproval, ArtifactRow, ArtifactVerdict};
 pub use effect_settlement::ExternalEffectSettlement;

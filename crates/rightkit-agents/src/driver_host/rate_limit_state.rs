@@ -61,6 +61,7 @@ impl From<&RateLimitSnapshot> for RateLimitInfo {
             utilization: snapshot.utilization,
             overage_status: snapshot.overage_status.clone(),
             error_code: snapshot.error_code.clone(),
+            ..RateLimitInfo::default()
         }
     }
 }
@@ -137,6 +138,7 @@ impl RateLimitState {
             utilization: *utilization,
             overage_status: overage_status.clone(),
             error_code: error_code.clone(),
+            ..RateLimitInfo::default()
         });
         *self = Self::from_rightkit(state);
         true

@@ -222,6 +222,9 @@ pub enum ProtocolEvent {
         /// Absent on events stored before this field existed.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         effects: Option<crate::approvals::ApprovalEffects>,
+        /// The vendor CLI's wording for its own request (Claude Code only).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        details: Option<crate::approvals::ApprovalCardDetails>,
     },
 
     #[serde(rename = "toolApprovalResolved", rename_all = "camelCase")]
@@ -561,6 +564,10 @@ pub enum ProtocolEvent {
         /// the request asked for it; absent when the route has no cache lifetime (A193-2).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         cache_ttl_ms: Option<u64>,
+        /// The provider that answered, as the engine knows it: the host of the live route. Absent
+        /// when the client cannot name it, or the host does not report reply origins.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        provider: Option<String>,
     },
 
     /// A provider response whose cache read fell materially below what the
@@ -1091,3 +1098,31 @@ fn default_worker_outcome() -> String {
 }
 
 mod methods;
+
+#[cfg(test)]
+mod turn_usage_provider_tests {
+    use super::ProtocolEvent;
+
+    #[test]
+    fn turn_usage_names_the_provider_only_when_known() {
+        let mut wire = serde_json::json!({
+            "$kind": "turnUsage", "sessionId": "s", "seq": 1, "createdAt": "t",
+            "inputTokens": 1, "cachedInputTokens": 0, "cacheCreationTokens": 0,
+            "outputTokens": 1, "reasoningTokens": 0, "contextWindow": 10,
+            "contextUsedTokens": 2, "contextUsedPct": 20.0, "cacheHitPct": 0.0,
+            "sessionCacheHitPct": 0.0,
+        });
+        let old: ProtocolEvent =
+            serde_json::from_value(wire.clone()).expect("event without provider");
+        assert!(serde_json::to_value(&old)
+            .expect("json")
+            .get("provider")
+            .is_none());
+        wire["provider"] = "api.example.com".into();
+        let named: ProtocolEvent = serde_json::from_value(wire).expect("event with provider");
+        assert_eq!(
+            serde_json::to_value(&named).expect("json")["provider"],
+            "api.example.com"
+        );
+    }
+}

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.0
+
+- Requires `rightkit-agent-engine-protocol` 0.5.0.
+
 ## 0.3.2
 
 Written, not compiled, not installed, no journey run. Additive; no unit tests (end-to-end journeys only). Prana package AST-2, binding delta C15. Adds dependency `rightkit-agent-task-contract` 0.1.3 (default features). The lock file is not updated: that needs a cargo run.

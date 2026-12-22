@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.0
+
+- Requires `rightkit-agent-engine-core` 0.3.0.
+- Requires `rightkit-agent-engine-protocol` 0.5.0.
+- Requires `rightkit-agent-engine-storage` 0.4.0.
+
 ## 0.2.0 (unpublished)
 
 - The crate is now the facade of the one agent engine: it re-exports `rightkit-agent-engine-core` as `core`,

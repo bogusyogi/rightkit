@@ -173,6 +173,7 @@ fn normalize_notification(
                     .and_then(Value::as_str)
                     .unwrap_or("Codex turn failed")
                     .to_string(),
+                reason: None,
             },
             unknown => {
                 return Err(DriverHostError::UnknownRequiredEvent {
@@ -187,6 +188,7 @@ fn normalize_notification(
                 .and_then(Value::as_str)
                 .unwrap_or("Codex turn failed")
                 .to_string(),
+            reason: None,
         },
         // Account rate-limit windows are surfaced as the same `RateLimit` event Claude emits.
         // A payload without a usable window carries nothing to report and is dropped.
@@ -342,6 +344,7 @@ fn codex_rate_limit_kind(params: &Value) -> Option<NormalizedEventKind> {
         utilization: Some(used / 100.0),
         overage_status: None,
         error_code: None,
+        details: None,
     })
 }
 
@@ -389,6 +392,7 @@ pub fn parse_codex_usage_limit_event(
             utilization: Some(1.0),
             overage_status: None,
             error_code: Some("usage_limit_exceeded".into()),
+            details: None,
         },
     }))
 }

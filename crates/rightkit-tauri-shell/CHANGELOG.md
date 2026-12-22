@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.8.20
+
+- Additive. Feature `daemon-stream` (off by default): `daemon_stream`, the `stream_transport_*` Tauri commands over `rightkit_daemon::loopback::session_stream`, moved from CodeRight; the host passes event and thread names. Needs the `rightkit-daemon` release with feature `app-client`. Not compiled or run.
+- Requires `rightkit-daemon` 0.9.9.
+
 ## 0.8.19
 
 - `image_pixels` (feature `image-pixels`), `AnchorMorph`, `HubController::park_idle`, `webview_data_directory_if_creatable`, `SinkCaller::AnyWebview`. Moved from HeardRight. (bogusyogi/heardright#349)

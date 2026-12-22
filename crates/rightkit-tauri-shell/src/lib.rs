@@ -41,6 +41,8 @@ pub mod content_webview;
 pub mod crash_commands;
 #[cfg(feature = "crash")]
 pub mod crash_hang;
+#[cfg(feature = "daemon-stream")]
+pub mod daemon_stream;
 pub mod devtools;
 #[cfg(feature = "engine")]
 pub mod engine;

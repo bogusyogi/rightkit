@@ -216,6 +216,121 @@ async fn ensure_live(state: &DaemonState, session_id: &str) {
     }
 }
 
+/// Why a restore of files was refused before it touched one: another session may be writing in
+/// the folder (EFX-2, CJ-40).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum LeaseRefusal {
+    /// The sessions holding a lease on an overlapping folder.
+    Held(Vec<String>),
+    /// The leases could not be read, so none can be ruled out.
+    CheckFailed(String),
+}
+
+impl LeaseRefusal {
+    pub(crate) fn code(&self) -> &'static str {
+        match self {
+            Self::Held(_) => "workspace_lease_held",
+            Self::CheckFailed(_) => "lease_check_failed",
+        }
+    }
+
+    pub(crate) fn message(&self) -> String {
+        match self {
+            Self::Held(holders) => format!(
+                "Refused ({}): session {} holds a lease on this folder. No file was changed; retry after it is released.",
+                self.code(),
+                holders.join(", ")
+            ),
+            Self::CheckFailed(error) => format!(
+                "Refused ({}): leases could not be checked ({error}). No file was changed.",
+                self.code()
+            ),
+        }
+    }
+
+    pub(crate) fn body(&self) -> serde_json::Value {
+        let holders: &[String] = match self {
+            Self::Held(holders) => holders,
+            Self::CheckFailed(_) => &[],
+        };
+        serde_json::json!({
+            "code": self.code(),
+            "error": self.code(),
+            "message": self.message(),
+            "holderSessionId": holders.first(),
+            "holderSessionIds": holders,
+        })
+    }
+}
+
+/// True when one folder is the other or lies inside it, on a path-component boundary.
+fn folders_overlap(a: &std::path::Path, b: &std::path::Path) -> bool {
+    let normalized = |path: &std::path::Path| {
+        let path = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+        if cfg!(any(windows, target_os = "macos")) {
+            std::path::PathBuf::from(path.to_string_lossy().to_lowercase())
+        } else {
+            path
+        }
+    };
+    let (a, b) = (normalized(a), normalized(b));
+    a.starts_with(&b) || b.starts_with(&a)
+}
+
+/// The sessions other than `session_id` among `live` (id, workspace root, turn running) whose
+/// running turn is in a folder that overlaps `workspace`.
+fn busy_in_folder<'a>(
+    session_id: &str,
+    workspace: &str,
+    live: impl Iterator<Item = (&'a str, &'a str, bool)>,
+) -> Vec<String> {
+    live.filter(|(id, root, active)| {
+        *active
+            && *id != session_id
+            && folders_overlap(std::path::Path::new(workspace), std::path::Path::new(root))
+    })
+    .map(|(id, _, _)| id.to_string())
+    .collect()
+}
+
+/// Whether another session holds a lease on a folder overlapping the one `session_id` works in.
+/// A session holds one while its turn runs there, or while an unexpired, unrevoked capability
+/// lease of it names such a folder. `None` when nothing does.
+pub(crate) async fn lease_refusal(state: &DaemonState, session_id: &str) -> Option<LeaseRefusal> {
+    ensure_live(state, session_id).await;
+    let workspace = state.get_session(session_id)?.workspace_root.clone();
+    let mut holders = {
+        let sessions = lock_recover(&state.sessions, "sessions");
+        busy_in_folder(
+            session_id,
+            &workspace,
+            sessions.iter().map(|(id, live)| {
+                (
+                    id.as_str(),
+                    live.workspace_root.as_str(),
+                    live.live_turn_handle.is_active(),
+                )
+            }),
+        )
+    };
+    if let Some(storage) = state.storage.as_ref() {
+        let canonical = std::fs::canonicalize(&workspace)
+            .map(|path| path.to_string_lossy().into_owned())
+            .unwrap_or_else(|_| workspace.clone());
+        match storage.lock().await.list_workspace_leases_overlapping(
+            &canonical,
+            session_id,
+            &crate::api_drivers::unix_key(0),
+        ) {
+            Ok(leases) => holders.extend(leases.into_iter().map(|lease| lease.session_id)),
+            Err(error) => return Some(LeaseRefusal::CheckFailed(error.to_string())),
+        }
+    }
+    holders.sort();
+    holders.dedup();
+    (!holders.is_empty()).then_some(LeaseRefusal::Held(holders))
+}
+
 /// Prior user prompts of `session_id`, oldest first.
 pub(crate) async fn rewind_points(
     state: &DaemonState,
@@ -269,6 +384,11 @@ pub(crate) async fn rewind_to_message(
         .ok_or_else(|| format!("session '{session_id}' not found"))?;
     if live.live_turn_handle.is_active() {
         return Err("A turn is running; stop it before rewinding.".to_string());
+    }
+    if mode != RewindMode::Conversation {
+        if let Some(refusal) = lease_refusal(state, session_id).await {
+            return Err(refusal.message());
+        }
     }
     touch_session(&live);
     let mut report = RewindReport {
@@ -401,6 +521,8 @@ pub(crate) enum RedoRefusal {
     TurnSinceUndo,
     /// A turn is running right now.
     TurnRunning,
+    /// Another session holds a lease on an overlapping folder.
+    Lease(LeaseRefusal),
     /// The session or its engine is gone.
     Unavailable(String),
 }
@@ -411,12 +533,14 @@ impl RedoRefusal {
             Self::NothingToRedo => "nothing_to_redo",
             Self::TurnSinceUndo => "turn_since_undo",
             Self::TurnRunning => "turn_running",
+            Self::Lease(refusal) => refusal.code(),
             Self::Unavailable(_) => "redo_unavailable",
         }
     }
 
     pub(crate) fn message(&self) -> String {
         match self {
+            Self::Lease(refusal) => refusal.message(),
             Self::NothingToRedo => "There is no undo to redo.".to_string(),
             Self::TurnSinceUndo => {
                 "A new turn has run since the undo, so it can no longer be redone.".to_string()
@@ -440,6 +564,10 @@ pub(crate) async fn redo_last_undo(
         .ok_or_else(|| RedoRefusal::Unavailable(format!("session '{session_id}' not found")))?;
     if live.live_turn_handle.is_active() {
         return Err(RedoRefusal::TurnRunning);
+    }
+    // A redo writes files too.
+    if let Some(refusal) = lease_refusal(state, session_id).await {
+        return Err(RedoRefusal::Lease(refusal));
     }
     let stash = {
         let mut stashes = lock_recover(redo_stashes(), "redo stashes");
@@ -511,4 +639,27 @@ pub(crate) async fn redo_last_undo(
             ),
         });
     Ok(report)
+}
+
+#[cfg(test)]
+mod lease_tests {
+    use super::*;
+
+    #[test]
+    fn a_running_turn_in_an_overlapping_folder_holds_a_lease() {
+        let live = [
+            ("owner", "/w/repo", true),
+            ("same", "/w/repo", true),
+            ("inside", "/w/repo/sub", true),
+            ("outside", "/w/repo-two", true),
+            ("idle", "/w/repo", false),
+        ];
+        assert_eq!(
+            busy_in_folder("owner", "/w/repo", live.into_iter()),
+            ["same", "inside"]
+        );
+        let refusal = LeaseRefusal::Held(vec!["same".to_string()]);
+        assert_eq!(refusal.body()["code"], "workspace_lease_held");
+        assert_eq!(refusal.body()["holderSessionId"], "same");
+    }
 }

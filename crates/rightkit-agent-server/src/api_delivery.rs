@@ -470,7 +470,7 @@ async fn list_branches_handler(
     if !host.is_runtime_supported() {
         return Err(StatusCode::NOT_IMPLEMENTED);
     }
-    let result = run_git(&workspace_root, &["branch", "--all", "--no-color"]).await;
+    let result = list_git(&workspace_root, &["branch", "--all", "--no-color"]).await;
     Ok(Json(serde_json::to_value(&result).unwrap_or(Value::Null)))
 }
 
@@ -489,7 +489,7 @@ pub(crate) async fn list_worktrees_handler(
     if !host.is_runtime_supported() {
         return Err(StatusCode::NOT_IMPLEMENTED);
     }
-    let result = run_git(&workspace_root, &["worktree", "list", "--porcelain"]).await;
+    let result = list_git(&workspace_root, &["worktree", "list", "--porcelain"]).await;
     Ok(Json(serde_json::to_value(&result).unwrap_or(Value::Null)))
 }
 
@@ -1706,6 +1706,16 @@ async fn run_git<S: AsRef<str>>(workspace_root: &str, args: &[S]) -> CommandReco
     run_local_command("git", &string_args, workspace_root, 60_000).await
 }
 
+/// Lists refs or worktrees the person asked to see. The caller passes fixed arguments that read
+/// only `.git`, so no repository code can run: neither listing has a hook or reads file content
+/// through a filter, and the file monitor is off. The sandbox adds nothing here and costs a
+/// permission rewrite of the whole folder, which Windows can refuse, and it hides linked
+/// worktrees that sit outside the folder.
+async fn list_git(workspace_root: &str, listing: &[&str]) -> CommandRecord {
+    let mut args = vec!["--no-pager", "-c", "core.fsmonitor=false"];
+    args.extend_from_slice(listing);
+    run_local_command_in("git", &args, workspace_root, 60_000, false).await
+}
 async fn run_forge<S: AsRef<str>>(workspace_root: &str, forge: Forge, args: &[S]) -> CommandRecord {
     let string_args: Vec<&str> = args.iter().map(AsRef::as_ref).collect();
     let Some(binary) = forge.cli_binary() else {
@@ -1961,6 +1971,41 @@ mod command_tail_tests {
         assert!(tail.ends_with(b"END"));
         let mut small: &[u8] = b"hello";
         assert_eq!(read_tail(&mut small, 1024).await, b"hello".to_vec());
+    }
+}
+
+#[cfg(test)]
+mod worktree_listing_tests {
+    use super::list_git;
+
+    #[tokio::test]
+    async fn a_worktree_outside_the_folder_is_listed() {
+        let dir = tempfile::tempdir().expect("scratch folder");
+        let repo = dir.path().join("repo");
+        let linked = dir.path().join("linked");
+        std::fs::create_dir(&repo).expect("repo folder");
+        let git = |args: &[&str]| {
+            let done = std::process::Command::new("git")
+                .args(["-c", "user.name=t", "-c", "user.email=t@example.invalid"])
+                .args(args)
+                .current_dir(&repo)
+                .status()
+                .expect("git runs");
+            assert!(done.success(), "git {args:?}");
+        };
+        git(&["init", "--quiet"]);
+        git(&["commit", "--quiet", "--allow-empty", "-m", "first"]);
+        let target = linked.to_string_lossy();
+        git(&["worktree", "add", "--quiet", "-b", "side", &target]);
+
+        let root = repo.to_string_lossy();
+        let listed = list_git(&root, &["worktree", "list", "--porcelain"]).await;
+        assert_eq!(listed.exit_code, Some(0), "{}", listed.stderr_tail);
+        assert!(
+            listed.stdout_tail.contains("branch refs/heads/side"),
+            "{}",
+            listed.stdout_tail
+        );
     }
 }
 

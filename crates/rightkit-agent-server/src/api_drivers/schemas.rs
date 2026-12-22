@@ -106,7 +106,72 @@ pub(crate) fn driver_prompt_request_schema() -> Value {
             "bindingId": {"type": "string", "minLength": 1},
             "vendorSessionId": {"type": "string", "minLength": 1},
             "text": {"type": "string", "minLength": 1},
-            "requestLabel": {"type": ["string", "null"], "minLength": 1}
+            "requestLabel": {"type": ["string", "null"], "minLength": 1},
+            "attachments": {
+                "type": "array",
+                "description": "Images and PDF documents, Claude Code only.",
+                "maxItems": 8,
+                "items": {
+                    "type": "object",
+                    "required": ["type", "data", "mimeType"],
+                    "properties": {
+                        "type": {"type": "string"},
+                        "data": {"type": "string", "contentEncoding": "base64"},
+                        "mimeType": {"type": "string"}
+                    },
+                    "additionalProperties": false
+                }
+            }
+        },
+        "additionalProperties": false
+    })
+}
+
+pub(crate) fn driver_model_request_schema() -> Value {
+    json!({
+        "type": "object",
+        "required": ["bindingId"],
+        "properties": {
+            "bindingId": {"type": "string", "minLength": 1},
+            "model": {"type": ["string", "null"], "minLength": 1}
+        },
+        "additionalProperties": false
+    })
+}
+
+pub(crate) fn driver_model_response_schema() -> Value {
+    json!({
+        "type": "object",
+        "required": ["bindingId", "model"],
+        "properties": {
+            "bindingId": {"type": "string"},
+            "model": {"type": ["string", "null"]}
+        },
+        "additionalProperties": false
+    })
+}
+
+pub(crate) fn driver_query_request_schema() -> Value {
+    json!({
+        "type": "object",
+        "required": ["bindingId", "query"],
+        "properties": {
+            "bindingId": {"type": "string", "minLength": 1},
+            "query": {"type": "string", "enum": ["contextUsage", "sessionCost", "models", "mcpStatus"]},
+            "detail": {"type": ["string", "null"], "enum": ["summary", "full", null]}
+        },
+        "additionalProperties": false
+    })
+}
+
+pub(crate) fn driver_query_response_schema() -> Value {
+    json!({
+        "type": "object",
+        "required": ["bindingId", "query", "answer"],
+        "properties": {
+            "bindingId": {"type": "string"},
+            "query": {"type": "string"},
+            "answer": {}
         },
         "additionalProperties": false
     })

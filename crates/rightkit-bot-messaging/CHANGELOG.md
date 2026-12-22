@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.0
+
+- Requires `rightkit-agent-daemon` 0.3.0.
+- Requires `rightkit-agent-engine-protocol` 0.5.0.
+
 ## 0.3.3
 
 - `daemon::event_seq` returns `ProtocolEvent::seq()` instead of matching every kind. 0.3.2 does not compile with `rightkit-agent-engine-protocol` 0.4.2, which adds `hookError`; this version needs 0.4.2.

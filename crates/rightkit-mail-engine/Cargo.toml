@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-mail-engine"
-version = "0.1.1"
+version = "0.1.2"
 edition = "2021"
 rust-version = "1.98.0"
 description = "Desktop mail engine without its UI toolkit: the database-owning process, its method table and private IPC, sync, outbox, background jobs and the agent service, over a host-supplied identity."
@@ -32,7 +32,7 @@ rightkit-device = { version = "0.5.3", features = ["license-client"], path = "..
 rightkit-fs = { version = "0.5.5", default-features = false, features = ["fs", "app-dirs", "digest", "lock"], path = "../rightkit-fs" }
 rightkit-http = { version = "0.4.2", features = ["gzip", "untrusted", "async"], path = "../rightkit-http" }
 rightkit-license = { version = "0.3.6", features = ["client"], path = "../rightkit-license" }
-rightkit-llm = { version = "0.8.0", path = "../rightkit-llm" }
+rightkit-llm = { version = "0.9.0", path = "../rightkit-llm" }
 rightkit-logs = { version = "0.4.6", features = ["token-hash"], path = "../rightkit-logs" }
 rightkit-roots = { version = "0.3.3", path = "../rightkit-roots" }
 rightkit-sidecar = { version = "0.3.4", path = "../rightkit-sidecar" }

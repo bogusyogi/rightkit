@@ -309,6 +309,18 @@ pub struct ExecutionTargetDisclosure {
     pub capabilities: Vec<String>,
     pub payer: String,
     pub data_location: String,
+    #[serde(default)]
+    pub shell_tools: Vec<String>,
+    #[serde(default)]
+    pub background: String,
+    #[serde(default)]
+    pub spend: String,
+    #[serde(default)]
+    pub retention: String,
+    #[serde(default)]
+    pub deletion: String,
+    #[serde(default)]
+    pub credentials: String,
 }
 
 pub fn disclosure_for(target: ExecutionTarget) -> ExecutionTargetDisclosure {
@@ -323,6 +335,12 @@ pub fn disclosure_for(target: ExecutionTarget) -> ExecutionTargetDisclosure {
             payer: "You, directly, via your configured model provider account".into(),
             data_location:
                 "Stays on this device except for model provider API calls you configured".into(),
+            shell_tools: vec!["File, search and Git tools; no shell, build or test runner".into()],
+            background: "Stops when the app is suspended unless iOS grants background time".into(),
+            spend: "Only your model provider's usage".into(),
+            retention: "Kept on this iPhone until you delete the chat".into(),
+            deletion: "Delete the chat or the workspace in the app".into(),
+            credentials: "Your GitHub login stays in this iPhone's Keychain".into(),
         },
         ExecutionTarget::Cloud => ExecutionTargetDisclosure {
             target,
@@ -337,6 +355,17 @@ pub fn disclosure_for(target: ExecutionTarget) -> ExecutionTargetDisclosure {
             ),
             data_location: "Workspace files and run output live on the connected cloud endpoint"
                 .into(),
+            shell_tools: vec!["Shell, build and test tools available on the cloud host".into()],
+            background: "Keeps running after this iPhone disconnects".into(),
+            spend: format!(
+                "Billed by the cloud host you connected; {} adds no charge",
+                rightkit_agent_config::app_name()
+            ),
+            retention: "Workspace files and run history are kept on the cloud host until you delete the workspace"
+                .into(),
+            deletion: "Delete workspace in Cloud Workspaces removes the checkout and its record".into(),
+            credentials: "Only the cloud access token is kept on this iPhone; GitHub access for cloud work stays on the cloud workspace"
+                .into(),
         },
         ExecutionTarget::Computer => ExecutionTargetDisclosure {
             target,
@@ -348,6 +377,13 @@ pub fn disclosure_for(target: ExecutionTarget) -> ExecutionTargetDisclosure {
             payer: "You — no separate billing beyond the paired machine you already own/rent"
                 .into(),
             data_location: "Workspace files and run output live on the paired machine".into(),
+            shell_tools: vec!["Shell, build and test tools available on that computer".into()],
+            background: "Keeps running while that computer is on".into(),
+            spend: "No charge beyond that computer and your model provider".into(),
+            retention: "Kept on that computer until you delete the session".into(),
+            deletion: "Delete the session from Connected computers".into(),
+            credentials: "Computer credentials stay on that computer; the iPhone keeps only its own device key"
+                .into(),
         },
     }
 }
@@ -369,3 +405,29 @@ pub fn disclosure_for(target: ExecutionTarget) -> ExecutionTargetDisclosure {
 //   cursor — wiring an actual transport onto it is a follow-up once one
 //   exists.
 // ---------------------------------------------------------------------
+
+#[cfg(test)]
+mod disclosure_tests {
+    use super::*;
+
+    #[test]
+    fn every_target_discloses_every_field() {
+        for target in [
+            ExecutionTarget::Local,
+            ExecutionTarget::Cloud,
+            ExecutionTarget::Computer,
+        ] {
+            let disclosure = disclosure_for(target);
+            assert!(!disclosure.shell_tools.is_empty(), "{target:?}");
+            for text in [
+                &disclosure.background,
+                &disclosure.spend,
+                &disclosure.retention,
+                &disclosure.deletion,
+                &disclosure.credentials,
+            ] {
+                assert!(!text.is_empty(), "{target:?}");
+            }
+        }
+    }
+}

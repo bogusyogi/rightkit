@@ -4,6 +4,11 @@
 //! lifecycle and wire normalization; callers persist bindings/events and execute capabilities.
 
 use async_trait::async_trait;
+use rightkit_agent_engine_protocol::ApprovalCardDetails;
+use rightkit_agents::claude::{
+    parse_control_response, parse_unhandled_control_request, unhandled_control_reply,
+    user_content_frame, UserContent,
+};
 use rightkit_agents::driver_host::cli_runtime::{
     CliPrompt, CliProviderAdapter, CliTransport, CreateVendorSession, LoadVendorSession,
     VendorSessionHandle, VendorTurnHandle,
@@ -12,6 +17,7 @@ use rightkit_agents::driver_host::{
     parse_claude_stream_events, ClaudeAccountIdentity, DriverCursor, DriverKind, LaunchSpec,
     NormalizedEvent, NormalizedEventKind,
 };
+use rightkit_agents::{ApprovalDetails, AssistantError, ControlOutcome};
 use rightkit_sandbox::execution::ProcessLaunchAdapter;
 use rightkit_sidecar::{FrameError, Incoming, ReadOptions};
 use serde_json::{json, Value};
@@ -21,13 +27,38 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWriteExt, BufReader};
-use tokio::sync::{mpsc, watch, Mutex};
+use tokio::sync::{mpsc, oneshot, watch, Mutex};
 
 const EVENT_CHANNEL_CAPACITY: usize = 128;
 const VERSION_TIMEOUT: Duration = Duration::from_secs(5);
 const DRIVER_READY_TIMEOUT: Duration = Duration::from_secs(30);
 const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(2);
 const FIRST_REQUEST_ID: u64 = 1;
+/// How long a control request to a running Claude Code process may go unanswered.
+const CONTROL_TIMEOUT: Duration = Duration::from_secs(15);
+
+mod approval_ledger;
+use approval_ledger::ApprovalLedger;
+
+/// Control requests this host sent and awaits, by request id.
+type PendingControls = Arc<std::sync::Mutex<HashMap<String, oneshot::Sender<ControlOutcome>>>>;
+
+fn lock_controls(
+    controls: &PendingControls,
+) -> std::sync::MutexGuard<'_, HashMap<String, oneshot::Sender<ControlOutcome>>> {
+    controls
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// Removes a pending control request however the wait ends.
+struct PendingControl<'a>(&'a PendingControls, &'a str);
+
+impl Drop for PendingControl<'_> {
+    fn drop(&mut self) {
+        lock_controls(self.0).remove(self.1);
+    }
+}
 /// The longest single stdout line a vendor process may emit before it is cut off.
 const MAX_VENDOR_LINE_BYTES: usize = 16 * 1024 * 1024;
 
@@ -49,6 +80,12 @@ pub enum DriverRuntimeError {
     NotReady,
     #[error("operation is unsupported for {0:?}")]
     Unsupported(DriverKind),
+    #[error("the approval request was withdrawn or already answered")]
+    ApprovalClosed,
+    #[error("driver request refused: {0}")]
+    Refused(String),
+    #[error("the driver did not answer in time")]
+    ControlTimeout,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -100,6 +137,7 @@ pub struct DriverHostRuntime {
     next_request_id: Arc<AtomicU64>,
     next_generation: Arc<AtomicU64>,
     process_launch_adapter: Arc<dyn ProcessLaunchAdapter>,
+    approvals: ApprovalLedger,
 }
 
 type StdinHandle = Arc<Mutex<Option<std::pin::Pin<Box<dyn AsyncWrite + Send>>>>>;
@@ -110,6 +148,7 @@ struct ManagedDriver {
     child: Arc<Mutex<Box<dyn rightkit_sandbox::execution::ManagedChild>>>,
     stdin: StdinHandle,
     ready: watch::Receiver<bool>,
+    controls: PendingControls,
     #[cfg(windows)]
     _windows_job: rightkit_agent_coding_tools::sandbox::WindowsJob,
 }
@@ -127,6 +166,7 @@ impl DriverHostRuntime {
             next_request_id: Arc::new(AtomicU64::new(FIRST_REQUEST_ID + 1)),
             next_generation: Arc::new(AtomicU64::new(1)),
             process_launch_adapter: default_process_launch_adapter(),
+            approvals: ApprovalLedger::default(),
         }
     }
 
@@ -215,12 +255,14 @@ impl DriverHostRuntime {
         let (event_tx, event_rx) = mpsc::channel(EVENT_CHANNEL_CAPACITY);
         let (ready_tx, ready_rx) = watch::channel(false);
         let generation = self.next_generation.fetch_add(1, Ordering::Relaxed);
+        let controls = PendingControls::default();
         let managed = Arc::new(ManagedDriver {
             kind,
             generation,
             child: child.clone(),
             stdin: stdin.clone(),
             ready: ready_rx,
+            controls: controls.clone(),
             #[cfg(windows)]
             _windows_job: windows_job,
         });
@@ -235,15 +277,22 @@ impl DriverHostRuntime {
             processes.insert(binding_id.clone(), managed);
         }
 
+        self.approvals.forget_binding(&binding_id);
         spawn_stdout_reader(
             kind,
             stdout,
             cursor.output_offset,
             StdoutReaderHandles {
                 events: event_tx.clone(),
-                stdin: stdin.clone(),
                 child: child.clone(),
                 ready: ready_tx,
+                claude: ClaudeReader {
+                    binding_id: binding_id.clone(),
+                    stdin: stdin.clone(),
+                    approvals: self.approvals.clone(),
+                    controls,
+                    reply_error: None,
+                },
             },
             account,
         );
@@ -301,6 +350,73 @@ impl DriverHostRuntime {
         Ok(request_id)
     }
 
+    /// Send one Claude Code user turn that carries images or documents. The content goes in one
+    /// frame or not at all: a block over the size limit refuses the whole turn.
+    pub async fn send_content(
+        &self,
+        binding_id: &str,
+        vendor_session_id: &str,
+        content: &[UserContent],
+    ) -> Result<u64, DriverRuntimeError> {
+        let process = self.process(binding_id).await?;
+        if process.kind != DriverKind::Claude {
+            return Err(DriverRuntimeError::Unsupported(process.kind));
+        }
+        let frame = user_content_frame(content, None).map_err(DriverRuntimeError::Refused)?;
+        let mut payload: Value = serde_json::from_str(&frame)
+            .map_err(|error| DriverRuntimeError::Write(error.to_string()))?;
+        if !vendor_session_id.is_empty() {
+            payload["session_id"] = Value::String(vendor_session_id.to_string());
+        }
+        let request_id = self.next_request_id.fetch_add(1, Ordering::Relaxed);
+        write_json(&process.stdin, &payload).await?;
+        Ok(request_id)
+    }
+
+    /// Tie a permission request to its approval card; the receiver turns `true` on withdrawal.
+    pub(crate) fn bind_approval_call(
+        &self,
+        binding_id: &str,
+        request_id: &str,
+        call_id: &str,
+    ) -> watch::Receiver<bool> {
+        self.approvals.bind_call(binding_id, request_id, call_id)
+    }
+
+    /// Run a user's approval decision unless the CLI withdrew that card.
+    pub(crate) fn unless_call_withdrawn<T>(
+        &self,
+        call_id: &str,
+        decide: impl FnOnce() -> T,
+    ) -> Option<T> {
+        self.approvals.unless_withdrawn(call_id, decide)
+    }
+
+    /// Send a control request to a running Claude Code process and wait for its answer.
+    pub async fn control_request(
+        &self,
+        binding_id: &str,
+        request_id: &str,
+        frame: &str,
+    ) -> Result<Value, DriverRuntimeError> {
+        let process = self.process(binding_id).await?;
+        if process.kind != DriverKind::Claude {
+            return Err(DriverRuntimeError::Unsupported(process.kind));
+        }
+        let payload: Value = serde_json::from_str(frame.trim_end())
+            .map_err(|error| DriverRuntimeError::Write(error.to_string()))?;
+        let (sender, receiver) = oneshot::channel();
+        lock_controls(&process.controls).insert(request_id.to_string(), sender);
+        let _pending = PendingControl(&process.controls, request_id);
+        write_json(&process.stdin, &payload).await?;
+        match tokio::time::timeout(CONTROL_TIMEOUT, receiver).await {
+            Ok(Ok(ControlOutcome::Success { payload })) => Ok(payload),
+            Ok(Ok(ControlOutcome::Error { message })) => Err(DriverRuntimeError::Refused(message)),
+            Ok(Err(_)) => Err(DriverRuntimeError::NotRunning(binding_id.into())),
+            Err(_) => Err(DriverRuntimeError::ControlTimeout),
+        }
+    }
+
     /// Answer a vendor permission request after the host has made the approval decision.
     pub async fn respond_server_request(
         &self,
@@ -335,8 +451,13 @@ impl DriverHostRuntime {
                     "Claude control response needs a string request id".into(),
                 ));
             }
-            return write_json(
-                &process.stdin,
+            // Claimed under the stdin lock: a request withdrawn or answered gets nothing.
+            let mut stdin = process.stdin.lock().await;
+            if !self.approvals.claim_answer(binding_id, request_id) {
+                return Err(DriverRuntimeError::ApprovalClosed);
+            }
+            return write_frame(
+                &mut stdin,
                 &rightkit_agents::driver_host::claude_permission_response_frame(
                     request_id, &decision,
                 ),
@@ -468,6 +589,45 @@ pub struct DaemonCliDriverBridge {
     /// Where a copy of every driver event goes so the chat's own event stream gets it
     /// (`ensure_runtime_session_events`). Unset until the first agent runtime is opened.
     session_events: Arc<std::sync::OnceLock<SessionEventTap>>,
+    staged: StagedTurns,
+}
+
+/// `binding id -> (stage number, prompt text, content blocks)` awaiting that prompt's write.
+type StagedTurns = Arc<std::sync::Mutex<HashMap<String, (u64, String, Vec<UserContent>)>>>;
+
+fn lock_staged(
+    staged: &StagedTurns,
+) -> std::sync::MutexGuard<'_, HashMap<String, (u64, String, Vec<UserContent>)>> {
+    staged
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// One staged turn; dropping it discards the content if no prompt took it.
+pub(crate) struct StagedTurn {
+    staged: StagedTurns,
+    binding_id: String,
+    number: u64,
+}
+
+impl StagedTurn {
+    pub(crate) fn taken(&self) -> bool {
+        lock_staged(&self.staged)
+            .get(&self.binding_id)
+            .is_none_or(|(number, ..)| *number != self.number)
+    }
+}
+
+impl Drop for StagedTurn {
+    fn drop(&mut self) {
+        let mut staged = lock_staged(&self.staged);
+        if staged
+            .get(&self.binding_id)
+            .is_some_and(|(number, ..)| *number == self.number)
+        {
+            staged.remove(&self.binding_id);
+        }
+    }
 }
 
 /// `(binding id, event)` pairs on their way to the chat the binding belongs to.
@@ -492,7 +652,40 @@ impl DaemonCliDriverBridge {
             registry,
             generic: Arc::new(Mutex::new(HashMap::new())),
             session_events: Arc::new(std::sync::OnceLock::new()),
+            staged: StagedTurns::default(),
         }
+    }
+
+    /// Hold the content blocks of the next prompt with this text on a Claude Code binding.
+    /// `None` while another turn's blocks are still held.
+    pub(crate) fn stage_content(
+        &self,
+        binding_id: &str,
+        text: &str,
+        content: Vec<UserContent>,
+    ) -> Option<StagedTurn> {
+        let number = self.runtime.next_request_id.fetch_add(1, Ordering::Relaxed);
+        let mut staged = lock_staged(&self.staged);
+        if staged.contains_key(binding_id) {
+            return None;
+        }
+        staged.insert(binding_id.to_string(), (number, text.to_string(), content));
+        Some(StagedTurn {
+            staged: self.staged.clone(),
+            binding_id: binding_id.to_string(),
+            number,
+        })
+    }
+
+    fn take_staged(&self, binding_id: &str, text: &str) -> Option<Vec<UserContent>> {
+        let mut staged = lock_staged(&self.staged);
+        if staged
+            .get(binding_id)
+            .is_none_or(|(_, staged_text, _)| staged_text != text)
+        {
+            return None;
+        }
+        staged.remove(binding_id).map(|(.., content)| content)
     }
 
     pub(crate) fn session_events(&self) -> &std::sync::OnceLock<SessionEventTap> {
@@ -740,7 +933,10 @@ impl rightkit_agents::driver_host::cli_runtime::CliDriverHostBridge for DaemonCl
                                 driver: failure_driver,
                                 source_offset: 0,
                                 vendor_method: "bridge/protocol-error".to_string(),
-                                kind: NormalizedEventKind::TurnFailed { message },
+                                kind: NormalizedEventKind::TurnFailed {
+                                    message,
+                                    reason: None,
+                                },
                             })
                             .await;
                         break;
@@ -754,6 +950,7 @@ impl rightkit_agents::driver_host::cli_runtime::CliDriverHostBridge for DaemonCl
                                 vendor_method: "bridge/process-exit".to_string(),
                                 kind: NormalizedEventKind::TurnFailed {
                                     message: format!("vendor process exited with {:?}", code),
+                                    reason: None,
                                 },
                             })
                             .await;
@@ -784,6 +981,14 @@ impl rightkit_agents::driver_host::cli_runtime::CliDriverHostBridge for DaemonCl
     ) -> Result<(), rightkit_agents::driver_host::cli_runtime::BridgeError> {
         if self.generic.lock().await.contains_key(binding_id) {
             return self.prompt_generic(binding_id, text).await;
+        }
+        if let Some(content) = self.take_staged(binding_id, text) {
+            return self
+                .runtime
+                .send_content(binding_id, vendor_session_id, &content)
+                .await
+                .map(|_| ())
+                .map_err(driver_bridge_error);
         }
         self.runtime
             .send_prompt(binding_id, vendor_session_id, text)
@@ -914,7 +1119,10 @@ fn generic_failure_event(message: String) -> NormalizedEvent {
         driver: DriverKind::Claude,
         source_offset: 0,
         vendor_method: "generic-supervisor".to_string(),
-        kind: NormalizedEventKind::TurnFailed { message },
+        kind: NormalizedEventKind::TurnFailed {
+            message,
+            reason: None,
+        },
     }
 }
 
@@ -1012,7 +1220,13 @@ async fn wait_ready(ready: &watch::Receiver<bool>) -> Result<(), DriverRuntimeEr
 }
 
 async fn write_json(stdin: &StdinHandle, value: &Value) -> Result<(), DriverRuntimeError> {
-    let mut guard = stdin.lock().await;
+    write_frame(&mut *stdin.lock().await, value).await
+}
+
+async fn write_frame(
+    guard: &mut Option<std::pin::Pin<Box<dyn AsyncWrite + Send>>>,
+    value: &Value,
+) -> Result<(), DriverRuntimeError> {
     let writer = guard.as_mut().ok_or(DriverRuntimeError::StdinClosed)?;
     let bytes = rightkit_sidecar::encode_json_line(value, rightkit_sidecar::UNCAPPED)
         .map_err(|error| DriverRuntimeError::Write(error.to_string()))?;
@@ -1028,30 +1242,145 @@ async fn write_json(stdin: &StdinHandle, value: &Value) -> Result<(), DriverRunt
 
 /// `(request_id, subtype)` of a `control_request` from Claude Code that is not a permission
 /// prompt (those are handled as server requests). `None` for every other line.
-fn unsupported_claude_control_request(line: &str) -> Option<(String, String)> {
-    let value: Value = serde_json::from_str(line).ok()?;
-    if value.get("type").and_then(Value::as_str) != Some("control_request") {
-        return None;
-    }
-    let subtype = value
-        .get("request")
-        .and_then(|request| request.get("subtype"))
-        .and_then(Value::as_str)
-        .unwrap_or("");
-    if subtype == "can_use_tool" {
-        return None;
-    }
-    let request_id = value.get("request_id").and_then(Value::as_str)?;
-    Some((request_id.to_string(), subtype.to_string()))
-}
-
-/// The channels and handles the stdout reader drives: where it sends driver events, the child's
-/// stdin it answers on, the child it cancels on a protocol error, and the readiness signal.
+/// The channels and handles the stdout reader drives: where it sends driver events, the child it
+/// cancels on a protocol error, the readiness signal, and what Claude Code lines need.
 struct StdoutReaderHandles {
     events: mpsc::Sender<DriverRuntimeEvent>,
-    stdin: StdinHandle,
     child: Arc<Mutex<Box<dyn rightkit_sandbox::execution::ManagedChild>>>,
     ready: watch::Sender<bool>,
+    claude: ClaudeReader,
+}
+
+/// What reading one Claude Code process carries from line to line.
+struct ClaudeReader {
+    binding_id: String,
+    stdin: StdinHandle,
+    approvals: ApprovalLedger,
+    controls: PendingControls,
+    /// The last reply error, stated on the turn that then fails.
+    reply_error: Option<AssistantError>,
+}
+
+fn card_details(details: ApprovalDetails) -> Option<ApprovalCardDetails> {
+    if details.is_empty() {
+        return None;
+    }
+    Some(ApprovalCardDetails {
+        title: details.title,
+        display_name: details.display_name,
+        description: details.description,
+        reason: details.decision_reason,
+        suggestions: details.permission_suggestions,
+        default_to_no: details.default_to_no,
+    })
+}
+
+impl ClaudeReader {
+    /// The driver events one stdout line implies, answering on the way what must be answered.
+    async fn line(
+        &mut self,
+        line: &str,
+        offset: u64,
+        account: Option<&ClaudeAccountIdentity>,
+        ready: &watch::Sender<bool>,
+    ) -> Result<Vec<DriverRuntimeEvent>, String> {
+        // #336: a CLI permission prompt is surfaced as a server request so the daemon can route
+        // it through the approval flow; the answer goes back via `respond_server_request`.
+        if let Some(request) = rightkit_agents::driver_host::parse_claude_can_use_tool(line)
+            .map_err(|error| error.to_string())?
+        {
+            if !self
+                .approvals
+                .register(&self.binding_id, &request.request_id)
+            {
+                return Ok(Vec::new());
+            }
+            return Ok(vec![DriverRuntimeEvent::ServerRequest {
+                id: Value::String(request.request_id.clone()),
+                method: "can_use_tool".into(),
+                params: json!({
+                    "request_id": request.request_id,
+                    "tool_name": request.tool_name,
+                    "input": request.input,
+                    "tool_use_id": request.tool_use_id,
+                    "agent_id": request.agent_id,
+                    "blocked_path": request.blocked_path,
+                    "details": card_details(request.details),
+                }),
+            }]);
+        }
+        if line.contains("\"control_") {
+            let value: Value = serde_json::from_str(line).map_err(|error| error.to_string())?;
+            // Claude Code waits for an answer to every request it sends. One this driver does
+            // not implement gets one answer that approves nothing.
+            if let Some((request_id, subtype)) = parse_unhandled_control_request(&value) {
+                if self.approvals.claim_answer(&self.binding_id, &request_id) {
+                    let answer: Value =
+                        serde_json::from_str(&unhandled_control_reply(&request_id, &subtype))
+                            .map_err(|error| error.to_string())?;
+                    write_json(&self.stdin, &answer)
+                        .await
+                        .map_err(|error| error.to_string())?;
+                }
+                return Ok(Vec::new());
+            }
+            if let Some(response) = parse_control_response(&value) {
+                let waiting = lock_controls(&self.controls).remove(&response.request_id);
+                if let Some(waiting) = waiting {
+                    let _ = waiting.send(response.outcome);
+                    return Ok(Vec::new());
+                }
+            }
+        }
+        let batch =
+            parse_claude_stream_events(line, offset, account).map_err(|error| error.to_string())?;
+        Ok(batch
+            .into_iter()
+            .map(|mut event| {
+                self.observe(&mut event.kind);
+                if matches!(
+                    event.kind,
+                    NormalizedEventKind::GatewayReady | NormalizedEventKind::SessionStarted { .. }
+                ) {
+                    let _ = ready.send(true);
+                }
+                DriverRuntimeEvent::Normalized(event)
+            })
+            .collect())
+    }
+
+    fn observe(&mut self, kind: &mut NormalizedEventKind) {
+        match kind {
+            // Marked here, in wire order, before the consumer sees it.
+            NormalizedEventKind::ApprovalWithdrawn { request_id } => {
+                self.approvals.withdraw(&self.binding_id, request_id)
+            }
+            NormalizedEventKind::AssistantError { error } => self.reply_error = Some(*error),
+            NormalizedEventKind::TurnFailed { reason, .. } => {
+                let error = self.reply_error.take();
+                if let Some(reason) = reason {
+                    reason.error = reason.error.or(error);
+                }
+            }
+            NormalizedEventKind::TurnCompleted
+            | NormalizedEventKind::TurnCompletedWithUsage { .. }
+            | NormalizedEventKind::TurnInterrupted => self.reply_error = None,
+            NormalizedEventKind::SessionStarted { .. }
+            | NormalizedEventKind::TurnStarted { .. }
+            | NormalizedEventKind::AssistantDelta { .. }
+            | NormalizedEventKind::AssistantCompleted { .. }
+            | NormalizedEventKind::ThinkingDelta { .. }
+            | NormalizedEventKind::ThinkingCompleted { .. }
+            | NormalizedEventKind::ToolArgumentsDelta { .. }
+            | NormalizedEventKind::ToolCallStarted { .. }
+            | NormalizedEventKind::ToolResult { .. }
+            | NormalizedEventKind::ApprovalRequested { .. }
+            | NormalizedEventKind::GatewayReady
+            | NormalizedEventKind::RateLimit { .. }
+            | NormalizedEventKind::Notice { .. }
+            | NormalizedEventKind::TurnCostReported { .. } => {}
+        }
+    }
 }
 
 fn spawn_stdout_reader(
@@ -1063,9 +1392,9 @@ fn spawn_stdout_reader(
 ) {
     let StdoutReaderHandles {
         events,
-        stdin,
         child,
         ready,
+        mut claude,
     } = handles;
     tokio::spawn(async move {
         let mut reader = BufReader::new(stdout);
@@ -1146,62 +1475,14 @@ fn spawn_stdout_reader(
                         })
                         .map_err(|error| error.to_string())
                 }
-                // #336: a CLI permission prompt is surfaced as a server request so the daemon can
-                // route it through the approval flow; the answer goes back via
-                // `respond_server_request` as a `control_response`.
-                DriverKind::Claude => match rightkit_agents::driver_host::parse_claude_can_use_tool(&line) {
-                    Err(error) => Err(error.to_string()),
-                    Ok(Some(request)) => Ok(Some(DriverRuntimeEvent::ServerRequest {
-                        id: Value::String(request.request_id),
-                        method: "can_use_tool".into(),
-                        params: json!({
-                            "tool_name": request.tool_name,
-                            "input": request.input,
-                            "tool_use_id": request.tool_use_id,
-                            "agent_id": request.agent_id,
-                            "blocked_path": request.blocked_path,
-                        }),
-                    })),
-                    Ok(None) if unsupported_claude_control_request(&line).is_some() => {
-                        // Claude Code waits for an answer to every request it sends. One this
-                        // driver does not implement gets the protocol's error answer, so the
-                        // session goes on and nothing waits for ever.
-                        let (request_id, subtype) =
-                            unsupported_claude_control_request(&line).unwrap_or_default();
-                        let answer = json!({
-                            "type": "control_response",
-                            "response": {
-                                "subtype": "error",
-                                "request_id": request_id,
-                                "error": format!("{} does not support the '{subtype}' request", crate::host_identity::app())
-                            }
-                        });
-                        match write_json(&stdin, &answer).await {
-                            Ok(()) => Ok(None),
-                            Err(error) => Err(error.to_string()),
-                        }
-                    }
-                    Ok(None) => parse_claude_stream_events(&line, offset, account.as_ref())
-                    .map(|batch| {
-                        let mut batch = batch
-                            .into_iter()
-                            .map(|event| {
-                                if matches!(
-                                    event.kind,
-                                    rightkit_agents::driver_host::NormalizedEventKind::GatewayReady
-                                        | rightkit_agents::driver_host::NormalizedEventKind::SessionStarted { .. }
-                                ) {
-                                    let _ = ready.send(true);
-                                }
-                                DriverRuntimeEvent::Normalized(event)
-                            })
-                            .collect::<Vec<_>>();
+                DriverKind::Claude => claude
+                    .line(&line, offset, account.as_ref(), &ready)
+                    .await
+                    .map(|mut batch| {
                         let last = batch.pop();
                         leading = batch;
                         last
-                    })
-                    .map_err(|error| error.to_string()),
-                },
+                    }),
             };
             if parsed.is_ok() {
                 let mut closed = false;

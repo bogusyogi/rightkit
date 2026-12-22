@@ -1111,7 +1111,7 @@ fn enabled_plugin_manifests(
 /// Drift-guarded by metadata_table_matches_constructed_tools.
 /// (name, description, read_only)
 pub(crate) const BUILTIN_CAPABILITY_META: &[(&str, &str, bool)] = &[
-    ("apply_patch", "Apply a custom patch to files. Format: lines starting with '*** ' set the target file, '--- ' remove a line, '+++ ' add a line, and bare lines are context that must match.", false),
+    ("apply_patch", crate::apply_patch::APPLY_PATCH_DESCRIPTION, false),
     ("artifact_create", "Create a new first-class artifact (independent of the transcript) with an initial content version. Returns the artifact's id, which artifact_read/artifact_update/artifact_delete take.", false),
     ("artifact_delete", "Delete an artifact by id. Moves it to a workspace-local trash directory rather than removing it outright, mirroring FileService's file-delete trash convention.", false),
     ("artifact_list", "List artifacts in the current workspace, optionally filtered by session_id or kind.", true),
@@ -1353,5 +1353,18 @@ pub fn default_tool_render_classes() -> Vec<(String, crate::registry::ToolRender
 impl Default for ToolRegistry {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+#[cfg(test)]
+mod apply_patch_catalog_tests {
+    #[test]
+    fn the_catalog_carries_the_apply_patch_description_with_its_example() {
+        let row = super::BUILTIN_CAPABILITY_META
+            .iter()
+            .find(|(name, _, _)| *name == "apply_patch")
+            .expect("apply_patch row");
+        assert_eq!(row.1, crate::apply_patch::APPLY_PATCH_DESCRIPTION);
+        assert!(row.1.contains("Example:\n*** src/greet.py"));
     }
 }

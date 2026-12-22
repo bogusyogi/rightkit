@@ -2986,7 +2986,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-child-process"
-version = "0.5.18"
+version = "0.5.19"
 dependencies = [
  "libc",
  "windows 0.62.2",
@@ -2995,7 +2995,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-control"
-version = "0.6.12"
+version = "0.6.13"
 dependencies = [
  "libc",
  "ring",
@@ -3022,7 +3022,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-daemon"
-version = "0.9.8"
+version = "0.9.9"
 dependencies = [
  "core-foundation",
  "getrandom 0.4.3",

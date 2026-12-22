@@ -678,7 +678,7 @@ impl Storage {
             last_event_key: row.get(9)?,
             last_event_cursor: row.get(10)?,
             host_agent_id: row.get(11)?,
-            parent_agent_id: row.get(12)?,
+            parent_agent_id: row.get::<_, Option<String>>(12)?.unwrap_or_default(),
             provider_id: row.get(13)?,
             transport_kind: row.get(14)?,
             account_profile_id: row.get(15)?,

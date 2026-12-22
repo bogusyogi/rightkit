@@ -1,8 +1,10 @@
+use super::file_drop;
 use super::input::{
     key_char, keys_settled, mouse_settled, pace_ms, pointer_button, pointer_flags, pointer_phase,
     Button, KeyEv, Mouse, MouseEv,
 };
 use super::native;
+use super::position::{self, Area, PositionWindow};
 use super::probe::{self, MAX_WAIT_MS, SECRET_SELECTORS};
 use super::viewport::{self, PlacementGate, ViewportCfg, ViewportWindow};
 use rightkit_automation::json::base64_encode;
@@ -11,7 +13,7 @@ use rightkit_daemon::ServiceError;
 use serde_json::{json, Map, Value};
 use std::sync::Arc;
 use std::time::Duration;
-use tauri::{Runtime, WebviewWindow};
+use tauri::{Manager, Runtime, WebviewWindow};
 
 #[derive(Clone)]
 pub struct ViewportCtx {
@@ -66,6 +68,102 @@ impl<R: Runtime> ViewportWindow for NativeWindow<'_, R> {
         {
             Ok(false)
         }
+    }
+}
+
+impl<R: Runtime> PositionWindow for NativeWindow<'_, R> {
+    fn blocked(&self) -> Result<Option<&'static str>, String> {
+        let win = self.0;
+        Ok(if win.is_fullscreen().map_err(|e| e.to_string())? {
+            Some("fullscreen")
+        } else if win.is_maximized().map_err(|e| e.to_string())? {
+            Some("maximised")
+        } else if win.is_minimized().map_err(|e| e.to_string())? {
+            Some("minimised")
+        } else {
+            None
+        })
+    }
+    fn monitors(&self) -> Result<Vec<Area>, String> {
+        let monitors = self.0.available_monitors().map_err(|e| e.to_string())?;
+        Ok(monitors
+            .iter()
+            .map(|m| {
+                let (scale, area) = (m.scale_factor(), m.work_area());
+                Area {
+                    x: f64::from(area.position.x) / scale,
+                    y: f64::from(area.position.y) / scale,
+                    width: f64::from(area.size.width) / scale,
+                    height: f64::from(area.size.height) / scale,
+                    scale,
+                }
+            })
+            .collect())
+    }
+    fn width(&self) -> Result<f64, String> {
+        let scale = self.0.scale_factor().map_err(|e| e.to_string())?;
+        let size = self.0.outer_size().map_err(|e| e.to_string())?;
+        Ok(f64::from(size.width) / scale)
+    }
+    fn apply(&self, x: f64, y: f64, scale: f64) -> Result<(), String> {
+        // Windows places in physical pixels of the target monitor; elsewhere the window system
+        // takes logical points, and a physical value would be scaled by the monitor being left.
+        #[cfg(windows)]
+        let to = tauri::Position::Physical(tauri::PhysicalPosition::new(
+            (x * scale).round() as i32,
+            (y * scale).round() as i32,
+        ));
+        #[cfg(not(windows))]
+        let to = {
+            let _ = scale;
+            tauri::Position::Logical(tauri::LogicalPosition::new(x, y))
+        };
+        self.0.set_position(to).map_err(|e| e.to_string())
+    }
+    fn read(&self) -> Result<(f64, f64), String> {
+        let scale = self.0.scale_factor().map_err(|e| e.to_string())?;
+        let at = self.0.outer_position().map_err(|e| e.to_string())?;
+        Ok((f64::from(at.x) / scale, f64::from(at.y) / scale))
+    }
+}
+
+/// CDP puts a drop straight into the page. A window whose drops go to Tauri's own handler would
+/// never see one that way, so only a window declared with `dragDropEnabled: false` takes it.
+fn drop_order<R: Runtime>(
+    win: &WebviewWindow<R>,
+    params: &Value,
+    label: &str,
+) -> Result<Out, Box<ServiceError>> {
+    let path = file_drop::dropped_file(params).map_err(bad)?;
+    let dom_drops = win
+        .config()
+        .app
+        .windows
+        .iter()
+        .any(|w| w.label == label && !w.drag_drop_enabled);
+    if !dom_drops {
+        return Err(bad(format!(
+            "drop_file needs window '{label}' declared with dragDropEnabled false"
+        )));
+    }
+    let at = |k: &str| {
+        params
+            .get(k)
+            .and_then(Value::as_f64)
+            .ok_or_else(|| bad(format!("missing number '{k}'")))
+    };
+    let (x, y) = (at("x")?, at("y")?);
+    #[cfg(windows)]
+    {
+        native::drop_file(win, &path, x, y).map_err(failed)?;
+        ok()
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (path, x, y);
+        Err(failed(
+            "drop_file is only implemented on Windows: macOS and Linux have no engine drag input",
+        ))
     }
 }
 
@@ -316,7 +414,7 @@ pub fn route<R: Runtime>(
     #[cfg(windows)]
     if matches!(
         method,
-        "click" | "pointer" | "drag" | "wheel" | "key" | "type"
+        "click" | "pointer" | "drag" | "wheel" | "key" | "type" | "drop_file"
     ) {
         probe::await_first_paint(win)?;
     }
@@ -342,6 +440,14 @@ pub fn route<R: Runtime>(
             .map_err(failed)?;
             Ok(Out::Json(outcome.to_json()))
         }
+        "set_position" => {
+            let (x, y) = position::position_of(params).map_err(failed)?;
+            let outcome =
+                position::set_position(&NativeWindow(win), &vp.placement, label, x, y, &vp.cfg)
+                    .map_err(failed)?;
+            Ok(Out::Json(outcome.to_json()))
+        }
+        "drop_file" => drop_order(win, params, label),
         "focus" => {
             let how = native::focus_window(win).map_err(failed)?;
             Ok(Out::Json(json!({"ok": true, "focused": true, "how": how})))

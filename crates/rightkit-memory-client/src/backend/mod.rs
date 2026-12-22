@@ -20,6 +20,6 @@ pub use error::{MemoryBackendError, MemoryBackendErrorKind};
 pub use native::{AdaptClient, BindingState, MembraneHandle, MembraneMemoryBackend};
 pub use types::{
     normalize_scope, path_to_scope, scope_chain, BackendBinding, BackendIdentity, BackendKind,
-    FullMemoryRecord, JsonValue, MemoryEntry, MemoryId, MemoryListRow, MemoryTier, Score,
-    ScoredMemoryEntry,
+    FullMemoryRecord, JsonValue, MemoryEntry, MemoryId, MemoryListRow, MemoryTier, SaveOutcome,
+    SavedMemory, Score, ScoredMemoryEntry,
 };

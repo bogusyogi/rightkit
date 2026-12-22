@@ -1039,6 +1039,7 @@ async fn save_settings(
                     if let Some(keep_resident) = body.keep_daemon_resident {
                         let mut store = lock_recover(&edit_state.settings, "state.settings");
                         store.keep_daemon_resident = keep_resident;
+                        cfg.daemon.keep_resident = Some(keep_resident);
                     }
                     if let Some(b) = &body.budget {
                         apply_budget_patch(b, &mut cfg.orchestration.budget);

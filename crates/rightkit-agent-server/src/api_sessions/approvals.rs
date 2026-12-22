@@ -283,8 +283,10 @@ pub(crate) async fn resolve_tool_approval(
         {
             return Err(StatusCode::NOT_FOUND);
         }
-        pending
-            .remove(&body.tool_call_id)
+        state
+            .driver_host
+            .unless_call_withdrawn(&body.tool_call_id, || pending.remove(&body.tool_call_id))
+            .flatten()
             .ok_or(StatusCode::NOT_FOUND)?
     };
     let gate_response = body.decision.as_ref().map(|decision| {
@@ -830,6 +832,17 @@ pub(crate) async fn resolve_plan(
     }
 }
 
+/// The approval card's call id for one `can_use_tool` request. Same shape as the capability
+/// gateway so a later governed call for this tool use can reuse the digest-bound consent.
+pub(crate) fn claude_permission_call_id(session_id: &str, params: &serde_json::Value) -> String {
+    let text = |key: &str| params.get(key).and_then(serde_json::Value::as_str);
+    let tool_use_id = text("tool_use_id")
+        .or_else(|| text("request_id"))
+        .map(str::to_string)
+        .unwrap_or_else(rightkit_agent_engine_protocol::uuid_v7);
+    format!("driver:{session_id}:{tool_use_id}")
+}
+
 /// Answer a Claude `can_use_tool` request (decision #336) through the host's own approval flow.
 ///
 /// The request is sent as a `permission_only` call on the session's governed executor
@@ -845,6 +858,7 @@ pub(crate) async fn resolve_plan(
 pub(crate) async fn answer_claude_can_use_tool(
     state: &DaemonState,
     session_id: &str,
+    call_id: &str,
     params: &serde_json::Value,
 ) -> serde_json::Value {
     let deny = |message: &str| serde_json::json!({"behavior": "deny", "message": message});
@@ -874,18 +888,14 @@ pub(crate) async fn answer_claude_can_use_tool(
     if !input.is_object() {
         return deny("Invalid tool input");
     }
-    let tool_use_id = params
-        .get("tool_use_id")
-        .and_then(serde_json::Value::as_str)
-        .map(str::to_string)
-        .unwrap_or_else(rightkit_agent_engine_protocol::uuid_v7);
     let (response, receiver) = tokio::sync::oneshot::channel();
     let request = crate::api::DriverToolRequest {
         permission_only: true,
+        details: params
+            .get("details")
+            .and_then(|details| serde_json::from_value(details.clone()).ok()),
         call: rightkit_agent_engine_protocol::ToolCall {
-            // Same id shape as the capability gateway so a later governed call for this tool use
-            // can reuse the digest-bound consent.
-            id: format!("driver:{session_id}:{tool_use_id}"),
+            id: call_id.to_string(),
             name: name.to_string(),
             arguments_json: input.to_string(),
         },
@@ -1231,7 +1241,10 @@ pub(crate) async fn resolve_tool_approval_with_device_proof(
             .get(&body.tool_call_id)
             .is_some_and(|sender| !sender.is_closed());
         let taken = if open {
-            pending.remove(&body.tool_call_id)
+            state
+                .driver_host
+                .unless_call_withdrawn(&body.tool_call_id, || pending.remove(&body.tool_call_id))
+                .flatten()
         } else {
             None
         };

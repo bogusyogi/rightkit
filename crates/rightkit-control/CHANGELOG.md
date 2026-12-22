@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.6.13
+
+- Owner order `set_position {x, y, window?}` (coderight#810): moves a window in logical pixels, keeps its title bar on a monitor, replies with the settled position and refuses a maximised, fullscreen or minimised window.
+- Owner order `drop_file {path, x, y | selector, role, text}` (coderight#807), Windows only: drops a regular file of at most 16 MiB on a window declared with `dragDropEnabled: false`; folders, links and larger files are refused.
+
 ## 0.6.12
 
 - `Control::text_commands`: registers a list of text commands with one handler. Moved from HeardRight. (bogusyogi/heardright#349)

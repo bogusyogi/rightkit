@@ -1,5 +1,6 @@
 fn openapi_request_schema(method: &str, path: &str) -> Option<Value> {
     match (method, path) {
+        ("put", "/sessions/{id}/cli-delegation-policy") => Some(cli_delegation_policy_schema()),
         ("post", "/provider-auth/{provider}/login") => Some(serde_json::json!({"type": "object"})),
         ("post", "/accounts/linked") => Some(serde_json::json!({
             "type": "object", "required": ["provider", "label", "path"],
@@ -123,6 +124,12 @@ fn openapi_request_schema(method: &str, path: &str) -> Option<Value> {
         }
         ("post", "/sessions/{id}/driver/prompt") => {
             Some(crate::api_drivers::driver_prompt_request_schema())
+        }
+        ("post", "/sessions/{id}/driver/model") => {
+            Some(crate::api_drivers::driver_model_request_schema())
+        }
+        ("post", "/sessions/{id}/driver/query") => {
+            Some(crate::api_drivers::driver_query_request_schema())
         }
         ("post", "/sessions/{id}/driver/interrupt") => {
             Some(crate::api_drivers::driver_interrupt_request_schema())

@@ -1,0 +1,499 @@
+// Turn-loop recovery: malformed tool calls, a cut stream, and tasks across compactions.
+
+use super::*;
+use crate::llm::{LlmResponse, LlmResponseStream, LlmStreamEvent};
+use std::collections::VecDeque;
+use std::sync::Mutex;
+
+enum Reply {
+    /// Stream events, then an optional stream error.
+    Events(Vec<LlmStreamEvent>, Option<&'static str>),
+    /// A completed turn through the non-streaming seam.
+    Complete(LlmResponse),
+}
+
+struct Script(Mutex<VecDeque<Reply>>);
+
+#[async_trait::async_trait]
+impl LlmClient for Script {
+    async fn complete(&self, _messages: &[TranscriptMessage]) -> Result<LlmResponse, String> {
+        let mut queue = self.0.lock().unwrap();
+        if !matches!(queue.front(), Some(Reply::Complete(_))) {
+            return Err("script: no completed reply queued".into());
+        }
+        match queue.pop_front() {
+            Some(Reply::Complete(response)) => Ok(response),
+            _ => unreachable!("the front was checked"),
+        }
+    }
+
+    async fn stream_with_metadata(
+        &self,
+        _messages: &[TranscriptMessage],
+        _metadata: &LlmRequestMetadata,
+    ) -> Result<LlmResponseStream, String> {
+        let mut queue = self.0.lock().unwrap();
+        if matches!(queue.front(), Some(Reply::Complete(_))) {
+            return Err("streaming seam unavailable".into());
+        }
+        let Some(Reply::Events(events, error)) = queue.pop_front() else {
+            return Err("script: no reply queued".into());
+        };
+        let mut items: Vec<Result<LlmStreamEvent, String>> = events.into_iter().map(Ok).collect();
+        items.extend(error.map(|error| Err(error.to_string())));
+        Ok(Box::pin(futures::stream::iter(items)))
+    }
+}
+
+fn engine(name: &str, replies: Vec<Reply>) -> SessionEngine {
+    let root = std::env::temp_dir().join(format!("rk-recovery-{name}-{}", std::process::id()));
+    std::fs::create_dir_all(&root).expect("workspace");
+    SessionEngine::new(
+        Arc::new(Script(Mutex::new(replies.into()))),
+        Arc::new(ToolRegistry::new()),
+        Arc::new(Conduit::new(256)),
+        SessionEngineConfig {
+            session_id: format!("recovery-{name}"),
+            workspace_root: root,
+            ..Default::default()
+        },
+    )
+}
+
+fn call(id: &str, arguments: &str) -> ToolCall {
+    ToolCall {
+        id: id.into(),
+        name: "write_file".into(),
+        arguments_json: arguments.into(),
+    }
+}
+
+fn reply_with(id: &str, arguments: &str) -> LlmResponse {
+    LlmResponse {
+        tool_calls: vec![call(id, arguments)],
+        finish_reason: Some("tool_calls".into()),
+        ..Default::default()
+    }
+}
+
+fn streamed_call(id: &str, arguments: &str) -> Reply {
+    Reply::Events(
+        vec![
+            LlmStreamEvent::ToolCall(call(id, arguments)),
+            LlmStreamEvent::Finished(Some("tool_calls".into())),
+        ],
+        None,
+    )
+}
+
+fn streamed_text(text: &str) -> Reply {
+    Reply::Events(
+        vec![
+            LlmStreamEvent::Text(text.into()),
+            LlmStreamEvent::Finished(Some("stop".into())),
+        ],
+        None,
+    )
+}
+
+fn results(engine: &SessionEngine, id: &str) -> Vec<String> {
+    engine
+        .transcript()
+        .messages()
+        .iter()
+        .filter_map(|message| match message {
+            TranscriptMessage::Tool {
+                tool_call_id,
+                summary,
+                ..
+            } if tool_call_id == id => Some(summary.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// One error result, after the assistant entry that holds the call with parsable arguments.
+fn assert_answered_not_run(engine: &SessionEngine, id: &str) {
+    let found = results(engine, id);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(found[0].contains("not valid JSON"), "{found:?}");
+    let messages = engine.transcript().messages();
+    let envelope = messages.iter().position(|message| {
+        matches!(message, TranscriptMessage::Assistant { tool_calls, .. }
+            if tool_calls.iter().any(|call| call.id == id && call.arguments_json == "{}"))
+    });
+    let result = messages.iter().position(|message| {
+        matches!(message, TranscriptMessage::Tool { tool_call_id, .. } if tool_call_id == id)
+    });
+    assert!(envelope.is_some() && envelope < result);
+}
+
+async fn malformed_flow(name: &str, first: Reply, second: Reply) {
+    crate::host_options::set_answer_malformed_tool_calls(true);
+    let mut engine = engine(name, vec![first, second]);
+    let answer = engine.submit_user_message("write it").await.expect("turn");
+    assert!(answer.contains("done"));
+    assert_answered_not_run(&engine, "a1");
+}
+
+#[tokio::test]
+async fn a_streamed_malformed_call_is_answered_and_not_run() {
+    malformed_flow(
+        "streamed",
+        streamed_call("a1", "{\"path\":"),
+        streamed_text("done"),
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn a_completed_malformed_call_is_answered_and_not_run() {
+    malformed_flow(
+        "completed",
+        Reply::Complete(reply_with("a1", "{\"path\":")),
+        Reply::Complete(LlmResponse::text("done")),
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn a_malformed_call_from_a_response_event_is_answered_and_not_run() {
+    let response = Reply::Events(
+        vec![
+            LlmStreamEvent::Response(reply_with("a1", "{\"path\":")),
+            LlmStreamEvent::Finished(Some("tool_calls".into())),
+        ],
+        None,
+    );
+    malformed_flow("response", response, streamed_text("done")).await;
+}
+
+#[tokio::test]
+async fn a_third_malformed_reply_is_withheld() {
+    crate::host_options::set_answer_malformed_tool_calls(true);
+    let mut engine = engine(
+        "third",
+        vec![
+            streamed_call("a1", "{"),
+            streamed_call("a2", "{"),
+            streamed_call("a3", "{"),
+            streamed_text("unused"),
+        ],
+    );
+    engine.submit_user_message("write it").await.expect("turn");
+    assert_answered_not_run(&engine, "a1");
+    assert_answered_not_run(&engine, "a2");
+    assert!(results(&engine, "a3").is_empty());
+    assert!(!engine.transcript().messages().iter().any(|message| {
+        matches!(message, TranscriptMessage::Assistant { tool_calls, .. }
+            if tool_calls.iter().any(|call| call.id == "a3"))
+    }));
+}
+
+#[tokio::test]
+async fn a_cut_stream_answers_its_call_once_and_does_not_run_it() {
+    let cut = Reply::Events(
+        vec![LlmStreamEvent::ToolCall(call("c1", "{}"))],
+        Some("SSE parse error: stream ended before completion"),
+    );
+    let mut engine = engine("cut", vec![cut, streamed_text("done")]);
+    engine.submit_user_message("write it").await.expect("turn");
+    let found = results(&engine, "c1");
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(found[0].contains("never dispatched"), "{found:?}");
+}
+
+struct ShortSummary;
+
+#[async_trait::async_trait]
+impl crate::compactor::FallibleSummarizer for ShortSummary {
+    async fn try_summarize(
+        &self,
+        _messages: &[TranscriptMessage],
+        _prior_summary: Option<&str>,
+    ) -> Result<String, crate::compactor::CompactError> {
+        Ok("short summary".into())
+    }
+}
+
+struct MemoryArchive;
+
+#[async_trait::async_trait]
+impl crate::compaction_archive::CompactionArchiveSink for MemoryArchive {
+    async fn archive(
+        &self,
+        input: crate::compaction_archive::CompactionArchiveInput,
+    ) -> Result<
+        crate::compaction_archive::CompactionArchiveReceipt,
+        crate::compaction_archive::CompactionArchiveError,
+    > {
+        Ok(
+            crate::compaction_archive::CompactionArchiveReceipt::for_messages(
+                "memory",
+                &input.messages,
+            )
+            .expect("receipt"),
+        )
+    }
+}
+
+fn compact_summaries(engine: &SessionEngine) -> String {
+    engine
+        .transcript()
+        .messages()
+        .iter()
+        .filter_map(|message| match message {
+            TranscriptMessage::Compact { summary, .. } => Some(summary.as_str()),
+            _ => None,
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn two_compactions_keep_this_sessions_open_tasks_once() {
+    crate::host_options::set_compaction_pins_open_tasks(true);
+    let long = "x".repeat(2_000);
+    let replies = (0..40).map(|_| streamed_text(&long)).collect();
+    let mut engine = engine("compaction", replies)
+        .with_compaction_summarizer(Arc::new(ShortSummary))
+        .with_compaction_archive_sink(Arc::new(MemoryArchive));
+    let state = engine
+        .workspace_root
+        .join(rightkit_agent_config::state_dir_name());
+    std::fs::create_dir_all(&state).expect("state dir");
+    let record = |id: &str| {
+        serde_json::json!({"node": {
+            "id": id, "title": format!("title of {id}"), "doneWhen": "",
+            "state": "open", "createdAt": "", "updatedAt": "",
+        }})
+    };
+    let store = serde_json::json!({"task-1": record("task-1"), "task-2": record("task-2")});
+    std::fs::write(state.join("tasks.json"), store.to_string()).expect("tasks");
+    engine.note_owned_task("task_create", "task-1 [record Open] title of task-1");
+
+    for round in 0..2 {
+        for turn in 0..12 {
+            engine
+                .submit_user_message(&format!("{turn} {long}"))
+                .await
+                .expect("turn");
+        }
+        let outcome = engine.compact_context_now().await.expect("compaction");
+        assert!(outcome.compacted);
+        let summaries = compact_summaries(&engine);
+        assert_eq!(summaries.matches("- task-1 [Open]").count(), 1, "{round}");
+        assert!(!summaries.contains("task-2"), "{round}");
+        // What a restart leaves: ownership is read back from the summary alone.
+        engine.owned_task_ids.clear();
+    }
+}
+
+// Steering that arrives after the loop's last drain: delivered in the turn, or handed back.
+
+/// Sends the queued steers the first time a hook runs.
+struct SteeringHook(Mutex<Option<(tokio::sync::mpsc::Sender<String>, Vec<&'static str>)>>);
+
+#[async_trait::async_trait]
+impl rightkit_hooks::agent_hooks::bus::ProcessLaunchAdapter for SteeringHook {
+    async fn run(
+        &self,
+        _command: String,
+        _envs: Vec<(&'static str, String)>,
+        _context: rightkit_sandbox::execution::ProcessLaunchContext,
+    ) -> Result<std::process::Output, String> {
+        if let Some((tx, texts)) = self.0.lock().unwrap().take() {
+            for text in texts {
+                tx.try_send(text.to_string()).expect("steer queued");
+            }
+        }
+        Ok(std::process::Output {
+            status: Default::default(),
+            stdout: Vec::new(),
+            stderr: Vec::new(),
+        })
+    }
+}
+
+async fn steer_from_a_stop_hook(name: &str, texts: Vec<&'static str>) -> (String, String) {
+    let mut engine = engine(name, vec![streamed_text("first"), streamed_text("second")]);
+    let (tx, rx) = tokio::sync::mpsc::channel(16);
+    engine.set_steer_receiver(rx);
+    let bus = rightkit_hooks::agent_hooks::HookBus::with_process_launcher(
+        8,
+        Arc::new(SteeringHook(Mutex::new(Some((tx, texts))))),
+        rightkit_sandbox::execution::ProcessLaunchContext {
+            workspace_root: std::env::temp_dir().display().to_string(),
+            sandbox_profile: None,
+            sandbox_required: false,
+            network_required: false,
+        },
+    );
+    bus.set_configured_hooks(rightkit_hooks::agent_hooks::chain::ConfiguredHooks::new(
+        Some(serde_json::json!({ "Stop": [{ "command": "steer" }] })),
+        None,
+    ));
+    engine.set_hook_bus(bus);
+    let answer = engine.submit_user_message("go").await.expect("turn");
+    assert!(
+        engine.close_steer_channel().is_empty(),
+        "nothing is left over"
+    );
+    let transcript = serde_json::to_string(engine.transcript().messages()).expect("transcript");
+    (answer, transcript)
+}
+
+#[tokio::test]
+async fn a_steer_during_stop_hooks_is_delivered_in_the_same_turn() {
+    let (answer, transcript) = steer_from_a_stop_hook("steer-stop", vec!["turn-left"]).await;
+    assert!(answer.contains("second"), "{answer}");
+    assert_eq!(transcript.matches("turn-left").count(), 1, "{transcript}");
+}
+
+#[tokio::test]
+async fn two_steers_are_delivered_in_order() {
+    let (_, transcript) =
+        steer_from_a_stop_hook("steer-order", vec!["steer-one", "steer-two"]).await;
+    let one = transcript.find("steer-one").expect("first");
+    let two = transcript.find("steer-two").expect("second");
+    assert!(one < two, "{transcript}");
+}
+
+/// Sends a steer while the provider request is in flight, then fails or is interrupted.
+struct SteeringLlm {
+    steer: tokio::sync::mpsc::Sender<String>,
+    interrupt: tokio::sync::watch::Sender<bool>,
+    fire_interrupt: bool,
+}
+
+#[async_trait::async_trait]
+impl LlmClient for SteeringLlm {
+    async fn complete(&self, _messages: &[TranscriptMessage]) -> Result<LlmResponse, String> {
+        Err("401 invalid api key".into())
+    }
+
+    async fn stream_with_metadata(
+        &self,
+        _messages: &[TranscriptMessage],
+        _metadata: &LlmRequestMetadata,
+    ) -> Result<LlmResponseStream, String> {
+        let _ = self.steer.try_send("too-late".into());
+        if self.fire_interrupt {
+            let _ = self.interrupt.send(true);
+            return Ok(Box::pin(futures::stream::pending()));
+        }
+        Err("401 invalid api key".into())
+    }
+}
+
+async fn steer_into_a_turn_that_does_not_finish(name: &str, interrupted: bool) {
+    let (tx, rx) = tokio::sync::mpsc::channel(1);
+    let (interrupt_tx, interrupt_rx) = tokio::sync::watch::channel(false);
+    let root = std::env::temp_dir().join(format!("rk-{name}-{}", std::process::id()));
+    std::fs::create_dir_all(&root).expect("workspace");
+    let mut engine = SessionEngine::new(
+        Arc::new(SteeringLlm {
+            steer: tx.clone(),
+            interrupt: interrupt_tx,
+            fire_interrupt: interrupted,
+        }),
+        Arc::new(ToolRegistry::new()),
+        Arc::new(Conduit::new(256)),
+        SessionEngineConfig {
+            session_id: name.to_string(),
+            workspace_root: root,
+            ..Default::default()
+        },
+    );
+    engine.set_steer_receiver(rx);
+    engine.set_interrupt_receiver(interrupt_rx);
+    assert!(engine.submit_user_message("go").await.is_err());
+    assert_eq!(engine.close_steer_channel(), ["too-late"]);
+    assert!(tx.try_send("after close".into()).is_err());
+    let transcript = serde_json::to_string(engine.transcript().messages()).expect("transcript");
+    assert!(!transcript.contains("too-late"), "{transcript}");
+}
+
+#[tokio::test]
+async fn a_steer_into_a_failing_turn_is_handed_back() {
+    steer_into_a_turn_that_does_not_finish("steer-error", false).await;
+}
+
+#[tokio::test]
+async fn a_steer_into_an_interrupted_turn_is_handed_back() {
+    steer_into_a_turn_that_does_not_finish("steer-interrupt", true).await;
+}
+
+/// Blocks every finished call, as a lint hook does.
+struct BlockingHook;
+
+#[async_trait::async_trait]
+impl rightkit_hooks::agent_hooks::bus::ProcessLaunchAdapter for BlockingHook {
+    async fn run(
+        &self,
+        _command: String,
+        _envs: Vec<(&'static str, String)>,
+        _context: rightkit_sandbox::execution::ProcessLaunchContext,
+    ) -> Result<std::process::Output, String> {
+        Ok(std::process::Output {
+            status: Default::default(),
+            stdout: br#"{"decision":"block","reason":"lint-says-no"}"#.to_vec(),
+            stderr: Vec::new(),
+        })
+    }
+}
+
+#[tokio::test]
+async fn hook_feedback_follows_every_result_of_the_reply() {
+    let mut engine = engine(
+        "hook-feedback",
+        vec![
+            Reply::Events(
+                vec![
+                    LlmStreamEvent::ToolCall(call("one", r#"{"path":"one.txt","content":"1"}"#)),
+                    LlmStreamEvent::ToolCall(call("two", r#"{"path":"two.txt","content":"2"}"#)),
+                    LlmStreamEvent::Finished(Some("tool_calls".into())),
+                ],
+                None,
+            ),
+            streamed_text("done"),
+        ],
+    );
+    let bus = rightkit_hooks::agent_hooks::HookBus::with_process_launcher(
+        8,
+        Arc::new(BlockingHook),
+        rightkit_sandbox::execution::ProcessLaunchContext {
+            workspace_root: std::env::temp_dir().display().to_string(),
+            sandbox_profile: None,
+            sandbox_required: false,
+            network_required: false,
+        },
+    );
+    bus.set_configured_hooks(rightkit_hooks::agent_hooks::chain::ConfiguredHooks::new(
+        Some(serde_json::json!({ "PostToolUse": [{ "command": "lint" }] })),
+        None,
+    ));
+    engine.set_hook_bus(bus);
+    engine.submit_user_message("go").await.expect("turn");
+    let messages = engine.transcript().messages();
+    let result = |id: &str| {
+        messages
+            .iter()
+            .position(|message| {
+                matches!(message, TranscriptMessage::Tool { tool_call_id, .. } if tool_call_id == id)
+            })
+            .expect("a result")
+    };
+    let notes: Vec<usize> = messages
+        .iter()
+        .enumerate()
+        .filter(|(_, message)| {
+            serde_json::to_string(message)
+                .expect("message")
+                .contains("lint-says-no")
+        })
+        .map(|(at, _)| at)
+        .collect();
+    assert_eq!(notes.len(), 2, "one note a call: {messages:?}");
+    assert_eq!(result("two"), result("one") + 1, "{messages:?}");
+    assert!(notes[0] > result("two"), "{messages:?}");
+}

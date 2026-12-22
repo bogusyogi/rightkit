@@ -168,6 +168,7 @@ fn approval_event(id: &Value, method: &str, params: &Value) -> AgentEvent {
         tool_use_id: text_at(params, &["itemId"]),
         agent_id: None,
         blocked_path: None,
+        details: Default::default(),
     }
 }
 
@@ -338,6 +339,11 @@ fn turn_detail(status: &str, failure_message: Option<String>) -> AgentEvent {
         failure_message,
         usage: None,
         model_usage: BTreeMap::new(),
+        stop_reason: None,
+        terminal_reason: None,
+        api_error_status: None,
+        assistant_error: None,
+        structured_output: None,
     })
 }
 

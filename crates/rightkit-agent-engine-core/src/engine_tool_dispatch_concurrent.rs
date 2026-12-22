@@ -414,6 +414,7 @@ impl SessionEngine {
 
         // Build one future per call; these run without holding any &mut self borrow.
         let hook_bus = self.hook_bus.clone();
+        let interrupt_rx = self.interrupt_rx.clone();
         let repair_attribution = self.repair_attribution.clone();
         let futs: Vec<_> = owned_calls
             .into_iter()
@@ -453,6 +454,7 @@ impl SessionEngine {
                 let skill_dirs = skill_dirs.clone();
                 let path_deny = path_deny.clone();
                 let hook_bus = hook_bus.clone();
+                let interrupt_rx = interrupt_rx.clone();
                 let concurrency_denial = concurrency_denials.get(&call.id).cloned();
                 async move {
                     let mut call = call;
@@ -470,6 +472,7 @@ impl SessionEngine {
                                 .run_pre_tool_use(
                                     &session_id,
                                     &crate::tool_policy::hook_tool_name(&call),
+                                    &call.id,
                                     &args,
                                 )
                                 .await
@@ -527,7 +530,9 @@ impl SessionEngine {
                         &workspace_root,
                     ) {
                         Ok(process_launch) => process_launch,
-                        Err(result) => return (call, *result, hook_error),
+                        Err(result) => {
+                            return (call, *result, hook_error, Default::default())
+                        }
                     };
                     let mut ctx = rightkit_agent_coding_tools::ToolContext::new(
                         &session_id,
@@ -615,6 +620,9 @@ impl SessionEngine {
                             });
                         }
                     }
+                    let ran = arg_parse_error.is_none()
+                        && effect_denial.is_none()
+                        && concurrency_denial.is_none();
                     let result = if let Some(err) = arg_parse_error {
                         rightkit_agent_coding_tools::ToolResult::error(err)
                     } else if let Some(reason) = effect_denial {
@@ -646,13 +654,19 @@ impl SessionEngine {
                         }
                     };
                     let mut result = result;
-                    super::rewrite_tool_result_with_hooks(
-                        &hook_bus,
-                        &session_id,
-                        &call.name,
-                        &mut result,
-                    )
-                    .await;
+                    // A refused call never ran, so it has no `PostToolUse`.
+                    let hook_report = if ran {
+                        super::run_post_tool_hooks(
+                            &hook_bus,
+                            interrupt_rx,
+                            &session_id,
+                            &call,
+                            &mut result,
+                        )
+                        .await
+                    } else {
+                        Default::default()
+                    };
                     if let Some(bus) = &hook_bus {
                         bus.publish(rightkit_hooks::agent_hooks::HookEvent::PostToolUse {
                             session_id: session_id.clone(),
@@ -660,7 +674,7 @@ impl SessionEngine {
                             is_error: result.is_error,
                         });
                     }
-                    (call, result, hook_error)
+                    (call, result, hook_error, hook_report)
                 }
             })
             .collect();
@@ -669,7 +683,7 @@ impl SessionEngine {
 
         // Record all results sequentially (requires &mut self for transcript + emit).
         let mut durable_task_graph_changed = false;
-        for (call, result, hook_error) in results {
+        for (call, result, hook_error, hook_report) in results {
             // Record the post-execution mutation list before the engine has
             // any chance to forget. The post-edit guard and the unbacked-
             // mutation detector both read from `turn_results`. The
@@ -692,6 +706,7 @@ impl SessionEngine {
             turn_results.insert(call.id.clone(), result.clone());
             if !result.is_error {
                 self.add_typed_mutations(result.mutations.len() as u32);
+                self.note_owned_task(&call.name, &result.content);
                 durable_task_graph_changed |=
                     super::single_result::changes_durable_task_graph(&call.name);
             }
@@ -763,6 +778,7 @@ impl SessionEngine {
                 &call.id,
                 crate::tool_dispatch_plumbing::EffectAdmissionStage::Settle,
             );
+            self.settle_post_tool_hooks(&sid, &call, hook_report);
         }
 
         if durable_task_graph_changed {

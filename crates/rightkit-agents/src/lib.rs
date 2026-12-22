@@ -36,6 +36,7 @@ pub use event::{
     PermissionDenial, PlanStep, RateLimitInfo, RateLimitWindow, RateLimitWindows, ResultSummary,
     SessionInit, UnknownPolicy, UsageCounts,
 };
+pub use event::{ApprovalDetails, AssistantError, TurnFailureReason};
 
 #[cfg(feature = "agent_host")]
 #[allow(missing_docs, clippy::all, rustdoc::all, unused)]

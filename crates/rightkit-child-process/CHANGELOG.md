@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.5.19
+
+- New (macOS and Linux): `tie_session_to_parent(leader_pid)` ties every process of a terminal session, including jobs in their own process groups, to this process (coderight#448).
+
 ## 0.5.18
 
 - bundled helper: the Windows no-visible-window change from 2a85de778. 0.5.17 on crates.io keeps the earlier files (preflight G34).

@@ -285,6 +285,7 @@ pub async fn dry_run_hook_with_adapter(
             hook.spec.command.clone(),
             hook.spec.timeout,
             event_name,
+            matcher,
             adapter,
             context,
         )
@@ -306,20 +307,21 @@ pub async fn dry_run_hook_with_adapter(
     }
 }
 
-/// Bytes of each hook stream the dry run keeps; the rest is drained and discarded (same bound
+/// Bytes of each hook stream kept; the rest is drained and discarded (same bound
 /// as `HOOK_STREAM_CAPTURE_LIMIT` in `bus.rs`).
-const DRY_RUN_CAPTURE_LIMIT: usize = 256 * 1024;
-/// How long the dry run keeps draining a hook's pipes after the hook exited, so a backgrounded
-/// grandchild holding them open cannot stall the report.
-const DRY_RUN_OUTPUT_GRACE: std::time::Duration = std::time::Duration::from_secs(2);
+const HOOK_CAPTURE_LIMIT: usize = 256 * 1024;
+/// How long a hook's pipes are drained after the hook exited, so a backgrounded grandchild
+/// holding them open cannot stall the caller.
+const HOOK_OUTPUT_GRACE: std::time::Duration = std::time::Duration::from_secs(2);
 
-type CappedReader = (
+/// A running pipe reader of [`read_capped`] and the bytes it kept so far.
+pub type CappedReader = (
     tokio::task::JoinHandle<()>,
     std::sync::Arc<std::sync::Mutex<Vec<u8>>>,
 );
 
-/// Drain `stream` to EOF, keeping at most `DRY_RUN_CAPTURE_LIMIT` bytes.
-fn read_capped<R>(mut stream: R) -> CappedReader
+/// Drain `stream` to EOF, keeping at most 256 KiB.
+pub fn read_capped<R>(mut stream: R) -> CappedReader
 where
     R: tokio::io::AsyncRead + Unpin + Send + 'static,
 {
@@ -333,7 +335,7 @@ where
                 Ok(0) | Err(_) => return,
                 Ok(read) => {
                     let mut kept = sink.lock().unwrap_or_else(|e| e.into_inner());
-                    let room = DRY_RUN_CAPTURE_LIMIT.saturating_sub(kept.len());
+                    let room = HOOK_CAPTURE_LIMIT.saturating_sub(kept.len());
                     kept.extend_from_slice(&chunk[..room.min(read)]);
                 }
             }
@@ -342,12 +344,13 @@ where
     (handle, kept)
 }
 
-/// Give the reader `DRY_RUN_OUTPUT_GRACE` to reach EOF, abort it otherwise, and return what it kept.
-async fn finish_capped(reader: Option<CappedReader>) -> Vec<u8> {
+/// Give the reader two seconds to reach EOF, abort it otherwise, and return what it kept. Call it
+/// once the hook has exited.
+pub async fn finish_capped(reader: Option<CappedReader>) -> Vec<u8> {
     let Some((mut handle, kept)) = reader else {
         return Vec::new();
     };
-    if tokio::time::timeout(DRY_RUN_OUTPUT_GRACE, &mut handle)
+    if tokio::time::timeout(HOOK_OUTPUT_GRACE, &mut handle)
         .await
         .is_err()
     {
@@ -361,9 +364,19 @@ async fn run_dry_run_command(
     command: String,
     spec_timeout: std::time::Duration,
     event_name: &str,
+    matcher: Option<&str>,
     adapter: &dyn rightkit_sandbox::execution::ProcessLaunchAdapter,
     context: &rightkit_sandbox::execution::ProcessLaunchContext,
 ) -> HookOutcome {
+    let payload = crate::agent_hooks::chain::event_payload(
+        event_name,
+        "hook-test",
+        &context.workspace_root,
+        matcher,
+        &[],
+        &serde_json::Value::Null,
+    )
+    .to_string();
     // Unit tests retain deterministic shell semantics when exercising the registry; daemon
     // callers always provide a required governed context.
     #[cfg(windows)]
@@ -384,7 +397,19 @@ async fn run_dry_run_command(
         Ok(mut child) => {
             let stdout = child.take_stdout().map(read_capped);
             let stderr = child.take_stderr().map(read_capped);
+            // Written and closed, so a hook that reads its input to the end is not left waiting.
+            let stdin = child.take_stdin().map(|mut pipe| {
+                tokio::spawn(async move {
+                    use tokio::io::AsyncWriteExt;
+                    if pipe.write_all(payload.as_bytes()).await.is_ok() {
+                        let _ = pipe.shutdown().await;
+                    }
+                })
+            });
             let result = tokio::time::timeout(spec_timeout, child.wait()).await;
+            if let Some(task) = stdin {
+                task.abort();
+            }
             if result.is_err() {
                 // Kill the tree first so the readers see EOF instead of waiting out the grace.
                 let _ = child.cancel().await;

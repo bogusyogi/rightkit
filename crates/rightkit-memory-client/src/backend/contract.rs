@@ -3,9 +3,10 @@
 use crate::backend::error::MemoryBackendError;
 use crate::backend::types::{
     BackendBinding, FullMemoryRecord, JsonValue, MemoryEntry, MemoryId, MemoryListRow, MemoryTier,
-    Score,
+    SaveOutcome, SavedMemory, Score,
 };
 use async_trait::async_trait;
+use std::path::Path;
 use std::time::{Duration, Instant};
 use tokio_util::sync::CancellationToken;
 
@@ -123,6 +124,21 @@ pub trait MemoryBackend: Send + Sync {
         limit: usize,
         scopes: &[String],
     ) -> Result<Vec<(MemoryEntry, Score)>, MemoryBackendError>;
+    /// Recall what a repository can see (its scope, the scopes above it, `global`), scoped by
+    /// the memory engine from the repository root. The caller derives no scopes.
+    async fn recall_for_repository(
+        &self,
+        context: &CallContext,
+        _query: &str,
+        _limit: usize,
+        _repository: &Path,
+    ) -> Result<Vec<(MemoryEntry, Score)>, MemoryBackendError> {
+        context.check()?;
+        Err(MemoryBackendError::Unavailable {
+            code: "repository_recall_unsupported".into(),
+            message: "this memory backend cannot scope recall by repository".into(),
+        })
+    }
     async fn record_injections(
         &self,
         context: &CallContext,
@@ -149,6 +165,22 @@ pub trait MemoryBackend: Send + Sync {
         scope: &str,
         tier: MemoryTier,
     ) -> Result<MemoryId, MemoryBackendError>;
+
+    /// [`MemoryBackend::try_put`] that also says whether the text was written.
+    async fn save(
+        &self,
+        context: &CallContext,
+        name: &str,
+        content: &str,
+        scope: &str,
+        tier: MemoryTier,
+    ) -> Result<SavedMemory, MemoryBackendError> {
+        let id = self.try_put(context, name, content, scope, tier).await?;
+        Ok(SavedMemory {
+            id,
+            outcome: SaveOutcome::Stored,
+        })
+    }
 
     /// Production `/list` operation recorded by CR-000, retained for route migration.
     async fn list(

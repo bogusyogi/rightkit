@@ -1284,6 +1284,155 @@ pub unsafe extern "C" fn host_mobile_runtime_pending_approvals(
     unsafe { runtime_pending_approvals(handle) }
 }
 
+/// Accepted steering that no turn delivered, oldest first, as a JSON array of
+/// strings. Each text is returned once; call after every [`runtime_submit`].
+///
+/// # Safety
+/// `handle` must be a live handle from [`runtime_new`].
+pub unsafe fn runtime_take_undelivered_steers(handle: *mut RuntimeHandle) -> *mut c_char {
+    if handle.is_null() {
+        return std::ptr::null_mut();
+    }
+    let texts = unsafe { &*handle }.runtime.take_undelivered_steers();
+    serde_json::to_string(&texts)
+        .map(to_c_string)
+        .unwrap_or(std::ptr::null_mut())
+}
+
+/// C symbol `host_mobile_runtime_take_undelivered_steers`: forwards to [`runtime_take_undelivered_steers`], whose contract applies unchanged.
+///
+/// # Safety
+/// The caller must uphold the `# Safety` contract of [`runtime_take_undelivered_steers`].
+#[cfg(feature = "c-abi")]
+#[no_mangle]
+pub unsafe extern "C" fn host_mobile_runtime_take_undelivered_steers(
+    handle: *mut RuntimeHandle,
+) -> *mut c_char {
+    // SAFETY: the C caller's arguments are passed on unchanged, and the contract
+    // they must meet is the one documented on `runtime_take_undelivered_steers`.
+    unsafe { runtime_take_undelivered_steers(handle) }
+}
+
+/// Give the running turn guidance without stopping it. Returns 1 when it was
+/// queued, 0 when no turn is running, the queue is full, or the text is blank.
+/// Runs concurrently with [`runtime_submit`].
+///
+/// # Safety
+/// `handle` must be a live handle from [`runtime_new`], and `text` a valid
+/// NUL-terminated UTF-8 C string.
+pub unsafe fn runtime_steer(handle: *mut RuntimeHandle, text: *const c_char) -> i32 {
+    if handle.is_null() {
+        return 0;
+    }
+    let handle = unsafe { &*handle };
+    let Some(text) = (unsafe { borrow_str(text) }) else {
+        return 0;
+    };
+    i32::from(handle.runtime.steer(text))
+}
+
+/// C symbol `host_mobile_runtime_steer`: forwards to [`runtime_steer`], whose contract applies unchanged.
+///
+/// # Safety
+/// The caller must uphold the `# Safety` contract of [`runtime_steer`].
+#[cfg(feature = "c-abi")]
+#[no_mangle]
+pub unsafe extern "C" fn host_mobile_runtime_steer(
+    handle: *mut RuntimeHandle,
+    text: *const c_char,
+) -> i32 {
+    // SAFETY: the C caller's arguments are passed on unchanged, and the contract
+    // they must meet is the one documented on `runtime_steer`.
+    unsafe { runtime_steer(handle, text) }
+}
+
+/// Credential requests the agent is blocked on, as a JSON array of
+/// `{toolCallId, provider, reason}`. No secret is ever included.
+///
+/// # Safety
+/// `handle` must be a live handle from [`runtime_new`].
+pub unsafe fn runtime_pending_credentials(handle: *mut RuntimeHandle) -> *mut c_char {
+    if handle.is_null() {
+        return std::ptr::null_mut();
+    }
+    let pending: Vec<serde_json::Value> = unsafe { &*handle }
+        .runtime
+        .pending_credentials()
+        .iter()
+        .map(|request| {
+            serde_json::json!({
+                "toolCallId": request.tool_call_id,
+                "provider": request.kind.label(),
+                "reason": request.reason,
+            })
+        })
+        .collect();
+    serde_json::to_string(&pending)
+        .map(to_c_string)
+        .unwrap_or(std::ptr::null_mut())
+}
+
+/// C symbol `host_mobile_runtime_pending_credentials`: forwards to [`runtime_pending_credentials`], whose contract applies unchanged.
+///
+/// # Safety
+/// The caller must uphold the `# Safety` contract of [`runtime_pending_credentials`].
+#[cfg(feature = "c-abi")]
+#[no_mangle]
+pub unsafe extern "C" fn host_mobile_runtime_pending_credentials(
+    handle: *mut RuntimeHandle,
+) -> *mut c_char {
+    // SAFETY: the C caller's arguments are passed on unchanged, and the contract
+    // they must meet is the one documented on `runtime_pending_credentials`.
+    unsafe { runtime_pending_credentials(handle) }
+}
+
+/// Answer a credential request; a null `secret` declines it. Returns 1 when a
+/// waiter was released, 0 when nothing was waiting under that id (or an argument
+/// is unreadable), and -1 when the secret is blank or over 64 KiB (the request
+/// stays pending).
+///
+/// # Safety
+/// `handle` must be a live handle from [`runtime_new`], `tool_call_id` a valid
+/// NUL-terminated UTF-8 C string, and `secret` null or one.
+pub unsafe fn runtime_resolve_credential(
+    handle: *mut RuntimeHandle,
+    tool_call_id: *const c_char,
+    secret: *const c_char,
+) -> i32 {
+    if handle.is_null() {
+        return 0;
+    }
+    let handle = unsafe { &*handle };
+    let Some(tool_call_id) = (unsafe { borrow_str(tool_call_id) }) else {
+        return 0;
+    };
+    let secret = if secret.is_null() {
+        None
+    } else {
+        match unsafe { borrow_str(secret) } {
+            Some(secret) => Some(secret),
+            None => return 0,
+        }
+    };
+    handle.runtime.resolve_credential(tool_call_id, secret)
+}
+
+/// C symbol `host_mobile_runtime_resolve_credential`: forwards to [`runtime_resolve_credential`], whose contract applies unchanged.
+///
+/// # Safety
+/// The caller must uphold the `# Safety` contract of [`runtime_resolve_credential`].
+#[cfg(feature = "c-abi")]
+#[no_mangle]
+pub unsafe extern "C" fn host_mobile_runtime_resolve_credential(
+    handle: *mut RuntimeHandle,
+    tool_call_id: *const c_char,
+    secret: *const c_char,
+) -> i32 {
+    // SAFETY: the C caller's arguments are passed on unchanged, and the contract
+    // they must meet is the one documented on `runtime_resolve_credential`.
+    unsafe { runtime_resolve_credential(handle, tool_call_id, secret) }
+}
+
 /// Answer an `ask_user` question the agent is blocked on (ENG-29). Returns 1
 /// when the waiter was released, 0 when nothing was waiting under that id (or
 /// the handle or id is null, or the host never turned on
@@ -1929,6 +2078,41 @@ struct MobileCapabilityStatus {
     tool_name: Option<&'static str>,
 }
 
+/// Every execution target with its label and disclosure, as a JSON array of
+/// `{target, label, disclosure}`. The returned string is released with the host's
+/// string-free entry point.
+pub fn execution_targets() -> *mut c_char {
+    ffi_catch(|| to_c_string(execution_targets_json().to_string()))
+}
+
+fn execution_targets_json() -> serde_json::Value {
+    use rightkit_agent_coding_tools::cloud_endpoint::ExecutionTarget;
+    let targets = [
+        (ExecutionTarget::Local, "This iPhone"),
+        (ExecutionTarget::Cloud, "Cloud endpoint"),
+        (ExecutionTarget::Computer, "Paired computer"),
+    ];
+    serde_json::Value::Array(
+        targets
+            .into_iter()
+            .map(|(target, label)| {
+                serde_json::json!({
+                    "target": target,
+                    "label": label,
+                    "disclosure": rightkit_agent_coding_tools::cloud_workspace::disclosure_for(target),
+                })
+            })
+            .collect(),
+    )
+}
+
+/// C symbol `host_mobile_execution_targets`: forwards to [`execution_targets`].
+#[cfg(feature = "c-abi")]
+#[no_mangle]
+pub extern "C" fn host_mobile_execution_targets() -> *mut c_char {
+    execution_targets()
+}
+
 /// Describe the Dispatch B/C surfaces as the embedded runtime can honestly
 /// provide them. Tool registration is read from the real no-host registry;
 /// external artifacts and orchestration dependencies remain explicitly
@@ -2566,119 +2750,6 @@ pub unsafe extern "C" fn host_mobile_branch_fork(request_json: *const c_char) ->
     unsafe { branch_fork(request_json) }
 }
 
-#[derive(serde::Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct RollbackRequest {
-    storage_dir: String,
-    session_id: String,
-    since_sequence: u64,
-    /// Effect ids the caller has independently determined are safely
-    /// reversible. This is the `is_reversible` classifier
-    /// [`crate::branching::plan_rollback`]/[`crate::branching::execute_rollback`]
-    /// require the caller to supply — this crate has no built-in notion of
-    /// which `effect_id`s are safe (see the module doc comment's
-    /// "Integration gaps" section). An id not in this list is treated as
-    /// irreversible, which is the fail-closed default.
-    #[serde(default)]
-    reversible_effect_ids: Vec<String>,
-}
-
-fn rollback_step_json(step: &crate::branching::RollbackStep) -> serde_json::Value {
-    serde_json::json!({ "sequence": step.sequence, "effectId": step.effect_id })
-}
-
-/// Validate that every effect since `sinceSequence` can be safely reversed,
-/// without reversing anything. See [`crate::branching::plan_rollback`].
-///
-/// # Safety
-/// `request_json` must be null or a valid NUL-terminated UTF-8 C string.
-pub unsafe fn branch_plan_rollback(request_json: *const c_char) -> *mut c_char {
-    let request: RollbackRequest = match unsafe { parse_request(request_json) } {
-        Ok(request) => request,
-        Err(error) => return error,
-    };
-    let journal = match Journal::open(Path::new(&request.storage_dir), &request.session_id) {
-        Ok(journal) => journal,
-        Err(error) => return ffi_err(error),
-    };
-    let allowed = request.reversible_effect_ids;
-    match crate::branching::plan_rollback(&journal, request.since_sequence, |id| {
-        allowed.iter().any(|allowed_id| allowed_id == id)
-    }) {
-        Ok(steps) => ffi_ok(serde_json::Value::Array(
-            steps.iter().map(rollback_step_json).collect(),
-        )),
-        Err(error) => ffi_err(error),
-    }
-}
-
-/// C symbol `host_mobile_branch_plan_rollback`: forwards to [`branch_plan_rollback`], whose contract applies unchanged.
-///
-/// # Safety
-/// The caller must uphold the `# Safety` contract of [`branch_plan_rollback`].
-#[cfg(feature = "c-abi")]
-#[no_mangle]
-pub unsafe extern "C" fn host_mobile_branch_plan_rollback(
-    request_json: *const c_char,
-) -> *mut c_char {
-    // SAFETY: the C caller's arguments are passed on unchanged, and the contract
-    // they must meet is the one documented on `branch_plan_rollback`.
-    unsafe { branch_plan_rollback(request_json) }
-}
-
-/// Roll back to `sinceSequence` by reversing every effect applied after it.
-/// See [`crate::branching::execute_rollback`].
-///
-/// No production per-effect reversal mechanism is wired into this crate yet
-/// (the real `undo_edit`/git-push/PR classifier is out of this lane's
-/// allowlist — see `branching.rs`'s "Integration gaps" doc comment). This
-/// entry point performs the same all-or-nothing reversibility check
-/// `plan_rollback` does and reports exactly which steps it walked, but its
-/// `reverse` step is a documented placeholder that always succeeds
-/// (`Ok(())`) without undoing anything. Callers must not treat a successful
-/// response here as having mutated workspace state until a real reversal
-/// backend is wired in; today this is effectively `plan_rollback` plus a
-/// record of "walked" order.
-///
-/// # Safety
-/// `request_json` must be null or a valid NUL-terminated UTF-8 C string.
-pub unsafe fn branch_execute_rollback(request_json: *const c_char) -> *mut c_char {
-    let request: RollbackRequest = match unsafe { parse_request(request_json) } {
-        Ok(request) => request,
-        Err(error) => return error,
-    };
-    let journal = match Journal::open(Path::new(&request.storage_dir), &request.session_id) {
-        Ok(journal) => journal,
-        Err(error) => return ffi_err(error),
-    };
-    let allowed = request.reversible_effect_ids;
-    match crate::branching::execute_rollback(
-        &journal,
-        request.since_sequence,
-        |id| allowed.iter().any(|allowed_id| allowed_id == id),
-        |_| Ok(()),
-    ) {
-        Ok(steps) => ffi_ok(serde_json::Value::Array(
-            steps.iter().map(rollback_step_json).collect(),
-        )),
-        Err(error) => ffi_err(error),
-    }
-}
-
-/// C symbol `host_mobile_branch_execute_rollback`: forwards to [`branch_execute_rollback`], whose contract applies unchanged.
-///
-/// # Safety
-/// The caller must uphold the `# Safety` contract of [`branch_execute_rollback`].
-#[cfg(feature = "c-abi")]
-#[no_mangle]
-pub unsafe extern "C" fn host_mobile_branch_execute_rollback(
-    request_json: *const c_char,
-) -> *mut c_char {
-    // SAFETY: the C caller's arguments are passed on unchanged, and the contract
-    // they must meet is the one documented on `branch_execute_rollback`.
-    unsafe { branch_execute_rollback(request_json) }
-}
-
 // --- durable cloud workspaces (ENG-63/64/67) ---------------------------
 
 #[derive(serde::Deserialize)]
@@ -3278,21 +3349,6 @@ pub unsafe extern "C" fn host_mobile_background_sync_cancel(sync_id: *const c_ch
 // `{"ok":true,"value":...}` / `{"ok":false,"error":"..."}` string out,
 // freed with [`string_free`].
 //
-// Credential requests (`rightkit_agent_engine_core::credential_request`) are NOT
-// wrapped here: that module is not declared as a module anywhere in
-// `host_engine` (no `mod credential_request;` in its `lib.rs`), so it
-// does not compile into the crate at all today and there is nothing to
-// name from outside it. Its own doc comment additionally records that
-// `PendingCredentialRequests` is designed to be held as a
-// `SessionEngine` field that has not been added yet, so even once the
-// module is wired in, this crate would still need a way to reach that
-// specific running session's registry — `RuntimeHandle` does not expose
-// one. Both gaps are outside this lane's allowlist (`engine.rs`, `lib.rs`,
-// and `credential_request.rs` itself are all excluded); wiring the module
-// in and threading a registry through `RuntimeHandle` is lane D1's own
-// follow-up, not something addressable from `ffi.rs` alone.
-// ---------------------------------------------------------------------
-
 // --- session package + full handoff (ENG-101 / ENG-66) ------------------
 
 #[derive(serde::Deserialize)]
@@ -3839,4 +3895,21 @@ pub unsafe extern "C" fn host_mobile_skills_catalog_search(
     // SAFETY: the C caller's arguments are passed on unchanged, and the contract
     // they must meet is the one documented on `skills_catalog_search`.
     unsafe { skills_catalog_search(request_json) }
+}
+
+#[cfg(test)]
+mod execution_target_tests {
+    #[test]
+    fn every_execution_target_is_listed_with_its_label_and_disclosure() {
+        let targets = super::execution_targets_json();
+        let names: Vec<&str> = targets
+            .as_array()
+            .expect("array")
+            .iter()
+            .map(|entry| entry["target"].as_str().expect("target"))
+            .collect();
+        assert_eq!(names, ["local", "cloud", "computer"]);
+        assert_eq!(targets[0]["label"], "This iPhone");
+        assert!(targets[1]["disclosure"]["shell_tools"][0].is_string());
+    }
 }

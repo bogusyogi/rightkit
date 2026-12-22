@@ -176,6 +176,7 @@ fn normalize_result(value: &Value) -> Result<NormalizedEventKind, DriverHostErro
                     .or_else(|| usage.get("cache_creation_tokens"))
                     .and_then(Value::as_u64)
                     .unwrap_or(0) as u32,
+                structured_output: None,
             },
             None => NormalizedEventKind::TurnCompleted,
         });
@@ -193,5 +194,6 @@ fn normalize_result(value: &Value) -> Result<NormalizedEventKind, DriverHostErro
             Some(detail) => format!("agy turn {status}: {detail}"),
             None => format!("agy turn ended with status {status}"),
         },
+        reason: None,
     })
 }
