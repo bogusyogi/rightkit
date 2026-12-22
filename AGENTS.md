@@ -36,6 +36,8 @@ Resolve workspace paths from `/Volumes/D/claude` or `D:\claude`. Read matching r
 - Build, test & publish locally on the Mac or Dell, where npm & crates.io logins exist; run CI only when Adrian requests it.
 - Compile locally before any CI run; dispatch CI directly without a local compile only in exceptional cases when the machine is busy with other builds.
 - Build, test & publish only the packages named; nothing is built or published unless listed.
+- Publish a named RightKit package under Adrian's standing approval (K1, O23); release an app only when Adrian asks for that release.
+- Test what changed once, then run the full gate once before delivery; never re-run a passing check on unchanged code or benchmark outside performance work.
 - Trace failures to root cause without mocks or test weakening; report cache or gate bugs to the gate owner instead of re-architecting the gate mid-task.
 
 ## QA
@@ -54,19 +56,21 @@ Resolve workspace paths from `/Volumes/D/claude` or `D:\claude`. Read matching r
 
 ## Working
 - Work on `main` in the primary checkout unless branch protection or another active agent in the same repo requires an isolated branch or worktree.
-- Handle routine work directly & use lower-cost agents only when independent work benefits from parallelism.
+- Write code & do routine work yourself; use lower-cost agents only for independent slices whose result you can check, never where a mistake could pass the checks.
+- Treat another agent's objection as a claim to check: fix it if it holds, or cite the line that disproves it & finish. Required gates, owner rulings & Adrian's limits still bind.
 - Read files and repo state before asking; message peer chats only through Pulse chat (`/Applications/Pulse.app/Contents/Helpers/pulse chat peers|send|reply`), never native agent lists.
 - Create chats or file GitHub issues only when part of the requested work.
 - ETA: agentic critical-path wall clock only; forbid human/engineer days, ranges, & serial lane sums.
 - Base ETAs on measured comparable runs without padding, or state "unmeasured" with the first critical-path step.
 
 ## Evidence and reporting
-- Claim only what output from the real target shows this turn; report every check as pass, fail, blocked, or not run; run UI QA headless under the QA rules.
+- Claim only what output from the real target shows this turn or, for builds & tests, on this same commit; report every check as pass, fail, blocked, or not run; run UI QA headless under the QA rules.
 - Finish & verify requested work before reporting; resolve blockers within scope, complete everything unblocked & state exactly what still needs Adrian's input & why.
 - Lead with the answer briefly, include exact evidence, and end with the next step; show times as `HH:MM IST` and deliver reports as Markdown.
 
 ## Machines and access
 - Develop under `/Volumes/D/claude` or `D:\claude` with no symlinks, write scratch output under `/Volumes/D/scratch` or `D:\scratch`, and keep `/Volumes/E` off limits.
+- In a cloud container, work in the checkout you were given & report steps that need Pulse, signing, the Mac or the Dell as not run.
 - Use `pnpm exec` in pnpm repositories (never `npm` or `npx`), `gate doctor` for machine health, `win "<cmd>"` from Mac, and `ssh mac "<cmd>"` from Windows without visible consoles.
 - Never print or inspect credentials.
 - Edit shared rules in `docs/agent-rules/` & repo overlays in `<repo>/docs/agent-rules.md`.
@@ -83,11 +87,11 @@ RightKit holds the shared packages, crates, QA, licensing, logging, & release to
 
 ## Canonical sources
 - Read `docs/PIPELINE-ARCHITECTURE.md` before changing any check, build, qualification or release path; keep its section 5 green.
-- Read `rightkit/README.md` for package contracts.
+- Read `README.md` for package contracts.
 - Read `docs/APP-BOUNDARY.md` before moving any app code into RightKit or changing any UI package; it is the locked decision on what lives in RightKit and what stays in the app, and it overrides any plan, mapping table, changelog or handoff.
-- Read `docs/RIGHTKIT-SHARED-PACKAGES.md` before package boundaries change.
+- Read the parent workspace's `docs/RIGHTKIT-SHARED-PACKAGES.md` before package boundaries change.
 - Read `docs/RIGHT-SUITE-RELEASE-PIPELINE.md` before release tooling changes.
-- Read `docs/RIGHT-SUITE-UPDATE-TIER-ROUTING.md` before tier changes.
+- Read the parent workspace's `docs/RIGHT-SUITE-UPDATE-TIER-ROUTING.md` before tier changes.
 - Read signing, distribution, & licensing runbooks before publication.
 
 ## Commands
@@ -111,7 +115,7 @@ RightKit holds the shared packages, crates, QA, licensing, logging, & release to
 - Keep add-on adoption bound to version, full manifest SHA-256, immutable URL, and target-qualified aliases.
 - Never run browser login, `az login`, Azure enrollment, or signing setup; use native-host provisioned signers.
 - Upload no unsigned or test artifact.
-- Apply identical qualification requirements across distribution providers; see `../../docs/rules/release-signing.md`.
+- Apply identical qualification requirements across distribution providers; see the parent workspace's `docs/rules/release-signing.md`.
 
 ## Verification
 - Run focused package tests before the release contract suite.
