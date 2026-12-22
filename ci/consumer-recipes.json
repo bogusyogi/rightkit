@@ -2051,7 +2051,7 @@
       }
     },
     "@rightkit/vault-ui": {
-      "pkId": "PK282",
+      "pkId": "PK91",
       "id": "ci/consumers/npm/vault-ui/consumer.mjs",
       "recipeId": "vault-ui-window-rules-consumer",
       "scenarios": 3,
