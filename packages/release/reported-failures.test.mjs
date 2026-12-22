@@ -109,6 +109,12 @@ test("L291: a version already sealed from another commit is refused before the c
   assert.match(await ask(), /version-already-sealed: .*demo version 1\.2\.3 is already sealed from commit a{40}.*bump the version/s);
 });
 
+test("L298: a folder named among the files to seal is refused before the compile", async () => {
+  const ask = async (artifacts) => (await beforeCompile({ cwd: checkout({ "right-release.config.json": JSON.stringify({ schema: 1, app: "demo", version: "1.2.3", targets: { win: { artifacts } } }) }), configName: "right-release.config.json", platform: "win", ownership: () => ({ status: "ok", detail: "" }), registry: async () => undefined })).problems.join("\n");
+  for (const folder of ["src-tauri/target/release/bundle/nsis", "out/portable/", { file: "bundle\\msi" }]) assert.match(await ask([folder]), /targets\.win\.artifacts names the folder/);
+  assert.doesNotMatch(await ask(["out/bundle/nsis/Demo-setup.exe", { file: "out/demo" }]), /names the folder/);
+});
+
 test("L262 L264: the licence hash an app compiles, and every hash in its legal manifest, is compared with the files", () => {
   const text = "Terms.\n";
   const manifest = JSON.stringify({ schema: 2, suite: "right-suite-desktop", appKey: "demo", acceptanceVersion: "1", documents: [{ role: "terms", path: "terms.md", sha256: "0".repeat(64), treatment: "agree", material: true }] });

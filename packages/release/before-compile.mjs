@@ -43,6 +43,11 @@ export async function beforeCompile({ cwd = process.cwd(), configName = defaultR
     },
   });
   const problems = result.findings.map((f) => `${f.row}: ${f.detail}`);
+  // What is sealed is copied file by file: a folder of Tauri's bundle named here was found after the whole build was signed (CodeRight).
+  for (const artifact of config.targets?.[platform]?.artifacts ?? []) {
+    const file = typeof artifact === "string" ? artifact : artifact?.file;
+    if (typeof file === "string" && (/[\\/]$/.test(file) || /(^|[\\/])(bundle|nsis|msi|dmg|macos|deb|rpm|appimage)$/i.test(file))) problems.push(`artifacts: targets.${platform}.artifacts names the folder ${file}. fix: name each file in it, or leave it out when installer.artifacts already names the installer`);
+  }
   let scope = null;
   try { scope = preflightOwnershipScope({ repoRoot: sourceRoot, appRoot: root, platform, target: config.targets?.[platform], nativeAssembly: config.nativeAssembly }); }
   catch (error) { problems.push(`ownership: ${error.message}`); }
