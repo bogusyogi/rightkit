@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.5 (unpublished)
+
+- Acceptance test for the watcher health counters: a real overflow and real coalescing read from `status()`, reset only by a new watcher (#1282).
+
 ## 0.4.4 (unpublished)
 
 - `ChangeCoalescer` journaling (#544, Pulse `NativeEventQueue`): `ChangeCoalescer::journal(capacity)` keeps each batch's raw records (`ChangeBatch::raw`: path, the backend `EventKind`, and a `source_clock`) in arrival order, bounded by `capacity` (records beyond it count in `raw_dropped`; off by default). `push_with_clock(&Event, Option<u64>)` and `push_watch_record(&WatchEvent, raw_kind, source_clock)` carry the backend position (FSEvents event id); `ChangeBatch::source_clock` is the highest in the batch and `ChangeBatch::overflows` counts overflow and rescan signals (`has_gap()`). `push` and `push_watch_event` behave as before. The typed directory stream now forwards its raw kind.

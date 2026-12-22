@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.5
+
+- Added an end-to-end test of the caller-connection reads, rollback and paginated open-reservation list (#806).
+
 ## 0.2.4
 
 - Logic moved from Pulse into this crate (bogusyogi/pulse#643): see the module docs for what each new module holds.

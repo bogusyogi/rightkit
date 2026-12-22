@@ -101,6 +101,23 @@ pub fn commands() -> Vec<&'static str> {
     all
 }
 
+/// Register this crate's approval kinds (`recipes`, `recipe_templates`, `video_templates`) with
+/// `rightkit-media-gen-approvals`, so `studio.approvals.challenge {kind, draft_id}` resolves a
+/// stored draft's approval inputs. Call it once at host startup; calling it again is harmless.
+#[cfg(feature = "commands")]
+pub fn register_approval_kinds() {
+    use rightkit_media_gen_approvals::register_kind;
+    register_kind("recipes", |ctx, id, _params| {
+        recipes::approval_inputs(ctx, id).map_err(Into::into)
+    });
+    register_kind("recipe_templates", |ctx, id, _params| {
+        recipes::tpl_approval_inputs(ctx, id).map_err(Into::into)
+    });
+    register_kind("video_templates", |ctx, id, _params| {
+        video_templates::approval_inputs(ctx, id).map_err(Into::into)
+    });
+}
+
 /// Route a `studio.*` command to the module that owns it; `None` when no module here does.
 #[cfg(feature = "commands")]
 pub fn dispatch(

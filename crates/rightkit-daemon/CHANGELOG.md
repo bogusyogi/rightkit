@@ -2,6 +2,8 @@
 
 ## 0.9.9
 
+- `connections_peak` counts only connections the host kept; a refused one no longer raises it above the cap (#1280).
+- Added an end-to-end test of `Hosted::metrics`: request counts, latency histogram, error codes and a full connection table (#1280).
 - Additive, moved from CodeRight. `deliver_license_snapshot` with `SnapshotDeliveryError`; feature `app-client` (off by default) with `loopback::app_client` (`daemon_http_client`, `AppDaemon`, `attach_presence`, `AppPresence`, `CLOSE_EXIT_WAIT`) and `loopback::session_stream` (`StreamTransport`). Not compiled or run.
 
 ## 0.9.8

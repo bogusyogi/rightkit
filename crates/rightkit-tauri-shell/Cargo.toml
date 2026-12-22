@@ -140,6 +140,15 @@ harness = false
 name = "budget_native"
 harness = false
 
+# A real Wry event loop: it must own the main thread on macOS.
+[[test]]
+name = "close_approval"
+harness = false
+
+[[test]]
+name = "update_busy"
+required-features = ["update"]
+
 [dev-dependencies]
 tempfile = "3"
 tauri = { version = "2", features = ["test"] }

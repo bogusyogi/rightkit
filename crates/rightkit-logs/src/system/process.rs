@@ -161,18 +161,31 @@ pub fn snapshot_unchecked(pid: u32) -> io::Result<ProcessSnapshot> {
 
 #[cfg(target_os = "macos")]
 fn handle_count(pid: u32) -> Option<u32> {
+    let pid = libc::c_int::try_from(pid).ok()?;
+    let entry = std::mem::size_of::<libc::proc_fdinfo>();
     // SAFETY: a null buffer with size 0 asks proc_pidinfo for the byte size of the fd list.
-    let bytes = unsafe {
-        libc::proc_pidinfo(
-            pid as libc::c_int,
-            libc::PROC_PIDLISTFDS,
-            0,
-            std::ptr::null_mut(),
-            0,
-        )
-    };
-    let entry = std::mem::size_of::<libc::proc_fdinfo>() as i32;
-    (bytes >= 0 && entry > 0).then(|| (bytes / entry) as u32)
+    let sized =
+        unsafe { libc::proc_pidinfo(pid, libc::PROC_PIDLISTFDS, 0, std::ptr::null_mut(), 0) };
+    // That size covers the whole descriptor table, free slots included, so only the entries a
+    // real read returns are open descriptors.
+    let mut capacity = usize::try_from(sized).ok()? / entry + 16;
+    loop {
+        // SAFETY: proc_fdinfo is plain integers, so all zeroes is a valid value.
+        let mut fds = vec![unsafe { std::mem::zeroed::<libc::proc_fdinfo>() }; capacity];
+        let size = libc::c_int::try_from(capacity * entry).ok()?;
+        // SAFETY: `fds` is `size` writable bytes.
+        let read = unsafe {
+            libc::proc_pidinfo(pid, libc::PROC_PIDLISTFDS, 0, fds.as_mut_ptr().cast(), size)
+        };
+        if read <= 0 {
+            return None;
+        }
+        // A full buffer may have cut the list short.
+        if read < size {
+            return u32::try_from(usize::try_from(read).ok()? / entry).ok();
+        }
+        capacity *= 2;
+    }
 }
 
 #[cfg(target_os = "windows")]

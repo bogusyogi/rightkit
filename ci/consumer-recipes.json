@@ -2126,7 +2126,7 @@
       "pkId": "PK11",
       "id": "ci/consumers/rightkit-logs/src/main.rs",
       "files": {
-        "Cargo.toml": "ed0f4aa483855b97ea29b9ad520977fe62422dde3ec54d3379a256b22bfc0d91",
+        "Cargo.toml": "bfd49c3de1950d132ccdb8e483780eab8a8fe9e1dc80767a72be6544b3aa5c83",
         "src/main.rs": "3d51a433b96762d420f109e26cf43885bd16965d4c10ee488d73c460c7beefde"
       }
     },
@@ -2215,14 +2215,14 @@
     "rightkit-spend": {
       "pkId": "PK20",
       "id": "ci/consumers/rightkit-spend/src/main.rs",
-      "dependency": "rightkit-spend = { version = \"=0.2.3\" }",
+      "dependency": "rightkit-spend = { version = \"=0.2.5\" }",
       "extraDependencies": [
         "rightkit-db = { version = \"0.5\", features = [\"bundled\"] }"
       ],
       "gateEvidence": "no assets needed; in-memory SQLite; no ci/asset-gated.json entry needed",
       "consumes": "genright-gen ledger.rs:61 (imports), :385-393 and :911-913 (reserve_on), :1541 (record_provider_reported), :1665 (reconcile_invoice), :1842-1844 and :1920-1926 (caller budget); PostRight crates/engine/Cargo.toml:43 is a comment only (RIGHTKIT-PENDING), so PostRight has no current call site",
       "files": {
-        "Cargo.toml": "cbf26a3c082c343ed4ed7dfcd9f25924c7bde91c977bf821f0b18464dd194762",
+        "Cargo.toml": "5ea4ae2549853888373edad551008719bcf0f51490a6b4a2f18c58a18c4d45d6",
         "README.md": "90cb5179447ec026176499498d2eea51b7b7424dd0d14d8ae48a14f570443066",
         "src/main.rs": "5b4178fe3400a0f5dcc27525f66dafee1b971c9a40bccabe4474d0ad4d51654c"
       },
@@ -2264,7 +2264,7 @@
     "rightkit-pdf": {
       "pkId": "PK08",
       "id": "ci/consumers/rightkit-pdf/src/main.rs",
-      "dependency": "rightkit-pdf = { version = \"=0.3.4\", features = [\"host\"] }",
+      "dependency": "rightkit-pdf = { version = \"=0.3.7\", features = [\"host\"] }",
       "extraDependencies": [],
       "gateEvidence": "no assets needed; temp directory only, removed on exit; no ffmpeg or PDFKit run off macOS (open answers Unsupported). The host feature compiles on every platform (objc2 deps are macOS-only target deps). Consider a PK17-4 gate row for feature host on macOS before it is claimed",
       "consumes": "PK08-6 names ViewRight pdf_adapter.rs:106 and mac_pdf_view.rs:103 as the PdfHost consumers (per the plan, not re-read here); rightkit-pdf public items used: write::Document (src/write.rs:238,283,357,363), inspect::page_graph_from_bytes (src/inspect.rs:335), compose::compose_candidate (src/compose.rs:146), save::stage_prepared_save (src/save.rs:290), save::PdfSaveTokenStore (src/save.rs:143), commit::commit_pdf_save (src/commit.rs:468), model::document_sha256 (src/model.rs:938), host::PdfHost::new (src/host/mod.rs:720), host::OpenRequest, NativeParent::detached (src/host/mod.rs:452)",
@@ -2885,7 +2885,7 @@
       "pkId": "PK33",
       "id": "ci/consumers/rightkit-file-watch/src/main.rs",
       "files": {
-        "Cargo.toml": "5c85a8cab61b3c649a015ad8c2af709339437144320bf27858a88a389f4f2dc0",
+        "Cargo.toml": "bcc2161d6044d60918b17f6b6cdd36fe01159f4bee32a7549f30cb7e53c03fed",
         "README.md": "95de3451b82ca5cfa13e2c6fa70f725d7e7be5487f5d83477e74a533471ed761",
         "src/main.rs": "8d18e9665f31d6dedda7f0174bf4f6fccf4996ee447b57791ece6da80d147679"
       }
@@ -3265,7 +3265,7 @@
       "pkId": "PK74",
       "id": "ci/consumers/rightkit-agent-orchestration-handoff/src/main.rs",
       "files": {
-        "Cargo.toml": "483418135e267d14e7cf73ea73aa02c79804943ba62240cc925f400983a7e90f",
+        "Cargo.toml": "d45df8a996b7a188d6de6b8ca5981403326166a57be9356481d3b8899987c13d",
         "README.md": "97c9b0cfe25eaf354ef699ab66f2c334f3756b139435d3d9de1477c25d2aa02e",
         "src/main.rs": "c4a528e76a0d47ea1f849c6cbb3bfca04211e859782ad2463b8c61212615b61f"
       }
@@ -4226,7 +4226,7 @@
       "pkId": "PK187",
       "id": "ci/consumers/rightkit-prompt-recipes/src/main.rs",
       "files": {
-        "Cargo.toml": "81775895e5236702193e205c349085d868b15d0c5bade07253e1ac5991e53395",
+        "Cargo.toml": "ab27c11ba926196a55c961db784f0816e65ca4532bb0b97edd8c393eec721c59",
         "README.md": "58fa17b7d65310a19d5f3eabe300a1b2f725ae431080bb21c7c0cc77e5e63e2e",
         "src/main.rs": "16d5bd2a1db77af76809e8fa618a9eaad03072be12b4cd7d97e5e1e33084593f"
       }

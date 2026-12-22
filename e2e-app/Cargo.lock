@@ -6448,7 +6448,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-file-watch"
-version = "0.4.4"
+version = "0.4.5"
 dependencies = [
  "notify",
  "rightkit-child-process",
@@ -6562,7 +6562,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-logs"
-version = "0.4.7"
+version = "0.4.8"
 dependencies = [
  "getrandom 0.4.3",
  "libc",
@@ -6879,7 +6879,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-spend"
-version = "0.2.4"
+version = "0.2.5"
 dependencies = [
  "rightkit-crypto",
  "rightkit-db",

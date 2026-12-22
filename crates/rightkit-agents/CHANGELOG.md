@@ -2,6 +2,7 @@
 
 ## 0.4.0
 
+- rk#1292: `TaskBoard` reads Claude `TaskUpdate` `addBlockedBy` and `addBlocks`, and `status: deleted` removes the task and releases what it blocked (before, both were ignored and the task stayed ready). Test: `tests/idle_lanes.rs` (feature `claude`).
 - rk#2408: `SessionControl::SetEffort` and `SetThinking` change effort and the thinking budget mid-session; `ClaudeExtras::thinking_display` passes `--thinking-display`; `InitializeResponse::model_efforts` and `SessionInit::effort` report what the model supports and what the session runs at.
 - rk#2412: `SessionControl` / `SessionReply`, `ClaudeRootRuntime::control` and `take_control_reply`: settings read, plugin and skill reloads, file rewind (`ClaudeExtras::file_checkpointing`), stop and background tasks, cancel a queued message (`interrupt_cancelling_queued` drops all of them), rename.
 - rk#2415: hooks as host callbacks (`ClaudeRootRuntime::set_hooks`, `hooks_value`, `parse_hook_callback`, `hook_reply_frame`).
