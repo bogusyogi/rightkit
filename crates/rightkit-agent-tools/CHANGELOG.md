@@ -3,6 +3,7 @@
 ## 0.4.9
 
 - Added to the `right-ctl` CLI: `qa open`, `qa do` and `qa close`, one agent session on an app's private dev entry point (rightkit#2472). The library is unchanged.
+- On Windows the dev app started by `qa open` does not inherit the output pipe of `right-ctl`, so a caller that captures that output is not held until the app ends.
 
 ## 0.4.8
 

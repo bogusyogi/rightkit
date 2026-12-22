@@ -11234,7 +11234,7 @@ version = "0.1.0"
 
 [[package]]
 name = "rightkit-control"
-version = "0.6.10"
+version = "0.6.11"
 dependencies = [
  "cairo-rs",
  "gdk-sys",

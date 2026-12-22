@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.6.11
+
+- Windows: `click`, `pointer`, `drag`, `wheel`, `key` and `type` wait for the page's first paint before sending input (rightkit#2472). WebView2 discards a press sent before that, although the order answered `ok`; mouse moves still arrived, so a control looked hovered but was never pressed. The wait ends at once on a painted page or one older than 1.5 s, and an order that finds no paint within 3 s fails with `control_error` and sends nothing.
+
 ## 0.6.10
 
 - `admit_dev_entry()` opens the owner door for an app's private dev entry point started by `right-ctl qa open`, without an owner pass (rightkit#2472). Each order must carry the per-run token and come from the program that opened the session, checked with `CallContext::verify_peer_executable`. It links the text `RIGHTKIT-PRIVATE-DEV-ENTRY-PRESENT`, which `@rightkit/release` 0.6.120-rc.15 refuses at notarization, Windows signing and every upload. The owner pass is still required everywhere else.
