@@ -22,6 +22,7 @@ pub mod grants;
 pub mod image_commands;
 pub mod image_decode;
 pub mod image_exif;
+pub mod image_external;
 #[cfg(target_os = "macos")]
 pub mod image_system_macos;
 #[cfg(windows)]

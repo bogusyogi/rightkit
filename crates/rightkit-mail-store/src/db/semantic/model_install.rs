@@ -10,12 +10,10 @@
 //!
 //! Pins: the six files (name, size, sha256) are RightKit's own catalog entry,
 //! `rightkit_models::suite::catalog::embedding_gemma_q4_spec()`; this module repeats
-//! none of them. The build-time script `scripts/fetch-embed-model.mjs` still carries
-//! the same digests (`FILE_HASHES`) until RightKit owns model-bundle provisioning
-//! (bogusyogi/rightkit#993).
+//! none of them.
 
 use super::resolve;
-use rightkit_models::suite::catalog::embedding_gemma_q4_spec;
+use rightkit_models::suite::catalog::{embedding_gemma_q4_spec, EMBEDDINGGEMMA2_Q4_BASE_URL};
 use rightkit_models::suite::paths::models_root;
 use rightkit_models::{Event, FileSpec, InstallOptions, ModelSpec, RevisionSpec, Store};
 use std::path::Path;
@@ -30,15 +28,12 @@ pub fn store_app() -> String {
     crate::host::host().app_slug().to_string()
 }
 
-// RIGHTKIT GAP (download source): the six files are pinned (name, size,
-// sha256) but no public or grant-issued HTTPS URL exists for them. Today they
-// live in a private R2 bucket reachable only with S3-signed requests
-// (`scripts/fetch-embed-model.mjs`), and `rightkit_models` downloads plain
-// HTTPS with an optional `Authorization` header. The base URL is therefore
-// supplied at build time (`RIGHTKIT_EMBED_MODEL_URL`, serving `<base>/<file>`)
-// and install refuses to run without it, unless the bundled resource dir
-// already holds all six files (adopted and verified, no download).
-pub const DOWNLOAD_BASE_URL: Option<&str> = option_env!("RIGHTKIT_EMBED_MODEL_URL");
+/// The catalog's public address, unless the build names another one in `RIGHTKIT_EMBED_MODEL_URL`
+/// (serving `<base>/<file>`).
+pub const DOWNLOAD_BASE_URL: Option<&str> = match option_env!("RIGHTKIT_EMBED_MODEL_URL") {
+    Some(url) => Some(url),
+    None => Some(EMBEDDINGGEMMA2_Q4_BASE_URL),
+};
 
 static HOST_BASE_URL: std::sync::OnceLock<Option<&'static str>> = std::sync::OnceLock::new();
 

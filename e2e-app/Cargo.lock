@@ -6151,7 +6151,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-android"
-version = "0.3.7"
+version = "0.3.8"
 dependencies = [
  "jni 0.22.4",
  "rightkit-credentials",
@@ -6589,7 +6589,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-models"
-version = "0.7.8"
+version = "0.7.9"
 dependencies = [
  "dirs",
  "flate2",
@@ -6819,7 +6819,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-roots"
-version = "0.3.3"
+version = "0.3.4"
 dependencies = [
  "getrandom 0.4.3",
  "rightkit-fs",

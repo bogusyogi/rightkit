@@ -1,6 +1,6 @@
 {
   "name": "@rightkit/mail-ui",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "description": "Headless mail client: models, store, IPC client, sandboxed email frame and compose editor core. Screens belong to the app.",
   "license": "MIT OR Apache-2.0",
   "type": "module",

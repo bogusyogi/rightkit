@@ -219,7 +219,7 @@ let model_file = ensure_whisper_model(WhisperKind::Ggml, "heardright", Some(&ent
   (bogusyogi/rightsites#96); until then it answers 404 and
   `resolve_whisper_model` returns `NotFound`.
 
-## EmbeddingGemma 2 Q4 (route not yet served: adopt a local copy)
+## EmbeddingGemma 2 Q4 (one shared copy)
 
 The catalog entry `catalog::embedding_gemma_q4_spec()` (store id `embeddinggemma2-q4`,
 revision `b64acc4`) describes the six files of one flat
@@ -227,23 +227,16 @@ directory: `model_q4.onnx`, `model_q4.onnx_data`, `tokenizer.json`, `tokenizer_c
 `config.json`, `special_tokens_map.json`. Total 187,632,172 bytes. Every file is pinned by size
 and SHA-256 (`catalog.rs`, `EMBEDDINGGEMMA2_Q4_FILES`). `rightkit-embed` reads `model_q4.onnx`, `tokenizer.json` and `config.json` (`rightkit-embed/src/embedder.rs:189`, `:209`, `:709`) and checks `model_q4.onnx_data` (`:740`); it does not read `tokenizer_config.json` or `special_tokens_map.json`.
 
-- **Route not yet served.** The model worker has no route for this bundle. Its only served
-  routes are two Parakeet archives (`rightsites/workers/heardright-models/src/index.ts`,
-  `MODEL_SPECS`). The intended grant route, `EMBEDDINGGEMMA2_Q4_INTENDED_ROUTE`, is a name only.
-  A grant also needs one whole-object SHA-256, and this bundle is pinned per file, so an archive
-  pin would have to be added first.
-- **Adopt, do not download.** Every `RemoteFile` has `url: None`, so `can_download()` is false
-  and `ensure` makes no network request; it returns "no download endpoint exists" for an entry
-  that is not on disk. To make the entry ready, place the six files byte-identical in
-  `<models-root>/embeddinggemma2-q4/`. The verify-before-adopt step then checks each file's size
-  and SHA-256 against the pins, writes the manifest, and registers the ref. A seed-dir copy
-  would not work for this spec, because `download_files` (the only caller of the seed branch) runs
-  only when some file has a URL. This adoption path is unexercised: the test covers the spec only.
-- **Placement.** Not in `base_catalog()` (not every install needs it), not in `add_ons()`
-  (adopt-only: no route is served, so there is nothing to offer for download), and so not in
-  `all_models()`. Reach it with `embedding_gemma_q4_spec()`.
-- **Licence.** To be confirmed. The existing specs in this catalog carry no licence field, and
-  none was sourced for this bundle.
+- **One copy per computer.** Every app uses this id and the shared models root
+  (`suite::paths::models_root()`), never a folder of its own. The first app that needs the model
+  downloads it; the next one finds it. An app calls `Store::register_app` (or `ModelStore::ensure`,
+  which does it) so that another app's uninstall leaves the files.
+- **Public download.** Each file is at `EMBEDDINGGEMMA2_Q4_BASE_URL/<path>`, on the public R2 bucket
+  `rightsites-downloads`, with no bearer. Files already in place that match the pins are adopted.
+- **Placement.** Not in `base_catalog()` (not every install needs it) and not in `add_ons()`, so not
+  in `all_models()`. Reach it with `embedding_gemma_q4_spec()`.
+- **Licence.** Apache-2.0, per the model cards of `google/embeddinggemma-2` and
+  `onnx-community/embeddinggemma-2-ONNX`. The licence text is served beside the files.
 
 ## EmbeddingGemma 2 E43 archive (pins wired)
 

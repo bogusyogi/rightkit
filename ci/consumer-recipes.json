@@ -739,7 +739,7 @@
           "@rightkit/legal-ui": "0.4.2",
           "@rightkit/license": "0.3.6",
           "@rightkit/logs": "0.1.9",
-          "@rightkit/mail-ui": "0.4.0",
+          "@rightkit/mail-ui": "0.4.1",
           "@rightkit/onboarding": "0.6.14",
           "@rightkit/outdated": "0.3.1",
           "@rightkit/pdf-ui": "0.3.1",
@@ -757,7 +757,7 @@
       "files": {
         "ci/consumers/npm/agent-ui-approvals/README.md": "af4b0ca26ac4da6c859bdfc75647f9db28915bb9d645344c024c7189da9f5d55",
         "ci/consumers/npm/agent-ui-approvals/consumer.mjs": "ae7e3b86fd7271a9c66087fdae33ba2e1bbd5b452aa405e7b3e73f4f230c0451",
-        "ci/consumers/npm/agent-ui-approvals/package.json": "5d5cc8fec7a62a0eec42b7d3e9c769bde3bfa7d7bad5a58ce85881a6f51fbc66",
+        "ci/consumers/npm/agent-ui-approvals/package.json": "eb1878876fdc4fc0aec511f93b8621850b10396ee95d3fe05b5bc5129dc71f0a",
         "ci/consumers/npm/agent-ui-approvals/provenance.mjs": "914e28c39f87c94fb8cc8fbcaf4d975791ec968efa065ac221621f5d2427516d",
         "scripts/ci/npm-recipe-consumer.mjs": "a0e235cbb1540000a57f1af3b603e5f81c6c14322ad481bf189c497d8358e98f"
       }
@@ -2331,7 +2331,7 @@
       "pkId": "PK12",
       "id": "ci/consumers/rightkit-models/src/main.rs",
       "files": {
-        "Cargo.toml": "04246c0862c04cb646c214dd6d2c14a99801974ab0496888b1ac0e9b4aeab294",
+        "Cargo.toml": "2334db5b4c06f8f7b437e3d3ff3399c6a5c99e085e34379696c38aad6d82e574",
         "README.md": "724628f98df342af4288b5eeae1edd8faab410c12c5aebbee63aa27868698c10",
         "src/main.rs": "898a0003b7cb92ef926a691d954b7b531166587723c9cca4f47574cdb881d8c5"
       }
@@ -2617,7 +2617,7 @@
       "gateEvidence": "no assets needed; deterministic, in-process; no ci/asset-gated.json entry needed",
       "consumes": "no app pins this version yet; publication unblocks adoption (recipe exercises the public API family named in its README)",
       "files": {
-        "Cargo.toml": "404148d5004b5e59bd506c1c4000e17c59e8610b63d753e3d8e7a8c5d2867e02",
+        "Cargo.toml": "42190165adb9f1ff93af15ddfe15ad3b8137427c714e795bc76aac3434c5373e",
         "README.md": "88ef4a07a2bd563cdb00ab9cb3a40214eee67892928d26fb7f09d2e4caf16ef0",
         "src/main.rs": "0753109093b9d045cdd485b669731915d79d50ee3c694ffa9cd121dea6370415"
       },
@@ -3380,7 +3380,7 @@
       "pkId": "PK93",
       "id": "ci/consumers/rightkit-document-workspace/src/main.rs",
       "files": {
-        "Cargo.toml": "e3802e8a4a8188efa0ec3ac31c23ee6e6ac5816763656b5108ff0665ee435151",
+        "Cargo.toml": "1bec4fbf5b9fbc2a07f8feb463bd1de55d13bd43c73403674c46be16b12c92bd",
         "README.md": "5ede4146ed109cea16010d109b35430fbd8ca3b34e90e5539d78372f956c7fa8",
         "src/main.rs": "3d2631f7ac19447109b6ee3b58534719431df2d862f6585e0afd180728a65182"
       },
@@ -3952,7 +3952,7 @@
       "pkId": "PK216",
       "id": "ci/consumers/rightkit-roots/src/main.rs",
       "files": {
-        "Cargo.toml": "a779b46e623b95dc2bc7a404a10af62581fafe11938f26c67047a0fbbc98611b",
+        "Cargo.toml": "34f729e28a4e19299a83948d16438c1c877e5e7b6f8661a28cee6d707a40351f",
         "README.md": "12b4b779080f18fb0a861dbb3d9d36024c55a81daf97c37404a97f4e8ea75dd5",
         "src/main.rs": "f03a9ef425aca03316582481fb87b64229d767481cd50f7a40520b9957b5f679"
       }
@@ -4187,7 +4187,7 @@
       "pkId": "PK185",
       "id": "ci/consumers/rightkit-mail-store/src/main.rs",
       "files": {
-        "Cargo.toml": "398c92f7d2a9ed36b9e617308dd8fef6db4475a39c3fc74112370ab3c589797d",
+        "Cargo.toml": "9168891b95de69c4d81597b4088e138b6658450aec756fad0ca7f3166c453cdc",
         "README.md": "8d0739214d3ca20893deafb426494063c2f1f7bb2f0a21e27ddd61263789a8d4",
         "src/main.rs": "857ba00cdcb217d6a4e5132bcd00f0502022ced22491ec102759ac62b22ff954"
       }

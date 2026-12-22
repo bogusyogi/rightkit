@@ -39,7 +39,7 @@
     "@rightkit/license": "0.3.6",
     "@rightkit/lint": "0.2.3",
     "@rightkit/logs": "0.1.9",
-    "@rightkit/mail-ui": "0.4.0",
+    "@rightkit/mail-ui": "0.4.1",
     "@rightkit/markdown-editor": "0.3.1",
     "@rightkit/media-gen-ui": "0.2.1",
     "@rightkit/media-ui": "0.3.7",
@@ -249,7 +249,8 @@
       "0.2.1",
       "0.2.2",
       "0.3.0",
-      "0.3.1"
+      "0.3.1",
+      "0.4.0"
     ],
     "@rightkit/markdown-editor": [
       "0.2.0",
@@ -686,7 +687,7 @@
     "rightkit-agents": "0.3.2",
     "rightkit-ai-accounts": "0.1.6",
     "rightkit-ai-keys": "0.1.1",
-    "rightkit-android": "0.3.7",
+    "rightkit-android": "0.3.8",
     "rightkit-app-host": "0.1.3",
     "rightkit-app-icon": "0.1.2",
     "rightkit-app-lock": "0.1.2",
@@ -760,7 +761,7 @@
     "rightkit-disk-cleanup": "0.2.6",
     "rightkit-docs": "0.1.8",
     "rightkit-doctor": "0.2.0",
-    "rightkit-document-workspace": "0.3.2",
+    "rightkit-document-workspace": "0.3.3",
     "rightkit-email-alias": "0.1.0",
     "rightkit-embed": "0.7.2",
     "rightkit-engine-host": "0.2.2",
@@ -800,7 +801,7 @@
     "rightkit-mail-agent-cli": "0.1.0",
     "rightkit-mail-engine": "0.1.0",
     "rightkit-mail-gateway": "0.2.0",
-    "rightkit-mail-store": "0.3.0",
+    "rightkit-mail-store": "0.3.1",
     "rightkit-mail-tauri": "0.1.0",
     "rightkit-mcp": "0.10.3",
     "rightkit-media-control": "0.1.3",
@@ -815,7 +816,7 @@
     "rightkit-memory-core": "0.2.2",
     "rightkit-memory-store": "0.2.5",
     "rightkit-mesh": "0.2.5",
-    "rightkit-models": "0.7.8",
+    "rightkit-models": "0.7.9",
     "rightkit-motion": "0.4.1",
     "rightkit-notch-ui": "0.2.5",
     "rightkit-notifications": "0.1.2",
@@ -850,7 +851,7 @@
     "rightkit-repo-graph-grammars": "0.1.1",
     "rightkit-research": "0.1.2",
     "rightkit-review": "0.6.1",
-    "rightkit-roots": "0.3.3",
+    "rightkit-roots": "0.3.4",
     "rightkit-sandbox": "0.7.0",
     "rightkit-scheduler": "0.3.2",
     "rightkit-search": "0.4.6",
@@ -1029,7 +1030,7 @@
       "rightkit-disk-cleanup": "0.2.5",
       "rightkit-docs": "0.1.8",
       "rightkit-doctor": "0.2.0",
-      "rightkit-document-workspace": "0.3.1",
+      "rightkit-document-workspace": "0.3.3",
       "rightkit-email-alias": "0.1.0",
       "rightkit-embed": "0.7.2",
       "rightkit-engine-host": "0.2.2",
@@ -1071,7 +1072,7 @@
       "rightkit-mail-agent-cli": "0.1.0",
       "rightkit-mail-engine": "0.1.0",
       "rightkit-mail-gateway": "0.2.0",
-      "rightkit-mail-store": "0.3.0",
+      "rightkit-mail-store": "0.3.1",
       "rightkit-mail-tauri": "0.1.0",
       "rightkit-mcp": "0.10.2",
       "rightkit-media": "0.2.6",
@@ -1087,7 +1088,7 @@
       "rightkit-memory-core": "0.2.2",
       "rightkit-memory-store": "0.2.5",
       "rightkit-mesh": "0.2.5",
-      "rightkit-models": "0.7.8",
+      "rightkit-models": "0.7.9",
       "rightkit-motion": "0.4.1",
       "rightkit-notch-ui": "0.2.5",
       "rightkit-notifications": "0.1.2",
@@ -1100,7 +1101,7 @@
       "rightkit-overlay-win": "0.1.7",
       "rightkit-owner-approvals": "0.1.5",
       "rightkit-ownership": "0.4.7",
-      "rightkit-passkeys": "0.2.1",
+      "rightkit-passkeys": "0.2.2",
       "rightkit-password-vault": "0.3.2",
       "rightkit-pdf": "0.3.7",
       "rightkit-pipeline": "0.2.0",
@@ -1128,7 +1129,7 @@
       "rightkit-repo-graph-grammars": "0.1.1",
       "rightkit-research": "0.1.2",
       "rightkit-review": "0.6.1",
-      "rightkit-roots": "0.3.3",
+      "rightkit-roots": "0.3.4",
       "rightkit-sandbox": "0.7.0",
       "rightkit-scheduler": "0.3.2",
       "rightkit-search": "0.4.6",
@@ -1171,7 +1172,7 @@
       "rightkit-vault-health": "0.2.0",
       "rightkit-vault-import": "0.2.0",
       "rightkit-vault-mcp": "0.1.0",
-      "rightkit-vault-native-host": "0.1.3",
+      "rightkit-vault-native-host": "0.1.4",
       "rightkit-vault-provider": "0.1.0",
       "rightkit-vault-ssh": "0.2.0",
       "rightkit-vault-sync": "0.1.6",
@@ -1214,7 +1215,7 @@
       "@rightkit/license": "0.3.6",
       "@rightkit/lint": "0.2.3",
       "@rightkit/logs": "0.1.9",
-      "@rightkit/mail-ui": "0.4.0",
+      "@rightkit/mail-ui": "0.4.1",
       "@rightkit/markdown-editor": "0.3.1",
       "@rightkit/media-gen-ui": "0.2.1",
       "@rightkit/media-ui": "0.3.7",
@@ -1409,7 +1410,8 @@
       "0.3.3",
       "0.3.4",
       "0.3.5",
-      "0.3.6"
+      "0.3.6",
+      "0.3.7"
     ],
     "rightkit-app-host": [
       "0.1.2"
@@ -1832,7 +1834,8 @@
       "0.2.0",
       "0.2.1",
       "0.3.0",
-      "0.3.1"
+      "0.3.1",
+      "0.3.2"
     ],
     "rightkit-embed": [
       "0.2.1",
@@ -2032,7 +2035,8 @@
     "rightkit-mail-store": [
       "0.2.1",
       "0.2.2",
-      "0.2.3"
+      "0.2.3",
+      "0.3.0"
     ],
     "rightkit-mcp": [
       "0.1.1",
@@ -2113,7 +2117,8 @@
       "0.7.4",
       "0.7.5",
       "0.7.6",
-      "0.7.7"
+      "0.7.7",
+      "0.7.8"
     ],
     "rightkit-motion": [
       "0.1.0",
@@ -2346,7 +2351,8 @@
     "rightkit-roots": [
       "0.2.1",
       "0.3.0",
-      "0.3.2"
+      "0.3.2",
+      "0.3.3"
     ],
     "rightkit-sandbox": [
       "0.1.0",
