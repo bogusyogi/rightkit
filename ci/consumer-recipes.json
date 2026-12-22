@@ -1911,7 +1911,7 @@
       "pkId": "PK72",
       "id": "ci/consumers/npm/waitlist-worker/consumer.mjs",
       "recipeId": "waitlist-worker-root-export-consumer",
-      "scenarios": 1,
+      "scenarios": 2,
       "surface": [
         "."
       ],
@@ -1920,8 +1920,8 @@
         "declaredOnly": []
       },
       "files": {
-        "ci/consumers/npm/waitlist-worker/README.md": "1ca5ec45fabe0d1fa3293f0a9555bf9b28d4616fc1acdcafe41b35e9501bc007",
-        "ci/consumers/npm/waitlist-worker/consumer.mjs": "2bdd7eba46708b7cf57ab88ba9c27694753660caf90a6dd92044c5bace432977",
+        "ci/consumers/npm/waitlist-worker/README.md": "b89bf7d56878bee57ae0a829465ed37fabfeb2d554479b24c2a0e3988a1bc995",
+        "ci/consumers/npm/waitlist-worker/consumer.mjs": "23137e5723473ca88b4f5abdaa0788c54d025e3c2bd491325e0a584a9ee77f2e",
         "ci/consumers/npm/waitlist-worker/package.json": "5d382cbddfd5585e3ad9a0bcf1141c86e17e841590e68349f2e7ba69a68288fd",
         "ci/consumers/npm/waitlist-worker/provenance.mjs": "914e28c39f87c94fb8cc8fbcaf4d975791ec968efa065ac221621f5d2427516d",
         "scripts/ci/npm-recipe-consumer.mjs": "a0e235cbb1540000a57f1af3b603e5f81c6c14322ad481bf189c497d8358e98f"

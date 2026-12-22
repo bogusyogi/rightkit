@@ -322,7 +322,7 @@ The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `r
 | `@rightkit/terminal-ui` | npm | 0.1.0 | 0.1.0 | 0.1.0 | ok |  | terminal-ui-components | Persistent terminal pane and its React hook. |
 | `@rightkit/theme` | npm | 0.3.5 | 0.3.5 | 0.3.5 | ok | rightkit-theme | theme-ui | Brand file to CSS tokens generator for Right Suite apps: light/dark/system, derived dark accent, WCAG contrast and hard-coded-colour checks, runtime brand application. |
 | `@rightkit/video-ui` | npm | 0.2.2 | 0.2.2 | 0.2.2 | ok |  | video-ui | Video editing components (timeline, inspector, colour and caption inspectors, transcript, changes, native preview player) over a host-supplied video engine and preview session; CutRight's application UI on ./app and its Tauri host on ./tauri. |
-| `@rightkit/waitlist-worker` | npm | 0.1.0 | 0.1.0 | 0.1.0 | ok |  | waitlist-worker | Cloudflare Worker that captures waitlist email signups in KV, rate-limits per IP and sends an optional Resend confirmation email. |
+| `@rightkit/waitlist-worker` | npm | 0.1.1 | 0.1.0 | 0.1.1 | staged, not yet published |  | waitlist-worker | Cloudflare Worker that captures waitlist email signups in KV, rate-limits per IP and sends an optional Resend confirmation email. |
 | `@rightkit/workspace-ui` | npm | 0.2.1 | 0.2.1 | 0.2.1 | ok |  | workspace-ui | Calendar, contacts, drive, tasks and meeting views and their navs, over a typed workspace client and state the host supplies. |
 
 ## Version records without a manifest

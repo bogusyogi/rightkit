@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.1
+
+- The rate-limit counter is keyed by the same hash as `ip_hash`. 0.1.0 stored the raw IP address as the key for an hour.
+- A failing rate-limit store no longer loses the signup.
+- An unexpected failure answers `server_error` (500) with the CORS headers instead of throwing.
+- A JSON body that is not an object answers `invalid_json`; it answered `invalid_email`.
+
 ## 0.1.0
 
 - First release: configurable waitlist worker (allowed origins, detail fields, source, rate limit, optional confirmation email, keyed or plain IP hash).
