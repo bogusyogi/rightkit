@@ -1,11 +1,4 @@
-/**
- * Renderer-side projection of Waku's privacy-conscious analytics contract.
- *
- * The renderer never owns transport or credentials. It accepts only the small,
- * coarse event vocabulary below and hands already-redacted events to an
- * injected sink. The sink may be backed by a native worker; tracking is
- * bounded and never waits for network I/O.
- */
+import { reportFailure } from "../failures.js";
 
 export const ANALYTICS_STORAGE_KEY = "coderight.analytics.enabled";
 export const ANALYTICS_QUEUE_CAPACITY = 128;
@@ -88,12 +81,9 @@ export function writeAnalyticsConsent(
   try {
     storage?.setItem(ANALYTICS_STORAGE_KEY, enabled ? "1" : "0");
   } catch {
-    // Consent must not make the settings surface fail in restricted webviews.
   }
 }
 
-/** Add the Waku-compatible coarse metadata without accepting prompts, paths,
- * provider output, account identity, or other user content. */
 export function projectAnalyticsEvent(
   event: AnalyticsEvent,
   context: Omit<AnalyticsContext, "clientType"> & { clientType?: "desktop" },
@@ -111,10 +101,6 @@ export function projectAnalyticsEvent(
   } as ProjectedAnalyticsEvent;
 }
 
-/**
- * A non-blocking, bounded analytics handle. Disabling immediately drops both
- * future and queued events, matching Waku's worker-side opt-out behavior.
- */
 export class AnalyticsProjection {
   private enabledValue: boolean;
   private readonly queue: ProjectedAnalyticsEvent[] = [];
@@ -164,7 +150,7 @@ export class AnalyticsProjection {
           try {
             await this.sink.track(event);
           } catch {
-            // One failed best-effort event must not stop later product events.
+            reportFailure("analytics_track_failed");
           }
         }
       }

@@ -1,11 +1,3 @@
-// D1 — Live workspace files/artifacts daemon client.
-//
-// These functions talk to the authenticated `/workspace/*` surface. The
-// request helpers deliberately stay local because the watch route is an SSE
-// stream rather than a JSON operation supported by the generated request
-// wrapper. The shapes here are local TS mirrors of the OpenAPI schemas the
-// daemon publishes — `check:protocol-mirror` validates drift.
-
 import type { DaemonConfig } from "../types/settings-plugins.js";
 import type {
   WorkspaceArtifactsResponse,
@@ -222,7 +214,9 @@ export async function openWorkspaceWatch(
           try {
             onEvent(parsed);
           } catch (error) {
-            onError(buildError(500, `workspace watch callback failed: ${(error as Error).message}`));
+            onError(
+              buildError(500, `workspace watch callback failed: ${(error as Error).message}`),
+            );
           }
         }
       }

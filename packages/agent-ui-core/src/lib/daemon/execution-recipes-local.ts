@@ -3,6 +3,8 @@ import type {
   CreateExecutionWorkspaceResponse,
   DaemonConfig,
   ExecutionBackendRegistry,
+  ExecutionProcessFilter,
+  ExecutionProcessKillResponse,
   ExecutionProcessListResponse,
   ExecutionProcessLogsResponse,
   ExecutionProcessResponse,
@@ -20,6 +22,7 @@ import type {
   RenderedRecipe,
   ScheduleRecipeRequest,
   ScheduleRecipeResponse,
+  WriteExecutionProcessStdinInput,
   WriteExecutionProcessStdinRequest,
 } from "../types.js";
 import { requestDaemonApi } from "../generated/daemon-openapi.js";
@@ -140,9 +143,15 @@ export async function createExecutionWorkspace(
 export async function listExecutionProcesses(
   config: DaemonConfig,
   workspaceRoot?: string,
+  filter: ExecutionProcessFilter = {},
 ): Promise<ExecutionProcessListResponse> {
   return requestDaemonApi<ExecutionProcessListResponse>(config, "getExecutionProcesses", {
-    query: { workspaceRoot: workspaceRoot?.trim() || undefined },
+    query: {
+      workspaceRoot: workspaceRoot?.trim() || undefined,
+      sessionId: filter.sessionId || undefined,
+      includeChildren: filter.sessionId ? filter.includeChildren : undefined,
+      runningOnly: filter.runningOnly,
+    },
   });
 }
 
@@ -182,8 +191,8 @@ export async function getExecutionProcessLogs(
 export async function killExecutionProcess(
   config: DaemonConfig,
   processId: string,
-): Promise<ExecutionProcessResponse> {
-  return requestDaemonApi<ExecutionProcessResponse>(config, "postExecutionProcessesByIdKill", {
+): Promise<ExecutionProcessKillResponse> {
+  return requestDaemonApi<ExecutionProcessKillResponse>(config, "postExecutionProcessesByIdKill", {
     pathParams: { id: processId },
   });
 }
@@ -191,14 +200,18 @@ export async function killExecutionProcess(
 export async function writeExecutionProcessStdin(
   config: DaemonConfig,
   processId: string,
-  body: WriteExecutionProcessStdinRequest,
+  body: WriteExecutionProcessStdinInput,
 ): Promise<ExecutionProcessResponse> {
+  const { process } = await getExecutionProcess(config, processId);
+  if (typeof process.leaseEpoch !== "number" || typeof process.nextInputSequence !== "number") {
+    throw new Error("This process no longer accepts input.");
+  }
   return requestDaemonApi<ExecutionProcessResponse, WriteExecutionProcessStdinRequest>(
     config,
     "postExecutionProcessesByIdStdin",
     {
       pathParams: { id: processId },
-      body,
+      body: { ...body, leaseEpoch: process.leaseEpoch, inputSequence: process.nextInputSequence },
     },
   );
 }

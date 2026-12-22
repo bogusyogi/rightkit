@@ -495,6 +495,66 @@
       "types": "./dist/types/browserWorkspace.d.ts",
       "import": "./dist/types/browserWorkspace.js"
     },
+    "./host/commands": {
+      "types": "./dist/host/commands.d.ts",
+      "import": "./dist/host/commands.js"
+    },
+    "./lib/connection/streamRevision2": {
+      "types": "./dist/lib/connection/streamRevision2.d.ts",
+      "import": "./dist/lib/connection/streamRevision2.js"
+    },
+    "./lib/crashSubsystem": {
+      "types": "./dist/lib/crashSubsystem.d.ts",
+      "import": "./dist/lib/crashSubsystem.js"
+    },
+    "./lib/failures": {
+      "types": "./dist/lib/failures.d.ts",
+      "import": "./dist/lib/failures.js"
+    },
+    "./lib/firstRun": {
+      "types": "./dist/lib/firstRun.d.ts",
+      "import": "./dist/lib/firstRun.js"
+    },
+    "./lib/positional": {
+      "types": "./dist/lib/positional.d.ts",
+      "import": "./dist/lib/positional.js"
+    },
+    "./lib/promptTemplates/templateCategories": {
+      "types": "./dist/lib/promptTemplates/templateCategories.d.ts",
+      "import": "./dist/lib/promptTemplates/templateCategories.js"
+    },
+    "./lib/questionAnswers": {
+      "types": "./dist/lib/questionAnswers.d.ts",
+      "import": "./dist/lib/questionAnswers.js"
+    },
+    "./lib/runFailure": {
+      "types": "./dist/lib/runFailure.d.ts",
+      "import": "./dist/lib/runFailure.js"
+    },
+    "./lib/settingsModelSelection": {
+      "types": "./dist/lib/settingsModelSelection.d.ts",
+      "import": "./dist/lib/settingsModelSelection.js"
+    },
+    "./lib/shellAutostart": {
+      "types": "./dist/lib/shellAutostart.d.ts",
+      "import": "./dist/lib/shellAutostart.js"
+    },
+    "./lib/shellReady": {
+      "types": "./dist/lib/shellReady.d.ts",
+      "import": "./dist/lib/shellReady.js"
+    },
+    "./lib/streamStatus": {
+      "types": "./dist/lib/streamStatus.d.ts",
+      "import": "./dist/lib/streamStatus.js"
+    },
+    "./lib/turnSummary": {
+      "types": "./dist/lib/turnSummary.d.ts",
+      "import": "./dist/lib/turnSummary.js"
+    },
+    "./lib/voice/dictation": {
+      "types": "./dist/lib/voice/dictation.d.ts",
+      "import": "./dist/lib/voice/dictation.js"
+    },
     "./package.json": "./package.json"
   },
   "files": [
@@ -517,6 +577,7 @@
     "@rightkit/onboarding": "workspace:^",
     "@rightkit/platform-ui": "workspace:^",
     "@rightkit/react-shell": "workspace:^",
+    "@rightkit/tauri": "workspace:^",
     "@rightkit/tauri-shell": "workspace:^",
     "@rightkit/theme": "workspace:^",
     "@tauri-apps/api": "^2.12.4",

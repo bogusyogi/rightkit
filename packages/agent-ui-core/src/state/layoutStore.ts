@@ -1,18 +1,21 @@
-// Per-project shell layout store. Owns tab/visibility/size state for
-// every dock group so chat streaming and side panels survive a tab swap
-// or a pane resize. Backed by localStorage under one key per project,
-// with a migration shim that accepts the old per-surface keys
-// (`cr.sidePanel.open.v1`, `cr.rightPanel.tab.v1`) so a stale install
-// does not lose its panel state.
-
 import { create } from "zustand";
 
 import { useSidePanelStore } from "./sidePanelStore.js";
-import { useRightPanelStore, type RightPanelTab } from "./rightPanelStore.js";
+import { writeStored } from "../lib/failures.js";
 
-const LEGACY_OPEN_KEY = "cr.sidePanel.open.v1";
-const LEGACY_TAB_KEY = "cr.rightPanel.tab.v1";
 const STORAGE_KEY = "cr.layout.v1";
+
+export type RightPanelTab =
+  | "background-tasks"
+  | "files"
+  | "artifacts"
+  | "review"
+  | "execution"
+  | "bots"
+  | "browser"
+  | "delivery"
+  | "environments"
+  | "attention";
 
 export type DockSurface =
   | "files"
@@ -58,16 +61,10 @@ export type LayoutPane =
   | "browser";
 
 export interface DockGroupState {
-  /** Which surfaces are currently visible. */
   visible: ReadonlyArray<DockSurface>;
-  /** Right-pane tab — also written to `rightPanelStore` so legacy wiring keeps working. */
   rightTab: RightPanelTab;
-  /** Free-form map of pane id → pixel width/height. The lead integrates this
-   *  with the actual `WorkbenchContent` `sidebarWidth` and the right rail. */
   sizes: Record<LayoutPane, number>;
-  /** Last command-palette query the user accepted in this project. */
   lastPaletteQuery: string;
-  /** One temporarily expanded pane; null keeps the normal dock composition. */
   maximized: LayoutPane | null;
 }
 
@@ -77,15 +74,13 @@ export interface LayoutState {
   toggleSurface: (projectId: string, surface: DockSurface) => void;
   toggleRightPanel: (projectId: string, tab: WorkspaceRightPanelTab) => void;
   setSize: (projectId: string, pane: LayoutPane, size: number) => void;
-  setRightTab: (projectId: string, tab: RightPanelTab, mirror?: boolean) => void;
+  setRightTab: (projectId: string, tab: RightPanelTab) => void;
   setLastPaletteQuery: (projectId: string, query: string) => void;
   setMaximized: (projectId: string, pane: LayoutPane | null) => void;
   resetToDefault: (projectId: string) => void;
 }
 
 const DEFAULT_DOCK: DockGroupState = {
-  // A new session is a writing surface. Utility panes remain one click away
-  // but must not consume a quarter of the window before the user asks for one.
   visible: [],
   rightTab: "files",
   sizes: {
@@ -104,17 +99,12 @@ const DEFAULT_DOCK: DockGroupState = {
   maximized: null,
 };
 
-/** Read a project's effective layout without forcing a persistence write.
- * Fresh workspaces must render the same quiet default as a workspace that has
- * been explicitly reset. */
 export function projectLayoutOrDefault(
   state: Record<string, DockGroupState>,
   projectId: string,
 ): DockGroupState {
   return state[projectId] ?? DEFAULT_DOCK;
 }
-
-const DEFAULT_PROJECT = "default";
 
 export function readPersistedLayout(): Record<string, DockGroupState> {
   if (typeof localStorage === "undefined") return {};
@@ -127,29 +117,8 @@ export function readPersistedLayout(): Record<string, DockGroupState> {
       }
     }
   } catch {
-    // fall through to legacy keys
   }
-  // Legacy: a single global side/right panel state. Surface as a per-project
-  // state under the default project id so the new layout store reads it
-  // without losing the user's previous session.
-  const legacy: Record<string, DockGroupState> = {};
-  if (typeof localStorage === "undefined") return legacy;
-  try {
-    const open = localStorage.getItem(LEGACY_OPEN_KEY) === "1";
-    const tabRaw = localStorage.getItem(LEGACY_TAB_KEY);
-    const tab: RightPanelTab =
-      tabRaw === "files" || tabRaw === "artifacts" || tabRaw === "background-tasks"
-        ? tabRaw
-        : "background-tasks";
-    legacy[DEFAULT_PROJECT] = {
-      ...DEFAULT_DOCK,
-      visible: open ? ["files"] : [],
-      rightTab: tab,
-    };
-  } catch {
-    // ignore
-  }
-  return legacy;
+  return {};
 }
 
 function migrate(raw: Record<string, Partial<DockGroupState>>): Record<string, DockGroupState> {
@@ -198,11 +167,7 @@ function migrate(raw: Record<string, Partial<DockGroupState>>): Record<string, D
 
 function persist(state: Record<string, DockGroupState>): void {
   if (typeof localStorage === "undefined") return;
-  try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
-  } catch {
-    // ignore; the in-memory copy is still authoritative for this session
-  }
+  writeStored(STORAGE_KEY, JSON.stringify(state));
 }
 
 function getProject(state: Record<string, DockGroupState>, projectId: string): DockGroupState {
@@ -231,8 +196,6 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
       next[projectId] = { ...current, visible };
       persist(next);
       set({ byProject: next });
-      // Mirror the right-panel tab into the existing store so the existing
-      // `AppBody` right-pane renderers keep working without a refactor.
       if (
         surface === "files" ||
         surface === "agents" ||
@@ -245,7 +208,6 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
       ) {
         useSidePanelStore.getState().setOpen(true);
         const tab: RightPanelTab = surface === "agents" ? "background-tasks" : surface;
-        useRightPanelStore.getState().setTab(tab);
         next[projectId] = { ...next[projectId], rightTab: tab };
         persist(next);
         set({ byProject: next });
@@ -262,6 +224,8 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
         "delivery",
         "environments",
         "attention",
+        "execution",
+        "bots",
       ];
       const visible = isActive
         ? current.visible.filter((surface) => surface !== tab)
@@ -273,7 +237,6 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
       persist(next);
       set({ byProject: next });
       useSidePanelStore.getState().setOpen(!isActive);
-      if (!isActive) useRightPanelStore.getState().setTab(tab);
     },
     setSize(projectId, pane, size) {
       const current = getProject(get().byProject, projectId);
@@ -285,13 +248,12 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
       persist(next);
       set({ byProject: next });
     },
-    setRightTab(projectId, tab, mirror = true) {
+    setRightTab(projectId, tab) {
       const current = getProject(get().byProject, projectId);
       const next = { ...get().byProject };
       next[projectId] = { ...current, rightTab: tab };
       persist(next);
       set({ byProject: next });
-      if (mirror) useRightPanelStore.getState().setTab(tab);
     },
     setLastPaletteQuery(projectId, query) {
       const current = getProject(get().byProject, projectId);

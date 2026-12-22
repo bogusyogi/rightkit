@@ -20,8 +20,6 @@ export interface DaemonCliProvider {
   transport: CliTransportKind;
   auth: {
     mode: CliAuthMode;
-    /** Compatibility projection of launchReady; consumers use launchReady. */
-    signedIn: boolean;
     detectedSignedIn: boolean;
     launchReady: boolean;
     source: CliProviderAuthSource;
@@ -93,7 +91,6 @@ async function daemonRequest<T>(
       const body = await response.json();
       detail = String(body?.reason ?? body?.error ?? "").trim();
     } catch {
-      // A daemon error body is optional; status remains useful.
     }
     throw new Error(detail || `CLI runtime request failed: ${response.status}`);
   }
@@ -123,7 +120,12 @@ function isStringArray(value: unknown): value is string[] {
 }
 
 function isCliProvider(value: unknown): boolean {
-  if (!isRecord(value) || !isRecord(value.auth) || !isRecord(value.harness) || !isRecord(value.models)) {
+  if (
+    !isRecord(value) ||
+    !isRecord(value.auth) ||
+    !isRecord(value.harness) ||
+    !isRecord(value.models)
+  ) {
     return false;
   }
   const { auth, harness, models } = value;
@@ -137,7 +139,6 @@ function isCliProvider(value: unknown): boolean {
     typeof value.transport === "string" &&
     typeof auth.mode === "string" &&
     AUTH_MODES.has(auth.mode) &&
-    typeof auth.signedIn === "boolean" &&
     typeof auth.detectedSignedIn === "boolean" &&
     typeof auth.launchReady === "boolean" &&
     typeof auth.source === "string" &&
@@ -188,7 +189,6 @@ export async function getCliProviderAttestation(
   return value as DaemonCliAttestation;
 }
 
-/** Mutations never trust a success-shaped body: refresh live daemon state after acknowledgement. */
 export async function mutateCliProvider(
   config: DaemonConfig,
   provider: CliProviderId,

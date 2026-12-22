@@ -1,6 +1,5 @@
 import type { TranscriptMessage } from "./types.js";
 
-/** Keep find-in-transcript work bounded even for a very large session. */
 export const MAX_TRANSCRIPT_SEARCH_MATCHES = 20_000;
 
 export interface ByteRange {
@@ -8,13 +7,9 @@ export interface ByteRange {
   end: number;
 }
 
-/** One match in a rendered markdown/plain-text element. */
 export interface TextSearchMatch {
-  /** Stable renderer element ordinal, matching the message's block order. */
   ordinal: number;
-  /** UTF-8 byte offsets in the source message content. */
   range: ByteRange;
-  /** UTF-16 offsets for DOM Range/highlight APIs. */
   utf16Range: ByteRange;
 }
 
@@ -43,24 +38,16 @@ export interface TranscriptSearchTarget {
 }
 
 export interface TranscriptSearchOptions {
-  /** Map a transcript index to the row index used by a virtualized viewport. */
   rowIndexForMessage?: (messageIndex: number, message: TranscriptMessage) => number;
-  /** Start selection at the first hit at or after this virtual row. */
   originRow?: number;
   maxMatches?: number;
 }
 
-/** Escape a query before making the donor's case-insensitive literal regex. */
 export function literalFindRegex(query: string): RegExp {
   const escaped = query.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   return new RegExp(escaped, "giu");
 }
 
-/**
- * Search markdown while retaining the renderer's block ordinal and both byte
- * and DOM offsets. The ordinal is block-based because MarkdownText mounts one
- * block element per paragraph/list/table/code block.
- */
 export function markdownSearchMatches(
   source: string,
   regex: RegExp,
@@ -69,7 +56,6 @@ export function markdownSearchMatches(
   return collectSearchMatches(source, regex, limit, markdownOrdinalLookup(source));
 }
 
-/** Search non-markdown transcript rows with one stable plain-text element. */
 export function plainSearchMatches(
   source: string,
   ordinal: number,
@@ -101,8 +87,6 @@ function collectSearchMatches(
     }
     const utf16Start = found.index;
     const utf16End = utf16Start + found[0].length;
-    // Advance the byte cursor from the previous match instead of re-measuring
-    // the whole prefix each time; slicing from 0 per match is quadratic.
     const startBytes = byteCursor + utf8ByteLength(source.slice(utf16Cursor, utf16Start));
     const endBytes = startBytes + utf8ByteLength(source.slice(utf16Start, utf16End));
     utf16Cursor = utf16End;
@@ -115,7 +99,6 @@ function collectSearchMatches(
       },
       utf16Range: { start: utf16Start, end: utf16End },
     });
-    // RegExp.exec otherwise loops forever on a zero-width expression.
     if (found[0].length === 0) scanner.lastIndex += 1;
     found = scanner.exec(source);
   }
@@ -123,10 +106,6 @@ function collectSearchMatches(
   return [matches, limited];
 }
 
-/**
- * Search the same visible message classes as Waku: user/assistant prose uses
- * markdown block ordinals, while tool/compact rows use a single plain element.
- */
 export function searchTranscript(
   messages: readonly TranscriptMessage[],
   query: string,
@@ -145,8 +124,6 @@ export function searchTranscript(
 
   for (let messageIndex = 0; messageIndex < messages.length; messageIndex += 1) {
     const message = messages[messageIndex];
-    // System rows are not mounted by TranscriptGroupView and cannot be a
-    // stable reveal target, so leave them out of the visible search index.
     if (message.$kind === "system") continue;
 
     const source = transcriptMessageText(message);
@@ -191,12 +168,6 @@ function transcriptMessageText(
   }
 }
 
-/** Assign one stable 16-bit slot to each markdown block, like Waku's ordinals. */
-/**
- * Build the block-ordinal lookup once per source instead of rescanning the
- * whole string for every match. A 20k-match transcript otherwise costs
- * O(matches x length), which pushed find-in-transcript past five seconds.
- */
 function markdownOrdinalLookup(source: string): (offset: number) => number {
   const lineEnds: number[] = [];
   const lineBlocks: number[] = [];
@@ -227,8 +198,6 @@ function markdownOrdinalLookup(source: string): (offset: number) => number {
   const fallback = Math.max(0, block) << 16;
   let index = 0;
   return (offset: number): number => {
-    // Match offsets arrive in non-decreasing order, so advance the cursor
-    // rather than restarting the scan.
     if (index >= lineEnds.length || offset < (index === 0 ? 0 : lineEnds[index - 1] + 1)) index = 0;
     while (index < lineEnds.length && offset > lineEnds[index]) index += 1;
     return index < lineEnds.length ? lineBlocks[index] : fallback;
@@ -250,7 +219,6 @@ function utf8ByteLength(value: string): number {
   return bytes;
 }
 
-/** Renderer-facing state machine: refresh on query change, then cycle hits. */
 export class TranscriptSearch {
   private openState = false;
   private result: TranscriptSearchResult = {

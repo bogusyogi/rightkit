@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Daemon client, types, stores and helpers resynced from the CodeRight desktop app, with new subpaths for the modules it added and a new dependency on `@rightkit/tauri`.
+
 ## 0.1.5
 
 - `ProtocolEvent` gains `hookError` (`hookEvent`, optional `hook` and `toolCallId`, `error`): a hook failed without blocking and the turn went on. Matches `rightkit-agent-engine-protocol` 0.4.2.

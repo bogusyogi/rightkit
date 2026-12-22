@@ -7,7 +7,6 @@ export interface QueuedStreamDelta {
 }
 
 export interface StreamDeltaBatcherOptions {
-  /** Receives one coalesced batch per session. The batch is already removed from the queue. */
   onFlush: (sessionId: string, deltas: QueuedStreamDelta[]) => void;
   flushGapMs?: number;
   maxFlushGapMs?: number;
@@ -19,15 +18,6 @@ const DEFAULT_MAX_FLUSH_GAP_MS = 250;
 
 type TimerHandle = number;
 
-/**
- * Renderer-only stream delta queue.
- *
- * This is the extracted, framework-neutral part of Hermes Agent's
- * `useMessageStream`: adjacent deltas of the same kind are coalesced, a
- * bounded timer (not rAF) delivers them, and the next delay adapts to the
- * measured render cost. The daemon remains the owner of event order; this
- * class only controls when the renderer publishes its projection.
- */
 export class StreamDeltaBatcher {
   private readonly queues = new Map<string, QueuedStreamDelta[]>();
   private readonly onFlush: StreamDeltaBatcherOptions["onFlush"];
@@ -66,17 +56,6 @@ export class StreamDeltaBatcher {
     this.schedule();
   }
 
-  /** Donor-compatible name used by terminal/tool event call sites. */
-  queueDelta(
-    sessionId: string,
-    type: StreamDeltaType,
-    text: string,
-    occurredAt = Date.now() / 1000,
-  ): void {
-    this.enqueue(sessionId, type, text, occurredAt);
-  }
-
-  /** Flush one session before a terminal/tool frame, or all sessions when omitted. */
   flush(sessionId?: string): void {
     if (this.disposed && this.queues.size === 0) return;
 
@@ -94,7 +73,6 @@ export class StreamDeltaBatcher {
     }
   }
 
-  /** Cancel future scheduling and deliver the final queued batches exactly once. */
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
@@ -106,17 +84,10 @@ export class StreamDeltaBatcher {
     this.flush();
   }
 
-  /** Donor-compatible name used by stream terminal reconciliation. */
-  flushQueuedDeltas(sessionId?: string): void {
-    this.flush(sessionId);
-  }
-
-  /** True when at least one session has deltas waiting for publication. */
   get pending(): boolean {
     return this.queues.size > 0;
   }
 
-  /** Install the visibility/focus backstops used by the donor hook. */
   attachLifecycleListeners(
     target: Pick<Window, "addEventListener" | "removeEventListener" | "setTimeout" | "clearTimeout"> &
       { document?: Pick<Document, "addEventListener" | "removeEventListener" | "visibilityState"> } = window,
@@ -185,7 +156,6 @@ export class StreamDeltaBatcher {
   }
 }
 
-/** Hook-friendly construction helper for callers that keep the instance in a ref. */
 export function createStreamDeltaBatcher(
   options: StreamDeltaBatcherOptions,
 ): StreamDeltaBatcher {

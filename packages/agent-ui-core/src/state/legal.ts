@@ -1,13 +1,3 @@
-// First-run legal acceptance for the Right Suite Desktop License. The contract (manifest shape,
-// declaration, digest) is @rightkit/legal; the receipt itself is owned natively
-// (`rightkit-tauri-shell` host legal service, reached through `@rightkit/onboarding`'s
-// `createNativeLegalReceiptPort`): the webview declares what it showed, native code compares it
-// with the bundled manifest, stamps the time and stores the record. This file is only the
-// zustand wiring of that port (see `state/themeStore.ts`); it keeps no copy of the receipt.
-//
-// The acceptance version is the manifest's own `acceptanceVersion`, so a material change
-// re-prompts: the native `read` answers no receipt for a changed version or digest.
-
 import { acceptanceDeclaration, materialAcceptanceDigestAsync } from "@rightkit/legal/browser";
 import type { LegalEligibilityBasis, LegalManifest } from "@rightkit/legal";
 import { createNativeLegalReceiptPort, type LegalAcceptanceRecord } from "@rightkit/onboarding";
@@ -41,31 +31,39 @@ export type { LegalAcceptanceRecord, LegalEligibilityBasis };
 const receiptPort = createNativeLegalReceiptPort({ invoke });
 
 export interface LegalStoreState {
-  /** `loading` until the native receipt was read once; the gate renders nothing before then. */
-  status: "loading" | "ready";
-  /** The stored receipt for the current manifest, or `null` (none, or superseded). */
+  status: "loading" | "stalled" | "ready";
   receipt: LegalAcceptanceRecord | null;
   load: () => Promise<void>;
+  retry: () => Promise<void>;
   accept: (basis: LegalEligibilityBasis) => Promise<void>;
 }
 
-export const useLegalStore = create<LegalStoreState>((set) => ({
+const RECEIPT_READ_LIMIT_MS = 10_000;
+
+export const useLegalStore = create<LegalStoreState>((set, get) => ({
   status: "loading",
   receipt: null,
   error: null,
   async load() {
+    const limit = setTimeout(() => {
+      if (get().status === "loading") set({ status: "stalled" });
+    }, RECEIPT_READ_LIMIT_MS);
     try {
       const value = await receiptPort.read();
       // A historical receipt (`{ record, current: false }`) is superseded and never satisfies the gate.
       const receipt = value !== null && typeof value === "object" && "current" in value && value.current === false ? null : (value as LegalAcceptanceRecord | null);
       set({ status: "ready", receipt });
     } catch {
-      // An unreadable receipt never satisfies the gate.
       set({ status: "ready", receipt: null });
+    } finally {
+      clearTimeout(limit);
     }
   },
+  async retry() {
+    set({ status: "loading" });
+    await get().load();
+  },
   async accept(basis) {
-    // A refusal throws: `LegalGate` shows it and the gate stays closed.
     const receipt = await receiptPort.create?.({
       version: getLegalManifest().acceptanceVersion,
       documentsHash: await materialAcceptanceDigestAsync(getLegalManifest()),
@@ -77,9 +75,6 @@ export const useLegalStore = create<LegalStoreState>((set) => ({
   },
 }));
 
-// The onboarding window and the retained main window both show the gate. When one accepts, the
-// other re-reads the native receipt as it regains focus instead of keeping the gate it rendered
-// before acceptance.
 if (typeof window !== "undefined") {
   window.addEventListener("focus", () => {
     if (useLegalStore.getState().receipt === null) void useLegalStore.getState().load();

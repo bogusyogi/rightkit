@@ -13,6 +13,8 @@
 import { invoke } from "../host/tauriHost.js";
 import { createProBridgeClient, type ProBridgeStatus as BridgeStatus } from "@rightkit/license";
 import type { LicenseView } from "./license.js";
+import { commands } from "../host/commands.js";
+import { reportFailure } from "../lib/failures.js";
 
 export type { ProResolutionStatus } from "@rightkit/license";
 
@@ -37,32 +39,32 @@ export async function getProBridgeStatus(): Promise<ProBridgeStatus> {
 export const setProBridgeSyncEnabled = (enabled: boolean): Promise<void> =>
   bridge.setSyncEnabled(enabled);
 
-/** Suppress (or clear) this device's ability to consume the shared bridge.
- *  Best effort: a failure here must never block a licence removal, and the
- *  command is an inert stub outside macOS. */
-export const suppressProBridgeConsumption = (suppressed: boolean): Promise<void> =>
-  bridge.suppressConsumption(suppressed);
+export async function suppressProBridgeConsumption(suppressed: boolean): Promise<void> {
+  try {
+    await commands.pro_bridge_suppress_consumption({ suppressed });
+  } catch {
+    reportFailure("pro_bridge_suppress_failed");
+  }
+}
 
-/** Call after an explicit activation succeeds: clears suppression and, when
- *  the user opted in, publishes this device's activation as a bridge. Best
- *  effort; offline or unsupported never affects the local licence. */
-export const notifyProBridgeAfterActivation = (): Promise<void> => bridge.notifyAfterActivation();
+export async function notifyProBridgeAfterActivation(): Promise<void> {
+  try {
+    await commands.pro_bridge_after_activation();
+  } catch {
+    reportFailure("pro_bridge_after_activation_failed");
+  }
+}
 
-/** Redeem the one-time code shown on an entitled Apple device. The licence owner verifies the
- *  returned lease before storing it and answers the new view (no token). Rejects with the owner's
- *  command error (`{ code, reason?, message }`): render it with `licenseErrorMessage`. */
 export async function redeemWindowsLinkCode(
   code: string,
   deviceLabel?: string,
 ): Promise<LicenseView> {
-  return invoke<LicenseView>("license_windows_link_redeem", {
+  return commands.license_windows_link_redeem({
     code,
     deviceLabel: deviceLabel ?? null,
   });
 }
 
-/** Tauri commands reject with plain strings (the Rust `Err(String)`), which the
- *  shared `messageOf` would replace with its fallback. */
 export function reasonOf(error: unknown, fallback: string): string {
   if (typeof error === "string" && error.trim()) return error.trim();
   if (error instanceof Error && error.message.trim()) return error.message.trim();

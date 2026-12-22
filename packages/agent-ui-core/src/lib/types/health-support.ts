@@ -1,16 +1,9 @@
-// Checked TypeScript mirror of the daemon/protocol contract.
-// Run `npm run check:protocol-mirror` after protocol or session-row changes.
-
 export interface HealthResponse {
   ok: boolean;
   service: string;
-  port: number;
-  databasePath: string;
-  utcNow: string;
-  /** Newer daemons answer `GET /health` with exactly `ok`, `service`, `version`, `contractVersion`, `protocolVersion`. */
-  version?: string;
-  contractVersion?: number;
-  protocolVersion?: number;
+  version: string;
+  contractVersion: number;
+  protocolVersion: number;
 }
 
 export type DiagnosticsStatus = "pass" | "warn" | "block";
@@ -33,7 +26,6 @@ export type CoreSandboxTier = "landlock-seccomp" | "landlock" | "none";
 export interface CoreSandboxSettings {
   workspaceRoot: string;
   storePath: string;
-  /** Effective tier after applying the operator floor and workspace tightening. */
   tier: CoreSandboxTier;
   workspaceTier?: CoreSandboxTier | null;
   operatorTier?: CoreSandboxTier | null;
@@ -43,7 +35,6 @@ export interface CoreSandboxSettings {
   allowedTiers: CoreSandboxTier[];
 }
 
-/** Summary returned by POST /diagnostics/bundle. The bundle is a RightKit ZIP. */
 export interface SupportBundle {
   bundleId: string;
   fileName: string;
@@ -54,7 +45,6 @@ export interface SupportBundle {
   downloadUrl: string;
 }
 
-/** Body of GET /diagnostics/bundles/{id}: the ZIP, base64-encoded. */
 export interface SupportBundleDownload {
   fileName: string;
   contentType: "application/zip";

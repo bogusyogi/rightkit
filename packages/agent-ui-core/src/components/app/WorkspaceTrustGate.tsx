@@ -15,8 +15,8 @@ export default function WorkspaceTrustGate({
   const actionClass = (level: WorkspaceTrustLevel) => {
     const selected = !trust.requiresTrust && trust.trust === level;
     return selected
-      ? "inline-flex h-8 items-center gap-1 rounded-lg border border-accent bg-[color-mix(in_srgb,var(--color-accent)_10%,transparent)] px-3 text-[12px] font-semibold text-text disabled:opacity-40"
-      : "inline-flex h-8 items-center gap-1 rounded-lg border border-line bg-transparent px-3 text-[12px] text-text-2 hover:bg-bg hover:text-text disabled:opacity-40";
+      ? "inline-flex h-8 items-center gap-1 rounded-[10px] border border-accent bg-tint/40 px-3 text-[13px] font-medium text-text disabled:opacity-40"
+      : "inline-flex h-8 items-center gap-1 rounded-[10px] border border-line-2 bg-panel px-3 text-[13px] text-text shadow-[0_1px_2px_#17211e06] hover:bg-bg disabled:opacity-40";
   };
   const label = (level: WorkspaceTrustLevel, idle: string) =>
     pending === level ? "Saving…" : idle;
@@ -28,7 +28,7 @@ export default function WorkspaceTrustGate({
     >
       <div className="min-w-0">
         <div className="flex flex-wrap items-center gap-2">
-          <span className="inline-flex items-center gap-1 rounded-full border border-line bg-bg px-2 py-0.5 text-[11px] font-semibold uppercase text-text-2">
+          <span className="inline-flex items-center gap-1 rounded-[7px] bg-cream px-2 py-[3px] text-[11.5px] font-medium text-warning">
             <Icon name="key" /> Workspace trust
           </span>
           <span className="text-[12px] text-text-3 truncate">{workspaceRoot}</span>

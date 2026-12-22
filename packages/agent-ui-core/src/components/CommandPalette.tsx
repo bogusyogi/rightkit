@@ -5,7 +5,7 @@ import { CommandPalette as ShellCommandPalette } from "@rightkit/react-shell/rea
 import Icon from "./Icon.js";
 import type { IconName } from "./Icon.js";
 import type { CommandInfo } from "../lib/daemon.js";
-import type { RightPanelTab } from "../state/rightPanelStore.js";
+import type { RightPanelTab } from "../state/layoutStore.js";
 import {
   SCOPE_LABELS,
   usePaletteStore,
@@ -43,8 +43,6 @@ function buildPaneItems(
   onOpenSettings: () => void,
   onOpenUtility: (tab: UtilityTarget) => void,
 ): PaletteItem[] {
-  // type: "View" is the legacy chip label kept for parity with the previous
-  // CommandPalette contract (uiRedesignContract.test.tsx).
   return [
     {
       key: "pane:session",
@@ -217,15 +215,8 @@ const PALETTE_LABELS = {
   inputAriaLabel: "Search commands, sessions, and views",
 };
 
-// The store already filters and ranks `items`, so the palette must not re-rank them.
 const keepStoreOrder = (commands: readonly ShellCommand[]) => commands;
 
-/// Quick-open palette (Ctrl/Cmd+P / Ctrl/Cmd+K): jump to a view, fire a slash
-/// command, or insert a workspace mention. Single fuzzy panel that handles
-/// both global ⌘K and composer `/` + `@` scoping (parity spec §4.4). The panel
-/// itself is RightKit's `CommandPalette`; `usePaletteStore` stays the source of
-/// scope, query, ranking and highlight, and this component maps it onto the
-/// palette's controlled props.
 export default function CommandPalette({
   open,
   onClose,
@@ -247,9 +238,6 @@ export default function CommandPalette({
   onOpenSettings: () => void;
   onOpenUtility?: (tab: UtilityTarget) => void;
 }) {
-  // Subscribe to each primitive/action separately. Reading getState() here
-  // leaves the rendered list stale after typing or arrow navigation because
-  // Zustand cannot notify a component that never subscribed to the store.
   const scope = usePaletteStore((state) => state.scope);
   const query = usePaletteStore((state) => state.query);
   const items = usePaletteStore((state) => state.items);
@@ -258,9 +246,6 @@ export default function CommandPalette({
   const setActive = usePaletteStore((state) => state.setActive);
   const setSources = usePaletteStore((state) => state.setSources);
 
-  // React's server snapshot for Zustand is the store's initial state rather
-  // than its current state. Use the live store for static rendering too so
-  // SSR/pre-rendered palette markup retains the active scope and grouped rows.
   const currentStore = usePaletteStore.getState();
   const renderedScope = currentStore.scope ?? scope;
   const renderedQuery = currentStore.query || query;
@@ -269,8 +254,6 @@ export default function CommandPalette({
 
   const sessionItems: PaletteItem[] = useMemo(
     () =>
-      // type: "Session" is the legacy chip label kept for parity with the
-      // previous CommandPalette contract (uiRedesignContract.test.tsx).
       sessions.map((s) => ({
         key: `session:${s.id}`,
         label: s.title || "Untitled session",
@@ -306,13 +289,9 @@ export default function CommandPalette({
   }, [commands, paneItems, sessionItems, onPane, onRunCommand, onSelectSession, setSources]);
 
   useEffect(() => {
-    // The opener already selected the scope (global, slash, or mention).
-    // Reset transient navigation without collapsing that scope back to global.
     if (open) usePaletteStore.setState({ query: "", active: 0 });
   }, [open]);
 
-  // Rows in the order RightKit's palette shows them (groups in GROUP_ORDER, items in
-  // store order within a group), so the highlight index means the same row in both.
   const visibleItems = useMemo(() => {
     const byGroup = new Map<PaletteGroup, PaletteItem[]>();
     for (const item of renderedItems) {

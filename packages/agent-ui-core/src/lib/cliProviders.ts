@@ -1,26 +1,3 @@
-/**
- * High-level helpers for the desktop UI's multi-provider CLI runtime
- * surface (PRs 1–12 of the architecture plan).
- *
- * These helpers close over the wire schema for `cli_account_profiles`,
- * `cli_harness_attestations`, and `cli_delegation_policy` so the
- * components don't have to re-implement the parsing. They are
- * deliberately small: no caching, no provider-specific dispatch, no
- * retry logic. The components they call already own their own state.
- *
- * Two non-obvious rules from the architecture plan show up here:
- *
- * 1. **No API-key surface.** This file must never grow a `saveApiKey`
- *    helper. `cli_account_profiles` is the only allowed store for
- *    authenticated-CLI provider credentials, and its profiles are
- *    managed by the vendor CLI itself. the host app never reads the
- *    credential bytes.
- *
- * 2. **No Kiro.** `CLI_PROVIDER_IDS` (re-exported from
- *    `lib/types/cliProviders`) is the canonical list. Helpers that
- *    iterate "every provider" must use it directly; tests assert
- *    that no provider array literal anywhere ships `kiro`.
- */
 import {
   authenticatedCliDefaultProfileId,
   CLI_PROVIDER_IDS,
@@ -46,22 +23,12 @@ export {
   type CliAccountProfileView,
 };
 
-/**
- * Static display data for the six built-in providers. Order matches
- * `BUILT_IN_PROVIDER_IDS` on the engine side. Kiro is intentionally
- * absent — the architecture plan scope lock forbids it. Anything that
- * looks like a provider list must read this constant rather than a
- * hand-rolled array.
- */
 export interface CliProviderDisplay {
   id: CliProviderId;
   displayName: string;
   shortLabel: string;
-  /** Native login command the user can run from a terminal. */
   loginCommand: string;
-  /** Default transport the adapter drives. Surfaced in advanced views. */
   transport: CliTransportKind;
-  /** Default isolation mode the adapter aims for. */
   isolationMode: HarnessIsolationMode;
 }
 
@@ -74,45 +41,21 @@ const DISPLAY: Record<string, CliProviderDisplay> = {
     transport: "claude_stream_json",
     isolationMode: "exclusive_coderight_gateway",
   },
-  codex: {
-    id: "codex",
-    displayName: "Codex CLI",
-    shortLabel: "Codex",
-    loginCommand: "codex login",
-    transport: "codex_app_server",
+  antigravity: {
+    id: "antigravity",
+    displayName: "Antigravity",
+    shortLabel: "Antigravity",
+    loginCommand: "agy",
+    transport: "claude_stream_json",
     isolationMode: "exclusive_coderight_gateway",
   },
-  grok: {
-    id: "grok",
-    displayName: "Grok Build CLI",
-    shortLabel: "Grok",
-    loginCommand: "grok login",
-    transport: "acp",
+  muse: {
+    id: "muse",
+    displayName: "Muse",
+    shortLabel: "Muse",
+    loginCommand: "muse login",
+    transport: "claude_stream_json",
     isolationMode: "exclusive_coderight_gateway",
-  },
-  cursor: {
-    id: "cursor",
-    displayName: "Cursor Agent CLI",
-    shortLabel: "Cursor",
-    loginCommand: "cursor agent login",
-    transport: "acp",
-    isolationMode: "exclusive_coderight_gateway",
-  },
-  cline: {
-    id: "cline",
-    displayName: "Cline CLI",
-    shortLabel: "Cline",
-    loginCommand: "cline auth",
-    transport: "acp",
-    isolationMode: "exclusive_coderight_gateway",
-  },
-  commandcode: {
-    id: "commandcode",
-    displayName: "Command Code CLI",
-    shortLabel: "Command Code",
-    loginCommand: "commandcode login",
-    transport: "resumable_ndjson",
-    isolationMode: "native_read_only_compatibility",
   },
 };
 
@@ -123,23 +66,95 @@ export function getProviderDisplay(id: CliProviderId): CliProviderDisplay {
       displayName: id,
       shortLabel: id,
       loginCommand: `${id} login`,
-      transport: "acp",
+      transport: "claude_stream_json",
       isolationMode: "exclusive_coderight_gateway",
     }
   );
 }
 
 export function listProviderDisplays(): CliProviderDisplay[] {
-  return CLI_PROVIDER_IDS.map((id) => DISPLAY[id]);
+  return CLI_PROVIDER_IDS.map((id) => getProviderDisplay(id));
 }
 
-// ---------- Activation status of the canonical six ----------
+export type DriverCapabilityState = "supported" | "unsupported" | "unknown";
 
-/**
- * Non-secret auth-mode judgement the UI surfaces. The actual mode
- * tag is preserved for diagnostics; the explicit variant is what the
- * agent rail / status row need to render.
- */
+export interface DriverCapability {
+  id: string;
+  state: DriverCapabilityState;
+  probe: string;
+  vendorVersion: string | null;
+}
+
+export const CAPABILITY_RESUME = "resume";
+export const CAPABILITY_INTERRUPT = "interrupt";
+export const CAPABILITY_APPROVALS = "approvals";
+export const CAPABILITY_SPEND = "spend";
+
+const CAPABILITY_STATES: ReadonlySet<string> = new Set(["supported", "unsupported", "unknown"]);
+
+function parseCapability(value: unknown): DriverCapability | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const row = value as Record<string, unknown>;
+  if (typeof row.id !== "string" || row.id === "") return null;
+  if (typeof row.state !== "string" || !CAPABILITY_STATES.has(row.state)) return null;
+  return {
+    id: row.id,
+    state: row.state as DriverCapabilityState,
+    probe: typeof row.probe === "string" ? row.probe : "",
+    vendorVersion: typeof row.vendorVersion === "string" ? row.vendorVersion : null,
+  };
+}
+
+export function capabilitiesOf(provider: DaemonCliProvider | undefined): DriverCapability[] | null {
+  const raw = (provider as { capabilities?: unknown } | undefined)?.capabilities;
+  if (!Array.isArray(raw)) return null;
+  return raw.map(parseCapability).filter((row): row is DriverCapability => row !== null);
+}
+
+export interface CapabilityControl {
+  reported: boolean;
+  enabled: boolean;
+  state: DriverCapabilityState;
+  reason: string | null;
+}
+
+function probeNote(row: DriverCapability): string {
+  const parts: string[] = [];
+  if (row.probe) parts.push(`probe: ${row.probe}`);
+  if (row.vendorVersion) parts.push(`vendor version ${row.vendorVersion}`);
+  return parts.length > 0 ? ` (${parts.join(", ")})` : "";
+}
+
+export function capabilityControl(
+  provider: DaemonCliProvider | undefined,
+  capabilityId: string,
+): CapabilityControl {
+  const rows = capabilitiesOf(provider);
+  if (rows === null) {
+    return { reported: false, enabled: true, state: "unknown", reason: null };
+  }
+  const name = displayNameForProvider(provider?.providerId ?? "");
+  const row = rows.find((candidate) => candidate.id === capabilityId);
+  if (!row) {
+    return {
+      reported: true,
+      enabled: false,
+      state: "unknown",
+      reason: `${name} has not reported ${capabilityId}.`,
+    };
+  }
+  if (row.state === "supported") {
+    return { reported: true, enabled: true, state: "supported", reason: null };
+  }
+  const verb = row.state === "unsupported" ? "does not support" : "could not confirm";
+  return {
+    reported: true,
+    enabled: false,
+    state: row.state,
+    reason: `${name} ${verb} ${capabilityId}${probeNote(row)}.`,
+  };
+}
+
 export type ProviderActivationStatus =
   | "native_cli_account"
   | "byok_or_external_api"
@@ -184,9 +199,6 @@ export function buildProviderActivationViews(
   return map;
 }
 
-// ---------- Harness attestation surface ----------
-
-/** Wire shape for daemon-exported attestation history. */
 export interface CliHarnessAttestationRowWire {
   attestationId: string;
   providerId: CliProviderId;
@@ -204,12 +216,6 @@ export interface CliHarnessAttestationRowWire {
   verifiedAt: string;
 }
 
-/**
- * Parse the wire attestation into the render-ready row. The Rust
- * side stores `verifiedAt` as an ISO 8601 timestamp; the helper
- * computes a friendly "X minutes ago" label and the
- * qualified/failed boolean.
- */
 export function renderHarnessAttestation(
   row: CliHarnessAttestationRowWire,
   now: Date = new Date(),
@@ -240,15 +246,6 @@ export function shortDigest(sha256: string, chars = 12): string {
   return `${sha256.slice(0, chars)}…`;
 }
 
-// ---------- Eligibility ----------
-
-/**
- * Compute the per-provider eligibility the picker consults. The
- * engine registry is the source of truth; this client-side version
- * collapses the providers into the same surface the Rust enums
- * express, so the picker renders the right enabled/disabled state
- * without a round-trip.
- */
 export function computeEligibility(
   activation: ProviderActivationView,
   attestation: HarnessAttestationRow | null,
@@ -287,22 +284,24 @@ export function computeEligibility(
   return { kind: "ready" };
 }
 
-// ---------- Snapshot (compose card view) ----------
-
 export interface BuildSnapshotInput {
   providers: DaemonCliProvider[];
 }
 
-/** Daemon readiness is sole authority for root & child CLI selection. */
 export function isDaemonReadyProvider(provider: DaemonCliProvider | undefined): boolean {
   return provider?.auth.launchReady === true && provider.harness.eligibility === "ready";
 }
 
-export function daemonReadyProviderIds(providers: DaemonCliProvider[]): CliProviderId[] {
-  return providers.filter(isDaemonReadyProvider).map((provider) => provider.providerId);
+export function isDelegateReadyProvider(provider: DaemonCliProvider | undefined): boolean {
+  return (
+    isDaemonReadyProvider(provider) && capabilityControl(provider, CAPABILITY_APPROVALS).enabled
+  );
 }
 
-/** Drop stale or experimental child selections before they reach daemon policy. */
+export function daemonReadyProviderIds(providers: DaemonCliProvider[]): CliProviderId[] {
+  return providers.filter(isDelegateReadyProvider).map((provider) => provider.providerId);
+}
+
 export function readyOnlyChildPolicy(
   policy: CliDelegationPolicy,
   providers: DaemonCliProvider[],
@@ -346,7 +345,7 @@ export function buildProviderCardSnapshots(input: BuildSnapshotInput): CliProvid
     ...new Set([...CLI_PROVIDER_IDS, ...input.providers.map((provider) => provider.providerId)]),
   ];
   return ids.map((id) => {
-    const display = DISPLAY[id];
+    const display = getProviderDisplay(id);
     const provider = providers.get(id);
     const profile: CliAccountProfile | null = provider?.auth.launchReady
       ? {
@@ -385,13 +384,6 @@ export function buildProviderCardSnapshots(input: BuildSnapshotInput): CliProvid
   });
 }
 
-// ---------- Child delegation policy ----------
-
-/**
- * Default per-session child delegation policy. Mirrors the Rust
- * default in `CliDelegationPolicy::default` so the picker matches
- * the engine's behaviour without a round-trip.
- */
 export function defaultDelegationPolicy(
   allowedChildProviders: CliProviderId[] = [],
   defaultChildProvider: CliProviderId | null = null,
@@ -410,31 +402,40 @@ export function isLaunchableProvider(id: CliProviderId): boolean {
   return CLI_PROVIDER_IDS.includes(id);
 }
 
-/**
- * Stable getter used by the agent rail: turn a stored provider id
- * into its display label. Falls back to the raw id for unknown
- * values so the rail never crashes when a future provider is added
- * before the renderer is updated.
- */
 export function displayNameForProvider(id: string): string {
-  if (CLI_PROVIDER_IDS.includes(id as CliProviderId)) {
-    return DISPLAY[id as CliProviderId].displayName;
-  }
-  return id;
+  return DISPLAY[id]?.displayName ?? id;
 }
 
 export function shortLabelForProvider(id: string): string {
-  if (CLI_PROVIDER_IDS.includes(id as CliProviderId)) {
-    return DISPLAY[id as CliProviderId].shortLabel;
-  }
-  return id;
+  return DISPLAY[id]?.shortLabel ?? id;
 }
 
-/**
- * Convenience: a "default profile" id used by the root model picker
- * when the user has not yet attached a real account. Mirrors
- * `authenticatedCliDefaultProfileId` from the types module.
- */
 export function defaultProfileId(providerId: CliProviderId): string {
   return authenticatedCliDefaultProfileId(providerId);
+}
+
+export type CapabilitySupport = "supported" | "unsupported" | "unknown";
+
+export interface DelegateCapability {
+  name: string;
+  support: CapabilitySupport;
+  probe: string;
+}
+
+export interface DelegateCapabilityReport {
+  delegate: string;
+  vendorVersion: string | null;
+  capabilities: DelegateCapability[];
+}
+
+export function capabilityDisabledReason(
+  report: DelegateCapabilityReport | null | undefined,
+  capability: string,
+): string | null {
+  if (!report) return "Capabilities not reported for this delegate (unknown).";
+  const entry = report.capabilities.find((item) => item.name === capability);
+  if (!entry) return `${report.delegate} does not report ${capability} (unknown).`;
+  if (entry.support === "supported") return null;
+  const version = report.vendorVersion ? ` ${report.vendorVersion}` : "";
+  return `${report.delegate}${version}: ${capability} is ${entry.support} (${entry.probe}).`;
 }
