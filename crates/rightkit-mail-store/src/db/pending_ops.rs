@@ -1,4 +1,4 @@
-use super::job_tables::{pending_ops_table, purge_terminal, scan_due};
+use super::job_tables::{pending_ops_table, purge_terminal, scan_due, scan_live};
 use super::*;
 use rightkit_job_queue::{Expect, Ext, NewJob, SubmitOptions, Transition};
 use serde_json::{json, Value};
@@ -111,6 +111,25 @@ pub fn pending_ops_due(
             message_ids: labels(&r.job.request, "message_ids"),
         })
         .collect())
+}
+
+/// Whether a queued change, due or not, still has to take `INBOX` off this message in Gmail.
+pub(super) fn inbox_removal_queued(
+    conn: &Connection,
+    account_id: &str,
+    thread_id: &str,
+    message_id: &str,
+) -> Result<bool, String> {
+    let recs = scan_live(conn, pending_ops_table()).map_err(|e| format!("queued changes: {e}"))?;
+    Ok(recs.iter().any(|r| {
+        let ids = labels(&r.job.request, "message_ids");
+        r.ext_str("account_id") == Some(account_id)
+            && r.job.request.get("thread_id").and_then(Value::as_str) == Some(thread_id)
+            && (ids.is_empty() || ids.iter().any(|id| id == message_id))
+            && labels(&r.job.request, "rem_labels")
+                .iter()
+                .any(|label| label == "INBOX")
+    }))
 }
 
 /// Bump attempt count after a failed replay attempt.

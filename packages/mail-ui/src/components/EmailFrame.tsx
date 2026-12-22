@@ -63,6 +63,13 @@ function prepareBody(html: string, loadImages: boolean): string {
   // Every link asks for a new window: the shell refuses the window and opens the address in the
   // system browser. In-place navigation is blocked by the page's CSP, and WebKit runs no listener
   // of ours in a frame without scripts, so nothing else can act on a click.
+  // An SVG link may name its address only in xlink:href: it is moved to href and handled alike.
+  doc.querySelectorAll("a").forEach((link) => {
+    const xlink = link.getAttribute("xlink:href");
+    if (xlink === null) return;
+    if (!link.hasAttribute("href")) link.setAttribute("href", xlink);
+    link.removeAttribute("xlink:href");
+  });
   doc.querySelectorAll("a[href], area[href]").forEach((link) => {
     if ((link.getAttribute("href") || "").trim().startsWith("#")) return;
     link.setAttribute("target", "_blank");

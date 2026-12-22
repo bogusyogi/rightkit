@@ -71,7 +71,7 @@ export function useReaderView() {
   const latest = [...threadMsgs].reverse().find((m) => !m.draft);
   // The banner follows the message, whatever view the thread was opened from.
   const last = threadMsgs[threadMsgs.length - 1];
-  const draftMsg = last?.draft ? last : null;
+  const draftMsg = [...threadMsgs].reverse().find((m) => m.draft) ?? null;
 
   return {
     subject: openThread.subject,
@@ -119,7 +119,7 @@ export function useReaderView() {
       : null,
     /** For the end of the conversation; null while loading and when it ends in a draft. */
     respond:
-      !draftMsg && latest
+      !last?.draft && latest
         ? {
             reply: () => openReply(latest, false),
             replyAll: () => openReply(latest, true),

@@ -125,7 +125,7 @@ export function useMailShortcuts(options: MailShortcutOptions) {
       shortcutDef("compose", () => st().openCompose(), { when: () => inboxReady() && st().accounts.length > 0 }),
       shortcutDef("reply", replyTo(false), { when: inboxReady }),
       shortcutDef("replyAll", replyTo(true), { when: inboxReady }),
-      shortcutDef("forward", byView(() => { const m = lastMsg(); if (m) st().openForward(m); }), { when: inboxReady }),
+      shortcutDef("forward", byView(() => { const m = [...st().threadMsgs].reverse().find((x) => !x.draft); if (m) st().openForward(m); }), { when: inboxReady }),
       shortcutDef("composeEscape", () => L().closeCompose(), { when: () => !!st().compose, allowInInput: true }),
       ...GO_FOLDERS.map(([id, folder]) =>
         shortcutDef(id, () => {

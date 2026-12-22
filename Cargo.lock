@@ -12288,6 +12288,7 @@ name = "rightkit-mail-agent-cli"
 version = "0.1.0"
 dependencies = [
  "clap",
+ "rightkit-agent-tools",
  "rightkit-crash",
  "rightkit-credentials",
  "rightkit-daemon",

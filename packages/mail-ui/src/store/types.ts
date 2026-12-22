@@ -350,10 +350,12 @@ export interface AppFields {
 }
 
 export interface AppActions {
-  showUndo: (msg: string, refs: ThreadRef[], action: string, changes?: LabelChange[]) => void;
+  showUndo: (msg: string, refs: UndoState["refs"], action: string, changes?: LabelChange[]) => void;
   clearUndo: () => void;
   sigFor: (from: string, accountId?: string) => string;
   loadAliases: (accountId?: string) => void;
+  /** Fill the send-as cache replies decide from, ahead of time. */
+  loadSendAs: (accountId: string) => Promise<SendAsInfo[]>;
   /** Open `next`, setting aside whatever is open. */
   openDraft: (next: ComposeState) => void;
   minimizeCompose: () => void;

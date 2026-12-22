@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.2.6
+- Breaking: `attachments::AttachmentMeta` gains `content_id_unknown`, serialized only when true.
 - Breaking: `gmail::FetchedAttachment` gains `content_id`.
 - Added `gmail::fetch_full_batch_reporting` (additive): `fetch_full_batch` plus its rate-limit replies and longest Retry-After.
 - Added `attachments::inline_images_reporting` (additive): `inline_images` plus whether every referenced image was fetched.

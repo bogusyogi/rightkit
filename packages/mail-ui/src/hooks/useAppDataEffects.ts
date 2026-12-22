@@ -56,6 +56,7 @@ export function useAppDataEffects() {
   const setFocusIdx = useAppStore((s) => s.setFocusIdx);
   const setNoMoreOlder = useAppStore((s) => s.setNoMoreOlder);
   const clearUndo = useAppStore((s) => s.clearUndo);
+  const loadSendAs = useAppStore((s) => s.loadSendAs);
   const refreshSettled = useSyncExternalStore(
     subscribeInitialRefreshSettled,
     isInitialRefreshSettled,
@@ -233,6 +234,10 @@ export function useAppDataEffects() {
       .then(setFilters)
       .catch(() => setFilters([]));
   }, [view, activeAccount, setFilters, setForwarding, setVacation]);
+
+  useEffect(() => {
+    if (appUnlocked && activeAccount) void loadSendAs(activeAccount);
+  }, [activeAccount, appUnlocked, loadSendAs]);
 
   useEffect(() => () => clearUndo(), [clearUndo]);
 }

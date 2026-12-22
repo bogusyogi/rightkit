@@ -457,6 +457,65 @@ fn in_txn(conn: &Connection, work: impl FnOnce() -> Result<(), String>) -> Resul
     work()?;
     tx.commit().map_err(|e| format!("commit: {e}"))
 }
+/// The labels to store for a fetched message. `MUTED` is local only, so Google's labels never carry
+/// it: a message of a muted thread, stored or new, gets it again. Google's `INBOX` is dropped only
+/// where this store holds the message out itself: a new message of a muted thread (marked, so it
+/// stays out until unmute), or a removal Gmail has not taken yet. Otherwise it is a move made in
+/// Gmail and is kept, as it is once the thread is back in the inbox here.
+fn synced_labels(
+    conn: &Connection,
+    account_id: &str,
+    message: &FetchedMessage,
+) -> Result<String, String> {
+    let (muted, in_inbox): (bool, bool) = conn
+        .prepare_cached(
+            "SELECT COALESCE(MAX(je.value = 'MUTED'), 0), COALESCE(MAX(je.value = 'INBOX'), 0)
+               FROM messages m, json_each(COALESCE(m.label_ids, '[]')) je
+              WHERE m.account_id = ?1 AND m.thread_id = ?2",
+        )
+        .and_then(|mut stmt| {
+            stmt.query_row(params![account_id, message.thread_id], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })
+        })
+        .map_err(|e| format!("read muted thread: {e}"))?;
+    let mut labels: Vec<&str> = message.label_ids.iter().map(String::as_str).collect();
+    if muted {
+        let key = accounts_labels::held_reply_key(account_id, &message.id);
+        let mut held = false;
+        let mut removing = false;
+        if !in_inbox && labels.contains(&"INBOX") {
+            held = get_setting(conn, &key)?.is_some();
+            if !held {
+                let stored = conn
+                    .prepare_cached(
+                        "SELECT EXISTS(SELECT 1 FROM messages WHERE account_id = ?1 AND id = ?2)",
+                    )
+                    .and_then(|mut stmt| {
+                        stmt.query_row(params![account_id, message.id], |r| r.get::<_, bool>(0))
+                    })
+                    .map_err(|e| format!("read muted message: {e}"))?;
+                if stored {
+                    removing = pending_ops::inbox_removal_queued(
+                        conn,
+                        account_id,
+                        &message.thread_id,
+                        &message.id,
+                    )?;
+                } else {
+                    set_setting(conn, &key, &message.thread_id)?;
+                    held = true;
+                }
+            }
+        }
+        if !held {
+            remove_setting(conn, &key)?;
+        }
+        labels.retain(|label| *label != "MUTED" && (!(held || removing) || *label != "INBOX"));
+        labels.push("MUTED");
+    }
+    Ok(serde_json::to_string(&labels).unwrap_or_else(|_| "[]".into()))
+}
 /// Upsert messages (+ their bodies) for one account. Caller must hold a txn.
 fn upsert_messages(
     conn: &Connection,
@@ -464,7 +523,7 @@ fn upsert_messages(
     msgs: &[FetchedMessage],
 ) -> Result<(), String> {
     for m in msgs {
-        let labels = serde_json::to_string(&m.label_ids).unwrap_or_else(|_| "[]".into());
+        let labels = synced_labels(conn, account_id, m)?;
         conn.execute(
             "INSERT INTO messages
                (account_id, id, thread_id, from_addr, from_name, to_addrs, cc_addrs,
@@ -674,7 +733,7 @@ pub fn list_message_attachments(
     let mut stmt = conn
         .prepare_cached(
             "SELECT attachment_id, COALESCE(filename, ''), COALESCE(mime_type, ''),
-                    COALESCE(size, 0), NULLIF(content_id, '')
+                    COALESCE(size, 0), NULLIF(content_id, ''), content_id IS NULL
                FROM attachments
               WHERE account_id = ?1 AND message_id = ?2
               ORDER BY rowid",
@@ -688,6 +747,7 @@ pub fn list_message_attachments(
                 mime_type: r.get(2)?,
                 size: r.get(3)?,
                 content_id: r.get(4)?,
+                content_id_unknown: r.get(5)?,
             })
         })
         .map_err(failed)?;

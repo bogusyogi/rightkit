@@ -36,6 +36,9 @@ pub fn remove_account_tx(conn: &mut Connection, account_id: &str) -> Result<(), 
     for (key, _) in crate::db::list_settings(&tx, &drafts)? {
         crate::db::remove_setting(&tx, &key)?;
     }
+    for (key, _) in crate::db::list_settings(&tx, &super::held_reply_key(account_id, ""))? {
+        crate::db::remove_setting(&tx, &key)?;
+    }
     tx.execute(
         "DELETE FROM message_bodies WHERE account_id = ?1",
         [account_id],

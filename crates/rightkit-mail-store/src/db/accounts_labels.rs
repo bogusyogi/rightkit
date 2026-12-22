@@ -11,7 +11,33 @@ fn settings() -> rightkit_app_settings::SqlSettings {
         1,
     ))
 }
+/// When a compose draft was last written or removed, Unix milliseconds: a draft row carries no
+/// time of its own.
+const DRAFT_CHANGED_SETTING: &str = "compose_draft_changed_ms";
+/// Stamped before the draft row itself, so a change is never newer than its stamp says.
+fn stamp_draft_change(conn: &Connection, key: &str) -> Result<(), String> {
+    if !key.starts_with(COMPOSE_DRAFT_PREFIX) {
+        return Ok(());
+    }
+    settings()
+        .set(conn, DRAFT_CHANGED_SETTING, &now_ms().to_string())
+        .map_err(|e| format!("set setting {DRAFT_CHANGED_SETTING}: {e}"))
+}
+/// The time of the newest user work the store holds, Unix milliseconds, 0 for none: a queued
+/// message, a queued label change, or a local draft written or removed.
+pub fn newest_user_work_ms(conn: &Connection) -> Result<i64, String> {
+    conn.query_row(
+        "SELECT COALESCE(MAX(t), 0) FROM (
+           SELECT MAX(created_ms) AS t FROM outbox
+           UNION ALL SELECT MAX(created_ms) FROM pending_ops
+           UNION ALL SELECT CAST(value AS INTEGER) FROM settings WHERE key = ?1)",
+        [DRAFT_CHANGED_SETTING],
+        |r| r.get(0),
+    )
+    .map_err(|e| format!("newest user work: {e}"))
+}
 pub fn set_setting(conn: &Connection, key: &str, value: &str) -> Result<(), String> {
+    stamp_draft_change(conn, key)?;
     settings()
         .set(conn, key, value)
         .map_err(|e| format!("set setting {key}: {e}"))
@@ -23,6 +49,7 @@ pub fn get_setting(conn: &Connection, key: &str) -> Result<Option<String>, Strin
 }
 /// Delete one setting; absent keys are not an error.
 pub fn remove_setting(conn: &Connection, key: &str) -> Result<(), String> {
+    stamp_draft_change(conn, key)?;
     settings()
         .remove(conn, key)
         .map(|_| ())
@@ -191,6 +218,39 @@ pub fn set_thread_unread(
     .map_err(|e| format!("mark thread unread: {e}"))?;
     Ok(())
 }
+/// Marks a reply of a muted thread that Gmail has in the inbox and this store keeps out; the
+/// row's value is the thread id. `<prefix><account>:<message>`.
+const HELD_REPLY_PREFIX: &str = "muted_held:";
+
+pub(super) fn held_reply_key(account_id: &str, message_id: &str) -> String {
+    format!("{HELD_REPLY_PREFIX}{account_id}:{message_id}")
+}
+
+/// Forget the held replies of one thread, first putting them back in the inbox when `restore`.
+fn release_held_replies(
+    conn: &Connection,
+    account_id: &str,
+    thread_id: &str,
+    restore: bool,
+) -> Result<(), String> {
+    let prefix = held_reply_key(account_id, "");
+    let mut restored = false;
+    for (key, thread) in list_settings(conn, &prefix)? {
+        if thread != thread_id {
+            continue;
+        }
+        if let Some(message_id) = key.strip_prefix(&prefix).filter(|_| restore) {
+            set_message_label(conn, account_id, message_id, "INBOX", true)?;
+            restored = true;
+        }
+        remove_setting(conn, &key)?;
+    }
+    if restored {
+        refresh_thread_label(conn, account_id, thread_id, "INBOX")?;
+    }
+    Ok(())
+}
+
 /// Optimistically drop a label from a thread locally (e.g. archive removes
 /// INBOX so the thread leaves the Inbox folder immediately). The next sync
 /// reconciles the authoritative server state.
@@ -200,6 +260,11 @@ pub fn local_drop_label(
     thread_id: &str,
     label: &str,
 ) -> Result<(), String> {
+    // Unmuting puts held replies back, where Gmail has them. Taking the thread out of the inbox
+    // removes them in Gmail too, so there is nothing left to put back.
+    if label == "MUTED" || label == "INBOX" {
+        release_held_replies(conn, account_id, thread_id, label == "MUTED")?;
+    }
     conn.execute(
         "DELETE FROM thread_labels WHERE account_id = ?1 AND thread_id = ?2 AND label = ?3",
         params![account_id, thread_id, label],

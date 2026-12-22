@@ -14,6 +14,9 @@ pub struct AttachmentMeta {
     pub size: i64,
     /// Content-ID without `<>`, when an HTML body can reference the part as `cid:`.
     pub content_id: Option<String>,
+    /// A stored listing that never recorded Content-IDs: `content_id` is unknown, not absent.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub content_id_unknown: bool,
 }
 
 /// An inline image referenced by `cid:` in an HTML body. `cid` is the
@@ -82,6 +85,7 @@ fn walk_parts(p: &Part, out: &mut Vec<AttachmentMeta>) {
                         mime_type: p.mime_type.clone(),
                         size: body.size.unwrap_or(0),
                         content_id: content_id(p),
+                        content_id_unknown: false,
                     });
                 }
             }
