@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.9
+
+- Fixed: pressing Escape on the “File changed on disk” question, or clicking outside it, no longer lets the next save replace the other program’s changes. The save asks again.
+- Fixed: in a narrow window the Markdown tools no longer cover each other, and the web page bar no longer hides its source button.
+
 ## 0.3.8
 
 - Changed: the source editor and image tools use icons and plain names in place of short words such as `fmt` and `img`.

@@ -1467,6 +1467,8 @@ html[data-vr-keyboard] .vr-skip-link:focus-visible {
 [data-vr-doc-bar] .vr-capsule,
 [data-vr-doc-bar] [data-vr-floating-bar] > .vr-capsule {
   max-width: 100%;
+  /* Two tool groups that don't fit side by side take a row each; neither squeezes the other. */
+  flex-wrap: wrap;
   height: auto;
   padding: 0;
   border: 0;
@@ -1512,6 +1514,7 @@ html[data-vr-keyboard] .vr-skip-link:focus-visible {
   color: var(--paper);
 }
 [data-vr-doc-bar] [role="toolbar"],
+[data-vr-doc-bar] .vr-document-toolbar-main,
 [data-vr-doc-bar] .vr-capsule-scroll {
   flex-wrap: wrap;
   row-gap: 0.125rem;

@@ -62,6 +62,7 @@ export function AppDialogs({
   conflict,
   onReloadConflict,
   onKeepConflict,
+  onDismissConflict,
   htmlConfirm,
   htmlDirtyPages,
   onHtmlSaveCurrent,
@@ -71,6 +72,7 @@ export function AppDialogs({
   htmlConflict,
   onHtmlConflictReload,
   onHtmlConflictKeep,
+  onHtmlConflictDismiss,
 }: {
   settingsOpen: boolean;
   onCloseSettings: () => void;
@@ -104,6 +106,7 @@ export function AppDialogs({
   conflict: string | null;
   onReloadConflict: (path: string) => void;
   onKeepConflict: () => void;
+  onDismissConflict: () => void;
   htmlConfirm: HtmlConfirmState;
   htmlDirtyPages: (entryPath: string) => Array<{ path: string; name: string }>;
   onHtmlSaveCurrent: () => void;
@@ -113,6 +116,7 @@ export function AppDialogs({
   htmlConflict: HtmlConflictState;
   onHtmlConflictReload: () => void;
   onHtmlConflictKeep: () => void;
+  onHtmlConflictDismiss: () => void;
 }) {
   return (
     <>
@@ -172,6 +176,7 @@ export function AppDialogs({
           name={baseName(conflict)}
           onReload={() => onReloadConflict(conflict)}
           onKeep={onKeepConflict}
+          onDismiss={onDismissConflict}
         />
       )}
       {htmlConfirm && (
@@ -190,6 +195,7 @@ export function AppDialogs({
           name={baseName(htmlConflict.pagePath)}
           onReload={onHtmlConflictReload}
           onKeep={onHtmlConflictKeep}
+          onDismiss={onHtmlConflictDismiss}
         />
       )}
     </>

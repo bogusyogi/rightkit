@@ -252,17 +252,20 @@ export function ConflictReload({
   name,
   onReload,
   onKeep,
+  onDismiss = onKeep,
 }: {
   name: string;
   onReload: () => void;
   onKeep: () => void;
+  /** Escape, or a click outside. It is not an answer, so the host should ask again before it overwrites. */
+  onDismiss?: () => void;
 }) {
   return (
     <ActionDialog
       title="File changed on disk"
       ariaLabel="File changed on disk"
       description={`“${name}” changed outside ${hostAppName()} while you have unsaved edits. Reload from disk to discard your edits, or keep your version and ignore the on-disk change.`}
-      onClose={onKeep}
+      onClose={onDismiss}
       width={460}
       role="alertdialog"
       slots={DIALOG_SLOTS}

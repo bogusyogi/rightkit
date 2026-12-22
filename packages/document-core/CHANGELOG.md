@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.5
+
+- Fixed: Escape, or a click outside, on the “File changed on disk” question no longer counts as “Keep my changes”. A host passes `onDismiss` to tell the two apart.
+
 ## 0.3.4
 
 - Changed: the error dialog is titled “Something went wrong”. It also covers saving, not only opening.
