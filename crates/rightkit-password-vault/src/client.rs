@@ -14,13 +14,15 @@
 //! * **Where it looks.** By default the suite root comes from the account database and never from the environment
 //!   (`ignore_env_overrides`), so a launcher that sets variables cannot redirect the CLI. QA builds opt out with
 //!   [`ClientOptions::honour_env_overrides`] or by passing an explicit [`Suite`].
-//! * **What it can ask.** Only the CLI methods of the broker: status, lock, list, matches and generate. There is no
-//!   method here that reveals, unlocks, saves or deletes, and no way to name another method.
+//! * **What it can ask.** Only the CLI methods of the broker: status, lock, list, matches and generate, and
+//!   the owner's three request methods ([`VaultClient::owner_call`]), which give stored values only after the window
+//!   approved that one request. Nothing here unlocks, saves or deletes, and no other method can be named.
 //! * **No hang, no prompt.** Every connect and call is bounded by [`ClientOptions::deadline`] (10 s by default). The
 //!   client never prompts; a locked vault is `unavailable`, an approval is the host's business.
 //! * **No secret in an error.** A failure carries one of a fixed set of codes and [`describe`] gives its fixed text.
 //!   The host's own message is dropped, never echoed. The only secret an [`Outcome`] can hold is the value
-//!   `generate` was asked to make, in `result`; its `Debug` form hides `result`.
+//!   `generate` was asked to make, in `result`; its `Debug` form hides `result`. Approved values never go in an
+//!   [`Outcome`]: `owner_call` returns them bare and the caller wipes them.
 use std::fmt;
 use std::time::Duration;
 
@@ -44,12 +46,18 @@ pub const DEFAULT_DEADLINE: Duration = Duration::from_secs(10);
 /// The longest origin or URL the client sends to be matched.
 const MAX_URL_BYTES: usize = 2048;
 
-// The broker's CLI methods (`broker::CLI_METHODS`). Nothing else is reachable through this client.
+// The broker's CLI methods (`broker::CLI_METHODS`, `engine::OWNER_LINE_METHODS`). Nothing else is reachable through
+// this client.
 const STATUS: &str = "vault.status";
 const LOCK: &str = "vault.lock";
 const LIST: &str = "vault.list";
 const MATCHES: &str = "vault.matches";
 const GENERATE: &str = "vault.generate";
+const OWNER: [&str; 3] = [
+    "vault.owner.request",
+    "vault.owner.result",
+    "vault.owner.cancel",
+];
 
 /// The result of a CLI command. Each status has one exit code ([`Status::exit_code`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -178,6 +186,9 @@ pub fn describe(code: &str) -> &'static str {
         "locked" => "the vault is locked",
         "no_vault" => "there is no vault on this device",
         "invalid" => "the request is not valid",
+        "not_found" => "no item or field has that name",
+        "ambiguous" => "more than one item has that name; name its collection or use its id",
+        "busy" => "too many requests are waiting for the owner",
         "service_unavailable" => "the vault engine is not running",
         "host_identity" => "the program serving the vault is not the expected one",
         "timeout" => "the vault engine did not answer in time",
@@ -204,6 +215,9 @@ fn classify(error: &ServiceError) -> (Status, &'static str) {
         ERROR_CONNECTION_CLOSED => (Status::TransportFailure, "connection_closed"),
         ERROR_HOST_HANDOFF => (Status::TransportFailure, "host_handoff"),
         ERROR_SUITE_UNRESOLVED => (Status::TransportFailure, "suite_unresolved"),
+        "not_found" => (Status::InvalidRequest, "not_found"),
+        "ambiguous" => (Status::InvalidRequest, "ambiguous"),
+        "busy" => (Status::Unavailable, "busy"),
         _ => (Status::TransportFailure, "host_error"),
     }
 }
@@ -339,6 +353,18 @@ impl VaultClient {
                 "symbols": options.symbols,
             }),
         )
+    }
+
+    /// One of the owner's calls: `vault.owner.request`, `vault.owner.result` or `vault.owner.cancel`; anything else is
+    /// refused here. The answer to `result` holds secret values, so it is never an [`Outcome`], which is made to print.
+    /// The error is a status and one of the fixed codes.
+    pub fn owner_call(&self, method: &str, params: Value) -> Result<Value, (Status, &'static str)> {
+        if !OWNER.contains(&method) {
+            return Err((Status::InvalidRequest, "invalid"));
+        }
+        self.client
+            .call(method, params)
+            .map_err(|error| classify(&error))
     }
 
     fn call(&self, method: &'static str, params: Value) -> Outcome {

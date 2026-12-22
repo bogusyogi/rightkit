@@ -3107,12 +3107,13 @@ dependencies = [
 
 [[package]]
 name = "rightkit-clipboard"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "objc2",
  "objc2-app-kit",
  "objc2-foundation",
  "windows 0.62.2",
+ "zeroize",
 ]
 
 [[package]]

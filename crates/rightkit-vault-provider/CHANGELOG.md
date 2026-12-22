@@ -1,0 +1,9 @@
+# Changelog
+
+## 0.1.0
+
+- First release: the logic a vault's Android and Apple providers share, in one safe-Rust library with no JNI and no C ABI.
+- `Session`: open with a root key (this process's claim for writing, or read-only with no write method), and the AutoFill copy's `identities_json`, `password_fill_json` and `passkey_assert_json`. A claim held by another thread is waited for, up to ten seconds; one held by the same thread answers `locked`.
+- `ops`: list and reveal logins for a verified target, save a login, list, create and sign passkeys, the relying party and app binding decisions, `enrol` (the root key once, for the platform key store to seal), `generate`, `fill_items`, `card_fill` and `address_fill`.
+- A reply that holds a secret is a zeroing buffer of its exact length, never a `serde_json::Value`; `ops::envelope_secret` wraps it for the host.
+- `Layout`: the host's folder, file and field names; the crate names no product. `Status` and `Failure`: the stable numbers and codes a host branches on.

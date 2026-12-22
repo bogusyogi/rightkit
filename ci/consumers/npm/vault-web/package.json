@@ -1,0 +1,9 @@
+{
+  "name": "rightkit-vault-web-public-surface-consumer",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@12.29.0",
+  "scripts": {
+    "qualify": "node consumer.mjs"
+  }
+}

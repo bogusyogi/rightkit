@@ -7,11 +7,11 @@ publish = false
 [workspace]
 
 [dependencies]
-rightkit-vault-agent = { version = "=0.1.0" }
-rightkit-password-vault = { version = "=0.2.0", default-features = false, features = ["engine", "broker"] }
+rightkit-vault-agent = { version = "=0.2.0" }
+rightkit-password-vault = { version = "=0.3.0", default-features = false, features = ["engine", "broker"] }
 # Types of the recording transport and the SSH assertions: the agent crate re-exports neither.
-rightkit-vault-connectors = { version = "=0.1.0" }
-rightkit-vault-ssh = { version = "=0.1.0" }
+rightkit-vault-connectors = { version = "=0.2.0" }
+rightkit-vault-ssh = { version = "=0.2.0" }
 rightkit-daemon = { version = "=0.9.5" }
 
 # The consumer derives the synthetic public keys from the synthetic seeds with the library directly.

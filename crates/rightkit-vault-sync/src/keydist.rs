@@ -271,6 +271,14 @@ impl KeyWrap {
         Ok(wrap)
     }
 
+    /// Did a device of `roster`, active or revoked, sign this wrap for this account?
+    pub(crate) fn is_from_member(&self, roster: &Roster) -> bool {
+        self.account == roster.account()
+            && roster.device(&self.issuer).is_some_and(|issuer| {
+                verify(&issuer.sign_key, &self.signed_bytes(), &self.signature).is_ok()
+            })
+    }
+
     /// Verify the wrap against `roster` and open it with `me`. The issuer must be active in `roster` now.
     pub fn open(&self, me: &DeviceKeys, roster: &Roster) -> Result<Zeroizing<[u8; 32]>> {
         if self.account != roster.account() {

@@ -28,11 +28,18 @@ use serde_json::Value;
 ///   passed that item for the page's exact origin.
 /// * `vault.capture`: queue a captured login as a pending item. The engine writes nothing to the vault until the
 ///   owner confirms it in the app.
+/// * `vault.totp`: the current code of a login the matcher passed for the page.
+/// * `vault.generate`: a new password, which the engine keeps in the generated history.
+/// * `vault.fill.list`, `vault.fill.reveal`: the cards and identities to pick from, and the fields of the one picked.
 pub const ALLOWED_METHODS: &[&str] = &[
     "vault.status",
     "vault.matches",
     "vault.reveal",
     "vault.capture",
+    "vault.totp",
+    "vault.generate",
+    "vault.fill.list",
+    "vault.fill.reveal",
 ];
 
 const DEADLINE: Duration = Duration::from_secs(10);
@@ -48,6 +55,14 @@ pub enum UpstreamError {
     Refused,
     /// The listening process is not the expected engine.
     Identity,
+    /// No such item for that page.
+    NoMatch,
+    /// The item has no value to fill.
+    NoSecret,
+    /// The owner has been asked in the window and has not answered. Ask again.
+    ApprovalPending,
+    /// The owner refused this fill.
+    Denied,
     /// The engine says the request is not valid.
     Invalid,
     Internal,
@@ -130,6 +145,11 @@ fn classify(error: &ServiceError) -> UpstreamError {
         | ERROR_SUITE_UNRESOLVED => UpstreamError::Unavailable,
         ERROR_HOST_IDENTITY => UpstreamError::Identity,
         "invalid" => UpstreamError::Invalid,
+        "no_match" | "unknown" => UpstreamError::NoMatch,
+        "no_secret" => UpstreamError::NoSecret,
+        "approval_pending" => UpstreamError::ApprovalPending,
+        "denied" => UpstreamError::Denied,
+        "origin_refused" | "busy" => UpstreamError::Refused,
         _ => UpstreamError::Internal,
     }
 }

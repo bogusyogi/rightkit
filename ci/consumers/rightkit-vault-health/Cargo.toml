@@ -8,7 +8,7 @@ publish = false
 
 [dependencies]
 # Staged: a path to the crate beside this directory. After release, pin the registry crate exactly:
-rightkit-vault-health = { version = "=0.1.0" }
+rightkit-vault-health = { version = "=0.2.0" }
 # The consumer computes the breach hashes with the library directly, not through the crate under test.
 sha1 = "0.11"
 zeroize = "1.9"

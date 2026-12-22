@@ -9,8 +9,9 @@ use std::fmt;
 use std::io::{self, Read, Write};
 
 use crate::keys::{fingerprint, parse_public_blob, verify_signature};
-use crate::policy::{PeerInfo, Refusal, SignContext, UserAuthClaim};
+use crate::policy::{PeerInfo, Refusal, RequestKind, SignContext, UserAuthClaim};
 use crate::signer::SshSigner;
+use crate::sshsig::parse_signed_data;
 use crate::wire::{Out, Reader};
 
 const FAILURE: u8 = 5;
@@ -286,23 +287,40 @@ fn parse_userauth(data: &[u8]) -> Option<UserAuth<'_>> {
     })
 }
 
+/// Classify the data to sign. An SSHSIG preamble is recognised first (its magic cannot start a user-authentication
+/// request), then a user-authentication request; anything else is `Unknown`.
+fn classify(data: &[u8]) -> RequestKind {
+    if let Some(request) = parse_signed_data(data) {
+        return RequestKind::SshSig {
+            namespace: request.namespace,
+        };
+    }
+    if parse_userauth(data).is_some() {
+        return RequestKind::SessionAuth;
+    }
+    RequestKind::Unknown
+}
+
 fn build_context(
     key_blob: &[u8],
     data: &[u8],
     binds: &[Bind],
     peer: &PeerInfo,
 ) -> Result<SignContext, Refusal> {
+    let kind = classify(data);
     let mut ctx = SignContext {
         host_key_fingerprint: None,
         session_id: None,
         forwarded: binds.iter().any(|b| b.forwarding),
         client: peer.clone(),
         claimed: None,
+        kind,
     };
-    let Some(auth) = parse_userauth(data) else {
-        // Not a user-authentication request (a git or file signature, say). It carries no host, so it stays
-        // unbound: a key that needs a host refuses it.
-        return Ok(ctx);
+    // Only a user-authentication request names a session. An SSHSIG or unclassified request carries no host, so
+    // it stays unbound: policy decides what an unbound request may do for each key.
+    let auth = match parse_userauth(data) {
+        Some(auth) if matches!(ctx.kind, RequestKind::SessionAuth) => auth,
+        _ => return Ok(ctx),
     };
     if auth.pubkey != key_blob {
         return Err(Refusal::KeyMismatch);
@@ -453,4 +471,199 @@ fn write_frame<W: Write>(writer: &mut W, payload: &[u8]) -> Result<(), ServeErro
         .and_then(|()| writer.write_all(payload))
         .and_then(|()| writer.flush())
         .map_err(|e| ServeError::Io(e.kind()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::keys::{generate_ed25519, sign_with, verify_signature, Signature};
+    use crate::signer::Identity;
+    use crate::sshsig::{signed_data, HashAlgorithm};
+    use std::error::Error;
+    use std::sync::Mutex;
+    use zeroize::Zeroizing;
+
+    /// A user-authentication request for `session_id`, as a client sends it to be signed.
+    fn userauth(session_id: &[u8], pubkey: &[u8]) -> Result<Vec<u8>, Box<dyn Error>> {
+        let mut out = Out::new();
+        out.string(session_id);
+        out.u8(USERAUTH_REQUEST);
+        out.string(b"git");
+        out.string(b"ssh-connection");
+        out.string(b"publickey");
+        out.u8(1);
+        out.string(b"ssh-ed25519");
+        out.string(pubkey);
+        Ok(out.finish().ok_or("encode")?)
+    }
+
+    #[test]
+    fn classify_recognises_each_class() -> Result<(), Box<dyn Error>> {
+        let digest = HashAlgorithm::Sha512.digest(b"commit");
+        let sshsig = signed_data(b"git", HashAlgorithm::Sha512, &digest).ok_or("encode")?;
+        assert_eq!(
+            classify(&sshsig),
+            RequestKind::SshSig {
+                namespace: "git".to_string()
+            }
+        );
+        let mut trailing = sshsig.clone();
+        trailing.push(0);
+        assert_eq!(classify(&trailing), RequestKind::Unknown);
+        assert_eq!(
+            classify(&userauth(b"session", &[3u8; 8])?),
+            RequestKind::SessionAuth
+        );
+        assert_eq!(classify(b"not a request"), RequestKind::Unknown);
+        assert_eq!(classify(b""), RequestKind::Unknown);
+        Ok(())
+    }
+
+    #[test]
+    fn sshsig_context_is_unbound_and_carries_its_namespace() -> Result<(), Box<dyn Error>> {
+        let digest = HashAlgorithm::Sha256.digest(b"file");
+        let sshsig = signed_data(b"file", HashAlgorithm::Sha256, &digest).ok_or("encode")?;
+        let ctx = build_context(&[1u8; 8], &sshsig, &[], &PeerInfo::default())?;
+        assert!(ctx.session_id.is_none());
+        assert!(ctx.host_key_fingerprint.is_none());
+        assert!(ctx.claimed.is_none());
+        assert_eq!(
+            ctx.kind,
+            RequestKind::SshSig {
+                namespace: "file".to_string()
+            }
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn userauth_naming_another_key_is_refused() -> Result<(), Box<dyn Error>> {
+        let data = userauth(b"session", &[3u8; 8])?;
+        assert_eq!(
+            build_context(&[4u8; 8], &data, &[], &PeerInfo::default()).err(),
+            Some(Refusal::KeyMismatch)
+        );
+        Ok(())
+    }
+
+    /// A signer that lists one key, records the class of each sign request, and signs it.
+    struct Probe {
+        blob: Vec<u8>,
+        secret: Zeroizing<[u8; 32]>,
+        seen: Mutex<Vec<RequestKind>>,
+    }
+
+    impl SshSigner for Probe {
+        fn identities(&self) -> Vec<Identity> {
+            vec![Identity {
+                key_id: "k1".to_string(),
+                public_blob: self.blob.clone(),
+                comment: "probe".to_string(),
+            }]
+        }
+
+        fn sign(
+            &self,
+            _key_id: &str,
+            data: &[u8],
+            _flags: u32,
+            context: &SignContext,
+        ) -> Result<Signature, Refusal> {
+            if let Ok(mut seen) = self.seen.lock() {
+                seen.push(context.kind.clone());
+            }
+            sign_with(&self.blob, self.secret.as_slice(), data)
+        }
+    }
+
+    /// What one served sign request left: the key, the framed reply, the classes seen, and the stats.
+    struct Served {
+        blob: Vec<u8>,
+        framed: Vec<u8>,
+        seen: Vec<RequestKind>,
+        stats: ServeStats,
+    }
+
+    /// Serve one SIGN_REQUEST for `data` over an in-memory stream, with no flags.
+    fn serve_sign(data: &[u8]) -> Result<Served, Box<dyn Error>> {
+        let key = generate_ed25519()?;
+        let probe = Probe {
+            blob: key.public_blob.clone(),
+            secret: Zeroizing::new(*key.secret),
+            seen: Mutex::new(Vec::new()),
+        };
+        let mut request = Out::new();
+        request.u8(SIGN_REQUEST);
+        request.string(&key.public_blob);
+        request.string(data);
+        request.u32(0);
+        let body = request.finish().ok_or("encode")?;
+        let mut input = u32::try_from(body.len())?.to_be_bytes().to_vec();
+        input.extend_from_slice(&body);
+        let mut reader = std::io::Cursor::new(input);
+        let mut framed: Vec<u8> = Vec::new();
+        let stats = serve(
+            &mut reader,
+            &mut framed,
+            &probe,
+            &PeerInfo::default(),
+            &Limits::default(),
+        )?;
+        let seen = probe.seen.lock().map_err(|_| "probe lock")?.to_vec();
+        Ok(Served {
+            blob: key.public_blob,
+            framed,
+            seen,
+            stats,
+        })
+    }
+
+    /// The signature a SIGN_RESPONSE in `framed` carries, after checking the reply is one.
+    fn signature_of(framed: &[u8]) -> Result<&[u8], Box<dyn Error>> {
+        let body = framed.get(4..).ok_or("short reply")?;
+        let (&kind, rest) = body.split_first().ok_or("empty reply")?;
+        if kind != SIGN_RESPONSE {
+            return Err("reply is not a signature".into());
+        }
+        Ok(Reader::new(rest).string().ok_or("signature")?)
+    }
+
+    #[test]
+    fn an_sshsig_request_reaches_the_signer_as_sshsig_and_verifies() -> Result<(), Box<dyn Error>> {
+        let digest = HashAlgorithm::Sha512.digest(b"commit body");
+        let data = signed_data(b"git", HashAlgorithm::Sha512, &digest).ok_or("encode")?;
+        let served = serve_sign(&data)?;
+        assert_eq!(
+            served.seen,
+            vec![RequestKind::SshSig {
+                namespace: "git".to_string()
+            }]
+        );
+        assert_eq!(served.stats.signs_ok, 1);
+        assert_eq!(served.stats.signs_refused, 0);
+        assert!(verify_signature(
+            &served.blob,
+            &data,
+            signature_of(&served.framed)?
+        ));
+        Ok(())
+    }
+
+    #[test]
+    fn an_unclassified_request_reaches_the_signer_as_unknown() -> Result<(), Box<dyn Error>> {
+        let served = serve_sign(b"arbitrary bytes")?;
+        assert_eq!(served.seen, vec![RequestKind::Unknown]);
+        assert_eq!(served.stats.signs_ok, 1);
+        Ok(())
+    }
+
+    #[test]
+    fn a_trailing_byte_after_an_sshsig_is_unknown_not_sshsig() -> Result<(), Box<dyn Error>> {
+        let digest = HashAlgorithm::Sha512.digest(b"commit body");
+        let mut data = signed_data(b"git", HashAlgorithm::Sha512, &digest).ok_or("encode")?;
+        data.push(0);
+        let served = serve_sign(&data)?;
+        assert_eq!(served.seen, vec![RequestKind::Unknown]);
+        Ok(())
+    }
 }

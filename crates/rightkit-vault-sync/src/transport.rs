@@ -14,7 +14,7 @@
 //! | `ops_since` | `GET /v2/sync/log?after=&limit=&device=` |
 //! | `ops_push` | `POST /v2/sync/log/push` `{ops:[{seq, prev, op}]}`. A `chain_mismatch` outcome is `Rejected { code: SeqTaken }` |
 //! | `checkpoint_put` / `checkpoints` | `POST` / `GET /v2/sync/checkpoints` |
-//! | `wraps_put` / `wraps_for` | v1 record store: zone `wraps`, record `wrap.<recipient>.<collection>.<epoch>`, type `Wrap` |
+//! | `wraps_put` / `wraps_for` | v1 record store: zone `wraps`, record `wrap.<recipient>.<collection>.<epoch>.<issuer>`, type `Wrap` |
 //!
 //! # What a refusal means
 //!
@@ -44,6 +44,7 @@ pub enum Route {
     Push,
     Checkpoint,
     Wraps,
+    Files,
 }
 
 /// A refusal by the server, from the `code` of the worker's `{"error":{"code","message"}}` body (HTTP 409 and 422)
@@ -223,6 +224,30 @@ pub enum PushOutcome {
     },
 }
 
+/// One sealed attachment the server holds.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StoredFile {
+    pub id: String,
+    pub size: u64,
+    /// Unix milliseconds.
+    pub uploaded: u64,
+}
+
+/// Where the server keeps sealed attachments, each under its random id. A stored file never changes.
+pub trait FileStore {
+    fn list(&self) -> core::result::Result<Vec<StoredFile>, TransportError>;
+    /// The sealed bytes, at most `size` of them. The caller checks them.
+    fn get(&self, id: &str, size: u64) -> core::result::Result<Vec<u8>, TransportError>;
+    fn put(
+        &self,
+        id: &str,
+        sha256_hex: &str,
+        sealed: Vec<u8>,
+    ) -> core::result::Result<(), TransportError>;
+    /// An id that is not there is not an error.
+    fn delete(&self, ids: &[String]) -> core::result::Result<(), TransportError>;
+}
+
 pub trait SyncServer {
     /// Roster entries with `seq > after_seq`, in order.
     fn roster_since(
@@ -260,4 +285,9 @@ pub trait SyncServer {
     /// Every wrap addressed to `recipient`.
     fn wraps_for(&self, recipient: &DeviceId)
         -> core::result::Result<Vec<KeyWrap>, TransportError>;
+
+    /// The server's file store, when it is reached in a way that can carry files.
+    fn files(&self) -> Option<&dyn FileStore> {
+        None
+    }
 }

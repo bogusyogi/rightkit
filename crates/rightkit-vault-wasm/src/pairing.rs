@@ -101,7 +101,7 @@ fn open(keys: &DeviceKeys, transcript: &Transcript<'_>, sealed: &[u8]) -> Result
 
 /// The bundle's header must be this account's, in the format this build reads, at a cost the vault accepts, with a
 /// wrapped root key of the right shape.
-fn check_header(header: &HeaderWire, account: &str) -> Result<()> {
+pub(crate) fn check_header(header: &HeaderWire, account: &str) -> Result<()> {
     to_params(header.kdf)?;
     let shaped = header.format == VAULT_FORMAT
         && header.vault_id == account
@@ -195,7 +195,7 @@ fn order(message: &'static str) -> CoreError {
 }
 
 /// The two 32-byte seeds inside the 64 bytes the session keeps: sign seed, then enc seed.
-fn seeds_of(seeds: &[u8; 64]) -> Result<(&[u8; 32], &[u8; 32])> {
+pub(crate) fn seeds_of(seeds: &[u8; 64]) -> Result<(&[u8; 32], &[u8; 32])> {
     let (sign, rest) = seeds
         .split_first_chunk::<32>()
         .ok_or_else(CoreError::internal)?;

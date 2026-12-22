@@ -651,6 +651,10 @@ impl SyncClient {
 
     /// Revoke a device. The entry records where this device's view of the log stood, which is the position after
     /// which the revoked device's operations are refused. Every collection then owes a key rotation.
+    ///
+    /// Nobody opens a wrap from a revoked issuer, so a key only the revoked device had handed out would be lost to a
+    /// device that has not fetched it yet, a recovery code's above all. This device hands out every key it holds again.
+    /// The wraps are dated before the revocation, so whoever takes one still sees that the rotation is owed.
     pub fn revoke(&mut self, device: &DeviceId) -> Result<RosterEntry> {
         if !self.is_member() {
             return Err(Error::NotEnrolled);
@@ -678,7 +682,22 @@ impl SyncClient {
             subject_signature: Vec::new(),
         };
         entry.sign(&self.keys);
-        let result = self.st.roster.apply(&entry)?;
+        let waiting = self.st.pending_wraps.len();
+        // A recovery code's device issues no wraps.
+        if !self.st.roster.is_recovery(device) {
+            for id in self.st.roster.active_ids() {
+                if id != *device && id != *self.keys.id() {
+                    self.grant_keys(&id)?;
+                }
+            }
+        }
+        let result = match self.st.roster.apply(&entry) {
+            Ok(result) => result,
+            Err(error) => {
+                self.st.pending_wraps.truncate(waiting);
+                return Err(error);
+            }
+        };
         self.handle_applied(&result);
         self.st.pending_roster.push(entry.clone());
         self.rederive();
@@ -1201,7 +1220,36 @@ impl SyncClient {
         }
     }
 
-    fn link_at(&self, seq: u64) -> Hash {
+    pub(crate) fn device_keys(&self) -> &DeviceKeys {
+        &self.keys
+    }
+
+    /// Adopt a wrap addressed to `recipient`, whose keys the caller holds.
+    pub(crate) fn accept_wrap_for(
+        &mut self,
+        recipient: &DeviceKeys,
+        wrap: &KeyWrap,
+    ) -> Result<bool> {
+        self.st.keybook.accept(recipient, &self.st.roster, wrap)
+    }
+
+    /// This device's view after pulling `roster`.
+    #[cfg(test)]
+    pub(crate) fn replay_for_test(&mut self, roster: &Roster) -> Result<()> {
+        for entry in roster.entries() {
+            let applied = self.st.confirmed.apply(entry)?;
+            self.handle_applied(&applied);
+        }
+        self.st.roster = self.st.confirmed.clone();
+        Ok(())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn pending_wraps_for_test(&self) -> &[KeyWrap] {
+        &self.st.pending_wraps
+    }
+
+    pub(crate) fn link_at(&self, seq: u64) -> Hash {
         if seq == 0 {
             return ZERO_HASH;
         }

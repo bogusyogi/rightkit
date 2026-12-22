@@ -1,5 +1,31 @@
 # Changelog
 
+## 0.1.4
+
+- A save that a full check had already queued is no longer held back as a change that "does not follow the synced heads".
+- Backups run one at a time. A backup never removes the one it has just written, even when files dated in the future are in the folder. `vault.backup.export` answers `attachments_left_out`. A replacement of the recovery code that fails says what became of the old one.
+- Attached files sync (RP-C51): after a pass the driver sends and fetches the sealed bytes its items name, checks each against the SHA-256 in the item, and deletes the server's copy 30 days after nothing refers to it. New `FileStore`, `StoredFile`, `SyncServer::files` and `Carrier::files`; the status has `files: {waiting, problem}`. Needs sync-worker 0.3.0 (`/v2/files`).
+- Fixed: a vault that was locked during a request and unlocked again before it ended had two runs, and the older one could write its state over the newer one's. A run now waits for the one before it.
+- Fixed: when the device that made the recovery code was revoked, the code could no longer open the collection keys. `SyncClient::revoke` now wraps every key again for the devices that stay. A wrap's record name ends in its issuer, so the server keeps both.
+- `SyncClient::adopt_recovery_wraps` and `Mirror::adopt_recovery` pass over a wrap that does not open and return the keys that are still missing.
+- Fixed: restoring an older backup beside sync state left on the device told the other devices that every newer item was deleted. `vault.backup.restore` puts that state aside (`old_sync_state`), forgets the device key and the server, and leaves sync off. A vault file that has no trace of a synced item is reported in `problem`; no delete is sent for it.
+- Fixed: a new recovery code that failed half way was forgotten, and the old, dead code was shown as active. It now stays `stale` until a rotate succeeds.
+- A file round counts only what it carried against its budget, goes on after a failure and stops when the server does not answer.
+- Requires `rightkit-password-vault` 0.3.1.
+
+## 0.1.3
+
+- Feature `driver`: `driver::SyncHost`, the sync host of an engine process. One thread while the vault is unlocked exports what the window's command set writes, runs passes, imports verified revisions and answers `vault.sync.*`, `vault.recovery.*` and `vault.backup.*`. It has both halves of pairing, by relay or by hand. The app gives it a credential store, the Secret Key store, paths, a format prefix and a server (`DriverConfig`).
+- `vault.travel.leave` and `vault.travel.return` take collections and this device's sync state away together. Sync stays off until both are back, and nothing is deleted on the other devices.
+- An item changed more than once between two passes goes out as one replacement of what the other devices hold. Trash, restore, versions, attachments' records, counters and recovery codes sync as edits.
+- Automatic encrypted backups: `vault.backup.configure`, `status`, `run` and `drill`, with an interval, retention and a read-back before anything older is removed. `vault.backup.restore` also brings back the attached files kept beside the backup.
+- `SyncHost::changed` for writes that do not go through the window's command set (an import, a passkey).
+- `recovery_device`: the recovery code is a device of the account whose keys come from the code and the root key together (`recovery_device_keys`), so a person with no device left can enroll a new one and take over the collection keys (`enroll_with_recovery`, `SyncClient::{enroll_recovery, adopt_recovery_wraps}`, `Roster::is_recovery`). Setting or rotating the code replaces its device. The Emergency Kit carries the root device id. No specialist review.
+- `session` and `device_tokens` (feature `http`): a device signs in to the server with its own key and renews a short token (RP-C08); the stored token is used only until the server knows the device.
+- `wire` (always on): the worker's routes over any `Carrier`, so a browser and a device cut, check and refuse alike. `HttpSyncServer` is `WireServer` over `rightkit-http`; its interface is unchanged.
+- `mirror` (feature `mirror`, part of `driver`): `Mirror` keeps an unlocked vault and a `SyncClient` in line with no thread, file or HTTP of its own. The driver runs on it.
+- Proven by `tests/driver.rs` with two devices, a joining device and a server that rolls back. No independent review.
+
 ## 0.1.2
 
 - Added canonical shared `recovery` module (`generate_code`, `canonicalize`, `RecoveryKeys`) so desktop engines and WASM share one `RPR1` recovery derivation and Ed25519 proof implementation (RightPass RP-C07).

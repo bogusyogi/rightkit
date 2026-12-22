@@ -91,12 +91,51 @@ extra_build = [
   { systems = ["macos"], cmd = "xcrun swiftc -O crates/rightkit-qa/macos/owner-pass-key/main.swift -o \"$GATE_TARGET_DIR/release/owner-pass-key\"", outputs = ["release/owner-pass-key"] },
 ]
 
+# These three hold most of their code behind features that are off by default; the gate tests the sets their apps ship.
+[workspace.rightkit-password-vault]
+features = "engine,os-keystore,broker,client,protected-unlock,root-key"
+
+[workspace.rightkit-vault-sync]
+features = "driver"
+
+[workspace.rightkit-vault-workload]
+features = "owner,broker"
+
 [workspace.qa-owner-go]
 dir = "qa/go"
 kind = "go"
 toolchain = "go1.27.5"
 build = ["go build ./..."]
 tests = ["go vet ./..."]
+
+[workspace.vault-extension-core]
+dir = "packages/vault-extension-core"
+kind = "node"
+extra_reads = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"]
+setup = [{ cmd = "pnpm install --frozen-lockfile --ignore-scripts --offline", reads = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"] }]
+tests = ["pnpm run typecheck", "pnpm run test"]
+package = [
+  { systems = ["windows"], cmd = "pnpm pack --out \"%GATE_TARGET_DIR%\\rightkit-vault-extension-core.tgz\"", outputs = ["rightkit-vault-extension-core.tgz"] },
+  { systems = ["macos", "linux"], cmd = "pnpm pack --out \"$GATE_TARGET_DIR/rightkit-vault-extension-core.tgz\"", outputs = ["rightkit-vault-extension-core.tgz"] },
+]
+
+[workspace.vault-web]
+dir = "packages/vault-web"
+kind = "node"
+extra_reads = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"]
+setup = [{ cmd = "pnpm install --frozen-lockfile --ignore-scripts --offline", reads = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"] }]
+tests = ["pnpm run typecheck", "pnpm run test"]
+package = [
+  { systems = ["windows"], cmd = "pnpm pack --out \"%GATE_TARGET_DIR%\\rightkit-vault-web.tgz\"", outputs = ["rightkit-vault-web.tgz"] },
+  { systems = ["macos", "linux"], cmd = "pnpm pack --out \"$GATE_TARGET_DIR/rightkit-vault-web.tgz\"", outputs = ["rightkit-vault-web.tgz"] },
+]
+
+[workspace.sync-worker]
+dir = "packages/sync-worker"
+kind = "node"
+extra_reads = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"]
+setup = [{ cmd = "pnpm install --frozen-lockfile --ignore-scripts --offline", reads = ["packages/sync-worker/package.json", "packages/sync-worker/pnpm-lock.yaml", "packages/sync-worker/pnpm-workspace.yaml"] }]
+tests = ["pnpm run typecheck", "pnpm run test:selfhost"]
 
 [workspace.release-package]
 dir = "packages/release"

@@ -115,10 +115,13 @@ pub struct PersistedWire {
     pub meta: MetaWire,
     pub collections: Vec<CollectionWire>,
     pub revisions: Vec<RevisionWire>,
+    /// The queued sync operations. Absent in a store written before the queue was kept, which opens with none.
+    #[serde(default)]
+    pub queue: Vec<PendingOpWire>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct PendingOpWire {
     pub op_id: String,
     pub revision_id: String,
@@ -134,6 +137,8 @@ pub struct DeltaWire {
     pub put_revisions: Vec<RevisionWire>,
     pub delete_revision_ids: Vec<String>,
     pub enqueue: Vec<PendingOpWire>,
+    /// Operation ids that left the queue (acknowledged). Only `acknowledge` sets it.
+    pub dequeue: Vec<String>,
 }
 
 /// The non-secret view of an item. `revision` is the id of the head revision the item reads through.
@@ -291,6 +296,18 @@ pub struct FileSkeleton {
     pub root_key: EnvelopeWire,
     pub collections: Vec<FileCollection>,
     pub items: Vec<serde_json::Value>,
+}
+
+/// The collections of a vault file and the ids of its items.
+#[derive(Deserialize)]
+pub struct FileFront {
+    pub collections: Vec<FileCollection>,
+    pub items: Vec<FileItemId>,
+}
+
+#[derive(Deserialize)]
+pub struct FileItemId {
+    pub id: String,
 }
 
 /// Just the KDF cost of a vault file, to check it fits before any work is done.
