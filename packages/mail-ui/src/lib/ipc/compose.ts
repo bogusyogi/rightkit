@@ -22,8 +22,41 @@ export interface SendReq {
 }
 
 /** Send a message (explicit user action — outbox-tracked, guarded). */
-export function sendEmail(req: SendReq): Promise<void> {
-  return invoke<void>("send_email", { req });
+export function sendEmail(req: SendReq, drafts: SendDrafts = {}): Promise<void> {
+  return invoke<void>("send_email", { req, ...drafts });
+}
+
+/** The drafts a send takes over: the local one goes when the send is queued, Gmail's when it is sent. */
+export interface SendDrafts {
+  localDraftId?: string | null;
+  gmailDraftId?: string | null;
+}
+
+/** Delete one Gmail draft by its draft id. */
+export function discardGmailDraft(accountId: string, draftId: string): Promise<void> {
+  return invoke<void>("discard_gmail_draft", { accountId, draftId });
+}
+
+// ---- Compose drafts kept in the encrypted database, never in web storage or files ----
+export interface LocalDraftKey {
+  account_id: string;
+  id: string;
+}
+
+export function putLocalDraft(accountId: string, id: string, draft: string): Promise<void> {
+  return invoke<void>("local_draft_put", { accountId, id, draft });
+}
+
+export function listLocalDrafts(): Promise<LocalDraftKey[]> {
+  return invoke<LocalDraftKey[]>("local_draft_list");
+}
+
+export function getLocalDraft(accountId: string, id: string): Promise<string | null> {
+  return invoke<string | null>("local_draft_get", { accountId, id });
+}
+
+export function deleteLocalDraft(accountId: string, id: string): Promise<void> {
+  return invoke<void>("local_draft_delete", { accountId, id });
 }
 
 // ---- Backlog: attachments / drafts / relabel / signature / block / workspace write ----
@@ -61,8 +94,8 @@ export function unsnoozeThread(
 }
 
 /** Schedule a message to send at sendAt (epoch ms); fires while the app runs. */
-export function scheduleSend(req: SendReq, sendAt: number): Promise<void> {
-  return invoke<void>("schedule_send", { req, sendAt });
+export function scheduleSend(req: SendReq, sendAt: number, drafts: SendDrafts = {}): Promise<void> {
+  return invoke<void>("schedule_send", { req, sendAt, ...drafts });
 }
 
 /** Move-to / Label-as: add/remove arbitrary labels on threads. */

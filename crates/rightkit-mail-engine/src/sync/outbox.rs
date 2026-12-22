@@ -154,6 +154,21 @@ pub(crate) async fn send_claimed(
             if checkpoint_after_send {
                 repos.write.checkpoint_wal();
             }
+            // The message is out: its Gmail draft must not stay behind. Best-effort, and the
+            // writer lock is released before the network call.
+            let draft = crate::db_gate::with_writer_gated(app.app_state(), |c| {
+                crate::engine_api::drafts::take_outbox_draft(c, id)
+            });
+            if let Ok(Some(draft)) = draft {
+                if let Err(e) =
+                    crate::drafts::delete_draft(client_id, client_secret, refresh, &draft).await
+                {
+                    crate::write_perf_diag(&format!(
+                        "SYNC draft_not_deleted reason={}",
+                        e.split(':').next().unwrap_or_default()
+                    ));
+                }
+            }
             fetch_sent_into_mirror(app, client_id, client_secret, account_id, &sent).await;
             Ok(())
         }

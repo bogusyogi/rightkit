@@ -31,6 +31,7 @@ const qaSettings = {
   clientSecretSet: true,
   signatures: new Map<string, string>(),
 };
+const qaLocalDrafts = new Map<string, string>();
 
 function clone<T>(value: T): T {
   if (value === undefined) return value;
@@ -52,6 +53,10 @@ export async function qaInvoke<T = unknown>(
   const settingsValue = qaSettingsInvoke(command, args);
   if (settingsValue.handled) return clone(settingsValue.value) as T;
   let value: unknown;
+  // A queued send takes its locally kept draft with it.
+  if (args?.localDraftId) {
+    qaLocalDrafts.delete(`${(args.req as { accountId: string }).accountId}:${String(args.localDraftId)}`);
+  }
   switch (command) {
     case "db_health":
       value = {
@@ -246,6 +251,26 @@ export async function qaInvoke<T = unknown>(
       break;
     case "save_draft":
       value = "qa-draft-id";
+      break;
+    case "local_draft_put":
+      qaLocalDrafts.set(`${args?.accountId}:${args?.id}`, String(args?.draft ?? ""));
+      value = undefined;
+      break;
+    case "local_draft_list":
+      value = [...qaLocalDrafts.keys()].map((key) => {
+        const at = key.lastIndexOf(":");
+        return { account_id: key.slice(0, at), id: key.slice(at + 1) };
+      });
+      break;
+    case "local_draft_get":
+      value = qaLocalDrafts.get(`${args?.accountId}:${args?.id}`) ?? null;
+      break;
+    case "local_draft_delete":
+      qaLocalDrafts.delete(`${args?.accountId}:${args?.id}`);
+      value = undefined;
+      break;
+    case "discard_gmail_draft":
+      value = undefined;
       break;
     case "list_outbox":
     case "list_filters":

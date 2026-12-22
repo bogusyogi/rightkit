@@ -31,6 +31,11 @@ pub fn remove_account_tx(conn: &mut Connection, account_id: &str) -> Result<(), 
     // 2b. the outbox and pending_ops job tables carry no foreign key, so the
     //     account's queued rows go in this same transaction.
     crate::db::job_tables::delete_account_rows(&tx, account_id)?;
+    // 2c. locally kept compose drafts are settings rows.
+    let drafts = format!("{}{account_id}:", crate::db::COMPOSE_DRAFT_PREFIX);
+    for (key, _) in crate::db::list_settings(&tx, &drafts)? {
+        crate::db::remove_setting(&tx, &key)?;
+    }
     tx.execute(
         "DELETE FROM message_bodies WHERE account_id = ?1",
         [account_id],

@@ -94,6 +94,7 @@ export function createFields(set: StoreSet): Omit<AppState, StoreActionKey> {
     aiModel: "gpt-4o-mini",
     trustReport: null,
     compose: null,
+    minimized: [],
     aliases: [],
     sending: false,
     pendingSend: null,

@@ -17,7 +17,7 @@ mod deadline;
 
 use crate::google::{Google, GoogleError};
 mod mime;
-pub use mime::{build_raw_mime, OutgoingAttachment};
+pub use mime::{build_raw_mime, invalid_recipient, OutgoingAttachment};
 pub use mime::{decode_b64url, encode_raw, Part};
 mod compose_api;
 pub use compose_api::*;

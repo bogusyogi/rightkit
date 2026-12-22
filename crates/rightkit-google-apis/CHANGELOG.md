@@ -2,6 +2,7 @@
 
 ## 0.2.6
 
+- `build_raw_mime` strips control characters from every header value (no CR/LF injection), sends `data:` images of an HTML body as `multipart/related` `cid:` parts and accepts a reference chain in `in_reply_to`; added `gmail::invalid_recipient`. `AttachmentMeta` gains `content_id`.
 - Added `gmail::is_unsent_send(error)` (additive): true when a failed send provably never reached Gmail.
 - `google::classify_send_error` follows `HttpError::request_may_have_been_delivered`, so a non-idempotent call that failed after the server answered (refused redirect, oversized or unreadable body) is `Uncertain`, not `Transient`.
 - Added `gmail::fetch_sync_reporting(client_id, client_secret, refresh_token, start_history_id) -> (Result<SyncWork, String>, SyncStats)` (additive; MailRight #15): `fetch_sync` plus the pass's HTTP 429 count (client-level retries included), longest Retry-After, longest and total retry wait, and peak parallel message fetches. Numbers only. The shared `google::http_client` now carries an attempt observer, so a caller must not attach its own. Written, not compiled.
