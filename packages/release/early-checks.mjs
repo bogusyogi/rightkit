@@ -119,6 +119,22 @@ export function sealedSets(repo) {
   return out;
 }
 
+export function sealedElsewhere({ sets, file, app, version, commit }) {
+  const out = [];
+  const seen = new Set();
+  for (const set of sets) {
+    if (set.app !== app || set.version !== version || set.commit === commit || seen.has(set.commit)) continue;
+    seen.add(set.commit);
+    out.push({
+      file,
+      subject: `sealed:${app}@${version}:${set.commit.slice(0, 8)}`,
+      problem: `${file}: ${app} version ${version} is already sealed from commit ${set.commit} (${set.releaseId}); this commit is ${commit}. The package stage refuses it ("bump the version before rebuilding") after the build has already compiled`,
+      fix: `bump the version of ${app} (the release config and every file that names it) in a new commit; a version is sealed from one commit only`,
+    });
+  }
+  return out;
+}
+
 export function versionAlreadySealed({ root, repo, files, commit }) {
   const configs = configFiles(files);
   if (configs.length === 0) return [];
@@ -129,17 +145,7 @@ export function versionAlreadySealed({ root, repo, files, commit }) {
     const raw = readText(root, file);
     const facts = raw === null ? null : releaseConfigFacts(file, raw);
     if (!facts?.app || !facts.version) continue;
-    const seen = new Set();
-    for (const set of sets) {
-      if (set.app !== facts.app || set.version !== facts.version || set.commit === commit || seen.has(set.commit)) continue;
-      seen.add(set.commit);
-      out.push({
-        file,
-        subject: `sealed:${facts.app}@${facts.version}:${set.commit.slice(0, 8)}`,
-        problem: `${file}: ${facts.app} version ${facts.version} is already sealed from commit ${set.commit} (${set.releaseId}); this commit is ${commit}. The package stage refuses it ("bump the version before rebuilding") after the build has already compiled`,
-        fix: `bump the version of ${facts.app} (the release config and every file that names it) in a new commit; a version is sealed from one commit only`,
-      });
-    }
+    out.push(...sealedElsewhere({ sets, file, app: facts.app, version: facts.version, commit }));
   }
   return out;
 }
