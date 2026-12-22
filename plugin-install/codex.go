@@ -3,11 +3,11 @@ package plugininstall
 import (
 	"bytes"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -185,23 +185,27 @@ func deadCodexHook(env HostEnv) func(string) bool {
 	return func(command string) bool { return strings.Contains(command, old) }
 }
 
-// errHookBehind is a hook that cannot go without moving the one of another program.
-var errHookBehind = errors.New("it has the hook of another program behind it in one group, and Codex keeps approvals by position; take it out by hand")
+// hooksBehind says which events keep a hook that cannot go without moving the one
+// of another program.
+func hooksBehind(events []string) string {
+	return fmt.Sprintf("take the old hooks of %s out by hand: each has the hook of another program behind it in one group, and Codex keeps approvals by position", strings.Join(events, ", "))
+}
 
 // withoutHooks takes the matching commands out of a hook file. match is given each
 // command in lower case with forward slashes. Codex keeps its approvals by
 // position (event:group:hook), so with keepPlaces a group left empty stays: without
 // it the hooks of other programs behind it would lose their approval. Measured
 // with hooks/list. A command with another program's hook behind it in its own group
-// cannot go without moving that one, and is an error.
-func withoutHooks(raw []byte, match func(string) bool, keepPlaces bool) ([]byte, int, error) {
+// cannot go without moving that one: it stays, and its event is in the third result.
+func withoutHooks(raw []byte, match func(string) bool, keepPlaces bool) ([]byte, int, []string, error) {
 	taken := 0
+	var behind []string
 	if len(bytes.TrimSpace(raw)) == 0 {
-		return raw, 0, nil
+		return raw, 0, nil, nil
 	}
 	root, err := hostParseObject(raw)
 	if err != nil {
-		return nil, 0, err
+		return nil, 0, nil, err
 	}
 	for i := range root {
 		if root[i].key != "hooks" || string(root[i].value) == "null" {
@@ -209,18 +213,18 @@ func withoutHooks(raw []byte, match func(string) bool, keepPlaces bool) ([]byte,
 		}
 		events, err := hostParseObject(root[i].value)
 		if err != nil {
-			return nil, 0, err
+			return nil, 0, nil, err
 		}
 		var keptEvents []hostMember
 		for _, event := range events {
 			var groups, keptGroups []json.RawMessage
 			if err := json.Unmarshal(event.value, &groups); err != nil {
-				return nil, 0, err
+				return nil, 0, nil, err
 			}
 			for _, raw := range groups {
 				group, err := hostParseObject(raw)
 				if err != nil {
-					return nil, 0, err
+					return nil, 0, nil, err
 				}
 				emptied := false
 				for m := range group {
@@ -229,14 +233,22 @@ func withoutHooks(raw []byte, match func(string) bool, keepPlaces bool) ([]byte,
 					}
 					var hooks, kept []json.RawMessage
 					if err := json.Unmarshal(group[m].value, &hooks); err != nil {
-						return nil, 0, err
+						return nil, 0, nil, err
+					}
+					last := -1 // the last hook of another program
+					for n, hook := range hooks {
+						if !hookMatches(hook, match) {
+							last = n
+						}
 					}
 					for n, hook := range hooks {
 						if hookMatches(hook, match) {
-							continue
-						}
-						if keepPlaces && len(kept) < n {
-							return nil, 0, fmt.Errorf("an old hook of %s stays: %w", event.key, errHookBehind)
+							if !keepPlaces || n > last {
+								continue
+							}
+							if !slices.Contains(behind, event.key) {
+								behind = append(behind, event.key)
+							}
 						}
 						kept = append(kept, hook)
 					}
@@ -257,7 +269,7 @@ func withoutHooks(raw []byte, match func(string) bool, keepPlaces bool) ([]byte,
 		root[i].value = hostEncodeObject(keptEvents)
 	}
 	next, err := hostIndentJSON(hostEncodeObject(root))
-	return next, taken, err
+	return next, taken, behind, err
 }
 
 // hookMatches tries the shell form, the form with separate arguments and the

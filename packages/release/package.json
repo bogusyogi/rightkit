@@ -1,17 +1,15 @@
 {
   "name": "@rightkit/release",
-  "version": "0.6.120-rc.23",
+  "version": "0.6.120-rc.24",
   "description": "Portable release CLI/SDK with fail-closed public GitHub Releases and private R2 + RightApps distribution.",
   "license": "MIT OR Apache-2.0",
   "type": "module",
   "bin": {
     "right-release": "cli/right-release.mjs",
     "rightkit-gate": "bin/rightkit-gate.mjs",
-    "rightkit-linux-setup": "bin/rightkit-linux-setup.mjs",
-    "rightkit-agent-hook": "bin/rightkit-agent-hook.mjs"
+    "rightkit-linux-setup": "bin/rightkit-linux-setup.mjs"
   },
   "exports": {
-    "./bin/rightkit-agent-hook.mjs": "./bin/rightkit-agent-hook.mjs",
     "./bin/rightkit-gate.mjs": "./bin/rightkit-gate.mjs",
     "./bin/rightkit-linux-setup.mjs": "./bin/rightkit-linux-setup.mjs",
     "./cargo-contract.mjs": "./cargo-contract.mjs",
@@ -60,11 +58,7 @@
         ],
         "rightkit-linux-setup": [
           "--version"
-        ],
-        "rightkit-agent-hook": {
-          "args": [],
-          "output": "{}"
-        }
+        ]
       }
     }
   },

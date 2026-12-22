@@ -57,7 +57,6 @@ test("every module the entry points import is published", () => {
   }
   assert.deepEqual(missing, [], `entry points load ${missing.length} file(s) the tarball would not carry`);
   assert.ok(seen.has("gate/go-door.mjs"), "the walk reaches gate/go-door.mjs (bin/rightkit-gate.mjs imports it)");
-  assert.ok(seen.has("gate/install-hook-command.mjs"), "the walk reaches gate/install-hook-command.mjs (bin/rightkit-gate.mjs loads it with import())");
 });
 
 test("test files are not published", () => {
