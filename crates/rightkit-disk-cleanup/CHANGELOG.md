@@ -2,6 +2,8 @@
 
 ## 0.2.6
 
+- #1530: cleanup rules take three optional fields. `deep_recency` requires the whole item to have been quiet for `quiet_days`; `cache_reset` findings are listed and never preselected (a `safe` rule reports them as `review`); `needs_admin` findings are listed, never eligible and refused by `apply`. `CleanupRule` gains these public fields, so code that builds it literally adds them. No bundled rule uses them yet. Not compiled.
+
 - Manifest only, no code change. The Windows `windows` 0.62.2 dependency gains `Win32_Storage_IndexServer`, `Win32_System_Search` and `Win32_System_Services`, so a host that also builds `rightkit-fsindex` on Windows (Pulse engine) and one that does not (Pulse root) resolve the same `windows` feature set and Cargo compiles that crate once (bogusyogi/orthic#36, RR-01 (b)). Not compiled.
 
 ## 0.2.5

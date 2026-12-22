@@ -3,6 +3,7 @@
 //! Five providers (LinkedIn, Threads, Facebook, X, Mastodon after its key window) cannot repeat a create
 //! safely, so a lost answer leaves the job `outcome_unknown` and `publish.reconcile` deliberately sends
 //! nothing. This command is the way out: the person looks at the platform and records what they saw.
+//! `publish.lookup_unknown` (`lookup`) reads the account's recent posts to show what there is to see.
 //!
 //! - `posted` (with the platform's id of the post): the job becomes `published` at phase `done` with that
 //!   id (and the permalink, when given), as a normally published job looks to every later reader.

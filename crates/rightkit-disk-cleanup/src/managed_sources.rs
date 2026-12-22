@@ -607,6 +607,9 @@ fn rule_for(item: &Judged) -> CleanupRule {
         discover: None,
         platforms: vec![platform().into()],
         label_parent: false,
+        deep_recency: false,
+        cache_reset: false,
+        needs_admin: false,
     }
 }
 
