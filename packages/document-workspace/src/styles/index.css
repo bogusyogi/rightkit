@@ -117,47 +117,69 @@
   --vr-elev-lift: 0 6px 16px rgb(0 0 0 / 0.28);
   --surface: var(--ink);
   --foreground: var(--paper);
-  --ink: #fffdf8;
-  --ink-rgb: 255 253 248;
-  --reader-surface: #fffdf8;
-  --reader-surface-rgb: 255 253 248;
-  --reader-text: #211c18;
-  --reader-text-rgb: 33 28 24;
-  --reader-line: #e2dad1;
+  --ink: #fffefa;
+  --ink-rgb: 255 254 250;
+  /* File kinds, notices & fields: tint and ink (dark values under [data-theme="dark"]). */
+  --kind-md: #e2f1eb;
+  --kind-md-ink: #246f60;
+  --kind-docx: #e6eefb;
+  --kind-docx-ink: #32619e;
+  --kind-pdf: #fdeae6;
+  --kind-pdf-ink: #a8433b;
+  --kind-html: #fbefd9;
+  --kind-html-ink: #8a5a12;
+  --kind-img: #f3e8f4;
+  --kind-img-ink: #7d4482;
+  --kind-data: #ecedea;
+  --kind-data-ink: #59605b;
+  --warn: #8a5a12;
+  --warn-bg: #fbefd9;
+  --bad: #a8433b;
+  --bad-bg: #fdeae6;
+  --field: #e8e7e2;
+  --tint: #e2f1eb;
+  --pick: #e4e3dd;
+  --desk: #faf9f5;
+  --edge: #8b8f88;
+  --reader-surface: #fffefa;
+  --reader-surface-rgb: 255 254 250;
+  --reader-text: #242421;
+  --reader-text-rgb: 36 36 33;
+  --reader-line: #dfded9;
   --panel: #ffffff;
   --panel-rgb: 255 255 255;
-  --panel-2: #f3eee6;
-  --panel-2-rgb: 243 238 230;
-  --paper: #211c18;
-  --paper-rgb: 33 28 24;
-  --muted: #6e665f;
-  --muted-rgb: 110 102 95;
-  --muted-2: #5a544d;
-  --muted-2-rgb: 90 84 77;
-  --line: #e2dad1;
-  --copper: #0c6aa5;
-  --copper-rgb: 12 106 165;
-  --copper-hi: #095785;
-  --copper-hi-rgb: 9 87 133;
-  --accent-2: #0c6aa5;
-  --accent-2-rgb: 12 106 165;
-  --danger: #b3402a;
-  --danger-rgb: 179 64 42;
-  --danger-hi: #d4503a;
-  --danger-hi-rgb: 212 80 58;
-  --chrome: #eae4d9;
-  --chrome-rgb: 234 228 217;
-  --chrome-2: #e0d8cb;
-  --chrome-2-rgb: 224 216 203;
-  --chrome-paper: #211c18;
-  --chrome-paper-rgb: 33 28 24;
-  --chrome-muted: #5e574f;
-  --chrome-muted-rgb: 94 87 79;
-  --chrome-muted-2: #655d56;
-  --chrome-muted-2-rgb: 101 93 86;
-  --chrome-line: #cbc1b2;
-  --chrome-hover: #d8cfc0;
-  --chrome-hover-rgb: 216 207 192;
+  --panel-2: #f2f1ed;
+  --panel-2-rgb: 242 241 237;
+  --paper: #242421;
+  --paper-rgb: 36 36 33;
+  --muted: #5b5d58;
+  --muted-rgb: 91 93 88;
+  --muted-2: #545651;
+  --muted-2-rgb: 84 86 81;
+  --line: #dfded9;
+  --copper: #246f60;
+  --copper-rgb: 36 111 96;
+  --copper-hi: #1b584c;
+  --copper-hi-rgb: 27 88 76;
+  --accent-2: #246f60;
+  --accent-2-rgb: 36 111 96;
+  --danger: #a8433b;
+  --danger-rgb: 168 67 59;
+  --danger-hi: #8f352e;
+  --danger-hi-rgb: 143 53 46;
+  --chrome: #f2f1ed;
+  --chrome-rgb: 242 241 237;
+  --chrome-2: #fffefa;
+  --chrome-2-rgb: 255 254 250;
+  --chrome-paper: #242421;
+  --chrome-paper-rgb: 36 36 33;
+  --chrome-muted: #5b5d58;
+  --chrome-muted-rgb: 91 93 88;
+  --chrome-muted-2: #5b5d58;
+  --chrome-muted-2-rgb: 91 93 88;
+  --chrome-line: #cfcec8;
+  --chrome-hover: #e6e5e1;
+  --chrome-hover-rgb: 230 229 225;
 
   --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
   --font-serif: "Sentient", Georgia, serif;
@@ -180,6 +202,27 @@
 [data-theme="dark"] {
   --vr-shadow-tooltip: 0 10px 24px rgb(0 0 0 / 0.28);
   --vr-glass-hi: rgb(255 255 255 / 0.08);
+  --kind-md: #2f4d43;
+  --kind-md-ink: #a9e6d6;
+  --kind-docx: #35486a;
+  --kind-docx-ink: #c2d6ff;
+  --kind-pdf: #5e3b39;
+  --kind-pdf-ink: #ffc6c0;
+  --kind-html: #59482c;
+  --kind-html-ink: #f6d09c;
+  --kind-img: #533c57;
+  --kind-img-ink: #ebc6ef;
+  --kind-data: #565858;
+  --kind-data-ink: #e0e1dd;
+  --warn: #f6d09c;
+  --warn-bg: #59482c;
+  --bad: #ffc6c0;
+  --bad-bg: #5e3b39;
+  --field: #454747;
+  --tint: #3b5a50;
+  --pick: #565858;
+  --desk: #333535;
+  --edge: #8f9490;
 }
 
 html, body, #root { height: 100%; margin: 0; overflow: hidden; }
@@ -234,27 +277,27 @@ body {
 @property --panel-2 {
   syntax: "<color>";
   inherits: true;
-  initial-value: #f3eee6;
+  initial-value: #f2f1ed;
 }
 @property --ink {
   syntax: "<color>";
   inherits: true;
-  initial-value: #fffdf8;
+  initial-value: #fffefa;
 }
 @property --paper {
   syntax: "<color>";
   inherits: true;
-  initial-value: #211c18;
+  initial-value: #242421;
 }
 @property --muted {
   syntax: "<color>";
   inherits: true;
-  initial-value: #6e665f;
+  initial-value: #5b5d58;
 }
 @property --line {
   syntax: "<color>";
   inherits: true;
-  initial-value: #e2dad1;
+  initial-value: #dfded9;
 }
 
 .vr-chrome {

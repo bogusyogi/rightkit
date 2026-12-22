@@ -89,7 +89,7 @@ export interface Settings {
 }
 
 const DEFAULTS: Settings = {
-  // New installs follow the system: Paper in light mode, Black & Grey in dark.
+  // New installs follow the system: light in light mode, dark grey in dark.
   themeId: "auto",
   primaryAccentId: null,
   secondaryAccentId: null,
@@ -148,13 +148,17 @@ function parseSettingsDocument(stored: SettingsValues): Settings {
   return merged;
 }
 
-/** Removed preset ids → their replacement in the four-theme set. */
+/** Removed preset ids → their replacement in the light and dark set. */
 const REMOVED_THEME_IDS: Record<string, string> = {
-  "paper-ink": "viewright-paper",
-  "daylight-slate": "viewright-paper",
-  "parchment-sienna": "viewright-paper",
-  "viewright-night": "black-grey",
-  "slate-amber": "black-grey",
+  "viewright-paper": "suite-light",
+  "black-grey": "suite-dark",
+  "ink-copper": "suite-dark",
+  "obsidian-iris": "suite-dark",
+  "paper-ink": "suite-light",
+  "daylight-slate": "suite-light",
+  "parchment-sienna": "suite-light",
+  "viewright-night": "suite-dark",
+  "slate-amber": "suite-dark",
 };
 
 /** Resolve a persisted id to a shipped theme id, following the removed-id remaps. Null if unknown. */
