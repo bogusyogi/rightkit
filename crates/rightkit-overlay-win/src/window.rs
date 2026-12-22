@@ -543,3 +543,28 @@ impl Drop for OverlayWindow {
         }
     }
 }
+
+/// Publishes a canvas as the contents of a layered window the caller created and owns
+/// (`WS_EX_LAYERED`), with its top-left corner at device position (`x`, `y`); the window takes the
+/// canvas's device size. `hwnd` is the raw `HWND` value. `false` when Windows refuses it, for
+/// example for a window that is gone or not layered, and always on other platforms. A window
+/// opened by this crate uses [`OverlayHandle::present`].
+pub fn present_to(hwnd: isize, ctx: &PaintCtx, x: i32, y: i32) -> bool {
+    #[cfg(windows)]
+    {
+        let (width, height) = ctx.pixel_size();
+        crate::win::gdi::present_to(
+            hwnd as _,
+            width as usize,
+            height as usize,
+            ctx.pixels(),
+            x,
+            y,
+        )
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (hwnd, ctx, x, y);
+        false
+    }
+}

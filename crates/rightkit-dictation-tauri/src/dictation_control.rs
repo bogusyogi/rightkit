@@ -363,12 +363,8 @@ impl CopyLastOutcome {
 /// and logs `pill_copy_last outcome=...` (outcome only, never the transcript).
 #[cfg(target_os = "macos")]
 pub fn copy_last_transcript_from_pill() -> CopyLastOutcome {
-    let result = match runtime_lock() {
-        Ok(mut runtime) => runtime.copy_last_delivery_to_clipboard(),
-        Err(error) => Err(error),
-    };
-    let outcome = match result {
-        Ok(_) => CopyLastOutcome::Copied,
+    let outcome = match copy_last_delivery() {
+        Ok(()) => CopyLastOutcome::Copied,
         Err(error) if error.contains("no last delivery") => CopyLastOutcome::Empty,
         Err(error) => {
             telemetry::log_message("pill_native_copy_error", &error);
@@ -377,6 +373,28 @@ pub fn copy_last_transcript_from_pill() -> CopyLastOutcome {
     };
     telemetry::log_message("pill_copy_last", &format!("outcome={}", outcome.as_str()));
     outcome
+}
+
+/// Copies the newest delivered transcript to the clipboard through the engine's copy-last path.
+pub fn copy_last_delivery() -> Result<(), String> {
+    runtime_lock()?
+        .copy_last_delivery_to_clipboard()
+        .map(|_| ())
+}
+
+/// The newest history rows as `(id, transcript, raw transcript)`, newest first, for a clip card.
+pub fn clip_rows() -> Result<Vec<(String, String, Option<String>)>, String> {
+    Ok(runtime_lock()?
+        .recent_history()?
+        .iter()
+        .map(|record| {
+            (
+                record.delivery_id.clone(),
+                record.transcript.clone(),
+                record.raw_transcript.clone(),
+            )
+        })
+        .collect())
 }
 
 /// The lock-free state read of the pill's state query: it must not queue behind prewarm's model

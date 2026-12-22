@@ -6193,7 +6193,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-audio"
-version = "0.4.7"
+version = "0.4.8"
 dependencies = [
  "block2",
  "cpal",
@@ -6335,7 +6335,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-credentials"
-version = "0.5.14"
+version = "0.5.15"
 dependencies = [
  "getrandom 0.4.3",
  "rightkit-child-process",
@@ -6681,7 +6681,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-overlay-win"
-version = "0.1.7"
+version = "0.1.8"
 dependencies = [
  "rightkit-overlay",
  "windows-sys 0.61.2",
@@ -6895,7 +6895,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-sync"
-version = "0.4.5"
+version = "0.4.6"
 dependencies = [
  "rightkit-child-process",
  "rightkit-fs",

@@ -854,6 +854,21 @@ impl PaintCtx {
         );
     }
 
+    /// The SVG path arc `A r r 0 0 1` from `from` to `to`: the short way round, clockwise. Draws
+    /// nothing when the points coincide.
+    pub fn stroke_svg_arc(
+        &mut self,
+        from: (f32, f32),
+        to: (f32, f32),
+        r: f32,
+        width: f32,
+        color: Rgba,
+    ) {
+        if let Some((cx, cy, radius, start, sweep)) = svg_arc(from, to, r) {
+            self.stroke_arc(cx, cy, radius, width, start, sweep, color);
+        }
+    }
+
     /// A ring stroke centred on `radius` with round caps. `start` and `sweep` are in turns
     /// (`1.0` is a full circle): the arc begins `start` turns clockwise from 12 o'clock and runs
     /// `sweep` turns clockwise. A sweep of `1.0` is a closed ring; `0.0` draws nothing. A spinner
@@ -1440,5 +1455,44 @@ fn blur_pass(src: &[f32], dst: &mut [f32], w: usize, h: usize, r: usize, horizon
             let sub = (i as isize - ri).clamp(0, n - 1) as usize;
             sum += src[at(add)] - src[at(sub)];
         }
+    }
+}
+
+/// Centre, radius, start and sweep (in turns clockwise from 12 o'clock) of the short clockwise arc
+/// between two points. A radius too small to join them grows to half their distance, as SVG says.
+fn svg_arc(from: (f32, f32), to: (f32, f32), r: f32) -> Option<(f32, f32, f32, f32, f32)> {
+    let (dx, dy) = (to.0 - from.0, to.1 - from.1);
+    let length = dx.hypot(dy);
+    if length <= 0.0 {
+        return None;
+    }
+    let half = length / 2.0;
+    let r = r.max(half);
+    let h = (r * r - half * half).max(0.0).sqrt();
+    let (ux, uy) = (dx / length, dy / length);
+    let cx = (from.0 + to.0) / 2.0 - uy * h;
+    let cy = (from.1 + to.1) / 2.0 + ux * h;
+    let turns =
+        |p: (f32, f32)| ((p.0 - cx).atan2(-(p.1 - cy)) / std::f32::consts::TAU).rem_euclid(1.0);
+    let start = turns(from);
+    Some((cx, cy, r, start, (turns(to) - start).rem_euclid(1.0)))
+}
+
+#[cfg(test)]
+mod svg_arc_tests {
+    use super::svg_arc;
+
+    #[test]
+    fn it_runs_clockwise_over_the_top_between_two_level_points() {
+        let (cx, cy, r, start, sweep) = svg_arc((0.0, 10.0), (10.0, 10.0), 5.0).expect("arc");
+        assert!((cx - 5.0).abs() < 1e-4 && (cy - 10.0).abs() < 1e-4 && r == 5.0);
+        assert!((start - 0.75).abs() < 1e-4 && (sweep - 0.5).abs() < 1e-4);
+    }
+
+    #[test]
+    fn a_short_radius_grows_and_coinciding_points_draw_nothing() {
+        let (_, _, grown, ..) = svg_arc((0.0, 0.0), (10.0, 0.0), 1.0).expect("arc");
+        assert_eq!(grown, 5.0);
+        assert!(svg_arc((1.0, 1.0), (1.0, 1.0), 5.0).is_none());
     }
 }

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.6
+
+- New module `diagnostics` (moved from HeardRight, heardright#349): `Diagnostics` collects, exports, reveals, sends and reads the dictation logs and crash reports as one redacted archive; `TelemetrySink` writes the renderer's records through the telemetry writer. The app gives its name, settings, allow list and wording in `DiagnosticsSpec`. Additive.
+
 ## 0.2.5
 
 - `feedback` and `http_client` are re-exports of the new `rightkit-feedback` crate (rightkit#2316); the public API is unchanged. The manifest requires `rightkit-feedback` 0.1.0 and no longer requires `rightkit-http`. `rightkit-feedback` 0.1.0 publishes first.

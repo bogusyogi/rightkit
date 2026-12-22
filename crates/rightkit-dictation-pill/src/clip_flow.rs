@@ -11,7 +11,9 @@
 //! `dismiss_pill_clipboard_request`, `release_pill_clipboard_holds`). Event names, ordering and
 //! error text are unchanged.
 
-use crate::clip_override::{clear_commit, clear_if_current, commit, set_while_showing, ClipSource};
+use crate::clip_override::{
+    clear_commit, clear_if_current, commit, set_while_showing, snapshot, ClipSource,
+};
 use crate::clipboard::ClipItem;
 use crate::host_glue::Sink;
 use crate::ClipRefusal;
@@ -159,4 +161,120 @@ pub fn show_panel(
         );
     }
     Ok(())
+}
+
+/// Send the panel its rows again for the override it holds now, for example after a history edit.
+/// The rows, the mode and the generation come from one snapshot of the slot, so an override that
+/// changes meanwhile cannot pair one card's rows with another's mode.
+pub fn refresh_panel(
+    items_for: impl FnOnce(Option<String>) -> Result<Vec<ClipSource>, String>,
+    wire: &PanelWire<'_>,
+    set_items: impl FnOnce(&str, i32, u64) -> bool,
+) -> Result<(), String> {
+    let (transcript, generation) = snapshot()?;
+    let mode = if transcript.is_some() {
+        wire.single_mode
+    } else {
+        wire.recent_mode
+    };
+    let payload = panel_payload(&items_for(transcript)?, wire)?;
+    set_items(&payload, mode, generation);
+    Ok(())
+}
+
+/// The native view closed the card made with `generation` itself: clear the override unless a newer
+/// show replaced it. Logs `pill_clipboard_dismiss`.
+pub fn dismissed_by_view(log: Sink, generation: u64) {
+    let outcome = match clear_if_current(generation) {
+        Ok(Some(_)) => "",
+        Ok(None) => " outcome=stale",
+        Err(_) => " outcome=slot_unavailable",
+    };
+    log(
+        "pill_clipboard_dismiss",
+        &format!("path=native source=view{outcome}"),
+    );
+}
+
+/// The user asked for the recent-transcripts card: close it when it is open, else dismiss the hint
+/// card and show it. A failed hint dismissal is logged and does not stop the show. `code` names an
+/// error for the log; the error text itself is never logged.
+pub fn toggle_card(
+    log: Sink,
+    open: bool,
+    dismiss: impl FnOnce() -> Result<(), String>,
+    dismiss_hint: impl FnOnce() -> Result<(), String>,
+    show: impl FnOnce() -> Result<(), String>,
+    code: impl Fn(&str) -> &'static str,
+) -> Result<(), String> {
+    let (path, result) = if open {
+        ("toggle_close", dismiss())
+    } else {
+        if let Err(error) = dismiss_hint() {
+            log(
+                "pill_hint_dismiss_failed",
+                &format!("code={}", code(&error)),
+            );
+        }
+        ("show", show())
+    };
+    log(
+        "pill_clipboard_action",
+        &format!(
+            "action=open_result outcome={} path={path}",
+            if result.is_ok() { "ok" } else { "error" }
+        ),
+    );
+    if let Err(error) = &result {
+        log(
+            "pill_clipboard_action_error",
+            &format!("code={}", code(error)),
+        );
+    }
+    result
+}
+
+#[cfg(test)]
+mod toggle_tests {
+    use super::toggle_card;
+    use std::cell::RefCell;
+
+    fn quiet(_: &str, _: &str) {}
+
+    fn run(open: bool, hint: Result<(), String>) -> (Vec<&'static str>, Result<(), String>) {
+        let calls = RefCell::new(Vec::new());
+        let result = toggle_card(
+            quiet,
+            open,
+            || {
+                calls.borrow_mut().push("dismiss");
+                Ok(())
+            },
+            || {
+                calls.borrow_mut().push("hint");
+                hint
+            },
+            || {
+                calls.borrow_mut().push("show");
+                Err("refused".to_string())
+            },
+            |_| "refused",
+        );
+        (calls.into_inner(), result)
+    }
+
+    #[test]
+    fn an_open_card_is_only_closed() {
+        assert_eq!(run(true, Ok(())), (vec!["dismiss"], Ok(())));
+    }
+
+    #[test]
+    fn a_closed_card_opens_after_the_hint_even_when_the_hint_stays() {
+        let refused = Err("refused".to_string());
+        assert_eq!(run(false, Ok(())), (vec!["hint", "show"], refused.clone()));
+        assert_eq!(
+            run(false, Err("stuck".to_string())),
+            (vec!["hint", "show"], refused)
+        );
+    }
 }

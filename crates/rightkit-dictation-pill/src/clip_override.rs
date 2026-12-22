@@ -295,6 +295,17 @@ pub struct ClipSource {
     pub alternate: Option<String>,
 }
 
+impl From<(String, String, Option<String>)> for ClipSource {
+    /// An `(id, primary, alternate)` row, as a history reader returns it.
+    fn from((id, primary, alternate): (String, String, Option<String>)) -> Self {
+        Self {
+            id,
+            primary,
+            alternate,
+        }
+    }
+}
+
 /// The rows a clip card shows. With an override: one row, id `current_id`, primary the override and
 /// alternate the raw text of the history row with the same primary text (none when there is none).
 /// Without one: the `limit` newest rows. `recent` reads the host's history, newest first; it runs
