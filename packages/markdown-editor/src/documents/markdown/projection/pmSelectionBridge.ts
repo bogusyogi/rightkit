@@ -1,3 +1,8 @@
+const NO_RANGE: PmBlockSourceRange = { prefixFrom: -1, from: -1, to: -1 };
+/** Where a block sits in the source now; the range attrs only hold until the first edit above it. */
+const blockRangeAt = (doc: ProseMirrorNode, index: number): PmBlockSourceRange =>
+  pmBlockSourceRanges(doc)[index] ?? NO_RANGE;
+
 /**
  * Selection bridge between a PM doc and the Markdown core.
  *
@@ -8,12 +13,13 @@
  * and trailing document ranges without serializing the document.
  */
 
+import { blockSourceOffset, pmBlockSourceRanges, type PmBlockSourceRange } from "./pmBlockSource.js";
 import type { Node as ProseMirrorNode } from "prosemirror-model";
 import { AllSelection, NodeSelection, type Selection } from "prosemirror-state";
 import type { MarkdownDocumentCore } from "../core/MarkdownDocumentCore.js";
 import type { MarkdownSelectionHint } from "../core/MarkdownDocumentTypes.js";
 import { parseToTree } from "../parseMarkdown.js";
-import { normalizeSoftWraps } from "./pmToMarkdown.js";
+import { normalizeSoftWraps, pmBlockToMarkdown } from "./pmToMarkdown.js";
 
 // ---------------------------------------------------------------------------
 // Helpers: raw text leaves
@@ -131,7 +137,7 @@ export function pmPositionToLogicalSource(
     }
     // Fallback without snapshot: use last block's sourceTo + trailing
     const last = doc.child(doc.childCount - 1);
-    const sourceTo = Number(last.attrs.sourceTo ?? -1);
+    const sourceTo = blockRangeAt(doc, doc.childCount - 1).to;
     const trailing = String(doc.attrs.trailing ?? "");
     if (sourceTo >= 0) {
       return {
@@ -148,8 +154,7 @@ export function pmPositionToLogicalSource(
   const block = doc.child(index);
   if (!block) return { offset: 0, blockId: null };
   const blockId = String(block.attrs.blockId ?? "") || null;
-  const sourceFrom = Number(block.attrs.sourceFrom ?? -1);
-  const sourceTo = Number(block.attrs.sourceTo ?? -1);
+  const { from: sourceFrom, to: sourceTo } = blockRangeAt(doc, index);
 
   // Atom block: atomic selection — any interior maps to block boundaries
   if (isAtomBlock(block)) {
@@ -175,9 +180,12 @@ export function pmPositionToLogicalSource(
     return { offset: Math.max(0, pos - bStart - 1), blockId };
   }
 
-  // Try precise leaf mapping
+  const exact = blockSourceOffset(block, pos - bStart - 1);
+  if (exact !== null) return { offset: sourceFrom + exact, blockId };
+
+  // Tables and blocks the serializer respells: map leaf by leaf
   const renderedLeaves = collectRenderedLeaves(block);
-  const rawLeaves = positionedRawTextLeaves(String(block.attrs.rawSource ?? ""));
+  const rawLeaves = positionedRawTextLeaves(pmBlockToMarkdown(block));
   const relative = pos - bStart - 1;
 
   // Before first leaf -> start of block content
@@ -266,10 +274,8 @@ export function logicalSourceToPmPosition(
   for (let i = 0; i < doc.childCount; i++) {
     const bStart = blockStart(doc, i);
     const block = doc.child(i);
-    const sFrom = Number(block.attrs.sourceFrom ?? -1);
-    const sTo = Number(block.attrs.sourceTo ?? -1);
-    const pFrom = Number(block.attrs.prefixFrom ?? -1);
-    const pTo = Number(block.attrs.prefixTo ?? -1);
+    const { prefixFrom: pFrom, from: sFrom, to: sTo } = blockRangeAt(doc, i);
+    const pTo = sFrom;
     // Prefix range maps to position before block
     if (pFrom >= 0 && pTo >= 0 && offset >= pFrom && offset < pTo) {
       return bStart;
@@ -303,7 +309,7 @@ export function logicalSourceToPmPosition(
 
     // Reverse leaf mapping
     const renderedLeaves = collectRenderedLeaves(foundBlock);
-    const rawLeaves = positionedRawTextLeaves(String(foundBlock.attrs.rawSource ?? ""));
+    const rawLeaves = positionedRawTextLeaves(pmBlockToMarkdown(foundBlock));
     if (renderedLeaves.length && rawLeaves.length) {
       for (let ordinal = 0; ordinal < renderedLeaves.length; ordinal++) {
         const raw = rawLeaves[ordinal];
@@ -347,11 +353,10 @@ export function logicalSourceToPmPosition(
 
   // Not in any block's source range: could be inside trailing or before first block's prefix
   if (doc.childCount > 0) {
-    const first = doc.child(0);
-    const firstFrom = Number(first.attrs.sourceFrom ?? -1);
+    const firstFrom = blockRangeAt(doc, 0).from;
     if (firstFrom >= 0 && offset < firstFrom) return 0;
     const last = doc.child(doc.childCount - 1);
-    const lastTo = Number(last.attrs.sourceTo ?? -1);
+    const lastTo = blockRangeAt(doc, doc.childCount - 1).to;
     if (lastTo >= 0 && offset >= lastTo) {
       if (logicalLength !== null) return doc.content.size;
       return blockStart(doc, doc.childCount - 1) + last.nodeSize;
@@ -409,8 +414,7 @@ export function pmSelectionToLogicalRange(
     const logicalLen =
       snapshot?.logicalSource.length ??
       (() => {
-        const last = doc.childCount ? doc.child(doc.childCount - 1) : null;
-        const sTo = last ? Number(last.attrs.sourceTo ?? -1) : -1;
+        const sTo = doc.childCount ? blockRangeAt(doc, doc.childCount - 1).to : -1;
         const trailing = String(doc.attrs.trailing ?? "");
         return sTo >= 0 ? sTo + trailing.length : doc.content.size;
       })();
@@ -432,8 +436,8 @@ export function pmSelectionToLogicalRange(
     const hIdx = topLevelIndexForPos(doc, selection.head);
     const aBlock = doc.child(aIdx);
     const hBlock = doc.child(hIdx);
-    const aFrom = Number(aBlock?.attrs.sourceFrom ?? -1);
-    const hTo = Number(hBlock?.attrs.sourceTo ?? -1);
+    const aFrom = blockRangeAt(doc, aIdx).from;
+    const hTo = blockRangeAt(doc, hIdx).to;
     const aId = aBlock ? String(aBlock.attrs.blockId ?? "") || null : null;
     const hId = hBlock ? String(hBlock.attrs.blockId ?? "") || null : null;
     // For reversed selection, anchor is after head, preserve direction
@@ -453,12 +457,8 @@ export function pmSelectionToLogicalRange(
       };
     } else {
       // Actually for backward, anchor is later, head is earlier
-      const anchorBlockTo = Number(
-        doc.child(topLevelIndexForPos(doc, selection.anchor))?.attrs.sourceTo ?? -1,
-      );
-      const headBlockFrom = Number(
-        doc.child(topLevelIndexForPos(doc, selection.head))?.attrs.sourceFrom ?? -1,
-      );
+      const anchorBlockTo = blockRangeAt(doc, aIdx).to;
+      const headBlockFrom = blockRangeAt(doc, hIdx).from;
       const aOff =
         anchorBlockTo >= 0
           ? anchorBlockTo

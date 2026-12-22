@@ -8,7 +8,7 @@ import { baseKeymap } from "prosemirror-commands";
 import { history, redo, undo } from "prosemirror-history";
 import { keymap } from "prosemirror-keymap";
 import type { Node as ProseMirrorNode } from "prosemirror-model";
-import { EditorState, TextSelection, type Transaction } from "prosemirror-state";
+import { EditorState, TextSelection } from "prosemirror-state";
 import { EditorView } from "prosemirror-view";
 import type { SearchProvider } from "@rightkit/document-core/documents/types";
 import { clearHighlights } from "@rightkit/document-core/documents/searchUtils";
@@ -231,8 +231,6 @@ export function MarkdownEditor({
   const latestTextRef = useLatest(text);
   const composingRef = useRef(false);
   const compositionBaseDocRef = useRef<ProseMirrorNode | null>(null);
-  const compositionBaseStateRef = useRef<EditorState | null>(null);
-  const compositionTransactionsRef = useRef<Transaction[]>([]);
   const projectionRevisionRef = useRef(core?.state.revision ?? 0);
   const committingHybridProjectionRef = useRef(false);
   const shown = usePaneVisible(active);
@@ -654,8 +652,6 @@ export function MarkdownEditor({
           composingRef.current = true;
           const composingView = viewRef.current;
           compositionBaseDocRef.current = composingView?.state.doc ?? null;
-          compositionBaseStateRef.current = composingView?.state ?? null;
-          compositionTransactionsRef.current = [];
           return false;
         },
         compositionend: (nextView) => {
@@ -663,27 +659,10 @@ export function MarkdownEditor({
           queueMicrotask(() => {
             if (viewRef.current !== nextView) return;
             const before = compositionBaseDocRef.current;
-            const baseState = compositionBaseStateRef.current;
-            const compositionTransactions = compositionTransactionsRef.current;
             compositionBaseDocRef.current = null;
-            compositionBaseStateRef.current = null;
-            compositionTransactionsRef.current = [];
             if (!core || !before) {
               emitChange(nextView.state.doc);
               return;
-            }
-            let compositionTransaction: Transaction | undefined;
-            if (baseState && compositionTransactions.length > 0) {
-              try {
-                const aggregate = baseState.tr;
-                for (const transaction of compositionTransactions) {
-                  for (const step of transaction.steps) aggregate.step(step);
-                }
-                if (aggregate.doc.eq(nextView.state.doc)) compositionTransaction = aggregate;
-              } catch {
-                // A browser may expose composition steps against a transient
-                // DOM state; retain existing bounded source fallback then.
-              }
             }
             try {
               commitHybridProjection(before, nextView.state.doc, {
@@ -691,8 +670,6 @@ export function MarkdownEditor({
                 label: "Typing",
                 coalesceKey: "hybrid:ime",
                 expectedRevision: projectionRevisionRef.current,
-                fallbackSource: () => pmDocToMarkdown(nextView.state.doc),
-                transaction: compositionTransaction,
               });
             } catch (error) {
               logHybridCommitRejected(projectionRevisionRef.current, core, error);
@@ -757,9 +734,6 @@ export function MarkdownEditor({
         const before = view.state.doc;
         const nextState = view.state.apply(transaction);
         view.updateState(nextState);
-        if (composingRef.current && transaction.docChanged) {
-          compositionTransactionsRef.current.push(transaction);
-        }
         emitTableContext(view);
         emitToolbarState(view);
         if (transaction.selectionSet) {
@@ -797,8 +771,6 @@ export function MarkdownEditor({
                 coalesceKey: findReplace ? undefined : options.coalesceKey,
                 isolateHistory: findReplace ? true : options.isolateHistory,
                 expectedRevision: projectionRevisionRef.current,
-                fallbackSource: () => pmDocToMarkdown(nextState.doc),
-                transaction,
               });
             } catch (error) {
               logHybridCommitRejected(projectionRevisionRef.current, core, error);

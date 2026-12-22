@@ -38,6 +38,7 @@ import { useHtmlRichEditState } from "@rightkit/html-editor/documents/html/useHt
 import { useHtmlSrcDocLifecycle } from "@rightkit/html-editor/documents/html/useHtmlSrcDocLifecycle";
 import type { ViewportMode } from "@rightkit/html-editor/documents/html/htmlDocumentShared";
 import type { HtmlDocumentProps } from "./HtmlDocumentProps.js";
+import { useRunawayPageGuard } from "./useRunawayPageGuard.js";
 
 export type { HtmlDocumentProps } from "./HtmlDocumentProps.js";
 
@@ -238,7 +239,15 @@ export function HtmlDocument({
   // Legacy persisted visual values degrade to Interactive; both rendered modes use scoped editing.
   const [fallbackView, setFallbackView] = useState<ViewMode | null>(null);
   const effectiveView = onChangeView ? view : (fallbackView ?? view);
-  const mode = (effectiveView === "preview" ? "preview" : "interactive") as
+  const setView = onChangeView ?? setFallbackView;
+  const { holdScripts, stoppedLastTime } = useRunawayPageGuard({
+    entryPath,
+    activePath,
+    starting: active && applied !== "",
+    scriptsOn: effectiveView !== "preview",
+    turnScriptsOff: () => setView("preview"),
+  });
+  const mode = (holdScripts || effectiveView === "preview" ? "preview" : "interactive") as
     | "interactive"
     | "preview";
   // Rich-edit session state (safe target, transient view handoff, toolbar formatting, deferred
@@ -640,6 +649,8 @@ export function HtmlDocument({
         hoveredLink,
         pickingRoot,
         onChooseSiteRoot: () => void handleChooseSiteRoot(),
+        onTurnScriptsOn:
+          stoppedLastTime && mode === "preview" ? () => setView("interactive") : undefined,
         showSiteRootNotice:
           siteRoot?.markerFound === false && ROOT_RELATIVE_LINK.test(activeBuffer ?? ""),
         error,

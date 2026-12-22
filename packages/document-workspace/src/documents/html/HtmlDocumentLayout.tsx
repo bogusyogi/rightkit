@@ -15,6 +15,7 @@ import {
 import { HtmlSafeBlockEditor } from "@rightkit/html-editor/documents/html/HtmlSafeBlockEditor";
 import { BlockedLinkPrompt } from "@rightkit/html-editor/documents/html/HtmlDocumentChrome";
 import type { useHtmlNavigation } from "@rightkit/html-editor/documents/html/useHtmlNavigation";
+import { HtmlScriptsStoppedNotice } from "./useRunawayPageGuard.js";
 
 type Blocked = ReturnType<typeof useHtmlNavigation>["blocked"];
 type RichEditRef = RefObject<HtmlSafeBlockEditorHandle | null>;
@@ -76,6 +77,8 @@ export interface HtmlDocumentLayoutProps {
     pickingRoot: boolean;
     onChooseSiteRoot: () => void;
     showSiteRootNotice: boolean;
+    /** Set while scripts are held off because this page stopped the app last time. */
+    onTurnScriptsOn?: () => void;
   };
   /** Source drawer (CodeMirror). */
   source: Omit<ComponentProps<typeof HtmlDocumentSource>, "active" | "sourceFullscreen"> & {
@@ -117,7 +120,8 @@ export function HtmlDocumentLayout({ flags, address, rich, preview, source, over
     setInframeTarget,
     iframeGeneration,
   } = rich;
-  const { splitRef, hoveredLink, pickingRoot, onChooseSiteRoot, showSiteRootNotice, ...viewProps } = preview;
+  const { splitRef, hoveredLink, pickingRoot, onChooseSiteRoot, showSiteRootNotice, onTurnScriptsOn, ...viewProps } =
+    preview;
   const overlay =
     !readOnly && safeTarget && blockSnapshot && (inframeTarget || !hasChangeView) ? (
       <HtmlSafeBlockEditor
@@ -188,7 +192,8 @@ export function HtmlDocumentLayout({ flags, address, rich, preview, source, over
 
       <div ref={splitRef} data-html-preview-split className="relative flex min-h-0 min-w-0 flex-1">
         {hoveredLink && <HtmlLinkStatus href={hoveredLink} />}
-        {!sourceFullscreen && showSiteRootNotice && (
+        {onTurnScriptsOn && <HtmlScriptsStoppedNotice onTurnOn={onTurnScriptsOn} />}
+        {!sourceFullscreen && showSiteRootNotice && !onTurnScriptsOn && (
           <HtmlSiteRootNotice pickingRoot={pickingRoot} onChoose={onChooseSiteRoot} />
         )}
         {!sourceFullscreen && (

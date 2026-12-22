@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.4.0
+
+- Editing one block leaves every other block's text exactly as written. Pressing Enter, or typing in a block with escapes, used to rewrite the rest of the file: `\*` escapes were dropped, tables were re-spaced and trailing spaces removed.
+- Typing in a code block after an edit above it goes to the right place in the source, and text typed after splitting a paragraph and emptying its second half stays in that paragraph.
+- Escapes, entities, bare addresses, reference links and wrapped lines in the edited block survive the edit.
+- A file with abbreviation definitions no longer gets them written twice.
+- Pressing Enter in a large file takes milliseconds, not seconds: only the changed text is committed.
+- Paste, image, slash-menu and "show in source" positions stay right after edits higher up.
+- Breaking: the per-block patch helpers (`computePmSourcePatch`, `computeCodeFenceTransactionPatches`, `serializeBlockToMarkdown`, `computeMarkdownTableSourcePatch` and their counters) are gone, and `commitPmTransactionToCore` no longer takes `fallbackSource` or `transaction`. `pmBlockSource` holds each block's authored text and current range.
+
 ## 0.3.3
 
 - Fixed: code blocks keep their colours when a page is opened again or an edit is undone.

@@ -143,7 +143,6 @@ export function useMarkdownImageIngest({
             label: "Paste",
             isolateHistory: true,
             expectedRevision: current.revision,
-            fallbackSource: () => pmDocToMarkdown(after),
           });
         } catch {
           // Nothing was applied: release the saved images.
