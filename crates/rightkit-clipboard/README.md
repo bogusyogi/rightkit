@@ -10,4 +10,12 @@ Rich clipboard without Tauri (rightkit#956): text, HTML, PNG image, file lists a
 
 Concealed copies (`write_concealed`, `ConcealedGuard`) are advisory: clipboard histories and cloud sync that honour the markers skip the value, but same-user processes can still read it while it is present. `clear_if_matches` is a bounded conditional clear (RP-C87). Windows reads and clears under one clipboard open. macOS best-effort: it re-checks the pasteboard `changeCount` immediately before clearing, but `NSPasteboard` has no atomic compare-and-clear, so another application can still write between that check and the clear and have its content cleared. Do not rely on a strict never-overwrite guarantee on macOS.
 
+`copy_secret` (0.1.2) writes a concealed value and starts a timer that clears it after 5 seconds to 10 minutes, but only if the clipboard still holds that value. `SecretCopy::clear_now` clears early and dropping the handle does not cancel the timer. `on_exit` clears a pending secret at once. Linux has no clipboard backend here, so `copy_secret` returns the "not implemented" error there.
+
+## Limits
+
+- Clipboard managers that ignore the concealed/transient marks keep the value in their history.
+- A program that reads the clipboard at once, or at any point before the clear, gets the value. The timer does not stop reads.
+- Cloud clipboard: the value can reach other devices unless the OS honours the cloud-exclusion mark.
+
 Not published before 0.1.1 (0.1.0 was unreleased).
