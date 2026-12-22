@@ -115,7 +115,7 @@ Capabilities: 312 (57 with fingerprints, 255 declaration-only). Internal owners 
 | desktop-automation | `rightkit-automation` | advise | fingerprinted | 10 (0 block, 10 advise) | rightkit-automation: published 0.7.13 (crates.io) |
 | desktop-overlay | `rightkit-overlay` | advise | fingerprinted | 2 (0 block, 2 advise) | rightkit-overlay: published 0.2.4 (crates.io) |
 | desktop-qa | `rightkit-qa` | advise | fingerprinted | 4 (0 block, 4 advise) | rightkit-qa: published 0.10.30 (crates.io) |
-| desktop-shell | `@rightkit/tauri-shell`, `rightkit-tauri-shell` | advise | declaration-only, fingerprinted | 6 (0 block, 6 advise) | @rightkit/tauri-shell: published 0.1.4 (npm); rightkit-tauri-shell: published 0.8.19 (crates.io) |
+| desktop-shell | `@rightkit/tauri-shell`, `rightkit-tauri-shell` | advise | declaration-only, fingerprinted | 6 (0 block, 6 advise) | @rightkit/tauri-shell: published 0.1.4 (npm); rightkit-tauri-shell: published 0.8.20 (crates.io) |
 | desktop-tweaks | `rightkit-desktop-tweaks` | none | declaration-only | 0 | rightkit-desktop-tweaks: published 0.3.1 (crates.io) |
 | device-link-core | `rightkit-device-link-core` | none | declaration-only | 0 | rightkit-device-link-core: published 0.1.4 (crates.io) |
 | device-link-reliable | `rightkit-device-link` | none | declaration-only | 0 | rightkit-device-link: published 0.1.0 (crates.io) |
@@ -196,7 +196,7 @@ Capabilities: 312 (57 with fingerprints, 255 declaration-only). Internal owners 
 | mail-engine | `rightkit-mail-engine` | none | declaration-only | 0 | rightkit-mail-engine: published 0.1.1 (crates.io) |
 | mail-gateway | `rightkit-mail-gateway` | none | declaration-only | 0 | rightkit-mail-gateway: published 0.2.0 (crates.io) |
 | mail-store | `rightkit-mail-store` | none | declaration-only | 0 | rightkit-mail-store: published 0.3.3 (crates.io) |
-| mail-tauri | `rightkit-mail-tauri` | none | declaration-only | 0 | rightkit-mail-tauri: published 0.2.0 (crates.io) |
+| mail-tauri | `rightkit-mail-tauri` | none | declaration-only | 0 | rightkit-mail-tauri: published 0.2.1 (crates.io) |
 | mail-ui | `@rightkit/mail-ui` | none | declaration-only | 0 | @rightkit/mail-ui: published 0.4.5 (npm) |
 | managed-pty | `rightkit-pty` | none | declaration-only | 0 | rightkit-pty: published 0.1.3 (crates.io) |
 | markdown-editor | `@rightkit/markdown-editor` | none | declaration-only | 0 | @rightkit/markdown-editor: published 0.4.1 (npm) |

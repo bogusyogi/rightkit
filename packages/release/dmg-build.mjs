@@ -49,7 +49,7 @@ export function signBuiltDmg({ file, identifier, receipt }) {
 
 export function buildDmg(input = {},
 { platform = process.platform, run = spawnSync, makeAlias = backgroundAlias,
-  log = (event) => console.error(JSON.stringify(event)), sleep, signDmg = signBuiltDmg } = {}) {
+  log = (event) => console.error(JSON.stringify(event)), sleep, signDmg = signBuiltDmg, allowContentOnlyDevtools = false } = {}) { // the allowance is the release run's, never an option of `dmg build`
   if (platform !== "darwin") throw fail("DMG_NATIVE_HOST_REQUIRED", "DMG creation requires macOS");
   let { app, out, volname, background, iconSize = 128, appPosition = [158, 231],
     applicationsPosition = [492, 231], window = [660, 400], windowPosition = [100, 100], volumeIcon,
@@ -101,7 +101,7 @@ export function buildDmg(input = {},
   try {
     mkdirSync(stage); mkdirSync(mount);
     command("/usr/bin/ditto", [app, path.join(stage, path.basename(app))]);
-    assertNoQaControl([stage], "dmg staging");
+    assertNoQaControl([stage], "dmg staging", { allowContentOnlyDevtools });
     symlinkSync("/Applications", path.join(stage, "Applications"));
     const relative = background ? path.join(".background", path.basename(background)) : null;
     if (relative) { mkdirSync(path.join(stage, ".background")); copyFileSync(background, path.join(stage, relative)); }
