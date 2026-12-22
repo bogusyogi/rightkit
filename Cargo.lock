@@ -12938,7 +12938,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-pdf"
-version = "0.3.7"
+version = "0.3.8"
 dependencies = [
  "block2",
  "fontdb 0.24.0",

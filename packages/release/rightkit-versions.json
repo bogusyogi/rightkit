@@ -27,7 +27,7 @@
     "@rightkit/config": "0.1.1",
     "@rightkit/doc-render": "0.2.2",
     "@rightkit/document-core": "0.3.7",
-    "@rightkit/document-workspace": "0.3.18",
+    "@rightkit/document-workspace": "0.3.19",
     "@rightkit/docx-editor": "0.2.1",
     "@rightkit/hooks": "0.1.2",
     "@rightkit/html-editor": "0.3.6",
@@ -164,7 +164,8 @@
       "0.3.14",
       "0.3.15",
       "0.3.16",
-      "0.3.17"
+      "0.3.17",
+      "0.3.18"
     ],
     "@rightkit/docx-editor": [
       "0.1.2",
@@ -888,7 +889,7 @@
     "rightkit-ownership": "0.4.8",
     "rightkit-passkeys": "0.2.3",
     "rightkit-password-vault": "0.3.3",
-    "rightkit-pdf": "0.3.7",
+    "rightkit-pdf": "0.3.8",
     "rightkit-pipeline": "0.2.0",
     "rightkit-platform-rules": "0.1.1",
     "rightkit-playback": "0.3.2",
@@ -1259,7 +1260,7 @@
       "@rightkit/config": "0.1.1",
       "@rightkit/doc-render": "0.2.2",
       "@rightkit/document-core": "0.3.7",
-      "@rightkit/document-workspace": "0.3.18",
+      "@rightkit/document-workspace": "0.3.19",
       "@rightkit/docx-editor": "0.2.1",
       "@rightkit/git": "0.2.42",
       "@rightkit/hooks": "0.1.2",
@@ -2290,7 +2291,8 @@
       "0.3.2",
       "0.3.3",
       "0.3.5",
-      "0.3.6"
+      "0.3.6",
+      "0.3.7"
     ],
     "rightkit-platform-rules": [
       "0.1.0"
