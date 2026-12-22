@@ -148,6 +148,8 @@ function innerRangeOf(el: HtmlElementLocation): HtmlSourceRange | null {
   return el.endTag ? { start: el.startTag.end, end: el.endTag.start } : null;
 }
 
+const PROTECTED_ISLAND = /<(script|style)\b[\s\S]*?<\/\1\s*>/gi;
+
 function resolveReplaceText(
   source: string,
   req: Extract<HtmlMutationRequest, { kind: "replaceText" }>,
@@ -158,6 +160,10 @@ function resolveReplaceText(
   const inner = innerRangeOf(el);
   if (!inner)
     throw new HtmlOperationError("target-unresolved", "Block has no authored end tag to edit inside.");
+  // A protected island is written back byte for byte; a commit that lost one would delete it from source.
+  const islands = source.slice(inner.start, inner.end).match(PROTECTED_ISLAND) ?? [];
+  if (islands.some((island) => !req.newInnerHtml.includes(island)))
+    throw new HtmlOperationError("unsupported", "Rich commit would remove a protected script or style block.");
 
   // Untouched authored wrappers/siblings keep their exact bytes through source-location
   // correspondence; `null` means the shape is structural, so regenerate the inner range only.

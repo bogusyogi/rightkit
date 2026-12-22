@@ -29,6 +29,7 @@ import { shortcutLabel, isMac } from "@rightkit/document-core/platform";
 import { LiveTitle } from "../LiveTitle.js";
 import { useTabDirty } from "./useTabDirty.js";
 import { DocumentMenu } from "../sidebar/SidebarDocumentMenu.js";
+import "../../styles/tabs.css";
 import { TabFuseCurves } from "./TabFuseCurves.js";
 import { TabOverview } from "./TabOverview.js";
 import { documentEvent } from "@rightkit/document-core/host";

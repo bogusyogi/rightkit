@@ -128,6 +128,9 @@ interface Props {
   sourceViewStateRef?: RefObject<Record<string, SourceEditorViewState>>;
   scrollContainerRef?: RefObject<HTMLDivElement | null>;
   onScroll?: UIEventHandler<HTMLDivElement>;
+  /** Caret or selection saved with the document, as logical source offsets. */
+  restoredSelection?: { anchor: number; head: number };
+  onSelectionChange?: (selection: { anchor: number; head: number }) => void;
   /**
    * Optional: Markdown document core to wire edits through. When
    * supplied, the source editor applies edits via the core instead
@@ -337,6 +340,8 @@ export function MarkdownSplitPane({
   sourceViewStateRef,
   scrollContainerRef,
   onScroll,
+  restoredSelection,
+  onSelectionChange,
   markdownCore,
 }: Props) {
   const { settings } = useSettings();
@@ -651,9 +656,11 @@ export function MarkdownSplitPane({
               documentPath={documentPath}
               onOpenPath={onOpenPath}
               onSourceJump={readOnly ? revealInHybrid : openSourceAtRange}
+              restoredSelection={restoredSelection}
               onCaretOffsetChange={setCaretOffset}
               onSelectionRangeChange={(selection) => {
                 selectionRangeRef.current = selection;
+                onSelectionChange?.(selection);
               }}
               onEditorReady={(view) => {
                 hybridEditorRef.current = view;
@@ -688,9 +695,11 @@ export function MarkdownSplitPane({
             documentPath={documentPath}
             onOpenPath={onOpenPath}
             onSourceJump={readOnly ? revealInHybrid : openSourceAtRange}
+              restoredSelection={restoredSelection}
             onCaretOffsetChange={setCaretOffset}
             onSelectionRangeChange={(selection) => {
               selectionRangeRef.current = selection;
+                onSelectionChange?.(selection);
             }}
             onEditorReady={(view) => {
               hybridEditorRef.current = view;

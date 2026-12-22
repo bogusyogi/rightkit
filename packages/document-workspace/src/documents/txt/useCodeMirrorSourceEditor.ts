@@ -140,6 +140,7 @@ export function useCodeMirrorSourceEditor(args: UseCodeMirrorSourceEditorArgs) {
         import("@rightkit/markdown-editor/documents/markdown/assets/markdownAsset"),
       ]);
       const selection = view.state.selection.main;
+      const selected = view.state.sliceDoc(selection.from, selection.to);
       const client = new NativeMarkdownAssetClient();
       const saved: string[] = [];
       const pastingChanges: ChangeSet[] = [];
@@ -168,8 +169,10 @@ export function useCodeMirrorSourceEditor(args: UseCodeMirrorSourceEditorArgs) {
         });
         // Map the captured range through every change made meanwhile, then read the revision.
         const collapsed = selection.empty;
-        const from = mapPositionThroughChanges(selection.from, pastingChanges, collapsed ? 1 : -1);
+        const start = mapPositionThroughChanges(selection.from, pastingChanges, collapsed ? 1 : -1);
         const to = mapPositionThroughChanges(selection.to, pastingChanges, 1);
+        // Text typed over the selection meanwhile is newer than the paste, so the paste goes after it.
+        const from = view.state.sliceDoc(start, to) === selected ? start : to;
         const edits = result.edits.map((edit) => ({ ...edit, from, to }));
         core.applyCommand({
           edits,

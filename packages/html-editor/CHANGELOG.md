@@ -7,6 +7,8 @@
 - Fixed: a page script can no longer open links or developer tools without a click.
 - Fixed: Escape and Alt+Up/Down work while editing a block inside the page.
 - Fixed: very deeply nested pages no longer overflow while they are indexed.
+- Fixed: leaving the properties panel returns the caret to the block.
+- Fixed: an edit that would drop a script or style block inside the edited block is refused.
 
 ## 0.2.0 (unpublished)
 

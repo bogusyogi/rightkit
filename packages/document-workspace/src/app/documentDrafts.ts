@@ -84,6 +84,7 @@ export function writeFileDraft(path: string, draft: FileDraft): void {
   persistDraft(path, () => localStorage.setItem(fileDraftKey(path), JSON.stringify(draft)));
 }
 export function clearFileDraft(path: string): void {
+  outdatedDraftBases.delete(path);
   const pending = fileDraftPending.get(path);
   if (pending) {
     clearTimeout(pending.timer);
@@ -102,7 +103,28 @@ export function writeDraftDebounced(path: string, text: string): void {
   untitledPending.set(path, { timer, text });
 }
 
-export function writeFileDraftDebounced(path: string, draft: FileDraft): void {
+// How often each file's edits were replaced by the version on disk. A save that started before a
+// reload must not write the replaced content afterwards.
+const reloads = new Map<string, number>();
+export function noteReload(path: string): void {
+  reloads.set(path, reloadCount(path) + 1);
+}
+export function reloadCount(path: string): number {
+  return reloads.get(path) ?? 0;
+}
+
+// The disk text an outdated draft was typed over. It stays the draft's base until the user picks a
+// version, so an unanswered conflict is asked again at the next launch.
+const outdatedDraftBases = new Map<string, string>();
+export function keepDraftBase(path: string, base: string): void {
+  outdatedDraftBases.set(path, base);
+}
+export function releaseDraftBase(path: string): void {
+  outdatedDraftBases.delete(path);
+}
+
+export function writeFileDraftDebounced(path: string, typed: FileDraft): void {
+  const draft = { base: outdatedDraftBases.get(path) ?? typed.base, text: typed.text };
   const prior = fileDraftPending.get(path);
   if (prior) clearTimeout(prior.timer);
   const timer = setTimeout(() => {

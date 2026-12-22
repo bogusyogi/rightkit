@@ -4,6 +4,8 @@
 
 - Added: section repair for documents whose section settings are missing or damaged, so they open instead of failing.
 - Dependency added: `jszip`.
+- Added: `documents/docx/docxExports`, which tells a host whether exported bytes still hold every edit.
+- Fixed: one save writes the file once, and Save As no longer writes the original too.
 
 ## 0.1.2 (unpublished)
 

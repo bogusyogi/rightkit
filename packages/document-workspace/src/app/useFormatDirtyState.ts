@@ -1,6 +1,7 @@
 ﻿import { useCallback, useRef, type Dispatch, type SetStateAction } from "react";
 import { writeDocumentBytes } from "@rightkit/document-core/state/tauriBridge";
 import { errorMessage } from "@rightkit/document-core/state/errors";
+import { isDiscardedDocxExport, isLatestDocxExport } from "@rightkit/docx-editor/documents/docx/docxExports";
 import type { ImageSaveFunction, ImageSavePayload } from "@rightkit/media-ui";
 import type { PdfSaveFunction } from "../documents/pdf/pdfEditor.js";
 import type { PdfSavePlan } from "../documents/pdf/pdfEditModel.js";
@@ -11,9 +12,9 @@ interface FormatDirtyStateDeps {
   setPdfDirty: Dispatch<SetStateAction<Set<string>>>;
   setImageDirty: Dispatch<SetStateAction<Set<string>>>;
   markSelfSaved: (path: string) => void;
-  refreshFingerprint: (path: string) => void;
+  refreshFingerprint: (path: string) => Promise<void>;
   changedOnDisk: (path: string) => Promise<boolean>;
-  setConflict: Dispatch<SetStateAction<string | null>>;
+  setConflict: (path: string | null) => void;
   onDirty?: (path: string) => void;
 }
 
@@ -54,23 +55,37 @@ export function useFormatDirtyState({
     [],
   );
 
-  /** True only when the bytes reached disk; callers must not close the tab on false. */
+  // Writes to one file run in turn, each after the fingerprint of the one before it is stored, so a
+  // save never mistakes our own previous write for an external change.
+  const docxWrites = useRef<Map<string, Promise<boolean>>>(new Map());
+  /** True only when the bytes reached disk and nothing was typed since they were exported; callers
+   *  must not close the tab on false. */
   const onDocxSave = useCallback(
-    async (path: string, buffer: ArrayBuffer): Promise<boolean> => {
-      try {
-        if (await changedOnDisk(path)) {
-          setConflict(path);
+    (path: string, buffer: ArrayBuffer): Promise<boolean> => {
+      const run = async (): Promise<boolean> => {
+        try {
+          if (await changedOnDisk(path)) {
+            setConflict(path);
+            return false;
+          }
+          if (isDiscardedDocxExport(path, buffer)) return false;
+          await writeDocumentBytes(path, buffer);
+          markSelfSaved(path);
+          await refreshFingerprint(path);
+          if (!isLatestDocxExport(path, buffer)) return false;
+          removeDirtyPath(setDocxDirty, path);
+          return true;
+        } catch (e) {
+          setError(errorMessage(e));
           return false;
         }
-        await writeDocumentBytes(path, buffer);
-        markSelfSaved(path);
-        refreshFingerprint(path);
-        removeDirtyPath(setDocxDirty, path);
-        return true;
-      } catch (e) {
-        setError(errorMessage(e));
-        return false;
-      }
+      };
+      const write = (docxWrites.current.get(path) ?? Promise.resolve(true)).then(run);
+      docxWrites.current.set(path, write);
+      void write.then(() => {
+        if (docxWrites.current.get(path) === write) docxWrites.current.delete(path);
+      });
+      return write;
     },
     [
       changedOnDisk,
@@ -123,12 +138,16 @@ export function useFormatDirtyState({
     [addDirtyPath, setImageDirty],
   );
 
+  /** `isLatest` tells whether the payload still holds every edit; when it does not, the unsaved mark
+   *  stays and the result is false. */
   const writeImagePayload = useCallback(
-    async (path: string, payload: ImageSavePayload) => {
+    async (path: string, payload: ImageSavePayload, isLatest: () => boolean = () => true) => {
       await writeDocumentBytes(path, payload.buffer);
       markSelfSaved(path);
-      refreshFingerprint(path);
+      await refreshFingerprint(path);
+      if (!isLatest()) return false;
       removeDirtyPath(setImageDirty, path);
+      return true;
     },
     [markSelfSaved, refreshFingerprint, removeDirtyPath, setImageDirty],
   );

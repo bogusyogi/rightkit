@@ -487,6 +487,7 @@ export function useHtmlSession({
   // A reloaded path that isn't an open tab may be a navigated sub-page of an open HTML site session.
   // A dirty buffer raises the conflict chooser; a clean one silently refreshes from disk and rebuilds.
   // No-op when the path belongs to no live session (the caller has already handled open tabs).
+  const htmlReloadGenRef = useRef<Map<string, number>>(new Map());
   const reloadHtmlSubpage = useCallback(
     (path: string) => {
       for (const entryPath in htmlPagesRef.current) {
@@ -504,9 +505,14 @@ export function useHtmlSession({
           // Clean buffer — silently refresh it from disk and rebuild the preview.
           const readOriginal = buf.original;
           const readRevision = buf.revision;
+          const reloadKey = `${entryPath}\u0000${path}`;
+          const reloadGen = (htmlReloadGenRef.current.get(reloadKey) ?? 0) + 1;
+          htmlReloadGenRef.current.set(reloadKey, reloadGen);
           let raced = false;
           void readDocument(path)
             .then((d) => {
+              // A newer reload of this page started during the read: this older result must not apply.
+              if (htmlReloadGenRef.current.get(reloadKey) !== reloadGen) return;
               writeHtmlPages((p) => {
                 const live = p[entryPath]?.[path];
                 if (!live) return p; // closed / navigated away meanwhile

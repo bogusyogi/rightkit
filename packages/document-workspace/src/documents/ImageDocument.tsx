@@ -5,6 +5,7 @@ import { useState } from "react";
 import { CaretLeft } from "@phosphor-icons/react/dist/icons/CaretLeft";
 import { CaretRight } from "@phosphor-icons/react/dist/icons/CaretRight";
 import type { ImageSaveFunction, MediaAdapters } from "@rightkit/media-ui";
+import "@rightkit/media-ui/styles.css";
 import { ImageViewer as RightKitImageViewer } from "@rightkit/media-ui/image";
 import type { LoadedDocument } from "@rightkit/document-core/documents/types";
 import { DocBar } from "@rightkit/document-core/app/shell/docBar";

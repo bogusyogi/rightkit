@@ -12,6 +12,7 @@
       "import": "./dist/index.js"
     },
     "./styles.css": "./dist/styles.css",
+    "./theme.css": "./dist/styles/index.css",
     "./package.json": "./package.json"
   },
   "files": [

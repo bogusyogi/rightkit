@@ -120,13 +120,19 @@ export function useMarkdownImageIngest({
           const pasted = markdownToPmDoc(result.edits[0]?.insert ?? "");
           // Map the captured range and read the revision with no await in between.
           const { bookmark } = captured;
-          const from = mapPositionThroughSummaries(
+          const start = mapPositionThroughSummaries(
             bookmark.from,
             bookmark.summaries,
             bookmark.from === bookmark.to ? 1 : -1,
           );
           const to = mapPositionThroughSummaries(bookmark.to, bookmark.summaries, 1);
           const current = core.snapshot();
+          // Text typed over the selection meanwhile is newer than the paste, so the paste goes after it.
+          const from =
+            current.logicalSource.slice(start, to) ===
+            snapshot.logicalSource.slice(bookmark.from, bookmark.to)
+              ? start
+              : to;
           const fromPm = logicalSourceToPmPosition(view.state.doc, from, current);
           const toPm = logicalSourceToPmPosition(view.state.doc, to, current);
           const after = view.state.apply(

@@ -10,6 +10,7 @@
 - Fixed: a find pattern whose repeats could run for minutes, such as `(a+)+`, is reported as invalid instead of freezing the page.
 - Fixed: a find reply that arrives after the wait still corrects the count.
 - Fixed: turning diagnostics off holds at the next start even when settings could not be cached.
+- Added: `LoadedDocument.reloadSeq`, raised when a reload must replace the mounted viewer, and `ViewMeta.selection`, the saved caret.
 
 ## 0.2.0 (unpublished)
 

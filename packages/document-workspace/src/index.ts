@@ -160,4 +160,5 @@ export * from "./settings/sections/TypographySection.js";
 export * from "./settings/sections/onOff.js";
 export * from "./state/explorer.js";
 export * from "./state/legal.js";
+export * from "./state/legalReceipt.js";
 export * from "./state/library.js";

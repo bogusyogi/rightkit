@@ -12,6 +12,13 @@
 - Fixed: unsaved edits from the last session are kept when the file changed meanwhile, and the user picks a version.
 - Fixed: Windows line endings in plain text files survive an edit.
 - Fixed: the MDX preview keeps its state while the source fills the window.
+- Added: `./theme.css`, the workspace's look for hosts that bundle with Tailwind, and the legal receipt provider in the main entry.
+- Added: a Markdown document reopens with the caret where it was.
+- Fixed: a PDF that changed on disk asks before the save instead of failing with an error.
+- Fixed: choosing the version on disk for a Word, PDF or image file clears its unsaved mark, and a save already running cannot write the replaced content back.
+- Fixed: several files that changed on disk are asked about one after the other, and an unanswered question is asked again at the next start.
+- Fixed: edits typed while a Word or image file is being saved stay marked as unsaved.
+- Fixed: when a linked page is reloaded twice, the newest content wins.
 
 ## 0.2.1
 

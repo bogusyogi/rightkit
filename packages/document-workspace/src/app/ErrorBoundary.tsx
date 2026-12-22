@@ -39,9 +39,9 @@ export function ErrorBoundary({ children, label, resetKey, closeTabPath }: Props
               Something went wrong in {name}
             </p>
             <p className="mb-4">
-              This view couldn&apos;t be displayed. Your unsaved edits are kept in memory and
-              nothing was written to your file. Reload the view to try again, or close the tab (you
-              will be asked about unsaved changes).
+              This view couldn&apos;t be displayed. This screen does not discard your unsaved changes
+              or write to your file. Reload the view to try again, or close the tab; closing a tab
+              with unsaved changes asks you first.
             </p>
             <button
               type="button"

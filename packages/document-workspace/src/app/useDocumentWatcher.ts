@@ -10,7 +10,9 @@ import { isUntitled, type LoadedDocument } from "@rightkit/document-core/documen
 import { isWebTabKey } from "@rightkit/document-core/documents/web/webUrl";
 import { fileFingerprint, readDocument, revokePath } from "@rightkit/document-core/state/tauriBridge";
 import type { DocumentTabs } from "./useDocumentTabs.js";
-import { clearDraft, clearFileDraft } from "./documentDrafts.js";
+import { clearImageEditSnapshot } from "@rightkit/media-ui";
+import { discardDocxExports } from "@rightkit/docx-editor/documents/docx/docxExports";
+import { clearDraft, clearFileDraft, noteReload } from "./documentDrafts.js";
 import { useLatest, toast } from "@rightkit/platform-ui/headless";
 import { resolveDocumentDrafts } from "./draftResolution.js";
 import type { BlockDraftRegistry } from "@rightkit/document-core/app/blockDrafts";
@@ -79,7 +81,8 @@ interface DocumentWatcherDeps {
   setHtmlConfirm: Dispatch<SetStateAction<{ entryPath: string; mode: "save" | "close" } | null>>;
   setConfirmClose: Dispatch<SetStateAction<string | null>>;
   confirmClose: string | null;
-  setConflict: Dispatch<SetStateAction<string | null>>;
+  setConflict: (path: string | null) => void;
+  clearConflict: (path: string) => void;
   onSave: (doc: LoadedDocument) => Promise<string | null>;
   onDocxSave: (path: string, buffer: ArrayBuffer) => Promise<boolean>;
   docxSaver: MutableRefObject<(() => Promise<ArrayBuffer | null>) | null>;
@@ -134,6 +137,7 @@ export function useDocumentWatcher({
   setConfirmClose,
   confirmClose,
   setConflict,
+  clearConflict,
   onSave,
   onDocxSave,
   docxSaver,
@@ -179,6 +183,7 @@ export function useDocumentWatcher({
         }
       }
       fingerprints.current.delete(path);
+      clearConflict(path);
       // Prune this path's view state (mode + scroll/page/zoom meta) alongside the rest of the
       // per-close teardown — otherwise views/viewsRef/viewMetaRef only ever grow for the app's
       // lifetime as tabs are opened and closed.
@@ -245,6 +250,7 @@ export function useDocumentWatcher({
       setHtmlActivePage,
       mdxGrantsRef,
       fingerprints,
+      clearConflict,
       dropViewState,
       blockDrafts,
     ],
@@ -369,8 +375,34 @@ export function useDocumentWatcher({
           }
           if (loaded.fingerprint) fingerprints.current.set(path, loaded.fingerprint);
           clearFileDraft(path);
+          // The disk version replaces the edits, so their unsaved marks go too. A new viewer replaces
+          // the one still holding them; until then its next save would write the old content back.
+          const discard = !clean;
+          // An export that started before this point holds the replaced content.
+          noteReload(path);
+          discardDocxExports(path);
+          if (discard) {
+            for (const setDirty of [setDocxDirty, setPdfDirty])
+              setDirty((paths) => {
+                if (!paths.has(path)) return paths;
+                const next = new Set(paths);
+                next.delete(path);
+                return next;
+              });
+            clearImageEditSnapshot(path);
+            clearImageDirty(path);
+          }
           setOpenDocs((prev) =>
-            prev.map((d) => (d.path === path ? withTabKey(loaded, d.tabKey) : d)),
+            prev.map((d) =>
+              d.path === path
+                ? {
+                    ...withTabKey(loaded, d.tabKey),
+                    reloadSeq:
+                      (d.reloadSeq ?? 0) +
+                      (discard || d.format === "docx" || d.format === "pdf" ? 1 : 0),
+                  }
+                : d,
+            ),
           );
           // Drop any cached edits for this path so the editor shows the on-disk content (clean).
           writeEdits((e) => {
@@ -393,7 +425,18 @@ export function useDocumentWatcher({
           toast("Couldn't reload the changed file on disk", "info");
         });
     },
-    [writeEdits, setOpenDocs, fingerprints, withTabKey, blockDrafts, isDirty, setConflict],
+    [
+      writeEdits,
+      setOpenDocs,
+      setDocxDirty,
+      setPdfDirty,
+      clearImageDirty,
+      fingerprints,
+      withTabKey,
+      blockDrafts,
+      isDirty,
+      setConflict,
+    ],
   );
 
   const reload = useCallback(

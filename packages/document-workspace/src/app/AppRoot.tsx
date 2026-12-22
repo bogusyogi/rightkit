@@ -5,6 +5,7 @@ import {
   type LegalReceiptPort,
   type LegalStepConfig,
 } from "@rightkit/onboarding";
+import "@rightkit/onboarding/onboarding.css";
 import { getCurrentWindow, LogicalSize } from "@tauri-apps/api/window";
 import { isTauri } from "@rightkit/platform-ui";
 import {

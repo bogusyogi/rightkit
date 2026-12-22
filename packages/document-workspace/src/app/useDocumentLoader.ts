@@ -21,7 +21,7 @@ import {
 import { openFileDialog, readDocument, grantKnownFileToken } from "@rightkit/document-core/state/tauriBridge";
 import { recordRecent, type FileEntry } from "../state/library.js";
 import type { DocumentTabs } from "./useDocumentTabs.js";
-import { readFileDraft, clearFileDraft } from "./documentDrafts.js";
+import { readFileDraft, clearFileDraft, keepDraftBase } from "./documentDrafts.js";
 import { errorMessage } from "@rightkit/document-core/state/errors";
 import { logError, logEvent, logPerf } from "@rightkit/document-core/state/diagnostics";
 import { hostAppName } from "../appName.js";
@@ -48,7 +48,7 @@ interface DocumentLoaderDeps {
   viewMetaRef: MutableRefObject<Record<string, ViewMeta>>;
   writeEdits: DocumentTabs["writeEdits"];
   setError: Dispatch<SetStateAction<string | null>>;
-  setConflict: Dispatch<SetStateAction<string | null>>;
+  setConflict: (path: string | null) => void;
   setOpeningPath: Dispatch<SetStateAction<string | null>>;
   setActivePath: DocumentTabs["setActivePath"];
   fingerprints: MutableRefObject<Map<string, { mtimeMs: number; size: number }>>;
@@ -130,7 +130,10 @@ export function useDocumentLoader({
         });
         if (restored) {
           writeEdits((e) => ({ ...e, [path]: restored.text }));
-          if (staleDraft) setConflict((current) => current ?? path);
+          if (staleDraft) {
+            keepDraftBase(path, restored.base);
+            setConflict(path);
+          }
         } else if (draft) clearFileDraft(path);
         // HTML always opens in Interactive; Markdown always opens in Preview. Source is a within-session
         // drawer toggle, NOT a sticky per-file default — so neither format restores a persisted source/

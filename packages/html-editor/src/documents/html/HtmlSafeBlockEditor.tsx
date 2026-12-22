@@ -651,6 +651,10 @@ export function HtmlSafeBlockEditor({
     onRichOp?.({ kind: "setAttribute", name, value: attributeValue });
     setPropertiesOpen(false);
   };
+  const dismissProperties = () => {
+    setPropertiesOpen(false);
+    viewRef.current?.focus();
+  };
   const dismissOverlayOnEscape = (event: ReactKeyboardEvent<HTMLDivElement>) => {
     if (event.key !== "Escape" || event.defaultPrevented) return;
     event.preventDefault();
@@ -832,8 +836,7 @@ export function HtmlSafeBlockEditor({
                   if (event.key === "Escape") {
                     event.preventDefault();
                     event.stopPropagation();
-                    setPropertiesOpen(false);
-                    viewRef.current?.focus();
+                    dismissProperties();
                   }
                 }}
                 placeholder="data-label"
@@ -854,8 +857,7 @@ export function HtmlSafeBlockEditor({
                   } else if (event.key === "Escape") {
                     event.preventDefault();
                     event.stopPropagation();
-                    setPropertiesOpen(false);
-                    viewRef.current?.focus();
+                    dismissProperties();
                   }
                 }}
                 placeholder="value"
@@ -880,10 +882,7 @@ export function HtmlSafeBlockEditor({
                 aria-label="Cancel properties"
                 className="vr-press rounded border border-line px-2 py-1 text-muted hover:text-paper"
                 onMouseDown={(event) => event.preventDefault()}
-                onClick={() => {
-                  setPropertiesOpen(false);
-                  viewRef.current?.focus();
-                }}
+                onClick={dismissProperties}
               >
                 Cancel
               </button>
@@ -1075,7 +1074,7 @@ export function HtmlSafeBlockEditor({
                 if (event.key === "Escape") {
                   event.preventDefault();
                   event.stopPropagation();
-                  setPropertiesOpen(false);
+                  dismissProperties();
                 }
               }}
               placeholder="data-label"
@@ -1096,7 +1095,7 @@ export function HtmlSafeBlockEditor({
                 } else if (event.key === "Escape") {
                   event.preventDefault();
                   event.stopPropagation();
-                  setPropertiesOpen(false);
+                  dismissProperties();
                 }
               }}
               placeholder="value"
@@ -1121,7 +1120,7 @@ export function HtmlSafeBlockEditor({
               aria-label="Cancel properties"
               className="vr-press rounded border border-line px-2 py-1 text-muted hover:text-paper"
               onMouseDown={(event) => event.preventDefault()}
-              onClick={() => setPropertiesOpen(false)}
+              onClick={dismissProperties}
             >
               Cancel
             </button>

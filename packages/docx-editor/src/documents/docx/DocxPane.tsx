@@ -18,6 +18,7 @@ import type { SearchProvider } from "@rightkit/document-core/documents/types";
 import { createDocxFindController, type DocxFindController } from "./docxFind.js";
 import { detectBlankDocxRender } from "./docxFallback.js";
 import { base64ToBuffer } from "./blankDocx.js";
+import { docxEditCount, markDocxExport, noteDocxEdit } from "./docxExports.js";
 import { docxPrintMarkup } from "./docxPrint.js";
 import { printHtmlMarkup } from "@rightkit/document-core/app/documentPrinting";
 import { assertDocxWithinBudget } from "./docxBudget.js";
@@ -76,6 +77,40 @@ export function DocxPane({
   readOnly = false,
 }: Props) {
   const ref = useRef<DocxEditorRef>(null);
+  const exportingRef = useRef(false);
+  const lastExportRef = useRef<Promise<unknown>>(Promise.resolve());
+  // The one way the host reads the document bytes. The editor's own save() also calls onSave, which
+  // would write the file a second time (and, for Save As, write the original), so that call is
+  // ignored while this runs. Exports queue so two never overlap.
+  const exportDocx = useCallback((): Promise<ArrayBuffer | null> => {
+    const run = async (): Promise<ArrayBuffer | null> => {
+      const editCount = docxEditCount(documentPath);
+      exportingRef.current = true;
+      let out: unknown;
+      try {
+        out = await ref.current?.save();
+      } finally {
+        exportingRef.current = false;
+      }
+      let bytes: ArrayBuffer | null = null;
+      if (out instanceof Blob) bytes = await out.arrayBuffer();
+      else if (out instanceof ArrayBuffer) bytes = out;
+      // Slice to the view's own range — a pooled/sub-view Uint8Array's .buffer can be larger than
+      // the document bytes, which would otherwise write garbage past the end of the file.
+      else if (out instanceof Uint8Array)
+        bytes = out.buffer.slice(out.byteOffset, out.byteOffset + out.byteLength) as ArrayBuffer;
+      if (bytes) markDocxExport(bytes, editCount);
+      return bytes;
+    };
+    const next = lastExportRef.current.then(run, run);
+    lastExportRef.current = next;
+    return next;
+  }, [documentPath]);
+  const saveRef = useRef<() => Promise<void>>(async () => {});
+  saveRef.current = async () => {
+    const bytes = await exportDocx();
+    if (bytes) onSave(bytes);
+  };
   const paneRef = useRef<HTMLDivElement | null>(null);
   const [buffer, setBuffer] = useState<ArrayBuffer | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -111,10 +146,9 @@ export function DocxPane({
   // app-level File/Format/Insert/Help menus never hold a stale handler or re-render the app.
   const menuApi = useMemo<DocxMenuApi>(
     () => ({
-      // In-place save via the editor's imperative ref (handleSave → onSave → write to disk).
       // NOT ctx.save: the host-toolbar ctx.save maps to the vendor's "download document" flow, which
       // also drops a redundant .docx into the browser Downloads folder on every Ctrl+S.
-      save: () => void ref.current?.save(),
+      save: () => void saveRef.current(),
       // NOT ctx.print: the vendor's own print path calls `window.open('', '_blank')` to build a
       // detached print preview window, which Tauri's WKWebView returns null/unusable for — a silent
       // no-op. Clone the rendered pages into the app's own print host and use the native print
@@ -311,19 +345,9 @@ export function DocxPane({
   }, [url, initialBase64]);
 
   useEffect(() => {
-    registerSave(async () => {
-      const out = (await ref.current?.save()) as unknown;
-      if (!out) return null;
-      if (out instanceof Blob) return await out.arrayBuffer();
-      if (out instanceof ArrayBuffer) return out;
-      // Slice to the view's own range — a pooled/sub-view Uint8Array's .buffer can be larger than
-      // the document bytes, which would otherwise write garbage past the end of the file.
-      if (out instanceof Uint8Array)
-        return out.buffer.slice(out.byteOffset, out.byteOffset + out.byteLength) as ArrayBuffer;
-      return null;
-    });
+    registerSave(exportDocx);
     return () => registerSave(null);
-  }, [registerSave]);
+  }, [exportDocx, registerSave]);
 
   if (!url && !initialBase64) {
     return (
@@ -357,8 +381,13 @@ export function DocxPane({
             ref={ref}
             documentBuffer={buffer}
             mode={readOnly ? "viewing" : "editing"}
-            onSave={onSave}
+            onSave={(bytes) => {
+              if (exportingRef.current) return;
+              markDocxExport(bytes, docxEditCount(documentPath));
+              onSave(bytes);
+            }}
             onChange={() => {
+              noteDocxEdit(documentPath);
               if (censusRef.current)
                 updateResource(censusRef.current, { dirty: true, stateExternalized: false });
               onChange();

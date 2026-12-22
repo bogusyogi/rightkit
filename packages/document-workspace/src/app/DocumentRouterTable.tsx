@@ -195,7 +195,7 @@ function DocumentRouterTableImpl({
         const isPaintWarm = !resizeActive && doc.path === transitionPreviousPath;
         return (
           <div
-            key={doc.tabKey ?? doc.path}
+            key={`${doc.tabKey ?? doc.path}:${doc.reloadSeq ?? 0}`}
             // Hide inactive panes with VISIBILITY, never `display:none`: WebView2/Chromium reloads a
             // srcdoc iframe when its subtree goes display:none→visible (the React component stays
             // mounted, but the iframe content is discarded and re-run — the "reload on switch" bug).

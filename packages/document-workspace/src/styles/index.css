@@ -678,7 +678,7 @@ body {
 .shiki-host .shiki {
   margin: 0;
   padding: 12px 14px;
-  font-size: 13px;
+  font-size: var(--vr-text-md);
   line-height: 1.6;
   background-color: var(--shiki-light-bg);
 }
@@ -882,7 +882,7 @@ html[data-vr-keyboard] .vr-skip-link:focus-visible {
   padding: 32px 20px 72px;
 }
 [data-vr-density="plain"] .cm-editor .cm-scroller {
-  font-size: 13px;
+  font-size: var(--vr-text-md);
   line-height: 1.58;
 }
 [data-vr-density="plain"] .cm-editor .cm-content {
@@ -1481,7 +1481,7 @@ html[data-vr-keyboard] .vr-skip-link:focus-visible {
 
 /* Command palette rows: the shell's label and hint spans take no slot class, so the host app styles them here. */
 [role="dialog"][aria-label="Command palette"] .rk-palette__label {
-  font-size: 14px;
+  font-size: var(--vr-text-base);
   white-space: nowrap;
   text-overflow: ellipsis;
 }

@@ -86,6 +86,8 @@ interface Props {
   onSourceJump?: (range: MarkdownSourceRange) => void;
   onCaretOffsetChange?: (offset: number) => void;
   onSelectionRangeChange?: (selection: { anchor: number; head: number }) => void;
+  /** Last caret/selection saved for this document (logical source offsets); applied on a cold mount. */
+  restoredSelection?: { anchor: number; head: number };
   /** Fires whenever the caret's table context changes (including null on leaving a table), so an
    *  owning toolbar outside this component's own render tree can show contextual table controls. */
   onTableContextChange?: (context: MarkdownTableContext | null) => void;
@@ -136,6 +138,18 @@ function logHybridCommitRejected(
   );
 }
 
+/** Clamps a restored logical selection into the source; the view is never focused by restore. */
+function clampLogicalSelection(
+  selection: { anchor: number; head: number } | undefined,
+  sourceLength: number,
+): { anchor: number; head: number } | undefined {
+  if (!selection || !Number.isFinite(selection.anchor) || !Number.isFinite(selection.head)) {
+    return undefined;
+  }
+  const clamp = (offset: number) => Math.max(0, Math.min(Math.trunc(offset), sourceLength));
+  return { anchor: clamp(selection.anchor), head: clamp(selection.head) };
+}
+
 function deferredSelectionAfter(
   pending: { anchor: number; head: number } | null,
   summary: MarkdownCommitSummary,
@@ -175,6 +189,7 @@ export function MarkdownEditor({
   onSourceJump,
   onCaretOffsetChange,
   onSelectionRangeChange,
+  restoredSelection,
   onTableContextChange,
   onToolbarStateChange,
   requestImageDialog,
@@ -530,7 +545,12 @@ export function MarkdownEditor({
     const mountStart = performance.now();
     performance.mark("md:parse:start");
     const viewState = core
-      ? createStateFromCore(core, undefined, priorState?.selection)
+      ? createStateFromCore(
+          core,
+          undefined,
+          priorState?.selection ??
+            clampLogicalSelection(restoredSelection, core.snapshot().logicalSource.length),
+        )
       : createState(latestTextRef.current);
     performance.mark("md:editorView:start");
     const view = new EditorView(host, {

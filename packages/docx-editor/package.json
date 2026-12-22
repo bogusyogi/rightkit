@@ -20,6 +20,10 @@
       "types": "./dist/documents/docx/blankDocx.d.ts",
       "import": "./dist/documents/docx/blankDocx.js"
     },
+    "./documents/docx/docxExports": {
+      "types": "./dist/documents/docx/docxExports.d.ts",
+      "import": "./dist/documents/docx/docxExports.js"
+    },
     "./documents/docx/docxToMarkdown": {
       "types": "./dist/documents/docx/docxToMarkdown.d.ts",
       "import": "./dist/documents/docx/docxToMarkdown.js"

@@ -8,6 +8,8 @@
 - Removed (breaking): `qaCoreObservation` and the QA resource counters.
 - Fixed: text typed while a paste is still saving its images is kept, and the paste lands where it was made. A paste that fails says so.
 - Fixed: MDX imports are read from the parsed document, so multi-line imports work and code samples are left alone.
+- Added: `restoredSelection` on `MarkdownEditor`.
+- Fixed: text typed over a selection while an image is being pasted is kept.
 
 ## 0.2.0 (unpublished)
 
