@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.20
+
+- Saving an edited PDF line that contains a ligature such as "ﬁ" works. The check after the save compared it letter by letter and refused a good file.
+- Clicking text in a PDF that cannot be edited says so.
+- Lines set in TeX fonts are edited in a serif face, bold where the page is bold.
+
 ## 0.3.19
 
 - While you edit a line of a PDF, its words show at their real size. In files that state the text size as 1 and scale it on the page they were too small to see.

@@ -81,6 +81,12 @@ function effectiveSourceCommands(commands: readonly PdfEditCommand[]): readonly 
   return effective.reverse();
 }
 
+/** The page reader spells a ligature out ("ﬁ" becomes "fi") and may space a kerned line its own way,
+ *  so both sides are compared by their letters. */
+function comparableText(text: string): string {
+  return text.normalize("NFKC").replace(/\s+/g, "");
+}
+
 /** Deps for `recomposePdfPreview` — just the injected bridge call, kept as an object so call sites
  *  read as named fields rather than positional args (matches this module's other `*Deps` shapes). */
 export interface RecomposePdfPreviewDeps {
@@ -231,7 +237,7 @@ export async function verifyPdfCandidate({
           );
         }
         for (const check of checks) {
-          if (!extracted.includes(check.expectedText)) {
+          if (!comparableText(extracted).includes(comparableText(check.expectedText))) {
             throw new PdfCandidateVerificationError(
               `expected text missing after candidate render (island ${check.islandId})`,
               pageNumber,
