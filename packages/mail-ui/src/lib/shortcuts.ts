@@ -6,6 +6,7 @@
 // (sequence), "mod+1" (see @rightkit/react-shell shortcuts.ts).
 import { createKeymapStore, createShortcutRegistry, type ShortcutRegistry } from "@rightkit/react-shell";
 import { mailHost, mailLabels } from "./host.js";
+import { modalOpen } from "./modal.js";
 
 export { isTypingTarget } from "@rightkit/react-shell";
 
@@ -87,7 +88,7 @@ export const SEQUENCE_TIMEOUT_MS = 1200;
 
 const metaById = new Map(SHORTCUT_META.map((m) => [m.id, m]));
 
-/** Metadata + handler for one binding, ready for `registry.register`. */
+/** Metadata + handler for one binding, ready for `registry.register`. No binding fires while a modal is open. */
 export function shortcutDef(
   id: string,
   run: (event: KeyboardEvent) => unknown,
@@ -96,7 +97,7 @@ export function shortcutDef(
   const m = metaById.get(id);
   if (!m) throw new Error(`unknown shortcut id: ${id}`);
   const labels = mailLabels();
-  return { id, chord: m.chord, label: labels.shortcutTitle(id, m.label), group: labels.shortcutGroup(m.group),rebindable: m.rebindable, hidden: m.hidden, run: (e: KeyboardEvent) => (run(e) === false ? false : undefined), ...extra };
+  return { id, chord: m.chord, label: labels.shortcutTitle(id, m.label), group: labels.shortcutGroup(m.group),rebindable: m.rebindable, hidden: m.hidden, run: (e: KeyboardEvent) => (run(e) === false ? false : undefined), ...extra, when: () => !modalOpen() && (extra.when?.() ?? true) };
 }
 
 // Same shape the store's `keymap` slice has always used. Made per call so the host's key applies.

@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.1
+- Fix: `useHeldWork` calls the host only once the lock state is known and unlocked, empties its list on lock and does not show the locked refusal as an error.
+- Fix: no mail or app-switcher shortcut fires while a modal dialog is open. This includes dialogs the host marks `aria-modal`, such as a settings modal or a lock screen.
+- Fix: storage settings report the failure of a started compaction also after Settings is closed, keep the last figures while they are read again or when that read fails, and change nothing when the confirmation is cancelled.
+- Add `useDialogModel` for hosts that draw their own `showDialog` dialogs.
+- Add `startPerfMonitor`: stall, long task and heap events written to a log sink the host passes.
+
 ## 0.3.0
 
 - Add headless models for the inbox, reader, compose, search, sidebar, settings and shortcuts, for hosts that draw their own screens. The packaged views render over the same models. Hosts pass their own labels.
