@@ -38,7 +38,7 @@ fn run(abort: bool, label: &str) -> (std::process::ExitStatus, usize) {
 }
 
 #[test]
-fn abort_is_opt_in_and_follows_the_report() {
+fn the_default_keeps_running_after_the_report() {
     let (status, reports) = run(false, "off");
     assert_eq!(
         status.code(),
@@ -46,7 +46,14 @@ fn abort_is_opt_in_and_follows_the_report() {
         "default keeps running to the app's own exit"
     );
     assert_eq!(reports, 1);
+}
 
+#[test]
+#[cfg_attr(
+    target_os = "macos",
+    ignore = "the abort may leave a crash report in the user's log folder; run it with --ignored"
+)]
+fn the_abort_follows_the_report() {
     let (status, reports) = run(true, "on");
     assert_ne!(
         status.code(),
