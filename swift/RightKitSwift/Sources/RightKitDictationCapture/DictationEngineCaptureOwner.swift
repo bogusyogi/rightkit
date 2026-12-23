@@ -2,6 +2,7 @@
 import Foundation
 import RightKitAudio
 import RightKitSpeech
+import RightKitVoiceCommand
 
 /// A ``DictationCaptureOwner`` that records through ``RecordingSessionEngine``.
 @MainActor

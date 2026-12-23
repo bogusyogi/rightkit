@@ -13,13 +13,13 @@ const strict = buildRules({ strict: { typescript } });
 const texts = (file, src) => commentsOf(file, src, strict).map((c) => src.slice(c.start, c.end));
 const counted = (file, src) => analyse(file, src, strict).lines;
 
-test("css, java, c++ and psm1 are read only in strict mode", () => {
+test("strict mode reads css, java, c++ and psm1; only css is known without it", () => {
   const cases = { "a.css": '.a { content: "/* no */"; } /* yes */', "A.java": 'String s = "// no"; // yes', "a.cc": "int a; // yes", "a.cpp": "int a; /* yes */", "a.psm1": '$a = "# no" # yes' };
   for (const [file, src] of Object.entries(cases)) {
     assert.equal(texts(file, src).length, 1, file);
     assert.match(texts(file, src)[0], /yes/);
   }
-  for (const file of ["a.css", "A.java", "a.cc", "a.psm1"]) assert.equal(commentsOf(file, cases[file], buildRules()).length, 0, file);
+  for (const file of ["A.java", "a.cc", "a.psm1"]) assert.equal(commentsOf(file, cases[file], buildRules()).length, 0, file);
 });
 
 test("strict keeps only the narrow directives", () => {

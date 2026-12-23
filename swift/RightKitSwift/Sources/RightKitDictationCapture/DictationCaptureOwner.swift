@@ -3,6 +3,7 @@ import Foundation
 import RightKitAudio
 import RightKitSpeech
 import RightKitStore
+import RightKitVoiceCommand
 
 /// The state of the one recording owner. The host subclasses it, so there is still one object, on the
 /// main actor, holding the session; ``DictationCapturePipeline`` drives it.

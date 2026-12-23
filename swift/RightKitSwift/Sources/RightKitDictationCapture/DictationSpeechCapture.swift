@@ -3,6 +3,7 @@ import Foundation
 import RightKitAudio
 import RightKitSpeech
 import RightKitStore
+import RightKitVoiceCommand
 
 /// A recording owner that decodes on device while it records and listens for spoken commands.
 @MainActor

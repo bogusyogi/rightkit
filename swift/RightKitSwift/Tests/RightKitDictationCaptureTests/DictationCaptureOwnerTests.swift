@@ -5,7 +5,8 @@ import XCTest
 import RightKitAudio
 import RightKitSpeech
 import RightKitStore
-@testable import RightKitVoiceCommand
+import RightKitVoiceCommand
+@testable import RightKitDictationCapture
 
 private enum Command: String, Sendable { case stop, send, cancel }
 private struct Refused: Error { let refusal: DictationCaptureRefusal }

@@ -59,7 +59,8 @@ Logic moved from HeardRight's iPhone app (bogusyogi/heardright#349). Additive.
 - RightKitCloudSync: `TranscriptCloudSyncDriver`, `TranscriptLibrarySyncRunner`, `AppleSyncStatusText`, `TranscriptDeletionSync` and `OnceOnlyCompletion`.
 - RightKitPurchases: `TieredProOwnership`.
 - RightKitLicense: `LicenseController.requestWindowsLinkCode` and optional guard messages (`emptyKey`, `noActivationToken`); unset, `activate` and `refresh` behave as before.
-- RightKitVoiceCommand (bogusyogi/heardright#349): `DictationCaptureOwner` and `DictationEngineCaptureOwner` (recording owner state), `DictationSpeechCaptureHost` (incremental decode, spoken commands, onset cut), `DictationTranscription`, `DictationSpeechEngine`, `DictationSurfaceLabels`. The target now depends on RightKitAudio and RightKitSpeech. Additive. Written, not compiled.
+- New target and product `RightKitDictationCapture` (tests `RightKitDictationCaptureTests`; bogusyogi/heardright#349): `DictationCaptureOwner` and `DictationEngineCaptureOwner` (recording owner state), `DictationSpeechCaptureHost` (incremental decode, spoken commands, onset cut). Depends on RightKitVoiceCommand, RightKitStore, RightKitAudio and RightKitSpeech. Additive. Written, not compiled.
+- RightKitVoiceCommand: `DictationTranscription`, `DictationSpeechEngine`, `DictationSurfaceLabels`; it still depends on RightKitStore only. Additive. Written, not compiled.
 - RightKitLiveActivity: `RecordingActivityPhase.displayed` and `StaticWaveformGeometry`.
 - New target RightKitOnboarding: `OnboardingFlow`.
 - RightKitVoiceCommand, RightKitAudio (bogusyogi/heardright#349): `DictationStopReason`, `DictationCapturePipeline.finishFromSystem`, `DictationDeferredWork`, `DictationLaunchRecovery`, `RecordingOwnership`, `DictationPlatformActions`; off-actor journal recovery, `RecordingAudioPolicy.isAppActive`, `RecordingSessionErrorPolicy.captureRecovery`, `WarmAudioCapture.meterReading` and `drain`. Additive.
