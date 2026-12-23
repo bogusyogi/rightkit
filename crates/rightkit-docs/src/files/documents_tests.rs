@@ -50,6 +50,75 @@ fn concurrent_same_target_writes_are_serialized_and_complete() {
     );
 }
 
+/// The digest matches when the save starts and the file changes while the new bytes are written:
+/// only the comparison immediately before the replace can see it.
+#[test]
+fn a_change_while_the_new_bytes_are_written_is_a_conflict() {
+    let path = fixture("changed-between-checks.docx");
+    std::fs::write(&path, b"opened").unwrap();
+    let opened = rightkit_fs::digest::sha256_bytes(b"opened");
+    let result = super::write_atomic(
+        path.to_str().unwrap(),
+        Some(&opened),
+        super::MAX_BINARY_BYTES,
+        |candidate| {
+            std::fs::write(&path, b"changed outside")?;
+            std::io::Write::write_all(candidate, b"mine")
+        },
+    );
+    assert_eq!(result, Err(super::WRITE_CONFLICT.to_string()));
+    assert_eq!(std::fs::read(&path).unwrap(), b"changed outside");
+}
+
+/// One sparse file over the text limit, with its true digest: only the limit of the save differs.
+#[test]
+fn a_file_over_the_text_limit_is_refused_by_a_checked_text_save_but_not_a_binary_one() {
+    let path = fixture("over-text-limit.txt");
+    let length = super::MAX_TEXT_BYTES + 1;
+    std::fs::File::create(&path)
+        .unwrap()
+        .set_len(length)
+        .unwrap();
+    let opened = rightkit_fs::digest::sha256_bytes(&vec![0; length as usize]);
+    let name = path.to_str().unwrap();
+
+    let text = super::write(name, "mine", "UTF-8", Some(&opened));
+    assert_eq!(text.err(), Some(super::WRITE_CONFLICT.to_string()));
+    assert_eq!(std::fs::metadata(&path).unwrap().len(), length);
+
+    super::write_raw_bytes_checked(name, b"mine", Some(&opened)).unwrap();
+    assert_eq!(std::fs::read(&path).unwrap(), b"mine");
+    std::fs::remove_file(&path).unwrap();
+}
+
+/// A file that never ends. It fails once far past the limit under test, so an unbounded read
+/// ends the test instead of hanging it.
+struct Endless {
+    served: u64,
+}
+
+impl std::io::Read for Endless {
+    fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+        if self.served > 1024 * 1024 {
+            return Err(std::io::Error::other("read far past the limit"));
+        }
+        buffer.fill(0);
+        self.served += buffer.len() as u64;
+        Ok(buffer.len())
+    }
+}
+
+#[test]
+fn the_digest_read_stops_one_byte_past_the_limit() {
+    let mut endless = Endless { served: 0 };
+    let result = super::bounded_sha256(&mut endless, 1000);
+    assert_eq!(
+        result,
+        Err("document is too large to save safely".to_string())
+    );
+    assert_eq!(endless.served, 1001);
+}
+
 /// Every row of the shared classification table must classify to its expected format through
 /// `format_of`, the same rows the TypeScript layer and the e2e journey read.
 #[test]

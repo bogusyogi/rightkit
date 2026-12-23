@@ -45,6 +45,7 @@ export const testNotices: WorkspaceNotices = {
   saved: say("saved"),
   savedNewerEditsRemain: say("savedNewerEditsRemain"),
   saveFailed: say("saveFailed"),
+  saveTargetHasEdits: say("saveTargetHasEdits"),
   imageCopyExtensions: "imageCopyExtensions",
   pdfSerializeFailed: "pdfSerializeFailed",
   undecodableSaveRefused: "undecodableSaveRefused",

@@ -2,8 +2,13 @@
 import { cleanup, renderHook, act } from "@testing-library/react";
 import { useRef, useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { LoadedDocument, ViewMode } from "@rightkit/document-core/documents/types";
-import type { ImageSaveFunction } from "@rightkit/media-ui";
+import type { FileFingerprint, LoadedDocument, ViewMode } from "@rightkit/document-core/documents/types";
+import { initialImageEdit, setImageEditSnapshot, type ImageSaveFunction } from "@rightkit/media-ui";
+import {
+  docxEditCount,
+  markDocxExport,
+  noteDocxEdit,
+} from "@rightkit/docx-editor/documents/docx/docxExports";
 import type { PdfSavePlan } from "../src/documents/pdf/pdfEditModel.js";
 import { useDocumentSaver } from "../src/app/useDocumentSaver.js";
 import { configureTestNotices, testNotices } from "./testNotices.js";
@@ -19,6 +24,13 @@ import {
 
 const FILE = "D:\\docs\\note.txt";
 
+/** What the Word editor hands to a save: bytes that carry the edit count they were made at. */
+function wordExport(path: string): ArrayBuffer {
+  const bytes = new ArrayBuffer(4);
+  markDocxExport(bytes, docxEditCount(path));
+  return bytes;
+}
+
 vi.mock("@rightkit/document-core/state/tauriBridge", () => ({
   readDocument: vi.fn(async (path: string) => ({
     path,
@@ -29,7 +41,7 @@ vi.mock("@rightkit/document-core/state/tauriBridge", () => ({
     fingerprint: { mtimeMs: 2, size: 5 },
   })),
   writeDocument: vi.fn(async () => "UTF-8"),
-  writeDocumentBytes: vi.fn(async () => {}),
+  writeDocumentBytes: vi.fn(async () => ({ sourceSha256: "written" })),
   copyDocument: vi.fn(async () => {}),
   saveFileDialog: vi.fn(async () => "D:\\docs\\note-saved.txt"),
   regrantSavedTarget: vi.fn(async (target: string) => target),
@@ -48,7 +60,11 @@ vi.mock("../src/state/library.js", () => ({
 
 function useHarness() {
   const editsRef = useRef<Record<string, string>>({ [FILE]: "hello" });
-  const writeEdits = vi.fn();
+  const writeEdits = vi.fn(
+    (updater: (edits: Record<string, string>) => Record<string, string>) => {
+      editsRef.current = updater(editsRef.current);
+    },
+  );
   const [, setDocxDirtyState] = useState<Set<string>>(new Set());
   const setDocxDirty = vi.fn((updater: unknown) => setDocxDirtyState(updater as never));
   const [, setPdfDirtyState] = useState<Set<string>>(new Set());
@@ -72,7 +88,7 @@ function useHarness() {
   const [views, setViews] = useState<Record<string, ViewMode>>({});
   const [error, setError] = useState<string | null>(null);
   const [conflict, setConflict] = useState<string | null>(null);
-  const fingerprints = useRef<Map<string, { mtimeMs: number; size: number }>>(new Map());
+  const fingerprints = useRef<Map<string, FileFingerprint>>(new Map());
   const refreshLibrary = vi.fn(async () => {});
   const imageSaver = useRef<((output: never) => Promise<{ buffer: ArrayBuffer } | null>) | null>(
     null,
@@ -83,8 +99,9 @@ function useHarness() {
   const pdfSaversRef = useRef<Map<string, () => Promise<Uint8Array | null>>>(new Map());
   const pdfSavePlansRef = useRef<Map<string, () => Promise<PdfSavePlan>>>(new Map());
   const clearImageDirty = vi.fn();
-  const writeImagePayload = vi.fn(async () => {});
+  const writeImagePayload = useRef(vi.fn(async (..._args: unknown[]) => true)).current;
   const releaseReplacedBackingPath = vi.fn();
+  const openEdits = useRef<Set<string>>(new Set());
   const withTabKey = <T extends LoadedDocument>(doc: T, existingKey?: string): T => ({
     ...doc,
     tabKey: existingKey ?? doc.tabKey ?? "tab:1",
@@ -112,16 +129,23 @@ function useHarness() {
     clearImageDirty,
     writeImagePayload,
     releaseReplacedBackingPath,
+    hasOpenEdits: (path) => openEdits.current.has(path),
     withTabKey,
   });
 
   return {
     saver,
     openDocs,
+    setOpenDocs,
+    openEdits,
+    writeImagePayload,
+    editsRef,
     activePath,
     views,
     error,
     conflict,
+    fingerprints,
+    imageSaver,
     imageSaversRef,
     docxSaversRef,
     pdfSaversRef,
@@ -260,4 +284,235 @@ describe("useDocumentSaver", () => {
       expect(result.current.pdfDirtyRef.current.has(pdf.path)).toBe(true);
     },
   );
+
+  it("keeps the file and the Word edits when Save As lands on a copy changed since it was read", async () => {
+    const { result } = renderHook(() => useHarness());
+    const path = "D:\\docs\\report.docx";
+    const doc = { path, displayName: "report.docx", format: "docx" as const, content: "" };
+    result.current.fingerprints.current.set(path, { mtimeMs: 2, size: 5, sourceSha256: "opened" });
+    result.current.docxSaversRef.current.set(path, async () => wordExport(path));
+    vi.mocked(saveFileDialog).mockResolvedValueOnce(path);
+    vi.mocked(writeDocumentBytes).mockRejectedValueOnce({ code: "write_conflict" });
+
+    let saved: string | null = "unset";
+    await act(async () => {
+      saved = await result.current.saver.onSaveAs(doc);
+    });
+
+    expect(writeDocumentBytes).toHaveBeenLastCalledWith(path, expect.any(ArrayBuffer), "opened");
+    expect(saved).toBeNull();
+    expect(result.current.conflict).toBe(path);
+    expect(result.current.error).toBeNull();
+    expect(result.current.activePath).toBeNull();
+  });
+
+  it("checks the next image save even when the file's time could not be read after the last one", async () => {
+    const { result } = renderHook(() => useHarness());
+    vi.mocked(fileFingerprint).mockResolvedValueOnce(null);
+    await act(() => result.current.saver.refreshFingerprint(FILE, "written"));
+    expect(result.current.fingerprints.current.get(FILE)?.sourceSha256).toBe("written");
+    expect(await result.current.saver.changedOnDisk(FILE)).toBe(false);
+  });
+
+  it("writes a deleted Word file anew when Save As names it again", async () => {
+    const { result } = renderHook(() => useHarness());
+    const path = "D:\\docs\\gone.docx";
+    const doc = { path, displayName: "gone.docx", format: "docx" as const, content: "" };
+    result.current.fingerprints.current.set(path, { mtimeMs: 2, size: 5, sourceSha256: "opened" });
+    result.current.docxSaversRef.current.set(path, async () => wordExport(path));
+    vi.mocked(saveFileDialog).mockResolvedValueOnce(path);
+    vi.mocked(fileFingerprint).mockResolvedValueOnce(null);
+
+    await act(async () => {
+      await result.current.saver.onSaveAs(doc);
+    });
+
+    expect(writeDocumentBytes).toHaveBeenLastCalledWith(path, expect.any(ArrayBuffer), undefined);
+    expect(result.current.conflict).toBeNull();
+  });
+
+  it("sends the digest an image was opened with when it is saved", async () => {
+    const { result } = renderHook(() => useHarness());
+    const path = "D:\\docs\\photo.png";
+    const doc = { path, displayName: "photo.png", format: "image" as const, content: "" };
+    result.current.fingerprints.current.set(path, { mtimeMs: 2, size: 5, sourceSha256: "opened" });
+    const payload = { buffer: new ArrayBuffer(4), extension: "png" as const, mime: "image/png" };
+    result.current.imageSaversRef.current.set(path, async () => payload);
+
+    await act(async () => {
+      await result.current.saver.onSave(doc);
+    });
+
+    expect(result.current.writeImagePayload).toHaveBeenCalledWith(
+      path,
+      payload,
+      expect.any(Function),
+      "opened",
+    );
+  });
+
+  it("refuses Save As over a file another tab holds unsaved edits of", async () => {
+    const { result } = renderHook(() => useHarness());
+    const target = "D:\\docs\\other.txt";
+    result.current.openEdits.current.add(target);
+    vi.mocked(saveFileDialog).mockResolvedValueOnce(target);
+
+    await act(async () => {
+      await result.current.saver.onSaveAs(result.current.openDocs[0]);
+    });
+
+    expect(writeDocument).not.toHaveBeenCalled();
+    expect(result.current.error).toBe(testNotices.saveTargetHasEdits("other.txt"));
+    expect(result.current.openDocs.map((doc) => doc.path)).toEqual([FILE]);
+  });
+
+  it("leaves one tab when Save As names a file another tab shows", async () => {
+    const { result } = renderHook(() => useHarness());
+    const target = "D:\\docs\\other.txt";
+    act(() =>
+      result.current.setOpenDocs((docs) => [
+        ...docs,
+        { path: target, displayName: "other.txt", format: "txt", content: "old" },
+      ]),
+    );
+    vi.mocked(saveFileDialog).mockResolvedValueOnce(target);
+
+    await act(async () => {
+      await result.current.saver.onSaveAs(result.current.openDocs[0]);
+    });
+
+    expect(result.current.openDocs.map((doc) => [doc.path, doc.content])).toEqual([
+      [target, "hello"],
+    ]);
+  });
+
+  it("keeps the tab when a Word document is edited while its copy is written", async () => {
+    const { result } = renderHook(() => useHarness());
+    const path = "D:\\docs\\typed.docx";
+    const doc = { path, displayName: "typed.docx", format: "docx" as const, content: "" };
+    result.current.docxSaversRef.current.set(path, async () => wordExport(path));
+    vi.mocked(saveFileDialog).mockResolvedValueOnce("D:\\docs\\copy.docx");
+    vi.mocked(writeDocumentBytes).mockImplementationOnce(async () => {
+      noteDocxEdit(path);
+      return { sourceSha256: "written" };
+    });
+
+    let saved: string | null = "unset";
+    await act(async () => {
+      saved = await result.current.saver.onSaveAs(doc);
+    });
+
+    expect(saved).toBeNull();
+    expect(result.current.activePath).toBeNull();
+  });
+
+  it("keeps the tab when a Word document is edited while the bytes it was given were made", async () => {
+    const { result } = renderHook(() => useHarness());
+    const path = "D:\\docs\\given.docx";
+    const doc = { path, displayName: "given.docx", format: "docx" as const, content: "" };
+    const bytes = wordExport(path);
+    noteDocxEdit(path);
+    vi.mocked(saveFileDialog).mockResolvedValueOnce("D:\\docs\\copy.docx");
+
+    let saved: string | null = "unset";
+    await act(async () => {
+      saved = await result.current.saver.onDocxSaveAs(doc, bytes);
+    });
+
+    expect(saved).toBeNull();
+    expect(result.current.activePath).toBeNull();
+  });
+
+  it("moves text typed while the copy is written to the new file as unsaved", async () => {
+    const { result } = renderHook(() => useHarness());
+    const target = "D:\\docs\\copy.txt";
+    vi.mocked(saveFileDialog).mockResolvedValueOnce(target);
+    vi.mocked(writeDocument).mockImplementationOnce(async () => {
+      result.current.editsRef.current = { [FILE]: "hello again" };
+      return { encoding: "UTF-8" };
+    });
+
+    let saved: string | null = "unset";
+    await act(async () => {
+      saved = await result.current.saver.onSaveAs(result.current.openDocs[0]);
+    });
+
+    expect(saved).toBeNull();
+    expect(result.current.openDocs[0]).toMatchObject({ path: target, content: "hello" });
+    expect(result.current.editsRef.current[target]).toBe("hello again");
+  });
+
+  it("keeps both tabs when the other one is edited while the copy is written", async () => {
+    const { result } = renderHook(() => useHarness());
+    const target = "D:\\docs\\other.txt";
+    act(() =>
+      result.current.setOpenDocs((docs) => [
+        ...docs,
+        { path: target, displayName: "other.txt", format: "txt", content: "old" },
+      ]),
+    );
+    vi.mocked(saveFileDialog).mockResolvedValueOnce(target);
+    vi.mocked(writeDocument).mockImplementationOnce(async () => {
+      result.current.openEdits.current.add(target);
+      return { encoding: "UTF-8" };
+    });
+
+    await act(async () => {
+      await result.current.saver.onSaveAs(result.current.openDocs[0]);
+    });
+
+    expect(result.current.openDocs.map((doc) => doc.path)).toEqual([FILE, target]);
+    expect(result.current.error).toBe(testNotices.saveTargetHasEdits("other.txt"));
+  });
+
+  it("keeps the tab when an image is edited while its copy is written", async () => {
+    const { result } = renderHook(() => useHarness());
+    const path = "D:\\docs\\photo.png";
+    const doc = { path, displayName: "photo.png", format: "image" as const, content: "" };
+    const edited = () =>
+      setImageEditSnapshot(path, { edit: initialImageEdit(), undo: [], redo: [] });
+    edited();
+    result.current.openEdits.current.add(path);
+    result.current.imageSaver.current = async () => ({
+      buffer: new ArrayBuffer(4),
+      extension: "png",
+      mime: "image/png",
+    });
+    vi.mocked(saveFileDialog).mockResolvedValueOnce("D:\\docs\\copy.png");
+    const target = "D:\\docs\\copy.png";
+    const { fingerprints } = result.current;
+    fingerprints.current.set(target, { mtimeMs: 1, size: 1, sourceSha256: "shown" });
+    result.current.writeImagePayload.mockImplementationOnce(async () => {
+      fingerprints.current.set(target, { mtimeMs: 2, size: 5, sourceSha256: "written" });
+      edited();
+      return true;
+    });
+
+    let saved: string | null = "unset";
+    await act(async () => {
+      saved = await result.current.saver.onImageSaveAs(doc);
+    });
+
+    expect(saved).toBeNull();
+    expect(result.current.activePath).toBeNull();
+    // A tab that shows the target still holds the old version, so its next save must ask.
+    expect(fingerprints.current.get(target)?.sourceSha256).toBe("shown");
+  });
+
+  it("keeps checking a Word file whose drive was out of reach during Save As", async () => {
+    const { result } = renderHook(() => useHarness());
+    const path = "D:\\docs\\report.docx";
+    const doc = { path, displayName: "report.docx", format: "docx" as const, content: "" };
+    result.current.fingerprints.current.set(path, { mtimeMs: 2, size: 5, sourceSha256: "opened" });
+    result.current.docxSaversRef.current.set(path, async () => wordExport(path));
+    vi.mocked(saveFileDialog).mockResolvedValueOnce(path);
+    vi.mocked(fileFingerprint).mockResolvedValueOnce(null);
+    vi.mocked(writeDocumentBytes).mockRejectedValueOnce(new Error("drive not found"));
+
+    await act(async () => {
+      await result.current.saver.onSaveAs(doc);
+    });
+
+    expect(result.current.fingerprints.current.get(path)?.sourceSha256).toBe("opened");
+  });
 });

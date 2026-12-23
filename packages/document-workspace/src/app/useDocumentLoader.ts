@@ -11,6 +11,7 @@ import {
   type LoadedDocument,
   type ViewMeta,
   type ViewMode,
+  type FileFingerprint,
 } from "@rightkit/document-core/documents/types";
 import {
   isHostAppOrigin,
@@ -21,7 +22,9 @@ import {
 import { openFileDialog, readDocument, grantKnownFileToken } from "@rightkit/document-core/state/tauriBridge";
 import { recordRecent, type FileEntry } from "../state/library.js";
 import type { DocumentTabs } from "./useDocumentTabs.js";
-import { readFileDraft, clearFileDraft, keepDraftBase } from "./documentDrafts.js";
+import { clearImageEditSnapshot } from "@rightkit/media-ui";
+import { discardDocxExports } from "@rightkit/docx-editor/documents/docx/docxExports";
+import { readFileDraft, clearFileDraft, keepDraftBase, noteReload } from "./documentDrafts.js";
 import { errorMessage } from "@rightkit/document-core/state/errors";
 import { logError, logEvent, logPerf } from "@rightkit/document-core/state/diagnostics";
 import { hostAppName } from "../appName.js";
@@ -41,6 +44,16 @@ export interface OpenDocumentOptions {
   arrange?: (docs: LoadedDocument[]) => LoadedDocument[];
 }
 
+/** Formats whose viewer holds the loaded bytes and the edits on them. */
+const holdsBytes = (doc: LoadedDocument) => ["docx", "image", "pdf"].includes(doc.format);
+
+/** Whether two looks at a file saw the same version: by digest, else by time and size. */
+function sameVersion(a: FileFingerprint | undefined, b: FileFingerprint | undefined): boolean {
+  if (!a || !b) return false;
+  if (a.sourceSha256 && b.sourceSha256) return a.sourceSha256 === b.sourceSha256;
+  return a.mtimeMs !== 0 && a.mtimeMs === b.mtimeMs && a.size === b.size;
+}
+
 interface DocumentLoaderDeps {
   openDocs: LoadedDocument[];
   setOpenDocs: DocumentTabs["setOpenDocs"];
@@ -52,7 +65,7 @@ interface DocumentLoaderDeps {
   setConflict: (path: string | null) => void;
   setOpeningPath: Dispatch<SetStateAction<string | null>>;
   setActivePath: DocumentTabs["setActivePath"];
-  fingerprints: MutableRefObject<Map<string, { mtimeMs: number; size: number }>>;
+  fingerprints: MutableRefObject<Map<string, FileFingerprint>>;
   refreshLibrary: () => Promise<void>;
   syncPinned: (path: string) => Promise<void>;
   isDirty: (doc: LoadedDocument) => boolean;
@@ -110,10 +123,36 @@ export function useDocumentLoader({
         logEvent("open:unsupported");
         return;
       }
+      // The unsaved edits of an open Word, image or PDF tab live in its viewer, on the bytes it
+      // loaded. Opening the file again shows that tab; it must not swap the file under the edits.
+      const editedViewer = () => {
+        const doc = openDocsRef.current.find((d) => d.path === path);
+        return !!doc && holdsBytes(doc) && isDirty(doc);
+      };
+      if (editedViewer()) {
+        if (!opts.background) await activate(path);
+        return;
+      }
       setOpeningPath(path);
       try {
         const loaded = await readDocument(path);
         logPerf("open:read", startedAt);
+        const unchanged = sameVersion(fingerprints.current.get(path), loaded.fingerprint);
+        if (editedViewer()) {
+          // Edited while the file was read.
+          if (!opts.background) await activate(path);
+          if (!unchanged) setConflict(path);
+          return;
+        }
+        const viewer = openDocsRef.current.find((d) => d.path === path && holdsBytes(d));
+        // The same version again: the viewer stays, with its undo history and unposted text.
+        const keepViewer = !!viewer && unchanged;
+        if (viewer && !unchanged) {
+          // As in a reload: exports and image edits made on the old bytes must not reach the file.
+          noteReload(path);
+          discardDocxExports(path);
+          clearImageEditSnapshot(path);
+        }
         // Notepad-style restore for file-backed text (txt, md, mdx, html — the formats whose edits are
         // drafted in useDocumentCreation). Unsaved edits from the last session come back as edits. If
         // the file changed on disk meanwhile, the user picks a version in the conflict dialog; until
@@ -125,7 +164,11 @@ export function useDocumentLoader({
         if (loaded.fingerprint) fingerprints.current.set(path, loaded.fingerprint);
         setOpenDocs((prev) => {
           const existing = prev.find((d) => d.path === path);
-          const next = withTabKey(loaded, existing?.tabKey);
+          const next =
+            existing && keepViewer ? existing : withTabKey(loaded, existing?.tabKey);
+          // A new viewer, as in a reload: the old one still holds the bytes loaded before.
+          if (existing && !keepViewer && holdsBytes(loaded))
+            next.reloadSeq = (existing.reloadSeq ?? 0) + 1;
           const docs = existing ? prev.map((d) => (d.path === path ? next : d)) : [...prev, next];
           return opts.arrange ? opts.arrange(docs) : docs;
         });
@@ -224,6 +267,7 @@ export function useDocumentLoader({
     },
     [
       activate,
+      isDirty,
       refreshLibrary,
       syncPinned,
       setOpenDocs,
@@ -321,6 +365,12 @@ export function useDocumentLoader({
       }
       try {
         const loaded = await readDocument(targetPath);
+        // Edited while the neighbour was read: it opens as its own tab.
+        if (cur && isDirty(cur)) {
+          await open(targetPath);
+          return;
+        }
+        fingerprints.current.delete(currentPath);
         if (loaded.fingerprint) fingerprints.current.set(targetPath, loaded.fingerprint);
         setOpenDocs((prev) =>
           prev.map((d) => (d.path === currentPath ? withTabKey(loaded, d.tabKey) : d)),

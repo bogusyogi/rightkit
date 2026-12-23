@@ -1,9 +1,9 @@
-use std::io::Write;
+use std::io::{Read, Write};
 use std::path::Path;
 use std::sync::{LazyLock, OnceLock};
 
 use base64::Engine;
-use rightkit_fs::digest::{sha256_bytes, sha256_file_with_len};
+use rightkit_fs::digest::{sha256_bytes, sha256_reader};
 use rightkit_fs::{AtomicWriteOptions, FsError, KeyedWriteLocks};
 use serde::Serialize;
 
@@ -13,6 +13,8 @@ const MAX_BINARY_BYTES: u64 = 150 * 1024 * 1024;
 /// image decoder refuses more than 200 million pixels), so a file that passes this size but holds
 /// too many pixels is refused with a plain message at that point.
 const MAX_IMAGE_BYTES: u64 = 200 * 1024 * 1024;
+/// Largest file a checked binary save compares: whatever could be opened can be saved again.
+const MAX_CHECKED_SOURCE_BYTES: u64 = MAX_IMAGE_BYTES;
 const MAX_BINARY_BASE64_CHARS: usize = (MAX_BINARY_BYTES as usize).div_ceil(3) * 4;
 const TEXT_BINARY_SNIFF_BYTES: usize = 64 * 1024;
 
@@ -159,17 +161,30 @@ pub const WRITE_CONFLICT: &str = "write conflict: file changed on disk before sa
 /// one lock), from `rightkit-fs`. A save waits up to the owner's default 30 s for a busy destination.
 static WRITE_LOCKS: LazyLock<KeyedWriteLocks> = LazyLock::new(KeyedWriteLocks::new);
 
-fn source_sha256_path(path: &Path) -> Result<String, String> {
-    let too_large = || "text document is too large to save safely".to_string();
+/// The digest of an existing destination, refused above `limit` bytes: the limit of the save that
+/// asks, so a text save never hashes a file of binary size.
+fn source_sha256_path(path: &Path, limit: u64) -> Result<String, String> {
     let metadata = std::fs::metadata(path).map_err(|e| e.to_string())?;
-    if metadata.len() > MAX_TEXT_BYTES {
-        return Err(too_large());
+    if metadata.len() > limit {
+        return Err(source_too_large());
     }
-    let (digest, total) = sha256_file_with_len(path).map_err(|e| e.to_string())?;
-    if total > MAX_TEXT_BYTES {
-        return Err(too_large());
+    let file = std::fs::File::open(path).map_err(|e| e.to_string())?;
+    bounded_sha256(file, limit)
+}
+
+/// The digest of everything `reader` yields. Reading stops at `limit + 1` bytes, so a file that
+/// grows or misreports its length is refused instead of read without end.
+fn bounded_sha256(reader: impl Read, limit: u64) -> Result<String, String> {
+    let mut bounded = reader.take(limit.saturating_add(1));
+    let digest = sha256_reader(&mut bounded).map_err(|e| e.to_string())?;
+    if bounded.limit() == 0 {
+        return Err(source_too_large());
     }
     Ok(digest)
+}
+
+fn source_too_large() -> String {
+    "document is too large to save safely".to_string()
 }
 
 /// Convert a file's metadata into the (mtime_ms, size) pair. A missing/unsupported mtime maps to 0
@@ -442,7 +457,7 @@ pub fn write(
     }
     // Atomic temp, fsync, rename, same as binary saves: a crash mid-write must never leave a
     // half-written or truncated source file.
-    write_binary(path, &bytes, expected_source_sha256)?;
+    write_binary(path, &bytes, expected_source_sha256, MAX_TEXT_BYTES)?;
     Ok(WriteDocumentResult {
         encoding: written,
         source_sha256: sha256_bytes(&bytes),
@@ -457,6 +472,17 @@ pub fn write(
 /// decoding so an oversized payload is rejected without allocating the decoded buffer. If real-world
 /// DOCX sizes ever approach the cap, revisit with a chunked/streamed writer.
 pub fn write_bytes(path: &str, content_base64: &str) -> Result<(), String> {
+    write_bytes_checked(path, content_base64, None)
+}
+
+/// [`write_bytes`] that refuses a stale save: with `expected_source_sha256` set (lowercase hex
+/// SHA-256 of the file the edit started from), a file that no longer matches is left untouched and
+/// the error is [`WRITE_CONFLICT`]. With `None` it saves unconditionally.
+pub fn write_bytes_checked(
+    path: &str,
+    content_base64: &str,
+    expected_source_sha256: Option<&str>,
+) -> Result<(), String> {
     if content_base64.len() > MAX_BINARY_BASE64_CHARS {
         return Err("binary document is too large to save through this build".into());
     }
@@ -466,7 +492,12 @@ pub fn write_bytes(path: &str, content_base64: &str) -> Result<(), String> {
     if bytes.len() as u64 > MAX_BINARY_BYTES {
         return Err("binary document is too large to save through this build".into());
     }
-    write_binary(path, &bytes, None)
+    write_binary(
+        path,
+        &bytes,
+        expected_source_sha256,
+        MAX_CHECKED_SOURCE_BYTES,
+    )
 }
 
 /// Write already-decoded binary bytes back to a path with the same MAX_BINARY_BYTES cap and the
@@ -475,18 +506,35 @@ pub fn write_bytes(path: &str, content_base64: &str) -> Result<(), String> {
 /// the base64 entry point would add a full-document encode+decode round-trip for no benefit.
 /// `MAX_BINARY_BASE64_CHARS` is irrelevant here: it only bounds the encoded IPC payload.
 pub fn write_raw_bytes(path: &str, bytes: &[u8]) -> Result<(), String> {
+    write_raw_bytes_checked(path, bytes, None)
+}
+
+/// [`write_raw_bytes`] with the stale-save check of [`write_bytes_checked`].
+pub fn write_raw_bytes_checked(
+    path: &str,
+    bytes: &[u8],
+    expected_source_sha256: Option<&str>,
+) -> Result<(), String> {
     if bytes.len() as u64 > MAX_BINARY_BYTES {
         return Err("binary document is too large to save through this build".into());
     }
-    write_binary(path, bytes, None)
+    write_binary(
+        path,
+        bytes,
+        expected_source_sha256,
+        MAX_CHECKED_SOURCE_BYTES,
+    )
 }
 
 fn write_binary(
     path: &str,
     bytes: &[u8],
     expected_source_sha256: Option<&str>,
+    max_source_bytes: u64,
 ) -> Result<(), String> {
-    write_atomic(path, expected_source_sha256, |file| file.write_all(bytes))
+    write_atomic(path, expected_source_sha256, max_source_bytes, |file| {
+        file.write_all(bytes)
+    })
 }
 
 /// Preserve the original binary without decoding it or allocating a document-sized IPC buffer.
@@ -499,7 +547,7 @@ pub fn copy_document(source: &str, target: &str) -> Result<(), String> {
     if !metadata.is_file() {
         return Err("source document is not a regular file".into());
     }
-    write_atomic(target, None, |target_file| {
+    write_atomic(target, None, MAX_BINARY_BYTES, |target_file| {
         let copied = std::io::copy(&mut source_file, target_file)?;
         if copied != metadata.len() || source_file.metadata()?.modified()? != metadata.modified()? {
             return Err(std::io::Error::other(
@@ -517,6 +565,7 @@ pub fn copy_document(source: &str, target: &str) -> Result<(), String> {
 fn write_atomic(
     path: &str,
     expected_source_sha256: Option<&str>,
+    max_source_bytes: u64,
     write: impl FnOnce(&mut std::fs::File) -> std::io::Result<()>,
 ) -> Result<(), String> {
     let path = Path::new(path);
@@ -525,7 +574,8 @@ fn write_atomic(
     }
     let saved = WRITE_LOCKS.with_destination(path, |held| -> Result<(), String> {
         if let Some(expected) = expected_source_sha256 {
-            let current = source_sha256_path(path).map_err(|_| WRITE_CONFLICT.to_string())?;
+            let current = source_sha256_path(path, max_source_bytes)
+                .map_err(|_| WRITE_CONFLICT.to_string())?;
             if current != expected {
                 return Err(WRITE_CONFLICT.to_string());
             }
@@ -547,7 +597,7 @@ fn write_atomic(
         writer
             .commit_checked(|_temp| {
                 if let Some(expected) = expected_source_sha256 {
-                    let current = source_sha256_path(path)
+                    let current = source_sha256_path(path, max_source_bytes)
                         .map_err(|_| std::io::Error::other(WRITE_CONFLICT))?;
                     if current != expected {
                         return Err(std::io::Error::other(WRITE_CONFLICT));

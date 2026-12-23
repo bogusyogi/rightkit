@@ -1,5 +1,12 @@
-﻿import { useCallback, useRef, type Dispatch, type SetStateAction } from "react";
-import { writeDocumentBytes } from "@rightkit/document-core/state/tauriBridge";
+﻿import {
+  useCallback,
+  useRef,
+  type Dispatch,
+  type MutableRefObject,
+  type SetStateAction,
+} from "react";
+import type { FileFingerprint } from "@rightkit/document-core/documents/types";
+import { parseHostError, writeDocumentBytes } from "@rightkit/document-core/state/tauriBridge";
 import { errorMessage } from "@rightkit/document-core/state/errors";
 import { isDiscardedDocxExport, isLatestDocxExport } from "@rightkit/docx-editor/documents/docx/docxExports";
 import type { ImageSaveFunction, ImageSavePayload } from "@rightkit/media-ui";
@@ -12,7 +19,9 @@ interface FormatDirtyStateDeps {
   setPdfDirty: Dispatch<SetStateAction<Set<string>>>;
   setImageDirty: Dispatch<SetStateAction<Set<string>>>;
   markSelfSaved: (path: string) => void;
-  refreshFingerprint: (path: string) => Promise<void>;
+  /** Open files by path; the digest in here is what a save sends along. */
+  fingerprints: MutableRefObject<Map<string, FileFingerprint>>;
+  refreshFingerprint: (path: string, sourceSha256?: string) => Promise<void>;
   changedOnDisk: (path: string) => Promise<boolean>;
   setConflict: (path: string | null) => void;
   onDirty?: (path: string) => void;
@@ -24,6 +33,7 @@ export function useFormatDirtyState({
   setPdfDirty,
   setImageDirty,
   markSelfSaved,
+  fingerprints,
   refreshFingerprint,
   changedOnDisk,
   setConflict,
@@ -69,14 +79,19 @@ export function useFormatDirtyState({
             return false;
           }
           if (isDiscardedDocxExport(path, buffer)) return false;
-          await writeDocumentBytes(path, buffer);
+          const written = await writeDocumentBytes(
+            path,
+            buffer,
+            fingerprints.current.get(path)?.sourceSha256,
+          );
           markSelfSaved(path);
-          await refreshFingerprint(path);
+          await refreshFingerprint(path, written.sourceSha256);
           if (!isLatestDocxExport(path, buffer)) return false;
           removeDirtyPath(setDocxDirty, path);
           return true;
         } catch (e) {
-          setError(errorMessage(e));
+          if (parseHostError(e).code === "write_conflict") setConflict(path);
+          else setError(errorMessage(e));
           return false;
         }
       };
@@ -89,6 +104,7 @@ export function useFormatDirtyState({
     },
     [
       changedOnDisk,
+      fingerprints,
       markSelfSaved,
       refreshFingerprint,
       removeDirtyPath,
@@ -141,10 +157,19 @@ export function useFormatDirtyState({
   /** `isLatest` tells whether the payload still holds every edit; when it does not, the unsaved mark
    *  stays and the result is false. */
   const writeImagePayload = useCallback(
-    async (path: string, payload: ImageSavePayload, isLatest: () => boolean = () => true) => {
-      await writeDocumentBytes(path, payload.buffer);
+    async (
+      path: string,
+      payload: ImageSavePayload,
+      isLatest: () => boolean = () => true,
+      expectedSourceSha256?: string,
+    ) => {
+      const written = await writeDocumentBytes(
+        path,
+        payload.buffer,
+        expectedSourceSha256,
+      );
       markSelfSaved(path);
-      await refreshFingerprint(path);
+      await refreshFingerprint(path, written.sourceSha256);
       if (!isLatest()) return false;
       removeDirtyPath(setImageDirty, path);
       return true;

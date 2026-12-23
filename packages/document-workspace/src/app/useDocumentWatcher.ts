@@ -6,7 +6,7 @@ import {
   type MutableRefObject,
   type SetStateAction,
 } from "react";
-import { isUntitled, type LoadedDocument } from "@rightkit/document-core/documents/types";
+import { isUntitled, type LoadedDocument, type FileFingerprint } from "@rightkit/document-core/documents/types";
 import { isWebTabKey } from "@rightkit/document-core/documents/web/webUrl";
 import { fileFingerprint, readDocument, revokePath } from "@rightkit/document-core/state/tauriBridge";
 import type { DocumentTabs } from "./useDocumentTabs.js";
@@ -70,7 +70,7 @@ interface DocumentWatcherDeps {
   openLiveUrl: (input: string, opts?: { background?: boolean }) => Promise<void>;
   activate: (path: string) => Promise<void>;
   open: (path: string) => Promise<void>;
-  fingerprints: MutableRefObject<Map<string, { mtimeMs: number; size: number }>>;
+  fingerprints: MutableRefObject<Map<string, FileFingerprint>>;
   selfSaved: MutableRefObject<Set<string>>;
   /** Save paths whose writes are still in flight; watcher events are replayed after completion. */
   pendingSavePaths?: ReadonlySet<string>;
@@ -382,6 +382,8 @@ export function useDocumentWatcher({
           // An export that started before this point holds the replaced content.
           noteReload(path);
           discardDocxExports(path);
+          // Saved image edits are already in the file; kept, they would be applied to it again.
+          clearImageEditSnapshot(path);
           if (discard) {
             for (const setDirty of [setDocxDirty, setPdfDirty])
               setDirty((paths) => {
@@ -390,7 +392,6 @@ export function useDocumentWatcher({
                 next.delete(path);
                 return next;
               });
-            clearImageEditSnapshot(path);
             clearImageDirty(path);
           }
           setOpenDocs((prev) =>
@@ -400,7 +401,7 @@ export function useDocumentWatcher({
                     ...withTabKey(loaded, d.tabKey),
                     reloadSeq:
                       (d.reloadSeq ?? 0) +
-                      (discard || d.format === "docx" || d.format === "pdf" ? 1 : 0),
+                      (discard || ["docx", "image", "pdf"].includes(d.format) ? 1 : 0),
                   }
                 : d,
             ),
@@ -493,7 +494,7 @@ export function useDocumentWatcher({
       // Fingerprint check: if the stored post-save/post-read fingerprint matches the live one,
       // the change was ours — suppress even if the watcher echo arrived after the selfSaved TTL.
       const prev = fingerprints.current.get(path);
-      if (!options.force && prev) {
+      if (!options.force && prev?.mtimeMs) {
         void fileFingerprint(path)
           .then((cur) => {
             if (cur && cur.mtimeMs === prev.mtimeMs && cur.size === prev.size) return;

@@ -99,6 +99,8 @@ export interface LoadedDocument {
 export interface FileFingerprint {
   mtimeMs: number;
   size: number;
+  /** SHA-256 of the file these values were taken from, when it was read or written as a whole. */
+  sourceSha256?: string;
 }
 
 export function formatFromPath(path: string): DocFormat {
