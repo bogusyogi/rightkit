@@ -4820,7 +4820,7 @@
       "pkId": "PK206",
       "id": "ci/consumers/rightkit-presence/src/main.rs",
       "files": {
-        "Cargo.toml": "8d337b14c9f76bb8deacb986d274090bc0f19549ba9ff33ad5ce539a27a735e4",
+        "Cargo.toml": "39b9b45e816a44e844b998957445656aa8e51eff650c1d859746956c2562e57d",
         "README.md": "cf4c6dbe46fa26d82fc461553b15496883f22afcc5a3a845d1a7ec5aedc9e388",
         "src/main.rs": "bb96040ef93cb8955ab6439cca24196a952ec89189a295a9e78b46372664fee6"
       }

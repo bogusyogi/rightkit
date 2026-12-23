@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { LEGAL_RECEIPT_COMMANDS, createNativeLegalReceiptPort, reopenLegalAcceptance, resetLegalAcceptance } from "../dist/legal-receipt.js";
 import { onboardingStateKey } from "../dist/Onboarding.js";
 
@@ -122,4 +123,14 @@ test("reset without a receipt port only clears the settings copy", async () => {
   await resetLegalAcceptance({ settings: s.backend });
   assert.equal(s.values[KEY].legalAccepted, false);
   assert.equal(s.values[KEY].legalAcceptance, undefined);
+});
+
+// The package stays free of Tauri, so it has its own copy of these names.
+test("the receipt commands are the ones the desktop shell names and serves", () => {
+  const read = (path) => readFileSync(new URL(`../../../${path}`, import.meta.url), "utf8");
+  const shell = read("packages/tauri-shell/src/index.ts").match(/LEGAL_RECEIPT_COMMANDS = Object\.freeze\(\{([^}]*)\}/);
+  const named = Object.fromEntries([...shell[1].matchAll(/(\w+): '([^']+)'/g)].map(([, key, name]) => [key, name]));
+  assert.deepEqual({ ...LEGAL_RECEIPT_COMMANDS }, named);
+  const host = read("crates/rightkit-tauri-shell/src/host/legal.rs");
+  for (const name of Object.values(named)) assert.match(host, new RegExp(`pub async fn ${name}\\(`));
 });
