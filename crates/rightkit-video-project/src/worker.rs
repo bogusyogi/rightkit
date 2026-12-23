@@ -189,13 +189,11 @@ pub fn run_ffmpeg(
 #[cfg(test)]
 mod tests {
     // Every worker test drives a shell-script stand-in for ffmpeg.
-    #![cfg(unix)]
-    use super::*;
-    use std::path::PathBuf;
-
+    #[cfg(unix)]
     mod unix {
-        use super::*;
+        use super::super::*;
         use std::os::unix::fs::PermissionsExt;
+        use std::path::PathBuf;
 
         /// A shell-script stand-in for ffmpeg so the worker is testable without ffmpeg.
         fn fake(body: &str) -> (tempfile::TempDir, PathBuf) {
