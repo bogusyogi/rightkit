@@ -267,3 +267,20 @@ pub fn take_print_preview(
         .and_then(|value| serde_json::from_value(value).ok())
         .ok_or_else(|| "Print preview payload is unavailable".to_string())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn print_ui_defaults_to_the_in_app_preview_and_parses_kebab_case() {
+        assert_eq!(PrintUi::default(), PrintUi::Browser);
+        let ui: PrintUi = serde_json::from_str("\"system\"").unwrap();
+        assert_eq!(ui, PrintUi::System);
+        let ui: PrintUi = serde_json::from_str("\"browser\"").unwrap();
+        assert_eq!(ui, PrintUi::Browser);
+        assert!(serde_json::from_str::<PrintUi>("\"pdf\"").is_err());
+        let none: Option<PrintUi> = serde_json::from_str("null").unwrap();
+        assert_eq!(none.unwrap_or_default(), PrintUi::Browser);
+    }
+}

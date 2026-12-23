@@ -601,3 +601,69 @@ pub fn serve_site_request<F>(
         respond(response);
     });
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    /// `serve_site_request` answers through a callback that may run on a worker thread. The channel
+    /// makes each request synchronous for the test and proves it answered exactly once.
+    fn site_sync(broker: &PathBroker, request: &Request<Vec<u8>>) -> Response<Vec<u8>> {
+        let (tx, rx) = mpsc::channel();
+        serve_site_request(broker, &SitePolicy::default(), request, move |response| {
+            let _ = tx.send(response);
+        });
+        rx.recv_timeout(Duration::from_secs(5))
+            .expect("serve_site_request responds exactly once")
+    }
+
+    fn site_get(token: &str, rel: &str) -> Request<Vec<u8>> {
+        Request::builder()
+            .uri(format!("viewright-site://localhost/{token}/{rel}"))
+            .body(Vec::new())
+            .unwrap()
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn rejects_symlink_pointing_outside_root() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("site");
+        std::fs::create_dir_all(&root).unwrap();
+        let outside = dir.path().join("outside.png");
+        std::fs::write(&outside, b"x").unwrap();
+        std::os::unix::fs::symlink(&outside, root.join("link.png")).unwrap();
+
+        let err = resolve_in_root(&root, "link.png", &SitePolicy::default()).unwrap_err();
+        assert_eq!(err.code(), "broker_denied", "unexpected error: {err}");
+
+        // Through the scheme the same escape is a policy refusal, not a 404.
+        let broker = PathBroker::default();
+        let token = broker.grant_site_root(&root).unwrap();
+        assert_eq!(
+            site_sync(&broker, &site_get(&token, "link.png")).status(),
+            StatusCode::FORBIDDEN
+        );
+    }
+
+    #[test]
+    fn revoked_root_stops_serving_immediately() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("a.png"), b"x").unwrap();
+        let broker = PathBroker::default();
+        let token = broker.grant_site_root(dir.path()).unwrap();
+        assert_eq!(
+            site_sync(&broker, &site_get(&token, "a.png")).status(),
+            StatusCode::OK
+        );
+
+        broker.revoke_site_root(&token).unwrap();
+
+        assert_eq!(
+            site_sync(&broker, &site_get(&token, "a.png")).status(),
+            StatusCode::FORBIDDEN
+        );
+    }
+}

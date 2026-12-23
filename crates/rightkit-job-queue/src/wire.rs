@@ -14,3 +14,14 @@ pub const MAX_FRAME_LIMIT: usize = 256 * 1024 * 1024;
 pub fn finite_frame_limit(limit: usize) -> usize {
     limit.min(MAX_FRAME_LIMIT)
 }
+
+#[cfg(all(test, feature = "protocol"))]
+mod wire_constant_tests {
+    use super::*;
+
+    #[test]
+    fn wire_constants_are_pinned() {
+        assert_eq!(CONTRACT_VERSION, 1);
+        assert_eq!(DEFAULT_FRAME_LIMIT, 16 * 1024 * 1024);
+    }
+}

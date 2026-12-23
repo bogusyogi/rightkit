@@ -167,3 +167,34 @@ impl Editor {
         self.text.iter().collect()
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn editor(text: &str, wrap: usize) -> Editor {
+        Editor::new(text.chars().collect(), 64, wrap)
+    }
+
+    #[test]
+    fn wraps_at_a_space_and_at_newlines() {
+        assert_eq!(
+            editor("abc def\ng", 5).rows(),
+            vec![(0, 4, false), (4, 7, true), (8, 9, true)]
+        );
+    }
+
+    #[test]
+    fn a_word_goes_back_with_its_trailing_space() {
+        let mut held = editor("one two ", 80);
+        assert!(held.backspace(true));
+        assert_eq!(held.contents(), "one ");
+    }
+
+    #[test]
+    fn insert_stops_at_the_limit_and_drops_controls() {
+        let mut held = Editor::new(Vec::new(), 3, 80);
+        assert!(held.insert("a\u{7}bcd"));
+        assert_eq!(held.contents(), "abc");
+    }
+}

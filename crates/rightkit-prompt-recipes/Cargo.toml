@@ -7,7 +7,7 @@ description = "Prompt contracts and validator, recipe composer, image workflow c
 license = "MIT OR Apache-2.0"
 readme = "README.md"
 repository = "https://github.com/bogusyogi/rightkit"
-include = ["src/**", "data/**", "README.md", "CHANGELOG.md", "LICENSE-MIT", "LICENSE-APACHE"]
+include = ["src/**", "tests/**", "data/**", "README.md", "CHANGELOG.md", "LICENSE-MIT", "LICENSE-APACHE"]
 
 [lib]
 name = "rightkit_prompt_recipes"
@@ -33,3 +33,7 @@ commands = [
     "dep:rightkit-fs",
     "dep:rightkit-logs",
 ]
+
+[dev-dependencies]
+ctor = { version = "1.0" }
+

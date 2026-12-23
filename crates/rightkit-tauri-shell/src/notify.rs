@@ -343,3 +343,65 @@ mod platform {
             .map_err(shell_error)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn req(title: &str, body: &str, sound: bool, name: Option<&str>) -> NotificationRequest {
+        NotificationRequest {
+            title: title.into(),
+            body: body.into(),
+            navigate_path: None,
+            sound_enabled: sound,
+            sound_name: name.map(Into::into),
+            bypass_do_not_disturb: false,
+        }
+    }
+
+    fn plan_for(r: &NotificationRequest) -> NotificationPlan {
+        plan(r, &NotificationState::new(), Instant::now())
+    }
+
+    #[test]
+    fn a_notification_is_silent_when_sound_is_off_or_throttled() {
+        let r = req("t", "b", false, None);
+        assert_eq!(plan_for(&r).sound_name, None);
+        let r = req("t", "b", true, None);
+        let state = NotificationState::new();
+        let now = Instant::now();
+        assert_eq!(
+            plan(&r, &state, now).sound_name.as_deref(),
+            Some(DEFAULT_SOUND)
+        );
+        // The same key inside the throttle window makes no sound.
+        assert_eq!(plan(&r, &state, now).sound_name, None);
+    }
+
+    #[test]
+    fn app_id_resolution() {
+        assert_eq!(
+            resolve_app_id(Some(" com.example.mail ")),
+            "com.example.mail"
+        );
+        assert_eq!(resolve_app_id(Some("  ")), FALLBACK_APP_ID);
+        assert_eq!(resolve_app_id(None), FALLBACK_APP_ID);
+    }
+
+    #[test]
+    fn empty_title_and_dnd_are_suppressed_before_the_platform() {
+        let s = NotificationState::new();
+        let out = post(&req(" ", "b", false, None), &s, false).unwrap();
+        assert_eq!(out.suppressed, Some("empty-title"));
+        let out = post(&req("t", "b", false, None), &s, true).unwrap();
+        assert_eq!(out.suppressed, Some("dnd"));
+    }
+
+    #[test]
+    fn support_flag_matches_platform() {
+        assert_eq!(
+            status(&NotificationState::new()).supported,
+            cfg!(any(target_os = "macos", windows))
+        );
+    }
+}

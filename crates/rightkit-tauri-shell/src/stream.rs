@@ -415,3 +415,46 @@ where
 fn method_is_head<B>(request: &Request<B>) -> bool {
     request.method() == Method::HEAD
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    fn stream_sync(broker: &PathBroker, request: &Request<Vec<u8>>) -> Response<Vec<u8>> {
+        let (tx, rx) = mpsc::channel();
+        serve(broker, &StreamPolicy::default(), request, move |response| {
+            let _ = tx.send(response);
+        });
+        rx.recv_timeout(Duration::from_secs(5))
+            .expect("serve responds exactly once")
+    }
+
+    fn fixture(dir: &tempfile::TempDir, name: &str, body: &[u8]) -> PathBuf {
+        let path = dir.path().join(name);
+        std::fs::write(&path, body).unwrap();
+        path
+    }
+
+    #[test]
+    fn revoked_token_is_denied_even_if_path_reopens() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = fixture(&dir, "revoked.pdf", b"0123456789");
+        let broker = PathBroker::default();
+        let granted = broker.grant_file(&path).unwrap();
+        let id = broker.grant_stream(&granted).unwrap();
+
+        broker.revoke_path(&granted).unwrap();
+        broker.grant_file(&path).unwrap();
+
+        let request = Request::builder()
+            .uri(format!("viewright-stream://localhost/{id}"))
+            .body(Vec::new())
+            .unwrap();
+        let response = stream_sync(&broker, &request);
+
+        assert_eq!(response.status(), StatusCode::FORBIDDEN);
+        assert!(response.body().is_empty());
+    }
+}

@@ -231,3 +231,80 @@ impl Drop for Monitor {
         let _ = self.stderr.finish_within(STOP_TIMEOUT);
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn frame(sequence: u64, kind: &str) -> Frame {
+        let focus = kind == "focus";
+        Frame {
+            version: 1,
+            sequence,
+            kind: kind.into(),
+            pid: focus.then_some(42),
+            name: focus.then(|| "Fixture".into()),
+            executable: focus.then(|| "/fixture/app".into()),
+        }
+    }
+    #[test]
+    fn protocol_preserves_transient_order_and_requires_snapshot_before_ready() {
+        let mut protocol = Protocol::default();
+        assert!(!protocol.accept(&frame(0, "ready")));
+        let mut protocol = Protocol::default();
+        for (seq, kind) in ["focus", "ready", "focus", "focus", "stopped"]
+            .iter()
+            .enumerate()
+        {
+            assert!(protocol.accept(&frame(seq as u64, kind)));
+        }
+        assert!(!protocol.accept(&frame(5, "focus")));
+        assert!(protocol.stopped);
+    }
+    #[test]
+    fn protocol_rejects_gaps_versions_missing_identity_and_early_stop() {
+        for bad in [frame(1, "focus"), frame(0, "stopped"), frame(0, "invalid")] {
+            assert!(!Protocol::default().accept(&bad));
+        }
+        let mut bad = frame(0, "focus");
+        bad.version = 2;
+        assert!(!Protocol::default().accept(&bad));
+        bad.version = 1;
+        bad.executable = None;
+        assert!(!Protocol::default().accept(&bad));
+    }
+    #[test]
+    fn startup_history_can_be_reconciled_after_executable_registration() {
+        let event = frame(0, "focus");
+        assert!(!owned_frame(&event, &[], None));
+        assert!(owned_frame(&event, &[], Some("/fixture/app")));
+        assert!(owned_frame(&event, &[42], None));
+        assert!(!owned_frame(&event, &[], Some("/fixture/ap")));
+    }
+    #[test]
+    fn immediate_stop_requires_a_post_ready_snapshot() {
+        let mut protocol = Protocol::default();
+        assert!(protocol.accept(&frame(0, "focus")));
+        assert!(protocol.accept(&frame(1, "ready")));
+        assert!(!protocol.accept(&frame(2, "stopped")));
+        let mut protocol = Protocol::default();
+        for (sequence, kind) in ["focus", "ready", "focus", "stopped"].iter().enumerate() {
+            assert!(protocol.accept(&frame(sequence as u64, kind)));
+        }
+        assert!(protocol.stopped);
+    }
+    #[test]
+    fn eof_without_stopped_never_establishes_coverage() {
+        for kinds in [
+            vec![],
+            vec!["focus"],
+            vec!["focus", "ready"],
+            vec!["focus", "ready", "focus"],
+        ] {
+            let mut protocol = Protocol::default();
+            for (sequence, kind) in kinds.iter().enumerate() {
+                assert!(protocol.accept(&frame(sequence as u64, kind)));
+            }
+            assert!(!protocol.stopped);
+        }
+    }
+}

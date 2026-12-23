@@ -1787,3 +1787,389 @@ pub fn build_engine(
             ))
         })
 }
+
+#[cfg(test)]
+mod command_shape_tests {
+    use super::*;
+
+    #[test]
+    fn jobs_contract_is_the_default_frame() {
+        let f = command_frame("scan", json!({"a": 1}), false);
+        assert_eq!(
+            f,
+            json!({"type":"request","method":"scan","params":{"a":1}})
+        );
+        let ok = json!({"type":"response","id":1,"ok":true,"result":{"n":2}});
+        assert_eq!(command_outcome(&ok, false).unwrap(), json!({"n":2}));
+        let bad =
+            json!({"type":"response","id":1,"ok":false,"error":{"code":"nope","message":"m"}});
+        assert_eq!(command_outcome(&bad, false).unwrap_err().0, "nope: m");
+        // A response with no `ok` is not success.
+        assert!(command_outcome(&json!({"type":"response","id":1}), false).is_err());
+    }
+
+    #[test]
+    fn legacy_status_frames_keep_the_old_shape() {
+        let f = command_frame("scan", json!({"a": 1}), true);
+        assert_eq!(
+            f,
+            json!({"type":"request","method":{"method":"command","params":{"name":"scan","input":{"a":1}}}})
+        );
+        let ok = json!({"type":"response","id":1,"status":"ok","result":{"n":2}});
+        assert_eq!(command_outcome(&ok, true).unwrap(), json!({"n":2}));
+        let bad =
+            json!({"type":"response","id":1,"status":"err","error":{"code":"c","message":"m"}});
+        assert_eq!(command_outcome(&bad, true).unwrap_err().0, "c: m");
+    }
+}
+
+#[cfg(test)]
+mod frame_shape_tests {
+    use super::*;
+    use std::sync::mpsc::Sender;
+
+    /// Bytes the sidecar wrote to its stdin, shared with the test.
+    #[derive(Clone, Default)]
+    struct Wire(Arc<Mutex<Vec<u8>>>);
+
+    impl Write for Wire {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(buf);
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    impl Wire {
+        fn sent(&self) -> Vec<Value> {
+            let bytes = self.0.lock().unwrap().clone();
+            String::from_utf8(bytes)
+                .unwrap()
+                .lines()
+                .map(|l| serde_json::from_str(l).unwrap())
+                .collect()
+        }
+    }
+
+    /// An in-memory sidecar. `frames` are the engine's output in order: the hello first, then
+    /// any answers. The returned sender keeps the reader open, so silence is a timeout, not a
+    /// closed stream.
+    fn sidecar(frames: Vec<Value>) -> (Sidecar, Wire, Sender<Value>) {
+        let (tx, rx) = channel();
+        for f in frames {
+            tx.send(f).unwrap();
+        }
+        let wire = Wire::default();
+        let s = Sidecar {
+            child: None,
+            stdin: Some(Box::new(wire.clone())),
+            rx,
+            seq: 0,
+            hello: Value::Null,
+            pid: 0,
+            stderr: Arc::new(Mutex::new(StderrBuf::new(DEFAULT_STDERR_LIMIT))),
+            events: vec![],
+            events_dropped: 0,
+            event_limit: DEFAULT_EVENT_LIMIT,
+            watch: None,
+            legacy_status_frames: false,
+            detected_legacy: None,
+            frame_shape: None,
+            tracker: Tracker::new(),
+            spill: None,
+        }
+        .finish_start()
+        .unwrap();
+        (s, wire, tx)
+    }
+
+    fn legacy_hello() -> Value {
+        json!({"type": "hello", "rpc_version": 1, "build": "0.1.0", "pid": 7})
+    }
+    fn jobs_hello() -> Value {
+        json!({"type": "hello", "engine": "demo", "version": "1.0.0", "contract_version": 1})
+    }
+    /// A hello that names neither field.
+    fn bare_hello() -> Value {
+        json!({"type": "hello", "engine": "demo"})
+    }
+    fn legacy_ok(id: u64) -> Value {
+        json!({"type": "response", "status": "ok", "id": id, "result": {"n": 2}})
+    }
+    fn jobs_ok(id: u64) -> Value {
+        json!({"type": "response", "id": id, "ok": true, "result": {"n": 2}})
+    }
+    fn input() -> Value {
+        json!({"a": 1})
+    }
+    fn legacy_frame(id: u64) -> Value {
+        json!({"type": "request", "id": id,
+               "method": {"method": "command", "params": {"name": "scan", "input": {"a": 1}}}})
+    }
+    fn jobs_frame(id: u64) -> Value {
+        json!({"type": "request", "id": id, "method": "scan", "params": {"a": 1}})
+    }
+    const WAIT: Duration = Duration::from_secs(5);
+    const SILENT: Duration = Duration::from_millis(50);
+
+    #[test]
+    fn detection_reads_the_hello_fields() {
+        assert_eq!(detect_legacy_frames(&legacy_hello()), Some(true));
+        assert_eq!(detect_legacy_frames(&jobs_hello()), Some(false));
+        assert_eq!(detect_legacy_frames(&bare_hello()), None);
+    }
+
+    #[test]
+    fn legacy_hello_selects_legacy_frames_without_a_flag() {
+        let (mut s, wire, _tx) = sidecar(vec![legacy_hello(), legacy_ok(1)]);
+        assert_eq!(s.command("scan", input(), WAIT).unwrap(), json!({"n": 2}));
+        assert_eq!(wire.sent(), vec![legacy_frame(1)]);
+    }
+
+    #[test]
+    fn jobs_hello_selects_contract_frames() {
+        let (mut s, wire, _tx) = sidecar(vec![jobs_hello(), jobs_ok(1)]);
+        assert_eq!(s.command("scan", input(), WAIT).unwrap(), json!({"n": 2}));
+        assert_eq!(wire.sent(), vec![jobs_frame(1)]);
+    }
+
+    #[test]
+    fn per_command_flag_beats_a_jobs_hello_both_ways() {
+        let (mut s, wire, _tx) = sidecar(vec![jobs_hello(), legacy_ok(1), jobs_ok(2)]);
+        s.command_with("scan", input(), WAIT, Some(true)).unwrap();
+        s.command_with("scan", input(), WAIT, Some(false)).unwrap();
+        assert_eq!(wire.sent(), vec![legacy_frame(1), jobs_frame(2)]);
+    }
+
+    #[test]
+    fn per_command_flag_beats_a_legacy_hello() {
+        let (mut s, wire, _tx) = sidecar(vec![legacy_hello(), jobs_ok(1)]);
+        s.command_with("scan", input(), WAIT, Some(false)).unwrap();
+        assert_eq!(wire.sent(), vec![jobs_frame(1)]);
+    }
+
+    #[test]
+    fn sidecar_field_and_pin_beat_the_hello() {
+        let (mut s, wire, _tx) = sidecar(vec![jobs_hello(), legacy_ok(1), jobs_ok(2)]);
+        s.legacy_status_frames = true;
+        s.command("scan", input(), WAIT).unwrap();
+        s.set_frame_shape(Some(false));
+        s.command("scan", input(), WAIT).unwrap();
+        assert_eq!(wire.sent(), vec![legacy_frame(1), jobs_frame(2)]);
+    }
+
+    #[test]
+    fn sidecar_pin_beats_a_legacy_hello() {
+        let (mut s, wire, _tx) = sidecar(vec![legacy_hello(), jobs_ok(1)]);
+        s.set_frame_shape(Some(false));
+        s.command("scan", input(), WAIT).unwrap();
+        assert_eq!(wire.sent(), vec![jobs_frame(1)]);
+    }
+
+    #[test]
+    fn ambiguous_hello_and_silence_names_the_shape_and_the_switch() {
+        let (mut s, wire, _tx) = sidecar(vec![bare_hello()]);
+        let e = s.command("scan", input(), SILENT).unwrap_err().0;
+        assert!(
+            e.contains("did not answer the frame shape that was sent"),
+            "{e}"
+        );
+        assert!(e.contains("{type:\"request\", id, method, params}"), "{e}");
+        assert!(e.contains("legacy_status_frames"), "{e}");
+        assert!(e.contains("`scan`"), "{e}");
+        assert_eq!(wire.sent(), vec![jobs_frame(1)]);
+    }
+
+    #[test]
+    fn ambiguous_hello_with_a_frame_for_the_id_keeps_the_plain_timeout() {
+        let event = json!({"type": "event", "id": 1, "event": "progress"});
+        let (mut s, _wire, _tx) = sidecar(vec![bare_hello(), event]);
+        let e = s.command("scan", input(), SILENT).unwrap_err().0;
+        assert!(e.starts_with("sidecar timeout"), "{e}");
+        assert!(!e.contains("did not answer"), "{e}");
+    }
+
+    #[test]
+    fn explicit_shape_and_silence_keep_the_plain_timeout() {
+        let (mut s, _wire, _tx) = sidecar(vec![bare_hello()]);
+        let e = s
+            .command_with("scan", input(), SILENT, Some(false))
+            .unwrap_err()
+            .0;
+        assert!(e.starts_with("sidecar timeout"), "{e}");
+        assert!(!e.contains("did not answer"), "{e}");
+    }
+
+    /// `count` event frames; none answers request 1.
+    fn events(count: usize) -> Vec<Value> {
+        (0..count)
+            .map(|n| json!({"type": "event", "id": 0, "n": n}))
+            .collect()
+    }
+
+    #[test]
+    fn a_full_ring_keeps_the_newest_events_and_the_waiter_still_gets_its_answer() {
+        let mut frames = vec![bare_hello()];
+        frames.extend(events(10_000));
+        frames.push(jobs_ok(1));
+        let (mut s, _wire, _tx) = sidecar(frames);
+        let result = s.command("scan", input(), WAIT).unwrap();
+        assert_eq!(result, json!({"n": 2}));
+        let status = s.status();
+        // Every event is either held or counted as dropped.
+        assert_eq!(s.events.len() as u64 + status.events_dropped, 10_000);
+        assert!(
+            (DEFAULT_EVENT_LIMIT..2 * DEFAULT_EVENT_LIMIT).contains(&s.events.len()),
+            "held {}",
+            s.events.len()
+        );
+        assert_eq!(s.events.last().unwrap()["n"], json!(9_999));
+        assert_eq!(status.events_buffered, s.events.len());
+    }
+
+    #[test]
+    fn the_event_limit_is_configurable_and_trims_at_once() {
+        let mut frames = vec![bare_hello()];
+        frames.extend(events(50));
+        let (mut s, _wire, _tx) = sidecar(frames);
+        assert!(s.command("scan", input(), SILENT).is_err());
+        assert_eq!(s.events.len(), 50);
+        s.set_event_limit(5);
+        assert_eq!(s.events.len(), 5);
+        assert_eq!(s.events[0]["n"], json!(45));
+        assert_eq!(s.status().events_dropped, 45);
+    }
+
+    #[test]
+    fn an_answer_seen_before_the_ring_trimmed_it_is_still_reported_as_answered() {
+        let early = json!({"type": "event", "id": 1, "event": "progress"});
+        let mut frames = vec![bare_hello(), early];
+        frames.extend(events(3 * DEFAULT_EVENT_LIMIT));
+        let (mut s, _wire, _tx) = sidecar(frames);
+        let brief = Duration::from_millis(500);
+        let e = s.command("scan", input(), brief).unwrap_err().0;
+        assert!(e.starts_with("sidecar timeout"), "{e}");
+        assert!(!e.contains("did not answer"), "{e}");
+        assert!(s.status().events_dropped > 0);
+        assert!(s.events.iter().all(|f| f["id"] != json!(1)));
+    }
+
+    #[test]
+    fn stderr_keeps_its_last_bytes_on_a_line_boundary_and_says_what_it_dropped() {
+        let mut buf = StderrBuf::new(21);
+        buf.push(&format!("{}\n{}", "a".repeat(10), "b".repeat(20)));
+        // The cut lands inside the first line; the newline just after it moves the cut past that line.
+        assert_eq!(buf.retained(), "b".repeat(20));
+        assert_eq!(buf.dropped, 11);
+        assert_eq!(buf.bytes(), 20);
+        assert!(buf
+            .tail(1500)
+            .starts_with("[11 bytes of earlier stderr dropped]\n"));
+    }
+
+    #[test]
+    fn stderr_stays_within_its_limit_however_much_is_written() {
+        const LIMIT: usize = 4096;
+        let mut buf = StderrBuf::new(LIMIT);
+        let mut written = 0u64;
+        for n in 0..20_000 {
+            let line = format!("progress {n:08}\n");
+            written += line.len() as u64;
+            buf.push(&line);
+            assert!(buf.bytes() <= LIMIT);
+            assert!(buf.text.len() < 2 * LIMIT, "dead prefix was not compacted");
+        }
+        assert_eq!(buf.dropped + buf.bytes() as u64, written);
+        assert!(buf.retained().starts_with("progress "));
+        assert!(buf.retained().ends_with("progress 00019999\n"));
+    }
+
+    #[test]
+    fn stderr_cuts_never_split_a_character() {
+        let mut buf = StderrBuf::new(7);
+        buf.push(&"é".repeat(40));
+        assert!(buf.retained().chars().all(|c| c == 'é'));
+        assert!(buf.bytes() <= 7);
+    }
+}
+
+#[cfg(test)]
+mod session_tests {
+    use super::*;
+
+    #[test]
+    fn compare_parity_reads_body_class_and_exit_code() {
+        let result = |code: i32, json: Value| CliResult {
+            code: Some(code),
+            json,
+            stdout: String::new(),
+            stderr: String::new(),
+            events: vec![],
+            timed_out: false,
+        };
+        let ok = result(0, json!({"a": 1}));
+        assert!(compare_parity(&ok, &ok.clone(), "derived").is_empty());
+        let other = result(0, json!({"a": 2}));
+        assert_eq!(compare_parity(&ok, &other, "derived").len(), 1);
+        let bad = result(1, json!({"error": {"code": "x", "message": "m"}}));
+        let bad_other_text = result(1, json!({"error": {"code": "x", "message": "other"}}));
+        assert!(
+            compare_parity(&bad, &bad_other_text, "derived").is_empty(),
+            "class is the code, not the text"
+        );
+        let mixed = compare_parity(&ok, &bad, "derived");
+        assert!(mixed[0].starts_with("outcome differs"), "{mixed:?}");
+        // The exit code only counts when the protocol carried it.
+        let exit2 = result(2, json!({"a": 1}));
+        assert!(compare_parity(&ok, &exit2, "derived").is_empty());
+        assert_eq!(compare_parity(&ok, &exit2, "protocol").len(), 1);
+    }
+
+    #[test]
+    fn env_sets_ignore_order_and_a_later_value_wins() {
+        let a = vec![
+            ("B".to_string(), "2".to_string()),
+            ("A".to_string(), "1".to_string()),
+        ];
+        let b = vec![
+            ("A".to_string(), "0".to_string()),
+            ("A".to_string(), "1".to_string()),
+            ("B".to_string(), "2".to_string()),
+        ];
+        assert_eq!(env_set_id(&a), env_set_id(&b));
+        assert_ne!(
+            env_set_id(&a),
+            env_set_id(&[("A".to_string(), "1".to_string())])
+        );
+        assert_eq!(env_set_id(&[]), "");
+    }
+
+    #[test]
+    fn cold_reasons_are_the_closed_set_of_c3a() {
+        for r in [
+            "startup",
+            "restart",
+            "recovery",
+            "role-change",
+            "store-lock",
+            "cli-entry",
+            "non-method",
+        ] {
+            assert_eq!(parse_cold_reason(r).unwrap(), r);
+        }
+        let e = parse_cold_reason("because").unwrap_err().0;
+        assert!(e.contains("store-lock") && e.contains("cli-entry"), "{e}");
+    }
+
+    #[test]
+    fn scenario_sidecars_are_counted_and_each_is_its_own_declaration() {
+        let mut s = EngineSession::new(None);
+        s.note_scenario_sidecar();
+        s.note_scenario_sidecar();
+        let st = s.starts();
+        assert_eq!((st.total(), st.allowed()), (2, 2));
+        assert_eq!(st.violation(), None);
+    }
+}

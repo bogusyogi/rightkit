@@ -207,3 +207,68 @@ mod secret_tests {
         assert_eq!(SecretClipboard::default().clear(), Ok(false));
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn named() -> Board {
+        Board::Named("rightkit-shell-test-unit".into())
+    }
+
+    #[test]
+    fn system_pasteboard_names_are_refused() {
+        for name in [
+            "Apple CFPasteboard general",
+            "Apple CFPasteboard find",
+            "Apple CFPasteboard drag",
+            "apple cfpasteboard general",
+            "  Apple CFPasteboard general",
+            "",
+            "   ",
+        ] {
+            assert!(named_board_refusal(name).is_some(), "{name:?}");
+        }
+        assert!(named_board_refusal("rightkit-shell-test-1-0").is_none());
+        assert!(named_board_refusal("viewright-paste-test").is_none());
+    }
+
+    /// The system-board alias is refused by every raw entry point on every platform, before any
+    /// pasteboard is touched (macOS) or because named boards do not exist (elsewhere).
+    #[test]
+    fn the_general_board_alias_is_unreachable_through_a_name() {
+        let alias = Board::Named("Apple CFPasteboard general".into());
+        assert!(read(&alias).is_err());
+        assert!(formats(&alias).is_err());
+        let content = ClipboardContent {
+            text: Some("must never be written".into()),
+            ..ClipboardContent::default()
+        };
+        assert!(write(&alias, &content).is_err());
+        let dir = std::env::temp_dir().join("rightkit-shell-test-alias-unused");
+        assert!(take_item_from_with(
+            &alias,
+            &PathBroker::new(),
+            &dir,
+            ClipboardPolicy::default(),
+            &ClipboardOptions::default(),
+        )
+        .is_err());
+        assert!(!dir.exists());
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    #[test]
+    fn a_named_board_is_rejected_where_there_is_no_private_clipboard() {
+        let dir = std::env::temp_dir().join("rightkit-shell-test-named-unused");
+        let result = take_item_from_with(
+            &named(),
+            &PathBroker::new(),
+            &dir,
+            ClipboardPolicy::default(),
+            &ClipboardOptions::default(),
+        );
+        assert!(result.is_err(), "{result:?}");
+        assert!(!dir.exists());
+    }
+}
