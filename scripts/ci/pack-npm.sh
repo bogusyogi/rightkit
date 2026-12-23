@@ -5,6 +5,7 @@ set -euo pipefail
 package="$1"; out="$2"
 name=$(node -p "require('./$package/package.json').name")
 mkdir -p "$out"
+node scripts/ci/publish-pins.mjs "$name"
 pnpm install --filter rightkit-shared --filter "$name..." --frozen-lockfile --ignore-scripts
 pnpm --filter "$name^..." run --if-present build
 (cd "$package" && pnpm pack --out "$out/package.tgz")
