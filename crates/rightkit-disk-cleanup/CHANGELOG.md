@@ -3,6 +3,7 @@
 ## 0.2.7
 
 - New module `storage_index`, from Prana: one held storage scan (walk, publish, live re-read, save, idle unload, search) with its lock order in one struct; files, labels, settings, events and log come from the host's `Host` and `Config`. `LiveRefresh::start` takes any `FnOnce(&str)` for its failure log. Not compiled.
+- New module `excluded_scan`: `ExcludingProvider`, `mark_excluded` and `scan_metadata`, taken over from the app. Written, not compiled.
 - `folder_index`: `remove_row`, `nearest_indexed`, `first_below`, `same_device` and `child_differences`, from Prana. Not compiled.
 - `folder_growth::BackgroundSaves`, from Prana. Not compiled.
 - New module `live_refresh`, from Prana: follows a scanned folder's change reports for a host that owns the index. Adds `rightkit-file-watch` and `rightkit-wait`. Not compiled.

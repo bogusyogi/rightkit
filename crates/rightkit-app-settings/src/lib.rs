@@ -31,9 +31,9 @@ pub use handle::{
     REVISION_CONFLICT_PREFIX,
 };
 pub use hub_commands::{
-    close_matches, edit_distance, has_duplicate_keys, parse_hub_command, parse_value_like,
-    same_value, show_value, wait_for_setting, wake_owner, CommandArg, CommandFolder, CommandLimits,
-    HubCommand, SendError,
+    close_matches, command_stamp_is_fresh, edit_distance, has_duplicate_keys, is_command_stamp,
+    parse_hub_command, parse_value_like, same_value, show_value, wait_for_setting, wake_owner,
+    CommandArg, CommandFolder, CommandLimits, HubCommand, PendingCommand, SendError,
 };
 pub use manifest::{Kind, Manifest, ManifestError, Mismatch, Setting, Target};
 pub use options::{

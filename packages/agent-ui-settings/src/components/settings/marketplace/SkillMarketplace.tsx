@@ -7,7 +7,7 @@ import {
   type CommunitySkillResult,
   type RegistryHealthProjection,
 } from "@rightkit/agent-ui-core/lib/daemon/marketplaces";
-import { type SkillMarketplaceScope, installCount, hasInstalledSkill } from "./skillInstall.js";
+import { type SkillMarketplaceScope, installCount, skillRowState } from "./skillInstall.js";
 import { useSkillMarketplaceSearch } from "./useSkillMarketplaceSearch.js";
 export { type SkillMarketplaceScope } from "./skillInstall.js";
 
@@ -96,9 +96,7 @@ export default function SkillMarketplace({
           <div className="w-[280px] shrink-0 space-y-2 overflow-y-auto pr-1">
             <div className="px-1 text-[11px] text-text-3">{query.trim().length >= 2 ? `${results.length} results` : "Popular skills"}</div>
             {displayResults.map((skill) => {
-              const installed = hasInstalledSkill(installedSlugs, skill.skillId);
-              const valid = toMarketplaceSkillSlug(skill.skillId) !== null;
-              const pending = operationLoading === skill.id;
+              const { installed, valid, pending } = skillRowState(skill, installedSlugs, operationLoading);
               return (
                 <article key={skill.id} className={`rounded-lg border px-3 py-2 ${selectedSkill?.id === skill.id ? "border-accent/50 bg-accent/5" : "border-line bg-panel hover:bg-panel-2"}`}>
                   <div className="flex items-start gap-2">

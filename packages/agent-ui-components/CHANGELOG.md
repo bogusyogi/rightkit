@@ -2,6 +2,8 @@
 
 ## 0.1.3
 
+- The skill list, governance, draft review and detail panels take more derivations from `@rightkit/agent-ui-settings`; `SkillEffectsText` is now `skillEffectsText` there.
+
 - The skills panels and diagnostics readiness take their derivations from `@rightkit/agent-ui-settings`.
 
 - New entry point `hooks/useSkillsRuntime`. It also returns `runSelectedSkillProposalBenchmark`, which has the engine run the proposal benchmark.

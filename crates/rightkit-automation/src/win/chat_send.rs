@@ -34,6 +34,11 @@ pub enum SendOutcome {
     Unknown(String),
 }
 
+/// The `NotSent` reason when the composer holds text the owner has not sent.
+pub(crate) const HOLDS_DRAFT: &str = "the chat's composer already holds a draft";
+/// The `NotSent` reason when the owner came back before anything was written.
+pub(crate) const OWNER_STARTED: &str = "you started using this computer";
+
 struct Button {
     element: String,
     name: String,
@@ -289,10 +294,10 @@ pub fn send_message(
         return not_sent(format!("{label}'s composer could not be read"));
     };
     if !current.trim().is_empty() {
-        return not_sent("the chat's composer already holds a draft".to_string());
+        return not_sent(HOLDS_DRAFT.to_string());
     }
     if !may_type() {
-        return not_sent("you started using this computer".to_string());
+        return not_sent(OWNER_STARTED.to_string());
     }
     if let Err(why) = set(auto, &composer, text) {
         return not_sent(format!(

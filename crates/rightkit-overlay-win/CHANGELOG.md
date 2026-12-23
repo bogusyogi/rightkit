@@ -2,6 +2,7 @@
 
 ## 0.1.9
 
+- New module `takeover_request` (portable), moved from a host: reads the engine's takeover request and settles the lit rectangle. Adds `serde_json`. Not compiled.
 - New module `splash_card` (moved from HeardRight, bogusyogi/heardright#349): `CardState`, the `SplashModel` of a stalled-aware card (loader, stall flag, status note, hover, wallpaper), `run_note` for a background action and `WallpaperOnce`. The app gives its buttons, image type, clock, button rectangles, stages and labels (`SplashCard`). Additive.
 - New module `takeover_layout` (portable): `Px`, the four shades around a lit hole and the card's place beside it. Moved from Pulse's `windows/src/spot_takeover.rs`. Not compiled.
 

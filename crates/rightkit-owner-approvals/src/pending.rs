@@ -145,6 +145,17 @@ pub fn asks_of(reply: &Value) -> Vec<Ask> {
         .unwrap_or_default()
 }
 
+/// The first line of `text`, cut at a word near `limit` characters with an ellipsis.
+pub fn clip_line(text: &str, limit: usize) -> String {
+    let line = text.lines().next().unwrap_or_default().trim();
+    if line.chars().count() <= limit {
+        return line.to_string();
+    }
+    let cut: String = line.chars().take(limit).collect();
+    let words = cut.rsplit_once(' ').map_or(cut.as_str(), |(head, _)| head);
+    format!("{words}…")
+}
+
 fn text(row: &Value, key: &str) -> Option<String> {
     row.get(key).and_then(Value::as_str).map(str::to_string)
 }

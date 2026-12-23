@@ -668,6 +668,29 @@ pub fn list_apps_streaming(on_app: &(dyn Fn(&AppEntry) + Sync)) -> Vec<AppEntry>
     apps
 }
 
+/// The path of the one installed app with this bundle identifier.
+pub fn path_of_bundle_id(target: &str) -> Result<String, String> {
+    only_path(&list_apps(), target)
+}
+
+fn only_path(apps: &[AppEntry], target: &str) -> Result<String, String> {
+    let matches: Vec<_> = apps
+        .iter()
+        .filter(|a| a.bundle_id.as_deref() == Some(target))
+        .collect();
+    match matches.as_slice() {
+        [one] => Ok(one.path.clone()),
+        [] => Err(format!("no installed app has bundle id {target}")),
+        many => Err(format!(
+            "ambiguous bundle id {target}; pass one of these paths: {}",
+            many.iter()
+                .map(|a| a.path.as_str())
+                .collect::<Vec<_>>()
+                .join(", ")
+        )),
+    }
+}
+
 /// Every app in the application folders, largest first.
 pub fn list_apps() -> Vec<AppEntry> {
     list_apps_streaming(&|_: &AppEntry| {})

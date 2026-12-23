@@ -2,6 +2,7 @@
 
 ## 0.3.0
 
+- `apps_windows::find_installed` and `app_manager::path_of_bundle_id` (naming one installed app), taken over from the app. Not compiled.
 - New module `apps_windows::native`, from Prana: `WinRegistry` and `read_installed_native`, the inventory read through `winreg`. Not compiled.
 - New module `app_pick`, from Prana: the system app chooser and app identity (bundle id, program or shortcut target). The host passes its name and prompt. Not compiled.
 - New module `permissions`, from Prana: Full Disk Access state, grants left by removed apps and their reset (macOS), and the Windows notification and startup status. The host passes its home folder, bundle identifier and app path fragment. Not compiled.

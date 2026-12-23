@@ -17,9 +17,13 @@
 pub mod admin_sig;
 pub mod approval_sig;
 pub mod audit;
+#[cfg(unix)]
+pub mod key_file_write;
 pub mod pending;
+pub mod pending_queue;
 pub mod phone_challenge;
 pub mod protected_guard;
+pub mod unlock;
 #[cfg(windows)]
 pub mod windows_hello;
 

@@ -16,6 +16,7 @@ pub mod compression;
 pub mod duplicates;
 #[cfg(windows)]
 pub mod eject_windows;
+pub mod excluded_scan;
 pub mod folder_growth;
 pub mod folder_index;
 pub mod history;

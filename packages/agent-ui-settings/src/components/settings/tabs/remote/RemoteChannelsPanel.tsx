@@ -1,3 +1,4 @@
+import { gatewayChannelReadiness } from "./channelRules.js";
 import { OfflinePanel } from "../shared.js";
 import { diagnosticsStatusClass } from "./RemoteStatusCard.js";
 import type { RemoteChannelsSnapshot } from "@rightkit/agent-ui-core/lib/types";
@@ -7,12 +8,7 @@ function RemoteGatewayChannelRow({
 }: {
   channel: RemoteChannelsSnapshot["channels"][number];
 }) {
-  const stateStatus =
-    channel.status.state === "ready"
-      ? "pass"
-      : channel.status.state === "notConfigured" || channel.status.state === "blocked"
-        ? "block"
-        : "warn";
+  const stateStatus = gatewayChannelReadiness(channel.status.state);
   return (
     <article className="grid grid-cols-[minmax(0,1fr)_minmax(170px,0.45fr)] gap-3 px-4 py-3">
       <div className="min-w-0">

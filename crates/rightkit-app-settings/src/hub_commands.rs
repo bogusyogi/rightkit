@@ -63,6 +63,66 @@ impl CommandFolder {
         Ok(stamp.to_string())
     }
 
+    /// The owner's side: up to `max` waiting command files in name order, which is send order
+    /// for files named by [`CommandFolder::send`].
+    pub fn pending(&self, max: usize) -> Vec<PendingCommand> {
+        let Ok(entries) = std::fs::read_dir(&self.dir) else {
+            return Vec::new();
+        };
+        let mut files: Vec<PathBuf> = entries
+            .flatten()
+            .map(|entry| entry.path())
+            .filter(|path| path.extension().is_some_and(|ext| ext == "json"))
+            .collect();
+        files.sort();
+        files.truncate(max);
+        files
+            .into_iter()
+            .map(|path| PendingCommand {
+                stem: path
+                    .file_stem()
+                    .map(|s| s.to_string_lossy().into_owned())
+                    .unwrap_or_default(),
+                path,
+            })
+            .collect()
+    }
+
+    /// Writes `results/<stem>.json` whole, first removing results older than `kept`. A removal
+    /// that fails is passed to `removal_failed` and does not stop the write.
+    pub fn answer(
+        &self,
+        stem: &str,
+        answer: &Value,
+        kept: Duration,
+        mut removal_failed: impl FnMut(std::io::Error),
+    ) -> bool {
+        let folder = self.dir.join("results");
+        if std::fs::create_dir_all(&folder).is_err() {
+            return false;
+        }
+        if let Ok(entries) = std::fs::read_dir(&folder) {
+            for entry in entries.flatten() {
+                let old = entry
+                    .metadata()
+                    .and_then(|m| m.modified())
+                    .ok()
+                    .and_then(|at| at.elapsed().ok())
+                    .is_some_and(|age| age > kept);
+                if old {
+                    if let Err(error) = std::fs::remove_file(entry.path()) {
+                        removal_failed(error);
+                    }
+                }
+            }
+        }
+        crate::atomic_write(
+            &folder.join(format!("{stem}.json")),
+            answer.to_string().as_bytes(),
+        )
+        .is_ok()
+    }
+
     /// Polls `results/<stem>.json` every `poll` for up to `timeout`; returns the owner's `status`
     /// and `reason` once it is written, `None` when the owner gave no typed answer in time.
     pub fn wait_for_result(
@@ -91,6 +151,29 @@ impl CommandFolder {
             std::thread::sleep(poll);
         }
     }
+}
+
+/// A command file the owner has not answered. Remove `path` once the answer is written.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PendingCommand {
+    pub path: PathBuf,
+    pub stem: String,
+}
+
+/// Whether `stem` is a send stamp: 1 to 32 digits.
+pub fn is_command_stamp(stem: &str) -> bool {
+    !stem.is_empty() && stem.len() <= 32 && stem.bytes().all(|b| b.is_ascii_digit())
+}
+
+/// Whether the send stamp `stem` (nanoseconds since the epoch) is within `window` of now, in
+/// either direction.
+pub fn command_stamp_is_fresh(stem: &str, window: Duration) -> bool {
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or_default();
+    stem.parse::<u128>()
+        .is_ok_and(|stamp| now.abs_diff(stamp) <= window.as_nanos())
 }
 
 /// Looks at the published state file at `path` every `poll` for up to `timeout` until
@@ -424,4 +507,41 @@ pub fn has_duplicate_keys(bytes: &[u8]) -> bool {
     }
     let bytes = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(bytes);
     serde_json::from_slice::<Scan>(bytes).is_ok_and(|scan| scan.0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_owner_takes_commands_in_order_and_answers_them() {
+        let dir = std::env::temp_dir().join(format!("command-folder-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("dir");
+        let folder = CommandFolder::new(&dir);
+        for name in ["2.json", "1.json", "ignored.tmp"] {
+            std::fs::write(dir.join(name), b"{}").expect("write");
+        }
+        let pending = folder.pending(8);
+        let stems: Vec<&str> = pending.iter().map(|c| c.stem.as_str()).collect();
+        assert_eq!(stems, ["1", "2"]);
+        assert_eq!(folder.pending(1).len(), 1);
+        let answer = serde_json::json!({ "status": "applied" });
+        assert!(folder.answer("1", &answer, Duration::from_secs(60), |_| {}));
+        assert!(dir.join("results").join("1.json").is_file());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn only_a_recent_digit_stamp_is_fresh() {
+        let minute = Duration::from_secs(60);
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("clock")
+            .as_nanos();
+        assert!(is_command_stamp(&now.to_string()));
+        assert!(!is_command_stamp("12a"));
+        assert!(!is_command_stamp(&"1".repeat(33)));
+        assert!(command_stamp_is_fresh(&now.to_string(), minute));
+        assert!(!command_stamp_is_fresh("1", minute));
+    }
 }

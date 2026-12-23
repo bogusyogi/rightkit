@@ -1,3 +1,4 @@
+import { trainingRunTotals } from "./skillViews.js";
 import type { SkillOptimizationRun } from "@rightkit/agent-ui-core/lib/types";
 import { OfflinePanel } from "../shared.js";
 import { skillTrainingStatusClass } from "./SkillShared.js";
@@ -17,17 +18,11 @@ export default function SkillTrainingRunList({
         <SkillTrainingStat label="Runs" value={runs.length} />
         <SkillTrainingStat
           label="Accepted"
-          value={runs.reduce(
-            (total, run) => total + run.candidates.filter((c) => c.accepted).length,
-            0,
-          )}
+          value={trainingRunTotals(runs).accepted}
         />
         <SkillTrainingStat
           label="Rejected"
-          value={runs.reduce(
-            (total, run) => total + run.candidates.filter((c) => !c.accepted).length,
-            0,
-          )}
+          value={trainingRunTotals(runs).rejected}
         />
       </div>
       <div className="flex min-h-0 flex-col divide-y divide-line overflow-auto">

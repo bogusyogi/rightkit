@@ -31,6 +31,14 @@
       "types": "./dist/components/settings/lsp/lspServers.d.ts",
       "import": "./dist/components/settings/lsp/lspServers.js"
     },
+    "./components/settings/tabs/remote/channelRules": {
+      "types": "./dist/components/settings/tabs/remote/channelRules.d.ts",
+      "import": "./dist/components/settings/tabs/remote/channelRules.js"
+    },
+    "./components/settings/marketplace/useMcpDiscover": {
+      "types": "./dist/components/settings/marketplace/useMcpDiscover.d.ts",
+      "import": "./dist/components/settings/marketplace/useMcpDiscover.js"
+    },
     "./components/settings/marketplace/useSkillMarketplaceSearch": {
       "types": "./dist/components/settings/marketplace/useSkillMarketplaceSearch.d.ts",
       "import": "./dist/components/settings/marketplace/useSkillMarketplaceSearch.js"
