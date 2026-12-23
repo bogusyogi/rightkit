@@ -1,4 +1,5 @@
 mod backoff;
+mod loopback;
 use backoff::gmail_retry_policy;
 // Shared Google authed HTTP client. One place owns the cross-cutting concerns
 // every Google API call needs:
@@ -257,6 +258,8 @@ enum Grant {
     },
     /// A grant held in a caller-supplied store; clones of the client share this holder.
     Stored(Arc<AccessTokens>),
+    /// A stand-in for Gmail on this computer; there is no token to hold or refresh.
+    Loopback(loopback::Loopback),
 }
 
 /// A Google API client. Holds no token in `Debug` output: it has none, and the grant is
@@ -345,6 +348,9 @@ impl Google {
     /// Transient failures (network / 5xx / 429) are retried on `gmail_retry_policy`; an
     /// `invalid_grant` is surfaced as `Auth` (re-consent required).
     async fn access_token(&self) -> Result<String, GoogleError> {
+        if let Grant::Loopback(_) = &self.grant {
+            return Ok(loopback::STAND_IN_TOKEN.to_string());
+        }
         let policy = gmail_retry_policy();
         let mut attempt = 0;
         loop {
@@ -393,6 +399,11 @@ impl Google {
     fn tokens(&self) -> Result<Arc<AccessTokens>, GoogleError> {
         let (client_id, client_secret, refresh_token) = match &self.grant {
             Grant::Stored(held) => return Ok(held.clone()),
+            Grant::Loopback(_) => {
+                return Err(GoogleError::Auth(
+                    "a loopback client has nothing to refresh".to_string(),
+                ))
+            }
             Grant::Refresh {
                 client_id,
                 client_secret,
@@ -569,7 +580,11 @@ impl Google {
         let req = build(access).retry(gmail_retry_policy());
         // Checked again here, at the one network call, for a hold set while the token was minted.
         refuse_held_write(&req)?;
-        let resp = http_client()
+        let (client, req) = match &self.grant {
+            Grant::Loopback(stand_in) => (loopback::client(), stand_in.route(req)?),
+            _ => (http_client(), req),
+        };
+        let resp = client
             .map_err(GoogleError::Transient)?
             .send_any(&req)
             .await
