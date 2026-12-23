@@ -38,13 +38,15 @@ fn record_engine(f: &Fixture, cache_secs: i64) -> EngineEntitlements {
     let config = EngineEntitlementsConfig::new(common::pubkey(), APP, f.dir.path(), || {
         Ok(DEVICE.to_string())
     })
-    .with_token_source(CredentialTokenSource::new(move || match store.get(ACCOUNT) {
-        Ok(Some(secret)) => secret
-            .expose_str()
-            .map(|text| Some(text.to_owned()))
-            .map_err(|_| "the record is not text".to_string()),
-        Ok(None) => Ok(None),
-        Err(_) => Err("the record could not be read".to_string()),
+    .with_token_source(CredentialTokenSource::new(move || {
+        match store.get(ACCOUNT) {
+            Ok(Some(secret)) => secret
+                .expose_str()
+                .map(|text| Some(text.to_owned()))
+                .map_err(|_| "the record is not text".to_string()),
+            Ok(None) => Ok(None),
+            Err(_) => Err("the record could not be read".to_string()),
+        }
     }))
     .with_cache_ttl_secs(cache_secs);
     EngineEntitlements::new(config)
@@ -309,10 +311,8 @@ fn the_engine_reads_an_older_bare_record_and_refuses_an_invalid_or_broken_one() 
     );
     // A record-shaped text that does not parse is unreadable, never "no licence".
     f.backend.put_text(ACCOUNT, "{not json");
-    assert!(
-        unreadable(record_engine(&f, 0).require_pro().unwrap_err())
-            .starts_with("stored licence record")
-    );
+    assert!(unreadable(record_engine(&f, 0).require_pro().unwrap_err())
+        .starts_with("stored licence record"));
     // Text that is not a record is the older contract, a bare token, and this one is malformed.
     f.backend.put_text(ACCOUNT, "not json");
     assert!(matches!(
