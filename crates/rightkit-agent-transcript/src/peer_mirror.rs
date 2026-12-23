@@ -24,9 +24,61 @@ pub trait MirrorHost {
     fn gone(&self, step: &str, result: io::Result<()>);
     /// This device's history may no longer be kept: it refused, or it is not listed any more. Told
     /// before its mirror is removed, so that a host can record it first: the folder being gone does
-    /// not say why. Told again while a removal that failed is tried again.
-    fn revoked(&self, label: &str);
+    /// not say why. When it fails, the mirror stays and the next call tries again.
+    fn revoked(&self, label: &str) -> io::Result<()>;
     fn cursor_write_failed(&self, error: String);
+}
+
+/// The part of a device id its mirror's label ends in.
+fn label_id(device_id: &str) -> String {
+    device_id
+        .strip_prefix("dev_")
+        .unwrap_or(device_id)
+        .chars()
+        .filter(char::is_ascii_alphanumeric)
+        .take(6)
+        .collect()
+}
+
+/// Whether `label` is the mirror of this device, under its present name or an earlier one.
+pub fn label_is_for(label: &str, device_id: &str) -> bool {
+    let id = label_id(device_id);
+    !id.is_empty() && label.rsplit_once('-').is_some_and(|(_, end)| end == id)
+}
+
+/// The label each device's mirror goes by. A device that was renamed keeps the mirror it has: a new
+/// label would read as an unpaired device and a new one.
+fn labels(root: &Path, peers: &[(String, String)]) -> Vec<(String, String)> {
+    let mut present: Vec<String> = std::fs::read_dir(root)
+        .map(|entries| {
+            entries
+                .flatten()
+                .map(|entry| entry.file_name().to_string_lossy().into_owned())
+                .map(|name| {
+                    name.strip_suffix(".cursor.json")
+                        .unwrap_or(&name)
+                        .to_string()
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    present.sort();
+    peers
+        .iter()
+        .map(|(id, name)| {
+            let label = peer_label(id, name);
+            // Two devices whose ids start alike are told apart by name only.
+            let alone = peers
+                .iter()
+                .filter(|(other, _)| label_id(other) == label_id(id))
+                .count()
+                == 1;
+            let kept = (alone && !present.contains(&label))
+                .then(|| present.iter().find(|have| label_is_for(have, id)))
+                .flatten();
+            (id.clone(), kept.cloned().unwrap_or(label))
+        })
+        .collect()
 }
 
 /// The folder name of one device's mirror: its cleaned name and the start of its id.
@@ -43,12 +95,7 @@ pub fn peer_label(device_id: &str, name: &str) -> String {
         .collect();
     let clean = clean.trim_matches('-');
     let clean: String = clean.chars().take(40).collect();
-    let id = device_id.strip_prefix("dev_").unwrap_or(device_id);
-    let id: String = id
-        .chars()
-        .filter(char::is_ascii_alphanumeric)
-        .take(6)
-        .collect();
+    let id = label_id(device_id);
     if clean.is_empty() {
         format!("peer-{id}")
     } else {
@@ -77,6 +124,13 @@ fn purge(host: &dyn MirrorHost, root: &Path, label: &str) {
         "remove_file",
         std::fs::remove_file(root.join(format!("{label}.cursor.json"))),
     );
+}
+
+fn revoke(host: &dyn MirrorHost, root: &Path, label: &str) {
+    match host.revoked(label) {
+        Ok(()) => purge(host, root, label),
+        Err(error) => host.gone("revoked", Err(error)),
+    }
 }
 
 fn mirrored_ids(path: &Path) -> HashSet<String> {
@@ -164,18 +218,14 @@ pub fn mirror(
     on: bool,
     rounds: usize,
 ) {
-    let labels: Vec<(String, String)> = peers
-        .iter()
-        .map(|(id, name)| (id.clone(), peer_label(id, name)))
-        .collect();
+    let labels = labels(root, peers);
     if let Ok(entries) = std::fs::read_dir(root) {
         for entry in entries.flatten() {
             let name = entry.file_name().to_string_lossy().into_owned();
             let label = name.strip_suffix(".cursor.json").unwrap_or(&name);
             // The folder and its cursor file are two entries; the first one removes both.
             if !labels.iter().any(|(_, wanted)| wanted == label) && entry.path().exists() {
-                host.revoked(label);
-                purge(host, root, label);
+                revoke(host, root, label);
             }
         }
     }
@@ -193,8 +243,7 @@ pub fn mirror(
                 Ok(answer) => answer,
                 Err(PullFailure::Refused) => {
                     if root.join(&label).exists() || cursor_file.exists() {
-                        host.revoked(&label);
-                        purge(host, root, &label);
+                        revoke(host, root, &label);
                     }
                     break;
                 }
@@ -243,5 +292,97 @@ pub fn mirror(
                 break;
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::{Cell, RefCell};
+
+    /// The host's side, with real folders: every pull is refused or finds nothing new.
+    #[derive(Default)]
+    struct Host {
+        refuse: Cell<bool>,
+        record_fails: Cell<bool>,
+        revoked: RefCell<Vec<String>>,
+    }
+
+    impl MirrorHost for Host {
+        fn pull(&self, _: &str, _: &Value) -> Result<Value, PullFailure> {
+            Err(if self.refuse.get() {
+                PullFailure::Refused
+            } else {
+                PullFailure::Unavailable
+            })
+        }
+        fn remove_tree(&self, path: &Path) -> io::Result<()> {
+            assert!(
+                !self.revoked.borrow().is_empty(),
+                "the revocation is recorded before anything is removed"
+            );
+            std::fs::remove_dir_all(path)
+        }
+        fn gone(&self, _: &str, _: io::Result<()>) {}
+        fn revoked(&self, label: &str) -> io::Result<()> {
+            if self.record_fails.get() {
+                return Err(io::Error::other("disk full"));
+            }
+            self.revoked.borrow_mut().push(label.to_string());
+            Ok(())
+        }
+        fn cursor_write_failed(&self, error: String) {
+            panic!("{error}");
+        }
+    }
+
+    fn mirrored(root: &Path, label: &str) {
+        std::fs::create_dir_all(root.join(label)).unwrap();
+        std::fs::write(root.join(format!("{label}.cursor.json")), "{}").unwrap();
+    }
+
+    fn peers(name: &str) -> Vec<(String, String)> {
+        vec![("dev_abcdef99".to_string(), name.to_string())]
+    }
+
+    #[test]
+    fn a_renamed_device_keeps_its_mirror() {
+        let dir = tempfile::tempdir().unwrap();
+        mirrored(dir.path(), "dell-abcdef");
+        let host = Host::default();
+        mirror(&host, dir.path(), &peers("Office PC"), true, 1);
+        assert!(host.revoked.borrow().is_empty());
+        assert!(dir.path().join("dell-abcdef").is_dir());
+        assert!(label_is_for("dell-abcdef", "dev_abcdef99"));
+        assert!(!label_is_for("dell-abcdef", "dev_123456"));
+    }
+
+    #[test]
+    fn an_unpaired_and_a_refusing_device_are_each_recorded_once_and_removed() {
+        for (listed, on) in [(vec![], true), (vec![], false), (peers("Dell"), true)] {
+            let dir = tempfile::tempdir().unwrap();
+            mirrored(dir.path(), "dell-abcdef");
+            let host = Host::default();
+            host.refuse.set(true);
+            for _ in 0..2 {
+                mirror(&host, dir.path(), &listed, on, 1);
+            }
+            assert_eq!(*host.revoked.borrow(), ["dell-abcdef"]);
+            assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+        }
+    }
+
+    #[test]
+    fn a_revocation_that_cannot_be_recorded_removes_nothing_and_is_tried_again() {
+        let dir = tempfile::tempdir().unwrap();
+        mirrored(dir.path(), "dell-abcdef");
+        let host = Host::default();
+        host.record_fails.set(true);
+        mirror(&host, dir.path(), &[], true, 1);
+        assert!(dir.path().join("dell-abcdef").is_dir());
+        host.record_fails.set(false);
+        mirror(&host, dir.path(), &[], true, 1);
+        assert_eq!(*host.revoked.borrow(), ["dell-abcdef"]);
+        assert!(!dir.path().join("dell-abcdef").exists());
     }
 }

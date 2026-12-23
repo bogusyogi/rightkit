@@ -2,6 +2,7 @@
 
 ## 0.1.5
 
+- **Breaking:** `MirrorHost::revoked` returns `io::Result<()>`; when it fails, the mirror stays and the next call tries again. A renamed device keeps its mirror; it was treated as unpaired and its history deleted. New `peer_mirror::label_is_for`. Not compiled.
 - **Behaviour change:** `peer_mirror` calls `MirrorHost::revoked` also for a device that is no longer listed, and before the mirror is removed, so that a host can record the revocation. Not compiled.
 - Additive, moved from a host: `peer_mirror`, other devices' chat history mirrored as Codex rollout files, with the pull and deletion rules supplied by the host. Written, not compiled.
 

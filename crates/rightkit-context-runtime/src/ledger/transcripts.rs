@@ -183,9 +183,6 @@ pub fn load_manifest(path: &Path) -> Result<Option<Manifest>, String> {
             return Err("ledger_transcript_manifest_invalid".into());
         }
     }
-    if !manifest.revoked.iter().all(|id| label_ok(id)) {
-        return Err("ledger_transcript_manifest_invalid".into());
-    }
     Ok(Some(manifest))
 }
 
@@ -1216,7 +1213,13 @@ pub fn maintain(
             .filter(|id| !listed_ids.contains(id.as_str()))
             .collect()
     };
-    for id in &unlisted {
+    // An erase that failed after its denial was recorded is finished here, listed or not.
+    for id in &denials.sources {
+        if has_rows(&conn, id)? {
+            remove_source_rows(&conn, id)?;
+        }
+    }
+    for id in unlisted.iter().filter(|id| !denials.sources.contains(*id)) {
         conn.execute(
             "UPDATE ledger_tx_sources SET status='source_unavailable',
                detail='ledger_transcript_source_not_listed' WHERE source_id=?1",
@@ -1224,7 +1227,10 @@ pub fn maintain(
         )
         .map_err(|e| e.to_string())?;
     }
-    report.sources_unavailable += unlisted.len();
+    report.sources_unavailable += unlisted
+        .iter()
+        .filter(|id| !denials.sources.contains(*id))
+        .count();
     report.sources = manifest.sources.len();
     let mut tally = Tally::default();
     for source in &manifest.sources {
@@ -1239,7 +1245,6 @@ pub fn maintain(
         }
         if denials.sources.contains(&source.id) {
             report.sources_excluded += 1;
-            remove_source_rows(&conn, &source.id)?;
             continue;
         }
         match sync_source(&conn, source, &denials, budget, &mut tally, &mut report) {
@@ -1609,17 +1614,19 @@ pub struct TxResult {
 
 /// The current manifest must be on and name every scope asked for; checked on each read, against
 /// the file as it is now, never against what the index happens to hold. Off, absent, unreadable or
-/// not naming a scope all refuse (fail closed).
+/// not naming a scope all refuse (fail closed). A revoked source names nothing, also before the
+/// next pass has deleted what it left.
 pub fn authorize_scopes(manifest: &Path, scopes: &[String]) -> Result<(), String> {
     if scopes.is_empty() || scopes.iter().any(|s| !label_ok(s)) {
         return Err("ledger_transcript_scope_required".into());
     }
     match load_manifest(manifest)? {
         Some(m) if m.enabled => {
-            if scopes
-                .iter()
-                .all(|scope| m.sources.iter().any(|source| &source.scope == scope))
-            {
+            if scopes.iter().all(|scope| {
+                m.sources
+                    .iter()
+                    .any(|source| &source.scope == scope && !m.revoked.contains(&source.id))
+            }) {
                 Ok(())
             } else {
                 Err("ledger_transcript_scope_not_enrolled".into())
@@ -2225,7 +2232,11 @@ mod archive_tests {
             a.list(true, &["home", "peer-dell"], None);
             a.pass().unwrap();
             assert_eq!(a.stored("peer-dell"), (1, 2));
-            a.list(enabled, listed, Some(&["peer-dell"]));
+            a.list(enabled, listed, Some(&["peer-dell", "not an id"]));
+            assert!(
+                a.find("peer-dell", "quince").is_err(),
+                "refused before the next pass deletes it"
+            );
             for _ in 0..2 {
                 a.pass().unwrap();
                 assert_eq!(a.stored("peer-dell"), (0, 1));
@@ -2236,6 +2247,27 @@ mod archive_tests {
             a.pass().unwrap();
             assert_eq!(a.find("peer-dell", "quince"), Ok(1));
         }
+    }
+
+    #[test]
+    fn an_erased_source_is_deleted_also_when_it_is_no_longer_listed() {
+        let a = Archive::new();
+        a.list(true, &["home", "peer-dell"], None);
+        a.pass().unwrap();
+        // The denial was recorded, the deletion did not run.
+        {
+            let conn = a.catalog.lock();
+            conn.execute_batch(CATALOG_SCHEMA).unwrap();
+            conn.execute(
+                "INSERT INTO ledger_tx_source_exclusions VALUES ('peer-dell',1)",
+                [],
+            )
+            .unwrap();
+        }
+        a.list(true, &["home"], None);
+        assert_eq!(a.pass().unwrap().sources_unavailable, 0);
+        assert_eq!(a.stored("peer-dell"), (0, 1));
+        assert_eq!(a.stored("home"), (1, 1));
     }
 
     #[test]
