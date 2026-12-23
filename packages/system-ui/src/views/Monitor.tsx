@@ -8,8 +8,8 @@ import { clearVisibleInterval, visibleInterval } from "../visible.js";
 import { useActivityLease } from "../activityLease.js";
 import { processHistoryKey, recordProcessHistory, type ProcessSample } from "../processHistory.js";
 import { dateLocale, useSystemLabels, type SystemLabels } from "../labels.js";
+import { pressureLevel } from "../levels.js";
 
-type Level = "ok" | "warn" | "bad";
 type SortKey = "memory" | "cpu" | "gpu" | "name" | "threads" | "started";
 type SortDir = "asc" | "desc";
 
@@ -56,13 +56,6 @@ export interface SystemReadings {
   };
   fans?: { name: string; rpm?: number; percent?: number }[];
   temperatures?: { name: string; celsius: number }[];
-}
-
-function pressureLevel(pressure: string): Level {
-  const s = pressure.toLowerCase();
-  if (/critical|urgent/.test(s)) return "bad";
-  if (/warn|elevated/.test(s)) return "warn";
-  return "ok";
 }
 
 function isSystem(p: ProcessRow, ownProcessNames: readonly string[]): boolean {
