@@ -8,6 +8,7 @@
 - `ApprovalKeyHandler` answers `y` and `n` only while focus is in an element marked `data-approval-card`, ignores repeat and composing keys, and denies on Escape through the escape-owner stack. `PermissionCard` carries the mark and takes focus when nothing else has it.
 - Add `components/workbench/stepBuckets`: group a turn's tool calls by kind with failures, edited files and duration.
 - Add `useDriverLifecycle`, the polling and state behind the driver lifecycle strip.
+- Add `components/runtime/contextStatus`: the context status reply normaliser and `useContextStatus`.
 - The runtime pane types and tab labels are exported as subpaths.
 
 ## 0.1.1

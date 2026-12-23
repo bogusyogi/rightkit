@@ -195,6 +195,10 @@
     "./components/workbench/useDriverLifecycle": {
       "types": "./dist/components/workbench/useDriverLifecycle.d.ts",
       "import": "./dist/components/workbench/useDriverLifecycle.js"
+    },
+    "./components/runtime/contextStatus": {
+      "types": "./dist/components/runtime/contextStatus.d.ts",
+      "import": "./dist/components/runtime/contextStatus.js"
     }
   },
   "files": [
