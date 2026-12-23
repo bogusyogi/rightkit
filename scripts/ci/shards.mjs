@@ -40,6 +40,8 @@ export const DEFAULT_SHARDS = Object.freeze({
   closureMaxJobs: 4,
   /** Units that always get a job of their own: crate names and npm directories. */
   solo: [],
+  /** Measured gate minutes of a crate on the slower host, from an empty cache; used as its weight in place of the estimate. */
+  rustMinutes: {},
 });
 
 export const HOSTS = Object.freeze(["windows", "macos", "linux"]);
@@ -92,6 +94,9 @@ export function rustWeight(entry = {}, platform = process.platform) {
   return tests + featureSets.length + checkSets.length + docs + consumers;
 }
 
+/** A crate's packing weight: its measured minutes (ci/shards.json rustMinutes), else the command estimate. */
+const packingWeight = (name, config, settings, platform) => settings.rustMinutes[name] === undefined ? rustWeight(config.rust?.[name], platform) : Math.max(1, Math.ceil(settings.rustMinutes[name]));
+
 /**
  * How many cargo check commands the closure step runs for a dependent (mirrors the closure loop in gate.mjs): the plain check,
  * one per non-empty check feature set, and each consumer row's targets. A dependent with several feature rows costs several builds.
@@ -132,6 +137,7 @@ export function shardsConfig(overrides = {}) {
     if (!Number.isInteger(merged[key]) || merged[key] < 1) throw new Error(`ci/shards.json: ${key} must be a positive integer`);
   }
   if (!Array.isArray(merged.solo) || merged.solo.some((s) => typeof s !== "string")) throw new Error("ci/shards.json: solo must be a list of crate names and npm directories");
+  if (!merged.rustMinutes || typeof merged.rustMinutes !== "object" || Object.values(merged.rustMinutes).some((m) => typeof m !== "number" || !(m >= 0))) throw new Error("ci/shards.json: rustMinutes must map crate names to minutes");
   return merged;
 }
 
@@ -167,7 +173,7 @@ function fitRustJobsToWave(jobs, cap, { label, platform, config, settings }) {
   const candidates = new Map();
   for (const job of jobs.filter((j) => j.kind === "rust")) {
     const names = job.tokens.split(" ").map((token) => token.slice("rust:".length));
-    const weights = names.map((name) => rustWeight(config.rust?.[name], platform));
+    const weights = names.map((name) => packingWeight(name, config, settings, platform));
     if (names.some((name) => settings.solo.includes(name)) || weights.some((w) => w >= settings.rustTargetWeight)) continue;
     candidates.set(job.id, { job, weight: weights.reduce((a, b) => a + b, 0) });
   }
@@ -206,7 +212,7 @@ export function planHost({ host, label, universe, selection, config = {}, shards
   const applies = (name) => appliesOn(config, host, name);
 
   // Rust: static groups over every crate that applies on this host.
-  const rustUnits = (universe.rust ?? []).filter(applies).map((name) => ({ name, weight: rustWeight(config.rust?.[name]) }));
+  const rustUnits = (universe.rust ?? []).filter(applies).map((name) => ({ name, weight: packingWeight(name, config, settings) }));
   const rustGroups = groupUnits(rustUnits, settings.rustTargetWeight, settings.solo);
   const tested = new Set((selection.rust?.test ?? []).filter(applies));
   for (const group of rustGroups) {
