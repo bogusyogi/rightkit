@@ -1,5 +1,5 @@
 //! Which folder a sub-agent works in, on a scratch repository with real git: at the repository's
-//! root, in a subfolder, and in a linked worktree inside it.
+//! root, in a subfolder, and in linked worktrees inside and beside it.
 use std::path::{Path, PathBuf};
 
 use rightkit_agent_coding_tools::{SubagentSpawnOptions, SubagentWorktreeOptions};
@@ -18,6 +18,7 @@ struct Layout {
     root: PathBuf,
     sub: PathBuf,
     linked: PathBuf,
+    beside: PathBuf,
 }
 
 impl Layout {
@@ -41,30 +42,25 @@ impl Layout {
         );
         git(&root, &["add", "-A"]);
         git(&root, &["commit", "-q", "-m", "initial"]);
-        git(
-            &root,
-            &[
-                "worktree",
-                "add",
-                "-q",
-                "--detach",
-                linked.to_str().unwrap(),
-            ],
-        );
+        let beside = root.with_file_name("beside");
+        for linked in [&linked, &beside] {
+            git(&root, &["worktree", "add", "-q", "--detach", text(linked)]);
+        }
         Self {
             _scratch: scratch,
             root,
             sub,
             linked,
+            beside,
         }
     }
 
-    /// The names of the worktrees git knows, without the one made above.
+    /// The names of the worktrees git knows, without the two made above.
     fn added(&self) -> Vec<String> {
         std::fs::read_dir(self.root.join(".git/worktrees"))
             .unwrap()
             .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
-            .filter(|name| name != "linked")
+            .filter(|name| name != "linked" && name != "beside")
             .collect()
     }
 }
@@ -127,7 +123,7 @@ async fn a_worktree_removed_afterwards_is_made_only_at_the_repository_root() {
     assert_eq!(kept, None);
 
     let before = layout.added().len();
-    for workspace in [&layout.sub, &layout.linked] {
+    for workspace in [&layout.sub, &layout.linked, &layout.beside] {
         let error = prepare(workspace, "a", removed_afterwards(None))
             .await
             .unwrap_err();
@@ -137,30 +133,53 @@ async fn a_worktree_removed_afterwards_is_made_only_at_the_repository_root() {
 }
 
 #[tokio::test]
-async fn without_a_request_only_the_repository_root_gives_a_second_child_its_own_worktree() {
+async fn without_a_request_a_second_child_gets_its_own_worktree_where_git_can_make_one() {
     let layout = Layout::new();
-    for workspace in [&layout.root, &layout.sub, &layout.linked] {
-        assert!(matches!(
-            default_subagent_worktree(text(workspace), 1).await,
-            Ok(None)
-        ));
+    for workspace in [&layout.root, &layout.sub, &layout.linked, &layout.beside] {
+        let alone = default_subagent_worktree(text(workspace), "coder", "b", 1).await;
+        assert_eq!(alone, Ok(None));
     }
-    let own = default_subagent_worktree(text(&layout.root), 2)
-        .await
-        .unwrap();
-    assert!(own.is_some());
-    let (place, cleanup) = prepare(&layout.root, "b", own).await.unwrap();
-    assert!(Path::new(&place).join("sub/file.txt").is_file());
-    assert_eq!(cleanup, None, "it holds the child's work");
-    assert_eq!(layout.added().len(), 1);
+    for (workspace, id) in [(&layout.root, "b1"), (&layout.linked, "b2")] {
+        let place = default_subagent_worktree(text(workspace), "coder", id, 2)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(Path::new(&place).starts_with(workspace));
+        assert!(Path::new(&place).join("sub/file.txt").is_file());
+    }
+    assert_eq!(layout.added().len(), 2);
 
-    for workspace in [&layout.sub, &layout.linked] {
-        let reason = default_subagent_worktree(text(workspace), 2)
+    for workspace in [&layout.sub, &layout.beside] {
+        let reason = default_subagent_worktree(text(workspace), "coder", "b", 2)
             .await
             .unwrap_err();
-        assert!(reason.contains(".git"), "{reason}");
+        assert!(
+            reason.contains("git cannot make a worktree for"),
+            "{reason}"
+        );
     }
-    assert_eq!(layout.added().len(), 1);
+    assert_eq!(layout.added().len(), 2);
+}
+
+/// Every check passes and git itself fails: the child shares the workspace, it does not fail.
+#[tokio::test]
+async fn a_worktree_git_cannot_make_after_all_is_a_reason_to_share() {
+    let layout = Layout::new();
+    let taken = layout
+        .linked
+        .join(rightkit_agent_config::state_dir_name())
+        .join("worktrees/coder-e");
+    std::fs::create_dir_all(&taken).unwrap();
+    std::fs::write(taken.join("in-the-way.txt"), "kept").unwrap();
+    let reason = default_subagent_worktree(text(&layout.linked), "coder", "e", 2)
+        .await
+        .unwrap_err();
+    assert!(
+        reason.contains("failed to create sub-agent worktree"),
+        "{reason}"
+    );
+    assert!(taken.join("in-the-way.txt").is_file());
+    assert_eq!(layout.added(), Vec::<String>::new());
 }
 
 /// A path the caller names takes the older way, confined to the main repository.
@@ -187,41 +206,55 @@ async fn a_named_path_works_at_the_root_and_in_a_linked_worktree() {
     assert_eq!(layout.added(), Vec::<String>::new());
 }
 
+fn two_admitted() -> u32 {
+    let mut ledger = RunBudgetLedger::new(RunSubagentBudget {
+        concurrent_max: 2,
+        cumulative_max: 2,
+    });
+    assert_eq!(ledger.try_admit(), BudgetDecision::Admit);
+    assert_eq!(ledger.try_admit(), BudgetDecision::Admit);
+    ledger.concurrent_in_flight()
+}
+
 #[tokio::test]
-async fn two_children_at_once_share_the_workspace_and_their_results_say_why() {
+async fn two_children_at_once_in_a_linked_worktree_do_not_see_each_others_files() {
     let layout = Layout::new();
-    for workspace in [&layout.sub, &layout.linked] {
-        let ledger = tokio::sync::Mutex::new(RunBudgetLedger::new(RunSubagentBudget {
-            concurrent_max: 2,
-            cumulative_max: 2,
+    let (workspace, in_flight) = (text(&layout.linked), two_admitted());
+    let (one, two) = tokio::join!(
+        default_subagent_worktree(workspace, "coder", "d1", in_flight),
+        default_subagent_worktree(workspace, "coder", "d2", in_flight),
+    );
+    let one = PathBuf::from(one.unwrap().unwrap());
+    let two = PathBuf::from(two.unwrap().unwrap());
+    assert_ne!(one, two);
+    std::fs::write(one.join("only-here.txt"), "one").unwrap();
+    std::fs::write(one.join("sub/file.txt"), "changed").unwrap();
+    for other in [&two, &layout.linked, &layout.root] {
+        assert!(!other.join("only-here.txt").exists());
+        let file = std::fs::read_to_string(other.join("sub/file.txt")).unwrap();
+        assert_eq!(file.trim_end(), "v1");
+    }
+}
+
+#[tokio::test]
+async fn two_children_at_once_in_a_subfolder_share_it_and_their_results_say_why() {
+    let layout = Layout::new();
+    let (workspace, in_flight) = (text(&layout.sub), two_admitted());
+    let (one, two) = tokio::join!(
+        default_subagent_worktree(workspace, "coder", "d1", in_flight),
+        default_subagent_worktree(workspace, "coder", "d2", in_flight),
+    );
+    for reason in [one.unwrap_err(), two.unwrap_err()] {
+        let result = subagent_result_trailer(serde_json::json!({
+            "sharedWorkspace": shared_workspace_note(&reason),
         }));
-        for _ in 0..2 {
-            assert_eq!(ledger.lock().await.try_admit(), BudgetDecision::Admit);
-        }
-        let child = |id: &'static str| {
-            let ledger = &ledger;
-            async move {
-                let in_flight = ledger.lock().await.concurrent_in_flight();
-                let reason = default_subagent_worktree(text(workspace), in_flight)
-                    .await
-                    .unwrap_err();
-                let (place, cleanup) = prepare(workspace, id, None).await.unwrap();
-                assert_eq!((Path::new(&place), cleanup), (workspace.as_path(), None));
-                subagent_result_trailer(serde_json::json!({
-                    "sharedWorkspace": shared_workspace_note(&reason),
-                }))
-            }
-        };
-        let (one, two) = tokio::join!(child("d1"), child("d2"));
-        for result in [one, two] {
-            let outcome = result.strip_prefix(SUBAGENT_RESULT_TRAILER).unwrap();
-            let outcome: serde_json::Value = serde_json::from_str(outcome).unwrap();
-            let note = outcome["sharedWorkspace"].as_str().unwrap();
-            assert!(
-                note.contains("same files") && note.contains(".git"),
-                "{note}"
-            );
-        }
+        let outcome = result.strip_prefix(SUBAGENT_RESULT_TRAILER).unwrap();
+        let outcome: serde_json::Value = serde_json::from_str(outcome).unwrap();
+        let note = outcome["sharedWorkspace"].as_str().unwrap();
+        assert!(
+            note.contains("same files") && note.contains(".git"),
+            "{note}"
+        );
     }
     assert_eq!(layout.added(), Vec::<String>::new());
 }
@@ -230,15 +263,16 @@ async fn two_children_at_once_share_the_workspace_and_their_results_say_why() {
 #[tokio::test]
 async fn a_child_that_started_alone_is_told_when_another_joined_it() {
     let layout = Layout::new();
-    for workspace in [&layout.sub, &layout.linked] {
+    for workspace in [&layout.sub, &layout.beside] {
         let mut ledger = RunBudgetLedger::new(RunSubagentBudget {
             concurrent_max: 2,
             cumulative_max: 2,
         });
         assert_eq!(ledger.try_admit(), BudgetDecision::Admit);
         let then = ledger.started();
-        let first = default_subagent_worktree(text(workspace), ledger.concurrent_in_flight());
-        assert!(matches!(first.await, Ok(None)));
+        let first =
+            default_subagent_worktree(text(workspace), "coder", "f", ledger.concurrent_in_flight());
+        assert_eq!(first.await, Ok(None));
         assert_eq!(
             shared_with_a_later_child(text(workspace), then, then).await,
             None
@@ -247,14 +281,14 @@ async fn a_child_that_started_alone_is_told_when_another_joined_it() {
         // A new run of the parent resets its budget, not what the first child must be told.
         ledger.reset_cumulative();
         assert_eq!(ledger.try_admit(), BudgetDecision::Admit);
-        let second = default_subagent_worktree(text(workspace), ledger.concurrent_in_flight());
+        let second =
+            default_subagent_worktree(text(workspace), "coder", "f", ledger.concurrent_in_flight());
         let reason = second.await.unwrap_err();
         let told = shared_with_a_later_child(text(workspace), then, ledger.started());
         assert_eq!(told.await, Some(reason));
     }
-    // At the repository root the later child gets a worktree of its own.
-    assert_eq!(
-        shared_with_a_later_child(text(&layout.root), 1, 2).await,
-        None
-    );
+    // Where the later child gets a worktree of its own, there is nothing to tell.
+    for workspace in [&layout.root, &layout.linked] {
+        assert_eq!(shared_with_a_later_child(text(workspace), 1, 2).await, None);
+    }
 }

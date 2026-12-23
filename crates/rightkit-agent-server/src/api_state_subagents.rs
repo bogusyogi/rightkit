@@ -1301,12 +1301,27 @@ pub(crate) fn governed_workspace_worktree_pool(
 }
 
 /// Why git, confined to the workspace alone, cannot make a worktree in it, or `None` when it can.
-pub(crate) fn confined_worktree_refusal(parent_workspace: &str) -> Option<String> {
+fn confined_worktree_refusal(parent_workspace: &str) -> Option<String> {
     let workspace = std::path::Path::new(parent_workspace);
     rightkit_agent_coding_tools::repository_root::worktree_add_refusal(
         workspace,
         workspace,
         &workspace.join(rightkit_agent_config::state_dir_name()),
+    )
+}
+
+/// Why the older way, where git may write to the main repository, cannot make a worktree at `path`,
+/// or `None` when it can.
+pub(crate) fn plain_worktree_refusal(
+    parent_workspace: &str,
+    path: &std::path::Path,
+) -> Option<String> {
+    rightkit_agent_coding_tools::repository_root::worktree_add_refusal(
+        std::path::Path::new(parent_workspace),
+        std::path::Path::new(&crate::api_environments::managed_sandbox_root(
+            parent_workspace,
+        )),
+        path,
     )
 }
 
@@ -1341,13 +1356,7 @@ pub(crate) async fn prepare_subagent_workspace(
     let refusal = if interchangeable {
         confined_worktree_refusal(parent_workspace)
     } else if worktree.path.is_none() {
-        rightkit_agent_coding_tools::repository_root::worktree_add_refusal(
-            &parent,
-            std::path::Path::new(&crate::api_environments::managed_sandbox_root(
-                parent_workspace,
-            )),
-            std::path::Path::new(&path),
-        )
+        plain_worktree_refusal(parent_workspace, std::path::Path::new(&path))
     } else {
         None
     };
