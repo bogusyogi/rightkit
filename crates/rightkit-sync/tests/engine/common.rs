@@ -103,7 +103,6 @@ impl Clock for TestClock {
 pub struct Device {
     pub local: Local,
     pub engine: SyncEngine<NoteMapper>,
-    pub storage: MemoryStorage,
     pub clock: Arc<TestClock>,
 }
 
@@ -148,7 +147,6 @@ pub fn device_on(backend: Arc<dyn Backend>, local: &Local, infer: bool) -> Devic
     Device {
         local: local.clone(),
         engine,
-        storage,
         clock,
     }
 }

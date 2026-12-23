@@ -146,15 +146,6 @@ impl FakeServer {
         r.enc = None;
         z.floor = z.floor.max(r.seq);
     }
-
-    /// Delete the zone (the next call answers 404 zone_missing until prepare).
-    pub fn drop_zone(&self, account: &str, zone: &str) {
-        self.state
-            .lock()
-            .unwrap()
-            .zones
-            .remove(&(account.to_string(), zone.to_string()));
-    }
 }
 
 fn handle(state: &Mutex<FakeState>, req: &RecordedRequest) -> MockResponse {
