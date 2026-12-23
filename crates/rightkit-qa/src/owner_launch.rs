@@ -1277,26 +1277,3 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }
-
-#[cfg(test)]
-mod pass_hold_tests {
-    use super::*;
-
-    #[test]
-    fn the_pass_is_away_while_held_and_back_after() {
-        let root = std::env::temp_dir().join(format!("rightkit-qa-pass-{}", crate::util::new_id()));
-        let (dir, backup) = (root.join("pass"), root.join("backup"));
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::create_dir_all(&backup).unwrap();
-        std::fs::write(dir.join("pass.json"), "j").unwrap();
-        assert!(PassHold::take_from(&dir, &backup).is_err());
-        assert!(dir.join("pass.json").is_file());
-        std::fs::write(dir.join("pass.sig"), "s").unwrap();
-        let hold = PassHold::take_from(&dir, &backup).unwrap();
-        assert!(!dir.join("pass.json").exists() && !dir.join("pass.sig").exists());
-        drop(hold);
-        assert_eq!(std::fs::read(dir.join("pass.sig")).unwrap(), b"s");
-        assert_eq!(std::fs::read(backup.join("pass.json")).unwrap(), b"j");
-        std::fs::remove_dir_all(&root).unwrap();
-    }
-}

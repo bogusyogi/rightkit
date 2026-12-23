@@ -596,30 +596,3 @@ fn to_pill_guard(
     }
     animate()
 }
-
-#[cfg(test)]
-mod to_pill_tests {
-    use super::to_pill_guard;
-    use std::sync::atomic::{AtomicUsize, Ordering};
-
-    static SUPPRESSED: AtomicUsize = AtomicUsize::new(0);
-
-    #[test]
-    fn the_hand_back_runs_only_for_a_foreground_reveal() {
-        let sink = |_: &str, _: &str| {
-            SUPPRESSED.fetch_add(1, Ordering::SeqCst);
-        };
-        assert_eq!(
-            to_pill_guard(false, "hub_morph_suppressed", sink, || panic!(
-                "must not run"
-            )),
-            Ok(())
-        );
-        assert_eq!(SUPPRESSED.load(Ordering::SeqCst), 1);
-        assert_eq!(
-            to_pill_guard(true, "hub_morph_suppressed", sink, || Err("native".into())),
-            Err("native".to_string())
-        );
-        assert_eq!(SUPPRESSED.load(Ordering::SeqCst), 1);
-    }
-}

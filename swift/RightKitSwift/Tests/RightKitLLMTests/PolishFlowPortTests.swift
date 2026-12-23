@@ -64,7 +64,7 @@ private func labels() -> TranscriptPolishRun.Labels {
 }
 
 @MainActor
-@Test func aFailedKeyMoveIsTriedAgainAndADeletedKeyStaysDeleted() {
+@Test func aFailedKeyMoveIsTriedAgainAndADeletedKeyStaysDeleted() throws {
     let suite = "polish-migration-\(UUID().uuidString)"
     let defaults = UserDefaults(suiteName: suite)!
     defer { defaults.removePersistentDomain(forName: suite) }
@@ -86,7 +86,7 @@ private func labels() -> TranscriptPolishRun.Labels {
     store.migrateLegacyKeysIfNeeded()
     #expect(tried == ["one", "two", "three"])
     #expect(!complete)
-    store.deleteKey(for: "one")
+    try store.deleteKey(for: "one")
     failing = []
     tried = []
     store.migrateLegacyKeysIfNeeded()
@@ -96,6 +96,35 @@ private func labels() -> TranscriptPolishRun.Labels {
     store.migrateLegacyKeysIfNeeded()
     #expect(tried.isEmpty)
 }
+
+#if canImport(Combine)
+@MainActor
+@Test func aFailedDeleteIsReportedAsAFailedClear() {
+    struct Denied: Error {}
+    let store = BYOKPolishKeyStore(
+        providerIDs: ["one"],
+        selectedProviderKey: "selected", lastOutcomeKey: "outcome", defaultProvider: "local",
+        legacyService: "legacy",
+        credentials: .init(
+            read: { _ in "k1" }, write: { _, _ in }, removeEverywhere: { _ in throw Denied() },
+            hasCompletedMigration: { true }, migrateLegacyItem: { _, _ in true }, markMigrationComplete: {}))
+    #expect(throws: Denied.self) { try store.deleteKey(for: "one") }
+    #expect(throws: Denied.self) { try store.save("", for: "one") }
+    let settings = BYOKPolishSettings(store: store, validProviderIDs: ["one"]) { _, outcome in
+        switch outcome {
+        case .saved: "saved"
+        case .cleared: "cleared"
+        case .failed: "failed"
+        case .clearFailed: "clear failed"
+        }
+    }
+    settings.clear("one")
+    #expect(settings.lastMessage == "clear failed")
+    #expect(settings.savedProviders == ["one"])
+    settings.save(" ", for: "one")
+    #expect(settings.lastMessage == "clear failed")
+}
+#endif
 
 @Test func consentIsAskedOnlyForAnUnapprovedCloudProvider() {
     let flow = CloudPolishConsentFlow<String>(hasConsent: { $0 == "approved" })

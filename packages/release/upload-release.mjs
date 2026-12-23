@@ -18,6 +18,7 @@ let repo = "";
 let configName = defaultReleaseConfigFile();
 let dryRun = false;
 let apply = false;
+const iosBuild = {};
 
 for (let index = 0; index < args.length; index += 1) {
   const arg = args[index];
@@ -30,17 +31,22 @@ for (let index = 0; index < args.length; index += 1) {
   else if (arg === "--dry-run") dryRun = true;
   else if (arg === "--qa-receipt" || arg.startsWith("--qa-receipt=")) fail(QA_RECEIPT_RETIRED);
   else if (arg === "--apply") apply = true;
+  else if (arg === "--marketing-version") iosBuild.marketingVersion = args[++index] ?? "";
+  else if (arg === "--build-number") iosBuild.buildNumber = args[++index] ?? "";
+  else if (arg === "--internal-only") iosBuild.internalOnly = true;
+  else if (arg === "--make-internal-only") iosBuild.makeInternalOnly = true;
   else if (arg === "-h" || arg === "--help") usage(0);
   else fail(`unknown argument: ${arg}`);
 }
 
+if (platform !== "ios" && Object.keys(iosBuild).length) fail("--marketing-version, --build-number and the internal-only modes are iOS only");
 if (platform === "android") {
   const { main } = await import("./android-play-upload.mjs");
   process.exit(await main({ releaseId, configName, apply, dryRun }));
 }
 if (platform === "ios") {
   const { main } = await import("./ios-upload.mjs");
-  process.exit(await main({ releaseId, configName, apply, dryRun }));
+  process.exit(await main({ releaseId, configName, apply, dryRun, ...iosBuild }));
 }
 if (apply) fail("--apply is Android and iOS only; win and mac preview with --dry-run");
 
@@ -91,7 +97,7 @@ function writeJson(file, value) {
 }
 
 function usage(code) {
-  console.log("usage: right-release upload --release <sealed-id> --platform win|mac --tier patch|update [--config right-release.config.json] [--repo owner/repo] [--dry-run]\n       right-release upload --platform android --release <sealed-id> [--config right-release.config.json] [--apply]   (Play internal track; dry run unless --apply)\n       right-release upload --platform ios --release <sealed-id> [--config right-release.config.json] [--apply]   (TestFlight; dry run unless --apply)");
+  console.log("usage: right-release upload --release <sealed-id> --platform win|mac --tier patch|update [--config right-release.config.json] [--repo owner/repo] [--dry-run]\n       right-release upload --platform android --release <sealed-id> [--config right-release.config.json] [--apply]   (Play internal track; dry run unless --apply)\n       right-release upload --platform ios --release <sealed-id> [--config right-release.config.json] [--apply]   (TestFlight; dry run unless --apply)\n       right-release upload --platform ios --marketing-version <x.y.z> --build-number <n> [--internal-only|--make-internal-only] [--apply]   (a build already in App Store Connect)");
   process.exit(code);
 }
 

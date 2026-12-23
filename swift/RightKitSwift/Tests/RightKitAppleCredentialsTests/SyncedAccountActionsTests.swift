@@ -38,7 +38,8 @@ final class SyncedAccountActionsTests: XCTestCase {
         defaults = UserDefaults(suiteName: suite)!
         backend = Failing()
         store = AppleCredentialStore(service: "test.\(UUID().uuidString)", backend: backend)
-        reconciler = SyncedCredentialReconciler(store: store, defaults: defaults, enabledDefaultsKey: "sync")
+        reconciler = SyncedCredentialReconciler(
+            store: store, defaults: defaults, enabledDefaultsKey: "sync", deletionRecordBackend: backend)
     }
 
     override func tearDown() {
@@ -76,23 +77,28 @@ final class SyncedAccountActionsTests: XCTestCase {
     func testAFailedMigrationWriteIsRetriedByTheNextRun() {
         backend.writeFailure = .keychainStatus(-1)
         XCTAssertFalse(reconciler.migrateLegacyValue(
-            into: "k", existing: { .success(nil) }, legacy: { .success(Data("old".utf8)) }))
+            into: "k", existing: { .success(nil) }, legacy: { .success(Data("old".utf8)) },
+            deleteLegacy: { .success(()) }))
         XCTAssertNil(reconciler.read("k"))
         backend.writeFailure = nil
         XCTAssertTrue(reconciler.migrateLegacyValue(
-            into: "k", existing: { .success(nil) }, legacy: { .success(Data("old".utf8)) }))
+            into: "k", existing: { .success(nil) }, legacy: { .success(Data("old".utf8)) },
+            deleteLegacy: { .success(()) }))
         XCTAssertEqual(reconciler.read("k"), "old")
     }
 
     func testAnUnreadableItemIsNeitherReplacedNorSettled() throws {
         try store.write("new", account: "k", scope: .device).get()
         XCTAssertFalse(reconciler.migrateLegacyValue(
-            into: "k", existing: { .failure(.keychainStatus(-25308)) }, legacy: { .success(Data("old".utf8)) }))
+            into: "k", existing: { .failure(.keychainStatus(-25308)) }, legacy: { .success(Data("old".utf8)) },
+            deleteLegacy: { .success(()) }))
         XCTAssertEqual(reconciler.read("k"), "new")
         XCTAssertFalse(reconciler.migrateLegacyValue(
-            into: "other", existing: { .success(nil) }, legacy: { .failure(.keychainStatus(-25308)) }))
+            into: "other", existing: { .success(nil) }, legacy: { .failure(.keychainStatus(-25308)) },
+            deleteLegacy: { .success(()) }))
         XCTAssertTrue(reconciler.migrateLegacyValue(
-            into: "other", existing: { .success(nil) }, legacy: { .success(nil) }))
+            into: "other", existing: { .success(nil) }, legacy: { .success(nil) },
+            deleteLegacy: { .success(()) }))
     }
 
     func testAFailedReadIsNotAnAbsentKey() throws {

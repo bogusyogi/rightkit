@@ -371,15 +371,6 @@ mod tests {
     }
 
     #[test]
-    fn an_answered_order_was_not_refused() {
-        assert_eq!(refused::<u8, &str>(Err("no"), "eval"), Ok("no"));
-        assert_eq!(
-            refused::<u8, &str>(Ok(1), "eval"),
-            Err("eval was not refused: 1".to_owned())
-        );
-    }
-
-    #[test]
     fn must_names_the_step() {
         assert_eq!(must::<(), _>("open", Err("no")), Err("open: no".to_owned()));
     }

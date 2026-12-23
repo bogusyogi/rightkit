@@ -3,7 +3,7 @@
 ## 0.1.9
 - `splash::SplashEvent::log_line`: the event name and detail line a host logs. Moved from a host app. Additive. (bogusyogi/heardright#349)
 
-- New Windows modules `takeover_window` and `lease_window`: the popups, system controls and message loops of a takeover and of a lease banner, with class names, titles, words and colours from the host. Moved from Pulse's `spot_takeover.rs` and `lease_overlay.rs`. Adds `rightkit-wait`. Not compiled.
+- New Windows modules `takeover_window` and `lease_window`: the popups, system controls and message loops of a takeover and of a lease banner, with class names, titles, words and colours from the host; `show` takes where it sits as a `TakeoverPlace`. Moved from Pulse's `spot_takeover.rs` and `lease_overlay.rs`. Adds `rightkit-wait`. Not compiled.
 
 - New module `takeover_request` (portable), moved from a host: reads the engine's takeover request and settles the lit rectangle. Adds `serde_json`. Not compiled.
 - New module `splash_card` (moved from HeardRight, bogusyogi/heardright#349): `CardState`, the `SplashModel` of a stalled-aware card (loader, stall flag, status note, hover, wallpaper), `run_note` for a background action and `WallpaperOnce`. The app gives its buttons, image type, clock, button rectangles, stages and labels (`SplashCard`). Additive.

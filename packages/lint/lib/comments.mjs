@@ -458,6 +458,7 @@ function widenJsxContainer(text, c) {
   if (!child || (text[after] !== "<" && text[after] !== "{")) return;
   c.start = open;
   c.end = close + 1;
+  c.widened = true;
 }
 
 function lineStartsOf(text) {
@@ -543,11 +544,12 @@ function clapItems(text, comments) {
 }
 
 function markClap(file, text, comments, groups, rules) {
-  if (languageOf(file) !== "rust" || !text.includes("#[derive(")) return;
+  if (languageOf(file) !== "rust") return;
   if (rules.strict) {
     if (STRICT_DOC_DERIVE.test(text)) for (const g of groups) if (/^\/\/[/!]/.test(g.text)) g.clap = true;
     return;
   }
+  if (!text.includes("#[derive(")) return;
   const items = clapItems(text, comments);
   if (items.length === 0) return;
   const lines = text.split("\n");
@@ -642,7 +644,7 @@ export function stripText(file, text, rules = buildRules()) {
         const from = Math.max(c.start, starts[l]) - starts[l];
         const to = Math.min(c.end, starts[l] + lines[l].length) - starts[l];
         if (!edits.has(l)) edits.set(l, []);
-        edits.get(l).push([from, to]);
+        edits.get(l).push([from, to, c.widened === true]);
       }
     }
   }
@@ -657,7 +659,10 @@ export function stripText(file, text, rules = buildRules()) {
     }
     let current = line;
     if (edits.has(l)) {
-      for (const [from, to] of edits.get(l).sort((a, b) => b[0] - a[0])) current = current.slice(0, from) + current.slice(to);
+      for (const [from, to, widened] of edits.get(l).sort((a, b) => b[0] - a[0])) {
+        const joins = !widened && /\S/.test(current[from - 1] ?? "") && /\S/.test(current[to] ?? "");
+        current = current.slice(0, from) + (joins ? " " : "") + current.slice(to);
+      }
       current = current.replace(/[ \t]+$/, "");
       if (current.trim() === "") {
         removed += 1;
@@ -886,15 +891,36 @@ export function list(root, paths, rules) {
   return report;
 }
 
+const OPENER = /^(\/\/|\/\*|#|<#)/;
+const DOC_OPENER = /^[rRbBuU]*["']/;
+const WIDENED_OPENER = /^\{\s*\/\*/;
+
+function isCommentSpan(c) {
+  if (c.widened) return WIDENED_OPENER.test(c.text);
+  if (c.kind === "doc") return DOC_OPENER.test(c.text);
+  const single = c.text.startsWith("//") || (c.text.startsWith("#") && !c.text.startsWith("#>"));
+  return OPENER.test(c.text) && !(single && c.text.includes("\n"));
+}
+
 export function strip(root, paths, rules) {
   if (paths.length === 0) throw usageError("strip needs at least one path; it never runs on the whole repository");
   const report = new Report();
-  let total = 0;
+  const planned = [];
   for (const file of tracked(root, paths, rules)) {
     const measured = measure(root, file, rules);
-    if (!measured.groups.some((g) => !requiredBy(file, g, rules))) continue;
-    const { text, removed } = stripText(file, measured.text, rules);
-    writeFileSync(path.join(root, file), measured.crlf ? text.replace(/\n/g, "\r\n") : text);
+    const doomed = measured.groups.filter((g) => !requiredBy(file, g, rules)).flatMap((g) => g.members);
+    if (doomed.length === 0) continue;
+    const wrong = doomed.find((c) => !c.sole && !isCommentSpan(c));
+    if (wrong) throw new CliError(`${file}:${wrong.firstLine + 1}: a span to delete is not a comment (${JSON.stringify(wrong.text.slice(0, 40))}); nothing written`);
+    planned.push({ file, before: measured.text, crlf: measured.crlf, ...stripText(file, measured.text, rules) });
+  }
+  rules.strict?.prime(planned.map((p) => ({ lang: languageOf(p.file, rules), text: p.text })));
+  for (const { file, before, text } of planned) {
+    if (codeOnly(file, before, rules) !== codeOnly(file, text, rules)) throw new CliError(`${file}: code outside comments would change; nothing written`);
+  }
+  let total = 0;
+  for (const { file, crlf, text, removed } of planned) {
+    writeFileSync(path.join(root, file), crlf ? text.replace(/\n/g, "\r\n") : text);
     if (removed) {
       total += removed;
       report.outLine(`${removed}\t${file}`);

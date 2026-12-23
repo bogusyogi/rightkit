@@ -163,14 +163,14 @@ fn absent_ack_file_excludes_unscoped_deletions() {
 fn failed_ledger_write_retries_without_overwriting_saved_versions() {
     let mut files = Files::new();
     let original = files.acks(Some("account-A"));
-    let blocked = files.root.join("blocked-parent");
-    std::fs::write(&blocked, b"preserve").unwrap();
-    files.ledger = blocked.join("ledger.json");
+    // rightkit-fs refuses this name when the ledger is written, after the ledger lock was taken
+    // and the versions were saved.
+    files.ledger = files.root.join(".ledger.json.rktmp-1-1-1");
     assert!(files.migrate(Some("account-A")).is_err());
     assert!(!files.ledger.exists());
     let saved = std::fs::read(&files.versions).unwrap();
     assert_eq!(std::fs::read(&files.legacy.acks).unwrap(), original);
-    std::fs::remove_file(&blocked).unwrap();
+    files.ledger = files.root.join("ledger.json");
     assert_eq!(
         files
             .migrate(Some("account-A"))

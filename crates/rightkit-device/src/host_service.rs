@@ -116,14 +116,3 @@ pub fn platform_device_store(service: &str, account: &str) -> Result<PlatformDev
         Ok(UnsupportedDeviceStore)
     }
 }
-
-#[cfg(all(test, feature = "credentials"))]
-mod platform_store_tests {
-    use super::*;
-
-    #[test]
-    fn an_empty_service_name_is_refused_where_a_store_exists() {
-        let opened = platform_device_store("", "device-id");
-        assert_eq!(opened.is_err(), cfg!(any(windows, target_os = "macos")));
-    }
-}

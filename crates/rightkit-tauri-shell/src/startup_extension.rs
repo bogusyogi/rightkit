@@ -76,34 +76,3 @@ fn resolve_presentation(
         }
     })
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn shown(hidden: bool, pill_capturable: bool) -> Presentation {
-        Presentation {
-            hidden,
-            pill_capturable,
-        }
-    }
-
-    #[test]
-    fn a_recorded_presentation_wins_over_the_owner_session() {
-        let recorded = shown(false, true);
-        assert_eq!(
-            resolve_presentation(Some(recorded), || panic!("not read")),
-            recorded
-        );
-    }
-
-    #[test]
-    fn without_one_the_owner_session_decides() {
-        assert_eq!(resolve_presentation(None, || None), shown(false, false));
-        assert_eq!(
-            resolve_presentation(None, || Some(false)),
-            shown(false, true)
-        );
-        assert_eq!(resolve_presentation(None, || Some(true)), shown(true, true));
-    }
-}

@@ -1,11 +1,11 @@
 import Foundation
 
 public extension SyncedCredentialReconciler {
-    /// ``write(_:account:)`` for a host's settings: blank input removes the credential everywhere and
-    /// reports no failure, and a Keychain status is thrown as the host's own error.
+    /// ``write(_:account:)`` for a host's settings: blank input is ``removeEverywhere(_:keychainError:)``,
+    /// and a Keychain status is thrown as the host's own error.
     func save(_ value: String, account: String, keychainError: (Int32) -> Error) throws {
         guard !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            removeEverywhere(account)
+            try removeEverywhere(account, keychainError: keychainError)
             return
         }
         guard case let .failure(error) = write(value, account: account) else { return }
@@ -13,9 +13,14 @@ public extension SyncedCredentialReconciler {
         throw error
     }
 
-    /// Deletes both copies. A scope that cannot be deleted is left for the next removal.
-    func removeEverywhere(_ account: String) {
-        _ = store.deleteEverywhere(account)
+    /// Deletes both copies. With sync on, a failed deletion record or delete is thrown: the
+    /// credential may still be stored or be brought back. With sync off nothing is reported, and a
+    /// scope that cannot be deleted is left for the next removal.
+    func removeEverywhere(_ account: String, keychainError: (Int32) -> Error) throws {
+        let removed = write("", account: account)
+        guard isSyncEnabled, case let .failure(error) = removed else { return }
+        if case let .keychainStatus(status) = error { throw keychainError(status) }
+        throw error
     }
 
     /// ``setSyncEnabled(_:accounts:)`` with outcomes keyed by the host's account values.
