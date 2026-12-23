@@ -407,6 +407,14 @@
       "types": "./dist/lib/logs.d.ts",
       "import": "./dist/lib/logs.js"
     },
+    "./lib/runRoles": {
+      "types": "./dist/lib/runRoles.d.ts",
+      "import": "./dist/lib/runRoles.js"
+    },
+    "./lib/sessionGroups": {
+      "types": "./dist/lib/sessionGroups.d.ts",
+      "import": "./dist/lib/sessionGroups.js"
+    },
     "./lib/types/references": {
       "types": "./dist/lib/types/references.d.ts",
       "import": "./dist/lib/types/references.js"
