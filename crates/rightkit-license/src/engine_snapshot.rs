@@ -71,23 +71,26 @@ pub const SNAPSHOT_TOKEN: &str = "licence.token";
 pub const SNAPSHOT_DEVICE: &str = "licence.device";
 /// Whether the owner's anti-rollback ledger exists: [`CLOCK_INITIALIZED`] or [`CLOCK_FRESH`].
 pub const SNAPSHOT_CLOCK: &str = "licence.clock";
-/// Every name of the snapshot. An engine asks for exactly these.
+/// The three names every owner answers. An engine asks for these and [`SNAPSHOT_LEASE_END`].
 pub const SNAPSHOT_NAMES: [&str; 3] = [SNAPSHOT_TOKEN, SNAPSHOT_DEVICE, SNAPSHOT_CLOCK];
 /// The owner's anti-rollback ledger itself ([`ClockState::encode`]), for an owner whose ledger is
 /// not a file the engine can open. Present only in the four-name snapshot.
 pub const SNAPSHOT_CLOCK_STATE: &str = "licence.clock-state";
 /// The names of the snapshot that carries the mark. An engine on [`SnapshotLedgerReader`] asks for
-/// exactly these.
+/// these and [`SNAPSHOT_LEASE_END`].
 pub const SNAPSHOT_NAMES_WITH_CLOCK: [&str; 4] = [
     SNAPSHOT_TOKEN,
     SNAPSHOT_DEVICE,
     SNAPSHOT_CLOCK,
     SNAPSHOT_CLOCK_STATE,
 ];
-/// The first second the owner's device lease no longer covers (Unix seconds, decimal). Sent only
-/// for a record with a lease, and only in a snapshot the owner builds itself: a reply to an
-/// engine's request carries exactly the requested names. An engine of an older version ignores it.
-pub(crate) const SNAPSHOT_LEASE_END: &str = "licence.lease-end";
+/// The first second the owner's device lease no longer covers (Unix seconds, decimal), absent for a
+/// record without a lease. A snapshot the owner builds itself carries it for a record with a lease;
+/// an engine of an older version ignores it. A reply carries exactly the requested names, so an
+/// engine adds this one to [`SNAPSHOT_NAMES`] or [`SNAPSHOT_NAMES_WITH_CLOCK`] when it asks: without
+/// it a running engine keeps Pro until the token's own expiry. An owner older than 0.3.7 answers
+/// `NotAllowed` to it; ask again without it.
+pub const SNAPSHOT_LEASE_END: &str = "licence.lease-end";
 /// The most bytes a delivered ledger may have; a real one is under 200.
 const MAX_CLOCK_STATE_BYTES: usize = 1024;
 /// The owner's ledger exists, so a missing ledger in the engine is a refusal.

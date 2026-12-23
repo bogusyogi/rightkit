@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use crate::client_support::*;
 use crate::common;
 use rightkit_credentials::{
-    handoff::{Entry, Snapshot},
+    handoff::{Entry, Message, Mode, Snapshot},
     Backend, ConditionalDelete, Config, Interaction, Namespace, Result as CredResult, Secret,
     Store,
 };
@@ -19,6 +19,7 @@ use rightkit_license::{
     LicenseSetup, Lifecycle, LifecyclePolicy, MessageCode, NativeCredential,
     NativeEngineEntitlements, NativeEntitlementSource, NativeRefusal, NativeSignedCredential,
     NativeSourceError, ProcessAnchor, RevisionState, SecretString, VerifyError, ViewStatus,
+    SNAPSHOT_LEASE_END, SNAPSHOT_NAMES,
 };
 use serde_json::json;
 
@@ -941,6 +942,59 @@ fn a_delivered_lease_end_limits_the_snapshot_engine() {
         let engine = EngineEntitlements::from_snapshot(cfg, dir.path()).unwrap();
         assert_eq!(engine.require_pro().is_ok(), grants, "{lease_end}");
     }
+}
+
+#[test]
+fn an_engine_that_asks_for_the_lease_end_gets_it_and_an_older_one_does_not() {
+    let f = fixture();
+    let client = f.client();
+    let mut claims = good_claims();
+    claims.device = DEVICE_HASH;
+    let end = now() + 3600;
+    let mut record = json!({
+        "status": "active",
+        "signed_token": claims.token(),
+        "lease_id": "lease-1",
+        "lease_generation": 1,
+        "lease_expires_at_unix": end,
+        "lease_grace_seconds": 0,
+    });
+    let ask = |names: &[&str]| {
+        let request = Message::request(7, Mode::Snapshot, names).unwrap();
+        match client.answer_engine_request(&request) {
+            Message::Reply { snapshot, .. } => snapshot,
+            other => panic!("refused: {other:?}"),
+        }
+    };
+    let mut with_lease = SNAPSHOT_NAMES.to_vec();
+    with_lease.push(SNAPSHOT_LEASE_END);
+
+    f.backend.put_text(ACCOUNT, &record.to_string());
+    let snapshot = ask(&with_lease);
+    let Some(Entry::Present(sent)) = snapshot.get(SNAPSHOT_LEASE_END) else {
+        panic!("no lease end: {snapshot:?}");
+    };
+    assert_eq!(sent.expose_str().unwrap(), end.to_string());
+    assert_eq!(snapshot.len(), 4);
+    // An engine that does not know the name gets exactly the names it asked for.
+    let older = ask(&SNAPSHOT_NAMES);
+    assert_eq!(older.len(), 3);
+    assert!(older.get(SNAPSHOT_LEASE_END).is_none());
+
+    // A record without a lease: the name is answered as absent, not refused.
+    for name in [
+        "lease_id",
+        "lease_generation",
+        "lease_expires_at_unix",
+        "lease_grace_seconds",
+    ] {
+        record.as_object_mut().unwrap().remove(name);
+    }
+    f.backend.put_text(ACCOUNT, &record.to_string());
+    assert!(matches!(
+        ask(&with_lease).get(SNAPSHOT_LEASE_END),
+        Some(Entry::Absent)
+    ));
 }
 
 #[test]

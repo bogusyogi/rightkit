@@ -144,11 +144,7 @@ pub(crate) fn load_bounded_token(
                 "token too large".to_string(),
             ));
         }
-        #[cfg(feature = "client")]
-        let lease_end = crate::client::record_lease_end(token);
-        #[cfg(not(feature = "client"))]
-        let lease_end = None;
-        return Ok((inner, lease_end));
+        return Ok((inner, crate::record_text::record_lease_end(token)));
     }
     Ok((token.to_string(), None))
 }

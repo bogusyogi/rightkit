@@ -8,10 +8,12 @@
 //! always compiled, so an engine that keeps its own reader closure (see
 //! [`crate::CredentialTokenSource`]) understands both without enabling the `client` feature.
 //!
-//! It extracts the signed token only. The token is still authenticated by the verifier after it is
-//! loaded; nothing here grants anything.
+//! It extracts the signed token and the end of the device lease. The token is still authenticated by
+//! the verifier after it is loaded; nothing here grants anything.
 
 use serde_json::{Map, Value};
+
+use crate::time::parse_rfc3339;
 
 /// The top-level key that marks an envelope.
 pub(crate) const ENVELOPE_KEY: &str = "rkv";
@@ -73,9 +75,78 @@ pub fn stored_signed_token(text: &str) -> Result<Option<String>, String> {
         .map(str::to_owned))
 }
 
+pub(crate) fn get<'a>(map: &'a Map<String, Value>, names: &[&str]) -> Option<&'a Value> {
+    names
+        .iter()
+        .find_map(|name| map.get(*name))
+        .filter(|value| !value.is_null())
+}
+
+pub(crate) fn get_str(map: &Map<String, Value>, names: &[&str]) -> Option<String> {
+    get(map, names)
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|text| !text.is_empty())
+        .map(str::to_owned)
+}
+
+/// A time as Unix seconds: a number, or an RFC 3339 / digits string.
+pub(crate) fn get_time(map: &Map<String, Value>, names: &[&str]) -> Option<i64> {
+    match get(map, names)? {
+        Value::Number(number) => number.as_i64(),
+        Value::String(text) => parse_rfc3339(text).or_else(|| text.trim().parse().ok()),
+        _ => None,
+    }
+}
+
+/// `(expires_at, grace_seconds)` of the device lease in a record, in Unix seconds. `None` when the
+/// record holds no complete lease (its id, generation and expiry).
+pub(crate) fn lease_times(map: &Map<String, Value>) -> Option<(i64, i64)> {
+    // The client's form: a nested `lease` object.
+    if let Some(inner) = map.get("lease").and_then(Value::as_object) {
+        get_str(inner, &["leaseId"])?;
+        inner.get("generation").and_then(Value::as_u64)?;
+        let expires_at =
+            get_time(inner, &["expiresAtUnix"]).or_else(|| get_time(inner, &["expiresAt"]))?;
+        let grace = inner.get("graceSeconds").and_then(Value::as_i64);
+        return Some((expires_at, grace.unwrap_or(0)));
+    }
+    // HeardRight's flat form: lease_id, lease_generation, lease_expires_at_unix, ...
+    get_str(map, &["lease_id", "leaseId"])?;
+    map.get("lease_generation")
+        .or_else(|| map.get("leaseGeneration"))
+        .and_then(Value::as_u64)?;
+    let expires_at = get_time(map, &["lease_expires_at_unix", "leaseExpiresAtUnix"])?;
+    let grace = map
+        .get("lease_grace_seconds")
+        .or_else(|| map.get("leaseGraceSeconds"))
+        .and_then(Value::as_i64);
+    Some((expires_at, grace.unwrap_or(0)))
+}
+
+/// The first second the lease of the stored record text (an envelope or a bare record) no longer
+/// covers. `None` when it holds no lease.
+pub(crate) fn record_lease_end(text: &str) -> Option<i64> {
+    let value: Value = serde_json::from_str(text).ok()?;
+    let map = value.as_object()?;
+    let record = map.get("record").and_then(Value::as_object).unwrap_or(map);
+    lease_times(record).map(|(expires_at, grace)| crate::lifecycle::lease_end(expires_at, grace))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_lease_end_is_read_from_every_record_form() {
+        let nested = r#"{"rkv":1,"revision":"r","state":"active","record":{"signedToken":"a.b",
+            "lease":{"leaseId":"l","generation":2,"expiresAtUnix":1000,"graceSeconds":60}}}"#;
+        assert_eq!(record_lease_end(nested), Some(1060));
+        let flat = r#"{"signed_token":"a.b","lease_id":"l","lease_generation":2,"lease_expires_at_unix":1000}"#;
+        assert_eq!(record_lease_end(flat), Some(1000));
+        assert_eq!(record_lease_end(r#"{"signedToken":"a.b"}"#), None);
+        assert_eq!(record_lease_end("a.b"), None);
+    }
 
     #[test]
     fn a_bare_record_is_active_with_no_revision() {

@@ -45,13 +45,14 @@
 //! It has no background task: the caller invokes `refresh` when it wants one. It does not own the
 //! device identity (a [`DeviceIdSource`]), the renderer bridge, or the updater transport.
 
+use crate::time;
+
 mod account;
 mod account_store;
 mod bridge;
 mod clockstore;
 mod credential_queue;
 mod envelope;
-pub(crate) use envelope::record_lease_end;
 mod invalidation;
 mod lock;
 mod ops;
@@ -62,7 +63,6 @@ mod release_queue;
 #[cfg(test)]
 mod server_tests;
 mod snapshot;
-mod time;
 mod types;
 mod unavailable_device;
 #[cfg(feature = "update-auth")]

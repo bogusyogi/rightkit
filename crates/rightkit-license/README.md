@@ -61,7 +61,7 @@ An engine (sidecar, daemon, CLI) never reads the owner's credential store: only 
 
 ```rust
 // Owner: when the engine starts, again after every change (`client.invalidation()`), and to answer the engine's request.
-let reply = client.answer_engine_request(&request); // exactly the three names, snapshot mode
+let reply = client.answer_engine_request(&request); // SNAPSHOT_NAMES and SNAPSHOT_LEASE_END, snapshot mode
 // Engine: keep it in a cell, verify it again under the suite key and the owner's ledger (read-only).
 let cell = EngineSnapshotCell::new();
 cell.apply(snapshot)?;
@@ -73,7 +73,7 @@ engine.require_pro()?; // signature, app, device, expiry, ledger; an incident de
 
 ```rust
 // Owner: the same triggers, but answer (and send) the four-name snapshot.
-let reply = client.answer_engine_request(&request); // exactly the three names, or exactly the four of SNAPSHOT_NAMES_WITH_CLOCK
+let reply = client.answer_engine_request(&request); // SNAPSHOT_NAMES_WITH_CLOCK and SNAPSHOT_LEASE_END
 let snapshot = client.engine_snapshot_with_clock();
 // Engine: no ledger file, no store; the mark comes from the cell.
 cell.apply(snapshot)?;

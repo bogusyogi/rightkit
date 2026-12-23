@@ -24,26 +24,38 @@ enum Item {
     Failed,
 }
 
-/// Add the lease end of a leased record to a snapshot the owner builds itself.
-fn with_lease_end(mut snapshot: Snapshot, lease_end: Option<i64>) -> Snapshot {
-    if let Some(end) = lease_end {
-        // A constant, distinct name: the insert cannot fail.
-        let _ = snapshot.insert_present(SNAPSHOT_LEASE_END, Secret::from_string(end.to_string()));
-    }
-    snapshot
-}
-
 /// Put `items` into a fresh snapshot. The names are constants that pass the handoff name check and
 /// are distinct, which the tests assert; an insert that failed anyway would leave the entry
 /// missing, and a missing token is "no licence" on the engine, so Pro stays denied.
 fn snapshot_of<const N: usize>(items: [(&str, Item); N]) -> Snapshot {
     let mut snapshot = Snapshot::new();
     for (name, item) in items {
-        let _ = match item {
-            Item::Value(secret) => snapshot.insert_present(name, secret),
-            Item::Absent => snapshot.insert_absent(name),
-            Item::Failed => snapshot.insert_failed(name, ErrorCode::StoreError),
-        };
+        put(&mut snapshot, name, item);
+    }
+    snapshot
+}
+
+fn put(snapshot: &mut Snapshot, name: &str, item: Item) {
+    let _ = match item {
+        Item::Value(secret) => snapshot.insert_present(name, secret),
+        Item::Absent => snapshot.insert_absent(name),
+        Item::Failed => snapshot.insert_failed(name, ErrorCode::StoreError),
+    };
+}
+
+/// The lease end as an engine that asked for it gets it: absent for a record without a lease.
+fn lease_item(read: &Result<NativeCredential, NativeSourceError>) -> Item {
+    match (read, lease_end_of(read)) {
+        (Err(_), _) => Item::Failed,
+        (_, Some(end)) => Item::Value(Secret::from_string(end.to_string())),
+        (_, None) => Item::Absent,
+    }
+}
+
+/// Add [`SNAPSHOT_LEASE_END`] when there is one to send.
+fn with_lease(mut snapshot: Snapshot, lease: Option<Item>) -> Snapshot {
+    if let Some(item) = lease {
+        put(&mut snapshot, SNAPSHOT_LEASE_END, item);
     }
     snapshot
 }
@@ -63,8 +75,8 @@ impl LicenseClient {
     /// (`LicenseClient::invalidation`); the engine replaces what it holds as a whole.
     pub fn engine_snapshot(&self) -> Snapshot {
         let read = self.snapshot_read();
-        let lease_end = lease_end_of(&read);
-        with_lease_end(three_names(read), lease_end)
+        let lease = lease_end_of(&read).map(|_| lease_item(&read));
+        with_lease(three_names(read), lease)
     }
 
     /// The stored credential as an engine may have it: a lapsed lease is no licence, so an engine
@@ -145,8 +157,8 @@ impl LicenseClient {
     /// snapshot.
     pub fn engine_snapshot_with_clock(&self) -> Snapshot {
         let read = self.snapshot_read();
-        let lease_end = lease_end_of(&read);
-        with_lease_end(self.four_names(read), lease_end)
+        let lease = lease_end_of(&read).map(|_| lease_item(&read));
+        with_lease(self.four_names(read), lease)
     }
 
     fn four_names(&self, read: Result<NativeCredential, NativeSourceError>) -> Snapshot {
@@ -196,7 +208,8 @@ impl LicenseClient {
     /// Error with its id and a typed code. Only a snapshot-mode request for exactly the three
     /// names of [`crate::SNAPSHOT_NAMES`] (answered with [`engine_snapshot`](Self::engine_snapshot))
     /// or exactly the four of [`crate::SNAPSHOT_NAMES_WITH_CLOCK`] (answered with
-    /// [`engine_snapshot_with_clock`](Self::engine_snapshot_with_clock)) is answered; any other name
+    /// [`engine_snapshot_with_clock`](Self::engine_snapshot_with_clock)), either with or without
+    /// [`crate::SNAPSHOT_LEASE_END`], is answered; any other name
     /// is `NotAllowed` and any other shape (strict mode, a missing or repeated name, a message that is not a request) is
     /// `Invalid`, so the owner's licence record is never released through another name.
     ///
@@ -206,14 +219,14 @@ impl LicenseClient {
         let Message::Request { id, mode, names } = request else {
             return Message::error(request.id(), ErrorCode::Invalid, None);
         };
-        if let Some(stranger) = names
-            .iter()
-            .find(|name| !SNAPSHOT_NAMES_WITH_CLOCK.contains(&name.as_str()))
-        {
+        if let Some(stranger) = names.iter().find(|name| {
+            *name != SNAPSHOT_LEASE_END && !SNAPSHOT_NAMES_WITH_CLOCK.contains(&name.as_str())
+        }) {
             return Message::error(*id, ErrorCode::NotAllowed, Some(stranger.as_str()));
         }
+        let lease_asked = names.iter().any(|name| name == SNAPSHOT_LEASE_END);
         let asks_for = |wanted: &[&str]| {
-            names.len() == wanted.len()
+            names.len() == wanted.len() + usize::from(lease_asked)
                 && wanted
                     .iter()
                     .all(|wanted| names.iter().any(|name| name == wanted))
@@ -222,11 +235,13 @@ impl LicenseClient {
             return Message::error(*id, ErrorCode::Invalid, None);
         }
         if asks_for(&SNAPSHOT_NAMES) {
-            // A reply carries exactly the requested names, so no lease end: a lapsed lease is
-            // already answered as no licence.
-            Message::reply_snapshot(*id, three_names(self.snapshot_read()))
+            let read = self.snapshot_read();
+            let lease = lease_asked.then(|| lease_item(&read));
+            Message::reply_snapshot(*id, with_lease(three_names(read), lease))
         } else if asks_for(&SNAPSHOT_NAMES_WITH_CLOCK) {
-            Message::reply_snapshot(*id, self.four_names(self.snapshot_read()))
+            let read = self.snapshot_read();
+            let lease = lease_asked.then(|| lease_item(&read));
+            Message::reply_snapshot(*id, with_lease(self.four_names(read), lease))
         } else {
             Message::error(*id, ErrorCode::Invalid, None)
         }
