@@ -78,25 +78,37 @@ fn wait_until_gone(pid: i32, within: Duration) -> bool {
     true
 }
 
-/// The survivor must still be running after `settle`; always cleans it up.
-fn assert_survives(pid: i32, settle: Duration, why: &str) {
-    thread::sleep(settle);
-    let alive = is_running(pid);
-    if alive {
-        // SAFETY: cleanup of this test's own sleeper, seen alive just above.
-        unsafe { libc::kill(pid, libc::SIGKILL) };
+/// A `sleep 600` this test started. Killed when dropped, however the test ends, and only while its
+/// number still names such a sleep.
+struct Sleeper(i32);
+
+impl Drop for Sleeper {
+    fn drop(&mut self) {
+        let sleeping = Command::new("ps")
+            .args(["-ww", "-o", "args=", "-p", &self.0.to_string()])
+            .output()
+            .is_ok_and(|ps| String::from_utf8_lossy(&ps.stdout).trim() == "sleep 600");
+        if sleeping {
+            // SAFETY: this test's own sleeper, seen running just above.
+            unsafe { libc::kill(self.0, libc::SIGKILL) };
+        }
     }
+}
+
+/// The survivor must still be running after `settle`.
+fn assert_survives(survivor: Sleeper, settle: Duration, why: &str) {
+    thread::sleep(settle);
     assert!(
-        alive,
+        is_running(survivor.0),
         "{why}: the group was signalled after the leader was reaped"
     );
 }
 
-fn start_survivor(tag: &str) -> (OwnedChild, i32, PathBuf) {
+fn start_survivor(tag: &str) -> (OwnedChild, Sleeper, PathBuf) {
     let file = pid_file(tag);
     let child = leader_with_survivor(&file).spawn().expect("spawn");
-    let survivor = read_pid(&file);
-    assert!(is_running(survivor));
+    let survivor = Sleeper(read_pid(&file));
+    assert!(is_running(survivor.0));
     (child, survivor, file)
 }
 
@@ -151,11 +163,7 @@ fn terminating_before_the_reap_kills_the_survivor_even_after_the_leader_exited()
     // Let the leader exit on its own; nobody has reaped it, so it still pins the group id.
     thread::sleep(Duration::from_millis(200));
     child.terminate_tree().expect("terminate");
-    let gone = wait_until_gone(survivor, Duration::from_secs(5));
-    if !gone {
-        // SAFETY: cleanup only, of a process that is still there.
-        unsafe { libc::kill(survivor, libc::SIGKILL) };
-    }
+    let gone = wait_until_gone(survivor.0, Duration::from_secs(5));
     assert!(
         gone,
         "an unreaped leader must still allow the group to be killed"
@@ -176,16 +184,12 @@ fn term_ignoring_straggler(file: &Path) -> OwnedCommand {
 fn wait_or_kill_removes_a_straggler_that_ignores_term_after_the_leader_exits() {
     let file = pid_file("straggler");
     let mut child = term_ignoring_straggler(&file).spawn().expect("spawn");
-    let straggler = read_pid(&file);
+    let straggler = Sleeper(read_pid(&file));
     let outcome = child
         .wait_or_kill(Duration::from_secs(5))
         .expect("wait_or_kill");
     assert!(matches!(outcome, WaitOutcome::Exited(_)), "{outcome:?}");
-    let gone = wait_until_gone(straggler, Duration::from_secs(2));
-    if !gone {
-        // SAFETY: cleanup only, of a process that is still there.
-        unsafe { libc::kill(straggler, libc::SIGKILL) };
-    }
+    let gone = wait_until_gone(straggler.0, Duration::from_secs(2));
     assert!(gone, "the straggler outlived wait_or_kill");
     let _ = fs::remove_file(file);
 }
@@ -194,17 +198,13 @@ fn wait_or_kill_removes_a_straggler_that_ignores_term_after_the_leader_exits() {
 fn tree_grace_escalates_to_kill_for_a_straggler_after_the_leader_exits() {
     let file = pid_file("grace-kill");
     let mut child = term_ignoring_straggler(&file).spawn().expect("spawn");
-    let straggler = read_pid(&file);
+    let straggler = Sleeper(read_pid(&file));
     child
         .terminate_tree_with_options(
             TerminationOptions::default().with_grace(Duration::from_millis(300)),
         )
         .expect("terminate");
-    let gone = wait_until_gone(straggler, Duration::from_secs(2));
-    if !gone {
-        // SAFETY: cleanup only, of a process that is still there.
-        unsafe { libc::kill(straggler, libc::SIGKILL) };
-    }
+    let gone = wait_until_gone(straggler.0, Duration::from_secs(2));
     assert!(gone, "KILL after the grace must reach a straggler");
     let _ = fs::remove_file(file);
 }

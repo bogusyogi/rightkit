@@ -524,6 +524,9 @@ async fn conpty_accepts_and_ignores_pixel_size() {
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "deletes every unused AppContainer profile of the real user"]
 async fn outside_a_tokio_runtime_no_profile_is_created() {
+    if !real_user_stores_allowed("outside_a_tokio_runtime_no_profile_is_created") {
+        return;
+    }
     let _serial = SERIAL.lock().await;
     let scratch = Scratch::new("no-runtime");
     // A grant set no other test uses, so the profile it would create is unique to this test.
@@ -557,6 +560,7 @@ async fn outside_a_tokio_runtime_no_profile_is_created() {
     );
 
     // No slot leaked either.
+    let _cleanup = ProfileCleanup::of(&policy);
     let mut streamed = expect_spawned(sandbox.spawn_pty_stream(
         Some(&policy),
         cmd_command(scratch.path(), &["/k"]),

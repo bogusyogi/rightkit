@@ -1286,15 +1286,6 @@ mod tests {
         let started = Instant::now();
         let (output, chunks, _lines) = stream(command, &options, true);
         let elapsed = started.elapsed();
-        assert!(output.cancelled);
-        assert!(!output.timed_out);
-        assert!(!output.status.success());
-        assert_eq!(chunks, b"go".to_vec());
-        assert_eq!(output.stdout_tail, b"go".to_vec());
-        assert!(
-            elapsed < Duration::from_secs(4),
-            "cancel took {elapsed:?} to take effect"
-        );
         assert!(holder.pid().is_some(), "the grandchild never started");
         let deadline = Instant::now() + Duration::from_secs(5);
         while holder.alive() {
@@ -1306,6 +1297,15 @@ mod tests {
         }
         // It is gone, so its number may be reused: `Drop` must not signal it.
         let _ = std::fs::remove_file(&holder.0);
+        assert!(output.cancelled);
+        assert!(!output.timed_out);
+        assert!(!output.status.success());
+        assert_eq!(chunks, b"go".to_vec());
+        assert_eq!(output.stdout_tail, b"go".to_vec());
+        assert!(
+            elapsed < Duration::from_secs(4),
+            "cancel took {elapsed:?} to take effect"
+        );
     }
 
     #[test]
