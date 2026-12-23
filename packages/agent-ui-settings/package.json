@@ -151,6 +151,18 @@
       "types": "./dist/components/settings/tabs/remote/telegramRules.d.ts",
       "import": "./dist/components/settings/tabs/remote/telegramRules.js"
     },
+    "./components/settings/tabs/models/orderModels": {
+      "types": "./dist/components/settings/tabs/models/orderModels.d.ts",
+      "import": "./dist/components/settings/tabs/models/orderModels.js"
+    },
+    "./components/settings/tabs/plugins/pluginFacts": {
+      "types": "./dist/components/settings/tabs/plugins/pluginFacts.d.ts",
+      "import": "./dist/components/settings/tabs/plugins/pluginFacts.js"
+    },
+    "./hooks/useAnalyticsConsent": {
+      "types": "./dist/hooks/useAnalyticsConsent.d.ts",
+      "import": "./dist/hooks/useAnalyticsConsent.js"
+    },
     "./hooks/useLaunchAtLogin": {
       "types": "./dist/hooks/useLaunchAtLogin.d.ts",
       "import": "./dist/hooks/useLaunchAtLogin.js"

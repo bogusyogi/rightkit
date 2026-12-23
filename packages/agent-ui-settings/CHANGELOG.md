@@ -1,6 +1,8 @@
 # Changelog
 
 ## 0.1.2
+- Added: `hooks/useAnalyticsConsent`, used by the package consent card too.
+- Added: `tabs/models/orderModels`, `tabs/plugins/pluginFacts` and `helpers.mcpApprovalTarget`.
 - Added: `hooks/useApiKeyAccounts`, `hooks/useAppleSync`, `hooks/useLinkComputer`, `hooks/useMemoryEditor`, `tabs/childProviderPolicy` and `tabs/remote/telegramRules`, used by the package panes too.
 
 - Added: `hooks/useClaudeAccounts`, `hooks/useBrowserConsent`, `hooks/useLaunchAtLogin`, `hooks/useDevicesPanel` and `hooks/roleModels`. They hold the settings logic; the host keeps its markup and wording.
