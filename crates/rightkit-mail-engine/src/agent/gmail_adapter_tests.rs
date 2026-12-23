@@ -8,6 +8,7 @@ use super::draft::DraftRequest;
 use super::forward::ForwardRequest;
 use super::mutate::ModifyRequest;
 use super::{draft_gmail, forward_gmail, mutate_gmail, send_gmail, trash_gmail};
+use crate::engine_api::run_blocking;
 use crate::google::Google;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -204,4 +205,18 @@ async fn an_approved_delete_moves_to_trash_and_deletes_nothing() {
         gmail.bodies()[0],
         serde_json::json!({"ids": ["m1"], "addLabelIds": ["TRASH"], "removeLabelIds": ["INBOX"]})
     );
+}
+
+/// The engine calls these from plain threads too. A timer made outside the runtime panics there.
+#[test]
+fn a_thread_without_a_runtime_can_read_send_and_trash() {
+    assert!(tokio::runtime::Handle::try_current().is_err());
+    let gmail = Gmail::start();
+    let ids = own(&["m1"]);
+    let read = run_blocking(send_gmail::read(&gmail.client, "d1")).unwrap();
+    assert!(read.is_ok());
+    let sent = run_blocking(send_gmail::send(&gmail.client, "d1")).unwrap();
+    assert!(sent.is_ok());
+    let moved = run_blocking(trash_gmail::move_to_trash(&gmail.client, &ids)).unwrap();
+    assert!(moved.is_ok());
 }
