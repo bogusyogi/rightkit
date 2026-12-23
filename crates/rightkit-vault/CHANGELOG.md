@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.1
+
+- A revoked or denied key that cannot be deleted from the cache is no longer trusted: it is overwritten with an entry that is never fresh. If the store refuses that too, the running vault ignores the cache, but a restarted app can still trust the key until the offline grace ends.
+
 ## 0.3.0
 
 - Requires `rightkit-http` 0.4.0 (a breaking release), so this release is breaking too.

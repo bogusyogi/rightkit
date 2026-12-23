@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.4
+
+- Verification now goes through `rightkit-credentials` `os_auth`. macOS offers the account password and Apple Watch as well as Touch ID; only a person's own cancel is `Ok(false)` (a failed, locked-out or timed-out check is now an error); a second call while a prompt is open is refused; nothing is prompted while `RIGHTKIT_NO_KEYCHAIN` is set; on Windows a given owner window no longer falls back to a prompt with no owner.
+
 ## 0.1.3
 
 - Windows: a second Windows Hello question or prompt no longer ends the process with an access violation. The multithreaded apartment now stays open once used, so the cached class factories stay valid.

@@ -2550,8 +2550,17 @@ impl Vault {
         to: TakeoverState,
     ) -> VResult<()> {
         self.with_takeover(owner, agent_id, |s| s.terminate(to))?;
-        lock(&self.takeovers).remove(&agent_key(owner, agent_id));
+        let key = agent_key(owner, agent_id);
+        self.retire_fence(&key);
+        lock(&self.takeovers).remove(&key);
         Ok(())
+    }
+
+    /// A takeover ended without a return: the fence the agent held before it is dead.
+    fn retire_fence(&self, key: &AgentKey) {
+        let mut fences = lock(&self.fences);
+        let fence = fences.entry(key.clone()).or_insert(0);
+        *fence = fence.saturating_add(1);
     }
 
     /// Drop everything whose time has passed: leases, input sessions (their buffers are discarded)
@@ -2578,7 +2587,13 @@ impl Vault {
                 let _ = record.session.terminate(TakeoverState::Expired);
             }
         }
-        takeovers.retain(|_, r| !r.session.state().is_terminal());
+        takeovers.retain(|key, r| {
+            let ended = r.session.state().is_terminal();
+            if ended {
+                self.retire_fence(key);
+            }
+            !ended
+        });
     }
 
     /// Whether an input session was opened for `owner` and `agent_id` (for the vault's own screen to
@@ -2587,5 +2602,133 @@ impl Vault {
         lock(&self.inputs)
             .get(session_id)
             .is_some_and(|r| r.owner == owner && r.agent_id == agent_id)
+    }
+}
+
+#[cfg(test)]
+mod fence_tests {
+    use super::*;
+
+    struct Host;
+
+    impl EntryDirectory for Host {
+        fn entry(&self, _: &str, _: &str, _: &str) -> Option<VaultEntry> {
+            None
+        }
+    }
+
+    impl SpendAuthority for Host {
+        fn verify(&self, _: &CallerBinding, _: &SpendBinding, _: u64) -> SpendVerdict {
+            SpendVerdict::Missing
+        }
+    }
+
+    impl Actuator for Host {
+        fn excluded_channels(&self) -> Vec<CaptureChannel> {
+            Vec::new()
+        }
+        fn sign_in(&self, _: &VaultEntry, _: &SignInRequest) -> Result<(), ActuationFailure> {
+            Err(ActuationFailure::Unsupported)
+        }
+        fn fill_field(
+            &self,
+            _: &VaultEntry,
+            _: &FillFieldRequest,
+        ) -> Result<u32, ActuationFailure> {
+            Err(ActuationFailure::Unsupported)
+        }
+        fn fill_card(&self, _: &VaultEntry, _: &FillCardRequest) -> Result<(), ActuationFailure> {
+            Err(ActuationFailure::Unsupported)
+        }
+        fn attach(&self, _: &VaultEntry, _: &AttachLease) -> Result<(), ActuationFailure> {
+            Err(ActuationFailure::Unsupported)
+        }
+        fn open_protected_input(&self, _: &ProtectedInputSession) -> Result<(), ActuationFailure> {
+            Err(ActuationFailure::Unsupported)
+        }
+        fn discard_protected_input(&self, _: &str) {}
+        fn request_takeover(&self, _: &TakeoverSession) -> Result<(), ActuationFailure> {
+            Ok(())
+        }
+    }
+
+    fn vault() -> Vault {
+        Vault::new(
+            VaultConfig {
+                protected_kinds_enabled: true,
+            },
+            Box::new(Host),
+            Box::new(Host),
+            Box::new(Host),
+        )
+    }
+
+    fn take_over(vault: &Vault, request_id: &str) {
+        let caller = CallerBinding {
+            owner: "o".into(),
+            agent_id: "a".into(),
+            task_id: "t".into(),
+            attempt: 1,
+            policy_epoch: 1,
+        };
+        let request = VaultRequest {
+            schema_version: VAULT_REQUEST_SCHEMA_VERSION,
+            request_id: request_id.into(),
+            owner: "o".into(),
+            agent_id: "a".into(),
+            task_id: "t".into(),
+            attempt: 1,
+            policy_epoch: 1,
+            issued_at_ms: 1,
+            expires_at_ms: 1_000,
+            operation: VaultOperation::Takeover(TakeoverRequest {
+                site: Destination::new("shop.example.com", None, None).unwrap(),
+                reason: TakeoverReason::Login,
+                placement: PlacementRoute::ManagedBrowser,
+            }),
+        };
+        let outcome = vault.handle(&caller, &request, 2).outcome;
+        assert!(
+            matches!(outcome, VaultOutcome::Takeover { .. }),
+            "{outcome:?}"
+        );
+    }
+
+    fn hand_back(vault: &Vault) -> u64 {
+        let ack = QuiesceAck {
+            agent_input_fenced: true,
+            model_observation_stopped: true,
+            capture_excluded: true,
+        };
+        vault.takeover_quiesced("o", "a", &ack).unwrap();
+        vault.takeover_return_requested("o", "a").unwrap();
+        let check = ReturnCheck {
+            token_revoked: true,
+            protected_buffers_cleared: true,
+            origin_verified: true,
+            account_verified: true,
+            effects_checked: true,
+        };
+        vault.takeover_hand_back("o", "a", &check).unwrap()
+    }
+
+    #[test]
+    fn a_terminated_takeover_advances_the_fence() {
+        let vault = vault();
+        take_over(&vault, "r1");
+        vault
+            .takeover_terminate("o", "a", TakeoverState::Revoked)
+            .unwrap();
+        take_over(&vault, "r2");
+        assert_eq!(hand_back(&vault), 2);
+    }
+
+    #[test]
+    fn an_expired_takeover_advances_the_fence() {
+        let vault = vault();
+        take_over(&vault, "r1");
+        vault.sweep(u64::MAX);
+        take_over(&vault, "r2");
+        assert_eq!(hand_back(&vault), 2);
     }
 }

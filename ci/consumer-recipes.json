@@ -3048,7 +3048,7 @@
       "gateEvidence": "no assets needed; deterministic, in-process; no ci/asset-gated.json entry needed",
       "consumes": "no app pins this version yet; publication unblocks adoption (recipe exercises the public API family named in its README)",
       "files": {
-        "Cargo.toml": "f5f2640674d0933bb5c3c779e851ef1e5f05899d772a536a0bf00745b8acde89",
+        "Cargo.toml": "e546fe7df3fcffa9433eacdabc1fc79cdfb66e775bad519463c6fbfb63e073a2",
         "README.md": "94a94a3ca200629a7eb8052c1783e29efc4cc479366e35508b9889120370b5b3",
         "src/main.rs": "b6cdd16efbc7840fa77c07e44f63a53bfc2460d4f131eb5fb26f73a522844ee3"
       },
@@ -4507,7 +4507,7 @@
       "pkId": "PK174",
       "id": "ci/consumers/rightkit-app-lock/src/main.rs",
       "files": {
-        "Cargo.toml": "f44727caf61b29840994ff99b0546ed4165cd78cf444df5f87778365684dfb3d",
+        "Cargo.toml": "03d7313d89368bc21c5318331ff87a3d852cac2fc7c2083fb981d5056edfef34",
         "README.md": "9cc7447052084fa1b4ab65aeb387567522dc9ebe32d50cefeda41da8fe1359be",
         "src/main.rs": "af73074f48e8e908b593a4b22d291d1dafc0fc0a1ce5ffccc1621c58383abd59"
       }
