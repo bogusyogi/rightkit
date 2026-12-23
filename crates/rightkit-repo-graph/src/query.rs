@@ -2530,12 +2530,13 @@ fn search(
             ("omissions".into(), json!(omissions)),
         ]),
     );
+    let ceiling = limits.bytes.saturating_sub(envelope_wrapper_bytes(request));
     if let Some(pattern) = request
         .input
         .get("astPattern")
         .filter(|pattern| pattern.is_object())
     {
-        let structural = crate::ast_structural_search::search_ast_structure(
+        let mut structural = crate::ast_structural_search::search_ast_structure(
             generation,
             pattern,
             request
@@ -2544,6 +2545,12 @@ fn search(
                 .or_else(|| request.input.get("maxCandidates"))
                 .and_then(Value::as_u64),
         );
+        // The structural answer is not paged: it is cut to half the bound first, so it can never
+        // leave no room for the matches the cursor pages through.
+        let share = ceiling / 2;
+        if serde_json::to_vec(&structural).map_or(true, |bytes| bytes.len() > share) {
+            fit_to_byte_ceiling(&mut structural, share, request);
+        }
         if let Some(object) = result.as_object_mut() {
             let extra = structural
                 .get("omissions")
@@ -2561,7 +2568,6 @@ fn search(
             object.insert("structural".into(), structural);
         }
     }
-    let ceiling = limits.bytes.saturating_sub(envelope_wrapper_bytes(request));
     loop {
         let size = serde_json::to_vec(&result).map_or(0, |bytes| bytes.len());
         let Some(excess) = size.checked_sub(ceiling).filter(|excess| *excess > 0) else {
@@ -2571,29 +2577,53 @@ fn search(
             break;
         };
         let mut freed = 0usize;
+        let mut first_dropped = Value::Null;
         while freed < excess {
             let Some(dropped) = list.pop() else { break };
             freed += serde_json::to_vec(&dropped).map_or(0, |bytes| bytes.len() + 1);
             resume = kept_at.pop().unwrap_or(resume);
+            first_dropped = dropped;
         }
         if freed == 0 {
             break;
         }
         let left = list.len();
         result["candidateCount"] = json!(left);
-        result["nextCursor"] = json!(if rank_mode {
-            rank_cursor(&generation.generation_id, &normalized, resume)
-        } else {
-            search_cursor(&generation.generation_id, &normalized, resume)
-        });
         if result["state"] == "complete" {
             result["state"] = json!("partial");
         }
+        // A cursor back to the only candidate that did not fit would give the same empty page
+        // again. It is named and passed instead; when the answer does not fit even without it, no
+        // cursor is given, because every further page would be empty too.
         if left == 0 {
+            let id = first_dropped["id"].clone();
+            let bytes = serde_json::to_vec(&first_dropped).map_or(0, |bytes| bytes.len());
+            if let Some(list) = result["omissions"].as_array_mut() {
+                list.push(json!({
+                    "reason": "candidate_byte_ceiling",
+                    "id": id,
+                    "bytes": bytes,
+                }));
+            }
+            resume += 1;
+        }
+        result["nextCursor"] = if resume >= end {
+            Value::Null
+        } else if rank_mode {
+            json!(rank_cursor(&generation.generation_id, &normalized, resume))
+        } else {
+            json!(search_cursor(
+                &generation.generation_id,
+                &normalized,
+                resume
+            ))
+        };
+        if left == 0 && serde_json::to_vec(&result).map_or(true, |bytes| bytes.len() > ceiling) {
+            result["nextCursor"] = Value::Null;
             if let Some(list) = result["omissions"].as_array_mut() {
                 list.push(json!({
                     "reason": "byte_bound_too_small",
-                    "detail": "the byte bound cannot hold the response envelope and one candidate; the cursor resumes at the first candidate it could not return",
+                    "detail": "the byte bound cannot hold the response envelope and one candidate; ask again with a larger maxBytes",
                     "bytes": limits.bytes,
                 }));
             }
