@@ -64,6 +64,17 @@ kind = "node"
 cmd = "node --test scripts/ci/gate-preflight.test.mjs scripts/ci/ci-plan-command-coverage.test.mjs scripts/ci/ci-plan-selection.test.mjs scripts/ci/select.test.mjs scripts/ci/rightkit-dispatch.test.mjs scripts/ci/push-range.test.mjs scripts/ci/main-green.test.mjs scripts/ci/merge-batch.test.mjs scripts/ci/publish-admission-verdict.test.mjs scripts/ci/publish-admission-ci-evidence.test.mjs scripts/ci/publish-direct-no-receipts.test.mjs scripts/ci/publish-npm-owner-contract.test.mjs scripts/ci/publish-crate-owner-contract.test.mjs scripts/ci/workflow-job-limits.test.mjs"
 reads = ["scripts", ".github/workflows", "packages/release", "packages/ci", "docs", ".gate.toml", "ci", "e2e-app", "desktop-app-template"]
 
+# The planted-key case runs the whole preflight step twice on a scratch copy, so it has its own check: a crate's version,
+# changelog or docs line never runs it, and a change to the step or the secret scan always does.
+[[check]]
+id = "preflight-secret-scan"
+kind = "node"
+cmd = "node --test scripts/ci/planted-key.test.mjs"
+reads = [
+  "scripts/ci/planted-key.test.mjs", "scripts/ci/gate-preflight.mjs", "scripts/ci/secret-scan.mjs",
+  "packages/release/secret-scan.mjs", ".rightkit/secret-scan-records.json",
+]
+
 [[check]]
 id = "ci-gate-start"
 kind = "node"
