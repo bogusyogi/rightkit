@@ -62,8 +62,16 @@ let package = Package(
         .library(name: "RightKitJobQueue", targets: ["RightKitJobQueue"]),
         .library(name: "RightKitCLIProtocol", targets: ["RightKitCLIProtocol"]),
         .library(name: "RightKitURLPolicy", targets: ["RightKitURLPolicy"]),
+        .library(name: "RightKitManagedConfig", targets: ["RightKitManagedConfig"]),
+        .library(name: "RightKitToolHosts", targets: ["RightKitToolHosts"]),
+        .library(name: "RightKitCloudProviders", targets: ["RightKitCloudProviders"]),
+        .library(name: "RightKitGitHub", targets: ["RightKitGitHub"]),
+        .library(name: "RightKitAgentMobile", targets: ["RightKitAgentMobile"]),
         .library(name: "RightKitDaemonClient", targets: ["RightKitDaemonClient"]),
         .library(name: "RightKitAgentClient", targets: ["RightKitAgentClient"]),
+        .library(name: "RightKitTranscriptContent", targets: ["RightKitTranscriptContent"]),
+        .library(name: "RightKitFileBrowser", targets: ["RightKitFileBrowser"]),
+        .library(name: "RightKitApprovals", targets: ["RightKitApprovals"]),
         // macOS CloudKit helper for rightkit-sync (rightkit#1302). Apps build it with
         // `swift build --product rightkit-cloudkit-helper`; the body is compiled on macOS only.
         .executable(name: "rightkit-cloudkit-helper", targets: ["rightkit-cloudkit-helper"]),
@@ -99,7 +107,7 @@ let package = Package(
         .target(name: "RightKitIngestSync", dependencies: ["RightKitCloudSync", "RightKitAppleCredentials", "RightKitLicense"], path: "swift/RightKitSwift/Sources/RightKitIngestSync", swiftSettings: [.swiftLanguageMode(.v5)]),
         // App Group primitives, share-extension intake queue, Live Activity lifecycle, WatchConnectivity
         // delivery ledger. Foundation-only (ActivityKit/WatchConnectivity guarded by canImport).
-        .target(name: "RightKitStore", path: "swift/RightKitSwift/Sources/RightKitStore"),
+        .target(name: "RightKitStore", dependencies: ["RightKitFS", "RightKitJobQueue"], path: "swift/RightKitSwift/Sources/RightKitStore"),
         .testTarget(name: "RightKitStoreTests", dependencies: ["RightKitStore"], path: "swift/RightKitSwift/Tests/RightKitStoreTests"),
         .target(name: "RightKitImportQueue", dependencies: ["RightKitStore"], path: "swift/RightKitSwift/Sources/RightKitImportQueue"),
         .testTarget(name: "RightKitImportQueueTests", dependencies: ["RightKitImportQueue"], path: "swift/RightKitSwift/Tests/RightKitImportQueueTests"),
@@ -184,5 +192,16 @@ let package = Package(
         .target(name: "RightKitDaemonClient", dependencies: ["CRightKitDarwinNotify"], path: "swift/RightKitSwift/Sources/RightKitDaemonClient"),
         .target(name: "RightKitAgentClient", path: "swift/RightKitSwift/Sources/RightKitAgentClient"),
         .testTarget(name: "RightKitAgentClientTests", dependencies: ["RightKitAgentClient"], path: "swift/RightKitSwift/Tests/RightKitAgentClientTests"),
+        .target(name: "RightKitManagedConfig", path: "swift/RightKitSwift/Sources/RightKitManagedConfig"),
+        .target(name: "RightKitToolHosts", path: "swift/RightKitSwift/Sources/RightKitToolHosts"),
+        .target(name: "RightKitCloudProviders", dependencies: ["RightKitCredentials", "RightKitOAuth"], path: "swift/RightKitSwift/Sources/RightKitCloudProviders"),
+        .target(name: "RightKitGitHub", dependencies: ["RightKitCredentials", "RightKitOAuth"], path: "swift/RightKitSwift/Sources/RightKitGitHub"),
+        .target(name: "RightKitAgentMobile", path: "swift/RightKitSwift/Sources/RightKitAgentMobile"),
+        .target(name: "RightKitFileBrowser", path: "swift/RightKitSwift/Sources/RightKitFileBrowser"),
+        .testTarget(name: "RightKitFileBrowserTests", dependencies: ["RightKitFileBrowser"], path: "swift/RightKitSwift/Tests/RightKitFileBrowserTests"),
+        .target(name: "RightKitApprovals", dependencies: ["RightKitCredentials"], path: "swift/RightKitSwift/Sources/RightKitApprovals"),
+        .testTarget(name: "RightKitApprovalsTests", dependencies: ["RightKitApprovals"], path: "swift/RightKitSwift/Tests/RightKitApprovalsTests"),
+        .target(name: "RightKitTranscriptContent", path: "swift/RightKitSwift/Sources/RightKitTranscriptContent"),
+        .testTarget(name: "RightKitTranscriptContentTests", dependencies: ["RightKitTranscriptContent"], path: "swift/RightKitSwift/Tests/RightKitTranscriptContentTests"),
     ],
 )
