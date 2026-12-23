@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Add `installed`: checks of an installed app's engine from outside: signature and quarantine, a staged copy, the delivery receipt, the engine's requests over its pipes, snapshots of folders, and a stop that proves nothing is left running. It replaces `@rightkit/qa`'s `installed-harness` and `process-tree`.
+- Add to `proc`: `OwnedCommand.Start` for a program that is no test, `Child.EndSignal`, and `ProcessEntry.Created`.
+- Fix `proc` on macOS: `TerminateTree` no longer fails for a child that already left and was not collected.
 - Add to `rightctl`: `Session.Log`, what the app wrote to its output and error output since the session opened.
 - Add `ios` and the command `cmd/rightkit-qa-ios` (`shortcut-e2e`, `trace-summary`, `shortcut-build`; device readiness and screenshot evidence), ported from the TypeScript package (#2320).
 - Add the helpers of an app's in-app journeys on a `rightctl` session: `appdriver` (attributes, windows, waits), `liveapp` (recordings, texts, waits), `capturejourney` and `desktopcapture` (settled stills and frame geometry), `eventlog` (what one run appended to an app's log), `pageaudit`, `overlayqa`, `proof` (assertion log) and `signing` (who signed the program under test). Moved from Rust (#2320).

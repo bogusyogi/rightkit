@@ -417,9 +417,7 @@
       "surface": [
         ".",
         "./chrome",
-        "./installed-harness",
         "./journeys",
-        "./process-tree",
         "./scenario",
         "./ts-hooks",
         "./ts-register",
