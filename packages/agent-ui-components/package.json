@@ -100,6 +100,14 @@
       "types": "./dist/hooks/useSessionLifecycle.d.ts",
       "import": "./dist/hooks/useSessionLifecycle.js"
     },
+    "./components/panels/filesPanelModel": {
+      "types": "./dist/components/panels/filesPanelModel.d.ts",
+      "import": "./dist/components/panels/filesPanelModel.js"
+    },
+    "./components/review/useReviewPane": {
+      "types": "./dist/components/review/useReviewPane.d.ts",
+      "import": "./dist/components/review/useReviewPane.js"
+    },
     "./package.json": "./package.json"
   },
   "files": [
