@@ -9,7 +9,9 @@
 //!
 //! Not covered here: an accepted TLS request. That needs the client to trust the fixture, and the
 //! transport takes no root certificate. The signature and download path is tested in
-//! `src/update/transport_socket_tests.rs`.
+//! `src/update/transport_socket_tests.rs`. On macOS the two untrusted-certificate cases do not run:
+//! there the system trust service judges the certificate and searches the user's keychain, and a test
+//! must not touch it. Windows and Linux run them.
 //!
 //! `harness = false`: a Wry app must be built on the main thread on macOS, and the proxy
 //! environment must be set before any other thread exists.
@@ -106,6 +108,9 @@ fn answer(mut stream: TcpStream, config: Arc<rustls::ServerConfig>) -> Option<Se
         tls: Some(inner),
     })
 }
+
+/// Whether this system may be asked to judge the fixture's certificate (see the module docs).
+const JUDGES_CERTIFICATES: bool = cfg!(not(target_os = "macos"));
 
 /// Sends this process's requests to the fixture. Called before the first other thread starts.
 fn use_as_proxy(port: u16) {
@@ -275,10 +280,12 @@ fn main() {
 
     // The manifest check over TLS with an untrusted certificate, despite the dangerous switches.
     let endpoint = format!("https://{HOST}/latest.json");
-    let (code, asked) = check(&app, &endpoint);
-    assert_eq!(code, UpdateErrorCode::Network);
-    assert_eq!(asked, vec![endpoint]);
-    assert_rejected_certificate(&seen);
+    if JUDGES_CERTIFICATES {
+        let (code, asked) = check(&app, &endpoint);
+        assert_eq!(code, UpdateErrorCode::Network);
+        assert_eq!(asked, vec![endpoint]);
+        assert_rejected_certificate(&seen);
+    }
 
     // Plain http, an unlisted host and an explicit port: refused before a connection is made, and
     // the authority is never asked for a header.
@@ -296,9 +303,11 @@ fn main() {
 
     // The release-status read builds its own client with the same policy.
     let transport = transport(&app, &format!("https://{HOST}/latest.json"));
-    let url = Url::parse(&format!("https://{HOST}/status.json")).unwrap();
-    assert_eq!(transport.release_status(&url), Err(TransportError::Network));
-    assert_rejected_certificate(&seen);
+    if JUDGES_CERTIFICATES {
+        let url = Url::parse(&format!("https://{HOST}/status.json")).unwrap();
+        assert_eq!(transport.release_status(&url), Err(TransportError::Network));
+        assert_rejected_certificate(&seen);
+    }
 
     let url = Url::parse(&format!("http://{HOST}/status.json")).unwrap();
     assert_eq!(transport.release_status(&url), Err(TransportError::Network));
