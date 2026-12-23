@@ -2,7 +2,7 @@
 //! while the app is busy, and the same handle installs once the flag is cleared. The transport reads
 //! and writes real files; the authority is a public-only one, as an unlicensed host would supply.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use rightkit_tauri_shell::update::{
     current_platform, BindingToken, DownloadState, InstallReason, InstallState, ReleaseInfo,
@@ -44,7 +44,7 @@ struct FileTransport {
     installed: PathBuf,
 }
 
-fn identity(path: &PathBuf) -> Result<StagedIdentity, TransportError> {
+fn identity(path: &Path) -> Result<StagedIdentity, TransportError> {
     let bytes = std::fs::read(path).map_err(|_| TransportError::Failed)?;
     Ok(StagedIdentity {
         sha256: Sha256::digest(&bytes)
