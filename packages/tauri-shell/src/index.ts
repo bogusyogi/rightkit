@@ -34,7 +34,15 @@ export const EVENTS = {
   printError: 'rightkit-shell://print-error',
   /** A native file drop on the window (#995). Payload `{ paths, x, y }`: broker-granted paths and the drop position in logical (CSS) pixels. */
   drop: 'rightkit-shell://drop',
+  /** A host state snapshot (`emit_snapshot`, #746). Payload `{ seq, snapshot }`; `seq` rises by one per emit. */
+  snapshot: 'rightkit-shell://snapshot',
 } as const;
+
+/** Payload of `EVENTS.snapshot`: the host's state and its emit order. */
+export interface SnapshotEvent<T = unknown> {
+  seq: number;
+  snapshot: T;
+}
 
 /** A native file drop (#995). `paths` are granted by the host's path broker; `x` and `y` are CSS pixels of the window. */
 export interface DropEvent {
@@ -878,6 +886,21 @@ export function createShell(transport: ShellTransport = tauriTransport(), option
       return listen<unknown>(EVENTS.drop, (payload) => {
         const e = dropEvent(payload);
         if (e && e.paths.length > 0 && dropMatches(zone, e)) handler(e);
+      });
+    },
+
+    /**
+     * Host state snapshots (#746). The handler gets `{ seq, snapshot }`; an event whose `seq` is not higher
+     * than the last one this subscription delivered is dropped. Nothing is replayed on subscribe.
+     */
+    onSnapshot: async <T = unknown>(handler: (e: SnapshotEvent<T>) => void): Promise<Unlisten> => {
+      let last = 0;
+      return listen<unknown>(EVENTS.snapshot, (payload) => {
+        if (payload === null || typeof payload !== 'object') return;
+        const { seq, snapshot } = payload as Record<string, unknown>;
+        if (typeof seq !== 'number' || !(seq > last)) return;
+        last = seq;
+        handler({ seq, snapshot: snapshot as T });
       });
     },
 
