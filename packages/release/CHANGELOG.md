@@ -1,5 +1,10 @@
 # Changelog
 ## 0.6.120-rc.37
+- Fixed: `right-release qualify` binds a crate to the lock of the workspace that owns it: the root `Cargo.lock` for a member, its own for a crate with `[workspace]` (#1505). It asked every crate for its own lock and stopped after the scans.
+- Fixed: `upload-large` and `pub-upload` no longer refuse a host without pnpm; uploads go up in process.
+- Fixed: a rule with no scan-gap id prints without `(undefined)`.
+- Fixed: the runtime budget list names every crate declared `held-resource`.
+- Fixed: `rightkit-gate --help` says that only `ci-only` rejects `--workspace`.
 - Fixed: `web-dist-check.mjs` has its policy tier in the command table (host-local utility: it writes one hash file beside the manifest).
 - Restored (rightkit#2302): after the Windows signing steps, each file the run signed (the MSIX package included), each binary a package hook rewrote and each stored unsigned binary whose bytes changed must carry a valid timestamped Authenticode signature by the product's signer; so must each Windows binary copied into the seal, after `preSeal`. Archives and installers are not unpacked. Otherwise the run stops with `RK_SIGNED_IN_PLACE_UNSIGNED`, `_INVALID`, `_WRONG_SIGNER`, `_MISSING` or `_BLOCKED` (no verifier). Not run on Windows.
 - Fixed: `right-release` asks git for the commit it builds without opening a console window on Windows.

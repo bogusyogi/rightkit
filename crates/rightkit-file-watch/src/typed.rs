@@ -846,7 +846,7 @@ mod tests {
             .unwrap();
         drop(raw_tx);
         // Same worker seam used by the real backend; no OS watch or timing needed.
-        run_translated(raw_rx, None, |record| tx.send(record.event).is_ok());
+        run_translated(raw_rx, None, move |record| tx.send(record.event).is_ok());
         assert_eq!(
             rx.into_iter().collect::<Vec<_>>(),
             vec![WatchEvent::Error(expected), WatchEvent::Overflow]
@@ -881,7 +881,7 @@ mod tests {
             .send(Ok(half(RenameMode::From, "a", Some(1))))
             .unwrap();
         drop(raw_tx);
-        run_translated(raw_rx, None, |record| tx.send(record.event).is_ok());
+        run_translated(raw_rx, None, move |record| tx.send(record.event).is_ok());
         assert_eq!(
             rx.into_iter().collect::<Vec<_>>(),
             vec![WatchEvent::Delete("a".into())]

@@ -1,5 +1,8 @@
 {
   "schema": 1,
   "app": "rightapp",
-  "switches": []
+  "switches": [],
+  "dynamicReads": [
+    { "file": "qa-e2e/crates/env/src/lib.rs", "reason": "the QA crate's one environment owner: the caller supplies the name, and the app does not ship this crate" }
+  ]
 }

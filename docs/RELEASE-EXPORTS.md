@@ -27,11 +27,15 @@ Plan item 2.10 (gaps C4-16, C4-17). `@rightkit/release` had no `exports` map, so
 | `./dmg-build.mjs` | app-import | imported by cutright; README documents `buildDmg` as the SDK form of `right-release dmg build` |
 | `./door.mjs` | sdk | README (The door check for an app's own build steps): `requireDoor` and `doorRefusal` are the SDK; no app imports it on `main` yet (ScrapeRight's restore branch will) |
 | `./engine-locator.mjs` | sdk | README (Commands, Engine locator): `locateEngine` is importable from it |
+| `./engine-sandbox.mjs` | app-import | imported by scraperight |
+| `./forbidden-literals.mjs` | sdk | README (Forbidden literal scan): `runForbiddenLiteralScan` and `scanForbiddenLiterals` are the SDK; no app imports it |
 | `./github-release.mjs` | app-import | imported by legion |
+| `./installer-art.mjs` | app-import | imported by heardright |
 | `./legal-contract.mjs` | app-import | imported by coderight, heardright, mailright, viewright |
 | `./linux-setup.mjs` | sdk | README (The gate on a host without the broker): `setup` and `readPins` are the SDK behind `rightkit-linux-setup`; no app imports it |
 | `./macos-file-evidence.mjs` | app-import | imported by legion |
 | `./macos-notarization.mjs` | app-import | imported by heardright |
+| `./macos-sidecar-identity.mjs` | app-import | imported by heardright |
 | `./macos-signing-identity.mjs` | app-import | imported by cutright |
 | `./macos-signing-session.mjs` | app-import | imported by heardright |
 | `./managed-cargo.mjs` | app-import | imported by ember, pulse |
@@ -43,12 +47,17 @@ Plan item 2.10 (gaps C4-16, C4-17). `@rightkit/release` had no `exports` map, so
 | `./publication-gate.mjs` | app-import | imported by rightkit/packages/ci |
 | `./qa-build-features.mjs` | app-import | imported by ember |
 | `./release-dependencies.mjs` | sdk | README (SDK usage): `assertReleaseDependencies` and `forbiddenCrateFindings` |
+| `./required-files.mjs` | app-import | imported by heardright |
 | `./sign-windows.mjs` | app-import | imported by coderight, heardright |
 | `./signing-agent-client.mjs` | app-import | imported by heardright |
 | `./stage-binary.mjs` | app-import | pulse loads it with a dynamic import of a file URL built from node_modules (`scripts/release/windows-payload.mjs:219`, see Path accesses) |
 | `./stage-sidecar.mjs` | app-import | imported by cutright, pulse |
+| `./stage-xcframework.mjs` | app-import | heardright's `.gate.toml:11` runs it by path (see Path accesses) |
 | `./supply-chain-evidence.mjs` | app-import | imported by coderight, legion |
 | `./tauri-bundle-marker.mjs` | app-import | imported by cutright |
+| `./web-csp.mjs` | sdk | README: `contentSecurityPolicies` and `cspPlugin` for a static web build |
+| `./web-dist-check.mjs` | sdk | README: run as a program against a built `dist/` |
+| `./web-static-site.mjs` | sdk | README: `staticSitePlugin` for a static web build |
 
 ## Import inventory
 
@@ -59,17 +68,19 @@ Imports are complete quoted specifiers `@rightkit/release/<subpath>` in code fil
 | coderight | `9e2b2ffa4` | 6 |
 | cutright | `f18ce876f` | 9 |
 | genright | `114071d92` | 0 |
-| heardright | `6ba4bbae9` | 11 |
+| heardright | `6ba4bbae9` | 14 |
 | mailright | `16910929c` | 2 |
 | postright | `a7fb58361` | 1 |
 | pulse | `e39b3d1d3` | 5 |
-| scraperight | `472eb2691` | 2 |
+| scraperight | `472eb2691` | 3 |
 | viewright | `d1bac5af3` | 2 |
 | sellright | `86b050d09` | 0 |
 | legion | `cfe76b42d` | 15 |
 | ember | `d95ba26c8` | 8 |
 | rightkit/packages/legal | this commit | 1 |
 | rightkit/packages/ci | this commit | 2 |
+
+The `engine-sandbox`, `installer-art`, `macos-sidecar-identity` and `required-files` rows and the `stage-xcframework` path access were added on 23 December 2026, read at heardright `4bf0b942f` and scraperight `68dd6b7`.
 
 GenRight and SellRight import nothing from the package by subpath (GenRight mentions one only inside archived patch files). The desktop app template imported `cargo-target.mjs` twice (its `right-release.config.mjs` and its notarize script) until the JSON release config (M24, rightkit#1089) replaced both; it imports nothing now.
 
@@ -102,6 +113,10 @@ GenRight and SellRight import nothing from the package by subpath (GenRight ment
 | `dmg-build.mjs` | cutright | `apps/cutright/scripts/mac-dmg.mjs:16` | static import |
 | `github-release.mjs` | legion | `engine/xtask/src/package_windows_release/finalize.rs:330` | module name handed to node |
 | `github-release.mjs` | legion | `engine/xtask/src/package_windows_release/finalize.rs:350` | module name handed to node |
+| `engine-sandbox.mjs` | scraperight | `scripts/sidecar-smoke/installed-extraction-cases.mjs:1` | static import |
+| `installer-art.mjs` | heardright | `tauri-app-next/src-tauri/windows/installer/generate.mjs:2` | static import |
+| `macos-sidecar-identity.mjs` | heardright | `tauri-app-next/scripts/assert-macos-ane-engine-identity.mjs:7` | static import |
+| `required-files.mjs` | heardright | `tauri-app-next/scripts/assert-required-resources.mjs:4` | static import |
 | `legal-contract.mjs` | coderight | `apps/coderight-tauri/scripts/test-legal-release-gate.mjs:8` | static import |
 | `legal-contract.mjs` | heardright | `tauri-app-next/scripts/assert-release-contracts.mjs:4` | static import |
 | `legal-contract.mjs` | heardright | `tauri-app-next/scripts/test-legal-release-gate.mjs:9` | static import |
@@ -161,6 +176,7 @@ Code that reaches into the installed package by file path instead of by specifie
 | `rightkit-versions.json` | viewright | `scripts/check-release-truth.mjs:191` | reads the version feed | not exported |
 | `sign-windows.mjs` | pulse | `scripts/release/windows-payload.mjs:310` | spawns the signer script with Node | exported |
 | `stage-binary.mjs` | pulse | `scripts/release/windows-payload.mjs:219` | dynamic import of a file URL | exported |
+| `stage-xcframework.mjs` | heardright | `.gate.toml:11` | runs the file with Node | exported |
 | `upload-release.mjs` | heardright | `tauri-app-next/scripts/test-release-build-upload-contract.mjs:46` | reads the file as text for a contract test | not exported |
 
 `rightkit-versions.json` and `upload-release.mjs` are read, never imported, and are not exported. When an app needs one of them it should ask for an export (an inventory row) rather than build the path.
