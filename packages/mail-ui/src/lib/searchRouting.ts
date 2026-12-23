@@ -7,6 +7,16 @@ export interface VisibleSearchThread {
   participants?: string[];
 }
 
+/** Words before a colon that are text, as `is_text_prefix` in `rightkit-mail` reads them; a word of digits is text too. */
+export const SEARCH_TEXT_PREFIXES: readonly string[] = ["re", "fw", "fwd"];
+
+/** An `in:`, `from:` and the like, known or not: meaning search does not read operators. `10:30` and `Re:invoice` are text. */
+export function hasSearchOperator(query: string): boolean {
+  return [...query.matchAll(/(?:^|\s)[-({]*([a-z0-9_]+):/gi)].some(
+    ([, word]) => !/^\d+$/.test(word) && !SEARCH_TEXT_PREFIXES.includes(word.toLowerCase()),
+  );
+}
+
 export function searchAccountId(
   folder: string,
   activeAccount: string | null,

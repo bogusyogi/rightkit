@@ -2,6 +2,7 @@
 
 ## 0.4.6
 
+- Fix: a search with a clock time (`10:30`) or a reply prefix (`Re:invoice`) is read by meaning search too; it was taken for an operator. (bogusyogi/mailright#81)
 - Add `diagnosticsLogs`, the Settings diagnostics logs client: the telemetry writer, with the support bundle collected after its queue is flushed.
 - Add `useAccountSettings().sync` (`failed` with `error` and `shortError`, `synced` with `lastSync`, or `never`), `emptyState` (`none`, `no-accounts`, `needs-credentials`, `needs-install`) and `credentialsRow`; the option `keysPage` (default false) selects the empty state.
 - Add `usePrivacySettings().appLock.tone`, `images.tone`, `trackers.tone` and `databaseTone` (`ok`, `warn` or `idle`, typed `StatusTone`).
