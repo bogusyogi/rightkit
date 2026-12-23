@@ -1,6 +1,6 @@
 {
   "name": "@rightkit/agent-ui-workbench",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Workbench and runtime panels for coding-agent UIs.",
   "license": "MIT OR Apache-2.0",
   "type": "module",
@@ -155,7 +155,59 @@
       "types": "./dist/components/workbench/useConversationFind.d.ts",
       "import": "./dist/components/workbench/useConversationFind.js"
     },
-    "./package.json": "./package.json"
+    "./package.json": "./package.json",
+    "./components/runtime/runtimePaneTypes": {
+      "types": "./dist/components/runtime/runtimePaneTypes.d.ts",
+      "import": "./dist/components/runtime/runtimePaneTypes.js"
+    },
+    "./components/runtime/runtimeTabs": {
+      "types": "./dist/components/runtime/runtimeTabs.d.ts",
+      "import": "./dist/components/runtime/runtimeTabs.js"
+    },
+    "./components/runtime/specs/types": {
+      "types": "./dist/components/runtime/specs/types.d.ts",
+      "import": "./dist/components/runtime/specs/types.js"
+    },
+    "./components/runtime/RecipesRuntimePanelProps": {
+      "types": "./dist/components/runtime/RecipesRuntimePanelProps.d.ts",
+      "import": "./dist/components/runtime/RecipesRuntimePanelProps.js"
+    },
+    "./components/workbench/references/referenceRegistry": {
+      "types": "./dist/components/workbench/references/referenceRegistry.d.ts",
+      "import": "./dist/components/workbench/references/referenceRegistry.js"
+    },
+    "./components/workbench/references/referenceActions": {
+      "types": "./dist/components/workbench/references/referenceActions.d.ts",
+      "import": "./dist/components/workbench/references/referenceActions.js"
+    },
+    "./components/workbench/references/ReferenceStoreBootstrap": {
+      "types": "./dist/components/workbench/references/ReferenceStoreBootstrap.d.ts",
+      "import": "./dist/components/workbench/references/ReferenceStoreBootstrap.js"
+    },
+    "./components/workbench/references/ImageZoomViewer": {
+      "types": "./dist/components/workbench/references/ImageZoomViewer.d.ts",
+      "import": "./dist/components/workbench/references/ImageZoomViewer.js"
+    },
+    "./components/workbench/stepBuckets": {
+      "types": "./dist/components/workbench/stepBuckets.d.ts",
+      "import": "./dist/components/workbench/stepBuckets.js"
+    },
+    "./components/workbench/useDriverLifecycle": {
+      "types": "./dist/components/workbench/useDriverLifecycle.d.ts",
+      "import": "./dist/components/workbench/useDriverLifecycle.js"
+    },
+    "./components/runtime/contextStatus": {
+      "types": "./dist/components/runtime/contextStatus.d.ts",
+      "import": "./dist/components/runtime/contextStatus.js"
+    },
+    "./components/workbench/structuredAnswers": {
+      "types": "./dist/components/workbench/structuredAnswers.d.ts",
+      "import": "./dist/components/workbench/structuredAnswers.js"
+    },
+    "./components/workbench/turnDerivations": {
+      "types": "./dist/components/workbench/turnDerivations.d.ts",
+      "import": "./dist/components/workbench/turnDerivations.js"
+    }
   },
   "files": [
     "dist",
