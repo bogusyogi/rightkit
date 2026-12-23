@@ -8,6 +8,7 @@ import { execFileSync } from "node:child_process";
 import { accessSync, constants, existsSync, lstatSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { doorRefusal } from "./door.mjs";
 import { invokedDirectly } from "./invoked-directly.mjs";
 import { CommandSpecError, loadAppConfig, relativeInside } from "./command-spec.mjs";
 import { defaultReleaseConfigFile } from "./release-config.mjs";
@@ -81,7 +82,7 @@ export function verifyUpdaterArchive({ appRoot, updater, config, run = capture }
   }
 }
 
-export async function main(argv = process.argv.slice(2), { platform = process.platform } = {}) {
+export async function main(argv = process.argv.slice(2), { platform = process.platform, doorRefusal: refuse = doorRefusal } = {}) {
   const flags = { config: defaultReleaseConfigFile() };
   for (let i = 0; i < argv.length; i += 2) {
     if (!["--app", "--updater", "--config"].includes(argv[i]) || !argv[i + 1]) fail(`unknown mac-bundle-verify argument: ${argv[i]}`);
@@ -90,6 +91,8 @@ export async function main(argv = process.argv.slice(2), { platform = process.pl
   if (!flags.app === !flags.updater) fail("give exactly one of --app <bundle> or --updater <archive>");
   if (platform !== "darwin") fail("macOS bundle verification must run on macOS");
   const { config, appRoot } = await loadAppConfig(flags.config);
+  const refusal = refuse({ cwd: appRoot, command: "right-release mac-bundle-verify" });
+  if (refusal) fail(refusal);
   const count = flags.app
     ? verifyBundleContents({ app: path.resolve(appRoot, flags.app), config })
     : verifyUpdaterArchive({ appRoot, updater: flags.updater, config });
