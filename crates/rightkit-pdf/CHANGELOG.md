@@ -2,6 +2,8 @@
 
 ## 0.3.10
 
+- macOS: the native thumbnail rail is removed on every change away from `thumbs`, including to the outline.
+- A panic while the save-token store is locked no longer makes every later save call panic.
 - `host::save_flow`: staged PDF saves checked against the base file.
 - `font::system_font_families` and `font::warm_shared_catalog`.
 
