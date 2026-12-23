@@ -420,6 +420,18 @@
     "./components/app/AccountModelPicker": {
       "types": "./dist/components/app/AccountModelPicker.d.ts",
       "import": "./dist/components/app/AccountModelPicker.js"
+    },
+    "./components/bots/botsTriggers": {
+      "types": "./dist/components/bots/botsTriggers.d.ts",
+      "import": "./dist/components/bots/botsTriggers.js"
+    },
+    "./components/panels/kebabMenuItems": {
+      "types": "./dist/components/panels/kebabMenuItems.d.ts",
+      "import": "./dist/components/panels/kebabMenuItems.js"
+    },
+    "./hooks/connectionEditorSubmit": {
+      "types": "./dist/hooks/connectionEditorSubmit.d.ts",
+      "import": "./dist/hooks/connectionEditorSubmit.js"
     }
   },
   "files": [

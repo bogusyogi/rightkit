@@ -681,7 +681,31 @@
       "types": "./dist/lib/worktrees/samePath.d.ts",
       "import": "./dist/lib/worktrees/samePath.js"
     },
-    "./package.json": "./package.json"
+    "./package.json": "./package.json",
+    "./lib/accounts/accountSignIn": {
+      "types": "./dist/lib/accounts/accountSignIn.d.ts",
+      "import": "./dist/lib/accounts/accountSignIn.js"
+    },
+    "./lib/hostCall": {
+      "types": "./dist/lib/hostCall.d.ts",
+      "import": "./dist/lib/hostCall.js"
+    },
+    "./lib/questionPreview": {
+      "types": "./dist/lib/questionPreview.d.ts",
+      "import": "./dist/lib/questionPreview.js"
+    },
+    "./lib/remote/telegramUserName": {
+      "types": "./dist/lib/remote/telegramUserName.d.ts",
+      "import": "./dist/lib/remote/telegramUserName.js"
+    },
+    "./lib/storedString": {
+      "types": "./dist/lib/storedString.d.ts",
+      "import": "./dist/lib/storedString.js"
+    },
+    "./lib/worktrees/worktreeSession": {
+      "types": "./dist/lib/worktrees/worktreeSession.d.ts",
+      "import": "./dist/lib/worktrees/worktreeSession.js"
+    }
   },
   "files": [
     "scripts/daemon-contract",

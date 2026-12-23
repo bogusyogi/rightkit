@@ -1,6 +1,7 @@
 import { Select } from "@rightkit/react-shell/react";
 import type { DaemonConfig } from "@rightkit/agent-ui-core/lib/types";
 import { blankBot, splitTrigger, useBotsPane, type BotsPaneLabels, type TriggerKind } from "./useBotsPane.js";
+import { removeTrigger, toggleTriggerPaused } from "./botsTriggers.js";
 
 const LABELS: BotsPaneLabels = {
   loadFailed: "Bots could not be loaded",
@@ -300,9 +301,7 @@ export function BotsPane({
                             onClick={() =>
                               setDraft({
                                 ...draft,
-                                triggers: draft.triggers?.map((item) =>
-                                  item.id === trigger.id ? { ...item, paused: !item.paused } : item,
-                                ),
+                                triggers: toggleTriggerPaused(draft.triggers, trigger.id),
                               })
                             }
                             className="rounded border border-line px-2 py-1 text-[10px]"
@@ -314,7 +313,7 @@ export function BotsPane({
                             onClick={() =>
                               setDraft({
                                 ...draft,
-                                triggers: draft.triggers?.filter((item) => item.id !== trigger.id),
+                                triggers: removeTrigger(draft.triggers, trigger.id),
                               })
                             }
                             className="rounded border border-danger/50 px-2 py-1 text-[10px] text-danger"

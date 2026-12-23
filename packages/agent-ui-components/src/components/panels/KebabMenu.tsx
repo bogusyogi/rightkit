@@ -1,6 +1,7 @@
-import { ContextMenu, type MenuItem } from "@rightkit/react-shell/react";
+import { ContextMenu } from "@rightkit/react-shell/react";
 import { type MouseEvent, useMemo, useRef, useState } from "react";
 import Icon, { type IconName } from "@rightkit/agent-ui-core/components/Icon";
+import { groupedMenuItems } from "./kebabMenuItems.js";
 
 // KebabMenu — the kebab (⋮) popover anchored to the top-right of the chat
 // column. Mirrors the Claude Code side-panel menu: Artifacts · Files
@@ -118,17 +119,8 @@ export default function KebabMenu({
 
   // The anchored menu (focus, arrows, Home/End, Escape, outside press, placement) is RightKit's
   // `ContextMenu` (@rightkit/react-shell) opened from the trigger button.
-  const items = useMemo<MenuItem[]>(
-    () =>
-      MENU_ITEMS.map((item) => ({
-        id: item.key,
-        label: item.label,
-        danger: item.danger,
-        separatorBefore:
-          MENU_GROUPS.indexOf(item.group) > 0 &&
-          MENU_ITEMS.find((other) => other.group === item.group) === item,
-        run: () => onSelect(item.key),
-      })),
+  const items = useMemo(
+    () => groupedMenuItems(MENU_ITEMS, MENU_GROUPS, onSelect),
     [onSelect],
   );
 

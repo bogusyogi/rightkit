@@ -399,6 +399,22 @@
     "./components/runtime/panels/TasteMetricsPanels": {
       "types": "./dist/components/runtime/panels/TasteMetricsPanels.d.ts",
       "import": "./dist/components/runtime/panels/TasteMetricsPanels.js"
+    },
+    "./components/runtime/panels/formatPanelTime": {
+      "types": "./dist/components/runtime/panels/formatPanelTime.d.ts",
+      "import": "./dist/components/runtime/panels/formatPanelTime.js"
+    },
+    "./components/workbench/stepDisclosure": {
+      "types": "./dist/components/workbench/stepDisclosure.d.ts",
+      "import": "./dist/components/workbench/stepDisclosure.js"
+    },
+    "./components/workbench/transcriptDisplay": {
+      "types": "./dist/components/workbench/transcriptDisplay.d.ts",
+      "import": "./dist/components/workbench/transcriptDisplay.js"
+    },
+    "./components/workbench/transcriptEvents": {
+      "types": "./dist/components/workbench/transcriptEvents.d.ts",
+      "import": "./dist/components/workbench/transcriptEvents.js"
     }
   },
   "files": [
