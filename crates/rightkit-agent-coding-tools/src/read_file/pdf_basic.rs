@@ -7,13 +7,14 @@ fn read_pdf_summary(path: &Path, args: &Value) -> ToolResult {
         return ToolResult::error(format!("'{}' is not a valid PDF header", path.display()));
     }
     let text = String::from_utf8_lossy(&bytes);
-    let page_count = count_pdf_pages(&text);
+    let structure = scan_pdf_structure(&bytes);
+    let page_count = structure.pages.max(1);
     if page_count > MAX_PDF_PAGES {
         return ToolResult::error(format!(
             "PDF has {page_count} pages; maximum supported count is {MAX_PDF_PAGES}"
         ));
     }
-    if pdf_has_encryption_dictionary(&text) {
+    if structure.encrypted {
         return ToolResult::ok(format!(
             "PDF file: {}\nsize: {} bytes\npages: {}\n\nExtracted text:\n[encrypted PDF detected; built-in PDF fallback cannot decrypt password-protected documents]",
             path.display(),
@@ -65,14 +66,83 @@ fn read_pdf_summary(path: &Path, args: &Value) -> ToolResult {
     ))
 }
 
-fn count_pdf_pages(text: &str) -> usize {
-    let count = text.matches("/Type /Page").count();
-    let pages_objects = text.matches("/Type /Pages").count();
-    count.saturating_sub(pages_objects).max(1)
+#[derive(Debug, Default)]
+struct PdfStructure {
+    /// Dictionaries whose `/Type` is exactly `/Page`.
+    pages: usize,
+    /// A trailer or cross-reference stream dictionary has an `/Encrypt` key.
+    encrypted: bool,
 }
 
-fn pdf_has_encryption_dictionary(text: &str) -> bool {
-    text.contains("/Encrypt")
+/// One pass over the PDF tokens. Comments, strings and stream data are skipped, so text that only
+/// mentions `/Page` or `/Encrypt` is not counted.
+fn scan_pdf_structure(bytes: &[u8]) -> PdfStructure {
+    let is_delimiter = |b: u8| b.is_ascii_whitespace() || b"\0()<>[]{}/%".contains(&b);
+    let word_end = |from: usize| {
+        bytes[from..]
+            .iter()
+            .position(|&b| is_delimiter(b))
+            .map_or(bytes.len(), |len| from + len)
+    };
+    let mut found = PdfStructure::default();
+    let mut depth = 0usize;
+    // Of the outermost open dictionary.
+    let (mut trailer, mut xref, mut encrypt) = (false, false, false);
+    let mut previous: &[u8] = b"";
+    let mut i = 0usize;
+    while i < bytes.len() {
+        let start = i;
+        match bytes[i] {
+            b'%' => {
+                while i < bytes.len() && !matches!(bytes[i], b'\r' | b'\n') {
+                    i += 1;
+                }
+                continue;
+            }
+            b'(' => i = parse_pdf_string(bytes, i + 1).map_or(bytes.len(), |(_, next)| next),
+            b'<' if bytes.get(i + 1) == Some(&b'<') => {
+                if depth == 0 {
+                    (trailer, xref, encrypt) = (previous == b"trailer", false, false);
+                }
+                depth += 1;
+                i += 2;
+            }
+            b'<' => {
+                i = find_bytes(&bytes[i..], b">").map_or(bytes.len(), |end| i + end + 1);
+            }
+            b'>' if bytes.get(i + 1) == Some(&b'>') => {
+                if depth == 1 {
+                    found.encrypted |= encrypt && (trailer || xref);
+                }
+                depth = depth.saturating_sub(1);
+                i += 2;
+            }
+            b'/' => {
+                i = word_end(i + 1);
+                let name = &bytes[start..i];
+                if previous == b"/Type" {
+                    found.pages += usize::from(name == b"/Page");
+                    xref |= depth == 1 && name == b"/XRef";
+                }
+                encrypt |= depth == 1 && name == b"/Encrypt";
+            }
+            b if is_delimiter(b) => {
+                i += 1;
+                if b.is_ascii_whitespace() || b == 0 {
+                    continue;
+                }
+            }
+            _ => {
+                i = word_end(i);
+                if &bytes[start..i] == b"stream" {
+                    i = find_bytes(&bytes[i..], b"endstream")
+                        .map_or(bytes.len(), |end| i + end + b"endstream".len());
+                }
+            }
+        }
+        previous = &bytes[start..i];
+    }
+    found
 }
 
 fn extract_basic_pdf_text(text: &str) -> String {
@@ -83,7 +153,7 @@ fn extract_basic_pdf_text(text: &str) -> String {
         match bytes[i] {
             b'(' => {
                 if let Some((s, next)) = parse_pdf_string(bytes, i + 1) {
-                    let rest = &text[next..text.len().min(next + 32)];
+                    let rest = &text[next..text.floor_char_boundary(next + 32)];
                     if rest_has_text_operator(rest) {
                         out.push(s);
                     }
@@ -93,7 +163,7 @@ fn extract_basic_pdf_text(text: &str) -> String {
             }
             b'<' if bytes.get(i + 1) != Some(&b'<') => {
                 if let Some((s, next)) = parse_pdf_hex_string(bytes, i + 1) {
-                    let rest = &text[next..text.len().min(next + 32)];
+                    let rest = &text[next..text.floor_char_boundary(next + 32)];
                     if rest_has_text_operator(rest) {
                         out.push(s);
                     }
@@ -202,7 +272,7 @@ fn extract_pdf_page_texts(
     let mut page_number = 0usize;
     for body in objects.values() {
         let body_text = String::from_utf8_lossy(body);
-        if !body_text.contains("/Type /Page") || body_text.contains("/Type /Pages") {
+        if scan_pdf_structure(body).pages == 0 {
             continue;
         }
         page_number += 1;
@@ -397,3 +467,36 @@ fn dedupe_join(parts: Vec<String>) -> String {
 }
 
 type PdfToUnicodeMap = BTreeMap<Vec<u8>, String>;
+
+#[cfg(test)]
+mod pdf_basic_tests {
+    use super::*;
+
+    #[test]
+    fn text_operator_window_may_end_inside_a_multi_byte_character() {
+        // 31 bytes after the string, then a two-byte character across byte 32.
+        for string in ["(hi)", "<6869>"] {
+            let text = format!("{string} Tj{}\u{e9}", " ".repeat(28));
+            assert_eq!(extract_basic_pdf_text(&text), "hi");
+        }
+    }
+
+    #[test]
+    fn page_count_reads_page_dictionaries_only() {
+        let pdf = b"%PDF-1.4\n<< /Type /Pages >> << /Type/Page >> << /Type /Page >>\n\
+            << /Type /PageLabel >> (/Type /Page) % /Type /Page\n\
+            << >> stream\n/Type /Page\nendstream";
+        assert_eq!(scan_pdf_structure(pdf).pages, 2);
+    }
+
+    #[test]
+    fn only_a_trailer_or_xref_dictionary_marks_encryption() {
+        let mention =
+            b"(about /Encrypt) Tj << /Note (x) /Encrypt 1 0 R >>\ntrailer\n<< /Root 1 0 R >>";
+        assert!(!scan_pdf_structure(mention).encrypted);
+        let trailer = b"trailer\n<< /ID [<00><00>] /Encrypt 5 0 R >>";
+        assert!(scan_pdf_structure(trailer).encrypted);
+        let xref = b"7 0 obj << /Type /XRef /Encrypt 5 0 R >> stream\nx\nendstream endobj";
+        assert!(scan_pdf_structure(xref).encrypted);
+    }
+}
