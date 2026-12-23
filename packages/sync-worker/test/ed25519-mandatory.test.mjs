@@ -1,9 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { config } from '../src/env.ts';
-import { ed25519Available, verifyEd25519 } from '../src/v2/ed25519.ts';
-import { assertEd25519ForWrite } from '../src/v2/routes.ts';
+import { config } from '../dist/env.js';
+import { ed25519Available, verifyEd25519 } from '../dist/v2/ed25519.js';
+import { assertEd25519ForWrite } from '../dist/v2/routes.js';
 
 function fakeEnv(overrides = {}) {
   return {
