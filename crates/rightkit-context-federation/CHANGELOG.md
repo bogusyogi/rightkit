@@ -4,7 +4,7 @@
 
 - **Breaking:** `BlueprintClient::new` and `from_operation`, and `NativeBlueprintFederator::new` and `from_operation`, take the types of `rightkit-repo-graph` 0.5 instead of 0.4.
 - Requires `rightkit-repo-graph` 0.5.0.
-- Security: `FilesystemRootSource` refuses a network or device path (two leading slashes in any mix, or `\??\`) from its text, as `RootError::Aliased`, before the disk is asked. On Windows, looking at `\\server\share` contacts that server and can send it the user's login. A drive path in its long form (`\\?\C:\..`) stays accepted. This source refuses a repository on a share or under `\\wsl.localhost`, also when a mapped drive letter resolves to one; a runtime that accepts such a root supplies its own `RootPathSource`, as `rightkit-context-runtime` does for enrolled ones.
+- Security: `FilesystemRootSource` refuses a network or device path (two leading slashes in any mix, or `\??\`) from its text, as `RootError::Aliased`, before the disk is asked. On Windows, looking at `\\server\share` contacts that server and can send it the user's login. A drive path in its long form (`\\?\C:\..`) stays accepted. The refusal applies on Windows only. This source refuses a repository named by a share or `\\wsl.localhost` path. A mapped drive letter is judged by the text the caller passes and stays accepted; its canonical `\\?\UNC\` form is refused if passed back; a runtime that accepts such a root supplies its own `RootPathSource`, as `rightkit-context-runtime` does for enrolled ones.
 
 ## 0.2.3
 

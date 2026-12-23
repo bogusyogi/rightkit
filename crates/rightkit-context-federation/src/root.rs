@@ -116,8 +116,11 @@ impl RootPathSource for FilesystemRootSource {
 /// (`\\server\share`, `//server/share`, `\\?\UNC\..`, `\\.\..`) or the `\??\` prefix. Looking at
 /// such a path contacts that server and can send it the user's login, so the text decides before
 /// the disk is asked. The one exception is a drive path in its long form (`\\?\C:\..`), which
-/// `canonicalize` returns on Windows.
+/// `canonicalize` returns on Windows. Elsewhere than on Windows every path is local.
 fn is_network_or_device(raw: &str) -> bool {
+    if !cfg!(windows) {
+        return false;
+    }
     let slash = |c: char| c == '/' || c == '\\';
     if raw.replace('/', "\\").starts_with(r"\??\") {
         return true;
@@ -286,6 +289,16 @@ mod tests {
 
     /// `Aliased`, not `Unavailable`: a server that does not resolve would make a look at the disk
     /// answer `Unavailable`, so this answer comes from the text alone.
+    #[cfg(not(windows))]
+    #[test]
+    fn two_leading_slashes_are_a_local_folder_off_windows() {
+        let folder = format!("/{}/src", env!("CARGO_MANIFEST_DIR"));
+        assert!(FilesystemRootSource
+            .resolve_root(Path::new(&folder))
+            .is_ok());
+    }
+
+    #[cfg(windows)]
     #[test]
     fn a_network_or_device_path_is_refused_before_the_disk_is_asked() {
         for raw in [
