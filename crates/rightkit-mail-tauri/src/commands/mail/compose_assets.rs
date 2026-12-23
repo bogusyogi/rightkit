@@ -227,6 +227,34 @@ pub async fn save_attachment_to_drive(
     .await
 }
 
+// Judged by text: resolving a share contacts its server with the user's login, so a network or
+// device path is resolved only when it is written below a Downloads folder that is itself there.
+fn may_resolve(downloads: &std::path::Path, path: &str) -> bool {
+    // ASCII case only: wider folding could equate two different server names.
+    let plain = |raw: &str| {
+        let raw = raw.replace('/', r"\").to_ascii_lowercase();
+        match raw.strip_prefix(r"\\?\") {
+            Some(rest) => match rest.strip_prefix(r"unc\") {
+                Some(share) => format!(r"\\{share}"),
+                None if rest.as_bytes().get(1) == Some(&b':') => rest.to_string(),
+                None => raw,
+            },
+            None => raw,
+        }
+    };
+    let path = plain(path);
+    if !path.starts_with(r"\\") && !path.starts_with(r"\??") {
+        return true;
+    }
+    let climbs = |name: &str| name.starts_with("..") && name.trim_matches(['.', ' ']).is_empty();
+    !path.split('\\').any(climbs)
+        && downloads.to_str().is_some_and(|dir| {
+            let dir = plain(dir);
+            path.strip_prefix(dir.trim_end_matches('\\'))
+                .is_some_and(|below| below.starts_with('\\'))
+        })
+}
+
 /// Best-effort Windows Defender scan of a downloaded file. Returns a short
 /// verdict — "clean" | "threat" | "unavailable" — and never blocks the download.
 #[tauri::command]
@@ -236,13 +264,13 @@ pub async fn scan_file(path: String) -> String {
     run_blocking("scan_file", move || -> String {
         use rightkit_fs::malware_scan::{scan_file_with_timeout, ScanVerdict};
         // The renderer may only have a saved download scanned, never an arbitrary path.
-        let path = std::path::Path::new(&path);
-        let saved = rightkit_mail_engine::downloads_dir()
-            .is_ok_and(|dir| rightkit_fs::is_within(&dir, path));
+        let saved = rightkit_mail_engine::downloads_dir().is_ok_and(|dir| {
+            may_resolve(&dir, &path) && rightkit_fs::is_within(&dir, path.as_ref())
+        });
         if !saved {
             return "unavailable".into();
         }
-        match scan_file_with_timeout(path, None) {
+        match scan_file_with_timeout(path.as_ref(), None) {
             ScanVerdict::Clean => "clean",
             ScanVerdict::Threat => "threat",
             _ => "unavailable",
@@ -323,3 +351,56 @@ pub async fn save_text_download(
 }
 
 // save_draft / find_draft_id moved to drafts_commands.rs (module size cap).
+
+#[cfg(test)]
+mod scan_path_tests {
+    use super::may_resolve;
+    use std::path::Path;
+
+    #[test]
+    fn a_network_path_is_refused_by_its_text() {
+        let downloads = Path::new(r"C:\Users\me\Downloads");
+        for raw in [
+            r"\\server\share\a.pdf",
+            "//server/share/a.pdf",
+            r"\/server\share\a.pdf",
+            r"/\server\share\a.pdf",
+            r"\\?\UNC\server\share\a.pdf",
+            r"\??\UNC\server\share\a.pdf",
+            r"\\.\C:\Users\me\Downloads\a.pdf",
+        ] {
+            assert!(!may_resolve(downloads, raw), "{raw}");
+        }
+    }
+
+    #[test]
+    fn a_local_path_is_left_to_the_containment_check() {
+        let downloads = Path::new(r"C:\Users\me\Downloads");
+        for raw in [
+            r"C:\Users\me\Downloads\a.pdf",
+            r"\\?\C:\Users\me\Downloads\a.pdf",
+            "/Users/me/Downloads/a.pdf",
+        ] {
+            assert!(may_resolve(downloads, raw), "{raw}");
+        }
+    }
+
+    #[test]
+    fn downloads_on_a_share_passes_only_what_is_written_below_it() {
+        let downloads = Path::new(r"\\Server\Home\me\Downloads");
+        for raw in [
+            r"\\server\home\me\downloads\a.pdf",
+            "//Server/Home/me/Downloads/sub/a.pdf",
+            r"\\?\UNC\Server\Home\me\Downloads\a.pdf",
+        ] {
+            assert!(may_resolve(downloads, raw), "{raw}");
+        }
+        for raw in [
+            r"\\Server\Home\me\Downloads\..\a.pdf",
+            r"\\Server\Home\me\Downloads2\a.pdf",
+            r"\\other\Home\me\Downloads\a.pdf",
+        ] {
+            assert!(!may_resolve(downloads, raw), "{raw}");
+        }
+    }
+}
