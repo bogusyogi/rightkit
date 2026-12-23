@@ -1,16 +1,12 @@
-import { memo, type ReactNode, useMemo, useState } from "react";
-import type { JobInfo, Kind } from "../contract.js";
-import { categoryForKind } from "../lib/jobDisplay.js";
-import { countQueueChips, isRunningStage } from "../lib/queueView.js";
+import { memo, type ReactNode } from "react";
+import { useQueueBoardFilter } from "../controllers/useQueueBoardFilter.js";
+import type { JobInfo } from "../contract.js";
 import { buttonClass, panelClass } from "../../ui.js";
 import { EmptyState, cx } from "@rightkit/react-shell/react";
 import { JobCard } from "./JobCard.js";
 import { CircleSlash, RotateCcw, Trash2 } from "lucide-react";
 import { categoryIcon } from "./CategoryIcon.js";
 import { categoryToneClass } from "../lib/categoryDisplay.js";
-
-type FilterKey = "all" | "running" | "ready" | "needs";
-type CategoryFilter = "all" | "media" | "social" | "document" | "web";
 
 type QueueBoardProps = {
   jobs: JobInfo[];
@@ -43,38 +39,19 @@ export function QueueBoard({
   onError,
   preview,
 }: QueueBoardProps) {
-  const [filter, setFilter] = useState<FilterKey>("all");
-  const [kindFilter, setKindFilter] = useState<Kind | "all">("all");
-  const [catFilter, setCatFilter] = useState<CategoryFilter>("all");
-
-  // One pass over the jobs for every chip count (issue #224).
-  const counts = useMemo(() => countQueueChips(jobs), [jobs]);
+  const {
+    filter,
+    setFilter,
+    kindFilter,
+    setKindFilter,
+    catFilter,
+    setCatFilter,
+    counts,
+    selectKind,
+    visible,
+    grouped,
+  } = useQueueBoardFilter(jobs);
   const { failed, ready, running, needs } = counts;
-  const selectKind = (kind: Kind) => {
-    setCatFilter("all");
-    setKindFilter((current) => (current === kind ? "all" : kind));
-  };
-
-  const visible = useMemo(() => {
-    let result = jobs;
-    if (filter === "running") result = result.filter(isRunningStage);
-    if (filter === "ready") result = result.filter((j) => j.stage === "done");
-    if (filter === "needs") result = result.filter((j) => Boolean(j.needs_auth));
-    if (catFilter !== "all") result = result.filter((j) => categoryForKind(j.kind) === catFilter);
-    if (kindFilter !== "all") result = result.filter((j) => j.kind === kindFilter);
-    return result;
-  }, [jobs, filter, kindFilter, catFilter]);
-
-  const grouped = useMemo(() => {
-    if (kindFilter !== "all" || catFilter !== "all") return null;
-    const byCat: Record<string, JobInfo[]> = {};
-    for (const job of visible) {
-      const cat = categoryForKind(job.kind);
-      byCat[cat] ??= [];
-      byCat[cat].push(job);
-    }
-    return Object.entries(byCat);
-  }, [visible, kindFilter, catFilter]);
 
   return (
     <>
@@ -280,7 +257,7 @@ export function QueueBoard({
                         <span className="font-mono text-[10px]">({catJobs.length})</span>
                       </div>
                       <ul className="m-0 list-none p-0">
-                        {catJobs.map((job, index) => (
+                        {catJobs.map((job) => (
                           <JobCard
                             key={job.id}
                             job={job}
@@ -299,7 +276,7 @@ export function QueueBoard({
                     </li>
                   );
                 })
-              : visible.map((job, index) => (
+              : visible.map((job) => (
                   <JobCard
                     key={job.id}
                     job={job}

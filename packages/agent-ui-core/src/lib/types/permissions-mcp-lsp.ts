@@ -64,6 +64,13 @@ export type McpServerConfig =
       env?: Record<string, string>;
     };
 
+export type McpApprovalStatus = "needs_approval" | "approved" | "untrusted" | "unknown";
+
+export interface McpServerApproval {
+  status: McpApprovalStatus;
+  pending?: McpPendingApproval;
+}
+
 export interface McpServerRow {
   scope: McpServerScope;
   name: string;
@@ -72,6 +79,27 @@ export interface McpServerRow {
   trust?: McpTrustPolicy;
   channelPermissions?: McpChannelPermissions | null;
   policyDiagnostics?: McpPolicyDiagnostic[];
+  approval?: McpServerApproval;
+}
+
+export interface McpPendingApproval {
+  server: string;
+  command: string;
+  args: string[];
+  envKeys: string[];
+  fingerprint: string;
+}
+
+export interface McpApprovalsResponse {
+  workspaceTrusted: boolean;
+  pending: McpPendingApproval[];
+}
+
+export interface McpLoginResult {
+  ok: boolean;
+  message?: string;
+  error?: string;
+  authorizationUrl?: string;
 }
 
 export interface McpTrustPolicy {

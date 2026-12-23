@@ -22,9 +22,7 @@ interface UseHarnessRadarRuntimeParams {
   runtimeWorkspace: string;
   onStatus: (status: string) => void;
   formatError: (error: unknown, fallback: string) => string;
-  /** Cross-domain: refresh schedules after scheduling a radar refresh. */
   refreshSchedules: () => Promise<unknown>;
-  /** Cross-domain: refresh learning after promoting a radar proposal. */
   refreshLearning: () => Promise<unknown>;
 }
 

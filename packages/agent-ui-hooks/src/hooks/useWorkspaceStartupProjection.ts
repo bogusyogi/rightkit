@@ -1,12 +1,9 @@
 import {
   useCallback,
-  useEffect,
   useMemo,
   useRef,
   useState,
-  type SetStateAction,
 } from "react";
-import { listen, type UnlistenFn } from "@rightkit/agent-ui-core/host/tauriHost";
 import type { DaemonConfig } from "@rightkit/agent-ui-core/lib/types/settings-plugins";
 
 export interface WorkspaceStartupTask {
@@ -44,25 +41,6 @@ export interface WorkspaceStartupClient {
 
 export interface WorkspaceStartupStatus extends WorkspaceStartupEntry {}
 
-interface WorkspaceStartupEvent {
-  root?: string;
-  fingerprint?: string;
-  state?: string;
-  taskId?: string | null;
-  taskLabel?: string | null;
-  required?: boolean | null;
-  reason?: string | null;
-}
-
-interface WorkspaceStartupOutputEvent {
-  root?: string;
-  fingerprint?: string;
-  taskId?: string;
-  taskLabel?: string;
-  stream?: string;
-  content?: string;
-}
-
 interface PendingPrepare {
   cwd: string;
   resolve: (ready: boolean) => void;
@@ -84,18 +62,12 @@ export interface UseWorkspaceStartupProjectionResult {
 
 const READY_STATES = new Set(["ready", "continued", "disabled"]);
 const BLOCKING_STATES = new Set(["running", "approval_required", "failed"]);
-const STARTUP_OUTPUT_MAX = 64 * 1024;
 
-/**
- * Projection of Aethon's workspace-startup state machine. The renderer owns
- * only approval/progress/output state; the client seam delegates preparation
- * and command execution to the daemon/host adapter.
- */
 export function useWorkspaceStartupProjection({
   config,
   client,
 }: UseWorkspaceStartupProjectionOptions): UseWorkspaceStartupProjectionResult {
-  const [state, setState] = useState<ProjectionState>({ entries: {}, outputByRoot: {} });
+  const [state, setState] = useState<ProjectionState>({ entries: {} });
   const stateRef = useRef(state);
   const pendingRef = useRef<Map<string, PendingPrepare[]>>(new Map());
   stateRef.current = state;
@@ -178,52 +150,22 @@ export function useWorkspaceStartupProjection({
     settlePendingIfReady(entry.root, status, pendingRef.current);
   }, [applyStatus, startupClient]);
 
-  useEffect(() => {
-    let cancelled = false;
-    const unlisteners: UnlistenFn[] = [];
-    void (async () => {
-      try {
-        const offStatus = await listen<WorkspaceStartupEvent>(
-          "workspace-startup-status",
-          (event) => applyStartupEvent(event.payload, setState),
-        );
-        const offOutput = await listen<WorkspaceStartupOutputEvent>(
-          "workspace-startup-output",
-          (event) => applyStartupOutput(event.payload, setState),
-        );
-        if (cancelled) {
-          safeUnlisten(offStatus);
-          safeUnlisten(offOutput);
-          return;
-        }
-        unlisteners.push(offStatus, offOutput);
-      } catch {
-        // The hook is also usable in the browser preview, outside Tauri.
-      }
-    })();
-    return () => {
-      cancelled = true;
-      for (const unlisten of unlisteners) safeUnlisten(unlisten);
-    };
-  }, []);
-
   const entry = activeEntry(state);
   return useMemo(
     () => ({
-      view: { entry, output: entry ? state.outputByRoot[entry.root] ?? "" : "" },
+      view: { entry, output: "" },
       prepareWorkspaceStartup,
       approveStartup,
       retryStartup,
       continueStartup,
     }),
-    [approveStartup, continueStartup, entry, prepareWorkspaceStartup, retryStartup, state.outputByRoot],
+    [approveStartup, continueStartup, entry, prepareWorkspaceStartup, retryStartup],
   );
 }
 
 interface ProjectionState {
   activeRoot?: string | null;
   entries: Record<string, WorkspaceStartupEntry>;
-  outputByRoot: Record<string, string>;
 }
 
 export function createWorkspaceStartupClient(config: DaemonConfig): WorkspaceStartupClient {
@@ -262,75 +204,6 @@ function normalizeStatus(status: WorkspaceStartupStatus): WorkspaceStartupEntry 
   };
 }
 
-function applyStartupEvent(
-  event: WorkspaceStartupEvent,
-  setState: (action: SetStateAction<ProjectionState>) => void,
-): void {
-  if (!event.root || !event.state) return;
-  setState((previous) => {
-    const existing = previous.entries[event.root!] ?? {
-      root: event.root!,
-      fingerprint: event.fingerprint ?? "",
-      state: event.state!,
-      approved: false,
-      commands: [],
-      warning: null,
-      reason: null,
-      activeTaskId: null,
-    };
-    const commands = existing.commands.slice();
-    if (event.taskId) {
-      const task = {
-        id: event.taskId,
-        label: event.taskLabel ?? event.taskId,
-        required: event.required ?? true,
-        state: event.state!,
-      };
-      const index = commands.findIndex((candidate) => candidate.id === task.id);
-      if (index >= 0) commands[index] = { ...commands[index], ...task };
-      else commands.push(task);
-    }
-    return {
-      ...previous,
-      activeRoot: isVisibleStartupState(event.state!)
-        ? event.root
-        : previous.activeRoot === event.root
-          ? null
-          : previous.activeRoot,
-      entries: {
-        ...previous.entries,
-        [event.root!]: {
-          ...existing,
-          fingerprint: event.fingerprint ?? existing.fingerprint,
-          state: event.state!,
-          commands,
-          reason: event.reason ?? existing.reason ?? null,
-          activeTaskId: event.taskId ?? existing.activeTaskId ?? null,
-        },
-      },
-    };
-  });
-}
-
-function applyStartupOutput(
-  event: WorkspaceStartupOutputEvent,
-  setState: (action: SetStateAction<ProjectionState>) => void,
-): void {
-  if (!event.root || !event.content) return;
-  const prefix = event.taskLabel && event.stream
-    ? `[startup:${event.taskLabel}:${event.stream}] `
-    : "[startup] ";
-  const content = `${prefix}${event.content}`.replace(/\r?\n/g, "\r\n");
-  setState((previous) => ({
-    ...previous,
-    activeRoot: previous.activeRoot ?? event.root,
-    outputByRoot: {
-      ...previous.outputByRoot,
-      [event.root!]: trimOutput(`${previous.outputByRoot[event.root!] ?? ""}${content}`),
-    },
-  }));
-}
-
 function activeEntry(state: ProjectionState): WorkspaceStartupEntry | null {
   return state.activeRoot ? state.entries[state.activeRoot] ?? null : null;
 }
@@ -356,16 +229,4 @@ function rejectPending(root: string, error: unknown, pending: Map<string, Pendin
   if (!list) return;
   pending.delete(root);
   for (const item of list) item.reject(error);
-}
-
-function trimOutput(value: string): string {
-  return value.length > STARTUP_OUTPUT_MAX ? value.slice(value.length - STARTUP_OUTPUT_MAX) : value;
-}
-
-function safeUnlisten(unlisten: UnlistenFn): void {
-  try {
-    unlisten();
-  } catch {
-    // Cleanup must not turn an already-disposed Tauri listener into an error.
-  }
 }

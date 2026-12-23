@@ -1,3 +1,4 @@
+import type { QuestionAnswers } from "@rightkit/agent-ui-core/lib/questionAnswers";
 import { answerQuestion, compactSession, getTranscript, resolvePlan } from "@rightkit/agent-ui-core/lib/daemon";
 import type { DaemonConfig, SessionRow, SupportBundleDownload, UserQuestion } from "@rightkit/agent-ui-core/lib/types";
 import {
@@ -108,7 +109,7 @@ export function useAppSessionActions({
     }
   }
 
-  async function submitQuestionAnswers(answers: Record<string, string | string[]>) {
+  async function submitQuestionAnswers(answers: QuestionAnswers) {
     if (!config || !selected || !pendingQuestion) return;
     try {
       await answerQuestion(config, selected.id, pendingQuestion.questionId, answers);

@@ -1,0 +1,15 @@
+{
+  "package": "rightkit-build-script",
+  "capabilities": [
+    {
+      "capability": "build-script",
+      "summary": "Build-script helpers for Right Suite apps: build identity lines, Cargo profile name, Windows Common Controls and macOS Swift link arguments, all as pure line builders with no dependencies",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Package contract retained; dependency declarations do not verify integration.",
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
+      ]
+    }
+  ]
+}

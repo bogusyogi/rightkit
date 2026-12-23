@@ -1,12 +1,5 @@
-// APP-SES-013 — session attention projection.
-//
-// Hermes keeps the live dot state separate from the durable unread marker. This
-// Zustand port does the same: working/failed/needs-input/background are live
-// renderer projections, while unread ids are persisted locally. No selection is
-// changed by this store; opening a session is an explicit hub action, which is
-// what prevents a background completion from stealing focus.
-
 import { create } from "zustand";
+import { writeStored } from "../lib/failures.js";
 
 import type { AwaySummary, SessionRow } from "../lib/types.js";
 
@@ -29,10 +22,14 @@ interface PersistedAttention {
 function readPersistedUnread(): Set<string> {
   if (typeof localStorage === "undefined") return new Set();
   try {
-    const parsed = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? "null") as Partial<PersistedAttention> | null;
+    const parsed = JSON.parse(
+      localStorage.getItem(STORAGE_KEY) ?? "null",
+    ) as Partial<PersistedAttention> | null;
     if (!parsed || !Array.isArray(parsed.unreadSessionIds)) return new Set();
     return new Set(
-      parsed.unreadSessionIds.filter((id): id is string => typeof id === "string" && id.length > 0).slice(-MAX_UNREAD),
+      parsed.unreadSessionIds
+        .filter((id): id is string => typeof id === "string" && id.length > 0)
+        .slice(-MAX_UNREAD),
     );
   } catch {
     return new Set();
@@ -41,18 +38,16 @@ function readPersistedUnread(): Set<string> {
 
 function persistUnread(ids: ReadonlySet<string>): void {
   if (typeof localStorage === "undefined") return;
-  try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify({ unreadSessionIds: [...ids].slice(-MAX_UNREAD) }));
-  } catch {
-    // The in-memory projection remains useful when storage is unavailable.
-  }
+  writeStored(STORAGE_KEY, JSON.stringify({ unreadSessionIds: [...ids].slice(-MAX_UNREAD) }));
 }
 
 function statusFromRow(status?: string | null): SessionAttentionState {
   const value = (status ?? "").trim().toLowerCase().replaceAll("_", "-");
   if (value.includes("fail") || value.includes("error")) return "failed";
-  if (value.includes("needs-input") || value.includes("attention") || value === "blocked") return "needs-input";
-  if (value === "running" || value === "working" || value === "in-progress" || value === "active") return "running";
+  if (value.includes("needs-input") || value.includes("attention") || value === "blocked")
+    return "needs-input";
+  if (value === "running" || value === "working" || value === "in-progress" || value === "active")
+    return "running";
   if (value === "background" || value === "delegating") return "background";
   return "idle";
 }
@@ -70,15 +65,18 @@ export function isActionableAttention(state: SessionAttentionState): boolean {
   return state === "failed" || state === "needs-input";
 }
 
+export type NeedsInputReason = "approval" | "question";
+
 export interface SessionAttentionStoreState {
   bySessionId: Record<string, SessionAttentionState>;
+  needsInputReasonBySessionId: Record<string, NeedsInputReason>;
   awaySummaryBySessionId: Record<string, AwaySummary>;
   focusedSessionId: string | null;
   setFocusedSession: (sessionId: string | null) => void;
   syncSessions: (sessions: readonly SessionRow[]) => void;
   setSessionState: (sessionId: string, state: SessionAttentionState) => void;
   markRunning: (sessionId: string) => void;
-  markNeedsInput: (sessionId: string) => void;
+  markNeedsInput: (sessionId: string, reason?: NeedsInputReason) => void;
   markFailed: (sessionId: string) => void;
   markBackground: (sessionId: string) => void;
   markFinished: (sessionId: string, focusedSessionId?: string | null) => void;
@@ -97,6 +95,7 @@ const initialBySessionId: Record<string, SessionAttentionState> = Object.fromEnt
 
 export const useSessionAttentionStore = create<SessionAttentionStoreState>((set, get) => ({
   bySessionId: initialBySessionId,
+  needsInputReasonBySessionId: {},
   awaySummaryBySessionId: {},
   focusedSessionId: null,
 
@@ -109,9 +108,8 @@ export const useSessionAttentionStore = create<SessionAttentionStoreState>((set,
     const current = get().bySessionId;
     const next = { ...current };
     for (const session of sessions) {
-      // A durable unread marker outranks an idle row, but an active live state
-      // remains visible until its authoritative terminal event arrives.
       if (current[session.id] === "unread") continue;
+      if (current[session.id] === "needs-input") continue;
       next[session.id] = statusFromRow(session.status);
     }
     set({ bySessionId: next });
@@ -119,15 +117,26 @@ export const useSessionAttentionStore = create<SessionAttentionStoreState>((set,
 
   setSessionState(sessionId, state) {
     if (!sessionId) return;
-    set((current) => ({ bySessionId: { ...current.bySessionId, [sessionId]: state } }));
+    set((current) => {
+      const reasons = { ...current.needsInputReasonBySessionId };
+      if (state !== "needs-input") delete reasons[sessionId];
+      return {
+        bySessionId: { ...current.bySessionId, [sessionId]: state },
+        needsInputReasonBySessionId: reasons,
+      };
+    });
   },
 
   markRunning(sessionId) {
     get().setSessionState(sessionId, "running");
   },
 
-  markNeedsInput(sessionId) {
+  markNeedsInput(sessionId, reason) {
     get().setSessionState(sessionId, "needs-input");
+    if (!sessionId || !reason) return;
+    set((current) => ({
+      needsInputReasonBySessionId: { ...current.needsInputReasonBySessionId, [sessionId]: reason },
+    }));
   },
 
   markFailed(sessionId) {
@@ -140,9 +149,6 @@ export const useSessionAttentionStore = create<SessionAttentionStoreState>((set,
 
   markFinished(sessionId, focusedSessionId = get().focusedSessionId) {
     if (!sessionId) return;
-    // The caller may pass its authoritative selected id to avoid a stale
-    // closure. Finishing the focused session is already observed, so it must
-    // not create an unread marker or move focus.
     if (focusedSessionId === sessionId) {
       get().markRead(sessionId);
       return;
@@ -168,9 +174,14 @@ export const useSessionAttentionStore = create<SessionAttentionStoreState>((set,
     if (!sessionId) return;
     set((current) => {
       const next = { ...current.bySessionId, [sessionId]: "unread" as const };
-      const unread = new Set(Object.entries(next).filter(([, state]) => state === "unread").map(([id]) => id));
+      const unread = new Set(
+        Object.entries(next)
+          .filter(([, state]) => state === "unread")
+          .map(([id]) => id),
+      );
       persistUnread(unread);
-      return { bySessionId: next };
+      const { [sessionId]: _reason, ...reasons } = current.needsInputReasonBySessionId;
+      return { bySessionId: next, needsInputReasonBySessionId: reasons };
     });
   },
 
@@ -180,7 +191,11 @@ export const useSessionAttentionStore = create<SessionAttentionStoreState>((set,
       const previous = current.bySessionId[sessionId];
       const next = { ...current.bySessionId };
       if (previous === "unread") next[sessionId] = "idle";
-      const unread = new Set(Object.entries(next).filter(([, state]) => state === "unread").map(([id]) => id));
+      const unread = new Set(
+        Object.entries(next)
+          .filter(([, state]) => state === "unread")
+          .map(([id]) => id),
+      );
       persistUnread(unread);
       return { bySessionId: next };
     });
@@ -190,20 +205,30 @@ export const useSessionAttentionStore = create<SessionAttentionStoreState>((set,
     if (!sessionId) return;
     set((current) => {
       const { [sessionId]: _removed, ...next } = current.bySessionId;
-      const { [sessionId]: _summaryRemoved, ...awaySummaryBySessionId } = current.awaySummaryBySessionId;
-      const unread = new Set(Object.entries(next).filter(([, state]) => state === "unread").map(([id]) => id));
+      const { [sessionId]: _reasonRemoved, ...needsInputReasonBySessionId } =
+        current.needsInputReasonBySessionId;
+      const { [sessionId]: _summaryRemoved, ...awaySummaryBySessionId } =
+        current.awaySummaryBySessionId;
+      const unread = new Set(
+        Object.entries(next)
+          .filter(([, state]) => state === "unread")
+          .map(([id]) => id),
+      );
       persistUnread(unread);
-      return { awaySummaryBySessionId, bySessionId: next };
+      return { awaySummaryBySessionId, bySessionId: next, needsInputReasonBySessionId };
     });
   },
 
   reset() {
     persistUnread(new Set());
-    set({ awaySummaryBySessionId: {}, bySessionId: {}, focusedSessionId: null });
+    set({
+      awaySummaryBySessionId: {},
+      bySessionId: {},
+      needsInputReasonBySessionId: {},
+      focusedSessionId: null,
+    });
   },
 }));
 
-// A non-hook alias is useful in event fan-in code and makes the ownership seam
-// explicit without requiring a component to subscribe to the whole store.
 export const sessionAttentionStore = useSessionAttentionStore;
 export { statusFromRow };

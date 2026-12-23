@@ -2,6 +2,7 @@
 // first, so a revocation in it wipes before anything else is read from the answer. The app owns the wording.
 
 import type { Revocation } from "./enroll/revocation.js";
+import { createStore, type Observable } from "./observable.js";
 import type { CommandMap } from "./protocol.js";
 import { syncRefusal } from "./types.js";
 
@@ -46,4 +47,41 @@ export async function runSyncPass(steps: SyncPassSteps): Promise<SyncOutcome> {
   }
   if (status["code"] === "ok" && checked !== "unverified") return "done";
   return status["code"] === "rollback" ? "rollback" : "failed";
+}
+
+export interface SyncPassState {
+  readonly busy: boolean;
+  /** What the last pass meant. Undefined while one runs, before the first, and after one that threw. */
+  readonly outcome: SyncOutcome | undefined;
+  /** The wording for a pass that threw, else empty. */
+  readonly error: string;
+}
+
+export interface SyncPassOptions extends SyncPassSteps {
+  /** The app's wording for a failure of the worker. */
+  readonly describe: (error: unknown) => string;
+}
+
+export interface SyncPass extends Observable<SyncPassState> {
+  /** One pass. A second call while one runs does nothing. */
+  readonly run: () => Promise<void>;
+}
+
+export function createSyncPass(options: SyncPassOptions): SyncPass {
+  const store = createStore<SyncPassState>({ busy: false, outcome: undefined, error: "" });
+  return {
+    getState: store.getState,
+    subscribe: store.subscribe,
+    async run() {
+      if (store.getState().busy) return;
+      store.set({ busy: true, outcome: undefined, error: "" });
+      try {
+        store.set({ outcome: await runSyncPass(options) });
+      } catch (e) {
+        store.set({ error: options.describe(e) });
+      } finally {
+        store.set({ busy: false });
+      }
+    },
+  };
 }

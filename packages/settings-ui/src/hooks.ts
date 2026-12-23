@@ -2,7 +2,7 @@
  * Headless (behaviour-only) hooks behind the built-in licence and doctor sections. They render nothing: apps keep their
  * own markup and call these for state and actions. The built-in sections are thin views over the same hooks.
  */
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import { LICENSE_MESSAGES, LicenseClientError, isPro, licenseMessage, tier as licenseTier, type LicenseView, type Lifecycle, type RefreshView } from "@rightkit/license";
 import { errText } from "./errors.js";
 
@@ -426,4 +426,79 @@ export function useDoctor<P = undefined>(
     runAll,
     runOne,
   };
+}
+
+/* ---- Licence bootstrap ---------------------------------------------------------------------- */
+/** The client a licence block bootstraps from: one first read, then change events. `createLicenseClient` satisfies it. */
+export interface LicenseBootstrapClient {
+  status(): Promise<LicenseView>;
+  onChange(callback: (view: LicenseView) => void, onError?: (error: LicenseClientError) => void): Promise<() => void>;
+}
+export interface LicenseBootstrapSink<C> {
+  client(client: C): void;
+  view(view: LicenseView): void;
+  /** Fixed text of a failed bootstrap: a typed `LicenseClientError` text, else the package's generic text. */
+  failure(text: string): void;
+}
+/**
+ * Resolves the licence client, reads its first view and follows its change events until the returned stop function runs.
+ * A stop before the client resolves takes no effect on it. Plain function, so it runs without React.
+ */
+export function startLicenseBootstrap<C extends LicenseBootstrapClient>(
+  getClient: () => Promise<C>,
+  sink: LicenseBootstrapSink<C>,
+): () => void {
+  let cancelled = false;
+  let stop: (() => void) | undefined;
+  void (async () => {
+    try {
+      const native = await getClient();
+      const first = await native.status();
+      if (cancelled) return;
+      sink.view(first);
+      sink.client(native);
+      // The view only feeds the block's own notices and wording; the section follows the same events itself.
+      const release = await native.onChange(
+        (changed) => {
+          if (!cancelled) sink.view(changed);
+        },
+        () => undefined,
+      );
+      if (cancelled) release();
+      else stop = release;
+    } catch (error) {
+      if (!cancelled) sink.failure(error instanceof LicenseClientError && error.message ? error.message : licenseMessage("unknown"));
+    }
+  })();
+  return () => {
+    cancelled = true;
+    stop?.();
+  };
+}
+export interface LicenseBootstrap<C> {
+  /** The resolved client, or null until its first read is in place. */
+  client: C | null;
+  /** The first view, then every change. Null until the first read. */
+  view: LicenseView | null;
+  setView: Dispatch<SetStateAction<LicenseView | null>>;
+  /** Fixed text of a failed bootstrap. Null while none. */
+  failure: string | null;
+}
+/** React form of `startLicenseBootstrap`: starts once on mount and stops on unmount. Renders nothing. */
+export function useLicenseBootstrap<C extends LicenseBootstrapClient>(getClient: () => Promise<C>): LicenseBootstrap<C> {
+  const [client, setClient] = useState<C | null>(null);
+  const [view, setView] = useState<LicenseView | null>(null);
+  const [failure, setFailure] = useState<string | null>(null);
+  const getRef = useRef(getClient);
+  getRef.current = getClient;
+  useEffect(
+    () =>
+      startLicenseBootstrap(() => getRef.current(), {
+        client: (next: C) => setClient(next),
+        view: setView,
+        failure: setFailure,
+      }),
+    [],
+  );
+  return { client, view, setView, failure };
 }

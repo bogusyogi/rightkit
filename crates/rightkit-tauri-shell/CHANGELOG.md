@@ -2,6 +2,16 @@
 
 ## 0.8.23
 
+- `site`: containment of relative paths and links in a site root (`resolve_relative_in_root`, `resolve_link_in_root`, `is_safe_document_link`, `authorize_relative_document`). An `index.html` link that leaves the root is refused, and so are links to `.env.*` and `.netrc`.
+- `devtools::ContentInspector`: inspector state and navigation gate for a content webview.
+- `MenuBridge`, `scoped_updates` and `set_scoped_state`.
+- `DropPolicy` and `ShellBuilder::file_drop`: the app decides which dropped files are granted, and each is granted once. Without a policy, drops behave as before.
+- `open_print_preview`, `create_or_unsupported`, `require_pdf_target` and `save_webview_pdf_to_granted`.
+- `StartupErrorOptions::give_up_after`, `startup_extension::{try_set_presentation, hidden}`, `single_instance_host::hold_with_options`, `import_legacy_settings`, `SettingsBridge::with_legacy_import`, `DefaultOnSetting`, `LegacyReceiptKeys` and `logs_commands::NativeLog`.
+- Additive. `handler!` carries `clipboard_copy_secret` and `clipboard_clear_secret` (concealed copy; clear only what is still ours), and the shell clears that copy at exit before it stops the engine.
+- Additive. Feature `quick-fill`: `quick_fill::plugin`, the Windows global-hotkey fill over the engine sidecar; the app gives the chord, the item cap and the words.
+- Additive. Feature `license`: `host::{LicenseRegistration, registered_license_client, registered_http_client}`. The feature now brings in `rightkit-device` and `rightkit-http`.
+- Requires `rightkit-clipboard` 0.1.1.
 - A repeated `rk_shell_force_close` queues one close, so the close hook is not asked again (#1685).
 - Tests: `tests/close_approval.rs` (real windows, a close approval stays with its window; bogusyogi/rightkit#1685) and `tests/update_busy.rs` (feature `update`, install deferred while busy; bogusyogi/rightkit#1019).
 - Additive. Feature `daemon-stream` (off by default): `daemon_stream`, the `stream_transport_*` Tauri commands over `rightkit_daemon::loopback::session_stream`, moved from CodeRight; the host passes event and thread names. Needs the `rightkit-daemon` release with feature `app-client`. Not compiled or run.

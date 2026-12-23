@@ -9,7 +9,7 @@ Owners come from `packages/release/rightkit-ownership.json`, which the ownership
 - Published availability: `published` means a registry version is recorded. `staged` means a version is prepared and unverified on the registry.
 - Hosted sync: the `rightkit-sync` `http` feature and `@rightkit/sync-worker` are live and supported (rightkit#967).
 
-Capabilities: 312 (57 with fingerprints, 255 declaration-only). Internal owners that are not application capabilities are excluded.
+Capabilities: 315 (57 with fingerprints, 258 declaration-only). Internal owners that are not application capabilities are excluded.
 
 | Capability | Owner | Tier | Detection | Fingerprints | Published availability |
 |---|---|---|---|---|---|
@@ -175,6 +175,9 @@ Capabilities: 312 (57 with fingerprints, 255 declaration-only). Internal owners 
 | health-records | `rightkit-health` | none | declaration-only | 0 | rightkit-health: none recorded |
 | html-editor | `@rightkit/html-editor` | none | declaration-only | 0 | @rightkit/html-editor: published 0.3.6 (npm) |
 | http-client | `rightkit-http` | advise | fingerprinted | 2 (0 block, 2 advise) | rightkit-http: published 0.4.2 (crates.io) |
+| ingest-engine | `rightkit-ingest-engine` | none | declaration-only | 0 | rightkit-ingest-engine: staged 0.1.0, not published |
+| ingest-protocol | `rightkit-ingest-protocol` | none | declaration-only | 0 | rightkit-ingest-protocol: staged 0.1.0, not published |
+| ingest-tauri | `rightkit-ingest-tauri` | none | declaration-only | 0 | rightkit-ingest-tauri: staged 0.1.0, not published |
 | installation-identity | `rightkit-identity` | none | declaration-only | 0 | rightkit-identity: published 0.1.3 (crates.io) |
 | instance | `rightkit-instance` | none | declaration-only | 0 | rightkit-instance: published 0.2.0 (crates.io) |
 | issues-tracker | `@rightkit/issues-tracker` | none | declaration-only | 0 | @rightkit/issues-tracker: published 0.1.0 (npm) |

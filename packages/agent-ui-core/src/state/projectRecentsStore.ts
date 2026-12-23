@@ -21,11 +21,14 @@ interface PersistedProjectRecents {
   version: 1;
   projects: ProjectRecent[];
   activePath: string | null;
+  removed?: string[];
 }
 
 export interface ProjectRecentsState {
   projects: ProjectRecent[];
   activePath: string | null;
+  removed: string[];
+  syncRecents: (recents: unknown, currentPath: string) => void;
   addOrTouch: (path: string, label?: string) => ProjectRecent | null;
   remove: (path: string) => void;
   togglePinned: (path: string) => void;
@@ -89,9 +92,26 @@ function sanitizeProjects(value: unknown): ProjectRecent[] {
   return orderProjectRecents([...byPath.values()]).slice(0, MAX_PROJECT_RECENTS);
 }
 
-function readPersisted(): { projects: ProjectRecent[]; activePath: string | null } {
+function serverRecents(value: unknown): ProjectRecent[] {
+  if (!Array.isArray(value)) return [];
+  return value.flatMap((entry) => {
+    const { path, name, openedAt } = (entry ?? {}) as Record<string, unknown>;
+    if (typeof path !== "string" || typeof name !== "string" || typeof openedAt !== "string") return [];
+    const normalized = normalizeProjectPath(path);
+    if (!normalized) return [];
+    return [{
+      path: normalized,
+      label: name.trim() || projectLabel(normalized),
+      lastUsed: Date.parse(openedAt) || 0,
+      pinned: false,
+      group: null,
+    }];
+  });
+}
+
+function readPersisted(): { projects: ProjectRecent[]; activePath: string | null; removed: string[] } {
   const store = storage();
-  if (!store) return { projects: [], activePath: null };
+  if (!store) return { projects: [], activePath: null, removed: [] };
   try {
     const parsed = JSON.parse(store.getItem(PROJECT_RECENTS_STORAGE_KEY) ?? "null") as
       | Partial<PersistedProjectRecents>
@@ -103,13 +123,16 @@ function readPersisted(): { projects: ProjectRecent[]; activePath: string | null
       candidateActivePath && projects.some((project) => project.path === candidateActivePath)
         ? candidateActivePath
         : null;
-    return { projects, activePath };
+    const removed = Array.isArray(parsed?.removed)
+      ? parsed.removed.filter((path): path is string => typeof path === "string")
+      : [];
+    return { projects, activePath, removed };
   } catch {
-    return { projects: [], activePath: null };
+    return { projects: [], activePath: null, removed: [] };
   }
 }
 
-function persist(projects: ProjectRecent[], activePath: string | null): void {
+function persist(projects: ProjectRecent[], activePath: string | null, removed: string[]): void {
   const store = storage();
   if (!store) return;
   try {
@@ -117,11 +140,10 @@ function persist(projects: ProjectRecent[], activePath: string | null): void {
       version: 1,
       projects,
       activePath,
+      ...(removed.length ? { removed } : {}),
     };
     store.setItem(PROJECT_RECENTS_STORAGE_KEY, JSON.stringify(payload));
   } catch {
-    // Recents are a convenience cache; a blocked or full browser store must
-    // never prevent a project from opening.
   }
 }
 
@@ -148,6 +170,29 @@ const initial = readPersisted();
 export const useProjectRecentsStore = create<ProjectRecentsState>((set, get) => ({
   projects: initial.projects,
   activePath: initial.activePath,
+  removed: initial.removed,
+
+  syncRecents(recents, currentPath) {
+    const { projects: local, activePath, removed } = get();
+    const listed = serverRecents(recents);
+    if (!listed.length) return;
+    const known = new Map(local.map((project) => [project.path, project]));
+    const merged = listed
+      .filter((entry) => !removed.includes(entry.path))
+      .map((entry) => {
+        const existing = known.get(entry.path);
+        return existing ? { ...existing, lastUsed: Math.max(existing.lastUsed, entry.lastUsed) } : entry;
+      });
+    const current = normalizeProjectPath(currentPath);
+    const kept = local.filter(
+      (project) =>
+        (project.pinned || project.group || project.iconUrl || project.path === current || project.path === activePath) &&
+        !merged.some((entry) => entry.path === project.path),
+    );
+    const projects = orderProjectRecents([...kept, ...merged]).slice(0, MAX_PROJECT_RECENTS);
+    set({ projects });
+    persist(projects, activePath, removed);
+  },
 
   addOrTouch(path, label) {
     const normalized = normalizeProjectPath(path);
@@ -168,8 +213,9 @@ export const useProjectRecentsStore = create<ProjectRecentsState>((set, get) => 
       ...get().projects.filter((project) => project.path !== normalized),
     ]).slice(0, MAX_PROJECT_RECENTS);
     const activePath = normalized;
-    set({ projects, activePath });
-    persist(projects, activePath);
+    const removed = get().removed.filter((entry) => entry !== normalized);
+    set({ projects, activePath, removed });
+    persist(projects, activePath, removed);
     return next;
   },
 
@@ -177,8 +223,9 @@ export const useProjectRecentsStore = create<ProjectRecentsState>((set, get) => 
     const normalized = normalizeProjectPath(path);
     const projects = get().projects.filter((project) => project.path !== normalized);
     const activePath = get().activePath === normalized ? null : get().activePath;
-    set({ projects, activePath });
-    persist(projects, activePath);
+    const removed = [...get().removed.filter((entry) => entry !== normalized), normalized];
+    set({ projects, activePath, removed });
+    persist(projects, activePath, removed);
   },
 
   togglePinned(path) {
@@ -189,7 +236,7 @@ export const useProjectRecentsStore = create<ProjectRecentsState>((set, get) => 
       ),
     );
     set({ projects });
-    persist(projects, get().activePath);
+    persist(projects, get().activePath, get().removed);
   },
 
   setGroup(path, group) {
@@ -199,7 +246,7 @@ export const useProjectRecentsStore = create<ProjectRecentsState>((set, get) => 
       project.path === normalized ? { ...project, group: trimmed } : project,
     );
     set({ projects });
-    persist(projects, get().activePath);
+    persist(projects, get().activePath, get().removed);
   },
 
   setIcon(path, iconUrl) {
@@ -210,13 +257,13 @@ export const useProjectRecentsStore = create<ProjectRecentsState>((set, get) => 
       return iconUrl?.trim() ? { ...withoutIcon, iconUrl: iconUrl.trim() } : withoutIcon;
     });
     set({ projects });
-    persist(projects, get().activePath);
+    persist(projects, get().activePath, get().removed);
   },
 
   setActivePath(path) {
     const activePath = path ? normalizeProjectPath(path) || null : null;
     set({ activePath });
-    persist(get().projects, activePath);
+    persist(get().projects, activePath, get().removed);
   },
 
   hydrate() {
@@ -224,8 +271,8 @@ export const useProjectRecentsStore = create<ProjectRecentsState>((set, get) => 
   },
 
   clear() {
-    set({ projects: [], activePath: null });
-    persist([], null);
+    set({ projects: [], activePath: null, removed: [] });
+    persist([], null, []);
   },
 }));
 

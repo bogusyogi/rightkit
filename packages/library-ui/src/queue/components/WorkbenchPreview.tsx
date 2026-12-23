@@ -1,14 +1,11 @@
 import { cx } from "@rightkit/react-shell/react";
-import { memo, useCallback, useEffect, useMemo } from "react";
+import { memo } from "react";
 import type { JobInfo, TranscriptDetail } from "../contract.js";
 import { invoke } from "../lib/ipc/index.js";
 import { isActiveStage, statusText } from "../lib/jobDisplay.js";
 import { loadTranscriptDetail } from "../lib/transcriptLoad.js";
-import { useFlash } from "../lib/flash.js";
-import { useTranscript } from "../lib/transcriptHooks.js";
+import { useWorkbenchPreview } from "../controllers/useWorkbenchPreview.js";
 import { savedMediaKind } from "../lib/mediaSelection.js";
-import { countWords } from "../../reader/ReaderParts.js";
-import { copyTextToClipboard } from "../lib/workbench.js";
 import { TranscriptFileActions } from "./TranscriptFileActions.js";
 import { buttonClass, errorTextClass, mutedTextClass, panelClass } from "../../ui.js";
 import {
@@ -37,29 +34,14 @@ function WorkbenchPreviewImpl({
   onRetryAfterSignin,
   onError,
 }: WorkbenchPreviewProps) {
-  const ready = job?.stage === "done";
-  const { detail, loading, error: previewErr } = useTranscript(job?.id, ready, (id) =>
-    loadTranscriptDetail(invoke, id),
-  );
-  const [copied, flashCopied, resetCopied] = useFlash(1400);
-  // Re-arm the copy flag whenever the shown job changes. The id and stage are
-  // intentional triggers that the body does not read, so they stay in the list.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: job identity and stage are the reset trigger
-  useEffect(() => {
-    resetCopied();
-  }, [job?.id, job?.stage, resetCopied]);
-
-  // Memoized so re-renders from progress events never re-scan the transcript (issue #224).
-  const wordCount = useMemo(() => countWords(detail?.text), [detail?.text]);
-
-
-  const copyTranscript = useCallback(() => {
-    const text = detail?.text;
-    if (!text) return;
-    copyTextToClipboard(text)
-      .then(flashCopied)
-      .catch((e) => onError(String(e)));
-  }, [detail, onError, flashCopied]);
+  const {
+    detail,
+    loading,
+    error: previewErr,
+    copied,
+    wordCount,
+    copyTranscript,
+  } = useWorkbenchPreview({ job, loadDetail: (id) => loadTranscriptDetail(invoke, id), onError });
 
   if (!job) {
     return (

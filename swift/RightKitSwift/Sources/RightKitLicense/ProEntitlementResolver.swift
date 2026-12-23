@@ -35,6 +35,11 @@ public final class ProEntitlementResolver: ObservableObject {
 
     @Published public private(set) var state: ProResolutionState = .resolving
 
+    public var isPro: Bool {
+        if case .pro = state { return true }
+        return false
+    }
+
     private let license: LicenseController
     private let purchase: any ProPurchaseAuthorizing
     private let bridge: ContinuityBridgeClient
@@ -43,6 +48,8 @@ public final class ProEntitlementResolver: ObservableObject {
     private let readBridgeToken: () -> String?
     private let writeBridgeToken: (String) throws -> Void
     private let onBridgePublishFailure: (Error) -> Void
+    private let storeKitPublishesBridge: Bool
+    private let requiresAllowedScope: Bool
 
     private var isResolving = false
 
@@ -54,7 +61,9 @@ public final class ProEntitlementResolver: ObservableObject {
         isSyncEnabled: @escaping () -> Bool,
         readBridgeToken: @escaping () -> String?,
         writeBridgeToken: @escaping (String) throws -> Void,
-        onBridgePublishFailure: @escaping (Error) -> Void = { _ in }
+        onBridgePublishFailure: @escaping (Error) -> Void = { _ in },
+        storeKitPublishesBridge: Bool = false,
+        requiresAllowedScope: Bool = false
     ) {
         self.license = license
         self.purchase = purchase
@@ -64,6 +73,8 @@ public final class ProEntitlementResolver: ObservableObject {
         self.readBridgeToken = readBridgeToken
         self.writeBridgeToken = writeBridgeToken
         self.onBridgePublishFailure = onBridgePublishFailure
+        self.storeKitPublishesBridge = storeKitPublishesBridge
+        self.requiresAllowedScope = requiresAllowedScope
     }
 
     public func resolve() async {
@@ -72,7 +83,7 @@ public final class ProEntitlementResolver: ObservableObject {
         defer { isResolving = false }
 
         let storeKitPurchasePresent = purchase.hasActivePurchase
-        let licenseLocallyPro = license.isProCandidate
+        let licenseLocallyPro = requiresAllowedScope ? license.isProWithinAllowedScopes : license.isProCandidate
         var storeKitFailure: ContinuityBridgeFailure?
 
         if storeKitPurchasePresent {
@@ -153,7 +164,7 @@ public final class ProEntitlementResolver: ObservableObject {
     }
 
     private func resolvedFreeState(bridgeFailure: ContinuityBridgeFailure?) -> ProResolutionState {
-        if license.needsReconnect {
+        if requiresAllowedScope ? license.needsReconnectWithinAllowedScopes : license.needsReconnect {
             return .needsReconnect
         }
         return .free(bridgeFailure)
@@ -175,9 +186,14 @@ public final class ProEntitlementResolver: ObservableObject {
             let response = try await bridge.publishFromStoreKit(
                 signedTransaction: proof.signedTransaction,
                 deviceId: deviceId,
-                publishBridge: false,
+                publishBridge: storeKitPublishesBridge,
                 signedMobileTransaction: proof.signedMobileTransaction
             )
+            // Keeping the bridge is best effort; it never affects this device's Pro.
+            if storeKitPublishesBridge, let bridgeToken = response.bridgeToken,
+               !bridgeToken.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                do { try writeBridgeToken(bridgeToken) } catch { onBridgePublishFailure(error) }
+            }
             purchase.recordServerVerifiedFullLicenseKey(response.licenseKey)
             guard let activationToken = response.activation?.activationToken,
                   let lease = response.activation?.lease else {

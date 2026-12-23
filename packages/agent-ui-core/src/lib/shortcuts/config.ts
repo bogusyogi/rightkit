@@ -23,9 +23,7 @@ const SHORTCUT_GROUPS = {
     { id: "open_draft_worktree_picker", defaultBinding: "mod+k g", customizable: true, settingsLabelKey: "settings.keyboardShortcuts.action.open_draft_worktree_picker.label" },
     { id: "open_session_list", defaultBinding: "mod+k l", customizable: true, settingsLabelKey: "settings.keyboardShortcuts.action.open_session_list.label" },
     { id: "new_chat_worktree", defaultBinding: "mod+shift+n", customizable: true, settingsLabelKey: "settings.keyboardShortcuts.action.new_chat_worktree.label" },
-    { id: "new_mini_chat", defaultBinding: "mod+alt+n", customizable: true, settingsLabelKey: "settings.keyboardShortcuts.action.new_mini_chat.label" },
     { id: "expand_input", defaultBinding: "mod+shift+e", customizable: true, settingsLabelKey: "settings.keyboardShortcuts.action.expand_input.label" },
-    { id: "toggle_dictation", defaultBinding: "mod+alt+v", customizable: true, settingsLabelKey: "settings.keyboardShortcuts.action.toggle_dictation.label" },
     { id: "abort_run", defaultBinding: "escape", customizable: false },
   ],
   models: [

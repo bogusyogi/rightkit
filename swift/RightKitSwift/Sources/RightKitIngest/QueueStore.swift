@@ -1,0 +1,358 @@
+#if canImport(UIKit) && !os(watchOS)
+import Combine
+import Foundation
+import RightKitFS
+
+/// What happened when a job was handed to the user's Mac.
+public enum MacDispatchOutcome: Sendable, Equatable {
+    case queued(requestID: String)
+    /// Carries the host's wording for why the job could not be handed over.
+    case unavailable(message: String)
+}
+
+/// Progress of a handed-over request as the Mac reports it.
+public enum MacRequestStatus: Sendable, Equatable {
+    case queued, running, failed, cancelled, done
+}
+
+/// The universal queue. One serial worker, persisted to `queue.json` in the app
+/// container so crashes and relaunches don't lose work — a corrupt queue file is renamed
+/// `.corrupt-<ts>` instead of silently dropping all jobs (desktop parity).
+@MainActor
+public final class QueueStore: ObservableObject {
+    @Published public private(set) var jobs: [Job] = []
+
+    private let root: RightKitAppRoot
+    private let artifacts: ArtifactStore
+    private let configuration: IngestConfiguration
+    private let resolver: RemoteAudioResolver
+    private var worker: Task<Void, Never>?
+    /// The in-flight extraction for the job currently running, so cancel and
+    /// delete can actually stop the work instead of letting it run to a
+    /// discarded result. Network stages abort promptly (URLSession propagates
+    /// cancellation); a transcription already inside Core ML finishes its
+    /// pass, and the runner's between-stage checks stop it there.
+    private var runningJobID: UUID?
+    private var runningTask: Task<JobOutcome, Error>?
+
+    /// Resolved at dispatch so a job records the engine that was selected when
+    /// it ran, not whatever the toggle says afterwards.
+    public var contextProvider: @MainActor () -> JobContext = {
+        JobContext(asrEngine: .apple, parakeetModel: nil, appleTranscriber: nil)
+    }
+
+    /// Hands Mac-bound jobs (`JobKind.needsDesktopPipeline`) to the host's queue.
+    /// Nil = feature not wired (unit tests, previews) and
+    /// behaviour holds: the runner refuses the job with a specific error.
+    public var macDispatcher: (@MainActor (Job) async -> MacDispatchOutcome)?
+    /// Told when the user cancels/removes a job still waiting on the Mac.
+    public var macCancelHandler: (@MainActor (String) -> Void)?
+
+    public var queueFileURL: URL { (try? root.path("queue.json")) ?? root.root.appendingPathComponent("queue.json") }
+    /// Imported local files (from the file picker or the share extension)
+    /// are copied here so jobs survive relaunch without security scopes.
+    public var importsDirectory: URL {
+        (try? root.dataDir("imports")) ?? root.root.appendingPathComponent("imports", isDirectory: true)
+    }
+
+    /// On-disk URL of a job's imported source file, if it still exists (it
+    /// persists until the job is removed). Nil for URL/paste jobs.
+    public func importedFileURL(for job: Job) -> URL? {
+        guard let name = job.importedFileName else { return nil }
+        let url = importsDirectory.appendingPathComponent(name)
+        return FileManager.default.fileExists(atPath: url.path) ? url : nil
+    }
+
+    public init(
+        root: RightKitAppRoot,
+        artifacts: ArtifactStore,
+        configuration: IngestConfiguration,
+        resolver: @escaping RemoteAudioResolver
+    ) {
+        self.configuration = configuration
+        self.resolver = resolver
+        self.root = root
+        self.artifacts = artifacts
+        _ = try? root.dataDir("imports")
+        recover()
+    }
+
+    // MARK: - Enqueue
+
+    /// Paste-a-URL / typed-input path.
+    public func add(input: String) {
+        let kind = SourceDetect.classify(input)
+        enqueue(Job(input: input, kind: kind))
+    }
+
+    /// Plain text with no source to fetch: it becomes a finished Library item as-is.
+    public func addText(_ text: String) {
+        enqueue(Job(input: text, kind: .text))
+    }
+
+    /// Clipboard / received text: a single http(s) link goes through the normal
+    /// classifier, anything else is kept as text.
+    public func addPasted(_ text: String) {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let isLink = !trimmed.contains(where: \.isWhitespace)
+            && (trimmed.lowercased().hasPrefix("http://") || trimmed.lowercased().hasPrefix("https://"))
+        if isLink { add(input: trimmed) } else { addText(trimmed) }
+    }
+
+    /// File-picker / share-extension path. Copies the file into the app
+    /// container (the caller is responsible for any security scope).
+    public func addImportedFile(at url: URL, originalName: String? = nil) {
+        let name = "\(UUID().uuidString)-\(originalName ?? url.lastPathComponent)"
+        do {
+            try root.copyVerified(from: url, to: "imports/\(name)")
+        } catch {
+            var job = Job(input: url.lastPathComponent, kind: .localFile)
+            job.stage = .error
+            job.error = configuration.text(.importFailed(error.localizedDescription))
+            jobs.insert(job, at: 0)
+            persist()
+            return
+        }
+        enqueue(Job(input: originalName ?? url.lastPathComponent, kind: .localFile, importedFileName: name))
+    }
+
+    public func retry(_ id: UUID) {
+        guard let index = jobs.firstIndex(where: { $0.id == id }) else { return }
+        jobs[index].stage = .queued
+        jobs[index].pct = 0
+        jobs[index].error = nil
+        persist()
+        pump()
+    }
+
+    public func remove(_ id: UUID) {
+        guard let index = jobs.firstIndex(where: { $0.id == id }) else { return }
+        if id == runningJobID { runningTask?.cancel() }
+        if jobs[index].stage == .queuedOnMac, let requestID = jobs[index].macRequestID {
+            macCancelHandler?(requestID)
+        }
+        if let name = jobs[index].importedFileName {
+            try? FileManager.default.removeItem(at: importsDirectory.appendingPathComponent(name))
+        }
+        jobs.remove(at: index)
+        persist()
+    }
+
+    /// Stop a running (or still-queued) job without deleting the row. The row
+    /// moves to `.cancelled`, keeps its imported file, and can be retried.
+    public func cancel(_ id: UUID) {
+        guard let index = jobs.firstIndex(where: { $0.id == id }) else { return }
+        switch jobs[index].stage {
+        case .queued:
+            jobs[index].stage = .cancelled
+            persist()
+        case .detecting, .downloading, .transcribing, .writing:
+            if id == runningJobID { runningTask?.cancel() }
+        case .queuedOnMac:
+            if let requestID = jobs[index].macRequestID { macCancelHandler?(requestID) }
+            jobs[index].stage = .cancelled
+            jobs[index].macDetail = nil
+            persist()
+        case .done, .error, .cancelled:
+            break
+        }
+    }
+
+    // MARK: - Worker
+
+    private func enqueue(_ job: Job) {
+        jobs.insert(job, at: 0)
+        persist()
+        configuration.record("job_enqueued", ["kind": job.kind.rawValue])
+        pump()
+    }
+
+    private func pump() {
+        guard worker == nil else { return }
+        guard jobs.contains(where: { $0.stage == .queued }) else { return }
+        worker = Task { [weak self] in
+            await self?.drainQueued()
+            self?.worker = nil
+        }
+    }
+
+    private func drainQueued() async {
+        while let index = jobs.firstIndex(where: { $0.stage == .queued }) {
+            var job = jobs[index]
+            // What the phone cannot run goes to the Mac (or gets the
+            // host's reason why it could not). Decided by the
+            // existing classifier, not by user choice.
+            if job.kind.needsDesktopPipeline, let dispatcher = macDispatcher {
+                let outcome = await dispatcher(job)
+                applyMacOutcome(outcome, to: &job)
+                replace(job)
+                continue
+            }
+            let fileURL = job.importedFileName.map { importsDirectory.appendingPathComponent($0) }
+            let context = contextProvider()
+            let resolver = resolver
+            let configuration = configuration
+            let task = Task { [weak self] in
+                try await JobRunner.run(
+                    job: job,
+                    context: context,
+                    importedFileURL: fileURL,
+                    resolver: resolver,
+                    configuration: configuration
+                ) { stage, pct in
+                    self?.update(job.id) { $0.stage = stage; $0.pct = pct }
+                }
+            }
+            runningJobID = job.id
+            runningTask = task
+            do {
+                let outcome = try await task.value
+                let artifact = try artifacts.save(outcome: outcome, job: job)
+                job.stage = .done
+                job.pct = 1
+                job.title = outcome.title
+                job.artifactID = artifact.id
+                configuration.record("job_done", [
+                    "kind": job.kind.rawValue,
+                    "engine": outcome.asrEngine?.rawValue ?? "none",
+                ])
+            } catch is CancellationError {
+                job.stage = .cancelled
+                job.pct = 0
+                job.error = nil
+                configuration.record("job_cancelled", ["kind": job.kind.rawValue])
+            } catch let error as URLError where error.code == .cancelled {
+                job.stage = .cancelled
+                job.pct = 0
+                job.error = nil
+                configuration.record("job_cancelled", ["kind": job.kind.rawValue])
+            } catch let error where macDispatcher != nil && Self.shouldFallBackToMac(after: error, kind: job.kind) {
+                // Private / sign-in-only post: needs the Mac's signed-in
+                // browser profile, so hand it to the Mac instead of failing.
+                if let dispatcher = macDispatcher {
+                    let outcome = await dispatcher(job)
+                    applyMacOutcome(outcome, to: &job)
+                }
+            } catch {
+                job.stage = .error
+                job.error = error.localizedDescription
+                configuration.record("job_error", ["kind": job.kind.rawValue])
+            }
+            runningJobID = nil
+            runningTask = nil
+            // A deleted-while-running job is gone from `jobs`; replace() is a
+            // no-op for it by construction.
+            replace(job)
+        }
+    }
+
+    private func update(_ id: UUID, _ mutate: (inout Job) -> Void) {
+        guard let index = jobs.firstIndex(where: { $0.id == id }) else { return }
+        mutate(&jobs[index])
+    }
+
+    private func replace(_ job: Job) {
+        guard let index = jobs.firstIndex(where: { $0.id == job.id }) else { return }
+        jobs[index] = job
+        persist()
+    }
+
+    // MARK: - Mac queue
+
+    private func applyMacOutcome(_ outcome: MacDispatchOutcome, to job: inout Job) {
+        switch outcome {
+        case .queued(let requestID):
+            job.stage = .queuedOnMac
+            job.pct = 0
+            job.error = nil
+            job.macRequestID = requestID
+            job.macDetail = nil
+            configuration.record("job_queued_on_mac", ["kind": job.kind.rawValue])
+        case .unavailable(let message):
+            job.stage = .error
+            job.error = message
+            configuration.record("job_needs_mac", ["kind": job.kind.rawValue])
+        }
+    }
+
+    public func job(forMacRequest requestID: String) -> Job? {
+        jobs.first { $0.macRequestID == requestID }
+    }
+
+    /// Mac reported progress/failure for a request this phone submitted.
+    public func applyMacStatus(requestID: String, status: MacRequestStatus, detail: String?) {
+        guard let index = jobs.firstIndex(where: { $0.macRequestID == requestID }),
+              jobs[index].stage == .queuedOnMac else { return }
+        switch status {
+        case .queued:
+            jobs[index].macDetail = configuration.text(.remoteQueued)
+        case .running:
+            jobs[index].macDetail = detail ?? configuration.text(.remoteRunning)
+        case .failed:
+            jobs[index].stage = .error
+            jobs[index].error = detail ?? configuration.text(.remoteFailed)
+            jobs[index].macDetail = nil
+        case .cancelled:
+            jobs[index].stage = .cancelled
+            jobs[index].macDetail = nil
+        case .done:
+            jobs[index].macDetail = configuration.text(.remoteDone)
+        }
+        persist()
+    }
+
+    /// The transcript for a Mac-run request arrived and is saved locally.
+    public func completeFromMac(requestID: String, artifact: Artifact) {
+        guard let index = jobs.firstIndex(where: { $0.macRequestID == requestID }) else { return }
+        jobs[index].stage = .done
+        jobs[index].pct = 1
+        jobs[index].title = artifact.title
+        jobs[index].artifactID = artifact.id
+        jobs[index].error = nil
+        jobs[index].macDetail = nil
+        persist()
+    }
+
+    /// A public-post capture that hit a login wall is a private/sign-in-only
+    /// post: it needs the Mac's signed-in browser profile, so it falls back to
+    /// the Mac instead of failing. Only the explicit wall error qualifies;
+    /// every other extractor error stays a normal on-device failure.
+    static func shouldFallBackToMac(after error: Error, kind: JobKind) -> Bool {
+        guard kind == .carousel || kind == .instagramPostMaybe || kind == .threads else { return false }
+        return (error as? IngestError)?.reason == .loginWall
+    }
+
+    // MARK: - Persistence
+
+    private func persist() {
+        do {
+            let data = try JSONEncoder.ingestStable.encode(jobs)
+            try root.atomicWrite(data, to: "queue.json")
+        } catch {
+            configuration.record("queue_persist_failed", [:])
+        }
+    }
+
+    private func recover() {
+        let url = queueFileURL
+        guard let data = try? Data(contentsOf: url) else { return }
+        do {
+            var recovered = try JSONDecoder.ingestStable.decode([Job].self, from: data)
+            // Anything mid-flight when the app died goes back to queued.
+            for index in recovered.indices where ![JobStage.done, .error, .cancelled, .queuedOnMac].contains(recovered[index].stage) {
+                recovered[index].stage = .queued
+                recovered[index].pct = 0
+            }
+            jobs = recovered
+            pump()
+        } catch {
+            let stamp = Int(Date().timeIntervalSince1970)
+            // RightKitFS has no rename-aside primitive (gap); this stays a plain move.
+            if let aside = try? root.path("queue.json.corrupt-\(stamp)") {
+                try? FileManager.default.moveItem(at: url, to: aside)
+            }
+            configuration.record("queue_corrupt_renamed", [:])
+        }
+    }
+}
+#endif

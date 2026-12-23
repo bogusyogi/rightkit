@@ -143,6 +143,20 @@ pub mod build_script {
         Some(String::from_utf8_lossy(&out.stdout).trim().to_string())
     }
 
+    /// Set `var` from the file at `path`, joined onto one line, both for this build script (later
+    /// steps read it) and for the crate's compile. Returns `false` and changes nothing when the
+    /// file cannot be read. No `rerun-if-changed` is printed: the file may be a git-ignored per-run
+    /// cache.
+    pub fn set_env_from_file(var: &str, path: impl AsRef<std::path::Path>) -> bool {
+        let Ok(text) = std::fs::read_to_string(path) else {
+            return false;
+        };
+        let value = text.replace(['\r', '\n'], "");
+        std::env::set_var(var, &value);
+        println!("cargo:rustc-env={var}={value}");
+        true
+    }
+
     pub fn emit() {
         let rev = std::env::var(ENV_GIT_REV)
             .ok()
@@ -214,5 +228,23 @@ pub mod build_script {
         for p in ["src", "Cargo.toml", "build.rs"] {
             println!("cargo:rerun-if-changed={p}");
         }
+    }
+}
+
+#[cfg(test)]
+mod env_file_tests {
+    use super::build_script::set_env_from_file;
+
+    #[test]
+    fn a_file_becomes_a_one_line_variable_and_a_missing_one_changes_nothing() {
+        let var = "RIGHTKIT_TEST_ENV_FROM_FILE";
+        let path = std::env::temp_dir().join(format!("rk-env-file-{}", std::process::id()));
+        assert!(!set_env_from_file(var, &path));
+        assert!(std::env::var_os(var).is_none());
+
+        std::fs::write(&path, "{\r\n \"a\": 1\n}\n").expect("write");
+        assert!(set_env_from_file(var, &path));
+        assert_eq!(std::env::var(var).expect("set"), "{ \"a\": 1}");
+        std::fs::remove_file(&path).expect("clean up");
     }
 }

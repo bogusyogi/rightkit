@@ -22,7 +22,6 @@ export interface WebhookTriggerDraft {
   workspaceRoot: string;
   title: string;
   prompt: string;
-  /** Environment-variable name only; never the secret value. */
   secretEnv: string;
   enabled: boolean;
 }
@@ -124,7 +123,6 @@ export function useWebhookTriggersRuntime({
       workspaceRoot: trigger.workspaceRoot,
       title: trigger.title,
       prompt: trigger.prompt,
-      // The API intentionally redacts the binding name. Blank means retain it.
       secretEnv: "",
       enabled: trigger.enabled,
     });

@@ -18,14 +18,6 @@ import {
 
 type LicenseAction = "check" | "install" | null;
 
-/**
- * License + update state and actions, extracted from `App.tsx`. The licence itself is the native
- * owner's (`state/license`): this hook holds its latest `LicenseView` and nothing else. A change in
- * what the licence unlocks (tier, features, standing) restarts the daemon so the new entitlements
- * take effect; the owner's change event covers every change, including the licence section's
- * own activate and deactivate (`components/settings/tabs/LicenseTab`). So the daemon-lifecycle pieces
- * (`config`, `applyConfig`, `refreshBridge`, `setStatus`) are threaded in as dependencies.
- */
 export interface LicenseStateDeps {
   config: DaemonConfig | null;
   applyConfig: (config: DaemonConfig) => void;
@@ -42,8 +34,6 @@ export function useLicenseState(deps: LicenseStateDeps) {
   const [licenseUpdateState, setLicenseUpdateState] = useState<UpdateState>("idle");
   const [licenseError, setLicenseError] = useState<string | null>(null);
 
-  // The entitlement the daemon was last started for. A view that unlocks the same things is not a
-  // change, so an activation's own change event does not restart the daemon a second time.
   const appliedRef = useRef<string | null>(null);
 
   const restartForEntitlement = useCallback(
@@ -82,9 +72,6 @@ export function useLicenseState(deps: LicenseStateDeps) {
     };
   }, []);
 
-  // Every change the owner makes (the licence section's activate and deactivate, a link-code
-  // redemption, the Apple bridge exchange, a lease renewal): take the view the owner emitted and,
-  // when it changes what is unlocked, restart the daemon so the new entitlements take effect.
   useEffect(() => {
     let disposed = false;
     let unlisten: (() => void) | null = null;
@@ -107,7 +94,6 @@ export function useLicenseState(deps: LicenseStateDeps) {
         else unlisten = fn;
       })
       .catch(() => {
-        /* no Tauri event bridge (browser QA) */
       });
     return () => {
       disposed = true;

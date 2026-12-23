@@ -9,7 +9,7 @@ use serde_json::{json, Value};
 use tauri::{AppHandle, Manager, State, Webview, WebviewWindow, Wry};
 
 use crate::caller_gate::CallerError;
-use crate::clipboard::{Board, ClipboardContent, ClipboardItem};
+use crate::clipboard::{Board, ClipboardContent, ClipboardItem, SecretClipboard};
 use crate::menu::MenuItemState;
 use crate::tray::TrayUpdate;
 use crate::windows::WindowSpec;
@@ -521,6 +521,34 @@ pub fn rk_shell_clipboard_write(
             custom,
         },
     )
+}
+
+/// Copy a secret with the OS concealed/transient clipboard markers. Answers whether this OS has such markers.
+/// The shell keeps only a keyed hash of what it copied, and clears it at exit if it is still there.
+#[tauri::command]
+pub fn clipboard_copy_secret(
+    webview: Webview<Wry>,
+    value: String,
+    secrets: State<'_, SecretClipboard>,
+    state: State<'_, ShellState>,
+) -> Result<bool, String> {
+    guard_command(&webview, "clipboard_copy_secret").map_err(|e| e.to_string())?;
+    require(&state, Module::Clipboard).map_err(|e| e.to_string())?;
+    secrets.copy(&value)?;
+    Ok(rightkit_clipboard::concealed_supported())
+}
+
+/// Clear the general clipboard only if it still holds the last secret copied through
+/// [`clipboard_copy_secret`]. Never overwrites newer clipboard content.
+#[tauri::command]
+pub fn clipboard_clear_secret(
+    webview: Webview<Wry>,
+    secrets: State<'_, SecretClipboard>,
+    state: State<'_, ShellState>,
+) -> Result<bool, String> {
+    guard_command(&webview, "clipboard_clear_secret").map_err(|e| e.to_string())?;
+    require(&state, Module::Clipboard).map_err(|e| e.to_string())?;
+    secrets.clear()
 }
 
 /// The typed "open from clipboard" / paste result: files, then a bitmap (written to a granted temp
@@ -1095,4 +1123,21 @@ pub fn rk_shell_recovery_clear(
 ) -> Result<(), ShellError> {
     guard_command(&webview, "rk_shell_recovery_clear")?;
     recovery_of(&state)?.clear()
+}
+
+#[cfg(test)]
+mod secret_guard_tests {
+    /// An app reaches these two only through the shell's handler, so each asks the caller policy before anything else.
+    #[test]
+    fn both_secret_clipboard_commands_ask_the_caller_policy_first() {
+        let source = include_str!("commands.rs");
+        for name in ["clipboard_copy_secret", "clipboard_clear_secret"] {
+            let body = source
+                .split_once(&format!("pub fn {name}("))
+                .and_then(|(_, rest)| rest.split_once('{'))
+                .map(|(_, body)| body.trim_start());
+            let guard = format!("guard_command(&webview, \"{name}\")");
+            assert!(body.is_some_and(|body| body.starts_with(&guard)), "{name}");
+        }
+    }
 }

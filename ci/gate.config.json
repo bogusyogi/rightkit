@@ -69,6 +69,24 @@
       "alsoSerial": true,
       "quietTests": true
     },
+    "rightkit-document-workspace": {
+      "featureSets": [
+        [],
+        [
+          "--features",
+          "remote-images,docs-backend"
+        ]
+      ]
+    },
+    "rightkit-ocr": {
+      "featureSets": [
+        [],
+        [
+          "--features",
+          "page"
+        ]
+      ]
+    },
     "rightkit-pdf": {
       "featureSets": [
         [],

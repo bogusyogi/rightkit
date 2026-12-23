@@ -29,6 +29,7 @@
 
 pub mod engine;
 pub mod error;
+pub mod program;
 pub mod provider;
 pub mod schema;
 pub mod sdk;
@@ -39,6 +40,7 @@ pub use engine::{
     DaemonEngine, EngineFailure, EngineLink, EngineOptions, AGENT_METHODS, DEFAULT_DEADLINE,
 };
 pub use error::VaultMcpError;
+pub use program::{run_program, Program};
 pub use provider::VaultToolProvider;
 pub use schema::{validate_args, ToolCatalog, TOOL_NAMES};
 pub use sdk::{AgentClient, AuthRequest, BrowserLogin, ServiceCall, SshSign};

@@ -20,6 +20,7 @@ export const TOP_LEVEL_KEYS = Object.freeze([
   "$schema", "$comment", "schema", "app", "version", "channel", "distribution", "packageManager", "workdir", "targets", "development",
   "deps", "checks", "buildInputs", "hostedWorkflows", "devtools", "releaseSwitches", "qa", "nativeAssembly", "legal", "security", "web", "tests",
   "sidecars", "directRelease", "modelBundles", "runtimeArtifacts", "assembly", "releaseDependencies", "appStoreConnect", "storage", "cargoProfileExempt", "windows",
+  "runtimeStage", "macBundleChecks",
 ]);
 export const TEMPLATE_TOKENS = Object.freeze(["app", "version", "home", "localAppData"]);
 

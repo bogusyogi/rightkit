@@ -2,7 +2,7 @@
  * One-time codes on screen. The seed stays in the engine; this holds one time-limited code, counts it down, asks for the
  * next one when it ends, and never shows an expired code as current. Also the rule for how long a made HOTP code shows.
  */
-import { useEffect, useMemo, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import type { HotpCode, ViewGuard } from "./records.js";
 import type { TotpCode } from "./vault.js";
 
@@ -13,9 +13,11 @@ export interface TotpState {
   secondsLeft: number;
   /** The last read was refused for a reason other than a lock. */
   failed: boolean;
+  /** The guard's words for that refusal, empty when `failed` is false. */
+  error: string;
 }
 
-const INITIAL: TotpState = { code: undefined, loaded: "pending", secondsLeft: 0, failed: false };
+const INITIAL: TotpState = { code: undefined, loaded: "pending", secondsLeft: 0, failed: false, error: "" };
 
 export function createTotp(read: () => Promise<TotpCode>, guard: ViewGuard) {
   let state = INITIAL;
@@ -35,8 +37,8 @@ export function createTotp(read: () => Promise<TotpCode>, guard: ViewGuard) {
 
   const refresh = async (): Promise<void> => {
     const mine = run;
-    set({ failed: false });
-    const next = await guard(read, () => { if (mine === run) set({ failed: true }); });
+    set({ failed: false, error: "" });
+    const next = await guard(read, (error) => { if (mine === run) set({ failed: true, error }); });
     if (mine !== run) return;
     halt();
     if (!next) {
@@ -78,6 +80,82 @@ export function useTotp(totp: (id: string) => Promise<TotpCode>, id: string, gua
   const source = useMemo(() => createTotp(() => totp(id), guard), [totp, id, guard]);
   useEffect(() => source.start(), [source]);
   return useSyncExternalStore(source.subscribe, source.getState);
+}
+
+/** How long a code asked for by hand stays on screen. Every read counts as activity, so it must end. */
+export const TOTP_REVEAL_MS = 30_000;
+
+export interface TotpRevealState {
+  shown: boolean;
+  code: string | undefined;
+  secondsLeft: number;
+  /** The last read was refused for a reason other than a lock. */
+  failed: boolean;
+  /** The guard's words for that refusal, empty when `failed` is false. */
+  error: string;
+}
+
+const HIDDEN: TotpRevealState = { shown: false, code: undefined, secondsLeft: 0, failed: false, error: "" };
+
+/**
+ * A code that is read only when asked for, kept current while it shows, and dropped after `ms` or on `hide`. `read` and
+ * `guard` are those of `createTotp`.
+ */
+export function createTotpReveal(read: () => Promise<TotpCode>, guard: ViewGuard, ms: number = TOTP_REVEAL_MS) {
+  let state = HIDDEN;
+  const listeners = new Set<() => void>();
+  let release: (() => void) | undefined;
+  const set = (next: TotpRevealState) => {
+    state = next;
+    for (const listener of listeners) listener();
+  };
+  const end = (next: TotpRevealState) => {
+    release?.();
+    release = undefined;
+    set(next);
+  };
+  return {
+    getState: () => state,
+    subscribe: (listener: () => void) => {
+      listeners.add(listener);
+      return () => { listeners.delete(listener); };
+    },
+    show: () => {
+      if (release) return;
+      const source = createTotp(read, guard);
+      const off = source.subscribe(() => {
+        const { code, secondsLeft, failed, error } = source.getState();
+        if (failed && !code) end({ ...HIDDEN, failed: true, error });
+        else set({ shown: true, code: code?.code, secondsLeft, failed, error });
+      });
+      set({ ...HIDDEN, shown: true });
+      const stop = source.start();
+      const timer = setTimeout(() => end(HIDDEN), ms);
+      release = () => {
+        clearTimeout(timer);
+        off();
+        stop();
+      };
+    },
+    hide: () => end(HIDDEN),
+  };
+}
+
+/** `createTotpReveal` for a React view. It hides when the page is hidden, on a new `key` and on unmount. */
+export function useTotpReveal(key: string, read: () => Promise<TotpCode>, guard: ViewGuard) {
+  const [held, setHeld] = useState(() => ({ key, code: createTotpReveal(read, guard) }));
+  if (held.key !== key) setHeld({ key, code: createTotpReveal(read, guard) });
+  const { code } = held;
+  useEffect(() => {
+    const onVisibility = () => { if (document.hidden) code.hide(); };
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      document.removeEventListener("visibilitychange", onVisibility);
+      code.hide();
+    };
+  }, [code]);
+  const state = useSyncExternalStore(code.subscribe, code.getState);
+  return { ...state, show: code.show, hide: code.hide };
 }
 
 /** A made HOTP code shows only while the item has not moved past the revision that saved its counter. */

@@ -1,0 +1,79 @@
+import { defineTauriCommands } from "@rightkit/tauri";
+import { invoke } from "./tauriHost.js";
+import type { CliAccountProfileView } from "../lib/daemon/config-host.js";
+import type { WorkspaceMention } from "../lib/daemon/workspace-health.js";
+import type { LicenseView } from "../state/license.js";
+
+export interface DaemonLaunchInfo {
+  url: string;
+  token: string;
+  databasePath: string;
+}
+
+export interface CliLoginResult {
+  providerId: string;
+  profileId: string;
+  status: "started" | "signed_in" | "failed";
+  observedAt: string;
+}
+
+export interface GitBranches {
+  current: string;
+  branches: string[];
+}
+
+export interface GitBranchSwitch extends GitBranches {
+  switched: boolean;
+  dirty: boolean;
+  message: string;
+}
+
+export interface AppCommands {
+  start_daemon(): Promise<DaemonLaunchInfo>;
+  restart_daemon(): Promise<DaemonLaunchInfo>;
+  list_cli_account_profiles(args: { provider: string }): Promise<CliAccountProfileView[]>;
+  login_cli_provider(args: { provider: string; label?: string | null }): Promise<CliLoginResult>;
+  get_username(): Promise<string>;
+  get_git_branches(args: { workspaceRoot: string }): Promise<GitBranches>;
+  switch_git_branch(args: {
+    workspaceRoot: string;
+    branch: string;
+    allowDirty?: boolean;
+  }): Promise<GitBranchSwitch>;
+  search_workspace_mentions(args: {
+    workspaceRoot: string;
+    query: string;
+    kind?: string;
+    limit?: number;
+  }): Promise<WorkspaceMention[]>;
+  onboarding_state(): Promise<{ complete: boolean }>;
+  reopen_onboarding(): Promise<void>;
+  shell_ready(): Promise<unknown>;
+  pro_bridge_suppress_consumption(args: { suppressed: boolean }): Promise<unknown>;
+  pro_bridge_after_activation(): Promise<unknown>;
+  license_windows_link_redeem(args: {
+    code: string;
+    deviceLabel: string | null;
+  }): Promise<LicenseView>;
+}
+
+export const commands = defineTauriCommands<AppCommands>({
+  invoke,
+  mapError: (error) => error,
+  commands: {
+    start_daemon: true,
+    restart_daemon: true,
+    list_cli_account_profiles: true,
+    login_cli_provider: true,
+    get_username: true,
+    get_git_branches: true,
+    switch_git_branch: true,
+    search_workspace_mentions: true,
+    onboarding_state: true,
+    reopen_onboarding: true,
+    shell_ready: true,
+    pro_bridge_suppress_consumption: true,
+    pro_bridge_after_activation: true,
+    license_windows_link_redeem: "rightkit_license_link_redeem",
+  },
+});

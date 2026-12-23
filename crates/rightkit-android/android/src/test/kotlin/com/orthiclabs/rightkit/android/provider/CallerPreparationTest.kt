@@ -116,4 +116,23 @@ class CallerPreparationTest {
         assertTrue(decision is CallerDecision.Accepted)
         assertFalse(decision == CallerDecision.Refused)
     }
+
+    @Test
+    fun theEnginesAnswersDecideTheCaller() {
+        fun decide(party: String, binding: String): CallerDecision =
+            CallerPreparation.decideFromAnswers(
+                privileged = false,
+                packageName = "com.example.app",
+                relyingParty = { NativeCall.of(party) },
+                signerDigests = { listOf("aa") },
+                appBinding = { _, _, _ -> NativeCall.of(binding) },
+                fetchLinks = { links },
+            )
+        val party = """{"ok":true,"rp_id":"example.com"}"""
+        val bound = """{"ok":true,"bound":true}"""
+        assertEquals(CallerDecision.Accepted(links = links), decide(party, bound))
+        assertEquals(CallerDecision.Refused, decide(party, """{"ok":true,"bound":false}"""))
+        assertEquals(CallerDecision.Refused, decide(party, """{"ok":false,"bound":true}"""))
+        assertEquals(CallerDecision.Refused, decide("""{"ok":false,"rp_id":"example.com"}""", bound))
+    }
 }

@@ -1,4 +1,7 @@
 # Changelog
+
+## 0.3.5
+- Add `process::{Identity, ProcessIdentity}`: the set-once identity of one copy of an app, the service and credential namespace names derived from it, and its mode, suite and private data folders.
 ## 0.3.4 — 2026-12-22
 - Add `AppRoot::lock_writer_within(wait)`: takes the writer lock, waiting a bounded time for another holder.
 

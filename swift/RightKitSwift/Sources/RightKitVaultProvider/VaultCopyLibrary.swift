@@ -1,8 +1,9 @@
 import Foundation
 
-/// The host's C ABI over the sealed vault file. The host implements it with its own functions and status table: every method
+/// A C ABI over the sealed vault file. `RightKitVaultProviderFFI` implements it over crate `rightkit-vault-provider-ffi`; a
+/// host with functions of its own implements it with its own status table. Every method
 /// that answers returns the answer JSON, or throws the mapped `ProviderError` with nothing decoded. The sequence around these
-/// calls (refusals, verification, open, close, zeroing) is `VaultCopyBackend`'s and `VaultWriter`'s, not the host's.
+/// calls (refusals, verification, open, close, zeroing) is `VaultCopyBackend`'s and `VaultWriter`'s, not the implementer's.
 public protocol VaultCopyLibrary: Sendable {
     /// An open vault. It never outlives one request.
     associatedtype Vault

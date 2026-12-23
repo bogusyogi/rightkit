@@ -978,6 +978,29 @@ fn print(out: &mut dyn Write, v: &Value) {
     let _ = out.flush();
 }
 
+/// The exit code of a finished CLI call whose runner answered `runner`. The runner answers 1 for
+/// every refusal; a contract may separate a refusal the caller can fix (2) from a result nobody
+/// knows (3). `printed` is the JSON the call wrote, and its `error.code` picks the class. A runner
+/// code other than 1 is returned unchanged, and a code in neither list stays 1.
+pub fn exit_code_for(
+    runner: i32,
+    printed: &[u8],
+    refusal_codes: &[&str],
+    unknown_codes: &[&str],
+) -> i32 {
+    if runner != 1 {
+        return runner;
+    }
+    let code = serde_json::from_slice::<Value>(printed)
+        .ok()
+        .and_then(|value| value["error"]["code"].as_str().map(str::to_string));
+    match code.as_deref() {
+        Some(code) if refusal_codes.contains(&code) => 2,
+        Some(code) if unknown_codes.contains(&code) => 3,
+        _ => 1,
+    }
+}
+
 /// Run one CLI invocation. `stdin` is read only for `--input -` (an unclosed
 /// pipe attached by a caller must never block a plain command). Returns the exit code.
 pub fn run_cli(
@@ -1122,6 +1145,102 @@ pub fn run_cli(
     }
 }
 
+/// [`run_cli`] with its result delivered to `out`. A result that cannot be written is a result the caller never
+/// saw, so the exit code is then 3 (no result known), whatever the command did.
+pub fn run_cli_delivered(
+    d: &Dispatcher,
+    args: impl Iterator<Item = String>,
+    stdin: &mut dyn Read,
+    out: &mut dyn Write,
+    err_out: &mut (dyn Write + Send),
+) -> i32 {
+    let mut result = Vec::new();
+    let code = run_cli(d, args, stdin, &mut result, err_out);
+    match out.write_all(&result).and_then(|()| out.flush()) {
+        Ok(()) => code,
+        Err(_) => 3,
+    }
+}
+
+/// The answers that open no store, for a host whose `run_cli` needs one opened first: `--version` / `-V` writes
+/// `{"version": ...}` to `out`, and `--help` / `-h` / `help` writes the host's `usage` to `usage_out`. `None` for
+/// any other invocation; else the exit code (0, or 3 when the answer could not be written).
+pub fn read_only_reply(
+    args: &[String],
+    version: &str,
+    usage: &str,
+    out: &mut dyn Write,
+    usage_out: &mut dyn Write,
+) -> Option<i32> {
+    let written = match args.first().map(String::as_str) {
+        Some("--version" | "-V") => writeln!(out, "{}", json!({ "version": version })),
+        Some("--help" | "-h" | "help") => writeln!(usage_out, "{usage}"),
+        _ => return None,
+    };
+    Some(if written.is_ok() { 0 } else { 3 })
+}
+
+/// Writes the error envelope `{"error":{"code","message"}}` to stdout and ends the process with `exit`: how a host
+/// reports a failure that happens before its dispatcher can.
+pub fn exit_with_error(code: &str, message: &str, exit: i32) -> ! {
+    let _ = writeln!(io::stdout(), "{}", envelope(code, message));
+    std::process::exit(exit)
+}
+
+#[cfg(test)]
+mod host_entry_tests {
+    use super::*;
+
+    struct Closed;
+    impl Write for Closed {
+        fn write(&mut self, _: &[u8]) -> io::Result<usize> {
+            Err(io::Error::from(io::ErrorKind::BrokenPipe))
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    fn words(text: &str) -> Vec<String> {
+        text.split_whitespace().map(str::to_string).collect()
+    }
+
+    #[test]
+    fn a_result_that_cannot_be_written_exits_3() {
+        let d = Dispatcher::new("sample-engine", "1.2.3");
+        let run = |out: &mut dyn Write| {
+            let mut err = Vec::new();
+            run_cli_delivered(
+                &d,
+                words("ping").into_iter(),
+                &mut io::empty(),
+                out,
+                &mut err,
+            )
+        };
+        let mut out = Vec::new();
+        assert_eq!(run(&mut out), 0);
+        assert!(!out.is_empty());
+        assert_eq!(run(&mut Closed), 3);
+    }
+
+    #[test]
+    fn version_and_help_are_answered_on_their_streams_and_nothing_else_is() {
+        let mut out = Vec::new();
+        let mut usage = Vec::new();
+        let ask = |text: &str, out: &mut Vec<u8>, usage: &mut Vec<u8>| {
+            read_only_reply(&words(text), "1.2.3", "usage: sample", out, usage)
+        };
+        assert_eq!(ask("--version", &mut out, &mut usage), Some(0));
+        assert_eq!(String::from_utf8_lossy(&out), "{\"version\":\"1.2.3\"}\n");
+        assert!(usage.is_empty());
+        assert_eq!(ask("help", &mut out, &mut usage), Some(0));
+        assert_eq!(String::from_utf8_lossy(&usage), "usage: sample\n");
+        assert_eq!(ask("doctor --version", &mut out, &mut usage), None);
+        assert_eq!(ask("", &mut out, &mut usage), None);
+    }
+}
+
 /// Plain-text usage for `run_cli --help`: the engine, its version, and the canonical methods.
 fn write_usage(d: &Dispatcher, out: &mut dyn Write) {
     let _ = writeln!(out, "{} {}", d.engine, d.version);
@@ -1162,4 +1281,51 @@ fn method_help_line(meta: &Value) -> Option<String> {
     meta.as_str()
         .or_else(|| meta.get("help").and_then(Value::as_str))
         .map(str::to_string)
+}
+
+#[cfg(test)]
+mod exit_code_tests {
+    use super::exit_code_for;
+
+    const REFUSALS: &[&str] = &["bad_input", "not_found", "unsupported", "locked"];
+    const UNKNOWN: &[&str] = &["unreachable", "unknown"];
+
+    fn exit(runner: i32, printed: &str) -> i32 {
+        exit_code_for(runner, printed.as_bytes(), REFUSALS, UNKNOWN)
+    }
+
+    #[test]
+    fn refusal_codes_exit_2() {
+        for code in REFUSALS {
+            let printed = format!(r#"{{"error":{{"code":"{code}","message":"m"}}}}"#);
+            assert_eq!(exit(1, &printed), 2, "code {code}");
+        }
+    }
+
+    #[test]
+    fn unknown_codes_exit_3() {
+        assert_eq!(
+            exit(1, r#"{"error":{"code":"unreachable","message":"m"}}"#),
+            3
+        );
+        assert_eq!(exit(1, r#"{"error":{"code":"unknown","message":"m"}}"#), 3);
+    }
+
+    #[test]
+    fn other_or_missing_codes_stay_1() {
+        assert_eq!(exit(1, r#"{"error":{"code":"internal","message":"m"}}"#), 1);
+        assert_eq!(exit(1, r#"{"error":{"message":"no code"}}"#), 1);
+        assert_eq!(exit(1, "not json"), 1);
+        assert_eq!(exit(1, ""), 1);
+    }
+
+    #[test]
+    fn other_runner_codes_pass_through() {
+        assert_eq!(
+            exit(0, r#"{"error":{"code":"bad_input","message":"m"}}"#),
+            0
+        );
+        assert_eq!(exit(2, "not json"), 2);
+        assert_eq!(exit(3, "not json"), 3);
+    }
 }

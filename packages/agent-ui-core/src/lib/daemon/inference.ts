@@ -3,6 +3,7 @@ import type {
   CatalogGroup,
   DirectConnection,
   InferenceAuthority,
+  InferenceProbeResult,
   LoadSnapshot,
 } from "../types/inference.js";
 import { requestDaemonApi } from "../generated/daemon-openapi.js";
@@ -21,4 +22,4 @@ export const updateDirectConnection = (config: DaemonConfig, id: string, body: P
 export const deleteDirectConnection = (config: DaemonConfig, id: string) => requestDaemonApi<void>(config, "deleteInferenceConnectionsDirectById", { pathParams: { id } });
 export const setDirectConnectionSecret = (config: DaemonConfig, id: string, secret: string) => requestDaemonApi<Pick<DirectConnection, "credentialConfigured" | "credentialRevision">, { secret: string }>(config, "putInferenceConnectionsDirectByIdSecret", { pathParams: { id }, body: { secret } });
 export const deleteDirectConnectionSecret = (config: DaemonConfig, id: string) => requestDaemonApi<void>(config, "deleteInferenceConnectionsDirectByIdSecret", { pathParams: { id } });
-export const probeInferenceConnection = (config: DaemonConfig, authority: InferenceAuthority, id: string) => requestDaemonApi<CatalogGroup>(config, "postInferenceConnectionsByAuthorityByIdProbe", { pathParams: { authority, id } });
+export const probeInferenceConnection = (config: DaemonConfig, authority: InferenceAuthority, id: string) => requestDaemonApi<InferenceProbeResult>(config, "postInferenceConnectionsByAuthorityByIdProbe", { pathParams: { authority, id } });

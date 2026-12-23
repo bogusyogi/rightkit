@@ -2,7 +2,24 @@
 
 ## 0.4.6
 
+- Add `diagnosticsLogs`, the Settings diagnostics logs client: the telemetry writer, with the support bundle collected after its queue is flushed.
+- Add `useAccountSettings().sync` (`failed` with `error` and `shortError`, `synced` with `lastSync`, or `never`), `emptyState` (`none`, `no-accounts`, `needs-credentials`, `needs-install`) and `credentialsRow`; the option `keysPage` (default false) selects the empty state.
+- Add `usePrivacySettings().appLock.tone`, `images.tone`, `trackers.tone` and `databaseTone` (`ok`, `warn` or `idle`, typed `StatusTone`).
+- Add `useLocalDataSettings().archive.state` (`complete`, `downloading` or `paused`) and `archive.action` (`pause`, `resume` or null).
+- Add `useComposeSettingsModel().outboxRows` with `state` (`scheduled` with `sendAt`, or `status`) and `givenUp`.
 - Fix: the semantic model page shows download progress, and shows the model as installed while meaning search is off. The reason meaning search could not be switched on stays on screen. (bogusyogi/mailright#61)
+<<<<<<< HEAD
+- Add `inboxToolbarModel().snooze.submitPicker(value, report)`: it parses the picked date-time, snoozes the selection, or passes the problem's message (`snoozeProblem`) to `report`.
+- Add `useMailSidebar().canCompose`, `activeMailboxId` and `activeLabelId`.
+- Add `useThreadRow().openName`, the subject or, when there is none, the sender.
+=======
+- Add `useOpenMessageScroll(rootRef, reader, { item, open })`, which opens an oldest-first thread at its first open message. The host passes its row selectors.
+- Add `useMessageInvite(messageId, open?)`, which takes the open thread's account when none is given; the three-argument form still works. Add the `InviteCardModel` type.
+- Add `useComposeModel().dropProps`, the drop handlers that attach files dropped anywhere on the compose drawer.
+- Add `label` to each `useComposeDrafts()` item: the subject, else the recipients, empty when neither is set.
+- Add `useReaderMessage().trackerNote`, the "N trackers blocked" note, or null.
+- Add `name` and `email` to `useReaderMessage().senderCard.shown`, with the card's fallbacks to the message's sender.
+>>>>>>> mailright/w-mailread
 
 ## 0.4.5
 

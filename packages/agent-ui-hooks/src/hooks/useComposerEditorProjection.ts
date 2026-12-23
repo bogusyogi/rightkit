@@ -21,7 +21,6 @@ export interface ComposerEditorHandle {
   selectAll(): void;
   insertText(text: string): void;
   replaceRange(from: number, to: number, text: string, caret?: number): void;
-  /** Native textareas cannot provide CodeMirror viewport coordinates. */
   caretCoords(position?: number): { top: number; bottom: number; left: number } | null;
   getScrollDOM(): HTMLElement | null;
 }
@@ -30,7 +29,7 @@ export interface UseComposerEditorProjectionOptions {
   value: string;
   onChange: (change: ComposerChange) => void;
   onSelectionChange?: (selection: ComposerSelection) => void;
-  onKeyDown?: (event: React.KeyboardEvent<HTMLTextAreaElement>) => boolean | void;
+  onKeyDown?: (event: React.KeyboardEvent<HTMLTextAreaElement>) => boolean | undefined;
   onFocus?: () => void;
   onBlur?: () => void;
   onPaste?: (event: React.ClipboardEvent<HTMLTextAreaElement>) => void;
@@ -55,11 +54,6 @@ export interface ComposerEditorProjection {
   handle: ComposerEditorHandle;
 }
 
-/**
- * React seam for OpenChamber's controlled ComposerEditor. It deliberately
- * keeps the value in the caller's store while writing external changes
- * imperatively, which preserves the donor's composition guard and caret.
- */
 export function useComposerEditorProjection({
   value,
   onChange,
@@ -82,8 +76,6 @@ export function useComposerEditorProjection({
     const input = textareaRef.current;
     if (!input) return;
     writeComposerValue(input, value, composingRef.current);
-    // During composition the parent value is intentionally stale; retaining
-    // it here would make the next input look like an unrelated replacement.
     if (!composingRef.current) previousValueRef.current = value;
     setRows(growComposerTextarea(input, value, maxRows, lineHeightPx));
   }, [lineHeightPx, maxRows, value]);
@@ -111,17 +103,13 @@ export function useComposerEditorProjection({
     composingRef.current = true;
   }, []);
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: controlled value changes refresh IME reconciliation callback.
   const handleCompositionEnd = useCallback(() => {
     composingRef.current = false;
     const input = textareaRef.current;
     if (!input) return;
-    // The final IME value is already in the native control. Do not overwrite
-    // it with a stale parent echo; the next value change performs normal
-    // controlled reconciliation.
     previousValueRef.current = input.value;
     setRows(growComposerTextarea(input, input.value, maxRows, lineHeightPx));
-  }, [lineHeightPx, maxRows, value]);
+  }, [lineHeightPx, maxRows]);
 
   const handle = useImperativeHandleValue(textareaRef);
 

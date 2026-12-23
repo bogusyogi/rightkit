@@ -1,6 +1,6 @@
 {
   "name": "@rightkit/agent-ui-hooks",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "React hooks for coding-agent UIs: sessions, composer, workspace files, approvals and runtime.",
   "license": "MIT OR Apache-2.0",
   "type": "module",
@@ -131,6 +131,22 @@
       "types": "./dist/hooks/useWorktreeProjection.d.ts",
       "import": "./dist/hooks/useWorktreeProjection.js"
     },
+    "./hooks/useClaudeSessionUsage": {
+      "types": "./dist/hooks/useClaudeSessionUsage.d.ts",
+      "import": "./dist/hooks/useClaudeSessionUsage.js"
+    },
+    "./hooks/useDictation": {
+      "types": "./dist/hooks/useDictation.d.ts",
+      "import": "./dist/hooks/useDictation.js"
+    },
+    "./hooks/usePersistentTerminal": {
+      "types": "./dist/hooks/usePersistentTerminal.d.ts",
+      "import": "./dist/hooks/usePersistentTerminal.js"
+    },
+    "./hooks/useTranscriptSteps": {
+      "types": "./dist/hooks/useTranscriptSteps.d.ts",
+      "import": "./dist/hooks/useTranscriptSteps.js"
+    },
     "./package.json": "./package.json"
   },
   "files": [
@@ -147,6 +163,7 @@
     "@rightkit/agent-ui-core": "workspace:^",
     "@rightkit/app-update": "workspace:^",
     "@rightkit/react-shell": "workspace:^",
+    "@rightkit/tauri": "workspace:^",
     "@tauri-apps/api": "^2.12.4",
     "@tauri-apps/plugin-dialog": "^2.8.3"
   },

@@ -4,6 +4,7 @@ import type { SessionSearchHit } from "@rightkit/agent-ui-core/lib/daemon";
 import type { DaemonConfig, SessionRow } from "@rightkit/agent-ui-core/lib/types";
 import { registerShortcut } from "@rightkit/agent-ui-core/lib/shortcuts/dispatcher";
 import { visibleWorkspacePaths } from "@rightkit/agent-ui-core/lib/utils";
+import { isPlaceholderSessionTitle } from "@rightkit/agent-ui-core/lib/sessionTitle";
 
 interface UseSessionListOptions {
   config: DaemonConfig | null;
@@ -25,9 +26,6 @@ export function useSessionList({
   const [sessionSearchResultsFor, setSessionSearchResultsFor] = useState("");
   const [sessionSearchPending, setSessionSearchPending] = useState(false);
 
-  // Never repaint the list with a response for an older query. SessionRow
-  // objects remain authoritative so search cannot replace the selected
-  // session with a synthetic result.
   const currentSearchHits = useMemo(
     () =>
       sessionSearch.trim() && sessionSearchResultsFor === sessionSearch.trim()
@@ -41,15 +39,14 @@ export function useSessionList({
     [sessions],
   );
 
-  const sidebarSessions = useMemo(
-    () =>
-      visibleSidebarSessions(
-        sessionSearch.trim()
-          ? sessionRowsForSearch(currentSearchHits, sessions, sessionSearch)
-          : sessions,
-      ),
-    [currentSearchHits, sessionSearch, sessions],
-  );
+  const sidebarSessions = useMemo(() => {
+    const searching = sessionSearch.trim() !== "";
+    return visibleSidebarSessions(
+      searching ? sessionRowsForSearch(currentSearchHits, sessions, sessionSearch) : sessions,
+      selectedId,
+      searching,
+    );
+  }, [currentSearchHits, selectedId, sessionSearch, sessions]);
   const sessionSearchSnippets = useMemo(
     () => sessionSearchSnippetsBySession(currentSearchHits),
     [currentSearchHits],
@@ -59,9 +56,9 @@ export function useSessionList({
     () =>
       sessions.find((session) => session.id === selectedId) ??
       sidebarSessions.find((session) => session.id === selectedId) ??
-      (sessionSearch.trim() ? sidebarSessions[0] : sessions[0]) ??
+      visibleSidebarSessions(sessions)[0] ??
       null,
-    [selectedId, sessionSearch, sessions, sidebarSessions],
+    [selectedId, sessions, sidebarSessions],
   );
 
   useEffect(() => {
@@ -105,8 +102,6 @@ export function useSessionList({
     if (selected && selected.id !== selectedId) setSelectedId(selected.id);
   }, [selected, selectedId]);
 
-  // Ctrl+1..9 selects the nth visible sidebar session. Another modifier alongside Ctrl still counts, as
-  // before; with no such session the key is reported unhandled so the browser default still runs.
   useEffect(
     () =>
       registerShortcut({
@@ -154,6 +149,7 @@ export function sessionRowsForSearch(
 
   for (const hit of hits) {
     const existing = byId.get(hit.sessionId);
+    if (!existing && !hit.title.trim()) continue;
     const row =
       existing ??
       ({
@@ -187,11 +183,27 @@ export function sessionRowsForSearch(
   return rows;
 }
 
+function readableSnippet(raw: string) {
+  const plain = (text: string) =>
+    text
+      .replaceAll("\u0001", "")
+      .replaceAll("\u0002", "")
+      .replace(/\\[nrt]/g, " ")
+      .replace(/\\(["\\/])/g, "$1")
+      .replace(/\s+/g, " ")
+      .trim();
+  if (!/"[A-Za-z_]+"\s*:/.test(raw)) return plain(raw);
+  const strings = raw.match(/(?:[^"\\]|\\.)+/g) ?? [];
+  const marks = (part: string) => part.split("\u0001").length;
+  const best = strings.reduce((top, part) => (marks(part) > marks(top) ? part : top), "");
+  const text = /"text"\s*:\s*"((?:[^"\\]|\\.)*)/.exec(raw)?.[1];
+  return plain(best || text || "");
+}
+
 export function sessionSearchSnippetsBySession(hits: SessionSearchHit[]) {
   const snippets = new Map<string, string[]>();
   for (const hit of hits) {
-    // The engine wraps matches in rightkit-search's SOH/STX markers; the sidebar shows plain text.
-    const snippet = hit.snippet.replaceAll("\u0001", "").replaceAll("\u0002", "").trim();
+    const snippet = readableSnippet(hit.snippet);
     if (!snippet) continue;
     const existing = snippets.get(hit.sessionId) ?? [];
     existing.push(snippet);
@@ -200,17 +212,24 @@ export function sessionSearchSnippetsBySession(hits: SessionSearchHit[]) {
   return snippets;
 }
 
-export function visibleSidebarSessions(rows: SessionRow[]) {
-  return rows.filter(
-    (row) =>
-      row.id !== "default" &&
-      !row.parentSessionId &&
+export function visibleSidebarSessions(
+  rows: SessionRow[],
+  selectedId: string | null = null,
+  includeArchived = false,
+) {
+  return rows.filter((row) => {
+    if (row.id === "default" || row.parentSessionId) return false;
+    if (!includeArchived && isArchivedSession(row)) return false;
+    if (row.id === selectedId) return true;
+    return (
       (row.hasHistory !== false || (row.driverKind ?? "native") !== "native") &&
-      !isPlaceholderSessionTitle(row.title),
-  );
+      !(isPlaceholderSessionTitle(row.title) && !row.preview?.trim())
+    );
+  });
 }
 
-export function isPlaceholderSessionTitle(title: string | null | undefined) {
-  const normalized = (title ?? "").trim().toLowerCase();
-  return normalized === "" || normalized === "new session";
+function isArchivedSession(row: SessionRow) {
+  const tags = row.tags ?? [];
+  if (tags.includes("archived") || tags.includes("archive")) return true;
+  return (row.status ?? "").toLowerCase() === "archived";
 }

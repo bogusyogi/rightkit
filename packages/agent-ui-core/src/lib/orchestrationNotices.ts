@@ -9,7 +9,9 @@ export function orchestrationNoticeForSpawn(event: SubAgentSpawnedEvent): Transc
     $kind: "assistant",
     id: `${NOTICE_ID_PREFIX}${event.subSessionId}`,
     createdAt: event.createdAt,
-    content: `**Orchestrator**\n\nI’m starting a ${event.role} agent to handle: ${event.taskTitle}`,
+    content: event.taskTitle.trim()
+      ? `Started the ${event.role}: ${event.taskTitle.trim()}`
+      : `Started the ${event.role}`,
     toolCalls: [],
     pinned: false,
   };

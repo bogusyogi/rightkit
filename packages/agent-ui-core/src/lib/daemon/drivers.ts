@@ -1,15 +1,34 @@
 import type {
+  ClaudeSessionUsage,
   DaemonConfig,
   DriverBindingStatus,
   DriverDiscovery,
   DriverKind,
   DriverLease,
   DriverLifecycle,
+  DriverModelReply,
+  DriverQueryReply,
+  DriverSessionQuery,
   DriverSessionStatus,
   ExternalDriverKind,
 } from "../types.js";
 import { requestDaemonApi } from "../generated/daemon-openapi.js";
+import type { Attachment } from "./config-host.js";
 import { daemonFetch } from "./transport.js";
+
+export type { ClaudeSessionUsage };
+
+const wireAttachments = (attachments?: Attachment[]) =>
+  attachments?.length
+    ? attachments.map(({ type, data, mimeType }) => ({ type, data, mimeType }))
+    : undefined;
+
+export function attachmentRefusal(error: unknown): string | null {
+  const status = error instanceof Error ? / failed: (\d{3})\b/.exec(error.message)?.[1] : undefined;
+  if (status === "413") return "Attachments are too large. Nothing was sent.";
+  if (status === "400") return "Claude Code could not take these attachments. Nothing was sent.";
+  return null;
+}
 
 const capabilityHeaders = (capabilityToken: string) => ({
   "x-coderight-capability-token": capabilityToken,
@@ -90,8 +109,13 @@ export function promptAgentRuntime(
   agentId: string,
   text: string,
   requestLabel?: string,
+  attachments?: Attachment[],
 ): Promise<{ accepted?: boolean }> {
-  return agentRuntimeRequest(config, sessionId, agentId, "prompt", { text, requestLabel });
+  return agentRuntimeRequest(config, sessionId, agentId, "prompt", {
+    text,
+    requestLabel,
+    attachments: wireAttachments(attachments),
+  });
 }
 
 export function resumeAgentRuntime(
@@ -111,14 +135,6 @@ export async function discoverDriver(
   });
 }
 
-/**
- * The generated daemon client throws `${operationId} failed: ${status}` for
- * any non-2xx response (e.g. `"getSessionsByIdDriverStatus failed: 404"`).
- * That operationId/status pair is an internal wire-protocol detail — it must
- * never reach the UI verbatim. Recognize that specific shape and translate it
- * into a calm, human message; leave any other error (network failure, abort,
- * etc.) untouched so real diagnostics still surface.
- */
 const DAEMON_API_ERROR_PATTERN = /^[A-Za-z0-9_]+ failed: (\d{3})$/;
 
 export function describeDriverStatusError(error: unknown): {
@@ -144,26 +160,6 @@ export function describeDriverStatusError(error: unknown): {
 
 export type DriverRecoveryReason = "lost_process" | "unsupported_schema" | "lease_expired";
 
-/**
- * The daemon's wire contract (`engine/bins/coderight/src/api_drivers.rs`)
- * only distinguishes one recovery reason today: `recovery_required`, which
- * `driver_diagnostic()` there defines exactly as a prior driver process
- * dying after claiming durable work — that IS "lost process", engine-backed
- * one-to-one. The other two reasons have no dedicated status from the
- * daemon yet:
- *  - `unsupported_schema` is derived defensively from the real
- *    `version.protocolVersion` field against the only two values
- *    `driver_protocol_version()` in that same file currently emits
- *    ("app-server-jsonrpc", "stream-json"). It cannot fire against today's
- *    daemon; it exists so a future protocol the frontend hasn't shipped
- *    support for reads as "unsupported", not a generic failure.
- *  - `lease_expired` reuses the 401 the daemon's lease-gated driver routes
- *    return for an expired/invalid capability lease (`authorize_lease` in
- *    the same file). The read-only status poll this component calls is
- *    itself unauthenticated, so it cannot produce a 401 today either, but
- *    `describeDriverStatusError` already carries the status code through
- *    for any caller that can.
- */
 const SUPPORTED_DRIVER_PROTOCOL_VERSIONS = new Set(["app-server-jsonrpc", "stream-json"]);
 
 export function describeDriverRecovery(
@@ -188,12 +184,6 @@ export function describeDriverRecovery(
   return null;
 }
 
-/**
- * `starting`/`leased` with an already-established vendor session means this
- * binding is re-establishing a conductor session it already had, not
- * starting fresh — a real fact carried on `vendorSessionId`, not a guess
- * from how long the poll has been quiet.
- */
 export function isReconnectingBinding(binding: DriverBindingStatus | null): boolean {
   return (
     binding !== null &&
@@ -220,11 +210,6 @@ const RESUMED_TARGET_LIFECYCLES = new Set<DriverLifecycle>([
   "waiting_for_approval",
 ]);
 
-/**
- * True only when two REAL consecutive poll snapshots prove the same vendor
- * session came back from a needs-recovery lifecycle to live work. Never
- * driven by elapsed time or a missed-poll count.
- */
 export function didResumeFromSnapshot(
   previous: DriverPollSnapshot | null,
   current: DriverPollSnapshot | null,
@@ -320,14 +305,6 @@ export interface DriverModelOption {
   isDefault?: boolean;
 }
 
-/**
- * The models a driver can actually run.
- *
- * Codex answers from its own app-server `model/list`, so the list reflects the
- * user's account rather than anything we hardcode. Claude Code has no local
- * list command, so the daemon returns `source: "static"` and the frontend
- * supplies the documented catalogue instead.
- */
 export async function listDriverModels(
   config: DaemonConfig,
   kind: ExternalDriverKind,
@@ -393,11 +370,18 @@ export async function promptDriver(
   vendorSessionId: string,
   text: string,
   requestLabel?: string,
+  attachments?: Attachment[],
 ): Promise<{ accepted: boolean; requestId: string | number }> {
   return requestDaemonApi(config, "postSessionsByIdDriverPrompt", {
     pathParams: { id: sessionId },
     headers: capabilityHeaders(capabilityToken),
-    body: { bindingId, vendorSessionId, text, requestLabel },
+    body: {
+      bindingId,
+      vendorSessionId,
+      text,
+      requestLabel,
+      attachments: wireAttachments(attachments),
+    },
   });
 }
 
@@ -414,6 +398,76 @@ export async function interruptDriver(
     headers: capabilityHeaders(capabilityToken),
     body: { bindingId, vendorSessionId, vendorTurnId },
   });
+}
+
+async function liveClaudeBindingId(
+  config: DaemonConfig,
+  sessionId: string,
+): Promise<string | null> {
+  const status = await requestDaemonApi<DriverSessionStatus>(config, "getSessionsByIdDriverStatus", {
+    pathParams: { id: sessionId },
+  });
+  const binding = status.drivers?.find((row) => row.driverKind === "claude" && row.running);
+  return binding?.bindingId ?? null;
+}
+
+export async function changeClaudeModel(
+  config: DaemonConfig,
+  sessionId: string,
+  model: string,
+): Promise<string | null> {
+  try {
+    const bindingId = await liveClaudeBindingId(config, sessionId);
+    if (!bindingId) return null;
+    await requestDaemonApi<DriverModelReply>(config, "postSessionsByIdDriverModel", {
+      pathParams: { id: sessionId },
+      body: { bindingId, model },
+    });
+    return "Claude Code model changed";
+  } catch {
+    return "Claude Code could not change the model for this session";
+  }
+}
+
+async function queryClaudeSession(
+  config: DaemonConfig,
+  sessionId: string,
+  bindingId: string,
+  query: DriverSessionQuery,
+): Promise<Record<string, unknown>> {
+  const reply = await requestDaemonApi<DriverQueryReply>(config, "postSessionsByIdDriverQuery", {
+    pathParams: { id: sessionId },
+    body: { bindingId, query },
+  });
+  const answer = reply?.answer;
+  return answer && typeof answer === "object" ? (answer as Record<string, unknown>) : {};
+}
+
+const finite = (value: unknown): number | undefined =>
+  typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : undefined;
+
+export async function readClaudeSessionUsage(
+  config: DaemonConfig,
+  sessionId: string,
+): Promise<ClaudeSessionUsage> {
+  const bindingId = await liveClaudeBindingId(config, sessionId);
+  if (!bindingId) return {};
+  const [context, cost] = await Promise.all(
+    (["contextUsage", "sessionCost"] as const).map((query) =>
+      queryClaudeSession(config, sessionId, bindingId, query).catch(
+        (): Record<string, unknown> => ({}),
+      ),
+    ),
+  );
+  const usage: ClaudeSessionUsage = {};
+  const percentage = finite(context.percentage);
+  if (percentage !== undefined) usage.contextPercent = percentage / 100;
+  const totalTokens = finite(context.totalTokens);
+  if (totalTokens !== undefined) usage.contextTokens = totalTokens;
+  const costUsd = finite(cost.total_cost_usd) ?? finite(cost.totalCostUsd);
+  if (costUsd !== undefined) usage.costUsd = costUsd;
+  else if (typeof cost.text === "string" && cost.text.trim()) usage.costText = cost.text.trim();
+  return usage;
 }
 
 export function driverKindForSession(kind?: DriverKind): DriverKind {

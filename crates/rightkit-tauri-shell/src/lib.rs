@@ -87,6 +87,8 @@ pub mod platform_init;
 pub mod preview;
 #[cfg(feature = "viewer")]
 pub mod print;
+#[cfg(feature = "quick-fill")]
+pub mod quick_fill;
 pub mod quit;
 pub mod recovery;
 pub mod relaunch;
@@ -325,6 +327,8 @@ pub struct ShellState {
     pub menu_rows: Mutex<Vec<(String, String)>>,
     pub tray: Option<tray::TrayRuntime>,
     pub on_menu: Option<MenuCallback>,
+    /// The app's drop policy (see [`ShellBuilder::file_drop`]).
+    pub(crate) file_drop: Option<open_paths::DropPolicy>,
     #[cfg(feature = "engine")]
     pub engine: Option<Arc<engine::EngineHost>>,
     pub hosted: Mutex<Option<rightkit_daemon::Hosted>>,
@@ -400,6 +404,7 @@ pub struct ShellBuilder {
     tray: Option<TraySpec>,
     watchdog: Option<WatchdogConfig>,
     on_menu: Option<MenuCallback>,
+    file_drop: Option<open_paths::DropPolicy>,
     on_second_instance: Option<SecondInstanceCallback>,
     #[cfg(feature = "viewer")]
     streams: Vec<(String, StreamPolicy)>,
@@ -475,6 +480,7 @@ impl Shell {
             tray: None,
             watchdog: Some(WatchdogConfig::default()),
             on_menu: None,
+            file_drop: None,
             on_second_instance: None,
             #[cfg(feature = "viewer")]
             streams: Vec::new(),
@@ -851,6 +857,12 @@ impl ShellBuilder {
         self.on_menu = Some(Arc::new(f));
         self
     }
+    /// Take files dropped on the main window under the app's own filter and event name instead of
+    /// the default [`EVENT_DROP`] delivery (see [`open_paths::DropPolicy`]).
+    pub fn file_drop(mut self, policy: open_paths::DropPolicy) -> Self {
+        self.file_drop = Some(policy);
+        self
+    }
     /// Serve broker-granted files over a ranged custom protocol: `<scheme>://localhost/<id>` with
     /// the id from `rk_shell_stream_grant` (see [`stream`]). Off unless this is called.
     #[cfg(feature = "viewer")]
@@ -1199,6 +1211,16 @@ pub(crate) fn install(cfg: ShellBuilder) -> TauriPlugin<Wry> {
             }
         })
         .on_event(|app, event| {
+            // Before the lifecycle below stops the engine: the system may cut that wait short by ending the process.
+            if matches!(event, tauri::RunEvent::Exit) {
+                if let Some(secrets) = app.try_state::<clipboard::SecretClipboard>() {
+                    if let Err(e) = secrets.clear() {
+                        eprintln!(
+                            "rightkit-tauri-shell: the copied secret was not cleared on exit: {e}"
+                        );
+                    }
+                }
+            }
             #[cfg(feature = "app-lock")]
             match event {
                 tauri::RunEvent::Resumed => {
@@ -1243,6 +1265,7 @@ pub(crate) fn install(cfg: ShellBuilder) -> TauriPlugin<Wry> {
                     return Err(Box::new(e));
                 }
             }
+            app.manage(clipboard::SecretClipboard::default());
             setup(&app, cfg, nav, opener)
         });
     // Every profile, `lifecycle_only` included: the first render already knows the OS.
@@ -1527,6 +1550,7 @@ fn setup(
         menu_rows: Mutex::new(Vec::new()),
         tray: tray_runtime,
         on_menu: cfg.on_menu.clone(),
+        file_drop: cfg.file_drop.clone(),
         #[cfg(feature = "engine")]
         engine: engine.clone(),
         hosted: Mutex::new(None),
@@ -1727,6 +1751,8 @@ macro_rules! handler {
             $crate::commands::rk_shell_open_login_items_settings,
             $crate::commands::rk_shell_clipboard_read,
             $crate::commands::rk_shell_clipboard_write,
+            $crate::commands::clipboard_copy_secret,
+            $crate::commands::clipboard_clear_secret,
             $crate::commands::rk_shell_engine_call,
             $crate::commands::rk_shell_engine_call_tagged,
             $crate::commands::rk_shell_engine_status,
