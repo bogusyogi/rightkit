@@ -38,6 +38,7 @@
   "scripts": {
     "build": "tsc",
     "prepack": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\" && pnpm run build",
+    "test": "node --test test/contract.test.mjs",
     "typecheck": "tsc --noEmit"
   },
   "devDependencies": {

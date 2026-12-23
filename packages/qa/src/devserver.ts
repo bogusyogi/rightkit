@@ -490,3 +490,33 @@ async function launchOnce(options: DevServerOptions, command: string, port: numb
     await sleep(Math.max(1, Math.min(readiness.intervalMs, deadline - Date.now())));
   }
 }
+
+export interface ViteDevServerInput extends Partial<Omit<DevServerOptions, 'command' | 'args' | 'readiness'>> {
+  /** App root. Its `node_modules/vite/bin/vite.js` runs under the current Node, and it is the working directory. */
+  root: string;
+  /** Paths that must each answer 2xx on the chosen port. */
+  readinessPaths: string[];
+  /** Bound for the readiness wait of one launch attempt. */
+  totalTimeoutMs: number;
+}
+
+/**
+ * The startDevServer options for a Vite dev server: the Vite bin run with the current Node, loopback host, strict
+ * port, and the given environment. Callers add only what differs (port floor, environment, readiness, detached record).
+ */
+export function viteDevServerOptions({ root, env, portFloor, readinessPaths, totalTimeoutMs, ...extra }: ViteDevServerInput): DevServerOptions {
+  return {
+    command: process.execPath,
+    args: [path.join(root, 'node_modules', 'vite', 'bin', 'vite.js'), '--host', '127.0.0.1', '--port', '{port}', '--strictPort'],
+    cwd: root,
+    env,
+    portFloor,
+    readiness: {
+      urls: (port) => readinessPaths.map((requestPath) => `http://127.0.0.1:${port}${requestPath}`),
+      attemptTimeoutMs: 2500,
+      totalTimeoutMs,
+      intervalMs: 300,
+    },
+    ...extra,
+  };
+}

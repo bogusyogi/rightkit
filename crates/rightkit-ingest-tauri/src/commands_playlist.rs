@@ -1,0 +1,31 @@
+//! #251: playlist and channel downloads. The engine enumerates the playlist
+//! with yt-dlp and queues one child job per video with the parent's media
+//! spec; this command only forwards the request through the queue facade and
+//! returns the engine's response (the children arrive as ordinary job events).
+
+use crate::queue::Queue;
+use rightkit_ingest_protocol::{MediaSpec, PlaylistResponse};
+
+/// Normalise the pasted playlist URL before it reaches the engine. An empty
+/// value is refused here so the UI does not spend an enumeration round trip.
+pub(crate) fn normalise_playlist_url(url: &str) -> Result<String, String> {
+    let trimmed = url.trim();
+    if trimmed.is_empty() {
+        return Err("[playlist_unsupported] paste a playlist or channel link".to_string());
+    }
+    Ok(trimmed.to_string())
+}
+
+#[tauri::command]
+pub async fn submit_playlist(
+    url: String,
+    limit: Option<u32>,
+    media: Option<MediaSpec>,
+    queue: tauri::State<'_, Queue>,
+) -> Result<PlaylistResponse, String> {
+    let url = normalise_playlist_url(&url)?;
+    crate::commands::run_blocking(&queue, move |queue| {
+        queue.submit_playlist(url, limit, media)
+    })
+    .await
+}

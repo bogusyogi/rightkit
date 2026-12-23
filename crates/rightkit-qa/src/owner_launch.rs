@@ -6,6 +6,7 @@ use crate::owner::{app_name_ok, Locator, OwnerApp, WaitSpec};
 use crate::process::{is_alive, kill_tree, Tracker};
 use crate::util::{canonical_plain, err, sleep_ms, tail, Error, Result};
 use rightkit_child_process::OwnedChild;
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -196,6 +197,36 @@ fn linux_binary(cfg: &QaConfig) -> Result<PathBuf> {
         return err(format!("the app binary {} is not a file", binary.display()));
     }
     Ok(binary)
+}
+
+/// The tester build's executable, named by the test operator (`named` is the value of the app's `env_key`). Refused
+/// when it is unset or is the installed app: the installed app ignores a disposable data folder and would open the
+/// owner's real data. The opposite of [`require_installed`].
+pub fn tester_binary(cfg: &QaConfig, env_key: &str, named: Option<OsString>) -> Result<PathBuf> {
+    let Some(named) = named else {
+        return err(format!(
+            "BLOCKED: set {env_key} to the tester build's executable; \
+             the installed app ignores the disposable folder, so it is never driven here"
+        ));
+    };
+    let binary = PathBuf::from(named);
+    let installed = installed_binary(cfg)
+        .map_err(|e| Error(format!("resolve the installed app: {e}")))?;
+    refuse_installed(&binary, &installed)?;
+    Ok(binary)
+}
+
+/// Refuses `binary` when it resolves to `installed`. A path that cannot be resolved is refused too.
+pub fn refuse_installed(binary: &Path, installed: &Path) -> Result<()> {
+    let resolve = |path: &Path| {
+        canonical_plain(path).map_err(|e| Error(format!("resolve {}: {e}", path.display())))
+    };
+    if resolve(binary)? == resolve(installed)? {
+        return err(
+            "BLOCKED: the named binary is the installed app; the disposable folder would be ignored",
+        );
+    }
+    Ok(())
 }
 
 pub fn installed_binary(cfg: &QaConfig) -> Result<PathBuf> {
@@ -1175,5 +1206,26 @@ impl Drop for RunningApp {
                 eprintln!("owner app stop failed: {e}");
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_installed_app_and_an_unresolved_path_are_refused() {
+        let dir = std::env::temp_dir().join(format!("rightkit-tester-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let installed = dir.join("installed");
+        let tester = dir.join("tester");
+        std::fs::write(&installed, "a").unwrap();
+        std::fs::write(&tester, "b").unwrap();
+        refuse_installed(&tester, &installed).unwrap();
+        let same = refuse_installed(&dir.join(".").join("installed"), &installed).unwrap_err();
+        assert!(same.0.starts_with("BLOCKED"), "{same}");
+        assert!(refuse_installed(&dir.join("absent"), &installed).is_err());
+        assert!(refuse_installed(&tester, &dir.join("absent")).is_err());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

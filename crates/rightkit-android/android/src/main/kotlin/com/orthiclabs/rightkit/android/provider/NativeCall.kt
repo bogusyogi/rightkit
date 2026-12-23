@@ -20,6 +20,23 @@ public class NativeCall private constructor(
     public fun okText(name: String): String? = if (ok) text(name) else null
 
     public companion object {
+        /**
+         * The result of an `external fun`, or null when the native library or symbol is missing. A missing library is a
+         * refusal, not a crash.
+         */
+        public fun <T> linked(call: () -> T?): T? =
+            try {
+                call()
+            } catch (e: UnsatisfiedLinkError) {
+                null
+            }
+
+        /** [of] over an `external fun` that returns the envelope; a link error reads as a refusal. */
+        public fun guarded(call: () -> String?): NativeCall = of(linked(call))
+
+        /** True only when the library is present and answers exactly the ABI version [expected]. */
+        public fun abiMatches(expected: Int, version: () -> Int): Boolean = linked<Int>(version) == expected
+
         /** A null or unreadable answer is a refusal, never a success. */
         public fun of(text: String?): NativeCall {
             if (text == null) return NativeCall(false, "native_failure", "", JSONObject())

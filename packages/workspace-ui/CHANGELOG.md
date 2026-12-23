@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.4.1
+
+- Export `useFilePicker` and `useFileDrop`, the file input and drop zone the Drive, Drive nav and Contacts views take files through. Each resets the input after a pick, so the same file can be chosen again.
+- Export `useOpenMenu`, which tracks the one open item menu and the element it hangs from.
+- Export `useOpenLink`, which opens a link in the browser and reports a failure to the host.
+- Export `driveRowDate`, the modified date a Drive row shows.
+- Export `laneGeometry` (a timed event's left edge and width, as percentages of its column), `dayEventCap` (the events a month day shows and how many it hides) and `MONTH_DAY_EVENT_CAP` (4).
+
 ## 0.4.0
 
 - **Breaking:** `driveUpload` takes the file as base64, and a file over 45 MB is refused before it is read.

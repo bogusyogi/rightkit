@@ -1,7 +1,7 @@
 import { cx } from "@rightkit/react-shell/react";
-import { useCallback, useState } from "react";
 import type { JobInfo } from "../contract.js";
 import { invoke } from "../lib/ipc/index.js";
+import { useJobSignIn, type JobSignInClient } from "../controllers/useJobSignIn.js";
 import { statusText } from "../lib/jobDisplay.js";
 import { buttonClass, errorTextClass, panelClass, primaryButtonClass, subtlePanelClass } from "../../ui.js";
 import { Clipboard, LogIn, PanelRightOpen, RotateCcw } from "lucide-react";
@@ -14,6 +14,16 @@ type JobStatePreviewProps = {
   onError: (message: string) => void;
 };
 
+const SIGN_IN_CLIENT: JobSignInClient = {
+  signIn: (platform, url) => invoke("sign_in", { platform, url }),
+  importAuthCookies: (platform, cookiesText) =>
+    invoke("import_auth_cookies", { platform, cookiesText }),
+  importAuthFromBrowser: (platform, browser) =>
+    invoke("import_auth_from_browser", { platform, browser }),
+  openAuthUrlInBrowser: (platform, browser, url) =>
+    invoke("open_auth_url_in_browser", { platform, browser, url }),
+};
+
 export function JobStatePreview({
   job,
   active,
@@ -21,59 +31,18 @@ export function JobStatePreview({
   onRetryAfterSignin,
   onError,
 }: JobStatePreviewProps) {
-  const [cookieText, setCookieText] = useState("");
-  const [importing, setImporting] = useState(false);
-  const [browserChoice, setBrowserChoice] = useState("edge");
-  const [browserImporting, setBrowserImporting] = useState(false);
-
-  const openSignin = useCallback(() => {
-    if (!job.needs_auth) return;
-    invoke("sign_in", { platform: job.needs_auth, url: job.input }).catch((e) =>
-      onError(String(e)),
-    );
-  }, [job.input, job.needs_auth, onError]);
-
-  const importCookiesAndRetry = useCallback(async () => {
-    if (!job.needs_auth) return;
-    setImporting(true);
-    try {
-      await invoke("import_auth_cookies", {
-        platform: job.needs_auth,
-        cookiesText: cookieText,
-      });
-      setCookieText("");
-      await onRetryAfterSignin(job, { skipExport: true });
-    } catch (e) {
-      onError(String(e));
-    } finally {
-      setImporting(false);
-    }
-  }, [cookieText, job, onError, onRetryAfterSignin]);
-
-  const importBrowserCookiesAndRetry = useCallback(async () => {
-    if (!job.needs_auth) return;
-    setBrowserImporting(true);
-    try {
-      await invoke("import_auth_from_browser", {
-        platform: job.needs_auth,
-        browser: browserChoice,
-      });
-      await onRetryAfterSignin(job, { skipExport: true });
-    } catch (e) {
-      onError(String(e));
-    } finally {
-      setBrowserImporting(false);
-    }
-  }, [browserChoice, job, onError, onRetryAfterSignin]);
-
-  const openSelectedBrowser = useCallback(() => {
-    if (!job.needs_auth) return;
-    invoke("open_auth_url_in_browser", {
-      platform: job.needs_auth,
-      browser: browserChoice,
-      url: job.input,
-    }).catch((e) => onError(String(e)));
-  }, [browserChoice, job.input, job.needs_auth, onError]);
+  const {
+    cookieText,
+    setCookieText,
+    importing,
+    browserChoice,
+    setBrowserChoice,
+    browserImporting,
+    openSignin,
+    importCookiesAndRetry,
+    importBrowserCookiesAndRetry,
+    openSelectedBrowser,
+  } = useJobSignIn({ client: SIGN_IN_CLIENT, job, onRetryAfterSignin, onError });
 
   return (
     <div className="grid gap-4 p-5">

@@ -1,6 +1,11 @@
 import { isReleaseStatus } from '../index.js';
 import type { AutoUpdateClient, AutoUpdateStatus, DownloadAvailableResult, ReleaseStatus, StagedUpdateHandle, UpdateTier } from '../index.js';
 import type { BootProbationDecision } from '../probation.js';
+import { createPersistedCheckCache } from '../check-cache.js';
+import type { CheckCacheStore, PersistedCheckResult } from '../check-cache.js';
+import { proUpdateVersion } from '../pro-update.js';
+import { publicInstallerUrl as publicInstallerUrlFor } from '../suite-api.js';
+import { isNewerVersion } from '../version.js';
 /** Safe renderer DTOs for M12-DESIGN v3.1 section 2 + v3.2 (no cached view). */
 export type UpdateKind = 'patch' | 'update';
 export type UpdateRefusal = 'notLicensed' | 'expired' | 'revoked' | 'tierIneligible' | 'busy' | 'unresolved' | 'disabledNoPublicPatch' | 'offline' | 'none';
@@ -543,4 +548,347 @@ export async function relaunchForUpdate(transport: Pick<NativeUpdateTransport, '
     if (!options.fallback) throw error;
     await options.fallback(error);
   }
+}
+
+// ── Update flow: the check, the last-known-good cache, the manual-download fallback and the explicit
+//    download + install + relaunch, for a Right Suite Tauri app. The app supplies its key, version, installer
+//    paths, storage and opener; the policy lives here. Hosts never see a token, a handle or a licence record. ──
+/** Key-value storage for the check record and the legacy purge. The default is `globalThis.localStorage`. */
+export interface UpdateFlowStorage {
+  getItem(key: string): string | null;
+  setItem(key: string, value: string): void;
+  removeItem(key: string): void;
+}
+export interface UpdateFlowOptions {
+  /** The native update host transport (Tauri invoke and listen). */
+  transport: NativeUpdateTransport;
+  /** The running app version, from the build. Must be non-empty; the flow throws without it. */
+  appVersion: string;
+  /** Right Suite app key. The suite owner derives the release status and installer URLs from it. */
+  appKey: string;
+  /** Public installer paths under the suite download origin, one per platform. */
+  installerPaths: { macos: string; windows: string };
+  /** True on macOS; picks the installer path. */
+  isMacOS: () => boolean;
+  /** Opens a manual-download URL in the system browser. */
+  openExternal: (url: string) => Promise<void>;
+  /** Storage for the last-known-good check record. Default `globalThis.localStorage`. A failing read counts as absent. */
+  storage?: UpdateFlowStorage;
+  /** Storage key of the check record. Required. */
+  checkCacheKey: string;
+  /** A persisted check younger than this is served without a network round-trip. Default 30000. */
+  checkCacheTtlMs?: number;
+  /** Storage keys removed once when the flow is created (records an earlier build left behind). */
+  legacyStorageKeys?: readonly string[];
+  /** Receives a fixed event name when an install fails, for example `update:install-failed`. */
+  logEvent?: (event: 'update:install-failed') => void;
+}
+/** The flow's own state. The host maps it to its UI; the native `UpdateState` above is the host's status. */
+export type UpdateFlowState =
+  | 'idle' | 'checking' | 'current' | 'available' | 'available-external' | 'installing' | 'install-failed' | 'failed' | 'license-required';
+export interface UpdateFlow {
+  readonly appVersion: string;
+  /** Step 1: check only. Sets the version, tier and state through the callbacks and returns the new state. */
+  checkForUpdate(
+    setLatestVersion: (version: string) => void,
+    setUpdateState: (state: UpdateFlowState) => void,
+    setLatestTier?: (tier: UpdateTier | null) => void,
+  ): Promise<UpdateFlowState>;
+  /** Step 2: explicit download and install of the update the last check found, then relaunch. */
+  installPendingUpdate(
+    setUpdateState: (state: UpdateFlowState) => void,
+    setInstallError?: (message: string) => void,
+  ): Promise<UpdateFlowState>;
+  /** Opens the staged manual-download URL, if one is staged. */
+  openPendingExternalUpdate(): Promise<void>;
+  /** True while a manual-download installer URL is staged (public fallback or failed patch install). */
+  hasPendingExternalUpdate(): boolean;
+  /** Startup check through the native host: a paid update announced only for an eligible licence; failures are advisory. */
+  checkForBackgroundUpdate(): Promise<{ version: string; tier: UpdateTier | null } | null>;
+  /** The function-style client a settings section expects: check() and install() resolve to an AutoUpdateStatus. */
+  createUpdatesAdapter(onChange?: () => void): {
+    check(): Promise<AutoUpdateStatus>;
+    install(): Promise<AutoUpdateStatus>;
+  };
+}
+
+type FlowCheckedResult = { state: 'current' | 'available-external'; tier?: UpdateTier | null; version: string };
+type FlowCheckResult =
+  | FlowCheckedResult
+  | { state: 'available'; tier: UpdateTier | null; version: string; handleId: string }
+  | { state: 'license-required'; tier: UpdateTier | null; version: string }
+  | { state: 'failed' };
+
+/** Refusals that mean "this licence does not entitle the update" (nudge to the licence panel). */
+const FLOW_LICENSE_REFUSALS = new Set<UpdateRefusal | 'stale' | 'consumed' | 'deferred'>([
+  'notLicensed', 'expired', 'revoked', 'tierIneligible', 'disabledNoPublicPatch',
+]);
+
+function browserStorage(): UpdateFlowStorage | null {
+  return (globalThis as { localStorage?: UpdateFlowStorage }).localStorage ?? null;
+}
+
+export function createUpdateFlow(options: UpdateFlowOptions): UpdateFlow {
+  const appVersion = options.appVersion.trim();
+  if (!appVersion) throw new Error('update flow: the build did not set the app version; release and update version truth is unavailable.');
+  const native = createNativeUpdateClient(options.transport);
+  const storage = (): UpdateFlowStorage | null => options.storage ?? browserStorage();
+  const appKey = options.appKey;
+
+  for (const legacyKey of options.legacyStorageKeys ?? []) {
+    try { storage()?.removeItem(legacyKey); } catch { /* ignore */ }
+  }
+
+  let pendingUpdate: { handleId: string; tier: UpdateTier | null } | null = null;
+  let pendingExternalUpdateUrl: string | null = null;
+
+  const publicInstallerUrl = (): string =>
+    publicInstallerUrlFor(appKey, options.isMacOS() ? options.installerPaths.macos : options.installerPaths.windows);
+
+  // Published isNewerVersion throws on garbage; an unparseable version never counts as newer.
+  const isNewerThanRunning = (candidate: string): boolean => {
+    try { return isNewerVersion(candidate, appVersion); } catch { return false; }
+  };
+
+  const latestProVersion = (): Promise<string | null> =>
+    proUpdateVersion({ currentVersion: appVersion, readStatus: () => native.releaseStatus() });
+
+  const checkCacheStore: CheckCacheStore = {
+    async read() {
+      try { return storage()?.getItem(options.checkCacheKey) ?? null; } catch { return null; }
+    },
+    async write(text) {
+      const target = storage();
+      if (!target) throw new Error('update flow: no storage for the check record');
+      target.setItem(options.checkCacheKey, text);
+    },
+  };
+
+  // Last-known-good update-check cache. A network hiccup after an earlier good check shows that result
+  // instead of "failed". Only results that need no process-local handle are persisted.
+  const updateCheckCache = createPersistedCheckCache<FlowCheckResult>({
+    store: checkCacheStore,
+    minIntervalMs: options.checkCacheTtlMs ?? 30_000,
+    // Also the write gate: a result that fails validation is returned but never persisted.
+    validate: (value): value is FlowCheckResult => {
+      const v = value as Partial<FlowCheckedResult> | null;
+      return typeof v === 'object' && v !== null && (v.state === 'current' || v.state === 'available-external') && typeof v.version === 'string';
+    },
+  });
+
+  const applyCached = (
+    cached: FlowCheckedResult,
+    setLatestVersion: (version: string) => void,
+    setUpdateState: (state: UpdateFlowState) => void,
+    setLatestTier?: (tier: UpdateTier | null) => void,
+  ): void => {
+    setLatestVersion(cached.version);
+    setLatestTier?.(cached.tier ?? null);
+    if (cached.state === 'available-external') pendingExternalUpdateUrl = publicInstallerUrl();
+    setUpdateState(cached.state);
+  };
+
+  const resultFromCheck = async (view: UpdateCheckView): Promise<FlowCheckResult> => {
+    if (!view.available) {
+      const nudge = await latestProVersion();
+      return nudge
+        ? { state: 'license-required', tier: 'update', version: nudge }
+        : { state: 'current', tier: null, version: appVersion };
+    }
+    const tier: UpdateTier | null = view.kind ?? null;
+    const version = view.version ?? '';
+    if (view.eligible && view.handleId) return { state: 'available', tier, version, handleId: view.handleId };
+    if (view.refusal === 'offline') throw new Error('offline');
+    if (FLOW_LICENSE_REFUSALS.has(view.refusal)) return { state: 'license-required', tier, version };
+    return { state: 'failed' };
+  };
+
+  const checkPublicReleaseFallback = async (
+    setLatestVersion: (version: string) => void,
+    setUpdateState: (state: UpdateFlowState) => void,
+    setLatestTier?: (tier: UpdateTier | null) => void,
+  ): Promise<UpdateFlowState> => {
+    try {
+      const status = await native.releaseStatus();
+      const version = status.patchVersion?.trim() ?? '';
+      if (!version || !isNewerThanRunning(version)) {
+        if (status.updateVersion && isNewerThanRunning(status.updateVersion)) {
+          setLatestVersion(status.updateVersion);
+          setLatestTier?.('update');
+          setUpdateState('license-required');
+          return 'license-required';
+        }
+        setUpdateState('current');
+        return 'current';
+      }
+
+      pendingExternalUpdateUrl = publicInstallerUrl();
+      setLatestVersion(version);
+      setLatestTier?.(null);
+      setUpdateState('available-external');
+      await updateCheckCache.run(async () => ({ state: 'available-external' as const, tier: null, version }), { force: true });
+      return 'available-external';
+    } catch {
+      setUpdateState('failed');
+      return 'failed';
+    }
+  };
+
+  const relaunchAfterInstall = async (): Promise<void> => {
+    try {
+      // The native host sequences the exit and restart; it refuses unless this install completed.
+      await native.relaunch();
+    } catch {
+      /* the host may already be restarting; the install itself succeeded */
+    }
+  };
+
+  const checkForUpdate: UpdateFlow['checkForUpdate'] = async (setLatestVersion, setUpdateState, setLatestTier) => {
+    pendingUpdate = null;
+    pendingExternalUpdateUrl = null;
+    setUpdateState('checking');
+
+    let outcome: PersistedCheckResult<FlowCheckResult>;
+    try {
+      outcome = await updateCheckCache.run(async () => resultFromCheck(await native.check()));
+    } catch {
+      return checkPublicReleaseFallback(setLatestVersion, setUpdateState, setLatestTier);
+    }
+
+    const result = outcome.value;
+    if (outcome.source === 'last-known-good') {
+      // The live check failed, so a stored result is not a check that ran now: ask the public release status.
+      return checkPublicReleaseFallback(setLatestVersion, setUpdateState, setLatestTier);
+    }
+    if (outcome.source === 'cache' && (result.state === 'current' || result.state === 'available-external')) {
+      applyCached(result, setLatestVersion, setUpdateState, setLatestTier);
+      return result.state;
+    }
+
+    if (result.state === 'available') {
+      setLatestVersion(result.version);
+      setLatestTier?.(result.tier);
+      pendingUpdate = { handleId: result.handleId, tier: result.tier };
+      setUpdateState('available');
+      return 'available';
+    }
+    if (result.state === 'license-required') {
+      setLatestVersion(result.version);
+      setLatestTier?.(result.tier);
+      setUpdateState('license-required');
+      return 'license-required';
+    }
+    if (result.state === 'current') {
+      setLatestTier?.(null);
+      setUpdateState('current');
+      return 'current';
+    }
+    setUpdateState('failed');
+    return 'failed';
+  };
+
+  const installPendingUpdate: UpdateFlow['installPendingUpdate'] = async (setUpdateState, setInstallError) => {
+    if (!pendingUpdate) return 'idle';
+    const { handleId, tier } = pendingUpdate;
+    pendingUpdate = null;
+    setUpdateState('installing');
+
+    let failure: string = UPDATE_MESSAGES.updateFailed;
+    try {
+      const downloaded = await native.download(handleId);
+      if (downloaded.state === 'downloaded') {
+        const installed = await native.install(handleId);
+        if (installed.state === 'installing') {
+          await relaunchAfterInstall();
+          return 'installing';
+        }
+        if (installed.state === 'refused' && installed.reason && FLOW_LICENSE_REFUSALS.has(installed.reason)) {
+          setUpdateState('license-required');
+          return 'license-required';
+        }
+        failure = UPDATE_MESSAGES[installed.message] || failure;
+      } else {
+        if (downloaded.state === 'refused' && downloaded.reason && FLOW_LICENSE_REFUSALS.has(downloaded.reason)) {
+          setUpdateState('license-required');
+          return 'license-required';
+        }
+        failure = UPDATE_MESSAGES[downloaded.message] || failure;
+      }
+    } catch (error) {
+      // NativeUpdateClientError text is a fixed, closed message; native detail never crosses IPC.
+      if (error instanceof Error && error.message) failure = error.message;
+    }
+    // Surface the failure two ways: setInstallError feeds the UI (ephemeral) and logEvent records it durably.
+    // On a patch, also stage the public installer URL so the user can recover via a manual download.
+    if (tier === 'patch') pendingExternalUpdateUrl = publicInstallerUrl();
+    // Keep the handle so Install can retry; the native host refuses a handle it has already consumed.
+    pendingUpdate = { handleId, tier };
+    setInstallError?.(failure);
+    options.logEvent?.('update:install-failed');
+    setUpdateState('install-failed');
+    return 'install-failed';
+  };
+
+  const createUpdatesAdapter: UpdateFlow['createUpdatesAdapter'] = (onChange) => {
+    let version = '';
+    let tier: UpdateTier | null = null;
+    const toStatus = (state: UpdateFlowState, error = ''): AutoUpdateStatus => {
+      switch (state) {
+        case 'current':
+          return { kind: 'up_to_date' };
+        case 'available':
+          return { kind: 'available', version, tier, eligible: true };
+        case 'license-required':
+          return { kind: 'available', version, tier, eligible: false, reason: 'pro_required' };
+        case 'available-external':
+          return { kind: 'deferred', version, tier: null, reason: 'manual_download' };
+        case 'installing':
+          return { kind: 'ready', version, tier };
+        case 'install-failed':
+          return { kind: 'error', message: error || 'The updater could not finish installing this release.' };
+        case 'failed':
+          return { kind: 'error', message: "Couldn't check releases." };
+        default:
+          return { kind: 'idle' };
+      }
+    };
+    return {
+      async check() {
+        try {
+          const state = await checkForUpdate((v) => (version = v), () => {}, (t) => (tier = t));
+          return toStatus(state);
+        } finally {
+          onChange?.();
+        }
+      },
+      async install() {
+        let error = '';
+        try {
+          const state = await installPendingUpdate(() => {}, (m) => (error = m));
+          return state === 'idle'
+            ? { kind: 'error', message: 'No update is ready to install. Check for updates first.' }
+            : toStatus(state, error);
+        } finally {
+          onChange?.();
+        }
+      },
+    };
+  };
+
+  return {
+    appVersion,
+    checkForUpdate,
+    installPendingUpdate,
+    async openPendingExternalUpdate() {
+      if (pendingExternalUpdateUrl) await options.openExternal(pendingExternalUpdateUrl);
+    },
+    hasPendingExternalUpdate: () => pendingExternalUpdateUrl !== null,
+    async checkForBackgroundUpdate() {
+      const view = await native.check();
+      return view.available && view.eligible && view.version
+        ? { version: view.version, tier: view.kind ?? null }
+        : null;
+    },
+    createUpdatesAdapter,
+  };
 }

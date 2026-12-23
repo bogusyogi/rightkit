@@ -24,6 +24,10 @@ Controllers hold one flow each and draw nothing; each has a hook of the same pur
 unlock and create, one-time codes, the generator, search, pairing, join, workload enrollment, the item form, import and
 the request queues. `reset` does nothing while `issue` or `pairFinish` is running, so disable Cancel during those calls.
 
+Further controllers cover the sync status, settings, conflicts and devices, health, recovery, backups and restore, travel
+mode, the security settings, agents and approvals, workloads, an item's recovery codes and the exports. Where a call is
+irreversible the view asks the person first.
+
 Pure decisions are exported as functions: `joinNext`, `pairNext`, `classifyPairingError`,
 `classifyEnrollError`, `syncSeverity`,
 `syncNowAllowed`, `issueReady`, `approveOnceDecision`, `receiptOutcome`, `buildItemEdit`, `planCapturedLogin`,

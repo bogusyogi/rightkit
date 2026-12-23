@@ -1,6 +1,15 @@
 # Changelog
 
 ## 0.10.31
+- Journey pieces moved out of an app, additive (bogusyogi/rightkit#2521). The app passes every selector, word, path and environment key:
+  - `app_driver`: `AppDriver` over an owner-door app (reads, press, type, waits, health, checked stop, first-run legal gate; page text stays out of errors unless asked for), `Step`, `must`, `check` and a `wait_until` that returns the error.
+  - `vault_screen::VaultScreen`: create, lock, save a login and import a file.
+  - `canary`: run-time secret canaries and fail-closed file, surface (UTF-8 and UTF-16LE) and window leak searches.
+  - `clipboard`: pasteboard probe and restore (`BLOCKED` off macOS).
+  - `disposable`: a freshly created data folder, trusted only after the engine reports the tester identity inside it.
+  - `fixtures`: synthetic logins and their Chrome export CSV.
+  - `owner_launch::tester_binary` and `refuse_installed`; `OwnerApp::is_focused` and `tab_to`; `Harness::for_real_data`; `QaConfig::real_data_subdir` and `read_real_data_file`.
+- `journey`: helpers for desktop journeys (failure with evidence, point clicks, frame scripts, file polls, clipboard, ZIP fixture), and `media::encode_png_rgb`.
 - New `soak` module: `soak::run` samples the running processes the caller names through an idle and an active phase (at least 5 minutes each), fails on a footprint budget or steady growth, lists allocations with `heap -s` and `malloc_history` on macOS, and writes `memory-soak.json` for the evidence bundle (bogusyogi/rightkit#894).
 
 - `rightkit_qa::loudness::parse_ebur128_summary` reads the summary through `rightkit_ffmpeg::ebur128`, so sample peak and true peak are no longer one copied value; a peak ffmpeg did not report is negative infinity. `ebur128_ffmpeg` now asks for both (`peak=sample+true`) (bogusyogi/rightkit#1007).

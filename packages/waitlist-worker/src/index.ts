@@ -10,6 +10,10 @@
  *            { "ok": true, "already_subscribed": true, "updated": true } (details saved on a duplicate)
  *            { "error": "invalid_email" | "rate_limited" | "invalid_json" | "method_not_allowed" | "server_error" }
  */
+import { corsHeaders as sharedCorsHeaders } from "./cors.js";
+import { hitRateLimit } from "./rate-limit.js";
+
+const HOUR_MS = 60 * 60 * 1000;
 
 /** The subset of the Workers KV API the worker uses. */
 export interface KvStore {
@@ -89,14 +93,12 @@ export function isOriginAllowed(origin: string | null, config: WaitlistConfig, e
 }
 
 function corsHeaders(origin: string | null, config: WaitlistConfig, env: WaitlistEnv): Record<string, string> {
-  const allow = isOriginAllowed(origin, config, env) && origin ? origin : (config.allowedOrigins[0] ?? "");
-  return {
-    "Access-Control-Allow-Origin": allow,
-    "Access-Control-Allow-Methods": "POST, OPTIONS",
-    "Access-Control-Allow-Headers": "Content-Type",
-    "Access-Control-Max-Age": "86400",
-    Vary: "Origin",
-  };
+  return sharedCorsHeaders(origin, {
+    isAllowed: (candidate) => isOriginAllowed(candidate, config, env),
+    fallbackOrigin: config.allowedOrigins[0] ?? "",
+    methods: "POST, OPTIONS",
+    allowHeaders: "Content-Type",
+  });
 }
 
 function cleanText(value: unknown, maxLength: number): string | undefined {
@@ -165,10 +167,9 @@ export function createWaitlistWorker(config: WaitlistConfig) {
     const ipHash = await hashIp(ip, env.IP_HASH_SECRET);
     if (env.RATELIMIT) {
       try {
-        const rateKey = `rl:${ipHash}`;
-        const count = Number.parseInt((await env.RATELIMIT.get(rateKey)) || "0", 10);
-        if (count >= limit) return json({ error: "rate_limited" }, 429);
-        await env.RATELIMIT.put(rateKey, String(count + 1), { expirationTtl: 3600 });
+        // The subject is the IP hash, so the store key never carries the address or a plain hash of it.
+        const hit = await hitRateLimit(env.RATELIMIT, "waitlist", ipHash, limit, HOUR_MS);
+        if (!hit.ok) return json({ error: "rate_limited" }, 429);
       } catch (err) {
         // The limit is soft: a failing counter store must not lose a signup.
         console.error(`Rate limit store failed: ${(err as Error).message}`);

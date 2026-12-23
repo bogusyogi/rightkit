@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.6.5
+
+- `exit_code_for`: the process exit code for a `JobError`.
+
 ## 0.6.4
 
 - F06 (audit R2 W2-03, bogusyogi/rightkit#2099), `lease`: two clients no longer share a lease. A client name that is not already safe (only ASCII letters, digits, `-`, `_`, at most 64 characters) gets its safe characters followed by `-` and a 16-hex-digit hash of the whole name; before, `a.b` and `ab` both wrote `ab`. Pruning and `any_alive` read only regular files with lease names, so another program's file, a directory or a link in the folder is never deleted or counted. A renew writes a temporary file and renames it over the lease, so a link planted at the lease path is replaced, not written through. Leftover temporary files are pruned after `PRUNE_AFTER`.

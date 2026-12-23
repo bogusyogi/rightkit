@@ -120,6 +120,20 @@ export function timeGridColumns(days: number[], events: CalEvent[], today: numbe
   });
 }
 
+/** Where a timed event's lane sits in its column: its left edge and width, both as percentages of the column. */
+export function laneGeometry(lane: number, lanes: number): { leftPct: number; widthPct: number } {
+  const widthPct = 100 / lanes;
+  return { leftPct: lane * widthPct, widthPct };
+}
+
+/** The events a month-grid day shows before it says how many more there are. */
+export const MONTH_DAY_EVENT_CAP = 4;
+
+/** The events a day shows under `cap`, and how many it hides (0 when it hides none). */
+export function dayEventCap(events: CalEvent[], cap: number = MONTH_DAY_EVENT_CAP): { shown: CalEvent[]; more: number } {
+  return { shown: events.slice(0, cap), more: Math.max(0, events.length - cap) };
+}
+
 export const HOURS: readonly number[] = Array.from({ length: 24 }, (_, h) => h);
 /** The hour a time grid scrolls to when it opens. */
 export const FIRST_VISIBLE_HOUR = 7;

@@ -220,6 +220,36 @@ fn image_mime(path: &str) -> Option<&'static str> {
         .and_then(|entry| (entry.format == "image").then_some(entry.mime).flatten())
 }
 
+/// `(format id, extensions)` for each format in table order. Each format appears once and each
+/// extension once within its format, so a caller can register one association group per format.
+pub fn format_groups() -> Vec<(&'static str, Vec<&'static str>)> {
+    let mut groups: Vec<(&'static str, Vec<&'static str>)> = Vec::new();
+    for entry in document_formats() {
+        match groups
+            .iter_mut()
+            .find(|(format, _)| *format == entry.format)
+        {
+            Some((_, extensions)) => {
+                if !extensions.contains(&entry.extension) {
+                    extensions.push(entry.extension);
+                }
+            }
+            None => groups.push((entry.format, vec![entry.extension])),
+        }
+    }
+    groups
+}
+
+/// Extensions that have a stream MIME type (PDF, DOCX and the image formats that carry one), in
+/// table order. The stream serves exactly these.
+pub fn stream_extensions() -> Vec<&'static str> {
+    openable_extensions()
+        .iter()
+        .copied()
+        .filter(|ext| document_mime(&format!("a.{ext}")).is_some())
+        .collect()
+}
+
 pub fn document_mime(path: &str) -> Option<&'static str> {
     match format_of(path) {
         "pdf" => Some("application/pdf"),

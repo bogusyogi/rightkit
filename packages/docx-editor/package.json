@@ -1,8 +1,8 @@
 {
   "name": "@rightkit/docx-editor",
-  "version": "0.2.2",
-  "description": "DOCX editing pane over @eigenpal/docx-editor with a host-owned toolbar, find, print and Markdown export.",
-  "license": "MIT OR Apache-2.0",
+  "version": "0.2.3",
+  "description": "DOCX editing pane with a host-owned toolbar, find, print and Markdown export, over a patched @eigenpal/docx-editor React adapter.",
+  "license": "(MIT OR Apache-2.0) AND Apache-2.0",
   "type": "module",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
@@ -36,7 +36,6 @@
   },
   "files": [
     "dist",
-    "patches",
     "README.md",
     "CHANGELOG.md",
     "LICENSE-MIT",
@@ -47,11 +46,13 @@
   ],
   "dependencies": {
     "@eigenpal/docx-editor-core": "1.9.0",
-    "@eigenpal/docx-editor-react": "1.9.0",
+    "@eigenpal/docx-editor-i18n": "1.9.0",
     "@phosphor-icons/react": "^2.1.10",
+    "@radix-ui/react-select": "^2.2.6",
     "@rightkit/document-core": "workspace:^",
     "@rightkit/platform-ui": "workspace:^",
     "@rightkit/theme": "workspace:^",
+    "clsx": "^2.1.0",
     "jszip": "3.10.2",
     "prosemirror-commands": "^1.7.2",
     "prosemirror-dropcursor": "^1.8.4",
@@ -61,21 +62,27 @@
     "prosemirror-state": "^1.4.4",
     "prosemirror-tables": "^1.8.5",
     "prosemirror-transform": "1.12.4",
-    "prosemirror-view": "1.42.8"
+    "prosemirror-view": "1.42.8",
+    "sonner": "^2.0.7"
   },
   "peerDependencies": {
-    "react": ">=18 <21"
+    "react": ">=18 <21",
+    "react-dom": ">=18 <21"
   },
   "devDependencies": {
+    "@testing-library/react": "^16.3.2",
     "@types/node": "^26.6.6",
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
+    "jsdom": "^26.1.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "typescript": "^7.0.2",
-    "vite": "^8.3.4"
+    "vite": "^8.3.4",
+    "vitest": "^4.1.10"
   },
   "scripts": {
+    "test": "vitest run",
     "build": "tsc -p tsconfig.json && node scripts/copy-assets.mjs",
     "prepack": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\" && pnpm run build",
     "typecheck": "tsc -p tsconfig.json --noEmit"
