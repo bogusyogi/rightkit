@@ -2,6 +2,7 @@
 
 ## 0.1.3
 
+- New: `components/delivery/useDeliveryPanel` and `components/environments/useEnvironmentsPanel` (pane loading, gates and actions).
 - New: `components/panels/useFilePalettes` (`useQuickOpen`, `useRecentFiles`), which the quick-open and recent-file panels use.
 - New entry point `hooks/useSkillsRuntime`. It also returns `runSelectedSkillProposalBenchmark`, which has the engine run the proposal benchmark.
 - Add `components/review/undoRunFiles`.

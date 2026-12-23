@@ -128,6 +128,14 @@
       "types": "./dist/components/panels/useFilePalettes.d.ts",
       "import": "./dist/components/panels/useFilePalettes.js"
     },
+    "./components/delivery/useDeliveryPanel": {
+      "types": "./dist/components/delivery/useDeliveryPanel.d.ts",
+      "import": "./dist/components/delivery/useDeliveryPanel.js"
+    },
+    "./components/environments/useEnvironmentsPanel": {
+      "types": "./dist/components/environments/useEnvironmentsPanel.d.ts",
+      "import": "./dist/components/environments/useEnvironmentsPanel.js"
+    },
     "./components/panels/useSearchPanel": {
       "types": "./dist/components/panels/useSearchPanel.d.ts",
       "import": "./dist/components/panels/useSearchPanel.js"
