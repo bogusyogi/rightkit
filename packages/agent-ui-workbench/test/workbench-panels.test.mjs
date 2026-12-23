@@ -17,7 +17,7 @@ test("a unified diff tracks old and new line numbers", () => {
   pick(rows[3], { kind: "add", oldN: null, newN: 11, text: "new line" });
   pick(rows[4], { kind: "add", oldN: null, newN: 12, text: "extra line" });
 });
-test("a diff view shows removals and additions", () => {
+test("a unified diff is recognised", () => {
   assert.equal(looksLikeDiff("@@ -1,1 +1,1 @@\n-before\n+after"), true);
 });
 test("hunks are grouped under their file, each with its own patch", () => {
