@@ -1,71 +1,16 @@
 import type { DaemonConfig } from "../types.js";
 import type {
-  CliAuthMode,
   CliDelegationPolicy,
+  CliHarnessAttestation,
+  CliProviderCard,
+  CliProviderList,
   CliProviderId,
-  CliProviderAuthSource,
-  CliProviderAuthState,
-  CliTransportKind,
-  HarnessIsolationMode,
 } from "../types/cliProviders.js";
 import { daemonFetch } from "./transport.js";
 
-export interface DaemonCliProvider {
-  providerId: CliProviderId;
-  displayName: string;
-  installed: boolean;
-  executable: string | null;
-  binaryVersion: string | null;
-  executableSha256: string | null;
-  transport: CliTransportKind;
-  auth: {
-    mode: CliAuthMode;
-    detectedSignedIn: boolean;
-    launchReady: boolean;
-    source: CliProviderAuthSource;
-    state: CliProviderAuthState;
-    accountLabel: string | null;
-  };
-  harness: {
-    eligibility:
-      | "ready"
-      | "login_required"
-      | "harness_verification_required"
-      | "unqualified"
-      | "version_unsupported";
-    attestationId: string | null;
-    isolationMode: HarnessIsolationMode | "unknown" | null;
-  };
-  models: {
-    available: boolean;
-    source: string | null;
-    items: string[];
-  };
-  repairActions: string[];
-}
-
-export interface CliProvidersSnapshot {
-  providers: DaemonCliProvider[];
-}
+export type DaemonCliProvider = CliProviderCard;
 
 export type CliProviderMutation = "login" | "logout" | "verify-harness";
-
-export interface DaemonCliAttestation {
-  id: string;
-  providerId: CliProviderId;
-  executableSha256: string;
-  binaryVersion: string;
-  protocolVersion: string;
-  profileHash: string;
-  policyHash: string;
-  toolSchemaHash: string;
-  operatingSystem: string;
-  architecture: string;
-  isolationMode: HarnessIsolationMode;
-  passedProbes: string[];
-  failedProbes: string[];
-  verifiedAt: string;
-}
 
 function daemonUrl(config: DaemonConfig, path: string): URL {
   return new URL(`${config.url.replace(/\/+$/, "")}${path}`);
@@ -115,6 +60,10 @@ function isNullableString(value: unknown): boolean {
   return value === null || typeof value === "string";
 }
 
+function isOptionalString(value: unknown): boolean {
+  return value === undefined || isNullableString(value);
+}
+
 function isStringArray(value: unknown): value is string[] {
   return Array.isArray(value) && value.every((item) => typeof item === "string");
 }
@@ -145,10 +94,10 @@ function isCliProvider(value: unknown): boolean {
     AUTH_SOURCES.has(auth.source) &&
     typeof auth.state === "string" &&
     AUTH_STATES.has(auth.state) &&
-    isNullableString(auth.accountLabel) &&
+    isOptionalString(auth.accountLabel) &&
     typeof harness.eligibility === "string" &&
-    isNullableString(harness.attestationId) &&
-    isNullableString(harness.isolationMode) &&
+    isOptionalString(harness.attestationId) &&
+    isOptionalString(harness.isolationMode) &&
     typeof models.available === "boolean" &&
     isNullableString(models.source) &&
     isStringArray(models.items) &&
@@ -156,11 +105,11 @@ function isCliProvider(value: unknown): boolean {
   );
 }
 
-function isCliProvidersSnapshot(value: unknown): value is CliProvidersSnapshot {
+function isCliProvidersSnapshot(value: unknown): value is CliProviderList {
   return isRecord(value) && Array.isArray(value.providers) && value.providers.every(isCliProvider);
 }
 
-export async function listCliProviders(config: DaemonConfig): Promise<CliProvidersSnapshot> {
+export async function listCliProviders(config: DaemonConfig): Promise<CliProviderList> {
   const snapshot = await daemonRequest<unknown>(config, "/cli-providers");
   if (!isCliProvidersSnapshot(snapshot)) {
     throw new Error("CLI runtime returned an invalid provider snapshot");
@@ -171,7 +120,7 @@ export async function listCliProviders(config: DaemonConfig): Promise<CliProvide
 export async function getCliProviderAttestation(
   config: DaemonConfig,
   provider: CliProviderId,
-): Promise<DaemonCliAttestation | null> {
+): Promise<CliHarnessAttestation | null> {
   const value = await daemonRequest<unknown>(
     config,
     `/cli-providers/${encodeURIComponent(provider)}/attestation`,
@@ -186,14 +135,14 @@ export async function getCliProviderAttestation(
   ) {
     throw new Error("CLI runtime returned an invalid harness attestation");
   }
-  return value as DaemonCliAttestation;
+  return value as CliHarnessAttestation;
 }
 
 export async function mutateCliProvider(
   config: DaemonConfig,
   provider: CliProviderId,
   action: CliProviderMutation,
-): Promise<CliProvidersSnapshot> {
+): Promise<CliProviderList> {
   const acknowledgement = await daemonRequest<unknown>(
     config,
     `/cli-providers/${encodeURIComponent(provider)}/${action}`,
