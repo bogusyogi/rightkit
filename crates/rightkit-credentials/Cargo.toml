@@ -24,7 +24,7 @@ db-adapter = ["dep:rightkit-db", "rightkit-db/encrypted-lifecycle", "dep:sha2"]
 # OS-bound keys (`protected_key`): a Secure Enclave P-256 key on macOS, a Windows Hello key credential
 # on Windows, typed `Unsupported` elsewhere; sign, seal and unseal after OS user verification, plus a
 # PIN-derived wrap. Needs a signed app with the keychain-access-groups entitlement on macOS.
-protected-key = ["dep:rightkit-crypto", "dep:windows"]
+protected-key = ["dep:windows"]
 
 [[bin]]
 name = "rightkit-credentials"
@@ -39,7 +39,7 @@ zeroize = "1.9"
 rightkit-child-process = { version = "0.5.12", path = "../rightkit-child-process" }
 rightkit-db = { version = "0.5.13", path = "../rightkit-db", optional = true, default-features = false }
 sha2 = { version = "0.11", optional = true }
-rightkit-crypto = { version = "0.1.2", path = "../rightkit-crypto", optional = true }
+rightkit-crypto = { version = "0.1.2", path = "../rightkit-crypto" }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = { version = "0.6", optional = true }

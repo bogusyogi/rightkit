@@ -130,13 +130,18 @@ pub fn voices_dir() -> PathBuf {
 /// Resolve and configure ONNX Runtime (>= 1.24, `api-24`) through RightKit.
 /// Bundled locations precede app-data locations; there is no environment override.
 pub fn find_onnxruntime() -> Option<PathBuf> {
+    configure_onnxruntime().ok()
+}
+
+/// [`find_onnxruntime`], keeping why no runtime could be configured.
+pub(crate) fn configure_onnxruntime() -> Result<PathBuf, String> {
     use rightkit_onnx::{RuntimeCandidate, RuntimeError};
-    let selected = resolve_onnxruntime().ok()?;
+    let selected = resolve_onnxruntime()?;
     match rightkit_onnx::configure_runtime([RuntimeCandidate::new(selected.path, selected.source)])
     {
-        Ok(configured) => Some(configured.path),
-        Err(RuntimeError::AlreadyConfigured { configured, .. }) => Some(configured),
-        Err(_) => None,
+        Ok(configured) => Ok(configured.path),
+        Err(RuntimeError::AlreadyConfigured { configured, .. }) => Ok(configured),
+        Err(error) => Err(error.to_string()),
     }
 }
 

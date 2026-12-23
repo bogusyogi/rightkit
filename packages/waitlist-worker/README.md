@@ -6,7 +6,7 @@ optional Resend confirmation email.
 | Item | Value |
 |---|---|
 | Where it runs | Cloudflare Workers |
-| Version | 0.1.1 |
+| Version | 0.1.2 |
 | License | MIT OR Apache-2.0 |
 
 ## Use
@@ -38,3 +38,9 @@ export default createWaitlistWorker({
 `{ ok: true }` for a new signup; `{ ok: true, already_subscribed: true }` for a duplicate, with
 `updated: true` when detail fields were merged; `{ error }` with `invalid_email`, `invalid_json`,
 `rate_limited`, `method_not_allowed` or `server_error`.
+
+## Update feed for older installs
+
+`createUpdateFeed` (`@rightkit/waitlist-worker/update-feed`) answers `GET /releases/latest.json` on an app's own
+site by asking the licence API. The host supplies its origins, headers and the upstream address. The table in
+`src/update-feed.ts` lists every answer.

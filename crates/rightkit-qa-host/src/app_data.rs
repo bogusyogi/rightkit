@@ -1,7 +1,9 @@
 //! The usual answers to [`QaApp`](crate::QaApp)'s data questions. Every path and name comes from the
 //! app.
 
+use rightkit_fs::app_dirs::{AppDirs, AppId, Options};
 use std::path::{Path, PathBuf};
+use std::time::UNIX_EPOCH;
 
 /// The data root and the webview's folder for `bundle_id`: `Library/WebKit/<bundle_id>` on macOS
 /// for a root under `Library/Application Support`, else `<bundle_id>` beside the root.
@@ -14,6 +16,47 @@ pub fn data_roots_with_webview(data: PathBuf, bundle_id: &str) -> Vec<PathBuf> {
         data.parent().map(|local| local.join(bundle_id))
     };
     std::iter::once(data).chain(web).collect()
+}
+
+/// The webview's own folder for `bundle_id`, wherever the data root is: `~/Library/WebKit/<bundle_id>`
+/// on macOS, else `<bundle_id>` in the local data folder (on Windows Local, not Roaming, AppData).
+pub fn webview_root(bundle_id: &'static str) -> Result<PathBuf, String> {
+    let dirs = AppDirs::resolve_with_options(AppId::new(bundle_id, None), &Options::current())
+        .map_err(|error| error.to_string())?;
+    Ok(if cfg!(target_os = "macos") {
+        dirs.home.join("Library/WebKit").join(bundle_id)
+    } else {
+        dirs.local
+    })
+}
+
+/// `roots`, each created when it is missing: a first session on a computer without the app's data is
+/// then also undone.
+pub fn created(roots: Vec<PathBuf>) -> Result<Vec<PathBuf>, String> {
+    for root in &roots {
+        std::fs::create_dir_all(root).map_err(|error| format!("{}: {error}", root.display()))?;
+    }
+    Ok(roots)
+}
+
+/// [`QaApp::newest_work`](crate::QaApp::newest_work) for an app that keeps its work in files: the
+/// newest change, in milliseconds since 1970, among the entries of `folders` and among `files`.
+/// `None` when none of them exists.
+pub fn newest_change(folders: &[PathBuf], files: &[PathBuf]) -> Option<i64> {
+    let entries = folders
+        .iter()
+        .filter_map(|folder| std::fs::read_dir(folder).ok())
+        .flatten()
+        .flatten()
+        .map(|entry| entry.path());
+    entries
+        .chain(files.iter().cloned())
+        .filter_map(|path| {
+            let changed = path.metadata().ok()?.modified().ok()?;
+            let since = changed.duration_since(UNIX_EPOCH).ok()?;
+            i64::try_from(since.as_millis()).ok()
+        })
+        .max()
 }
 
 /// [`QaApp::data_key`](crate::QaApp::data_key) over the app's credential read.
@@ -57,6 +100,52 @@ mod tests {
             data_roots_with_webview(data.clone(), "app.sample"),
             [data, PathBuf::from(web)]
         );
+    }
+
+    #[test]
+    fn the_webview_folder_is_outside_the_roaming_data() {
+        let web = webview_root("app.sample").unwrap();
+        assert!(web.is_absolute());
+        let expected = if cfg!(target_os = "macos") {
+            "Library/WebKit/app.sample"
+        } else if cfg!(windows) {
+            "Local/app.sample"
+        } else {
+            "app.sample"
+        };
+        assert!(web.ends_with(expected), "{}", web.display());
+    }
+
+    #[test]
+    fn missing_roots_are_created_and_an_unusable_one_is_named() {
+        let root = tempfile::tempdir().unwrap();
+        let data = root.path().join("a/data");
+        assert_eq!(created(vec![data.clone()]), Ok(vec![data.clone()]));
+        assert!(data.is_dir());
+        let file = root.path().join("file");
+        std::fs::write(&file, "x").unwrap();
+        assert!(created(vec![file]).unwrap_err().contains("file"));
+    }
+
+    #[test]
+    fn the_newest_change_is_found_in_folders_and_files() {
+        let root = tempfile::tempdir().unwrap();
+        let folder = root.path().join("work");
+        std::fs::create_dir(&folder).unwrap();
+        let queue = root.path().join("queue.json");
+        let folders = [folder.clone(), root.path().join("absent")];
+        let files = [queue.clone()];
+        assert_eq!(newest_change(&folders, &files), None);
+        let write_at = |path: &Path, ms: u64| {
+            let file = std::fs::File::create(path).unwrap();
+            file.set_modified(UNIX_EPOCH + std::time::Duration::from_millis(ms))
+                .unwrap();
+        };
+        write_at(&queue, 5_000);
+        assert_eq!(newest_change(&folders, &files), Some(5_000));
+        write_at(&folder.join("a.md"), 9_000);
+        write_at(&folder.join("b.md"), 7_000);
+        assert_eq!(newest_change(&folders, &files), Some(9_000));
     }
 
     #[test]

@@ -353,6 +353,8 @@ export interface AppFields {
   listMgrOpen: boolean;
   recipientSug: RecipientSug | null;
   contactGroups: ContactGroup[];
+  /** The contact groups of the open draft's account; `contactGroups` is the Contacts screen's. */
+  composeGroups: ContactGroup[];
   contactsQuery: string;
   contactsBusy: boolean;
   contactDupes: ContactDupes | null;

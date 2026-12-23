@@ -5,7 +5,7 @@ use std::io::Write;
 use std::os::windows::io::FromRawHandle;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Mutex, MutexGuard, OnceLock, TryLockError};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use rightkit_daemon::{
@@ -52,6 +52,10 @@ const WRONG_PER_REQUEST: u32 = 3;
 const WRONG_GLOBAL: usize = 5;
 const WRONG_BY_ID_CAP: usize = 1024;
 const WRONG_WINDOW: Duration = Duration::from_secs(60);
+/// How often a stop reports progress while it waits, well inside the reported wait hint.
+const STOP_POLL: Duration = Duration::from_millis(500);
+/// How long a stop waits for connections to send their replies once no command is running.
+const STOP_REPLY_LIMIT: Duration = Duration::from_secs(5);
 
 fn wide(text: &str) -> Vec<u16> {
     text.encode_utf16().chain(Some(0)).collect()
@@ -202,6 +206,10 @@ fn str_field<'a>(request: &'a Value, key: &str, max: usize) -> Option<&'a str> {
     request.get(key)?.as_str().filter(|s| plain_text(s, max))
 }
 
+fn stopping_refusal() -> Value {
+    refusal("busy", "the service is stopping; nothing ran")
+}
+
 fn handle_check(request: &Value) -> Value {
     let Some(argv) = string_list(request.get("argv")) else {
         return refusal("invalid", "the command is missing");
@@ -287,6 +295,9 @@ fn run_checked(request: &Value, secret: &str, pid: u32) -> Value {
             return refusal(code, &message);
         }
     };
+    if run::stopping() {
+        return stopping_refusal();
+    }
     match consume(&format!("n:{nonce}")) {
         Ok(true) => {}
         Ok(false) => {
@@ -407,6 +418,9 @@ fn run_checked(request: &Value, secret: &str, pid: u32) -> Value {
             "the program or folder changed after it was approved; nothing ran",
         );
     };
+    if run::stopping() {
+        return stopping_refusal();
+    }
     match consume(id) {
         Ok(true) => {}
         Ok(false) => {
@@ -605,6 +619,7 @@ fn serve(pipe: SendHandle) {
             "forbidden",
             &format!("this program is not the {} owner's", config().app_name),
         ),
+        Some(_) if run::stopping() => stopping_refusal(),
         Some(pid) => match read_line(&file) {
             Ok(mut line) => {
                 let reply = handle_line(&line, pid);
@@ -713,6 +728,14 @@ fn serve_forever(owner: &str) -> Result<(), String> {
 static STATUS_HANDLE: AtomicUsize = AtomicUsize::new(0);
 
 fn report(state: windows::Win32::System::Services::SERVICE_STATUS_CURRENT_STATE, exit: u32) {
+    report_checkpoint(state, exit, 0);
+}
+
+fn report_checkpoint(
+    state: windows::Win32::System::Services::SERVICE_STATUS_CURRENT_STATE,
+    exit: u32,
+    checkpoint: u32,
+) {
     let handle = SERVICE_STATUS_HANDLE(STATUS_HANDLE.load(Ordering::SeqCst) as *mut c_void);
     let status = SERVICE_STATUS {
         dwServiceType: SERVICE_WIN32_OWN_PROCESS,
@@ -724,7 +747,7 @@ fn report(state: windows::Win32::System::Services::SERVICE_STATUS_CURRENT_STATE,
         },
         dwWin32ExitCode: exit,
         dwServiceSpecificExitCode: 0,
-        dwCheckPoint: 0,
+        dwCheckPoint: checkpoint,
         dwWaitHint: 10_000,
     };
     // SAFETY: `handle` is the status handle the service control manager gave `service_main`
@@ -738,12 +761,43 @@ fn report(state: windows::Win32::System::Services::SERVICE_STATUS_CURRENT_STATE,
     }
 }
 
-/// Ends the running program's job, then exits only when the run is over. `run_checked` holds
-/// `RUN_LOCK` until `run::execute` has seen its process end and the pinned files are released, so
-/// taking the lock is that wait. Nothing is held while waiting for it.
+/// Returns once no command is running and the connection workers have ended, calling `pending`
+/// before each wait. `run_checked` holds `RUN_LOCK` until `run::execute` has seen its process end
+/// and the pinned files are released, so that wait has no limit. The workers then only have their
+/// result to log and their reply to send; one still busy after `reply_limit` (a client that never
+/// writes or reads) is left behind. The lock is returned so that no command starts afterwards.
+fn wait_until_idle(
+    poll: Duration,
+    reply_limit: Duration,
+    mut pending: impl FnMut(),
+) -> MutexGuard<'static, ()> {
+    let idle = loop {
+        match RUN_LOCK.try_lock() {
+            Ok(guard) => break guard,
+            Err(TryLockError::Poisoned(poisoned)) => break poisoned.into_inner(),
+            Err(TryLockError::WouldBlock) => {
+                pending();
+                std::thread::sleep(poll);
+            }
+        }
+    };
+    let since = Instant::now();
+    while WORKERS.load(Ordering::SeqCst) > 0 && since.elapsed() < reply_limit {
+        pending();
+        std::thread::sleep(poll);
+    }
+    idle
+}
+
+/// Ends the running program's job, then exits once the run is over and its reply has been sent,
+/// reporting stop-pending progress to the service manager meanwhile.
 fn stop_and_exit() {
     run::stop();
-    let _idle = RUN_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut checkpoint = 0;
+    let _idle = wait_until_idle(STOP_POLL, STOP_REPLY_LIMIT, || {
+        checkpoint += 1;
+        report_checkpoint(SERVICE_STOP_PENDING, 0, checkpoint);
+    });
     report(SERVICE_STOPPED, 0);
     std::process::exit(0);
 }
@@ -1084,6 +1138,42 @@ mod tests {
             "cwd": r"C:\Windows\System32",
             "issuedMs": issued,
         })
+    }
+
+    #[test]
+    fn a_stop_waits_for_the_running_command_and_its_worker_but_not_for_a_stuck_one() {
+        static RELEASED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+        WORKERS.fetch_add(1, Ordering::SeqCst);
+        let (locked, is_locked) = std::sync::mpsc::channel();
+        let worker = std::thread::spawn(move || {
+            let slot = WorkerSlot;
+            let running = RUN_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+            locked.send(()).unwrap();
+            std::thread::sleep(Duration::from_millis(100));
+            drop(running);
+            // The reply is sent after the command's lock is free.
+            std::thread::sleep(Duration::from_millis(100));
+            RELEASED.store(true, Ordering::SeqCst);
+            drop(slot);
+        });
+        is_locked.recv().unwrap();
+        let mut reports = 0;
+        let idle = wait_until_idle(Duration::from_millis(10), Duration::from_secs(30), || {
+            reports += 1
+        });
+        assert!(RELEASED.load(Ordering::SeqCst));
+        assert!(reports > 0);
+        drop(idle);
+        worker.join().unwrap();
+
+        WORKERS.fetch_add(1, Ordering::SeqCst);
+        let stuck = WorkerSlot;
+        drop(wait_until_idle(
+            Duration::from_millis(10),
+            Duration::from_millis(50),
+            || {},
+        ));
+        drop(stuck);
     }
 
     #[test]

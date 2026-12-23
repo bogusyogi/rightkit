@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.5
+
+- `machine::report` says `"state": "unknown"` with the `error` when the machine lock cannot be checked, instead of `"free"`.
+
 ## 0.1.4
 
 - Publish the dependency requirements main already declares: `rightkit-fs` 0.5.0, where the published 0.1.3 requires 0.4.9. The 0.1.3 manifest on crates.io stays as published; this version carries the new requirements.

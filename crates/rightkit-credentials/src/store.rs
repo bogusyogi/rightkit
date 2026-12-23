@@ -3,6 +3,7 @@ use crate::error::{Error, Result};
 use crate::namespace::{check_target, Namespace};
 use crate::rotation::{lock_file_name, FileHold, RotationLock};
 use crate::secret::Secret;
+use rightkit_crypto::base64_encode as base64_standard;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -67,30 +68,6 @@ pub enum WriteIntent {
     CreateOnly,
     /// Create the credential or overwrite the one that exists (a rotation, a user's "Save key").
     Replace,
-}
-
-/// Standard padded base64 (RFC 4648) of `bytes`. The only encoder this crate needs, for minted keys.
-fn base64_standard(bytes: &[u8]) -> String {
-    const T: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
-    for c in bytes.chunks(3) {
-        let n = (u32::from(c[0]) << 16)
-            | (u32::from(*c.get(1).unwrap_or(&0)) << 8)
-            | u32::from(*c.get(2).unwrap_or(&0));
-        out.push(T[(n >> 18) as usize & 63] as char);
-        out.push(T[(n >> 12) as usize & 63] as char);
-        out.push(if c.len() > 1 {
-            T[(n >> 6) as usize & 63] as char
-        } else {
-            '='
-        });
-        out.push(if c.len() > 2 {
-            T[n as usize & 63] as char
-        } else {
-            '='
-        });
-    }
-    out
 }
 
 /// Universal guard variable honoured by every app (in addition to the app's own variables).

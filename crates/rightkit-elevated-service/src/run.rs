@@ -117,6 +117,11 @@ pub fn stop() {
     }
 }
 
+/// Whether `stop` has been called: from then on the service takes no new work.
+pub fn stopping() -> bool {
+    active().stopping
+}
+
 /// Ends a program that was never resumed, and returns only once it has ended, because the caller
 /// then releases the pinned files. If it never ends, this never returns: the files stay held, later
 /// runs are refused as busy and the service does not finish stopping. That is preferred to

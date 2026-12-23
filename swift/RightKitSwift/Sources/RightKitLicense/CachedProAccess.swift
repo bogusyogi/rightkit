@@ -56,6 +56,9 @@ public struct CachedProAccessStore {
 
     public var isActive: Bool { snapshot.isActive }
 
+    /// Pro where no store is running: an activated license that verifies as Pro, or a saved purchase.
+    public func entitles(licenseIsPro: Bool) -> Bool { licenseIsPro || isActive }
+
     public func saveStoreKitEntitlement(productID: String, verifiedAt: Date = Date()) {
         defaults.set(true, forKey: keys.active)
         defaults.set(CachedProAccessSource.storeKit.rawValue, forKey: keys.source)

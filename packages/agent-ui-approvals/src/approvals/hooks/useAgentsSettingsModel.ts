@@ -80,7 +80,8 @@ export function useAgentsSettingsModel(o: { labels?: Partial<AgentLabels> } = {}
     if (!last) return;
     try {
       const page = await agentAuditList(PAGE, last.id);
-      setRows((r) => [...r, ...page]);
+      // A second click, or a reload meanwhile, asked for this page too: it is added once, after the row it follows.
+      setRows((r) => (r[r.length - 1]?.id === last.id ? [...r, ...page] : r));
       setMore(page.length === PAGE);
     } catch (e) {
       setErr(errorText(e));

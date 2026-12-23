@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.8.3
+- `mergeSections` throws when the standard sections repeat an id, as it already did for the app's sections. An app section that repeats a standard id still replaces it.
 - `headsetReplacement`: the microphone used in place of a Bluetooth headset. Moved from an app. Additive.
 - `useSettings`: after a switch of `backend`, a late write failure on the old one no longer replaces the new one's own error.
 - `useSettingsController`: `bridgeOn`, true only when both Apple sync channels are on. Additive.
@@ -10,6 +11,7 @@
 - `./rows-logic`, `./permissions-logic`, `./account-logins-logic`, `./order-rows-logic`, `./window-shortcuts-logic`, `./service-rows-logic`, `./service-updates-logic`, `./pin-rows-logic`, `./path-lists-logic`, `./nearby-share-logic`, `./launcher-lists-logic`, `./secure-box-logic`, `./owner-pin-logic`, `./remote-approvals-logic`: the state, rules and calls behind those settings rows and cards. The host passes the client and keeps markup, classes and words. Moved from an app. Additive.
 - `./headless`: `createPatchedSettings`, accelerator capture, `useMicrophoneAccess`, `useDownloadProgress`, `useKeyRows`, `useHistoryKey`, `useImportPreview` and `isMissingCommand`. Moved from an app. Additive.
 - `./headless`: `useHostRead`, `useHostAction`, `useReviewQueue`, `useDeviceKeySync` and `useFactProfile`: the logic of a context engine's review, key sync and profile pages. The host supplies the client and the wording. Moved from an app. Additive.
+- `modelStoreCommands`: its `status` and `ensure` over the shell's model store commands. Additive.
 - `createModelStoreBackend`: the Models section over a shared model store, with the host's words. Additive (bogusyogi/rightkit#1471).
 - `./headless`: `useDraftCommit`, a field draft that is saved on the host's commit. Additive.
 - `errText` is exported from `./core`: the text of a rejection (`Error`, host error envelope or any value). Additive.

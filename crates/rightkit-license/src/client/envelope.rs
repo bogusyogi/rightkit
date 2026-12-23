@@ -19,9 +19,8 @@ use rightkit_credentials::{Secret, Store};
 use serde_json::{json, Map, Value};
 use zeroize::Zeroizing;
 
-use super::time::parse_rfc3339;
 use super::view::LicenseError;
-use crate::record_text::{ENVELOPE_KEY, ENVELOPE_VERSION};
+use crate::record_text::{get, get_str, get_time, lease_times, ENVELOPE_KEY, ENVELOPE_VERSION};
 
 /// The stored text is not a record this crate understands. Never "no licence".
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -237,17 +236,14 @@ impl StoredRecord {
 }
 
 fn lease_from_map(map: &Map<String, Value>) -> Option<LeaseRecord> {
+    let (expires_at, grace_seconds) = lease_times(map)?;
     // This crate's form: a nested `lease` object.
     if let Some(inner) = map.get("lease").and_then(Value::as_object) {
         return Some(LeaseRecord {
             lease_id: get_str(inner, &["leaseId"])?,
             generation: inner.get("generation").and_then(Value::as_u64)?,
-            expires_at: get_time(inner, &["expiresAtUnix"])
-                .or_else(|| get_time(inner, &["expiresAt"]))?,
-            grace_seconds: inner
-                .get("graceSeconds")
-                .and_then(Value::as_i64)
-                .unwrap_or(0),
+            expires_at,
+            grace_seconds,
             device_id_hash: get_str(inner, &["deviceIdHash"]),
             pool: get_str(inner, &["pool"]),
             issued_at: get_str(inner, &["issuedAt"]),
@@ -263,12 +259,8 @@ fn lease_from_map(map: &Map<String, Value>) -> Option<LeaseRecord> {
             .get("lease_generation")
             .or_else(|| map.get("leaseGeneration"))
             .and_then(Value::as_u64)?,
-        expires_at: get_time(map, &["lease_expires_at_unix", "leaseExpiresAtUnix"])?,
-        grace_seconds: map
-            .get("lease_grace_seconds")
-            .or_else(|| map.get("leaseGraceSeconds"))
-            .and_then(Value::as_i64)
-            .unwrap_or(0),
+        expires_at,
+        grace_seconds,
         device_id_hash: None,
         pool: None,
         issued_at: None,
@@ -277,32 +269,8 @@ fn lease_from_map(map: &Map<String, Value>) -> Option<LeaseRecord> {
     })
 }
 
-fn get<'a>(map: &'a Map<String, Value>, names: &[&str]) -> Option<&'a Value> {
-    names
-        .iter()
-        .find_map(|name| map.get(*name))
-        .filter(|value| !value.is_null())
-}
-
-fn get_str(map: &Map<String, Value>, names: &[&str]) -> Option<String> {
-    get(map, names)
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|text| !text.is_empty())
-        .map(str::to_owned)
-}
-
 fn get_bool(map: &Map<String, Value>, names: &[&str]) -> bool {
     get(map, names).and_then(Value::as_bool).unwrap_or(false)
-}
-
-/// A time as Unix seconds: a number, or an RFC 3339 / digits string.
-fn get_time(map: &Map<String, Value>, names: &[&str]) -> Option<i64> {
-    match get(map, names)? {
-        Value::Number(number) => number.as_i64(),
-        Value::String(text) => parse_rfc3339(text).or_else(|| text.trim().parse().ok()),
-        _ => None,
-    }
 }
 
 /// The stored item: a revision, a state and (when active) a record.

@@ -694,25 +694,42 @@ fn observed_holder(dir: &Path) -> Holder {
     holder
 }
 
-/// Who holds the machine-wide lock right now (for `doctor`). `None` when it is free. A
-/// leftover record of a dead holder is not reported as a holder. Read-only: creates nothing.
+/// Who holds the machine-wide lock right now (for `doctor`). `None` when it is free, or when
+/// that could not be checked ([`report`] tells the two apart). A leftover record of a dead
+/// holder is not reported as a holder. Read-only: creates nothing.
 pub fn current_holder() -> Option<Holder> {
-    let dir = machine_dir();
+    holder_in(&machine_dir()).ok().flatten()
+}
+
+/// [`current_holder`] for `dir`, keeping why the lock could not be checked.
+fn holder_in(dir: &Path) -> Result<Option<Holder>, String> {
     if !dir.is_dir() {
-        return None;
+        return Ok(None);
     }
-    match JobLocks::new(&dir).try_lock(NAME) {
-        Ok(Some(_free)) => None,
-        Ok(None) => Some(observed_holder(&dir)),
-        Err(_) => None,
+    match JobLocks::new(dir).try_lock(NAME) {
+        Ok(Some(_free)) => Ok(None),
+        Ok(None) => Ok(Some(observed_holder(dir))),
+        Err(error) => Err(error.to_string()),
     }
 }
 
 /// `doctor` section: lock directory, state, holder and whether the holder's processes are alive.
-/// `state` is the lock (`free` | `held`); `holder_state` is the holder's `idle` | `busy`.
+/// `state` is the lock (`free` | `held` | `unknown`, the last with the reason in `error`);
+/// `holder_state` is the holder's `idle` | `busy`.
 pub fn report() -> serde_json::Value {
-    let dir = machine_dir();
-    match current_holder() {
+    report_in(&machine_dir())
+}
+
+fn report_in(dir: &Path) -> serde_json::Value {
+    let holder = match holder_in(dir) {
+        Ok(holder) => holder,
+        Err(error) => {
+            return json!({"lock_dir": dir.to_string_lossy(), "state": "unknown", "error": error,
+                "holder": null, "holder_state": null, "waiters": 0, "server_started": null,
+                "wait_secs": wait_budget().as_secs()})
+        }
+    };
+    match holder {
         None => json!({"lock_dir": dir.to_string_lossy(), "state": "free", "holder": null,
             "holder_state": null, "waiters": 0, "server_started": null,
             "wait_secs": wait_budget().as_secs()}),
@@ -730,5 +747,25 @@ pub fn report() -> serde_json::Value {
             }),
             "wait_secs": wait_budget().as_secs(),
         }),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_lock_that_cannot_be_checked_is_not_reported_free() {
+        let dir = std::env::temp_dir().join(format!(
+            "rightkit-local-gen-unchecked-lock-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        // A folder where the lock file belongs cannot be opened as one.
+        fs::create_dir_all(dir.join(format!("{NAME}.lock"))).unwrap();
+        let report = report_in(&dir);
+        let _ = fs::remove_dir_all(&dir);
+        assert_eq!(report["state"], "unknown");
+        assert!(report["error"].is_string());
     }
 }

@@ -200,15 +200,13 @@ fn runtime_check() -> Result<(), ProviderError> {
             ),
         ));
     }
-    if crate::qts::models::find_onnxruntime().is_none() {
-        return Err(bad(
-            "not_installed",
-            if cfg!(target_os = "macos") {
-                "ONNX Runtime shared library not found (it ships inside the app bundle, Contents/Resources/runtime)"
-            } else {
-                "ONNX Runtime shared library not found (install the QTS runtime in app data)"
-            },
-        ));
+    if let Err(reason) = crate::qts::models::configure_onnxruntime() {
+        let what = if cfg!(target_os = "macos") {
+            "ONNX Runtime shared library not usable (it ships inside the app bundle, Contents/Resources/runtime)"
+        } else {
+            "ONNX Runtime shared library not usable (install the QTS runtime in app data)"
+        };
+        return Err(bad("not_installed", format!("{what}: {reason}")));
     }
     if !ffmpeg_ok() {
         return Err(bad(

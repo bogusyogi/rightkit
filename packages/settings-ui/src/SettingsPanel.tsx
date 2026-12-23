@@ -26,10 +26,13 @@ export function orderSections(sections: readonly SettingsSection[]): SettingsSec
 
 /**
  * Combine the standard sections with app sections. An app section with the same id replaces the standard one;
- * `hide` drops standard sections the app does not want. Duplicate ids otherwise throw so a typo never silently shadows a section.
+ * `hide` drops standard sections the app does not want. Duplicate ids within either list throw, so a typo never silently
+ * shadows a section and a standard list that repeats an id never merges into a half-replaced one.
  */
 export function mergeSections(standard: readonly SettingsSection[], custom: readonly SettingsSection[] = [], opts: { hide?: readonly string[] } = {}): SettingsSection[] {
   const hide = new Set(opts.hide ?? []);
+  const standardIds = new Set(standard.map((s) => s.id));
+  if (standardIds.size !== standard.length) throw new Error("mergeSections: duplicate ids in standard sections");
   const customIds = new Set(custom.map((s) => s.id));
   if (customIds.size !== custom.length) throw new Error("mergeSections: duplicate ids in custom sections");
   return [...standard.filter((s) => !hide.has(s.id) && !customIds.has(s.id)), ...custom];
