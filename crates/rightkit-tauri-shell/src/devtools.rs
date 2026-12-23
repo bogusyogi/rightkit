@@ -1625,6 +1625,7 @@ mod tests {
     const F5: u32 = 0x74;
     const F12: u32 = 0x7B;
 
+    #[test]
     fn a_denied_webview_blocks_only_the_inspector_and_view_source_keys() {
         use crate::devtools::KeyRules;
         let denied = KeyRules {
@@ -1666,6 +1667,7 @@ mod tests {
         );
     }
 
+    #[test]
     fn history_and_zoom_keys_are_blocked_only_by_their_own_rule() {
         use crate::devtools::KeyRules;
         let history = KeyRules {

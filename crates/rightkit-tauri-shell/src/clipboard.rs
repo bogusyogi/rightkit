@@ -212,6 +212,7 @@ mod secret_tests {
 mod tests {
     use super::*;
 
+    #[cfg(not(target_os = "macos"))]
     fn named() -> Board {
         Board::Named("rightkit-shell-test-unit".into())
     }
