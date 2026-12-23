@@ -1,5 +1,5 @@
 //! `rightkit-mesh-relay-admission`: the customer-grade admission service for OUR `iroh-relay`
-//! (#952). It extends the circle-only callback `rightkit-mesh-admission` (Pulse `relay-tools`)
+//! (#952). It extends the circle-only callback `rightkit-mesh-admission`
 //! with device registration, pairing attestation, eviction without a relay restart, and quotas
 //! per circle and per network prefix. The rules are in `rightkit_mesh::mailbox::registry`.
 //!
