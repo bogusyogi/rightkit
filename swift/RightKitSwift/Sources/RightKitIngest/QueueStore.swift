@@ -38,10 +38,10 @@ public final class QueueStore: ObservableObject {
     /// written over.
     private var persistBlocked = false
 
-    /// Resolved at dispatch so a job records the engine that was selected when
-    /// it ran, not whatever the toggle says afterwards.
+    /// Read when a job starts. Set it right after `init`: jobs recovered from an earlier run start on the
+    /// next turn of the main actor.
     public var contextProvider: @MainActor () -> JobContext = {
-        JobContext(asrEngine: .apple, parakeetModel: nil, appleTranscriber: nil)
+        JobContext(parakeetModel: nil)
     }
 
     /// Hands Mac-bound jobs (`JobKind.needsDesktopPipeline`) to the host's queue.

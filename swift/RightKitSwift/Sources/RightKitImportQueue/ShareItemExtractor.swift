@@ -19,6 +19,22 @@ public struct ShareAcceptedTypes: Sendable {
     ])
 }
 
+/// What became of a multi-select share.
+public struct ShareIntakeOutcome: Equatable, Sendable {
+    /// Items now in the queue.
+    public var queued = 0
+    /// Items of an accepted type that could not be read or queued.
+    public var failed = 0
+
+    public init(queued: Int = 0, failed: Int = 0) {
+        self.queued = queued
+        self.failed = failed
+    }
+
+    /// Something was shared and all of it that the host accepts is queued.
+    public var isComplete: Bool { queued > 0 && failed == 0 }
+}
+
 /// Fast, memory-safe extraction of a share-sheet item into a `PendingSharePayload`.
 ///
 /// Files are always streamed to disk through `loadFileRepresentation` (never read into `Data`), are
@@ -52,6 +68,35 @@ public struct ShareItemExtractor {
             }
         }
         return payloads
+    }
+
+    /// Queues every attachment, each as soon as it is read, so one failure does not lose the others.
+    /// Attachments of a type the host does not accept are not counted.
+    public func queueAll(from items: [NSExtensionItem], into queue: SharedImportQueue) async -> ShareIntakeOutcome {
+        var outcome = ShareIntakeOutcome()
+        for provider in items.flatMap({ $0.attachments ?? [] }) where accepts(provider) {
+            guard let payload = await payload(for: provider) else {
+                outcome.failed += 1
+                continue
+            }
+            do {
+                try queue.enqueue(payload)
+                outcome.queued += 1
+            } catch {
+                outcome.failed += 1
+                // A write can fail after the entry appeared: take the entry away with its file.
+                try? queue.acknowledge(payload.id)
+                if let staged = payload.fileURL.flatMap(URL.init(string:)) { try? FileManager.default.removeItem(at: staged) }
+            }
+        }
+        return outcome
+    }
+
+    private func accepts(_ provider: NSItemProvider) -> Bool {
+        (accepted.text && provider.hasItemConformingToTypeIdentifier(UTType.plainText.identifier))
+            || (accepted.url && provider.hasItemConformingToTypeIdentifier(UTType.url.identifier)
+                && !provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier))
+            || accepted.files.contains { provider.hasItemConformingToTypeIdentifier($0.type.identifier) }
     }
 
     public func payload(for provider: NSItemProvider) async -> PendingSharePayload? {
