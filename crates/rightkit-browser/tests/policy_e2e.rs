@@ -261,6 +261,10 @@ async fn run_page(
 /// Chrome's own connection to a `rel=preconnect` origin bypasses page interception, so the proxy
 /// must refuse it alone. The same page with that origin allowed connects through the proxy.
 #[tokio::test(flavor = "multi_thread")]
+#[cfg_attr(
+    target_os = "macos",
+    ignore = "Chrome uses the real login Keychain (rightkit#1306); run it with --ignored"
+)]
 async fn chrome_preconnect_to_a_denied_port_never_connects() {
     let _serial = SERIAL.lock().await;
     need_chrome!("chrome_preconnect_to_a_denied_port_never_connects");
@@ -295,6 +299,10 @@ async fn chrome_preconnect_to_a_denied_port_never_connects() {
 /// A worker's fetch is not seen by page interception (dedicated and shared workers alike), so the
 /// proxy must refuse it. The same page with the target allowed delivers exactly one request.
 #[tokio::test(flavor = "multi_thread")]
+#[cfg_attr(
+    target_os = "macos",
+    ignore = "Chrome uses the real login Keychain (rightkit#1306); run it with --ignored"
+)]
 async fn worker_fetch_to_a_denied_port_is_refused_by_the_proxy() {
     let _serial = SERIAL.lock().await;
     need_chrome!("worker_fetch_to_a_denied_port_is_refused_by_the_proxy");
@@ -322,6 +330,10 @@ async fn worker_fetch_to_a_denied_port_is_refused_by_the_proxy() {
 
 /// A WebSocket handshake to a denied port never reaches its server; the allowed run delivers it.
 #[tokio::test(flavor = "multi_thread")]
+#[cfg_attr(
+    target_os = "macos",
+    ignore = "Chrome uses the real login Keychain (rightkit#1306); run it with --ignored"
+)]
 async fn websocket_to_a_denied_port_is_refused_by_the_proxy() {
     let _serial = SERIAL.lock().await;
     need_chrome!("websocket_to_a_denied_port_is_refused_by_the_proxy");
@@ -344,6 +356,10 @@ async fn websocket_to_a_denied_port_is_refused_by_the_proxy() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+#[cfg_attr(
+    target_os = "macos",
+    ignore = "Chrome uses the real login Keychain (rightkit#1306); run it with --ignored"
+)]
 async fn default_policy_blocks_before_any_request_and_callback_allows() {
     let _serial = SERIAL.lock().await;
     need_chrome!("default_policy_blocks_before_any_request_and_callback_allows");
@@ -408,6 +424,10 @@ async fn default_policy_blocks_before_any_request_and_callback_allows() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+#[cfg_attr(
+    target_os = "macos",
+    ignore = "Chrome uses the real login Keychain (rightkit#1306); run it with --ignored"
+)]
 async fn redirects_and_subresources_are_blocked_in_the_browser() {
     let _serial = SERIAL.lock().await;
     need_chrome!("redirects_and_subresources_are_blocked_in_the_browser");
@@ -517,6 +537,10 @@ async fn redirects_and_subresources_are_blocked_in_the_browser() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+#[cfg_attr(
+    target_os = "macos",
+    ignore = "Chrome uses the real login Keychain (rightkit#1306); run it with --ignored"
+)]
 async fn admission_denies_before_side_effect_and_sees_typed_requests() {
     let _serial = SERIAL.lock().await;
     need_chrome!("admission_denies_before_side_effect_and_sees_typed_requests");
@@ -598,6 +622,10 @@ async fn admission_denies_before_side_effect_and_sees_typed_requests() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+#[cfg_attr(
+    target_os = "macos",
+    ignore = "Chrome uses the real login Keychain (rightkit#1306); run it with --ignored"
+)]
 async fn profiles_are_isolated_and_caller_flags_are_refused() {
     let _serial = SERIAL.lock().await;
     need_chrome!("profiles_are_isolated_and_caller_flags_are_refused");
@@ -648,6 +676,10 @@ async fn profiles_are_isolated_and_caller_flags_are_refused() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+#[cfg_attr(
+    target_os = "macos",
+    ignore = "Chrome uses the real login Keychain (rightkit#1306); run it with --ignored"
+)]
 async fn chromium_child_is_owned_and_dies_on_shutdown_cancel_and_drop() {
     let _serial = SERIAL.lock().await;
     need_chrome!("chromium_child_is_owned_and_dies_on_shutdown_cancel_and_drop");
@@ -695,6 +727,10 @@ async fn chromium_child_is_owned_and_dies_on_shutdown_cancel_and_drop() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+#[cfg_attr(
+    target_os = "macos",
+    ignore = "Chrome uses the real login Keychain (rightkit#1306); run it with --ignored"
+)]
 async fn lifecycle_start_stop_and_crash_events_carry_session_reason_and_time() {
     let _serial = SERIAL.lock().await;
     need_chrome!("lifecycle_start_stop_and_crash_events_carry_session_reason_and_time");
@@ -771,6 +807,10 @@ async fn lifecycle_start_stop_and_crash_events_carry_session_reason_and_time() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+#[cfg_attr(
+    target_os = "macos",
+    ignore = "Chrome uses the real login Keychain (rightkit#1306); run it with --ignored"
+)]
 async fn new_tab_and_denied_events_are_typed() {
     let _serial = SERIAL.lock().await;
     need_chrome!("new_tab_and_denied_events_are_typed");
@@ -839,6 +879,10 @@ async fn new_tab_and_denied_events_are_typed() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+#[cfg_attr(
+    target_os = "macos",
+    ignore = "Chrome uses the real login Keychain (rightkit#1306); run it with --ignored"
+)]
 async fn cross_site_iframe_and_subresources_are_intercepted() {
     let _serial = SERIAL.lock().await;
     need_chrome!("cross_site_iframe_and_subresources_are_intercepted");
@@ -907,6 +951,10 @@ async fn cross_site_iframe_and_subresources_are_intercepted() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+#[cfg_attr(
+    target_os = "macos",
+    ignore = "Chrome uses the real login Keychain (rightkit#1306); run it with --ignored"
+)]
 async fn dns_answer_is_resolved_once_and_pinned() {
     let _serial = SERIAL.lock().await;
     need_chrome!("dns_answer_is_resolved_once_and_pinned");

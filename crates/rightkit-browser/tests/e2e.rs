@@ -95,6 +95,10 @@ fn serve() -> String {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+#[cfg_attr(
+    target_os = "macos",
+    ignore = "Chrome uses the real login Keychain (rightkit#1306); run it with --ignored"
+)]
 async fn browser_runtime_outcomes() {
     let _serial = SERIAL.lock().await;
     need_chrome!("browser_runtime_outcomes");
@@ -210,6 +214,10 @@ async fn browser_runtime_outcomes() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+#[cfg_attr(
+    target_os = "macos",
+    ignore = "Chrome uses the real login Keychain (rightkit#1306); run it with --ignored"
+)]
 async fn named_profile_persists_and_is_exclusive() {
     let _serial = SERIAL.lock().await;
     need_chrome!("named_profile_persists_and_is_exclusive");
@@ -239,6 +247,10 @@ async fn named_profile_persists_and_is_exclusive() {
 /// Netscape cookies imported over CDP reach the page (`document.cookie`) and the profile, the
 /// HttpOnly one stays out of script reach, and no assertion message prints a cookie value.
 #[tokio::test(flavor = "multi_thread")]
+#[cfg_attr(
+    target_os = "macos",
+    ignore = "Chrome uses the real login Keychain (rightkit#1306); run it with --ignored"
+)]
 async fn import_cookies_sets_cookies_in_the_profile() {
     let _serial = SERIAL.lock().await;
     need_chrome!("import_cookies_sets_cookies_in_the_profile");

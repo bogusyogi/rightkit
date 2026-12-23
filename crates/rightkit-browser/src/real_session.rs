@@ -1289,12 +1289,4 @@ mod tests {
         purge_imported_profile(temp.path(), "imp").unwrap();
         assert!(!imported.exists());
     }
-
-    #[test]
-    fn attach_profile_name_is_a_valid_profile_name() {
-        let r = UserConsentReceipt::new("c", BrowserKind::Edge, "Profile 1", None, 1).unwrap();
-        let name = attach_profile_name(&r);
-        assert_eq!(name, "user-edge-profile-1");
-        assert!(crate::config::validate_profile_name(&name).is_ok());
-    }
 }

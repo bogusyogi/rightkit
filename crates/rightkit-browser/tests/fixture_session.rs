@@ -234,6 +234,10 @@ fn missing_action() -> FixtureAction {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+#[cfg_attr(
+    windows,
+    ignore = "leaves an AppContainer profile of the real user behind; run it with --ignored"
+)]
 async fn fixture_session_passes_with_native_backend_and_terminal_cleanup() {
     need_chrome!("fixture_session_passes_with_native_backend_and_terminal_cleanup");
     let _serial = SERIAL.lock().await;
@@ -276,6 +280,10 @@ async fn fixture_session_passes_with_native_backend_and_terminal_cleanup() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+#[cfg_attr(
+    windows,
+    ignore = "leaves an AppContainer profile of the real user behind; run it with --ignored"
+)]
 async fn fixture_session_cancels_during_missing_element_action_and_cleans_up() {
     need_chrome!("fixture_session_cancels_during_missing_element_action_and_cleans_up");
     let _serial = SERIAL.lock().await;
@@ -317,6 +325,10 @@ fn unix_ms() -> u128 {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+#[cfg_attr(
+    windows,
+    ignore = "leaves an AppContainer profile of the real user behind; run it with --ignored"
+)]
 async fn fixture_session_deadline_expires_during_missing_element_action_and_cleans_up() {
     need_chrome!("fixture_session_deadline_expires_during_missing_element_action_and_cleans_up");
     let _serial = SERIAL.lock().await;
