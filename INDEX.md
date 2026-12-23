@@ -146,7 +146,7 @@ The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `r
 | `rightkit-evidence-commands` | crates.io | 0.3.0 | 0.2.1 | 0.3.0 | staged, not yet published | evidence-commands | Evidence, freeze, contract, decision, governance, key, state and run command logic as library modules for a host CLI |
 | `rightkit-evidence-contracts` | crates.io | 0.1.1 | 0.1.1 | 0.1.1 | ok | evidence-contracts | Evidence contracts: plans, providers, findings reports, receipts, traces, source anchors and canonical JSON digests |
 | `rightkit-evidence-decisions` | crates.io | 0.1.1 | 0.1.1 | 0.1.1 | ok | evidence-decisions | Evidence decision store: recorded decisions with SQLite persistence and validation |
-| `rightkit-evidence-effects` | crates.io | 0.1.3 | 0.1.3 | 0.1.3 | ok | evidence-effects | Effect execution with sandboxed child processes and receipts |
+| `rightkit-evidence-effects` | crates.io | 0.1.4 | 0.1.3 | 0.1.4 | staged, not yet published | evidence-effects | Effect execution with sandboxed child processes and receipts |
 | `rightkit-evidence-governance` | crates.io | 0.1.1 | 0.1.1 | 0.1.1 | ok | evidence-governance | Evidence governance: certification, judgment dispatch and lifecycle receipts over evidence contracts |
 | `rightkit-evidence-report` | crates.io | 0.1.1 | 0.1.1 | 0.1.1 | ok | evidence-report | Evidence reports: findings report rendering to JSON, SARIF, Markdown and HTML |
 | `rightkit-feed` | crates.io | 0.1.0 | 0.1.0 | 0.1.0 | ok | feed-parse | RSS 2.0, RSS 1.0 and Atom feed parser: tolerant, bounded, DOCTYPE skipped, only the five predefined and numeric entities, guid/link/title/date/summary extraction. |
