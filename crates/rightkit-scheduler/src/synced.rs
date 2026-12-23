@@ -184,7 +184,7 @@ mod tests {
             label: "test".to_string(),
             spec: ScheduleSpec::Interval {
                 every_seconds,
-                start_unix_ms: None,
+                start_unix_ms: Some(0),
             },
             misfire: MisfirePolicy::Skip,
             shown: Vec::new(),
