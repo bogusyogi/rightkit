@@ -197,3 +197,27 @@ test("gate source rejects stale, substituted, missing, failed and skipped qualif
     ["smaller uncommitted inventory", (f) => { const inventory = JSON.parse(f.files["testkit-manifest.json"]); inventory.journeys.pop(); f.files["testkit-manifest.json"] = json(inventory); f.qualification.testkit_manifest_sha256 = hash(f.files["testkit-manifest.json"]); for (const host of ["windows", "macos"]) { const name = `proofs/${host}/summary.json`, summary = JSON.parse(f.files[name]); summary.manifest_sha256 = f.qualification.testkit_manifest_sha256; f.files[name] = json(summary); f.qualification.hosts[host].summary_sha256 = hash(f.files[name]); } f.files["qualification.json"] = json(f.qualification); }, /exact pinned RustRight inventory/],
   ]) await t.test(name, async (sub) => { const f = fixture(sub); change(f); await assert.rejects(f.prepare, why); });
 });
+
+// Publication guard (prepareQualified): each refusal below is judged before any archive is unpacked, so no archive tool runs.
+// reviewed-candidate.mjs refuses through an untyped Error (requireThat), so these assert the rejection and its fixed reason text.
+test("prepareQualified refuses a qualified candidate built from another commit than the one being published", async (t) => {
+  const f = fixture(t);
+  f.artifacts[0].workflow_run.head_sha = "9".repeat(40);
+  await assert.rejects(f.prepare(), /packed artifact must exist exactly once in run 123 at 1{40}/);
+  assert.deepEqual(f.commands, []);
+});
+
+test("prepareQualified refuses a qualified candidate from a foreign repository", async (t) => {
+  const f = fixture(t);
+  f.artifacts[0].workflow_run.repository_id = 424242;
+  f.artifacts[0].workflow_run.head_repository_id = 424242;
+  await assert.rejects(f.prepare(), /packed artifact must exist exactly once in run 123 at 1{40}/);
+  assert.deepEqual(f.commands, []);
+});
+
+test("prepareQualified refuses a ZIP substituted after qualification (its content hash differs from the run's digest)", async (t) => {
+  const f = fixture(t);
+  f.substituteZip = true;
+  await assert.rejects(f.prepare(), /packed downloaded ZIP digest mismatch/);
+  assert.deepEqual(f.commands, []);
+});
