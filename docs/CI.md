@@ -84,8 +84,9 @@ What is implemented today:
   It uploads the scan receipt (classes `["A"]`), which `publish-reviewed.yml` verifies against the original run (commit,
   each crate's `crates/<x>/Cargo.lock` digest, tool versions, every scan passed) before any upload.
 - `ci.yml` runs no Class A (orthic G17): Class A runs in the gate's own local run before the workflow is dispatched and
-  CI is reached only after it, so no hosted job runs the gate's check door, builds the
-  RustRight gate or keeps a gate home's cache. The `hygiene` job keeps the source identity checks, Cargo.lock and
+  CI is reached only after it, so no hosted job runs the gate's check door. Only
+  the shard and closure jobs build the pinned RustRight gate, for their crates, and keep its compiled crates between
+  runs; the gate's pass records (`gate-home/cache`) are never restored or saved. The `hygiene` job keeps the source identity checks, Cargo.lock and
   rustfmt, the secret scan and the import check. Shard and closure jobs `needs: hygiene`, so they start only after
   it succeeds, and receive its result as `RK_SCANS_JOB_RESULT`; a gate job that did not receive that success runs no
   class B work and fails.

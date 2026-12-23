@@ -4,6 +4,7 @@
 //   packages/app-update/src/suite-api.generated.ts                TypeScript constants (@rightkit/app-update ./suite-api)
 //   packages/release/suite-api.generated.mjs                      ESM constants (@rightkit/release)
 //   swift/RightKitSwift/Sources/RightKitLicense/RightSuiteAPI.generated.swift  Swift constants (RightKitLicense)
+//   crates/rightkit-license/test-vectors/right-suite-api.v1.json  the contract itself, for the crate's tests
 // The client projections never carry legacyHosts outside their LEGACY_HOSTS / RIGHT_SUITE_LEGACY_HOSTS constant:
 // legacy hosts are for the gate and the server, never for a client allowlist. _comment is not projected.
 // Run:   node scripts/gen-suite-api.mjs           (writes the five files)
@@ -17,6 +18,8 @@ export const DEFAULT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.
 export const CONTRACT_PATH = "contracts/right-suite-api.v1.json";
 export const RUST_PATH = "crates/rightkit-license/src/suite_api_generated.rs";
 export const TS_PATH = "packages/app-update/src/suite-api.generated.ts";
+/** The contract itself, byte for byte: the vector the tests of rightkit-license read. */
+export const TEST_VECTOR_PATH = "crates/rightkit-license/test-vectors/right-suite-api.v1.json";
 export const MJS_PATH = "packages/release/suite-api.generated.mjs";
 export const SWIFT_PATH = "swift/RightKitSwift/Sources/RightKitLicense/RightSuiteAPI.generated.swift";
 
@@ -287,6 +290,7 @@ export function renderProjections(text) {
     [TS_PATH, tsProjection(c)],
     [MJS_PATH, mjsProjection(c)],
     [SWIFT_PATH, swiftProjection(c)],
+    [TEST_VECTOR_PATH, text],
   ]);
 }
 
