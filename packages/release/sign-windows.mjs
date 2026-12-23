@@ -120,7 +120,7 @@ function assertVerification(file, output) {
     }
   }
   if (!ended || leaf === null) invalidChain();
-  if (leaf !== "Damned Ventures LLC") fail(`Authenticode subject must be Damned Ventures LLC for ${file}`);
+  if (leaf !== "Damned Ventures LLC") throw Object.assign(new WindowsSigningError(`Authenticode subject must be Damned Ventures LLC for ${file}, found ${leaf}`), { signerFound: leaf });
   return { authenticode: "Valid", subject: "CN=Damned Ventures LLC", timestampPresent: true };
 }
 
@@ -149,7 +149,56 @@ export function verifyWindowsFiles(files, { ctx = windowsSigningContext() } = {}
   return absolute.map((file) => ({ file, ...assertVerification(file, ctx.run(signtool, ["verify", "/pa", "/v", file])) }));
 }
 
-export function signWindowsFiles(files, { ctx = windowsSigningContext(), receiptPath = null } = {}) {
+// bogusyogi/rightkit#2302: every file the release re-signed in place is read again, from the bytes now on disk, before anything is sealed.
+export class SignedInPlaceError extends Error {
+  constructor(code, file, found) {
+    super(`${code}: ${file} was re-signed in place and is not admitted: ${found}. It must carry a valid, timestamped Authenticode signature by ${WINDOWS_SIGNER_SUBJECT}; nothing was sealed`);
+    this.name = "SignedInPlaceError";
+    this.code = code;
+    this.file = file;
+  }
+}
+
+const SIGNABLE = /\.(exe|dll|node|pyd|sys|ocx|scr|msi|msix)$/i;
+
+// The stored unsigned binaries whose bytes are no longer what the gate stored: whoever rewrote one (the release tool, an app's package hook)
+// owes it a signature. `expected` is the gate's digest map without its `app/` prefix, `resolve` the mapping the files were restored with.
+export function rewrittenStoredBinaries({ payload, expected, resolve }) {
+  const out = [];
+  for (const entry of payload) {
+    for (const [key, digest] of Object.entries(expected)) {
+      if (key !== entry.store && !key.startsWith(`${entry.store}/`)) continue;
+      if (!SIGNABLE.test(key)) continue;
+      const root = resolve(entry.restoreTo);
+      const file = key === entry.store ? root : path.join(root, ...key.slice(entry.store.length + 1).split("/"));
+      // A stored file packaging removed was not re-signed: there are no bytes of it left at this path to ship.
+      if (existsSync(file) && fileEvidence(file).sha256 !== digest) out.push(file);
+    }
+  }
+  return out;
+}
+
+export function assertSignedInPlace(files, { ctx = windowsSigningContext({ quiet: true }) } = {}) {
+  const absolute = [...new Set(files.map((file) => path.resolve(file)))];
+  if (!absolute.length) return [];
+  const blocked = (file, why) => new SignedInPlaceError("RK_SIGNED_IN_PLACE_BLOCKED", file, `blocked, the signature cannot be checked: ${why}`);
+  if (ctx.platform !== "win32") throw blocked(absolute[0], "the Authenticode verifier runs only on Windows");
+  try { requireSigntool(ctx); } catch (error) { throw blocked(absolute[0], error.message); }
+  return absolute.map((file) => {
+    if (!ctx.exists(file)) throw new SignedInPlaceError("RK_SIGNED_IN_PLACE_MISSING", file, "the file is no longer there");
+    try {
+      return verifyWindowsFiles([file], { ctx })[0];
+    } catch (error) {
+      if (error.signerFound !== undefined) throw new SignedInPlaceError("RK_SIGNED_IN_PLACE_WRONG_SIGNER", file, `it is signed by ${error.signerFound}`);
+      // A verifier that never ran (spawn failure) says nothing about the file.
+      if (!(error instanceof WindowsSigningError) || /\(exit unavailable\)/.test(error.message)) throw blocked(file, error.message);
+      if (/No signature found/i.test(error.message)) throw new SignedInPlaceError("RK_SIGNED_IN_PLACE_UNSIGNED", file, "it carries no signature");
+      throw new SignedInPlaceError("RK_SIGNED_IN_PLACE_INVALID", file, error.message);
+    }
+  });
+}
+
+export function signWindowsFiles(files,{ ctx = windowsSigningContext(), receiptPath = null } = {}) {
   const absolute = files.map((file) => path.resolve(file));
   assertNoPrivateDevEntry(absolute, "Windows production signing");
   requireWindowsHost(ctx, absolute);
