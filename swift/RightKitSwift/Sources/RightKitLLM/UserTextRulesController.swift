@@ -68,6 +68,12 @@ public final class UserTextRulesController: ObservableObject {
         return .accepted(added: accepted.count, total: normalized.vocabulary.count, skipped: skipped + trimmedExtra)
     }
 
+    /// A snippet needs both texts; blank ones are dropped when the rules are saved.
+    public static func canAddSnippet(trigger: String, replacement: String) -> Bool {
+        !trigger.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && !replacement.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
     public func addSnippet(trigger: String, replacement: String) {
         var next = rules
         next.snippets.insert(TextSnippetRule(trigger: trigger, replacement: replacement), at: 0)

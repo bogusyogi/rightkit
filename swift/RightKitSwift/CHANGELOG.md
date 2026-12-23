@@ -1,6 +1,7 @@
 # RightKitSwift changelog
 
 ## 0.13.1 - 2026-12-23
+- Moved from a host app (iOS), additive, written, not compiled: RightKitSpeech `ModelSetupActions.isLocked`; RightKitLLM `UserTextRulesController.canAddSnippet`; RightKitStore `PickedFileText.readDetached`; RightKitAppleCredentials `conflictCount` of `setSyncEnabled` outcomes.
 - **Breaking**, written, not compiled: RightKitIngestSync `IngestCredentialConfiguration` needs `keychainErrorMessage:`, the app's sentence for a Keychain status without a system text.
 - **Breaking**, not compiled: one app's views went back to that app. RightKitUI no longer has `RightKitEqualGapLayout` (`RightKitEqualGap.gap` keeps its rule), `RightKitHoverIconButton`, `RightKitHoverIconStyle`, `RightKitHoverTextButton` and `RightKitPressScaleButtonStyle`; RightKitDictationPill `RightKitPillLevelBars` keeps only its rules `height` and `centered`; RightKitLiveActivity `StaticWaveformGeometry` keeps `barWidth`.
 - Moved from a host app (iOS), additive, written, not compiled: RightKitLLM `TranscriptPolishRun.Selection.Cloud.keyed` (the cloud route over a user's stored key, including the unreadable-key failure; the host passes the error and the send call).

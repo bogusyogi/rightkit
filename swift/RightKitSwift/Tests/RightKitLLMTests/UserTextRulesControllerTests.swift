@@ -12,3 +12,9 @@ import Testing
     #expect(result == .proRequired(needed: UserTextRules.freeVocabularyCap + 1, currentCap: UserTextRules.freeVocabularyCap))
     #expect(controller.rules.vocabulary.isEmpty)
 }
+
+@MainActor @Test func aSnippetNeedsBothTexts() {
+    #expect(UserTextRulesController.canAddSnippet(trigger: "sig", replacement: "Regards"))
+    #expect(!UserTextRulesController.canAddSnippet(trigger: " \n", replacement: "Regards"))
+    #expect(!UserTextRulesController.canAddSnippet(trigger: "sig", replacement: " "))
+}

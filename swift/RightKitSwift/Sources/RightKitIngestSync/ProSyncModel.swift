@@ -20,7 +20,7 @@ public final class ProSyncModel: ObservableObject {
         let outcomes = store.setSyncEnabled(on, accounts: [.proBridge])
         if on {
             Task { await resolver.resolve() }
-            conflictCount = outcomes.values.filter { $0 == .conflict }.count
+            conflictCount = outcomes.conflictCount
         } else {
             conflictCount = 0
         }
