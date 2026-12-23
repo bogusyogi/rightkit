@@ -8,6 +8,38 @@ use rightkit_fs::FsError;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+/// A fresh folder under the system temp folder, removed when dropped. The crate has no dev-dependencies.
+mod tempfile {
+    use std::path::{Path, PathBuf};
+    use std::sync::atomic::{AtomicU32, Ordering};
+
+    pub struct TempDir(PathBuf);
+
+    impl TempDir {
+        pub fn path(&self) -> &Path {
+            &self.0
+        }
+    }
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    pub fn tempdir() -> std::io::Result<TempDir> {
+        static NEXT: AtomicU32 = AtomicU32::new(0);
+        let name = format!(
+            "rk-publish-dir-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        );
+        let dir = std::env::temp_dir().join(name);
+        std::fs::create_dir_all(&dir)?;
+        Ok(TempDir(dir))
+    }
+}
+
 fn staged(dir: &Path, name: &str, marker: &str) -> PathBuf {
     let path = dir.join(name);
     fs::create_dir_all(path.join("sub")).unwrap();
