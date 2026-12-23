@@ -2,6 +2,7 @@
 
 ## 0.3.9
 
+- Follows `rightkit-models` 0.7.10.
 - Fixed: `DictationController.onStop` while the model loads cancels that recording; the microphone opened once loading ended.
 - `dictation`: `DictationController` now owns the microphone permission gate, launch record requests, resume/stop rules and the self-ended capture stop, and ignores a second tap while the model loads; `ProcessDictationEngine` and `pcmCapture` are new. Not compiled or run yet.
 - New Kotlin: `autofill.LoginAutofillService`, `LoginAutofillAuthActivity` and `ConfirmSaveLoginActivity`; `unlock.VerifiedActivity` and `PromptFailure`; `provider.VaultEngine`, `PasskeyCeremony`, `RevealedLogin`, `CredentialEntryIds` and `PrivilegedAllowlist`; `NativeCall.linked`, `guarded` and `abiMatches`; `CallerPreparation.decideFromAnswers`; `AutofillRules.loginLabel`. `OperationThreads.background` and `foreground` are public.

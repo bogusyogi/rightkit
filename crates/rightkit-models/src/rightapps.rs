@@ -1257,6 +1257,7 @@ mod tests {
         assert_eq!(resolved.envelope().manifest.target.os, "any");
     }
 
+    #[cfg(target_os = "linux")]
     fn loopback_store(root: &Path, base: &str) -> Store {
         Store::new(root.join("models"), "coderight")
             .with_url_rewrite(base)

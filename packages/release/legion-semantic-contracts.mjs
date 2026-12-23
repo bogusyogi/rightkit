@@ -2,6 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "./background-process.mjs";
+import { readBytes as keptBytes } from "./run-files.mjs";
 
 const GIT_LOCATION = /^GIT_(?:DIR|WORK_TREE|INDEX_FILE|COMMON_DIR|PREFIX|OBJECT_DIRECTORY|ALTERNATE_OBJECT_DIRECTORIES|NAMESPACE)$/i;
 const gitEnv = () => Object.fromEntries(Object.entries(process.env).filter(([key]) => !GIT_LOCATION.test(key)));
@@ -10,7 +11,7 @@ function git(repo, args, { input } = {}) {
   return { ok: !r.error && r.status === 0, out: String(r.stdout ?? ""), err: r.error?.message ?? String(r.stderr ?? "").trim() };
 }
 
-const readBytes = (root, rel) => { try { return fs.readFileSync(path.join(root, rel)); } catch { return null; } };
+const readBytes = keptBytes;
 const isFile = (root, rel) => { try { return fs.statSync(path.join(root, rel)).isFile(); } catch { return false; } };
 export function decodeText(bytes) {
   if (bytes === null || bytes.includes(0)) return null;

@@ -2,8 +2,9 @@ import { spawnSync } from "./background-process.mjs";
 import fs from "node:fs";
 import path from "node:path";
 import { parseYaml } from "./workflow-yaml.mjs";
+import { readBytes as keptBytes } from "./run-files.mjs";
 
-const readText = (root, rel) => { try { return fs.readFileSync(path.join(root, rel), "utf8").replace(/^\uFEFF/, ""); } catch { return null; } };
+const readText = (root, rel) => keptBytes(root, rel)?.toString("utf8").replace(/^\uFEFF/, "") ?? null;
 const WORKFLOW = /^\.github\/workflows\/[^/]+\.ya?ml$/;
 const CHECKOUT = /^actions\/checkout@/;
 

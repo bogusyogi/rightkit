@@ -1,10 +1,11 @@
 import path from "node:path";
 import fs from "node:fs";
+import { readBytes as keptBytes } from "./run-files.mjs";
 
 const SKIPPED_TREE = /(^|\/)(node_modules|vendor|target)\//;
 const FIXTURE_TREE = /(^|\/)(fixtures?|__fixtures__|testdata|test-fixtures)\//;
 const scanned = (file) => !SKIPPED_TREE.test(file);
-const readText = (root, rel) => { try { return fs.readFileSync(path.join(root, rel), "utf8"); } catch { return null; } };
+const readText = (root, rel) => keptBytes(root, rel)?.toString("utf8") ?? null;
 const lineOf = (text, offset) => text.slice(0, offset).split("\n").length;
 const workflowFiles = (files) => files.filter((f) => /^\.github\/workflows\/[^/]+\.ya?ml$/.test(f)).sort();
 

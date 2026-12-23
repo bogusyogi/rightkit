@@ -66,12 +66,18 @@ pub fn enter<A: QaApp>() -> Launch {
         Some("--qa-restore") => settle::<A>(Settle::AfterTheGuard),
         Some("--qa-restore-now") => settle::<A>(Settle::RestoreNow),
         Some("--qa-keep-now") => settle::<A>(Settle::KeepNow),
+        Some("--qa-restart") => std::process::exit(session::ask_restart::<A>()),
         Some("--qa-guard-start") => guard(session::start_guard_outside_the_app_tree),
         Some("--qa-guard") => guard(session::guard::<A>),
         _ => {}
     }
-    if args == ["--qa-session"] {
-        return match session::begin::<A>() {
+    let session = match args.as_slice() {
+        [only] if only == "--qa-session" => Some(session::begin::<A>()),
+        [only] if only == "--qa-session-again" => Some(session::resume::<A>()),
+        _ => None,
+    };
+    if let Some(session) = session {
+        return match session {
             Ok(session) => Launch::Session(session),
             Err(reason) => refuse::<A>(&reason),
         };

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.7.10
+
+- `network::is_metered()`: whether the operating system calls the current connection metered (macOS and iOS expensive or Low Data Mode, Windows connection cost), so an automatic download can wait. `None` when offline or unknown. No existing item changed.
+
 ## 0.7.9
 
 - EmbeddingGemma 2 Q4 (`embedding_gemma_q4_spec`) can be downloaded: its six files have public addresses under the new `EMBEDDINGGEMMA2_Q4_BASE_URL`. Every app shares the one copy in the shared models root. `EMBEDDINGGEMMA2_Q4_INTENDED_ROUTE` was never served and goes in the next breaking release.

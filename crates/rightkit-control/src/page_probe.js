@@ -112,9 +112,22 @@
     return norm(el.getAttribute('title'));
   }
 
+  // The document the locators search: the page, or the one inside `request.frame`.
+  function root() {
+    if (request.frame === undefined || request.frame === null) return document;
+    var frame = document.querySelector(String(request.frame));
+    if (!frame) fail('frame_not_found', 'no frame matches the frame selector');
+    var inner = null;
+    try {
+      inner = frame.contentDocument;
+    } catch (e) {}
+    if (!inner) fail('frame_unreadable', 'the page cannot read the document inside this frame');
+    return inner;
+  }
+
   function byText(text) {
     var want = norm(text);
-    var all = document.querySelectorAll('body *');
+    var all = root().querySelectorAll('body *');
     var hits = [];
     for (var i = 0; i < all.length; i++) {
       var el = all[i];
@@ -139,14 +152,14 @@
     var kind = given[0];
     if (kind === 'selector') {
       if (typeof loc.selector !== 'string') fail('bad_locator', 'selector must be a string');
-      return Array.prototype.slice.call(document.querySelectorAll(loc.selector));
+      return Array.prototype.slice.call(root().querySelectorAll(loc.selector));
     }
     if (kind === 'role') {
       var spec = typeof loc.role === 'string' ? { role: loc.role } : loc.role;
       if (!spec || typeof spec.role !== 'string') fail('bad_locator', 'role takes {role, name?}');
       var want = spec.name === undefined || spec.name === null ? null : norm(spec.name);
       var out = [];
-      var all = document.querySelectorAll('*');
+      var all = root().querySelectorAll('*');
       for (var i = 0; i < all.length; i++) {
         if (roleOf(all[i]) !== spec.role) continue;
         if (want !== null && nameOf(all[i]) !== want) continue;
@@ -198,7 +211,7 @@
     return { checked: checked, disabled: disabled, value: value, open: open, focused: el === document.activeElement };
   }
 
-  var STYLE_PROPS = ['outline-style', 'outline-width', 'outline-color', 'color', 'background-color', 'box-shadow', 'opacity', 'visibility', 'display'];
+  var STYLE_PROPS = ['outline-style', 'outline-width', 'outline-color', 'color', 'background-color', 'box-shadow', 'opacity', 'visibility', 'display', 'font-size', 'line-height', 'transition-duration'];
 
   function stylesOf(el) {
     var want = Array.isArray(request.styles) ? request.styles : [];
@@ -265,7 +278,112 @@
       state: stateOf(el, secret)
     };
     if (Array.isArray(request.styles)) described.style = stylesOf(el);
+    if (el.tagName === 'IMG') {
+      described.image = { complete: el.complete, naturalWidth: el.naturalWidth, naturalHeight: el.naturalHeight };
+    }
+    var scroller = scrollerOf(el);
+    described.scroll = scroller
+      ? { top: scroller.scrollTop, left: scroller.scrollLeft, height: scroller.scrollHeight, clientHeight: scroller.clientHeight }
+      : null;
     return described;
+  }
+
+  // The nearest box that scrolls this element, itself included, else the page's own scroller.
+  function scrollerOf(el) {
+    for (var n = el; n; n = n.parentElement) {
+      var overflow = getComputedStyle(n).overflowY;
+      if ((overflow === 'auto' || overflow === 'scroll') && n.scrollHeight > n.clientHeight) return n;
+    }
+    return el.ownerDocument.scrollingElement;
+  }
+
+  // Where the caret is, counted in characters from the start of the located element.
+  function caret() {
+    var hosts = resolve(request.locator);
+    var s = root().getSelection();
+    var anchor = s && s.rangeCount ? s.anchorNode : null;
+    var host = null;
+    for (var i = 0; anchor && i < hosts.length && !host; i++) if (hosts[i].contains(anchor)) host = hosts[i];
+    var active = root().activeElement;
+    var out = { ok: true, count: hosts.length, inside: !!host, offset: null, collapsed: null, focused: false };
+    if (!host) return out;
+    var range = host.ownerDocument.createRange();
+    range.setStart(host, 0);
+    range.setEnd(anchor, s.anchorOffset);
+    out.offset = range.toString().length;
+    out.collapsed = s.isCollapsed;
+    out.focused = !!active && active !== host.ownerDocument.body && (host.contains(active) || active.contains(host));
+    return out;
+  }
+
+  // Uncaught errors since the first `errors` order, which starts the record.
+  function errors() {
+    var key = NS + 'Errors';
+    var started = !window[key];
+    if (started) {
+      var list = (window[key] = []);
+      var keep = function (kind, message) {
+        if (list.length < 100) list.push({ kind: kind, message: clip(message, 300) });
+      };
+      addEventListener('error', function (e) {
+        keep('error', e.message || '');
+      });
+      addEventListener('unhandledrejection', function (e) {
+        keep('unhandledrejection', (e.reason && e.reason.message) || e.reason);
+      });
+    }
+    return { ok: true, started: started, errors: window[key] };
+  }
+
+  // Does the page's own policy refuse code made at run time and a script from another address?
+  // Port 9 of this computer serves nothing, so an allowed script fails to load instead of running.
+  function scriptPolicy() {
+    var refused = function (run) {
+      try {
+        run();
+        return false;
+      } catch (e) {
+        return true;
+      }
+    };
+    var out = {
+      ok: true,
+      evalRefused: refused(function () {
+        return (0, eval)('1');
+      }),
+      functionRefused: refused(function () {
+        return new Function('return 1');
+      }),
+      remoteScript: { decided: false, loaded: false, failed: false, violations: [] }
+    };
+    var remote = out.remoteScript;
+    return new Promise(function (settle) {
+      var script = document.createElement('script');
+      var timer = 0;
+      function finish() {
+        clearTimeout(timer);
+        document.removeEventListener('securitypolicyviolation', violated);
+        script.remove();
+        settle(JSON.stringify(out));
+      }
+      function violated(e) {
+        if (String(e.blockedURI).indexOf('https://127.0.0.1:9') !== 0) return;
+        remote.violations.push(e.effectiveDirective || e.violatedDirective);
+        remote.decided = true;
+        setTimeout(finish, 200);
+      }
+      document.addEventListener('securitypolicyviolation', violated);
+      script.onload = function () {
+        remote.loaded = remote.decided = true;
+        finish();
+      };
+      script.onerror = function () {
+        remote.failed = true;
+      };
+      timer = setTimeout(finish, request.sliceMs || 15000);
+      script.src = 'https://127.0.0.1:9/rightkit-policy-probe.js';
+      document.head.appendChild(script);
+    });
   }
 
   function finishAnimations() {
@@ -410,6 +528,13 @@
       var els = resolve(request.locator);
       var shown = els.slice(0, request.all ? 200 : 1).map(describe);
       return JSON.stringify({ ok: true, count: els.length, matches: shown });
+    }
+    if (op === 'caret') return JSON.stringify(caret());
+    if (op === 'errors') return JSON.stringify(errors());
+    if (op === 'script_policy') return scriptPolicy();
+    if (op === 'storage_clear') {
+      window.localStorage.clear();
+      return JSON.stringify({ ok: true });
     }
     if (op === 'timing') return JSON.stringify(timing());
     if (op === 'storage') {
