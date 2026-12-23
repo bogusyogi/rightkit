@@ -2,6 +2,7 @@
 
 ## 0.4.11
 
+- `createUpdateFlow`: check, last known good result, manual download fallback, install and relaunch in one flow.
 - `createNativeAutoUpdateClient`: `checkOnce()` during a download or install answers the busy message and changes nothing. In earlier versions it dropped the running update: the download finished, but the install never started and nothing said so.
 
 ## 0.4.10

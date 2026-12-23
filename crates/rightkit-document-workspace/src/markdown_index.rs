@@ -1,7 +1,7 @@
 //! Markdown folder index: the Markdown files beside a document, with titles, for a link picker
 //! or completion provider. Hard caps: 1 000 files, 20 MiB total, 2 MiB per file, depth 8.
 
-use crate::WorkspaceError;
+use crate::{broker_error, PathGrants, WorkspaceError};
 use serde::Serialize;
 use std::path::Path;
 use walkdir::WalkDir;
@@ -98,6 +98,25 @@ pub fn index_markdown_folder(
     })
 }
 
+/// [`index_markdown_folder`] behind its two gates, in order: the user's explicit consent to
+/// enumerate the folder, checked before anything is read, then a live path grant for the document.
+pub fn index_consented_markdown_folder(
+    grants: &dyn PathGrants,
+    document_path: &str,
+    recursive: bool,
+    explicit_consent: bool,
+) -> Result<IndexedMarkdownFolderResult, WorkspaceError> {
+    if !explicit_consent {
+        return Err(WorkspaceError::BrokerDenied(
+            "folder index requires explicit user consent".to_string(),
+        ));
+    }
+    let document = grants
+        .require_existing_file(document_path)
+        .map_err(broker_error)?;
+    index_markdown_folder(Path::new(&document), recursive)
+}
+
 fn is_skipped_dir(path: &Path) -> bool {
     if !path.is_dir() {
         return false;
@@ -147,4 +166,87 @@ fn extract_title(path: &Path) -> Option<String> {
         }
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::Cell;
+    use std::path::PathBuf;
+
+    /// The path-grant seam: answers `require_existing_file` and counts the asks.
+    struct Grants {
+        granted: bool,
+        asked: Cell<u32>,
+    }
+
+    impl PathGrants for Grants {
+        fn require_existing_file(&self, path: &str) -> Result<String, String> {
+            self.asked.set(self.asked.get() + 1);
+            if self.granted {
+                Ok(path.to_string())
+            } else {
+                Err("document is not authorized".into())
+            }
+        }
+        fn normalize_existing_file(&self, _: &str) -> Result<PathBuf, String> {
+            unimplemented!()
+        }
+        fn path_to_string(&self, _: &Path) -> String {
+            unimplemented!()
+        }
+        fn require_granted_normalized(&self, _: &Path, _: &str) -> Result<(), String> {
+            unimplemented!()
+        }
+        fn require_write_target(&self, _: &str) -> Result<String, String> {
+            unimplemented!()
+        }
+        fn record_write_target(&self, _: &Path) -> Result<(), String> {
+            unimplemented!()
+        }
+        fn grant_existing_file_path(&self, _: &Path) -> Result<String, String> {
+            unimplemented!()
+        }
+        fn register_known_stored_path(&self, _: &str) -> Result<String, String> {
+            unimplemented!()
+        }
+        fn grant_stream_token(&self, _: &str) -> Result<String, String> {
+            unimplemented!()
+        }
+        fn revoke_path(&self, _: &str) -> Result<(), String> {
+            unimplemented!()
+        }
+    }
+
+    #[test]
+    fn indexes_only_with_consent_and_a_grant() {
+        let dir = tempfile::tempdir().unwrap();
+        let document = dir.path().join("note.md");
+        std::fs::write(&document, "# Note").unwrap();
+        let document = document.to_string_lossy().into_owned();
+        let mut grants = Grants {
+            granted: true,
+            asked: Cell::new(0),
+        };
+
+        assert_eq!(
+            index_consented_markdown_folder(&grants, &document, true, false).err(),
+            Some(WorkspaceError::BrokerDenied(
+                "folder index requires explicit user consent".into()
+            ))
+        );
+        assert_eq!(grants.asked.get(), 0);
+
+        let index = index_consented_markdown_folder(&grants, &document, true, true).unwrap();
+        assert_eq!(index.files.len(), 1);
+        assert_eq!(index.files[0].title.as_deref(), Some("Note"));
+
+        grants.granted = false;
+        assert_eq!(
+            index_consented_markdown_folder(&grants, &document, true, true).err(),
+            Some(WorkspaceError::BrokerDenied(
+                "document is not authorized".into()
+            ))
+        );
+    }
 }

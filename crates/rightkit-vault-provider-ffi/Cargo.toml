@@ -1,0 +1,46 @@
+[package]
+name = "rightkit-vault-provider-ffi"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.98.0"
+description = "The C ABI over rightkit-vault-provider for a native host's static library: open a vault file with a root key, list identities, fill, save and sign, with buffers Rust allocates and zeroes. The vault file and field names are the host's own."
+license = "MIT OR Apache-2.0"
+readme = "README.md"
+repository = "https://github.com/bogusyogi/rightkit"
+keywords = ["password-manager", "vault", "passkey", "autofill", "ffi"]
+categories = ["authentication", "external-ffi-bindings"]
+include = ["src/**", "include/**", "tests/**", "README.md", "CHANGELOG.md", "LICENSE-MIT", "LICENSE-APACHE"]
+
+[dependencies]
+rightkit-vault-provider = { version = "0.1.0", path = "../rightkit-vault-provider" }
+serde_json = "1"
+zeroize = "1.9"
+
+[dev-dependencies]
+rightkit-password-vault = { version = "0.3.1", path = "../rightkit-password-vault", features = ["root-key"] }
+
+[package.metadata.rightkit]
+continuous = false
+continuous_reason = "each exported call does one operation on the caller's thread and returns; an open vault handle only holds memory and the provider's process claim until rkvp_vault_close. No thread, task, timer or listener of its own."
+
+# A C ABI needs unsafe code (raw pointers in, a buffer handed out), so `unsafe_code` is not forbidden here as it is in the
+# provider. Instead an unexplained unsafe block, or a public unsafe function without a `# Safety` section, is an error.
+[lints.rust]
+unused_must_use = "deny"
+unsafe_op_in_unsafe_fn = "deny"
+
+[lints.clippy]
+allow_attributes = "deny"
+dbg_macro = "deny"
+disallowed_methods = "deny"
+expect_used = "deny"
+indexing_slicing = "deny"
+let_underscore_future = "deny"
+let_underscore_must_use = "deny"
+missing_safety_doc = "deny"
+panic = "deny"
+todo = "deny"
+undocumented_unsafe_blocks = "deny"
+unimplemented = "deny"
+unused_result_ok = "deny"
+unwrap_used = "deny"

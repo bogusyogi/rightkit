@@ -1,6 +1,6 @@
 {
   "name": "@rightkit/license",
-  "version": "0.3.6",
+  "version": "0.3.7",
   "packageManager": "pnpm@12.29.0",
   "description": "Native licence invoke client & safe display views for Right Suite apps.",
   "license": "MIT OR Apache-2.0",

@@ -29,6 +29,7 @@ let package = Package(
         .library(name: "RightKitAppleCredentials", targets: ["RightKitAppleCredentials"]),
         .library(name: "RightKitCredentialProvider", targets: ["RightKitCredentialProvider"]),
         .library(name: "RightKitVaultProvider", targets: ["RightKitVaultProvider"]),
+        .library(name: "RightKitVaultProviderFFI", targets: ["RightKitVaultProviderFFI"]),
         .library(name: "RightKitOverlay", targets: ["RightKitOverlay"]),
         .library(name: "RightKitActionChannel", targets: ["RightKitActionChannel"]),
         .library(name: "RightKitMenuBarHelper", targets: ["RightKitMenuBarHelper"]),
@@ -109,6 +110,10 @@ let package = Package(
         .target(name: "RightKitCredentialProvider", path: "swift/RightKitSwift/Sources/RightKitCredentialProvider"),
         // Credential-provider core for the Apple apps (see swift/RightKitSwift/Package.swift; keep the two in step).
         .target(name: "RightKitVaultProvider", dependencies: ["RightKitCredentials", "RightKitEngineClient"], path: "swift/RightKitSwift/Sources/RightKitVaultProvider", swiftSettings: [.swiftLanguageMode(.v5)]),
+        // The Swift side of crate rightkit-vault-provider-ffi. A host links that crate's static library; without it these
+        // symbols are unresolved, so this is a product of its own and no test target depends on it.
+        .target(name: "CRightKitVaultProviderFFI", path: "swift/RightKitSwift/Sources/CRightKitVaultProviderFFI"),
+        .target(name: "RightKitVaultProviderFFI", dependencies: ["CRightKitVaultProviderFFI", "RightKitVaultProvider"], path: "swift/RightKitSwift/Sources/RightKitVaultProviderFFI", swiftSettings: [.swiftLanguageMode(.v5)]),
         .testTarget(name: "RightKitVaultProviderTests", dependencies: ["RightKitVaultProvider"], path: "swift/RightKitSwift/Tests/RightKitVaultProviderTests", swiftSettings: [.swiftLanguageMode(.v5)]),
         .testTarget(name: "RightKitAppleCredentialsTests", dependencies: ["RightKitAppleCredentials"], path: "swift/RightKitSwift/Tests/RightKitAppleCredentialsTests"),
         .target(name: "RightKitOverlay", path: "swift/RightKitSwift/Sources/RightKitOverlay"),

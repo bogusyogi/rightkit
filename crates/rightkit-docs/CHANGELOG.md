@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.9
+
+- `format_groups` and `stream_extensions`: the document format families and the extensions read as a stream, moved from an app.
+
 ## 0.1.8
 
 - Added: TIFF and HEIC/HEIF are listed as image formats.

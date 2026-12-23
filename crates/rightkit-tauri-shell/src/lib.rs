@@ -325,6 +325,8 @@ pub struct ShellState {
     pub menu_rows: Mutex<Vec<(String, String)>>,
     pub tray: Option<tray::TrayRuntime>,
     pub on_menu: Option<MenuCallback>,
+    /// The app's drop policy (see [`ShellBuilder::file_drop`]).
+    pub(crate) file_drop: Option<open_paths::DropPolicy>,
     #[cfg(feature = "engine")]
     pub engine: Option<Arc<engine::EngineHost>>,
     pub hosted: Mutex<Option<rightkit_daemon::Hosted>>,
@@ -400,6 +402,7 @@ pub struct ShellBuilder {
     tray: Option<TraySpec>,
     watchdog: Option<WatchdogConfig>,
     on_menu: Option<MenuCallback>,
+    file_drop: Option<open_paths::DropPolicy>,
     on_second_instance: Option<SecondInstanceCallback>,
     #[cfg(feature = "viewer")]
     streams: Vec<(String, StreamPolicy)>,
@@ -475,6 +478,7 @@ impl Shell {
             tray: None,
             watchdog: Some(WatchdogConfig::default()),
             on_menu: None,
+            file_drop: None,
             on_second_instance: None,
             #[cfg(feature = "viewer")]
             streams: Vec::new(),
@@ -849,6 +853,12 @@ impl ShellBuilder {
     }
     pub fn on_menu(mut self, f: impl Fn(&AppHandle<Wry>, &str) + Send + Sync + 'static) -> Self {
         self.on_menu = Some(Arc::new(f));
+        self
+    }
+    /// Take files dropped on the main window under the app's own filter and event name instead of
+    /// the default [`EVENT_DROP`] delivery (see [`open_paths::DropPolicy`]).
+    pub fn file_drop(mut self, policy: open_paths::DropPolicy) -> Self {
+        self.file_drop = Some(policy);
         self
     }
     /// Serve broker-granted files over a ranged custom protocol: `<scheme>://localhost/<id>` with
@@ -1527,6 +1537,7 @@ fn setup(
         menu_rows: Mutex::new(Vec::new()),
         tray: tray_runtime,
         on_menu: cfg.on_menu.clone(),
+        file_drop: cfg.file_drop.clone(),
         #[cfg(feature = "engine")]
         engine: engine.clone(),
         hosted: Mutex::new(None),

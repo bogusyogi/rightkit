@@ -1,6 +1,10 @@
 # Changelog
 
 
+## 0.3.1
+
+- Feature `page`: `page::PageOcr`, page recognition as a host service.
+
 ## 0.3.0
 
 - Breaking for dependents: dependency requirements `rightkit-onnx` 0.2 -> 0.3. 0.2.4 was published before these requirements were raised; a semver-breaking dependency is a breaking change, so they ship as 0.3.0 instead of changing 0.2.4 in place (#1572). No source change in this crate since 0.2.4.

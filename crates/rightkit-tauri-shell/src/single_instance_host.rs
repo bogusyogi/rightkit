@@ -15,9 +15,23 @@ use std::sync::Mutex;
 /// must not forward to it. A live copy is the error `running_message`; launches that arrive while
 /// the guard is held are ignored.
 pub fn hold(identifier: &str, running_message: &str) -> Result<SingleInstanceGuard, String> {
-    match SingleInstance::claim_with_options(
+    hold_with_options(
         identifier,
         ClaimOptions::with_legacy(identifier).holding_legacy(),
+        running_message,
+    )
+}
+
+/// [`hold`] with the caller's [`ClaimOptions`], for an app whose older builds claimed under a
+/// different identifier (`ClaimOptions::with_legacy("com.example.older")`).
+pub fn hold_with_options(
+    identifier: &str,
+    options: ClaimOptions,
+    running_message: &str,
+) -> Result<SingleInstanceGuard, String> {
+    match SingleInstance::claim_with_options(
+        identifier,
+        options,
         InstanceMessage::from_process(),
         |_message| {},
     ) {
@@ -276,5 +290,20 @@ impl<T> ForwardedLaunch<T> {
             // overtaking this one or starting a competing drain at the setup boundary.
             deliver(&delivered.0, delivered.1);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_held_claim_refuses_a_second_holder_with_the_callers_message() {
+        let id = format!("rk-hold-{}", std::process::id());
+        let guard =
+            hold_with_options(&id, ClaimOptions::default(), "running").expect("first claim");
+        let second = hold_with_options(&id, ClaimOptions::default(), "running");
+        assert_eq!(second.err().as_deref(), Some("running"));
+        drop(guard);
     }
 }

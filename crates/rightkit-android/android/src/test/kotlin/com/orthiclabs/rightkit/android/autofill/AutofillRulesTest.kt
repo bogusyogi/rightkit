@@ -25,4 +25,10 @@ class AutofillRulesTest {
         assertEquals("example.com", AutofillRules.loginTitle("https://example.com", "com.example.app"))
         assertEquals("com.example.app", AutofillRules.loginTitle(null, "com.example.app"))
     }
+
+    @Test
+    fun aLoginIsNamedByItsTitleAndUsername() {
+        assertEquals("site (me)", AutofillRules.loginLabel("site", "me"))
+        assertEquals("site", AutofillRules.loginLabel("site", " "))
+    }
 }

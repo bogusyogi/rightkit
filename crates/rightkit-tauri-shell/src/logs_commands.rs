@@ -87,7 +87,8 @@ use std::fmt;
 use std::io;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use rightkit_logs::{
@@ -814,6 +815,122 @@ pub fn install(app: &AppHandle<Wry>, config: LogsConfig) -> io::Result<()> {
     Ok(())
 }
 
+/// The app's own native records, before and after the runtime exists, in one value the app keeps in
+/// a `static`.
+///
+/// Until [`NativeLog::install`] a record is appended synchronously to the file, under the
+/// diagnostics choice `persisted_enabled` answers; that is asked once, on first need, so an "off"
+/// choice survives a relaunch before any record is written. After it, records go through the managed
+/// [`LogsRuntime`] (same file, writer and gate as the renderer's). Unlike [`early`], the gate starts
+/// from what was persisted rather than off, and a failed early append is reported on stderr as
+/// `<stderr_prefix>early log not written (<error>)`. Records are stored as given, with no
+/// redaction: keep them to event names, levels and non-sensitive details.
+pub struct NativeLog {
+    log_path: fn() -> PathBuf,
+    max_file_bytes: u64,
+    persisted_enabled: fn() -> bool,
+    stderr_prefix: &'static str,
+    app: OnceLock<AppHandle<Wry>>,
+    gate: OnceLock<AtomicBool>,
+    early_store: OnceLock<JsonlStore>,
+}
+
+impl NativeLog {
+    /// `log_path` and `max_file_bytes` must be those of the [`LogsConfig`] later installed.
+    pub const fn new(
+        log_path: fn() -> PathBuf,
+        max_file_bytes: u64,
+        persisted_enabled: fn() -> bool,
+        stderr_prefix: &'static str,
+    ) -> Self {
+        Self {
+            log_path,
+            max_file_bytes,
+            persisted_enabled,
+            stderr_prefix,
+            app: OnceLock::new(),
+            gate: OnceLock::new(),
+            early_store: OnceLock::new(),
+        }
+    }
+
+    fn gate(&self) -> &AtomicBool {
+        self.gate
+            .get_or_init(|| AtomicBool::new((self.persisted_enabled)()))
+    }
+
+    fn runtime(&self) -> Option<tauri::State<'_, LogsRuntime>> {
+        self.app.get()?.try_state::<LogsRuntime>()
+    }
+
+    /// [`install`] the runtime with the gate as it stands and send later records through it. Call
+    /// once, in `setup`.
+    pub fn install(&self, app: &AppHandle<Wry>, config: LogsConfig) -> Result<(), String> {
+        install(app, config).map_err(|error| error.to_string())?;
+        if let Some(runtime) = app.try_state::<LogsRuntime>() {
+            runtime.set_recording(self.gate().load(Ordering::Relaxed));
+        }
+        if self.app.set(app.clone()).is_err() {
+            return Err("logs are already installed".to_string());
+        }
+        Ok(())
+    }
+
+    /// The diagnostics switch, for both the early path and the runtime.
+    pub fn set_enabled(&self, enabled: bool) {
+        self.gate().store(enabled, Ordering::Relaxed);
+        if let Some(runtime) = self.runtime() {
+            runtime.set_recording(enabled);
+        }
+    }
+
+    /// Store one record; nothing while the switch is off.
+    pub fn append(&self, event: EventRecord) {
+        if let Some(runtime) = self.runtime() {
+            let is_error = event.level == Level::Error;
+            if runtime.writer().append(event) && is_error {
+                // Error records come from startup failures and panic hooks that may abort the
+                // process next; wait briefly so they reach the file.
+                runtime.flush(ORDER_FLUSH_TIMEOUT);
+            }
+            return;
+        }
+        if self.gate().load(Ordering::Relaxed) {
+            let store = self
+                .early_store
+                .get_or_init(|| JsonlStore::new((self.log_path)(), self.max_file_bytes));
+            if let Err(error) = store.append(&event) {
+                eprintln!("{}early log not written ({error})", self.stderr_prefix);
+            }
+        }
+    }
+
+    pub fn record(&self, event: impl Into<String>, level: Level) {
+        self.append(EventRecord::new(now_ms(), level, event));
+    }
+
+    /// Record an event with a free-form `detail` field (an error text, a panic location).
+    pub fn record_detail(&self, event: impl Into<String>, level: Level, detail: impl Into<String>) {
+        self.append(
+            EventRecord::new(now_ms(), level, event)
+                .with_field("detail", Value::String(detail.into())),
+        );
+    }
+
+    /// Record, as a warning, a step whose failure changes nothing for the caller.
+    pub fn note_failure<T, E: fmt::Display>(&self, event: &str, result: Result<T, E>) {
+        if let Err(error) = result {
+            self.record_detail(event, Level::Warn, error.to_string());
+        }
+    }
+}
+
+fn now_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
+}
+
 /// A process-global appender for records written before the runtime exists: the panic hook and
 /// startup errors, which have no `AppHandle` to reach a [`LogsRuntime`] through.
 ///
@@ -976,4 +1093,57 @@ pub async fn rightkit_logs_reveal(
     authorize(&webview, "reveal")?;
     runtime_of(&app)?;
     blocking(move || app.state::<LogsRuntime>().reveal_named(&name)).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::AtomicUsize;
+    use std::sync::LazyLock;
+
+    #[test]
+    fn early_records_follow_the_persisted_choice_asked_once() {
+        static DIR: LazyLock<tempfile::TempDir> =
+            LazyLock::new(|| tempfile::tempdir().expect("folder"));
+        static ASKED: AtomicUsize = AtomicUsize::new(0);
+        fn path() -> PathBuf {
+            DIR.path().join("events.jsonl")
+        }
+        fn off() -> bool {
+            ASKED.fetch_add(1, Ordering::SeqCst);
+            false
+        }
+        let log = NativeLog::new(path, 1024 * 1024, off, "test: ");
+        assert_eq!(ASKED.load(Ordering::SeqCst), 0);
+        log.record("muted", Level::Error);
+        assert!(!path().exists());
+        log.set_enabled(true);
+        log.record_detail("heard", Level::Error, "why");
+        log.note_failure("fine", Ok::<(), &str>(()));
+        log.note_failure("step_failed", Err::<(), _>("broke"));
+        let text = std::fs::read_to_string(path()).expect("log");
+        assert!(!text.contains("muted") && !text.contains("fine"));
+        assert!(text.contains("heard") && text.contains("why"));
+        assert!(text.contains("step_failed") && text.contains("broke"));
+        assert_eq!(ASKED.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn a_persisted_on_choice_records_before_setup() {
+        static DIR: LazyLock<tempfile::TempDir> =
+            LazyLock::new(|| tempfile::tempdir().expect("folder"));
+        fn path() -> PathBuf {
+            DIR.path().join("events.jsonl")
+        }
+        let log = NativeLog::new(path, 0, || true, "test: ");
+        log.record("boot", Level::Info);
+        assert!(std::fs::read_to_string(path())
+            .expect("log")
+            .contains("boot"));
+        log.set_enabled(false);
+        log.record("after", Level::Info);
+        assert!(!std::fs::read_to_string(path())
+            .expect("log")
+            .contains("after"));
+    }
 }

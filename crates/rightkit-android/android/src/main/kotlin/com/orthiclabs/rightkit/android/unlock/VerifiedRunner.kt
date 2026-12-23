@@ -10,7 +10,7 @@ public class OperationThreads(
     private val gone: () -> Boolean,
 ) {
     /** Runs [block] on the worker. When the worker has shut down, [onRejected] runs instead so a secret is still wiped. */
-    internal fun background(onRejected: () -> Unit, block: () -> Unit) {
+    public fun background(onRejected: () -> Unit = {}, block: () -> Unit) {
         try {
             worker.execute(block)
         } catch (e: RejectedExecutionException) {
@@ -20,7 +20,7 @@ public class OperationThreads(
     }
 
     /** Runs [block] on the main thread, or [onSkipped] when the activity is finishing, so a secret is still wiped. */
-    internal fun foreground(onSkipped: () -> Unit = {}, block: () -> Unit) {
+    public fun foreground(onSkipped: () -> Unit = {}, block: () -> Unit) {
         onMain {
             if (gone()) onSkipped() else block()
         }

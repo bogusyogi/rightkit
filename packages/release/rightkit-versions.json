@@ -24,11 +24,11 @@
     "@rightkit/ax": "0.3.2",
     "@rightkit/blender-worker": "0.1.1",
     "@rightkit/ci": "0.5.4",
-    "@rightkit/config": "0.1.1",
+    "@rightkit/config": "0.1.2",
     "@rightkit/doc-render": "0.2.2",
     "@rightkit/document-core": "0.3.7",
-    "@rightkit/document-workspace": "0.3.26",
-    "@rightkit/docx-editor": "0.2.2",
+    "@rightkit/document-workspace": "0.3.27",
+    "@rightkit/docx-editor": "0.2.3",
     "@rightkit/hooks": "0.1.2",
     "@rightkit/html-editor": "0.3.6",
     "@rightkit/i18n": "0.2.1",
@@ -36,7 +36,7 @@
     "@rightkit/legal": "0.6.5",
     "@rightkit/legal-ui": "0.4.2",
     "@rightkit/library-ui": "0.2.6",
-    "@rightkit/license": "0.3.6",
+    "@rightkit/license": "0.3.7",
     "@rightkit/lint": "0.2.3",
     "@rightkit/logs": "0.1.9",
     "@rightkit/mail-ui": "0.4.6",
@@ -45,26 +45,26 @@
     "@rightkit/media-ui": "0.3.13",
     "@rightkit/onboarding": "0.6.16",
     "@rightkit/outdated": "0.3.1",
-    "@rightkit/pdf-ui": "0.3.2",
+    "@rightkit/pdf-ui": "0.3.3",
     "@rightkit/platform-ui": "0.4.7",
-    "@rightkit/qa": "0.7.0",
+    "@rightkit/qa": "0.7.1",
     "@rightkit/qa-chrome": "0.2.0",
     "@rightkit/react-shell": "0.9.3",
     "@rightkit/release": "0.6.120-rc.36",
     "@rightkit/send-ui": "0.1.0",
-    "@rightkit/settings-ui": "0.8.2",
+    "@rightkit/settings-ui": "0.8.3",
     "@rightkit/social-ui": "0.2.1",
     "@rightkit/system-ui": "0.2.2",
     "@rightkit/tauri": "0.4.8",
     "@rightkit/tauri-shell": "0.1.5",
     "@rightkit/terminal-ui": "0.1.0",
-    "@rightkit/theme": "0.3.5",
+    "@rightkit/theme": "0.3.6",
     "@rightkit/vault-extension-core": "0.3.0",
     "@rightkit/vault-ui": "0.2.0",
     "@rightkit/vault-web": "0.3.0",
     "@rightkit/video-ui": "0.2.2",
-    "@rightkit/waitlist-worker": "0.1.1",
-    "@rightkit/workspace-ui": "0.4.0"
+    "@rightkit/waitlist-worker": "0.1.2",
+    "@rightkit/workspace-ui": "0.4.1"
   },
   "legacyNpm": {
     "@rightkit/agent-ui-approvals": [
@@ -172,12 +172,14 @@
       "0.3.22",
       "0.3.23",
       "0.3.24",
-      "0.3.25"
+      "0.3.25",
+      "0.3.26"
     ],
     "@rightkit/docx-editor": [
       "0.1.2",
       "0.2.0",
-      "0.2.1"
+      "0.2.1",
+      "0.2.2"
     ],
     "@rightkit/git": [
       "0.2.1",
@@ -270,7 +272,8 @@
       "0.2.0",
       "0.2.1",
       "0.3.0",
-      "0.3.3"
+      "0.3.3",
+      "0.3.6"
     ],
     "@rightkit/lint": [
       "0.1.0",
@@ -368,7 +371,8 @@
       "0.1.6",
       "0.1.8",
       "0.2.0",
-      "0.3.1"
+      "0.3.1",
+      "0.3.2"
     ],
     "@rightkit/platform-ui": [
       "0.1.1",
@@ -413,7 +417,8 @@
       "0.5.0",
       "0.5.1",
       "0.5.2",
-      "0.6.1"
+      "0.6.1",
+      "0.7.0"
     ],
     "@rightkit/qa-chrome": [
       "0.1.0",
@@ -645,7 +650,8 @@
       "0.7.6",
       "0.7.8",
       "0.8.0",
-      "0.8.1"
+      "0.8.1",
+      "0.8.2"
     ],
     "@rightkit/shell": [
       "0.1.0"
@@ -680,30 +686,36 @@
       "0.2.4",
       "0.3.0",
       "0.3.1",
-      "0.3.4"
+      "0.3.4",
+      "0.3.5"
     ],
     "@rightkit/updates": [
       "0.2.4"
-    ],
-    "@rightkit/video-ui": [
-      "0.2.1"
-    ],
-    "@rightkit/waitlist-worker": [
-      "0.1.0"
-    ],
-    "@rightkit/workspace-ui": [
-      "0.2.1",
-      "0.3.0"
     ],
     "@rightkit/vault-extension-core": [
       "0.1.0",
       "0.2.0"
     ],
+    "@rightkit/vault-ui": [
+      "0.1.1"
+    ],
     "@rightkit/vault-web": [
       "0.1.0",
       "0.2.0"
     ],
-    "@rightkit/vault-ui": [
+    "@rightkit/video-ui": [
+      "0.2.1"
+    ],
+    "@rightkit/waitlist-worker": [
+      "0.1.0",
+      "0.1.1"
+    ],
+    "@rightkit/workspace-ui": [
+      "0.2.1",
+      "0.3.0",
+      "0.4.0"
+    ],
+    "@rightkit/config": [
       "0.1.1"
     ]
   },
@@ -761,7 +773,7 @@
     "rightkit-agent-task-contract": "0.1.5",
     "rightkit-agent-task-journal": "0.1.3",
     "rightkit-agent-telemetry": "0.1.1",
-    "rightkit-agent-tools": "0.4.10",
+    "rightkit-agent-tools": "0.4.11",
     "rightkit-agent-transcript": "0.1.4",
     "rightkit-agents": "0.4.0",
     "rightkit-ai-accounts": "0.1.6",
@@ -784,6 +796,7 @@
     "rightkit-bench": "0.2.1",
     "rightkit-bot-messaging": "0.4.0",
     "rightkit-browser": "0.3.16",
+    "rightkit-build-script": "0.1.0",
     "rightkit-cache": "0.2.5",
     "rightkit-captions": "0.1.1",
     "rightkit-catalog": "0.1.0",
@@ -838,9 +851,9 @@
     "rightkit-dictation-telemetry": "0.2.6",
     "rightkit-dictation-text-pipeline": "0.2.9",
     "rightkit-disk-cleanup": "0.2.6",
-    "rightkit-docs": "0.1.8",
+    "rightkit-docs": "0.1.9",
     "rightkit-doctor": "0.2.0",
-    "rightkit-document-workspace": "0.3.3",
+    "rightkit-document-workspace": "0.3.4",
     "rightkit-email-alias": "0.1.0",
     "rightkit-embed": "0.7.2",
     "rightkit-engine-host": "0.2.2",
@@ -866,9 +879,9 @@
     "rightkit-hotkeys": "0.1.9",
     "rightkit-http": "0.4.2",
     "rightkit-i18n": "0.1.0",
-    "rightkit-identity": "0.1.3",
+    "rightkit-identity": "0.1.4",
     "rightkit-instance": "0.2.0",
-    "rightkit-job-queue": "0.6.4",
+    "rightkit-job-queue": "0.6.5",
     "rightkit-launcher": "0.2.2",
     "rightkit-launcher-win": "0.2.1",
     "rightkit-library": "0.3.1",
@@ -901,15 +914,15 @@
     "rightkit-notifications": "0.1.2",
     "rightkit-now-playing": "0.1.0",
     "rightkit-oauth": "0.11.2",
-    "rightkit-ocr": "0.3.0",
-    "rightkit-onnx": "0.3.3",
+    "rightkit-ocr": "0.3.1",
+    "rightkit-onnx": "0.3.4",
     "rightkit-overlay": "0.2.5",
     "rightkit-overlay-win": "0.1.8",
     "rightkit-owner-approvals": "0.1.5",
     "rightkit-ownership": "0.4.8",
     "rightkit-passkeys": "0.2.4",
     "rightkit-password-vault": "0.3.4",
-    "rightkit-pdf": "0.3.9",
+    "rightkit-pdf": "0.3.10",
     "rightkit-pipeline": "0.2.0",
     "rightkit-platform-rules": "0.1.1",
     "rightkit-playback": "0.3.2",
@@ -921,7 +934,7 @@
     "rightkit-prompt-recipes": "0.2.2",
     "rightkit-pty": "0.1.3",
     "rightkit-qa": "0.10.31",
-    "rightkit-qa-host": "0.1.0",
+    "rightkit-qa-host": "0.1.1",
     "rightkit-record": "0.4.1",
     "rightkit-reframe": "0.2.1",
     "rightkit-remote-compute": "0.2.2",
@@ -970,6 +983,7 @@
     "rightkit-vault-mcp": "0.1.1",
     "rightkit-vault-native-host": "0.1.6",
     "rightkit-vault-provider": "0.1.0",
+    "rightkit-vault-provider-ffi": "0.1.0",
     "rightkit-vault-ssh": "0.2.0",
     "rightkit-vault-sync": "0.1.7",
     "rightkit-vault-wasm": "0.2.0",
@@ -1487,7 +1501,8 @@
       "0.4.6",
       "0.4.7",
       "0.4.8",
-      "0.4.9"
+      "0.4.9",
+      "0.4.10"
     ],
     "rightkit-agent-transcript": [
       "0.1.3"
@@ -1970,14 +1985,16 @@
       "0.1.1",
       "0.1.2",
       "0.1.6",
-      "0.1.7"
+      "0.1.7",
+      "0.1.8"
     ],
     "rightkit-document-workspace": [
       "0.2.0",
       "0.2.1",
       "0.3.0",
       "0.3.1",
-      "0.3.2"
+      "0.3.2",
+      "0.3.3"
     ],
     "rightkit-embed": [
       "0.2.1",
@@ -2106,7 +2123,8 @@
     ],
     "rightkit-identity": [
       "0.1.0",
-      "0.1.2"
+      "0.1.2",
+      "0.1.3"
     ],
     "rightkit-job-queue": [
       "0.3.0",
@@ -2118,7 +2136,8 @@
       "0.6.0",
       "0.6.1",
       "0.6.2",
-      "0.6.3"
+      "0.6.3",
+      "0.6.4"
     ],
     "rightkit-jobs": [
       "0.2.1",
@@ -2321,13 +2340,15 @@
       "0.1.2",
       "0.2.1",
       "0.2.2",
-      "0.2.3"
+      "0.2.3",
+      "0.3.0"
     ],
     "rightkit-onnx": [
       "0.2.3",
       "0.2.6",
       "0.2.7",
-      "0.3.2"
+      "0.3.2",
+      "0.3.3"
     ],
     "rightkit-ort": [
       "0.1.4",
@@ -2388,7 +2409,8 @@
       "0.3.5",
       "0.3.6",
       "0.3.7",
-      "0.3.8"
+      "0.3.8",
+      "0.3.9"
     ],
     "rightkit-platform-rules": [
       "0.1.0"
@@ -2477,6 +2499,9 @@
       "0.5.0",
       "0.6.0",
       "0.7.0"
+    ],
+    "rightkit-qa-host": [
+      "0.1.0"
     ],
     "rightkit-qts": [
       "0.2.0",
@@ -2763,6 +2788,9 @@
       "0.1.1",
       "0.2.0"
     ],
+    "rightkit-vault-mcp": [
+      "0.1.0"
+    ],
     "rightkit-vault-native-host": [
       "0.1.0",
       "0.1.1",
@@ -2788,6 +2816,9 @@
       "0.1.3",
       "0.1.6"
     ],
+    "rightkit-vault-workload": [
+      "0.1.0"
+    ],
     "rightkit-video-project": [
       "0.1.3"
     ],
@@ -2812,12 +2843,6 @@
       "0.1.0",
       "0.2.0",
       "0.2.3"
-    ],
-    "rightkit-vault-mcp": [
-      "0.1.0"
-    ],
-    "rightkit-vault-workload": [
-      "0.1.0"
     ]
   }
 }

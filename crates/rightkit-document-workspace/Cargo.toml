@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-document-workspace"
-version = "0.3.3"
+version = "0.3.4"
 edition = "2021"
 rust-version = "1.98.0"
 description = "Document workspace store: recent files, pinned files and folders, per-document view state and tab session in one SQLite file, with corruption quarantine and path purge."
@@ -13,24 +13,41 @@ include = ["src/**", "data/**", "README.md", "CHANGELOG.md", "LICENSE-MIT", "LIC
 name = "rightkit_document_workspace"
 path = "src/lib.rs"
 
+[features]
+default = []
+# `remote_images` module: consented fetch of a document's remote images. Brings an async HTTP
+# client and image header decoding.
+remote-images = ["dep:rightkit-http", "dep:image", "dep:tokio", "dep:url"]
+# `docs-backend`: `DocsBackend`, the `DocumentBackend` over `rightkit_docs::files`.
+docs-backend = ["dep:rightkit-docs"]
+
 [dependencies]
+dirs = "7.0.0"
+rightkit-docs = { version = "0.1.8", path = "../rightkit-docs", features = ["files"], optional = true }
+rightkit-file-watch = { version = "0.4.4", default-features = false, path = "../rightkit-file-watch" }
+rightkit-roots = { version = "0.3.4", path = "../rightkit-roots" }
 serde = { version = "1", features = ["derive"] }
 walkdir = { version = "2.5.0" }
 regex = { version = "1.13.1" }
 rightkit-db = { version = "0.5.3", features = ["bundled", "statement-cache"], path = "../rightkit-db" }
-rightkit-fs = { version = "0.5.0", default-features = false, features = ["fs", "digest"], path = "../rightkit-fs" }
+rightkit-fs = { version = "0.5.0", default-features = false, features = ["fs", "digest", "app-dirs"], path = "../rightkit-fs" }
 rightkit-app-settings = { version = "0.4.0", path = "../rightkit-app-settings" }
 rightkit-child-process = { version = "0.5.7", path = "../rightkit-child-process" }
 rightkit-crypto = { version = "0.1.0", path = "../rightkit-crypto" }
 serde_json = "1.0.154"
 base64 = "0.23"
 getrandom = "0.4"
-
-[target.'cfg(any(target_os = "macos", target_os = "windows"))'.dependencies]
-dirs = "7.0.0"
+rightkit-http = { version = "0.4.2", path = "../rightkit-http", default-features = false, features = ["async"], optional = true }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"], optional = true }
+tokio = { version = "1", default-features = false, features = ["sync"], optional = true }
+url = { version = "2", optional = true }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 libc = "0.2"
 
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_Graphics_Imaging", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_UI_Shell"] }
+
+[dev-dependencies]
+tempfile = "3"
+tokio = { version = "1", default-features = false, features = ["rt", "macros"] }

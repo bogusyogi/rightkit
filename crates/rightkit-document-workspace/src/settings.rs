@@ -204,6 +204,69 @@ impl SettingsStore {
             committed: None,
         })
     }
+
+    /// The stored settings object. `Ok(None)` when nothing is stored or the stored value is not a
+    /// JSON object (nothing to import); `Err` when the document could not be read (a lock or I/O
+    /// error), which must not be mistaken for "nothing to import".
+    pub fn stored_object(&self) -> Result<Option<Map<String, Value>>, String> {
+        let got = self
+            .get(SETTINGS_KEY, None)
+            .map_err(|error| error.to_string())?;
+        Ok(match got {
+            Value::String(raw) => parse_object(&raw),
+            _ => None,
+        })
+    }
+
+    /// Read a value of the explorer record. The settings key is refused, for a host whose settings
+    /// document is served by another command set and must not be reached through this one.
+    pub fn explorer_get(&self, key: &str) -> Result<Value, WorkspaceError> {
+        refuse_settings_key(key)?;
+        self.get(key, None)
+    }
+
+    /// Write a value of the explorer record, refusing the settings key like [`Self::explorer_get`].
+    pub fn explorer_set(&self, key: &str, value: &str) -> Result<Value, WorkspaceError> {
+        refuse_settings_key(key)?;
+        Ok(self.set(key, value, None, None)?.answer)
+    }
+}
+
+fn refuse_settings_key(key: &str) -> Result<(), WorkspaceError> {
+    if key == SETTINGS_KEY {
+        return Err(WorkspaceError::Other(
+            "the settings document is served by the rightkit_settings commands".into(),
+        ));
+    }
+    Ok(())
+}
+
+/// Write an older settings object into `document` as its top-level keys, only when `document`
+/// holds nothing yet. Atomic with that check (`Document::import_if_missing` runs inside the write
+/// lock), so the import happens once and a document that exists is never overwritten. Reads the
+/// document back and fails unless it equals what was imported. `None` or an empty object imports
+/// nothing and writes nothing. Returns whether a document was written.
+pub fn import_missing_document(
+    document: &Document,
+    version: u32,
+    legacy: Option<Map<String, Value>>,
+) -> Result<bool, String> {
+    let Some(legacy) = legacy.filter(|fields| !fields.is_empty()) else {
+        return Ok(false);
+    };
+    let expected = Value::Object(legacy.clone());
+    let wrote = document
+        .import_if_missing(version, || Ok(Some(Value::Object(legacy))))
+        .map_err(|e| format!("importing the older settings failed: {e}"))?;
+    if wrote {
+        let stored = document
+            .get()
+            .map_err(|e| format!("reading the imported settings back failed: {e}"))?;
+        if stored.map(|state| state.value) != Some(expected) {
+            return Err("the imported settings did not read back equal".into());
+        }
+    }
+    Ok(wrote)
 }
 
 fn diagnostics_of(document: &Document) -> bool {
@@ -223,5 +286,55 @@ fn settings_error(error: SettingsError) -> WorkspaceError {
             "settings revision conflict: expected {expected}, found {actual}"
         )),
         other => WorkspaceError::Other(format!("settings store: {other}")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn store() -> (tempfile::TempDir, SettingsStore) {
+        let dir = tempfile::tempdir().unwrap();
+        let store = SettingsStore::in_app_folder(dir.path().to_path_buf(), "app");
+        (dir, store)
+    }
+
+    #[test]
+    fn the_explorer_record_round_trips_and_refuses_the_settings_key() {
+        let (_tmp, store) = store();
+        assert_eq!(store.explorer_get("tree").unwrap(), Value::Null);
+        assert_eq!(store.explorer_set("tree", "open").unwrap(), Value::Null);
+        assert_eq!(store.explorer_get("tree").unwrap(), json!("open"));
+        assert!(store.explorer_get(SETTINGS_KEY).is_err());
+        assert!(store.explorer_set(SETTINGS_KEY, "{}").is_err());
+        assert_eq!(store.stored_object().unwrap(), None);
+    }
+
+    #[test]
+    fn a_stored_object_is_read_and_an_unreadable_document_is_an_error() {
+        let (tmp, first) = store();
+        first.set(SETTINGS_KEY, r#"{"a":1}"#, None, None).unwrap();
+        assert_eq!(
+            first.stored_object().unwrap().unwrap().get("a"),
+            Some(&json!(1))
+        );
+        std::fs::remove_file(tmp.path().join("settings.json")).unwrap();
+        std::fs::create_dir(tmp.path().join("settings.json")).unwrap();
+        let second = SettingsStore::in_app_folder(tmp.path().to_path_buf(), "app");
+        assert!(second.stored_object().is_err());
+    }
+
+    #[test]
+    fn an_import_writes_once_and_never_overwrites() {
+        let dir = tempfile::tempdir().unwrap();
+        let document = Document::open_path(dir.path().join("d.json"), "app").unwrap();
+        assert!(!import_missing_document(&document, 1, None).unwrap());
+        assert!(!import_missing_document(&document, 1, Some(Map::new())).unwrap());
+        assert!(document.get().unwrap().is_none());
+        let first = Map::from_iter([("a".to_string(), json!(1))]);
+        let second = Map::from_iter([("a".to_string(), json!(2))]);
+        assert!(import_missing_document(&document, 1, Some(first)).unwrap());
+        assert!(!import_missing_document(&document, 1, Some(second)).unwrap());
+        assert_eq!(document.get().unwrap().unwrap().value, json!({ "a": 1 }));
     }
 }

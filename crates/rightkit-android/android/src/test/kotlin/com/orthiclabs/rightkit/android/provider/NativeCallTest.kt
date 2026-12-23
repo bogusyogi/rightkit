@@ -25,4 +25,19 @@ class NativeCallTest {
         assertNull(answer.text("none"))
         assertNull(answer.text("absent"))
     }
+
+    @Test
+    fun aMissingLibraryIsARefusal() {
+        val answer = NativeCall.guarded { throw UnsatisfiedLinkError("missing") }
+        assertFalse(answer.ok)
+        assertEquals("native_failure", answer.error)
+        assertNull(NativeCall.linked<ByteArray> { throw UnsatisfiedLinkError("missing") })
+    }
+
+    @Test
+    fun onlyTheExpectedAbiOfAPresentLibraryMatches() {
+        assertTrue(NativeCall.abiMatches(2) { 2 })
+        assertFalse(NativeCall.abiMatches(2) { 1 })
+        assertFalse(NativeCall.abiMatches(2) { throw UnsatisfiedLinkError("missing") })
+    }
 }
