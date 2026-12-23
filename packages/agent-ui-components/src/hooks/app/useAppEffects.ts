@@ -3,6 +3,7 @@ import { invoke } from "@rightkit/agent-ui-core/host/tauriHost";
 import { useDismiss } from "@rightkit/platform-ui/headless";
 import { useEffect } from "react";
 import { registerShortcut } from "@rightkit/agent-ui-core/lib/shortcuts/dispatcher";
+import { useEscapeOwner } from "@rightkit/react-shell/react";
 import {
   getGitBranches,
   getSystemUsername,
@@ -39,7 +40,7 @@ export function useAppEffects(params: {
   config: DaemonConfig | null;
   health: HealthResponse | null;
   pane: Pane;
-  settingsTab: SettingsTab;
+  settingsTab: SettingsTab | (string & {});
   workspaceRoot: string;
   selectedSessionId: string | null;
   messagesLength: number;
@@ -48,11 +49,11 @@ export function useAppEffects(params: {
   recipeDeeplinkQueue: React.MutableRefObject<string[]>;
   recipeDeeplinkProcessing: React.MutableRefObject<boolean>;
   setRecipeDeeplinkSignal: React.Dispatch<React.SetStateAction<number>>;
-  setPane: (pane: Pane) => void;
-  setRuntimeTab: (tab: RuntimeTab) => void;
+  setPane: (pane: Extract<Pane, "runtime">) => void;
+  setRuntimeTab: (tab: Extract<RuntimeTab, "recipes">) => void;
   loadSettings: () => Promise<void>;
   loadPlugins: () => Promise<void>;
-  loadPluginMarketplace: () => Promise<void>;
+  loadPluginMarketplace?: () => Promise<void>;
   loadMcp: () => Promise<void>;
   loadAllPermissions: () => Promise<void>;
   loadLsp: () => Promise<void>;
@@ -74,7 +75,9 @@ export function useAppEffects(params: {
   setSystemUser: (value: string | null) => void;
   setGitInfo: (value: { current: string; branches: string[] } | null) => void;
   resetSubAgents: () => void;
-  clearQueuedMessages: () => void;
+  clearQueuedMessages?: () => void;
+  /** The host's permissions store, when it keeps its own. Default: this package's store. */
+  permissions?: Pick<ReturnType<typeof usePermissionsStore.getState>, "loadWorkspaceTrust" | "resetWorkspaceTrust">;
   resetGoal: () => void;
   setPermissionModeState: (value: PermissionMode) => void;
   setSessionCostUsd: (value: number) => void;
@@ -139,6 +142,7 @@ export function useAppEffects(params: {
     setGitInfo,
     resetSubAgents,
     clearQueuedMessages,
+    permissions,
     resetGoal,
     setPermissionModeState,
     setSessionCostUsd,
@@ -227,6 +231,11 @@ export function useAppEffects(params: {
 
   useEffect(() => {
     if (!config || !health) return;
+    void loadTasks();
+  }, [config, health, loadTasks]);
+
+  useEffect(() => {
+    if (!config || !health) return;
     if (pane === "tasks") void loadTasks();
     if (pane === "terminal") void loadTerminalProcesses();
     if (pane === "runtime") void loadRuntime();
@@ -239,7 +248,7 @@ export function useAppEffects(params: {
     void loadSettings();
     if (settingsTab === "plugins") {
       void loadPlugins();
-      void loadPluginMarketplace();
+      void loadPluginMarketplace?.();
     }
     if (settingsTab === "mcp") void loadMcp();
     if (settingsTab === "lsp") void loadLsp();
@@ -301,9 +310,9 @@ export function useAppEffects(params: {
   useEffect(() => {
     if (config && health && workspaceRoot.trim()) {
       void loadSettings();
-      void usePermissionsStore.getState().loadWorkspaceTrust(config, workspaceRoot, setStatus);
+      void (permissions ?? usePermissionsStore.getState()).loadWorkspaceTrust(config, workspaceRoot, setStatus);
     } else {
-      usePermissionsStore.getState().resetWorkspaceTrust();
+      (permissions ?? usePermissionsStore.getState()).resetWorkspaceTrust();
     }
   }, [config?.url, health?.ok, loadSettings, setStatus, workspaceRoot, config, health]);
 
@@ -336,7 +345,7 @@ export function useAppEffects(params: {
     setCacheReadTokens(0);
     setUsageCacheCreationTokens(0);
     resetSubAgents();
-    clearQueuedMessages();
+    clearQueuedMessages?.();
     resetGoal();
     setPermissionModeState("ask");
   }, [
@@ -391,17 +400,13 @@ export function useAppEffects(params: {
     [setPaletteOpen],
   );
 
-  // Escape interrupts a running turn. It stays a window listener on purpose: Escape has several owners
-  // (menus via `useDismiss` above, approval and question cards, the tool rail, find) that all react to
-  // the same press, and the shortcut registry runs only the first matching binding.
-  useEffect(() => {
-    function onKey(e: KeyboardEvent) {
-      if (shouldInterruptOnEscape({ key: e.key, isWorking, pendingApproval, pendingQuestion })) {
-        e.preventDefault();
-        void interrupt();
-      }
-    }
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [interrupt, isWorking, pendingApproval, pendingQuestion]);
+  // Escape interrupts a running turn. It is the lowest-priority Escape owner, so menus, cards and
+  // overlays that own the same press go first.
+  useEscapeOwner(
+    shouldInterruptOnEscape({ key: "Escape", isWorking, pendingApproval, pendingQuestion }),
+    () => {
+      void interrupt();
+    },
+    { priority: -1 },
+  );
 }

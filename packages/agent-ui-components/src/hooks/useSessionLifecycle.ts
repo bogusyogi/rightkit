@@ -5,7 +5,6 @@ import {
   createSession,
   deleteSession,
   getHealth,
-  isTauriHost,
   listCommands,
   listSessions,
   resumeSession,
@@ -14,6 +13,7 @@ import type { CommandInfo } from "@rightkit/agent-ui-core/lib/daemon";
 import type { DaemonConfig, DriverKind, HealthResponse, SessionRow } from "@rightkit/agent-ui-core/lib/types";
 import { useComposerStore } from "@rightkit/agent-ui-core/state/composerStore";
 import { useLayoutStore } from "@rightkit/agent-ui-core/state/layoutStore";
+import { visibleSidebarSessions } from "@rightkit/agent-ui-hooks/hooks/useSessionList";
 
 interface UseSessionLifecycleOptions {
   config: DaemonConfig | null;
@@ -88,18 +88,15 @@ export function useSessionLifecycle({
         onHealth(health);
         onSessions(rows);
         onCommands(commandRows);
-        if (!workspaceRoot && rows[0]?.workspaceRoot) {
-          onWorkspace(rows[0].workspaceRoot);
+        const firstVisible = visibleSidebarSessions(rows)[0];
+        if (!workspaceRoot && firstVisible?.workspaceRoot) {
+          onWorkspace(firstVisible.workspaceRoot);
         }
         onStatus("Ready");
       } catch (err) {
         onHealth(null);
         onSessions([]);
         if (await maybeLaunchAfterRefreshFailure()) return;
-        if (!isTauriHost()) {
-          onStatus("Preview mode");
-          return;
-        }
         onStatus(formatError(err, "Connection failed"));
       }
     },
@@ -147,14 +144,11 @@ export function useSessionLifecycle({
             fableMode: controls.fableMode,
           },
         );
-        // A new task starts as a writing surface. Reopening a workspace must
-        // not resurrect docks, draft text, or attachments left by a previous task.
         useLayoutStore.getState().resetToDefault(effectiveWorkspace);
-        useComposerStore.getState().clear();
+        if (selectedId) useComposerStore.getState().clear();
         onSessions((rows) => [row, ...rows.filter((existing) => existing.id !== row.id)]);
         onSelectedId(row.id);
         onPane("session");
-        onStatus("Session created");
         return row.id;
       } catch (err) {
         onStatus(formatError(err, "Session creation failed"));
@@ -169,20 +163,23 @@ export function useSessionLifecycle({
       onSelectedId,
       onSessions,
       onStatus,
+      selectedId,
       workspaceRoot,
     ],
   );
 
   const deleteSessionById = useCallback(
-    async (id: string) => {
-      if (!config) return;
+    async (id: string): Promise<boolean> => {
+      if (!config) return false;
       try {
         await deleteSession(config, id);
         onSessions((rows) => rows.filter((row) => row.id !== id));
         if (selectedId === id) onSelectedId(null);
         onStatus("Session deleted");
+        return true;
       } catch (err) {
         onStatus(formatError(err, "Delete failed"));
+        return false;
       }
     },
     [config, formatError, onSelectedId, onSessions, onStatus, selectedId],

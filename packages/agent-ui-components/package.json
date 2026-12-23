@@ -1,6 +1,6 @@
 {
   "name": "@rightkit/agent-ui-components",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "description": "Coding-agent UI components: app frame, chat, composer, review, panels, delivery, remote and usage.",
   "license": "MIT OR Apache-2.0",
   "type": "module",
@@ -12,6 +12,30 @@
       "import": "./dist/index.js"
     },
     "./styles.css": "./dist/styles.css",
+    "./components/app/composerBarHelpers": {
+      "types": "./dist/components/app/composerBarHelpers.d.ts",
+      "import": "./dist/components/app/composerBarHelpers.js"
+    },
+    "./components/app/composerIsland/format": {
+      "types": "./dist/components/app/composerIsland/format.d.ts",
+      "import": "./dist/components/app/composerIsland/format.js"
+    },
+    "./hooks/app/useAppAdminActions": {
+      "types": "./dist/hooks/app/useAppAdminActions.d.ts",
+      "import": "./dist/hooks/app/useAppAdminActions.js"
+    },
+    "./hooks/app/useAppEffects": {
+      "types": "./dist/hooks/app/useAppEffects.d.ts",
+      "import": "./dist/hooks/app/useAppEffects.js"
+    },
+    "./hooks/useComposerCompletions": {
+      "types": "./dist/hooks/useComposerCompletions.d.ts",
+      "import": "./dist/hooks/useComposerCompletions.js"
+    },
+    "./hooks/useSessionLifecycle": {
+      "types": "./dist/hooks/useSessionLifecycle.d.ts",
+      "import": "./dist/hooks/useSessionLifecycle.js"
+    },
     "./package.json": "./package.json"
   },
   "files": [
