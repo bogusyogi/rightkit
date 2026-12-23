@@ -9,10 +9,12 @@
 //! auditable in isolation.
 
 use crate::api::lock_recover;
+use axum::body::Body;
 use axum::extract::{Request, State};
 use axum::http::{Method, StatusCode};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
+use futures_util::StreamExt;
 use std::sync::{Arc, Mutex};
 
 // The exact set of GET routes that open an `EventSource`/SSE stream and
@@ -76,6 +78,36 @@ pub(crate) fn authenticated_header() -> Option<axum::http::HeaderName> {
         .ok()
 }
 
+/// The deadline of a guest link or web credential. A renewal moves it. The entry in the
+/// credential's table owns the sending half, so it closes when that entry goes: revoked, expired
+/// or replaced.
+pub(crate) type CredentialLife = tokio::sync::watch::Receiver<std::time::Instant>;
+
+/// Resolves when the credential is over.
+async fn ended(mut life: CredentialLife) {
+    loop {
+        let deadline = *life.borrow_and_update();
+        tokio::select! {
+            () = tokio::time::sleep_until(deadline.into()) => return,
+            renewed = life.changed() => {
+                if renewed.is_err() {
+                    return;
+                }
+            }
+        }
+    }
+}
+
+/// Ends the response body with the credential that asked for it. The credential is read once,
+/// when the request arrives, and an event stream stays open long after that. Here and not in the
+/// stream's handler, so every answer is covered, with the events it had already queued. An
+/// upgraded connection would not be: no route offers one.
+fn until_ended(response: Response, life: CredentialLife) -> Response {
+    let (parts, body) = response.into_parts();
+    let body = body.into_data_stream().take_until(Box::pin(ended(life)));
+    Response::from_parts(parts, Body::from_stream(body))
+}
+
 /// Auth middleware: every API request must carry the daemon's launch token.
 /// `Authorization: Bearer <token>` is the canonical HTTP carrier.
 /// The only other carrier is the `access_token` query parameter, ONLY on the SSE stream route
@@ -92,6 +124,9 @@ pub(crate) fn authenticated_header() -> Option<axum::http::HeaderName> {
 /// every other method on `/health` need the token. An empty configured token no longer disables
 /// the gate: every other request is refused with 503 (client API R2, D20; the real daemon always
 /// generates a token before it binds).
+///
+/// An answer to a guest link or a web credential ends when that credential does
+/// ([`until_ended`]), an open event stream included.
 ///
 /// A request that carried the owner bearer is stamped with [`authenticated_header`]. Any stamp a
 /// client sent is dropped first, so only this layer can set it. The owner token is refused on the
@@ -203,7 +238,10 @@ pub(crate) async fn require_token(
             if !crate::web_credentials::allows(req.method(), req.uri().path()) {
                 return (StatusCode::FORBIDDEN, "a web credential cannot do this").into_response();
             }
-            next.run(req).await
+            let Some(life) = crate::web_credentials::life(&token) else {
+                return (StatusCode::UNAUTHORIZED, "unauthorized").into_response();
+            };
+            until_ended(next.run(req).await, life)
         }
         // Guest links: one session, read and (if granted) approve, nothing else.
         Some((token, _)) => match crate::guest_shares::resolve(&token) {
@@ -211,8 +249,9 @@ pub(crate) async fn require_token(
                 if !crate::guest_shares::guest_allows(req.method(), req.uri().path(), &guest) {
                     return (StatusCode::FORBIDDEN, "a guest link cannot do this").into_response();
                 }
+                let life = guest.life.clone();
                 req.extensions_mut().insert(guest);
-                next.run(req).await
+                until_ended(next.run(req).await, life)
             }
             None => (StatusCode::UNAUTHORIZED, "unauthorized").into_response(),
         },
@@ -454,5 +493,129 @@ mod web_credential_tests {
         assert_eq!(status("/clients".into(), true).await, 403);
         let in_url = format!("/sessions/a/events?access_token={token}");
         assert_eq!(status(in_url, false).await, 401);
+    }
+}
+
+#[cfg(test)]
+mod ended_credential_tests {
+    use super::{ended, require_token};
+    use axum::body::{Body, Bytes};
+    use axum::{middleware, routing::get, Router};
+    use std::convert::Infallible;
+    use std::future::Future;
+    use std::sync::{Arc, Mutex};
+    use std::time::Duration;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    const WAIT: Duration = Duration::from_secs(20);
+
+    /// Opens an event stream with `token` on a real server, waits for `end` to end the credential,
+    /// queues one more event, and returns what the client still received until the server closed
+    /// the stream.
+    async fn received_after(token: &str, end: impl Future<Output = ()>) -> String {
+        let (events, source) = tokio::sync::mpsc::channel::<Result<Bytes, Infallible>>(8);
+        let source = Arc::new(Mutex::new(Some(source)));
+        let app =
+            Router::new()
+                .route(
+                    "/sessions/{id}/events",
+                    get(move || {
+                        let source = source.lock().unwrap().take().expect("one request");
+                        async move {
+                            Body::from_stream(tokio_stream::wrappers::ReceiverStream::new(source))
+                        }
+                    }),
+                )
+                .layer(middleware::from_fn_with_state(
+                    "owner-token".to_string(),
+                    require_token,
+                ));
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+            .await
+            .unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move { axum::serve(listener, app).await });
+
+        let mut client = tokio::net::TcpStream::connect(address).await.unwrap();
+        let request = format!(
+            "GET /sessions/a/events HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer {token}\r\nConnection: close\r\n\r\n"
+        );
+        client.write_all(request.as_bytes()).await.unwrap();
+        events
+            .send(Ok(Bytes::from_static(b"first event")))
+            .await
+            .unwrap();
+        let mut seen = Vec::new();
+        while !String::from_utf8_lossy(&seen).contains("first event") {
+            let read = client.read_buf(&mut seen).await.unwrap();
+            assert_ne!(read, 0, "closed too early: {seen:?}");
+        }
+
+        end.await;
+        // Refused when the server has let go of the stream already, which is as good.
+        let _ = events.try_send(Ok(Bytes::from_static(b"later event")));
+        let mut rest = Vec::new();
+        tokio::time::timeout(WAIT, client.read_to_end(&mut rest))
+            .await
+            .expect("the stream ends with its credential")
+            .unwrap();
+        tokio::time::timeout(WAIT, events.closed())
+            .await
+            .expect("the handler's side is released");
+        server.abort();
+        String::from_utf8_lossy(&rest).into_owned()
+    }
+
+    #[tokio::test]
+    async fn a_revoked_guest_link_ends_its_open_stream() {
+        let (id, token, _) = crate::guest_shares::mint("a", 3600, false).expect("mint");
+        let rest = received_after(&token, async {
+            assert!(crate::guest_shares::revoke(&id));
+        })
+        .await;
+        assert!(!rest.contains("later event"), "{rest}");
+    }
+
+    #[tokio::test]
+    async fn an_expired_guest_link_ends_its_open_stream() {
+        let life = Duration::from_secs(3);
+        let (_, token, _) = crate::guest_shares::mint_for("a", life, false).expect("mint");
+        let rest = received_after(&token, tokio::time::sleep(life)).await;
+        assert!(!rest.contains("later event"), "{rest}");
+    }
+
+    #[test]
+    fn a_web_credential_that_is_gone_ends_its_open_stream() {
+        let _serial = crate::web_credentials::serial();
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("runtime")
+            .block_on(async {
+                crate::host_options::set_web_scoped_credential(true);
+                let (token, _) = crate::web_credentials::mint().expect("mint");
+                let rest = received_after(&token, async {
+                    crate::web_credentials::forget_all();
+                })
+                .await;
+                assert!(!rest.contains("later event"), "{rest}");
+            });
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_renewal_moves_the_end() {
+        let start = tokio::time::Instant::now();
+        let minutes = |count: u64| (start + Duration::from_secs(60 * count)).into_std();
+        let (deadline, life) = tokio::sync::watch::channel(minutes(1));
+        let end = tokio::spawn(async move {
+            ended(life).await;
+            tokio::time::Instant::now()
+        });
+        tokio::task::yield_now().await;
+        deadline.send_replace(minutes(2));
+        let lived = end.await.unwrap() - start;
+        assert!(lived >= Duration::from_secs(120), "{lived:?}");
+        assert!(lived < Duration::from_secs(121), "{lived:?}");
+        drop(deadline);
     }
 }

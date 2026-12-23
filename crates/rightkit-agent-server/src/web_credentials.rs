@@ -8,7 +8,8 @@
 //! * is minted by the daemon, only for a caller that presented the owner bearer
 //!   (`POST /web/credential`), and is random, never derived from the daemon token;
 //! * is short-lived: [`TTL`] from its mint or last renewal, never past [`MAX_LIFETIME`] from its
-//!   mint, and gone when the daemon exits (the table is in memory);
+//!   mint, and gone when the daemon exits (the table is in memory). An answer still open when it
+//!   ends, an event stream included, ends with it (`auth::until_ended`);
 //! * is scoped ([`allows`]): the session routes, the two workspace read routes the page uses,
 //!   `GET /guest/whoami`, `GET /health` and its own renewal. It cannot mint a credential, read or
 //!   change provider accounts, configuration, permissions rules, shares, clients or the daemon's
@@ -39,7 +40,7 @@ pub(crate) const RENEW_ROUTE: &str = "/web/credential/renew";
 struct Credential {
     token_hash: String,
     minted: Instant,
-    deadline: Instant,
+    deadline: tokio::sync::watch::Sender<Instant>,
 }
 
 fn table() -> MutexGuard<'static, Vec<Credential>> {
@@ -55,7 +56,7 @@ fn hash(token: &str) -> String {
 }
 
 fn prune(list: &mut Vec<Credential>, now: Instant) {
-    list.retain(|credential| credential.deadline > now);
+    list.retain(|credential| *credential.deadline.borrow() > now);
 }
 
 fn expires_at_text(remaining: Duration) -> String {
@@ -86,7 +87,7 @@ fn mint_at(now: Instant) -> Result<(String, Duration), String> {
         let soonest = list
             .iter()
             .enumerate()
-            .min_by_key(|(_, credential)| credential.deadline)
+            .min_by_key(|(_, credential)| *credential.deadline.borrow())
             .map(|(index, _)| index);
         match soonest {
             Some(index) => {
@@ -98,27 +99,35 @@ fn mint_at(now: Instant) -> Result<(String, Duration), String> {
     list.push(Credential {
         token_hash: hash(&token),
         minted: now,
-        deadline: now + TTL,
+        deadline: tokio::sync::watch::Sender::new(now + TTL),
     });
     Ok((token, TTL))
 }
 
-/// Whether `token` is a live web credential. The comparison is constant-time over the token's
-/// hash, so neither the token nor a prefix of it is learnable by timing.
+/// Whether `token` is a live web credential.
 pub(crate) fn is_live(token: &str) -> bool {
-    is_live_at(token, Instant::now())
+    life(token).is_some()
 }
 
-fn is_live_at(token: &str, now: Instant) -> bool {
+/// How long the live web credential `token` lasts; `None` when it is not one. The comparison is
+/// constant-time over the token's hash, so neither the token nor a prefix of it is learnable by
+/// timing.
+pub(crate) fn life(token: &str) -> Option<crate::auth::CredentialLife> {
+    life_at(token, Instant::now())
+}
+
+fn life_at(token: &str, now: Instant) -> Option<crate::auth::CredentialLife> {
     if !token.starts_with(PREFIX) {
-        return false;
+        return None;
     }
     let presented = hash(token);
     let mut list = table();
     prune(&mut list, now);
-    list.iter().any(|credential| {
-        rightkit_crypto::ct_eq(credential.token_hash.as_bytes(), presented.as_bytes())
-    })
+    list.iter()
+        .find(|credential| {
+            rightkit_crypto::ct_eq(credential.token_hash.as_bytes(), presented.as_bytes())
+        })
+        .map(|credential| credential.deadline.subscribe())
 }
 
 /// Push a live credential's expiry out to [`TTL`] from now, never past [`MAX_LIFETIME`] from its
@@ -130,12 +139,14 @@ fn renew_at(token: &str, now: Instant) -> Option<Duration> {
     let presented = hash(token);
     let mut list = table();
     prune(&mut list, now);
-    let credential = list.iter_mut().find(|credential| {
+    let credential = list.iter().find(|credential| {
         rightkit_crypto::ct_eq(credential.token_hash.as_bytes(), presented.as_bytes())
     })?;
     let cap = credential.minted + MAX_LIFETIME;
-    credential.deadline = (now + TTL).min(cap).max(credential.deadline.min(cap));
-    Some(credential.deadline.saturating_duration_since(now))
+    let current = *credential.deadline.borrow();
+    let deadline = (now + TTL).min(cap).max(current.min(cap));
+    credential.deadline.send_replace(deadline);
+    Some(deadline.saturating_duration_since(now))
 }
 
 /// The scope of a web credential: what the page needs and nothing else. An allowlist, so a route
@@ -205,9 +216,19 @@ pub(crate) fn serial() -> MutexGuard<'static, ()> {
         .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
+/// Drops every credential, as running out does.
+#[cfg(test)]
+pub(crate) fn forget_all() {
+    table().clear();
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn is_live_at(token: &str, now: Instant) -> bool {
+        life_at(token, now).is_some()
+    }
 
     #[test]
     fn a_credential_is_random_prefixed_and_live_until_its_ttl() {

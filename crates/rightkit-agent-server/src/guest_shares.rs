@@ -7,7 +7,8 @@
 //! Shares live in memory only. The daemon keeps the SHA-256 of each token,
 //! never the token, and every share dies with the daemon process (a restart
 //! revokes them all, as it rotates the owner token). A share expires at its
-//! deadline and can be revoked early. The routes exist only on a host that turns
+//! deadline and can be revoked early; either ends the answers it still has open, the event
+//! stream included (`auth::until_ended`). The routes exist only on a host that turns
 //! `host_options::guest_shares` on.
 
 use axum::extract::{Extension, Path};
@@ -25,13 +26,14 @@ pub(crate) const MIN_TTL_SECS: u64 = 60;
 /// The default lifetime: 1 hour.
 pub(crate) const DEFAULT_TTL_SECS: u64 = 60 * 60;
 
-#[derive(Clone, Debug)]
+// Not `Clone`: the one `deadline` sender goes with the entry, and that is what ends open streams.
+#[derive(Debug)]
 struct Share {
     id: String,
     session_id: String,
     token_hash: String,
     can_approve: bool,
-    deadline: Instant,
+    deadline: tokio::sync::watch::Sender<Instant>,
     expires_at: String,
     created_at: String,
 }
@@ -43,6 +45,7 @@ pub(crate) struct GuestContext {
     pub(crate) session_id: String,
     pub(crate) can_approve: bool,
     pub(crate) expires_at: String,
+    pub(crate) life: crate::auth::CredentialLife,
 }
 
 /// Marks a request that arrived on the LAN listener (`serve --lan`).
@@ -82,7 +85,7 @@ fn iso_after(ttl: Duration) -> String {
 
 fn prune(list: &mut Vec<Share>) {
     let now = Instant::now();
-    list.retain(|share| share.deadline > now);
+    list.retain(|share| *share.deadline.borrow() > now);
 }
 
 /// Mint a share; returns (share id, token, expiry). The token is shown once.
@@ -92,6 +95,15 @@ pub(crate) fn mint(
     can_approve: bool,
 ) -> Result<(String, String, String), String> {
     let ttl = Duration::from_secs(ttl_secs.clamp(MIN_TTL_SECS, MAX_TTL_SECS));
+    mint_for(session_id, ttl, can_approve)
+}
+
+/// [`mint`] with the lifetime as given.
+pub(crate) fn mint_for(
+    session_id: &str,
+    ttl: Duration,
+    can_approve: bool,
+) -> Result<(String, String, String), String> {
     // A `g_` prefix tells a guest token from the owner token in logs and UIs.
     let token = format!("g_{}", random_hex(32)?);
     let id = format!("share-{}", random_hex(6)?);
@@ -103,7 +115,7 @@ pub(crate) fn mint(
         session_id: session_id.to_string(),
         token_hash: hash(&token),
         can_approve,
-        deadline: Instant::now() + ttl,
+        deadline: tokio::sync::watch::Sender::new(Instant::now() + ttl),
         expires_at: expires_at.clone(),
         created_at: rightkit_agent_engine_protocol::now_iso(),
     });
@@ -126,6 +138,7 @@ pub(crate) fn resolve(token: &str) -> Option<GuestContext> {
             session_id: share.session_id.clone(),
             can_approve: share.can_approve,
             expires_at: share.expires_at.clone(),
+            life: share.deadline.subscribe(),
         })
 }
 
@@ -175,8 +188,8 @@ fn percent_decode(text: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
-/// Remove a share now. `false` when no live share has that id.
-fn revoke(id: &str) -> bool {
+/// Remove a share now, which ends its open streams. `false` when no live share has that id.
+pub(crate) fn revoke(id: &str) -> bool {
     let mut list = shares();
     let before = list.len();
     list.retain(|share| share.id != id);
@@ -323,6 +336,7 @@ mod guest_pending_tests {
             session_id: "sess-1".into(),
             can_approve,
             expires_at: String::new(),
+            life: tokio::sync::watch::channel(Instant::now()).1,
         }
     }
 
@@ -412,7 +426,10 @@ mod guest_pending_tests {
             .iter()
             .find(|share| share.session_id == "sess-ttl")
             .expect("share");
-        let left = share.deadline.saturating_duration_since(Instant::now());
+        let left = share
+            .deadline
+            .borrow()
+            .saturating_duration_since(Instant::now());
         assert!(left > Duration::from_secs(MIN_TTL_SECS - 5));
         assert!(left <= Duration::from_secs(MIN_TTL_SECS));
     }

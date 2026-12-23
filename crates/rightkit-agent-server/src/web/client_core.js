@@ -68,7 +68,9 @@ globalThis.createAgentWebClient = function createAgentWebClient(config) {
     }
   }
 
-  // sink: { cursor(), advance(seq), handle(event), reconnecting(error) }
+  // sink: { cursor(), advance(seq), handle(event), reconnecting(error), ended(error)? }
+  // A 401 is final: the link or credential was revoked or has expired, or the daemon restarted.
+  // Following stops, and the host hears it through ended, or through reconnecting without it.
   async function follow(sessionId, controller, sink) {
     let attempt = 0;
     while (!controller.signal.aborted) {
@@ -78,6 +80,10 @@ globalThis.createAgentWebClient = function createAgentWebClient(config) {
           signal: controller.signal,
           cache: "no-store",
         });
+        if (response.status === 401) {
+          (sink.ended || sink.reconnecting)(new Error("event stream: HTTP 401"));
+          return;
+        }
         if (response.status === 404 && attempt === 0) {
           await api("POST", `/sessions/${encodeURIComponent(sessionId)}/resume`, {});
           attempt += 1;
