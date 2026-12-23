@@ -10,6 +10,8 @@ On macOS the owner's private token file check reads the file's ACL with `fgetatt
 
 Track shared QA migration in #2320. Existing journeys remain until the Go programs match their observed results on the same signed releases.
 
+`ios` and the command `cmd/rightkit-qa-ios` hold the iOS device readiness and screenshot evidence checks, the trace summary, the real-Shortcut run and the Shortcut build; the app's values come from a JSON config, and only `shortcut-e2e --device` touches a device.
+
 ## Binary and browser journeys
 
 `e2e` runs a command-line binary and its daemon inside a sandbox, drives its terminal interface, reads its SQLite database, serves model provider stubs and drives a Chromium page. A consumer calls `e2e.Configure` with one `e2e.Product` value before any journey runs: its names, environment variable names, route file, model ids and trust prompt text.
