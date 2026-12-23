@@ -3,6 +3,7 @@
 use std::{
     collections::BTreeMap,
     fs,
+    os::windows::process::CommandExt,
     process::Command,
     sync::atomic::{AtomicBool, Ordering},
     time::Duration,
@@ -14,7 +15,10 @@ use rightkit_evidence_effects::{
 use tokio_util::sync::CancellationToken;
 use windows_sys::{
     core::BOOL,
-    Win32::System::Console::{SetConsoleCtrlHandler, CTRL_BREAK_EVENT, PHANDLER_ROUTINE},
+    Win32::System::{
+        Console::{SetConsoleCtrlHandler, CTRL_BREAK_EVENT, PHANDLER_ROUTINE},
+        Threading::{CREATE_NO_WINDOW, DETACHED_PROCESS},
+    },
 };
 
 static CTRL_BREAK_SEEN: AtomicBool = AtomicBool::new(false);
@@ -40,8 +44,8 @@ fn install_ctrl_handler(handler: PHANDLER_ROUTINE) {
     assert_ne!(unsafe { SetConsoleCtrlHandler(handler, 1) }, 0);
 }
 
-// Deliberately not waited: this child inherits the tested KILL_ON_CLOSE job, so leader exit
-// must leave it live for process-tree cleanup. The handle is handed back to the caller.
+// Never waited for: this child inherits the tested KILL_ON_CLOSE job, so the leader must exit while
+// it lives and leave it to process-tree cleanup.
 fn spawn_live_descendant() -> std::process::Child {
     Command::new(std::env::current_exe().unwrap())
         .args(["--exact", "fixture_child", "--nocapture"])
@@ -167,10 +171,33 @@ async fn timeout_reports_cooperative_cleanup_without_hard_kill() {
     assert!(!output.process_tree.hard_killed);
 }
 
+/// A desktop app has no console and a command line has one: the request must arrive from both, whichever
+/// of the two runs these tests.
+#[test]
+fn the_stop_request_arrives_from_a_host_with_and_without_a_console() {
+    for (host, flags) in [
+        ("without a console", DETACHED_PROCESS),
+        ("with a console", CREATE_NO_WINDOW),
+    ] {
+        let output = Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "timeout_reports_cooperative_cleanup_without_hard_kill",
+                "cancellation_reports_cooperative_cleanup_without_hard_kill",
+            ])
+            .creation_flags(flags)
+            .output()
+            .unwrap();
+        let report = String::from_utf8_lossy(&output.stdout);
+        assert!(output.status.success(), "{host}: {report}");
+        assert!(report.contains("2 passed"), "{host}: {report}");
+    }
+}
+
 #[tokio::test]
 async fn timeout_reports_required_hard_cleanup_truth() {
     let output = WindowsProcess
-        .run(launch("non-cooperative-sleep", 250, 4096))
+        .run(launch("non-cooperative-sleep", 1_000, 4096))
         .await
         .unwrap();
     assert!(output.timed_out);
@@ -193,7 +220,7 @@ async fn cancellation_reports_cooperative_cleanup_without_hard_kill() {
     }));
     let output = tokio::select! {
         result = &mut run => result.unwrap(),
-        _ = tokio::time::sleep(Duration::from_millis(250)) => {
+        _ = tokio::time::sleep(Duration::from_millis(1_000)) => {
             cancellation.cancel();
             run.await.unwrap()
         }
@@ -219,7 +246,7 @@ async fn cancellation_reports_required_hard_cleanup_truth() {
     }));
     let output = tokio::select! {
         result = &mut run => result.unwrap(),
-        _ = tokio::time::sleep(Duration::from_millis(250)) => {
+        _ = tokio::time::sleep(Duration::from_millis(1_000)) => {
             cancellation.cancel();
             run.await.unwrap()
         }
@@ -267,7 +294,8 @@ fn fixture_child() {
         }
         Ok("burst") => print!("{}", "x".repeat(16 * 1024)),
         Ok("leader-exits-with-descendant") => {
-            let _descendant = spawn_live_descendant();
+            let mut descendant = spawn_live_descendant();
+            assert!(descendant.try_wait().unwrap().is_none());
         }
         Ok("grandchild-sleep") => std::thread::sleep(Duration::from_millis(500)),
         _ => {}

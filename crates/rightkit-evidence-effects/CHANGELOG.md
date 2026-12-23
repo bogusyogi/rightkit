@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.4
+
+- Fix (Windows): a cancelled, timed-out or over-limit child is asked to stop before it is killed. It had a console of its own, which the request could not reach, so it was always killed. It now shares the console of a host that has one; for a host without one it keeps its own, without a window, and the host joins that for the request.
+
 ## 0.1.3
 
 - Windows: the child starts with `CREATE_NO_WINDOW`, so no console window shows (2a85de778). 0.1.2 on crates.io keeps the earlier files (preflight G34).
