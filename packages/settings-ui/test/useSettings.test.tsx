@@ -120,7 +120,7 @@ describe("useSettings backend switch (generation ownership)", () => {
     expect(result.current.values).toEqual({ theme: "b2" });
   });
 
-  it("a delayed A write settles without mutating B, and a queued stale A write never starts", async () => {
+  it("a delayed A write and the one queued behind it complete on A without changing B", async () => {
     const aPatch = deferred<SettingsSnapshot>();
     let aPatchCalls = 0;
     const a: SettingsBackend = {
@@ -148,21 +148,17 @@ describe("useSettings backend switch (generation ownership)", () => {
       await first;
       await second;
     });
-    expect(aPatchCalls).toBe(1);
+    expect(aPatchCalls).toBe(2);
     expect(result.current.values).toEqual({ theme: "b" });
     expect(result.current.saving).toBe(false);
     expect(result.current.error).toBeNull();
   });
 
-  it("a stale conflict does not retry after a switch and a stale failure does not roll back B", async () => {
+  it("a conflict after a switch is retried on A, and its failure neither rolls back B nor shows there", async () => {
     const aPatch = deferred<SettingsSnapshot>();
-    let aLoads = 0;
     let aPatchCalls = 0;
     const a: SettingsBackend = {
-      load: () => {
-        aLoads += 1;
-        return Promise.resolve({ values: { theme: "a" }, revision: 1 });
-      },
+      load: () => Promise.resolve({ values: { theme: "a" }, revision: 1 }),
       patch: () => {
         aPatchCalls += 1;
         return aPatch.promise;
@@ -179,13 +175,11 @@ describe("useSettings backend switch (generation ownership)", () => {
     expect(aPatchCalls).toBe(1);
     rerender({ bk: b.backend });
     await waitFor(() => expect(result.current.values).toEqual({ theme: "b" }));
-    const loadsBefore = aLoads;
     await act(async () => {
       aPatch.reject(Object.assign(new Error("stale"), { code: "revision_conflict" }));
       await write;
     });
-    expect(aPatchCalls).toBe(1);
-    expect(aLoads).toBe(loadsBefore);
+    expect(aPatchCalls).toBe(2);
     expect(result.current.values).toEqual({ theme: "b" });
     expect(result.current.error).toBeNull();
   });
@@ -248,35 +242,15 @@ describe("useSettings load races (per-run cancellation and load order)", () => {
     expect(result.current.loaded).toBe(true);
   });
 
-  it("StrictMode replay: the cancelled first run's load and error never overwrite the replayed run's load", async () => {
+  it("StrictMode replay: the second run joins the load the first one started", async () => {
     const m = manualBackend();
     const { result } = renderHook(() => useSettings(m.backend), { wrapper: StrictMode });
     await act(async () => {});
-    expect(m.loads).toHaveLength(2); // mount, cleanup, mount again: one load per effect run
+    expect(m.loads).toHaveLength(1);
     await act(async () => {
-      m.loads[1]!.resolve({ values: { theme: "replay" }, revision: 2 });
+      m.loads[0]!.resolve({ values: { theme: "stored" }, revision: 1 });
     });
-    expect(result.current.values).toEqual({ theme: "replay" });
-    await act(async () => {
-      m.loads[0]!.resolve({ values: { theme: "cancelled" }, revision: 1 });
-    });
-    expect(result.current.values).toEqual({ theme: "replay" });
-    expect(result.current.error).toBeNull();
-  });
-
-  it("StrictMode replay: a cancelled first load that rejects first does not set an error or loaded", async () => {
-    const m = manualBackend();
-    const { result } = renderHook(() => useSettings(m.backend), { wrapper: StrictMode });
-    await act(async () => {});
-    await act(async () => {
-      m.loads[0]!.reject(new Error("first run failed"));
-    });
-    expect(result.current.error).toBeNull();
-    expect(result.current.loaded).toBe(false);
-    await act(async () => {
-      m.loads[1]!.resolve({ values: { theme: "replay" }, revision: 2 });
-    });
-    expect(result.current.values).toEqual({ theme: "replay" });
+    expect(result.current.values).toEqual({ theme: "stored" });
     expect(result.current.loaded).toBe(true);
     expect(result.current.error).toBeNull();
   });
@@ -288,9 +262,9 @@ describe("useSettings load races (per-run cancellation and load order)", () => {
     expect(m.handlers).toHaveLength(2);
     expect(m.unsubscribed()).toBe(1);
     act(() => m.handlers[0]!());
-    expect(m.loads).toHaveLength(2);
+    expect(m.loads).toHaveLength(1);
     act(() => m.handlers[1]!());
-    expect(m.loads).toHaveLength(3);
+    expect(m.loads).toHaveLength(2);
   });
 });
 

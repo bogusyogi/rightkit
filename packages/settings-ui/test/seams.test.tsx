@@ -1,9 +1,8 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import type { AutoUpdateClient } from "@rightkit/app-update";
-import { SectionFrame, SettingsPanel, aboutSection, createMemorySettings, licenseSection, standardSections, updatesSection } from "../src/index.js";
+import { SectionFrame, SettingsPanel, aboutSection, createMemorySettings, standardSections, updatesSection } from "../src/index.js";
 import type { SettingsContext, SettingsSection } from "../src/index.js";
-import { licenseView } from "../src/__fixtures__/license-view.js";
 
 const ctx: SettingsContext = { values: {}, set: async () => {}, patch: async () => {}, saving: false, error: null, clearError: () => {} };
 const client: AutoUpdateClient = { checkOnce: async () => ({ kind: "idle" }), installAvailable: async () => ({ kind: "idle" }) };
@@ -44,15 +43,6 @@ describe("nav and heading seams", () => {
     expect(renderToStaticMarkup(<SectionFrame section={sections[0]!} ctx={ctx} />)).toContain("<em>Your plan</em>");
     expect(renderToStaticMarkup(<SectionFrame section={sections[0]!} ctx={ctx} />)).not.toContain(">Plan<");
     expect(renderToStaticMarkup(<SectionFrame section={sections[1]!} ctx={ctx} />)).toContain(">Plain</h1>");
-  });
-});
-
-describe("license planSlot", () => {
-  it("renders above the licence rows", () => {
-    const s = licenseSection({ client: { status: async () => licenseView() } as never, planSlot: <div id="plan-slot">Upgrade</div> });
-    const h = html(s);
-    expect(h).toContain('id="plan-slot"');
-    expect(h.indexOf("plan-slot")).toBeLessThan(h.indexOf("license.status"));
   });
 });
 

@@ -63,8 +63,8 @@ describe("shell adapter (@rightkit/settings-ui/shell-adapter)", () => {
     host.emit(EVENTS.settingsChanged, { keys: ["a", 1] });
     expect(keys).toEqual([["a"]]);
     off?.();
+    await vi.waitFor(() => expect(host.invoke).toHaveBeenLastCalledWith(METHODS.settingsUnsubscribe));
     expect(host.listeners(EVENTS.settingsChanged)).toBe(0);
-    expect(host.invoke).toHaveBeenLastCalledWith(METHODS.settingsUnsubscribe);
   });
 
   it("drops the listener when the host refuses the subscription", async () => {
