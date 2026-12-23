@@ -136,6 +136,8 @@ pub mod process;
 /// An assertion log for release-claim journeys (`Proof`).
 pub mod proof;
 pub mod retention;
+/// A tester's session through `right-ctl qa` (open, do, wait, click, type, texts, screenshot, close).
+pub mod right_ctl_session;
 /// `rightkit-qa run-tests`: compile test binaries in the broker, run them outside it, write one receipt.
 pub mod run_tests;
 pub mod scenario;

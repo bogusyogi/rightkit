@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.8.3
+- `createModelStoreBackend`: the Models section over a shared model store, with the host's words. Additive (bogusyogi/rightkit#1471).
 - `./remote-approvals`: `RemoteApprovals`, the list of requests remote tools wait on, with PIN approval and unlock; the host passes `client`, `labels` and `classNames`. Moved from an app. Additive.
 - `./headless`: `useDraftCommit`, a field draft that is saved on the host's commit. Additive.
 - `errText` is exported from `./core`: the text of a rejection (`Error`, host error envelope or any value). Additive.

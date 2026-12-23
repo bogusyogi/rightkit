@@ -3,6 +3,7 @@
 export * from "./core.js";
 export * from "./standard-entry.js";
 export * from "./model-store.js";
+export * from "./model-store-backend.js";
 export * from "./shared-report.js";
 export * from "./status-state.js";
 export * from "./stored-prefs.js";
