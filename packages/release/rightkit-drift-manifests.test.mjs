@@ -90,3 +90,14 @@ test("an array table such as [[bin]] ends the dependency before it", () => {
   const cargoToml = '[dependencies.rightkit-x]\nversion = "1.0.0"\n\n[[bin]]\nname = "tool"\npath = "src/tool.rs"\n';
   assert.deepEqual(cargoPins(cargoToml).map((p) => [p.name, p.index]), [["rightkit-x", 1]]);
 });
+
+test("a comment neither hides a pin nor renames it", () => {
+  const cargoToml = [
+    "[dependencies]",
+    'rightkit-x = { version = "1.0.0" } # was path = "../x"',
+    'serde = { version = "1.0.0" } # package = "rightkit-y"',
+    'rightkit-y = { version = "0.2.0", features = ["a#b"] }',
+    "",
+  ].join("\n");
+  assert.deepEqual(cargoPins(cargoToml).map((p) => [p.name, p.index]), [["rightkit-x", 1], ["rightkit-y", 3]]);
+});

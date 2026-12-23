@@ -8,6 +8,8 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const DEPENDENCY_SECTIONS = ["dependencies", "devDependencies", "optionalDependencies", "peerDependencies"];
 const CARGO_HEADER = /^\s*\[\[?\s*([^\]]+?)\s*\]\]?\s*(?:#.*)?$/;
 const CARGO_TARGET = /^target\s*\.\s*(?:'[^']*'|"[^"]*"|[^.'"]+)\s*\./;
+// The line up to its comment; a `#` inside a string is not one.
+const CARGO_CODE = /^(?:[^"'#]|"(?:[^"\\]|\\.)*"|'[^']*')*/;
 const CARGO_BARE = /^(\s*"?[A-Za-z0-9_-]+"?\s*=\s*")([=^~]?)(\d+\.\d+\.\d+)(")/;
 const CARGO_KEYED = /(\bversion\s*=\s*")([=^~]?)(\d+\.\d+\.\d+)(")/;
 
@@ -25,7 +27,8 @@ export function cargoPins(text) {
     if (own?.index !== undefined && !own.skip && own.name.startsWith("rightkit-")) pins.push({ index: own.index, name: own.name, current: own.current, pattern: CARGO_KEYED });
     own = null;
   };
-  lines.forEach((line, index) => {
+  lines.forEach((full, index) => {
+    const line = full.match(CARGO_CODE)[0];
     const header = line.match(CARGO_HEADER);
     if (header) {
       flush(); mode = null;
