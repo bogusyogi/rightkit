@@ -7,7 +7,8 @@ use serde_json::Value;
 
 use crate::documents::{DocumentBackend, FileFingerprint, RawDocument, WriteDocumentResult};
 use crate::error::{broker_error, WorkspaceError};
-use crate::grants::{authorize_existing_for_read, PathGrants};
+use crate::grants::{authorize_existing_for_read, granted_file, granted_write_target, PathGrants};
+use crate::links::links_allowed;
 use crate::path_text::{read_text, recorded_form, text_below};
 use crate::store::Db;
 use crate::watch::WorkspaceWatcher;
@@ -44,7 +45,7 @@ pub fn write_document(
     encoding: Option<String>,
     expected_source_sha256: Option<&str>,
 ) -> Result<WriteDocumentResult, WorkspaceError> {
-    let path = grants.require_write_target(path).map_err(broker_error)?;
+    let path = granted_write_target(path, grants).map_err(broker_error)?;
     let encoding = encoding.unwrap_or_else(|| "UTF-8".to_string());
     let result = docs.write(&path, content, &encoding, expected_source_sha256);
     if result.is_ok() {
@@ -139,8 +140,10 @@ pub fn refuse_opaque_origin(origin: Option<&str>) -> Result<(), WorkspaceError> 
 ///
 /// With `from`, that source document must already be granted and `target` must lie under its site
 /// root (else its folder), so a link never reaches outside the tree the document was granted.
-/// Without `from`, `target` is a path the user typed or pasted into the app's own window. In every
-/// case `target` must be an existing file that `policy.is_openable` accepts.
+/// Without `from`, `target` is a path the user typed or pasted into the app's own window; a network
+/// path is then refused by its text, since nothing vouches for its server. In every case `target`
+/// must be an existing file that `policy.is_openable` accepts, and a link on the way to it must not
+/// lead to a network place that is neither granted nor below the root.
 pub fn open_linked_document(
     grants: &dyn PathGrants,
     policy: &LinkedDocumentPolicy<'_>,
@@ -154,6 +157,12 @@ pub fn open_linked_document(
             "linked document is outside the source document's site root".into(),
         )
     };
+    let unopened = || {
+        WorkspaceError::BrokerDenied(
+            "this network file is not open; open it through the app first".into(),
+        )
+    };
+    let granted = |path: &str| grants.granted_at_or_above_by_text(path);
     let root = match from {
         Some(from) => {
             // Looking at a network path contacts its server: the grant is asked by text first.
@@ -161,6 +170,9 @@ pub fn open_linked_document(
                 grants
                     .require_granted_normalized(&recorded_form(from), "source document")
                     .map_err(broker_error)?;
+            }
+            if !links_allowed(Path::new(from), &granted) {
+                return Err(unopened());
             }
             let from = grants.normalize_existing_file(from).map_err(broker_error)?;
             grants
@@ -171,13 +183,27 @@ pub fn open_linked_document(
                 .ok_or_else(|| {
                     WorkspaceError::FileNotFound("source document has no parent directory".into())
                 })?;
-            if read_text(target).0 {
-                let rel = text_below(&grants.path_to_string(&root), target).ok_or_else(outside)?;
+            let shown = grants.path_to_string(&root);
+            let rel = text_below(&shown, target);
+            if read_text(target).0 && rel.is_none() {
+                return Err(outside());
+            }
+            if !links_allowed(Path::new(target), &|path| {
+                granted(path) || text_below(&shown, path).is_some()
+            }) {
+                return Err(outside());
+            }
+            if let (true, Some(rel)) = (read_text(target).0, rel) {
                 rightkit_fs::contain(&root, rel).map_err(|_| outside())?;
             }
             Some(root)
         }
-        None => None,
+        None => {
+            if read_text(target).0 || !links_allowed(Path::new(target), &granted) {
+                return Err(unopened());
+            }
+            None
+        }
     };
     let target_path = grants
         .normalize_existing_file(target)
@@ -200,7 +226,7 @@ pub fn write_document_payload(
     path: &str,
     payload: WritePayload,
 ) -> Result<(), WorkspaceError> {
-    let path = grants.require_write_target(path).map_err(broker_error)?;
+    let path = granted_write_target(path, grants).map_err(broker_error)?;
     let result = match payload {
         WritePayload::Raw(bytes) => docs.write_raw_bytes(&path, &bytes),
         WritePayload::Base64(b64) => docs.write_bytes(&path, &b64),
@@ -218,9 +244,7 @@ pub fn copy_document(
     target_path: &str,
 ) -> Result<(), WorkspaceError> {
     let source = authorize_existing_for_read(source_path, grants).map_err(broker_error)?;
-    let target = grants
-        .require_write_target(target_path)
-        .map_err(broker_error)?;
+    let target = granted_write_target(target_path, grants).map_err(broker_error)?;
     docs.copy_document(&source, &target)
         .map_err(WorkspaceError::Io)?;
     grants
@@ -253,7 +277,15 @@ pub fn list_sibling_images(
     // pointing at an image elsewhere on disk would get a grant.
     let dir_canon = std::fs::canonicalize(&dir)?;
     let mut images: Vec<std::path::PathBuf> = std::fs::read_dir(&dir)?
-        .filter_map(|entry| entry.ok().map(|e| e.path()))
+        .flatten()
+        .filter(|entry| {
+            // A link to a share that is not open is not followed.
+            entry.file_type().is_ok_and(|kind| {
+                !kind.is_symlink()
+                    || links_allowed(&entry.path(), &|p| grants.granted_at_or_above_by_text(p))
+            })
+        })
+        .map(|entry| entry.path())
         .filter(|p| p.is_file() && docs.format_of(&p.to_string_lossy()) == "image")
         .filter_map(|p| std::fs::canonicalize(&p).ok()) // resolve symlinks to their real target
         .filter(|c| c.starts_with(&dir_canon)) // drop anything whose real path escapes the folder
@@ -325,7 +357,7 @@ pub fn file_fingerprint(
     docs: &dyn DocumentBackend,
     path: &str,
 ) -> Result<FileFingerprint, WorkspaceError> {
-    let path = grants.require_existing_file(path).map_err(broker_error)?;
+    let path = granted_file(path, grants).map_err(broker_error)?;
     docs.fingerprint(&path).map_err(WorkspaceError::Io)
 }
 
@@ -334,7 +366,7 @@ pub fn watch_file(
     watcher: &dyn WorkspaceWatcher,
     path: &str,
 ) -> Result<(), WorkspaceError> {
-    let path = grants.require_existing_file(path).map_err(broker_error)?;
+    let path = granted_file(path, grants).map_err(broker_error)?;
     watcher.watch_files(&[path]).map_err(WorkspaceError::Watch)
 }
 
@@ -347,7 +379,7 @@ pub fn watch_files(
     // the whole arm (a navigated sub-page may have been deleted or had its grant revoked).
     let authorized: Vec<String> = paths
         .iter()
-        .filter_map(|p| grants.require_existing_file(p).ok())
+        .filter_map(|p| granted_file(p, grants).ok())
         .collect();
     if authorized.is_empty() {
         // Nothing left to watch (last tab closed, or every grant revoked): drop the previous
@@ -451,6 +483,42 @@ mod network_link_tests {
             assert!(!grants.looked.borrow().iter().any(|p| p == path), "{path}");
         }
         assert!(open(&grants, &from, &linked.to_string_lossy()).is_ok());
+    }
+
+    #[test]
+    fn without_a_source_only_a_local_document_opens() {
+        let dir = tempfile::tempdir().unwrap();
+        let typed = dir.path().join("a.md");
+        std::fs::write(&typed, "x").unwrap();
+        let grants = Grants {
+            granted: PathBuf::new(),
+            looked: RefCell::new(Vec::new()),
+        };
+        let policy = LinkedDocumentPolicy {
+            app_name: "App",
+            is_openable: &|_| true,
+            site_root: &|_| None,
+            grant: &|p| Ok(p.to_string_lossy().into_owned()),
+        };
+        let open = |target: &str| open_linked_document(&grants, &policy, None, None, target);
+        let refused = [
+            r"\\server\share\x.md".to_string(),
+            "//server/share/x.md".into(),
+            #[cfg(unix)]
+            {
+                let link = dir.path().join("link.md");
+                std::os::unix::fs::symlink("//server/share/x.md", &link).unwrap();
+                link.to_string_lossy().into_owned()
+            },
+        ];
+        for target in refused {
+            assert!(
+                matches!(open(&target), Err(WorkspaceError::BrokerDenied(_))),
+                "{target}"
+            );
+        }
+        assert!(grants.looked.borrow().is_empty());
+        assert!(open(&typed.to_string_lossy()).is_ok());
     }
 
     #[test]

@@ -2505,3 +2505,6 @@ impl Shared {
         Some(v)
     }
 }
+
+#[cfg(test)]
+mod tests;

@@ -645,3 +645,6 @@ impl RuntimeService for SyncService {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

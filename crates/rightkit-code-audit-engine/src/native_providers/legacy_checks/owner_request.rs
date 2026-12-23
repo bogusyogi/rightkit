@@ -190,3 +190,6 @@ impl rightkit_code_audit_provider_sdk::ExternalProjectTool for OwnerPinnedTool<'
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

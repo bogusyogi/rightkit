@@ -185,3 +185,52 @@ pub fn map_service_error(e: &ServiceError, product: &str) -> EngineError {
         _ => EngineError::internal(),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const PRODUCT: &str = "ExampleMail";
+
+    #[test]
+    fn exit_codes_and_shape() {
+        let e = EngineError::bad_usage("x");
+        assert_eq!(e.exit_code(), 2);
+        assert_eq!(e.to_json()["error"]["code"], "bad_usage");
+        assert_eq!(EngineError::not_paired(PRODUCT).exit_code(), 1);
+    }
+
+    #[test]
+    fn gate_errors_map_to_codes() {
+        for code in GATE_CODES {
+            let v = json!({"error": {"code": code, "message": "anything"}});
+            let e = map_gate_value(v, PRODUCT).unwrap_err();
+            assert_eq!(e.code, code);
+            if code != "bad_request" && code != "rate_limited" {
+                assert_eq!(e.message, fixed_message(code, PRODUCT));
+            }
+        }
+    }
+
+    #[test]
+    fn unknown_gate_code_is_internal_and_results_pass_through() {
+        let v = json!({"error": {"code": "weird", "message": "Bearer abc"}});
+        let e = map_gate_value(v, PRODUCT).unwrap_err();
+        assert_eq!(e.code, "internal");
+        assert!(!e.message.contains("Bearer"));
+        let ok = json!({"accounts": []});
+        assert_eq!(map_gate_value(ok.clone(), PRODUCT).unwrap(), ok);
+        let e = map_gate_value(json!([1]), PRODUCT).unwrap_err();
+        assert_eq!(e.code, "internal");
+    }
+
+    #[test]
+    fn transport_errors_map() {
+        let c = |code: &str| map_service_error(&ServiceError::new(code, "detail"), PRODUCT).code;
+        assert_eq!(c("service_unavailable"), "app_not_running");
+        assert_eq!(c("connection_closed"), "app_not_running");
+        assert_eq!(c("request_not_allowed"), "bad_request");
+        assert_eq!(c("request_timeout"), "internal");
+        assert_eq!(c("io"), "internal");
+    }
+}
