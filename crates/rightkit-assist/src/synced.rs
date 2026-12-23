@@ -162,7 +162,8 @@ impl Rows for CursorRows {
     fn put(&self, rows: &[Row]) -> Result<Vec<ApplyOutcome>, String> {
         rows.iter()
             .map(|row| {
-                if serde_json::from_slice::<serde_json::Value>(&row.body).is_err() {
+                let cursor = serde_json::from_slice::<serde_json::Value>(&row.body);
+                if !cursor.is_ok_and(|cursor| cursor["lastOkAt"].is_i64()) {
                     return Ok(ApplyOutcome::Skipped("not a cursor".to_string()));
                 }
                 let mut unsaved = None;

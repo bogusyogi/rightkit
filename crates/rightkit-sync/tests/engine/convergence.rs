@@ -272,6 +272,8 @@ fn a_store_that_lost_every_item_deletes_nothing_elsewhere() {
     }
     a.pass();
     b.pass();
+    // Its own uploads come back in this pass; after it nothing is left to download.
+    a.pass();
     a.local.0.lock().unwrap().clear();
     assert_eq!(a.pass().tombstones_written, 0);
     // A new item in the emptied store does not turn the lost ones into deletions later.

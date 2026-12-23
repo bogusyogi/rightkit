@@ -1192,8 +1192,7 @@ where
             let mut gone: Vec<String> = l
                 .listed
                 .difference(&seen)
-                .filter(|id| l.remote_versions.contains_key(*id))
-                .filter(|id| !l.pending_apply.contains_key(*id))
+                .filter(|id| l.remote_versions.contains_key(*id) || canonical.contains_key(*id))
                 .cloned()
                 .collect();
             if !gone.is_empty() && l.listed.is_disjoint(&seen) {
@@ -1535,6 +1534,10 @@ where
                 l.change_token = token;
             }
             l.has_synced = true;
+            // The store lost everything during this pass: what it listed before was not deleted.
+            if !landed.is_empty() && !landed.iter().any(|id| l.listed.contains(id)) {
+                l.listed.clear();
+            }
             for id in landed {
                 if !l.tombstones.contains_key(&id) {
                     l.listed.insert(id);

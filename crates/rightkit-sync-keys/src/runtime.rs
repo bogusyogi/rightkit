@@ -161,6 +161,8 @@ pub struct RowsCopy<R: Rows> {
 }
 
 impl<R: Rows> RowsCopy<R> {
+    /// The erase fails while the store may not be read. Use a copy that removes the files for a store
+    /// the owner can switch off.
     pub fn new(name: &'static str, open: fn() -> R) -> Self {
         RowsCopy { name, open }
     }
