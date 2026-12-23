@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.6.7
+Additive. `policy::TripLadder` is the pause-and-switch-off breaker for an index that uses too much: the trip count, the doubling pause and its one-day cap. The host keeps the settings, the clock and the saved file. Written, not compiled.
+
 ## 0.6.6
 
 Additive. `search_contents(text, opts)` asks Windows Search for the files below `opts.scope` whose indexed contents hold every word of `text` (`CONTAINS`), so a launcher can list content matches beside name matches. Written, not compiled.
