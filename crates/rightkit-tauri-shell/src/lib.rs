@@ -82,13 +82,13 @@ pub mod overlay_host;
 pub mod patch_keys;
 #[cfg(feature = "pdf-host")]
 pub mod pdf_host;
-#[cfg(feature = "quick-fill")]
-pub mod quick_fill;
 pub mod platform_init;
 #[cfg(feature = "viewer")]
 pub mod preview;
 #[cfg(feature = "viewer")]
 pub mod print;
+#[cfg(feature = "quick-fill")]
+pub mod quick_fill;
 pub mod quit;
 pub mod recovery;
 pub mod relaunch;
@@ -1205,7 +1205,9 @@ pub(crate) fn install(cfg: ShellBuilder) -> TauriPlugin<Wry> {
             if matches!(event, tauri::RunEvent::Exit) {
                 if let Some(secrets) = app.try_state::<clipboard::SecretClipboard>() {
                     if let Err(e) = secrets.clear() {
-                        eprintln!("rightkit-tauri-shell: the copied secret was not cleared on exit: {e}");
+                        eprintln!(
+                            "rightkit-tauri-shell: the copied secret was not cleared on exit: {e}"
+                        );
                     }
                 }
             }

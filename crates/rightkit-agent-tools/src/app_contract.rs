@@ -204,8 +204,20 @@ mod for_use_tests {
             (ToolUse::Read, "read", "none", "engine", true),
             (ToolUse::Lock, "write", "none", "engine", true),
             (ToolUse::Generate, "read", "none", "engine", false),
-            (ToolUse::Secret(AppEffect::Read), "read", "in_app", "approval", false),
-            (ToolUse::Secret(AppEffect::Write), "write", "in_app", "approval", false),
+            (
+                ToolUse::Secret(AppEffect::Read),
+                "read",
+                "in_app",
+                "approval",
+                false,
+            ),
+            (
+                ToolUse::Secret(AppEffect::Write),
+                "write",
+                "in_app",
+                "approval",
+                false,
+            ),
         ] {
             let tool = AppTool::for_use("a", "b", Value::Null, Value::Null, usage);
             let wire = serde_json::to_value(&tool).unwrap_or_default();

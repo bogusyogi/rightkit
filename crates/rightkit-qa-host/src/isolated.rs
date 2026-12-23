@@ -11,7 +11,10 @@ pub const RESTORE_ANSWER: &str =
 /// The answer to print when the program's first argument asks for a restore, else `None`. `args` are the arguments
 /// without the program name. An isolated dev entry calls it before anything else, prints the answer and returns.
 pub fn restore_answer(args: impl IntoIterator<Item = String>) -> Option<&'static str> {
-    let asked = args.into_iter().next().is_some_and(|arg| arg == RESTORE_ARG);
+    let asked = args
+        .into_iter()
+        .next()
+        .is_some_and(|arg| arg == RESTORE_ARG);
     asked.then_some(RESTORE_ANSWER)
 }
 
@@ -20,8 +23,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn an_isolated_copy_answers_a_restore_in_the_words_right_ctl_reads() -> Result<(), serde_json::Error>
-    {
+    fn an_isolated_copy_answers_a_restore_in_the_words_right_ctl_reads(
+    ) -> Result<(), serde_json::Error> {
         let answer: serde_json::Value = serde_json::from_str(RESTORE_ANSWER)?;
         assert_eq!(answer.get("verified"), Some(&serde_json::Value::Bool(true)));
         assert_eq!(

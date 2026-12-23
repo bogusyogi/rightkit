@@ -42,8 +42,7 @@ pub fn registered_http_client(
     app_version: &str,
 ) -> Option<rightkit_http::Client> {
     let registration = registration?;
-    let mut config =
-        rightkit_http::ClientConfig::first_party(vec![registration.host.to_owned()]);
+    let mut config = rightkit_http::ClientConfig::first_party(vec![registration.host.to_owned()]);
     config.user_agent = format!("{product}/{app_version}");
     Some(rightkit_http::Client::new(config))
 }

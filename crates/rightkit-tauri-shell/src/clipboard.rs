@@ -24,12 +24,12 @@ use serde::Serialize;
 use crate::broker::PathBroker;
 use crate::error::ShellError;
 
-use rightkit_clipboard::{platform_snapshot, ConcealedGuard};
 pub use rightkit_clipboard::{
     clipboard_temp_dir, dib_to_bmp, formats, named_board_refusal, purge_stale, read, read_with,
     write, Board, ClipboardContent, ClipboardImage, ClipboardOptions, ClipboardSnapshot,
     ImagePreference, DEFAULT_PURGE_AFTER,
 };
+use rightkit_clipboard::{platform_snapshot, ConcealedGuard};
 
 /// The secret the shell last put on the general clipboard, as a keyed hash
 /// ([`rightkit_clipboard::ConcealedGuard`]). The shell manages one for the `clipboard_*_secret`

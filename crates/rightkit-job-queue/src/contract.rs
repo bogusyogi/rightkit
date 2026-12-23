@@ -1187,7 +1187,13 @@ mod host_entry_tests {
         let d = Dispatcher::new("sample-engine", "1.2.3");
         let run = |out: &mut dyn Write| {
             let mut err = Vec::new();
-            run_cli_delivered(&d, words("ping").into_iter(), &mut io::empty(), out, &mut err)
+            run_cli_delivered(
+                &d,
+                words("ping").into_iter(),
+                &mut io::empty(),
+                out,
+                &mut err,
+            )
         };
         let mut out = Vec::new();
         assert_eq!(run(&mut out), 0);

@@ -496,9 +496,7 @@ mod tests {
             open: "open",
             no_login: |host| format!("none for {host}"),
             more: |count| format!("{count} more"),
-            login: |title, user| {
-                format!("{}/{}", title.unwrap_or("-"), user.unwrap_or("-"))
-            },
+            login: |title, user| format!("{}/{}", title.unwrap_or("-"), user.unwrap_or("-")),
         }
     }
 
@@ -519,10 +517,7 @@ mod tests {
             .iter()
             .map(|e| (e.label.as_str(), e.enabled))
             .collect();
-        assert_eq!(
-            shown,
-            [("site/-", true), ("2 more", false), ("open", true)]
-        );
+        assert_eq!(shown, [("site/-", true), ("2 more", false), ("open", true)]);
         assert_eq!(menu.choice(Some(0)), Pick::Login(0));
         assert_eq!(menu.choice(Some(1)), Pick::Dismissed);
         assert_eq!(menu.choice(Some(2)), Pick::Open);

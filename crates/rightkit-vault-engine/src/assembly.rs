@@ -155,12 +155,8 @@ pub fn window_methods() -> Vec<&'static str> {
 
 /// The whole program: the arguments decide between the sidecar and the one-shot command line. Ends the process.
 pub fn run(args: Vec<String>, config: &EngineConfig) -> ! {
-    if let Some(code) = without_a_store(
-        &args,
-        config,
-        &mut io::stdout().lock(),
-        &mut io::stderr(),
-    ) {
+    if let Some(code) = without_a_store(&args, config, &mut io::stdout().lock(), &mut io::stderr())
+    {
         std::process::exit(code);
     }
     // The app makes its release-or-test decision here, before any store opens.

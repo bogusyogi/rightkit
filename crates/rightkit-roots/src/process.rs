@@ -119,7 +119,10 @@ mod tests {
         assert!(latch.run_as(INSTALLED).is_err());
         assert_eq!(latch.get(), &TESTER);
         assert_eq!(latch.get().service("vault"), "sample-dev-vault");
-        assert_eq!(latch.get().namespace("org.example"), "org.example.sample-dev");
+        assert_eq!(
+            latch.get().namespace("org.example"),
+            "org.example.sample-dev"
+        );
         assert_ne!(latch.get().service("vault"), INSTALLED.service("vault"));
     }
 }

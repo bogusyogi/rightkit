@@ -1124,3 +1124,20 @@ pub fn rk_shell_recovery_clear(
     guard_command(&webview, "rk_shell_recovery_clear")?;
     recovery_of(&state)?.clear()
 }
+
+#[cfg(test)]
+mod secret_guard_tests {
+    /// An app reaches these two only through the shell's handler, so each asks the caller policy before anything else.
+    #[test]
+    fn both_secret_clipboard_commands_ask_the_caller_policy_first() {
+        let source = include_str!("commands.rs");
+        for name in ["clipboard_copy_secret", "clipboard_clear_secret"] {
+            let body = source
+                .split_once(&format!("pub fn {name}("))
+                .and_then(|(_, rest)| rest.split_once('{'))
+                .map(|(_, body)| body.trim_start());
+            let guard = format!("guard_command(&webview, \"{name}\")");
+            assert!(body.is_some_and(|body| body.starts_with(&guard)), "{name}");
+        }
+    }
+}
