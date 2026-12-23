@@ -76,7 +76,7 @@ import { validatePackedClosure, validateRecipeEntry } from "./ci/npm-recipe-cons
 import { npmRecipePolicy } from "./ci/rk-npm-preflight.mjs";
 import { consumerRecipePolicy } from "./ci/rk-preflight.mjs";
 import { versionPinProblems } from "./ci/release-version-pins.mjs";
-import { frozenContentProblems, publishedVersions } from "./ci/published-contents.mjs";
+import { frozenContentProblems, moduleParents, publishedVersions } from "./ci/published-contents.mjs";
 import { frozenManifestProblems, packageIdentity } from "./ci/published-manifest.mjs";
 import { releaseSwitchReadProblems } from "./ci/release-switch-reads.mjs";
 import { buildScriptScopeProblems } from "./ci/build-script-scope.mjs";
@@ -804,6 +804,18 @@ function publishedContentsFrozen({ repo = REPO, commit = "HEAD" }) {
     const files = pair.beforeDir === pair.afterDir ? changes.get(pair.afterDir)
       : (one(["diff", "--no-renames", "--name-only", `${base}:${pair.beforeDir}`, `${head}:${pair.afterDir}`]) ?? "").split("\n").filter(Boolean);
     pairs.push({ ...pair, files });
+  }
+  // Test-only changes need no version: the rule compares each changed Rust file and Cargo.toml with its test code taken out, and reads
+  // the files that can declare a changed file as a test module.
+  for (const pair of pairs) {
+    const wanted = new Set();
+    for (const rel of pair.files) {
+      if (rel !== "Cargo.toml" && !rel.endsWith(".rs")) continue;
+      wanted.add(rel);
+      for (const parent of moduleParents(rel)?.parents ?? []) wanted.add(parent);
+    }
+    const texts = { before: readAll(base, [...wanted].map((rel) => `${pair.beforeDir}/${rel}`)), after: readAll(head, [...wanted].map((rel) => `${pair.afterDir}/${rel}`)) };
+    pair.read = (side, rel) => (wanted.has(rel) ? texts[side].get(`${pair[`${side}Dir`]}/${rel}`) : undefined);
   }
   return frozenContentProblems({ pairs, beforeRoot: before.get("Cargo.toml") ?? "", afterRoot: after.get("Cargo.toml") ?? "", published })
     .map((p) => p.kind === "contents"
