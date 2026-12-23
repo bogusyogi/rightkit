@@ -6,7 +6,7 @@ Fixed answers a tester needs that a picture cannot give. No order takes a script
 
 - `caret {selector | role | text}`: whether the caret is inside the element, its offset in characters, whether the selection is empty and whether the element has the focus.
 - `errors`: uncaught page errors and rejected promises since the first `errors` order.
-- `script_policy`: whether the page's policy refuses `eval`, `new Function` and a script from another address.
+- `script_policy`: whether the page's policy refuses `eval`, `new Function` and a script from another address. Only in a dev entry session.
 - `dom` also gives `scroll` (nearest scrolling box) and, for a picture, `image` (complete, natural size). `styles` also takes `font-size`, `line-height` and `transition-duration`.
 - `dom`, `wait` and `caret` take `frame`, the selector of a frame to search. A frame the page cannot read fails with `frame_unreadable`.
 - `storage_clear`: empties the page's local storage, only in a dev entry session.

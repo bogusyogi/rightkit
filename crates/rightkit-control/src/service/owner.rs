@@ -58,6 +58,20 @@ const OWNER_METHODS: &[&str] = &[
     "lease_status",
 ];
 
+/// Orders that change the app's stored data or run a check in its page: only an app's dev entry
+/// session takes them, where the data is the session's own and is put back afterwards.
+const DEV_SESSION_METHODS: &[&str] = &["storage_clear", "script_policy"];
+
+fn dev_session_only(method: &str, in_dev_session: bool) -> Result<(), Box<ServiceError>> {
+    if in_dev_session || !DEV_SESSION_METHODS.contains(&method) {
+        return Ok(());
+    }
+    Err(Box::new(ServiceError::new(
+        "not_allowed",
+        format!("{method} is only for an app's dev entry session"),
+    )))
+}
+
 fn owner_orders() -> impl Iterator<Item = &'static str> {
     OWNER_METHODS
         .iter()
@@ -305,6 +319,7 @@ impl<R: Runtime> OwnerService<R> {
         method: &str,
         params: &Value,
     ) -> Result<Value, Box<ServiceError>> {
+        dev_session_only(method, owner.tester.is_some())?;
         if method == "batch" {
             return self.batch(owner, cx, params);
         }
@@ -428,14 +443,7 @@ impl<R: Runtime> OwnerService<R> {
                     json!({"op": "storage", "key": key}),
                 )?)
             }
-            // Only in a dev session: its data is the session's own and is put back afterwards.
             (None, Some(win)) if method == "storage_clear" => {
-                if owner.tester.is_none() {
-                    return Err(Box::new(ServiceError::new(
-                        "not_allowed",
-                        "storage_clear is only for an app's dev entry session",
-                    )));
-                }
                 Out::Json(super::probe::run(win, json!({"op": "storage_clear"}))?)
             }
             (None, Some(win)) => orders::route(method, params, win, label, &owner.viewport)?,
@@ -608,10 +616,24 @@ pub fn host_owner<R: Runtime>(
 
 #[cfg(test)]
 mod tests {
-    use super::readable_storage_key;
+    use super::{dev_session_only, readable_storage_key, DEV_SESSION_METHODS, OWNER_METHODS};
     use serde_json::json;
 
     const READABLE: &[&str] = &["settings.panel", "onboarding.done"];
+
+    #[test]
+    fn storage_clear_and_script_policy_are_refused_outside_a_dev_session() {
+        for method in ["storage_clear", "script_policy"] {
+            let e = dev_session_only(method, false).unwrap_err();
+            assert_eq!(e.code, "not_allowed");
+            assert!(e.message.contains(method), "{}", e.message);
+            assert!(dev_session_only(method, true).is_ok());
+        }
+        for method in OWNER_METHODS {
+            let refused = dev_session_only(method, false).is_err();
+            assert_eq!(refused, DEV_SESSION_METHODS.contains(method), "{method}");
+        }
+    }
 
     #[test]
     fn a_storage_order_may_read_a_key_the_app_names() {
