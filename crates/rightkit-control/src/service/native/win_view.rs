@@ -409,8 +409,15 @@ pub fn wait_slice<R: Runtime>(
     let r = cdp(
         win,
         "Runtime.evaluate",
-        serde_json::json!({ "expression": expr, "returnByValue": true, "awaitPromise": true })
-            .to_string(),
+        // DevTools lets `eval` past the page's policy unless told not to, and `script_policy` asks
+        // what the page itself may do.
+        serde_json::json!({
+            "expression": expr,
+            "returnByValue": true,
+            "awaitPromise": true,
+            "allowUnsafeEvalBlockedByCSP": false,
+        })
+        .to_string(),
     )?;
     if r.contains("\"exceptionDetails\"") {
         return Err(format!(

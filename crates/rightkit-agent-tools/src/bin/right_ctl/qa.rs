@@ -1,10 +1,12 @@
-//! `right-ctl qa open|do|close`: one agent session on an app's private dev entry point
+//! `right-ctl qa open|do|restart|close`: one agent session on an app's private dev entry point
 //! (docs/design/SUITE-QA-ARCHITECTURE.md section 6). It is eyes and hands: it starts the dev app,
 //! passes orders to it and closes it. It judges nothing, and it reads no result as pass or fail.
 //!
 //! The dev app itself refuses to start while the live app runs or a recovery is pending, takes the
 //! snapshot before it opens anything when started with [`SESSION_FLAG`], and restores it once it has
-//! ended; started with [`RESTORE_FLAG`] it reports whether that restore is verified.
+//! ended; started with [`RESTORE_FLAG`] it reports whether that restore is verified. A restart is
+//! asked for with [`RESTART_FLAG`] before the app is stopped, then [`AGAIN_FLAG`] starts it on the
+//! same session data.
 use rightkit_agent_tools::ToolError;
 use rightkit_child_process::{AdoptedIdentity, OwnedChild, OwnedCommand, StartToken};
 use rightkit_daemon::{read_live_record, stop_identity, Client, StopOptions, Suite};
@@ -21,6 +23,9 @@ const TOKEN_PARAM: &str = "rkAuth";
 const TESTER: &str = "right-qa";
 const SESSION_FLAG: &str = "--qa-session";
 const RESTORE_FLAG: &str = "--qa-restore";
+const RESTART_FLAG: &str = "--qa-restart";
+const AGAIN_FLAG: &str = "--qa-session-again";
+const RESTART_WAIT: Duration = Duration::from_secs(20);
 const OPEN_WAIT: Duration = Duration::from_secs(120);
 const ORDER_WAIT: Duration = Duration::from_secs(60);
 const READY_WAIT: Duration = Duration::from_secs(20);
@@ -44,6 +49,8 @@ struct Session {
     started: (u64, u64),
     exe: PathBuf,
     token: String,
+    #[serde(default)]
+    visible: bool,
 }
 
 struct Request {
@@ -135,12 +142,12 @@ impl Session {
     }
 }
 
-/// One `open` or `close` at a time for an app.
+/// One `open`, `restart` or `close` at a time for an app.
 fn alone(dir: &Path) -> Result<std::fs::File, ToolError> {
     let file = std::fs::File::create(dir.join("lock"))
         .map_err(|e| failed(format!("cannot open the session lock: {e}")))?;
     file.try_lock()
-        .map_err(|_| failed("another qa open or close is running for this app"))?;
+        .map_err(|_| failed("another qa open, restart or close is running for this app"))?;
     Ok(file)
 }
 
@@ -183,10 +190,15 @@ fn log_tail(path: &Path) -> String {
 /// Starts the dev app detached and with no handle of ours but its log. On Windows a plain spawn
 /// also hands down this program's own output pipe, so a caller that captures the output of
 /// `qa open` would wait until the dev app ends.
-fn start_app(exe: &Path, token_file: &Path, log: std::fs::File) -> std::io::Result<OwnedChild> {
+fn start_app(
+    exe: &Path,
+    flag: &str,
+    token_file: &Path,
+    log: std::fs::File,
+) -> std::io::Result<OwnedChild> {
     let mut command = Command::new(exe);
     command
-        .arg(SESSION_FLAG)
+        .arg(flag)
         .env(TOKEN_ENV, token_file)
         .stdin(Stdio::null())
         .stdout(Stdio::null());
@@ -229,9 +241,21 @@ fn open(suite: &Suite, req: &Request) -> Result<Value, ToolError> {
             req.app, req.app
         )));
     }
+    launch(suite, &req.app, &dir, exe, req.visible, SESSION_FLAG)
+}
+
+/// Starts the dev app with `flag`, records it as the session's app and waits for its door.
+fn launch(
+    suite: &Suite,
+    app: &str,
+    dir: &Path,
+    exe: &Path,
+    visible: bool,
+    flag: &str,
+) -> Result<Value, ToolError> {
     let token = mint()?;
     let token_file = dir.join("launch.token");
-    let hidden = u8::from(!req.visible);
+    let hidden = u8::from(!visible);
     let tester = std::env::current_exe()
         .and_then(|path| path.canonicalize())
         .map_err(|e| failed(format!("cannot name this program: {e}")))?;
@@ -244,7 +268,7 @@ fn open(suite: &Suite, req: &Request) -> Result<Value, ToolError> {
     let log = dir.join("app.log");
     let sink =
         std::fs::File::create(&log).map_err(|e| failed(format!("cannot open the log: {e}")))?;
-    let mut child = start_app(exe, &token_file, sink)
+    let mut child = start_app(exe, flag, &token_file, sink)
         .map_err(|e| failed(format!("cannot start {}: {e}", exe.display())))?;
     let started = NonZeroU32::new(child.id())
         .and_then(|pid| AdoptedIdentity::capture(pid).ok().flatten())
@@ -258,6 +282,7 @@ fn open(suite: &Suite, req: &Request) -> Result<Value, ToolError> {
         started: (started.major, started.minor),
         exe: exe.to_path_buf(),
         token,
+        visible,
     };
     let text = serde_json::to_string(&session).map_err(|e| failed(e.to_string()))?;
     let recorded = write_private_text(&dir.join("session.json"), &text);
@@ -275,12 +300,12 @@ fn open(suite: &Suite, req: &Request) -> Result<Value, ToolError> {
                 log_tail(&log)
             )));
         }
-        if session.door_is_open(suite, &req.app) {
-            let health = connect(suite, &req.app)
-                .and_then(|c| order(&c, &session.token, "health", Value::Null));
+        if session.door_is_open(suite, app) {
+            let health =
+                connect(suite, app).and_then(|c| order(&c, &session.token, "health", Value::Null));
             if let Ok(health) = health {
                 return Ok(
-                    json!({"open": true, "pid": session.pid, "hidden": !req.visible, "health": health}),
+                    json!({"open": true, "pid": session.pid, "hidden": !visible, "health": health}),
                 );
             }
         }
@@ -356,6 +381,42 @@ fn drive(suite: &Suite, req: &Request, steps: &[Value]) -> Result<Value, ToolErr
     Ok(json!(results))
 }
 
+/// Quits the dev app and starts it again on the data the session has now. The app's restore guard
+/// is told first, so it waits for the new start; if that never comes, the guard restores the data.
+fn restart(suite: &Suite, req: &Request) -> Result<Value, ToolError> {
+    let dir = session_dir(suite, &req.app)?;
+    let _alone = alone(&dir)?;
+    let session = read_session(&dir)?.ok_or_else(|| failed("no session is open"))?;
+    let answer = rightkit_child_process::run(
+        &session.exe,
+        [RESTART_FLAG],
+        &rightkit_child_process::RunOptions::new(RESTART_WAIT),
+    )
+    .map_err(|e| failed(format!("cannot ask for the restart: {e}")))?;
+    let report: Value =
+        last_json(&String::from_utf8_lossy(&answer.stdout.bytes)).unwrap_or(Value::Null);
+    if !answer.status.success() || report["restart"] != json!(true) {
+        return Err(failed(format!(
+            "the dev app did not accept a restart, so it was not stopped: {report}"
+        )));
+    }
+    session.stop()?;
+    launch(
+        suite,
+        &req.app,
+        &dir,
+        &session.exe,
+        session.visible,
+        AGAIN_FLAG,
+    )
+}
+
+fn last_json(text: &str) -> Option<Value> {
+    text.lines()
+        .rev()
+        .find_map(|line| serde_json::from_str(line).ok())
+}
+
 fn close(suite: &Suite, req: &Request) -> Result<Value, ToolError> {
     let dir = session_dir(suite, &req.app)?;
     let _alone = alone(&dir)?;
@@ -367,14 +428,9 @@ fn close(suite: &Suite, req: &Request) -> Result<Value, ToolError> {
         .stdin(Stdio::null())
         .output()
         .map_err(|e| failed(format!("cannot start the restore: {e}")))?;
-    let text = String::from_utf8_lossy(&output.stdout);
-    let report: Value = text
-        .lines()
-        .rev()
-        .find_map(|line| serde_json::from_str(line).ok())
-        .unwrap_or_else(
-            || json!({"verified": false, "error": String::from_utf8_lossy(&output.stderr).trim()}),
-        );
+    let report = last_json(&String::from_utf8_lossy(&output.stdout)).unwrap_or_else(
+        || json!({"verified": false, "error": String::from_utf8_lossy(&output.stderr).trim()}),
+    );
     if !output.status.success() || report["verified"] != json!(true) {
         return Err(failed(format!("the restore is not verified: {report}")));
     }
@@ -395,17 +451,18 @@ pub fn run(
 ) -> Result<Value, ToolError> {
     let (verb, rest) = args
         .split_first()
-        .ok_or_else(|| bad("qa needs open, do or close"))?;
+        .ok_or_else(|| bad("qa needs open, do, restart or close"))?;
     let req = request(rest)?;
     match verb.as_str() {
         "open" => open(suite, &req),
+        "restart" => restart(suite, &req),
         "close" => close(suite, &req),
         "do" => match steps() {
             Some(Value::Array(steps)) => drive(suite, &req, &steps),
             _ => Err(bad("qa do reads a JSON array of {method, params} on stdin")),
         },
         other => Err(bad(format!(
-            "unknown qa verb {other}; use open, do or close"
+            "unknown qa verb {other}; use open, do, restart or close"
         ))),
     }
 }
@@ -458,6 +515,7 @@ mod tests {
             started: (started.major, started.minor),
             exe,
             token: String::new(),
+            visible: false,
         };
         let reaper = std::thread::spawn(move || child.wait().unwrap());
         session.stop().unwrap();
