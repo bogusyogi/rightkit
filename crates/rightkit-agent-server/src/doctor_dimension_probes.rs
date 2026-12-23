@@ -383,6 +383,7 @@ mod hooks_probe_tests {
     // rightkit#1687: the hooks dimension proves the real guard refuses `rm -rf /`.
     #[test]
     fn hooks_probe_reports_the_policy_guard_refusing_root_delete() {
+        crate::scratch_state::use_scratch_state();
         let dimension = super::probe_hooks(true);
         assert_ne!(dimension.status, "block", "{}", dimension.detail);
         assert!(
@@ -448,6 +449,7 @@ mod abac_policy_doctor_tests {
 
     #[test]
     fn broken_inline_policy_wins_over_the_file_and_blocks() {
+        crate::scratch_state::use_scratch_state();
         let dir = tempfile::tempdir().unwrap();
         write(
             dir.path(),

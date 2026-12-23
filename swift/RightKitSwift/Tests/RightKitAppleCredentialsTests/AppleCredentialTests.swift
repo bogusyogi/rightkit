@@ -193,7 +193,12 @@ final class AppleCredentialTests: XCTestCase {
         }
     }
 
+    /// Writes to the user's keychain, one item synced to iCloud, so it runs only when asked.
     func testRealBroadDeletionRemovesBothSyncStatesAndPreservesOtherAccounts() throws {
+        try XCTSkipUnless(
+            ProcessInfo.processInfo.environment["RIGHTKIT_INTERACTIVE_KEYCHAIN_TESTS"] == "1",
+            "Set RIGHTKIT_INTERACTIVE_KEYCHAIN_TESTS=1 to write to the real Keychain."
+        )
         let backend = SecurityAppleCredentialBackend()
         let service = "org.rightkit.tests.\(UUID().uuidString)"
         defer {

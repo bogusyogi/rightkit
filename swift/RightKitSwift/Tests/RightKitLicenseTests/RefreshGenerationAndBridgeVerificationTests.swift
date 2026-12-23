@@ -339,7 +339,7 @@ private let leasedRecord = StoredLicense(status: "active", deviceId: "dev", acti
 }
 
 @Test func legacyMigrationDeletesTheOldKeysOnlyAfterTheQueueTookThem() async throws {
-    let suite = "rightkit.test.\(UUID().uuidString)"
+    let suite = NSTemporaryDirectory() + "rightkit.test.\(UUID().uuidString)"
     let defaults = UserDefaults(suiteName: suite)!
     defer { defaults.removePersistentDomain(forName: suite) }
     defaults.set("tok-9", forKey: "legacy.token")
@@ -358,7 +358,7 @@ private let leasedRecord = StoredLicense(status: "active", deviceId: "dev", acti
 }
 
 @Test func aLegacyBridgeSuppressionFlagMovesIntoTheGateBeforeItsKeyIsDeleted() {
-    let suite = "rightkit.test.\(UUID().uuidString)"
+    let suite = NSTemporaryDirectory() + "rightkit.test.\(UUID().uuidString)"
     let defaults = UserDefaults(suiteName: suite)!
     defer { defaults.removePersistentDomain(forName: suite) }
     let gate = BridgeConsumptionGate(storage: InMemoryLicenseDeviceState(), namespace: "heardright")

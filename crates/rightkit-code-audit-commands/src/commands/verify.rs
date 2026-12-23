@@ -1521,7 +1521,21 @@ mod tests {
 
     struct RuntimeFixture(PathBuf);
     impl RuntimeFixture {
+        /// Epoch keys are written under the state root: not in the user's data folder.
+        fn isolate_state_root() {
+            static ONCE: std::sync::Once = std::sync::Once::new();
+            ONCE.call_once(|| {
+                let dir = std::env::temp_dir()
+                    .join(format!("rightkit-verify-state-{}", std::process::id()));
+                std::fs::create_dir_all(&dir).unwrap();
+                std::env::set_var(
+                    rightkit_evidence_contracts::state_root::state_root_env(),
+                    dir.canonicalize().unwrap(),
+                );
+            });
+        }
         fn new() -> Self {
+            Self::isolate_state_root();
             use std::sync::atomic::{AtomicU64, Ordering};
             static SEQUENCE: AtomicU64 = AtomicU64::new(0);
             let run = std::env::temp_dir().join(format!(

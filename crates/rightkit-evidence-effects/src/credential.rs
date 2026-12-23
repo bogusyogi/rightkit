@@ -96,8 +96,10 @@ fn read_impl(_service: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(windows)]
     use super::decode_blob;
 
+    #[cfg(windows)]
     #[test]
     fn decodes_utf16_and_utf8_blobs() {
         let utf16: Vec<u8> = "nvapi-x"

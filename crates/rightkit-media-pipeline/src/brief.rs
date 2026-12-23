@@ -243,14 +243,11 @@ pub fn run_cli(args: &[String]) -> i32 {
     if !args.dry_run {
         rightkit_media_gen::ledger::set_process_budget(budget.clone());
     }
+    let user_root = rightkit_media_gen::host::user_data_root();
     let library = LibraryTarget {
-        mode: registration_for(
-            &decided,
-            &rightkit_media_gen::host::user_data_root(),
-            qa_marked(),
-            false,
-        ),
+        mode: registration_for(&decided, &user_root, qa_marked(), false),
         caller,
+        user_root,
     };
     match execute(
         &ctx,
@@ -364,6 +361,8 @@ pub enum Registration {
 struct LibraryTarget {
     caller: rightkit_media_gen::host::Caller,
     mode: Registration,
+    /// The user's data folder, which holds the library.
+    user_root: PathBuf,
 }
 
 impl LibraryTarget {
@@ -372,6 +371,7 @@ impl LibraryTarget {
         Self {
             caller: rightkit_media_gen::host::Caller::cli(),
             mode: Registration::Skip("sidecar_run"),
+            user_root: rightkit_media_gen::host::user_data_root(),
         }
     }
 }
@@ -415,6 +415,7 @@ fn same_folder(a: &Path, b: &Path) -> bool {
 /// Register one delivered image per the run's [`Registration`]. Returns the `library` entry for the
 /// row: `registered` / `tagged` (with `path`, and `asset_id` when registered), `skipped` (with
 /// `reason`) or `failed` (with `error`). A failure never undoes the project copy.
+/// `target.user_root` is the user's data folder.
 fn register_image(target: &LibraryTarget, p: &Produced, bytes: &[u8], aspect: &str) -> Value {
     let skipped = |reason: &str| json!({"status": "skipped", "reason": reason});
     let failed =
@@ -430,7 +431,7 @@ fn register_image(target: &LibraryTarget, p: &Produced, bytes: &[u8], aspect: &s
             if qa_marked() {
                 return skipped("qa_or_debug");
             }
-            let ctx = Context::production_in(rightkit_media_gen::host::user_data_root());
+            let ctx = Context::production_in(target.user_root.clone());
             let text = |key: &str| p.provenance[key].as_str().unwrap_or("").to_string();
             let (provider, model, job_id) = (text("provider"), text("model"), text("job_id"));
             let asset = library::CallerAsset {
@@ -1615,18 +1616,21 @@ mod caller_tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    #[cfg(debug_assertions)]
     #[test]
-    fn a_debug_build_never_writes_the_user_library_even_if_asked_to() {
-        // Registration::IntoUserLibrary cannot be built by `registration_for` here, but the write path
-        // re-checks anyway: this test binary is a debug build.
+    fn an_image_is_registered_in_the_library_of_the_given_user_folder() {
+        let dir = std::env::temp_dir().join(format!("rightkit-caller-into-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
         let target = LibraryTarget {
-            caller: rightkit_media_gen::host::parse_caller("postapp").unwrap(),
+            caller: rightkit_media_gen::host::parse_caller("PostApp").unwrap(),
             mode: Registration::IntoUserLibrary,
+            user_root: dir.clone(),
         };
         let row = register_image(&target, &produced(PathBuf::from("none.png")), b"x", "1:1");
-        assert_eq!(row["status"], "skipped");
-        assert_eq!(row["reason"], "qa_or_debug");
+        assert_eq!(row["status"], "registered", "{row}");
+        let path = PathBuf::from(row["path"].as_str().unwrap());
+        assert!(path.starts_with(dir.join("library")), "{row}");
+        assert_eq!(std::fs::read(&path).unwrap(), b"x");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -1634,6 +1638,7 @@ mod caller_tests {
         let skip = LibraryTarget {
             caller: rightkit_media_gen::host::Caller::cli(),
             mode: Registration::Skip("qa_marked"),
+            user_root: std::env::temp_dir(),
         };
         let row = register_image(&skip, &produced(PathBuf::from("none.png")), b"x", "1:1");
         assert_eq!(
@@ -1648,6 +1653,7 @@ mod caller_tests {
         let tag = LibraryTarget {
             caller: rightkit_media_gen::host::parse_caller("PostApp").unwrap(),
             mode: Registration::TagInPlace,
+            user_root: dir.clone(),
         };
         let row = register_image(&tag, &produced(file.clone()), b"x", "1:1");
         assert_eq!(row["status"], "tagged");
@@ -1665,6 +1671,7 @@ mod caller_tests {
         let target = LibraryTarget {
             caller: rightkit_media_gen::host::parse_caller("CutApp").unwrap(),
             mode: Registration::Skip("debug_build"),
+            user_root: std::env::temp_dir(),
         };
         let v = library_summary(&target);
         assert_eq!(

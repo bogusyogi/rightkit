@@ -4,7 +4,7 @@ import Testing
 @testable import RightKitWatchBridge
 
 private struct RecoveryFixture {
-    let suite = "rk-watch-recovery-\(UUID().uuidString)"
+    let suite = NSTemporaryDirectory() + "rk-watch-recovery-\(UUID().uuidString)"
     let defaults: UserDefaults
     let root: URL
     let source: URL
@@ -12,7 +12,7 @@ private struct RecoveryFixture {
 
     init() throws {
         defaults = UserDefaults(suiteName: suite)!
-        root = FileManager.default.temporaryDirectory.appendingPathComponent(suite)
+        root = URL(fileURLWithPath: suite)
         source = root.appendingPathComponent("source")
         storage = WatchRecordingStorage(root: root, defaults: defaults, keys: Self.keys)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
