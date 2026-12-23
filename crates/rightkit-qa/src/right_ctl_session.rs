@@ -71,8 +71,7 @@ impl Session {
             config: config.clone(),
             evidence,
         };
-        right_ctl(config, "open", &["--exe", app], &Value::Null)
-            .unwrap_or_else(|e| panic!("{e}"));
+        right_ctl(config, "open", &["--exe", app], &Value::Null).unwrap_or_else(|e| panic!("{e}"));
         session
     }
 

@@ -7,25 +7,31 @@
 //! not: once a resident was reached the write may have run, so replaying it here could do it
 //! twice.
 
+use crate::blueprint_args::{
+    actionable_blueprint_refusal, blueprint_read_deadline, normalize_blueprint_flags,
+    saved_progress, split_repo_flag, BLUEPRINT_WRITE_DEADLINE,
+};
 use crate::cli::{
     AdaptAdjudicateTasteArgs, AdaptApplyArgs, AdaptMineSessionArgs, AdaptObserveArgs,
-    AdaptRecallArgs, AdaptStatusArgs, AdaptTasteReviewArgs, BlueprintArgs, ConfirmArgs, DeleteArgs,
-    HookArgs, InitArgs, MarkArgs, PullArgs, PushArgs, ReceiptsListArgs, SearchArgs, StatusArgs,
-    TierArg, TranscriptAppendArgs, TranscriptTipArgs, WhereArgs, WireArg,
+    AdaptRecallArgs, AdaptStatusArgs, AdaptTasteReviewArgs, BlueprintArgs, CompressArgs,
+    CompressProviderArg, ConfirmArgs, DeleteArgs, HookArgs, InitArgs, MarkArgs, PullArgs, PushArgs,
+    ReceiptsListArgs, ResolveArgs, SearchArgs, StatusArgs, TierArg, TranscriptAppendArgs,
+    TranscriptTipArgs, WhereArgs, WireArg,
 };
 use crate::{
     SCHEMA_ADAPT_ADJUDICATE_TASTE, SCHEMA_ADAPT_APPLY, SCHEMA_ADAPT_MINE_SESSION,
     SCHEMA_ADAPT_OBSERVE, SCHEMA_ADAPT_RECALL, SCHEMA_ADAPT_STATUS, SCHEMA_ADAPT_TASTE_REVIEW,
     SCHEMA_BLUEPRINT, SCHEMA_BLUEPRINT_SEARCH, SCHEMA_CONTEXT_PULL, SCHEMA_MEMORY_DELETE,
     SCHEMA_MEMORY_GET, SCHEMA_MEMORY_INFO, SCHEMA_MEMORY_LIST, SCHEMA_MEMORY_PUSH,
-    SCHEMA_MEMORY_SCOPES, SCHEMA_MEMORY_SEARCH, SCHEMA_RECEIPTS_MARK, SCHEMA_STATUS,
-    SCHEMA_TRANSCRIPT_APPEND, SCHEMA_TRANSCRIPT_TIP, SCHEMA_WHERE,
+    SCHEMA_MEMORY_SCOPES, SCHEMA_MEMORY_SEARCH, SCHEMA_PUSH_COMPRESS, SCHEMA_RECEIPTS_MARK,
+    SCHEMA_STATUS, SCHEMA_TRANSCRIPT_APPEND, SCHEMA_TRANSCRIPT_TIP, SCHEMA_WHERE,
 };
 use rightkit_context_client::{ClientError, ResidentClient};
 use rightkit_context_protocol::session_transcript::{
     SessionTranscriptAppendV1, SessionTranscriptEventV1, SESSION_TRANSCRIPT_SCHEMA_VERSION,
 };
 use rightkit_context_protocol::ResidentOp;
+use rightkit_context_runtime::authorization::RepositoryBindingV1;
 use rightkit_context_runtime::cli::MEMORY_SEARCH_MAX_LIMIT;
 use rightkit_context_runtime::hook::{self, Wire};
 use rightkit_context_runtime::receipt::{self, HookReceiptState};
@@ -38,11 +44,6 @@ use std::time::Duration;
 /// only what a warm pull needs; the in-process run then has the rest.
 const PULL_DEADLINE: Duration = Duration::from_secs(10);
 const PUSH_DEADLINE: Duration = Duration::from_secs(5);
-const BLUEPRINT_DEADLINE: Duration = Duration::from_secs(5);
-/// How long `blueprint build` and `refresh` wait for the resident: the build's own limit
-/// (`MAX_BUILD_DEADLINE_MS`, 300 s) plus a margin, so a normal build is not reported unavailable
-/// while the resident is still writing it.
-const BLUEPRINT_WRITE_DEADLINE: Duration = Duration::from_secs(330);
 const STATUS_DEADLINE: Duration = Duration::from_secs(1);
 const SEARCH_DEADLINE: Duration = Duration::from_secs(5);
 const DELETE_DEADLINE: Duration = Duration::from_secs(5);
@@ -70,7 +71,7 @@ pub enum DispatchOutcome {
 }
 
 /// How the resident answered.
-enum Resident {
+pub enum Resident {
     Answered(Value),
     /// Nothing answered and nothing was sent.
     Absent,
@@ -79,8 +80,17 @@ enum Resident {
 }
 
 fn ask(op: ResidentOp, args: Value, deadline: Duration) -> Resident {
-    let state_root = rightkit_context_runtime::cli::state_root();
-    let client = match ResidentClient::connect(&state_root) {
+    ask_at(
+        &rightkit_context_runtime::cli::state_root(),
+        op,
+        args,
+        deadline,
+    )
+}
+
+/// One request to the resident that serves `state_root`.
+pub fn ask_at(state_root: &Path, op: ResidentOp, args: Value, deadline: Duration) -> Resident {
+    let client = match ResidentClient::connect(state_root) {
         Ok(client) => client,
         Err(ClientError::NotRunning { .. }) => return Resident::Absent,
         Err(error) => return Resident::Failed(error),
@@ -93,11 +103,11 @@ fn ask(op: ResidentOp, args: Value, deadline: Duration) -> Resident {
     }
 }
 
-fn current_dir() -> Result<PathBuf, String> {
+pub fn current_dir() -> Result<PathBuf, String> {
     std::env::current_dir().map_err(|error| format!("resolve current directory: {error}"))
 }
 
-fn print_json(value: &Value) -> Result<(), String> {
+pub fn print_json(value: &Value) -> Result<(), String> {
     println!(
         "{}",
         serde_json::to_string(value).map_err(|error| format!("encode answer: {error}"))?
@@ -291,10 +301,15 @@ const SELECTION_REFUSAL_PREFIX: &str = "request_time_selection_refused:";
 /// writes the receipt, and `empty` when there was none, which writes nothing. The receipt the
 /// document reports is part of the approved projection (`hook::pull_receipt_projection`).
 fn record_pull_receipt(id: &str, emitted: bool) -> Result<(), String> {
+    record_pull_receipt_at(&rightkit_context_runtime::cli::state_root(), id, emitted)
+}
+
+/// Record the receipt of a `context pull --wire` that emitted context.
+pub fn record_pull_receipt_at(state_root: &Path, id: &str, emitted: bool) -> Result<(), String> {
     if emitted {
         let record =
             receipt::ContextReceipt::emitted(id, hook::PULL_RECEIPT_SESSION, "coderight", "pull");
-        receipt::write_context_receipt(&rightkit_context_runtime::cli::state_root(), &record)
+        receipt::write_context_receipt(state_root, &record)
             .map_err(|error| format!("record receipt {id}: {error}"))?;
     }
     Ok(())
@@ -302,7 +317,7 @@ fn record_pull_receipt(id: &str, emitted: bool) -> Result<(), String> {
 
 /// Print `fields` as one JSON object whose top-level `schema` is `schema`. A `schema` field the
 /// answer already carried moves to `payload_schema` rather than being lost.
-fn print_document(schema: &str, mut fields: Map<String, Value>) -> DispatchOutcome {
+pub fn print_document(schema: &str, mut fields: Map<String, Value>) -> DispatchOutcome {
     if let Some(inner) = fields.remove("schema") {
         if inner != Value::String(schema.to_owned()) {
             fields.insert("payload_schema".into(), inner);
@@ -472,6 +487,14 @@ pub fn memory_durable(rest: &[String]) -> DispatchOutcome {
 /// `membrane history search|status|erase`: the ChatGPT and Codex history lane (Ledger transcripts).
 /// Runs in process against the stores; nothing is searched while the manifest is absent or off.
 pub fn history(words: &[String]) -> DispatchOutcome {
+    history_with_off_hint(
+        words,
+        "turn on \"Search ChatGPT and Codex history\" in the host app settings",
+    )
+}
+
+/// `history`, telling the user how the host turns indexing on.
+pub fn history_with_off_hint(words: &[String], off_hint: &str) -> DispatchOutcome {
     use rightkit_context_runtime::ledger::limits::WorkBudget;
     use rightkit_context_runtime::ledger::transcripts as tx;
     let value_of = |flag: &str| -> Result<Option<String>, String> {
@@ -499,7 +522,7 @@ pub fn history(words: &[String]) -> DispatchOutcome {
             for word in &words[1..] {
                 if skip {
                     skip = false;
-                } else if matches!(word.as_str(), "--scope" | "--limit") {
+                } else if matches!(word.as_str(), "--scope" | "--limit" | "--kind") {
                     skip = true;
                 } else if !word.starts_with("--") {
                     text.push(word.as_str());
@@ -520,6 +543,18 @@ pub fn history(words: &[String]) -> DispatchOutcome {
                 Ok(None) => 10,
                 Err(error) => return DispatchOutcome::UserError(error),
             };
+            let kind = match value_of("--kind") {
+                Ok(Some(kind)) if matches!(kind.as_str(), "text" | "tool_call" | "tool_result") => {
+                    Some(kind)
+                }
+                Ok(Some(_)) => {
+                    return DispatchOutcome::UserError(
+                        "history: --kind must be text, tool_call or tool_result".into(),
+                    )
+                }
+                Ok(None) => None,
+                Err(error) => return DispatchOutcome::UserError(error),
+            };
             let scopes = match value_of("--scope") {
                 // An explicit scope is only a narrowing of what the manifest enrols: the search
                 // owner checks it against the current manifest and refuses one outside it.
@@ -534,7 +569,7 @@ pub fn history(words: &[String]) -> DispatchOutcome {
                     }
                     Ok(_) => {
                         return DispatchOutcome::NotAvailable(
-                            "history: off; turn on \"Search ChatGPT and Codex history\" in the host app settings".into(),
+                            format!("history: off; {off_hint}"),
                         )
                     }
                     Err(error) => return to_user(error),
@@ -547,7 +582,7 @@ pub fn history(words: &[String]) -> DispatchOutcome {
                 limit,
                 provider: None,
                 role: None,
-                kind: None,
+                kind,
                 since_ms: None,
                 until_ms: None,
                 current_path_only: true,
@@ -599,36 +634,9 @@ pub fn history(words: &[String]) -> DispatchOutcome {
             }
         }
         _ => DispatchOutcome::UserError(
-            "history: use search <text> [--scope S] [--limit N], status, or erase --conversation ID | --source ID".into(),
+            "history: use search <text> [--scope S] [--limit N] [--kind text|tool_call|tool_result], status, or erase --conversation ID | --source ID".into(),
         ),
     }
-}
-
-/// Take `--repo <path>` (or `--repo-root <path>`, or either joined with `=`) out of a blueprint
-/// query. What is left is the query. The flag may stand anywhere in the words.
-fn split_repo_flag(words: &[String]) -> Result<(Option<PathBuf>, Vec<String>), String> {
-    let mut repo = None;
-    let mut rest = Vec::new();
-    let mut iter = words.iter();
-    while let Some(word) = iter.next() {
-        let inline = word
-            .strip_prefix("--repo=")
-            .or_else(|| word.strip_prefix("--repo-root="));
-        if let Some(value) = inline {
-            repo = Some(PathBuf::from(value));
-        } else if word == "--repo" || word == "--repo-root" {
-            let value = iter
-                .next()
-                .ok_or_else(|| format!("blueprint: {word} needs a path"))?;
-            repo = Some(PathBuf::from(value));
-        } else {
-            rest.push(word.clone());
-        }
-    }
-    if rest.is_empty() {
-        return Err("blueprint requires a query".into());
-    }
-    Ok((repo, rest))
 }
 
 /// `membrane blueprint <query…> [--repo <path>]`: read verbs answer from the resident, else in
@@ -639,8 +647,22 @@ pub fn blueprint(args: &BlueprintArgs) -> DispatchOutcome {
         Ok(split) => split,
         Err(error) => return DispatchOutcome::UserError(error),
     };
+    let query: Vec<String> = query.into_iter().filter(|word| word != "--json").collect();
+    if query.is_empty() {
+        return DispatchOutcome::UserError("blueprint requires a query".into());
+    }
+    let query = match normalize_blueprint_flags(query) {
+        Ok(query) => query,
+        Err(error) => return DispatchOutcome::UserError(error),
+    };
+    if query.first().map(String::as_str) == Some("commit-check") {
+        return crate::commit_check::run(repo, &query[1..], &Live, env!("CARGO_PKG_VERSION"));
+    }
     if query == ["status", "--all"] {
         return blueprint_status_all();
+    }
+    if query.first().map(String::as_str) == Some("unenroll") {
+        return blueprint_unenroll(&query[1..]);
     }
     let cwd = match repo.map(Ok).unwrap_or_else(current_dir) {
         Ok(cwd) => cwd,
@@ -656,22 +678,35 @@ pub fn blueprint(args: &BlueprintArgs) -> DispatchOutcome {
     let deadline = if rightkit_context_runtime::cli::blueprint_verb_writes(&query) {
         BLUEPRINT_WRITE_DEADLINE
     } else {
-        BLUEPRINT_DEADLINE
+        blueprint_read_deadline(&query)
     };
-    let data = match ask(ResidentOp::Blueprint, request, deadline) {
-        Resident::Answered(data) => Ok(data),
-        // `build` and `refresh` write the graph. Only an absent resident lets the CLI write, and
-        // then under the owner lock; a resident that timed out or failed may still be writing, so
-        // a second writer is never started (INV-008).
-        Resident::Absent if rightkit_context_runtime::cli::blueprint_verb_writes(&query) => {
-            rightkit_context_runtime::cli::blueprint_write_one_shot(&query, Some(&cwd))
+    let resumable = matches!(query.first().map(String::as_str), Some("build" | "refresh"))
+        && !query.iter().any(|word| word == "--deadline-ms");
+    let mut saved = 0;
+    let data = loop {
+        let data = match ask(ResidentOp::Blueprint, request.clone(), deadline) {
+            Resident::Answered(data) => Ok(data),
+            // `build` and `refresh` write the graph. Only an absent resident lets the CLI write, and
+            // then under the owner lock; a resident that timed out or failed may still be writing, so
+            // a second writer is never started (INV-008).
+            Resident::Absent if rightkit_context_runtime::cli::blueprint_verb_writes(&query) => {
+                rightkit_context_runtime::cli::blueprint_write_one_shot(&query, Some(&cwd))
+            }
+            Resident::Failed(error) if rightkit_context_runtime::cli::blueprint_verb_writes(&query) => Err(
+                format!("membrane_resident_unavailable: the resident did not answer ({error}); not writing a second graph"),
+            ),
+            Resident::Absent | Resident::Failed(_) => {
+                rightkit_context_runtime::cli::blueprint_query_value(&query, Some(&cwd))
+            }
+        };
+        let reached = match &data {
+            Err(error) if resumable => saved_progress(error),
+            _ => 0,
+        };
+        if reached <= saved {
+            break data;
         }
-        Resident::Failed(error) if rightkit_context_runtime::cli::blueprint_verb_writes(&query) => Err(
-            format!("membrane_resident_unavailable: the resident did not answer ({error}); not writing a second graph"),
-        ),
-        Resident::Absent | Resident::Failed(_) => {
-            rightkit_context_runtime::cli::blueprint_query_value(&query, Some(&cwd))
-        }
+        saved = reached;
     };
     match data {
         Ok(Value::Object(fields)) => print_document(schema, fields),
@@ -687,9 +722,94 @@ pub fn blueprint(args: &BlueprintArgs) -> DispatchOutcome {
             if usage {
                 DispatchOutcome::UserError(error)
             } else {
-                DispatchOutcome::NotAvailable(error)
+                DispatchOutcome::NotAvailable(actionable_blueprint_refusal(error, &query))
             }
         }
+    }
+}
+
+pub fn blueprint_unenroll(words: &[String]) -> DispatchOutcome {
+    let Some(target) = words.iter().find(|word| !word.starts_with("--")) else {
+        return DispatchOutcome::UserError(
+            "blueprint unenroll requires <path|repository id>".into(),
+        );
+    };
+    let options = crate::native_init::UnenrollOptions {
+        target: target.clone(),
+        dry_run: words.iter().any(|word| word == "--dry-run"),
+    };
+    match crate::native_init::unenroll(&options) {
+        Ok(Value::Object(fields)) => print_document(SCHEMA_BLUEPRINT, fields),
+        Ok(_) => DispatchOutcome::InternalError("unenroll receipt is not an object".into()),
+        Err(error) => DispatchOutcome::UserError(format!("unenroll: {error}")),
+    }
+}
+
+struct Live;
+
+impl Live {
+    fn read(&self, root: &Path, query: &[&str]) -> Result<Map<String, Value>, String> {
+        let query: Vec<String> = query.iter().map(|word| (*word).to_owned()).collect();
+        let request = json!({"query": query, "cwd": root, "servedBy": true});
+        let data = match ask(
+            ResidentOp::Blueprint,
+            request,
+            blueprint_read_deadline(&query),
+        ) {
+            Resident::Answered(mut data) => {
+                if let Value::Object(fields) = &mut data {
+                    fields
+                        .entry("servedBy")
+                        .or_insert_with(|| json!({"engine": "resident", "binarySha256": null}));
+                }
+                data
+            }
+            Resident::Absent | Resident::Failed(_) => {
+                let mut local =
+                    rightkit_context_runtime::cli::blueprint_query_value(&query, Some(root))?;
+                if let Value::Object(fields) = &mut local {
+                    fields.insert(
+                        "servedBy".into(),
+                        json!({"engine": "in-process", "binarySha256": null}),
+                    );
+                }
+                local
+            }
+        };
+        let mut fields = match data {
+            Value::Object(fields) => fields,
+            other => {
+                let mut fields = Map::new();
+                fields.insert("result".into(), other);
+                fields
+            }
+        };
+        if let Some(inner) = fields.remove("schema") {
+            if inner != Value::String(SCHEMA_BLUEPRINT.to_owned()) {
+                fields.insert("payload_schema".into(), inner);
+            }
+        }
+        fields.insert("schema".into(), Value::String(SCHEMA_BLUEPRINT.to_owned()));
+        Ok(fields)
+    }
+}
+
+impl crate::commit_check::Source for Live {
+    fn status(&self, root: &Path) -> Result<Map<String, Value>, String> {
+        self.read(root, &["status", "--deadline-ms", "30000"])
+    }
+    fn findings(&self, root: &Path) -> Result<Map<String, Value>, String> {
+        self.read(
+            root,
+            &[
+                "findings",
+                "get",
+                "--deadline-ms",
+                "30000",
+                "--max-bytes",
+                "1048576",
+            ],
+        )
     }
 }
 
@@ -790,9 +910,13 @@ fn memory_list_json(flags: &[String]) -> DispatchOutcome {
 
 /// The flags of a `memory get|scopes|info` command line: its positional words, whether `--json`
 /// was given, and the value of each flag in `valued` (`--flag value` or `--flag=value`).
-type MemoryFlags = (Vec<String>, bool, Vec<(String, String)>);
+pub type MemoryFlags = (Vec<String>, bool, Vec<(String, String)>);
 
-fn memory_flags(command: &str, flags: &[String], valued: &[&str]) -> Result<MemoryFlags, String> {
+pub fn memory_flags(
+    command: &str,
+    flags: &[String],
+    valued: &[&str],
+) -> Result<MemoryFlags, String> {
     let mut positional = Vec::new();
     let mut json = false;
     let mut values: Vec<(String, String)> = Vec::new();
@@ -830,7 +954,7 @@ fn memory_flags(command: &str, flags: &[String], valued: &[&str]) -> Result<Memo
     Ok((positional, json, values))
 }
 
-fn flag_value<'a>(values: &'a [(String, String)], name: &str) -> Option<&'a str> {
+pub fn flag_value<'a>(values: &'a [(String, String)], name: &str) -> Option<&'a str> {
     values
         .iter()
         .rev()
@@ -991,7 +1115,7 @@ fn memory_db_path(flag: Option<&Path>) -> PathBuf {
         .unwrap_or_else(rightkit_context_runtime::cli::cortex_db_path)
 }
 
-fn no_store_message(path: &Path) -> String {
+pub fn no_store_message(path: &Path) -> String {
     format!(
         "no memory store at {} (it is created by the first `memory push`)",
         path.display()
@@ -1000,7 +1124,7 @@ fn no_store_message(path: &Path) -> String {
 
 /// The memory scope of the repository named by `--repo` or `--cwd`: the path slug of its root,
 /// which is the scope a context pull for that root reads. `None` when neither is given.
-fn repository_scope(repo: Option<&Path>, cwd: Option<&Path>) -> Option<String> {
+pub fn repository_scope(repo: Option<&Path>, cwd: Option<&Path>) -> Option<String> {
     let path = repo.or(cwd)?;
     let root = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
     Some(rightkit_context_runtime::path_to_scope(
@@ -1008,7 +1132,7 @@ fn repository_scope(repo: Option<&Path>, cwd: Option<&Path>) -> Option<String> {
     ))
 }
 
-fn str_field<'a>(item: &'a Value, key: &str) -> &'a str {
+pub fn str_field<'a>(item: &'a Value, key: &str) -> &'a str {
     item.get(key).and_then(Value::as_str).unwrap_or("")
 }
 
@@ -1162,7 +1286,7 @@ const MAX_ADAPT_BYTES: usize = 1024 * 1024;
 
 /// An absolute path. The resident runs in another working directory, so a path it must read is
 /// made absolute here first.
-fn absolute_path(path: &Path) -> Result<PathBuf, String> {
+pub fn absolute_path(path: &Path) -> Result<PathBuf, String> {
     if path.is_absolute() {
         return Ok(path.to_path_buf());
     }
@@ -1170,7 +1294,7 @@ fn absolute_path(path: &Path) -> Result<PathBuf, String> {
 }
 
 /// The text of a JSON document named by `--stdin` or `--input`, which is exactly one of the two.
-fn read_document(stdin: bool, input: Option<&Path>) -> Result<String, String> {
+pub fn read_document(stdin: bool, input: Option<&Path>) -> Result<String, String> {
     let mut bytes = Vec::new();
     match (stdin, input) {
         (true, None) => {
@@ -1195,7 +1319,7 @@ fn read_document(stdin: bool, input: Option<&Path>) -> Result<String, String> {
 }
 
 /// A route body that was text as a JSON value; text that is not JSON stays a string.
-fn body_value(text: String) -> Value {
+pub fn body_value(text: String) -> Value {
     match serde_json::from_str::<Value>(&text) {
         Ok(value) => value,
         Err(_) => Value::String(text),
@@ -1203,7 +1327,7 @@ fn body_value(text: String) -> Value {
 }
 
 /// The resident's `{status, body}` answer as a status and a body.
-fn envelope(data: Value) -> Result<(u16, Value), String> {
+pub fn envelope(data: Value) -> Result<(u16, Value), String> {
     let status = data
         .get("status")
         .and_then(Value::as_u64)
@@ -1263,7 +1387,7 @@ fn adapt_answer(
 
 /// Print an Adapt answer: the `result` under the verb's schema with `--json`, else the result
 /// alone. A refusal (any status but 200) is exit 2 with its reason on stderr.
-fn adapt_outcome(
+pub fn adapt_outcome(
     schema: &str,
     status: u16,
     result: Value,
@@ -1688,22 +1812,27 @@ pub fn transcript_tip(args: &TranscriptTipArgs) -> DispatchOutcome {
 /// `membrane receipts mark <id> --delivered [--json]`: an `emitted` receipt with this id becomes
 /// `delivered`. Any other state stays. Exit 3 when no receipt has the id.
 pub fn receipts_mark(args: &MarkArgs) -> DispatchOutcome {
-    if !receipt::valid_receipt_id(&args.id) {
+    receipts_mark_at(
+        &rightkit_context_runtime::cli::state_root(),
+        &args.id,
+        args.json,
+    )
+}
+
+/// `receipts mark` over the receipts under `state_root`.
+pub fn receipts_mark_at(state_root: &Path, id: &str, json: bool) -> DispatchOutcome {
+    if !receipt::valid_receipt_id(id) {
         return DispatchOutcome::UserError(
             "receipts mark: the id takes 1 to 128 letters, digits, '-' or '_'".into(),
         );
     }
-    let found =
-        match receipt::mark_delivered(&rightkit_context_runtime::cli::state_root(), &args.id) {
-            Ok(found) => found,
-            Err(error) => {
-                return DispatchOutcome::InternalError(format!(
-                    "receipts mark {}: {error}",
-                    args.id
-                ));
-            }
-        };
-    if args.json {
+    let found = match receipt::mark_delivered(state_root, id) {
+        Ok(found) => found,
+        Err(error) => {
+            return DispatchOutcome::InternalError(format!("receipts mark {}: {error}", id));
+        }
+    };
+    if json {
         let receipts: Vec<Value> = found
             .iter()
             .map(|record| {
@@ -1711,7 +1840,7 @@ pub fn receipts_mark(args: &MarkArgs) -> DispatchOutcome {
             })
             .collect();
         let mut fields = Map::new();
-        fields.insert("id".into(), Value::String(args.id.clone()));
+        fields.insert("id".into(), Value::String(id.to_owned()));
         fields.insert("receipts".into(), Value::Array(receipts));
         if let DispatchOutcome::InternalError(error) = print_document(SCHEMA_RECEIPTS_MARK, fields)
         {
@@ -1723,7 +1852,7 @@ pub fn receipts_mark(args: &MarkArgs) -> DispatchOutcome {
         }
     }
     if found.is_empty() {
-        eprintln!("membrane: no receipt has id {}", args.id);
+        eprintln!("membrane: no receipt has id {}", id);
         return DispatchOutcome::Exit(crate::EXIT_NOT_AVAILABLE);
     }
     DispatchOutcome::Ok
@@ -1783,7 +1912,7 @@ pub fn status(args: &StatusArgs) -> DispatchOutcome {
     DispatchOutcome::Ok
 }
 
-fn status_text(status: &Value) -> String {
+pub fn status_text(status: &Value) -> String {
     let text = |pointer: &str| {
         status
             .pointer(pointer)
@@ -1810,7 +1939,13 @@ fn status_text(status: &Value) -> String {
         format!("membrane {}", text("/product_version")),
         format!("mode: {}", text("/mode")),
         format!("resident: {resident}"),
-        format!("model: {}", text("/model")),
+        format!(
+            "model: {}",
+            status
+                .pointer("/model/state")
+                .and_then(Value::as_str)
+                .map_or_else(|| text("/model"), str::to_owned)
+        ),
         format!("store: {store}"),
         format!("state root: {}", text("/stateRoot")),
     ]
@@ -1863,7 +1998,7 @@ pub fn hook_event(args: &HookArgs) -> DispatchOutcome {
 }
 
 /// One line on stderr when a run ended in anything but emitted or empty.
-fn report_hook(event: &str, state: &str, reason: &str) {
+pub fn report_hook(event: &str, state: &str, reason: &str) {
     if !matches!(state, "emitted" | "empty") {
         eprintln!("membrane: hook {event}: {state} ({reason})");
     }
@@ -1877,22 +2012,38 @@ pub fn receipts_confirm(args: &ConfirmArgs) -> DispatchOutcome {
         WireArg::Claude => Wire::Claude,
         WireArg::Codex => Wire::Codex,
     };
-    receipt::confirm_delivered(
+    receipts_confirm_at(
         &rightkit_context_runtime::cli::state_root(),
         &args.session,
         wire.as_str(),
         &args.transcript,
-    );
+    )
+}
+
+/// `receipts confirm` over the receipts under `state_root`.
+pub fn receipts_confirm_at(
+    state_root: &Path,
+    session: &str,
+    wire: &str,
+    transcript: &Path,
+) -> DispatchOutcome {
+    receipt::confirm_delivered(state_root, session, wire, transcript);
     DispatchOutcome::Ok
 }
 
 /// `membrane receipts list [--session <id>] [--json]`: the durable context receipts.
 pub fn receipts_list(args: &ReceiptsListArgs) -> DispatchOutcome {
-    let receipts = receipt::list_context_receipts(
+    receipts_list_at(
         &rightkit_context_runtime::cli::state_root(),
         args.session.as_deref(),
-    );
-    if args.json {
+        args.json,
+    )
+}
+
+/// `receipts list` over the receipts under `state_root`.
+pub fn receipts_list_at(state_root: &Path, session: Option<&str>, json: bool) -> DispatchOutcome {
+    let receipts = receipt::list_context_receipts(state_root, session);
+    if json {
         return match serde_json::to_value(&receipts)
             .map_err(|error| error.to_string())
             .and_then(|value| print_json(&value))
@@ -1917,7 +2068,7 @@ pub fn receipts_list(args: &ReceiptsListArgs) -> DispatchOutcome {
 
 /// The hook payload as JSON. Anything unreadable is an empty object, so the run still ends in a
 /// receipt (refused) instead of an error.
-fn read_hook_payload() -> Value {
+pub fn read_hook_payload() -> Value {
     if io::stdin().is_terminal() {
         return json!({});
     }
@@ -1993,4 +2144,217 @@ pub fn init(args: &InitArgs) -> DispatchOutcome {
         },
         Err(error) => DispatchOutcome::UserError(format!("init: {error}")),
     }
+}
+
+const SCHEMA_CONTEXT_RESOLVE: &str = "membrane.context.resolve.v1";
+const RESOLVE_MAX_BYTES: u64 = 32 * 1024;
+const COMPRESS_MAX_BYTES: u64 = 4 * 1024 * 1024;
+
+pub fn push_compress(args: &CompressArgs) -> DispatchOutcome {
+    if !args.rate.is_finite() || !(0.0..=1.0).contains(&args.rate) {
+        return DispatchOutcome::UserError(
+            "push compress: --rate takes a number from 0 to 1".into(),
+        );
+    }
+    let size = match std::fs::metadata(&args.file) {
+        Ok(meta) if meta.is_file() => meta.len(),
+        Ok(_) => {
+            return DispatchOutcome::UserError(format!(
+                "push compress: {} is not a file",
+                args.file.display()
+            ));
+        }
+        Err(error) => {
+            return DispatchOutcome::UserError(format!(
+                "push compress: read {}: {error}",
+                args.file.display()
+            ));
+        }
+    };
+    if size > COMPRESS_MAX_BYTES {
+        return DispatchOutcome::UserError(format!(
+            "push compress: {} is {size} bytes; the limit is {COMPRESS_MAX_BYTES}",
+            args.file.display()
+        ));
+    }
+    let text = match std::fs::read_to_string(&args.file) {
+        Ok(text) => text,
+        Err(error) => {
+            return DispatchOutcome::UserError(format!(
+                "push compress: read {}: {error}",
+                args.file.display()
+            ));
+        }
+    };
+    let provider = match args.provider {
+        CompressProviderArg::Heuristic => "heuristic",
+        CompressProviderArg::Llmlingua2 => "llmlingua-2",
+    };
+    let started = std::time::Instant::now();
+    let outcome = match args.provider {
+        CompressProviderArg::Heuristic => Ok(
+            rightkit_context_runtime::pull::compress::compress_with_options(&text, args.rate, true),
+        ),
+        CompressProviderArg::Llmlingua2 => {
+            rightkit_context_runtime::pull::compress::compress_with_model(&text, args.rate)
+        }
+    };
+    let millis = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+    let mut fields = Map::new();
+    fields.insert("provider".into(), json!(provider));
+    let compressed = match outcome {
+        Ok(compressed) => compressed,
+        Err(reason) if args.json => {
+            fields.insert("available".into(), json!(false));
+            fields.insert("reason".into(), json!(reason));
+            return print_document(SCHEMA_PUSH_COMPRESS, fields);
+        }
+        Err(reason) => {
+            return DispatchOutcome::NotAvailable(format!(
+                "push compress: {provider} is not available: {reason}"
+            ));
+        }
+    };
+    if !args.json {
+        print!("{compressed}");
+        return DispatchOutcome::Ok;
+    }
+    let estimate = rightkit_context_runtime::pull::compress::estimate_tokens;
+    fields.insert("available".into(), json!(true));
+    fields.insert("rate".into(), json!(args.rate));
+    fields.insert("sourceBytes".into(), json!(text.len()));
+    fields.insert("outputBytes".into(), json!(compressed.len()));
+    fields.insert("sourceTokens".into(), json!(estimate(&text)));
+    fields.insert("outputTokens".into(), json!(estimate(&compressed)));
+    fields.insert("millis".into(), json!(millis));
+    fields.insert("text".into(), json!(compressed));
+    print_document(SCHEMA_PUSH_COMPRESS, fields)
+}
+
+/// `context resolve` against the repositories the host has enrolled and the receipts under
+/// `state_root`.
+pub fn context_resolve_with(
+    args: &ResolveArgs,
+    state_root: &Path,
+    registry: impl FnOnce() -> Result<Vec<RepositoryBindingV1>, String>,
+) -> DispatchOutcome {
+    if args.handle.trim().is_empty()
+        || args.task.trim().is_empty()
+        || args.session.trim().is_empty()
+    {
+        return DispatchOutcome::UserError(
+            "context resolve: the handle, --task and --session must not be empty".into(),
+        );
+    }
+    let cwd = match args.cwd.as_deref() {
+        Some(path) => absolute_path(path),
+        None => current_dir(),
+    };
+    let cwd = match cwd.and_then(|path| {
+        path.canonicalize()
+            .map_err(|error| format!("resolve {}: {error}", path.display()))
+    }) {
+        Ok(path) => path,
+        Err(error) => return DispatchOutcome::UserError(format!("context resolve: {error}")),
+    };
+    let bindings = match registry() {
+        Ok(bindings) => bindings,
+        Err(error) => return DispatchOutcome::UserError(format!("context resolve: {error}")),
+    };
+    let binding = bindings
+        .iter()
+        .filter_map(|binding| {
+            Path::new(&binding.root)
+                .canonicalize()
+                .ok()
+                .filter(|root| cwd.starts_with(root))
+                .map(|root| (root.components().count(), binding))
+        })
+        .max_by_key(|(depth, _)| *depth)
+        .map(|(_, binding)| binding);
+    let Some(binding) = binding else {
+        return DispatchOutcome::UserError(format!(
+            "context resolve: {} is not inside an enrolled repository; run `membrane init` first",
+            cwd.display()
+        ));
+    };
+    let mut caller = json!({
+        "root": binding.root,
+        "repositoryId": binding.repository_id,
+        "scopeId": binding.scope_id,
+    });
+    if let Some(descriptor) = &binding.scope_descriptor {
+        caller["scopeDescriptor"] = descriptor.clone();
+    }
+    let session = if args.session == binding.scope_id
+        || receipt::hook_seen_path(state_root, &args.session).is_some_and(|path| path.is_file())
+    {
+        binding.scope_id.as_str()
+    } else {
+        args.session.as_str()
+    };
+    let request = json!({
+        "operation": "resolve",
+        "handle": args.handle,
+        "taskId": args.task,
+        "sessionId": session,
+        "repository": binding.repository_id,
+        "caller": caller,
+        "taskGrantLevel": "read-only",
+        "maxBytes": RESOLVE_MAX_BYTES,
+    });
+    let answer = rightkit_context_runtime::pull::api::execute("membrane_push_resolve", &request);
+    let result = answer.get("result").cloned().unwrap_or(Value::Null);
+    let mut fields = Map::new();
+    if result.get("kind").and_then(Value::as_str) == Some("success") {
+        fields.insert("status".into(), json!("resolved"));
+        fields.insert("handle".into(), json!(args.handle));
+        fields.insert(
+            "result".into(),
+            result.get("data").cloned().unwrap_or(Value::Null),
+        );
+        return print_document(SCHEMA_CONTEXT_RESOLVE, fields);
+    }
+    let code = result
+        .get("code")
+        .and_then(Value::as_str)
+        .unwrap_or("push_store_unavailable");
+    let status = match result
+        .pointer("/resolve/status")
+        .and_then(Value::as_str)
+        .unwrap_or(code)
+    {
+        "expired" | "push_artifact_expired" | "push_artifact_invalidated" => "expired",
+        "not_found" | "push_artifact_not_found" | "push_invalid_anchor" => "not_found",
+        "denied" => "denied",
+        code if code.contains("denied") => "denied",
+        _ => "error",
+    };
+    fields.insert("status".into(), json!(status));
+    fields.insert("code".into(), json!(code));
+    fields.insert("handle".into(), json!(args.handle));
+    match print_document(SCHEMA_CONTEXT_RESOLVE, fields) {
+        DispatchOutcome::Ok => DispatchOutcome::Exit(crate::EXIT_USER_ERROR),
+        other => other,
+    }
+}
+
+pub fn context_resolve(args: &ResolveArgs) -> DispatchOutcome {
+    context_resolve_with(args, &rightkit_context_runtime::cli::state_root(), || {
+        rightkit_context_runtime::authorization::load_installation_registry()
+            .map(|registry| registry.bindings().to_vec())
+            .map_err(|error| error.to_string())
+    })
+}
+
+pub fn memory_provenance_key() -> DispatchOutcome {
+    if let Err(error) = rightkit_context_runtime::memory_provenance::ensure_key() {
+        return DispatchOutcome::InternalError(format!("memory provenance-key: {error}"));
+    }
+    let mut fields = Map::new();
+    fields.insert(
+        "path".into(),
+        json!(rightkit_context_runtime::memory_provenance::key_path().to_string_lossy()),
+    );
+    print_document("membrane.memory.provenance_key.v1", fields)
 }

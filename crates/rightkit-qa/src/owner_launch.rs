@@ -210,8 +210,8 @@ pub fn tester_binary(cfg: &QaConfig, env_key: &str, named: Option<OsString>) -> 
         ));
     };
     let binary = PathBuf::from(named);
-    let installed = installed_binary(cfg)
-        .map_err(|e| Error(format!("resolve the installed app: {e}")))?;
+    let installed =
+        installed_binary(cfg).map_err(|e| Error(format!("resolve the installed app: {e}")))?;
     refuse_installed(&binary, &installed)?;
     Ok(binary)
 }

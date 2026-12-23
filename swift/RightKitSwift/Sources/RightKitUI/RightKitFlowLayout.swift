@@ -3,8 +3,13 @@ import SwiftUI
 /// Lays children out left to right and wraps to a new row when the next one does not fit.
 public struct RightKitFlowLayout: Layout {
     public var spacing: CGFloat
+    /// Set, the layout reports the width its widest row takes and uses this when none is proposed.
+    public var huggingWidth: CGFloat?
 
-    public init(spacing: CGFloat = 8) { self.spacing = spacing }
+    public init(spacing: CGFloat = 8, huggingWidth: CGFloat? = nil) {
+        self.spacing = spacing
+        self.huggingWidth = huggingWidth
+    }
 
     /// The origin of each item and the size of the whole, for a container `width` points wide.
     public static func arrange(sizes: [CGSize], width: CGFloat, spacing: CGFloat) -> (origins: [CGPoint], size: CGSize) {
@@ -28,7 +33,10 @@ public struct RightKitFlowLayout: Layout {
 
     public func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         let sizes = subviews.map { $0.sizeThatFits(.unspecified) }
-        return Self.arrange(sizes: sizes, width: proposal.width ?? 0, spacing: spacing).size
+        let arranged = Self.arrange(sizes: sizes, width: proposal.width ?? huggingWidth ?? 0, spacing: spacing)
+        guard huggingWidth != nil else { return arranged.size }
+        let widest = zip(arranged.origins, sizes).map { $0.x + $1.width }.max() ?? 0
+        return CGSize(width: widest, height: arranged.size.height)
     }
 
     public func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {

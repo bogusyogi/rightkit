@@ -1,6 +1,10 @@
 # Changelog
 
 ## 0.1.4
+- Additive, from Prana: `effect_ledger::EffectLedger` over the host's `EffectRules`. Written, not compiled.
+- Additive, from Prana: feature `cli-run`, module `agent_cli` (`resolve_claude`, `resolve_codex`, `answer_only_spec`, `codex_no_tools_spec`, `tool_server_spec`, `RunScratch`, `PreparedRun`, `run_once`, `map_cli` over the host's `CliWords`). Module `run_gate` (`RunGate`, `Refusal`, `Watch`, `WaitBounds`) under `tool-broker`; `receipts::append_audit` and `audit_files`; `owner_thread::derived_message_id` and `is_uuid`. Written, not compiled.
+
+- Additive, from Prana: `parked::ParkedStore` (the files a waiting run keeps); feature `tool-broker`, module `broker` (`start`, `BrokerQueue::serve` over a `ToolBridge`, `shim_main`, `kill_marked`); feature `link-replay`, module `replay` (`JournalReplay`, `JournalLink`). Written, not compiled.
 
 - Additive: `claude_cli::strip_disallow_all` and `only_server_tools_args`, `tool_result::split_image` and `cap_text`, `receipts::shows_no_effect` and `finished_calls`. Not compiled here.
 - Additive, feature `drive-sync`: `Carrier` and `CarrierReport`, the journal records over a `rightkit_sync::Backend` change feed with persisted cursors. Adds optional dependencies `rightkit-sync` and `rightkit-time`. Not compiled here.

@@ -2,6 +2,7 @@
 
 ## 0.1.12
 
+- Additive: `owner_settings` carries the hub's end of the owner channel, moved from an app: `hub_route`, `OwnerChannel`, `queued_hub_command`, `hub_result_wait` and `take_hub_result`. Requires `rightkit-wait`. Not compiled.
 - `safetyRecheck` and `workLinks` are owner-only settings (`PROTECTED_KEYS`).
 - The `admit.grants` entries of a device owner challenge carry `relay`, so a Touch ID signer can rebuild the signed grant line (prana#457). Needs `rightkit-device-link-types` 0.1.5.
 - Added: `approvals::decide_wide`, `act_granted` and `revoke_act_grants`. The owner's answer for a conversation or always is kept in engine memory and approves later acts of the same tool, door and client as they are filed. A process asking through the socket cannot file an `act:` session.

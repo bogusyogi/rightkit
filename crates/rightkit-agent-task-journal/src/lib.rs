@@ -19,21 +19,31 @@
 //!   replicated collections, each with a rising version and a tombstone), the mandate reservation
 //!   rows, the tool-pick rows and the migration back (`rollback_journal`).
 
+#[cfg(feature = "cli-run")]
+pub mod agent_cli;
 pub mod breaker;
+#[cfg(feature = "tool-broker")]
+pub mod broker;
 #[cfg(feature = "drive-sync")]
 mod carrier;
 pub mod claude_cli;
+pub mod effect_ledger;
 mod host;
 mod journal;
 mod link;
 pub mod owner_thread;
+pub mod parked;
 pub mod receipts;
 #[cfg(feature = "mesh-sync")]
 mod record_store;
 mod records;
 mod relay;
+#[cfg(feature = "link-replay")]
+pub mod replay;
 mod request;
 pub mod routes;
+#[cfg(feature = "tool-broker")]
+pub mod run_gate;
 mod schema;
 pub mod tool_result;
 mod work_store;

@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.2.7
+- Added `wheel_window` (Windows): the tool wheel's window, middle-button handling, hover and side ring, animation, Escape, accessibility tree and icon `Pen`. The application supplies tools, words, marks and actions through `WheelHost` and drives it through a static `Handle`. Depends on `rightkit-a11y-win`, `rightkit-automation`, `rightkit-hotkeys` and `rightkit-overlay`.
 
 - Added `wheel_face` (Windows): paints a `wheel` tool wheel from the host's `Style`, text masks and icons; and `wheel::circle`.
 - `card::Panel<A>`: a card and the host action behind each button. Moved from a host. Not compiled.

@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.2.7 (unpublished)
+- `./delivery`: the delivery row rules without the screens, `plainAppName`, date ranges, day groups, export text and `useDeliveryHistory` for a host that draws its own history. Moved from an app. Additive.
 
 - `./queue`: `useHistoryLibrary`, history paging and filter helpers, `buildDesktopSourceGroups`. Additive.
 - `splitQueryMatches` and `activeLineIndex`: the match splitting and playing-line rule of a transcript, for a host with its own markup. Additive.

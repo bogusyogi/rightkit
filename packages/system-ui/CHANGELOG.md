@@ -1,6 +1,12 @@
 # Changelog
 
 ## 0.3.0
+- `./views/AskConversation`, `./views/Send`, `./views/AlwaysOn`: the agent conversation, sending to a nearby device, and choosing the always-on computer; the host passes the client, page parts, words and classes. Moved from an app. Additive.
+- `./views/Chat`: the chats page (send, unread replies, link and unlink computers); the host passes the client, words, classes, icons and the storage keys for the kept chat and draft. Moved from an app. Additive.
+- `./views/Inbox`, `./views/Standing`, `./views/NeedsYou`, `./views/TaskRecords`: the assistant inbox, standing instructions, requests and approvals, and task records with an agent page; the host passes the client, owner check, words and classes. Moved from an app. Additive.
+- `./views/Guests`, `./views/PhonePairing`, `./views/BrowserLogins`: guest links, phone pairing with per-phone access, and the sign-in approvals of paired computers; the host passes the client, owner proof, link scheme, QR colours, words and `classNames`. Moved from an app. Additive.
+- `./views/Devices`: `DevicesView`, the paired-devices page (add, join, approve behind the owner proof, admit, allow, revoke, owner keys, peer-run grants); the host passes the client, the owner proof and its card, words and `classNames`. Moved from an app. Additive.
+- `./overview`: the headless parts of a home page: `useOverviewReadings(client)` (status every 3 s, drives every 30 s, the saved cleanup, app and update reports, a 40-point rolling series), `measuredDrives`, `fullestDrive`, `usedFraction`, `usageRows`, `worstByLevel`, `swapIsBusy`, `latestNetworkRate` and `splitUnit`. The page, its cards and its words stay with the host.
 - `./levels`: `Level`, `levelFor` (warn and bad thresholds are arguments), `pressureLevel`, `maxLevel` and `levelRank`; the Monitor view uses the same `pressureLevel`.
 - `./views/Monitor`: `MonitorView`, the process monitor (pressure notice, history charts, process table with quit, force quit and Inspect), with its words under the `monitor` labels. The host passes `system` and `sourceDown` for its sensor readings, `onWatchSensors` and `ownProcessNames`.
 
