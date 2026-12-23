@@ -87,5 +87,41 @@ name = "loopback"
 path = "tests/loopback.rs"
 required-features = ["remote-loopback"]
 
+# The programs the tests start. Test targets, so that `--tests` builds them; run bare, each ends at once.
+[[test]]
+name = "svc_host"
+path = "tests/programs/svc_host.rs"
+harness = false
+
+[[test]]
+name = "svc_fakehost"
+path = "tests/programs/svc_fakehost.rs"
+harness = false
+
+[[test]]
+name = "svc_claim"
+path = "tests/programs/svc_claim.rs"
+harness = false
+
+[[test]]
+name = "svc_race"
+path = "tests/programs/svc_race.rs"
+harness = false
+
+[[test]]
+name = "svc_mute"
+path = "tests/programs/svc_mute.rs"
+harness = false
+
+[[test]]
+name = "svc_resident"
+path = "tests/programs/svc_resident.rs"
+harness = false
+
+[[test]]
+name = "svc_verify_client"
+path = "tests/programs/svc_verify_client.rs"
+harness = false
+
 [dev-dependencies]
 tempfile = "3"

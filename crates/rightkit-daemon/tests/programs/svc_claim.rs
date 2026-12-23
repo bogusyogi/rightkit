@@ -5,6 +5,9 @@ use rightkit_daemon::{SpawnClaim, SpawnClaimError, Suite};
 use std::io::Write;
 fn main() {
     let a: Vec<String> = std::env::args().skip(1).collect();
+    if a.len() < 4 {
+        return; // Started bare, as every test target is once.
+    }
     let suite = Suite::at(&a[0]).expect("suite");
     while !std::path::Path::new(&a[2]).exists() {
         std::thread::sleep(std::time::Duration::from_millis(2));
