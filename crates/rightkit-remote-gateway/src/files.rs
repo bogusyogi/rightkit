@@ -977,15 +977,23 @@ impl Walk<'_> {
             if !line.to_lowercase().contains(self.needle) {
                 continue;
             }
-            // Secrets are masked with the whole file in view, and the line must still match then:
-            // a search must not confirm a guess at a secret.
+            // Secrets are known with the whole file in view, and only what is outside them may
+            // match: a search must not confirm a guess at a secret.
             let secrets = secrets.get_or_insert_with(|| redact::secrets(&bytes));
             let start = line.as_ptr() as usize - text.as_ptr() as usize;
-            let (clean, _) = redact::mask(&bytes, secrets, start..start + line.len());
-            let clean = redact::into_text(clean);
-            if !clean.to_lowercase().contains(self.needle) {
+            let whole = start..start + line.len();
+            if !redact::visible(secrets, whole.clone())
+                .into_iter()
+                .any(|part| {
+                    String::from_utf8_lossy(&bytes[part])
+                        .to_lowercase()
+                        .contains(self.needle)
+                })
+            {
                 continue;
             }
+            let (clean, _) = redact::mask(&bytes, secrets, whole);
+            let clean = redact::into_text(clean);
             let shown: String = clean.trim().chars().take(MATCH_CHARS).collect();
             matches.push(json!({"line": number + 1, "text": shown}));
             if matches.len() >= MATCHES_PER_FILE {

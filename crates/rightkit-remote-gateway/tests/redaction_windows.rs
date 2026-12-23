@@ -3,7 +3,7 @@
 
 use rightkit_remote_gateway::redact::{self, CONTEXT};
 use rightkit_remote_gateway::settings::Settings;
-use rightkit_remote_gateway::{confine, files};
+use rightkit_remote_gateway::{Origin, confine, files, files_write};
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -202,6 +202,9 @@ fn a_content_search_does_not_confirm_a_guess() {
     };
     assert_eq!(found(&key[..8])["returned"], 0);
     assert_eq!(found("MIIEvQ")["returned"], 0);
+    // Nor does the mask's own word: "redact" stands in the shown line only.
+    folder.file("other.txt", b"password=Xredact9 rest\n");
+    assert_eq!(found("redact")["returned"], 0);
     let hit = found("omega");
     assert_eq!(
         hit["results"][0]["matches"][0]["text"],
@@ -237,4 +240,44 @@ fn a_block_cut_at_its_start_is_masked_up_to_its_end() {
     assert_eq!((clean.as_str(), count), ("a line of [redacted]\nnext", 1));
     let report = "done\n-----END OF REPORT-----\n";
     assert_eq!(redact::redact(report), (report.to_string(), 0));
+}
+
+#[test]
+fn many_markers_on_one_line_are_looked_at_once() {
+    let line = "-----END ".repeat(200_000);
+    let started = std::time::Instant::now();
+    let _ = redact::redact(&line);
+    assert!(started.elapsed().as_secs() < 20, "{:?}", started.elapsed());
+}
+
+#[test]
+fn a_key_after_a_colour_code_is_masked() {
+    let key = token();
+    for before in ["\u{1b}[32m", "[1;32m", "32m"] {
+        let (clean, count) = redact::redact(&format!("{before}{key} end"));
+        assert_eq!((clean, count), (format!("{before}[redacted] end"), 1));
+    }
+}
+
+#[test]
+fn an_edit_does_not_confirm_a_guess() {
+    let folder = Folder::new();
+    let mut settings = approve(&folder.0);
+    settings.files_write = true;
+    let key = token();
+    let path = folder.file("notes.txt", format!("name = one\nkey = {key}\n").as_bytes());
+    let refused = |edits: Value| {
+        let args = json!({"path": path, "edits": edits});
+        files_write::patch(&settings, Origin::Gateway, &args).expect_err("a guess")
+    };
+    let guess = &key[..8];
+    let right = refused(json!([{"old": guess, "new": "x"}]));
+    assert_eq!(right.code, "edit_not_found");
+    // An earlier edit in the same call does not uncover the key for a later one.
+    let after = refused(json!([{"old": "key = ", "new": "k"}, {"old": guess, "new": "x"}]));
+    assert_eq!(after.code, "edit_not_found");
+    assert!(
+        !after.to_json().to_string().contains("Zq7"),
+        "the hint shows no key"
+    );
 }

@@ -394,7 +394,7 @@ fn apply_create(roots: &[Root], plan: &CreatePlan) -> Result<Value> {
 /// ignoring surrounding spaces), with their line numbers, bounded and passed through the secret
 /// redactor: a hint for an edit whose `old` was not found. `None` when nothing is alike. It only
 /// ever shows lines of the file the caller is already editing.
-fn closest_region(text: &str, old: &str) -> Option<String> {
+fn closest_region(text: &str, old: &str, secrets: &[std::ops::Range<usize>]) -> Option<String> {
     const WINDOW_MAX: usize = 20;
     const SCAN_MAX: usize = 50_000;
     const LINE_CHARS: usize = 200;
@@ -402,13 +402,12 @@ fn closest_region(text: &str, old: &str) -> Option<String> {
     let want: Vec<&str> = old.lines().map(str::trim).collect();
     // Masked with the whole file in view, before it is compared: neither the hint nor which lines
     // it picks may tell a secret.
-    let secrets = redact::secrets(text.as_bytes());
     let have: Vec<String> = text
         .lines()
         .take(SCAN_MAX)
         .map(|line| {
             let start = line.as_ptr() as usize - text.as_ptr() as usize;
-            let (clean, _) = redact::mask(text.as_bytes(), &secrets, start..start + line.len());
+            let (clean, _) = redact::mask(text.as_bytes(), secrets, start..start + line.len());
             redact::into_text(clean)
         })
         .collect();
@@ -521,11 +520,30 @@ fn plan_edit(
             ));
         }
     };
+    // A place that touches a secret is no match: whether `old` was found is told before anyone
+    // approves the edit, so it would confirm a guess. The secrets are those of the file as it was,
+    // moved along with each edit, so an earlier edit cannot hide one.
+    let mut secrets = redact::secrets(text.as_bytes());
     for (position, (old, new)) in pairs.iter().enumerate() {
-        match text.matches(old).count() {
-            1 => text = text.replacen(old, new, 1),
-            0 => {
-                let hint = closest_region(&text, old)
+        let found: Vec<usize> = text
+            .match_indices(old)
+            .map(|(at, _)| at)
+            .filter(|at| {
+                secrets
+                    .iter()
+                    .all(|secret| secret.end <= *at || secret.start >= at + old.len())
+            })
+            .collect();
+        match found[..] {
+            [at] => {
+                text.replace_range(at..at + old.len(), new);
+                for secret in secrets.iter_mut().filter(|s| s.start >= at + old.len()) {
+                    *secret =
+                        secret.start - old.len() + new.len()..secret.end - old.len() + new.len();
+                }
+            }
+            [] => {
+                let hint = closest_region(&text, old, &secrets)
                     .map(|h| format!(" {h}"))
                     .unwrap_or_default();
                 return Err(Refusal::new(
@@ -537,10 +555,10 @@ fn plan_edit(
                 ));
             }
             _ => {
-                let lines: Vec<String> = text
-                    .match_indices(old)
+                let lines: Vec<String> = found
+                    .iter()
                     .take(8)
-                    .map(|(at, _)| (text[..at].matches('\n').count() + 1).to_string())
+                    .map(|&at| (text[..at].matches('\n').count() + 1).to_string())
                     .collect();
                 return Err(Refusal::new(
                     "edit_ambiguous",

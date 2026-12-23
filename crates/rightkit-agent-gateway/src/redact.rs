@@ -77,6 +77,27 @@ pub fn mask(bytes: &[u8], secrets: &[Range<usize>], window: Range<usize>) -> (Ve
     (out, count)
 }
 
+/// The parts of `window` that are in none of `secrets`: what a search or a comparison may look at,
+/// so that it neither confirms a guess at a secret nor matches the mask's own word.
+pub fn visible(secrets: &[Range<usize>], window: Range<usize>) -> Vec<Range<usize>> {
+    let mut parts = Vec::new();
+    let mut at = window.start;
+    let first = secrets.partition_point(|secret| secret.end <= at);
+    for secret in secrets[first..]
+        .iter()
+        .take_while(|secret| secret.start < window.end)
+    {
+        if secret.start > at {
+            parts.push(at..secret.start);
+        }
+        at = secret.end;
+    }
+    if at < window.end {
+        parts.push(at..window.end);
+    }
+    parts
+}
+
 /// Where the secrets of `bytes` are, in order and apart from each other. The bytes need not be
 /// UTF-8. When they hold NUL bytes they are looked at a second time without them, so ASCII secrets
 /// in UTF-16 text are found.
@@ -146,7 +167,8 @@ fn orphan_pem_ends(bytes: &[u8], part: Range<usize>, found: &mut Vec<Range<usize
             start = line;
         }
         let after = marker + PEM_END.len();
-        let rest = &bytes[after..part.end];
+        // A marker's label is short; looking no further keeps many markers on one line cheap.
+        let rest = &bytes[after..part.end.min(after + 64)];
         let line = position(rest, b"\n").unwrap_or(rest.len());
         let end = after + position(&rest[..line], b"-----").map_or(line, |close| close + 5);
         // `-----END OF REPORT-----` under a word is no key: the marker names a key, or what stands
@@ -182,7 +204,7 @@ fn value_start(bytes: &[u8], at: usize, end: usize) -> usize {
 }
 
 fn matches_at(bytes: &[u8], at: usize) -> Option<usize> {
-    let boundary = at == 0 || !is_word(bytes[at - 1]);
+    let boundary = at == 0 || !is_word(bytes[at - 1]) || after_colour(bytes, at);
     let rest = &bytes[at..];
     if boundary {
         if let Some(end) = prefixed(rest, b"sk-", 20, is_key) {
@@ -221,6 +243,23 @@ fn matches_at(bytes: &[u8], at: usize) -> Option<usize> {
         return Some(at + pem_end(rest));
     }
     assignment(bytes, at).map(|value_at| value_at + value_len(&bytes[value_at..]))
+}
+
+/// Whether a terminal colour code (`[32m`, with or without its escape character) ends at `at`: its
+/// `m` is no part of the word that follows.
+fn after_colour(bytes: &[u8], at: usize) -> bool {
+    let Some(codes) = bytes[..at].strip_suffix(b"m") else {
+        return false;
+    };
+    let digits = codes
+        .iter()
+        .rev()
+        .take(16)
+        .take_while(|b| b.is_ascii_digit() || matches!(**b, b';' | b':'))
+        .count();
+    let before = &codes[..codes.len() - digits];
+    // A read may begin inside the code, after its bracket.
+    before.last() == Some(&b'[') || (before.is_empty() && digits > 0)
 }
 
 fn is_word(b: u8) -> bool {
@@ -288,7 +327,7 @@ fn pem_end(rest: &[u8]) -> usize {
 /// by its separator, the offset of the value.
 fn assignment(bytes: &[u8], at: usize) -> Option<usize> {
     // `DB_PASSWORD=` and `my-token=` count; `swordpassword=` (a longer word) does not.
-    if at > 0 && bytes[at - 1].is_ascii_alphanumeric() {
+    if at > 0 && bytes[at - 1].is_ascii_alphanumeric() && !after_colour(bytes, at) {
         return None;
     }
     const WORDS: [(&[u8], bool); 8] = [

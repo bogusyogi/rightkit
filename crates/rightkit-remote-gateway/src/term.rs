@@ -170,7 +170,7 @@ fn waiting(session: &Session) -> bool {
         let from = buffer.data.len().saturating_sub(256);
         String::from_utf8_lossy(&buffer.data[from..]).into_owned()
     };
-    let tail = strip_ansi(&tail);
+    let (tail, []) = strip_ansi(&tail, []);
     if tail.is_empty() || tail.ends_with('\n') || tail.ends_with('\r') {
         return false;
     }
@@ -179,28 +179,36 @@ fn waiting(session: &Session) -> bool {
         .any(|p| tail.ends_with(p))
 }
 
-/// The text without terminal escape sequences (CSI, OSC and two-character escapes).
-fn strip_ansi(text: &str) -> String {
+/// The text without terminal escape sequences (CSI, OSC and two-character escapes), and where each
+/// of `cuts` (byte positions of `text`, in order) is in it. A sequence that a cut splits is dropped
+/// whole.
+fn strip_ansi<const N: usize>(text: &str, cuts: [usize; N]) -> (String, [usize; N]) {
     let mut out = String::with_capacity(text.len());
-    let mut chars = text.chars().peekable();
-    while let Some(c) = chars.next() {
+    let mut moved = [usize::MAX; N];
+    let mut chars = text.char_indices().peekable();
+    while let Some((at, c)) = chars.next() {
+        for (cut, moved) in cuts.iter().zip(&mut moved) {
+            if *cut <= at {
+                *moved = (*moved).min(out.len());
+            }
+        }
         if c != '\u{1b}' {
             out.push(c);
             continue;
         }
         match chars.peek() {
-            Some('[') => {
+            Some((_, '[')) => {
                 chars.next();
-                for n in chars.by_ref() {
+                for (_, n) in chars.by_ref() {
                     if ('@'..='~').contains(&n) {
                         break;
                     }
                 }
             }
-            Some(']') => {
+            Some((_, ']')) => {
                 chars.next();
                 let mut escaped = false;
-                for n in chars.by_ref() {
+                for (_, n) in chars.by_ref() {
                     if escaped || n == '\u{7}' {
                         break;
                     }
@@ -213,7 +221,8 @@ fn strip_ansi(text: &str) -> String {
             None => {}
         }
     }
-    out
+    let end = out.len();
+    (out, moved.map(|cut| cut.min(end)))
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -885,7 +894,7 @@ fn output(session: &Session, origin: Origin, cursor: Option<u64>, max_bytes: usi
         let mut state = lock(&session.state);
         state.last_used = Instant::now();
         let want = cursor.unwrap_or(state.read_pos);
-        let from = want.max(buffer.base);
+        let from = want.clamp(buffer.base, buffer.end());
         let dropped = want < buffer.base;
         let start = (from - buffer.base) as usize;
         let mut end = (start + max_bytes).min(buffer.data.len());
@@ -907,23 +916,21 @@ fn output(session: &Session, origin: Origin, cursor: Option<u64>, max_bytes: usi
         state.read_pos = next;
         (bytes, around, from, next, dropped)
     };
-    let plain = |bytes: &[u8]| {
-        let text = String::from_utf8_lossy(bytes);
-        if session.pty.is_some() {
-            strip_ansi(&text)
-        } else {
-            text.into_owned()
-        }
-    };
-    let mut text = plain(&bytes);
-    let mut redactions = 0;
-    if origin == Origin::Gateway {
-        let before = plain(&around.0);
-        let shown = before.len()..before.len() + text.len();
-        let all = [before, text, plain(&around.1)].concat();
-        let (clean, count) = redact::redact_window(all.as_bytes(), shown);
-        (text, redactions) = (redact::into_text(clean), count);
+    let lossy = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();
+    let (before, shown, after) = (lossy(&around.0), lossy(&bytes), lossy(&around.1));
+    let mut cuts = [before.len(), before.len() + shown.len()];
+    let mut all = [before, shown, after].concat();
+    if session.pty.is_some() {
+        // Stripped as one text: an escape sequence cut by the window must not split a key.
+        (all, cuts) = strip_ansi(&all, cuts);
     }
+    let [start, end] = cuts;
+    let (text, redactions) = if origin == Origin::Gateway {
+        let (clean, count) = redact::redact_window(all.as_bytes(), start..end);
+        (redact::into_text(clean), count)
+    } else {
+        (all[start..end].to_string(), 0)
+    };
     let (exit_code, signal) = {
         let state = lock(&session.state);
         (state.exit.flatten(), state.signal)
@@ -1176,4 +1183,28 @@ pub fn stop(settings: &Settings, origin: Origin, args: &Value) -> Result<Value> 
         "confirmed": confirmed,
         "exitCode": state.exit.flatten(),
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::strip_ansi;
+    use rightkit_agent_gateway::redact::redact_window;
+
+    #[test]
+    fn a_cut_inside_a_colour_code_does_not_split_a_key() {
+        let key = format!("sk{}{}", "-proj-", "Zq7".repeat(12));
+        let text =
+            format!("\u{1b}[32m{key}\u{1b}[0m ok sk-proj-abc\u{1b}[01;31mZq7Zq7Zq7Zq7Zq7Zq7 end");
+        for from in 0..text.len() {
+            for to in from..=text.len() {
+                let (plain, [start, end]) = strip_ansi(&text, [from, to]);
+                let (clean, _) = redact_window(plain.as_bytes(), start..end);
+                let clean = String::from_utf8(clean).expect("text");
+                assert!(!clean.contains("Zq"), "{from}..{to}: {clean}");
+            }
+        }
+        let (plain, [start, end]) = strip_ansi(&text, [0, text.len()]);
+        assert_eq!((start, end), (0, plain.len()));
+        assert!(!plain.contains('\u{1b}'));
+    }
 }
