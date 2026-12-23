@@ -65,6 +65,43 @@ extension ComputerList {
             do { try await Task.sleep(for: .seconds(5)) } catch { return }
         }
     }
+
+    /// Syncs the circle every 600 seconds until cancelled. The first sync comes after the first wait.
+    public func keepCircleSynced() async {
+        while !Task.isCancelled {
+            try? await Task.sleep(for: .seconds(600))
+            if Task.isCancelled { return }
+            await syncCircle()
+        }
+    }
+
+    /// Follows the computers on the local network until cancelled. `note` hands their addresses to the
+    /// connection; when it took any, the circle is synced.
+    public func findNearby(
+        log: @escaping MeshEventSink,
+        note: @escaping @Sendable (_ found: [String: String]) async -> Bool
+    ) async {
+        await NearbyComputers.follow(log: log) { found in
+            if await note(found) { await self.syncCircle() }
+        }
+    }
+
+    /// Follows the path to every paired computer until cancelled, syncing the circle each time one comes up.
+    public func followPaths(_ paths: (Peer) -> AsyncStream<ComputerPath>) async {
+        let watched = peers.compactMap { peer in
+            feeds[peer.id].map { (feed: $0, paths: paths(peer)) }
+        }
+        await ComputerFeed.follow(watched) { await self.syncCircle() }
+    }
+
+    /// A computer is paired and no pairing is under way, so first-run setup is done.
+    public var isSetUp: Bool { !peers.isEmpty && pairing == .idle }
+
+    /// First-run setup shows once the list is read, until the owner finishes it, while no computer is
+    /// paired or a pairing is under way.
+    public func needsSetup(finished: Bool) -> Bool {
+        loaded && !finished && (peers.isEmpty || pairing != .idle)
+    }
 }
 
 extension ComputerFeed {
