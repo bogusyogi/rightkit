@@ -60,7 +60,7 @@ pub struct ProcessInspection {
 
 /// What a platform query found before the caps are applied.
 #[derive(Default)]
-struct Parts {
+pub(crate) struct Parts {
     listening: Option<Vec<Port>>,
     connections: Option<Vec<Connection>>,
     open_files: Option<Vec<String>>,
@@ -151,6 +151,9 @@ pub(crate) mod darwin {
 
     use super::{Connection, Parts, Port, live_identity};
 
+    /// One listening socket as lsof prints it: pid, IP family, `address:port`.
+    type Listener = (u32, String, String);
+
     /// Fixed path; the arguments are a list, never a shell string.
     const LSOF: &str = "/usr/sbin/lsof";
     /// Output read from lsof; more than this is cut and noted.
@@ -210,9 +213,7 @@ pub(crate) mod darwin {
 
     /// Every TCP socket in LISTEN that this user's lsof can see, as (pid, IP family, `address:port`).
     /// The flag is true when lsof was cut short, so the list may be incomplete.
-    pub(crate) fn listeners(
-        deadline: Instant,
-    ) -> Result<(Vec<(u32, String, String)>, bool), String> {
+    pub(crate) fn listeners(deadline: Instant) -> Result<(Vec<Listener>, bool), String> {
         let args = ["-nP", "-iTCP", "-sTCP:LISTEN", "-F", "ptn"];
         let run = run_lsof(&args, deadline)?;
         // lsof exits 1 both when nothing matched and when it could not look at everything.
