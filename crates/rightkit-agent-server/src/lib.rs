@@ -174,6 +174,7 @@ mod plan_exit;
 mod pre_gate;
 mod project_binding;
 mod provider_client;
+mod refused;
 mod rehydrate;
 mod remote_ssh;
 mod rollout_store;
