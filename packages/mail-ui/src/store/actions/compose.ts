@@ -153,6 +153,8 @@ export function composeActions(get: StoreGet): ComposeActions {
   const sendAs = new Map<string, SendAsInfo[]>();
   const sendAsLoads = new Map<string, Promise<SendAsInfo[]>>();
   const sendAsFailed = new Map<string, number>();
+  // The account whose From addresses and contact groups the store holds.
+  let listsOf: string | undefined;
 
   /** Ask for an account's send-as list. Never rejects: a failure answers with what is known. */
   const fetchSendAs = (accountId: string): Promise<SendAsInfo[]> => {
@@ -219,12 +221,20 @@ export function composeActions(get: StoreGet): ComposeActions {
       );
     },
     loadAliases: (accountId) => {
-      const { activeAccount, setAliases, setContactGroups } = get();
+      const { activeAccount, setAliases, setComposeGroups } = get();
       const target = accountId || activeAccount;
       if (!target) return;
-      fetchSendAs(target).then(setAliases).catch(() => {});
+      // Another account's lists go at once, and a late reply for it does not bring them back.
+      if (target !== listsOf) {
+        listsOf = target;
+        setAliases(sendAs.get(target) ?? []);
+        setComposeGroups([]);
+      }
+      fetchSendAs(target).then((list) => { if (target === listsOf) setAliases(list); }).catch(() => {});
       warmPeopleCache(target).catch(() => {});
-      listContactGroups(target).then(setContactGroups).catch(() => setContactGroups([]));
+      listContactGroups(target)
+        .catch(() => [])
+        .then((groups) => { if (target === listsOf) setComposeGroups(groups); });
       loadAccountSignature(target).catch(() => {});
     },
     loadSendAs: (accountId) => {
@@ -234,6 +244,7 @@ export function composeActions(get: StoreGet): ComposeActions {
     openDraft: (next) => {
       if (get().compose?.nonce !== next.nonce) stash(get);
       get().setCompose(next);
+      get().loadAliases(next.accountId); // after the stash: a draft set aside is saved with its own names
     },
     minimizeCompose: () => {
       stash(get);
@@ -248,7 +259,6 @@ export function composeActions(get: StoreGet): ComposeActions {
     openCompose: () => {
       const s = get();
       if (!s.activeAccount) return;
-      s.loadAliases();
       const from = s.defaultAlias || s.activeAccount;
       const sig = s.sigFor(from, s.activeAccount);
       s.openDraft(baseCompose(s.activeAccount, {
@@ -260,7 +270,6 @@ export function composeActions(get: StoreGet): ComposeActions {
       const s = get();
       const accountId = s.activeAccount;
       if (!accountId) return;
-      s.loadAliases();
       // A mailto: link is untrusted: no line break or other control character reaches a header.
       const oneLine = (v: string) => v.replace(/\p{Cc}+/gu, " ").trim();
       const open = (sigv: string) =>
@@ -283,7 +292,6 @@ export function composeActions(get: StoreGet): ComposeActions {
       // An unsent draft is never what is answered: the latest message that is not one is.
       const m = message.draft ? [...s.threadMsgs].reverse().find((x) => !x.draft) : message;
       if (!m) return;
-      s.loadAliases(accountId);
       const subj = /^re:/i.test(thread.subject)
         ? thread.subject
         : mailLabels().replySubject(thread.subject);
@@ -316,7 +324,6 @@ export function composeActions(get: StoreGet): ComposeActions {
       if (!s.openThread) return;
       const thread = s.openThread;
       const accountId = thread.account_id;
-      s.loadAliases(accountId);
       const subj = /^fwd:/i.test(thread.subject)
         ? thread.subject
         : mailLabels().forwardSubject(thread.subject);

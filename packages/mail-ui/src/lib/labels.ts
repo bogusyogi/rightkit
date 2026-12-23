@@ -165,7 +165,7 @@ export const defaultMailLabels: Readonly<MailLabels> = {
   composeGroupNotAdded: (name) => `"${name}" was not added: its draft is no longer open.`,
   composeAttachmentMissed: (names) => `${names} was not attached: its draft was closed before the file was ready.`,
   composeAttachmentsTooLarge: (name, maxMb) => `${name} was not attached: files on one message can total ${maxMb} MB.`,
-  composeAiNotApplied: "The rewrite was not applied because another draft is open now.",
+  composeAiNotApplied: "The rewrite was not applied because the message has changed or another draft is open now.",
   draftNotStored: (textKept) =>
     textKept
       ? "The draft's files could not be saved on this computer; only its text is saved. Remove some files before you quit."

@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.3.0 (unpublished)
+- Add `shell::startup::newest_work`, the newest unsent work in a copy of the data folder, moved from MailRight. (bogusyogi/mailright#81)
 - **Breaking:** the shell plugin and its policy (webview hardening, suspend delay, close to tray, quit drain, stall and idle log lines, menu clicks) and the list of preference keys belong to this crate, moved from MailRight. `ShellConfig` has `app_name`, `tray` and `menu` (`MenuConfig`) instead of `shell_plugin`, `SettingsConfig` has no `keys`, and `PreferenceKey`, `PreferenceKind`, `hold_external_links` and `reveal_on_menu` are no longer public. (bogusyogi/mailright#81)
 
 - Security: `scan_file` refuses a network or device path from its text, before the disk is asked, unless it is written below a Downloads folder that is itself on a share.

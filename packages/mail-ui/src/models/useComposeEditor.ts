@@ -1,7 +1,7 @@
 // The rich-text compose body without presentation: the TipTap editor, the handle the compose flow
 // drives it through, and a formatting toolbar's commands and keyboard behaviour.
 import { useImperativeHandle, useRef, useState, type KeyboardEvent, type Ref } from "react";
-import { useEditor } from "@tiptap/react";
+import { useEditor, useEditorState } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit"; // bundles Bold/Italic/Underline/Strike/Link/lists in v3
 import { Image } from "@tiptap/extension-image";
 import { TextStyle } from "@tiptap/extension-text-style";
@@ -137,6 +137,19 @@ export function useComposeEditor({ initialHtml, ref, attributes }: ComposeEditor
   // not a tab through every button.
   const toolbarRef = useRef<HTMLDivElement>(null);
   const colorInputRef = useRef<HTMLInputElement>(null);
+  // What the selection has, as the selects' values; "" for a value they do not offer.
+  const format = useEditorState({
+    editor,
+    selector: ({ editor: e }) => {
+      const style = e?.getAttributes("textStyle") ?? {};
+      const family = String(style.fontFamily ?? "").replace(/["']/g, "");
+      return {
+        heading: String(COMPOSE_HEADING_LEVELS.find((level) => e?.isActive("heading", { level })) ?? ""),
+        fontFamily: COMPOSE_FONT_FAMILIES.find((f) => f === family) ?? "",
+        fontSize: COMPOSE_FONT_SIZES.find((s) => s === style.fontSize) ?? "",
+      };
+    },
+  });
   const [fmtActive, setFmtActive] = useState(0);
 
   // ←/→/Home/End move focus among the toolbar's controls (roving tabindex).
@@ -199,6 +212,7 @@ export function useComposeEditor({ initialHtml, ref, attributes }: ComposeEditor
     bulletList: () => chain().toggleBulletList().run(),
     orderedList: () => chain().toggleOrderedList().run(),
     blockquote: () => chain().toggleBlockquote().run(),
+    format,
     async insertLink() {
       const url = await showDialog({ kind: "prompt", message: mailLabels().editorLinkPrompt });
       if (url && /^https?:\/\//i.test(url)) {
@@ -212,6 +226,7 @@ export function useComposeEditor({ initialHtml, ref, attributes }: ComposeEditor
     },
     setFontFamily(value: string) {
       if (value) chain().setFontFamily(value).run();
+      else chain().unsetFontFamily().run();
     },
     /** "" removes the size. */
     setFontSize(value: string) {
