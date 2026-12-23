@@ -1,10 +1,9 @@
-import { isSkillPending } from "@rightkit/agent-ui-settings/components/settings/tabs/skills/skillViews";
+import { isSkillPending, skillEffectsText } from "@rightkit/agent-ui-settings/components/settings/tabs/skills/skillViews";
 import { useState } from "react";
 import { ConfirmDialog } from "@rightkit/react-shell/react";
 import Icon from "@rightkit/agent-ui-core/components/Icon";
 import type { SkillItem } from "@rightkit/agent-ui-core/lib/types";
 import { OfflinePanel } from "@rightkit/agent-ui-settings/components/settings/tabs/shared";
-import { SkillEffectsText } from "./SkillListPanel.js";
 import type { SkillDetailPanelProps } from "./types.js";
 
 export function SkillDetailPanel({
@@ -29,7 +28,7 @@ export function SkillDetailPanel({
     );
   }
   const selectedPending = isSkillPending(pendingId, selected.slug);
-  const effectsText = SkillEffectsText(selected);
+  const effectsText = skillEffectsText(selected);
   return (
     <div className="flex flex-col border border-line rounded-xl overflow-hidden min-w-0">
       <SkillDetailHeader

@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.1.2
+- New entry point `components/settings/marketplace/useMcpDiscover`; `skillInstall.skillRowState`; skill list, proposal, training total and draft review rules in `tabs/skills/skillViews`. Used by the package panes too.
 - New entry point `hooks/useDirectConnections`, used by the package providers pane too.
 - Changed: the shortcut override storage key and change event are neutral by default. A host passes its own with `configureShortcutOverrides`.
 - New entry point `hooks/useLicenseUpdates`, and `telegramRules.setClearTelegramToken`.

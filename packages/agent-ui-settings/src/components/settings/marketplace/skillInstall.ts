@@ -13,3 +13,15 @@ export function hasInstalledSkill(installedSlugs: string[] | Set<string>, skillI
   if (!slug) return false;
   return installedSlugs instanceof Set ? installedSlugs.has(slug) : installedSlugs.includes(slug);
 }
+
+export function skillRowState(
+  skill: { id: string; skillId: string },
+  installedSlugs: string[] | Set<string>,
+  operationLoading: string | null,
+) {
+  return {
+    installed: hasInstalledSkill(installedSlugs, skill.skillId),
+    valid: toMarketplaceSkillSlug(skill.skillId) !== null,
+    pending: operationLoading === skill.id,
+  };
+}

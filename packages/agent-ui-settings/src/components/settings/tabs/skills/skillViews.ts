@@ -77,3 +77,54 @@ export function trainingRunFacts<Candidate extends { accepted: boolean }, Propos
     acceptedCount: run.candidates.filter((c) => c.accepted).length,
   };
 }
+
+export function skillEffectsText(skill: SkillItem): string {
+  const effects = skill.effects;
+  const parts: (string | null)[] = [skill.disableModelInvocation ? "user-only" : null];
+  if (!effects) return parts.filter(Boolean).join(" · ");
+  parts.push(
+    effects.executionMode ? `mode ${effects.executionMode}` : null,
+    effects.allowedTools?.length ? `allow ${effects.allowedTools.join(",")}` : null,
+    effects.disallowedTools?.length ? `deny ${effects.disallowedTools.join(",")}` : null,
+    effects.prompt ? effects.prompt : null,
+  );
+  return parts.filter(Boolean).join(" · ");
+}
+
+export function filterSkills(skills: SkillItem[], query: string): SkillItem[] {
+  const normalized = query.trim().toLowerCase();
+  if (!normalized) return skills;
+  return skills.filter((skill) =>
+    `${skill.name} ${skill.slug} ${skill.description} ${skill.trigger} ${skill.tags.join(" ")} ${skill.path}`
+      .toLowerCase()
+      .includes(normalized),
+  );
+}
+
+export function proposalCounts(proposals: { status: string }[]) {
+  return {
+    benchmarked: proposals.filter((p) => p.status === "benchmarked").length,
+    active: proposals.filter((p) => p.status === "active").length,
+  };
+}
+
+export function latestVerdictFor<Verdict extends { proposalId?: string | null }>(
+  verdicts: Verdict[],
+  proposalId: string,
+): Verdict | null {
+  return verdicts.filter((v) => v.proposalId === proposalId).at(-1) ?? null;
+}
+
+export function trainingRunTotals(runs: { candidates: { accepted: boolean }[] }[]) {
+  const candidates = runs.flatMap((run) => run.candidates);
+  const accepted = candidates.filter((c) => c.accepted).length;
+  return { accepted, rejected: candidates.length - accepted };
+}
+
+export function canReviewSkillDraft(
+  draft: { sourceUrl: string; content: string },
+  pendingId: string | null,
+): boolean {
+  return pendingId !== "install:provenance" && Boolean(draft.sourceUrl.trim()) && Boolean(draft.content.trim());
+}
+

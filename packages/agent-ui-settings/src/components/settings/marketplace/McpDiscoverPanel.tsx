@@ -1,12 +1,13 @@
 import { EmptyState } from "@rightkit/react-shell/react";
-import { useMemo, useState, type ChangeEvent } from "react";
+import { type ChangeEvent } from "react";
 import Icon from "@rightkit/agent-ui-core/components/Icon";
 import type {
   ConfiguredMcpServerProjection,
   McpRegistryServer,
   RegistryHealthProjection,
 } from "@rightkit/agent-ui-core/lib/daemon/marketplaces";
-import { type McpInstallAgent, type McpInstallScope, type McpInstallSelection, transport, transportLabel, codexKey, isInstalled } from "./mcpDiscover.js";
+import { type McpInstallAgent, type McpInstallScope, type McpInstallSelection, transport, transportLabel, codexKey } from "./mcpDiscover.js";
+import { useMcpDiscover } from "./useMcpDiscover.js";
 export { type McpInstallAgent, type McpInstallScope, type McpInstallSelection } from "./mcpDiscover.js";
 
 export interface McpDiscoverPanelProps {
@@ -80,41 +81,34 @@ export default function McpDiscoverPanel({
   onImportClaudeDesktop,
   onImportJson,
 }: McpDiscoverPanelProps) {
-  const [environment, setEnvironment] = useState<Record<string, string>>({});
-  const [headers, setHeaders] = useState<Record<string, string>>({});
-  const displayResults = query.trim().length >= 2 ? results : popularResults;
-  const selectedInstalled = selectedServer
-    ? isInstalled(selectedServer, installedServers, installAgent)
-    : false;
-  const canUseProjectScope = Boolean(projectCwd) && installAgent !== "codex";
-
-  const selectedPackage = selectedServer?.packages[0];
-  const selectedRemote = selectedServer?.remotes[0];
-  const environmentVariables = useMemo(
-    () => selectedPackage?.environmentVariables ?? [],
-    [selectedPackage],
-  );
-  const headerDefinitions = useMemo(() => selectedRemote?.headers ?? [], [selectedRemote]);
-
-  function selectServer(server: McpRegistryServer) {
-    setEnvironment(
-      Object.fromEntries((server.packages[0]?.environmentVariables ?? []).map((item) => [item.name, ""])),
-    );
-    setHeaders(
-      Object.fromEntries((server.remotes[0]?.headers ?? []).map((item) => [item.name, item.value ?? ""])),
-    );
-    onSelect(server);
-  }
-
-  function install(server: McpRegistryServer) {
-    onInstall(server, {
-      agent: installAgent,
-      scope: installScope,
-      cwd: projectCwd || undefined,
-      environment,
-      headers,
-    });
-  }
+  const {
+    environment,
+    setEnvironmentValue,
+    headers,
+    setHeaderValue,
+    searchActive,
+    displayResults,
+    isServerInstalled,
+    selectedInstalled,
+    isScopeDisabled,
+    selectedPackage,
+    selectedRemote,
+    environmentVariables,
+    headerDefinitions,
+    selectServer,
+    install,
+  } = useMcpDiscover({
+    projectCwd,
+    query,
+    results,
+    popularResults,
+    selectedServer,
+    installedServers,
+    installAgent,
+    installScope,
+    onSelect,
+    onInstall,
+  });
 
   return (
     <section className="flex min-h-0 flex-col gap-4">
@@ -150,7 +144,7 @@ export default function McpDiscoverPanel({
               type="button"
               key={scope}
               className={`rounded-md px-3 py-1.5 text-[12px] capitalize ${installScope === scope ? "bg-panel-2 text-text" : "text-text-3 hover:text-text"}`}
-              disabled={(scope !== "user" && !canUseProjectScope) || (scope === "local" && installAgent === "codex")}
+              disabled={isScopeDisabled(scope)}
               aria-pressed={installScope === scope}
               onClick={() => onScopeChange?.(scope)}
             >
@@ -199,13 +193,13 @@ export default function McpDiscoverPanel({
           <Icon name="refresh" size={14} /> Searching registry…
         </div>
       ) : displayResults.length === 0 ? (
-        <EmptyState icon={<Icon name="server" size={18} />} title={query.trim().length >= 2 ? "No MCP servers found." : "No popular MCP servers available."} action={onRefresh && query.trim().length < 2 ? <button type="button" className="rounded-lg border border-line px-3 py-1.5 text-[12px] text-text-2 hover:bg-panel" onClick={onRefresh}>Retry</button> : undefined}>{query.trim().length >= 2 ? "Try a broader search term." : "Refresh the registry or search by capability."}</EmptyState>
+        <EmptyState icon={<Icon name="server" size={18} />} title={searchActive ? "No MCP servers found." : "No popular MCP servers available."} action={onRefresh && !searchActive ? <button type="button" className="rounded-lg border border-line px-3 py-1.5 text-[12px] text-text-2 hover:bg-panel" onClick={onRefresh}>Retry</button> : undefined}>{searchActive ? "Try a broader search term." : "Refresh the registry or search by capability."}</EmptyState>
       ) : (
         <div className="flex min-h-[300px] min-w-0 gap-3">
           <div className="w-[280px] shrink-0 space-y-2 overflow-y-auto pr-1">
-            <div className="px-1 text-[11px] text-text-3">{query.trim().length >= 2 ? `${results.length} results` : "Popular servers"}</div>
+            <div className="px-1 text-[11px] text-text-3">{searchActive ? `${results.length} results` : "Popular servers"}</div>
             {displayResults.map((server) => {
-              const installed = isInstalled(server, installedServers, installAgent);
+              const installed = isServerInstalled(server);
               const pending = operationLoading === server.name;
               return (
                 <article key={`${server.name}:${server.version ?? ""}`} className={`rounded-lg border px-3 py-2 ${selectedServer?.name === server.name ? "border-accent/50 bg-accent/5" : "border-line bg-panel hover:bg-panel-2"}`}>
@@ -242,8 +236,8 @@ export default function McpDiscoverPanel({
                 {selectedPackage ? <div className="border-t border-line pt-3"><h4 className="mb-2 text-[11px] uppercase text-text-3">Package</h4><div className="rounded-lg bg-bg px-3 py-2 text-[12px] text-text"><code>{selectedPackage.identifier}</code><span className="ml-2 text-text-3">{selectedPackage.registryType}</span></div></div> : null}
                 {selectedRemote ? <div className="border-t border-line pt-3"><h4 className="mb-2 text-[11px] uppercase text-text-3">Remote endpoint</h4><div className="rounded-lg bg-bg px-3 py-2 text-[12px] text-text"><code className="break-all">{selectedRemote.url}</code><span className="ml-2 text-text-3">{selectedRemote.type}</span></div></div> : null}
 
-                {environmentVariables.length > 0 ? <div className="space-y-2 border-t border-line pt-3"><h4 className="text-[11px] uppercase text-text-3">Environment variables</h4>{environmentVariables.map((item) => <label key={item.name} className="flex items-center gap-2 text-[11px] text-text-2"><span className="w-36 shrink-0 truncate font-mono" title={item.description}>{item.name}{item.isRequired ? " *" : ""}</span><input aria-label={`${item.name} environment variable`} type={item.isSecret ? "password" : "text"} className="h-8 min-w-0 flex-1 rounded-lg border border-line bg-bg px-2 text-[12px] text-text outline-none" value={environment[item.name] ?? ""} onChange={(event) => setEnvironment((current) => ({ ...current, [item.name]: event.target.value }))} placeholder={item.description} /></label>)}</div> : null}
-                {headerDefinitions.length > 0 ? <div className="space-y-2 border-t border-line pt-3"><h4 className="text-[11px] uppercase text-text-3">HTTP headers</h4>{headerDefinitions.map((item) => <label key={item.name} className="flex items-center gap-2 text-[11px] text-text-2"><span className="w-36 shrink-0 truncate font-mono" title={item.description}>{item.name}{item.isRequired ? " *" : ""}</span><input aria-label={`${item.name} HTTP header`} type={item.isSecret ? "password" : "text"} className="h-8 min-w-0 flex-1 rounded-lg border border-line bg-bg px-2 text-[12px] text-text outline-none" value={headers[item.name] ?? ""} onChange={(event) => setHeaders((current) => ({ ...current, [item.name]: event.target.value }))} placeholder={item.description} /></label>)}</div> : null}
+                {environmentVariables.length > 0 ? <div className="space-y-2 border-t border-line pt-3"><h4 className="text-[11px] uppercase text-text-3">Environment variables</h4>{environmentVariables.map((item) => <label key={item.name} className="flex items-center gap-2 text-[11px] text-text-2"><span className="w-36 shrink-0 truncate font-mono" title={item.description}>{item.name}{item.isRequired ? " *" : ""}</span><input aria-label={`${item.name} environment variable`} type={item.isSecret ? "password" : "text"} className="h-8 min-w-0 flex-1 rounded-lg border border-line bg-bg px-2 text-[12px] text-text outline-none" value={environment[item.name] ?? ""} onChange={(event) => setEnvironmentValue(item.name, event.target.value)} placeholder={item.description} /></label>)}</div> : null}
+                {headerDefinitions.length > 0 ? <div className="space-y-2 border-t border-line pt-3"><h4 className="text-[11px] uppercase text-text-3">HTTP headers</h4>{headerDefinitions.map((item) => <label key={item.name} className="flex items-center gap-2 text-[11px] text-text-2"><span className="w-36 shrink-0 truncate font-mono" title={item.description}>{item.name}{item.isRequired ? " *" : ""}</span><input aria-label={`${item.name} HTTP header`} type={item.isSecret ? "password" : "text"} className="h-8 min-w-0 flex-1 rounded-lg border border-line bg-bg px-2 text-[12px] text-text outline-none" value={headers[item.name] ?? ""} onChange={(event) => setHeaderValue(item.name, event.target.value)} placeholder={item.description} /></label>)}</div> : null}
 
                 <div className="flex items-center justify-between gap-3 border-t border-line pt-3">
                   <span className="text-[11px] text-text-3">{transport(selectedServer) === "http" ? "HTTP" : `${installAgent === "codex" ? codexKey(selectedServer.name) : selectedServer.name} · ${installScope}`} </span>
