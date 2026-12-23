@@ -440,7 +440,8 @@ export function ImageGrid({ files, onReveal }: { files: string[]; onReveal: () =
   );
 }
 
-function splitSlideText(fullText: string, count: number): string[] {
+/** The text of each slide of a carousel, from the engine's `[caption]` and `[slide N]` blocks. */
+export function splitSlideText(fullText: string, count: number): string[] {
   if (count === 0) return [];
   // The engine writes the carousel text as `[caption]` and `[slide N]`
   // marker blocks — map on the markers, not on blank lines, so a slide

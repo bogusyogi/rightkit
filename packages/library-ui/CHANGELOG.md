@@ -6,6 +6,7 @@
 - `./delivery`: the delivery row rules without the screens, `plainAppName`, date ranges, day groups, export text and `useDeliveryHistory` for a host that draws its own history. Moved from an app. Additive.
 
 - `./queue`: `useHistoryLibrary`, history paging and filter helpers, `buildDesktopSourceGroups`. Additive.
+- `splitSlideText`: the slide texts of a carousel, for a host with its own markup. Additive.
 - `splitQueryMatches` and `activeLineIndex`: the match splitting and playing-line rule of a transcript, for a host with its own markup. Additive.
 
 - `./queue`: the queue's logic as headless hooks and functions, with the engine calls injected by the host: `useQueueController` (`QueueClient`), `useQueueStore`, `useQueueIntake`, `useQueueActions`, `usePasteBarController`, `useJobSignIn`, `useQueueBoardFilter`, `useWorkbenchSelection`, `useWorkbenchPreview`, `useWorkspaceController`, `badgeTone` and the workspace list rules (`workspaceSources`). The package's queue components use the same hooks.
