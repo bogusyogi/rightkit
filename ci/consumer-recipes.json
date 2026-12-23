@@ -364,7 +364,10 @@
         "./stage-binary.mjs",
         "./stage-sidecar.mjs",
         "./supply-chain-evidence.mjs",
-        "./tauri-bundle-marker.mjs"
+        "./tauri-bundle-marker.mjs",
+        "./web-csp.mjs",
+        "./web-dist-check.mjs",
+        "./web-static-site.mjs"
       ],
       "closure": {
         "install": {
