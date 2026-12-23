@@ -25,14 +25,17 @@ public struct ShareIntakeOutcome: Equatable, Sendable {
     public var queued = 0
     /// Items of an accepted type that could not be read or queued.
     public var failed = 0
+    /// Files of a type the host does not accept.
+    public var unsupported = 0
 
-    public init(queued: Int = 0, failed: Int = 0) {
+    public init(queued: Int = 0, failed: Int = 0, unsupported: Int = 0) {
         self.queued = queued
         self.failed = failed
+        self.unsupported = unsupported
     }
 
-    /// Something was shared and all of it that the host accepts is queued.
-    public var isComplete: Bool { queued > 0 && failed == 0 }
+    /// Something was shared and all of it is queued.
+    public var isComplete: Bool { queued > 0 && failed == 0 && unsupported == 0 }
 }
 
 /// Fast, memory-safe extraction of a share-sheet item into a `PendingSharePayload`.
@@ -71,10 +74,17 @@ public struct ShareItemExtractor {
     }
 
     /// Queues every attachment, each as soon as it is read, so one failure does not lose the others.
-    /// Attachments of a type the host does not accept are not counted.
+    /// An attachment that is neither accepted nor a file, such as an app's private type beside its
+    /// link, is not counted.
     public func queueAll(from items: [NSExtensionItem], into queue: SharedImportQueue) async -> ShareIntakeOutcome {
         var outcome = ShareIntakeOutcome()
-        for provider in items.flatMap({ $0.attachments ?? [] }) where accepts(provider) {
+        for provider in items.flatMap({ $0.attachments ?? [] }) {
+            guard accepts(provider) else {
+                if [UTType.data, .fileURL].contains(where: { provider.hasItemConformingToTypeIdentifier($0.identifier) }) {
+                    outcome.unsupported += 1
+                }
+                continue
+            }
             guard let payload = await payload(for: provider) else {
                 outcome.failed += 1
                 continue

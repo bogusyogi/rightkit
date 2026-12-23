@@ -77,7 +77,7 @@ private func config(legacyKey: String? = nil, maxFileBytes: Int = 1_000) -> Shar
 }
 
 @MainActor
-@Test func queueAllCountsWhatWasLostAndIgnoresTypesTheHostDoesNotAccept() async throws {
+@Test func queueAllCountsWhatWasLostAndWhatTheHostDoesNotAccept() async throws {
     func provider(_ name: String, bytes: Int, type: UTType = .pdf) throws -> NSItemProvider {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString)-\(name)")
         try Data(repeating: 7, count: bytes).write(to: url)
@@ -91,8 +91,9 @@ private func config(legacyKey: String? = nil, maxFileBytes: Int = 1_000) -> Shar
         try provider("small.pdf", bytes: 50), try provider("big.pdf", bytes: 500), try provider("a.zip", bytes: 5, type: .zip),
     ]
     let outcome = await extractor.queueAll(from: [item], into: queue)
-    #expect(outcome == ShareIntakeOutcome(queued: 1, failed: 1) && !outcome.isComplete)
+    #expect(outcome == ShareIntakeOutcome(queued: 1, failed: 1, unsupported: 1) && !outcome.isComplete)
     #expect(try queue.pending().count == 1)
+    #expect(!ShareIntakeOutcome(queued: 1, unsupported: 1).isComplete && ShareIntakeOutcome(queued: 1).isComplete)
 
     // The queue folder's place is taken by a file, so nothing can be queued and nothing stays staged.
     let blocked = config()
