@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.4.0
+- Docs: the start-up steps name `rightkit_agent_config::remove_inherited_provider_hooks` instead of a list of variables. (bogusyogi/coderight#567)
 - A workspace search no longer panics when a snippet edge falls inside a non-ASCII character.
 - A rewind picks the prompt by message id (`messageId` and `historyRevision` from `GET /sessions/{id}/rewind/points`, both sent back with the point); without an id, text and time must match exactly one prompt, otherwise it is refused. The conversation is cut only while the history is the one the prompt was selected in and no other prompt is waiting; otherwise nothing changes. A redo has the same rule. Both finish even when the client goes away. Files are restored from the selected message's time; a files-only rewind of a prompt no longer in the history uses the time sent, as before. `WEB_CLIENT_CORE_JS` no longer picks another prompt with the same text.
 - The file watcher no longer reports files below a folder or file it could not read as removed, and then created.

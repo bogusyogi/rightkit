@@ -2,6 +2,7 @@
 
 ## 0.2.0
 
+- Additive, moved from a host, not compiled: `remove_inherited_provider_hooks` drops every inherited debugging and recording variable that RightKit crates read, so a host no longer keeps its own list. (bogusyogi/coderight#567)
 - Additive, moved from a host, not compiled: `host_start`: `apply_host_options` and the other start-up helpers a host calls before its first agent. (bogusyogi/coderight#567)
 - New `set_state_parent`: a test keeps its state in a folder of its own. The environment still cannot move the state root.
 - New `[daemon] keep-resident` (`HostConfig::daemon`, `DaemonConfig`), unset by default, which holds the "Keep the engine running" setting. Breaking for a `HostConfig` struct literal without `..Default::default()`.

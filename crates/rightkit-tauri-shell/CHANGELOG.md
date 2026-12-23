@@ -2,6 +2,8 @@
 
 ## 0.8.23
 
+- Additive, moved from a host, not compiled: `DaemonHost::handle_run_event` with `DaemonRunHost` (save the window, hold the exit back, stop the daemon, then exit), `MainReveal::open_first`, `reveal_restored` and `setup_closing` with `FirstWindow`, `instance_claim::{claim_for_app, release, OpenedLinks}`, `SetupFlag::finish`, `CommandTable::gate` and `unsupported_pro_bridge_commands!`. `MainReveal::request` takes any closure. (bogusyogi/coderight#567)
+- Additive (feature `crash`), not compiled: `CrashSink::with_on_record` calls the host after each renderer error report, also one the rate limit refused. (bogusyogi/coderight#567)
 - Security: files a page itself put on the clipboard (`rk_shell_clipboard_write`) come back from `rk_shell_clipboard_item` only when they are open already. Before, a page could open any file, also one on another computer, by copying its name. Files the person copied work as before.
 - Security: a stored path (recent file, recovered file) on which a link now leads to another computer is refused, not followed. Additive: `broker::refuse_new_network_link`.
 - Security: a link in a folder that leads to another computer is read, not followed, unless that place is open. `PathBroker` refuses it for files, write targets, streams and site assets, `site` refuses it for assets, links and index files, and such a link does not mark a site root. On Windows, following it contacts that server and can send it the user's login. Requires `rightkit-fs` 0.5.6.
