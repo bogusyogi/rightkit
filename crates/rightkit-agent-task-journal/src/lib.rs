@@ -4,6 +4,9 @@
 //! [`JournalHost`]; the task types are `rightkit-agent-task-contract`'s.
 //!
 //! Modules
+//! * `breaker`: the circuit breaker over run starts.
+//! * `owner_thread`: the owner's thread over the journal database, and the paged task list.
+//! * `routes`: one request over the primary and fallback model routes.
 //! * `claude_cli`: where the Claude Code CLI is, whether a preset still turns tools off, the widened
 //!   `PATH`, the stale-scratch sweep.
 //! * `host`: [`JournalHost`], [`KindFacts`], [`Lane`], [`FinishedTask`], [`LogLevel`].
@@ -15,13 +18,16 @@
 //!   replicated collections, each with a rising version and a tombstone), the mandate reservation
 //!   rows, the tool-pick rows and the migration back (`rollback_journal`).
 
+pub mod breaker;
 pub mod claude_cli;
 mod host;
 mod journal;
 mod link;
+pub mod owner_thread;
 #[cfg(feature = "mesh-sync")]
 mod record_store;
 mod records;
+pub mod routes;
 mod schema;
 
 pub use host::{FinishedTask, JournalHost, KindFacts, Lane, LogLevel, ToolChoice};

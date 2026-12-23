@@ -1,0 +1,332 @@
+//! The owner's one thread over the journal database: posting and reading messages, linking a
+//! message to the task it opened, and listing tasks with their links.
+
+use std::path::PathBuf;
+use std::time::Duration;
+
+use rightkit_agent_task_contract::task::TASK_LINKS_SCHEMA_VERSION;
+use rightkit_agent_task_contract::thread::MAX_MESSAGE_BODY_BYTES;
+use rightkit_agent_task_contract::{
+    AuthorKind, Claim, ClaimHolder, ClaimTerm, Message, MessageAuthor, PersonScope, TaskLinks,
+};
+use rightkit_job_queue::rusqlite::Connection;
+use rightkit_job_queue::{JobError, JobResult};
+use serde_json::{json, Value};
+
+use crate::{
+    begin_task, changes_since, get_task_links, get_thread, link_message_task, now_ms, post_message,
+    read_messages, Journal, NewMessage, PostedMessage, COLLECTION_TASK,
+};
+
+pub const OWNER_PERSON: &str = "owner";
+const BUSY: Duration = Duration::from_secs(5);
+const CLAIM_TTL_MS: u64 = 3_600_000;
+const MEMBERSHIP_REVISION_UNSET: u64 = 0;
+const MESSAGE_ID_MAX: usize = 128;
+const PAGE_DEFAULT: u64 = 50;
+const PAGE_MAX: u64 = 200;
+
+pub fn scope() -> PersonScope {
+    PersonScope::new(OWNER_PERSON, None)
+}
+
+pub fn person() -> MessageAuthor {
+    MessageAuthor {
+        kind: AuthorKind::Person,
+        author_id: OWNER_PERSON.to_string(),
+    }
+}
+
+pub fn agent(id: &str) -> MessageAuthor {
+    MessageAuthor {
+        kind: AuthorKind::Agent,
+        author_id: id.to_string(),
+    }
+}
+
+pub fn plain_message_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= MESSAGE_ID_MAX
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b':'))
+}
+
+pub fn fresh_message_id() -> JobResult<String> {
+    let mut bytes = [0u8; 16];
+    rightkit_crypto::random_fill(&mut bytes).map_err(|_| {
+        JobError::new(
+            "entropy_unavailable",
+            "the system random source could not be read",
+        )
+    })?;
+    Ok(format!("m-{}", rightkit_crypto::hex_encode(&bytes)))
+}
+
+/// `text` cut at a character boundary to what one message may hold.
+pub fn cap_message(text: &str) -> &str {
+    if text.len() <= MAX_MESSAGE_BODY_BYTES {
+        return text;
+    }
+    let mut end = MAX_MESSAGE_BODY_BYTES;
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    &text[..end]
+}
+
+/// The `after` and `limit` of a paged read.
+pub fn page_params(params: &Value) -> JobResult<(u64, usize)> {
+    let number = |key: &str, fallback: u64| -> JobResult<u64> {
+        match params.get(key) {
+            None | Some(Value::Null) => Ok(fallback),
+            Some(value) => value.as_u64().ok_or_else(|| {
+                JobError::bad_input(format!("param `{key}` must be a whole number"))
+            }),
+        }
+    };
+    let after = number("after", 0)?;
+    let limit = number("limit", PAGE_DEFAULT)?.clamp(1, PAGE_MAX);
+    Ok((after, usize::try_from(limit).unwrap_or(1)))
+}
+
+fn unavailable(error: impl std::fmt::Display) -> JobError {
+    JobError::new("records_unavailable", error.to_string())
+}
+
+fn first_text(value: &Value, keys: &[&str]) -> Option<String> {
+    match value {
+        Value::Object(map) => {
+            for key in keys {
+                if let Some(Value::String(text)) = map.get(*key) {
+                    if !text.is_empty() {
+                        return Some(text.clone());
+                    }
+                }
+            }
+            map.values().find_map(|inner| first_text(inner, keys))
+        }
+        Value::Array(items) => items.iter().find_map(|inner| first_text(inner, keys)),
+        _ => None,
+    }
+}
+
+/// The thread in the journal database at one path. Each call opens its own connection.
+pub struct OwnerThread {
+    db: PathBuf,
+}
+
+impl OwnerThread {
+    pub fn new(db: PathBuf) -> OwnerThread {
+        OwnerThread { db }
+    }
+
+    pub fn with<T>(&self, run: impl FnOnce(&Connection) -> JobResult<T>) -> JobResult<T> {
+        let conn = Connection::open(&self.db).map_err(unavailable)?;
+        conn.busy_timeout(BUSY).map_err(unavailable)?;
+        run(&conn)
+    }
+
+    pub fn post(
+        &self,
+        author: MessageAuthor,
+        message_id: &str,
+        device: &str,
+        body: &str,
+        task_id: Option<&str>,
+    ) -> JobResult<PostedMessage> {
+        let new = NewMessage {
+            message_id: message_id.to_string(),
+            origin_device: device.to_string(),
+            author,
+            body: body.to_string(),
+            task_id: task_id.map(str::to_string),
+        };
+        self.with(|conn| post_message(conn, &scope(), &new, now_ms()))
+    }
+
+    /// [`OwnerThread::post`] for a copy of a question or an answer: blank text writes nothing and
+    /// long text is cut to one message.
+    pub fn keep(
+        &self,
+        author: MessageAuthor,
+        message_id: &str,
+        device: &str,
+        text: &str,
+        task_id: Option<&str>,
+    ) -> JobResult<()> {
+        if text.trim().is_empty() {
+            return Ok(());
+        }
+        self.post(author, message_id, device, cap_message(text), task_id)
+            .map(|_| ())
+    }
+
+    /// Links `message` to the task it opened and, the first time, records the task's links and
+    /// the originating computer's claim on it.
+    pub fn bind(&self, epoch: u64, message: &Message, task_id: &str, device: &str) -> JobResult<()> {
+        self.with(|conn| {
+            link_message_task(
+                conn,
+                &message.thread_id,
+                &message.message_id,
+                task_id,
+                device,
+                now_ms(),
+            )?;
+            if get_task_links(conn, task_id)?.is_some() {
+                return Ok(());
+            }
+            let links = TaskLinks {
+                schema_version: TASK_LINKS_SCHEMA_VERSION,
+                task_id: task_id.to_string(),
+                scope: message.scope.clone(),
+                origin_device: device.to_string(),
+                runner: None,
+                thread_id: Some(message.thread_id.clone()),
+                message_id: Some(message.message_id.clone()),
+                run_profile: None,
+                owner: None,
+            };
+            let claim = Claim::originated(
+                task_id,
+                message.scope.clone(),
+                ClaimHolder {
+                    device_id: device.to_string(),
+                    always_on: false,
+                },
+                ClaimTerm {
+                    generation: epoch,
+                    membership_revision: MEMBERSHIP_REVISION_UNSET,
+                    now_ms: u64::try_from(now_ms()).unwrap_or(0),
+                    ttl_ms: CLAIM_TTL_MS,
+                },
+            );
+            begin_task(conn, &links, &claim, now_ms())?;
+            Ok(())
+        })
+    }
+
+    /// One page of the thread: `thread_id`, `device_id`, `last_order` and `messages`.
+    pub fn read(&self, params: &Value, device: impl Fn() -> Option<String>) -> JobResult<Value> {
+        let (after, limit) = page_params(params)?;
+        self.with(|conn| {
+            let Some(thread) = get_thread(conn, &scope())? else {
+                return Ok(json!({
+                    "thread_id": Value::Null,
+                    "device_id": device(),
+                    "last_order": 0,
+                    "messages": [],
+                }));
+            };
+            let messages = read_messages(conn, &thread.thread_id, after, limit)?;
+            Ok(json!({
+                "thread_id": thread.thread_id,
+                "device_id": device(),
+                "last_order": thread.last_order,
+                "messages": messages,
+            }))
+        })
+    }
+
+    /// Posts a message a client asked for: `text`, `author` (`person` or `agent`), `authorId` and
+    /// `messageId`.
+    pub fn post_from_params(
+        &self,
+        params: &Value,
+        device: impl FnOnce() -> JobResult<String>,
+    ) -> JobResult<Value> {
+        let text = params
+            .get("text")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|text| !text.is_empty())
+            .ok_or_else(|| JobError::bad_input("`text` is required"))?;
+        if text.len() > MAX_MESSAGE_BODY_BYTES {
+            return Err(JobError::bad_input("`text` is too long for one message"));
+        }
+        let device = device()?;
+        let author = match params
+            .get("author")
+            .and_then(Value::as_str)
+            .unwrap_or("person")
+        {
+            "person" => person(),
+            "agent" => {
+                let id = params
+                    .get("authorId")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|id| !id.is_empty())
+                    .ok_or_else(|| JobError::bad_input("an agent message needs `authorId`"))?;
+                agent(id)
+            }
+            _ => return Err(JobError::bad_input("`author` is `person` or `agent`")),
+        };
+        let message_id = match params.get("messageId").and_then(Value::as_str) {
+            Some(id) if plain_message_id(id) => id.to_string(),
+            Some(_) => return Err(JobError::bad_input("`messageId` is not a plain id")),
+            None => fresh_message_id()?,
+        };
+        let posted = self.post(author, &message_id, &device, text, None)?;
+        Ok(json!({ "message": posted.message, "duplicate": posted.duplicate }))
+    }
+
+    /// One page of changed tasks: each with its title, state, links and the journal's view.
+    pub fn task_list(&self, journal: &Journal, params: &Value) -> JobResult<Value> {
+        let (after, limit) = page_params(params)?;
+        let rows = self.with(|conn| changes_since(conn, COLLECTION_TASK, after, limit))?;
+        let mut next = after;
+        let mut tasks = Vec::new();
+        for row in rows {
+            next = row.change_seq;
+            let Some(links) = row.body else {
+                continue;
+            };
+            let task = journal.status(&row.record_id).ok();
+            let text = task
+                .as_ref()
+                .and_then(|t| first_text(t, &["goal", "title", "quote"]));
+            let state = task.as_ref().and_then(|t| {
+                ["state", "status"]
+                    .iter()
+                    .find_map(|key| t.get(*key).and_then(Value::as_str))
+                    .map(str::to_owned)
+            });
+            tasks.push(json!({
+                "id": row.record_id,
+                "title": text,
+                "goal": text,
+                "state": state,
+                "links": links,
+                "task": task,
+            }));
+        }
+        Ok(json!({ "tasks": tasks, "next": next }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pages_are_bounded() {
+        assert_eq!(page_params(&json!({})).ok(), Some((0, 50)));
+        assert_eq!(page_params(&json!({ "limit": 9000 })).ok(), Some((0, 200)));
+        assert!(page_params(&json!({ "after": -1 })).is_err());
+    }
+
+    #[test]
+    fn a_long_message_is_cut_at_a_character() {
+        let text = "é".repeat(MAX_MESSAGE_BODY_BYTES);
+        assert_eq!(cap_message(&text).len(), MAX_MESSAGE_BODY_BYTES);
+    }
+
+    #[test]
+    fn message_ids_are_plain() {
+        assert!(plain_message_id("m-1.a:b_c"));
+        assert!(!plain_message_id("a b"));
+        assert!(!plain_message_id(""));
+    }
+}
