@@ -52,6 +52,7 @@ type Session struct {
 	open     bool
 	// noPicture: a wait that times out leaves no picture of the page.
 	noPicture bool
+	log       string
 }
 
 // One right-ctl order may take a minute at most, so a longer wait is several.
@@ -113,7 +114,7 @@ func Open(t testing.TB, config Config, journey string) *Session {
 	if config.Visible {
 		args = append(args, "--visible")
 	}
-	_, err := qa(config, "open", args, nil)
+	opened, err := qa(config, "open", args, nil)
 	// Refused because of a session that someone else has open: that one is not ours to close.
 	if err != nil && (strings.Contains(err.Error(), "is already recorded") || strings.Contains(err.Error(), "another qa open")) {
 		t.Fatal(err)
@@ -128,7 +129,29 @@ func Open(t testing.TB, config Config, journey string) *Session {
 	if err != nil {
 		t.Fatal(err)
 	}
+	var report struct {
+		Log string `json:"log"`
+	}
+	if err := json.Unmarshal(opened, &report); err != nil {
+		t.Fatalf("read the report of qa open: %v", err)
+	}
+	s.log = report.Log
 	return s
+}
+
+// Log is what the app has written to its output and its error output since the session opened,
+// restarts included. A log that cannot be read ends the test. It can name the owner's files: keep it
+// out of messages.
+func (s *Session) Log() string {
+	s.t.Helper()
+	if s.log == "" {
+		s.t.Fatal("right-ctl named no app log for this session")
+	}
+	log, err := os.ReadFile(s.log)
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	return string(log)
 }
 
 // Restart quits the app and starts it again on the data the session has now.

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Add to `rightctl`: `Session.Log`, what the app wrote to its output and error output since the session opened.
 - Add `ios` and the command `cmd/rightkit-qa-ios` (`shortcut-e2e`, `trace-summary`, `shortcut-build`; device readiness and screenshot evidence), ported from the TypeScript package (#2320).
 - Add the helpers of an app's in-app journeys on a `rightctl` session: `appdriver` (attributes, windows, waits), `liveapp` (recordings, texts, waits), `capturejourney` and `desktopcapture` (settled stills and frame geometry), `eventlog` (what one run appended to an app's log), `pageaudit`, `overlayqa`, `proof` (assertion log) and `signing` (who signed the program under test). Moved from Rust (#2320).
 - Add to `owner`: `LiveAppConfig.LiveDataRoot`, the app's local data folder.
