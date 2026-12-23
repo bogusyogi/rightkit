@@ -196,17 +196,25 @@ pub async fn download_attachment(
     message_id: &str,
     attachment_id: &str,
 ) -> Result<Vec<u8>, String> {
-    #[derive(Deserialize)]
-    struct AttachResp {
-        #[serde(default)]
-        data: String,
-    }
-
     let g = Google::new(
         client_id.to_string(),
         client_secret.to_string(),
         refresh_token.to_string(),
     );
+    download_attachment_with(&g, message_id, attachment_id).await
+}
+
+/// [`download_attachment`] through an authorised client.
+pub async fn download_attachment_with(
+    g: &Google,
+    message_id: &str,
+    attachment_id: &str,
+) -> Result<Vec<u8>, String> {
+    #[derive(Deserialize)]
+    struct AttachResp {
+        #[serde(default)]
+        data: String,
+    }
     let url = format!(
         "https://gmail.googleapis.com/gmail/v1/users/me/messages/{message_id}/attachments/{attachment_id}"
     );

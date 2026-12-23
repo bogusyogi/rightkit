@@ -2,6 +2,8 @@
 
 ## 0.3.0
 
+- Added `google::Google::for_loopback(address)` (additive): a client whose Gmail calls go to a stand-in on this computer, so a test can prove what a caller sends. Only `http://127.0.0.1:<port>` or `http://[::1]:<port>` is taken; it takes no token and sends a made-up one, follows no redirect, uses no proxy and refuses every service but Gmail. No setting or environment variable reaches it. Written, not compiled.
+- Added `drafts::get_draft_with`, `drafts::send_existing_draft_with`, `labels::create_label_with` and `attachments::download_attachment_with` (additive): the same calls through an authorised client.
 - Breaking: `discovery::Fault::Text` is removed. Nothing produced it since `discover` reads the delta through `run_delta_sync_typed`. Written, not compiled.
 
 ## 0.2.7
