@@ -46,6 +46,14 @@ pub fn select(
     store: &MemoryStore,
     context: &PreferenceDeliveryContextV1,
 ) -> Result<(TasteDeliveryInventoryV1, PreferenceDeliveryPlanV1), String> {
+    select_for(store, context, None)
+}
+
+fn select_for(
+    store: &MemoryStore,
+    context: &PreferenceDeliveryContextV1,
+    query: Option<&str>,
+) -> Result<(TasteDeliveryInventoryV1, PreferenceDeliveryPlanV1), String> {
     if context.allowed_scopes.is_empty()
         || context.max_total_records > 50
         || context.max_core_records > 4
@@ -74,12 +82,18 @@ pub fn select(
                 && c.scope_dimensions.matches(&context.dimensions));
         dimension_identity_matches && scope_visible
     });
-    let plan = select_delivery_candidates(&inventory.candidates, context);
+    let plan = match query {
+        Some(query) => {
+            select_delivery_candidates_matching(&inventory.candidates, context, query)
+        }
+        None => select_delivery_candidates(&inventory.candidates, context),
+    };
     Ok((inventory, plan))
 }
 
 pub fn inspect_preferences(
     store: &MemoryStore,
+    query: &str,
     scope: &str,
     dimensions: ScopeDimensions,
     machine: Option<String>,
@@ -111,7 +125,7 @@ pub fn inspect_preferences(
         trace_id: String::new(),
         request_id: "inspection".into(),
     };
-    let (inventory, plan) = select(store, &context)?;
+    let (inventory, plan) = select_for(store, &context, Some(query))?;
     let records: Vec<_> = plan
         .delivered
         .iter()
