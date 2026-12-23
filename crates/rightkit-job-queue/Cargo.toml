@@ -80,6 +80,14 @@ harness = false
 required-features = ["store", "supervisor"]
 
 # One Cargo workspace and lock per crate (rightkit#1285).
-[[example]]
+# The child programs of the unit tests. Test targets, so that `--tests` builds them; run by themselves they end at once.
+[[test]]
+name = "engine_fixture"
+path = "tests/support/engine_fixture.rs"
+harness = false
+
+[[test]]
 name = "job_engine"
+path = "tests/support/job_engine.rs"
+harness = false
 required-features = ["service"]

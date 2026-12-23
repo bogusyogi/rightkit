@@ -85,6 +85,10 @@ impl JobHandler for H {
 
 fn main() {
     let a: Vec<String> = std::env::args().skip(1).collect();
+    // Run by itself, as a test target is: nothing to host.
+    if a.is_empty() {
+        return;
+    }
     let suite = Suite::at(&a[0]).expect("suite");
     let data = PathBuf::from(&a[1]);
     std::fs::create_dir_all(&data).unwrap();
