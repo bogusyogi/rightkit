@@ -1,6 +1,7 @@
 # RightKitSwift changelog
 
 ## 0.13.1 - 2026-12-23
+- RightKitAgentMobile, moved from a host app: `LocalRuntime`, `LocalRuntimeBridge`, `LocalEngineHost`, `LocalRuntimeLifetimeCoordinator`, `LocalSessionJournal`, `LocalDeferredInboxBridge`, `LocalTeamFleetBridge` and their value types, `LocalSessionRecap`, `LocalSessionGoal`, `LocalSessionSearchIndex` (the host maps its records to sources) and `LocalHandoffStore` (the host words each failure); `LocalGitConflictModel`, `LocalGitSourceModel`, `LocalGitHistoryModel`, `LocalGitBranchModel` and `LocalGitCloneModel` (the host words each outcome). The host passes a `LocalAgentEngine` of its C functions. The target now depends on RightKitCloudProviders and RightKitTranscriptContent. Written, not compiled. Additive.
 
 - RightKitStore, moved from a host app: `ComposerDraftScope`, `ComposerDraftStore`, `FileComposerDraftPersistence` and the `MessageOutbox` queue and controls. RightKitStore now depends on RightKitFS and RightKitJobQueue. The host supplies the storage root and legacy locations. Additive.
 - RightKitIntents, moved from a host app: x-callback-url parsing and `CallbackURLController`, `WorkspaceDeepLinkRouteParser`, `ExternalSchemeClassifier` and `ExternalSchemeConsentStore`. The host supplies its schemes and the storage key. Additive.
