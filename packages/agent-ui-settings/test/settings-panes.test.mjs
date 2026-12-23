@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { createElement as h } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { settleShortcutRecordingState, updateShortcutRecordingState } from "../dist/components/settings/keyboard/shortcutRecording.js";
-import KeyboardShortcutsSettings, { readShortcutOverrides, SHORTCUT_OVERRIDES_STORAGE_KEY } from "../dist/components/settings/keyboard/KeyboardShortcutsSettings.js";
+import { readShortcutOverrides, SHORTCUT_OVERRIDES_STORAGE_KEY } from "../dist/components/settings/keyboard/shortcutOverrides.js";
 import DiagnosticsTab from "../dist/components/settings/tabs/DiagnosticsTab.js";
 import { diagnosticsCardStatusClass, diagnosticsLabel, diagnosticsStatusClass } from "../dist/components/settings/tabs/shared.js";
 import { summarizeAppleSync } from "../dist/hooks/useAppleSync.js";
@@ -73,10 +73,6 @@ test("Enter and Escape are recorded and Backspace removes the last chord", () =>
   assert.deepEqual(down(empty, key("Escape")).chords, ["escape"]);
   assert.deepEqual(down({ chords: ["mod+k", "mod+p"], livePreview: null, settled: true }, key("Backspace")), { chords: ["mod+k"], livePreview: null, settled: false });
   assert.deepEqual(down({ chords: ["mod+k"], livePreview: null, settled: false }, key("Backspace")), empty);
-});
-
-test("the shortcut inventory is grouped and shows an override", () => {
-  has(render(KeyboardShortcutsSettings, { initialOverrides: { new_chat: "alt+n" } }), "Keyboard shortcuts", "Session", "New Chat", "Alt + N");
 });
 
 test("a malformed stored shortcut file is ignored", () => {

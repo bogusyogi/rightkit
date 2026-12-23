@@ -65,7 +65,7 @@ import type {
   SkillTrainingRunDraft,
   ToolsetDraft,
 } from "./types.js";
-import type { McpDiscoverPanelProps } from "@rightkit/agent-ui-settings/components/settings/marketplace/McpDiscoverPanel";
+import type { McpDiscoverPanelProps } from "@rightkit/agent-ui-settings/components/settings/marketplace/mcpDiscover";
 import type { SkillMarketplaceProps } from "@rightkit/agent-ui-settings/components/settings/marketplace/SkillMarketplace";
 
 export interface SettingsPaneProps<PaneTab extends RuntimeTab = RuntimeTab> {

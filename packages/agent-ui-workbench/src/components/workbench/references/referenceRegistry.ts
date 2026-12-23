@@ -1,6 +1,5 @@
 import { createElement, type ComponentType, type ReactNode } from "react";
 
-import ReferenceLink, { type ReferenceLinkProps } from "./ReferenceLink.js";
 import type { ReferenceObject } from "@rightkit/agent-ui-core/lib/types/references";
 
 // Module-level registry for inline-reference resolution. `MarkdownText.tsx`
@@ -16,7 +15,7 @@ import type { ReferenceObject } from "@rightkit/agent-ui-core/lib/types/referenc
 
 export interface InlineReferenceResolution {
   reference: ReferenceObject;
-  /** Optional ReactNode override; when omitted, ReferenceLink is used with
+  /** Optional ReactNode override; when omitted, the host link is used with
    * `label = match`. */
   node?: ReactNode;
 }
@@ -57,13 +56,21 @@ export function getInlineReferenceResolver(): InlineReferenceResolver {
   return activeResolver;
 }
 
+export interface ReferenceLinkProps {
+  reference: ReferenceObject;
+  /** Optional display label override; defaults to the filename / destination. */
+  label?: string;
+  /** Optional action handler chosen by the registry. */
+  onAction?: (id: string, action: "open" | "reveal" | "copy_path" | "preview") => void;
+}
+
 /** Convenience renderer: returns a ReactNode for a known reference, or
  * `undefined` for a fallback. Used by `MarkdownText` so the call site stays
  * a single-line expression. */
 export function renderInlineReference(
   url: string,
-  label?: string,
-  Link: ComponentType<ReferenceLinkProps> = ReferenceLink,
+  label: string | undefined,
+  Link: ComponentType<ReferenceLinkProps>,
 ): ReactNode | undefined {
   const resolution = activeResolver.resolveByUrl(url);
   if (!resolution) return undefined;

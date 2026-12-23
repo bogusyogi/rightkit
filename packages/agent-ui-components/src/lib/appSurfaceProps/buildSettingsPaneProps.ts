@@ -1,5 +1,4 @@
-import type SettingsPane from "../../components/settings/SettingsModal.js";
-import type { SettingsTab, ToolsetDraft } from "../../components/settings/types.js";
+import type { SettingsPaneProps, SettingsTab, ToolsetDraft } from "../../components/settings/types.js";
 import type { NewSessionControls } from "../../components/Sidebar.js";
 import type {
   CoreSandboxSettings,
@@ -23,7 +22,6 @@ import type { TelegramStoreState } from "@rightkit/agent-ui-core/state/telegramS
 import type { McpStoreState } from "../../state/mcpStore.js";
 import type { PermissionsStoreState } from "../../state/permissionsStore.js";
 
-type SettingsPaneProps = Parameters<typeof SettingsPane>[0];
 
 export type BuildSettingsPanePropsParams = {
   config: DaemonConfig | null;

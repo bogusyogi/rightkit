@@ -2,6 +2,7 @@
 
 ## 0.2.0 (unpublished)
 
+- **Breaking:** the screens an app draws itself are gone, with their class, look and label props and their subpaths; the hooks, rules and types behind them stay. Lines below that announce such props no longer apply.
 - New subpath `components/commandPaletteItems`; new `isWaitingOnApproval`, `formatTurnCost`, `shownTokenCount`, `ringGeometry`, `quietProcessMs`, `projectBrandFor` and `toolListStatus`.
 - New `withSessionTitle`, `pendingDeleteTarget` and `closeShellWindowQuietly`.
 - New subpaths `lib/accounts/accountSignIn`, `lib/hostCall`, `lib/questionPreview`, `lib/remote/telegramUserName`, `lib/storedString` and `lib/worktrees/worktreeSession`; new `splitDeeplinkUrls`, `hasSessionUsage`, `noteApprovalEvent` and `noteSessionWorking`.

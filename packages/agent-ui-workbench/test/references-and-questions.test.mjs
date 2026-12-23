@@ -5,9 +5,6 @@ import { renderToStaticMarkup } from "react-dom/server";
 import EditedFilesSummary from "../dist/components/workbench/EditedFilesSummary.js";
 import QuestionPrompt from "../dist/components/workbench/QuestionPrompt.js";
 import { StructuredQuestionCard } from "../dist/components/workbench/StructuredQuestionCard.js";
-import ReferenceChip from "../dist/components/workbench/references/ReferenceChip.js";
-import ReferenceChipStrip from "../dist/components/workbench/references/ReferenceChipStrip.js";
-import ImageGallery from "../dist/components/workbench/references/ImageGallery.js";
 import ArtifactRowsPanel from "../dist/components/runtime/ArtifactRowsPanel.js";
 
 const render = (component, props) => renderToStaticMarkup(h(component, props));
@@ -68,84 +65,6 @@ test("a multi-select question offers checkboxes", () => {
 
 test("every question of a multi-question prompt is shown", () => {
   has(card(["first?", "second?", "third?"].map((question, index) => ({ ...questions[0], question, header: `Q${index + 1}` }))), "first?", "second?", "third?");
-});
-
-const provenance = { source: "test", createdAt: "2026-07-20T00:00:00Z", trust: "workspaceTrusted" };
-const reference = (over = {}) => ({
-  id: "ref-1", kind: "workspace_file", destination: "/tmp/foo.txt", mime: "text/plain", filename: "foo.txt",
-  sizeBytes: 2048, provenance, actions: ["open", "preview"], ...over,
-});
-const chip = (over, props = {}) => render(ReferenceChip, { reference: reference(over), onRemove: noop, compact: false, ...props });
-
-test("a reference chip shows name, kind, size and type", () => {
-  const html = chip({ sizeBytes: 4096 });
-  has(html, "foo.txt", "workspace_file", "text/plain");
-  assert.match(html, /4\.0\s*KB/);
-});
-
-test("a lost reference shows its error", () => {
-  has(chip({ error: "image bytes lost on restart — re-attach to resend" }), 'data-reference-error="true"', "image bytes lost");
-});
-
-test("a healthy reference shows no error", () => {
-  lacks(chip(), 'data-reference-error="true"');
-});
-
-test("a reference offers only its allowed actions", () => {
-  const html = chip({ actions: ["preview"] }, { onAction: noop });
-  has(html, 'aria-label="Preview foo.txt"');
-  lacks(html, 'aria-label="Open foo.txt"');
-});
-
-test("a compact chip keeps only the thumbnail and remove control", () => {
-  const html = chip({}, { compact: true });
-  has(html, 'aria-label="Remove foo.txt"');
-  lacks(html, ">workspace_file<");
-});
-
-test("a chip without a filename shows the destination", () => {
-  has(chip({ filename: undefined, destination: "https://example.com/foo" }), "https://example.com/foo");
-});
-
-test("repository and skill chips are not described as files", () => {
-  for (const [kind, label] of [["repository", "stablyai/orca"], ["skill", "Blueprint"]]) {
-    const html = chip({ kind, filename: label, destination: "@blueprint", sizeBytes: undefined, mime: undefined, actions: [] });
-    has(html, `aria-label="Reference ${label}"`, `data-reference-kind="${kind}"`);
-    lacks(html, "workspace_file");
-  }
-});
-
-const strip = (props) => render(ReferenceChipStrip, { references: [reference()], onRemove: noop, ...props });
-
-test("an empty reference strip renders nothing", () => {
-  assert.equal(strip({ references: [] }), "");
-});
-
-test("the composer strip lists one chip per reference", () => {
-  const html = strip({ references: ["a", "b", "c"].map((id) => reference({ id })) });
-  has(html, 'data-reference-strip-mode="composer"');
-  assert.equal((html.match(/<li>/g) ?? []).length, 3);
-});
-
-test("the strip takes a supplied label", () => {
-  has(strip({ ariaLabel: "Attached files" }), 'aria-label="Attached files"');
-});
-
-const image = (id) => reference({ id, kind: "image", destination: `${id}.png`, filename: `${id}.png`, mime: "image/png" });
-
-test("no gallery without image references", () => {
-  assert.equal(render(ImageGallery, { references: [] }), "");
-  assert.equal(render(ImageGallery, { references: [reference({ kind: "generated_document" })] }), "");
-});
-
-test("the gallery has one thumbnail per image", () => {
-  const html = render(ImageGallery, { references: ["a", "b", "c"].map(image) });
-  assert.equal((html.match(/aria-label="Open /g) ?? []).length, 3);
-});
-
-test("images past the visible limit are counted", () => {
-  const html = render(ImageGallery, { references: Array.from({ length: 9 }, (_, index) => image(`img-${index}`)) });
-  assert.match(html, /aria-label="\d+ more image references"/);
 });
 
 test("an empty artifact list says so and invents no artifact", () => {

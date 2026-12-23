@@ -1,12 +1,9 @@
 // Reviewed entry points of @rightkit/agent-ui-web: the names each one exports. Keys are the reviewed export surface.
 export const entries = {
-  ".": {"values":["DAEMON_CALL_TIMEOUT_MS","DaemonProvider","DiffView","EMPTY_USAGE","InputBar","Markdown","ModelSelector","SessionProvider","TranscriptPanel","UsagePanel","buildSessionMessageBody","daemonFetch","daemonHeaders","eventStreamUrl","hasOutgoingPayload","hostAppName","looksLikeDiff","messageFromProtocolEvent","protocolEventKinds","safeLinkHref","setHostAppName","useDaemon","useSession"],"types":["Attachment","BaseProtocolEvent","CreateSessionRequest","DaemonConfig","DaemonContextValue","DaemonDefaults","DisplayEventMessage","DisplayRole","Msg","ProtocolEvent","Role","SessionContextValue","SessionEffort","ToolCall","TranscriptLikeMessage","UsageState","UsageUpdated"]},
-  "./App": {"values":["default"]},
-  "./App.css": {"file":"./dist/App.css"},
-  "./Markdown.css": {"file":"./dist/Markdown.css"},
+  ".": {"values":["DAEMON_CALL_TIMEOUT_MS","DaemonProvider","EMPTY_USAGE","SessionProvider","UsagePanel","buildSessionMessageBody","daemonFetch","daemonHeaders","eventStreamUrl","hasOutgoingPayload","hostAppName","looksLikeDiff","messageFromProtocolEvent","protocolEventKinds","safeLinkHref","setHostAppName","useDaemon","useSession"],"types":["Attachment","BaseProtocolEvent","CreateSessionRequest","DaemonConfig","DaemonContextValue","DaemonDefaults","DisplayEventMessage","DisplayRole","Msg","ProtocolEvent","Role","SessionContextValue","SessionEffort","ToolCall","TranscriptLikeMessage","UsageState","UsageUpdated"]},
   "./appName": {"values":["hostAppName","setHostAppName"]},
-  "./package.json": {"file":"./package.json"},
-  "./styles.css": {"file":"./dist/styles.css"},
+  "./package.json": {"file":[".","/","p","a","c","k","a","g","e",".","j","s","o","n"]},
+  "./styles.css": {"file":[".","/","d","i","s","t","/","s","t","y","l","e","s",".","c","s","s"]},
   "./markdownSecurity": {"values":["safeLinkHref"]},
   "./contexts/SessionContext": {"values":["SessionProvider","useSession"],"types":["Attachment","CreateSessionRequest","Msg","Role","SessionContextValue","SessionEffort"]},
   "./contexts/DaemonContext": {"values":["DAEMON_CALL_TIMEOUT_MS","DaemonProvider","daemonFetch","daemonHeaders","eventStreamUrl","useDaemon"],"types":["DaemonConfig","DaemonContextValue","DaemonDefaults"]},
