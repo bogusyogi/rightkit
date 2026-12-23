@@ -27,9 +27,9 @@ pub const CHROMIUM_MANIFEST_FILE: &str = "com.rightpass.vault.json";
 /// The Firefox host manifest, next to the executable.
 pub const FIREFOX_MANIFEST_FILE: &str = "com.rightpass.vault.firefox.json";
 
-const CHROMIUM_ORIGIN_PREFIX: &str = "chrome-extension://";
+pub(crate) const CHROMIUM_ORIGIN_PREFIX: &str = "chrome-extension://";
 const MAX_MANIFEST_BYTES: u64 = 16 * 1024;
-const MAX_ENTRIES: usize = 16;
+pub(crate) const MAX_ENTRIES: usize = 16;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Browser {
@@ -77,11 +77,11 @@ impl fmt::Display for IdentityError {
 
 impl std::error::Error for IdentityError {}
 
-fn is_chromium_id(id: &str) -> bool {
+pub(crate) fn is_chromium_id(id: &str) -> bool {
     id.len() == 32 && id.bytes().all(|b| (b'a'..=b'p').contains(&b))
 }
 
-fn is_firefox_id(id: &str) -> bool {
+pub(crate) fn is_firefox_id(id: &str) -> bool {
     !id.is_empty()
         && id.len() <= 128
         && id.bytes().all(|b| {
