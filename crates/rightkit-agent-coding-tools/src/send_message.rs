@@ -274,7 +274,7 @@ mod send_message_tests {
         )
         .with_message_dispatcher(dispatcher.clone());
 
-        let result = SendMessageTool
+        let result = SendMessageTool::new()
             .execute(
                 json!({
                     "session_id": "s2",
