@@ -2,6 +2,7 @@
 
 ## 0.2.0 (unpublished)
 
+- **Breaking:** the screens an app draws itself are gone, with their class, look and label props and their subpaths; the hooks, rules and types behind them stay. Lines below that announce such props no longer apply.
 - New subpaths `lib/hostSkillMetadata` and `components/themes/ImportedThemeProvider`; `useSearchPanel` exports `searchStatusKind`, `contentHitCount` and `matchStart`.
 - New subpaths `components/bots/botsTriggers`, `components/panels/kebabMenuItems` and `hooks/connectionEditorSubmit`.
 - `WorkspaceQuickOpen` and `WorkspaceRecentMenu` load in plain Node: their import of `useFilePalettes` names its file extension.

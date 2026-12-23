@@ -5,7 +5,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { ApprovalMiddlewareDetails, ApprovalOriginDetails, approvalActionLabel, approvalDisplayDetail } from "../dist/components/workbench/ApprovalDetails.js";
 import PermissionCard from "../dist/components/workbench/PermissionCard.js";
 import TrustBadge from "../dist/components/workbench/TrustBadge.js";
-import ReferenceLink from "../dist/components/workbench/references/ReferenceLink.js";
+import { isSafeLinkDestination } from "../dist/components/workbench/references/referencePresentation.js";
 import { sanitizeHref } from "../dist/components/runtime/markdownArtifact.js";
 
 const values = new Map();
@@ -106,43 +106,15 @@ test("the trust tooltip gives source, instructions-as-data and hash", () => {
 
 const provenance = { source: "test", createdAt: "2026-07-20T00:00:00Z", trust: "user" };
 const external = { id: "ext-1", kind: "external_link", destination: "https://example.com/page", provenance, actions: ["open"] };
-const file = { id: "file-1", kind: "workspace_file", destination: "/tmp/foo.txt", filename: "foo.txt", provenance, actions: ["open", "preview"] };
-const link = (reference, over = {}) => render(ReferenceLink, { reference, ...over });
 
 test("javascript:, vbscript: and file: links are inert and flagged", () => {
   for (const destination of ["javascript:alert(1)", "vbscript:msgbox(1)", "file:///etc/passwd"]) {
-    const html = link({ ...external, destination });
-    lacks(html, "<a ");
-    has(html, 'data-reference-unsafe="true"');
+    assert.equal(isSafeLinkDestination({ ...external, destination }), false, destination);
   }
 });
 
 test("an unsafe repository destination is inert", () => {
-  const html = link({ ...external, kind: "repository", destination: "javascript:alert(1)", filename: "not/a-repo" });
-  lacks(html, "<a ");
-  has(html, 'data-reference-unsafe="true"');
-});
-
-test("a reference with an error shows the error", () => {
-  has(link({ ...file, error: "missing" }, { onAction: noop }), 'data-reference-error="true"', 'title="missing"');
-});
-
-test("a file reference with no action is inert", () => {
-  lacks(link({ ...file, actions: [] }), "<a ", "<button");
-});
-
-test("a reference label override is used", () => {
-  has(link(file, { label: "custom label" }), "custom label");
-});
-
-test("a reference without a filename shows its destination", () => {
-  has(link({ ...file, filename: undefined }), "/tmp/foo.txt");
-});
-
-test("a skill reference is named but not clickable", () => {
-  const html = link({ ...file, id: "skill:blueprint", kind: "skill", destination: "@blueprint", filename: "Blueprint", actions: [] });
-  has(html, 'data-reference-kind="skill"', 'data-rich-link="skill"', "Blueprint");
-  lacks(html, "<a ", "<button");
+  assert.equal(isSafeLinkDestination({ ...external, kind: "repository", destination: "javascript:alert(1)", filename: "not/a-repo" }), false);
 });
 
 test("http and https hrefs pass unchanged", () => {

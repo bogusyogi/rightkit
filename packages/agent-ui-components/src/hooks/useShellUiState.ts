@@ -1,6 +1,6 @@
 import { useState } from "react";
 import type { SettingsTab } from "../components/settings/types.js";
-import type { Pane } from "../components/WorkbenchContent.js";
+import type { Pane } from "@rightkit/agent-ui-workbench/components/workbench/WorkbenchContentProps";
 
 export type RunTarget = "local" | "worktree";
 

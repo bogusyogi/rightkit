@@ -1,10 +1,8 @@
-import type WorkspaceTrustGate from "@rightkit/agent-ui-core/components/app/WorkspaceTrustGate";
-import type OnboardingPanel from "../../components/app/OnboardingPanel.js";
+import type { WorkspaceTrustGateProps } from "@rightkit/agent-ui-core/lib/types";
+import type { OnboardingPanelProps } from "../../components/app/onboardingPanelTypes.js";
 import type { RunTarget } from "../../hooks/useShellUiState.js";
 import type { WorkspaceTrustLevel, WorkspaceTrustStatus } from "@rightkit/agent-ui-core/lib/types";
 
-type OnboardingPanelProps = Parameters<typeof OnboardingPanel>[0];
-type WorkspaceTrustGateProps = Parameters<typeof WorkspaceTrustGate>[0];
 
 export type BuildOnboardingPanelPropsParams = {
   status: string;

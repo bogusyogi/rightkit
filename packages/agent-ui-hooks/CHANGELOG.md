@@ -2,6 +2,7 @@
 
 ## 0.2.0 (unpublished)
 
+- **Breaking:** the screens an app draws itself are gone, with their class, look and label props and their subpaths; the hooks, rules and types behind them stay. Lines below that announce such props no longer apply.
 - New hooks `useWorkbenchDerivations` and `app/useDeeplinkQueue`; new `useWorktreeProject`.
 - New hooks `useAttentionDensity`, `useEscapeClosesPanels` and `useOpenRightPanel`; `useDictation` exports `dictationQueueWhy`.
 - **Breaking:** requires `@rightkit/agent-ui-core` 0.2; its types are in the public API. `isPlaceholderSessionTitle` moved to `@rightkit/agent-ui-core/lib/sessionTitle`.

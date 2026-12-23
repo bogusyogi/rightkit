@@ -3,11 +3,10 @@ import assert from "node:assert/strict";
 import { createElement as h } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import RateLimitBanner from "../dist/components/app/RateLimitBanner.js";
-import AccountModelPicker from "../dist/components/app/AccountModelPicker.js";
 import { AuthMethodLine, AccountSwitchNotice, SubscriptionUsageNotice } from "../dist/components/app/AccountNotices.js";
 import ContextUsageMeter from "../dist/components/app/ContextUsageMeter.js";
 import { ContextUsageMeterInline } from "../dist/components/app/composerIsland/ContextUsageMeterInline.js";
-import { LastTurnUsageBreakdown } from "../dist/components/app/composerIsland/LastTurnUsageBreakdown.js";
+import { hasTurnUsage } from "@rightkit/agent-ui-core/lib/usage/turnUsageProjection";
 
 const render = (component, props) => renderToStaticMarkup(h(component, props));
 const has = (html, ...texts) => texts.forEach((text) => assert.ok(html.includes(text), text));
@@ -45,14 +44,6 @@ test("accounts that are not ready are not offered", () => {
 
 test("no banner unless the request was rejected", () => {
   assert.equal(banner(limit({ status: "warning", utilization: 0.9 })), "");
-});
-
-test("the picker marks the selected account and model pair", () => {
-  const html = render(AccountModelPicker, {
-    accounts, models: [{ id: "opus", label: "Opus" }],
-    selectedAccountId: "subscription/claude/b", selectedModelId: "opus", onSelect: noop,
-  });
-  has(html, 'aria-label="Opus on Personal" aria-pressed="true"', 'aria-label="Opus on Work" aria-pressed="false"');
 });
 
 const auth = { method: "api_key_env", label: null, strippedEnv: [], warnings: [] };
@@ -146,14 +137,7 @@ test("the composer meter clamps a negative percent to 0", () => {
   has(inline({ contextPercent: -0.2, promptTokens: 10 }), 'aria-valuenow="0"');
 });
 
-test("the last turn shows its input, output, cache, cost and context", () => {
-  const html = render(LastTurnUsageBreakdown, {
-    usage: { inputTokens: 1200, outputTokens: 300, cacheReadTokens: 100, cacheCreationTokens: 50, costUsd: 0.1234, contextTokens: 1500, contextPercent: 0.42 },
-  });
-  has(html, "Last turn", "In 1.2k", "Out 300", "Cache read 100", "Cache write 50", "Est. $0.1234", "Context 1.5k", "42%");
-});
-
 test("an all-zero turn shows nothing", () => {
   const usage = { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheCreationTokens: 0, costUsd: 0, contextTokens: 0, contextPercent: 0 };
-  assert.equal(render(LastTurnUsageBreakdown, { usage }), "");
+  assert.equal(hasTurnUsage(usage), false);
 });

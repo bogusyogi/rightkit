@@ -29,17 +29,9 @@
       "types": "./dist/appName.d.ts",
       "import": "./dist/appName.js"
     },
-    "./components/CommandPalette": {
-      "types": "./dist/components/CommandPalette.d.ts",
-      "import": "./dist/components/CommandPalette.js"
-    },
     "./components/Icon": {
       "types": "./dist/components/Icon.d.ts",
       "import": "./dist/components/Icon.js"
-    },
-    "./components/PaneErrorBoundary": {
-      "types": "./dist/components/PaneErrorBoundary.d.ts",
-      "import": "./dist/components/PaneErrorBoundary.js"
     },
     "./components/PaneLoading": {
       "types": "./dist/components/PaneLoading.d.ts",
@@ -48,10 +40,6 @@
     "./components/app/AppShellHeader": {
       "types": "./dist/components/app/AppShellHeader.d.ts",
       "import": "./dist/components/app/AppShellHeader.js"
-    },
-    "./components/app/WorkspaceTrustGate": {
-      "types": "./dist/components/app/WorkspaceTrustGate.d.ts",
-      "import": "./dist/components/app/WorkspaceTrustGate.js"
     },
     "./components/app/types": {
       "types": "./dist/components/app/types.d.ts",

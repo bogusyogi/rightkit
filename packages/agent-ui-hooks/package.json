@@ -23,10 +23,6 @@
       "types": "./dist/components/sanitizeError.d.ts",
       "import": "./dist/components/sanitizeError.js"
     },
-    "./components/workbench/DiffView": {
-      "types": "./dist/components/workbench/DiffView.d.ts",
-      "import": "./dist/components/workbench/DiffView.js"
-    },
     "./hooks/app/useAppInteractionActions": {
       "types": "./dist/hooks/app/useAppInteractionActions.d.ts",
       "import": "./dist/hooks/app/useAppInteractionActions.js"
@@ -223,6 +219,10 @@
     "./hooks/useWorkbenchDerivations": {
       "types": "./dist/hooks/useWorkbenchDerivations.d.ts",
       "import": "./dist/hooks/useWorkbenchDerivations.js"
+    },
+    "./components/workbench/diffModel": {
+      "types": "./dist/components/workbench/diffModel.d.ts",
+      "import": "./dist/components/workbench/diffModel.js"
     }
   },
   "files": [

@@ -107,3 +107,16 @@ export function conductorSupportsThinkingLevels(id: string | null | undefined): 
     CONDUCTOR_RUNTIME_MODELS.find((model) => model.id === resolved)?.supportsThinkingLevels ?? false
   );
 }
+
+/** The options and value of a conductor picker for a session's model; a model missing from the list is shown as it is. */
+export function conductorChoiceFor<Option extends { id: string; label: string }>(
+  sessionModel: string | null | undefined,
+  options: readonly Option[],
+): { options: readonly (Option | { id: string; label: string })[]; value: string } {
+  const model = sessionModel?.trim() ?? "";
+  if (!model) return { options, value: "" };
+  const resolved = resolveConductorRuntimeModelId(model);
+  const match = options.find((option) => option.id === resolved || option.id === model);
+  if (match) return { options, value: match.id };
+  return { options: [{ id: model, label: model }, ...options], value: model };
+}

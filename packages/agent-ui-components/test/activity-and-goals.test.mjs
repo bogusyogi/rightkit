@@ -11,7 +11,6 @@ import {
 import { parseGoals } from "../dist/components/goals/parser.js";
 import GoalsPanel from "../dist/components/GoalsPanel.js";
 import { ExecutionGraphPane } from "../dist/components/execution/ExecutionGraphPane.js";
-import { LongTranscriptViewport } from "../dist/components/performance/LongTranscriptViewport.js";
 import {
   CHAT_LIST_ANCHOR_OFFSET,
   getAnchoredTurnMetrics,
@@ -190,24 +189,6 @@ test("the execution graph joins tasks and agents with dependency, model, tool an
   const noop = () => {};
   const html = renderToStaticMarkup(h(ExecutionGraphPane, { tasks: [task], agents: [agent], costUsd: 0.25, onClose: noop, onStopAgent: noop, onOpenAgentSession: noop }));
   has(html, "daemon truth", "Verify result", "blocked by build", "provider/model", "Latest: apply_patch", "$0.2500");
-});
-
-const messages = (count) => Array.from({ length: count }, (_, index) => index % 2
-  ? { $kind: "assistant", id: `assistant-${index}`, createdAt: "2026-08-29T00:00:01Z", content: `Answer ${index}`, toolCalls: [], pinned: false }
-  : { $kind: "user", id: `user-${index}`, createdAt: "2026-08-29T00:00:00Z", content: `Prompt ${index}`, pinned: false });
-const viewport = (count) => renderToStaticMarkup(h(LongTranscriptViewport, {
-  density: "normal", messages: messages(count), pendingQuestion: null,
-  renderGroup: (group) => h("article", { "data-testid": group.id }, group.id),
-}));
-
-test("an ordinary transcript renders in full", () => {
-  has(viewport(4), 'data-transcript-render-mode="static"', 'data-testid="user-0"', 'data-testid="assistant-3"');
-});
-
-test("a long transcript renders only a window of rows", () => {
-  const html = viewport(100);
-  has(html, 'data-transcript-render-mode="virtualized"', 'data-index="0"');
-  lacks(html, 'data-index="99"', 'data-testid="assistant-99"');
 });
 
 const state = (positions, sizes, scroll = 0, scrollLength = 700) => ({

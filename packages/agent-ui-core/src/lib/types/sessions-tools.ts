@@ -258,3 +258,11 @@ export interface SessionAgentRoster {
   totalCostUsd: number | null;
   costKnown: boolean;
 }
+
+/** What a folder trust gate needs from its host. */
+export interface WorkspaceTrustGateProps {
+  workspaceRoot: string;
+  trust: WorkspaceTrustStatus;
+  pending: WorkspaceTrustLevel | null;
+  onSetWorkspaceTrust: (trust: WorkspaceTrustLevel) => void;
+}

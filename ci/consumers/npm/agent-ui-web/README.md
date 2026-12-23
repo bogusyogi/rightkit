@@ -1,6 +1,6 @@
 # @rightkit/agent-ui-web npm consumer (npm.@rightkit/agent-ui-web)
 
-Packed-archive consumer for `@rightkit/agent-ui-web` 0.1.1 (the workspace version). The unit is installed only from the sealed `file:` archive; the reviewed closure pins `react` 19.3.1, `react-dom` 19.3.1. Declared-only dependencies: none.
+Packed-archive consumer for `@rightkit/agent-ui-web` 0.2.0 (the workspace version). The unit is installed only from the sealed `file:` archive; the reviewed closure pins `react` 19.3.1, `react-dom` 19.3.1. Declared-only dependencies: none.
 
 Surface: the 7 entry points in `entries.mjs`, each with the names it exports.
 

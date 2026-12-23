@@ -2,20 +2,16 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createElement as h } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import DiffView, { buildStageDiffHunkPayload, looksLikeDiff, parseDiffHunks, parseDiffRows } from "@rightkit/agent-ui-hooks/components/workbench/DiffView";
-import { VirtualizedCodeBlock, VIRTUALIZE_THRESHOLD } from "../dist/components/VirtualizedCodeBlock.js";
+import DiffView from "@rightkit/agent-ui-hooks/components/workbench/DiffView";
+import { buildStageDiffHunkPayload, looksLikeDiff, parseDiffHunks, parseDiffRows } from "@rightkit/agent-ui-hooks/components/workbench/diffModel";
 import { ExecutionBadge, ForkBadge, SafeModeBadge, SpecBadge, ToolsetBadge } from "../dist/components/workbench/ContextBadges.js";
-import { DispatchBadge } from "../dist/components/workbench/DispatchBadge.js";
 import AwaySummaryCard from "../dist/components/workbench/AwaySummaryCard.js";
 import TasksPane from "../dist/components/workbench/TasksPane.js";
 import TranscriptSearchBar from "../dist/components/workbench/TranscriptSearchBar.js";
-import ReasoningBlock from "../dist/components/workbench/ReasoningBlock.js";
 import { deletePlanStep, movePlanStep, parseEditablePlan, updatePlanStep } from "../dist/components/workbench/planEditing.js";
 import { buildStructuredQuestionAnswers } from "../dist/components/workbench/StructuredQuestionCard.js";
 import ArtifactTrustBadge from "../dist/components/runtime/ArtifactTrustBadge.js";
-import { preferenceManifest, validateApplyResponse } from "../dist/components/runtime/ContextRuntimePanel.js";
-import HarnessRadarPanel from "../dist/components/runtime/HarnessRadarPanel.js";
-import ObservabilityRuntimePanel from "../dist/components/runtime/ObservabilityRuntimePanel.js";
+import { preferenceManifest, validateApplyResponse } from "../dist/components/runtime/contextAdmission.js";
 import { inboxKindLabel, summarizeWorkflowVersion } from "../dist/components/runtime/WorkflowControlPanels.js";
 import { parseMarkdown } from "../dist/components/runtime/markdownArtifact.js";
 import { FINDING_GROUPS, isCouncilJoinLink, isTerminalFinding, receiptAnchor } from "../dist/components/runtime/reviewRoom.js";
@@ -69,24 +65,6 @@ test("a diff can be copied", () => {
   has(render(DiffView, { text: "@@ -1,1 +1,1 @@\n-before\n+after" }), 'aria-label="Copy diff"');
 });
 
-const lines = (count) => Array.from({ length: count }, (_, index) => ({ text: `line ${index}`, lineNumber: index + 1 }));
-
-test("a small code block renders every line with numbers and language", () => {
-  has(render(VirtualizedCodeBlock, { lines: lines(2), language: "typescript" }), 'data-code-block-mode="static"', 'data-language="typescript"', ">line 0<", ">1<");
-});
-
-test("a very large code block renders only a window", () => {
-  const html = render(VirtualizedCodeBlock, { lines: lines(VIRTUALIZE_THRESHOLD + 1), language: "rust" });
-  has(html, 'data-code-block-mode="virtualized"', 'data-index="0"');
-  lacks(html, `>line ${VIRTUALIZE_THRESHOLD}<`);
-});
-
-test("a code block keeps caller styles and can omit line numbers", () => {
-  const html = render(VirtualizedCodeBlock, { lines: [{ text: "info", isInfo: true }], language: "text", showLineNumbers: false, lineStyles: () => ({ color: "red" }) });
-  has(html, "color:red", "info");
-  lacks(html, "tools-edit-line-number");
-});
-
 test("no toolset badge without a toolset", () => {
   assert.equal(render(ToolsetBadge, {}), "");
   assert.equal(render(ToolsetBadge, { toolset: "   " }), "");
@@ -135,15 +113,6 @@ test("the spec badge shows the bound spec", () => {
   has(render(SpecBadge, { specId: "spec-9" }), "Spec", ">spec-9<", "Bound spec: spec-9");
 });
 
-test("the dispatch badge shows the strategy with its rationale", () => {
-  has(render(DispatchBadge, { decision: { strategy: "multi-agent", rationale: "repo-wide work benefits from decomposition" } }),
-    "multi-agent", 'title="repo-wide work benefits from decomposition"');
-});
-
-test("no dispatch badge before a decision", () => {
-  assert.equal(render(DispatchBadge, { decision: null }), "");
-});
-
 const summary = (over = {}) => ({ sessionId: "s1", sinceIndex: 0, nextIndex: 5, messageCount: 5, userMessages: 2, assistantMessages: 2, toolResults: 1, errorCount: 0, latestAt: "2026-07-01T00:00:00Z", hasActivity: true, bullets: [], ...over });
 const away = (props) => render(AwaySummaryCard, { summary: null, pending: false, available: true, onRefresh: noop, ...props });
 
@@ -190,16 +159,6 @@ test("find shows its position, a capped count and its controls", () => {
 
 test("find says when highlighting is unavailable and disables stepping", () => {
   has(search({ supportsHighlight: false }), "Find unavailable", "disabled");
-});
-
-test("reasoning is collapsed by default", () => {
-  const html = render(ReasoningBlock, { content: "long private reasoning" });
-  has(html, "Thinking");
-  lacks(html, "long private reasoning");
-});
-
-test("expanded reasoning shows its content", () => {
-  has(render(ReasoningBlock, { content: "long private reasoning", expanded: true }), "long private reasoning");
 });
 
 test("a checklist plan is parsed without losing the text around it", () => {
@@ -260,51 +219,6 @@ test("admitted records need a valid apply response and an admission receipt", ()
   assert.doesNotThrow(() => validateApplyResponse({ response, cortex_receipt: { receipt_id: "receipt-1" } }));
   assert.throws(() => validateApplyResponse({ response }), /Cortex admission receipt/);
   assert.throws(() => validateApplyResponse({ response: { valid: false, errors: ["rejected"] } }), /rejected/);
-});
-
-const radar = (snapshot, over = {}) => render(HarnessRadarPanel, {
-  snapshot: { sources: [], entries: [], capabilities: [], capabilityMap: {}, proposals: [], changes: [], validations: [], notes: [], ...snapshot },
-  pendingPromotionId: null, schedulePending: false, onPromoteProposal: noop, onScheduleRefresh: noop, ...over,
-});
-
-test("an empty radar says nothing is mapped", () => {
-  has(radar({}), "No capabilities mapped", "No radar entries");
-});
-
-test("the radar counts watched projects per capability", () => {
-  has(radar({
-    capabilities: ["codeReview"], capabilityMap: { codeReview: 3 },
-    entries: [{ sourceId: "src-1", projectName: "acme/tool", repoUrl: "https://github.com/acme/tool", category: "linter", tags: ["ci"], summary: "Runs static analysis in CI." }],
-  }), "3 watched projects", "acme/tool", "Runs static analysis in CI.");
-});
-
-test("the radar shows source validation and a pending schedule", () => {
-  has(radar({ validations: [{ sourceId: "src-1", status: "warn", entryCount: 4, capabilityCount: 2, missingCapabilities: [], missingCategories: [], issues: [{ severity: "warn", code: "stale", message: "snapshot is 9 days old" }] }] }, { schedulePending: true }),
-    "Source validation", "warn", "snapshot is 9 days old", "Scheduling");
-});
-
-test("the pending radar proposal shows Queuing", () => {
-  has(radar({ proposals: [{ id: "prop-1", title: "Adopt a router", capability: "modelRouting", sourceId: "src-1", projectNames: ["acme/router"], rationale: "Turn-level cost routing." }] }, { pendingPromotionId: "prop-1" }),
-    "Adopt a router", "Queuing", "Turn-level cost routing.");
-});
-
-const registry = { middleware: [], spans: [], observations: [] };
-const observe = (props) => render(ObservabilityRuntimePanel, { middleware: registry, spans: [], observations: [], ...props });
-
-test("observability says when there are no spans or middleware", () => {
-  has(observe({}), "No spans yet", "No middleware or observations");
-});
-
-test("each span shows its session and observations", () => {
-  has(observe({
-    spans: [{ id: "span-1", sessionId: "s1", phase: "preToolCall", status: "ok", startedAt: "2026-07-01T00:00:00Z", attributes: { tool: "shell.run" } }],
-    observations: [{ id: "obs-1", spanId: "span-1", sessionId: "s1", severity: "info", message: "middleware allowed the call", payload: {}, createdAt: "2026-07-01T00:00:01Z" }],
-  }), "root span", "session s1", "1 observation", "middleware allowed the call");
-});
-
-test("middleware shows whether it is enabled", () => {
-  has(observe({ middleware: { ...registry, middleware: [{ id: "mw-1", title: "Sandbox guard", source: "builtIn", phase: "preToolCall", effect: "deny", tool: "shell.run", enabled: true, order: 0, description: "Blocks shell commands outside the sandbox." }] } }),
-    "Sandbox guard", "enabled");
 });
 
 test("each workflow attention kind is named", () => {
