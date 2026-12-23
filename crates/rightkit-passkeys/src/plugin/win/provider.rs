@@ -63,10 +63,7 @@ fn activated(provider: &Provider<'_>) -> ExitCode {
 }
 
 /// Does what the first of `args`, the words after the program name, asks for.
-pub fn run_provider(
-    provider: &Provider<'_>,
-    args: impl IntoIterator<Item = OsString>,
-) -> ExitCode {
+pub fn run_provider(provider: &Provider<'_>, args: impl IntoIterator<Item = OsString>) -> ExitCode {
     // Lossy: `args` panics on an argument that is not valid Unicode, and such a word is unknown anyway.
     let first = args
         .into_iter()
@@ -74,12 +71,10 @@ pub fn run_provider(
         .map(|arg| arg.to_string_lossy().into_owned());
     match ProviderCommand::from_argument(first.as_deref()) {
         ProviderCommand::Activate => activated(provider),
-        ProviderCommand::Register => {
-            match register(provider.server.clsid, provider.display_name) {
-                Ok(_) => report_status(provider),
-                Err(error) => failure(provider, error),
-            }
-        }
+        ProviderCommand::Register => match register(provider.server.clsid, provider.display_name) {
+            Ok(_) => report_status(provider),
+            Err(error) => failure(provider, error),
+        },
         ProviderCommand::Unregister => match unregister(provider.server.clsid) {
             Ok(()) => {
                 show_notice(provider.title, provider.unregistered, false);
