@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.4.3
+- `win::Clip` with `win::read_clip`, `win::replace_with_paths` and `win::replace_with_text`: the clipboard as a send reads and writes it. Moved from a host. Not compiled.
 - `win::read_path_bufs`, `win::read_image`, `win::bmp_file`, `win::Offered`/`win::offered`, `drag::drag_paths` and `drag::drag_text`. Moved from Pulse's `windows/src/send_sys.rs` and `send_drag.rs`. Not compiled.
 - Additive, moved from a host. `strip`: `StripScroll` (scroll position of a strip of equal cards: clamp, reveal the selected card, wheel) and `StripGeometry` (run, limit, step, selection move). Not compiled or run.
 - `win::set_paths` and `win::hdrop_bytes` take any `AsRef<OsStr>` paths (`String` as before, or `PathBuf`), so a path that is not valid Unicode is written unchanged.

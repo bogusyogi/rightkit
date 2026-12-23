@@ -4,6 +4,7 @@
 
 Additive.
 
+- Added `windows::snip` (moved from a host): the interactive screenshot surface, meaning the region and window picker over every monitor, the toolbar, the capture, delivery and the thumbnail. The host passes a `Theme` (every colour, metric, title and word) and a `Host` (file name, timer, pointer, handoff, diagnostics). Adds `rightkit-overlay`, `rightkit-wait`, `rightkit-win-ui` and `rightkit-child-process` on Windows. Not compiled.
 - Added `region`: `RectI` (screen region arithmetic) and `scale_into` (box-sampled downscale of a still), for a capture picker and its thumbnail.
 
 ## 0.4.1

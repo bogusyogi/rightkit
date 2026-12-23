@@ -10750,6 +10750,7 @@ dependencies = [
  "rightkit-http",
  "rightkit-launcher",
  "rightkit-time",
+ "rightkit-wait",
  "serde",
  "serde_json",
  "sysinfo",
@@ -10798,6 +10799,7 @@ version = "0.1.0"
 dependencies = [
  "rightkit-child-process",
  "rightkit-fs",
+ "rightkit-wait",
  "serde_json",
 ]
 
@@ -10862,6 +10864,7 @@ dependencies = [
  "rightkit-credentials",
  "rightkit-db",
  "rightkit-fs",
+ "rightkit-wait",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
@@ -11631,6 +11634,7 @@ version = "0.3.2"
 dependencies = [
  "rightkit-automation",
  "rightkit-hotkeys",
+ "rightkit-overlay",
  "rightkit-wait",
  "rightkit-win-ui",
  "windows 0.62.2",
@@ -12805,6 +12809,7 @@ dependencies = [
 name = "rightkit-measure"
 version = "0.1.0"
 dependencies = [
+ "rightkit-child-process",
  "rightkit-daemon",
  "rightkit-logs",
  "rightkit-time",
@@ -13423,7 +13428,10 @@ dependencies = [
  "rightkit-child-process",
  "rightkit-contracts",
  "rightkit-credentials",
+ "rightkit-overlay",
  "rightkit-sidecar",
+ "rightkit-wait",
+ "rightkit-win-ui",
  "serde",
  "serde_json",
  "windows 0.62.2",
@@ -13664,6 +13672,7 @@ dependencies = [
  "rcgen",
  "rightkit-child-process",
  "rightkit-fs",
+ "rightkit-wait",
  "rustls",
  "serde",
  "serde_json",

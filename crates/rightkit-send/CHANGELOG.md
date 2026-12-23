@@ -1,6 +1,10 @@
 # Changelog
 
 ## 0.5.1
+- New module `hub` (moved from a host): the reader of a sharing service that runs in another process. `state` parses its state file, `files` writes its commands and opens received files, and `cards::Model` decides which card is up, for how long and what each answer does; the host supplies wording, settings, clipboard and shelf through `cards::Host`. Written, not compiled.
+- New feature `transport`, on by default, holding everything else. With `default-features = false` the crate is only `hub`, without TLS or sockets. `multicast` and `bonjour` turn `transport` on.
+
+- Added, moved from a host: `hub_client`, sending through a running hub from another process (its state file, command files and following a transfer). Not compiled.
 
 - From a host with its own send path, taken over with the same order, limits and file formats. Written, not compiled.
   - `resend`: `SendRecord`, `Records` (one JSON file per batch), `SendPlan`, `same_files`, `content_hashes`, `SentHash` and `Claims`.

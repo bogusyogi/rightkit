@@ -3,6 +3,9 @@
 //! that it may be joined at all, and words the refusals.
 
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use serde_json::Value;
 
 pub const MAX_FAILS: u32 = 5;
 pub const CAP: usize = 8;
@@ -199,6 +202,74 @@ pub fn record_failure(
         cancel_binding(&r.binding);
     }
     Some((r.fails, locked))
+}
+
+/// How a request ended, as the asker sees it in the host's status answers.
+#[derive(Debug)]
+pub enum Asked {
+    /// The owner allowed it: the whole answer, which carries the join command.
+    Ready(Value),
+    /// Nothing on the host is showing the request to its owner.
+    Unseen,
+    Denied {
+        locked: bool,
+    },
+    Expired,
+    /// The answer was already handed over and the asker did not get it.
+    Lost,
+}
+
+/// Polls `status` until the request ends. A request nothing has shown for `unseen_after` is
+/// [`Asked::Unseen`].
+pub fn await_answer<E>(
+    expires_at_ms: u64,
+    unseen_after: Duration,
+    mut status: impl FnMut() -> Result<Value, E>,
+    pause: impl Fn(),
+) -> Result<Asked, E> {
+    let started = Instant::now();
+    loop {
+        let answer = status()?;
+        match answer.get("state").and_then(Value::as_str) {
+            Some("ready") => return Ok(Asked::Ready(answer)),
+            Some("pending") => {
+                if answer.get("notchSeen").and_then(Value::as_bool) == Some(false)
+                    && started.elapsed() > unseen_after
+                {
+                    return Ok(Asked::Unseen);
+                }
+            }
+            Some("denied") => {
+                let locked = answer.get("locked").and_then(Value::as_bool) == Some(true);
+                return Ok(Asked::Denied { locked });
+            }
+            Some("expired") | Some("unknown") => return Ok(Asked::Expired),
+            _ => return Ok(Asked::Lost),
+        }
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |d| d.as_millis() as u64);
+        if expires_at_ms != 0 && now > expires_at_ms {
+            return Ok(Asked::Expired);
+        }
+        pause();
+    }
+}
+
+/// A host's endpoint id: 64 hex characters, lower case. `None` for anything else.
+pub fn endpoint_id(text: &str) -> Option<String> {
+    let id = text.trim().to_ascii_lowercase();
+    (id.len() == 64 && id.bytes().all(|b| b.is_ascii_hexdigit())).then_some(id)
+}
+
+/// The pairing code as typed, with spaces and dashes dropped, when it has the right digits.
+pub fn pairing_code(text: &str) -> Option<String> {
+    let digits: String = text
+        .chars()
+        .filter(|c| !c.is_whitespace() && *c != '-')
+        .collect();
+    (digits.len() == crate::PAIRING_CODE_DIGITS && digits.chars().all(|c| c.is_ascii_digit()))
+        .then_some(digits)
 }
 
 #[cfg(test)]

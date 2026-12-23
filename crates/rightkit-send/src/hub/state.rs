@@ -1,0 +1,387 @@
+//! The service's state file.
+
+use serde_json::Value;
+use std::collections::HashMap;
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Device {
+    pub fingerprint: String,
+    pub alias: String,
+    pub device_type: Option<String>,
+    pub device_model: Option<String>,
+    pub trust: String,
+    pub path: Option<String>,
+    pub protocol: Option<String>,
+}
+
+/// How a device is reached right now.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Route {
+    Offline,
+    Relay,
+    Direct,
+    Nearby,
+}
+
+impl Device {
+    pub fn is_paired(&self) -> bool {
+        self.protocol.as_deref() == Some("mesh")
+    }
+
+    pub fn is_offline(&self) -> bool {
+        self.is_paired() && self.path.as_deref().is_none_or(str::is_empty)
+    }
+
+    /// Whether a paste can go to it now. Text for an offline computer waits in the mailbox,
+    /// when one is set up.
+    pub fn takes_paste(&self, text: bool, mailbox: bool) -> bool {
+        !self.is_offline()
+            || (text
+                && mailbox
+                && matches!(
+                    self.device_model.as_deref(),
+                    Some("macOS" | "Windows" | "Linux")
+                ))
+    }
+
+    pub fn is_desktop_peer(&self) -> bool {
+        self.is_paired() && matches!(self.device_model.as_deref(), Some("macOS" | "Windows"))
+    }
+
+    pub fn route(&self) -> Route {
+        if self.is_offline() {
+            Route::Offline
+        } else if self.path.as_deref() == Some("relay") {
+            Route::Relay
+        } else if self.path.as_deref() == Some("direct") {
+            Route::Direct
+        } else {
+            Route::Nearby
+        }
+    }
+
+    /// One word to name it by where there is little room.
+    pub fn short_name(&self) -> String {
+        let mut name = self.alias.trim().to_string();
+        if name.is_empty() {
+            return self.alias.clone();
+        }
+        if let Some(dot) = name.find('.').filter(|&i| i > 0) {
+            name.truncate(dot);
+        }
+        let title = |w: &str| {
+            let mut c = w.chars();
+            c.next()
+                .map(|f| f.to_uppercase().collect::<String>() + &c.as_str().to_lowercase())
+                .unwrap_or_default()
+        };
+        if name.contains('-')
+            && name == name.to_uppercase()
+            && let Some(last) = name.split('-').rfind(|w| !w.is_empty())
+        {
+            return title(last);
+        }
+        if let Some(first) = name.split(['-', ' ']).find(|w| !w.is_empty()) {
+            name = first.to_string();
+        }
+        if name == name.to_uppercase() && name.chars().any(char::is_alphabetic) {
+            name = title(&name);
+        }
+        name
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Incoming {
+    pub id: String,
+    pub from: String,
+    pub file_count: usize,
+    pub total_bytes: u64,
+    pub is_message: bool,
+    pub preview: Option<String>,
+    pub first_file: Option<String>,
+    pub verified: bool,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Transfer {
+    pub id: String,
+    pub direction: String,
+    pub peer: String,
+    pub state: String,
+    pub total_bytes: u64,
+    pub done_bytes: u64,
+    pub files_total: usize,
+    pub files_done: usize,
+    pub current: Option<String>,
+    pub saved_to: Option<String>,
+    pub saved_files: Vec<String>,
+    pub error: Option<String>,
+    pub message: Option<String>,
+    pub clipboard: bool,
+    pub retryable: bool,
+}
+
+impl Transfer {
+    pub fn is_open(&self) -> bool {
+        self.state == "active" || self.state == "waiting"
+    }
+
+    pub fn is_queued(&self) -> bool {
+        self.state == "queued"
+    }
+
+    pub fn fraction(&self) -> f32 {
+        if self.total_bytes == 0 {
+            0.0
+        } else {
+            (self.done_bytes as f64 / self.total_bytes as f64).clamp(0.0, 1.0) as f32
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct ChatLink {
+    pub device: String,
+    pub chats: u64,
+    pub ok_ms: Option<u64>,
+    pub error: bool,
+    pub error_ms: Option<u64>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Chat {
+    pub at_ms: u64,
+    pub sent: bool,
+    pub outcome: String,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct State {
+    pub running: bool,
+    pub error: Option<String>,
+    pub error_kind: Option<String>,
+    pub local_network: Option<String>,
+    pub save_dir: Option<String>,
+    pub devices: Vec<Device>,
+    pub incoming: Vec<Incoming>,
+    pub transfers: Vec<Transfer>,
+    pub send_requests: HashMap<String, String>,
+    pub warnings: Vec<String>,
+    pub notice: Option<(u64, String)>,
+    pub scanning: bool,
+    pub updated_at: f64,
+    pub chat: Option<Chat>,
+    pub chat_enabled: bool,
+    pub chat_links: Vec<ChatLink>,
+}
+
+fn text(value: &Value, key: &str) -> Option<String> {
+    value.get(key).and_then(Value::as_str).map(str::to_string)
+}
+
+fn number(value: &Value, key: &str) -> f64 {
+    value.get(key).and_then(Value::as_f64).unwrap_or(0.0)
+}
+
+fn flag(value: &Value, key: &str) -> bool {
+    value.get(key).and_then(Value::as_bool).unwrap_or(false)
+}
+
+fn items<'a>(value: &'a Value, key: &str) -> &'a [Value] {
+    value
+        .get(key)
+        .and_then(Value::as_array)
+        .map_or(&[], Vec::as_slice)
+}
+
+fn strings(value: &Value, key: &str) -> Vec<String> {
+    items(value, key)
+        .iter()
+        .filter_map(|item| item.as_str().map(str::to_string))
+        .collect()
+}
+
+fn positive_ms(value: &Value, key: &str) -> Option<u64> {
+    value
+        .get(key)
+        .and_then(Value::as_f64)
+        .filter(|ms| *ms > 0.0)
+        .map(|ms| ms as u64)
+}
+
+/// Reads a state file of at most `max_bytes`. Blocked devices are left out. A device without a
+/// trust state, a request without `verified` and a transfer without `retryable` are dropped, and
+/// a file without `chat.enabled` is not read at all.
+pub fn parse(bytes: &[u8], max_bytes: usize) -> Option<State> {
+    if bytes.len() > max_bytes {
+        return None;
+    }
+    let root: Value = serde_json::from_slice(bytes).ok()?;
+    let devices = items(&root, "devices")
+        .iter()
+        .filter_map(|d| {
+            Some(Device {
+                fingerprint: text(d, "fingerprint").filter(|f| !f.is_empty())?,
+                alias: text(d, "alias").filter(|a| !a.is_empty())?,
+                device_type: text(d, "deviceType"),
+                device_model: text(d, "deviceModel"),
+                trust: text(d, "state")?,
+                path: text(d, "path"),
+                protocol: text(d, "protocol"),
+            })
+        })
+        .filter(|d| d.trust != "deny")
+        .collect();
+    let incoming = items(&root, "incoming")
+        .iter()
+        .filter_map(|i| {
+            Some(Incoming {
+                id: text(i, "id")?,
+                from: text(i, "from").unwrap_or_default(),
+                file_count: number(i, "fileCount") as usize,
+                total_bytes: number(i, "totalBytes") as u64,
+                is_message: flag(i, "isMessage"),
+                preview: text(i, "preview"),
+                first_file: items(i, "files").first().and_then(|f| text(f, "name")),
+                verified: i.get("verified").and_then(Value::as_bool)?,
+            })
+        })
+        .collect();
+    let transfers = items(&root, "transfers")
+        .iter()
+        .filter_map(|t| {
+            Some(Transfer {
+                id: text(t, "id")?,
+                direction: text(t, "direction").unwrap_or_default(),
+                peer: text(t, "peer").unwrap_or_default(),
+                state: text(t, "state").unwrap_or_default(),
+                total_bytes: number(t, "totalBytes") as u64,
+                done_bytes: number(t, "doneBytes") as u64,
+                files_total: number(t, "filesTotal") as usize,
+                files_done: number(t, "filesDone") as usize,
+                current: text(t, "current"),
+                saved_to: text(t, "savedTo"),
+                saved_files: strings(t, "savedFiles"),
+                error: text(t, "error"),
+                message: text(t, "message"),
+                clipboard: flag(t, "clipboard"),
+                retryable: t.get("retryable").and_then(Value::as_bool)?,
+            })
+        })
+        .collect();
+    let chat_links = root
+        .pointer("/chat/links")
+        .and_then(Value::as_array)
+        .map(|links| {
+            links
+                .iter()
+                .filter_map(|link| {
+                    Some(ChatLink {
+                        device: text(link, "device").filter(|d| !d.is_empty())?,
+                        chats: number(link, "chats") as u64,
+                        ok_ms: positive_ms(link, "lastOkMs"),
+                        error: text(link, "error").is_some(),
+                        error_ms: positive_ms(link, "lastErrorMs"),
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let chat = root.pointer("/chat/activity").and_then(|activity| {
+        let sent_ms = number(activity, "sentMs") as u64;
+        let received_ms = number(activity, "receivedMs") as u64;
+        let at_ms = sent_ms.max(received_ms);
+        let outcome = text(activity, "lastOutcome")?;
+        (at_ms > 0).then_some(Chat {
+            at_ms,
+            sent: sent_ms >= received_ms,
+            outcome,
+        })
+    });
+    Some(State {
+        running: flag(&root, "running"),
+        error: text(&root, "error"),
+        error_kind: text(&root, "errorKind"),
+        local_network: text(&root, "localNetwork"),
+        save_dir: text(&root, "saveDir"),
+        devices,
+        incoming,
+        transfers,
+        send_requests: root
+            .get("sendRequests")
+            .and_then(Value::as_object)
+            .map(|entries| {
+                entries
+                    .iter()
+                    .filter_map(|(key, value)| Some((key.clone(), value.as_str()?.to_owned())))
+                    .collect()
+            })
+            .unwrap_or_default(),
+        warnings: strings(&root, "warnings"),
+        notice: root
+            .get("notice")
+            .and_then(|n| Some((number(n, "id") as u64, text(n, "text")?))),
+        scanning: flag(&root, "scanning"),
+        updated_at: number(&root, "updatedAt"),
+        chat_enabled: root.pointer("/chat/enabled").and_then(Value::as_bool)?,
+        chat_links,
+        chat,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn device(model: &str, path: Option<&str>, protocol: Option<&str>) -> Device {
+        Device {
+            fingerprint: "f".into(),
+            alias: "DESKTOP-OFFICE".into(),
+            device_type: None,
+            device_model: Some(model.into()),
+            trust: "ask".into(),
+            path: path.map(Into::into),
+            protocol: protocol.map(Into::into),
+        }
+    }
+
+    #[test]
+    fn a_state_without_chat_enabled_is_not_read() {
+        assert!(parse(br#"{"chat":{}}"#, 1024).is_none());
+        assert!(parse(br#"{"chat":{"enabled":false}}"#, 1024).is_some());
+        assert!(parse(br#"{"chat":{"enabled":false}}"#, 4).is_none());
+    }
+
+    #[test]
+    fn a_blocked_or_stateless_device_is_left_out() {
+        let state = parse(
+            br#"{"chat":{"enabled":true},"devices":[
+                {"fingerprint":"a","alias":"A","state":"ask"},
+                {"fingerprint":"b","alias":"B","state":"deny"},
+                {"fingerprint":"c","alias":"C"}]}"#,
+            1024,
+        );
+        let names: Vec<_> = state
+            .into_iter()
+            .flat_map(|s| s.devices)
+            .map(|d| d.fingerprint)
+            .collect();
+        assert_eq!(names, ["a"]);
+    }
+
+    #[test]
+    fn only_text_reaches_an_offline_computer_and_only_with_a_mailbox() {
+        let offline = device("macOS", None, Some("mesh"));
+        assert_eq!(offline.route(), Route::Offline);
+        assert!(offline.takes_paste(true, true));
+        assert!(!offline.takes_paste(true, false));
+        assert!(!offline.takes_paste(false, true));
+        assert!(device("macOS", Some("relay"), Some("mesh")).takes_paste(false, false));
+    }
+
+    #[test]
+    fn a_hyphenated_shouting_name_is_shortened_to_its_last_word() {
+        assert_eq!(device("Windows", None, None).short_name(), "Office");
+    }
+}

@@ -25,6 +25,7 @@ rightkit-db = { version = "0.5.3", path = "../rightkit-db", default-features = f
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = { version = "1.0.154", features = ["raw_value"] }
 thiserror = "2"
+rightkit-wait = { version = "0.1.0", path = "../rightkit-wait" }
 rightkit-fs = { version = "0.5.0", path = "../rightkit-fs", default-features = false, features = ["fs"] }
 
 [package.metadata.rightkit]

@@ -24,18 +24,12 @@ pub struct UninstallCli<'a> {
     pub emit: &'a dyn Fn(Value),
 }
 
-fn wants_help(args: &[String]) -> bool {
-    args.iter().any(|a| a == "--help" || a == "-h")
-}
-
-pub fn plan(app: &UninstallCli<'_>, mut args: Vec<String>, state: &Path) -> Result<(), CliFailure> {
-    let command = app.command;
-    if wants_help(&args) {
-        println!("{}", app.plan_help);
-        return Ok(());
-    }
-    (app.admit)("uninstall_plan")?;
-    let _ = take_flag(&mut args, "--yes");
+/// The app `args` names and the paths its flags select for removal.
+fn selection(
+    app: &UninstallCli<'_>,
+    mut args: Vec<String>,
+    verb: &str,
+) -> Result<(String, app_manager::AppDetail, Vec<String>), CliFailure> {
     let mut includes = Vec::new();
     while let Some(index) = args.iter().position(|a| a == "--include") {
         args.remove(index);
@@ -51,7 +45,7 @@ pub fn plan(app: &UninstallCli<'_>, mut args: Vec<String>, state: &Path) -> Resu
         }
     }
     if args.len() != 1 {
-        return Err("uninstall-plan requires exactly one <app-path|bundle-id>".into());
+        return Err(format!("{verb} requires exactly one <app-path|bundle-id>").into());
     }
     let path = (app.resolve_app)(&args[0])?;
     let detail = app_manager::app_detail(&path)?;
@@ -76,6 +70,63 @@ pub fn plan(app: &UninstallCli<'_>, mut args: Vec<String>, state: &Path) -> Resu
     if items.is_empty() {
         return Err("nothing is selected to move".into());
     }
+    Ok((path, detail, items))
+}
+
+/// What [`now`] did.
+pub enum Uninstalled {
+    /// Nothing changed; `--yes` uninstalls.
+    DryRun(Value),
+    Moved {
+        value: Value,
+        app_failed: bool,
+    },
+}
+
+/// `apps uninstall`: the same selection as a plan, carried out at once with `--yes`.
+pub fn now(app: &UninstallCli<'_>, mut args: Vec<String>) -> Result<Uninstalled, CliFailure> {
+    let yes = take_flag(&mut args, "--yes");
+    let (path, detail, items) = selection(app, args, "apps uninstall")?;
+    if !yes {
+        return Ok(Uninstalled::DryRun(json!({
+            "dry_run": true,
+            "app": detail.app.name,
+            "running": detail.app.running,
+            "would_quit_first": detail.app.running,
+            "would_move_to_trash": items,
+            "note": "Nothing was changed. Add --yes to uninstall: the app is quit gracefully, each item is re-validated, and items go to the Trash.",
+        })));
+    }
+    let result = app_manager::uninstall(&path, detail.app.bundle_id.as_deref(), &items)?;
+    let app_failed = result.failed.iter().any(|f| f.path == detail.app.path)
+        || (!result.moved.iter().any(|m| m.path == detail.app.path)
+            && items.contains(&detail.app.path));
+    Ok(Uninstalled::Moved {
+        value: json!({
+            "app": detail.app.name,
+            "moved": result.moved,
+            "failed": result.failed,
+            "bytes_moved": result.bytes_moved,
+            "note": "Moved to the Trash: up to bytes_moved on disk. Space is not freed until the Trash is emptied.",
+            "activity_id": result.activity_id,
+        }),
+        app_failed,
+    })
+}
+
+fn wants_help(args: &[String]) -> bool {
+    args.iter().any(|a| a == "--help" || a == "-h")
+}
+
+pub fn plan(app: &UninstallCli<'_>, mut args: Vec<String>, state: &Path) -> Result<(), CliFailure> {
+    let command = app.command;
+    if wants_help(&args) {
+        println!("{}", app.plan_help);
+        return Ok(());
+    }
+    (app.admit)("uninstall_plan")?;
+    let _ = take_flag(&mut args, "--yes");
+    let (_, detail, items) = selection(app, args, "uninstall-plan")?;
     let (planned_app, planned) = app_manager::plan_uninstall(&detail, &items)?;
     let home = (app.home)();
     let id = plans::save_plan(state, &home, &planned_app, &planned)?;

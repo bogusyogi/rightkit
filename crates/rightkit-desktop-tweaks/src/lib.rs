@@ -10,6 +10,8 @@ pub mod auto_quit;
 #[cfg(windows)]
 pub mod keys;
 #[cfg(windows)]
+pub mod occupancy;
+#[cfg(windows)]
 pub mod screen;
 #[cfg(windows)]
 pub mod services;

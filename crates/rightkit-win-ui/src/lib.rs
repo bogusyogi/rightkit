@@ -29,6 +29,8 @@ pub mod screen;
 pub mod surface;
 #[cfg(windows)]
 pub mod text_layout;
+#[cfg(windows)]
+pub mod thumbnails;
 
 #[cfg(all(windows, feature = "wic"))]
 pub mod wic;

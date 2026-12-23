@@ -12,6 +12,7 @@ mod gpu;
 mod mf;
 mod screen;
 pub mod snapshot;
+pub mod snip;
 pub mod still;
 mod window;
 

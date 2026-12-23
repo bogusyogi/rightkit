@@ -1,4 +1,5 @@
 pub mod cli;
+pub mod knobs;
 pub mod report;
 pub mod runs;
 
@@ -298,4 +299,24 @@ pub fn build() -> Option<String> {
     .find_map(|path| std::fs::read(path).ok())?;
     let stamp: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
     stamp["commit"].as_str().map(str::to_string)
+}
+
+/// Records one run of `command` in the measure folder of `state`, with this process's CPU time
+/// and resident memory where they can be read.
+pub fn note_run(
+    state: &Path,
+    command: &str,
+    exit: u8,
+    took: std::time::Duration,
+) -> io::Result<()> {
+    let usage = rightkit_child_process::process_usage().ok();
+    let run = CliRun {
+        ts: now_ms(),
+        cmd: command.to_string(),
+        exit,
+        ms: u64::try_from(took.as_millis()).unwrap_or(u64::MAX),
+        cpu_ms: usage.map(|usage| (usage.cpu_seconds * 1000.0) as u64),
+        rss_mb: usage.map(|usage| usage.resident_bytes / MIB),
+    };
+    append(&cli_store(&folder(state)), &run)
 }

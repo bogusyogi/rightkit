@@ -35,3 +35,23 @@ public enum RightKitHelperProcess {
     }
 }
 #endif
+
+#if os(macOS)
+extension RightKitHelperProcess {
+    /// Starts a bundled tool and leaves it running, with no standard streams. False when there is
+    /// no such executable; `run()`'s error is thrown.
+    @discardableResult
+    public static func launchDetached(executable: URL, arguments: [String], environment: [String: String]) throws -> Bool {
+        guard FileManager.default.isExecutableFile(atPath: executable.path) else { return false }
+        let process = Process()
+        process.executableURL = executable
+        process.arguments = arguments
+        process.environment = environment
+        process.standardOutput = FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
+        process.standardInput = FileHandle.nullDevice
+        try process.run()
+        return true
+    }
+}
+#endif

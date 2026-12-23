@@ -6,6 +6,7 @@
 //! trust file, that forgetting removes the device, and that an unknown command is refused.
 //! Two services on one computer cannot exchange files: the crate ignores devices heard from its
 //! own addresses, loopback included.
+#![cfg(feature = "transport")]
 
 use rightkit_send::{Config, Identity, Policy, Service, commands};
 use serde_json::{Value, json};

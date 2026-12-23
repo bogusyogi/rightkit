@@ -12,25 +12,29 @@ categories = ["network-programming"]
 include = ["src/**", "benches/**", "README.md", "CHANGELOG.md", "LICENSE-MIT", "LICENSE-APACHE"]
 
 [features]
-default = []
+default = ["transport"]
+# The LocalSend service itself: TLS, sockets, trust and discovery. Turn default features off to
+# build only `hub`, the desktop surface's reader of a service that runs in another process.
+transport = ["dep:rcgen", "dep:rustls", "dep:sha2", "dep:zeroize"]
 # UDP multicast discovery and HTTP register/sweep for LocalSend peers. Off on Apple targets:
 # consumers enable it only where multicast is the discovery path (see README).
 # Never compiled into iOS builds: the crate opens no multicast socket there.
-multicast = ["dep:sysinfo"]
+multicast = ["transport", "dep:sysinfo"]
 # macOS dns_sd advertise and browse of `_pulse-send._tcp`. A no-op on other targets.
-bonjour = []
+bonjour = ["transport"]
 
 [dependencies]
-rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
-rcgen = "0.14"
-sha2 = "0.11"
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"], optional = true }
+rcgen = { version = "0.14", optional = true }
+sha2 = { version = "0.11", optional = true }
+rightkit-wait = { version = "0.1.0", path = "../rightkit-wait" }
 rightkit-child-process = { version = "0.5.7", path = "../rightkit-child-process" }
 # Atomic record and receipt writes and content hashes (src/resend.rs, src/inbound.rs).
 rightkit-fs = { version = "0.5.0", path = "../rightkit-fs", default-features = false, features = ["fs", "digest"] }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 sysinfo = { version = "0.40", optional = true }
-zeroize = "1.9"
+zeroize = { version = "1.9", optional = true }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2.191"
@@ -38,5 +42,6 @@ libc = "0.2.191"
 [[bench]]
 name = "budget"
 harness = false
+required-features = ["transport"]
 
 # One Cargo workspace and lock per crate (rightkit#1285).

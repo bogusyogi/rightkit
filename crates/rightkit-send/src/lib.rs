@@ -8,55 +8,99 @@
 //! shows; it hears about changes through the `Event` callback and reads
 //! `Service::snapshot`. Errors are typed (`Error`); no user-facing English is
 //! produced here.
+//!
+//! Without the default `transport` feature the crate is only [`hub`]: no TLS and no sockets.
 
+#[cfg(feature = "transport")]
 #[cfg(all(feature = "bonjour", target_os = "macos"))]
 mod bonjour;
+#[cfg(feature = "transport")]
 pub mod commands;
+#[cfg(feature = "transport")]
 #[cfg(all(feature = "multicast", not(target_os = "ios")))]
 pub mod discovery;
+#[cfg(feature = "transport")]
 mod error;
+#[cfg(feature = "transport")]
 pub mod headless;
+#[cfg(feature = "transport")]
 pub mod host_info;
+pub mod hub;
+pub mod hub_client;
+#[cfg(feature = "transport")]
 pub mod inbound;
+#[cfg(feature = "transport")]
 pub mod job_queue;
+#[cfg(feature = "transport")]
 pub mod lan_first;
+#[cfg(feature = "transport")]
 pub mod manifest_store;
+#[cfg(feature = "transport")]
 pub mod net;
+#[cfg(feature = "transport")]
 pub mod peer_gate;
+#[cfg(feature = "transport")]
 mod policy;
+#[cfg(feature = "transport")]
 pub mod proto;
+#[cfg(feature = "transport")]
 pub mod quota;
+#[cfg(feature = "transport")]
 mod receive;
+#[cfg(feature = "transport")]
 pub mod resend;
+#[cfg(feature = "transport")]
 pub mod send;
+#[cfg(feature = "transport")]
 pub mod transport;
+#[cfg(feature = "transport")]
 pub mod trust;
+#[cfg(feature = "transport")]
 pub mod wake;
+#[cfg(feature = "transport")]
 mod workers;
 
+#[cfg(feature = "transport")]
 pub use error::Error;
+#[cfg(feature = "transport")]
 pub use net::{Identity, ZeroizingIdentity};
+#[cfg(feature = "transport")]
 pub use policy::Policy;
+#[cfg(feature = "transport")]
 pub use send::{Entry, FailurePhase, Peer, SendFailure, SendItem};
+#[cfg(feature = "transport")]
 use trust::normalize;
+#[cfg(feature = "transport")]
 pub use trust::{Admission, TrustEntry, TrustState, TrustStore, TrustSubject};
+#[cfg(feature = "transport")]
 use workers::{Stopper, Worker};
 
+#[cfg(feature = "transport")]
 use proto::DeviceInfo;
+#[cfg(feature = "transport")]
 use serde::{Deserialize, Serialize};
+#[cfg(feature = "transport")]
 use std::collections::HashMap;
+#[cfg(feature = "transport")]
 use std::net::{IpAddr, Ipv4Addr, TcpListener, TcpStream};
+#[cfg(feature = "transport")]
 use std::path::PathBuf;
+#[cfg(feature = "transport")]
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+#[cfg(feature = "transport")]
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
+#[cfg(feature = "transport")]
 use std::thread;
+#[cfg(feature = "transport")]
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+#[cfg(feature = "transport")]
 /// The Bonjour service type this crate advertises and browses: Pulse's identity (Pulse #251). The
 /// `bonjour` feature registers exactly this type (`bonjour.rs`); a host that browses or declares it
 /// elsewhere (iOS `NSBonjourServices`, an NWBrowser) names this constant's value.
 pub const SERVICE_TYPE: &str = "_pulse-send._tcp";
 
+#[cfg(feature = "transport")]
 /// What the host configures. Every string here is the host's own choice: the
 /// crate never names a product.
 #[derive(Clone, Debug)]
@@ -87,6 +131,7 @@ pub struct Config {
     pub policy: Policy,
 }
 
+#[cfg(feature = "transport")]
 /// A device on the network.
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -103,12 +148,14 @@ pub struct Device {
     pub px: bool,
 }
 
+#[cfg(feature = "transport")]
 #[derive(Clone, Debug, Serialize)]
 pub struct IncomingFile {
     pub name: String,
     pub size: u64,
 }
 
+#[cfg(feature = "transport")]
 /// A request waiting for the user's answer.
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -130,6 +177,7 @@ pub struct Incoming {
     pub verified: bool,
 }
 
+#[cfg(feature = "transport")]
 /// One send or receive, from the first request to the last byte.
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -165,12 +213,14 @@ pub struct Transfer {
     pub finished: Option<u64>,
 }
 
+#[cfg(feature = "transport")]
 impl Transfer {
     pub fn is_open(&self) -> bool {
         self.state == "waiting" || self.state == "active"
     }
 }
 
+#[cfg(feature = "transport")]
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Snapshot {
@@ -191,6 +241,7 @@ pub struct Snapshot {
     pub scanning: bool,
 }
 
+#[cfg(feature = "transport")]
 #[derive(Clone, Debug)]
 pub enum Event {
     /// The device list changed.
@@ -207,6 +258,7 @@ pub enum Event {
     Changed,
 }
 
+#[cfg(feature = "transport")]
 /// One entry of `known-devices.json`: a bare fingerprint (accepted before).
 /// Older files held objects with extra fields; only the fingerprint is kept.
 #[derive(Deserialize)]
@@ -220,6 +272,7 @@ enum KnownEntry {
     },
 }
 
+#[cfg(feature = "transport")]
 /// The old list as (fingerprint, label) pairs; the label is empty when none.
 fn load_known(path: &std::path::Path) -> Vec<(String, String)> {
     let entries = std::fs::read(path)
@@ -235,6 +288,7 @@ fn load_known(path: &std::path::Path) -> Vec<(String, String)> {
         .collect()
 }
 
+#[cfg(feature = "transport")]
 /// Write `contents` next to `path` and rename it into place; the file is private
 /// (0600) on Unix. The temp file is `.<name>.tmp-<hex>` in the same directory,
 /// created exclusively (a name collision retries), fsynced, renamed over the
@@ -289,29 +343,34 @@ fn write_atomic(path: &std::path::Path, contents: &[u8]) -> std::io::Result<()> 
     Ok(())
 }
 
+#[cfg(feature = "transport")]
 pub(crate) struct Seen {
     pub device: Device,
     pub last_seen: Instant,
     pub misses: u32,
 }
 
+#[cfg(feature = "transport")]
 pub(crate) struct Pending {
     pub incoming: Incoming,
     pub decision: Mutex<Option<bool>>,
     pub changed: Condvar,
 }
 
+#[cfg(feature = "transport")]
 pub(crate) struct CancelHandle {
     pub flag: AtomicBool,
     pub stream: Mutex<Option<TcpStream>>,
 }
 
+#[cfg(feature = "transport")]
 pub(crate) struct SessionFile {
     pub meta: proto::FileMeta,
     pub token: String,
     pub done: bool,
 }
 
+#[cfg(feature = "transport")]
 pub(crate) struct Session {
     pub transfer_id: String,
     pub peer_ip: IpAddr,
@@ -326,6 +385,7 @@ pub(crate) struct Session {
     pub proven: bool,
 }
 
+#[cfg(feature = "transport")]
 pub(crate) struct Inner {
     pub cfg: Mutex<Config>,
     pub me: DeviceInfo,
@@ -360,15 +420,18 @@ pub(crate) struct Inner {
     pub bonjour_names: Mutex<HashMap<String, String>>,
 }
 
+#[cfg(feature = "transport")]
 /// Failed sends whose phase [`Service::failure_phase`] still answers for.
 const PHASES_KEPT: usize = 256;
 
+#[cfg(feature = "transport")]
 pub(crate) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
+#[cfg(feature = "transport")]
 pub(crate) fn now_ms() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -376,6 +439,7 @@ pub(crate) fn now_ms() -> u64 {
         .unwrap_or(0)
 }
 
+#[cfg(feature = "transport")]
 impl Inner {
     pub fn emit(&self, event: Event) {
         (self.on_event)(event);
@@ -571,6 +635,7 @@ impl Inner {
     }
 }
 
+#[cfg(feature = "transport")]
 /// Runtime figures of a running service, computed on call by [`Service::status`].
 #[derive(Clone, Debug)]
 pub struct SendStatus {
@@ -594,6 +659,7 @@ pub struct SendStatus {
     pub process: Option<rightkit_child_process::ProcessUsage>,
 }
 
+#[cfg(feature = "transport")]
 /// A running sharing service. Dropping it stops it.
 pub struct Service {
     inner: Arc<Inner>,
@@ -603,6 +669,7 @@ pub struct Service {
     bonjour: Mutex<Option<(bonjour::Advertiser, bonjour::Browser)>>,
 }
 
+#[cfg(feature = "transport")]
 impl Service {
     /// Start sharing with `config`, presenting `identity`: the host's stored
     /// certificate and key. Fails before anything is announced when the identity,
@@ -1114,6 +1181,7 @@ impl Service {
     }
 }
 
+#[cfg(feature = "transport")]
 impl Drop for Service {
     fn drop(&mut self) {
         self.stop();
@@ -1122,14 +1190,17 @@ impl Drop for Service {
 
 // ---- background threads ----------------------------------------------------
 
+#[cfg(feature = "transport")]
 struct ConnectionGuard(Arc<Inner>);
 
+#[cfg(feature = "transport")]
 impl Drop for ConnectionGuard {
     fn drop(&mut self) {
         self.0.connections.fetch_sub(1, Ordering::Relaxed);
     }
 }
 
+#[cfg(feature = "transport")]
 /// Start the acceptor on a thread of its own. `port` is where `stop` connects to wake it.
 fn spawn_acceptor(inner: Arc<Inner>, listener: TcpListener, port: u16) -> std::io::Result<Worker> {
     Worker::spawn(
@@ -1139,6 +1210,7 @@ fn spawn_acceptor(inner: Arc<Inner>, listener: TcpListener, port: u16) -> std::i
     )
 }
 
+#[cfg(feature = "transport")]
 /// End a blocked `accept` by connecting to the listener from this process (see `workers.rs` for
 /// why this and not `shutdown` or `close`). The connection is dropped at once; the acceptor sees
 /// the stop flag and drops it too. A failed connect is harmless: `Worker::stop` tries again.
@@ -1147,9 +1219,11 @@ fn wake_listener(port: u16) {
     let _ = TcpStream::connect_timeout(&address, Duration::from_millis(250));
 }
 
+#[cfg(feature = "transport")]
 /// Connections this service serves at once; the next one is closed unread.
 const MAX_CONNECTIONS: usize = 64;
 
+#[cfg(feature = "transport")]
 /// The acceptor: blocks in `accept` and hands each connection to a handler thread of its own.
 /// Owns the listener, so the port is released when this returns.
 fn accept_loop(inner: &Arc<Inner>, listener: TcpListener) {
@@ -1184,6 +1258,7 @@ fn accept_loop(inner: &Arc<Inner>, listener: TcpListener) {
     }
 }
 
+#[cfg(feature = "transport")]
 #[cfg(all(feature = "multicast", not(target_os = "ios")))]
 fn spawn_discovery(inner: Arc<Inner>, socket: std::net::UdpSocket) {
     thread::spawn(move || {
@@ -1212,6 +1287,7 @@ fn spawn_discovery(inner: Arc<Inner>, socket: std::net::UdpSocket) {
     });
 }
 
+#[cfg(feature = "transport")]
 #[cfg(all(feature = "multicast", not(target_os = "ios")))]
 /// Reply to an announcement the way the protocol asks: register with the
 /// sender over HTTP, and fall back to a multicast reply.
@@ -1238,6 +1314,7 @@ fn answer_announcement(inner: &Arc<Inner>, heard: &discovery::Heard) {
     }
 }
 
+#[cfg(feature = "transport")]
 #[cfg(all(feature = "multicast", not(target_os = "ios")))]
 fn spawn_announcer(inner: Arc<Inner>) {
     thread::spawn(move || {
@@ -1267,6 +1344,7 @@ fn spawn_announcer(inner: Arc<Inner>) {
     });
 }
 
+#[cfg(feature = "transport")]
 /// Sweep the local networks shortly after start (multicast gets the first
 /// word), when asked, and every minute while no device is known.
 #[cfg(all(feature = "multicast", not(target_os = "ios")))]
@@ -1291,15 +1369,18 @@ fn spawn_scanner(inner: Arc<Inner>) {
     });
 }
 
+#[cfg(feature = "transport")]
 /// How often devices not heard from are probed.
 const LIVENESS_PERIOD: Duration = Duration::from_secs(20);
 
+#[cfg(feature = "transport")]
 /// Drop devices that stop answering `GET /info`.
 fn spawn_liveness(inner: Arc<Inner>) -> std::io::Result<Worker> {
     // The wait is on `park`, which `Service::stop` has already stopped: nothing more to wake.
     Worker::spawn("rk-send-liveness", || {}, move || liveness_loop(&inner))
 }
 
+#[cfg(feature = "transport")]
 /// One timed wait per period, ended at once by a stop.
 fn liveness_loop(inner: &Arc<Inner>) {
     while !inner.park.wait(LIVENESS_PERIOD) {
@@ -1357,6 +1438,7 @@ fn liveness_loop(inner: &Arc<Inner>) {
     }
 }
 
+#[cfg(feature = "transport")]
 fn run_send(
     inner: Arc<Inner>,
     id: String,
@@ -1435,6 +1517,7 @@ fn run_send(
 
 // ---- resolved peers, host-fed or Bonjour ----------------------------------
 
+#[cfg(feature = "transport")]
 /// The TXT value for `key`, if present.
 fn txt_value(txt: &[(String, String)], key: &str) -> Option<String> {
     txt.iter()
@@ -1442,6 +1525,7 @@ fn txt_value(txt: &[(String, String)], key: &str) -> Option<String> {
         .map(|(_, v)| v.clone())
 }
 
+#[cfg(feature = "transport")]
 /// A resolved device as an announcement would describe it. An empty alias
 /// falls back to the start of the fingerprint.
 fn resolved_info(
@@ -1468,6 +1552,7 @@ fn resolved_info(
     }
 }
 
+#[cfg(feature = "transport")]
 /// This device's IPv4 addresses, for telling its own announcements apart. Empty
 /// where multicast discovery is not compiled in.
 #[cfg(all(feature = "multicast", not(target_os = "ios")))]
@@ -1475,11 +1560,13 @@ fn local_ipv4s() -> Vec<Ipv4Addr> {
     discovery::local_ipv4s()
 }
 
+#[cfg(feature = "transport")]
 #[cfg(not(all(feature = "multicast", not(target_os = "ios"))))]
 fn local_ipv4s() -> Vec<Ipv4Addr> {
     Vec::new()
 }
 
+#[cfg(feature = "transport")]
 impl Inner {
     /// Record a device a resolver found, with its `px` flag. Returns whether it
     /// was taken (not this device itself).
@@ -1522,6 +1609,7 @@ impl Inner {
     }
 }
 
+#[cfg(feature = "transport")]
 #[cfg(all(feature = "bonjour", target_os = "macos"))]
 impl Inner {
     fn bonjour_found(&self, found: bonjour::Found) {
@@ -1547,6 +1635,7 @@ impl Inner {
     }
 }
 
+#[cfg(feature = "transport")]
 #[cfg(all(feature = "bonjour", target_os = "macos"))]
 fn start_bonjour(
     inner: &Arc<Inner>,

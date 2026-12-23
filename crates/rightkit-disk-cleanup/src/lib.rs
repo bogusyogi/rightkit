@@ -17,6 +17,7 @@ pub mod duplicates;
 #[cfg(windows)]
 pub mod eject_windows;
 pub mod excluded_scan;
+pub mod find_answer;
 pub mod folder_growth;
 pub mod folder_index;
 pub mod history;
@@ -28,6 +29,7 @@ pub mod platform;
 pub mod refresh_schedule;
 pub mod rules;
 pub mod scan;
+pub mod scan_summary;
 pub mod snapshot;
 pub mod storage_browser;
 pub mod storage_index;
