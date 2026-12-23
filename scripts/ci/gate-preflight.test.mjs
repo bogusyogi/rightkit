@@ -133,3 +133,14 @@ test("a shared-input range stops a CI dispatch, not a build that named its works
   assert.equal(ciOnlyRefusal(["ax"], new Error("expected plan for windows, got macos")), false, "any other planning failure stops every build");
   assert.equal(ciOnlyRefusal(["ax"], Object.assign(new Error("x"), { stderr: "secret found in crates/a/src/lib.rs" })), false);
 });
+
+test("the folders a build named are scanned for secrets even when no CI plan is made", async (t) => {
+  const { scanFolders } = await import("./gate-preflight.mjs");
+  const dir = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), "named-scan-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  fs.mkdirSync(path.join(dir, "ax", "internal"), { recursive: true });
+  fs.writeFileSync(path.join(dir, "ax", "internal", "clean.go"), "package internal\n");
+  assert.equal(await scanFolders(dir, ["ax"]), 1);
+  fs.writeFileSync(path.join(dir, "ax", "internal", "signing.pem"), "not a real key\n");
+  await assert.rejects(scanFolders(dir, ["ax"]), /secret scan refused ax\/internal\/signing\.pem/);
+});

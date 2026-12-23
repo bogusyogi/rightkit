@@ -69,7 +69,11 @@ export async function planCommitted(dir, parent) {
   }
   const { crates, packages: dirs } = planHygiene(selections);
   const targets = scanTargets(crates, dirs);
-  // A finding the hygiene scan admits by its fixture record is admitted here too; an invalid records file is refused.
+  return { ...counts, scanned: await scanFolders(dir, targets) };
+}
+
+/** The secret scan over the given folders; returns how many it read. A finding the hygiene scan admits by its fixture record is admitted here too; an invalid records file is refused. */
+export async function scanFolders(dir, targets) {
   const { records = new Map(), problems: invalid = [] } = readSecretScanRecords(dir);
   const problems = [...invalid];
   for (const target of targets) {
@@ -77,7 +81,7 @@ export async function planCommitted(dir, parent) {
     problems.push(...violations.map((file) => `${target}/${file}`));
   }
   if (problems.length) throw new Error(`secret scan refused ${problems.join(", ")}`);
-  return { ...counts, scanned: targets.length };
+  return targets.length;
 }
 
 // Gate 0.6.13 runs in the checkout itself. An older Gate runs in a copy that has no installed packages and reads the source
@@ -148,6 +152,8 @@ async function managed() {
   } catch (error) {
     if (!ciOnlyRefusal(folders, error)) throw error;
     console.log(`preflight: no CI plan for this range (a build that names its workspaces dispatches none, OD-31): ${planRefusal(error)}`);
+    // The plan chose what the secret scan reads; without one, the folders the build named are still read.
+    console.log(`preflight: ${await scanFolders(root, folders.filter((folder) => fs.existsSync(path.join(root, folder))))} named directories scanned`);
   }
   return code;
 }
