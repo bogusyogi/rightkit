@@ -492,6 +492,8 @@ pub fn save_and_prune(
         let old = mine.remove(0);
         let _ = std::fs::remove_file(dir.join(format!("{}.json", old.id)));
     }
+    // `history` stops at its read budget, so the older files it left out are removed here.
+    let _ = crate::store::prune(dir, crate::store::MAX_SNAPSHOTS);
     Ok(())
 }
 

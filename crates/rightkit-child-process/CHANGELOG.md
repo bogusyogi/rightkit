@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.5.19
+
+- macOS thread samples carry `cpu_seconds`; the kernel already returned it (Prana issue #444). Not compiled.
+
 ## 0.5.18
 
 - bundled helper: the Windows no-visible-window change from 2a85de778. 0.5.17 on crates.io keeps the earlier files (preflight G34).
