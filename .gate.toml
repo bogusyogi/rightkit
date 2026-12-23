@@ -121,6 +121,12 @@ cmd = "node --test ownership-approval/adapters/package-manifest.test.mjs ownersh
 reads = ["ownership-approval", "packages/release"]
 
 [[check]]
+id = "infrastructure-contracts"
+kind = "node"
+cmd = "node --test infrastructure/branded-installs/bootstrap-contract.test.mjs infrastructure/branded-installs/repin.test.mjs infrastructure/branded-installs/worker.test.mjs infrastructure/release-preflight/preflight.test.mjs"
+reads = ["infrastructure"]
+
+[[check]]
 id = "mesh-ffi-header"
 kind = "node"
 cmd = "node scripts/mesh-ffi-header.mjs"
@@ -693,7 +699,7 @@ kind = "node"
 extra_reads = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"]
 setup = [{ cmd = "pnpm install --frozen-lockfile --ignore-scripts --offline", reads = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"] }]
 build = ["pnpm run build"]
-tests = ["pnpm run typecheck", "pnpm run test", "pnpm exec tsc -p tsconfig.test.json && node --test dist-test/*.test.js"]
+tests = ["pnpm run typecheck", "pnpm run test"]
 package = [
   { systems = ["windows"], cmd = "pnpm pack --out \"%GATE_TARGET_DIR%\\rightkit-license.tgz\"", outputs = ["rightkit-license.tgz"] },
   { systems = ["macos", "linux"], cmd = "pnpm pack --out \"$GATE_TARGET_DIR/rightkit-license.tgz\"", outputs = ["rightkit-license.tgz"] },
@@ -717,7 +723,7 @@ kind = "node"
 extra_reads = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"]
 setup = [{ cmd = "pnpm install --frozen-lockfile --ignore-scripts --offline", reads = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"] }]
 build = ["pnpm run build"]
-tests = ["pnpm run typecheck", "pnpm run test", "pnpm exec tsc -p tsconfig.test.json && node --test dist-test/*.test.js"]
+tests = ["pnpm run typecheck", "pnpm run test"]
 package = [
   { systems = ["windows"], cmd = "pnpm pack --out \"%GATE_TARGET_DIR%\\rightkit-logs.tgz\"", outputs = ["rightkit-logs.tgz"] },
   { systems = ["macos", "linux"], cmd = "pnpm pack --out \"$GATE_TARGET_DIR/rightkit-logs.tgz\"", outputs = ["rightkit-logs.tgz"] },
@@ -824,7 +830,7 @@ kind = "node"
 extra_reads = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"]
 setup = [{ cmd = "pnpm install --frozen-lockfile --ignore-scripts --offline", reads = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"] }]
 build = ["pnpm run build"]
-tests = ["pnpm run typecheck"]
+tests = ["pnpm run typecheck", "pnpm run test"]
 package = [
   { systems = ["windows"], cmd = "pnpm pack --out \"%GATE_TARGET_DIR%\\rightkit-outdated.tgz\"", outputs = ["rightkit-outdated.tgz"] },
   { systems = ["macos", "linux"], cmd = "pnpm pack --out \"$GATE_TARGET_DIR/rightkit-outdated.tgz\"", outputs = ["rightkit-outdated.tgz"] },
@@ -1046,7 +1052,7 @@ dir = "packages/sync-worker"
 kind = "node"
 extra_reads = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"]
 setup = [{ cmd = "pnpm install --frozen-lockfile --ignore-scripts --offline", reads = ["packages/sync-worker/package.json", "packages/sync-worker/pnpm-lock.yaml", "packages/sync-worker/pnpm-workspace.yaml"] }]
-tests = ["pnpm run typecheck", "pnpm run test:selfhost"]
+tests = ["pnpm run typecheck", "pnpm run test", "pnpm run test:selfhost"]
 
 [workspace.release-package]
 dir = "packages/release"

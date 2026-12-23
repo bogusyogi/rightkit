@@ -1347,24 +1347,29 @@ pub(crate) fn deliver_page(
     mut attach: impl FnMut(&mut Value) -> Result<(), BlueprintError>,
 ) -> Result<(), BlueprintError> {
     let full = std::mem::take(result);
+    let ceiling = Limits::from(paging_request, context)
+        .bytes
+        .saturating_sub(envelope_wrapper_bytes(paging_request));
     let mut carried = 0usize;
     for attempt in 1..=PAGE_ATTEMPTS {
         let mut page = full.clone();
         page_envelope(&mut page, paging_request, context, generation_id, carried)?;
+        let cut = serialized_len(&page);
         attach(&mut page)?;
         let excess = cut_receipts(&mut page, request, context);
         *result = page;
         if excess == 0 {
             break;
         }
-        // The last attempt asks for the shortest page there is.
+        // The next page must be `excess` shorter than this one was, not than the room it was given:
+        // a page rarely fills its room. The last attempt asks for the shortest page there is.
         carried = if attempt + 1 == PAGE_ATTEMPTS {
             usize::MAX
         } else {
-            carried.saturating_add(excess)
+            ceiling.saturating_sub(cut.saturating_sub(excess))
         };
     }
-    fit_any_result(result, request, context);
+    fit_shortest_page(result, request, context);
     Ok(())
 }
 
@@ -1394,7 +1399,7 @@ pub(crate) fn deliver_cursor_page(
         page_request = shorter;
         *result = produce(&page_request)?;
     }
-    fit_any_result(result, request, context);
+    fit_shortest_page(result, request, context);
     Ok(())
 }
 
@@ -1427,6 +1432,20 @@ fn cut_receipts(result: &mut Value, request: &BlueprintRequest, context: &Reques
         fit_to_byte_ceiling(result, budget.saturating_sub(TIMING_RECEIPT_BYTES), request);
     }
     over(&*result)
+}
+
+/// The last resort for a page that cannot get shorter: what is not paged loses its last entries too.
+fn fit_shortest_page(result: &mut Value, request: &BlueprintRequest, context: &RequestContext) {
+    fit_any_result(result, request, context);
+    if !cursor_lists(request).is_empty() && cut_receipts(result, request, context) > 0 {
+        let budget = Limits::from(request, context).bytes;
+        cut_collections(
+            result,
+            budget.saturating_sub(TIMING_RECEIPT_BYTES),
+            request,
+            1,
+        );
+    }
 }
 
 /// The request for a page about `excess` bytes shorter than `result`; `None` once it holds one item.
@@ -1533,7 +1552,7 @@ impl PageFrame<'_> {
 
 /// One page of a frontier answer. The lists the cursor has already delivered are dropped and the
 /// page takes the longest prefix of the rest that fits the request's byte bound less `carried`
-/// bytes, always at least one item of every list that has one. An answer with more to give comes
+/// bytes, always at least one item. An answer with more to give comes
 /// back `truncated: true` with a `nextCursor`; the last page has no cursor. The cursor is bound to
 /// the generation, the operation and the seed, so it can never resume a different answer; an answer
 /// that is not oversized is returned whole and untouched.
@@ -1605,7 +1624,7 @@ fn page_envelope(
     }
     // What is repeated on every page is cut only if the shortest page does not fit, and while
     // there is more to page it leaves half of the page to the paged items.
-    let floor: Vec<usize> = all.iter().map(|&len| len.min(1)).collect();
+    let mut floor: Vec<usize> = all.iter().map(|&len| len.min(1)).collect();
     let mut base = result.clone();
     let shortest = serialized_len(&frame.assemble(&base, &floor));
     let repeated = shortest.saturating_sub(serialized_len(&base));
@@ -1620,6 +1639,20 @@ fn page_envelope(
         fit_envelope_bytes(&mut base, fixed, request);
     }
     let mut page = frame.assemble(&base, &floor);
+    // Rather than refuse a page, drop the last entries of what every page repeats.
+    let most = room.max(half);
+    if serialized_len(&page) > most {
+        let fixed = most.saturating_sub(repeated) + envelope_wrapper_bytes(request);
+        cut_collections(&mut base, fixed, request, 1);
+        page = frame.assemble(&base, &floor);
+    }
+    // One item in all still moves the cursor on.
+    if serialized_len(&page) > most {
+        if let Some(first) = floor.iter().position(|&count| count > 0) {
+            floor[first + 1..].fill(0);
+            page = frame.assemble(&base, &floor);
+        }
+    }
     if serialized_len(&page) > ceiling {
         // One item of each list is already too much: cut inside the items, or refuse.
         fit_envelope_bytes(&mut page, budget, request);
@@ -1635,7 +1668,8 @@ fn page_envelope(
     let mut counts = floor.clone();
     let mut used: Vec<usize> = sizes
         .iter()
-        .map(|list| list.first().copied().unwrap_or(0))
+        .zip(&floor)
+        .map(|(list, &count)| list.iter().take(count).sum())
         .collect();
     let mut total: usize = used.iter().sum();
     let mut order = Vec::new();
@@ -1732,6 +1766,47 @@ const PRESENTATIONAL_SECTIONS: [&str; 6] = [
 ];
 
 fn fit_envelope_bytes(result: &mut Value, budget: usize, request: &BlueprintRequest) {
+    cut_collections(result, budget, request, 2);
+}
+
+/// Reduce every evidence entry outside the paged lists to the file and hash it cites, so the
+/// answer-time check still re-hashes that file. Returns how many entries got shorter.
+fn shorten_evidence(result: &mut Value, protected: &[&str]) -> usize {
+    let Value::Object(top) = result else {
+        return 0;
+    };
+    let mut stack: Vec<&mut Value> = top
+        .iter_mut()
+        .filter(|(key, _)| *key != "omissions" && !protected.contains(&key.as_str()))
+        .map(|(_, value)| value)
+        .collect();
+    let mut shortened = 0;
+    while let Some(node) = stack.pop() {
+        match node {
+            Value::Object(map) => {
+                for (key, child) in map.iter_mut() {
+                    match child {
+                        Value::Array(entries) if key == "evidence" => {
+                            for entry in entries.iter_mut().filter_map(Value::as_object_mut) {
+                                let before = entry.len();
+                                entry.retain(|name, _| name == "path" || name == "contentHash");
+                                shortened += usize::from(entry.len() < before);
+                            }
+                        }
+                        child => stack.push(child),
+                    }
+                }
+            }
+            Value::Array(list) => stack.extend(list.iter_mut()),
+            _ => {}
+        }
+    }
+    shortened
+}
+
+/// `fit_envelope_bytes` over the lists of at least `shortest` entries: 2 leaves every list one
+/// entry, 1 also empties lists. Evidence is never emptied, only shortened.
+fn cut_collections(result: &mut Value, budget: usize, request: &BlueprintRequest, shortest: usize) {
     if request.input.get("projection").and_then(Value::as_str) == Some("candidates") {
         if let Value::Object(object) = result {
             for section in PRESENTATIONAL_SECTIONS {
@@ -1760,6 +1835,7 @@ fn fit_envelope_bytes(result: &mut Value, budget: usize, request: &BlueprintRequ
         value: &Value,
         include_candidates: bool,
         protected: &[&str],
+        shortest: usize,
     ) -> Option<(Vec<String>, usize)> {
         let mut best: Option<(Vec<String>, usize)> = None;
         let mut stack: Vec<(Vec<String>, &Value)> = vec![(Vec::new(), value)];
@@ -1775,7 +1851,9 @@ fn fit_envelope_bytes(result: &mut Value, budget: usize, request: &BlueprintRequ
                     // whole candidates — inner evidence arrays are never
                     // gutted, so the candidate list is measured but not
                     // descended into.
-                    if !is_candidates {
+                    // Emptying lists stays out of the paged items.
+                    let paged = shortest < 2 && protected.contains(&path.as_str());
+                    if !is_candidates && !paged {
                         for (index, child) in list.iter().enumerate() {
                             let mut child_path = segments.clone();
                             child_path.push(index.to_string());
@@ -1788,8 +1866,11 @@ fn fit_envelope_bytes(result: &mut Value, budget: usize, request: &BlueprintRequ
                     // A lone candidate larger than the whole budget is dropped
                     // (recorded as a byte_ceiling omission) rather than
                     // failing the entire response as oversized.
+                    let evidence =
+                        shortest < 2 && segments.last().is_some_and(|name| name == "evidence");
                     if !protected.contains(&path.as_str())
-                        && (list.len() > 1 || (is_candidates && list.len() == 1))
+                        && !(evidence && list.len() == 1)
+                        && (list.len() >= shortest || (is_candidates && list.len() == 1))
                     {
                         let size = serde_json::to_vec(node).map(|b| b.len()).unwrap_or(0);
                         if size > best.as_ref().map_or(0, |(_, current)| *current) {
@@ -1833,12 +1914,32 @@ fn fit_envelope_bytes(result: &mut Value, budget: usize, request: &BlueprintRequ
             return;
         }
         let protected = cursor_lists(request);
-        let Some((segments, _)) = largest_collection(result, false, protected)
-            .or_else(|| largest_collection(result, true, protected))
+        let Some((segments, _)) = largest_collection(result, false, protected, shortest)
+            .or_else(|| largest_collection(result, true, protected, shortest))
         else {
-            return;
+            let shortened = if shortest < 2 {
+                shorten_evidence(result, protected)
+            } else {
+                0
+            };
+            if shortened == 0 {
+                return;
+            }
+            if let Some(omissions) = result["omissions"].as_array_mut() {
+                omissions.push(
+                    json!({"reason": "byte_ceiling", "field": "evidence", "count": shortened}),
+                );
+            }
+            continue;
         };
         let path = segments.join(".");
+        if path == "freshnessReceipt.staleSources.paths" {
+            // The answer's label counts the changed files after this cut.
+            let stale = &mut result["freshnessReceipt"]["staleSources"];
+            if stale.get("pathsCount").is_none() {
+                stale["pathsCount"] = json!(stale["paths"].as_array().map_or(0, Vec::len));
+            }
+        }
         let Some(node) = collection_at(result, &segments) else {
             return;
         };

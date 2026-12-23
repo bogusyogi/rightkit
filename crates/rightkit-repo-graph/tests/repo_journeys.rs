@@ -4,8 +4,8 @@
 //! the SQLite store the same way an independent consumer would.
 use rightkit_repo_graph::cli;
 use rightkit_repo_graph::{
-    model::Operation, native_blueprint_operation, BlueprintApi, BlueprintOperation,
-    BlueprintRequest, Bounds, CancellationToken,
+    model::Operation, native_blueprint_operation, BlueprintApi, BlueprintRequest, Bounds,
+    CancellationToken,
 };
 use serde_json::{json, Value};
 use std::collections::BTreeMap;

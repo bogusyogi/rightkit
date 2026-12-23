@@ -188,4 +188,8 @@ public object MeshDevice {
     public fun displayName(context: Context): String =
         Settings.Global.getString(context.contentResolver, Settings.Global.DEVICE_NAME)
             ?.takeIf { it.isNotBlank() } ?: Build.MODEL
+
+    /** The installed version name of the host app; empty when it cannot be read. */
+    public fun appVersion(context: Context): String =
+        runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull() ?: ""
 }

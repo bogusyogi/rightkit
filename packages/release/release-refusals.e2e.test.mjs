@@ -86,7 +86,7 @@ test("iOS upload: a wrong group list or distribution is refused before Apple", (
 test("iOS upload --apply with no key in the Keychain is refused before Apple", { skip: process.platform !== "darwin" && "not run: the login Keychain exists only on macOS" }, (t) => {
   const absent = `rk-journey-absent-${randomBytes(8).toString("hex")}`;
   const cwd = repository(t, uploadApp({ ...DISTRIBUTION, credentials: { keyService: `${absent}.key`, keyIdService: `${absent}.id`, issuerService: `${absent}.issuer` } }));
-  refused(node(UPLOAD, [...EXISTING, "--apply"], { cwd, env: { DEMO_SECRET: SECRET } }), 1, /IOS_ASC_CREDENTIAL_MISSING|IOS_GUI_SESSION_/, "no key");
+  refused(node(UPLOAD, [...EXISTING, "--apply"], { cwd, env: { DEMO_SECRET: SECRET } }), 1, /is not in the login Keychain \(service rk-journey-absent-|GUI signing session|GUI \(Aqua\) session/, "no key");
 });
 
 test("the real CLI refuses an existing-build upload with no stored gate result, and every variant that names a release or another platform", (t) => {

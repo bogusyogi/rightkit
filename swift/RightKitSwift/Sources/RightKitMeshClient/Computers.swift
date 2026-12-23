@@ -303,7 +303,7 @@ public final class ComputerFeed {
                 if Task.isCancelled { return }
                 let turns = try? await client.messages(peer: peer, chat: id, limit: 1)
                 if let text = turns?.last?.text {
-                    let line = Self.firstLine(text)
+                    let line = Self.firstLine(of: text)
                     if !line.isEmpty { self?.lastLines[id] = line }
                 }
             }
@@ -311,7 +311,7 @@ public final class ComputerFeed {
     }
 
     /// The first line that says anything, with its runs of space closed up.
-    private static func firstLine(_ text: String) -> String {
+    public nonisolated static func firstLine(of text: String) -> String {
         let line = text.split(whereSeparator: \.isNewline)
             .map { $0.trimmingCharacters(in: .whitespaces) }
             .first { !$0.isEmpty } ?? ""
