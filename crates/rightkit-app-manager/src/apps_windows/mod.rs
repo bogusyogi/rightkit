@@ -79,6 +79,37 @@ pub struct Installed {
     pub run_folder: Option<String>,
 }
 
+/// The one app meant by `target`: its path, else its name, else part of its name (three
+/// letters or more).
+pub fn find_installed<'a>(
+    installed: &'a [Installed],
+    target: &str,
+) -> Result<&'a Installed, String> {
+    let pick = |matches: Vec<&'a Installed>| match matches.as_slice() {
+        [one] => Some(Ok(*one)),
+        [] => None,
+        many => Some(Err(format!(
+            "ambiguous name {target}; pass one of these paths: {}",
+            many.iter()
+                .map(|a| a.entry.path.as_str())
+                .collect::<Vec<_>>()
+                .join(", ")
+        ))),
+    };
+    let lower = target.to_lowercase();
+    let tests: [&dyn Fn(&Installed) -> bool; 3] = [
+        &|a| a.entry.path.eq_ignore_ascii_case(target),
+        &|a| a.entry.name.eq_ignore_ascii_case(target),
+        &|a| lower.len() >= 3 && a.entry.name.to_lowercase().contains(&lower),
+    ];
+    for test in tests {
+        if let Some(result) = pick(installed.iter().filter(|a| test(a)).collect()) {
+            return result;
+        }
+    }
+    Err(format!("no installed app has the path or name {target}"))
+}
+
 /// One Uninstall key that has a `DisplayName`, as read from the registry.
 pub struct RawUninstall {
     /// Where it was read: "HKLM", "HKLM32" or "HKCU".

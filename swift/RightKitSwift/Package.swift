@@ -208,7 +208,9 @@ let package = Package(
         .target(name: "RightKitEngineClient"),
         .target(name: "RightKitEngine", dependencies: ["CRightKitEngine", "RightKitEngineClient"]),
         .target(name: "RightKitHub", dependencies: ["RightKitEngineClient"]),
-        .target(name: "RightKitAgentSessions", dependencies: ["RightKitSystem", "RightKitWatch"]),
+        // Swift 5 mode: the monitors hand transcript readers and store caches to their own read queues.
+        .target(name: "RightKitAgentSessions", dependencies: ["RightKitSystem", "RightKitWatch", "RightKitDB"], swiftSettings: [.swiftLanguageMode(.v5)]),
+        .testTarget(name: "RightKitAgentSessionsTests", dependencies: ["RightKitAgentSessions"], swiftSettings: [.swiftLanguageMode(.v5)]),
         .target(name: "RightKitLauncher"),
         .target(name: "RightKitHubQA", dependencies: ["RightKitHub"]),
         .testTarget(name: "RightKitEngineClientTests", dependencies: ["RightKitEngineClient"]),

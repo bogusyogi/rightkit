@@ -49,6 +49,42 @@ impl Exhaustion {
     }
 }
 
+/// A restart the record says is pending.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Pause {
+    /// The crash latch holds, as opposed to the short pause after one exhausted budget.
+    pub latched: bool,
+    /// Whole seconds until the next restart, rounded up.
+    pub retry_in_s: u64,
+}
+
+/// The pause the record at `path` reports now: `None` when nothing is pending, the record is
+/// another version, or the supervisor that wrote it is gone.
+pub fn read_pause(path: &Path) -> Option<Pause> {
+    let text = std::fs::read_to_string(path).ok()?;
+    let saved: serde_json::Value = serde_json::from_str(&text).ok()?;
+    let supervisor = u32::try_from(saved["pid"].as_u64()?).ok()?;
+    if saved["version"].as_u64() != Some(FILE_VERSION) || !crate::pid_alive(supervisor) {
+        return None;
+    }
+    let now_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()
+        .and_then(|d| u64::try_from(d.as_millis()).ok())?;
+    let latched_until = saved["latchedUntilMs"]
+        .as_u64()
+        .filter(|until| *until > now_ms);
+    let until = latched_until.or_else(|| {
+        let last = saved["exhaustedMs"].as_array()?.last()?.as_u64()?;
+        let pause = u64::try_from(EXHAUST_PAUSE.as_millis()).ok()?;
+        Some(last.saturating_add(pause)).filter(|until| *until > now_ms)
+    })?;
+    Some(Pause {
+        latched: latched_until.is_some(),
+        retry_in_s: (until - now_ms).div_ceil(1000),
+    })
+}
+
 /// The exhausted restart budgets of this supervisor process.
 #[derive(Debug, Default)]
 pub struct CrashLatch {
@@ -140,5 +176,24 @@ mod tests {
         latch.record_exhaustion(5);
         assert!(latch.clear());
         assert!(latch.exhaustions().is_empty());
+    }
+
+    #[test]
+    fn a_reader_sees_the_latch_its_live_supervisor_wrote_and_nothing_from_another_version() {
+        let path = std::env::temp_dir().join(format!("rk-latch-{}.json", std::process::id()));
+        let mut latch = CrashLatch::new();
+        let now = u64::try_from(
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_millis(),
+        )
+        .unwrap();
+        latch.record_exhaustion(now);
+        latch.write(&path, Some(now + COOLDOWN_MS)).unwrap();
+        assert!(read_pause(&path).is_some_and(|p| p.latched && p.retry_in_s > 0));
+        std::fs::write(&path, r#"{"version":1}"#).unwrap();
+        assert_eq!(read_pause(&path), None);
+        std::fs::remove_file(&path).unwrap();
     }
 }

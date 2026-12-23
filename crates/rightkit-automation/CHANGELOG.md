@@ -2,6 +2,7 @@
 
 ## 0.7.15
 
+- Windows `win::shown_chat`: `TypingRequest`, `TypingOutcome` and `type_request`, moved from a host. Not compiled.
 
 - Windows `win::spot_target`: the frontmost window of a named app and its focused control. Moved from Pulse's `windows/src/spot_takeover.rs`. Not compiled.
 - Windows `win::console_tab::focus`: bring forward the console window or terminal tab that runs a process. Moved from Pulse's `windows/src/terminal_focus.rs`. Not compiled.

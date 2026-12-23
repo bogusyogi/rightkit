@@ -1,6 +1,8 @@
 # Changelog
 
 ## 0.9.10
+- Additive, moved from a host. `crash_latch::{Pause, read_pause}`: the pending restart a reader of the record shows. Not compiled or run.
+- Additive, moved from a host. `resident_supervisor::ResidentSupervisor`: the desktop host's supervision of one resident engine (start as an owned child, adopt the claim holder, restart, crash pause, stop). The host implements `ResidentHost` and passes `ResidentConfig` (timings and file names). Not compiled or run.
 - Additive, moved from a host. `thread_window::thread_window`: the rates and busiest threads between two thread snapshots. Not compiled or run.
 - Additive, moved from a host. `instance_mutex` (Windows): `InstanceLock::acquire` takes a named owner-only mutex and refuses an existing one that others can write; `UserSecurity` and `verify_restricted_handle` are the check. The host builds the mutex name from the user SID and receives handle-close failures through `Report`. Not compiled or run.
 - Additive, moved from a host. `tool_copies`: `parse_version`, `shared_copies` and `choose_copy` pick which installed copy of a tool to run. Not compiled or run.

@@ -2,6 +2,7 @@
 
 ## 0.1.0 (unpublished)
 
+- `report` (values that may be missing, from a JSON report), `health` (fresh state files), `out` (stdout that ends quietly on a closed pipe) and `stamp` (the build stamp), taken over from the app. Not compiled here.
 - New crate: `text`, with terminal-safe escaping and binary byte counts. Not compiled here.
 - `capture` (a command run with a bounded view and a kept full output), `devices` (picking a nearby device) and decimal byte counts.
 - `args` (typed durations) and `text::age_text`.

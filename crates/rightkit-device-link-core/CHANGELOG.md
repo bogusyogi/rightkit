@@ -2,6 +2,7 @@
 
 ## 0.1.6
 
+- `phone_service` (`Phone`, `PhoneHost`, `PhoneNames`), `phone_admin` (`Elevator`, `SudoElevator`, the privileged-request queue) and, on Windows, `admin_win` (`WindowsService`, `WinElevator`): the service paired phones call, taken over from the app. Chats, settings, browser and screen tools and every name come from the host. Written, not compiled.
 - `relay_admit`: `EnrolSlot`, `slot_for`, `bind_guest`, `register`, `prune_admitted` and `admit_entries`, the deciding computer's rules for guest registrations and the admit list, taken over from the app. Who may register, the lock and the storage stay with the host. Written, not compiled.
 - Additive. `phone_attachment::HeldAttachment`: the JPEG held beside a pending approval, checked against the operation's size and sha256 and read in chunks. Not compiled here.
 - Additive. `linux_install`: parses a Linux release digest manifest and writes the guest install command; the host passes the bundle file names and the heredoc marker. Not compiled here.

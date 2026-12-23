@@ -1860,6 +1860,8 @@
         "./components/PersistentTerminal",
         "./components/TerminalPane",
         "./components/terminalSlot",
+        "./hooks/useTerminalOverlay",
+        "./hooks/useTerminalPaneLayout",
         "./package.json"
       ],
       "closure": {
@@ -1874,7 +1876,7 @@
       },
       "files": {
         "ci/consumers/npm/terminal-ui/README.md": "4ef817c49a481fe0dfe2be0e7d30184f48a2fded5769b9a277f5a0123a47e2dd",
-        "ci/consumers/npm/terminal-ui/consumer.mjs": "d60563d7f673931aa8e049d04d642f0147f80ad33a0d4213e918f9b16abeb865",
+        "ci/consumers/npm/terminal-ui/consumer.mjs": "5e382fa570457dcbce79398abb6eca2162b5a7b98b2832909e8a5e9d8f30af84",
         "ci/consumers/npm/terminal-ui/package.json": "b930c3ef463849b145f1845fbe23dae19d242b3f8cc0e4d04a3a5e006da96d05",
         "ci/consumers/npm/terminal-ui/provenance.mjs": "914e28c39f87c94fb8cc8fbcaf4d975791ec968efa065ac221621f5d2427516d",
         "scripts/ci/npm-recipe-consumer.mjs": "a0e235cbb1540000a57f1af3b603e5f81c6c14322ad481bf189c497d8358e98f"
@@ -2356,7 +2358,7 @@
       "pkId": "PK04",
       "id": "ci/consumers/rightkit-app-settings/src/main.rs",
       "files": {
-        "Cargo.toml": "30ab1b31ce634fd4751da1b40dac1e7896f9ba4c3e5e29d7fa419018b4816a22",
+        "Cargo.toml": "2fb46f0b16ee08c107196b846f93ed6627ec2736b267a7ced55cbbdd89470ed5",
         "README.md": "ed9469dc9b44d7ad84fac2d146116e9013f3a9b0721ee72d0dc7729357e9d26e",
         "src/main.rs": "0664545c7512a8a68896ec174a7f498b082deb86f849afb0bcd8acd5d82350dd"
       }
