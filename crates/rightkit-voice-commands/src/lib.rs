@@ -21,3 +21,6 @@ pub mod external_url;
 
 pub use command::CommandAction;
 pub use external_url::is_allowed_external_url;
+
+#[cfg(test)]
+mod app_restored_tests;

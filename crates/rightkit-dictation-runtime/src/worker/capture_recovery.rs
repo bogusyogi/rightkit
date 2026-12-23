@@ -650,3 +650,9 @@ pub(crate) fn windows_capture_lifecycle_payload(
 pub(crate) fn emit_windows_capture_lifecycle(payload: serde_json::Value) {
     emit_command_probe(payload);
 }
+
+#[cfg(test)]
+mod capture_recovery_tests;
+
+#[cfg(test)]
+mod windows_audio_lifecycle_tests;

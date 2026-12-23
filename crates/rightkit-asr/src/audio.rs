@@ -510,4 +510,19 @@ mod tests {
             .unwrap_err();
         assert!(matches!(err, WavLoadError::Io(_)), "{err:?}");
     }
+
+    #[test]
+    fn stft_output_shape_is_correct() {
+        let n_fft = 512;
+        let hop_length = 160;
+        let win_length = 400;
+        let audio = vec![0.0f32; 16000]; // 1 second of silence
+
+        let spec = stft(&audio, n_fft, hop_length, win_length).unwrap();
+
+        let freq_bins = n_fft / 2 + 1;
+        assert_eq!(spec.shape()[0], freq_bins);
+        // num_frames = (audio_len + n_fft - n_fft) / hop_length + 1 = 16000 / 160 + 1 = 101
+        assert!(spec.shape()[1] > 0);
+    }
 }

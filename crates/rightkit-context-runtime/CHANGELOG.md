@@ -2,6 +2,7 @@
 
 ## 0.2.0 (unpublished)
 
+- Fixed: git reads run with `GIT_OPTIONAL_LOCKS=0`, so one killed at its deadline no longer leaves an empty `.git/index.lock` in the user's repository.
 - **Breaking:** requires `rightkit-context-federation` 0.3 and `rightkit-memory-store` 0.3, and `rightkit-repo-graph` 0.5 is in the public API.
 - Every program that opens the graph folder moves to `rightkit-repo-graph` 0.5.0 in the same release; each stored graph is rebuilt once.
 - The orphaned profile registry refusal is a host rule: `authorization::RegistryRules` and `install_registry_rules`. The default refuses, as before.

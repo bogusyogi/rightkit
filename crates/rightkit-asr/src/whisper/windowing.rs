@@ -267,6 +267,9 @@ mod tests {
     struct Fake {
         lens: Vec<usize>,
         first_windows: Vec<bool>,
+        has_deadline: Vec<bool>,
+        /// Sleep inside each window, so a wall-clock deadline passes.
+        sleep: Option<Duration>,
         cancel_in_window: Option<(usize, CancelToken)>,
         deadline_in_window: Option<usize>,
         progress_points: Vec<f32>,
@@ -276,6 +279,10 @@ mod tests {
         fn decode_window(&mut self, s: &[f32], req: &WindowRequest<'_>) -> Result<WindowOutput> {
             self.lens.push(s.len());
             self.first_windows.push(req.first_window);
+            self.has_deadline.push(req.deadline.is_some());
+            if let Some(d) = self.sleep {
+                std::thread::sleep(d);
+            }
             let n = self.lens.len();
             if let Some(f) = req.progress {
                 for p in &self.progress_points {
@@ -593,5 +600,89 @@ mod tests {
         assert_eq!(estimate_windows(1), 1);
         assert_eq!(estimate_windows(WHISPER_WINDOW_SAMPLES), 1);
         assert_eq!(estimate_windows(WHISPER_WINDOW_SAMPLES + 1), 2);
+    }
+
+    #[test]
+    fn whole_recording_deadline_stops_between_windows_and_keeps_partial() {
+        // Each fake window takes ~600 ms; the whole-recording bound is 500 ms from
+        // now, so the check before window 2 fires.
+        let audio = tone(70);
+        let ctl = RunControl {
+            total_deadline: Some(Instant::now() + Duration::from_millis(500)),
+            ..none()
+        };
+        let mut m = Fake {
+            sleep: Some(Duration::from_millis(600)),
+            ..Fake::default()
+        };
+        let (reason, partial, done, _) = expect_interrupted(run(&mut m, &audio, &ctl));
+        assert_eq!(reason, InterruptReason::DeadlineExceeded);
+        assert_eq!(m.lens.len(), 1);
+        assert_eq!(done, 1);
+        assert_eq!(partial.segments.len(), 1);
+    }
+
+    #[test]
+    fn decoder_receives_the_earlier_of_window_and_total_deadline() {
+        let audio = vec![0.1f32; 16_000];
+        let mut m = Fake::default();
+        let far = Instant::now() + Duration::from_secs(3_600);
+        let ctl = RunControl {
+            total_deadline: Some(far),
+            window_deadline: Some(Duration::from_secs(10)),
+            ..none()
+        };
+        run(&mut m, &audio, &ctl).unwrap();
+        assert!(m.has_deadline[0]);
+        let mut m = Fake::default();
+        run(&mut m, &audio, &none()).unwrap();
+        assert!(
+            !m.has_deadline[0],
+            "no bound anywhere means no deadline in the request"
+        );
+    }
+
+    #[test]
+    fn probe_is_updated_by_the_decode_loop_without_a_callback() {
+        let audio = tone(70);
+        let probe = ProgressProbe::new();
+        let ctl = RunControl {
+            probe: Some(&probe),
+            ..none()
+        };
+        let mut m = Fake {
+            progress_points: vec![0.25, 0.75],
+            ..Fake::default()
+        };
+        run(&mut m, &audio, &ctl).unwrap();
+        assert_eq!(probe.completed_windows(), 3);
+        assert_eq!(probe.total_windows(), 3);
+        assert_eq!(probe.samples_completed(), audio.len());
+        assert_eq!(probe.samples_total(), audio.len());
+        assert_eq!(probe.fraction(), 1.0);
+    }
+
+    #[test]
+    fn progress_is_not_requested_from_the_decoder_when_unused() {
+        struct Probe(bool);
+        impl WindowDecoder for Probe {
+            fn decode_window(
+                &mut self,
+                _: &[f32],
+                req: &WindowRequest<'_>,
+            ) -> Result<WindowOutput> {
+                self.0 = req.progress.is_some();
+                Ok(WindowOutput {
+                    language: "en".into(),
+                    ..Default::default()
+                })
+            }
+            fn detect_window(&mut self, _: &[f32]) -> Result<LanguageDetection> {
+                unreachable!()
+            }
+        }
+        let mut p = Probe(true);
+        transcribe_windowed(&mut p, &tone(1), None, DEFAULT, &none()).unwrap();
+        assert!(!p.0);
     }
 }

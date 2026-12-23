@@ -485,3 +485,7 @@ pub fn dictation_language() -> String {
         .filter(|v| !v.is_empty())
         .unwrap_or_else(|| "auto".to_string())
 }
+
+#[cfg(test)]
+#[path = "settings_tests.rs"]
+mod tests;

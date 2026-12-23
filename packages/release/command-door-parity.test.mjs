@@ -58,6 +58,19 @@ test("the live upload paths are refused, whatever the gate holds", () => {
   assert.equal(SCRIPT_TABLE["upload-release.mjs"], POLICY_TIERS.hostRefusedLiveUpload);
 });
 
+test("an existing iOS build is admitted on a stored passing class A, and never when a release or another platform is named", () => {
+  const pass = { ok: true, reply: { class_a: "pass", tests_status: "pass" } };
+  const build = ["upload", "--platform", "ios", "--marketing-version", "1.0.0", "--build-number", "7", "--apply"];
+  for (const argv of [build, [...build, "--internal-only"], [...build, "--make-internal-only"]]) {
+    assert.equal(commandAdmission(argv, { stored: pass }).tier, POLICY_TIERS.hostAdmitted, argv.join(" "));
+    assert.equal(commandAdmission(argv, { stored: pass }).allowed, true, argv.join(" "));
+    assert.equal(commandAdmission(argv, { stored: null }).allowed, false, argv.join(" "));
+  }
+  for (const argv of [[...build, "--release", "demo-0.1.0-deadbeef"], ["upload", "--platform", "mac", "--marketing-version", "1.0.0", "--build-number", "7"], ["upload", "--platform", "ios", "--build-number", "7"]]) {
+    assert.equal(commandAdmission(argv, { stored: pass }).allowed, false, argv.join(" "));
+  }
+});
+
 test("bare ship is refused and ship --no-upload on mac|win is admitted only on a stored passing class A", () => {
   const pass = { ok: true, reply: { class_a: "pass", tests_status: "pass" } };
   const fail = { ok: false, reply: { class_a: "fail", tests_status: "pass" }, problems: ["Class A is fail"] };

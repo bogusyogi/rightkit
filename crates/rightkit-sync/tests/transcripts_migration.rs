@@ -163,14 +163,14 @@ fn absent_ack_file_excludes_unscoped_deletions() {
 fn failed_ledger_write_retries_without_overwriting_saved_versions() {
     let mut files = Files::new();
     let original = files.acks(Some("account-A"));
-    let blocked = files.root.join("blocked-parent");
-    std::fs::write(&blocked, b"preserve").unwrap();
-    files.ledger = blocked.join("ledger.json");
+    // rightkit-fs refuses this name when the ledger is written, after the ledger lock was taken
+    // and the versions were saved.
+    files.ledger = files.root.join(".ledger.json.rktmp-1-1-1");
     assert!(files.migrate(Some("account-A")).is_err());
     assert!(!files.ledger.exists());
     let saved = std::fs::read(&files.versions).unwrap();
     assert_eq!(std::fs::read(&files.legacy.acks).unwrap(), original);
-    std::fs::remove_file(&blocked).unwrap();
+    files.ledger = files.root.join("ledger.json");
     assert_eq!(
         files
             .migrate(Some("account-A"))
@@ -352,4 +352,14 @@ fn unreadable_existing_versions_refuse_before_marker_and_retry_after_repair() {
     );
     assert_eq!(std::fs::read(preserved.join("preserved")).unwrap(), b"keep");
     assert!(files.ledger.is_file());
+}
+
+#[test]
+fn corrupt_legacy_tombstones_fail_loudly_instead_of_resurrecting_deletes() {
+    let files = Files::new();
+    files.acks(Some("account-A"));
+    std::fs::write(&files.legacy.tombstones, b"not json").unwrap();
+    assert!(files.migrate(Some("account-A")).is_err());
+    assert!(!files.ledger.exists());
+    assert!(Files::new().migrate(Some("account-A")).unwrap().is_none());
 }

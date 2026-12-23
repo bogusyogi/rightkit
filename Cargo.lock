@@ -11963,6 +11963,7 @@ name = "rightkit-dictation-models"
 version = "0.4.0"
 dependencies = [
  "dirs",
+ "flate2",
  "rightkit-child-process",
  "rightkit-dictation-core",
  "rightkit-dictation-telemetry",
@@ -12071,6 +12072,7 @@ dependencies = [
  "serde",
  "serde_json",
  "windows-sys 0.61.2",
+ "zip",
 ]
 
 [[package]]
@@ -13726,6 +13728,7 @@ dependencies = [
  "rightkit-repo-graph-grammars",
  "serde",
  "serde_json",
+ "tempfile",
  "thiserror 2.0.21",
  "tree-sitter",
  "tree-sitter-bash",

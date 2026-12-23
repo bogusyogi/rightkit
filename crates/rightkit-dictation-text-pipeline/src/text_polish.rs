@@ -276,3 +276,6 @@ fn l3_min_audio_secs() -> f32 {
 fn l3_min_words() -> usize {
     8
 }
+
+#[cfg(test)]
+mod bench;

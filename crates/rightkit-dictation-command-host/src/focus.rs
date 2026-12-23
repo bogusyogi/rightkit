@@ -721,3 +721,6 @@ fn empty_target() -> TargetSnapshot {
         exe_path: None,
     }
 }
+
+#[cfg(test)]
+mod tests;

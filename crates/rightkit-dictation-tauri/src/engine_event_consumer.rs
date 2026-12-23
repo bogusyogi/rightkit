@@ -35,3 +35,41 @@ where
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn failed_spawn_then_retry_delivers_engine_event() {
+        let (tx, receiver) = mpsc::channel();
+        tx.send("retry-session".to_string())
+            .expect("queue event before failed spawn");
+        let first = spawn_receiver_consumer(
+            receiver,
+            |_receiver| unreachable!("injected spawn failure must not run consumer"),
+            |_job| Err("injected spawn failure".to_string()),
+        )
+        .expect_err("injected spawn must fail");
+
+        let (delivered, done) = mpsc::channel();
+        spawn_receiver_consumer(
+            first.1,
+            move |receiver| {
+                if let Ok(event) = receiver.recv() {
+                    let _ = delivered.send(event);
+                }
+            },
+            |job| {
+                std::thread::Builder::new()
+                    .name("engine-event-consumer-test".to_string())
+                    .spawn(job)
+                    .map(|_| ())
+                    .map_err(|err| err.to_string())
+            },
+        )
+        .expect("retry spawn must succeed");
+
+        assert_eq!(done.recv().expect("event delivered"), "retry-session");
+    }
+}
