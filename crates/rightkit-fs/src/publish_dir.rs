@@ -714,7 +714,10 @@ impl RetainedPublish {
         let Some(previous) = self.previous else {
             return Ok(());
         };
-        let report = crate::tree::remove_tree(&previous, &crate::tree::RemoveOptions::new());
+        let report = crate::tree::remove_tree(
+            &previous,
+            &crate::tree::RemoveOptions::new().remove_read_only(true),
+        );
         match report {
             Ok(r) if r.retained == 0 => Ok(()),
             Ok(_) => Err(FsError::ReplacedButPostStepFailed {

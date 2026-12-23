@@ -620,19 +620,20 @@ fn process_tiktok_slideshow(
             crate::text().jobs.slideshow_downloads_failed,
         ));
     }
-    // #248: an images job saves the files and stops: no OCR. It must hold
-    // every image of the post, so a partial download fails the job.
+    // An images job must hold every image of the post, and no job may replace a folder saved
+    // earlier with an incomplete one.
+    let expected = show.images.len().min(MAX_SLIDES);
+    if slides.len() < expected && (wants_images(job) || slide_dir.exists()) {
+        return Err(ExtractionError::other(
+            crate::text()
+                .jobs
+                .slideshow_incomplete
+                .replace("{saved}", &slides.len().to_string())
+                .replace("{images}", &expected.to_string()),
+        ));
+    }
+    // #248: an images job saves the files and stops: no OCR.
     if wants_images(job) {
-        let expected = show.images.len().min(MAX_SLIDES);
-        if slides.len() < expected {
-            return Err(ExtractionError::other(
-                crate::text()
-                    .jobs
-                    .slideshow_incomplete
-                    .replace("{saved}", &slides.len().to_string())
-                    .replace("{images}", &expected.to_string()),
-            ));
-        }
         emit(
             sink,
             &job.id,

@@ -464,7 +464,10 @@ fn scrape_into(
                 });
             match saved {
                 Some(dest) => {
-                    let _ = std::fs::remove_file(&*slide);
+                    // A PNG original took the screenshot's own name.
+                    if dest != *slide {
+                        let _ = std::fs::remove_file(&*slide);
+                    }
                     *slide = dest;
                 }
                 None => {
