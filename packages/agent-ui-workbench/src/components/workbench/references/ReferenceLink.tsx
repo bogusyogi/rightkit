@@ -2,7 +2,7 @@ import { memo } from "react";
 
 import Icon from "@rightkit/agent-ui-core/components/Icon";
 import { openExternal } from "@rightkit/agent-ui-core/lib/secureStore";
-import type { IconName } from "@rightkit/agent-ui-core/components/Icon";
+import { isSafeLinkDestination, referenceIconName } from "./referencePresentation.js";
 import type { ReferenceObject } from "@rightkit/agent-ui-core/lib/types/references";
 
 // Renders an actionable inline reference link — used by `MarkdownText.tsx`
@@ -21,41 +21,6 @@ export interface ReferenceLinkProps {
   /** Optional action handler; when absent, external_link defaults to
    * `openExternal` via `secureStore`, while non-link kinds render inert. */
   onAction?: (id: string, action: "open" | "reveal" | "copy_path" | "preview") => void;
-}
-
-function isSafeLinkDestination(reference: ReferenceObject): boolean {
-  if (reference.kind !== "external_link" && reference.kind !== "repository") return true;
-  try {
-    const protocol = new URL(reference.destination).protocol;
-    return reference.kind === "repository"
-      ? protocol === "https:" || protocol === "http:"
-      : protocol === "https:" || protocol === "http:" || protocol === "mailto:";
-  } catch {
-    return false;
-  }
-}
-
-function iconForReference(reference: ReferenceObject): IconName {
-  switch (reference.kind) {
-    case "image":
-      return "image";
-    case "external_link":
-      return "link";
-    case "workspace_file":
-      return "file";
-    case "generated_document":
-      return "document";
-    case "artifact":
-      return "package";
-    case "change_set":
-      return "diff";
-    case "repository":
-      return "github";
-    case "skill":
-      return "skill";
-    default:
-      return "attachment";
-  }
 }
 
 function ReferenceLinkImpl({ reference, label, onAction }: ReferenceLinkProps) {
@@ -113,7 +78,7 @@ function ReferenceLinkImpl({ reference, label, onAction }: ReferenceLinkProps) {
           void openExternal(reference.destination);
         }}
       >
-        <Icon name={iconForReference(reference)} size={11} />
+        <Icon name={referenceIconName(reference.kind)} size={11} />
         {display}
       </a>
     );
@@ -151,7 +116,7 @@ function ReferenceLinkImpl({ reference, label, onAction }: ReferenceLinkProps) {
         onClick={() => onAction(reference.id, action)}
         className="inline-flex items-center gap-1 rounded-md border border-line bg-panel px-1.5 py-0.5 text-[0.92em] text-text-2 hover:bg-panel-2 hover:text-text"
       >
-        <Icon name={iconForReference(reference)} size={11} />
+        <Icon name={referenceIconName(reference.kind)} size={11} />
         {display}
       </button>
     );
@@ -166,7 +131,7 @@ function ReferenceLinkImpl({ reference, label, onAction }: ReferenceLinkProps) {
       className="inline-flex items-center gap-1 rounded-md border border-line bg-panel-2 px-1.5 py-0.5 font-mono text-[0.92em] text-text-3"
       title={reference.destination}
     >
-      <Icon name={iconForReference(reference)} size={11} />
+      <Icon name={referenceIconName(reference.kind)} size={11} />
       {display}
     </span>
   );

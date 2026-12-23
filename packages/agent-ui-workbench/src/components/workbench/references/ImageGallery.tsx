@@ -1,14 +1,13 @@
-import { memo, useCallback, useState } from "react";
+import { memo } from "react";
 
 import Icon from "@rightkit/agent-ui-core/components/Icon";
 import ImageZoomViewer from "./ImageZoomViewer.js";
+import { useImageGallery } from "./useImageGallery.js";
 import type { ReferenceObject } from "@rightkit/agent-ui-core/lib/types/references";
 
 // Image-gallery view of image references. Shows up to GALLERY_VISIBLE_LIMIT
 // thumbnails; opens the `ImageZoomViewer` on click. Useful for transcripts
 // where multiple image references appear together.
-
-const GALLERY_VISIBLE_LIMIT = 6;
 
 export interface ImageGalleryProps {
   references: ReferenceObject[];
@@ -16,18 +15,8 @@ export interface ImageGalleryProps {
 }
 
 function ImageGalleryImpl({ references, onRemove }: ImageGalleryProps) {
-  const [zoomIndex, setZoomIndex] = useState<number | null>(null);
-
-  const images = references.filter(
-    (ref) => ref.kind === "image" && (ref.previewUrl || ref.destination),
-  );
-  const openZoom = useCallback((index: number) => setZoomIndex(index), []);
-  const closeZoom = useCallback(() => setZoomIndex(null), []);
+  const { images, visible, overflow, zoomImage, openZoom, closeZoom } = useImageGallery(references);
   if (images.length === 0) return null;
-
-  const visible = images.slice(0, GALLERY_VISIBLE_LIMIT);
-  const overflow = images.length - visible.length;
-  const zoomImage = zoomIndex !== null ? images[zoomIndex] : null;
 
   return (
     <fieldset data-image-gallery="true" className="flex flex-wrap gap-1.5">

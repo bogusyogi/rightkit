@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.1.2
+- Add `useWorkspaceFileViewer`, `useMarkdownArtifact`, `useImageGallery`, `useDocumentPreview` and `referencePresentation`: the logic behind the file, Markdown and reference viewers.
 
 - `RuntimePaneProps` takes the host's own tab union as an optional type parameter.
 - `useConversationFind` closes on Escape through the shell's escape-owner stack, so only the topmost owner reacts.

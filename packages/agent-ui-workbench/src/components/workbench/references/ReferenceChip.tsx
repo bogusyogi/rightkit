@@ -1,7 +1,7 @@
 import { memo, useCallback, useRef } from "react";
 
 import Icon from "@rightkit/agent-ui-core/components/Icon";
-import type { IconName } from "@rightkit/agent-ui-core/components/Icon";
+import { referenceHumanSize, referenceIconName } from "./referencePresentation.js";
 import type { ReferenceObject } from "@rightkit/agent-ui-core/lib/types/references";
 
 // Single reference chip rendered in the composer chip strip and in the
@@ -17,37 +17,6 @@ export interface ReferenceChipProps {
   /** When true, the chip shows compact width (composer); when false, the
    * wider transcript strip layout. */
   compact?: boolean;
-}
-
-function iconForKind(kind: string): IconName {
-  switch (kind) {
-    case "image":
-      return "image";
-    case "external_link":
-      return "link";
-    case "workspace_file":
-      return "file";
-    case "generated_document":
-      return "document";
-    case "artifact":
-      return "package";
-    case "change_set":
-      return "diff";
-    case "repository":
-      return "github";
-    case "skill":
-      return "skill";
-    default:
-      return "attachment";
-  }
-}
-
-function humanSize(bytes: number | undefined): string | null {
-  if (bytes === undefined || bytes === null || Number.isNaN(bytes)) return null;
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  if (bytes < 1024 * 1024 * 1024) return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
-  return `${(bytes / 1024 / 1024 / 1024).toFixed(2)} GB`;
 }
 
 function ReferenceChipImpl({ reference, onRemove, onAction, compact = true }: ReferenceChipProps) {
@@ -75,7 +44,7 @@ function ReferenceChipImpl({ reference, onRemove, onAction, compact = true }: Re
   );
 
   const label = reference.filename ?? reference.destination;
-  const size = humanSize(reference.sizeBytes);
+  const size = referenceHumanSize(reference.sizeBytes);
   const mime = reference.mime;
   const showError = Boolean(reference.error);
   const supportsOpen = (reference.actions ?? []).includes("open");
@@ -103,7 +72,7 @@ function ReferenceChipImpl({ reference, onRemove, onAction, compact = true }: Re
           </button>
         ) : (
           <>
-            <Icon name={iconForKind(reference.kind)} size={15} />
+            <Icon name={referenceIconName(reference.kind)} size={15} />
             <span className="min-w-0 flex-1 truncate text-[12px] font-medium">{label}</span>
           </>
         )}
@@ -152,7 +121,7 @@ function ReferenceChipImpl({ reference, onRemove, onAction, compact = true }: Re
           }
           aria-hidden="true"
         >
-          <Icon name={iconForKind(reference.kind)} size={compact ? 20 : 18} />
+          <Icon name={referenceIconName(reference.kind)} size={compact ? 20 : 18} />
         </div>
       )}
       {compact && onRemove ? (
@@ -173,7 +142,7 @@ function ReferenceChipImpl({ reference, onRemove, onAction, compact = true }: Re
             {label}
           </span>
           <div className="flex items-center gap-1.5 text-[11px] text-text-3">
-            <Icon name={iconForKind(reference.kind)} size={10} />
+            <Icon name={referenceIconName(reference.kind)} size={10} />
             <span>{reference.kind}</span>
             {size ? <span aria-hidden="true">·</span> : null}
             {size ? <span>{size}</span> : null}

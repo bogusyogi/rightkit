@@ -1,0 +1,56 @@
+import type { ReferenceObject } from "@rightkit/agent-ui-core/lib/types/references";
+
+export type ReferenceIconName =
+  | "image"
+  | "link"
+  | "file"
+  | "document"
+  | "package"
+  | "diff"
+  | "github"
+  | "skill"
+  | "attachment";
+
+export function referenceIconName(kind: string): ReferenceIconName {
+  switch (kind) {
+    case "image":
+      return "image";
+    case "external_link":
+      return "link";
+    case "workspace_file":
+      return "file";
+    case "generated_document":
+      return "document";
+    case "artifact":
+      return "package";
+    case "change_set":
+      return "diff";
+    case "repository":
+      return "github";
+    case "skill":
+      return "skill";
+    default:
+      return "attachment";
+  }
+}
+
+export function referenceHumanSize(bytes: number | undefined): string | null {
+  if (bytes === undefined || bytes === null || Number.isNaN(bytes)) return null;
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  if (bytes < 1024 * 1024 * 1024) return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+  return `${(bytes / 1024 / 1024 / 1024).toFixed(2)} GB`;
+}
+
+/** Only web (and, for plain links, mail) schemes may be followed for external references. */
+export function isSafeLinkDestination(reference: ReferenceObject): boolean {
+  if (reference.kind !== "external_link" && reference.kind !== "repository") return true;
+  try {
+    const protocol = new URL(reference.destination).protocol;
+    return reference.kind === "repository"
+      ? protocol === "https:" || protocol === "http:"
+      : protocol === "https:" || protocol === "http:" || protocol === "mailto:";
+  } catch {
+    return false;
+  }
+}

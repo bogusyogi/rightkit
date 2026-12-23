@@ -5,10 +5,9 @@
 // remains authoritative for reads, fingerprints, and writes. This component
 // only presents the buffer and the explicit conflict choices.
 
-import { useCallback, useMemo } from "react";
-import type { ChangeEvent } from "react";
+import { useMemo } from "react";
 import type { DaemonConfig } from "@rightkit/agent-ui-core/lib/types/settings-plugins";
-import { useEditorBuffer } from "@rightkit/agent-ui-hooks/hooks/useEditorBuffer";
+import { useWorkspaceFileViewer } from "./useWorkspaceFileViewer.js";
 import type {
   WorkspaceFileResponse,
   WorkspaceFileSaveOutcome,
@@ -45,43 +44,21 @@ export default function WorkspaceFileViewer({
     content,
     dirty,
     loading,
-    setContent,
-    save,
     revert,
-    reloadExternal,
-    keepLocal,
-  } = useEditorBuffer({
+    showConflict,
+    handleChange,
+    handleSave,
+    handleReread,
+    handleKeepLocal,
+  } = useWorkspaceFileViewer({
     config,
-    bufferId,
     workspaceRoot,
     path,
+    bufferId,
     reloadToken,
+    onSaved,
+    onResolvedConflict,
   });
-
-  const handleChange = useCallback(
-    (event: ChangeEvent<HTMLTextAreaElement>) => setContent(event.target.value),
-    [setContent],
-  );
-
-  const handleSave = useCallback(async () => {
-    const outcome = await save();
-    onSaved?.(outcome);
-  }, [onSaved, save]);
-
-  const handleReread = useCallback(async () => {
-    // A conflict is already held by the buffer registry. reloadExternal
-    // atomically hydrates that remote response; if the remote response is no
-    // longer available it leaves the local buffer untouched and the user can
-    // retry from this same surface.
-    const hadConflict = Boolean(remoteConflict);
-    await reloadExternal();
-    if (hadConflict) onResolvedConflict?.("re-read");
-  }, [onResolvedConflict, reloadExternal, remoteConflict]);
-
-  const handleKeepLocal = useCallback(() => {
-    keepLocal();
-    onResolvedConflict?.("kept-local");
-  }, [keepLocal, onResolvedConflict]);
 
   const statusLabel = useMemo(() => {
     switch (status) {
@@ -107,8 +84,6 @@ export default function WorkspaceFileViewer({
         return "—";
     }
   }, [dirty, reason, response?.kind, status]);
-
-  const showConflict = Boolean(remoteConflict) || status === "stale";
 
   return (
     <section

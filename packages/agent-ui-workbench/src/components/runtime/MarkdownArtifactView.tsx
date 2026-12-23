@@ -6,10 +6,8 @@
 // renderer supplies the richer safe React Markdown grammar used by the
 // transcript; raw HTML is never injected into the document.
 
-import { useCallback, useEffect, useState } from "react";
 import type { DaemonConfig } from "@rightkit/agent-ui-core/lib/types/settings-plugins";
-import { useWorkspaceFile } from "@rightkit/agent-ui-hooks/hooks/useWorkspaceFile";
-import { registerShortcut } from "@rightkit/agent-ui-core/lib/shortcuts/dispatcher";
+import { useMarkdownArtifact } from "./markdownArtifact.js";
 import MarkdownText from "../workbench/MarkdownText.js";
 
 export interface MarkdownArtifactViewProps {
@@ -26,14 +24,6 @@ export interface MarkdownArtifactViewProps {
   onReveal?: (path: string) => void;
 }
 
-interface Block {
-  kind: "heading" | "paragraph" | "list" | "code" | "quote";
-  text: string;
-  level?: number;
-  items?: string[];
-  lang?: string;
-}
-
 export default function MarkdownArtifactView({
   config,
   workspaceRoot,
@@ -41,37 +31,9 @@ export default function MarkdownArtifactView({
   defaultMode = "rendered",
   onReveal,
 }: MarkdownArtifactViewProps) {
-  const [mode, setMode] = useState<"rendered" | "source">(defaultMode);
   const path = artifact.path;
-  const { status, response, reason, refresh } = useWorkspaceFile({
-    config,
-    workspaceRoot,
-    path,
-  });
-
-  useEffect(
-    () =>
-      registerShortcut({
-        id: "markdown.toggle_view",
-        // Old matching: Ctrl or Meta (either, or both) with Shift; other modifiers ignored; no composing or
-        // defaultPrevented guard. A held key does not repeat the toggle (a binding runs on repeats only with `repeat: true`).
-        chord: "ctrlormeta+shift+m",
-        label: "Toggle Markdown source",
-        hidden: true,
-        ignoreExtraModifiers: true,
-        allowComposing: true,
-        allowDefaultPrevented: true,
-        run: () => {
-          setMode((current) => (current === "rendered" ? "source" : "rendered"));
-          return true;
-        },
-      }),
-    [],
-  );
-
-  const handleReveal = useCallback(() => onReveal?.(path), [onReveal, path]);
-  const hasFile = response?.kind === "file" && response.content !== null;
-  const source = hasFile ? response.content ?? "" : "";
+  const { mode, toggleMode, status, response, reason, refresh, handleReveal, hasFile, source } =
+    useMarkdownArtifact({ config, workspaceRoot, path, defaultMode, onReveal });
 
   const statusLabel =
     status === "loading"
@@ -103,7 +65,7 @@ export default function MarkdownArtifactView({
         </span>
         <button
           type="button"
-          onClick={() => setMode((current) => (current === "rendered" ? "source" : "rendered"))}
+          onClick={toggleMode}
           data-testid="markdown-artifact-toggle"
           aria-label={`Show ${mode === "rendered" ? "source" : "rendered"} Markdown`}
           aria-pressed={mode === "source"}
@@ -155,84 +117,4 @@ export default function MarkdownArtifactView({
   );
 }
 
-// Kept as a small pure projection for callers/tests that need block identity;
-// the visible renderer uses MarkdownText so tables, task lists, tilde fences,
-// and inline reference handling stay consistent with the transcript.
-export function parseMarkdown(input: string): Block[] {
-  const lines = input.split(/\r?\n/);
-  const blocks: Block[] = [];
-  let i = 0;
-  while (i < lines.length) {
-    const line = lines[i];
-    if (!line.trim()) {
-      i += 1;
-      continue;
-    }
-    const headingMatch = /^(#{1,6})\s+(.+)$/.exec(line);
-    if (headingMatch) {
-      blocks.push({ kind: "heading", level: headingMatch[1].length, text: headingMatch[2].trim() });
-      i += 1;
-      continue;
-    }
-    if (line.startsWith("```")) {
-      const lang = line.slice(3).trim();
-      const start = i + 1;
-      let end = start;
-      while (end < lines.length && !lines[end].startsWith("```")) end += 1;
-      blocks.push({ kind: "code", text: lines.slice(start, end).join("\n"), lang });
-      i = end < lines.length ? end + 1 : end;
-      continue;
-    }
-    if (/^[-*+]\s+/.test(line)) {
-      const items: string[] = [];
-      while (i < lines.length && /^[-*+]\s+/.test(lines[i])) {
-        items.push(lines[i].replace(/^[-*+]\s+/, "").trim());
-        i += 1;
-      }
-      blocks.push({ kind: "list", text: "", items });
-      continue;
-    }
-    if (line.startsWith(">")) {
-      blocks.push({ kind: "quote", text: line.replace(/^>\s*/, "").trim() });
-      i += 1;
-      continue;
-    }
-    const paragraph: string[] = [];
-    while (
-      i < lines.length &&
-      lines[i].trim() &&
-      !/^(#{1,6})\s+/.test(lines[i]) &&
-      !lines[i].startsWith("```") &&
-      !/^[-*+]\s+/.test(lines[i]) &&
-      !lines[i].startsWith(">")
-    ) {
-      paragraph.push(lines[i]);
-      i += 1;
-    }
-    blocks.push({ kind: "paragraph", text: paragraph.join(" ") });
-  }
-  return blocks;
-}
-
-// Safe-href helper retained for typed-document consumers. The visible
-// MarkdownText link renderer only creates external anchors for http(s)/mailto;
-// this allowlist additionally supports in-workspace relative references.
-const SAFE_HREF_PROTOCOLS = new Set(["http:", "https:", "mailto:"]);
-
-export function sanitizeHref(href: string): string | null {
-  const trimmed = href.trim();
-  if (!trimmed || [...trimmed].some((char) => char.charCodeAt(0) <= 31 || char.charCodeAt(0) === 127 || /\s/.test(char))) {
-    return null;
-  }
-  const lower = trimmed.toLowerCase();
-  if (["javascript:", "data:", "vbscript:", "file:", "blob:", "about:", "chrome:", "ms-appx:", "ms-appx-web:"]
-    .some((blocked) => lower.startsWith(blocked))) {
-    return null;
-  }
-  if (trimmed.startsWith("/") || trimmed.startsWith("#")) return trimmed;
-  const colon = trimmed.indexOf(":");
-  if (colon < 0) {
-    return /^[A-Za-z0-9._~%-]+(?:\/[A-Za-z0-9._~%-]*)*$/.test(trimmed) ? trimmed : null;
-  }
-  return SAFE_HREF_PROTOCOLS.has(lower.slice(0, colon + 1)) ? trimmed : null;
-}
+export { parseMarkdown, sanitizeHref } from "./markdownArtifact.js";
