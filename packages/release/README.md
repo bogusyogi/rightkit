@@ -112,7 +112,7 @@ On desktop (non-iOS) targets the source walk covers the whole app root, so app t
 | Ownership | `ownership`, `ownership-approval`, `ownership-report`, `ownership-mandatory`, `adoption-evidence` |
 | Test | `test` (the app's declared suites) |
 | Legal | `license-notices npm`, `license-notices cargo`, `license-notices binaries` |
-| Other | `dev`, `doctor`, `suite-doctor`, `qa`, `dmg`, `cache`, `disk` (see "Disk hygiene on the agent volume"), `apple`, `inventory`, `model`, `addon`, `hooks`, `lsclean`, `generate-dmg-background`, `publish cargo`, `publish npm`, `publish swift` |
+| Other | `doctor`, `suite-doctor`, `qa`, `dmg`, `cache`, `disk` (see "Disk hygiene on the agent volume"), `apple`, `inventory`, `model`, `addon`, `hooks`, `lsclean`, `generate-dmg-background`, `publish cargo`, `publish npm`, `publish swift` |
 
 ### Build half and sign half (Tauri desktop, mac recipe targets)
 
@@ -138,8 +138,8 @@ only change what a command does after the check. A request for help starts nothi
 
 | Mode | Commands |
 |---|---|
-| `commit` (HEAD: what is built, packaged, signed and uploaded) | `release`, `build` (also `build --web` and the direct-flag form `right-release --platform ...`), `package`, `web-build`, `swift-package`, `recipe-build`, `assemble-app`, `qa`, `upload`, `publish`, `publish-update`, `github`, `sign-windows`, `sign-updater`, `create-mac-updater`, `sign-candidate`, `addon build` |
-| `worktree` (the tree on disk: interim; a compile reads the commit snapshot, `--snapshot`) | `dev`, `doctor`, `test`, `stage-sidecar`, `sign-mac-files` |
+| `commit` (HEAD: what is built, packaged, signed and uploaded) | `release`, `build` (also `build --web` and the direct-flag form `right-release --platform ...`), `build-app`, `journeys-build`, `windows-identity`, `package`, `web-build`, `swift-package`, `recipe-build`, `assemble-app`, `qa`, `upload`, `publish`, `publish-update`, `github`, `sign-windows`, `sign-updater`, `create-mac-updater`, `sign-candidate`, `addon build`, `direct-release finalize` |
+| `worktree` (the tree on disk: interim; a compile reads the commit snapshot, `--snapshot`) | `doctor`, `test`, `stage-sidecar`, `stage-xcframework`, `sign-mac-files` |
 
 Not guarded: the report forms of guarded commands (`publish cargo|npm|swift`, `qa audit`, `doctor --all`) and every other command.
 Each of those is listed with its reason in `UNCHECKED_COMMANDS` (`app-check.mjs`), and `app-check.test.mjs` fails a command that is in
@@ -150,7 +150,12 @@ The rules (`right-release check --list` prints their ids and gaps; `scripts/pref
 
 | Rule | Gap | Finds |
 |---|---|---|
+| `journey-enforcement` | EN1–EN7 | a journey or QA runner manifest (and the files under its folder) that the enforcement scan refuses or cannot read; with a release config and no manifest, only EN4 in native source and Tauri configs; RightKit's own checkout is not judged |
+| `lint-waiver-added` | G30 | a lint waiver this commit adds over the trunk, or a commit whose added waivers cannot be told |
+| `sidecar-config` | G33 | a `sidecars` block in a `right-release.config.json` that `stage-sidecar` would refuse at compile |
 | `eol-policy` | G04 | a committed blob with CRLF where `.gitattributes` says `eol=lf` |
+| `cargo-profile-extra` | GC-A15 | a Cargo `[profile.<name>]` table besides `release` in an app or in one of RightKit's own crates |
+| `qa-stash-ignored` | G29 | a path the QA runner writes under the app root during installed QA that the commit's own ignore rules do not ignore |
 | `file-url` | G12 | the `.pathname` of a URL built from `import.meta.url` used as a path (wrong on Windows; use `fileURLToPath`) |
 | `retired-alias` | P11 | an invocation of `rightkit`, the retired name of the RustRight client, outside history |
 | `qa-platform` | G13 | a Rust `"platform:<x>"` requirement that is not `darwin`, `windows` or `linux`, the values rightkit-qa `platform()` returns (the test skips forever) |
@@ -170,6 +175,12 @@ The rules (`right-release check --list` prints their ids and gaps; `scripts/pref
 | `suite-key-literal` | C3-04 | the Right Suite licence public key pasted as a byte array, 64 hex digits, base64 or `\x` escapes, or the updater key text outside a `tauri.conf.json`, in a non-test file; take it from the contract's generated constants |
 | `suite-updater-key` | C3-14 | a `tauri.conf.json` `plugins.updater.pubkey` that is not a copy of a key in `contracts/right-suite-api.v1.json` (missing, a placeholder, another key or an unparseable file); a platform override may leave it to the base config |
 | `engine-record-store` | C3-05 | a call to `from_record_store` outside `crates/rightkit-license`: the owner binary hands the engine a snapshot through `rightkit_credentials::handoff` instead |
+| `version-already-sealed` | EC-01 | a release config whose app version is already sealed from another commit |
+| `sign-receipt-in-snapshot` | EC-02 | a signing receipt path configured inside the snapshot, which the next sync replaces |
+| `qa-runner-pin-mismatch` | EC-03 | a `rightkit-qa` requirement that differs from `qa.version` in the release config |
+| `lint-table-not-adopted` | EC-04 | an app with Rust that does not declare and install `@rightkit/lint`, or whose lint tables differ from its rule set or cannot be compared with it |
+| `rightkit-pin-behind-feed` | EC-05 | a RightKit npm or crate pin below the lowest version RightKit still accepts |
+| `preseal-script-missing` | EC-06 | a `preSeal` script path that is not among the checked files |
 | `shell-window-hidden` | SC-R1 | a window created at startup (desktop targets) without `visible: false`; a platform patch that restates `app.windows` must restate it |
 | `shell-plugin-order` | SC-R2 | the shell plugin installed from `setup`, or behind a non-QA plugin (the shell's `single_instance_plugin` and QA plugins may come first; a shell built with `single_instance(false)` may follow the plugin that arbitrates) |
 | `shell-handler` | SC-R3 | an `rk_shell_*` command the renderer invokes (a literal, the body of an `@rightkit/tauri-shell` import, or the members it reaches on its `createShell()`: `shell.window.close()` is `rk_shell_window`) that is neither listed in `generate_handler!` nor covered by `handler!` (the command map of `@rightkit/tauri-shell` ships in the package as `shell-contract-bridge.json`, generated by `scripts/generate-shell-contract-bridge.mjs`); a shell it cannot follow needs at least one listed |
@@ -180,6 +191,7 @@ The rules (`right-release check --list` prints their ids and gaps; `scripts/pref
 | `shell-lifecycle-external` | SC-R8 | `lifecycle_only` / `lifecycle_plugin` beside a `WebviewUrl::External` window; `host_windows()` keeps hardening and the navigation policy |
 | `legal-receipt-native` | SC-R9 | `<Onboarding>` (`legalMode` not `none`/`notice`) with no `legalReceipt` or a hand-written one, or a `LegalGate` that stamps the acceptance with the webview clock while the app has no `createNativeLegalReceiptPort` |
 | `autostart-owner` | SC-R10 | an app's Rust that writes the HKCU `...\CurrentVersion\Run` key itself, or drives the `auto-launch` crate or `tauri-plugin-autostart` directly, instead of the shell's autostart service (rightkit#1227) |
+| `tauri-contract` | SC-R11 | a command the web side calls that is not registered, is not granted or lacks an argument Rust reads, or an event listened for that nothing sends; a name that is not written out is not judged |
 | `release-config-identity` | CA-01 | a `right-release.config.mjs` whose default-exported object declares `schema` but whose top-level `app` or `version` is missing, `undefined`, `null`, empty or not a string (read as text, never run); a value it cannot prove from a string literal or a top-level `const` string in the same file is an UNSUPPORTED finding, not a pass; a JSON config needs strings, or a `$fromJson`/`$fromToml` node whose selected value (resolved from the committed file as `release-config.mjs` does) is a non-empty string |
 | `pnpm-node-floor` | CA-05 | a workflow job that runs pnpm and sets up a Node below what the pinned pnpm needs (pnpm 11: Node 22.13, `consumer-contracts.json`), or a `.node-version`/`.nvmrc` below it |
 | `rust-dependency-msrv` | CA-05 | a `Cargo.lock` crates.io entry whose `rust_version` (the pinned crates.io index snapshot in `consumer-contracts.json`) is above the concrete channel of the nearest `rust-toolchain(.toml)`; `stable` and versions the snapshot lacks are not judged |
@@ -656,7 +668,7 @@ enforcement. D4 is ratified; pending activation does not mean pending ratificati
 
 Bins: `right-release` (`cli/right-release.mjs`), `rightkit-gate` (`bin/rightkit-gate.mjs`) and `rightkit-linux-setup` (`bin/rightkit-linux-setup.mjs`). The CLI is the supported surface.
 
-`package.json` carries an explicit `exports` map (plan item 2.10, C4-16): one `"./<file>"` entry per public file, no `"."` index, no wildcard. It lists the bin files, `./package.json`, the modules this README documents as SDK (`./release-dependencies.mjs`, `./engine-locator.mjs`, `./pe-content.mjs`, `./dmg-build.mjs`, `./door.mjs`) and the modules that product repositories and RightKit's own tooling import by deep path today. Every other file is private: `import "@rightkit/release/release.mjs"` fails with `ERR_PACKAGE_PATH_NOT_EXPORTED`, and so does `import "@rightkit/release"`. `docs/RELEASE-EXPORTS.md` in the RightKit repository is the inventory (every consumer import with file:line) and `release-exports.test.mjs` fails when the map, that inventory or a checked-out product repository disagree. A new public subpath needs an inventory row or a README SDK section in the same commit; the signing, notarization and packaging modules in the map are a shrinking baseline, not an invitation. A file read by path (`node_modules/@rightkit/release/<file>`) is outside the map and is listed in the inventory too.
+`package.json` carries an explicit `exports` map (plan item 2.10, C4-16): one `"./<file>"` entry per public file, no `"."` index, no wildcard. It lists the bin files, `./package.json`, the modules this README documents as SDK (`./release-dependencies.mjs`, `./engine-locator.mjs`, `./pe-content.mjs`, `./dmg-build.mjs`, `./door.mjs`, `./command-resolve.mjs` for `resolveCommand` and `resolvePnpmCli`) and the modules that product repositories and RightKit's own tooling import by deep path today. Every other file is private: `import "@rightkit/release/release.mjs"` fails with `ERR_PACKAGE_PATH_NOT_EXPORTED`, and so does `import "@rightkit/release"`. `docs/RELEASE-EXPORTS.md` in the RightKit repository is the inventory (every consumer import with file:line) and `release-exports.test.mjs` fails when the map, that inventory or a checked-out product repository disagree. A new public subpath needs an inventory row or a README SDK section in the same commit; the signing, notarization and packaging modules in the map are a shrinking baseline, not an invitation. A file read by path (`node_modules/@rightkit/release/<file>`) is outside the map and is listed in the inventory too.
 
 ## Dependencies
 
