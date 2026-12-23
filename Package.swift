@@ -82,6 +82,7 @@ let package = Package(
         .library(name: "RightKitAgentClient", targets: ["RightKitAgentClient"]),
         .library(name: "RightKitTranscriptContent", targets: ["RightKitTranscriptContent"]),
         .library(name: "RightKitFileBrowser", targets: ["RightKitFileBrowser"]),
+        .library(name: "RightKitFileProvider", targets: ["RightKitFileProvider"]),
         .library(name: "RightKitApprovals", targets: ["RightKitApprovals"]),
         .library(name: "RightKitPresentation", targets: ["RightKitPresentation"]),
         // macOS CloudKit helper for rightkit-sync (rightkit#1302). Apps build it with
@@ -218,6 +219,9 @@ let package = Package(
         .target(name: "RightKitCloudProviders", dependencies: ["RightKitCredentials", "RightKitOAuth"], path: "swift/RightKitSwift/Sources/RightKitCloudProviders"),
         .target(name: "RightKitGitHub", dependencies: ["RightKitCredentials", "RightKitOAuth"], path: "swift/RightKitSwift/Sources/RightKitGitHub"),
         .target(name: "RightKitAgentMobile", dependencies: ["RightKitCloudProviders", "RightKitTranscriptContent"], path: "swift/RightKitSwift/Sources/RightKitAgentMobile"),
+        // File Provider over one folder: identifiers, containment, listing and the extension base class (iOS).
+        .target(name: "RightKitFileProvider", path: "swift/RightKitSwift/Sources/RightKitFileProvider"),
+        .testTarget(name: "RightKitFileProviderTests", dependencies: ["RightKitFileProvider"], path: "swift/RightKitSwift/Tests/RightKitFileProviderTests"),
         .target(name: "RightKitFileBrowser", path: "swift/RightKitSwift/Sources/RightKitFileBrowser"),
         .testTarget(name: "RightKitFileBrowserTests", dependencies: ["RightKitFileBrowser"], path: "swift/RightKitSwift/Tests/RightKitFileBrowserTests"),
         .target(name: "RightKitApprovals", dependencies: ["RightKitCredentials"], path: "swift/RightKitSwift/Sources/RightKitApprovals"),
