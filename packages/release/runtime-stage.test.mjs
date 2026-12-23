@@ -5,8 +5,8 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { engineDataDirArgs, sandboxOsRoots } from "./engine-sandbox.mjs";
-import { verifyBundleContents } from "./mac-bundle-verify.mjs";
-import { prepareRuntime, stageVerifiedBinary } from "./runtime-stage.mjs";
+import { main as macBundleVerify, verifyBundleContents } from "./mac-bundle-verify.mjs";
+import { main as runtimeStage, prepareRuntime, stageVerifiedBinary } from "./runtime-stage.mjs";
 import { generateTextNotices } from "./third-party-text-notices.mjs";
 
 const temp = (t) => {
@@ -79,4 +79,13 @@ test("the engine sandbox keeps per-user folders inside the run folder", (t) => {
   assert.ok(env.HOME.startsWith(root) && fs.statSync(env.LOCALAPPDATA).isDirectory());
   assert.deepEqual(engineDataDirArgs(env, "DATA"), ["--data-dir", path.join(root, "data")]);
   assert.throws(() => engineDataDirArgs({}, "DATA"), /needs DATA/);
+});
+
+test("both commands refuse a checkout the gate has not stored, before they touch it", async (t) => {
+  const root = temp(t);
+  write(root, "right-release.config.mjs", 'export default { runtimeStage: { prepare: { mac: [{ type: "mkdir", path: "made" }] } }, macBundleChecks: {} };\n');
+  const config = path.join(root, "right-release.config.mjs");
+  await assert.rejects(runtimeStage(["prepare", "--platform", "mac", "--config", config]), /right-release runtime-stage runs only in a git checkout/);
+  assert.equal(fs.existsSync(path.join(root, "made")), false);
+  await assert.rejects(macBundleVerify(["--app", "X.app", "--config", config], { platform: "darwin" }), /right-release mac-bundle-verify runs only in a git checkout/);
 });
