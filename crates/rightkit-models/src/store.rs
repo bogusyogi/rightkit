@@ -1171,7 +1171,8 @@ impl Store {
     }
 
     /// Finish an interrupted swap (the suite's aside recovery: the previous entry is put back
-    /// when the replacement never landed, else dropped), discard an interrupted adoption, and
+    /// when the replacement never landed, else dropped once the app's own files are moved over),
+    /// discard an interrupted adoption, and
     /// migrate a pre-0.7 entry. Caller holds the model lock. Returns whether anything was
     /// restored or migrated.
     pub(crate) fn recover_locked(&self, id: &str) -> Result<bool> {

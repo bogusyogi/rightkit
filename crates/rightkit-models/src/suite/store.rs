@@ -242,11 +242,12 @@ pub(crate) fn seed_from_dir_at(
     let entry_dir = paths::model_dir_at(models_root, spec.id);
     let _guard = lock::lock_timeout(&entry_dir, app_id, INSTALL_WAIT)?
         .ok_or_else(|| format!("{} is still being installed by another process", spec.label))?;
-    sweep_seed_leftovers(models_root, spec.id);
+    let swept = sweep_seed_leftovers(models_root, &entry_dir, &expected);
 
     if status_at(models_root, spec, VerifyMode::Full).state == EntryState::Ready {
         return Ok(SeedOutcome::AlreadyComplete);
     }
+    swept?;
 
     let staging = models_root.join(format!("{}.staging-{}", spec.id, std::process::id()));
     let _ = fs::remove_dir_all(&staging);
@@ -268,7 +269,7 @@ pub(crate) fn seed_from_dir_at(
         let _ = fs::remove_dir_all(&staging);
         return Err(err);
     }
-    publish_seeded(models_root, spec.id, &staging, &entry_dir)?;
+    publish_seeded(models_root, &expected, &staging, &entry_dir)?;
     Ok(SeedOutcome::Seeded)
 }
 
@@ -295,27 +296,21 @@ fn copy_expected_files(
 }
 
 /// Move the verified staging dir into `entry_dir` with one rename. An existing entry moves aside
-/// first, so a failed rename puts it back.
+/// first, so a failed rename puts it back, and what an app kept in it moves over.
 fn publish_seeded(
     models_root: &Path,
-    id: &str,
+    expected: &manifest::Manifest,
     staging: &Path,
     entry_dir: &Path,
 ) -> Result<(), String> {
-    let aside = models_root.join(format!("{id}.replaced-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&aside);
+    let aside = models_root.join(format!("{}.replaced-{}", expected.id, std::process::id()));
     let had_previous = entry_dir.exists();
     if had_previous {
         fs::rename(entry_dir, &aside)
             .map_err(|err| format!("stage previous {}: {err}", entry_dir.display()))?;
     }
     match fs::rename(staging, entry_dir) {
-        Ok(()) => {
-            if had_previous {
-                let _ = fs::remove_dir_all(&aside);
-            }
-            Ok(())
-        }
+        Ok(()) => archive::settle_replaced(&aside, entry_dir, Some(expected)).map(|_| ()),
         Err(err) => {
             if had_previous {
                 let _ = fs::rename(&aside, entry_dir);
@@ -326,21 +321,29 @@ fn publish_seeded(
     }
 }
 
-/// Remove `<id>.staging-*` and `<id>.replaced-*` siblings left by a dead seed. Call under the
-/// entry lock only.
-fn sweep_seed_leftovers(models_root: &Path, id: &str) {
-    let staging_prefix = format!("{id}.staging-");
-    let replaced_prefix = format!("{id}.replaced-");
+/// Remove the `<id>.staging-*` siblings a dead seed left, and settle its `<id>.replaced-*`: put
+/// back when the new entry never landed, else dropped once an app's own files are moved over.
+/// Call under the entry lock only.
+fn sweep_seed_leftovers(
+    models_root: &Path,
+    entry_dir: &Path,
+    expected: &manifest::Manifest,
+) -> Result<(), String> {
+    let staging_prefix = format!("{}.staging-", expected.id);
+    let replaced_prefix = format!("{}.replaced-", expected.id);
     let Ok(entries) = fs::read_dir(models_root) else {
-        return;
+        return Ok(());
     };
     for entry in entries.flatten() {
         let name = entry.file_name();
         let Some(name) = name.to_str() else { continue };
-        if name.starts_with(&staging_prefix) || name.starts_with(&replaced_prefix) {
+        if name.starts_with(&staging_prefix) {
             let _ = fs::remove_dir_all(entry.path());
+        } else if name.starts_with(&replaced_prefix) {
+            archive::settle_replaced(&entry.path(), entry_dir, Some(expected))?;
         }
     }
+    Ok(())
 }
 
 /// Progress phases surfaced to the UI via `model-store://progress` events.
@@ -452,7 +455,11 @@ pub(crate) fn ensure_ready_recorded(
         return Ok(status);
     }
 
-    archive::recover_orphaned_install(models_root, spec.id)?;
+    archive::settle_replaced(
+        &archive::previous_aside_path(models_root, spec.id),
+        &entry_dir,
+        Some(&spec.expected_manifest()),
+    )?;
     // Hand-placed or legacy bytes may be adopted only after a full check
     // against trusted catalog metadata, never their self-described manifest.
     if manifest::verify_dir(&entry_dir, &spec.expected_manifest(), VerifyMode::Full).is_ready() {
@@ -586,7 +593,12 @@ fn download_archive(
         }
     }
     progress(Progress::Install);
-    archive::install_tar_gz_limited(&dest, models_root, spec.id, &extract_limits_for(spec))?;
+    archive::install_model_tar_gz(
+        &dest,
+        models_root,
+        &spec.expected_manifest(),
+        &extract_limits_for(spec),
+    )?;
     let _ = fs::remove_file(&dest);
     Ok(())
 }
