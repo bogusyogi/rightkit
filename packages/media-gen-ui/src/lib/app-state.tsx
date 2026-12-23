@@ -65,7 +65,8 @@ interface AppState {
   refreshLocalProfiles: () => Promise<void>;
   jobs: SessionJob[];
   refreshHistory: () => Promise<void>;
-  submitCloud: (request: GenerateRequest, label: string, aspect?: string) => Promise<SessionJob>;
+  /** `refusal`: see `submitGeneration`. */
+  submitCloud: (request: GenerateRequest, label: string, aspect?: string, refusal?: unknown) => Promise<SessionJob>;
   submitLocal: (profile: LocalImageProfile, prompt: string, width: number, height: number) => Promise<SessionJob>;
   cancel: (job: SessionJob) => Promise<void>;
   /** The user's decision for an `outcome_unknown` job (see `job resolve`). */
@@ -262,8 +263,8 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
   }, [hasActive, pollOne]);
 
   const submitCloud = useCallback(
-    async (request: GenerateRequest, label: string, aspect?: string) => {
-      const response = await submitGeneration({ ...request, request_id: request.request_id ?? crypto.randomUUID() });
+    async (request: GenerateRequest, label: string, aspect?: string, refusal?: unknown) => {
+      const response = await submitGeneration({ ...request, request_id: request.request_id ?? crypto.randomUUID() }, refusal);
       const job: SessionJob = {
         key: `cloud:${response.job_id}`,
         source: 'cloud',

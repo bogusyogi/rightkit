@@ -3,8 +3,8 @@
 //! On Windows, looking at a file on `\\server\share` contacts that server and can send it the
 //! user's login, so `is_file()` on a caller's string is already an effect.
 
-use crate::{GenError, GenResult};
-use std::path::PathBuf;
+use crate::{Context, GenError, GenResult};
+use std::path::{Component, Path, PathBuf};
 
 /// Why a path was refused, as every caller reads it.
 pub const REFUSED: &str = "network and device paths are not accepted";
@@ -30,6 +30,24 @@ pub fn caller_path(raw: &str) -> GenResult<PathBuf> {
         return Err(GenError::new("invalid_request", REFUSED));
     }
     Ok(PathBuf::from(raw))
+}
+
+/// [`caller_path`], except that a file of the app's own data or library folder passes: the user may
+/// keep either on a share, and the app hands those paths out itself.
+pub fn caller_or_own(ctx: &Context, raw: &str) -> GenResult<PathBuf> {
+    let judged = caller_path(raw);
+    if judged.is_ok() {
+        return judged;
+    }
+    let path = Path::new(raw);
+    let climbs = path.components().any(|c| matches!(c, Component::ParentDir));
+    let holds = |root: PathBuf| {
+        path.starts_with(&root) || root.canonicalize().is_ok_and(|real| path.starts_with(real))
+    };
+    if !climbs && (holds(ctx.data_dir.clone()) || holds(ctx.library_dir())) {
+        return Ok(path.to_path_buf());
+    }
+    judged
 }
 
 #[cfg(test)]
@@ -69,6 +87,17 @@ mod tests {
         ] {
             assert_eq!(caller_path(raw).unwrap(), PathBuf::from(raw), "{raw}");
         }
+    }
+
+    #[test]
+    fn a_file_of_the_apps_library_on_a_share_is_accepted() {
+        let ctx = Context::new(std::env::temp_dir().join("rightkit-caller-path-unused"))
+            .with_library_dir(PathBuf::from("//server/media"));
+        assert!(caller_or_own(&ctx, "//server/media/a/a.png").is_ok());
+        assert!(caller_or_own(&ctx, "//server/media/../other/a.png").is_err());
+        // Windows would resolve the library folder here, which asks a server that does not exist.
+        #[cfg(not(windows))]
+        assert!(caller_or_own(&ctx, "//server/other/a.png").is_err());
     }
 
     /// Every command refuses the path by its text: a look at the disk would answer "not found".

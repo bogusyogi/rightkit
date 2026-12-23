@@ -25,9 +25,8 @@
 //! Creation cost is account/plan gated: HeyGen publishes no API price. Results carry
 //! `est_usd:null` plus [`price_notice`] (`cost_notice`, `price_published:false`), never an
 //! invented amount and never a reservation. Because the app cannot cap an unpriced spend, a real
-//! (non-dry-run) create needs the explicit per-run `confirm_unpublished_price:true`
-//! ([`CONFIRM_FIELD`]; same pattern as `confirm_fal_upload`; never defaulted, stored or inferred),
-//! else it is refused with `price_confirmation_required` before any key lookup or network call.
+//! (non-dry-run) create needs the one-time token the app mints when the user approves exactly this
+//! request ([`price_approval_inputs`]; no request field allows it), else it is refused with `price_confirmation_required` before any key lookup or network call.
 //! `dry_run:true` validates the input and returns the exact request body with no network call.
 //!
 //! Commands:
@@ -73,6 +72,7 @@ fn models_handler(ctx: &Context, name: &str, input: &Value) -> GenResult<Value> 
         )),
     }
 }
+use crate::host::approval::{Consent, TOKEN_FIELDS};
 use crate::host::http::{Http, HttpError, Request, Response};
 use crate::{ledger, store};
 
@@ -88,8 +88,55 @@ pub const COMMANDS: &[&str] = &[
     "studio.avatars.review",
 ];
 
-/// Per-run consent for an unpriced spend. Only the JSON boolean `true` counts.
-pub const CONFIRM_FIELD: &str = "confirm_unpublished_price";
+/// Approval kinds of an unpriced spend, one for each create command: `avatar_twin` approves
+/// `studio.avatars.create_twin`, and so on.
+pub const PRICE_KINDS: [&str; 3] = ["avatar_twin", "avatar_photo", "avatar_prompt"];
+
+/// Bound to the request and to the contents of every local file it uploads.
+fn price_consent(kind: Kind, input: &Value, plan: &Plan) -> Consent {
+    let mut request = input.clone();
+    if let Some(o) = request.as_object_mut() {
+        for k in ["dry_run"].iter().chain(&TOKEN_FIELDS) {
+            o.remove(*k);
+        }
+    }
+    let name = match kind {
+        Kind::Twin => PRICE_KINDS[0],
+        Kind::Photo => PRICE_KINDS[1],
+        Kind::Prompt => PRICE_KINDS[2],
+    };
+    let files: Vec<Value> = plan
+        .sources()
+        .iter()
+        .filter_map(|source| match source {
+            Source::Path { path, sha256, .. } => {
+                Some(json!({"path": path.to_string_lossy(), "sha256": sha256}))
+            }
+            _ => None,
+        })
+        .collect();
+    Consent::new(
+        name,
+        json!({"kind": name, "request": request, "files": files}),
+    )
+}
+
+/// For `studio.approvals.challenge` (one of [`PRICE_KINDS`]): the create request the user approves
+/// and the id they were shown, which the engine's refusal names in `details.approval`.
+pub fn price_approval_inputs(
+    ctx: &Context,
+    kind: &str,
+    request: &Value,
+    draft_id: &str,
+) -> GenResult<(Value, String)> {
+    let kind = match PRICE_KINDS.iter().position(|k| *k == kind) {
+        Some(0) => Kind::Twin,
+        Some(1) => Kind::Photo,
+        Some(2) => Kind::Prompt,
+        _ => return Err(bad(format!("unknown approval kind \"{kind}\""))),
+    };
+    price_consent(kind, request, &plan_of(ctx, request, kind)?).for_challenge(draft_id)
+}
 /// The notice with the neutral wording ("the app"); what [`price_notice`] returns when the host
 /// set no `app_name`.
 pub const PRICE_NOTICE: &str = "Price not published: HeyGen does not publish an API price for avatar creation, so the app cannot estimate or reserve it. It may use your HeyGen plan credits or bill your account, and it is not counted against the app's daily cap.";
@@ -279,11 +326,21 @@ impl Client {
     fn upload(
         &self,
         path: &Path,
+        approved: &str,
         content_type: &str,
         idem_root: Option<&str>,
     ) -> GenResult<String> {
         let bytes =
             std::fs::read(path).map_err(|e| bad(format!("cannot read {}: {e}", path.display())))?;
+        if crate::library::sha256_hex(&bytes) != approved {
+            return Err(GenError::new(
+                "draft_changed",
+                format!(
+                    "{} changed after it was approved; ask again",
+                    path.display()
+                ),
+            ));
+        }
         let filename = path
             .file_name()
             .and_then(|n| n.to_str())
@@ -376,6 +433,7 @@ enum Source {
     Path {
         path: std::path::PathBuf,
         content_type: &'static str,
+        sha256: String,
     },
     Url(String),
     AssetId(String),
@@ -408,7 +466,13 @@ fn content_type(path: &Path, want_video: bool) -> GenResult<&'static str> {
 }
 
 /// Exactly one of `<prefix>_path|_url|_asset_id` (or the keys in `keys`).
-fn source_from(v: &Value, keys: [&str; 3], label: &str, want_video: bool) -> GenResult<Source> {
+fn source_from(
+    ctx: &Context,
+    v: &Value,
+    keys: [&str; 3],
+    label: &str,
+    want_video: bool,
+) -> GenResult<Source> {
     let given: Vec<(usize, &str)> = keys
         .iter()
         .enumerate()
@@ -423,7 +487,7 @@ fn source_from(v: &Value, keys: [&str; 3], label: &str, want_video: bool) -> Gen
     let (which, value) = given[0];
     match which {
         0 => {
-            let path = crate::caller_path::caller_path(value)?;
+            let path = crate::caller_path::caller_or_own(ctx, value)?;
             let ct = content_type(&path, want_video)?;
             let meta = std::fs::metadata(&path)
                 .map_err(|_| bad(format!("{} does not exist", path.display())))?;
@@ -436,9 +500,11 @@ fn source_from(v: &Value, keys: [&str; 3], label: &str, want_video: bool) -> Gen
                     path.display()
                 )));
             }
+            let sha256 = rightkit_fs::digest::sha256_file(&path).map_err(store::io_err)?;
             Ok(Source::Path {
                 path,
                 content_type: ct,
+                sha256,
             })
         }
         1 => {
@@ -457,7 +523,7 @@ fn source_from(v: &Value, keys: [&str; 3], label: &str, want_video: bool) -> Gen
 }
 
 /// Reference images: `[{path|url|asset_id}]`, at most three.
-fn references_from(input: &Value) -> GenResult<Vec<Source>> {
+fn references_from(ctx: &Context, input: &Value) -> GenResult<Vec<Source>> {
     let Some(list) = input.get("reference_images") else {
         return Ok(vec![]);
     };
@@ -473,6 +539,7 @@ fn references_from(input: &Value) -> GenResult<Vec<Source>> {
         .enumerate()
         .map(|(i, r)| {
             source_from(
+                ctx,
                 r,
                 ["path", "url", "asset_id"],
                 &format!("reference_images[{i}]"),
@@ -493,9 +560,13 @@ fn asset_input(
     match src {
         Source::Url(u) => Ok(json!({"type": "url", "url": u})),
         Source::AssetId(id) => Ok(json!({"type": "asset_id", "asset_id": id})),
-        Source::Path { path, content_type } => match client {
+        Source::Path {
+            path,
+            content_type,
+            sha256,
+        } => match client {
             Some(c) => {
-                let id = c.upload(path, content_type, idem)?;
+                let id = c.upload(path, sha256, content_type, idem)?;
                 uploaded.push(id.clone());
                 Ok(json!({"type": "asset_id", "asset_id": id}))
             }
@@ -507,6 +578,55 @@ fn asset_input(
 }
 
 // ---- Create ----
+
+/// What a create request sends, checked and with its local files hashed.
+enum Plan {
+    File(Source),
+    Prompt { prompt: String, refs: Vec<Source> },
+}
+
+impl Plan {
+    fn sources(&self) -> &[Source] {
+        match self {
+            Plan::File(source) => std::slice::from_ref(source),
+            Plan::Prompt { refs, .. } => refs,
+        }
+    }
+}
+
+fn plan_of(ctx: &Context, input: &Value, kind: Kind) -> GenResult<Plan> {
+    Ok(match kind {
+        Kind::Twin => Plan::File(source_from(
+            ctx,
+            input,
+            ["video_path", "video_url", "video_asset_id"],
+            "training video",
+            true,
+        )?),
+        Kind::Photo => Plan::File(source_from(
+            ctx,
+            input,
+            ["image_path", "image_url", "image_asset_id"],
+            "source image",
+            false,
+        )?),
+        Kind::Prompt => {
+            let prompt = text(input, "prompt").ok_or_else(|| bad("prompt is required"))?;
+            if prompt.chars().count() > MAX_PROMPT_CHARS {
+                return Err(bad(format!(
+                    "prompt must be {MAX_PROMPT_CHARS} characters or fewer"
+                )));
+            }
+            if text(input, "avatar_id").is_some_and(|v| !valid_id(v)) {
+                return Err(bad("avatar_id is not a valid id"));
+            }
+            Plan::Prompt {
+                prompt: prompt.to_string(),
+                refs: references_from(ctx, input)?,
+            }
+        }
+    })
+}
 
 fn create(ctx: &Context, input: &Value, base: &str, kind: Kind) -> GenResult<Value> {
     let name = text(input, "name").ok_or_else(|| bad("name is required"))?;
@@ -541,36 +661,7 @@ fn create(ctx: &Context, input: &Value, base: &str, kind: Kind) -> GenResult<Val
         request_id.map(|r| format!("{}-avatar:{r}", crate::host::config().settings_namespace));
 
     // Validate everything and resolve sources before any network call.
-    enum Plan {
-        File(Source),
-        Prompt { prompt: String, refs: Vec<Source> },
-    }
-    let plan = match kind {
-        Kind::Twin => Plan::File(source_from(
-            input,
-            ["video_path", "video_url", "video_asset_id"],
-            "training video",
-            true,
-        )?),
-        Kind::Photo => Plan::File(source_from(
-            input,
-            ["image_path", "image_url", "image_asset_id"],
-            "source image",
-            false,
-        )?),
-        Kind::Prompt => {
-            let prompt = text(input, "prompt").ok_or_else(|| bad("prompt is required"))?;
-            if prompt.chars().count() > MAX_PROMPT_CHARS {
-                return Err(bad(format!(
-                    "prompt must be {MAX_PROMPT_CHARS} characters or fewer"
-                )));
-            }
-            Plan::Prompt {
-                prompt: prompt.to_string(),
-                refs: references_from(input)?,
-            }
-        }
-    };
+    let plan = plan_of(ctx, input, kind)?;
     let aspect = match text(input, "aspect_ratio") {
         Some(a) if kind == Kind::Prompt => {
             if !ASPECTS.contains(&a) {
@@ -589,18 +680,25 @@ fn create(ctx: &Context, input: &Value, base: &str, kind: Kind) -> GenResult<Val
         .and_then(Value::as_bool)
         .unwrap_or(kind.needs_consent());
 
-    if !dry_run && input.get(CONFIRM_FIELD).and_then(Value::as_bool) != Some(true) {
+    let price = price_consent(kind, input, &plan);
+    if !dry_run && !price.is_presented(input) {
         return Err(GenError::new(
             "price_confirmation_required",
-            format!("{} Send {CONFIRM_FIELD}: true to create this avatar for this run only.", price_notice()),
+            format!(
+                "{} Approve this one creation in the app; no request field allows it.",
+                price_notice()
+            ),
         )
-        .with_details(json!({"confirm_field": CONFIRM_FIELD, "price_published": false, "cost_notice": price_notice()})));
+        .with_details(json!({"approval": price.details(), "price_published": false, "cost_notice": price_notice()})));
     }
 
     let client = if dry_run {
         None
     } else {
-        Some(Client::new(base, key(ctx)?))
+        let client = Client::new(base, key(ctx)?);
+        // Directly before the first call, which uploads the sources.
+        price.take(ctx, input)?;
+        Some(client)
     };
     let mut uploaded = Vec::new();
     let mut body = Map::new();
@@ -632,9 +730,6 @@ fn create(ctx: &Context, input: &Value, base: &str, kind: Kind) -> GenResult<Val
                 body.insert("aspect_ratio".into(), json!(a));
             }
             if let Some(v) = text(input, "avatar_id") {
-                if !valid_id(v) {
-                    return Err(bad("avatar_id is not a valid id"));
-                }
                 body.insert("avatar_id".into(), json!(v));
             }
         }
@@ -653,7 +748,6 @@ fn create(ctx: &Context, input: &Value, base: &str, kind: Kind) -> GenResult<Val
             "est_usd": null,
             "price_published": false,
             "cost_notice": price_notice(),
-            "confirm_field": CONFIRM_FIELD,
             "note": "Nothing was sent. HeyGen avatar creation cost is account/plan gated.",
         }));
     };
@@ -663,10 +757,9 @@ fn create(ctx: &Context, input: &Value, base: &str, kind: Kind) -> GenResult<Val
     // refusal that sends nothing leaves no row.
     ledger::audit_setting(
         &store::open(ctx)?,
-        "avatar.confirm_unpublished_price",
+        "avatar.approve_unpublished_price",
         &json!({
-            "confirm_field": CONFIRM_FIELD,
-            "confirmed": true,
+            "approval": price.details(),
             "avatar_type": kind.api_type(),
             "name": name,
             "avatar_group_id": group,
@@ -1204,7 +1297,7 @@ fn prepared(ctx: &Context, input: &Value, kind: GenKind, mode: &str) -> GenResul
         let audio = text(input, "audio_path")
             .ok_or_else(|| bad(format!("{model} needs a local audio_path")))?;
         for (k, v) in [("image_path", image), ("audio_path", audio)] {
-            if !crate::caller_path::caller_path(v)?.is_file() {
+            if !crate::caller_path::caller_or_own(ctx, v)?.is_file() {
                 return Err(bad(format!("{k} not found: {v}")));
             }
         }
@@ -1476,23 +1569,57 @@ mod tests {
         v
     }
 
+    /// A request with a token that this program's check accepts.
+    fn approved() -> Value {
+        let _ = crate::host::approval::set_consent_check(|_, _, _, _, request| {
+            if request["approval_token"] == "good" {
+                return Ok(());
+            }
+            Err(GenError::new("approval_invalid", "not the app's token"))
+        });
+        prompt(json!({"approval_token": "good", "approval_nonce": "n"}))
+    }
+
     #[test]
-    fn unpriced_creation_is_refused_without_the_explicit_confirm_flag() {
+    fn an_avatar_approval_ends_when_the_file_changes() {
+        let (c, dir) = ctx(None);
+        std::fs::create_dir_all(&dir).unwrap();
+        let image = dir.join("me.png");
+        std::fs::write(&image, b"one").unwrap();
+        let request = json!({"name": "Me", "consent": true, "image_path": image.to_string_lossy()});
+        let shown = handle_at(
+            &c,
+            "studio.avatars.create_photo",
+            &request,
+            "http://127.0.0.1:1",
+        )
+        .unwrap_err()
+        .details
+        .unwrap();
+        let id = shown["approval"]["id"].as_str().unwrap();
+        assert!(price_approval_inputs(&c, "avatar_photo", &request, id).is_ok());
+        std::fs::write(&image, b"two").unwrap();
+        let changed = price_approval_inputs(&c, "avatar_photo", &request, id).unwrap_err();
+        assert_eq!(changed.code, "draft_changed");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn unpriced_creation_is_refused_without_an_approval() {
         // No key stored: the refusal must come before any key lookup or network call.
         let (c, dir) = ctx(None);
         for kind in ["studio.avatars.create_prompt"] {
             for bad_flag in [
                 json!({}),
                 json!({"confirm_unpublished_price": false}),
-                json!({"confirm_unpublished_price": "true"}),
+                json!({"confirm_unpublished_price": true}),
             ] {
                 let e = handle_at(&c, kind, &prompt(bad_flag), "http://127.0.0.1:1").unwrap_err();
                 assert_eq!(e.code, "price_confirmation_required", "{e}");
                 assert!(e.message.contains("Price not published"), "{}", e.message);
-                assert_eq!(
-                    e.details.as_ref().unwrap()["confirm_field"],
-                    "confirm_unpublished_price"
-                );
+                let approval = &e.details.as_ref().unwrap()["approval"];
+                assert_eq!(approval["kind"], "avatar_prompt");
+                assert!(approval["id"].as_str().is_some_and(|id| !id.is_empty()));
             }
         }
         // Clones need consent first, then the price confirmation.
@@ -1512,7 +1639,7 @@ mod tests {
     }
 
     #[test]
-    fn dry_run_shows_the_price_notice_without_a_confirm_flag_or_an_invented_amount() {
+    fn dry_run_shows_the_price_notice_without_an_approval_or_an_invented_amount() {
         let (c, dir) = ctx(None);
         let r = handle_at(
             &c,
@@ -1523,23 +1650,20 @@ mod tests {
         .unwrap();
         assert_eq!(r["dry_run"], true);
         assert_eq!(r["cost_notice"].as_str(), Some(PRICE_NOTICE));
-        assert_eq!(
-            (r["price_published"].as_bool(), r["confirm_field"].as_str()),
-            (Some(false), Some("confirm_unpublished_price"))
-        );
+        assert_eq!(r["price_published"].as_bool(), Some(false));
         assert!(r["est_usd"].is_null());
         let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]
-    fn confirmed_creation_passes_the_gate_and_reaches_the_network() {
-        // With the flag the gate opens; the unreachable base then fails as a transport error,
-        // never as price_confirmation_required, and nothing is reserved. The confirmation is audited.
+    fn approved_creation_passes_the_gate_and_reaches_the_network() {
+        // With a token the gate opens; the unreachable base then fails as a transport error,
+        // never as price_confirmation_required, and nothing is reserved. The approval is audited.
         let (c, dir) = ctx(Some("hg-test-key"));
         let e = handle_at(
             &c,
             "studio.avatars.create_prompt",
-            &prompt(json!({"confirm_unpublished_price": true})),
+            &approved(),
             "http://127.0.0.1:1",
         )
         .unwrap_err();
@@ -1548,25 +1672,21 @@ mod tests {
     }
 
     #[test]
-    fn confirmed_creation_writes_one_audit_row_recording_the_confirmation() {
+    fn approved_creation_writes_one_audit_row_recording_the_approval() {
         let (c, dir) = ctx(Some("hg-test-key"));
         let _ = handle_at(
             &c,
             "studio.avatars.create_prompt",
-            &prompt(json!({"confirm_unpublished_price": true})),
+            &approved(),
             "http://127.0.0.1:1",
         );
         let rows = ledger::setting_audit(&store::open(&c).unwrap(), 50).unwrap();
         let hits: Vec<&Value> = rows
             .iter()
-            .filter(|r| r["command"] == "avatar.confirm_unpublished_price")
+            .filter(|r| r["command"] == "avatar.approve_unpublished_price")
             .collect();
         assert_eq!(hits.len(), 1, "{rows:?}");
-        assert_eq!(hits[0]["detail"]["confirmed"], true);
-        assert_eq!(
-            hits[0]["detail"]["confirm_field"],
-            "confirm_unpublished_price"
-        );
+        assert_eq!(hits[0]["detail"]["approval"]["kind"], "avatar_prompt");
         assert_eq!(hits[0]["detail"]["avatar_type"], "prompt");
         assert_eq!(hits[0]["detail"]["name"], "Narrator");
         assert_eq!(hits[0]["detail"]["price_published"], false);
@@ -1591,7 +1711,7 @@ mod tests {
         let rows = ledger::setting_audit(&store::open(&c).unwrap(), 50).unwrap();
         assert!(
             rows.iter()
-                .all(|r| r["command"] != "avatar.confirm_unpublished_price"),
+                .all(|r| r["command"] != "avatar.approve_unpublished_price"),
             "{rows:?}"
         );
         let _ = std::fs::remove_dir_all(dir);
