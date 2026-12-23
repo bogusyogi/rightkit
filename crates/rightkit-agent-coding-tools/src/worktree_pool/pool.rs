@@ -660,9 +660,8 @@ fn uuid_like() -> String {
 }
 
 /// The governed async pool API (`host` feature), run against a real temporary repository.
-#[cfg(test)]
+#[cfg(all(test, feature = "host"))]
 mod async_pool_tests {
-    #![cfg(feature = "host")]
     use super::*;
     use tempfile::TempDir;
 

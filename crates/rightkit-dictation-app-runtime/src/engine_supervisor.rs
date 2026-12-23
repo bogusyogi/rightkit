@@ -29,8 +29,6 @@ mod protocol;
 mod revocation;
 mod routing;
 mod supervisor;
-#[cfg(test)]
-mod tests;
 mod wire;
 
 // No `pub(crate) use mod::*` globs: nothing resolves submodule internals
@@ -151,3 +149,6 @@ mod snapshot_push_tests {
         assert!(needs_snapshot_push("already-running", 3, 4));
     }
 }
+
+#[cfg(test)]
+mod tests;

@@ -428,3 +428,22 @@ fn supervisor_config_debug_redacts_keys() {
     }
     assert!(rendered.contains("<redacted>"));
 }
+
+#[test]
+fn capability_gate_requires_the_advertised_string() {
+    assert!(!super::advertises_live_l3(&[]));
+    assert!(!super::advertises_live_l3(&[
+        "dictation".into(),
+        "final_only".into()
+    ]));
+    assert!(super::advertises_live_l3(&[
+        "dictation".into(),
+        "live_l3_reconfigure".into()
+    ]));
+}
+
+#[test]
+fn idle_supervisor_without_a_sidecar_needs_no_restart_or_message() {
+    let (supervisor, _events) = super::EngineSupervisor::new(false);
+    assert_eq!(supervisor.reconfigure_l3_live(), Ok(true));
+}

@@ -464,9 +464,8 @@ impl JobStore {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "store"))]
 mod delete_files_tests {
-    #![cfg(feature = "store")]
     // `JobStore::delete` owns cleanup of the job's artifact files and scratch directory, inside
     // the configured roots only, in a crash-safe order.
 
@@ -748,9 +747,8 @@ mod delete_files_tests {
 /// `StoreConfig::work_root`: per-request work directories (`<root>/<request_id>`) are claimed by
 /// `claimed_paths_with` and removed by `delete`, like the per-job scratch directory. Databases and
 /// directories live in a temporary directory.
-#[cfg(test)]
+#[cfg(all(test, feature = "store"))]
 mod restored_work_root_tests {
-    #![cfg(feature = "store")]
     use std::path::PathBuf;
     use std::sync::Arc;
 

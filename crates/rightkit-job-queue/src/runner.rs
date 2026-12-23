@@ -1522,9 +1522,8 @@ mod lock_wait_tests {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "store"))]
 mod cancel_signal_tests {
-    #![cfg(feature = "store")]
     // The in-memory cancel token is the fast path; the database flag stays the source of truth.
 
     use std::sync::atomic::{AtomicBool, Ordering};
@@ -1650,9 +1649,8 @@ mod cancel_signal_tests {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "store"))]
 mod claim_scope_tests {
-    #![cfg(feature = "store")]
     // `ClaimScope`: which jobs' files a sweep treats as owned. `NonTerminal` is what the sweep has
     // always done; `All` also claims the artifact and work paths of finished jobs still in the store.
 
@@ -1826,9 +1824,8 @@ mod claim_scope_tests {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "store"))]
 mod job_lock_tests {
-    #![cfg(feature = "store")]
     // Job locks must not look held because another thread forked a child.
 
     use std::sync::atomic::{AtomicBool, Ordering};
@@ -1909,10 +1906,8 @@ mod job_lock_tests {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix, feature = "store"))]
 mod job_lock_process_tests {
-    #![cfg(feature = "store")]
-    #![cfg(unix)]
     // A job lock held by another process reads as busy, and frees when that process dies.
 
     use std::io::{BufRead, BufReader, Write};
@@ -1984,9 +1979,8 @@ mod job_lock_process_tests {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "store"))]
 mod job_lock_fifo_tests {
-    #![cfg(feature = "store")]
     // `FifoScope::CrossProcess`: waiters for one job lock are served in arrival order across
     // separate `JobLocks` values and across processes, and a waiter that dies leaves the line.
 
@@ -2320,9 +2314,8 @@ mod job_lock_fifo_tests {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "store"))]
 mod fencing_tests {
-    #![cfg(feature = "store")]
     // Attempt fencing: a stalled attempt's worker thread may outlive its
     // abandonment, but every write it attempts must be rejected once a newer
     // generation owns the job. Generations are durable across restarts.
@@ -2589,9 +2582,8 @@ mod fencing_tests {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "store"))]
 mod handler_outcome_tests {
-    #![cfg(feature = "store")]
     // `HandlerOutcome`: a handler that already settled its job (or handed it on) owns the outcome,
     // and the runner writes nothing more for it.
 
@@ -3814,9 +3806,8 @@ mod restored_resume_sweep_tests {
 /// A job's terminal event is announced once, from data the runner holds, and its row cannot be
 /// pruned before that announcement has gone out. Also: the runner's implicit events can be turned
 /// off. Databases live in a temporary directory.
-#[cfg(test)]
+#[cfg(all(test, feature = "store"))]
 mod restored_terminal_announce_tests {
-    #![cfg(feature = "store")]
     use std::sync::{Arc, Mutex};
 
     use crate::{

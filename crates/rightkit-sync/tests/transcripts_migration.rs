@@ -353,3 +353,13 @@ fn unreadable_existing_versions_refuse_before_marker_and_retry_after_repair() {
     assert_eq!(std::fs::read(preserved.join("preserved")).unwrap(), b"keep");
     assert!(files.ledger.is_file());
 }
+
+#[test]
+fn corrupt_legacy_tombstones_fail_loudly_instead_of_resurrecting_deletes() {
+    let files = Files::new();
+    files.acks(Some("account-A"));
+    std::fs::write(&files.legacy.tombstones, b"not json").unwrap();
+    assert!(files.migrate(Some("account-A")).is_err());
+    assert!(!files.ledger.exists());
+    assert!(Files::new().migrate(Some("account-A")).unwrap().is_none());
+}

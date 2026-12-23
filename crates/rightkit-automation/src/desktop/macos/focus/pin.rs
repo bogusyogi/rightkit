@@ -613,3 +613,6 @@ mod tests {
         assert_eq!(first, second);
     }
 }
+
+#[cfg(test)]
+mod app_restored_tests;

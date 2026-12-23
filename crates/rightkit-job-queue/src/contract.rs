@@ -1463,9 +1463,8 @@ mod serve_reap_tests {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "contract"))]
 mod dispatcher_tests {
-    #![cfg(feature = "contract")]
     // Dispatcher robustness: handler panics always answer, and an app's own
     // `doctor` takes precedence over the built-in.
 
@@ -1626,9 +1625,8 @@ mod dispatcher_tests {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "contract"))]
 mod event_emitter_tests {
-    #![cfg(feature = "contract")]
     // `EventEmitter`: unsolicited event frames on the connection `serve` is serving.
 
     use std::io::{BufReader, Write};
