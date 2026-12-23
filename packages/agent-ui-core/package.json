@@ -8,6 +8,7 @@
   "types": "dist/index.d.ts",
   "exports": {
     "./daemon-contract": "./scripts/daemon-contract/index.mjs",
+    "./daemon-openapi-source": "./src/lib/generated/daemon-openapi.ts",
     ".": {
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
@@ -668,6 +669,7 @@
   },
   "files": [
     "scripts/daemon-contract",
+    "src/lib/generated/daemon-openapi.ts",
     "dist",
     "README.md",
     "CHANGELOG.md",

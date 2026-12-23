@@ -148,7 +148,11 @@ function rustSourceFiles(dir) {
   return out;
 }
 
-export function daemonContract({ manifestPath, optionTablePath, generatorName, refreshCommand }) {
+/**
+ * `hostGatedExtras` names, as "METHOD /path", routes this host's options remove that the generated
+ * client still carries. A name the options do not remove is an error, so the list cannot go stale.
+ */
+export function daemonContract({ manifestPath, optionTablePath, generatorName, refreshCommand, hostGatedExtras = [] }) {
   let serverCrate = null;
   function serverCrateDir() {
     if (serverCrate) return serverCrate;
@@ -213,6 +217,17 @@ export function daemonContract({ manifestPath, optionTablePath, generatorName, r
     );
   }
 
+  function removedRoutes() {
+    const removed = optionRemovedRoutes(serverCrateDir(), optionTablePath);
+    for (const name of hostGatedExtras) {
+      const [method, pathValue] = name.split(" ");
+      if (!removed.delete(routeKey(method, pathValue))) {
+        throw new Error(`host-gated extra ${name} is not a route the host's options remove`);
+      }
+    }
+    return removed;
+  }
+
   function collectOperations(source) {
     const requestSchemas = new Map([
       ...extractDelegatedRefs("request"),
@@ -229,7 +244,7 @@ export function daemonContract({ manifestPath, optionTablePath, generatorName, r
     const endpoints = withoutOptionRemovedRoutes(
       extractEndpoints(source),
       (endpoint) => routeKey(endpoint.method, endpoint.path),
-      optionRemovedRoutes(serverCrateDir(), optionTablePath),
+      removedRoutes(),
       "rightkit-agent-server api_contract",
     );
     const seenOperationIds = new Set();
