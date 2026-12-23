@@ -626,7 +626,7 @@ const escapeRegExp = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
  * before #1187). Decided per test() block from the file alone: an unresolved temp directory in a test that never resolves it, or
  * one compared only with what the code echoes back, is correct and is not reported. */
 function gateTableTwice({ root, files }) {
-  return repeatedGateTables(readText(root, ".gate.toml") ?? "");
+  return repeatedGateTables(readText(root, ".gate.toml") ?? "").map((problem) => ({ file: ".gate.toml", subject: "table", problem }));
 }
 
 function tmpdirRealpath({ root, files }) {
