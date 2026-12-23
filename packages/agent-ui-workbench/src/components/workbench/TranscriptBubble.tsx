@@ -14,6 +14,7 @@ import {
   formatBytes,
   stripAgentBookkeeping,
 } from "@rightkit/agent-ui-core/lib/messageNotices";
+import { useCopyState } from "./useCopyState.js";
 
 export type DensityProp = TranscriptDensity | "compact" | "comfortable";
 
@@ -272,8 +273,7 @@ export function TranscriptBubbleInner({
   density?: DensityProp | null;
 }) {
   const [expanded, setExpanded] = useState(false);
-  const [copied, setCopied] = useState(false);
-  const [copyFailed, setCopyFailed] = useState(false);
+  const { copied, copyFailed, copy } = useCopyState();
   const d = resolveDensity(density);
   const dens = BUBBLE_DENSITY[d];
 

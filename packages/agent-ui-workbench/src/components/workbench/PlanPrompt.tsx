@@ -1,12 +1,5 @@
-import { useEffect, useState } from "react";
 import Icon from "@rightkit/agent-ui-core/components/Icon";
-import {
-  deletePlanStep,
-  movePlanStep,
-  parseEditablePlan,
-  updatePlanStep,
-  type EditablePlanDraft,
-} from "./planEditing.js";
+import { usePlanDraft } from "./usePlanDraft.js";
 
 export default function PlanPrompt({
   plan,
@@ -15,11 +8,7 @@ export default function PlanPrompt({
   plan: string;
   onDecision: (approved: boolean) => void;
 }) {
-  const [draft, setDraft] = useState<EditablePlanDraft>(() => parseEditablePlan(plan));
-
-  useEffect(() => {
-    setDraft(parseEditablePlan(plan));
-  }, [plan]);
+  const { draft, update, move, remove } = usePlanDraft(plan);
 
   return (
     <article
@@ -51,7 +40,7 @@ export default function PlanPrompt({
             <textarea
               value={step.text}
               onChange={(event) =>
-                setDraft((current) => updatePlanStep(current, step.id, event.target.value))
+                update(step.id, event.target.value)
               }
               rows={Math.max(1, Math.min(4, Math.ceil(step.text.length / 64)))}
               aria-label={`Plan step ${index + 1}`}
@@ -61,7 +50,7 @@ export default function PlanPrompt({
               <button
                 type="button"
                 disabled={index === 0}
-                onClick={() => setDraft((current) => movePlanStep(current, step.id, -1))}
+                onClick={() => move(step.id, -1)}
                 className="grid h-8 w-8 place-items-center rounded-md border border-line bg-transparent text-text-2 hover:bg-panel-2 hover:text-text disabled:cursor-not-allowed disabled:opacity-40"
                 aria-label={`Move step ${index + 1} up`}
                 title="Move up"
@@ -73,7 +62,7 @@ export default function PlanPrompt({
               <button
                 type="button"
                 disabled={index === draft.steps.length - 1}
-                onClick={() => setDraft((current) => movePlanStep(current, step.id, 1))}
+                onClick={() => move(step.id, 1)}
                 className="grid h-8 w-8 place-items-center rounded-md border border-line bg-transparent text-text-2 hover:bg-panel-2 hover:text-text disabled:cursor-not-allowed disabled:opacity-40"
                 aria-label={`Move step ${index + 1} down`}
                 title="Move down"
@@ -82,7 +71,7 @@ export default function PlanPrompt({
               </button>
               <button
                 type="button"
-                onClick={() => setDraft((current) => deletePlanStep(current, step.id))}
+                onClick={() => remove(step.id)}
                 className="grid h-8 w-8 place-items-center rounded-md border border-line bg-transparent text-text-2 hover:bg-panel-2 hover:text-text"
                 aria-label={`Delete step ${index + 1}`}
                 title="Delete"
