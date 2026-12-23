@@ -1,6 +1,7 @@
 ## 0.3.7
 
 - `isDeviceRemoved` (`./react`) and `formatLinkCodeInput`; `redeemWindowsLinkCode` drops surrounding space from the code.
+- `licenseClientWithProBridge(client, bridge)`: a licence client that applies the bridge rule after each activation. Additive.
 - `isLicenseConfigured(view)`. Additive.
 - `scripts/mint-license.mjs` takes the product, tiers, server and store as arguments.
 

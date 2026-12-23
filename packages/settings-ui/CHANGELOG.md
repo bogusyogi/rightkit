@@ -10,6 +10,7 @@
 - `./rows-logic`, `./permissions-logic`, `./account-logins-logic`, `./order-rows-logic`, `./window-shortcuts-logic`, `./service-rows-logic`, `./service-updates-logic`, `./pin-rows-logic`, `./path-lists-logic`, `./nearby-share-logic`, `./launcher-lists-logic`, `./secure-box-logic`, `./owner-pin-logic`, `./remote-approvals-logic`: the state, rules and calls behind those settings rows and cards. The host passes the client and keeps markup, classes and words. Moved from an app. Additive.
 - `./headless`: `createPatchedSettings`, accelerator capture, `useMicrophoneAccess`, `useDownloadProgress`, `useKeyRows`, `useHistoryKey`, `useImportPreview` and `isMissingCommand`. Moved from an app. Additive.
 - `./headless`: `useHostRead`, `useHostAction`, `useReviewQueue`, `useDeviceKeySync` and `useFactProfile`: the logic of a context engine's review, key sync and profile pages. The host supplies the client and the wording. Moved from an app. Additive.
+- `modelStoreCommands`: its `status` and `ensure` over the shell's model store commands. Additive.
 - `createModelStoreBackend`: the Models section over a shared model store, with the host's words. Additive (bogusyogi/rightkit#1471).
 - `./headless`: `useDraftCommit`, a field draft that is saved on the host's commit. Additive.
 - `errText` is exported from `./core`: the text of a rejection (`Error`, host error envelope or any value). Additive.

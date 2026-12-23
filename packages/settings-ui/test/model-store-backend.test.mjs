@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { createModelStoreBackend } from "../dist/model-store-backend.js";
+import { createModelStoreBackend, modelStoreCommands } from "../dist/model-store-backend.js";
 
 const text = {
   ready: (size) => `Ready (${size})`,
@@ -34,4 +34,12 @@ test("install refuses a model with no download unless it is already there", asyn
   assert.deepEqual(ensured, ["here", "new"]);
   await assert.rejects(api.cancel("new"), /Cannot cancel/);
   await assert.rejects(api.remove("new"), /Cannot remove/);
+});
+
+test("the shell commands read without a deep check and repair one named model", async () => {
+  const calls = [];
+  const { status, ensure } = modelStoreCommands(async (command, args) => { calls.push([command, args]); });
+  await status();
+  await ensure("ocr");
+  assert.deepEqual(calls, [["model_store_status", { deep: false }], ["model_store_ensure", { modelId: "ocr" }]]);
 });

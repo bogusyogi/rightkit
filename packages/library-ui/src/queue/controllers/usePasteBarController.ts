@@ -10,6 +10,7 @@ import { formatInvokeError } from "../lib/errorMessage.js";
 import { isPlaylistUrl, type PlaylistResponse } from "../lib/playlistUrl.js";
 import {
   allowedVideoQuality,
+  MEDIA_MODES,
   imageSpecForInputs,
   isProfileUrl,
   mediaKindForInputs,
@@ -24,8 +25,6 @@ export interface PasteBarClient {
   submitPlaylist: (url: string, media?: MediaSpec) => Promise<PlaylistResponse>;
   signIn: (platform: string, url: string) => Promise<unknown>;
 }
-
-const OUTPUT_MODE_VALUES: readonly MediaMode[] = ["transcribe", "audio", "video", "images"];
 
 export interface PasteBarLabels {
   /** Name of the output mode group. */
@@ -91,7 +90,7 @@ export function usePasteBarController({
   const modeUnavailable = unavailable(mediaMode);
   const outputSegments = useSegmentedControl({
     value: mediaMode,
-    options: OUTPUT_MODE_VALUES.map((value) => ({ value, disabled: unavailable(value) })),
+    options: MEDIA_MODES.map((value) => ({ value, disabled: unavailable(value) })),
     onChange: setMediaMode,
     label: labels.output,
     disabled: submitBlocked,
