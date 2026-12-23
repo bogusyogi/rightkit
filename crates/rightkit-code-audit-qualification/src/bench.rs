@@ -2689,7 +2689,10 @@ mod tests {
             "scripts/install.sh",
             [3, 3],
         );
-        let score = score_run(&[case.clone()], &BTreeMap::from([(case.id, candidates)]));
+        let score = score_run(
+            std::slice::from_ref(&case),
+            &BTreeMap::from([(case.id.clone(), candidates)]),
+        );
         assert_eq!(score.location_hits, 1);
         assert_eq!(report_metrics(&report)["finalReport"]["findingCount"], 0);
         assert_eq!(raw_candidate_location(&json!({"file":"src/session.ts","line":4,"evidence":[{"file":"src/session.ts","line":4,"endLine":5}]})).unwrap().end,Some(5));
@@ -2764,7 +2767,7 @@ mod tests {
         let mut caller = planted("c1", Category::CallerRegression, "caller.rs", [30, 31]);
         caller.expected[0].alt.push(site("changed.rs", 5, 9));
         let at_alt = score_run(
-            &[caller.clone()],
+            std::slice::from_ref(&caller),
             &obs(&[("c1", vec![finding("changed.rs:6")])]),
         );
         assert!(close(at_alt.recall(), 1.0));

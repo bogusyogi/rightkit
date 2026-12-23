@@ -315,3 +315,6 @@ impl Drop for GradleBindOnlySandbox {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;
