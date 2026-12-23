@@ -96,6 +96,18 @@
       "types": "./dist/hooks/useComposerCompletions.d.ts",
       "import": "./dist/hooks/useComposerCompletions.js"
     },
+    "./state/mcpStore": {
+      "types": "./dist/state/mcpStore.d.ts",
+      "import": "./dist/state/mcpStore.js"
+    },
+    "./state/permissionsStore": {
+      "types": "./dist/state/permissionsStore.d.ts",
+      "import": "./dist/state/permissionsStore.js"
+    },
+    "./state/storeSelectors": {
+      "types": "./dist/state/storeSelectors.d.ts",
+      "import": "./dist/state/storeSelectors.js"
+    },
     "./hooks/useSessionLifecycle": {
       "types": "./dist/hooks/useSessionLifecycle.d.ts",
       "import": "./dist/hooks/useSessionLifecycle.js"

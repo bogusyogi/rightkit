@@ -2,6 +2,7 @@
 
 ## 0.1.3
 
+- New entry points `state/mcpStore`, `state/permissionsStore` and `state/storeSelectors`. The MCP store takes CodeRight's approval and sign-in actions and reads server-mode status only when the host declares that route; the permissions store ignores a 404 from the rule list.
 - New entry points: `components/app/composerBarHelpers`, `components/app/composerIsland/format`, `hooks/app/useAppAdminActions`, `hooks/app/useAppEffects`, `hooks/useComposerCompletions`.
 - `useAppEffects` loads tasks when the engine becomes healthy, owns Escape through `useEscapeOwner` at the lowest priority, takes an optional `permissions` store, and no longer requires `loadPluginMarketplace` or `clearQueuedMessages`.
 - `useComposerCompletions` keeps the active option until the trigger changes.

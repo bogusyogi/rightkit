@@ -254,6 +254,7 @@ export const usePermissionsStore = create<PermissionsStoreState>((set, get) => (
       }
     } catch (err) {
       if (generation === rulesLoadGeneration && rulesContextKey === contextKey) {
+        if (err instanceof Error && / failed: 404\b/.test(err.message)) return;
         setStatus(messageOf(err, "Permission rules failed"));
       }
     }
