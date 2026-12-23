@@ -3,6 +3,7 @@ use std::fs::File;
 use std::io::Read;
 use std::os::windows::io::FromRawHandle;
 use std::path::Path;
+use std::sync::{Mutex, MutexGuard};
 use std::time::Duration;
 
 use windows::Win32::Foundation::{
@@ -26,8 +27,8 @@ use windows::Win32::System::JobObjects::{
 use windows::Win32::System::Pipes::CreatePipe;
 use windows::Win32::System::Threading::{
     CREATE_NO_WINDOW, CREATE_SUSPENDED, CREATE_UNICODE_ENVIRONMENT, CreateProcessAsUserW,
-    GetExitCodeProcess, PROCESS_INFORMATION, ResumeThread, STARTF_USESTDHANDLES, STARTUPINFOW,
-    TerminateProcess, WaitForSingleObject,
+    GetExitCodeProcess, INFINITE, PROCESS_INFORMATION, ResumeThread, STARTF_USESTDHANDLES,
+    STARTUPINFOW, TerminateProcess, WaitForSingleObject,
 };
 use windows::core::{PCWSTR, PWSTR};
 
@@ -62,6 +63,85 @@ impl Drop for Owned {
                 crate::service::log("warn", &format!("a handle did not close: {error}"));
             }
         }
+    }
+}
+
+/// What the service stop handler needs to know about the run in progress.
+struct Active {
+    stopping: bool,
+    /// The running program's job handle. It is listed only while its `Listed` lives, so the handle
+    /// is open whenever it is read under the lock.
+    job: Option<usize>,
+}
+
+static ACTIVE: Mutex<Active> = Mutex::new(Active {
+    stopping: false,
+    job: None,
+});
+
+/// Held only for a few statements, never across a wait, so `stop` cannot deadlock with a run.
+fn active() -> MutexGuard<'static, Active> {
+    ACTIVE.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+struct Listed;
+
+impl Drop for Listed {
+    fn drop(&mut self) {
+        active().job = None;
+    }
+}
+
+/// Lists the job for `stop`. `None` once the service is stopping: the program must not be resumed.
+/// Declare the result after `job`, so that it is dropped before the handle closes.
+fn list_job(job: &Owned) -> Option<Listed> {
+    let mut active = active();
+    if active.stopping {
+        return None;
+    }
+    active.job = Some(job.0.0 as usize);
+    Some(Listed)
+}
+
+/// The service is stopping: no program is resumed from now on, and the running one's job is ended.
+/// This does not wait; the run waits for its process and then lets go of the pinned files.
+pub fn stop() {
+    let mut active = active();
+    active.stopping = true;
+    if let Some(job) = active.job {
+        // SAFETY: a listed job handle is open, and it stays listed while this lock is held.
+        let ended = unsafe { TerminateJobObject(HANDLE(job as *mut c_void), 1) };
+        if let Err(error) = ended {
+            crate::service::log("warn", &format!("the job was not ended: {error}"));
+        }
+    }
+}
+
+/// Ends a program that was never resumed, and returns only once it has ended, because the caller
+/// then releases the pinned files. If it never ends, this never returns: the files stay held, later
+/// runs are refused as busy and the service does not finish stopping. That is preferred to
+/// releasing the files under a process that still exists.
+fn end_suspended(process: &Owned) {
+    let mut warned = false;
+    loop {
+        // SAFETY: `process.0` is the process handle `process` owns, open for both calls.
+        let (ended, waited) = unsafe {
+            (
+                TerminateProcess(process.0, 1),
+                WaitForSingleObject(process.0, 1_000),
+            )
+        };
+        if waited == WAIT_OBJECT_0 {
+            return;
+        }
+        if let Err(error) = ended
+            && !warned
+        {
+            crate::service::log("warn", &format!("the program was not stopped: {error}"));
+            warned = true;
+        }
+        // A wait that fails returns at once.
+        std::thread::sleep(Duration::from_millis(200));
     }
 }
 
@@ -381,11 +461,13 @@ pub fn execute(
         let process = Owned(info.hProcess);
         let thread = Owned(info.hThread);
         if AssignProcessToJobObject(job.0, process.0).is_err() {
-            if let Err(error) = TerminateProcess(process.0, 1) {
-                crate::service::log("warn", &format!("the program was not stopped: {error}"));
-            }
+            end_suspended(&process);
             return Err(failed("could not put the program in its job"));
         }
+        let Some(_listed) = list_job(&job) else {
+            end_suspended(&process);
+            return Err(failed("the service is stopping; nothing ran"));
+        };
         ResumeThread(thread.0);
         drop(out_w);
         drop(err_w);
@@ -412,6 +494,9 @@ pub fn execute(
         if let Err(error) = TerminateJobObject(job.0, 1) {
             crate::service::log("warn", &format!("the job was not ended: {error}"));
         }
+        // Ending a job is not immediate. Return only once the process is gone: the caller releases
+        // the pinned files when this function returns.
+        WaitForSingleObject(process.0, INFINITE);
         let (mut stdout, cut_out) = out_reader.join().unwrap_or_default();
         let (mut stderr, cut_err) = err_reader.join().unwrap_or_default();
         scrub(&mut stdout, secret);
@@ -432,4 +517,90 @@ pub fn temp_dir(data: &Path) -> std::path::PathBuf {
         crate::service::log("warn", &format!("the temp folder was not made: {error}"));
     }
     temp
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn logon_failure(code: u32) -> windows::core::Error {
+        windows::core::Error::from(windows::core::HRESULT::from_win32(code))
+    }
+
+    /// The refusal code for a logon failure, or `None` when it is a wrong password.
+    fn mapped(code: u32) -> Option<&'static str> {
+        match map_logon(logon_failure(code)) {
+            RunError::Refused(code, _) => Some(code),
+            RunError::WrongPassword => None,
+        }
+    }
+
+    #[test]
+    fn a_wrong_password_is_told_apart_from_a_refused_logon() {
+        assert!(matches!(
+            map_logon(logon_failure(1326)),
+            RunError::WrongPassword
+        ));
+        assert_eq!(mapped(1327), Some("account_restricted"));
+    }
+
+    #[test]
+    fn each_logon_failure_maps_to_its_own_refusal_code() {
+        assert_eq!(mapped(1909), Some("account_locked"));
+        assert_eq!(mapped(1331), Some("account_disabled"));
+        assert_eq!(mapped(1330), Some("password_expired"));
+        assert_eq!(mapped(1907), Some("password_expired"));
+        assert_eq!(mapped(1385), Some("logon_not_granted"));
+        assert_eq!(mapped(1328), Some("account_restricted"));
+        assert_eq!(mapped(5), Some("logon_failed"));
+    }
+
+    #[test]
+    fn owner_account_refuses_text_that_is_not_a_sid_and_groups_that_are_not_users() {
+        assert_eq!(owner_account("not a sid"), None);
+        assert_eq!(owner_account(""), None);
+        // Administrators is an alias (a group), not a user account.
+        assert_eq!(owner_account("S-1-5-32-544"), None);
+    }
+
+    #[test]
+    fn wide_is_nul_terminated_utf16() {
+        assert_eq!(wide("a\u{e9}"), vec![0x61u16, 0xE9, 0]);
+    }
+
+    #[test]
+    fn wipe_wide_zeroes_every_unit_of_the_password_buffer() {
+        let mut units = wide("secret");
+        wipe_wide(&mut units);
+        assert_eq!(units, vec![0u16; 7]);
+    }
+
+    #[test]
+    fn scrub_hides_every_copy_of_the_secret_in_output() {
+        let mut out = b"pw and pw".to_vec();
+        scrub(&mut out, b"pw");
+        assert_eq!(out, b"[hidden] and [hidden]".to_vec());
+        let mut joined = b"pwpw".to_vec();
+        scrub(&mut joined, b"pw");
+        assert_eq!(joined, b"[hidden][hidden]".to_vec());
+    }
+
+    #[test]
+    fn scrub_leaves_output_alone_without_a_secret_or_a_match() {
+        let mut out = b"plain output".to_vec();
+        scrub(&mut out, b"");
+        assert_eq!(out, b"plain output".to_vec());
+        scrub(&mut out, b"absent");
+        assert_eq!(out, b"plain output".to_vec());
+    }
+
+    #[test]
+    fn scrub_does_not_rescan_its_own_replacement() {
+        let mut out = b"hid".to_vec();
+        scrub(&mut out, b"hid");
+        assert_eq!(out, b"[hidden]".to_vec());
+        let mut partial = b"ppp".to_vec();
+        scrub(&mut partial, b"pp");
+        assert_eq!(partial, b"[hidden]p".to_vec());
+    }
 }
