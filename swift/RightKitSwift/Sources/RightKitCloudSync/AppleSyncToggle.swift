@@ -26,4 +26,13 @@ public extension TranscriptCloudSyncStatus {
         if case let .unavailable(message) = self { return message }
         return ""
     }
+
+    /// The state's name for a log line.
+    var name: String {
+        switch self {
+        case .ready: "ready"
+        case .disabled: "disabled"
+        case .unavailable: "unavailable"
+        }
+    }
 }

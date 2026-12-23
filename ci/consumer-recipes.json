@@ -2278,7 +2278,8 @@
       "surface": [
         ".",
         "./cors",
-        "./rate-limit"
+        "./rate-limit",
+        "./update-feed"
       ],
       "closure": {
         "install": {},
@@ -2286,7 +2287,7 @@
       },
       "files": {
         "ci/consumers/npm/waitlist-worker/README.md": "b89bf7d56878bee57ae0a829465ed37fabfeb2d554479b24c2a0e3988a1bc995",
-        "ci/consumers/npm/waitlist-worker/consumer.mjs": "10d7a66a3b2fd6568dcd549b0de85f7ee958d6af396cc266e45194f53497256a",
+        "ci/consumers/npm/waitlist-worker/consumer.mjs": "98a644c95d8729f3ae0d67436891640f20ca210ec2908e25c24aa8f74523a9ec",
         "ci/consumers/npm/waitlist-worker/package.json": "5d382cbddfd5585e3ad9a0bcf1141c86e17e841590e68349f2e7ba69a68288fd",
         "ci/consumers/npm/waitlist-worker/provenance.mjs": "914e28c39f87c94fb8cc8fbcaf4d975791ec968efa065ac221621f5d2427516d",
         "scripts/ci/npm-recipe-consumer.mjs": "a0e235cbb1540000a57f1af3b603e5f81c6c14322ad481bf189c497d8358e98f"
@@ -3048,7 +3049,7 @@
       "gateEvidence": "no assets needed; deterministic, in-process; no ci/asset-gated.json entry needed",
       "consumes": "no app pins this version yet; publication unblocks adoption (recipe exercises the public API family named in its README)",
       "files": {
-        "Cargo.toml": "f5f2640674d0933bb5c3c779e851ef1e5f05899d772a536a0bf00745b8acde89",
+        "Cargo.toml": "e546fe7df3fcffa9433eacdabc1fc79cdfb66e775bad519463c6fbfb63e073a2",
         "README.md": "94a94a3ca200629a7eb8052c1783e29efc4cc479366e35508b9889120370b5b3",
         "src/main.rs": "b6cdd16efbc7840fa77c07e44f63a53bfc2460d4f131eb5fb26f73a522844ee3"
       },
@@ -3410,7 +3411,7 @@
       "pkId": "PK18",
       "id": "ci/consumers/rightkit-tts-qwen/src/main.rs",
       "files": {
-        "Cargo.toml": "3ed36f52d4c2e275e512b801627a0f885b4ad27aad72cf52ddc15419d8faa8ad",
+        "Cargo.toml": "f90c694bad411760964a408a07705fe94493f45bf6f878a2bf451b70a0969659",
         "README.md": "d5b89a3a12dce46567cab153f645e83a3ba0125a0d119efd66fcdc42550d11d0",
         "src/main.rs": "a518a1c6f2653cd5235593826fe01fa68e79494a5ed00cf8de9c2ec3ee2ba414"
       }
@@ -3891,7 +3892,7 @@
       "pkId": "PK103",
       "id": "ci/consumers/rightkit-local-gen/src/main.rs",
       "files": {
-        "Cargo.toml": "562e8f34e43b14dccb26c8c7ce2e51e5cc9bae8238130c41370cd550af2737e5",
+        "Cargo.toml": "2258a54cd36700001fbc3885f841cb4e91430d4779686682f8a0b7c00ef6261d",
         "README.md": "1a976dff54c0f1bab675a9d9146eddd4d66e0d02bf7d3753c9688410c166e8bd",
         "src/main.rs": "f2985637d3f0ba0caa91b380b4dc7c56e40d00507500c73e811e26c7ba22dde3"
       }
@@ -3999,7 +4000,7 @@
       "pkId": "PK115",
       "id": "ci/consumers/rightkit-research/src/main.rs",
       "files": {
-        "Cargo.toml": "ae2249616c9a457b679e774d1b7eee02e1d9abf677c24bbbaff2b7004a0c788e",
+        "Cargo.toml": "77e81948ae1cc304b4f75fd2c427280c384a515c507a5155bb7ab20694f3a093",
         "README.md": "84f14f983221ac8a69d08f8d85c7c70595c9acc7685b2f9fe3c36e60a6c0f0eb",
         "src/main.rs": "bb6c7a2bc3d27791db206f7149bd663c6b19a696e65bdabcd2daf198139e0fa8"
       }
@@ -4134,7 +4135,7 @@
       "pkId": "PK132",
       "id": "ci/consumers/rightkit-apple-ops/src/main.rs",
       "files": {
-        "Cargo.toml": "73ab4f5d32bc73ddbdbbe8b8a2edab7c427f0ddbf2542ad84195b514afa9fadf",
+        "Cargo.toml": "aa4ed40c3a033bd414044488ed3159987e806f655df7c1ab569a732d5d883c76",
         "README.md": "de512e7535ea6f04093c5e08086aa3266ec4e86d4e24d30f34399da06f60bdd6",
         "src/main.rs": "04b5de04df4724769a506ad2876962cddefd2eb5294cd03701dc2eabc8144dc1"
       }
@@ -4507,7 +4508,7 @@
       "pkId": "PK174",
       "id": "ci/consumers/rightkit-app-lock/src/main.rs",
       "files": {
-        "Cargo.toml": "f44727caf61b29840994ff99b0546ed4165cd78cf444df5f87778365684dfb3d",
+        "Cargo.toml": "03d7313d89368bc21c5318331ff87a3d852cac2fc7c2083fb981d5056edfef34",
         "README.md": "9cc7447052084fa1b4ab65aeb387567522dc9ebe32d50cefeda41da8fe1359be",
         "src/main.rs": "af73074f48e8e908b593a4b22d291d1dafc0fc0a1ce5ffccc1621c58383abd59"
       }

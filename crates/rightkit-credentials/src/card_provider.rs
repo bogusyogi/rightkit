@@ -313,6 +313,8 @@ enum Slot {
         card: ProviderCard,
         order: CardOrder,
     },
+    /// Charged and settled, but the provider has not confirmed the card closed.
+    SettledOpen(ProviderCard),
     Closed,
 }
 
@@ -384,7 +386,12 @@ impl CardIssuer {
                 Some(_) => return Err(CardProviderError::AlreadyHandled),
                 None => {}
             }
-            if slots.len() >= MAX_TRACKED_ORDERS {
+            // A closed order stays, so its key can never mint again; it does not count as open.
+            let open = slots
+                .values()
+                .filter(|s| !matches!(s, Slot::Closed))
+                .count();
+            if open >= MAX_TRACKED_ORDERS {
                 return Err(CardProviderError::Busy);
             }
             slots.insert(order.effect_key.clone(), Slot::Issuing);
@@ -485,50 +492,74 @@ impl CardIssuer {
         }
     }
 
-    /// Close the card of a live order so no later charge can succeed.
+    /// Close the card of a live order, or of a settled one whose card is still open, so no later
+    /// charge can succeed.
     pub fn close_card(&self, effect_key: &str) -> Result<(), CardProviderError> {
-        let id = match self.slots().get(effect_key) {
-            Some(Slot::Live { card, .. }) => card.provider_card_id.clone(),
+        let (id, settled) = match self.slots().get(effect_key) {
+            Some(Slot::Live { card, .. }) => (card.provider_card_id.clone(), false),
+            Some(Slot::SettledOpen(card)) => (card.provider_card_id.clone(), true),
             _ => return Err(CardProviderError::UnknownOrder),
         };
         self.provider
             .deactivate(&id)
-            .map_err(|_| CardProviderError::Unresolved)
+            .map_err(|_| CardProviderError::Unresolved)?;
+        if settled {
+            self.set(effect_key, Slot::Closed);
+        }
+        Ok(())
     }
 
     /// End a live order from what the provider shows. A charge settles the reservation to the actual
     /// amount; no charge releases it once the card is closed; anything else leaves it reserved.
     pub fn reconcile(&self, effect_key: &str) -> Result<Reconciled, CardProviderError> {
-        let (id, order) = match self.slots().get(effect_key) {
-            Some(Slot::Live { card, order }) => (card.provider_card_id.clone(), order.clone()),
+        let (card, order) = match self.slots().get(effect_key) {
+            Some(Slot::Live { card, order }) => (card.clone(), order.clone()),
             _ => return Err(CardProviderError::UnknownOrder),
         };
-        match self.provider.charge_state(effect_key) {
+        // The card is closed before the answer is final, then read again: a charge can land between
+        // the first read and the close.
+        let (state, card_deactivated) = match self.provider.charge_state(effect_key) {
+            ChargeState::Unknown => return Ok(Reconciled::Pending),
+            first => {
+                if self.provider.deactivate(&card.provider_card_id).is_err() {
+                    (first, false)
+                } else {
+                    match (first, self.provider.charge_state(effect_key)) {
+                        (ChargeState::Charged { .. }, ChargeState::NotCharged) => {
+                            return Ok(Reconciled::Pending)
+                        }
+                        (_, last) => (last, true),
+                    }
+                }
+            }
+        };
+        match state {
             ChargeState::Charged { minor_units } => {
                 if minor_units > order.amount.max_minor_units {
                     return Err(CardProviderError::Overcharge);
                 }
-                let card_deactivated = self.provider.deactivate(&id).is_ok();
                 self.ledger
                     .settle(effect_key, minor_units)
                     .map_err(|LedgerRefusal(code)| CardProviderError::LedgerRefused(code))?;
-                self.set(effect_key, Slot::Closed);
+                let slot = if card_deactivated {
+                    Slot::Closed
+                } else {
+                    Slot::SettledOpen(card)
+                };
+                self.set(effect_key, slot);
                 Ok(Reconciled::Settled {
                     minor_units,
                     card_deactivated,
                 })
             }
-            ChargeState::NotCharged => {
-                if self.provider.deactivate(&id).is_err() {
-                    return Ok(Reconciled::Pending);
-                }
+            ChargeState::NotCharged if card_deactivated => {
                 self.ledger
                     .release(effect_key)
                     .map_err(|LedgerRefusal(code)| CardProviderError::LedgerRefused(code))?;
                 self.set(effect_key, Slot::Closed);
                 Ok(Reconciled::Released)
             }
-            ChargeState::Unknown => Ok(Reconciled::Pending),
+            ChargeState::NotCharged | ChargeState::Unknown => Ok(Reconciled::Pending),
         }
     }
 }
@@ -541,5 +572,176 @@ fn issued(order: &CardOrder, card: &ProviderCard) -> IssuedCard {
         last4: card.last4.clone(),
         ceiling: card.ceiling.clone(),
         expires_at_ms: card.expires_at_ms,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Arc;
+
+    /// What the provider shows before and after the card is closed.
+    #[derive(Clone)]
+    struct Shown {
+        charges: Arc<Mutex<(ChargeState, ChargeState)>>,
+        closed: Arc<Mutex<Vec<String>>>,
+        released: Arc<Mutex<Vec<String>>>,
+        /// The provider refuses to close a card.
+        stuck: Arc<Mutex<bool>>,
+    }
+
+    impl CardProvider for Shown {
+        fn issue(&self, order: &ProviderIssue) -> Result<ProviderCard, ProviderFailure> {
+            Ok(ProviderCard {
+                provider_card_id: order.effect_key.clone(),
+                last4: None,
+                ceiling: order.cap.clone(),
+                single_use: true,
+                expires_at_ms: 10,
+            })
+        }
+        fn find_card(&self, _: &str) -> Result<Option<ProviderCard>, ProviderFailure> {
+            Ok(None)
+        }
+        fn deactivate(&self, id: &str) -> Result<(), ProviderFailure> {
+            if *self.stuck.lock().unwrap() {
+                return Err(ProviderFailure::Unknown);
+            }
+            self.closed.lock().unwrap().push(id.to_string());
+            Ok(())
+        }
+        fn charge_state(&self, key: &str) -> ChargeState {
+            let shown = *self.charges.lock().unwrap();
+            if self.closed.lock().unwrap().iter().any(|id| id == key) {
+                shown.1
+            } else {
+                shown.0
+            }
+        }
+    }
+
+    impl PaymentLedger for Shown {
+        fn reserve(
+            &self,
+            _: &CallerBinding,
+            _: &str,
+            _: &Destination,
+            _: &MoneyCap,
+        ) -> Result<(), LedgerRefusal> {
+            Ok(())
+        }
+        fn settle(&self, _: &str, _: u64) -> Result<(), LedgerRefusal> {
+            Ok(())
+        }
+        fn release(&self, key: &str) -> Result<(), LedgerRefusal> {
+            self.released.lock().unwrap().push(key.to_string());
+            Ok(())
+        }
+    }
+
+    impl SpendAuthority for Shown {
+        fn verify(&self, _: &CallerBinding, _: &SpendBinding, _: u64) -> SpendVerdict {
+            SpendVerdict::Valid
+        }
+    }
+
+    fn rig(before: ChargeState, after: ChargeState) -> (CardIssuer, Shown) {
+        let shown = Shown {
+            charges: Arc::new(Mutex::new((before, after))),
+            closed: Arc::default(),
+            released: Arc::default(),
+            stuck: Arc::default(),
+        };
+        let issuer = CardIssuer::new(
+            CardProviderConfig { enabled: true },
+            Box::new(shown.clone()),
+            Box::new(shown.clone()),
+            Box::new(shown.clone()),
+        );
+        (issuer, shown)
+    }
+
+    fn issue(issuer: &CardIssuer, key: &str) -> Result<IssuedCard, CardProviderError> {
+        let cap = MoneyCap {
+            currency: "USD".into(),
+            max_minor_units: 500,
+        };
+        let caller = CallerBinding {
+            owner: "o".into(),
+            agent_id: "a".into(),
+            task_id: "t".into(),
+            attempt: 1,
+            policy_epoch: 1,
+        };
+        let order = CardOrder {
+            effect_key: key.into(),
+            kind: CardKind::OneTime,
+            spend: SpendBinding {
+                approval_id: "approval".into(),
+                approval_digest: "a".repeat(64),
+                merchant: Destination::new("shop.example.com", None, None).unwrap(),
+                limit: cap.clone(),
+            },
+            amount: cap,
+        };
+        issuer.issue(&caller, &order, 1)
+    }
+
+    #[test]
+    fn a_charge_that_lands_before_the_close_is_not_released() {
+        let (issuer, shown) = rig(
+            ChargeState::NotCharged,
+            ChargeState::Charged { minor_units: 400 },
+        );
+        issue(&issuer, "k").unwrap();
+        assert_eq!(
+            issuer.reconcile("k"),
+            Ok(Reconciled::Settled {
+                minor_units: 400,
+                card_deactivated: true
+            })
+        );
+        assert!(shown.released.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn an_overcharged_card_is_closed() {
+        let over = ChargeState::Charged { minor_units: 501 };
+        let (issuer, shown) = rig(over, over);
+        issue(&issuer, "k").unwrap();
+        assert_eq!(issuer.reconcile("k"), Err(CardProviderError::Overcharge));
+        assert_eq!(*shown.closed.lock().unwrap(), vec!["k".to_string()]);
+    }
+
+    #[test]
+    fn a_settled_card_that_did_not_close_can_be_closed_later() {
+        let paid = ChargeState::Charged { minor_units: 400 };
+        let (issuer, shown) = rig(paid, paid);
+        issue(&issuer, "k").unwrap();
+        *shown.stuck.lock().unwrap() = true;
+        assert_eq!(
+            issuer.reconcile("k"),
+            Ok(Reconciled::Settled {
+                minor_units: 400,
+                card_deactivated: false
+            })
+        );
+        assert_eq!(issuer.close_card("k"), Err(CardProviderError::Unresolved));
+        *shown.stuck.lock().unwrap() = false;
+        assert_eq!(issuer.close_card("k"), Ok(()));
+        assert_eq!(*shown.closed.lock().unwrap(), vec!["k".to_string()]);
+        // Settled once: the order cannot be reconciled again.
+        assert_eq!(issuer.reconcile("k"), Err(CardProviderError::UnknownOrder));
+    }
+
+    #[test]
+    fn closed_orders_free_the_tracker_and_keep_their_keys() {
+        let (issuer, _) = rig(ChargeState::NotCharged, ChargeState::NotCharged);
+        for n in 0..MAX_TRACKED_ORDERS {
+            issue(&issuer, &format!("k{n}")).unwrap();
+            issuer.reconcile(&format!("k{n}")).unwrap();
+        }
+        issue(&issuer, "one-more").unwrap();
+        assert_eq!(issue(&issuer, "k0"), Err(CardProviderError::AlreadyHandled));
     }
 }

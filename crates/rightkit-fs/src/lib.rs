@@ -175,7 +175,9 @@ pub use contain::{contain, contain_lenient, is_within, ContainError, Roots};
 #[cfg(feature = "fs")]
 pub use contain::{open_confined, ConfinedOptions};
 #[cfg(feature = "fs")]
-pub use download::{publish_download, PublishDownloadError};
+pub use download::{
+    publish_download, publish_download_scanned, PublishDownloadError, SavedDownload,
+};
 #[cfg(feature = "fs")]
 pub use error::{FsError, PostPublishStep, Result};
 #[cfg(feature = "fs")]

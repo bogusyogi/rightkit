@@ -39,6 +39,11 @@ export function countQueueChips(jobs: readonly JobInfo[]): QueueChipCounts {
   return counts;
 }
 
+/** Jobs that are waiting or running. */
+export function activeJobCount(jobs: readonly JobInfo[]): number {
+  return jobs.filter((job) => isActiveStage(job.stage, { includeQueued: true })).length;
+}
+
 /**
  * The output chip is shown only for non-default outputs. A plain transcribe
  * request (no media spec, or action "transcribe") drops the chip so the

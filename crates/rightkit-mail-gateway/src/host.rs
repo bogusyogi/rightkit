@@ -26,7 +26,7 @@ pub enum MutationClass {
 /// Verdict of the host's file scanner for an exported file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FileScan {
-    /// Scanned and clean.
+    /// The scanner reported nothing.
     Clean,
     /// Scanned and a threat was found.
     Threat,

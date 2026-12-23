@@ -9,12 +9,17 @@ use std::time::{Duration, Instant};
 use crate::client_support::*;
 use crate::common;
 use rightkit_credentials::{
-    Backend, ConditionalDelete, Config, Interaction, Namespace, Result as CredResult, Secret, Store,
+    handoff::{Entry, Message, Mode, Snapshot},
+    Backend, ConditionalDelete, Config, Interaction, Namespace, Result as CredResult, Secret,
+    Store,
 };
 use rightkit_license::{
-    ClientClockError, ClockState, ClockStore, LegacySource, LicenseClient, LicenseClientConfig,
-    LicenseSetup, Lifecycle, MessageCode, NativeCredential, NativeEntitlementSource, NativeRefusal,
-    NativeSignedCredential, NativeSourceError, RevisionState, SecretString, ViewStatus,
+    ClientClockError, ClockState, ClockStore, EngineEntitlementError, EngineEntitlements,
+    EngineEntitlementsConfig, EngineSnapshotCell, LegacySource, LicenseClient, LicenseClientConfig,
+    LicenseSetup, Lifecycle, LifecyclePolicy, MessageCode, NativeCredential,
+    NativeEngineEntitlements, NativeEntitlementSource, NativeRefusal, NativeSignedCredential,
+    NativeSourceError, ProcessAnchor, RevisionState, SecretString, VerifyError, ViewStatus,
+    SNAPSHOT_LEASE_END, SNAPSHOT_NAMES,
 };
 use serde_json::json;
 
@@ -855,4 +860,183 @@ fn a_native_refusal_names_its_cause_and_carries_no_secret() {
     f.backend.remove(ACCOUNT);
     assert!(matches!(source.read(), Ok(NativeCredential::Absent)));
     assert_eq!(client.last_native_refusal(), None);
+}
+
+/// A leased record whose lease ended an hour ago, holding a token that still runs.
+fn lapsed_lease_text() -> String {
+    let mut claims = good_claims();
+    claims.device = DEVICE_HASH;
+    json!({
+        "status": "active",
+        "signed_token": claims.token(),
+        "lease_id": "lease-1",
+        "lease_generation": 1,
+        "lease_expires_at_unix": now() - 3600,
+        "lease_grace_seconds": 0,
+    })
+    .to_string()
+}
+
+#[test]
+fn a_lapsed_lease_grants_no_engine_although_the_token_still_runs() {
+    let f = fixture();
+    let client = f.client();
+    f.backend.put_text(ACCOUNT, &lapsed_lease_text());
+    let source = client.native_entitlement_source().unwrap();
+    assert!(signed(&source).lease_end.is_some_and(|end| end < now()));
+    let engine = NativeEngineEntitlements::new(
+        source,
+        client.native_clock_store().unwrap(),
+        ProcessAnchor::process(now()),
+        crate::common::pubkey(),
+        APP,
+        LifecyclePolicy::default(),
+    );
+    let report = engine.current_at(now()).unwrap();
+    assert_eq!(report.lifecycle, Lifecycle::Expired);
+    assert!(!report.grants_access());
+    assert_eq!(client.status().lifecycle, Lifecycle::Expired);
+    // An engine of another version gets no token at all.
+    assert!(matches!(
+        client.engine_snapshot().get("licence.token"),
+        Some(Entry::Absent)
+    ));
+}
+
+#[test]
+fn a_record_handed_to_a_token_engine_is_limited_by_its_lease() {
+    let text = lapsed_lease_text();
+    let cfg = EngineEntitlementsConfig::new(
+        crate::common::pubkey(),
+        APP,
+        std::path::PathBuf::new(),
+        || Ok(DEVICE_HASH.to_string()),
+    )
+    .with_credential_reader(move || Ok(Some(text.clone())));
+    assert!(matches!(
+        EngineEntitlements::new(cfg).require_pro(),
+        Err(EngineEntitlementError::Invalid(VerifyError::Expired { .. }))
+    ));
+}
+
+#[test]
+fn a_delivered_lease_end_limits_the_snapshot_engine() {
+    let mut claims = good_claims();
+    claims.device = DEVICE_HASH;
+    for (lease_end, grants) in [(now() + 3600, true), (now() - 1, false)] {
+        let mut snapshot = Snapshot::new();
+        for (name, value) in [
+            ("licence.token", claims.token()),
+            ("licence.device", DEVICE_HASH.to_string()),
+            ("licence.clock", "fresh".to_string()),
+            ("licence.lease-end", lease_end.to_string()),
+        ] {
+            snapshot
+                .insert_present(name, Secret::from_string(value))
+                .unwrap();
+        }
+        let cell = EngineSnapshotCell::new();
+        cell.apply(snapshot).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let cfg = EngineEntitlementsConfig::from_snapshot(crate::common::pubkey(), APP, &cell);
+        let engine = EngineEntitlements::from_snapshot(cfg, dir.path()).unwrap();
+        assert_eq!(engine.require_pro().is_ok(), grants, "{lease_end}");
+    }
+}
+
+#[test]
+fn an_engine_that_asks_for_the_lease_end_gets_it_and_an_older_one_does_not() {
+    let f = fixture();
+    let client = f.client();
+    let mut claims = good_claims();
+    claims.device = DEVICE_HASH;
+    let end = now() + 3600;
+    let mut record = json!({
+        "status": "active",
+        "signed_token": claims.token(),
+        "lease_id": "lease-1",
+        "lease_generation": 1,
+        "lease_expires_at_unix": end,
+        "lease_grace_seconds": 0,
+    });
+    let ask = |names: &[&str]| {
+        let request = Message::request(7, Mode::Snapshot, names).unwrap();
+        match client.answer_engine_request(&request) {
+            Message::Reply { snapshot, .. } => snapshot,
+            other => panic!("refused: {other:?}"),
+        }
+    };
+    let mut with_lease = SNAPSHOT_NAMES.to_vec();
+    with_lease.push(SNAPSHOT_LEASE_END);
+
+    f.backend.put_text(ACCOUNT, &record.to_string());
+    let snapshot = ask(&with_lease);
+    let Some(Entry::Present(sent)) = snapshot.get(SNAPSHOT_LEASE_END) else {
+        panic!("no lease end: {snapshot:?}");
+    };
+    assert_eq!(sent.expose_str().unwrap(), end.to_string());
+    assert_eq!(snapshot.len(), 4);
+    // An engine that does not know the name gets exactly the names it asked for.
+    let older = ask(&SNAPSHOT_NAMES);
+    assert_eq!(older.len(), 3);
+    assert!(older.get(SNAPSHOT_LEASE_END).is_none());
+
+    // A record without a lease (its token is bound to the plain device id): the licence is sent,
+    // and the name is answered as absent.
+    for name in [
+        "lease_id",
+        "lease_generation",
+        "lease_expires_at_unix",
+        "lease_grace_seconds",
+    ] {
+        record.as_object_mut().unwrap().remove(name);
+    }
+    claims.device = DEVICE;
+    record["signed_token"] = json!(claims.token());
+    f.backend.put_text(ACCOUNT, &record.to_string());
+    let snapshot = ask(&with_lease);
+    assert!(matches!(
+        snapshot.get("licence.token"),
+        Some(Entry::Present(_))
+    ));
+    assert!(matches!(
+        snapshot.get(SNAPSHOT_LEASE_END),
+        Some(Entry::Absent)
+    ));
+}
+
+#[test]
+fn a_record_bound_to_another_machine_does_not_show_as_licensed() {
+    let f = fixture();
+    let client = f.client();
+    let mut claims = good_claims();
+    claims.device = "another-machine";
+    f.backend.put_text(
+        ACCOUNT,
+        &json!({
+            "rkv": 1, "revision": "r1", "state": "active",
+            "record": {
+                "status": "active", "deviceId": "another-machine",
+                "signedToken": claims.token(),
+            },
+        })
+        .to_string(),
+    );
+    let view = client.status();
+    assert_eq!(view.status, ViewStatus::Invalid, "{view:?}");
+}
+
+#[cfg(unix)]
+#[test]
+fn the_client_tightens_an_existing_licence_directory() {
+    use std::os::unix::fs::PermissionsExt;
+    let f = fixture();
+    std::fs::create_dir_all(f.license_dir()).unwrap();
+    std::fs::set_permissions(f.license_dir(), std::fs::Permissions::from_mode(0o755)).unwrap();
+    let _client = f.client();
+    let mode = std::fs::metadata(f.license_dir())
+        .unwrap()
+        .permissions()
+        .mode();
+    assert_eq!(mode & 0o777, 0o700);
 }

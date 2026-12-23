@@ -367,5 +367,24 @@ final class PillModelTests: XCTestCase {
         XCTAssertTrue(model.isHovered)
         XCTAssertEqual(model.presentationCapsuleSize, NSSize(width: 189, height: 44))
     }
+
+    func testAClosingHintAndCardStayMountedForTheirExit() {
+        let model = PillTestFixture.model()
+        XCTAssertEqual(model.mountedHint, RightKitPillModel.hiddenHint)
+        XCTAssertFalse(model.clipboardMounted)
+        model.retiringHint = 3
+        XCTAssertEqual(model.mountedHint, 3)
+        model.hint = 4
+        XCTAssertEqual(model.mountedHint, 4)
+        model.clipboardRetiring = true
+        XCTAssertTrue(model.clipboardMounted)
+    }
+
+    func testDismissHintHidesTheHint() {
+        let model = PillTestFixture.model()
+        model.setHint(3)
+        model.dismissHint()
+        XCTAssertEqual(model.hint, RightKitPillModel.hiddenHint)
+    }
 }
 #endif

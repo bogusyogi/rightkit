@@ -523,6 +523,18 @@ public final class RightKitPillModel: ObservableObject {
         clipboardVisible = true
     }
 
+    /// The hint to draw: the one showing, else the one playing its exit; ``hiddenHint`` when neither.
+    public var mountedHint: Int32 { hint != Self.hiddenHint ? hint : retiringHint }
+
+    /// The clipboard card is drawn while it shows and while it plays its exit.
+    public var clipboardMounted: Bool { clipboardVisible || clipboardRetiring }
+
+    /// The user closed the hint: hide it, then tell the host.
+    public func dismissHint() {
+        setHint(Self.hiddenHint)
+        callbacks.dismissHint()
+    }
+
     /// `id` is a host hint id, 0 hides. Ids outside 0...4096 hide.
     public func setHint(_ id: Int32) {
         guard !handoffBlocks else { return }

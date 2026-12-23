@@ -18,6 +18,10 @@
     "./rate-limit": {
       "types": "./dist/rate-limit.d.ts",
       "import": "./dist/rate-limit.js"
+    },
+    "./update-feed": {
+      "types": "./dist/update-feed.d.ts",
+      "import": "./dist/update-feed.js"
     }
   },
   "files": [

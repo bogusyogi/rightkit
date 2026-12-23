@@ -22,7 +22,31 @@ pub enum PublishDownloadError {
     Fs(#[from] FsError),
 }
 
-/// Write `bytes` into the existing folder `dir` under `name`, and return the path used.
+/// A download that is in its folder.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct SavedDownload {
+    /// The path used.
+    pub path: PathBuf,
+    /// What the scanner said: [`ScanVerdict::Clean`] when it reported nothing, or
+    /// [`ScanVerdict::Unavailable`] for a file that was saved but not scanned. Tell the user about
+    /// the second one, and do not call the first one safe.
+    pub scan: ScanVerdict,
+}
+
+/// [`publish_download_scanned`] for a caller that does not need to know whether the file was
+/// scanned: only the path is returned.
+pub fn publish_download(
+    dir: &Path,
+    name: &str,
+    bytes: &[u8],
+    options: &NameOptions,
+) -> Result<PathBuf, PublishDownloadError> {
+    publish_download_scanned(dir, name, bytes, options).map(|saved| saved.path)
+}
+
+/// Write `bytes` into the existing folder `dir` under `name`, and return the path used and the
+/// scanner's verdict.
 ///
 /// `name` is untrusted: it is cleaned with [`sanitize_file_name_with`] and `options`. A taken name
 /// is never overwritten, even one that appears while writing; the next of
@@ -30,18 +54,30 @@ pub enum PublishDownloadError {
 ///
 /// Before it appears, the OS scanner reads the flushed temp file and is waited for without a time
 /// limit. Only [`ScanVerdict::Threat`] blocks: where there is no scanner (every platform but
-/// Windows) the file is saved unscanned. The call blocks the thread while writing and scanning.
+/// Windows) or it gave no answer, the file is saved and [`SavedDownload::scan`] says so. The call blocks the thread while writing and scanning.
 ///
 /// On `Err` nothing is published, and the temp file is removed, retrying while another program (a
 /// scanner) holds it. One still held after [`crate::transient::TRANSIENT_RETRY`] stays in `dir`
 /// under its `.rktmp-` name. A step that fails after the file is in place (the directory
 /// sync, removing a second temp name) is not an error: the path is returned.
-pub fn publish_download(
+pub fn publish_download_scanned(
     dir: &Path,
     name: &str,
     bytes: &[u8],
     options: &NameOptions,
-) -> Result<PathBuf, PublishDownloadError> {
+) -> Result<SavedDownload, PublishDownloadError> {
+    publish_with(dir, name, bytes, options, |temp| {
+        scan_file_with_timeout(temp, None)
+    })
+}
+
+fn publish_with(
+    dir: &Path,
+    name: &str,
+    bytes: &[u8],
+    options: &NameOptions,
+    scan: impl Fn(&Path) -> ScanVerdict,
+) -> Result<SavedDownload, PublishDownloadError> {
     let safe = sanitize_file_name_with(name, options);
     let mut write: AtomicWriteOptions = AtomicOptions::default().into();
     write.replace = ReplaceMode::NoReplace;
@@ -58,24 +94,28 @@ pub fn publish_download(
             remove_leftover(&temp, key);
             return Err(e.into());
         }
-        let mut blocked = false;
+        let mut verdict = ScanVerdict::Unavailable;
         let committed = writer.commit_checked(|temp| {
-            if scan_file_with_timeout(temp, None) == ScanVerdict::Threat {
-                blocked = true;
+            verdict = scan(temp);
+            if verdict == ScanVerdict::Threat {
                 return Err(std::io::Error::other("threat found"));
             }
             Ok(())
         });
         let error = match committed {
-            Ok(()) => return Ok(path),
-            Err(e) if e.target_replaced() => return Ok(path),
-            Err(e) => e,
+            Err(e) if !e.target_replaced() => e,
+            _ => {
+                return Ok(SavedDownload {
+                    path,
+                    scan: verdict,
+                })
+            }
         };
         // The writer tried once to remove the temp file; a scanner may have refused that.
         remove_leftover(&temp, key);
         match error {
             FsError::AlreadyExists(_) => continue,
-            _ if blocked => return Err(PublishDownloadError::Blocked),
+            _ if verdict == ScanVerdict::Threat => return Err(PublishDownloadError::Blocked),
             e => return Err(e.into()),
         }
     }
@@ -91,4 +131,37 @@ fn remove_leftover(temp: &Path, key: Option<FileKey>) {
         Err(FsError::Io { source, .. }) => Err(source),
         _ => Ok(()),
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Every verdict, on every platform: the scanner's answer is given, the files are real.
+    #[test]
+    fn a_threat_is_refused_and_a_file_that_was_not_scanned_says_so() {
+        let d = std::env::temp_dir().join(format!("rk-download-verdict-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let save = |name: &str, verdict: ScanVerdict| {
+            publish_with(&d, name, b"body", &NameOptions::default(), |temp| {
+                assert_eq!(std::fs::read(temp).unwrap(), b"body");
+                verdict
+            })
+        };
+        assert!(matches!(
+            save("a.txt", ScanVerdict::Threat),
+            Err(PublishDownloadError::Blocked)
+        ));
+        assert_eq!(std::fs::read_dir(&d).unwrap().count(), 0);
+        for (name, verdict) in [
+            ("b.txt", ScanVerdict::Clean),
+            ("c.txt", ScanVerdict::Unavailable),
+        ] {
+            let saved = save(name, verdict).unwrap();
+            assert_eq!((saved.path, saved.scan), (d.join(name), verdict));
+            assert_eq!(std::fs::read(d.join(name)).unwrap(), b"body");
+        }
+        let _ = std::fs::remove_dir_all(&d);
+    }
 }

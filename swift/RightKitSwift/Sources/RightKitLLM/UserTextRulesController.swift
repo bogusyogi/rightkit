@@ -12,7 +12,7 @@ public final class UserTextRulesController: ObservableObject {
     public init(store: UserTextRulesStore, isPro: @escaping @MainActor () -> Bool) {
         self.store = store
         self.isPro = isPro
-        rules = store.load(isPro: isPro())
+        rules = store.load()
     }
 
     public var vocabularyCap: Int {
@@ -21,7 +21,15 @@ public final class UserTextRulesController: ObservableObject {
 
     public var canImportUnlimitedVocabulary: Bool { isPro() }
 
+    /// A full list takes no more words. A list saved under a larger cap stays as it is.
+    public var isVocabularyFull: Bool { rules.vocabulary.count >= vocabularyCap }
+
+    public var isSnippetListFull: Bool {
+        rules.snippets.count >= (isPro() ? UserTextRules.proSnippetCap : UserTextRules.freeSnippetCap)
+    }
+
     public func addVocabularyTerm(_ term: String) {
+        guard !isVocabularyFull else { return }
         var next = rules
         next.vocabulary.insert(term, at: 0)
         save(next)
@@ -44,14 +52,14 @@ public final class UserTextRulesController: ObservableObject {
         let parsed = UserTextRules.parseVocabularyCSV(csv)
         let isPro = self.isPro()
         let cap = isPro ? UserTextRules.proVocabularyCap : UserTextRules.freeVocabularyCap
-        let existing = Set(rules.vocabulary.map {
+        var known = Set(rules.vocabulary.map {
             $0.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: .current)
         })
         var fresh: [String] = []
         var skipped = 0
         for term in parsed {
             let key = term.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: .current)
-            if existing.contains(key) { skipped += 1; continue }
+            guard known.insert(key).inserted else { skipped += 1; continue }
             fresh.append(term)
         }
         let headroom = max(0, cap - rules.vocabulary.count)
@@ -62,10 +70,8 @@ public final class UserTextRulesController: ObservableObject {
         let trimmedExtra = isPro ? max(0, fresh.count - accepted.count) : 0
         var next = rules
         next.vocabulary.append(contentsOf: accepted)
-        let normalized = next.normalized(isPro: isPro)
-        rules = normalized
-        store.save(normalized, isPro: isPro)
-        return .accepted(added: accepted.count, total: normalized.vocabulary.count, skipped: skipped + trimmedExtra)
+        save(next)
+        return .accepted(added: accepted.count, total: rules.vocabulary.count, skipped: skipped + trimmedExtra)
     }
 
     /// A snippet needs both texts; blank ones are dropped when the rules are saved.
@@ -75,6 +81,7 @@ public final class UserTextRulesController: ObservableObject {
     }
 
     public func addSnippet(trigger: String, replacement: String) {
+        guard !isSnippetListFull else { return }
         var next = rules
         next.snippets.insert(TextSnippetRule(trigger: trigger, replacement: replacement), at: 0)
         save(next)
@@ -87,9 +94,7 @@ public final class UserTextRulesController: ObservableObject {
     }
 
     private func save(_ next: UserTextRules) {
-        let isPro = self.isPro()
-        let normalized = next.normalized(isPro: isPro)
-        rules = normalized
-        store.save(normalized, isPro: isPro)
+        rules = next.normalized(isPro: true)
+        store.save(rules)
     }
 }

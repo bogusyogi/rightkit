@@ -2044,6 +2044,16 @@ impl TtsTransformer {
         if text_tokens.is_empty() {
             return Ok(Vec::new());
         }
+        // The native lookup does not check its indices: bound them by the table's own rows.
+        let text_rows = unsafe { (*self.talker.text_embd.as_ptr()).ne[1] };
+        for &token in text_tokens {
+            if token < 0 || i64::from(token) >= text_rows {
+                return Err(Qwen3TtsError::InvalidInput(format!(
+                    "text token {token} out of range 0..{}",
+                    text_rows - 1
+                )));
+            }
+        }
 
         let graph_nodes = 16;
         let ctx = ComputeContext::new_graph(graph_nodes)?;
@@ -5452,6 +5462,20 @@ mod tests {
             &[("qwen3-tts.talker.spk_is_dialect.ryan", "cantonese")],
             &specs,
         )
+    }
+
+    #[test]
+    fn text_token_ids_outside_the_embedding_table_are_refused() {
+        let fixture = tiny_model(4, false);
+        let file = GgufFile::open(&fixture.0).unwrap();
+        let model = TtsTransformer::load_from_gguf(&file).unwrap();
+        assert!(model.project_text_tokens(&[0, 11], 1).is_ok());
+        for bad in [-1, 12] {
+            assert!(matches!(
+                model.project_text_tokens(&[0, bad], 1),
+                Err(Qwen3TtsError::InvalidInput(_))
+            ));
+        }
     }
 
     #[test]

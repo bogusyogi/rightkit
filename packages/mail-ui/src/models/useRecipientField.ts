@@ -14,6 +14,12 @@ function joinCommitted(chips: string[]): string {
   return chips.length ? `${chips.join(", ")}, ` : "";
 }
 
+/** The field without chip `index`; what is being typed stays. */
+export function withoutChip(raw: string, index: number): string {
+  const { chips, draft } = splitRecipients(raw);
+  return joinCommitted(chips.filter((_, i) => i !== index)) + draft;
+}
+
 export interface RecipientFieldOptions {
   value: string;
   onChange: (joined: string) => void;
@@ -57,11 +63,7 @@ export function useRecipientField({ value, onChange, onKeyDown, onBlur }: Recipi
       /** Wire to mouse down: it prevents the default so the input does not blur first. */
       remove(event?: { preventDefault(): void }) {
         event?.preventDefault();
-        onChange(
-          chips
-            .filter((_, j) => j !== i)
-            .join(", ") + (chips.length > 1 ? ", " : "")
-        );
+        onChange(withoutChip(value, i));
       },
     })),
     /** For the element around the field: a click anywhere in it puts the caret in the input. */

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.1
+
+- A text token id outside the model's embedding table is refused with `InvalidInput` before the native lookup. `GgufFile::{get_u32, get_f32, get_arr_str}` treat a key of the wrong type as absent instead of aborting the process.
+
 ## 0.3.0
 
 - Breaking for dependents: dependency requirements `rightkit-onnx` 0.2 -> 0.3. 0.2.8 was published before these requirements were raised; a semver-breaking dependency is a breaking change, so they ship as 0.3.0 instead of changing 0.2.8 in place (#1572). No source change in this crate since 0.2.8.

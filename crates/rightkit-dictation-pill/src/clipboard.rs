@@ -365,6 +365,12 @@ impl ClipState {
             || self.hot.iter().any(|(_, h)| !h.done(now_ms))
     }
 
+    /// The single card shows its alternate payload, so its toggle leads back to the primary one.
+    pub fn shows_alternate(&self) -> bool {
+        self.alternate_payload()
+            .is_some_and(|alternate| *self.shown == *alternate)
+    }
+
     /// Toggle the single card between its primary and alternate payloads. Does nothing unless
     /// the policy counts the alternate as different.
     pub fn toggle_alternate(&mut self) {

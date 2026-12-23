@@ -481,6 +481,10 @@ async fn download_verified(
 }
 
 #[cfg(test)]
+#[path = "transport_socket_tests.rs"]
+mod socket_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 

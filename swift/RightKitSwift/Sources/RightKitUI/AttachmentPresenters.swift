@@ -91,4 +91,35 @@ public struct AttachmentDocumentPicker: UIViewControllerRepresentable {
         public func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) { completion([]) }
     }
 }
+
+/// Saves a copy of a file where the user chooses. `finished` hears whether it was saved, so a host can
+/// keep the file after a cancelled export.
+public struct FileExportPicker: UIViewControllerRepresentable {
+    private let file: URL
+    private let finished: (Bool) -> Void
+
+    public init(file: URL, finished: @escaping (Bool) -> Void) {
+        self.file = file
+        self.finished = finished
+    }
+
+    public func makeCoordinator() -> Coordinator { Coordinator(finished: finished) }
+
+    public func makeUIViewController(context: Context) -> UIDocumentPickerViewController {
+        let picker = UIDocumentPickerViewController(forExporting: [file], asCopy: true)
+        picker.delegate = context.coordinator
+        return picker
+    }
+
+    public func updateUIViewController(_ controller: UIDocumentPickerViewController, context: Context) {}
+
+    public final class Coordinator: NSObject, UIDocumentPickerDelegate {
+        private let finished: (Bool) -> Void
+        init(finished: @escaping (Bool) -> Void) { self.finished = finished }
+        public func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+            finished(true)
+        }
+        public func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) { finished(false) }
+    }
+}
 #endif
