@@ -1434,7 +1434,7 @@ mod concurrency_safe_batching_tests {
             permission_mode: PermissionMode::Bypass,
             ..Default::default()
         };
-        SessionEngine::new(llm, Arc::new(tools), conduit, cfg)
+        crate::engine::tests::test_engine(llm, Arc::new(tools), conduit, cfg)
     }
 
     fn bypass_engine(responses: Vec<LlmResponse>) -> SessionEngine {
@@ -1558,7 +1558,7 @@ mod concurrency_safe_batching_tests {
             permission_mode: PermissionMode::Bypass,
             ..Default::default()
         };
-        let mut engine = SessionEngine::new(llm, Arc::new(tools), conduit, cfg);
+        let mut engine = crate::engine::tests::test_engine(llm, Arc::new(tools), conduit, cfg);
 
         let out = tokio::time::timeout(
             std::time::Duration::from_secs(5),
@@ -1718,7 +1718,7 @@ mod concurrency_safe_batching_tests {
             auto_post_edit_diagnostics: false,
             ..Default::default()
         };
-        let mut engine = SessionEngine::new(llm, tools, conduit, cfg);
+        let mut engine = crate::engine::tests::test_engine(llm, tools, conduit, cfg);
 
         let out = engine
             .submit_user_message("write a, read a back, write c")
@@ -1821,7 +1821,7 @@ mod lane_5b_stream_dispatch_tests {
 
     fn engine() -> SessionEngine {
         let llm = Arc::new(ScriptedLlm::new(vec![LlmResponse::text("done")]));
-        SessionEngine::new(
+        crate::engine::tests::test_engine(
             llm,
             Arc::new(ToolRegistry::build_default()),
             Arc::new(Conduit::new(128)),
@@ -1862,7 +1862,7 @@ mod lane_5b_stream_dispatch_tests {
     #[tokio::test]
     async fn approval_gated_call_waits_before_serial_execution() {
         let llm = Arc::new(ScriptedLlm::new(vec![]));
-        let mut engine = SessionEngine::new(
+        let mut engine = crate::engine::tests::test_engine(
             llm,
             Arc::new(ToolRegistry::build_default()),
             Arc::new(Conduit::new(128)),
@@ -1950,8 +1950,12 @@ mod background_shell_cancel_propagation_tests {
             permission_mode: PermissionMode::Bypass,
             ..Default::default()
         };
-        let mut engine =
-            SessionEngine::new(llm, Arc::new(ToolRegistry::build_default()), conduit, cfg);
+        let mut engine = crate::engine::tests::test_engine(
+            llm,
+            Arc::new(ToolRegistry::build_default()),
+            conduit,
+            cfg,
+        );
         let (interrupt_tx, interrupt_rx) = tokio::sync::watch::channel(false);
         engine.set_interrupt_receiver(interrupt_rx);
         (engine, interrupt_tx)
@@ -2281,7 +2285,7 @@ mod cr28_externalization_policy_tests {
             permission_mode: PermissionMode::Bypass,
             ..Default::default()
         };
-        SessionEngine::new(
+        crate::engine::tests::test_engine(
             Arc::new(ScriptedLlm::new(responses)),
             Arc::new(tools),
             Arc::new(Conduit::new(128)),

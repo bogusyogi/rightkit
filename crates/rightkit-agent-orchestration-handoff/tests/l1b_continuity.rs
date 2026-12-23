@@ -160,6 +160,8 @@ fn clean_repo() -> tempfile::TempDir {
             .arg(repo.path())
             .args(["-c", "user.name=rk", "-c", "user.email=rk@example.invalid"])
             .args(["-c", "commit.gpgsign=false"])
+            // The user's global hooks must not run on a test commit.
+            .args(["-c", "core.hooksPath=.git/no-hooks"])
             .args(args)
             .status()
             .expect("run git");

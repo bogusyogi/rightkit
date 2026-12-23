@@ -368,3 +368,36 @@ pub fn frame_with_pending_context(prompt: &str) -> String {
     }
     format!("{}\n\n{prompt}", blocks.join("\n\n"))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_bang_command_runs_locally_and_rides_with_the_next_prompt_only() {
+        let shell = parse("!echo bang-marker-4242").expect("a `!` command");
+        assert_eq!(shell.command, "echo bang-marker-4242");
+        assert!(!shell.exclude_from_context);
+
+        let workspace = tempfile::tempdir().unwrap();
+        let finished = run(&shell.command, workspace.path());
+        let shown = finished.display(&shell.command);
+        assert!(shown.starts_with("$ echo bang-marker-4242\n"), "{shown}");
+        assert!(
+            shown.lines().any(|line| line.trim() == "bang-marker-4242"),
+            "{shown}"
+        );
+        assert!(shown.ends_with("[exit 0]"), "{shown}");
+
+        push_context(finished.context_block(&shell.command, workspace.path()));
+        let sent = frame_with_pending_context("what did it print");
+        assert!(sent.contains("<user_shell_command>"), "{sent}");
+        assert!(sent.contains("bang-marker-4242"), "{sent}");
+        assert!(sent.contains("what did it print"), "{sent}");
+        assert_eq!(
+            frame_with_pending_context("and again"),
+            "and again",
+            "the output is sent once"
+        );
+    }
+}

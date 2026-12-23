@@ -2399,7 +2399,7 @@ mod compaction_control_tests {
             ),
             ..SessionEngineConfig::default()
         };
-        let mut engine = SessionEngine::new(llm, tools, conduit.clone(), cfg);
+        let mut engine = crate::engine::tests::test_engine(llm, tools, conduit.clone(), cfg);
         let mut seed = Transcript::new();
         for index in 0..12 {
             if index % 2 == 0 {
@@ -3115,9 +3115,13 @@ mod compaction_control_tests {
         let tools = Arc::new(ToolRegistry::build_default());
         let conduit = Arc::new(Conduit::new(32));
         let summarizer = Arc::new(CallCountingSummarizer::default());
-        let mut engine =
-            SessionEngine::new(llm, tools, conduit.clone(), SessionEngineConfig::default())
-                .with_compaction_summarizer(summarizer.clone());
+        let mut engine = crate::engine::tests::test_engine(
+            llm,
+            tools,
+            conduit.clone(),
+            SessionEngineConfig::default(),
+        )
+        .with_compaction_summarizer(summarizer.clone());
         engine.retire_compaction_coordinator(); // clean CR-18 meter + coordinator slot
 
         // A transcript of untagged tool chatter: pruning eliminates the whole

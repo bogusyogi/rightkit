@@ -1359,6 +1359,7 @@ mod validators_tests {
     #[test]
     fn configured_secret_requires_env_var_present_and_at_least_16_chars() {
         let name = "RIGHTKIT_TEST_CONFIGURED_SECRET_UNIT";
+        let _env = crate::test_support::process_env_lock();
         std::env::remove_var(name);
         assert_eq!(configured_secret(name), None);
         std::env::set_var(name, "short");

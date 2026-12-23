@@ -296,7 +296,7 @@ fn startup_info_for_serve_is_wellformed() {
         1234,
         &generate_token(),
         &RecordLabels {
-            database_path: default_db_path().unwrap(),
+            database_path: "scratch.db".into(),
             protocol_version: 1,
             schema_id: crate::host_identity::schema("daemon.v1"),
             runtime: "rust".to_string(),

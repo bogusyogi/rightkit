@@ -1,7 +1,28 @@
 
 #[test]
 fn default_db_path_nonempty() {
-    assert!(!default_db_path().unwrap().is_empty());
+    // `default_db_path` creates the folder and moves a legacy database into it, so the per-user
+    // data directory it reads from the environment is a scratch folder here.
+    struct Restore(&'static str, Option<std::ffi::OsString>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            match self.1.take() {
+                Some(value) => std::env::set_var(self.0, value),
+                None => std::env::remove_var(self.0),
+            }
+        }
+    }
+    let _env = crate::test_support::process_env_lock();
+    let scratch = tempfile::tempdir().unwrap();
+    let _restore = ["LOCALAPPDATA", "HOME", "XDG_DATA_HOME"].map(|name| {
+        let previous = Restore(name, std::env::var_os(name));
+        std::env::set_var(name, scratch.path());
+        previous
+    });
+
+    let path = default_db_path().unwrap();
+
+    assert!(std::path::Path::new(&path).starts_with(scratch.path()), "{path}");
 }
 
 #[test]

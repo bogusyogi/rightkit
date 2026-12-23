@@ -75,7 +75,7 @@ async fn programmatic_turn_charges_fractional_budget() {
         max_iterations: 1, // tiny budget so 4 programmatic turns exhaust it
         ..Default::default()
     };
-    let mut engine = SessionEngine::new(llm, tools, conduit, cfg);
+    let mut engine = crate::engine::tests::test_engine(llm, tools, conduit, cfg);
 
     let out = engine.submit_user_message("read four files").await.unwrap();
 
@@ -107,7 +107,7 @@ async fn non_programmatic_turn_charges_full_budget() {
         auto_post_edit_diagnostics: false,
         ..Default::default()
     };
-    let mut engine = SessionEngine::new(llm, tools, conduit, cfg);
+    let mut engine = crate::engine::tests::test_engine(llm, tools, conduit, cfg);
 
     let out = engine.submit_user_message("write two files").await.unwrap();
     assert_eq!(out, "done");
@@ -131,7 +131,7 @@ async fn noop_empty_turn_is_refunded_not_charged() {
         max_iterations: 3,
         ..Default::default()
     };
-    let mut engine = SessionEngine::new(llm, tools, conduit, cfg);
+    let mut engine = crate::engine::tests::test_engine(llm, tools, conduit, cfg);
 
     let _ = engine.submit_user_message("do nothing").await;
 
@@ -169,7 +169,7 @@ async fn mixed_turns_refund_programmatic_chains() {
         max_iterations: 2,
         ..Default::default()
     };
-    let mut engine = SessionEngine::new(llm, tools, conduit, cfg);
+    let mut engine = crate::engine::tests::test_engine(llm, tools, conduit, cfg);
 
     let out = engine.submit_user_message("mix it up").await.unwrap();
     assert_eq!(out, "summary from graceful turn");
@@ -193,7 +193,7 @@ async fn budget_exhaustion_triggers_graceful_summary_not_immediate_failure() {
         max_iterations: 1,
         ..Default::default()
     };
-    let mut engine = SessionEngine::new(llm, tools, conduit.clone(), cfg);
+    let mut engine = crate::engine::tests::test_engine(llm, tools, conduit.clone(), cfg);
 
     let out = engine.submit_user_message("loop").await.unwrap();
     assert_eq!(out, "here is my final summary");
@@ -237,7 +237,7 @@ async fn graceful_summary_failure_falls_through_to_run_failed() {
         max_iterations: 1,
         ..Default::default()
     };
-    let mut engine = SessionEngine::new(llm, tools, conduit.clone(), cfg);
+    let mut engine = crate::engine::tests::test_engine(llm, tools, conduit.clone(), cfg);
 
     let result = engine.submit_user_message("loop").await;
     assert!(matches!(result, Err(EngineError::MaxIterations(1))));
@@ -316,7 +316,7 @@ async fn subagent_iteration_budget_is_independent_of_parent_remaining() {
         max_iterations: 1,
         ..Default::default()
     };
-    let mut engine = SessionEngine::new(llm, tools, conduit, cfg);
+    let mut engine = crate::engine::tests::test_engine(llm, tools, conduit, cfg);
     engine.set_spawner(spawn.clone());
 
     let out = engine.submit_user_message("delegate").await.unwrap();

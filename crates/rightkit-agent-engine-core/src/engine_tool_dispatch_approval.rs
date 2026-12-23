@@ -789,7 +789,7 @@ mod effect_binding_tests {
             workspace_root: workspace.path().to_path_buf(),
             ..Default::default()
         };
-        let mut engine = SessionEngine::new(llm, tools, conduit.clone(), cfg);
+        let mut engine = crate::engine::tests::test_engine(llm, tools, conduit.clone(), cfg);
         let approvals = engine.pending_approvals.clone();
         let approval_contexts = engine.pending_approval_contexts.clone();
         let mut sub = conduit.subscribe();

@@ -106,7 +106,7 @@ mod tests {
     ) -> (SessionEngine, Arc<crate::llm::ScriptedLlm>, Arc<Conduit>) {
         let llm = Arc::new(crate::llm::ScriptedLlm::new(responses));
         let conduit = Arc::new(Conduit::new(32));
-        let mut engine = SessionEngine::new(
+        let mut engine = crate::engine::tests::test_engine(
             llm.clone(),
             Arc::new(ToolRegistry::build_default()),
             conduit.clone(),

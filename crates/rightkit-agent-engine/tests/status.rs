@@ -23,4 +23,3 @@ fn status_uses_kebab_case_on_the_wire() {
     let text = serde_json::to_string(&TaskStatus::WaitingDevice).expect("serialize");
     assert_eq!(text, "\"waiting-device\"");
 }
-

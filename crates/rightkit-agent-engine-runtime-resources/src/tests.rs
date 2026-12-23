@@ -182,4 +182,3 @@ fn spool_temp_creation_is_collision_safe_under_parallel_writers() {
         .ends_with(".tmp")));
     let _ = std::fs::remove_dir_all(directory);
 }
-

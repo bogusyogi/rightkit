@@ -28,7 +28,7 @@ async fn hard_stopped_loop_emits_stalled_observation() {
         },
         ..Default::default()
     };
-    let mut engine = SessionEngine::new(llm, tools, conduit.clone(), cfg);
+    let mut engine = crate::engine::tests::test_engine(llm, tools, conduit.clone(), cfg);
 
     // v1 leaves the return type unchanged: a hard-stop still resolves Ok with the
     // forced-stop text, not an Err.

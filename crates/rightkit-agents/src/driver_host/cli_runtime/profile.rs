@@ -447,6 +447,7 @@ mod tests {
     use super::*;
 
     #[test]
+    #[ignore = "opens the real per-user state folder; state_root() has no override"]
     fn default_profile_home_is_under_managed_root() {
         let provider = CliProviderId::new("claude");
         let home = default_profile_home(&provider);
@@ -518,6 +519,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "opens the real per-user state folder; state_root() has no override"]
     fn delete_profile_rejects_unknown_label() {
         let provider = CliProviderId::new("claude");
         let err = delete_profile(&provider, "no-such-profile-7f3a9c").unwrap_err();

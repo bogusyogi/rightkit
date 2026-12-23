@@ -10,14 +10,14 @@ async fn budget_exceeded_halts() {
     ]));
     let tools = Arc::new(ToolRegistry::build_default());
     let conduit = Arc::new(Conduit::new(64));
-    let mut e = SessionEngine::new(llm, tools, conduit, cfg);
+    let mut e = crate::engine::tests::test_engine(llm, tools, conduit, cfg);
     let out = e.submit_user_message("hi").await.unwrap();
     assert_eq!(out, "");
 }
 
 #[test]
 fn notebook_permission_is_operation_aware() {
-    let engine = SessionEngine::new(
+    let engine = crate::engine::tests::test_engine(
         Arc::new(ScriptedLlm::new(Vec::new())),
         Arc::new(ToolRegistry::build_default()),
         Arc::new(Conduit::new(16)),
@@ -79,7 +79,7 @@ async fn max_iterations_guard() {
         max_iterations: 3,
         ..Default::default()
     };
-    let mut e = SessionEngine::new(llm, tools, conduit, cfg);
+    let mut e = crate::engine::tests::test_engine(llm, tools, conduit, cfg);
     let r = e.submit_user_message("loop").await;
     assert!(matches!(r, Err(EngineError::MaxIterations(3))), "{r:?}");
 }
@@ -115,7 +115,7 @@ async fn max_iterations_attempts_graceful_summary_before_failure() {
         max_iterations: 2,
         ..Default::default()
     };
-    let mut engine = SessionEngine::new(llm, tools, conduit.clone(), cfg);
+    let mut engine = crate::engine::tests::test_engine(llm, tools, conduit.clone(), cfg);
 
     // Graceful summary succeeds → run ends with Ok(summary_text).
     let out = engine.submit_user_message("loop").await.unwrap();
@@ -194,7 +194,7 @@ async fn guardrail_forces_approval_even_in_bypass_mode() {
         runtime_middleware: Some(runtime_middleware.clone()),
         ..Default::default()
     };
-    let mut e = SessionEngine::new(llm, tools, conduit.clone(), cfg);
+    let mut e = crate::engine::tests::test_engine(llm, tools, conduit.clone(), cfg);
     let approvals = e.pending_approvals.clone();
     let mut sub = conduit.subscribe();
 
@@ -383,7 +383,8 @@ async fn web_tool_result_forces_approval_before_durable_sink_even_in_bypass() {
         permission_mode: PermissionMode::Bypass,
         ..Default::default()
     };
-    let mut engine = SessionEngine::new(llm, Arc::new(registry), conduit.clone(), cfg);
+    let mut engine =
+        crate::engine::tests::test_engine(llm, Arc::new(registry), conduit.clone(), cfg);
     let approvals = engine.pending_approvals.clone();
     let mut subscription = conduit.subscribe();
 
@@ -418,7 +419,7 @@ async fn web_tool_result_forces_approval_before_durable_sink_even_in_bypass() {
 
 #[test]
 fn externally_influenced_shell_forces_approval_even_in_bypass() {
-    let mut engine = SessionEngine::new(
+    let mut engine = crate::engine::tests::test_engine(
         Arc::new(ScriptedLlm::new(Vec::new())),
         Arc::new(ToolRegistry::build_default()),
         Arc::new(Conduit::new(16)),
@@ -507,7 +508,7 @@ async fn cr1_real_user_approval_carries_digest_and_executes() {
     let target = workspace.path().join("approved.txt");
     let call = cr1_write_call("tc-cr1-approved", &target, "approved payload");
     let c = Arc::new(Conduit::new(256));
-    let mut e = SessionEngine::new(
+    let mut e = crate::engine::tests::test_engine(
         Arc::new(ScriptedLlm::new(vec![
             LlmResponse::default().with_tool_call(call.clone()),
             LlmResponse::text("done"),
@@ -585,7 +586,7 @@ async fn cr1_guardian_allow_never_sets_approval_marker_and_executes() {
     let workspace = tempfile::tempdir().expect("workspace");
     let target = workspace.path().join("guardian.txt");
     let call = cr1_write_call("tc-cr1-guardian", &target, "guardian payload");
-    let mut e = SessionEngine::new(
+    let mut e = crate::engine::tests::test_engine(
         Arc::new(ScriptedLlm::new(vec![
             LlmResponse::default().with_tool_call(call),
             LlmResponse::text("done"),
@@ -620,7 +621,7 @@ async fn cr1_changed_payload_after_approval_is_denied() {
     let target = workspace.path().join("changed.txt");
     let approved = cr1_write_call("tc-cr1-changed", &target, "what the user saw");
     let executed = cr1_write_call("tc-cr1-changed", &target, "something else");
-    let mut e = SessionEngine::new(
+    let mut e = crate::engine::tests::test_engine(
         Arc::new(ScriptedLlm::new(vec![LlmResponse::text("done")])),
         Arc::new(ToolRegistry::build_default()),
         Arc::new(Conduit::new(256)),

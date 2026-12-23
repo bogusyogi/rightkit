@@ -81,7 +81,7 @@ async fn guardian_block_denies_mutating_call_and_emits_denial() {
         denial_tracker: Some(tracker.clone()),
         ..Default::default()
     };
-    let mut e = SessionEngine::new(llm, tools, conduit.clone(), cfg);
+    let mut e = crate::engine::tests::test_engine(llm, tools, conduit.clone(), cfg);
     e.set_guardian_reviewer(guardian);
 
     let out = e.submit_user_message("write a file").await.unwrap();
@@ -158,7 +158,7 @@ async fn guardian_allow_lets_mutating_call_through() {
         auto_post_edit_diagnostics: false,
         ..Default::default()
     };
-    let mut e = SessionEngine::new(llm, tools, conduit.clone(), cfg);
+    let mut e = crate::engine::tests::test_engine(llm, tools, conduit.clone(), cfg);
     e.set_guardian_reviewer(guardian);
 
     let out = e.submit_user_message("write a file").await.unwrap();
@@ -199,7 +199,7 @@ async fn guardian_reviewer_error_fails_closed() {
         workspace_root: isolated_workspace(),
         ..Default::default()
     };
-    let mut e = SessionEngine::new(llm, tools, conduit.clone(), cfg);
+    let mut e = crate::engine::tests::test_engine(llm, tools, conduit.clone(), cfg);
     e.set_guardian_reviewer(Arc::new(ErrorGuardian));
 
     assert_eq!(e.submit_user_message("write a file").await.unwrap(), "done");
@@ -234,7 +234,7 @@ async fn guardian_mismatched_allow_fails_closed() {
         workspace_root: isolated_workspace(),
         ..Default::default()
     };
-    let mut e = SessionEngine::new(llm, tools, conduit.clone(), cfg);
+    let mut e = crate::engine::tests::test_engine(llm, tools, conduit.clone(), cfg);
     e.set_guardian_reviewer(Arc::new(MismatchedAllowGuardian));
 
     assert_eq!(e.submit_user_message("write a file").await.unwrap(), "done");
@@ -275,7 +275,7 @@ async fn guardian_unconfigured_is_never_invoked() {
         auto_post_edit_diagnostics: false,
         ..Default::default()
     };
-    let mut e = SessionEngine::new(llm, tools, conduit.clone(), cfg);
+    let mut e = crate::engine::tests::test_engine(llm, tools, conduit.clone(), cfg);
     assert!(e.guardian.is_none());
 
     let out = e.submit_user_message("write a file").await.unwrap();
@@ -319,7 +319,7 @@ async fn guardian_never_triggered_for_read_only_tool() {
         workspace_root: dir.clone(),
         ..Default::default()
     };
-    let mut e = SessionEngine::new(llm, tools, conduit.clone(), cfg);
+    let mut e = crate::engine::tests::test_engine(llm, tools, conduit.clone(), cfg);
     e.set_guardian_reviewer(guardian);
 
     let out = e.submit_user_message("read a file").await.unwrap();

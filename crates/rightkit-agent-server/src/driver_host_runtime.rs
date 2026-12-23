@@ -1776,10 +1776,12 @@ mod tests {
     }
 
     #[tokio::test]
+    #[allow(clippy::await_holding_lock)]
     async fn env_remove_strips_ambient_inheritance() {
         // Without the `env_remove` pinning this ambient variable would reach the child, as a
         // daemon token or provider key would from the daemon's own environment.
         let ambient = "AGENT_TEST_AMBIENT_SECRET_ENV_REMOVE";
+        let _env = crate::test_support::process_env_lock();
         std::env::set_var(ambient, "leaked-if-inherited");
         let dir = tempdir().unwrap();
         let mut spec = shell_spec(

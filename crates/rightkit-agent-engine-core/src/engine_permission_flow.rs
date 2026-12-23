@@ -304,7 +304,7 @@ mod tests {
             permission_rules: Some(Arc::new(Mutex::new(rules))),
             ..Default::default()
         };
-        let engine = SessionEngine::new(
+        let engine = crate::engine::tests::test_engine(
             Arc::new(crate::llm::ScriptedLlm::new(vec![])),
             Arc::new(rightkit_agent_coding_tools::ToolRegistry::new()),
             Arc::new(Conduit::new(16)),
@@ -337,7 +337,7 @@ mod tests {
             ..Default::default()
         };
         // Plan mode denies writes (already set)
-        let engine = SessionEngine::new(
+        let engine = crate::engine::tests::test_engine(
             Arc::new(crate::llm::ScriptedLlm::new(vec![])),
             tools,
             conduit,
@@ -432,7 +432,7 @@ rules:
             abac_pdp: Some(pdp),
             ..Default::default()
         };
-        let engine = crate::engine::SessionEngine::new(
+        let engine = crate::engine::tests::test_engine(
             Arc::new(crate::llm::ScriptedLlm::new(vec![])),
             tools,
             conduit,
@@ -478,7 +478,7 @@ rules:
             abac_pdp: Some(pdp),
             ..Default::default()
         };
-        let engine = crate::engine::SessionEngine::new(
+        let engine = crate::engine::tests::test_engine(
             Arc::new(crate::llm::ScriptedLlm::new(vec![])),
             tools,
             conduit,
@@ -524,7 +524,7 @@ rules:
             abac_pdp: Some(pdp),
             ..Default::default()
         };
-        let engine = crate::engine::SessionEngine::new(
+        let engine = crate::engine::tests::test_engine(
             Arc::new(crate::llm::ScriptedLlm::new(vec![])),
             tools,
             conduit,
@@ -562,7 +562,7 @@ rules:
             abac_pdp: Some(pdp),
             ..Default::default()
         };
-        let engine = crate::engine::SessionEngine::new(
+        let engine = crate::engine::tests::test_engine(
             Arc::new(crate::llm::ScriptedLlm::new(vec![])),
             tools,
             conduit,

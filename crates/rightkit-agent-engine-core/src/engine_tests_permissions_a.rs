@@ -192,7 +192,7 @@ async fn ask_mode_emits_approval_request() {
     ));
     std::fs::create_dir_all(&workspace).unwrap();
     let c = Arc::new(Conduit::new(256));
-    let mut e = SessionEngine::new(
+    let mut e = crate::engine::tests::test_engine(
         Arc::new(ScriptedLlm::new(vec![
             LlmResponse::default().with_tool_call(call),
             LlmResponse::text("waiting"),

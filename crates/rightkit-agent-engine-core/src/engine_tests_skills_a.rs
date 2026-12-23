@@ -25,7 +25,7 @@ async fn invoke_skill_uses_configured_skill_dirs() {
         skill_dirs: vec![skills_dir],
         ..Default::default()
     };
-    let mut e = SessionEngine::new(llm, tools, conduit, cfg);
+    let mut e = crate::engine::tests::test_engine(llm, tools, conduit, cfg);
 
     let out = e.submit_user_message("use reviewer").await.unwrap();
     assert_eq!(out, "used skill");
@@ -62,7 +62,7 @@ async fn user_message_triggered_skill_hint_is_added_to_transcript() {
         skill_dirs: vec![skills_dir],
         ..Default::default()
     };
-    let mut e = SessionEngine::new(llm, tools, conduit, cfg);
+    let mut e = crate::engine::tests::test_engine(llm, tools, conduit, cfg);
 
     e.submit_user_message("please review this diff")
         .await
@@ -114,7 +114,7 @@ async fn pre_tool_use_file_triggered_skill_hint_is_added_to_transcript() {
         skill_dirs: vec![skills_dir],
         ..Default::default()
     };
-    let mut e = SessionEngine::new(llm, tools, conduit, cfg);
+    let mut e = crate::engine::tests::test_engine(llm, tools, conduit, cfg);
 
     e.submit_user_message("read rust").await.unwrap();
 
@@ -160,7 +160,7 @@ async fn pre_tool_use_path_affinity_skill_hint_is_added_to_transcript() {
         skill_dirs: vec![skills_dir],
         ..Default::default()
     };
-    let mut e = SessionEngine::new(llm, tools, conduit, cfg);
+    let mut e = crate::engine::tests::test_engine(llm, tools, conduit, cfg);
 
     e.submit_user_message("read rust").await.unwrap();
 
@@ -208,7 +208,7 @@ async fn model_invocation_disabled_skill_does_not_auto_hint_or_enforce() {
         auto_post_edit_diagnostics: false,
         ..Default::default()
     };
-    let mut e = SessionEngine::new(llm, tools, conduit, cfg);
+    let mut e = crate::engine::tests::test_engine(llm, tools, conduit, cfg);
 
     e.submit_user_message("write").await.unwrap();
 
@@ -249,7 +249,7 @@ async fn pre_tool_use_skill_effect_disallows_mutating_tool_execution() {
         skill_dirs: vec![skills_dir],
         ..Default::default()
     };
-    let mut e = SessionEngine::new(llm, tools, conduit, cfg);
+    let mut e = crate::engine::tests::test_engine(llm, tools, conduit, cfg);
 
     e.submit_user_message("edit").await.unwrap();
 

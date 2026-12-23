@@ -42,7 +42,7 @@ async fn worker_tool_limit_truncates_over_limit_calls_before_dispatch() {
         max_worker_tool_calls: 1,
         ..Default::default()
     };
-    let mut e = SessionEngine::new(llm, tools, conduit.clone(), cfg);
+    let mut e = crate::engine::tests::test_engine(llm, tools, conduit.clone(), cfg);
 
     let out = e.submit_user_message("fan out").await.unwrap();
     assert_eq!(out, "done");
@@ -166,7 +166,7 @@ async fn a_steer_that_arrives_during_the_final_answer_is_not_dropped() {
         permission_mode: PermissionMode::Bypass,
         ..Default::default()
     };
-    let mut e = SessionEngine::new(llm.clone(), tools, conduit, cfg);
+    let mut e = crate::engine::tests::test_engine(llm.clone(), tools, conduit, cfg);
     e.set_steer_receiver(rx);
     let out = e.submit_user_message("original").await.unwrap();
     assert_eq!(
@@ -204,7 +204,7 @@ async fn a_reasoning_only_completion_is_re_asked_instead_of_failing_the_turn() {
         permission_mode: PermissionMode::Bypass,
         ..Default::default()
     };
-    let mut e = SessionEngine::new(llm.clone(), tools, conduit, cfg);
+    let mut e = crate::engine::tests::test_engine(llm.clone(), tools, conduit, cfg);
     assert_eq!(e.submit_user_message("hi").await.unwrap(), "recovered");
     assert_eq!(llm.calls.load(std::sync::atomic::Ordering::SeqCst), 2);
 }
@@ -336,7 +336,7 @@ async fn goal_progress_reenters_once_then_completed_turn_hits_continuation_bound
         LlmResponse::text("completed"),
     ]));
     let conduit = Arc::new(Conduit::new(256));
-    let mut engine = SessionEngine::new(
+    let mut engine = crate::engine::tests::test_engine(
         llm.clone(),
         Arc::new(ToolRegistry::build_default()),
         conduit.clone(),
@@ -404,7 +404,7 @@ async fn blocking_stop_cap_returns_without_goal_continuation_redrive() {
         max_iterations: 20,
         ..Default::default()
     };
-    let mut engine = SessionEngine::new(llm, tools, conduit.clone(), cfg);
+    let mut engine = crate::engine::tests::test_engine(llm, tools, conduit.clone(), cfg);
     engine.set_hook_bus(rightkit_hooks::agent_hooks::HookBus::new(16));
     engine.set_goal_state_arc(goal_state(1_000_000, 0));
     engine.set_continuation_enabled(true);
@@ -642,7 +642,7 @@ async fn detected_loop_injects_strategy_reset_directive() {
         permission_mode: PermissionMode::Bypass,
         ..Default::default()
     };
-    let mut engine = SessionEngine::new(llm, tools, conduit, cfg);
+    let mut engine = crate::engine::tests::test_engine(llm, tools, conduit, cfg);
 
     let out = engine.submit_user_message("loop please").await.unwrap();
     assert_eq!(out, "done");

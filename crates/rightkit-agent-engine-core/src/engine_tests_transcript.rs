@@ -132,7 +132,7 @@ async fn view_image_injection_waits_until_read_file_tool_result_is_paired() {
         permission_mode: PermissionMode::Bypass,
         ..Default::default()
     };
-    let mut engine = SessionEngine::new(llm.clone(), tools, conduit, cfg);
+    let mut engine = crate::engine::tests::test_engine(llm.clone(), tools, conduit, cfg);
 
     let out = engine
         .submit_user_message("inspect the image")
@@ -380,7 +380,7 @@ async fn repeated_tool_shape_warning_is_injected_at_next_llm_boundary() {
         max_iterations: 8,
         ..Default::default()
     };
-    let mut engine = SessionEngine::new(llm.clone(), tools, conduit, cfg);
+    let mut engine = crate::engine::tests::test_engine(llm.clone(), tools, conduit, cfg);
 
     let out = engine.submit_user_message("repeat a tool").await.unwrap();
 
@@ -419,7 +419,7 @@ async fn repeated_tool_shape_hard_stop_strips_tool_calls_before_dispatch() {
         },
         ..Default::default()
     };
-    let mut engine = SessionEngine::new(llm, tools, conduit, cfg);
+    let mut engine = crate::engine::tests::test_engine(llm, tools, conduit, cfg);
 
     let out = engine
         .submit_user_message("repeat until stopped")
@@ -524,7 +524,7 @@ fn gated_engine(
         auto_post_edit_diagnostics: false,
         ..Default::default()
     };
-    let engine = SessionEngine::new(llm, tools, conduit.clone(), cfg);
+    let engine = crate::engine::tests::test_engine(llm, tools, conduit.clone(), cfg);
     (engine, conduit)
 }
 
@@ -633,7 +633,7 @@ async fn eff009_stream_complete_json_with_length_reason_never_starts_tool() {
     let target = tmp.path().join("stream-truncated.txt");
     let call = destructive_write_call("tc-eff009-stream", target.to_str().unwrap());
     let conduit = Arc::new(Conduit::new(256));
-    let mut e = SessionEngine::new(
+    let mut e = crate::engine::tests::test_engine(
         Arc::new(TruncatedStreamingProbe { call }),
         Arc::new(ToolRegistry::build_default()),
         conduit.clone(),
@@ -669,7 +669,7 @@ async fn eff009_stream_readonly_call_also_waits_for_complete_generation() {
         arguments_json: serde_json::json!({"milliseconds": 1}).to_string(),
     };
     let conduit = Arc::new(Conduit::new(256));
-    let mut e = SessionEngine::new(
+    let mut e = crate::engine::tests::test_engine(
         Arc::new(TruncatedStreamingProbe { call }),
         Arc::new(ToolRegistry::build_default()),
         conduit.clone(),
@@ -853,7 +853,7 @@ async fn eff001_serial_fallback_executes_stateful_tool_once() {
         executions: executions.clone(),
     }));
     let conduit = Arc::new(Conduit::new(256));
-    let mut engine = SessionEngine::new(
+    let mut engine = crate::engine::tests::test_engine(
         Arc::new(ScriptedLlm::new(vec![])),
         Arc::new(registry),
         conduit,
@@ -942,7 +942,7 @@ async fn eff002_execute_refuses_a_payload_that_changed_after_approval() {
         workspace_root: workspace.path().to_path_buf(),
         ..Default::default()
     };
-    let mut engine = SessionEngine::new(llm, tools, conduit, cfg);
+    let mut engine = crate::engine::tests::test_engine(llm, tools, conduit, cfg);
 
     // The operator approved some OTHER payload; this is the mismatch the
     // recheck exists to catch.
@@ -1005,7 +1005,7 @@ async fn eff002_execute_proceeds_when_the_payload_still_matches_its_approval() {
         workspace_root: workspace.path().to_path_buf(),
         ..Default::default()
     };
-    let mut engine = SessionEngine::new(llm, tools, conduit, cfg);
+    let mut engine = crate::engine::tests::test_engine(llm, tools, conduit, cfg);
 
     // Compute the digest exactly as the approval path does.
     let (args, _) = crate::tool_dispatch_plumbing::parse_tool_arguments_attributed(
@@ -1056,7 +1056,11 @@ fn eff_digest_fixture(
         workspace_root: workspace.to_path_buf(),
         ..Default::default()
     };
-    (SessionEngine::new(llm, tools, conduit, cfg), call, target)
+    (
+        crate::engine::tests::test_engine(llm, tools, conduit, cfg),
+        call,
+        target,
+    )
 }
 
 /// An approval-required grant with no digest must be denied, not executed.

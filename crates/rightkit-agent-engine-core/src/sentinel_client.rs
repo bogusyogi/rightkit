@@ -205,6 +205,10 @@ mod tests {
 
     #[cfg(feature = "host")]
     #[tokio::test]
+    #[cfg_attr(
+        windows,
+        ignore = "creates a persistent AppContainer profile and grants it access to the source folder"
+    )]
     async fn one_persistent_process_serves_multiple_beacon_calls() {
         // Sentinel runs in a workspace-scoped AppContainer, so its fixture
         // script must be readable from that same workspace boundary.

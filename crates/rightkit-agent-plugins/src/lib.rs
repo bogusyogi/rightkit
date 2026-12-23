@@ -149,6 +149,43 @@ mod runtime_tests {
         assert_eq!(alpha.as_str(), "plugin:alpha");
     }
 
+    static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    /// Holds the environment lock and puts back the previous values on drop.
+    struct EnvGuard {
+        previous: Vec<(&'static str, Option<std::ffi::OsString>)>,
+        _lock: std::sync::MutexGuard<'static, ()>,
+    }
+
+    impl EnvGuard {
+        fn set(vars: &[(&'static str, &str)]) -> Self {
+            let lock = ENV_LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+            // Read every value before setting any: names are case-insensitive on Windows.
+            let previous = vars
+                .iter()
+                .map(|(name, _)| (*name, std::env::var_os(name)))
+                .collect();
+            for (name, value) in vars {
+                std::env::set_var(name, value);
+            }
+            Self {
+                previous,
+                _lock: lock,
+            }
+        }
+    }
+
+    impl Drop for EnvGuard {
+        fn drop(&mut self) {
+            for (name, value) in &self.previous {
+                match value {
+                    Some(value) => std::env::set_var(name, value),
+                    None => std::env::remove_var(name),
+                }
+            }
+        }
+    }
+
     #[tokio::test]
     async fn subprocess_plugin_entry_receives_json_and_returns_json_result() {
         let dir = plugin_dir();
@@ -251,9 +288,11 @@ mod runtime_tests {
     async fn subprocess_plugin_policy_can_scrub_environment() {
         let dir = plugin_dir();
         let launcher = Arc::new(Launcher::default());
-        std::env::set_var("RIGHTKIT_PLUGIN_TEST_SECRET", "do-not-leak");
-        std::env::set_var("HTTP_PROXY", "http://proxy.invalid:8080");
-        std::env::set_var("http_proxy", "http://proxy.invalid:8080");
+        let _env = EnvGuard::set(&[
+            ("RIGHTKIT_PLUGIN_TEST_SECRET", "do-not-leak"),
+            ("HTTP_PROXY", "http://proxy.invalid:8080"),
+            ("http_proxy", "http://proxy.invalid:8080"),
+        ]);
 
         run(
             &launcher,
@@ -271,9 +310,6 @@ mod runtime_tests {
         .await
         .unwrap();
 
-        std::env::remove_var("RIGHTKIT_PLUGIN_TEST_SECRET");
-        std::env::remove_var("HTTP_PROXY");
-        std::env::remove_var("http_proxy");
 
         let launched = launcher.launched.lock().unwrap();
         let spec = &launched[0].0;
@@ -320,7 +356,7 @@ mod runtime_tests {
     async fn restricted_subprocess_forces_env_scrub_and_relative_entry() {
         let dir = plugin_dir();
         let launcher = Arc::new(Launcher::default());
-        std::env::set_var("RIGHTKIT_PLUGIN_TEST_TOKEN", "do-not-leak");
+        let _env = EnvGuard::set(&[("RIGHTKIT_PLUGIN_TEST_TOKEN", "do-not-leak")]);
         let wide = PluginSandboxPolicy {
             isolation: PluginIsolationMode::RestrictedSubprocess,
             allow_absolute_entry: true,
@@ -352,7 +388,6 @@ mod runtime_tests {
         )
         .await
         .unwrap();
-        std::env::remove_var("RIGHTKIT_PLUGIN_TEST_TOKEN");
 
         let launched = launcher.launched.lock().unwrap();
         let spec = &launched[0].0;

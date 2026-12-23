@@ -1181,7 +1181,7 @@ mod origin_seam_integration_tests {
             permission_mode: PermissionMode::Bypass,
             ..Default::default()
         };
-        SessionEngine::new(llm, tools, conduit, cfg)
+        crate::engine::tests::test_engine(llm, tools, conduit, cfg)
     }
 }
 
@@ -1224,7 +1224,7 @@ mod sandbox_grant_retry_tests {
         operator: Option<(&'static str, bool)>,
         grant: Option<SandboxGrant>,
     ) -> (Vec<String>, Vec<serde_json::Value>) {
-        let mut engine = SessionEngine::new(
+        let mut engine = crate::engine::tests::test_engine(
             Arc::new(ScriptedLlm::new(Vec::new())),
             Arc::new(ToolRegistry::build_default()),
             Arc::new(Conduit::new(8)),

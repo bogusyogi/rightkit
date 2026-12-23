@@ -150,3 +150,13 @@ fn many_turns_reach_scrollback_once_each_and_in_order() {
         }
     }
 }
+
+#[test]
+fn the_latest_assistant_markdown_is_kept_as_written_for_copying() {
+    let markdown = "Copied **Markdown** exactly.\n\n```rust\nfn main() {}\n```";
+    let mut transcript = Transcript::new();
+    transcript.push(Message::user("respond with code"));
+    transcript.push(Message::assistant(markdown));
+    drained(&mut transcript, 80);
+    assert_eq!(transcript.latest_assistant_markdown(), Some(markdown));
+}

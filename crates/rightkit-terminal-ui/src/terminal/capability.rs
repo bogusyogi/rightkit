@@ -711,4 +711,15 @@ mod no_color_tests {
         assert_eq!(depth, ColorDepth::Monochrome);
         assert!(!coloured(depth), "NO_COLOR must leave no coloured role");
     }
+
+    #[test]
+    fn a_remote_session_copies_exact_markdown_through_osc52() {
+        let env = FixedEnv(&[("SSH_CLIENT", "127.0.0.1 12345 22")]);
+        assert!(matches!(clipboard_strategy(&env), ClipboardStrategy::Osc52));
+        let markdown = "Copied **Markdown** exactly.\n\n```rust\nfn main() {}\n```";
+        assert_eq!(
+            clipboard_osc52_for_env(markdown, &env),
+            "\u{1b}]52;c;Q29waWVkICoqTWFya2Rvd24qKiBleGFjdGx5LgoKYGBgcnVzdApmbiBtYWluKCkge30KYGBg\u{7}"
+        );
+    }
 }

@@ -29,7 +29,7 @@ fn build_engine() -> SessionEngine {
     let tools = Arc::new(ToolRegistry::new());
     let conduit = Arc::new(Conduit::new(8));
     let cfg = SessionEngineConfig::default();
-    let mut engine = SessionEngine::new(llm, tools, conduit, cfg);
+    let mut engine = crate::engine::tests::test_engine(llm, tools, conduit, cfg);
     engine.origin_sink = None;
     engine
 }

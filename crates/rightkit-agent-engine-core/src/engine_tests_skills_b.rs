@@ -29,7 +29,7 @@ async fn pre_tool_use_skill_effect_allowed_tools_blocks_unlisted_tool() {
         skill_dirs: vec![skills_dir],
         ..Default::default()
     };
-    let mut e = SessionEngine::new(llm, tools, conduit, cfg);
+    let mut e = crate::engine::tests::test_engine(llm, tools, conduit, cfg);
 
     e.submit_user_message("run command").await.unwrap();
 
@@ -76,7 +76,7 @@ async fn skill_allowed_tools_cannot_expand_session_tool_ceiling_and_records_evid
         skill_dirs: vec![skills_dir],
         ..Default::default()
     };
-    let mut e = SessionEngine::new(llm, tools, conduit.clone(), cfg);
+    let mut e = crate::engine::tests::test_engine(llm, tools, conduit.clone(), cfg);
 
     e.submit_user_message("read").await.unwrap();
 
@@ -150,7 +150,7 @@ async fn pre_tool_use_skill_effect_disallows_readonly_batch_tool_execution() {
         skill_dirs: vec![skills_dir],
         ..Default::default()
     };
-    let mut e = SessionEngine::new(llm, tools, conduit, cfg);
+    let mut e = crate::engine::tests::test_engine(llm, tools, conduit, cfg);
 
     e.submit_user_message("read").await.unwrap();
 
@@ -234,7 +234,7 @@ async fn pre_tool_use_exit_2_blocks_tool_with_stdout_reason() {
         workspace_root: tmp.path().to_path_buf(),
         ..Default::default()
     };
-    let mut engine = SessionEngine::new(llm, tools, conduit, cfg);
+    let mut engine = crate::engine::tests::test_engine(llm, tools, conduit, cfg);
     engine.set_hook_bus(rightkit_hooks::agent_hooks::HookBus::new(16));
 
     let cmd = if cfg!(windows) {
