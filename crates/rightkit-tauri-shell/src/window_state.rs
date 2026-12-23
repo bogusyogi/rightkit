@@ -524,6 +524,13 @@ impl WindowStateStore {
         self.generation(label).fetch_add(1, Ordering::SeqCst) + 1
     }
 
+    /// [`Self::save_now`], reporting a failure instead of returning it.
+    pub fn save_now_or_warn<R: Runtime>(&self, app: &AppHandle<R>, label: &str) {
+        if let Err(error) = self.save_now(app, label) {
+            eprintln!("[window] save_now failed and was ignored: {error:?}");
+        }
+    }
+
     pub fn save_now<R: Runtime>(&self, app: &AppHandle<R>, label: &str) -> Result<(), String> {
         self.save_generation(app, label, self.begin_save(label))
     }

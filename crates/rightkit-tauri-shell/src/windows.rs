@@ -882,6 +882,35 @@ pub fn reveal(app: &AppHandle<Wry>, label: Option<&str>) {
     reveal_with(app, label, RevealSource::Api);
 }
 
+/// Hide `hidden_label`, then show the window `spec` describes: an existing one is revealed, a new
+/// one is opened and focused. `true` when it was opened.
+///
+/// # Errors
+///
+/// The window could not be opened.
+pub fn open_in_place_of(
+    app: &AppHandle<Wry>,
+    hidden_label: &str,
+    spec: &WindowSpec,
+) -> Result<bool, String> {
+    if let Some(hidden) = app.get_webview_window(hidden_label) {
+        if let Err(error) = hidden.hide() {
+            eprintln!("[window] hide failed and was ignored: {error:?}");
+        }
+    }
+    if app.get_webview_window(&spec.label).is_some() {
+        reveal(app, Some(&spec.label));
+        return Ok(false);
+    }
+    open(app, spec)?;
+    if let Some(window) = app.get_webview_window(&spec.label) {
+        if let Err(error) = window.set_focus() {
+            eprintln!("[window] set_focus failed and was ignored: {error:?}");
+        }
+    }
+    Ok(true)
+}
+
 /// [`reveal`] naming why, for the guard.
 pub fn reveal_with(app: &AppHandle<Wry>, label: Option<&str>, source: RevealSource) {
     let main = app.state::<ShellState>().main_label.clone();

@@ -1,6 +1,7 @@
 //! Context binding and receipts for a runtime that has no context route: the decision is taken
 //! once per process, every receipt names it, and nothing is delivered or written.
 
+use std::ffi::{c_char, CStr, CString};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::OnceLock;
 
@@ -81,6 +82,37 @@ impl ContextOff {
         )
     }
 
+    /// [`Self::binding_json`] as an owned C string; null if it cannot be one.
+    pub fn binding_c_string(&self) -> *mut c_char {
+        into_c_string(self.binding_json())
+    }
+
+    /// The receipt for a C caller, as an owned C string. A null `request_id` or any argument that is
+    /// not UTF-8 answers the error receipt with `invalid`.
+    ///
+    /// # Safety
+    /// Each pointer must be null or a valid NUL-terminated C string.
+    pub unsafe fn receipt_c_string(
+        &self,
+        request_id: *const c_char,
+        agent_id: *const c_char,
+        expected_binding_id: *const c_char,
+        invalid: &str,
+    ) -> *mut c_char {
+        // SAFETY: the caller's contract for each pointer is the one documented on this function.
+        let (request, agent, expected) = unsafe {
+            (
+                optional_text(request_id),
+                optional_text(agent_id),
+                optional_text(expected_binding_id),
+            )
+        };
+        let (Ok(Some(request)), Ok(agent), Ok(expected)) = (request, agent, expected) else {
+            return into_c_string(self.receipt_error_json(invalid));
+        };
+        into_c_string(self.receipt_json(&request, agent.as_deref(), expected.as_deref()))
+    }
+
     /// The receipt document that refuses a call, with `error` as its reason.
     pub fn receipt_error_json(&self, error: &str) -> String {
         format!(
@@ -89,6 +121,25 @@ impl ContextOff {
             json_string(error)
         )
     }
+}
+
+fn into_c_string(json: String) -> *mut c_char {
+    CString::new(json).map_or(std::ptr::null_mut(), CString::into_raw)
+}
+
+/// Reads a C string that may be null. `Err` means it was not valid UTF-8.
+///
+/// # Safety
+/// `pointer` must be null or a valid NUL-terminated C string.
+unsafe fn optional_text(pointer: *const c_char) -> Result<Option<String>, ()> {
+    if pointer.is_null() {
+        return Ok(None);
+    }
+    // SAFETY: the pointer is non-null and the caller guarantees a valid NUL-terminated string.
+    let text = unsafe { CStr::from_ptr(pointer) };
+    text.to_str()
+        .map(|value| Some(value.to_owned()))
+        .map_err(|_| ())
 }
 
 fn json_string(text: &str) -> String {

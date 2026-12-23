@@ -27,6 +27,34 @@ impl OpenedUrlQueue {
         self.entries.push((now, url));
     }
 
+    /// The URLs whose route `routes` accepts, in order. Each accepted `<scheme>://` URL is also
+    /// queued; a refused one is reported and dropped.
+    pub fn push_routed(
+        &mut self,
+        urls: impl IntoIterator<Item = String>,
+        scheme: &str,
+        routes: &[crate::deep_link::Route],
+    ) -> Vec<String> {
+        let prefix = format!("{scheme}://");
+        let mut routed = Vec::new();
+        for url in urls {
+            match crate::deep_link::check_route(&url, scheme, routes) {
+                Ok(()) => {
+                    if url.starts_with(&prefix) {
+                        self.push_at(Instant::now(), url.clone());
+                    }
+                    routed.push(url);
+                }
+                Err(reason) => {
+                    if url.starts_with(&prefix) {
+                        eprintln!("[deep-link] ignored a {prefix} url: {reason}");
+                    }
+                }
+            }
+        }
+        routed
+    }
+
     /// Take every URL that is not stale, oldest first.
     pub fn drain_at(&mut self, now: Instant) -> Vec<String> {
         self.drop_stale(now);
