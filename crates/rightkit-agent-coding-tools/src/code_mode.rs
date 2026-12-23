@@ -630,7 +630,7 @@ mod tests {
                 .unwrap()
                 .push((tool.to_string(), args.clone()));
             Box::pin(async move {
-                if tool == "slow_read" {
+                if args["path"] == "slow" {
                     tokio::time::sleep(Duration::from_secs(11)).await;
                 }
                 ToolResult::ok(format!("read:{}", args["path"].as_str().unwrap_or("")))
@@ -757,8 +757,8 @@ mod tests {
     async fn nested_call_timeout_is_reported() {
         let d = Recorder::default();
         let r = run(
-            r#"return await tools.slow_read({path:"p"});"#,
-            &["slow_read"],
+            r#"return await tools.read_file({path:"slow"});"#,
+            &["read_file"],
             &d,
         )
         .await;

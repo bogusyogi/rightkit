@@ -1,7 +1,9 @@
 //! The daemon client lifecycle against real hosts: an in-process host for the
-//! attach side, and the compiled example `svc_resident` as a launched, owned host. The
+//! attach side, and the program `svc_resident` as a launched, owned host. The
 //! deterministic cases (fake backend: stale replies, restart budget, claim contention) are unit
 //! tests in `src/lifecycle.rs`.
+
+mod support;
 
 use rightkit_child_process::{
     AdoptedIdentity, AdoptedSignal, OwnedCommand, RestartMode, RestartPolicy,
@@ -12,10 +14,10 @@ use rightkit_daemon::lifecycle::{
 use rightkit_daemon::*;
 use serde_json::{json, Value};
 use std::num::NonZeroU32;
-use std::path::PathBuf;
 use std::process::Stdio;
 use std::sync::Arc;
 use std::time::Duration;
+use support::program;
 
 struct Echo;
 
@@ -56,23 +58,8 @@ fn this_binary() -> HostExpectation {
     HostExpectation::executable(std::env::current_exe().unwrap())
 }
 
-fn example(name: &str) -> PathBuf {
-    std::env::current_exe()
-        .unwrap()
-        .parent()
-        .unwrap()
-        .parent()
-        .unwrap()
-        .join("examples")
-        .join(if cfg!(windows) {
-            format!("{name}.exe")
-        } else {
-            name.to_string()
-        })
-}
-
 fn resident_launcher(suite: &Suite, service: &str, extra: Option<&'static str>) -> Launcher {
-    let exe = example("svc_resident");
+    let exe = program("svc_resident");
     let root = suite.root().to_path_buf();
     let service = service.to_string();
     Box::new(move || {
@@ -261,7 +248,7 @@ fn when_the_owner_exits_sessions_go_stale_and_a_replacement_is_a_new_generation(
 #[test]
 fn an_owned_host_stops_gracefully_and_an_attached_shell_cannot_stop_it() {
     let (_d, suite) = setup();
-    let exe = example("svc_resident");
+    let exe = program("svc_resident");
     let owner = DaemonLifecycle::attach_or_launch_local(
         client(&suite, "resident"),
         HostExpectation::executable(&exe),
@@ -320,7 +307,7 @@ fn an_owned_host_stops_gracefully_and_an_attached_shell_cannot_stop_it() {
 #[test]
 fn a_host_that_ignores_the_polite_request_is_killed_after_the_grace() {
     let (_d, suite) = setup();
-    let exe = example("svc_resident");
+    let exe = program("svc_resident");
     let owner = DaemonLifecycle::attach_or_launch_local(
         client(&suite, "resident"),
         HostExpectation::executable(&exe),
@@ -351,7 +338,7 @@ fn a_host_that_ignores_the_polite_request_is_killed_after_the_grace() {
 #[test]
 fn an_owned_host_that_dies_is_replaced_by_the_owner_and_stays_owned() {
     let (_d, suite) = setup();
-    let exe = example("svc_resident");
+    let exe = program("svc_resident");
     let owner = DaemonLifecycle::attach_or_launch_local(
         client(&suite, "resident"),
         HostExpectation::executable(&exe),

@@ -1,9 +1,13 @@
 //! Verifying the host from the client side: a real host process, real impostor processes (the
-//! compiled examples `svc_host`, `svc_fakehost` and `svc_verify_client`), real sockets. The
+//! programs `svc_host`, `svc_fakehost` and `svc_verify_client`), real sockets. The
 //! Windows tests host in the test process itself.
 
 #[cfg(unix)]
+mod support;
+
+#[cfg(unix)]
 mod unix_tests {
+    use crate::support::program;
     use rightkit_daemon::*;
     use serde_json::{json, Value};
     use std::io::{BufRead, BufReader, Write};
@@ -11,18 +15,6 @@ mod unix_tests {
     use std::process::{Child, Command, Stdio};
     use std::sync::{mpsc, Arc};
     use std::time::Duration;
-
-    /// A compiled example next to the test binary (cargo builds examples for `cargo test`).
-    fn example(name: &str) -> PathBuf {
-        std::env::current_exe()
-            .unwrap()
-            .parent()
-            .unwrap()
-            .parent()
-            .unwrap()
-            .join("examples")
-            .join(name)
-    }
 
     /// A child process whose stdout lines arrive on a channel; killed on drop.
     struct Proc {
@@ -43,7 +35,7 @@ mod unix_tests {
                         attempt += 1;
                         std::thread::sleep(Duration::from_millis(50));
                     }
-                    Err(e) => panic!("spawn {} (cargo builds examples): {e}", bin.display()),
+                    Err(e) => panic!("spawn {}: {e}", bin.display()),
                 }
             };
             let out = child.stdout.take().unwrap();
@@ -91,7 +83,7 @@ mod unix_tests {
         fn config(&self) -> ClientConfig {
             ClientConfig::new("demo", "alpha").suite(self.suite.clone())
         }
-        /// A real `svc_host` run from `bin` (the genuine example, or a copy of it).
+        /// A real `svc_host` run from `bin` (the genuine program, or a copy of it).
         fn start_host(&self, bin: &Path) -> (Proc, u32) {
             let host = Proc::start(bin, &[self.root(), "demo", "headless", "2", self.marker()]);
             let ready = host.line();
@@ -101,7 +93,7 @@ mod unix_tests {
         }
         /// An impostor `svc_fakehost` publishing `demo` in this fixture's suite.
         fn start_impostor(&self) -> Proc {
-            let fake = Proc::start(&example("svc_fakehost"), &[self.root(), "demo"]);
+            let fake = Proc::start(&program("svc_fakehost"), &[self.root(), "demo"]);
             assert_eq!(fake.line(), "READY");
             fake
         }
@@ -124,7 +116,7 @@ mod unix_tests {
     #[test]
     fn the_expected_binary_is_accepted_and_plain_connect_stays_unauthenticated() {
         let fx = Fixture::new();
-        let host_bin = example("svc_host");
+        let host_bin = program("svc_host");
         let (_host, host_pid) = fx.start_host(&host_bin);
 
         let client =
@@ -156,7 +148,7 @@ mod unix_tests {
         assert_eq!(err.found_pid, Some(fake.child.id()));
         assert_eq!(
             err.found_executable,
-            Some(canonical(&example("svc_fakehost")))
+            Some(canonical(&program("svc_fakehost")))
         );
         assert_eq!(err.expected, vec![wanted]);
         // What the impostor saw: a connection that closed without a single byte (no hello).
@@ -176,7 +168,7 @@ mod unix_tests {
     #[test]
     fn a_copy_of_the_real_host_speaks_the_protocol_and_is_still_refused() {
         let fx = Fixture::new();
-        let real = example("svc_host");
+        let real = program("svc_host");
         let copy = fx.dir.path().join("svc_host_copy");
         std::fs::copy(&real, &copy).unwrap();
         let (_host, copy_pid) = fx.start_host(&copy);
@@ -203,7 +195,7 @@ mod unix_tests {
     #[test]
     fn a_caller_verifier_can_still_refuse_a_host_whose_executable_matched() {
         let fx = Fixture::new();
-        let host_bin = example("svc_host");
+        let host_bin = program("svc_host");
         let (_host, host_pid) = fx.start_host(&host_bin);
 
         let strict = HostExpectation::executable(host_bin.clone())
@@ -300,7 +292,7 @@ mod unix_tests {
         // Naming the impostor's own program opens the stream; the caller may then write.
         let mut stream = open_stream_expecting(
             &endpoint,
-            &HostExpectation::executable(example("svc_fakehost")),
+            &HostExpectation::executable(program("svc_fakehost")),
         )
         .unwrap_or_else(|e| panic!("the named program must be accepted: {e}"));
         stream.writer.write_all(b"hello\n").unwrap();
@@ -310,7 +302,7 @@ mod unix_tests {
 
     /// Run `svc_verify_client` as a launcher would: a clean base environment plus `env`.
     fn run_client(mode: &str, service: &str, extra: &[&str], env: &[(&str, &Path)]) -> String {
-        let mut cmd = Command::new(example("svc_verify_client"));
+        let mut cmd = Command::new(program("svc_verify_client"));
         cmd.arg(mode).arg(service).args(extra);
         for key in [
             "RIGHTKIT_SUITE_ROOT",
@@ -368,7 +360,7 @@ mod unix_tests {
         let attacker_root = fx.dir.path().join("attacker");
         let evil_home = fx.dir.path().join("evil-home");
         let fake = Proc::start(
-            &example("svc_fakehost"),
+            &program("svc_fakehost"),
             &[attacker_root.to_str().unwrap(), &service],
         );
         assert_eq!(fake.line(), "READY");
@@ -376,7 +368,7 @@ mod unix_tests {
             .expect("the impostor published a record")
             .endpoint;
         // The program the client means to talk to. It is not running.
-        let real_host = example("svc_host");
+        let real_host = program("svc_host");
         let real_host = real_host.to_str().unwrap();
         let env = [
             ("RIGHTKIT_SUITE_ROOT", attacker_root.as_path()),

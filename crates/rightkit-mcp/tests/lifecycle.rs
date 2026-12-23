@@ -3,24 +3,14 @@
 use std::collections::BTreeMap;
 use std::io::{BufRead, Cursor, Read, Write};
 use std::net::TcpStream;
-use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 
+mod support;
+
 use rightkit_mcp::*;
 use serde_json::{json, Value};
-
-fn example_bin() -> PathBuf {
-    let exe = std::env::current_exe().unwrap();
-    let dir = exe.parent().unwrap().parent().unwrap().join("examples");
-    let p = dir.join(if cfg!(windows) {
-        "example_server.exe"
-    } else {
-        "example_server"
-    });
-    assert!(p.exists(), "example binary missing at {p:?}");
-    p
-}
+use support::example_bin;
 
 fn stdio_spec() -> ServerSpec {
     ServerSpec::Stdio {
