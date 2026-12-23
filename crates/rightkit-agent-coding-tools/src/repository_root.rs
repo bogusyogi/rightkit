@@ -47,21 +47,36 @@ pub fn worktree_add_refusal(
     {
         return None;
     }
-    let root = sandbox_root.canonicalize().ok()?;
+    let mut writable = vec![sandbox_root.canonicalize().ok()?];
+    if cfg!(target_os = "macos") {
+        // `rightkit_sandbox::seatbelt` lets every write-confined process write to the temporary folders.
+        writable.extend(
+            ["/private/tmp", "/private/var/tmp", "/private/var/folders"].map(PathBuf::from),
+        );
+    }
+    let outside = worktree_write_outside(workspace, destination, &writable)?;
+    Some(format!(
+        "git cannot make a worktree for {}: it has to write to {}, and the sandbox does not allow that",
+        workspace.display(),
+        outside.display()
+    ))
+}
+
+/// The first place outside every `writable` folder (canonical paths) that `git worktree add` writes to.
+#[cfg(feature = "host")]
+fn worktree_write_outside(
+    workspace: &Path,
+    destination: &Path,
+    writable: &[PathBuf],
+) -> Option<PathBuf> {
     let repository = git2::Repository::discover(workspace).ok()?;
     let data = repository.commondir().canonicalize().ok()?;
     let target = destination
         .ancestors()
         .find_map(|folder| folder.canonicalize().ok())?;
-    let outside = [data, target]
+    [data, target]
         .into_iter()
-        .find(|path| !path.starts_with(&root))?;
-    Some(format!(
-        "git cannot make a worktree for {}: it has to write to {}, and the sandbox lets it write only inside {}",
-        workspace.display(),
-        outside.display(),
-        sandbox_root.display()
-    ))
+        .find(|path| !writable.iter().any(|root| path.starts_with(root)))
 }
 
 #[cfg(test)]
@@ -88,21 +103,26 @@ mod repository_root_tests {
         git.worktree("beside", &beside, None).unwrap();
         git.worktree("within", &within, None).unwrap();
 
-        let refusal = |workspace: &Path, root: &Path| {
-            worktree_add_refusal(workspace, root, &workspace.join(".state/new"))
+        let outside = |workspace: &Path, root: &Path| {
+            let writable = [root.canonicalize().unwrap()];
+            worktree_write_outside(workspace, &workspace.join(".state/new"), &writable)
         };
-        assert_eq!(refusal(&repo, &repo), None);
+        let data = repo.join(".git").canonicalize().unwrap();
+        assert_eq!(outside(&repo, &repo), None);
         for workspace in [&sub, &beside, &within] {
-            let reason = refusal(workspace, workspace).expect("its git data lies outside");
-            assert!(reason.contains(".git"), "{reason}");
+            assert_eq!(outside(workspace, workspace), Some(data.clone()));
         }
         // With the main repository as the sandbox root, only a destination outside it is left.
-        assert_eq!(refusal(&within, &repo), None);
-        let reason = refusal(&beside, &repo).expect("the destination lies outside");
-        assert!(reason.contains("beside"), "{reason}");
+        assert_eq!(outside(&within, &repo), None);
+        assert_eq!(
+            outside(&beside, &repo),
+            Some(beside.canonicalize().unwrap())
+        );
+        // A second writable folder counts too, as the temporary folders do on macOS.
+        let both = [&repo, &beside].map(|folder| folder.canonicalize().unwrap());
+        assert_eq!(worktree_write_outside(&beside, &beside, &both), None);
         // A folder that is in no repository is for git to report.
-        let plain = tempfile::tempdir().unwrap();
-        assert_eq!(refusal(plain.path(), plain.path()), None);
+        assert_eq!(outside(temp.path(), temp.path()), None);
     }
 
     #[test]

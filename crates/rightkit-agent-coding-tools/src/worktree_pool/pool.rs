@@ -794,7 +794,9 @@ mod async_pool_tests {
     /// a linked worktree, the repository's data lies outside it: the pool says so and starts no git.
     #[tokio::test]
     async fn a_workspace_whose_git_data_lies_outside_is_refused_before_git_starts() {
-        let temp = TempDir::new().expect("temp dir");
+        // Beside this test program: on macOS the sandbox lets git write to the temporary folders.
+        let build = std::env::current_exe().unwrap();
+        let temp = TempDir::new_in(build.parent().unwrap()).expect("scratch folder");
         let source = temp.path().join("source");
         let sub = source.join("sub");
         std::fs::create_dir_all(&sub).unwrap();
