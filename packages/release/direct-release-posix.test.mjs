@@ -332,6 +332,13 @@ test("renderPowerShellBootstrap preserves canonical output without postSwapArgs 
   const withHook = renderPowerShellBootstrap({ ...baseArgs, postSwapArgs: ["setup", "install"] });
   assert.equal(withHook.includes("Post-swap hook failed"), true);
   assert.deepEqual(validatePowerShellBootstrap(withHook, { product: "legion" }), { valid: true, errors: [] });
+
+  // The wait for a running program stands before the switch, only where the product asks for it.
+  assert.equal(withoutHook.includes("waiting for"), false);
+  const waits = renderPowerShellBootstrap({ ...baseArgs, windowsSwitchWaitSeconds: 60 });
+  assert.ok(waits.indexOf("AddSeconds(60)") > waits.indexOf("SBOM checksum mismatch") && waits.indexOf("AddSeconds(60)") < waits.indexOf("$PriorDetached = $true"));
+  assert.deepEqual(validatePowerShellBootstrap(waits, { product: "legion" }), { valid: true, errors: [] });
+  assert.throws(() => renderPowerShellBootstrap({ ...baseArgs, windowsSwitchWaitSeconds: -1 }), /windowsSwitchWaitSeconds/);
 });
 
 test("renderPosixBootstrap hides GITHUB_TOKEN from argv, passes sh -n, detects tampering, and plans R2 publication", () => {

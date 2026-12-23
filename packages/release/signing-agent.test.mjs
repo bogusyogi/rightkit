@@ -1,3 +1,4 @@
+import "./test-support/real-home-guard.mjs";
 import assert from "node:assert/strict";
 import test from "node:test";
 import * as fs from "node:fs";
@@ -12,9 +13,19 @@ import { installSigningAgent, uninstallSigningAgent, signingAgentPlist, signingA
 // Not run on Windows: the signing agent runs on macOS (codesign, POSIX ownership and modes).
 const WINDOWS_SKIP = process.platform === "win32" ? "the signing agent runs on macOS (codesign, POSIX ownership and modes)" : false;
 
+// Refuse to run unless the signing agent folder of a scratch home really lies below it: these tests write and delete that folder.
+function refuseUnlessBelow(home) {
+  const { directory, plist } = signingAgentPaths(home);
+  for (const target of [directory, plist]) {
+    const inside = path.relative(home, target);
+    if (!inside || inside.startsWith("..") || path.isAbsolute(inside)) throw new Error(`refusing to run: ${target} is not below ${home}`);
+  }
+}
+refuseUnlessBelow(path.join(fs.realpathSync(os.tmpdir()), "rk-agent-test-probe"));
 function fixture(t) {
   const home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "rk-agent-test-")));
   t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  refuseUnlessBelow(home);
   const workspace = path.join(home, "workspace"), managed = path.join(home, "managed"), outside = path.join(home, "outside");
   for (const directory of [workspace, managed, outside]) fs.mkdirSync(directory, { mode: 0o700 });
   const app = path.join(workspace, "app"), artifact = path.join(managed, "update.tar.gz"), entitlement = path.join(workspace, "entitlements.plist");
@@ -86,7 +97,7 @@ test("codesign execution reconstructs fixed argv, preserves order & bounds durat
   assert.deepEqual(calls[0].args, ["--force", "--options", "runtime", "--timestamp", "--sign", "Developer ID Fixture", "--entitlements", f.entitlement, f.app]);
   assert.deepEqual(calls[1].args, ["--sign", "SHA1", "--preserve-metadata=entitlements", f.artifact]);
   assert.ok(calls.every((c) => c.command === "/usr/bin/codesign"));
-  assert.throws(() => executeSigningRequest(request, { run: () => ({ status: 36, stderr: "denied" }) }), { code: "MAC_SIGNING_AGENT_JOB_FAILED" });
+  assert.throws(() => executeSigningRequest(request, { home: f.home, run: () => ({ status: 36, stderr: "denied" }) }), { code: "MAC_SIGNING_AGENT_JOB_FAILED" });
 });
 test("updater key is read & used only inside agent; output/errors & key read failures reveal no secrets", (t) => {
   const f = fixture(t), secret = "FAKE-PRIVATE-KEY\nsecret-line";

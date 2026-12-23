@@ -357,6 +357,37 @@ fn an_oversized_unterminated_stdout_line_is_dropped_not_buffered() {
 }
 
 #[test]
+fn each_progress_block_reaches_the_callback_and_the_last_one_is_the_report() {
+    let dir = tempfile::tempdir().unwrap();
+    let bin = fake_ffmpeg(
+        dir.path(),
+        "echo frame=5; echo out_time_us=500000; echo progress=continue; echo frame=9; echo out_time_us=900000; echo progress=end",
+    );
+    let token = CancellationToken::new();
+    let mut seen = Vec::new();
+    let mut on_progress = |event: &ProgressEvent| seen.push(event.clone());
+    let mut opts = RunOptions::new(Duration::from_secs(20), token.clone());
+    opts.on_progress = Some(&mut on_progress);
+    let report = run_with_progress(&bin, &FfmpegCommand::base("error"), opts).unwrap();
+    assert_eq!(
+        seen,
+        [
+            ProgressEvent {
+                frame: 5,
+                out_time_ms: 500,
+                end: false,
+            },
+            ProgressEvent {
+                frame: 9,
+                out_time_ms: 900,
+                end: true,
+            },
+        ]
+    );
+    assert_eq!((report.frames, report.out_time_ms), (9, 900));
+}
+
+#[test]
 fn stdin_feed_reaches_the_child_and_removes_nostdin() {
     let dir = tempfile::tempdir().unwrap();
     // Exits 3 if -nostdin survived, otherwise reports how many bytes it read.

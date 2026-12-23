@@ -12,7 +12,7 @@ const FPS: Fps = Fps {
 };
 
 fn sid(name: &str) -> SourceId {
-    SourceId::new(blake3::hash(name.as_bytes()).to_hex().to_string()).unwrap()
+    SourceId::new(rightkit_fs::digest::blake3_bytes(name.as_bytes())).unwrap()
 }
 
 fn secs(s: f64) -> Ticks {
@@ -156,14 +156,14 @@ fn parse(xml: &str) -> Node {
         children: vec![],
     }];
     let mk = |e: &quick_xml::events::BytesStart| Node {
-        name: String::from_utf8_lossy(e.name().as_ref()).into_owned(),
+        name: str::to_owned(e.name().as_ref()),
         attrs: e
             .attributes()
             .map(|a| {
                 let a = a.unwrap();
                 (
-                    String::from_utf8_lossy(a.key.as_ref()).into_owned(),
-                    String::from_utf8_lossy(&a.value)
+                    str::to_owned(a.key.as_ref()),
+                    a.value
                         .replace("&quot;", "\"")
                         .replace("&lt;", "<")
                         .replace("&gt;", ">")

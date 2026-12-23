@@ -559,7 +559,7 @@ fn resume_reuses_verified_reruns_idempotent_and_gaps_effectful() {
                 seeds.insert(
                     provider.clone(),
                     ProviderSeed::Reuse {
-                        execution: stored.body.execution,
+                        execution: Box::new(stored.body.execution),
                         attempts: stored.body.attempts,
                     },
                 );
