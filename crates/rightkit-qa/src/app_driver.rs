@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 use serde_json::{json, Value};
 
 use crate::a11y::unnamed_controls;
-use crate::owner::{Locator,WaitSpec, WaitState, WaitTarget};
+use crate::owner::{Locator, WaitSpec, WaitState, WaitTarget};
 use crate::owner_launch::{OwnerLaunch, QuitReport, RunningApp};
 use crate::process::Tracker;
 
