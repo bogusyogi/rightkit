@@ -72,7 +72,7 @@ fn models_handler(ctx: &Context, name: &str, input: &Value) -> GenResult<Value> 
         )),
     }
 }
-use crate::host::approval::{Consent, TOKEN_FIELDS};
+use crate::host::approval::Consent;
 use crate::host::http::{Http, HttpError, Request, Response};
 use crate::{ledger, store};
 
@@ -94,31 +94,16 @@ pub const PRICE_KINDS: [&str; 3] = ["avatar_twin", "avatar_photo", "avatar_promp
 
 /// Bound to the request and to the contents of every local file it uploads.
 fn price_consent(kind: Kind, input: &Value, plan: &Plan) -> Consent {
-    let mut request = input.clone();
-    if let Some(o) = request.as_object_mut() {
-        for k in ["dry_run"].iter().chain(&TOKEN_FIELDS) {
-            o.remove(*k);
-        }
-    }
     let name = match kind {
         Kind::Twin => PRICE_KINDS[0],
         Kind::Photo => PRICE_KINDS[1],
         Kind::Prompt => PRICE_KINDS[2],
     };
-    let files: Vec<Value> = plan
-        .sources()
-        .iter()
-        .filter_map(|source| match source {
-            Source::Path { path, sha256, .. } => {
-                Some(json!({"path": path.to_string_lossy(), "sha256": sha256}))
-            }
-            _ => None,
-        })
-        .collect();
-    Consent::new(
-        name,
-        json!({"kind": name, "request": request, "files": files}),
-    )
+    let files = plan.sources().iter().filter_map(|source| match source {
+        Source::Path { path, sha256, .. } => Some((path.as_path(), sha256.as_str())),
+        _ => None,
+    });
+    Consent::for_request(name, input, files)
 }
 
 /// For `studio.approvals.challenge` (one of [`PRICE_KINDS`]): the create request the user approves
@@ -1571,13 +1556,7 @@ mod tests {
 
     /// A request with a token that this program's check accepts.
     fn approved() -> Value {
-        let _ = crate::host::approval::set_consent_check(|_, _, _, _, request| {
-            if request["approval_token"] == "good" {
-                return Ok(());
-            }
-            Err(GenError::new("approval_invalid", "not the app's token"))
-        });
-        prompt(json!({"approval_token": "good", "approval_nonce": "n"}))
+        crate::test_store::approved(prompt(json!({})))
     }
 
     #[test]

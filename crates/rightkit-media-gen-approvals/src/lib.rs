@@ -66,6 +66,7 @@ use rightkit_approvals::{
     rules, Binding, Error, FileStore, Proof, Record, Refusal, Request, Store,
 };
 use rightkit_media_gen::avatars::{price_approval_inputs, PRICE_KINDS};
+use rightkit_media_gen::voices;
 use rightkit_media_gen::{Context, GenError, GenResult};
 
 /// The token primitives (mint, verify, input hash, challenge and receipt files) shared by the
@@ -761,7 +762,7 @@ fn resolvers() -> &'static std::sync::Mutex<std::collections::BTreeMap<String, I
 
 /// Register the inputs resolver of a host draft kind (`recipes`, `eyes`, ...). A later
 /// registration of the same kind replaces the earlier one. `blender_finish`, `eyes`, `fal_upload` and
-/// the avatar price kinds are built in.
+/// the avatar price and voice clone kinds are built in.
 pub fn register_kind(kind: &str, resolver: InputsResolver) {
     resolvers()
         .lock()
@@ -788,6 +789,8 @@ fn handle_challenge(ctx: &Context, input: &Value) -> GenResult<Value> {
         rightkit_media_gen::api::upload_approval_inputs(ctx, params, id)?
     } else if PRICE_KINDS.contains(&kind) {
         price_approval_inputs(ctx, kind, params, id)?
+    } else if kind == voices::CLONE_KIND {
+        voices::clone_approval_inputs(ctx, params, id)?
     } else {
         let resolver = resolvers()
             .lock()
@@ -807,6 +810,7 @@ fn handle_challenge(ctx: &Context, input: &Value) -> GenResult<Value> {
                 known.push(eyes::KIND.to_string());
                 known.push(rightkit_media_gen::fal_storage::UPLOAD_KIND.to_string());
                 known.extend(PRICE_KINDS.map(String::from));
+                known.push(voices::CLONE_KIND.to_string());
                 return Err(GenError::new(
                     "invalid_input",
                     format!("unknown approval kind \"{kind}\" ({})", known.join(", ")),
