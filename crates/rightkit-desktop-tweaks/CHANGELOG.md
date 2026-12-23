@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.3.2
+- New module `window_layout`: the window snapping actions, their frame arithmetic, moving the foreground window on its monitor or to another display, and restore. The application names the actions, chooses shortcuts and registers them. Moved from Pulse's `windows/src/window_keys.rs`. Not compiled.
+
 ## 0.3.1
 
 - Logic moved from Pulse into this crate (bogusyogi/pulse#643): see the module docs for what each new module holds.
