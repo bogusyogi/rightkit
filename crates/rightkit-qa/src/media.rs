@@ -823,8 +823,9 @@ pub fn freeze_intervals(frames: &[Vec<u8>], fps: f64, noise: f64, min_s: f64) ->
         .collect()
 }
 
-#[cfg(all(test, any(target_os = "macos", windows)))]
+#[cfg(test)]
 mod interval_tests {
+    #![cfg(any(target_os = "macos", windows))]
     use super::*;
 
     fn close(a: &[Interval], want: &[(f64, f64)]) -> bool {
@@ -886,8 +887,9 @@ mod interval_tests {
     }
 }
 
-#[cfg(all(test, any(target_os = "macos", windows)))]
+#[cfg(test)]
 mod tests {
+    #![cfg(any(target_os = "macos", windows))]
     use super::*;
 
     #[test]

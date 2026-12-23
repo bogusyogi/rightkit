@@ -124,8 +124,9 @@ pub fn run_to_files(spec: &ProcSpec) -> Result<ProcOutcome> {
     })
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod tests {
+    #![cfg(unix)]
     use super::*;
 
     fn dir(name: &str) -> PathBuf {

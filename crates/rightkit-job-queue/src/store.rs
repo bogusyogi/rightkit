@@ -2588,8 +2588,9 @@ mod now_format_tests {
     }
 }
 
-#[cfg(all(test, feature = "store"))]
+#[cfg(test)]
 mod delete_reject_tests {
+    #![cfg(feature = "store")]
     // `JobStore::delete`, `JobStore::submit_rejected`, `JobStore::open_recovering` and
     // `JobStore::claimed_paths`.
 
@@ -2826,8 +2827,9 @@ mod delete_reject_tests {
     }
 }
 
-#[cfg(all(test, feature = "store"))]
+#[cfg(test)]
 mod held_tests {
+    #![cfg(feature = "store")]
     // Held statuses: a job parked after an unknown submission outcome leaves only through
     // `JobStore::resolve`.
 
@@ -3154,8 +3156,9 @@ mod held_tests {
     }
 }
 
-#[cfg(all(test, feature = "contract"))]
+#[cfg(test)]
 mod genright_tests {
+    #![cfg(feature = "contract")]
     // GenRight adoption: extension columns over GenRight's real on-disk schema,
     // its `submitted`/`running` vocabulary, provider-id crash safety, the per-attempt
     // spend reservation hook, the `assets(asset_id)` table, and GenRight's own wire.

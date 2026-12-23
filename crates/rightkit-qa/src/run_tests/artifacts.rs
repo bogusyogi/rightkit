@@ -111,8 +111,9 @@ pub fn parse_listing<R: BufRead>(reader: R) -> std::io::Result<Listing> {
     Ok(listing)
 }
 
-#[cfg(all(test, any(target_os = "macos", windows)))]
+#[cfg(test)]
 pub(crate) mod fixtures {
+    #![cfg(any(target_os = "macos", windows))]
     //! A recorded cargo listing, shaped like what `cargo test --no-run --message-format=json` prints for
     //! a package with a library, a binary, two integration tests, an example and a build script.
     pub const LISTING: &str = r##"
@@ -131,8 +132,9 @@ this line is a broker banner, not json
 "##;
 }
 
-#[cfg(all(test, any(target_os = "macos", windows)))]
+#[cfg(test)]
 mod tests {
+    #![cfg(any(target_os = "macos", windows))]
     use super::fixtures::LISTING;
     use super::*;
 

@@ -1175,8 +1175,9 @@ pub fn sweep_registries(runs_root: &std::path::Path, skip_run: &str) -> Vec<u32>
     killed
 }
 
-#[cfg(all(test, any(target_os = "macos", windows)))]
+#[cfg(test)]
 mod tests {
+    #![cfg(any(target_os = "macos", windows))]
     use super::*;
 
     /// A command that runs far longer than any test timeout.
@@ -1324,8 +1325,9 @@ mod tests {
 }
 
 /// Windows: the Job Object cleanup after an owned child exits (no `taskkill` unless needed).
-#[cfg(all(test, windows))]
+#[cfg(test)]
 mod job_cleanup_tests {
+    #![cfg(windows)]
     use super::*;
 
     #[test]
@@ -1399,8 +1401,9 @@ mod job_cleanup_tests {
 }
 
 /// Unix: the group of an owned child is listed and recorded before it is killed.
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod group_survivor_tests {
+    #![cfg(unix)]
     use super::*;
 
     /// Oracle item 1 (run_owned): a command that exits 0 and leaves a grandchild running. The

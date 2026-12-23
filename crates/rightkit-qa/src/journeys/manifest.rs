@@ -1160,8 +1160,9 @@ pub fn change_hash(id: &str, before: &serde_json::Value, after: &serde_json::Val
     sha256_hex(canonical_json(&v).as_bytes())
 }
 
-#[cfg(all(test, any(target_os = "macos", windows)))]
+#[cfg(test)]
 mod token_tests {
+    #![cfg(any(target_os = "macos", windows))]
     use super::*;
 
     fn issues_for(tokens: &str) -> Vec<String> {
@@ -1193,8 +1194,9 @@ mod token_tests {
     }
 }
 
-#[cfg(all(test, any(target_os = "macos", windows)))]
+#[cfg(test)]
 mod plugin_tests {
+    #![cfg(any(target_os = "macos", windows))]
     use super::*;
 
     fn issues_for(extra: &str) -> Vec<String> {

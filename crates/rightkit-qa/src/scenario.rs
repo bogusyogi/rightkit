@@ -1754,8 +1754,9 @@ pub(crate) mod params {
     pub(crate) use super::{dur, pb, pf_or, ps, ps_opt, pv};
 }
 
-#[cfg(all(test, any(target_os = "macos", windows)))]
+#[cfg(test)]
 mod tests {
+    #![cfg(any(target_os = "macos", windows))]
     use super::*;
 
     #[test]
@@ -2546,8 +2547,9 @@ screenshot = true
     }
 }
 
-#[cfg(all(test, any(target_os = "macos", windows)))]
+#[cfg(test)]
 mod token_and_skip_tests {
+    #![cfg(any(target_os = "macos", windows))]
     use super::*;
 
     fn load(header: &str) -> Result<Scenario> {
@@ -2769,8 +2771,9 @@ mod token_and_skip_tests {
 
 /// How `cli`, `cold_cli` and `engine_seed` steps declare their lifecycle (Sage C3(a)); the counting
 /// and routing themselves are tested in `engine::session_tests`.
-#[cfg(all(test, any(target_os = "macos", windows)))]
+#[cfg(test)]
 mod cli_route_tests {
+    #![cfg(any(target_os = "macos", windows))]
     use super::*;
 
     fn params(v: Value) -> Map<String, Value> {
@@ -2854,8 +2857,9 @@ mod cli_route_tests {
 }
 
 /// What a `ui_launch` tells the app about its window (see [`ui_launch_env`]).
-#[cfg(all(test, any(target_os = "macos", windows)))]
+#[cfg(test)]
 mod ui_launch_env_tests {
+    #![cfg(any(target_os = "macos", windows))]
     use super::*;
 
     fn cfg(toml: &str) -> QaConfig {

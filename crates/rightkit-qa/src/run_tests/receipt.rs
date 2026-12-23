@@ -429,8 +429,9 @@ pub fn write(dir: &Path, receipt: &Receipt) -> crate::util::Result<PathBuf> {
     Ok(target)
 }
 
-#[cfg(all(test, any(target_os = "macos", windows)))]
+#[cfg(test)]
 mod tests {
+    #![cfg(any(target_os = "macos", windows))]
     use super::*;
 
     fn bin(target: &str) -> TestBinary {

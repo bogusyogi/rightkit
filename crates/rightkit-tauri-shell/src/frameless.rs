@@ -398,8 +398,9 @@ mod macos {
     }
 }
 
-#[cfg(all(test, feature = "qa-probes"))]
+#[cfg(test)]
 mod tests {
+    #![cfg(feature = "qa-probes")]
     use super::*;
 
     #[test]

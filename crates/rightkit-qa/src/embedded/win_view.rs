@@ -1062,8 +1062,9 @@ fn screenshot<R: Runtime>(win: &WebviewWindow<R>) -> Result<Vec<u8>, String> {
     Ok(out)
 }
 
-#[cfg(all(test, any(target_os = "macos", windows)))]
+#[cfg(test)]
 mod tests {
+    #![cfg(any(target_os = "macos", windows))]
     use super::*;
 
     /// Hostile inputs must round-trip through the CDP payload unchanged.
@@ -1095,8 +1096,9 @@ mod tests {
     }
 }
 
-#[cfg(all(test, any(target_os = "macos", windows)))]
+#[cfg(test)]
 mod vk_tests {
+    #![cfg(any(target_os = "macos", windows))]
     use super::*;
     use rightkit_automation::keys::appkit::{chord, named};
 

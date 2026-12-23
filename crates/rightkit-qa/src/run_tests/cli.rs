@@ -371,8 +371,9 @@ pub fn main(args: &[String]) -> Result<i32> {
     Ok(super::run(&opts)?.exit_code)
 }
 
-#[cfg(all(test, any(target_os = "macos", windows)))]
+#[cfg(test)]
 mod tests {
+    #![cfg(any(target_os = "macos", windows))]
     use super::*;
 
     fn argv(s: &str) -> Vec<String> {

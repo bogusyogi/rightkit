@@ -154,8 +154,9 @@ impl InApp for ServiceBridge {
     }
 }
 
-#[cfg(all(test, any(target_os = "macos", windows)))]
+#[cfg(test)]
 mod tests {
+    #![cfg(any(target_os = "macos", windows))]
     use super::*;
     use rightkit_automation::keys;
     use rightkit_daemon::{host, Allowlist, CallContext, Emit, Handler, ServiceConfig};

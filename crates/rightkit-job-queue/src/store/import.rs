@@ -712,8 +712,9 @@ mod tests {
     }
 }
 
-#[cfg(all(test, feature = "store"))]
+#[cfg(test)]
 mod import_terminal_tests {
+    #![cfg(feature = "store")]
     // `JobStore::import_terminal`, `import_terminal_with`, `import_terminal_batch`.
 
     use std::path::Path;

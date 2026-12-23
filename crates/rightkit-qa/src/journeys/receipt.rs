@@ -3052,8 +3052,9 @@ pub fn write_explore_scenario(
     Ok(path)
 }
 
-#[cfg(all(test, any(target_os = "macos", windows)))]
+#[cfg(test)]
 mod engine_start_tests {
+    #![cfg(any(target_os = "macos", windows))]
     use super::*;
 
     /// The `engine-starts.json` of PostRight PR-076 (store backup and restore), compact.

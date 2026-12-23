@@ -333,8 +333,9 @@ fn remove_run_dir(runs: &Path, app_dir: &Path, c: &Candidate) -> std::result::Re
     fs::remove_dir(&real).map_err(|e| format!("{}: {e}", real.display()))
 }
 
-#[cfg(all(test, any(target_os = "macos", windows)))]
+#[cfg(test)]
 mod tests {
+    #![cfg(any(target_os = "macos", windows))]
     use super::*;
     use crate::storage;
     use crate::util::new_id;

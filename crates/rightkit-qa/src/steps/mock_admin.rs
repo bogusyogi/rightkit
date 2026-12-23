@@ -91,8 +91,9 @@ pub(super) fn run_with(port: u16, p: &Map<String, Value>) -> Result<Value> {
     Ok(json!({ "status": response.status, "json": parsed }))
 }
 
-#[cfg(all(test, any(target_os = "macos", windows)))]
+#[cfg(test)]
 mod tests {
+    #![cfg(any(target_os = "macos", windows))]
     use super::*;
     use crate::mock::{MockServer, Route};
 

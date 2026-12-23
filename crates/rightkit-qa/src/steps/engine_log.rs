@@ -191,8 +191,9 @@ pub(super) fn run_with(
     }))
 }
 
-#[cfg(all(test, any(target_os = "macos", windows)))]
+#[cfg(test)]
 mod tests {
+    #![cfg(any(target_os = "macos", windows))]
     use super::*;
 
     fn params(v: Value) -> Map<String, Value> {

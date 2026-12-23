@@ -464,8 +464,9 @@ impl JobStore {
     }
 }
 
-#[cfg(all(test, feature = "store"))]
+#[cfg(test)]
 mod delete_files_tests {
+    #![cfg(feature = "store")]
     // `JobStore::delete` owns cleanup of the job's artifact files and scratch directory, inside
     // the configured roots only, in a crash-safe order.
 

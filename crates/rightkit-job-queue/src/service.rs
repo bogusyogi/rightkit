@@ -60,8 +60,9 @@ impl Handler for DispatcherHandler {
     }
 }
 
-#[cfg(all(test, feature = "service"))]
+#[cfg(test)]
 mod e2e_tests {
+    #![cfg(feature = "service")]
     // End-to-end: a real engine process hosts the `job.*` contract on a
     // `rightkit-daemon` endpoint; the test is a real client over the socket.
     // Covers: interactive preempts batch at step boundaries, progress events,

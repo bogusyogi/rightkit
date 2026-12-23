@@ -1880,8 +1880,9 @@ impl BuildRecord {
 
 // ---------------------------------------------------------------------------------- tests
 
-#[cfg(all(test, any(target_os = "macos", windows)))]
+#[cfg(test)]
 mod tests {
+    #![cfg(any(target_os = "macos", windows))]
     use super::*;
     use crate::binary::QA_CONTROL_MARKER;
 

@@ -155,8 +155,9 @@ pub fn parse_stream<R: BufRead>(reader: R) -> std::io::Result<Parsed> {
     Ok(parsed)
 }
 
-#[cfg(all(test, any(target_os = "macos", windows)))]
+#[cfg(test)]
 mod tests {
+    #![cfg(any(target_os = "macos", windows))]
     use super::*;
 
     const OK_LINE: &str =

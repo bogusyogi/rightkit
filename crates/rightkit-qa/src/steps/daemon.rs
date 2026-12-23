@@ -583,8 +583,9 @@ pub(super) fn stop_all(ctx: &mut Ctx) -> Vec<String> {
     problems
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod tests {
+    #![cfg(unix)]
     use super::*;
 
     struct Fx {
@@ -803,8 +804,9 @@ mod tests {
 }
 
 /// Runs on every host (the process tests above need `/bin/sh`).
-#[cfg(all(test, any(target_os = "macos", windows)))]
+#[cfg(test)]
 mod var_tests {
+    #![cfg(any(target_os = "macos", windows))]
     use super::*;
 
     #[test]

@@ -218,8 +218,9 @@ pub(super) fn run_with(addr: SocketAddr, p: &Map<String, Value>) -> Result<Value
     }))
 }
 
-#[cfg(all(test, any(target_os = "macos", windows)))]
+#[cfg(test)]
 mod tests {
+    #![cfg(any(target_os = "macos", windows))]
     use super::*;
     use crate::mock::{MockServer, Route};
 

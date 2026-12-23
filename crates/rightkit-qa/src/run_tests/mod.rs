@@ -1137,8 +1137,9 @@ fn print_verdict(receipt: &Receipt, path: &Path) {
     say!("run-tests: receipt {}", path.display());
 }
 
-#[cfg(all(test, any(target_os = "macos", windows)))]
+#[cfg(test)]
 mod tests {
+    #![cfg(any(target_os = "macos", windows))]
     // Tests of the compile plan (every platform) and of the whole run against fake test binaries (Unix: the
     // "binaries" are symlinks to `/bin/sh`, told what to do by the libtest arguments and by the
     // `CARGO_PKG_NAME` the runner sets, so no file is written and then executed).

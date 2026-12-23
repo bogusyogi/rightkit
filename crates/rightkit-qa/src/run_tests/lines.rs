@@ -53,8 +53,9 @@ pub(crate) fn for_each_line<R: BufRead>(
     Ok(())
 }
 
-#[cfg(all(test, any(target_os = "macos", windows)))]
+#[cfg(test)]
 mod tests {
+    #![cfg(any(target_os = "macos", windows))]
     use super::*;
 
     fn lines(input: &[u8], max: usize) -> Vec<String> {

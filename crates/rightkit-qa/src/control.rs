@@ -2756,8 +2756,9 @@ fn settled_viewport_size(v: &Value) -> Result<(u32, u32)> {
     Ok((dimension("innerWidth")?, dimension("innerHeight")?))
 }
 
-#[cfg(all(test, any(target_os = "macos", windows)))]
+#[cfg(test)]
 mod launch_path_tests {
+    #![cfg(any(target_os = "macos", windows))]
     use super::*;
 
     #[test]

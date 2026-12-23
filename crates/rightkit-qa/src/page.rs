@@ -331,8 +331,9 @@ pub fn wait_for_pane_resize(
     ))
 }
 
-#[cfg(all(test, any(target_os = "macos", windows)))]
+#[cfg(test)]
 mod tests {
+    #![cfg(any(target_os = "macos", windows))]
     use super::*;
 
     #[test]

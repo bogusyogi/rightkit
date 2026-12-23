@@ -79,8 +79,9 @@ fn rfc3339_now() -> String {
     )
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod tests {
+    #![cfg(unix)]
     use super::*;
     use std::ffi::OsString;
     use std::os::unix::fs::PermissionsExt;

@@ -420,8 +420,9 @@ pub fn problems_of(e: &Error) -> Vec<Problem> {
     }]
 }
 
-#[cfg(all(test, any(target_os = "macos", windows)))]
+#[cfg(test)]
 mod tests {
+    #![cfg(any(target_os = "macos", windows))]
     use super::*;
     use crate::journeys::build_record::{parse_request_id, validate_build_command, ArtifactSpec};
 

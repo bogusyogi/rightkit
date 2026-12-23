@@ -491,8 +491,9 @@ impl JobStore {
     }
 }
 
-#[cfg(all(test, feature = "store"))]
+#[cfg(test)]
 mod deferred_tests {
+    #![cfg(feature = "store")]
     // Write-behind for a database that is briefly unavailable: an admission, an extension write
     // (checkpoint) and a delete are accepted now and stored later. Storage failures are injected
     // with SQL triggers that abort every write to `jobs` while a gate row says so, which fails the

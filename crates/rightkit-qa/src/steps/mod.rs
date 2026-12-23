@@ -440,8 +440,9 @@ pub(crate) fn scenario_path(data_dir: &Path, log_dir: &Path, text: &str) -> Resu
     }
 }
 
-#[cfg(all(test, any(target_os = "macos", windows)))]
+#[cfg(test)]
 mod tests {
+    #![cfg(any(target_os = "macos", windows))]
     use super::*;
     use crate::plugin::{serve, PluginCx, StepOutput, StepPlugin};
 

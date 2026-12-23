@@ -1912,8 +1912,9 @@ fn pid_live(pid: u32) -> bool {
 }
 
 /// Windows links for tests, made with the system's own tools.
-#[cfg(all(test, windows))]
+#[cfg(test)]
 pub(crate) mod test_links {
+    #![cfg(windows)]
     use std::ffi::c_void;
     use std::path::Path;
     use std::process::Command;
@@ -2071,8 +2072,9 @@ pub(crate) mod test_links {
     }
 }
 
-#[cfg(all(test, any(target_os = "macos", windows)))]
+#[cfg(test)]
 mod tests {
+    #![cfg(any(target_os = "macos", windows))]
     use super::*;
     use std::io::Write;
 

@@ -15,8 +15,9 @@ pub fn finite_frame_limit(limit: usize) -> usize {
     limit.min(MAX_FRAME_LIMIT)
 }
 
-#[cfg(all(test, feature = "protocol"))]
+#[cfg(test)]
 mod wire_constant_tests {
+    #![cfg(feature = "protocol")]
     use super::*;
 
     #[test]
