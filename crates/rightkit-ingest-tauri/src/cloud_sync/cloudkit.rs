@@ -40,10 +40,6 @@ impl SyncObserver for TracingObserver {
 /// Helper bundle inside the app: `Contents/Helpers/<bundle>/Contents/MacOS/<binary>`.
 const HELPER_BINARY: &str = "rightkit-cloudkit-helper";
 
-/// User-facing reason when the helper is not part of this build.
-pub const HELPER_MISSING_REASON: &str = "iCloud sync needs a CloudKit-enabled build — this \
-     build does not include the signed iCloud sync helper";
-
 /// Where the packaged helper executable is expected, if present.
 pub fn helper_path() -> Option<PathBuf> {
     let exe = std::env::current_exe().ok()?;
@@ -63,7 +59,7 @@ pub fn helper_path() -> Option<PathBuf> {
 /// the first request of the first sync pass, never at construction.
 pub fn helper_transport() -> LocalTransport {
     let Some(path) = helper_path() else {
-        return LocalTransport::unavailable(HELPER_MISSING_REASON);
+        return LocalTransport::unavailable(crate::text().sync.helper_missing);
     };
     let observer: Arc<dyn SyncObserver> = Arc::new(TracingObserver);
     let helper = CloudKitHelper::new(

@@ -12,6 +12,7 @@ use rightkit_fs::publish_replacing;
 use rightkit_web_extract::browser::{BrowserConfig, BrowserHost, HeadlessBrowser, HostPin};
 use rightkit_web_extract::ArticleFetcher;
 
+use crate::text::FetchText;
 use crate::web::PublicWeb;
 
 /// What a carousel scrape needs from its host.
@@ -23,6 +24,8 @@ pub struct CarouselEnv<'a> {
     pub web: &'a dyn PublicWeb,
     /// Where the per-domain selector memory is kept.
     pub selector_memory_path: PathBuf,
+    /// The host's sentences.
+    pub text: &'a FetchText,
 }
 
 impl CarouselEnv<'_> {
@@ -40,6 +43,8 @@ pub enum ScrapeErr {
     NeedsAuth(String),
     /// Instagram answered with an error page; the value is its text.
     Unavailable(String),
+    /// The scrape took longer than this limit.
+    TimedOut(Duration),
     Other(String),
 }
 
@@ -371,7 +376,7 @@ fn scrape_into(
     }
     check_timeout(started)?;
     let _ = browser.wait_for_selector("body", &is_cancelled);
-    progress(30, "opened carousel page");
+    progress(30, env.text.stage_carousel_opened);
     check_timeout(started)?;
     if is_login_wall(&*browser, &is_cancelled) {
         let _ = browser.close();
@@ -380,7 +385,7 @@ fn scrape_into(
     ensure_instagram_content_available(&*browser, &is_cancelled)?;
 
     let _ = browser.click("svg[aria-label='Close']", &is_cancelled);
-    progress(35, "checking carousel slides");
+    progress(35, env.text.stage_carousel_checking);
     sleep(SETTLE);
 
     let mut slides = Vec::new();
@@ -413,7 +418,7 @@ fn scrape_into(
         check_timeout(started)?;
         let p = slide_dir.join(format!("slide_{i:02}.png"));
         let pct = (35 + (i as u8).saturating_mul(2)).min(55);
-        progress(pct, "capturing carousel slide");
+        progress(pct, env.text.stage_carousel_capturing);
         browser
             .screenshot(&p, &is_cancelled)
             .map_err(ScrapeErr::Other)?;
@@ -463,11 +468,14 @@ fn scrape_into(
         if !advanced {
             break;
         }
-        progress(pct.saturating_add(1).min(56), "advanced carousel slide");
+        progress(
+            pct.saturating_add(1).min(56),
+            env.text.stage_carousel_advanced,
+        );
         sleep(SETTLE);
     }
 
-    progress(58, "reading carousel caption");
+    progress(58, env.text.stage_carousel_caption);
     let caption = browser
         .eval(
             "document.querySelector('meta[property=\"og:description\"]')?.content || ''",
@@ -479,7 +487,7 @@ fn scrape_into(
     let _ = browser.close();
     let mut fallback = Vec::new();
     if originals {
-        progress(58, "saving original images");
+        progress(58, env.text.stage_carousel_originals);
         for (i, slide) in slides.iter_mut().enumerate() {
             check_timeout(started)?;
             if should_cancel() {
@@ -569,10 +577,7 @@ fn instagram_page_gate(text: &str) -> Option<ScrapeErr> {
 
 fn check_timeout(started: Instant) -> Result<(), ScrapeErr> {
     if started.elapsed() >= SCRAPE_TIMEOUT {
-        Err(ScrapeErr::Other(format!(
-            "browser scrape timed out after {}s",
-            SCRAPE_TIMEOUT.as_secs()
-        )))
+        Err(ScrapeErr::TimedOut(SCRAPE_TIMEOUT))
     } else {
         Ok(())
     }

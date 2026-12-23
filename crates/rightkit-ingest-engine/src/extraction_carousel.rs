@@ -14,7 +14,7 @@ pub(super) fn process_carousel(
     }
     if settings.output_dir.trim().is_empty() {
         return Err(ExtractionError::other(
-            "sidecar carousel extraction requires an output directory",
+            crate::text().jobs.carousel_needs_output_folder,
         ));
     }
 
@@ -23,7 +23,7 @@ pub(super) fn process_carousel(
         &job.id,
         Stage::Downloading,
         20,
-        Some("opening carousel"),
+        Some(crate::text().jobs.stage_opening_carousel),
         EmitOpts::default(),
     );
     let out_dir = PathBuf::from(&settings.output_dir);
@@ -47,6 +47,7 @@ pub(super) fn process_carousel(
             fetcher,
             web: &crate::public_web::EnginePublicWeb,
             selector_memory_path: crate::app_data_root().join("selector_memory.json"),
+            text: &crate::text().fetch,
         };
         if wants_images(job) {
             rightkit_media_fetch::carousel::scrape_carousel_originals_cancelable(
@@ -84,7 +85,7 @@ pub(super) fn process_carousel(
             &job.id,
             Stage::Writing,
             90,
-            Some("saving"),
+            Some(crate::text().jobs.stage_saving),
             EmitOpts::default(),
         );
         let written = write_image_outputs(
@@ -106,7 +107,7 @@ pub(super) fn process_carousel(
         &job.id,
         Stage::Transcribing,
         60,
-        Some("reading slides (ocr)"),
+        Some(crate::text().jobs.stage_reading_slides),
         EmitOpts::default(),
     );
     // Load the lane engine up front so a missing OCR fails the job, as before.
@@ -134,9 +135,7 @@ pub(super) fn process_carousel(
     }
     let text = parts.join("\n\n");
     if text.trim().is_empty() {
-        return Err(ExtractionError::other(
-            "carousel: no caption or slide text extracted",
-        ));
+        return Err(ExtractionError::other(crate::text().jobs.carousel_no_text));
     }
     if let Some(err) = carousel_text_gate(&text, &rightkit_ingest_protocol::host::host().text.fetch)
     {
@@ -148,7 +147,7 @@ pub(super) fn process_carousel(
         &job.id,
         Stage::Writing,
         90,
-        Some("saving"),
+        Some(crate::text().jobs.stage_saving),
         EmitOpts::default(),
     );
     let written = write_carousel_outputs(

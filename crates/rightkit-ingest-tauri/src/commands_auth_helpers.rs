@@ -70,14 +70,17 @@ pub(super) fn canonical_platform_name(sub: &str) -> &'static str {
 pub(super) fn resolve_browser_executable(browser: &str) -> Result<PathBuf, String> {
     let normalized = browser.trim().to_ascii_lowercase();
     if normalized.is_empty() {
-        return Err("choose a browser first".to_string());
+        return Err(crate::text().accounts.choose_browser.to_string());
     }
     for candidate in crate::browser::browser_kind_candidates(&normalized) {
         if candidate.exists() {
             return Ok(candidate);
         }
     }
-    Err(format!("{normalized} browser executable was not found"))
+    Err(crate::text()
+        .accounts
+        .browser_not_found
+        .replace("{browser}", &normalized))
 }
 
 pub(super) fn validate_auth_url<'a>(url: &'a str, sub: &str) -> Result<&'a str, String> {
@@ -105,10 +108,10 @@ pub(super) fn validate_auth_url<'a>(url: &'a str, sub: &str) -> Result<&'a str, 
     if allowed {
         Ok(url)
     } else {
-        Err(format!(
-            "refusing to open non-{} URL in auth browser",
-            canonical_platform_name(sub)
-        ))
+        Err(crate::text()
+            .accounts
+            .url_refused
+            .replace("{platform}", canonical_platform_name(sub)))
     }
 }
 
@@ -146,7 +149,7 @@ pub(super) fn cookie_header_from_netscape_file(path: &Path) -> Result<String, St
     let text = std::fs::read_to_string(path).map_err(|e| format!("read cookies: {e}"))?;
     let pairs = cookie_pairs_from_netscape(&text);
     if pairs.is_empty() {
-        return Err("no cookies found in imported browser cookie file".to_string());
+        return Err(crate::text().accounts.no_cookies_imported.to_string());
     }
     Ok(format!("Cookie: {}", pairs.join("; ")))
 }
@@ -255,7 +258,7 @@ pub(super) fn normalize_instagram_cookies(input: &str) -> Result<String, String>
         })
         .collect();
     if pairs.is_empty() {
-        return Err("could not parse cookies; paste a Cookie header, Netscape cookies.txt, or browser-export JSON".to_string());
+        return Err(crate::text().accounts.cookies_not_understood.to_string());
     }
     let mut out = String::from("# Netscape HTTP Cookie File\n");
     for (name, value) in pairs {

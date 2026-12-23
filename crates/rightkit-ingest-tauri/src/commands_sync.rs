@@ -63,7 +63,7 @@ pub fn set_cloud_sync_enabled(
 #[tauri::command]
 pub fn cloud_sync_now(handle: tauri::State<CloudSyncHandle>) -> Result<(), String> {
     if !handle.is_enabled() {
-        return Err("iCloud sync is off — turn it on first".to_string());
+        return Err(crate::text().sync.off.to_string());
     }
     handle.sync_now();
     Ok(())

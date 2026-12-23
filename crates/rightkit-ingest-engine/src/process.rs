@@ -137,10 +137,11 @@ fn acquire_queue_lock(state_path: &std::path::Path) -> io::Result<rightkit_fs::F
     .map_err(|e| {
         io::Error::new(
             io::ErrorKind::WouldBlock,
-            format!(
-                "queue.json is in use by another engine ({}): {e}",
-                path.display()
-            ),
+            crate::text()
+                .queue
+                .in_use
+                .replace("{path}", &path.display().to_string())
+                .replace("{error}", &e.to_string()),
         )
     })
 }

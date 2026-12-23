@@ -43,6 +43,17 @@ sentences! {
         /// The Doctor page without a report.
         doctor_failed ["error"],
         doctor_unavailable ["error"],
+        /// A refusal without a message.
+        request_failed,
+        request_crashed,
+        model_request_crashed,
+        model_download_running,
+        model_not_offered ["models"],
+        profile_listing_busy,
+        playlist_listing_busy,
+        /// The Doctor line about speech.
+        speech_service_running,
+        speech_service_missing,
     }
 
     /// The iCloud sync state.
@@ -50,7 +61,16 @@ sentences! {
         unavailable,
         /// A build without CloudKit.
         mac_only,
+        /// A Mac build without the signed sync helper.
+        helper_missing,
         answer_not_relayed ["error"],
+        off,
+        no_answer,
+        /// A phone's request that this computer did not finish.
+        phone_job_interrupted,
+        phone_job_vanished,
+        phone_job_failed,
+        phone_transcript_unreadable ["error"],
     }
 
     /// A saved item and its files.
@@ -69,6 +89,12 @@ sentences! {
         export_only_in_folder,
         no_source,
         source_refused ["url"],
+        /// Playback. A code goes before each of these.
+        playback_request_invalid,
+        playback_no_media,
+        playback_media_gone,
+        playback_ffmpeg_missing,
+        playback_ffmpeg_unverified ["error"],
     }
 
     /// PDF and image jobs. The page lines are part of the saved text.
@@ -94,6 +120,8 @@ sentences! {
         ocr_model_missing ["path"],
         ocr_runtime_missing ["error"],
         ocr_model_in_use,
+        /// The reason that `pdfium_missing` shows.
+        pdfium_not_found ["library", "tried"],
     }
 
     /// The engine's command line.
@@ -141,5 +169,119 @@ sentences! {
         request_media_unsupported,
         request_takes_one_payload,
         request_needs_payload,
+    }
+
+    /// A link or media job: its stage lines and why it failed.
+    JobText {
+        stage_detecting,
+        stage_fetching_page,
+        stage_fetching_post,
+        stage_fetching_slideshow,
+        stage_opening_thread,
+        stage_opening_carousel,
+        stage_downloading,
+        stage_downloading_images,
+        stage_downloading_slides,
+        stage_reading_file,
+        /// The media is here and waits for speech.
+        stage_fetched,
+        stage_reading_slides,
+        stage_transcribing,
+        stage_saving,
+        stage_saving_download,
+        /// The headings above the caption and above one slide's text in the saved Markdown.
+        caption_heading,
+        slide_heading ["slide"],
+        /// What the library shows under the title of saved images.
+        images_saved ["images"],
+        /// A job without an output folder.
+        article_needs_output_folder,
+        threads_needs_output_folder,
+        audio_needs_output_folder,
+        social_needs_output_folder,
+        carousel_needs_output_folder,
+        slideshow_needs_output_folder,
+        images_need_output_folder,
+        no_page_text,
+        download_without_media,
+        download_not_kept,
+        no_speech_audio,
+        no_images_saved,
+        carousel_no_text,
+        slideshow_page_empty,
+        slideshow_no_images,
+        slideshow_downloads_failed,
+        slideshow_incomplete ["saved", "images"],
+        slideshow_no_text,
+        x_page_empty,
+        x_no_images,
+        x_image_failed ["image", "images", "error"],
+        x_no_text,
+        /// The signed-out read and the signed-in retry both failed.
+        x_retry_failed ["error", "retry"],
+        x_signed_in_no_text,
+        internal_error ["error"],
+    }
+
+    /// The job queue.
+    QueueText {
+        not_running,
+        not_started ["error"],
+        compute_not_running,
+        closed,
+        store_unavailable ["error"],
+        in_use ["path", "error"],
+        library_not_moved ["error"],
+        not_restarted,
+        not_stored,
+        result_lost,
+        already_in_queue ["job"],
+    }
+
+    /// Source sign-in and cookie import.
+    AccountText {
+        cookie_import_instagram_only,
+        browser_import_instagram_only,
+        paste_cookies_first,
+        cookies_not_understood,
+        browser_not_supported ["browser"],
+        browser_import_failed ["browser", "error"],
+        browser_not_signed_in ["browser"],
+        no_cookies_imported,
+        no_site_cookies ["site"],
+        not_configured ["platform"],
+        choose_browser,
+        browser_not_found ["browser"],
+        url_refused ["platform"],
+        /// The app's own sign-in window.
+        window_title,
+        window_closed,
+        not_signed_in_yet,
+    }
+
+    /// What the user pastes or adds.
+    AddText {
+        media_links_only,
+        too_large ["bytes"],
+        path_leaves_folder,
+        line_too_long,
+        /// The engine refused the job.
+        rejected ["reason"],
+        /// The title of a pasted image's job.
+        image_title,
+        image_empty,
+        image_too_large ["bytes", "limit"],
+        image_mismatch ["type"],
+        paste_profile_link,
+        paste_playlist_link,
+    }
+
+    /// The licence and the stored agreement.
+    LicenceText {
+        device_unavailable,
+        unavailable,
+        unreadable,
+        agreement_unreadable,
+        agreement_not_imported,
     }
 }

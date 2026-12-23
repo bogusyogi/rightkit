@@ -50,7 +50,7 @@ pub use rightkit_ingest_protocol::pdfium_library_name;
 pub fn engine_error_text(error: &EngineError) -> String {
     let message = error.message.trim();
     if message.is_empty() {
-        format!("[{}] engine request failed", error.code)
+        format!("[{}] {}", error.code, crate::text().engine.request_failed)
     } else {
         format!("[{}] {message}", error.code)
     }
@@ -59,7 +59,13 @@ pub fn engine_error_text(error: &EngineError) -> String {
 /// Error text for a job the engine accepted at the RPC level but refused
 /// itself (`rejected` array in the reply).
 pub fn rejected_job_error_text(reason: &str) -> String {
-    format!("[rejected] engine rejected job: {}", reason.trim())
+    format!(
+        "[rejected] {}",
+        crate::text()
+            .add
+            .rejected
+            .replace("{reason}", reason.trim())
+    )
 }
 
 /// Error text for a submit skipped because the URL is already queued or
@@ -366,7 +372,7 @@ mod tests {
     #[test]
     fn engine_error_text_handles_empty_message() {
         let bare = EngineError::new("decode", "   ");
-        assert_eq!(engine_error_text(&bare), "[decode] engine request failed");
+        assert_eq!(engine_error_text(&bare), "[decode] request_failed");
     }
 
     #[test]
@@ -382,7 +388,7 @@ mod tests {
     fn rejected_job_reason_is_typed_and_trimmed() {
         assert_eq!(
             rejected_job_error_text(" worker died "),
-            "[rejected] engine rejected job: worker died"
+            "[rejected] rejected: worker died"
         );
     }
 }

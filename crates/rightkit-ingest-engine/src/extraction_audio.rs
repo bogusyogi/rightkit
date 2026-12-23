@@ -45,7 +45,7 @@ pub(super) fn fetch_audio_media(
     }
     if settings.output_dir.trim().is_empty() {
         return Err(ExtractionError::other(
-            "sidecar audio extraction requires an output directory",
+            crate::text().jobs.audio_needs_output_folder,
         ));
     }
 
@@ -83,9 +83,9 @@ pub(super) fn fetch_audio_media(
         Stage::Downloading,
         10,
         Some(if is_local {
-            "reading file"
+            crate::text().jobs.stage_reading_file
         } else {
-            "downloading"
+            crate::text().jobs.stage_downloading
         }),
         EmitOpts::default(),
     );
@@ -170,6 +170,7 @@ pub(super) fn fetch_audio_media(
         &opts,
         &tools,
         &plan,
+        &crate::text().fetch,
         |_stage, pct, msg| {
             let stage_pct = 10 + (pct as u32 * 39 / 100) as u8;
             emit(
@@ -196,7 +197,7 @@ pub(super) fn fetch_audio_media(
         let source = fetch
             .media_path
             .as_deref()
-            .ok_or_else(|| ExtractionError::other("download completed without a media file"))?;
+            .ok_or_else(|| ExtractionError::other(crate::text().jobs.download_without_media))?;
         Some(stage_downloaded_media(
             &crate::history::history_settings(settings).media_download_dir(&out_dir),
             source,
@@ -213,12 +214,12 @@ pub(super) fn fetch_audio_media(
             id,
             Stage::Writing,
             95,
-            Some("saving download"),
+            Some(crate::text().jobs.stage_saving_download),
             EmitOpts::default(),
         );
         let staged = staged_media
             .as_ref()
-            .ok_or_else(|| ExtractionError::other("download artifact was not retained"))?;
+            .ok_or_else(|| ExtractionError::other(crate::text().jobs.download_not_kept))?;
         let published = publish_staged_media(staged, &job.id)?;
         // History is the final step. Only a cancel rolls the media back; other
         // history failures keep today's behaviour (media stays, error returned).
@@ -253,7 +254,7 @@ pub(super) fn fetch_audio_media(
     let wav_path = fetch
         .wav_path
         .as_deref()
-        .ok_or_else(|| ExtractionError::other("transcribe plan produced no WAV"))?
+        .ok_or_else(|| ExtractionError::other(crate::text().jobs.no_speech_audio))?
         .to_path_buf();
     let canonical =
         |p: &Path| rightkit_fs::plain::canonicalize_plain(p).unwrap_or_else(|_| p.to_path_buf());
@@ -349,7 +350,7 @@ pub(super) fn compute_audio_transcript(
         id,
         Stage::Transcribing,
         60,
-        Some("transcribing"),
+        Some(crate::text().jobs.stage_transcribing),
         EmitOpts::default(),
     );
     // Speech runs only in HeardRight; with no service the job fails with the host's `speech_unavailable`.
@@ -373,7 +374,7 @@ pub(super) fn compute_audio_transcript(
         id,
         Stage::Writing,
         90,
-        Some("saving"),
+        Some(crate::text().jobs.stage_saving),
         EmitOpts::default(),
     );
     write_asr_outputs(

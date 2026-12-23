@@ -261,7 +261,7 @@ impl RequestHooks {
                                 ledger,
                                 out,
                                 &request.id,
-                                "the Mac restarted mid-job — resubmit it from the phone",
+                                crate::text().sync.phone_job_interrupted,
                             );
                             return;
                         }
@@ -373,7 +373,7 @@ impl RequestHooks {
                         out,
                         &request_id,
                         QueueRequestStatus::Failed,
-                        Some("the job vanished from this Mac's queue".to_string()),
+                        Some(crate::text().sync.phone_job_vanished.to_string()),
                         None,
                     );
                     continue;
@@ -392,7 +392,7 @@ impl RequestHooks {
                     QueueRequestStatus::Failed,
                     job.error
                         .clone()
-                        .or_else(|| Some("the job failed on this Mac".to_string())),
+                        .or_else(|| Some(crate::text().sync.phone_job_failed.to_string())),
                     None,
                 ),
                 Stage::Cancelled => self.set_terminal(
@@ -428,9 +428,12 @@ impl RequestHooks {
                 out,
                 request_id,
                 QueueRequestStatus::Failed,
-                Some(format!(
-                    "finished but the transcript could not be read: {e}"
-                )),
+                Some(
+                    crate::text()
+                        .sync
+                        .phone_transcript_unreadable
+                        .replace("{error}", &e.to_string()),
+                ),
                 None,
             );
             return;
@@ -797,7 +800,7 @@ mod tests {
             .status_detail
             .as_deref()
             .unwrap()
-            .contains("transcript could not be read"));
+            .contains("phone_transcript_unreadable"));
     }
 
     #[test]
@@ -834,7 +837,7 @@ mod tests {
             .status_detail
             .as_deref()
             .unwrap()
-            .contains("vanished"));
+            .contains("phone_job_vanished"));
     }
 
     #[test]
@@ -876,7 +879,7 @@ mod tests {
             .status_detail
             .as_deref()
             .unwrap()
-            .contains("restarted"));
+            .contains("phone_job_interrupted"));
     }
 
     #[test]

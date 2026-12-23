@@ -545,12 +545,12 @@ pub fn guard_remote_audio_input(
     web.ensure_public_and_resolved(input)
 }
 
-pub fn should_try_instagram_carousel(audio_error: &str) -> bool {
+pub fn should_try_instagram_carousel(audio_error: &str, text: &FetchText) -> bool {
     let error = audio_error.to_ascii_lowercase();
     [
         "empty media response",
         "no video formats",
-        "no media file found",
+        text.no_media_downloaded.to_ascii_lowercase().as_str(),
         "requested format is not available",
         "there's no video",
         "there is no video",
@@ -571,7 +571,7 @@ pub fn should_try_instagram_carousel(audio_error: &str) -> bool {
 /// Deliberately narrow. Auth walls, rate limits, and cancellation must NOT fall
 /// back — a login-walled page would yield the login screen's text, which is the
 /// "plausible-looking wrong answer" this whole path exists to avoid.
-pub fn should_fall_back_to_article(err: &ExtractionError) -> bool {
+pub fn should_fall_back_to_article(err: &ExtractionError, text: &FetchText) -> bool {
     if matches!(
         err.error_kind,
         ErrorKind::NeedsAuth | ErrorKind::Cancelled | ErrorKind::RateLimited | ErrorKind::Blocked
@@ -582,7 +582,7 @@ pub fn should_fall_back_to_article(err: &ExtractionError) -> bool {
     let error = err.error.to_ascii_lowercase();
     [
         "no video formats",
-        "no media file found",
+        text.no_media_downloaded.to_ascii_lowercase().as_str(),
         "requested format is not available",
         "there's no video",
         "there is no video",
@@ -760,6 +760,13 @@ pub fn carousel_err(err: ScrapeErr, text: &FetchText) -> ExtractionError {
     match err {
         ScrapeErr::NeedsAuth(platform) => ExtractionError::needs_auth(platform, text),
         ScrapeErr::Unavailable(page) => instagram_unavailable(&page, text),
+        ScrapeErr::TimedOut(limit) => ExtractionError {
+            error: text
+                .carousel_timed_out
+                .replace("{seconds}", &limit.as_secs().to_string()),
+            error_kind: ErrorKind::Timeout,
+            needs_auth: None,
+        },
         ScrapeErr::Other(message) => ExtractionError::other(message),
     }
 }
