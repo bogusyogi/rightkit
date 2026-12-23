@@ -298,7 +298,7 @@ mod tests {
         let root = scratch_dir("mismatch-store");
         let src = scratch_dir("mismatch-src");
         std::fs::write(src.join("a.bin"), b"hello").unwrap();
-        let store = Store::new(&root, &store_app());
+        let store = Store::new(&root, store_app());
         let bad = "0".repeat(64);
         let bad: &'static str = Box::leak(bad.into_boxed_str());
         let spec = model_spec(MODEL_ID, "t1", &fixture(bad), NO_SOURCE_BASE);
@@ -316,7 +316,7 @@ mod tests {
         let root = scratch_dir("ok-store");
         let src = scratch_dir("ok-src");
         std::fs::write(src.join("a.bin"), b"hello").unwrap();
-        let store = Store::new(&root, &store_app());
+        let store = Store::new(&root, store_app());
         let spec = model_spec(MODEL_ID, "t1", &fixture(HELLO_SHA), NO_SOURCE_BASE);
         let opts = InstallOptions {
             require_pinned: true,
@@ -332,7 +332,7 @@ mod tests {
     fn status_on_empty_directories_is_not_installed() {
         let root = scratch_dir("empty-store");
         let res = scratch_dir("empty-res");
-        let store = Store::new(&root, &store_app());
+        let store = Store::new(&root, store_app());
         let a = availability(&store, MODEL_ID, Some(&res));
         assert!(!a.installed);
         assert_eq!(a.bytes_present, 0);
@@ -343,7 +343,7 @@ mod tests {
     #[test]
     fn install_without_source_or_bundle_reports_the_gap() {
         let root = scratch_dir("gap-store");
-        let store = Store::new(&root, &store_app());
+        let store = Store::new(&root, store_app());
         let err = install(&store, &bundle_spec(), None, false, |_| {}).unwrap_err();
         assert!(err.contains("RIGHTKIT GAP"), "{err}");
     }
