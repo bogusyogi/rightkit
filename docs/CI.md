@@ -232,7 +232,7 @@ A selector requests the retired fixture route and is refused. The three gate inp
 
 How units are cut: a crate is never split, so all of its feature rows share one job and one target directory. Crates are packed
 into groups of about 12 build commands (`rustWeight` in `shards.mjs`: test rows, doubled for a serial rerun, plus clippy, rustdoc &
-feature-check rows); a crate that weighs that much alone runs alone. Groups are computed from every crate that applies on the OS,
+feature-check rows); a crate that weighs that much alone runs alone. A crate with measured minutes in `ci/shards.json` (`rustMinutes`) is packed by those instead. Groups are computed from every crate that applies on the OS,
 never from the selection, so a crate always lands in the same job and the same Rust cache key (`rk-<runner>-rust-<anchor crate>`).
 npm packages are grouped six to a job; each job builds only its packages' workspace dependency closure. The root suites and the
 Swift root-manifest check share the `root` job. `ci/shards.json` can change the sizes (`rustTargetWeight`, `npmTargetWeight`,
@@ -240,6 +240,11 @@ Swift root-manifest check share the `root` job. `ci/shards.json` can change the 
 
 Rust cache paths follow Cargo workspace roots: root members share `. -> target`; a standalone crate with its own workspace uses
 `crates/<name> -> target`. Each workspace is named once per job. Closure cache keys include the sorted crate names, check feature sets and consumer rows. Changing the contents of a job invalidates its previous exact hit. Cache restoration does not establish compile evidence.
+The gate's own build store (`rk-gate-<OS>-<gate>-<toolchain>-<job cache key>-<commit>-<attempt>`) is separate: the gate compiles every
+crate into one folder, so a Rust job with no store of its own restores the newest store of any Rust job on the same OS, from its own
+branch first and then from `main`. GitHub lets a branch read only its own entries and `main`'s, so a run on `main` is what fills the
+cache for every branch. A failed or timed-out job saves its store too. Pass records are never stored, so a restored store can only
+save compile time. The repository's limit is 10 GB; GitHub removes the entries unused the longest first.
 
 `rk-setup` saves no Rust cache from a job that failed or was stopped (`cache-on-failure: false`, orthic#36 item 137):
 `rust-cache` never saves again on an exact key hit, so a partial `target` saved once is what every later run with that

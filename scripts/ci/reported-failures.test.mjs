@@ -86,7 +86,7 @@ test("L265: every system function this repository's document crate declares exis
   assert.equal(Boolean(answer.notRun), process.platform !== "darwin" || answer.notRun === "no Apple SDK is installed");
 });
 
-test("L278: every CI job stores the folder the gate compiles into, never its live lock, and no shard takes another's store", () => {
+test("L278: every CI job stores the folder the gate compiles into, never its live lock, and a Rust job without a store of its own takes another Rust job's", () => {
   const ci = parseYaml(fs.readFileSync(path.join(root, ".github/workflows/ci.yml"), "utf8"));
   const stores = Object.values(ci.jobs).flatMap((job) => job.steps ?? []).filter((s) => /gate and its build store/.test(s.name ?? ""));
   assert.ok(stores.length >= 8, `${stores.length} store steps`);
@@ -96,7 +96,14 @@ test("L278: every CI job stores the folder the gate compiles into, never its liv
       assert.ok(paths.includes(dir), `${step.name}: ${dir}`);
       assert.ok(paths.some((p) => p.startsWith(`!${dir}/`)), `${step.name}: the lock in ${dir} stays out`);
     }
-    for (const line of String(step.with["restore-keys"] ?? "").split("\n").map((l) => l.trim()).filter(Boolean)) assert.ok(line.includes("${{ matrix.cacheKey }}"), `${step.name}: ${line} would take another shard's store`);
+    if (!/^Restore/.test(step.name)) continue;
+    // The gate compiles every crate into one folder, so any Rust store of the host helps. An npm job (empty cacheKey) must match none.
+    const [own, any, ...rest] = String(step.with["restore-keys"]).split("\n").map((l) => l.trim()).filter(Boolean);
+    assert.deepEqual(rest, []);
+    const prefix = step.with.key.slice(0, step.with.key.indexOf("${{ matrix.cacheKey }}"));
+    assert.ok(prefix.includes("${{ runner.os }}") && prefix.includes("hashFiles('rust-toolchain.toml')"), `${step.name}: per host and toolchain`);
+    assert.equal(own, `${prefix}\${{ matrix.cacheKey }}-`);
+    assert.equal(any, `${prefix}\${{ matrix.rust && 'rk-' || 'no-rust' }}`);
   }
 });
 

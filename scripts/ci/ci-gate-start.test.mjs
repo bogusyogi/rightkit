@@ -359,7 +359,7 @@ test("ci.yml: a gate start runs Cargo.lock and rustfmt and the secret scan, and 
 
 // The four gate jobs restore the gate and its build store before the gate is built, and save it only after a green job.
 const GATE_STORE_STEPS = ["Restore the gate and its build store", "Save the gate and its build store"];
-test("ci.yml: every gate job restores the gate's build store first and saves it only on success, under one key", () => {
+test("ci.yml: every gate job restores the gate's build store first and saves it, after a failure too, under one key", () => {
   for (const job of ["shards-windows", "shards-macos", "closure-windows", "closure-macos"]) {
     const steps = CI.jobs[job].steps;
     const at = (name) => steps.findIndex((step) => step.name === name);
@@ -369,13 +369,13 @@ test("ci.yml: every gate job restores the gate's build store first and saves it 
     assert.ok(at(GATE_STORE_STEPS[1]) > at(GATE_ON_RUNNER_STEP_NAME) && at(GATE_STORE_STEPS[1]) < steps.findIndex((step) => step.name === "Upload QA evidence"), `${job}: saved after the gate ran`);
     assert.match(restore.uses, /^actions\/cache\/restore@[0-9a-f]{40}/);
     assert.match(save.uses, /^actions\/cache\/save@[0-9a-f]{40}/);
-    assert.equal(save.if, "${{ success() }}", `${job}: a failed or stopped job saves nothing`);
+    assert.equal(save.if, "${{ !cancelled() && env.RK_GATE != '' }}", `${job}: a failed or timed-out job keeps what it compiled, once the gate exists`);
     assert.equal(save.with.key, restore.with.key, `${job}: one key`);
     assert.equal(save.with.path, restore.with.path, `${job}: one path set`);
     for (const dir of ["gate-bin", "gate-home", "gate-cache"]) assert.ok(restore.with.path.includes(`\${{ runner.temp }}/${dir}\n`), `${job}: caches ${dir}`);
     // A restored pass record would let an unchanged step count as passed without running (Oracle review, 18 December 2026).
     assert.ok(restore.with.path.split("\n").map((line) => line.trim()).includes("!${{ runner.temp }}/gate-home/cache"), `${job}: never restores the gate's pass records`);
-    assert.ok(restore.with.key.endsWith("-${{ github.sha }}") && restore.with.key.includes("${{ matrix.cacheKey }}"), `${job}: a per-run key under the job's cache key`);
+    assert.ok(restore.with.key.endsWith("-${{ github.sha }}-${{ github.run_attempt }}") && restore.with.key.includes("${{ matrix.cacheKey }}"), `${job}: a key per run attempt under the job's cache key, so a retry can save again`);
   }
 });
 
