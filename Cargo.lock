@@ -13868,6 +13868,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "rightkit-vault-provider-ffi"
+version = "0.1.0"
+dependencies = [
+ "rightkit-password-vault",
+ "rightkit-vault-provider",
+ "serde_json",
+ "zeroize",
+]
+
+[[package]]
 name = "rightkit-vault-ssh"
 version = "0.2.0"
 dependencies = [
