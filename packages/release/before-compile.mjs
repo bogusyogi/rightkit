@@ -4,7 +4,7 @@
 import path from "node:path";
 import { spawnSync } from "./background-process.mjs";
 import { fileURLToPath } from "node:url";
-import { BUILD_REFUSES, runAppCheck } from "./app-check.mjs";
+import { BUILD_REFUSES, COMPILE_TIER_IDS, runAppCheck } from "./app-check.mjs";
 import { sealedElsewhere, sealedSets } from "./early-checks.mjs";
 import { invokedDirectly } from "./invoked-directly.mjs";
 import { defaultReleaseConfigFile, importReleaseConfig } from "./release-config.mjs";
@@ -41,7 +41,9 @@ export async function beforeCompile({ cwd = process.cwd(), configName = defaultR
   // their locked version was refused only after the whole build.
   const file = path.relative(repoRoot, configPath).split(path.sep).join("/");
   for (const base of new Set([repoRoot, root])) problems.push(...sealedElsewhere({ sets: sealedSets(base), file, app: config.app, version: config.version, commit: releaseSource.commit }).map((f) => `version-already-sealed: ${f.problem} fix: ${f.fix}`));
-  const rules = runAppCheck({ repo: repoRoot, commit: releaseSource.commit, only: BUILD_REFUSES.filter((id) => id !== "version-already-sealed"), refuse: BUILD_REFUSES, label: "before-compile" });
+  // Every rule `package` asks, by its own list. Only the four a build refuses were asked here: Prana's 155 and RightPass's two findings came after
+  // the whole build. The version is asked above, from the config as it loads.
+  const rules = runAppCheck({ repo: repoRoot, commit: releaseSource.commit, only: [...COMPILE_TIER_IDS].filter((id) => id !== "version-already-sealed"), tier: "compile", refuse: BUILD_REFUSES, label: "before-compile" });
   if (rules.exitCode === 2) problems.push(rules.errText);
   problems.push(...rules.findings.map((f) => `${f.rule ?? f.id}: ${f.problem} fix: ${f.fix}`));
   const { status, output } = worker({ root, configPath, platform });
