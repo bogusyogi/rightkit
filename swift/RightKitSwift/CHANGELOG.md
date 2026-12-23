@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- New target and product `RightKitGitHub`, moved from CodeRight's iOS app: `GitHubAccountStore` (the host passes the preference prefix, secret store and OAuth client id), device-code sign-in, `GitHubPRAPI` and the response models. Written, not compiled. Additive.
 - New target and product `RightKitCloudProviders`, moved from CodeRight's iOS app: `CloudflareAccountStore`, `CloudflareOAuth` and `LocalFlyioConnector` with their value types. The host passes the preference prefix, secret store, OAuth redirect, client id and log subsystem. `AppLockGate` (device authentication with a grace window; the host names the preference key) moves into RightKitCredentials. Written, not compiled. Additive.
 - RightKitCredentials, moved from CodeRight's iOS app: `SecretStore` (secrets by kind and id, with device-authentication availability; not on watchOS), `MCPSecretStore` and `SessionSecretsStore`. The host passes each Keychain service (and, for session secrets, `keyNamesDefaultsKey`, default `session-secrets.key-names`). Written, not compiled. Additive.
 - New target and product `RightKitToolHosts`, moved from CodeRight's iOS app: `OnDemandResourceManager` and its pack, manifest, state, error and request types (iOS). The host supplies the catalog; `OnDemandResourcePack.manifestSchema` (default `odr-pack.v1`) names the manifest schema it accepts. Written, not compiled. Additive.

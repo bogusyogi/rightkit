@@ -55,6 +55,7 @@ let package = Package(
         .library(name: "RightKitManagedConfig", targets: ["RightKitManagedConfig"]),
         .library(name: "RightKitToolHosts", targets: ["RightKitToolHosts"]),
         .library(name: "RightKitCloudProviders", targets: ["RightKitCloudProviders"]),
+        .library(name: "RightKitGitHub", targets: ["RightKitGitHub"]),
         .library(name: "RightKitDaemonClient", targets: ["RightKitDaemonClient"]),
         // macOS CloudKit helper for rightkit-sync (rightkit#1302). Apps build it with
         // `swift build --product rightkit-cloudkit-helper`; the body is compiled on macOS only.
@@ -175,6 +176,8 @@ let package = Package(
         .target(name: "RightKitToolHosts"),
         // Cloudflare and Fly.io account connectors.
         .target(name: "RightKitCloudProviders", dependencies: ["RightKitCredentials", "RightKitOAuth"]),
+        // GitHub account, device-code sign-in and pull request client.
+        .target(name: "RightKitGitHub", dependencies: ["RightKitCredentials", "RightKitOAuth"]),
         // Client halves of rightkit-daemon: cross-process wake and Darwin notify observer (rightkit#404), SSE parser
         // and Last-Event-ID replay stream (rightkit#1120). Foundation/Darwin only.
         .target(name: "CRightKitDarwinNotify"),
