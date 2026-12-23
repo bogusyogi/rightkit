@@ -28,8 +28,9 @@ pub enum PublishDownloadError {
 pub struct SavedDownload {
     /// The path used.
     pub path: PathBuf,
-    /// What the scanner said: [`ScanVerdict::Clean`], or [`ScanVerdict::Unavailable`] for a file
-    /// that was saved but not scanned. Tell the user about the second one.
+    /// What the scanner said: [`ScanVerdict::Clean`] when it reported nothing, or
+    /// [`ScanVerdict::Unavailable`] for a file that was saved but not scanned. Tell the user about
+    /// the second one, and do not call the first one safe.
     pub scan: ScanVerdict,
 }
 
