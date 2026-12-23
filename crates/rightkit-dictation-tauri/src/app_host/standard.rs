@@ -42,9 +42,6 @@ pub struct HostHistoryStores {
     pub open_encrypted: fn() -> Result<Box<dyn HistoryStore>, String>,
 }
 
-/// Takes the process name and window title of a delivered destination.
-pub type DeliveryTip = fn(Option<&str>, Option<&str>);
-
 /// The application's pill.
 #[derive(Clone, Copy)]
 pub struct HostPill {
