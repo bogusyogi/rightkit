@@ -10,6 +10,8 @@ extension RightKitPillModel {
     }
 }
 
+public enum RightKitPillCopyMark: Equatable, Sendable { case idle, copied, failed }
+
 /// The copy, mark and close state of one clipboard card. A view shows `copiedID` and `failedID`
 /// and calls `copy`, `commitAndCopy` and `finishEditing`; the rules live here.
 ///
@@ -40,6 +42,22 @@ public final class RightKitPillClipboardCopyTracker: ObservableObject {
             guard let self, self.model.clipboardEpoch == epoch else { return }
             if copied { self.markCopied(id, epoch: epoch) } else { self.markCopyFailed(id, epoch: epoch) }
         }
+    }
+
+    /// The mark to show on the row or card of `id`.
+    public func mark(for id: String) -> RightKitPillCopyMark {
+        copiedID == id ? .copied : (failedID == id ? .failed : .idle)
+    }
+
+    /// The single card's edit button: finishes an open edit, otherwise starts one. True when an
+    /// edit started, so the view can focus its field.
+    public func toggleEditing(id: String, original: String, draft: String) -> Bool {
+        if model.singleClipEditing {
+            finishEditing(id: id, original: original, draft: draft)
+            return false
+        }
+        model.startSingleClipEditing()
+        return true
     }
 
     /// Saves an edited `draft` to history when it differs from `original`, then copies the draft.

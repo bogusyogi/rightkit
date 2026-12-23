@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.1.9
+- `splash::SplashEvent::log_line`: the event name and detail line a host logs. Moved from a host app. Additive. (bogusyogi/heardright#349)
 
 - New module `takeover_request` (portable), moved from a host: reads the engine's takeover request and settles the lit rectangle. Adds `serde_json`. Not compiled.
 - New module `splash_card` (moved from HeardRight, bogusyogi/heardright#349): `CardState`, the `SplashModel` of a stalled-aware card (loader, stall flag, status note, hover, wallpaper), `run_note` for a background action and `WallpaperOnce`. The app gives its buttons, image type, clock, button rectangles, stages and labels (`SplashCard`). Additive.

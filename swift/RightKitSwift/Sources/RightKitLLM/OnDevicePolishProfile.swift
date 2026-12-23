@@ -20,32 +20,32 @@ public struct OnDevicePolishFailure: LocalizedError, Equatable, Sendable {
 public struct OnDevicePolishProfile: Sendable {
     public var tokenLimit: Int
     public var newlines: NewlineSentinel
-    public var schema: @Sendable (_ mode: String) -> String
-    public var instructions: @Sendable (_ mode: String) -> String
+    public var schemas: TranscriptRewriteSchemas
+    public var prompts: TranscriptRewritePrompts
     public var message: @Sendable (OnDevicePolishFailure.Kind) -> String
 
     public init(
         tokenLimit: Int,
         newlines: NewlineSentinel,
-        schema: @escaping @Sendable (_ mode: String) -> String,
-        instructions: @escaping @Sendable (_ mode: String) -> String,
+        schemas: TranscriptRewriteSchemas,
+        prompts: TranscriptRewritePrompts,
         message: @escaping @Sendable (OnDevicePolishFailure.Kind) -> String
     ) {
         self.tokenLimit = tokenLimit
         self.newlines = newlines
-        self.schema = schema
-        self.instructions = instructions
+        self.schemas = schemas
+        self.prompts = prompts
         self.message = message
     }
 
-    public func polish(_ transcript: String, mode: String) async throws -> String {
+    public func polish(_ transcript: String, mode: TranscriptRewriteMode) async throws -> String {
         do {
             return try await OnDeviceTranscriptPolish.run(
                 transcript,
                 tokenLimit: tokenLimit,
-                schema: schema(mode),
-                mode: mode,
-                instructions: instructions(mode),
+                schema: schemas[mode],
+                mode: mode.rawValue,
+                instructions: prompts[mode],
                 newlines: newlines
             )
         } catch {

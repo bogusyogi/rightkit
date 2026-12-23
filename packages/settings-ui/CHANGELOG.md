@@ -1,6 +1,9 @@
 # Changelog
 
 ## 0.8.3
+- `localModelCard`, `altModelCardStatus`, `replacementOffer` and `useSpeechModels` `cards` / `altCard` / `replacement`: the model cards' view state.
+- `ModelUpdateStore.cancel`, `modelUpdatePercent`, `formatDownloadSize`, `useProviderKeyError`, `useDeveloperTools` `toggleRouteTest`.
+- `DictationSettingsBlob`: the dictation settings blob's wire type. (bogusyogi/heardright#349)
 - `./remote-approvals`: `RemoteApprovals`, the list of requests remote tools wait on, with PIN approval and unlock; the host passes `client`, `labels` and `classNames`. Moved from an app. Additive.
 - `./headless`: `useDraftCommit`, a field draft that is saved on the host's commit. Additive.
 - `errText` is exported from `./core`: the text of a rejection (`Error`, host error envelope or any value). Additive.

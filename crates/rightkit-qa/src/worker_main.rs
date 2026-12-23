@@ -60,7 +60,7 @@ fn wait_for_start(mut input: impl BufRead) -> bool {
     matches!(input.read_line(&mut line), Ok(n) if n > 0) && line.trim() == START_LINE
 }
 
-fn panic_text(payload: &(dyn std::any::Any + Send)) -> String {
+pub(crate) fn panic_text(payload: &(dyn std::any::Any + Send)) -> String {
     if let Some(s) = payload.downcast_ref::<&str>() {
         (*s).to_string()
     } else if let Some(s) = payload.downcast_ref::<String>() {

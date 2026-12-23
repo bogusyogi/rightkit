@@ -11,6 +11,16 @@ public protocol RecordingActivityContentState: Codable, Hashable, Sendable {
     var recordingPhase: RecordingActivityPhase { get set }
     var transcriptPreview: String? { get }
     var resultPresentedAt: Date? { get set }
+    /// Set on the state that warns the recording is about to reach its limit. Views test this flag,
+    /// not the status text. A host that stores it must keep older stored states decodable.
+    var isLimitWarning: Bool { get set }
+}
+
+public extension RecordingActivityContentState {
+    var isLimitWarning: Bool {
+        get { false }
+        set {}
+    }
 }
 
 public protocol RecordingActivityDescribing: ActivityAttributes where ContentState: RecordingActivityContentState {
@@ -211,7 +221,8 @@ where Attributes.ContentState: Sendable {
         status: String,
         micLevel _: Double,
         phase: RecordingActivityPhase = .recording,
-        alertConfiguration: AlertConfiguration? = nil
+        alertConfiguration: AlertConfiguration? = nil,
+        limitWarning: Bool = false
     ) async {
         guard activity != nil else { return }
         guard stateMachine.transition(to: phase, sessionID: sessionID) else {
@@ -224,7 +235,8 @@ where Attributes.ContentState: Sendable {
         guard status != lastEmittedStatus || phase != lastEmittedPhase else { return }
         lastEmittedStatus = status
         lastEmittedPhase = phase
-        let state = Attributes.ContentState(status: status, startedAt: startedAt, recordingPhase: phase, preview: nil)
+        var state = Attributes.ContentState(status: status, startedAt: startedAt, recordingPhase: phase, preview: nil)
+        state.isLimitWarning = limitWarning
         await activityHost.update(
             ActivityContent(state: state, staleDate: staleDate, relevanceScore: 100),
             alert: alertConfiguration
@@ -234,6 +246,18 @@ where Attributes.ContentState: Sendable {
             "phase": phase.rawValue,
             "recording_ms": Int(Date().timeIntervalSince(startedAt) * 1000),
         ])
+    }
+
+    /// Warns, with an alert, that the recording is about to reach its limit.
+    public func warnLimit(status: String) async {
+        await update(
+            status: status,
+            micLevel: 0,
+            phase: .recording,
+            alertConfiguration: AlertConfiguration(
+                title: "\(configuration.alertTitle)", body: "\(status)", sound: .default),
+            limitWarning: true
+        )
     }
 
     public func end(

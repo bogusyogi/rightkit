@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.1.1
+- Add `app_data::{data_roots_with_webview, stored_data_key}` and, with feature `history`, `app_data::newest_delivery`: the data roots per system, the key read and the newest dictation of a transcript history. Moved from an app.
 
 - `QaApp::ready`, defaulting to `Ok(())`: asked once when a new session starts, immediately before the instance is held for it. An app moves its usable-data check there from `hold_single_instance`. The guard and the restore never ask it, so a recovery is not blocked.
 - Add `isolated::{restore_answer, RESTORE_ARG, RESTORE_ANSWER}`: the `--qa-restore` answer of a dev entry whose copy of the app has its own data folder and key store. Moved from an app.

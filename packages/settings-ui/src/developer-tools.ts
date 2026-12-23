@@ -64,6 +64,8 @@ export interface DeveloperTools<F extends ExperimentalFlagStatus> {
   setRouteTestOpen(next: boolean | ((open: boolean) => boolean)): void;
   routeTestError: string;
   setRouteTestError(message: string): void;
+  /** Clears the route test's error and opens or closes it. */
+  toggleRouteTest(): void;
 }
 
 export function useDeveloperTools<F extends ExperimentalFlagStatus>(
@@ -179,6 +181,11 @@ export function useDeveloperTools<F extends ExperimentalFlagStatus>(
     void port.openCapturesFolder().catch((error) => setCaptureNotice(String(error)));
   }, [port]);
 
+  const toggleRouteTest = useCallback(() => {
+    setRouteTestError("");
+    setRouteTestOpen((open) => !open);
+  }, []);
+
   return {
     flag,
     notice,
@@ -201,5 +208,6 @@ export function useDeveloperTools<F extends ExperimentalFlagStatus>(
     setRouteTestOpen,
     routeTestError,
     setRouteTestError,
+    toggleRouteTest,
   };
 }

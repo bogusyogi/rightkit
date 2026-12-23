@@ -5,6 +5,11 @@ import QuartzCore
 import RightKitOverlay
 import SwiftUI
 
+/// The stall actions, by the numbers the host's `splashAction` receives.
+public enum RightKitPillStallAction: Int32, CaseIterable, Sendable {
+    case retry = 0, quit, copy, reveal
+}
+
 /// The splash's observable state: the loader step, the message ladder and the stall flag. The
 /// words come from ``RightKitPillSplashConfiguration`` and the host.
 @MainActor

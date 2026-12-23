@@ -57,3 +57,81 @@ public enum RecordingIntentActions {
         return Int((Date().timeIntervalSince(waitStart) * 1000).rounded())
     }
 }
+
+extension RecordingIntentActions {
+    public enum ToggleResult: Equatable, Sendable {
+        case stoppedByDriver(String)
+        case stoppedAcrossProcesses(String)
+        case started
+    }
+
+    /// Runs the action on the driver in this process, or queues it for the process that owns one.
+    public static func dispatch<Driver>(
+        driver: Driver?,
+        crossProcess: () throws -> Void,
+        willUseDriver: () -> Void,
+        perform: @MainActor (Driver) async throws -> Void
+    ) async throws {
+        guard let driver else {
+            try crossProcess()
+            return
+        }
+        willUseDriver()
+        try await perform(driver)
+    }
+
+    /// Before an intent starts recording: come to the foreground for a first permission request,
+    /// then require permission. `stage` receives the telemetry stage names.
+    public static func prepareStart(
+        askForForeground: @MainActor () async throws -> Void,
+        ensurePermission: @MainActor () async throws -> Void,
+        stage: (String) -> Void
+    ) async throws {
+        stage("permission_context_entered")
+        try await askForForeground()
+        stage("permission_context_checked")
+        try await ensurePermission()
+        stage("permission_ready")
+    }
+
+    /// ``ForegroundStartRetry`` for an intent: only a background start whose failure the host says
+    /// the foreground would help is retried.
+    public static func startFromIntent(
+        source: String,
+        start: @MainActor (String) async throws -> Void,
+        isBackground: @MainActor () -> Bool,
+        mayContinue: @MainActor (Error) -> Bool,
+        willContinue: @MainActor (_ source: String, _ error: Error) -> Void,
+        continueInForeground: @MainActor (Error) async throws -> Void
+    ) async throws {
+        try await ForegroundStartRetry.start(
+            source: source,
+            start: start,
+            shouldContinue: { isBackground() && mayContinue($0) },
+            willContinue: { willContinue(source, $0) },
+            continueInForeground: continueInForeground
+        )
+    }
+
+    /// Busy refuses; recording stops where the recording lives; idle starts.
+    public static func toggle(
+        isBusy: Bool,
+        isRecording: Bool,
+        driver: (any RightKitRecordingDriver)?,
+        driverIsRecording: Bool?,
+        source: String,
+        busy: @autoclosure () -> any Error,
+        crossProcess: @MainActor (_ source: String) async throws -> String,
+        start: @MainActor () async throws -> Void
+    ) async throws -> ToggleResult {
+        if isBusy { throw busy() }
+        guard isRecording else {
+            try await start()
+            return .started
+        }
+        if let driver, RecordingStopRoute.toggleStop(driverIsRecording: driverIsRecording) == .driver {
+            return .stoppedByDriver(try await driver.stopAndCopy(source: source))
+        }
+        return .stoppedAcrossProcesses(try await crossProcess(source))
+    }
+}

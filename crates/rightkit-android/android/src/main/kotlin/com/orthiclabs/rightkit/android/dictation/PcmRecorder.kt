@@ -13,6 +13,13 @@ interface AudioCapture {
     fun stop()
 }
 
+/** Builds the capture of a [DictationController] around its frame and failure receivers. */
+typealias CaptureFactory = (onFrame: (ShortArray) -> Unit, onStopped: (Exception) -> Unit) -> AudioCapture
+
+/** A [PcmRecorder] whose capture thread is named [threadName]. */
+fun pcmCapture(threadName: String = "rightkit-pcm"): CaptureFactory =
+    { onFrame, onStopped -> PcmRecorder(threadName, onStopped, onFrame) }
+
 /**
  * 16 kHz mono PCM16 capture in 20 ms frames, delivered on a capture thread. [stop] joins that
  * thread, so no frame arrives after it returns (bounded wait). The host holds RECORD_AUDIO.

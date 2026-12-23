@@ -90,3 +90,37 @@ export function setupStatusKind(status: string, sentences: { micReady: string; a
   if (status === sentences.micReady) return "micReady";
   return status === sentences.audioDetected ? "audioDetected" : "other";
 }
+
+/** The one line a setup microphone row shows, in priority order; the host words each. */
+export type MicCheckLine = "restricted" | "denied" | "needsAccess" | "heard" | "noSignal" | "unavailable" | "prompt";
+
+export function micCheckView(input: { micState: PermissionState; micSignalSeen: boolean; micCheckState: MicCheckState }): {
+  line: MicCheckLine;
+  canRetry: boolean;
+  badge: PermissionState;
+} {
+  const { micState, micSignalSeen, micCheckState } = input;
+  const silent = micCheckState === "no_signal" || micCheckState === "unavailable";
+  const line: MicCheckLine =
+    micState === "restricted" ? "restricted"
+    : micState === "denied" ? "denied"
+    : micState !== "ready" ? "needsAccess"
+    : micSignalSeen ? "heard"
+    : micCheckState === "no_signal" ? "noSignal"
+    : micCheckState === "unavailable" ? "unavailable"
+    : "prompt";
+  return { line, canRetry: micState === "ready" && silent, badge: micSignalSeen ? "ready" : micState };
+}
+
+/** Whether the microphone step repeats the shared status line, or its rows already say it. */
+export function showsMicSetupStatus(kind: SetupStatusKind, micSignalSeen: boolean): boolean {
+  return kind !== "none" && kind !== "micReady" && !(micSignalSeen && kind === "audioDetected");
+}
+
+/** Whether Continue is open on a setup step that grants device access. */
+export function setupDeviceStepReady(
+  step: "hardware" | "controls",
+  input: Parameters<typeof setupHardwareReady>[0] & Parameters<typeof setupControlsReady>[0],
+): boolean {
+  return step === "hardware" ? setupHardwareReady(input) : setupControlsReady(input);
+}

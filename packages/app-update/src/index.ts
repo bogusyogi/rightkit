@@ -612,6 +612,9 @@ export {
 } from './session.js';
 export {
   autoInstallFromSettings,
+  busyWhenStateIn,
+  desktopUpdatePlatform,
+  updateSessionLog,
   isUpdateTierEligible,
   qaUpdateStatus,
   startBackgroundUpdateChecks,

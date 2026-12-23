@@ -162,6 +162,61 @@ fn strip_verbatim(p: PathBuf) -> PathBuf {
     p
 }
 
+/// An owner recording a journey plays: `local_dir/file` when present, else `qa/<app>/voice/file`
+/// under the real suite root.
+pub fn owner_recording(local_dir: &Path, app: &str, file: &str) -> PathBuf {
+    let local = local_dir.join(file);
+    if local.is_file() {
+        return local;
+    }
+    real_suite_root()
+        .join("qa")
+        .join(app)
+        .join("voice")
+        .join(file)
+}
+
+/// Case-insensitive occurrences of `needle` in `haystack`, whitespace collapsed in both.
+pub fn occurrences(haystack: &str, needle: &str) -> usize {
+    norm(haystack)
+        .to_lowercase()
+        .matches(&norm(needle).to_lowercase())
+        .count()
+}
+
+/// The word that follows the first `marker`; empty when there is none.
+pub fn word_after<'a>(text: &'a str, marker: &str) -> &'a str {
+    text.split(marker)
+        .nth(1)
+        .and_then(|rest| rest.split_whitespace().next())
+        .unwrap_or("")
+}
+
+/// The `version` of `package.json` in `app_root`.
+pub fn package_version(app_root: &Path) -> Result<String, String> {
+    let text = std::fs::read_to_string(app_root.join("package.json"))
+        .map_err(|error| format!("package.json: {error}"))?;
+    let package = serde_json::from_str::<Value>(&text)
+        .map_err(|error| format!("package.json json: {error}"))?;
+    package["version"]
+        .as_str()
+        .map(str::to_string)
+        .ok_or_else(|| "package.json has no version".to_string())
+}
+
+/// Copies `source` into `dir` under the same name, for an app that may not read the original.
+/// Panics when it cannot.
+pub fn readable_copy(source: &Path, dir: &Path) -> PathBuf {
+    let made = std::fs::create_dir_all(dir);
+    assert!(made.is_ok(), "create {}: {made:?}", dir.display());
+    let copy = dir.join(source.file_name().unwrap_or_default());
+    let bytes = std::fs::read(source);
+    assert!(bytes.is_ok(), "read {}: {bytes:?}", source.display());
+    let written = rightkit_fs::atomic_write(&copy, &bytes.unwrap_or_default());
+    assert!(written.is_ok(), "write {}: {written:?}", copy.display());
+    copy
+}
+
 /// The per-user suite root the installed app really uses (`rightkit_daemon::Suite::per_user_default`).
 pub fn real_suite_root() -> PathBuf {
     rightkit_daemon::Suite::per_user_default()
@@ -671,5 +726,30 @@ pub fn wait_until<T>(
             panic!("{what}: timed out after {timeout:?}; last: {last}");
         }
         std::thread::sleep(Duration::from_millis(120));
+    }
+}
+
+#[cfg(test)]
+mod text_and_file_tests {
+    use super::*;
+
+    #[test]
+    fn counts_text_reads_words_versions_and_copies() {
+        assert_eq!(occurrences("One  two\nONE two", "one two"), 2);
+        assert_eq!(word_after("in as · a@b.c now", "in as · "), "a@b.c");
+        assert_eq!(word_after("nothing", "in as"), "");
+        let root = std::env::temp_dir().join(format!("rightkit-qa-pkg-{}", crate::util::new_id()));
+        assert!(package_version(&root)
+            .unwrap_err()
+            .starts_with("package.json: "));
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("package.json"), r#"{"version":"1.2.3"}"#).unwrap();
+        assert_eq!(package_version(&root), Ok("1.2.3".to_string()));
+        let copy = readable_copy(&root.join("package.json"), &root.join("copy"));
+        assert_eq!(
+            std::fs::read(copy).unwrap(),
+            std::fs::read(root.join("package.json")).unwrap()
+        );
+        std::fs::remove_dir_all(&root).unwrap();
     }
 }

@@ -1,6 +1,7 @@
 # Changelog
 ## 0.6.120-rc.37
 
+- Added, from a desktop app's release checks: `@rightkit/release/macos-sidecar-identity.mjs` `checkSidecarIdentity` (a macOS sidecar's unsigned digest may not change between sealed releases without an acknowledgement) and `@rightkit/release/required-files.mjs` `missingFiles` / `mismatchedFiles` (bundled files present and at their pinned sha256).
 - `install-channels --approve <sha256 of install-channels.json>` uploads the generated `install.sh`, `install.ps1` and `install-channels.json` to the public bucket under `<app>/install/` (Prana issue #493). Not run.
 - The gate runs a repository's declared checks: a root `package.json` with a `repo-checks` script gets one `repo-checks` step (Prana issue #646). Not run.
 - `install-channels` accepts `linux.installer`: for an archive of several programs the generated `install.sh` checks the pinned sha256 and then hands the archive to the installer script inside it (Prana issue #493). Not run.

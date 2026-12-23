@@ -186,6 +186,8 @@ export function useRecognitionCheck({ port, active, setError, processingLabel = 
     phase,
     progress,
     readyToFinish: phase === "recording" && elapsed >= minSeconds,
+    /** Reading time left before `finish` is allowed to be offered. */
+    secondsRemaining: Math.max(0, minSeconds - elapsed),
     setupComplete: phase === "passed" || phase === "failed",
     start,
     targetSeconds,

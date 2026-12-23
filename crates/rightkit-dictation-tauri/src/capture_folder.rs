@@ -69,6 +69,18 @@ fn move_captured_wavs(source: &Path, destination: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// Prepare the folders, open `<current>/audio` in the system's file manager and answer with it.
+pub fn open_audio(folders: &Folders) -> Result<String, String> {
+    let audio = prepare_root(folders)?.join("audio");
+    rightkit_dictation_telemetry::diagnostics::open_folder(&audio)?;
+    Ok(audio.to_string_lossy().into_owned())
+}
+
+/// [`audio_present`] after [`prepare_root`]; false when the folders cannot be prepared.
+pub fn has_audio(folders: &Folders) -> bool {
+    prepare_root(folders).is_ok_and(|root| audio_present(&root))
+}
+
 /// True when `<root>/audio` holds at least one `.wav` file.
 pub fn audio_present(root: &Path) -> bool {
     let audio = root.join("audio");

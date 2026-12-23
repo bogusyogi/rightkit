@@ -53,6 +53,8 @@ export type ModelUpdateStore = {
   /** Hide the prompt without dismissing; an in-flight download keeps running. */
   hide(): void;
   start(): Promise<void>;
+  /** The dialog's cancel: an unanswered prompt is dismissed, any later view is only hidden. */
+  cancel: () => void;
 };
 
 export function createModelUpdateStore(options: ModelUpdateStoreOptions): ModelUpdateStore {
@@ -99,6 +101,11 @@ export function createModelUpdateStore(options: ModelUpdateStoreOptions): ModelU
       set({ status: "closed" });
       void invoke(commands.dismiss).catch(() => undefined);
     },
+    cancel() {
+      const answered = state.status !== "prompt";
+      set({ status: "closed" });
+      if (!answered) void invoke(commands.dismiss).catch(() => undefined);
+    },
     hide() {
       set({ status: "closed" });
     },
@@ -139,4 +146,9 @@ export function createModelUpdateStore(options: ModelUpdateStoreOptions): ModelU
       }
     },
   };
+}
+
+/** The download's percentage, or undefined while it is only starting (an indeterminate bar). */
+export function modelUpdatePercent(state: Pick<ModelUpdateState, "phase" | "pct">): number | undefined {
+  return state.phase === "starting" ? undefined : state.pct;
 }
