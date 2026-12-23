@@ -789,3 +789,27 @@ test("recovery of a dev journal from an older RightKit never keeps the old bundl
   assert.equal(results[0].action, "rolled-forward");
   assert.equal(fs.existsSync(backup), false);
 });
+
+// Every regular file under `root`, as relative path -> hex bytes, so a rollback is judged byte for byte.
+function treeBytes(root) {
+  const out = {};
+  const walk = (dir) => { for (const entry of fs.readdirSync(dir, { withFileTypes: true })) { const full = path.join(dir, entry.name); if (entry.isDirectory()) walk(full); else out[path.relative(root, full)] = fs.readFileSync(full).toString("hex"); } };
+  walk(root);
+  return out;
+}
+
+test("a swap failure part-way through an install leaves the previous app byte for byte, reports the failed stage, and writes only inside its temp folder", { skip: WINDOWS_SKIP }, async () => {
+  const h = harness();
+  const bundle = path.join(h.dest, "Fixture.app");
+  fs.mkdirSync(path.join(bundle, "Contents", "MacOS"), { recursive: true });
+  fs.writeFileSync(path.join(bundle, "Contents", "MacOS", "Fixture"), Buffer.from([0xcf, 0xfa, 0xed, 0xfe, 0x00, 0xff]));
+  const before = treeBytes(bundle);
+  h.deps.swapPaths = () => { const e = new Error("EIO boom"); e.code = "EIO"; throw e; };
+  h.deps.signalTarget = new EventEmitter();
+  h.deps.exit = () => {};
+  await assert.rejects(installApp(h.opts, h.deps), (error) => error.code === "swap-failed");
+  assert.deepEqual(treeBytes(bundle), before, "the previous app is unchanged, byte for byte");
+  assert.deepEqual(h.events.filter((e) => e.event === "failed").map((e) => [e.stage, e.code]), [["replace", "swap-failed"]]);
+  assert.deepEqual(fs.readdirSync(h.dest).filter((name) => name !== ".rightkit-install.lock").sort(), ["Fixture.app"], "no staged copy or journal is left");
+  for (const [, ...args] of h.calls) for (const arg of args) if (typeof arg === "string" && path.isAbsolute(arg)) assert.ok(arg.startsWith(h.root), `touched a path outside the temp folder: ${arg}`);
+});
