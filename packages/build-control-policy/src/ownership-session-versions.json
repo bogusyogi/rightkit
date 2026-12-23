@@ -925,7 +925,7 @@
     "rightkit-launcher": "0.2.4",
     "rightkit-launcher-win": "0.2.2",
     "rightkit-library": "0.3.1",
-    "rightkit-license": "0.3.6",
+    "rightkit-license": "0.3.7",
     "rightkit-llm": "0.9.0",
     "rightkit-local-gen": "0.1.4",
     "rightkit-logs": "0.4.8",
@@ -2242,7 +2242,8 @@
       "0.3.1",
       "0.3.2",
       "0.3.4",
-      "0.3.5"
+      "0.3.5",
+      "0.3.6"
     ],
     "rightkit-llm": [
       "0.1.0",

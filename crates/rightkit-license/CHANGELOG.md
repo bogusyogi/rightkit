@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.3.7
+- Fix `deactivate`: a record imported with only a lease id (no stored lease) now frees that lease's seat on the server, as the queued removal already did. It sent nothing, so the seat stayed taken. Both removals choose the lease by one rule.
+
 ## 0.3.6
 - Add `LicenseView::ui_is_pro`: the Pro verdict a renderer computes from a licence view (configured, resolved, active envelope, active or grace, access-granting lifecycle, tier `pro`; `busy` ignored). Additive only.
 
