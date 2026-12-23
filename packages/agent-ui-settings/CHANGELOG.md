@@ -2,6 +2,7 @@
 
 ## 0.2.0 (unpublished)
 
+- `ExecutionBackendCard` and `McpDiscoverPanel` take `look`; `ExecutionBackendList` takes `cardLook` in place of `Card`; `ShortcutRecordingDialog` takes `captureClassName` and `waitingClassName` and keys repeated chords by position.
 - **Breaking:** requires `@rightkit/agent-ui-core` 0.2; its types are in the public API. The storage key and change event for shortcut overrides are neutral by default: a host that saved shortcuts before calls `configureShortcutOverrides` with its old names.
 - Fixed: the Apple sync switch, licence change callback, providers pane build and shortcut recorder element; install counts near a unit boundary; an MCP package no longer counts as installed because a longer package name contains it. The child provider policy component moved to `tabs/ChildProviderPolicyPanel`, apart from the `childProviderPolicy` rules.
 - Added: optional class name props (and `Offline`, `Card` slots) on the backend list, resource limits, network profiles, remote status, permission rule, installed plugin, training run list and skill meta components, with entry points for them. Defaults keep the present look.

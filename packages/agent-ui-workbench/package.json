@@ -7,6 +7,14 @@
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
   "exports": {
+    "./components/workbench/LazyMarkdownText": {
+      "types": "./dist/components/workbench/LazyMarkdownText.d.ts",
+      "import": "./dist/components/workbench/LazyMarkdownText.js"
+    },
+    "./components/workbench/MarkdownText": {
+      "types": "./dist/components/workbench/MarkdownText.d.ts",
+      "import": "./dist/components/workbench/MarkdownText.js"
+    },
     ".": {
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
@@ -39,6 +47,10 @@
       "types": "./dist/components/runtime/RecipeScheduleDialog.d.ts",
       "import": "./dist/components/runtime/RecipeScheduleDialog.js"
     },
+    "./components/runtime/RuntimeStat": {
+      "types": "./dist/components/runtime/RuntimeStat.d.ts",
+      "import": "./dist/components/runtime/RuntimeStat.js"
+    },
     "./components/runtime/SchedulesRuntimePanel": {
       "types": "./dist/components/runtime/SchedulesRuntimePanel.d.ts",
       "import": "./dist/components/runtime/SchedulesRuntimePanel.js"
@@ -54,6 +66,10 @@
     "./components/runtime/markdownArtifact": {
       "types": "./dist/components/runtime/markdownArtifact.d.ts",
       "import": "./dist/components/runtime/markdownArtifact.js"
+    },
+    "./components/workbench/ClampedText": {
+      "types": "./dist/components/workbench/ClampedText.d.ts",
+      "import": "./dist/components/workbench/ClampedText.js"
     },
     "./components/workbench/references/referencePresentation": {
       "types": "./dist/components/workbench/references/referencePresentation.d.ts",
@@ -211,6 +227,10 @@
     "./components/runtime/runtimeUtils": {
       "types": "./dist/components/runtime/runtimeUtils.d.ts",
       "import": "./dist/components/runtime/runtimeUtils.js"
+    },
+    "./components/runtime/specs/SpecExecutionActions": {
+      "types": "./dist/components/runtime/specs/SpecExecutionActions.d.ts",
+      "import": "./dist/components/runtime/specs/SpecExecutionActions.js"
     },
     "./components/runtime/specs/types": {
       "types": "./dist/components/runtime/specs/types.d.ts",
@@ -371,6 +391,14 @@
     "./components/workbench/useTranscriptFollow": {
       "types": "./dist/components/workbench/useTranscriptFollow.d.ts",
       "import": "./dist/components/workbench/useTranscriptFollow.js"
+    },
+    "./components/runtime/SpecsRuntimePanel": {
+      "types": "./dist/components/runtime/SpecsRuntimePanel.d.ts",
+      "import": "./dist/components/runtime/SpecsRuntimePanel.js"
+    },
+    "./components/runtime/panels/TasteMetricsPanels": {
+      "types": "./dist/components/runtime/panels/TasteMetricsPanels.d.ts",
+      "import": "./dist/components/runtime/panels/TasteMetricsPanels.js"
     }
   },
   "files": [

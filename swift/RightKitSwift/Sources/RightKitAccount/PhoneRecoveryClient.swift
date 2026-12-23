@@ -5,6 +5,8 @@ import RightKitLicense
 /// The host supplies both endpoints, the session token and all wording.
 public struct PhoneRecoveryClient: Sendable {
     public enum State: Equatable, Sendable {
+        /// The number cannot be edited once a code has been sent to it.
+        public var locksNumber: Bool { self != .unlinked }
         case unlinked
         case codeSent(phoneNumber: String)
         case verified(phoneNumber: String)

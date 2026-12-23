@@ -176,7 +176,7 @@ export default function SettingsPaneContent(props: SettingsPaneProps) {
           onToggle={props.onToggleSkill}
           onDelete={props.onDeleteSkill}
           onQuarantineProposal={props.onQuarantineSkillProposal}
-          onMarkBenchmark={props.onMarkSkillProposalBenchmark}
+          onRunBenchmark={props.onRunSkillProposalBenchmark}
           onReviewDraftProvenance={props.onReviewSkillDraftProvenance}
           onCreateTrainingRun={props.onCreateSkillTrainingRun}
           onProposeTrainingCandidate={props.onProposeSkillTrainingCandidate}
@@ -288,7 +288,7 @@ export default function SettingsPaneContent(props: SettingsPaneProps) {
           onJsonExport={props.onExportPermissionRules}
           onJsonImport={props.onImportPermissionRules}
           onRefresh={props.onRefreshPermissions}
-          onCycleMode={props.onCyclePermissionMode}
+          onCycleMode={() => props.onCyclePermissionMode?.()}
         />
       );
     case "execution":

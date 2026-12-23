@@ -1,6 +1,11 @@
 import Foundation
 import Observation
 
+extension GitHubPullRequestDetail {
+    /// False for a draft, or when GitHub has said it cannot merge. Unknown mergeability is allowed.
+    public var allowsMerge: Bool { !draft && mergeable != false }
+}
+
 extension GitHubCheckRun {
     public enum Verdict: Sendable {
         case passed, failed, running, unknown

@@ -3,6 +3,7 @@ import SpecConstitutionPanel from "./specs/SpecConstitutionPanel.js";
 import SpecDetailPane from "./specs/SpecDetailPane.js";
 import SpecListPane from "./specs/SpecListPane.js";
 import SpecTaskEditor from "./specs/SpecTaskEditor.js";
+import type { SpecsLook } from "./specs/specsLook.js";
 import { selectSpecBinding, specOpPending } from "./specs/derivations.js";
 import type { SpecConstitutionDraft, SpecDraft, SpecTaskDraft } from "./specs/types.js";
 import type {
@@ -49,6 +50,7 @@ export default function SpecsRuntimePanel({
   onRecordConstitutionDecision,
   onBindSessionSpec,
   onClearSessionSpec,
+  look,
 }: {
   specs: FeatureSpec[];
   selectedSpecId: string | null;
@@ -80,7 +82,7 @@ export default function SpecsRuntimePanel({
   onRecordConstitutionDecision: () => void;
   onBindSessionSpec: () => void;
   onClearSessionSpec: () => void;
-}) {
+} & { look?: Partial<SpecsLook> }) {
   const { selected, selectedIsBound, hasSessionBinding } = selectSpecBinding(
     specs,
     envelope?.spec,
@@ -89,9 +91,9 @@ export default function SpecsRuntimePanel({
   );
   return (
     <div className="flex-1 min-h-0 overflow-y-auto">
-      <SpecArtifactSummary specs={specs} envelope={envelope} analysis={analysis} trace={trace} />
+      <SpecArtifactSummary look={look} specs={specs} envelope={envelope} analysis={analysis} trace={trace} />
       <div className="grid grid-cols-[minmax(260px,0.34fr)_minmax(0,1fr)] divide-x divide-line">
-        <SpecListPane
+        <SpecListPane look={look}
           specs={specs}
           selectedSpecId={selectedSpecId}
           draft={draft}
@@ -103,7 +105,7 @@ export default function SpecsRuntimePanel({
         <div className="min-w-0">
           {selected ? (
             <div className="flex flex-col divide-y divide-line">
-              <SpecDetailPane
+              <SpecDetailPane look={look}
                 spec={selected}
                 selectedIsBound={selectedIsBound}
                 hasSessionBinding={hasSessionBinding}
@@ -124,7 +126,7 @@ export default function SpecsRuntimePanel({
                 onClearSessionSpec={onClearSessionSpec}
               />
               <div className="grid grid-cols-[minmax(0,1fr)_minmax(260px,0.45fr)] divide-x divide-line">
-                <SpecTaskEditor
+                <SpecTaskEditor look={look}
                   specId={selected.id}
                   taskDraft={taskDraft}
                   pending={pending}
@@ -133,7 +135,7 @@ export default function SpecsRuntimePanel({
                   onAddTask={onAddTask}
                 />
                 <div className="min-w-0">
-                  <SpecConstitutionPanel
+                  <SpecConstitutionPanel look={look}
                     spec={selected}
                     decisions={constitutionDecisions}
                     draft={constitutionDraft}

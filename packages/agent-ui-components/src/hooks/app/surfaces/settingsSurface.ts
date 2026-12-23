@@ -1,14 +1,14 @@
 // Settings surface — the settings pane prop assembly.
-// Pure forwarding into buildSettingsPaneProps; no effects.
+// Pure forwarding into the host's settings pane builder; no effects.
 
-import { buildSettingsPaneProps } from "../../../lib/appSurfaceProps/index.js";
 import { downloadSupportBundle } from "@rightkit/agent-ui-hooks/hooks/app/useAppSessionActions";
-import type { PermissionMode } from "@rightkit/agent-ui-core/lib/daemon";
+import type { RuntimeTab } from "@rightkit/agent-ui-workbench/components/RuntimePane";
+import type { SettingsTab } from "../../../components/settings/types.js";
 import type { AppSurfaceInputs } from "./types.js";
 
-export function buildSettingsSurface(
-  a: AppSurfaceInputs,
-): ReturnType<typeof buildSettingsPaneProps> {
+function settingsSurfaceParams<Runtime extends RuntimeTab, Settings extends string>(
+  a: AppSurfaceInputs<Runtime, Settings>,
+) {
   const {
     config,
     workspaceRoot,
@@ -17,7 +17,7 @@ export function buildSettingsSurface(
     setSettingsTab,
     selected,
     permissionMode,
-    cyclePermissionMode,
+    selectPermissionMode,
     settings,
     settingsDraft,
     settingsDirty,
@@ -65,9 +65,8 @@ export function buildSettingsSurface(
     setToolsetDraft,
   } = a;
 
-  const PERMISSION_CYCLE: PermissionMode[] = ["ask", "accept-edits", "auto-safe", "plan", "bypass"];
 
-  return buildSettingsPaneProps({
+  return {
     config,
     workspaceRoot,
     engineReady,
@@ -75,7 +74,7 @@ export function buildSettingsSurface(
     setSettingsTab,
     selected,
     permissionMode,
-    permissionModeCycle: () => cyclePermissionMode(PERMISSION_CYCLE),
+    selectPermissionMode,
     orchestration: {
       settings,
       settingsDraft,
@@ -129,9 +128,6 @@ export function buildSettingsSurface(
       diagnosticsState.downloadBundle(config, setStatus, downloadSupportBundle),
     setStatus,
     setToolsetDraft,
-    // New Session tab wiring — these are forwarded (not re-derived) so the
-    // surface stays a pure forwarder. The actual action lives in
-    // executionStore; App.tsx reaches it via the sidebar's prior wiring.
     newSessionControls: a.newSessionControls,
     setNewSessionControls: a.setNewSessionControls,
     modelOptions: a.conductorRuntimeModels,
@@ -140,5 +136,17 @@ export function buildSettingsSurface(
     newSessionWorkspacePending: execution.workspacePending,
     createNewSessionWorkspace: execution.createWorkspace,
     newSessionWorkspaceRoot: workspaceRoot,
-  });
+  };
+}
+
+export type SettingsSurfaceParams<
+  Runtime extends RuntimeTab = RuntimeTab,
+  Settings extends string = SettingsTab,
+> = ReturnType<typeof settingsSurfaceParams<Runtime, Settings>>;
+
+export function buildSettingsSurface<Runtime extends RuntimeTab, Settings extends string, PaneProps>(
+  a: AppSurfaceInputs<Runtime, Settings>,
+  buildPaneProps: (params: SettingsSurfaceParams<Runtime, Settings>) => PaneProps,
+): PaneProps {
+  return buildPaneProps(settingsSurfaceParams(a));
 }

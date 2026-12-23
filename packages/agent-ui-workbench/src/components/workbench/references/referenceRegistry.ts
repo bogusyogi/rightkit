@@ -1,6 +1,6 @@
-import { createElement, type ReactNode } from "react";
+import { createElement, type ComponentType, type ReactNode } from "react";
 
-import ReferenceLink from "./ReferenceLink.js";
+import ReferenceLink, { type ReferenceLinkProps } from "./ReferenceLink.js";
 import type { ReferenceObject } from "@rightkit/agent-ui-core/lib/types/references";
 
 // Module-level registry for inline-reference resolution. `MarkdownText.tsx`
@@ -63,7 +63,7 @@ export function getInlineReferenceResolver(): InlineReferenceResolver {
 export function renderInlineReference(
   url: string,
   label?: string,
-  Link: typeof ReferenceLink = ReferenceLink,
+  Link: ComponentType<ReferenceLinkProps> = ReferenceLink,
 ): ReactNode | undefined {
   const resolution = activeResolver.resolveByUrl(url);
   if (!resolution) return undefined;
