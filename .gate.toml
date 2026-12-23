@@ -831,7 +831,17 @@ kind = "node"
 systems = ["macos"]
 extra_reads = ["Package.swift", "swift/RightKitSwift", "scripts/ci/publish-swift.mjs", "scripts/swift-root-manifest.mjs", "scripts/mesh-ffi-header.mjs", "crates/rightkit-mesh-ffi/src/lib.rs", "crates/rightkit-mesh-ffi/include"]
 timeout_s = 3600
-tests = ["node scripts/ci/publish-swift.mjs qualify"]
+# The link probe one folder down takes RightKitSwift by path: it must still build against it (its own run-probe.sh reads the binary).
+tests = ["node scripts/ci/publish-swift.mjs qualify", "xcrun swift build --package-path swift/RightKitSwift/LinkProbes/SpeechNoApple"]
+
+# Mac only: the screen-record helper rightkit-record launches (a Swift package of its own) and its wire tests.
+[workspace.rightkit-record-helper]
+dir = "."
+kind = "node"
+systems = ["macos"]
+extra_reads = ["crates/rightkit-record/helpers/macos"]
+timeout_s = 1800
+tests = ["xcrun swift build --package-path crates/rightkit-record/helpers/macos -c release", "xcrun swift test --package-path crates/rightkit-record/helpers/macos"]
 
 [workspace.sync-worker]
 dir = "packages/sync-worker"
