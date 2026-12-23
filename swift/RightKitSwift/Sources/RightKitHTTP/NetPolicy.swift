@@ -64,14 +64,36 @@ public struct SystemHostResolver: HostResolving {
 
 /// Which non-public destinations an endpoint may reach. Public hosts are always reachable over HTTPS.
 public struct NetPolicy: Sendable, Equatable {
+    /// What a URL is judged by.
+    public enum Rules: Sendable, Equatable {
+        /// User-configured endpoints: ``AddressClass`` verdicts, HTTPS for public hosts, no credentials in the URL.
+        case endpoint
+        /// Page loads: `http` or `https` to any host that is not obviously local, judged as written.
+        /// Refuses local address ranges, `localhost`, single-label names, `.localhost`, `.local`, `.internal`,
+        /// `.lan`, `.home.arpa`, `.localdomain`, percent-encoded hosts, and every IPv6 form that carries an
+        /// IPv4 address except IPv4-mapped to a public one. Allows public plain HTTP and URL credentials, and
+        /// does not treat documentation, benchmarking, Teredo or site-local addresses as local.
+        case page
+    }
+
+    public let rules: Rules
     /// Only ``AddressClass/loopback`` and ``AddressClass/privateNetwork`` can be allowed; anything
     /// else in the set is ignored.
     public let allowing: Set<AddressClass>
 
     public init(allowing: Set<AddressClass> = []) {
         self.allowing = allowing.intersection([.loopback, .privateNetwork])
+        rules = .endpoint
     }
 
+    /// Rules with nothing opted in.
+    public init(rules: Rules) {
+        allowing = []
+        self.rules = rules
+    }
+
+    /// Public web pages, over HTTP or HTTPS (``Rules/page``).
+    public static let publicPages = NetPolicy(rules: .page)
     /// The default: public hosts only. Loopback, private and link-local are denied.
     public static let publicOnly = NetPolicy()
     /// For a user-configured local model server (Ollama, LM Studio) on this machine.
@@ -151,10 +173,64 @@ public struct NetPolicy: Sendable, Equatable {
         return .public
     }
 
+    // MARK: Page rules
+
+    /// The ``Rules/page`` verdict on a lowercased host.
+    static func isPublicPageHost(_ rawHost: String) -> Bool {
+        let host = rawHost.trimmingCharacters(in: CharacterSet(charactersIn: "[]."))
+        // A percent-encoded host could hide an address from the checks below.
+        guard !host.isEmpty, !host.contains("%") else { return false }
+
+        if host.contains(":") {
+            var address = in6_addr()
+            guard inet_pton(AF_INET6, host, &address) == 1 else { return false }
+            return isPublicPage(v6: withUnsafeBytes(of: &address) { Array($0) })
+        }
+        // inet_aton also accepts the shorthand forms browsers do ("127.1",
+        // "2130706433", "0x7f.1"), so those cannot slip past a dotted-quad regex.
+        var v4 = in_addr()
+        if inet_aton(host, &v4) != 0 {
+            return isPublicPage(v4: UInt32(bigEndian: v4.s_addr))
+        }
+        if host == "localhost" || !host.contains(".") { return false }
+        for suffix in [".localhost", ".local", ".internal", ".lan", ".home.arpa", ".localdomain"]
+        where host.hasSuffix(suffix) { return false }
+        return true
+    }
+
+    private static func isPublicPage(v4 a: UInt32) -> Bool {
+        let b0 = a >> 24, b1 = (a >> 16) & 0xFF
+        if b0 == 0 || b0 == 10 || b0 == 127 || b0 >= 224 { return false }
+        if b0 == 100 && (64...127).contains(b1) { return false }
+        if b0 == 169 && b1 == 254 { return false }
+        if b0 == 172 && (16...31).contains(b1) { return false }
+        if b0 == 192 && b1 == 168 { return false }
+        if b0 == 192 && b1 == 0 && ((a >> 8) & 0xFF) == 0 { return false }
+        return true
+    }
+
+    private static func isPublicPage(v6 b: [UInt8]) -> Bool {
+        if b.dropLast().allSatisfy({ $0 == 0 }) && (b[15] == 0 || b[15] == 1) { return false }
+        if b[0] == 0xFF { return false }
+        if b[0] & 0xFE == 0xFC { return false }
+        if b[0] == 0xFE && b[1] & 0xC0 == 0x80 { return false }
+        // IPv4-compatible (::a.b.c.d), NAT64 (64:ff9b::/32) and 6to4 (2002::/16)
+        // all carry an IPv4 address the checks above cannot see: refuse them.
+        if b[0..<12].allSatisfy({ $0 == 0 }) { return false }
+        if b[0] == 0x00 && b[1] == 0x64 && b[2] == 0xFF && b[3] == 0x9B { return false }
+        if b[0] == 0x20 && b[1] == 0x02 { return false }
+        // ::ffff:a.b.c.d: judge the embedded IPv4 address.
+        if b[0..<10].allSatisfy({ $0 == 0 }) && b[10] == 0xFF && b[11] == 0xFF {
+            let v4 = (UInt32(b[12]) << 24) | (UInt32(b[13]) << 16) | (UInt32(b[14]) << 8) | UInt32(b[15])
+            return isPublicPage(v4: v4)
+        }
+        return true
+    }
+
     // MARK: Checks
 
     /// Synchronous check of the URL as written: scheme, credentials, and the host when it is an IP
-    /// literal or well-known name. A DNS name is judged as public here (so HTTPS passes and plain
+    /// literal or well-known name (``Rules/page`` judges as that case says). Under ``Rules/endpoint`` a DNS name is judged as public here (so HTTPS passes and plain
     /// HTTP fails); use ``vet(_:resolver:)`` to resolve it.
     public func isAllowed(_ url: URL) -> Bool {
         (try? evaluate(url, resolved: nil, pendingResolution: false)) != nil
@@ -173,6 +249,12 @@ public struct NetPolicy: Sendable, Equatable {
             return
         }
         guard !addresses.isEmpty else { throw HTTPError.blockedDestination("host resolves to no address") }
+        if rules == .page {
+            guard addresses.allSatisfy(Self.isPublicPageHost) else {
+                throw HTTPError.blockedDestination("local destinations are not allowed")
+            }
+            return
+        }
         try evaluate(url, resolved: addresses, pendingResolution: false)
     }
 
@@ -180,6 +262,11 @@ public struct NetPolicy: Sendable, Equatable {
     private func evaluate(_ url: URL, resolved: [String]?, pendingResolution: Bool) throws -> [AddressClass] {
         guard let scheme = url.scheme?.lowercased(), scheme == "https" || scheme == "http" else {
             throw HTTPError.insecureURL(url.host ?? "")
+        }
+        if rules == .page {
+            guard let host = url.host?.lowercased(), !host.isEmpty else { throw HTTPError.insecureURL("") }
+            guard Self.isPublicPageHost(host) else { throw HTTPError.blockedDestination("local destinations are not allowed") }
+            return [.public]
         }
         guard let host = url.host, !host.isEmpty, url.user == nil, url.password == nil else {
             throw HTTPError.insecureURL(url.host ?? "")

@@ -22,6 +22,7 @@
     "./dmg-build.mjs": "./dmg-build.mjs",
     "./door.mjs": "./door.mjs",
     "./engine-locator.mjs": "./engine-locator.mjs",
+    "./engine-sandbox.mjs": "./engine-sandbox.mjs",
     "./forbidden-literals.mjs": "./forbidden-literals.mjs",
     "./github-release.mjs": "./github-release.mjs",
     "./legal-contract.mjs": "./legal-contract.mjs",

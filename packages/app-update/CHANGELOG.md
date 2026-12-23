@@ -3,6 +3,7 @@
 ## 0.4.12 (unpublished)
 
 - `updateStatusText`. Additive.
+- `createLicensedUpdater` (manual check, then install with a licence refresh before a feature update) and `createTextRequestFetch` (a `fetch` over a native text request command). Additive.
 
 ## 0.4.11
 

@@ -57,6 +57,43 @@ export function findSegments(
   return segs;
 }
 
+export type QueryMatchPart =
+  | { type: "text"; value: string }
+  | { type: "match"; value: string; start: number };
+
+/**
+ * Every case-insensitive match of the trimmed query, with its position, for a host that numbers and caps the
+ * highlights across many lines itself. Unlike `findSegments` there is no minimum length. Null for a blank query.
+ */
+export function splitQueryMatches(text: string, query: string): QueryMatchPart[] | null {
+  const needle = query.trim();
+  if (!needle) return null;
+  const parts: QueryMatchPart[] = [];
+  const pattern = new RegExp(needle.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "ig");
+  let end = 0;
+  for (const match of text.matchAll(pattern)) {
+    const start = match.index ?? 0;
+    if (start > end) parts.push({ type: "text", value: text.slice(end, start) });
+    parts.push({ type: "match", value: match[0], start });
+    end = start + match[0].length;
+  }
+  if (end < text.length) parts.push({ type: "text", value: text.slice(end) });
+  return parts;
+}
+
+/** The playing line: the last timestamped entry at or before the playhead, or -1. Untimed lines never match. */
+export function activeLineIndex(
+  entries: ReadonlyArray<{ seconds?: number | null }>,
+  playheadS: number | null | undefined,
+): number {
+  if (playheadS == null) return -1;
+  let index = -1;
+  entries.forEach((entry, i) => {
+    if (entry.seconds != null && entry.seconds <= playheadS) index = i;
+  });
+  return index;
+}
+
 /** Strip markdown syntax for readable display. Handles headings, bold, italic,
  *  links, lists, and horizontal rules. Not a full parser — good enough for
  *  transcript exports which use simple formatting. */
