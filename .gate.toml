@@ -109,6 +109,12 @@ cmd = "node --import ./packages/release/test-support/real-home-guard.mjs --test 
 reads = ["packages/release", "scripts", ".gate.toml", "!packages/release/rightkit-versions.json", "!packages/release/CHANGELOG.md"]
 
 [[check]]
+id = "license-vector-contract"
+kind = "node"
+cmd = "node --test swift/contracts/contracts.test.mjs"
+reads = ["swift/contracts", "swift/RightKitSwift/Tests/RightKitLicenseTests/Contracts", "crates/rightkit-license/test-vectors", "packages/license/test-vectors"]
+
+[[check]]
 id = "ownership-approval-contracts"
 kind = "node"
 cmd = "node --test ownership-approval/adapters/package-manifest.test.mjs ownership-approval/adapters/runtime-environment.test.mjs ownership-approval/adapters/receipt.test.mjs ownership-approval/adapters/public-check-producer.test.mjs ownership-approval/adapters/windows-acl.test.mjs ownership-approval/install-trust.test.mjs ownership-approval/prepare-enrollment.test.mjs"

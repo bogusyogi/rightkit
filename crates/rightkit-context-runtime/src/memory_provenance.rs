@@ -159,3 +159,51 @@ pub fn entry_body(entry: &rightkit_memory_core::MemoryEntry, provenance: Provena
     }
     body
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{ensure_key_at, read_key};
+
+    #[test]
+    fn empty_key_file_is_repaired() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("provenance.key");
+        std::fs::write(&path, b"").unwrap();
+        let key = ensure_key_at(&path).unwrap();
+        assert_eq!(key.len(), 64);
+        assert_eq!(read_key(&path).as_deref(), Some(key.as_str()));
+    }
+
+    #[test]
+    fn malformed_key_file_is_repaired() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("provenance.key");
+        std::fs::write(&path, b"not a key").unwrap();
+        let key = ensure_key_at(&path).unwrap();
+        assert_eq!(read_key(&path).as_deref(), Some(key.as_str()));
+    }
+
+    #[test]
+    fn valid_existing_key_is_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("provenance.key");
+        let existing = "ab".repeat(32);
+        std::fs::write(&path, &existing).unwrap();
+        assert_eq!(ensure_key_at(&path).unwrap(), existing);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), existing);
+    }
+
+    #[test]
+    fn sequential_calls_return_the_same_key_and_leave_no_temp_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("nested").join("provenance.key");
+        let first = ensure_key_at(&path).unwrap();
+        let second = ensure_key_at(&path).unwrap();
+        assert_eq!(first, second);
+        let names: Vec<_> = std::fs::read_dir(path.parent().unwrap())
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect();
+        assert_eq!(names, vec![std::ffi::OsString::from("provenance.key")]);
+    }
+}

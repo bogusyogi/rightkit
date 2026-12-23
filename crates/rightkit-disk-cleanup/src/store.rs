@@ -1068,7 +1068,7 @@ mod tests {
         let leftovers: Vec<_> = fs::read_dir(&d)
             .unwrap()
             .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
-            .filter(|n| n.ends_with(".tmp"))
+            .filter(|n| is_temp_name(n))
             .collect();
         assert!(leftovers.is_empty(), "{leftovers:?}");
     }
@@ -1318,12 +1318,20 @@ mod tests {
         assert_eq!(err.kind(), std::io::ErrorKind::AlreadyExists);
         assert!(!target.exists());
         assert!(
-            fs::read_dir(&d).unwrap().all(|e| !e
+            fs::read_dir(&d)
                 .unwrap()
-                .file_name()
-                .to_string_lossy()
-                .ends_with(".tmp"))
+                .all(|e| !is_temp_name(&e.unwrap().file_name().to_string_lossy()))
         );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_capability_note_is_reported() {
+        let t = Temp::new("note");
+        let d = t.state();
+        save(&d, &snap("scan-1", 1)).unwrap();
+        let report = history_report(&d).unwrap();
+        assert!(report.capability_notes.iter().any(|n| n.contains("ACL")));
     }
 
     #[test]
@@ -1379,7 +1387,7 @@ mod tests {
         fs::create_dir_all(&real).unwrap();
         let link = t.0.join("junction");
         let status = std::process::Command::new("cmd")
-            .args(["/C", "mklink", "/J"])
+            .args(["/D", "/C", "mklink", "/J"])
             .arg(&link)
             .arg(&real)
             .output();
@@ -1446,7 +1454,7 @@ mod tests {
                 for entry in fs::read_dir(dir).unwrap() {
                     let name = entry.unwrap().file_name().to_string_lossy().into_owned();
                     assert!(
-                        name.starts_with("scan-win-") || name.ends_with(".tmp"),
+                        name.starts_with("scan-win-") || is_temp_name(&name),
                         "{name}"
                     );
                 }
