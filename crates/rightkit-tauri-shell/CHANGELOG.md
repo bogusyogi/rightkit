@@ -19,7 +19,7 @@
 - `open_print_preview`, `create_or_unsupported`, `require_pdf_target` and `save_webview_pdf_to_granted`.
 - `StartupErrorOptions::give_up_after`, `startup_extension::{try_set_presentation, hidden}`, `single_instance_host::hold_with_options`, `import_legacy_settings`, `SettingsBridge::with_legacy_import`, `DefaultOnSetting`, `LegacyReceiptKeys` and `logs_commands::NativeLog`.
 - Additive. `handler!` carries `clipboard_copy_secret` and `clipboard_clear_secret` (concealed copy; clear only what is still ours), and the shell clears that copy at exit before it stops the engine.
-- Additive. Feature `quick-fill`: `quick_fill::plugin`, the Windows global-hotkey fill over the engine sidecar; the app gives the chord, the item cap and the words.
+- Additive. Feature `quick-fill`: `quick_fill::plugin`, the Windows global-hotkey fill over the engine sidecar; the app gives the chord, the item cap and the words. The shell releases the hotkey at exit before it stops the engine.
 - Additive. Feature `license`: `host::{LicenseRegistration, registered_license_client, registered_http_client}`. The feature now brings in `rightkit-device` and `rightkit-http`.
 - Requires `rightkit-clipboard` 0.1.1.
 - Additive. Feature `agent-room` (off by default): `agent_room`, the `agent_room_*` Tauri commands, moved from an app; the host manages `AgentRoomConfig` to set its user agent and request id prefix. Not compiled here.

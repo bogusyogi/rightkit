@@ -1237,6 +1237,8 @@ pub(crate) fn install(cfg: ShellBuilder) -> TauriPlugin<Wry> {
         .on_event(|app, event| {
             // Before the lifecycle below stops the engine: the system may cut that wait short by ending the process.
             if matches!(event, tauri::RunEvent::Exit) {
+                #[cfg(feature = "quick-fill")]
+                quick_fill::release(app);
                 if let Some(secrets) = app.try_state::<clipboard::SecretClipboard>() {
                     if let Err(e) = secrets.clear() {
                         eprintln!(
