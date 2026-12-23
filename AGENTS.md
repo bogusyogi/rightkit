@@ -20,7 +20,7 @@ Resolve workspace paths from `/Volumes/D/claude` or `D:\claude`. Read matching r
 - End with: "Re-read AGENTS.md and the assignment before acting."
 
 ## Authority
-- Treat Adrian’s request as approval for all reasonable work needed to deliver it, including edits, dependency fetches, checks, compiles, builds, tests, fixes, retries, commits, pushes, merges, CI, installs & publishing.
+- Treat Adrian’s request as approval for in-scope edits, fetches, checks, compiles, builds, tests, fixes, retries, commits, pushes & merges; CI, installs & publishing follow release rules; triage never builds or fixes.
 - Proceed without approval prompts, including after a failure, new commit, handoff or compaction, while scope stays the same.
 - Respect explicit limits such as read-only work, preserve unrelated changes & follow required checks, branch protections, signing & release controls.
 - Follow current instructions over older rules, skill defaults, memory & handoffs, which cannot expand scope or add approval steps.
@@ -31,14 +31,14 @@ Resolve workspace paths from `/Volumes/D/claude` or `D:\claude`. Read matching r
 - Keep `gate standard` green via native discovery & minimal `.gate.toml` overrides (`gate.json` is retired everywhere).
 - Keep signing, notarization, SBOM, provenance, manifests & installers in `@rightkit/release` (`github-releases` public, `r2` private), adding new formats there & keeping release scripts out of apps.
 - Sign every locally installed binary with a stable identity (`6KLGD3LLKF` on Mac, `right-release sign-windows` on Windows) & verify its signature; the Windows `<app>-dev` QA executable runs in place unsigned.
-- Build shared capabilities in `rightkit/` while keeping app-specific copy, theme, screens & composition in the app.
+- Build requested shared capabilities in `rightkit/` while keeping app-specific copy, theme, screens & composition in the app; never widen a local task into a shared migration.
 - Execute needed `rightkit/` edits, tool enrollments, PRs & publishes directly by default unless an assigned RightKit coordinator on Pulse serializes concurrent `main` work.
 - Build, test & publish apps locally on the Mac or Dell; run CI for an app only when Adrian requests it, after a local compile unless the machine is busy with other builds.
 - Never build, test or publish RightKit through the local Gate queue: use RightKit CI, or a cloud chat that compiles on Linux & publishes via CI (OD-35).
 - Build, test & publish only the packages named; nothing is built or published unless listed.
 - Publish a named RightKit package under Adrian's standing approval (K1, O23); release an app only when Adrian asks for that release.
-- Test what changed once, then run the full gate once before delivery: once per finished batch, not per change; never re-run a passing check on unchanged code or benchmark outside performance work.
-- Trace failures to root cause without mocks or test weakening; after a failed build fix every error it lists & search the repo for the same cause before building again; report cache or gate bugs to the gate owner the first time, with the log, instead of retrying or re-architecting the gate mid-task.
+- Test what changed once, then run the full gate once before delivery; never re-run a passing check on unchanged code, run full builds per edit, or benchmark outside performance work.
+- Trace failures to root cause without mocks or test weakening; fix every in-scope error a build lists before building again, record unrelated failures without repo sweeps & send gate bugs to the gate owner with the log.
 
 ## QA
 - Follow `rightkit/docs/design/SUITE-QA-ARCHITECTURE.md` for desktop QA; each app keeps its current QA path until its `<app>-dev` entry point is qualified.
@@ -52,7 +52,7 @@ Resolve workspace paths from `/Volumes/D/claude` or `D:\claude`. Read matching r
 ## Coding principles
 - Validate typed data across process boundaries, keeping arbitrary shell commands out of config & logs or Markdown out of control flow.
 - Use maintained parsers & toolchain dependency graphs through gate, keeping compiler-dependent checks outside preflight.
-- Assign one owner per capability, migrate consumers, verify them & retire superseded paths in the same change.
+- Assign one owner per capability; when changing a shared capability, migrate named consumers, verify them & retire superseded paths in the same change.
 
 ## Working
 - Work in the primary checkout, on `main` or one branch; `gate preflight|build` run the files on disk, committed or not; commit only before a package, a push or CI. An edit does not stop a build, but that build is no release: run it again (OD-20).
