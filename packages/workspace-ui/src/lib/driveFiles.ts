@@ -41,6 +41,11 @@ export function drivePreviewMeta(f: DriveFile): string {
   );
 }
 
+/** The date a file row shows: its modified date in the host's locale, or "" when Drive gave none. */
+export function driveRowDate(f: DriveFile): string {
+  return f.modified_time ? new Date(f.modified_time).toLocaleDateString() : "";
+}
+
 export function driveStorage(quota: StorageQuota | null, labels: DriveLabels) {
   if (!quota) return null;
   const used = Number(quota.usage);
