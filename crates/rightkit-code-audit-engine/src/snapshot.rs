@@ -1548,7 +1548,7 @@ pub(crate) mod tests {
         Ok(READ.get_or_init(|| read).clone())
     }
     /// Lets a test change or remove a frozen file. Unix: for the owner only.
-    fn make_writable(path: &Path) -> std::io::Result<()> {
+    pub(crate) fn make_writable(path: &Path) -> std::io::Result<()> {
         #[cfg(unix)]
         let permissions = {
             use std::os::unix::fs::PermissionsExt;
