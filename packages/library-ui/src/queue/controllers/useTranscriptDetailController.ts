@@ -114,6 +114,13 @@ export function transcriptViewState(detail: TranscriptDetail, tab: DetailTab = "
     canTranscribe: downloadOnly && !isImages,
     /** A transcript with a saved download beside it. */
     hasDownloadActions: Boolean(hasTranscript && detail.media_path),
+    canCopy: Boolean(hasTranscript || detail.media_path) && !isCarousel,
+    canSaveAs: hasTranscript && !isCarousel,
+    /** The address opens in a browser. */
+    canOpenSource: isHttpUrl(detail.url ?? ""),
+    /** The file that Open and Show in folder act on. */
+    fileTarget: hasTranscript ? ("transcript" as const) : detail.media_path ? ("media" as const) : null,
+    canRerun: hasTranscript && Boolean(detail.url?.trim()),
   };
 }
 
