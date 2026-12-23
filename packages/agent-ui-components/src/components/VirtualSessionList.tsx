@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { CSSProperties, KeyboardEvent, ReactNode } from "react";
+import type { CSSProperties, ReactNode } from "react";
 import type { SessionRow } from "@rightkit/agent-ui-core/lib/types";
 import { sessionDisplayTitle } from "@rightkit/agent-ui-core/lib/sessionTitle";
 import SessionStatusDot from "./SessionStatusDot.js";
+import { hasPinTag, selectRowOnKey, shortModel } from "./sessionRowState.js";
 
 export interface VirtualSessionDividerRow {
   key: string;
@@ -236,7 +237,7 @@ export function VirtualSessionList({
             aria-label={sessionDisplayTitle(session)}
             className="flex min-w-0 flex-1 items-start gap-1.5 border-0 bg-transparent p-0 text-left text-[13px] text-inherit focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent/60"
             onClick={() => onSelectSession(session.id)}
-            onKeyDown={(event) => handleRowKeyDown(event, () => onSelectSession(session.id))}
+            onKeyDown={(event) => selectRowOnKey(event, () => onSelectSession(session.id))}
             title={sessionDisplayTitle(session)}
             type="button"
           >
@@ -361,12 +362,6 @@ function SessionAction({
   );
 }
 
-function handleRowKeyDown(event: KeyboardEvent, select: () => void) {
-  if (event.key !== "Enter" && event.key !== " ") return;
-  event.preventDefault();
-  select();
-}
-
 function rowKey(row: VirtualSessionListRow) {
   return row.kind === "divider" ? `divider:${row.key}` : `session:${row.key ?? row.session.id}`;
 }
@@ -380,16 +375,6 @@ function upperBound(values: number[], target: number) {
     else high = middle;
   }
   return low;
-}
-
-function hasPinTag(session: SessionRow) {
-  const tags = session.tags ?? [];
-  const title = session.title.toLowerCase();
-  return tags.includes("pinned") || tags.includes("pin") || title.startsWith("📌") || title.startsWith("[pin]");
-}
-
-function shortModel(model: string) {
-  return model.includes("/") ? model.slice(model.lastIndexOf("/") + 1) : model;
 }
 
 export { hasPinTag, rowKey, shortModel };

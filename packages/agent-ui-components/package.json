@@ -80,6 +80,10 @@
       "types": "./dist/components/sessionListRows.d.ts",
       "import": "./dist/components/sessionListRows.js"
     },
+    "./components/useSessionListRows": {
+      "types": "./dist/components/useSessionListRows.d.ts",
+      "import": "./dist/components/useSessionListRows.js"
+    },
     "./components/sessionRowState": {
       "types": "./dist/components/sessionRowState.d.ts",
       "import": "./dist/components/sessionRowState.js"
@@ -280,6 +284,34 @@
     "./lib/composer/attachmentFiles": {
       "types": "./dist/lib/composer/attachmentFiles.d.ts",
       "import": "./dist/lib/composer/attachmentFiles.js"
+    },
+    "./lib/shellLayout": {
+      "types": "./dist/lib/shellLayout.d.ts",
+      "import": "./dist/lib/shellLayout.js"
+    },
+    "./hooks/app/useShellShortcuts": {
+      "types": "./dist/hooks/app/useShellShortcuts.d.ts",
+      "import": "./dist/hooks/app/useShellShortcuts.js"
+    },
+    "./hooks/app/useSessionDialogs": {
+      "types": "./dist/hooks/app/useSessionDialogs.d.ts",
+      "import": "./dist/hooks/app/useSessionDialogs.js"
+    },
+    "./hooks/app/useShellPanels": {
+      "types": "./dist/hooks/app/useShellPanels.d.ts",
+      "import": "./dist/hooks/app/useShellPanels.js"
+    },
+    "./hooks/app/useWaitingFilter": {
+      "types": "./dist/hooks/app/useWaitingFilter.d.ts",
+      "import": "./dist/hooks/app/useWaitingFilter.js"
+    },
+    "./hooks/app/useShellAccounts": {
+      "types": "./dist/hooks/app/useShellAccounts.d.ts",
+      "import": "./dist/hooks/app/useShellAccounts.js"
+    },
+    "./hooks/app/useFrameState": {
+      "types": "./dist/hooks/app/useFrameState.d.ts",
+      "import": "./dist/hooks/app/useFrameState.js"
     },
     "./hooks/app/useDockSurfaces": {
       "types": "./dist/hooks/app/useDockSurfaces.d.ts",

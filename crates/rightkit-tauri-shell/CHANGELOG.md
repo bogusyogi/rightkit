@@ -2,6 +2,7 @@
 
 ## 0.8.23
 
+- Fix: `pdf_host` is behind `pdf-host` again and `pending_route` is in every build. Before, the gate sat on the wrong module, so a build without `pdf-host` compiled `pdf_host` without `rightkit-pdf`.
 - Additive. Feature `cli-accounts` (off by default): `cli_accounts`, the `list_cli_account_profiles` and `login_cli_provider` Tauri commands, moved from an app.
 - Additive. `script_actions`: the `execute_script_action` command; the host manages `ScriptActionAllowlist` with its action names.
 - Requires `rightkit-deep-link` 0.1.3.

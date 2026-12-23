@@ -72,6 +72,8 @@ import {
 } from "./AccountNotices.js";
 import { hostAppName } from "../../appName.js";
 
+import { copyPath, relativeWorkspacePath } from "../../lib/shellLayout.js";
+
 const SIDEBAR_DEFAULT_WIDTH = 280;
 const SIDEBAR_MIN_WIDTH = 220;
 const SIDEBAR_MAX_WIDTH = 420;
@@ -1258,20 +1260,4 @@ function UnavailableDock({ label }: { label: string }) {
   return (
     <p className="rounded-md border border-line bg-panel-2 p-3 text-[12px] text-text-2">{label}</p>
   );
-}
-
-function relativeWorkspacePath(path: string, workspaceRoot: string) {
-  const normalizedPath = path.replaceAll("\\", "/");
-  const normalizedRoot = workspaceRoot.replaceAll("\\", "/").replace(/\/+$/, "");
-  return normalizedPath.startsWith(`${normalizedRoot}/`)
-    ? normalizedPath.slice(normalizedRoot.length + 1)
-    : normalizedPath.replace(/^\/+/, "");
-}
-
-async function copyPath(path: string) {
-  try {
-    await navigator.clipboard?.writeText(path);
-  } catch {
-    // A clipboard denial must not make a file row non-interactive.
-  }
 }
