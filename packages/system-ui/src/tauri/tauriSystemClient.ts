@@ -75,6 +75,7 @@ export function tauriSystemClient(): SystemClient {
     processes: () => invoke<Process[]>("processes"),
     scan: (path) => invoke<Folder>("scan", { path: path ?? null }),
     scanStatus: () => invoke<ScanStatus>("scan_status"),
+    dropScanItem: (path) => invoke<boolean>("scan_drop", { path }),
     lastScan: () => invoke<Folder | null>("last_scan"),
     growth: () => invoke<Growth>("growth"),
     children: (path) => invoke<Folder>("children", { path }),
