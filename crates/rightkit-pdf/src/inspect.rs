@@ -195,7 +195,13 @@ struct PageFontBudget {
     fonts: usize,
     work: FontWork,
     decode: SharedDecodeBudget,
+    /// For reading text only: a code with no width in the file gets [`GUESSED_WIDTH_1000`], where
+    /// the page graph refuses the string.
+    guess_widths: bool,
 }
+
+/// About the mean width of a Latin text font.
+const GUESSED_WIDTH_1000: f64 = 500.0;
 
 impl PageFontBudget {
     fn new() -> PageFontBudget {
@@ -203,6 +209,7 @@ impl PageFontBudget {
             fonts: MAX_FONTS_PER_PAGE,
             work: FontWork::new(),
             decode: SharedDecodeBudget::new(),
+            guess_widths: false,
         }
     }
 }
@@ -1465,7 +1472,7 @@ fn build_fonts(
         let Some(width) = code_width else { continue };
         let font_id = String::from_utf8_lossy(&name).into_owned();
 
-        let built = if width == 1 {
+        let mut built = if width == 1 {
             let encoding = font_dict
                 .get_font_encoding_with_limit(doc, MAX_FONT_ENCODING_BYTES)
                 .ok();
@@ -1584,6 +1591,12 @@ fn build_fonts(
         };
 
         budget.fonts -= 1;
+        if budget.guess_widths {
+            built.reject_missing_metrics = false;
+            if built.default_width_1000 <= 0.0 {
+                built.default_width_1000 = GUESSED_WIDTH_1000;
+            }
+        }
         out.insert(name, Rc::new(built));
     }
 

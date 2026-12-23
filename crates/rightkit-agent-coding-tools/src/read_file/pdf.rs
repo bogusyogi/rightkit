@@ -96,12 +96,19 @@ fn read_pdf_summary(path: &Path, args: &Value) -> ToolResult {
         }
     );
     for (pages, what) in [
-        (incomplete, "show text this reader cannot decode"),
+        (incomplete, "may show text that is missing above"),
         (unreadable, "could not be read"),
     ] {
         if !pages.is_empty() {
-            let pages: Vec<String> = pages.iter().take(20).map(usize::to_string).collect();
-            out.push_str(&format!("\n[pages that {what}: {}]", pages.join(", ")));
+            let first: Vec<String> = pages.iter().take(20).map(usize::to_string).collect();
+            let more = match pages.len() - first.len() {
+                0 => String::new(),
+                more => format!(" and {more} more"),
+            };
+            out.push_str(&format!(
+                "\n[pages that {what}: {}{more}]",
+                first.join(", ")
+            ));
         }
     }
     ToolResult::ok(out)
