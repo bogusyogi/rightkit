@@ -32,6 +32,10 @@
       "types": "./dist/hooks/useComposerCompletions.d.ts",
       "import": "./dist/hooks/useComposerCompletions.js"
     },
+    "./hooks/useSessionLifecycle": {
+      "types": "./dist/hooks/useSessionLifecycle.d.ts",
+      "import": "./dist/hooks/useSessionLifecycle.js"
+    },
     "./package.json": "./package.json"
   },
   "files": [

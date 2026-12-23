@@ -5,6 +5,7 @@
 - New entry points: `components/app/composerBarHelpers`, `components/app/composerIsland/format`, `hooks/app/useAppAdminActions`, `hooks/app/useAppEffects`, `hooks/useComposerCompletions`.
 - `useAppEffects` loads tasks when the engine becomes healthy, owns Escape through `useEscapeOwner` at the lowest priority, takes an optional `permissions` store, and no longer requires `loadPluginMarketplace` or `clearQueuedMessages`.
 - `useComposerCompletions` keeps the active option until the trigger changes.
+- New entry point `hooks/useSessionLifecycle`, now the CodeRight behaviour: the workspace comes from the first visible session, composer text is kept when a session is created from an empty state, `deleteSessionById` resolves true or false, and there is no preview-mode or "Session created" status.
 
 ## 0.1.2
 
