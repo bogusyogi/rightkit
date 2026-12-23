@@ -342,7 +342,7 @@ mod submit_batch_tests {
 
         let (result, submitted) = batch(&[video, "https://example.com/an-article"]);
         assert!(
-            matches!(&result, Err(AddJobsError::Text(said)) if said.contains("supported media links")),
+            matches!(&result, Err(AddJobsError::Text(said)) if said == crate::text().add.media_links_only),
             "{result:?}"
         );
         assert!(submitted.is_empty(), "already queued: {submitted:?}");
