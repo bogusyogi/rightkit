@@ -143,7 +143,8 @@ fn read_text(path: &str) -> (bool, Vec<String>) {
             .is_some_and(|p| p.eq_ignore_ascii_case("UNC\\"))
         {
             text = format!(r"\\{}", &rest[4..]);
-        } else if rest.as_bytes().get(1) == Some(&b':') {
+        // Only the exact long form: Windows would resolve a `..` in `//?/C:/../UNC/server`.
+        } else if path.starts_with(r"\\?\") && rest.as_bytes().get(1) == Some(&b':') {
             text = rest.to_string();
         }
     }
@@ -482,6 +483,7 @@ mod network_link_tests {
             r"\/server/share/x.md",
             r"/\server\share\x.md",
             r"\\?\UNC\server\share\x.md",
+            "//?/C:/../UNC/server/share/x.md",
         ] {
             assert!(
                 matches!(
