@@ -2,6 +2,7 @@
 
 ## 0.2.3
 
+- Security: a run id and a workflow's step ids must be plain names. `..` or a slash in one could read or write outside the runs folder.
 - Security: probe, compose, transcribe, dubbing, finishing, motion and brief commands and a run's inputs refuse a network or device path from its text, before the disk is asked (`rightkit_media_gen::caller_path`, 0.2.5). On Windows, looking at such a path contacts that server.
 
 ## 0.2.2 (2026-11-16)
