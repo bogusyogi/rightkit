@@ -27,7 +27,7 @@
     "@rightkit/config": "0.1.1",
     "@rightkit/doc-render": "0.2.2",
     "@rightkit/document-core": "0.3.7",
-    "@rightkit/document-workspace": "0.3.25",
+    "@rightkit/document-workspace": "0.3.26",
     "@rightkit/docx-editor": "0.2.2",
     "@rightkit/hooks": "0.1.2",
     "@rightkit/html-editor": "0.3.6",
@@ -40,7 +40,7 @@
     "@rightkit/lint": "0.2.3",
     "@rightkit/logs": "0.1.9",
     "@rightkit/mail-ui": "0.4.5",
-    "@rightkit/markdown-editor": "0.4.2",
+    "@rightkit/markdown-editor": "0.4.3",
     "@rightkit/media-gen-ui": "0.2.1",
     "@rightkit/media-ui": "0.3.13",
     "@rightkit/onboarding": "0.6.16",
@@ -171,7 +171,8 @@
       "0.3.21",
       "0.3.22",
       "0.3.23",
-      "0.3.24"
+      "0.3.24",
+      "0.3.25"
     ],
     "@rightkit/docx-editor": [
       "0.1.2",
@@ -301,7 +302,8 @@
       "0.3.2",
       "0.3.3",
       "0.4.0",
-      "0.4.1"
+      "0.4.1",
+      "0.4.2"
     ],
     "@rightkit/media-ui": [
       "0.1.0",
@@ -1268,7 +1270,7 @@
       "@rightkit/config": "0.1.1",
       "@rightkit/doc-render": "0.2.2",
       "@rightkit/document-core": "0.3.7",
-      "@rightkit/document-workspace": "0.3.25",
+      "@rightkit/document-workspace": "0.3.26",
       "@rightkit/docx-editor": "0.2.2",
       "@rightkit/git": "0.2.42",
       "@rightkit/hooks": "0.1.2",
@@ -1282,7 +1284,7 @@
       "@rightkit/lint": "0.2.3",
       "@rightkit/logs": "0.1.9",
       "@rightkit/mail-ui": "0.4.5",
-      "@rightkit/markdown-editor": "0.4.2",
+      "@rightkit/markdown-editor": "0.4.3",
       "@rightkit/media-gen-ui": "0.2.1",
       "@rightkit/media-ui": "0.3.13",
       "@rightkit/onboarding": "0.6.16",

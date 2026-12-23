@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.26
+
+- A form box beside a paragraph is named by the words above it, not by the paragraph.
+
 ## 0.3.25
 
 - A form field whose printed name runs over several lines is called by the whole name.
