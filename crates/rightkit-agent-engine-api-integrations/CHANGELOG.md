@@ -1,7 +1,8 @@
 # Changelog
 
-## 0.1.7
+## 0.2.0 (unpublished)
 
+- **Breaking:** requires `rightkit-agent-config` 0.2 and `rightkit-agent-plugins` 0.2. The names a host sets are read from that copy; a host that sets them on `rightkit-agent-config` 0.1 gets the defaults.
 - The marketplace file is never taken from the current directory or a relative path (rightkit#1517): new `configured_plugin_marketplace_path` returns `None` without a configured location, and `default_plugin_marketplace_path` then returns an empty path.
 - Requires `rightkit-agent-config` 0.2.0.
 

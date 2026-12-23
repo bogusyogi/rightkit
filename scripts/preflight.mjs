@@ -36,6 +36,8 @@
 //                         ci/class-a-coverage.json naming its Class A coverage, its residual and, for an expensive one, the probe first
 //   consumer-copies  G38  every byte copy rightkit-sync.mjs syncConsumerCopies keeps under packages/build-control-policy/src equals its
 //                         source in packages/release (three were about 1,000 lines stale, rightkit#2122)
+//   breaking-version G39  scripts/ci/breaking-version.mjs: a changelog section newer than the published version that says Breaking needs a
+//                         version a caret requirement on the published one does not take (0.y.z: a new y; x.y.z: a new x)
 //   tmpdir-realpath  G26  a test that passes its temp directory to realpath and also compares the unresolved directory: macOS answers
 //                         /private/var/... for /var/... (outdated-command.test.mjs before #1187)
 //
@@ -79,6 +81,7 @@ import { frozenManifestProblems, packageIdentity } from "./ci/published-manifest
 import { releaseSwitchReadProblems } from "./ci/release-switch-reads.mjs";
 import { buildScriptScopeProblems } from "./ci/build-script-scope.mjs";
 import { classACoverageProblems } from "./ci/class-a-coverage.mjs";
+import { breakingVersionProblems } from "./ci/breaking-version.mjs";
 import { parseYaml } from "./ci/workflow-yaml.mjs";
 import { PUBLISH_ROUTE_CHECKS } from "./ci/publish-preflight.mjs";
 import { syncConsumerCopies } from "../packages/release/rightkit-sync.mjs";
@@ -832,6 +835,19 @@ function classACoverage({ root, files }) {
   return classACoverageProblems({ scansText: readText(root, "packages/release/deterministic-scans.mjs") ?? "", coverage: readJson(root, "ci/class-a-coverage.json") ?? {}, ruleIds: RULES.map((rule) => rule.id) });
 }
 
+// G39: a changelog that says Breaking under a number that says compatible (scripts/ci/breaking-version.mjs). The registry record is the
+// last published version; the tree's version and changelog are this commit's.
+function breakingVersion({ root }) {
+  const feed = readJson(root, "packages/release/rightkit-versions.json");
+  if (!feed) return [];
+  const unit = (name, version, dir) => ({ name, version, file: `${dir}/CHANGELOG.md`, changelog: readText(root, `${dir}/CHANGELOG.md`) });
+  const units = [
+    ...[...workspaceCrates(root)].map(([name, crate]) => unit(name, crate.version, crate.dir)),
+    ...[...workspacePackages(root)].map(([name, pkg]) => unit(name, pkg.manifest.version, pkg.dir)),
+  ];
+  return breakingVersionProblems({ units, published: { ...feed.registry?.cargo, ...feed.registry?.npm } });
+}
+
 const appRule = (id) => APP_RULES.find((rule) => rule.id === id) ?? (() => { throw new Error(`packages/release/app-check.mjs has no rule ${id}`); })();
 const APP_RULES_FIRST = ["eol-policy", "file-url", "retired-alias"];
 
@@ -941,6 +957,7 @@ export const RULES = Object.freeze([
   { id: "class-a-coverage", gap: "G36", run: classACoverage },
   { id: "publish-route-contract", gap: "G37", run: (o) => publishRouteContract(o) },
   { id: "consumer-copies", gap: "G38", run: (o) => consumerCopies(o) },
+  { id: "breaking-version", gap: "G39", run: breakingVersion },
   appRule("retired-alias"),
   // G13-G22, the app defects, in app-check's order.
   ...APP_RULES.filter((rule) => !APP_RULES_FIRST.includes(rule.id)),
