@@ -137,3 +137,29 @@ pub fn scan_summary(
         "growth": growth,
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const WORDS: SummaryWords<'_> = SummaryWords {
+        never_scanned: "never",
+        note: "note",
+        no_growth: "none",
+    };
+
+    #[test]
+    fn the_largest_folders_leave_out_files_and_the_summary_row() {
+        let saved = json!({"rows": [
+            {"name": "a", "is_dir": true, "bytes": 1},
+            {"name": "f", "is_dir": false, "bytes": 9},
+            {"name": "rest", "is_dir": true, "summary": true, "bytes": 7},
+            {"name": "b", "is_dir": true, "bytes": 2},
+        ]});
+        let out = scan_summary(&json!({}), &saved, None, 5, &WORDS, |_| String::new());
+        assert_eq!(out["largest_folders"][0]["name"], "b");
+        assert_eq!(out["largest_folders"][1]["name"], "a");
+        assert_eq!(out["smaller_files_bytes"], 7);
+        assert_eq!(out["growth"]["reason"], "none");
+    }
+}

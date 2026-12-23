@@ -68,10 +68,13 @@ public protocol SkillCatalogSource: Sendable {
 public struct LocalSkillCatalogSource: SkillCatalogSource {
     public let roots: [String]
     public let bundledRoot: String?
+    private let runtime: LocalRuntimeBridge
     public init(
+        runtime: LocalRuntimeBridge,
         roots: [String] = [],
         bundledRoot: String? = nil
     ) {
+        self.runtime = runtime
         self.roots = roots
         self.bundledRoot = bundledRoot
     }
@@ -80,7 +83,7 @@ public struct LocalSkillCatalogSource: SkillCatalogSource {
         if let bundledRoot {
             catalogRoots.append(.init(scope: "bundled", path: bundledRoot))
         }
-        let entries = try await LocalRuntimeBridge.shared.listSkillsCatalog(roots: catalogRoots)
+        let entries = try await runtime.listSkillsCatalog(roots: catalogRoots)
         return try JSONDecoder().decode([SkillCatalogEntry].self,
             from: JSONSerialization.data(withJSONObject: entries))
     }

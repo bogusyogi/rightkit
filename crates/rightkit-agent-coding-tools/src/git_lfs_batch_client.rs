@@ -411,3 +411,46 @@ pub async fn fetch_objects(
     }
     Ok(fetched)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const VALID_OID: &str = "deadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeef";
+
+    #[test]
+    fn batch_endpoint_rejects_non_https() {
+        assert!(batch_endpoint("git@github.com:org/repo.git").is_err());
+    }
+
+    #[test]
+    fn batch_endpoint_appends_git_and_batch_path() {
+        let url = batch_endpoint("https://example.com/org/repo").unwrap();
+        assert_eq!(
+            url.as_str(),
+            "https://example.com/org/repo.git/info/lfs/objects/batch"
+        );
+    }
+
+    #[test]
+    fn batch_endpoint_preserves_existing_dot_git() {
+        let url = batch_endpoint("https://example.com/org/repo.git").unwrap();
+        assert_eq!(
+            url.as_str(),
+            "https://example.com/org/repo.git/info/lfs/objects/batch"
+        );
+    }
+
+    #[test]
+    fn github_bearer_only_attaches_to_github_hosts() {
+        assert!(github_bearer("https://github.com/org/repo.git", Some("t")).is_some());
+        assert!(github_bearer("https://example.com/org/repo.git", Some("t")).is_none());
+    }
+
+    #[test]
+    fn rejects_malformed_oid_shape() {
+        assert!(!is_valid_sha256_oid("short"));
+        assert!(!is_valid_sha256_oid(&"g".repeat(64)));
+        assert!(is_valid_sha256_oid(VALID_OID));
+    }
+}
