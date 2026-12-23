@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Add to `stepplugin`: `HostedLink`, a `Link` whose other end is the test itself, for a journey that calls the shared steps without a runner.
+- Add to `owner`: `UIDom` (the `ui_dom` step, in the webview or a native window), `Pick` and `PickOf`, `CSSOf`, `NativeHits` and `NativeTarget`, over a `PageReader` such as `*OwnerApp`.
 - Add `installed`: checks of an installed app's engine from outside: signature and quarantine, a staged copy, the delivery receipt, the engine's requests over its pipes, snapshots of folders, and a stop that proves nothing is left running. It replaces `@rightkit/qa`'s `installed-harness` and `process-tree`.
 - Add to `proc`: `OwnedCommand.Start` for a program that is no test, `Child.EndSignal`, and `ProcessEntry.Created`.
 - Fix `proc` on macOS: `TerminateTree` no longer fails for a child that already left and was not collected.

@@ -13580,7 +13580,6 @@ dependencies = [
  "rightkit-control",
  "rightkit-credentials",
  "rightkit-daemon",
- "rightkit-env",
  "rightkit-ffmpeg",
  "rightkit-fs",
  "rightkit-roots",
