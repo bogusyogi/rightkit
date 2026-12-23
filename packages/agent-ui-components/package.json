@@ -116,6 +116,18 @@
       "types": "./dist/components/bots/useBotsPane.d.ts",
       "import": "./dist/components/bots/useBotsPane.js"
     },
+    "./components/panels/useSearchPanel": {
+      "types": "./dist/components/panels/useSearchPanel.d.ts",
+      "import": "./dist/components/panels/useSearchPanel.js"
+    },
+    "./components/attention/useAttentionPanel": {
+      "types": "./dist/components/attention/useAttentionPanel.d.ts",
+      "import": "./dist/components/attention/useAttentionPanel.js"
+    },
+    "./components/useSkillsPicker": {
+      "types": "./dist/components/useSkillsPicker.d.ts",
+      "import": "./dist/components/useSkillsPicker.js"
+    },
     "./package.json": "./package.json"
   },
   "files": [

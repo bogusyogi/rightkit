@@ -2,6 +2,7 @@
 
 ## 0.1.3
 
+- New: `useSearchPanel`, `useAttentionPanel` and `useSkillsPicker`, which the panels of the same names now use.
 - New: `useBrowserPane` and `useBotsPane` (pane behaviour; failure and confirmation wording passed in).
 - New: `useReviewPane` (review pane behaviour; author and revision-request wording passed in) and `filesPanelModel` (live tree, filtering and row windowing hooks), which `FilesPanel` now uses.
 - New entry points: `components/app/composerBarHelpers`, `components/app/composerIsland/format`, `hooks/app/useAppAdminActions`, `hooks/app/useAppEffects`, `hooks/useComposerCompletions`.

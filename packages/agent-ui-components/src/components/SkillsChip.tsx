@@ -1,5 +1,4 @@
 import { Popover } from "@rightkit/react-shell/react";
-import { useEffect, useMemo, useRef, useState } from "react";
 import Icon from "@rightkit/agent-ui-core/components/Icon";
 import type { SkillItem } from "@rightkit/agent-ui-core/lib/types";
 import { skillScopeLabel, skillStatusLabel } from "./app/composerBarHelpers.js";
@@ -9,24 +8,14 @@ import { skillScopeLabel, skillStatusLabel } from "./app/composerBarHelpers.js";
 // user search, keyboard-navigate, refresh, insert a @skill mention, or jump
 // straight to Settings > Skills. Matches the Composer popover primitives in
 // index.css (cr-popover, cr-popover-row) so visual rules stay consistent.
+import { useSkillsPicker } from "./useSkillsPicker.js";
+
 export interface SkillsChipProps {
   skills: SkillItem[];
   onInsert: (skill: SkillItem) => void;
   onRefresh: () => void;
   onOpenManage: () => void;
   disabled?: boolean;
-}
-
-function filterSkills(skills: SkillItem[], query: string): SkillItem[] {
-  const trimmed = query.trim().toLowerCase();
-  if (!trimmed) return skills;
-  return skills.filter((skill) => {
-    const haystack = [skill.name, skill.slug, skill.description, skill.trigger, skill.category]
-      .filter(Boolean)
-      .join(" ")
-      .toLowerCase();
-    return haystack.includes(trimmed);
-  });
 }
 
 export default function SkillsChip({
@@ -36,58 +25,21 @@ export default function SkillsChip({
   onOpenManage,
   disabled,
 }: SkillsChipProps) {
-  const [open, setOpen] = useState(false);
-  const [query, setQuery] = useState("");
-  const [activeIndex, setActiveIndex] = useState(0);
-  const chipButtonRef = useRef<HTMLButtonElement | null>(null);
-  const searchRef = useRef<HTMLInputElement | null>(null);
-
-  const filtered = useMemo(() => filterSkills(skills, query), [skills, query]);
-  const totalCount = skills.length;
-
-  // biome-ignore lint/correctness/useExhaustiveDependencies: reset keyboard selection when the popover or query changes.
-  useEffect(() => {
-    setActiveIndex(0);
-  }, [query, open]);
-
-  useEffect(() => {
-    if (!open) return;
-    searchRef.current?.focus();
-  }, [open]);
-
-  function handleChipClick() {
-    setOpen((value) => !value);
-    setQuery("");
-  }
-
-  function handleKeyDownOnList(event: React.KeyboardEvent<HTMLDivElement>) {
-    if (filtered.length === 0) return;
-    if (event.key === "ArrowDown") {
-      event.preventDefault();
-      setActiveIndex((index) => (index + 1) % filtered.length);
-    } else if (event.key === "ArrowUp") {
-      event.preventDefault();
-      setActiveIndex((index) => (index - 1 + filtered.length) % filtered.length);
-    } else if (event.key === "Enter") {
-      event.preventDefault();
-      const next = filtered[activeIndex];
-      if (next) {
-        onInsert(next);
-        setOpen(false);
-      }
-    } else if (event.key === "Home") {
-      event.preventDefault();
-      setActiveIndex(0);
-    } else if (event.key === "End") {
-      event.preventDefault();
-      setActiveIndex(filtered.length - 1);
-    }
-  }
-
-  function handleInsert(skill: SkillItem) {
-    onInsert(skill);
-    setOpen(false);
-  }
+  const {
+    open,
+    setOpen,
+    query,
+    setQuery,
+    activeIndex,
+    setActiveIndex,
+    chipButtonRef,
+    searchRef,
+    filtered,
+    totalCount,
+    handleChipClick,
+    handleKeyDownOnList,
+    handleInsert,
+  } = useSkillsPicker({ skills, onInsert });
 
   return (
     <div className="relative" data-testid="skills-chip">
