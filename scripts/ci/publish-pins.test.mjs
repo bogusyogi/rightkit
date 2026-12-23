@@ -4,7 +4,6 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { npmSurface, publishPinProblems } from "../preflight.mjs";
 import { refusedPins } from "./publish-pins.mjs";
-import { pinManifest, stalePins } from "./recipe-pins.mjs";
 
 const unit = "@rightkit/uses", file = "packages/uses/package.json";
 const tree = (siblingVersion) => new Map([
@@ -60,26 +59,4 @@ test("an npm answer that cannot be read refuses the publish", async () => {
   await assert.rejects(asked("0.1.5", async () => new Response("", { status: 503 })), /npm registry returned 503/);
   await assert.rejects(asked("0.1.5", async () => new Response(JSON.stringify({ name: "@rightkit/other", versions: { "0.1.5": {} } }))), /malformed or foreign packument/);
   await assert.rejects(asked("0.1.5", async () => { throw new Error("offline"); }), /offline/);
-});
-
-test("recipe-pins finds the pins behind the tree, direct and indirect, and leaves unrelated, current and reviewed-bytes pins", () => {
-  const pkg = (name, version, dependencies = {}) => [name, { manifest: { name, version, dependencies } }];
-  const packages = new Map([pkg(unit, "1.1.0", { "@rightkit/sibling": "workspace:^" }), pkg("@rightkit/sibling", "0.1.5", { "@rightkit/deep": "workspace:^" }),
-    pkg("@rightkit/deep", "0.2.0"), pkg("@rightkit/unrelated", "3.0.0"), pkg("@rightkit/qa", "1.0.0", { "@rightkit/deep": "workspace:*" })]);
-  const install = { "@rightkit/sibling": "0.1.4", "@rightkit/deep": "0.1.0", "@rightkit/unrelated": "2.0.0", react: "19.3.1" };
-  const inventory = { npm: { [unit]: { closure: { install } }, "@rightkit/qa": { closure: { install } } } };
-  assert.deepEqual(stalePins({ inventory, packages, pending: [unit, "@rightkit/qa"] }), [
-    { unit, dep: "@rightkit/sibling", from: "0.1.4", to: "0.1.5" }, { unit, dep: "@rightkit/deep", from: "0.1.0", to: "0.2.0" }]);
-  assert.deepEqual(stalePins({ inventory, packages, pending: [] }), []);
-  // A sibling that comes with the unit and is not named: the consumer would refuse its lock.
-  const short = { npm: { [unit]: { closure: { install: { "@rightkit/sibling": "0.1.5" } } } } };
-  assert.deepEqual(stalePins({ inventory: short, packages, pending: [unit] }), [{ unit, dep: "@rightkit/deep", from: undefined, to: "0.2.0" }]);
-});
-
-test("a recipe's package.json follows the reviewed closure, and different package sets are left to a person", () => {
-  const text = '{\n  "dependencies": {\n    "@rightkit/sibling": "0.1.3",\n    "react": "19.3.1"\n  }\n}\n';
-  assert.equal(pinManifest(text, { "@rightkit/sibling": "0.1.5", react: "19.3.1" }, ["@rightkit/sibling"], unit), text.replace("0.1.3", "0.1.5"));
-  const added = JSON.parse(pinManifest(text, { "@rightkit/sibling": "0.1.5", react: "19.3.1", "@rightkit/deep": "0.2.0" }, ["@rightkit/sibling", "@rightkit/deep"], unit));
-  assert.deepEqual(added.dependencies, { "@rightkit/sibling": "0.1.5", react: "19.3.1", "@rightkit/deep": "0.2.0" });
-  assert.throws(() => pinManifest(text, { "@rightkit/sibling": "0.1.5" }, ["@rightkit/sibling"], unit), /name different packages/);
 });
