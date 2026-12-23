@@ -72,7 +72,7 @@ fn read_impl(service: &str) -> Option<String> {
 
 /// Credential Manager blobs are UTF-16LE when written by `cmdkey`/most tools, UTF-8
 /// when written by some libraries.
-#[cfg(any(windows, test))]
+#[cfg(windows)]
 fn decode_blob(bytes: &[u8]) -> Option<String> {
     if bytes.is_empty() {
         return None;
@@ -96,8 +96,10 @@ fn read_impl(_service: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(windows)]
     use super::decode_blob;
 
+    #[cfg(windows)]
     #[test]
     fn decodes_utf16_and_utf8_blobs() {
         let utf16: Vec<u8> = "nvapi-x"
