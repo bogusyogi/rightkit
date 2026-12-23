@@ -59,34 +59,34 @@ export type WorkflowEffect = {
 export type WorkflowList<T> = { items: T[]; nextCursor?: string | number | null };
 
 export function listWorkflows(config: DaemonConfig) {
-  return requestDaemon<WorkflowList<WorkflowDefinition>>(config, "/v1/workflows", {
+  return requestDaemon<WorkflowList<WorkflowDefinition>>(config, "/workflows", {
     method: "GET",
   });
 }
 export function listWorkflowRuns(config: DaemonConfig) {
-  return requestDaemon<WorkflowList<WorkflowRun>>(config, "/v1/runs", { method: "GET" });
+  return requestDaemon<WorkflowList<WorkflowRun>>(config, "/runs", { method: "GET" });
 }
 export function listWorkflowVersions(config: DaemonConfig, workflowId: string) {
-  return requestDaemon<WorkflowVersion[]>(config, "/v1/workflows/:id/versions", {
+  return requestDaemon<WorkflowVersion[]>(config, "/workflows/:id/versions", {
     method: "GET",
     pathParams: { id: workflowId },
   });
 }
 export function listWorkflowTriggers(config: DaemonConfig, workflowId: string) {
-  return requestDaemon<WorkflowList<WorkflowTrigger>>(config, "/v1/workflows/:id/triggers", {
+  return requestDaemon<WorkflowList<WorkflowTrigger>>(config, "/workflows/:id/triggers", {
     method: "GET",
     pathParams: { id: workflowId },
   });
 }
 export function startWorkflowRun(config: DaemonConfig, workflowId: string, versionId?: string) {
-  return requestDaemon<WorkflowRun>(config, "/v1/workflows/:id/runs", {
+  return requestDaemon<WorkflowRun>(config, "/workflows/:id/runs", {
     method: "POST",
     pathParams: { id: workflowId },
     body: versionId ? { version_id: versionId } : {},
   });
 }
 export function listWorkflowInbox(config: DaemonConfig) {
-  return requestDaemon<WorkflowList<WorkflowApproval>>(config, "/v1/workflow-inbox", {
+  return requestDaemon<WorkflowList<WorkflowApproval>>(config, "/workflow-inbox", {
     method: "GET",
   });
 }
@@ -95,7 +95,7 @@ export function decideWorkflowApproval(
   attentionId: string,
   decision: "approved" | "denied",
 ) {
-  return requestDaemon<WorkflowApproval>(config, "/v1/workflow-inbox/:id/decision", {
+  return requestDaemon<WorkflowApproval>(config, "/workflow-inbox/:id/decision", {
     method: "POST",
     pathParams: { id: attentionId },
     body: { decision },
@@ -106,7 +106,7 @@ export function controlWorkflowRun(
   runId: string,
   action: "cancel" | "pause" | "resume",
 ) {
-  return requestDaemon<WorkflowRun>(config, `/v1/runs/:id/${action}`, {
+  return requestDaemon<WorkflowRun>(config, `/runs/:id/${action}`, {
     method: "POST",
     pathParams: { id: runId },
   });

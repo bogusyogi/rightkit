@@ -85,11 +85,83 @@ export function publishedVersions(...feeds) {
  * package name (so a moved folder is still the same crate): { beforeDir, afterDir, before, after, files } with each revision's
  * Cargo.toml text and the crate-relative paths whose content differs. `published` is publishedVersions() over BOTH revisions' feeds,
  * so a push cannot unpublish a version by editing the feed. Refused:
- *  - contents: a packaged file changed while the version stayed at a published one;
+ *  - contents: a packaged file changed, in more than its test-only code (changedBeyondTests; `pair.read(side, rel)` gives the texts),
+ *    while the version stayed at a published one;
  *  - onto-published: the version moved onto a version already published (a second push undoing a bump);
  *  - lowered: the version went down.
  * Returns [{ kind, dir, crate, version, was, files }].
  */
+/** A file's text with its test-only code taken out (owner ruling, 2026-12-23: a change that is only test code needs no version).
+ * Rust: a block that begins with `#[cfg(test)]` and then `mod <name> {` at one indentation (any depth: private code inside a platform
+ * module), up to the first line that is exactly that indentation plus `}` (the code is rustfmt-ed, so that line closes the module; a
+ * raw string with such a line ends the block early and the rest counts as product), and the two lines `#[cfg(test)]` + `mod <name>;`
+ * at one indentation. Cargo.toml: the
+ * `[dev-dependencies]` table. Nothing else: a `#[cfg(test)]` fn, use or const is product code. A block with no closing line stays. */
+export function withoutTestCode(rel, text) {
+  const lines = String(text ?? "").split("\n");
+  const out = [];
+  if (rel === "Cargo.toml") {
+    let dev = false;
+    for (const line of lines) {
+      const head = SECTION.exec(line);
+      if (head) dev = head[1].trim() === "dev-dependencies";
+      if (!dev) out.push(line);
+    }
+    return out.join("\n");
+  }
+  if (!rel.endsWith(".rs")) return String(text ?? "");
+  for (let i = 0; i < lines.length; i++) {
+    // The one empty line rustfmt keeps before such an item goes with it.
+    const drop = (last) => { if (out.at(-1) === "") out.pop(); i = last; };
+    const attr = /^( *)#\[cfg\(test\)\]$/.exec(lines[i]);
+    const next = attr ? lines[i + 1] ?? "" : "";
+    if (attr && next.startsWith(attr[1]) && /^mod [A-Za-z_][A-Za-z0-9_]*;$/.test(next.slice(attr[1].length))) { drop(i + 1); continue; }
+    if (attr && next.startsWith(attr[1]) && /^mod [A-Za-z_][A-Za-z0-9_]* \{$/.test(next.slice(attr[1].length))) {
+      const end = lines.indexOf(`${attr[1]}}`, i + 2);
+      if (end !== -1) { drop(end); continue; }
+    }
+    out.push(lines[i]);
+  }
+  return out.join("\n");
+}
+/** The files that can declare the module file `rel` (crate-relative): `mod.rs` beside it, the crate roots in `src`, or the file named
+ * after its folder; with the module's name. null for a file that is no module file. */
+export function moduleParents(rel) {
+  const parts = rel.split("/");
+  const file = parts.pop();
+  if (!file.endsWith(".rs")) return null;
+  let name = file.slice(0, -3);
+  if (file === "mod.rs") { if (!parts.length) return null; name = parts.pop(); }
+  if (!parts.length) return null;
+  const dir = parts.join("/");
+  const parents = [`${dir}/mod.rs`, `${dir}.rs`];
+  if (dir === "src") parents.push("src/lib.rs", "src/main.rs");
+  return { name, parents: parents.filter((p) => p !== rel) };
+}
+/** Only a column-0 declaration excepts the module's own file: one inside an inline module names a file in another folder.
+ * Is `rel` the own file of a module declared in column 0 as `#[cfg(test)]` + `mod <name>;` at this revision? `read(rel)` gives a
+ * file's text there, undefined when absent. */
+export function isTestModuleFile(rel, read) {
+  const m = moduleParents(rel);
+  if (!m) return false;
+  return m.parents.some((parent) => {
+    const lines = String(read(parent) ?? "").split("\n");
+    return lines.some((line, i) => line === `mod ${m.name};` && lines[i - 1] === "#[cfg(test)]");
+  });
+}
+/** Does `rel` differ between the revisions once test-only code is taken out? `read(side, rel)` gives its text at "before" or "after",
+ * undefined when absent. A test module's own file counts as empty at a revision that declares it so. Without `read`, every listed
+ * file differs. */
+export function changedBeyondTests(rel, read) {
+  if (!read) return true;
+  const at = (side) => {
+    const text = read(side, rel);
+    if (text === undefined) return "";
+    if (isTestModuleFile(rel, (p) => read(side, p))) return "";
+    return withoutTestCode(rel, text);
+  };
+  return at("before") !== at("after");
+}
 export function frozenContentProblems({ pairs, beforeRoot = "", afterRoot = "", published }) {
   const out = [];
   const isPublished = (name, version) => published.get(name)?.has(version) ?? false;
@@ -105,7 +177,7 @@ export function frozenContentProblems({ pairs, beforeRoot = "", afterRoot = "", 
     if (!isPublished(now.name, now.version)) continue;
     // Both revisions' globs: a file the old package carried and the new one drops changes the package too.
     const globs = [packageGlobs(pair.before), packageGlobs(pair.after)];
-    const files = pair.files.filter((rel) => globs.some((g) => isPackaged(rel, g))).sort();
+    const files = pair.files.filter((rel) => globs.some((g) => isPackaged(rel, g)) && changedBeyondTests(rel, pair.read)).sort();
     if (files.length) out.push({ kind: "contents", dir, crate: now.name, version: now.version, was: was.version, files });
   }
   return out;

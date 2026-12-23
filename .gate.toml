@@ -69,7 +69,7 @@ reads = ["scripts", ".github/workflows", "packages/release", "packages/ci", "doc
 [[check]]
 id = "ci-script-contracts"
 kind = "node"
-cmd = "node --test scripts/ci/ci-plan-selection.test.mjs scripts/ci/select.test.mjs scripts/ci/rightkit-dispatch.test.mjs scripts/ci/merge-batch.test.mjs scripts/ci/publish-npm-owner-contract.test.mjs scripts/ci/publish-crate-owner-contract.test.mjs scripts/ci/workflow-job-limits.test.mjs"
+cmd = "node --test scripts/ci/published-contents.test.mjs scripts/ci/ci-plan-selection.test.mjs scripts/ci/select.test.mjs scripts/ci/rightkit-dispatch.test.mjs scripts/ci/merge-batch.test.mjs scripts/ci/publish-npm-owner-contract.test.mjs scripts/ci/publish-crate-owner-contract.test.mjs scripts/ci/workflow-job-limits.test.mjs"
 reads = ["scripts/ci", ".github/workflows", "packages/release/workflow-yaml.mjs"]
 
 [[check]]
@@ -276,7 +276,7 @@ dir = "qa/go"
 kind = "go"
 toolchain = "go1.27.5"
 build = ["go build ./..."]
-tests = ["go vet ./..."]
+tests = ["go vet ./...", "go test ./..."]
 
 [workspace.vault-extension-core]
 dir = "packages/vault-extension-core"

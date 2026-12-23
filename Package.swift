@@ -33,6 +33,7 @@ let package = Package(
         .library(name: "RightKitVaultProvider", targets: ["RightKitVaultProvider"]),
         .library(name: "RightKitVaultProviderFFI", targets: ["RightKitVaultProviderFFI"]),
         .library(name: "RightKitMeshLink", targets: ["RightKitMeshLink"]),
+        .library(name: "RightKitAgentMeshLink", targets: ["RightKitAgentMeshLink"]),
         .library(name: "RightKitOverlay", targets: ["RightKitOverlay"]),
         .library(name: "RightKitActionChannel", targets: ["RightKitActionChannel"]),
         .library(name: "RightKitMenuBarHelper", targets: ["RightKitMenuBarHelper"]),
@@ -151,6 +152,8 @@ let package = Package(
         // library, so this is a product of its own and no test target depends on it.
         .target(name: "CRightKitMeshFFI", path: "swift/RightKitSwift/Sources/CRightKitMeshFFI"),
         .target(name: "RightKitMeshLink", dependencies: ["CRightKitMeshFFI", "RightKitCredentials"], path: "swift/RightKitSwift/Sources/RightKitMeshLink", linkerSettings: [.linkedFramework("SystemConfiguration"), .linkedFramework("Security")]),
+        // RightKitAgentClient's link transport over the mesh. Links the mesh static library too, so its own product.
+        .target(name: "RightKitAgentMeshLink", dependencies: ["RightKitAgentClient", "RightKitMeshLink"], path: "swift/RightKitSwift/Sources/RightKitAgentMeshLink"),
         .testTarget(name: "RightKitVaultProviderTests", dependencies: ["RightKitVaultProvider"], path: "swift/RightKitSwift/Tests/RightKitVaultProviderTests", swiftSettings: [.swiftLanguageMode(.v5)]),
         .testTarget(name: "RightKitAppleCredentialsTests", dependencies: ["RightKitAppleCredentials"], path: "swift/RightKitSwift/Tests/RightKitAppleCredentialsTests"),
         .target(name: "RightKitOverlay", path: "swift/RightKitSwift/Sources/RightKitOverlay"),
@@ -227,7 +230,7 @@ let package = Package(
         .target(name: "RightKitToolHosts", path: "swift/RightKitSwift/Sources/RightKitToolHosts"),
         .target(name: "RightKitCloudProviders", dependencies: ["RightKitCredentials", "RightKitOAuth"], path: "swift/RightKitSwift/Sources/RightKitCloudProviders"),
         .target(name: "RightKitGitHub", dependencies: ["RightKitCredentials", "RightKitOAuth"], path: "swift/RightKitSwift/Sources/RightKitGitHub"),
-        .target(name: "RightKitAgentMobile", dependencies: ["RightKitAgentClient", "RightKitCloudProviders", "RightKitCredentials", "RightKitFS", "RightKitGitHub", "RightKitStore", "RightKitTranscriptContent"], path: "swift/RightKitSwift/Sources/RightKitAgentMobile"),
+        .target(name: "RightKitAgentMobile", dependencies: ["RightKitAgentClient", "RightKitAppleCredentials", "RightKitCloudProviders", "RightKitCredentials", "RightKitFS", "RightKitGitHub", "RightKitIntents", "RightKitLLM", "RightKitStore", "RightKitTranscriptContent"], path: "swift/RightKitSwift/Sources/RightKitAgentMobile"),
         // File Provider over one folder: identifiers, containment, listing and the extension base class (iOS).
         .target(name: "RightKitFileProvider", path: "swift/RightKitSwift/Sources/RightKitFileProvider"),
         .testTarget(name: "RightKitFileProviderTests", dependencies: ["RightKitFileProvider"], path: "swift/RightKitSwift/Tests/RightKitFileProviderTests"),

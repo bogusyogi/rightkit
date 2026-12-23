@@ -173,12 +173,16 @@ fn mask_at(canvas: &mut Canvas, mask: &Mask, (x, y): (f32, f32), ink: Rgb, alpha
     canvas.draw_mask(mask, left, top, ink, alpha.clamp(0.0, 1.0));
 }
 
+type DrawIcon<'a> = dyn FnMut(&mut Canvas, usize, (f32, f32), f32, f32) + 'a;
+type DrawMark<'a> = dyn FnMut(&mut Canvas, usize, (f32, f32), f32, (Rgb, f32)) + 'a;
+type DrawPin<'a> = dyn FnMut(&mut Canvas, (f32, f32), f32, f32) + 'a;
+
 pub fn draw(
     frame: &Frame,
     style: &Style,
-    icon: &mut dyn FnMut(&mut Canvas, usize, (f32, f32), f32, f32),
-    mark: &mut dyn FnMut(&mut Canvas, usize, (f32, f32), f32, (Rgb, f32)),
-    pin: &mut dyn FnMut(&mut Canvas, (f32, f32), f32, f32),
+    icon: &mut DrawIcon<'_>,
+    mark: &mut DrawMark<'_>,
+    pin: &mut DrawPin<'_>,
 ) -> Canvas {
     let Frame {
         geometry,

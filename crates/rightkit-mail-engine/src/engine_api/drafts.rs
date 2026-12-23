@@ -412,7 +412,11 @@ fn send(
             db::outbox_record_outcome(&id, "sent", || {
                 ctx.write(|c| {
                     db::outbox_update_status(c, &id, "sent", None)?;
-                    db::audit(c, "send", Some(aid), "message sent");
+                    // The message is out. The row must stay `sent` whatever happens to the record,
+                    // or the message could go out twice.
+                    if let Err(e) = db::audit(c, "send", Some(aid), "message sent") {
+                        crate::write_perf_diag(&format!("send audit_failed reason={e}"));
+                    }
                     Ok(())
                 })
             })
@@ -471,8 +475,7 @@ fn send(
                     } else {
                         "send failed"
                     },
-                );
-                Ok(())
+                )
             });
             if let Err(w) = audited {
                 crate::write_perf_diag(&format!("send audit_failed reason={w}"));

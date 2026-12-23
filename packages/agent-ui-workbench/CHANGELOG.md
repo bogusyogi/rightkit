@@ -1,7 +1,16 @@
 # Changelog
 
 ## 0.2.0 (unpublished)
+- `MarkdownArtifactView` takes an optional `look` object and `markdown` renderer; its default renderer now loads lazily.
+- `RecipeScheduleDialog` takes an optional `look` object; defaults are the same as before.
+- `ReferenceChip` uses `useReferenceChip`; it and `ReferenceChipStrip` take an optional `look` object; defaults are the same as before.
+- `WorkspaceFileViewer` takes an optional `look` object; defaults are the same as before.
+- `RuntimePane` takes the desktop app's view picker (lab views behind a toggle; Automations and Inbox are not offered) and optional `components` and `look` overrides; class defaults are the same as before.
+- `TastePanel`, `MetricsPanel` and the shared panel parts take an optional `look` (`PanelLook`); defaults are the same as before.
+- `SpecsRuntimePanel` and its `specs/` children take an optional `look` object (`specs/specsLook`); defaults are the same as before.
 
+- New `components/workbench/ClampedText` (long text clamped to three lines with a show more button), from the desktop app.
+- `MarkdownText` takes `look` and reads `C:\\` and `.\\` paths; new `LazyMarkdownText`. `RenderedMessageContent` takes `look`, loads Markdown lazily and splits fences with `transcriptParsing`.
 - **Breaking:** requires `@rightkit/agent-ui-core` 0.2; its types are in the public API.
 - Fixes: `useReviewRoom` returns `refresh`; plan steps separated by blank lines stay steps; diff counts keep changed lines starting `---`/`+++`; coverage totals no longer count partial rows as covered. Hosts name their own exploration tools with `setHostExploreTools`; the duplicate `recipeVerdictClass` in `runtimeUtils` is gone.
 - `WorkbenchContentProps` takes the desktop app's contract: `onApproveRemember`, `onOpenRunDetails`, `isWorking`, declined question answers, and a runtime-tab type parameter.
@@ -9,6 +18,8 @@
 - Add `components/workbench/useDriverLifecycleStrip`: what the driver strip says and does; the strip uses it and reads the host app name at render time.
 - `DispatchBadge`, `ReasoningBlock`, `ImageGallery`, `ReferenceLink` and `MessagesRuntimePanel` take optional `classNames`.
 - New entry points `components/runtime/recipeVerdictClass`, `components/runtime/MessagesRuntimePanel` and `components/workbench/references/ReferenceLink`.
+- `components/runtime/RuntimeStat` takes optional `containerClassName` and `labelClassName`; its defaults are the same as before.
+- `components/runtime/specs/SpecExecutionActions` takes an optional `actionClassName` for its action buttons; its default is the present class. New entry point for it.
 - The benchmark, team, plan, announcer and bubble components use their shared hooks.
 - Add `components/useBlindCompare` (moved from `@rightkit/agent-ui-components`); `ComparePanel` uses it.
 - Add `components/runtime/recipeRules`, schedule row state and delete confirmation, webhook delivery rows, spec coverage totals, submit rules and evidence state; the panels use them.
