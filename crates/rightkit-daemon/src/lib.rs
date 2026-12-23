@@ -88,6 +88,7 @@ pub mod stop;
 pub mod subscription;
 pub mod supervised_probe;
 pub mod supervisor;
+pub mod supervisor_record;
 mod takeover_watch;
 pub mod ticker;
 mod transport;
