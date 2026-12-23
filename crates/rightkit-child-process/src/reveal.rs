@@ -199,17 +199,14 @@ fn is_runnable(canonical: &Path) -> bool {
         .and_then(OsStr::to_str)
         .map(|ext| RUNNABLE_EXTENSIONS.contains(&ext.to_ascii_lowercase().as_str()))
         .unwrap_or(false);
-    if extension_runs {
-        return true;
-    }
     #[cfg(unix)]
-    if let Ok(meta) = std::fs::metadata(canonical) {
+    let mode_runs = std::fs::metadata(canonical).is_ok_and(|meta| {
         use std::os::unix::fs::PermissionsExt;
-        if meta.is_file() && meta.permissions().mode() & 0o111 != 0 {
-            return true;
-        }
-    }
-    false
+        meta.is_file() && meta.permissions().mode() & 0o111 != 0
+    });
+    #[cfg(not(unix))]
+    let mode_runs = false;
+    extension_runs || mode_runs
 }
 
 /// A macOS application or workflow bundle: a directory with the bundle extension and a
