@@ -1,8 +1,10 @@
+use crate::layout::{self, Edge};
 #[cfg(windows)]
 use windows::Win32::Foundation::RECT;
 
 pub const VISIBLE_INTERVAL_MS: u32 = 2_000;
 pub const HIDDEN_INTERVAL_MS: u32 = 10_000;
+pub const POSITION_MIDDLE: u16 = 500;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Bounds {
@@ -123,6 +125,156 @@ impl ReconcileGate {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Slot {
+    pub edge: Edge,
+    pub along: u16,
+    pub folded: bool,
+    pub dpi: u32,
+}
+
+impl Slot {
+    pub const DEFAULT: Self = Self {
+        edge: Edge::Top,
+        along: POSITION_MIDDLE,
+        folded: false,
+        dpi: 96,
+    };
+}
+
+pub fn notch_bounds(monitor: Bounds, slot: Slot) -> Bounds {
+    let (width, height) = layout::panel_size(slot.edge, slot.folded, slot.dpi);
+    let (left, top) = layout::origin_for(
+        slot.edge,
+        (monitor.left, monitor.top, monitor.right, monitor.bottom),
+        (width, height),
+        slot.along,
+    );
+    Bounds {
+        left,
+        top,
+        right: left + width,
+        bottom: top + height,
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Placed {
+    pub spec: MonitorSpec,
+    pub slot: Slot,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Placement {
+    Destroy(String),
+    Move(Placed),
+    Create(Placed),
+}
+
+pub fn plan_placements(existing: &[Placed], desired: &[Placed]) -> Vec<Placement> {
+    let existing_specs: Vec<MonitorSpec> = existing.iter().map(|p| p.spec.clone()).collect();
+    let desired_specs: Vec<MonitorSpec> = desired.iter().map(|p| p.spec.clone()).collect();
+    let slot_for = |id: &str| {
+        desired
+            .iter()
+            .find(|p| p.spec.id == id)
+            .map(|p| p.slot)
+            .unwrap_or(Slot::DEFAULT)
+    };
+    let mut plan: Vec<Placement> = plan_panels(&existing_specs, &desired_specs)
+        .into_iter()
+        .map(|action| match action {
+            PanelAction::Destroy(id) => Placement::Destroy(id),
+            PanelAction::Move(spec) => {
+                let slot = slot_for(&spec.id);
+                Placement::Move(Placed { spec, slot })
+            }
+            PanelAction::Create(spec) => {
+                let slot = slot_for(&spec.id);
+                Placement::Create(Placed { spec, slot })
+            }
+        })
+        .collect();
+    for old in existing {
+        let wanted = slot_for(&old.spec.id);
+        let present = desired.iter().any(|d| d.spec.id == old.spec.id);
+        let already = plan.iter().any(|p| match p {
+            Placement::Move(m) => m.spec.id == old.spec.id,
+            Placement::Destroy(id) => *id == old.spec.id,
+            Placement::Create(_) => false,
+        });
+        if present && !already && wanted != old.slot {
+            let spec = desired
+                .iter()
+                .find(|d| d.spec.id == old.spec.id)
+                .map(|d| d.spec.clone())
+                .unwrap_or_else(|| old.spec.clone());
+            plan.push(Placement::Move(Placed { spec, slot: wanted }));
+        }
+    }
+    plan
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Retry<T: Copy + PartialEq> {
+    applied: T,
+    failures: u32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RetryReport {
+    Applied,
+    Recovered(u32),
+    Failed,
+    StillFailing(u32),
+}
+
+impl<T: Copy + PartialEq> Retry<T> {
+    pub const fn new(applied: T) -> Self {
+        Self {
+            applied,
+            failures: 0,
+        }
+    }
+    pub fn applied(&self) -> T {
+        self.applied
+    }
+    pub fn needs(&self, desired: T) -> bool {
+        self.applied != desired
+    }
+    pub fn record(&mut self, desired: T, ok: bool) -> RetryReport {
+        if ok {
+            self.applied = desired;
+            let earlier = std::mem::take(&mut self.failures);
+            if earlier > 0 {
+                RetryReport::Recovered(earlier)
+            } else {
+                RetryReport::Applied
+            }
+        } else {
+            self.failures = self.failures.saturating_add(1);
+            if self.failures == 1 {
+                RetryReport::Failed
+            } else {
+                RetryReport::StillFailing(self.failures)
+            }
+        }
+    }
+}
+
+pub fn desired_hidden(settings_visible: bool, suppressed: bool) -> bool {
+    !settings_visible || suppressed
+}
+
+pub fn interval_ms(cadence_seconds: u32, total_panels: usize, hidden_panels: usize) -> u32 {
+    let base = sampling_interval_ms(total_panels, hidden_panels);
+    if base == HIDDEN_INTERVAL_MS {
+        HIDDEN_INTERVAL_MS
+    } else {
+        cadence_seconds * 1000
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -171,5 +323,39 @@ mod tests {
         assert!(gate.finish());
         assert!(!gate.finish());
         assert!(gate.request());
+    }
+
+    #[test]
+    fn interval_keeps_the_hidden_pace_over_the_cadence() {
+        assert_eq!(interval_ms(3, 1, 1), HIDDEN_INTERVAL_MS);
+        assert_eq!(interval_ms(3, 1, 0), 3_000);
+    }
+
+    #[test]
+    fn a_slot_change_alone_moves_the_panel() {
+        let old = Placed {
+            spec: spec("a", 1),
+            slot: Slot::DEFAULT,
+        };
+        let new = Placed {
+            spec: spec("a", 1),
+            slot: Slot {
+                folded: true,
+                ..Slot::DEFAULT
+            },
+        };
+        assert_eq!(
+            plan_placements(&[old], std::slice::from_ref(&new)),
+            vec![Placement::Move(new)]
+        );
+    }
+
+    #[test]
+    fn a_retry_reports_the_first_failure_and_the_recovery() {
+        let mut retry = Retry::new(true);
+        assert_eq!(retry.record(false, false), RetryReport::Failed);
+        assert_eq!(retry.record(false, false), RetryReport::StillFailing(2));
+        assert_eq!(retry.record(false, true), RetryReport::Recovered(2));
+        assert!(!retry.applied());
     }
 }

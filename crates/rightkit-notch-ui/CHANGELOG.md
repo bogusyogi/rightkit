@@ -5,6 +5,7 @@
 Additive.
 
 - Added `panels`: `Bounds` (converts to and from `RECT` on Windows), `MonitorSpec`, `PanelAction`, `plan_panels`, `sampling_interval_ms` with `VISIBLE_INTERVAL_MS` and `HIDDEN_INTERVAL_MS`, and `ReconcileGate`, for a host that keeps one panel per monitor.
+- `panels` also has `Slot`, `notch_bounds`, `Placed`, `Placement`, `plan_placements`, `Retry`, `RetryReport`, `desired_hidden` and `interval_ms` (the caller clamps the cadence).
 
 ## 0.2.6
 
