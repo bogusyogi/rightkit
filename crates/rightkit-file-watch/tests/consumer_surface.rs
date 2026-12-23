@@ -9,8 +9,7 @@
 use std::time::Duration;
 
 #[cfg(feature = "async")]
-#[allow(unused_imports)]
-use rightkit_file_watch::{
+pub use rightkit_file_watch::{
     DebouncedWatchReceiver, FileWatcher, FileWatcherSubscriber, WatchPath, WatchRegistration,
 };
 use rightkit_file_watch::{

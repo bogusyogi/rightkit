@@ -53,14 +53,12 @@ fn clip(id: &str, src: &str, index: usize, from: f64, to: f64) -> Action {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn audio(
     track: &str,
     id: &str,
     src: &str,
     start: f64,
-    from: f64,
-    to: f64,
+    [from, to]: [f64; 2],
     link: Option<&str>,
     under: UnderAudio,
 ) -> Action {
@@ -98,8 +96,7 @@ fn sample() -> (Timeline, BTreeMap<SourceId, PathBuf>) {
             "n1",
             "vo",
             3.0,
-            0.0,
-            2.0,
+            [0.0, 2.0],
             Some("c2"),
             UnderAudio::Mute,
         ),
@@ -108,8 +105,7 @@ fn sample() -> (Timeline, BTreeMap<SourceId, PathBuf>) {
             "m1",
             "music",
             0.0,
-            5.0,
-            12.0,
+            [5.0, 12.0],
             None,
             UnderAudio::Duck {
                 amount: MilliDb(12_000),

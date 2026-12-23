@@ -48,17 +48,13 @@ struct Fixture {
     archives: Vec<(String, Vec<u8>)>,
 }
 
-#[allow(clippy::too_many_arguments)]
 fn record(
     id: &str,
     library: &str,
-    os: &str,
-    arch: &str,
+    [os, arch]: [&str; 2],
     status: &str,
-    file: &str,
-    url: &str,
-    member: &[u8],
-    archive: &[u8],
+    [file, url]: [&str; 2],
+    [member, archive]: [&[u8]; 2],
     license: &str,
 ) -> serde_json::Value {
     json!({
@@ -95,37 +91,31 @@ fn fixture(onnx_status: &str) -> Fixture {
         record(
             "onnxruntime-fixture-windows-x64-directml",
             "onnxruntime",
-            "windows",
-            "x86_64",
+            ["windows", "x86_64"],
             onnx_status,
-            "onnxruntime.dll",
-            "https://example.test/ort-directml.nupkg",
-            win_onnx,
-            &win_onnx_zip,
+            ["onnxruntime.dll", "https://example.test/ort-directml.nupkg"],
+            [win_onnx, &win_onnx_zip],
             "MIT",
         ),
         record(
             "directml-fixture-windows-x64",
             "directml",
-            "windows",
-            "x86_64",
+            ["windows", "x86_64"],
             "pinned",
-            "DirectML.dll",
-            "https://example.test/directml.nupkg",
-            win_dml,
-            &win_dml_zip,
+            ["DirectML.dll", "https://example.test/directml.nupkg"],
+            [win_dml, &win_dml_zip],
             "LicenseRef-Microsoft-DirectML",
         ),
         record(
             "onnxruntime-fixture-macos-arm64",
             "onnxruntime",
-            "macos",
-            "aarch64",
+            ["macos", "aarch64"],
             "approved",
-            "libonnxruntime.1.24.4.dylib",
-            "https://example.test/onnxruntime-osx-arm64-1.24.4.tgz",
-            mac_lib,
-            &mac_tgz,
+            [
+                "libonnxruntime.1.24.4.dylib",
+                "https://example.test/onnxruntime-osx-arm64-1.24.4.tgz",
+            ],
+            [mac_lib, &mac_tgz],
             "MIT",
         ),
     ];
@@ -301,13 +291,13 @@ fn universal_zip_fixture(extra_thin_row: bool) -> Fixture {
     let mut libraries = vec![record(
         "onnxruntime-fixture-macos-universal2",
         "onnxruntime",
-        "macos",
-        "universal",
+        ["macos", "universal"],
         "approved",
-        "libonnxruntime.dylib",
-        "https://example.test/onnxruntime-osx-universal2-1.30.0.zip",
-        lib,
-        &zip,
+        [
+            "libonnxruntime.dylib",
+            "https://example.test/onnxruntime-osx-universal2-1.30.0.zip",
+        ],
+        [lib, &zip],
         "MIT",
     )];
     let mut archives = vec![("onnxruntime-osx-universal2-1.30.0.zip".to_owned(), zip)];
@@ -320,13 +310,13 @@ fn universal_zip_fixture(extra_thin_row: bool) -> Fixture {
         libraries.push(record(
             "onnxruntime-fixture-macos-arm64",
             "onnxruntime",
-            "macos",
-            "aarch64",
+            ["macos", "aarch64"],
             "approved",
-            "libonnxruntime.dylib",
-            "https://example.test/onnxruntime-osx-arm64-1.30.0.tgz",
-            thin,
-            &tgz,
+            [
+                "libonnxruntime.dylib",
+                "https://example.test/onnxruntime-osx-arm64-1.30.0.tgz",
+            ],
+            [thin, &tgz],
             "MIT",
         ));
         archives.push(("onnxruntime-osx-arm64-1.30.0.tgz".to_owned(), tgz));
