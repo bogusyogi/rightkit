@@ -49,12 +49,12 @@ fn paired() -> Keys {
 
 /// Replies with queued results and records (method, key, params).
 struct Fake {
-    replies: RefCell<Vec<Result<Value, ServiceError>>>,
+    replies: RefCell<Vec<Result<Value, Box<ServiceError>>>>,
     seen: RefCell<Vec<(String, String, Value)>>,
-    probe: Result<(), ServiceError>,
+    probe: Result<(), Box<ServiceError>>,
 }
 impl Fake {
-    fn with(replies: Vec<Result<Value, ServiceError>>) -> Self {
+    fn with(replies: Vec<Result<Value, Box<ServiceError>>>) -> Self {
         Fake {
             replies: RefCell::new(replies),
             seen: RefCell::new(Vec::new()),
@@ -63,10 +63,10 @@ impl Fake {
     }
 }
 impl Link for Fake {
-    fn probe(&self) -> Result<(), ServiceError> {
+    fn probe(&self) -> Result<(), Box<ServiceError>> {
         self.probe.clone()
     }
-    fn call(&self, method: &str, key: &str, params: Value) -> Result<Value, ServiceError> {
+    fn call(&self, method: &str, key: &str, params: Value) -> Result<Value, Box<ServiceError>> {
         self.seen
             .borrow_mut()
             .push((method.into(), key.into(), params));
@@ -187,10 +187,10 @@ fn gate_refusals_and_transport_failures_map_to_codes() {
         assert_eq!(e.exit_code(), 1);
         assert_clean(&e.to_json());
     }
-    let link = Fake::with(vec![Err(ServiceError::retryable(
+    let link = Fake::with(vec![Err(Box::new(ServiceError::retryable(
         "service_unavailable",
         "no service.json",
-    ))]);
+    )))]);
     let e = execute(&Command::Accounts, false, &paired(), &link, PRODUCT).unwrap_err();
     assert_eq!(e.code, "app_not_running");
 }
@@ -265,7 +265,10 @@ fn doctor_ready_when_paired_and_app_reachable_and_names_app_down() {
     assert_eq!(ok["dry_run"], true);
     assert_clean(&ok);
     let mut down = Fake::with(vec![]);
-    down.probe = Err(ServiceError::retryable("service_unavailable", "x"));
+    down.probe = Err(Box::new(ServiceError::retryable(
+        "service_unavailable",
+        "x",
+    )));
     let r = doctor::report(&config(), &paired(), &down, false);
     assert!(!doctor::is_ready(&r));
     let app = r["readiness"]["checks"]
