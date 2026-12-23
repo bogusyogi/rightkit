@@ -378,15 +378,13 @@ fn rpc_timeout() -> Duration {
 }
 
 /// Requests that legitimately run for minutes and answer from their own engine
-/// thread. The two listings are bounded by the engine itself (yt-dlp 120s; the
-/// signed-in browser 180s to start and 60s to list) and queue jobs when they
-/// end: at the RPC timeout the user would see a failure and the engine would be
+/// thread. The engine gives a playlist listing 120s and queues its jobs when it
+/// ends: at the RPC timeout the user would see a failure and the engine would be
 /// killed, with those jobs queued all the same.
 fn runs_long(request: &EngineRequest) -> bool {
     matches!(
         request,
         EngineRequest::SubmitPlaylist { .. }
-            | EngineRequest::SubmitProfileImages { .. }
             | EngineRequest::PreparePlayback { .. }
             | EngineRequest::ModelStoreEnsure { .. }
             | EngineRequest::ModelStoreStatus { deep: true }
@@ -401,13 +399,12 @@ mod tests {
     fn a_listing_that_queues_jobs_is_not_cut_off_at_the_rpc_timeout() {
         let url = "https://www.youtube.com/playlist?list=PL1".to_string();
         assert!(runs_long(&EngineRequest::SubmitPlaylist {
-            url: url.clone(),
+            url,
             limit: None,
             media: None,
         }));
-        assert!(runs_long(&EngineRequest::SubmitProfileImages {
-            url,
-            limit: None
+        assert!(runs_long(&EngineRequest::ModelStoreEnsure {
+            model_id: None
         }));
         assert!(runs_long(&EngineRequest::ModelStoreStatus { deep: true }));
         // A quick request keeps the bound that finds a wedged engine.
