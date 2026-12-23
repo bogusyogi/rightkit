@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- RightKitFS, moved from CodeRight's iOS app: `LocalWorkspace`, `LocalWorkspaceStore` (the host passes the preference key, the unavailable-root placeholder and the root resolver) and `LocalWorkspaceTrustStore`. Written, not compiled. Additive.
 - RightKitToolHosts, moved from CodeRight's iOS app: `WebKitRenderBridge` (headless page render with private-host refusal; iOS). Written, not compiled. Additive.
 - New target and product `RightKitAgentMobile`, moved from CodeRight's iOS app: `LocalGitService`, its models and `LocalGitHunks`. The host passes a `LocalGitEngine` (its C execute and free functions) and the runtime paths hidden from status while untracked. Written, not compiled. Additive.
 - New target and product `RightKitGitHub`, moved from CodeRight's iOS app: `GitHubAccountStore` (the host passes the preference prefix, secret store and OAuth client id), device-code sign-in, `GitHubPRAPI` and the response models. Written, not compiled. Additive.
