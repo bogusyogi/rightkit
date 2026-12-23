@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.2.6
+- Additive, from Prana. `cli::cleanup`, the `plan`, `apply`, `restore` and `cleanup-history` commands over an app's engine (`CleanupCli`), and `cli::volumes`, the mounted-drive rows of a `volumes` command. The app passes its command name, help text, engine calls and printing. New dependency on Unix: `rightkit-child-process`.
 
 - #1530: cleanup rules take three optional fields. `deep_recency` requires the whole item to have been quiet for `quiet_days`; `cache_reset` findings are listed and never preselected (a `safe` rule reports them as `review`); `needs_admin` findings are listed, never eligible and refused by `apply`. `CleanupRule` gains these public fields, so code that builds it literally adds them. No bundled rule uses them yet. Not compiled.
 

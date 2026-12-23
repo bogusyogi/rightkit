@@ -28,6 +28,9 @@ serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1" }
 sysinfo = { version = "0.40" }
 
+[target.'cfg(unix)'.dependencies]
+rightkit-child-process = { version = "0.5.7", path = "../rightkit-child-process" }
+
 [target.'cfg(target_os = "macos")'.dependencies]
 rightkit-fsindex = { version = "0.6.0", default-features = false, path = "../rightkit-fsindex" }
 

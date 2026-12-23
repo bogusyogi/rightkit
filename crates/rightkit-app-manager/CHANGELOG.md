@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.2.6
+- Additive, from Prana. `cli::process`, the `quit` and `force-quit` commands (`ProcessCli`), and on Unix `cli::uninstall`, the `uninstall-plan` and `uninstall-apply` commands (`UninstallCli`). The app passes its command and product names, help text and printing. Needs `rightkit-disk-cleanup` 0.2.6.
+
 ## 0.2.5
 
 - Logic moved from Pulse into this crate (bogusyogi/pulse#643): see the module docs for what each new module holds.
