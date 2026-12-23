@@ -2,6 +2,7 @@
 
 ## 0.1.5
 
+- The agent-ui packages now run the shared accessibility, target-size and motion checks (`scripts/check-agent-ui.mjs`), including the `PaneErrorBoundary` alert rules.
 - `lib/bootProbation` and `lib/logs` are exported under their own subpaths.
 - New `lib/runRoles` (run steps, phases and verdict; all wording through `RunWording`) and `lib/sessionGroups` (sessions by folder, forks nested under their parent).
 - Each `lib/types/*` module is exported under its own subpath.
