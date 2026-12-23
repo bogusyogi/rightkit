@@ -81,14 +81,9 @@ pub async fn model_store_status(
     let supervisor = queue.supervisor();
     let deep = deep.unwrap_or(false);
     tauri::async_runtime::spawn_blocking(move || {
-        let request = EngineRequest::ModelStoreStatus { deep };
-        // A full-hash verify can outlast the ordinary RPC deadline.
-        let result = if deep {
-            supervisor.call_long::<ModelStoreStatusDto>(request)
-        } else {
-            supervisor.call::<ModelStoreStatusDto>(request)
-        };
-        result.map_err(|error| error.message)
+        supervisor
+            .call::<ModelStoreStatusDto>(EngineRequest::ModelStoreStatus { deep })
+            .map_err(|error| error.message)
     })
     .await
     .map_err(|e| format!("model status task failed: {e}"))?
@@ -114,7 +109,7 @@ pub async fn model_store_ensure(
     tauri::async_runtime::spawn_blocking(move || -> Result<ModelStoreStatusDto, String> {
         let _in_flight = InFlightGuard::begin(ids);
         supervisor
-            .call_long::<ModelStoreStatusDto>(EngineRequest::ModelStoreEnsure { model_id })
+            .call::<ModelStoreStatusDto>(EngineRequest::ModelStoreEnsure { model_id })
             .map_err(|error| error.message)
     })
     .await
