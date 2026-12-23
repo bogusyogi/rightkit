@@ -2606,7 +2606,11 @@ fn search(
         } else if rank_mode {
             json!(rank_cursor(&generation.generation_id, &normalized, resume))
         } else {
-            json!(search_cursor(&generation.generation_id, &normalized, resume))
+            json!(search_cursor(
+                &generation.generation_id,
+                &normalized,
+                resume
+            ))
         };
         if left == 0 && serde_json::to_vec(&result).map_or(true, |bytes| bytes.len() > ceiling) {
             result["nextCursor"] = Value::Null;
