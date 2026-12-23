@@ -207,11 +207,11 @@ impl JoinToken {
 /// Which relay a redeemed token uses: the configured one, else the token's, else a learned one.
 /// The second value is the token relay to enrol with: only when nothing is configured here and
 /// the token's relay is the one in use.
-pub fn redeem_relay<'a>(
+pub fn redeem_relay(
     configured: Option<String>,
-    token_relay: Option<&'a str>,
+    token_relay: Option<&str>,
     learned: impl FnOnce() -> Option<String>,
-) -> (Option<String>, Option<&'a str>) {
+) -> (Option<String>, Option<&str>) {
     let unconfigured = configured.is_none();
     let relay = configured
         .or_else(|| token_relay.map(str::to_string))
