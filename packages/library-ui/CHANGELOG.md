@@ -7,11 +7,12 @@
 - `./delivery`: the delivery row rules without the screens, `plainAppName`, date ranges, day groups, export text and `useDeliveryHistory` for a host that draws its own history. Moved from an app. Additive.
 
 - `./queue`: `useHistoryLibrary`, history paging and filter helpers, `buildDesktopSourceGroups`. Additive.
-- `./queue`: the app supplies the words of `useWorkspaceController`, `sourceSubtitle`, `sourceRowLine`, `sourceSections` and `typeLabelForSource` (`WorkspaceLabels`), of `usePasteBarController` (`PasteBarLabels`), of `PasteBar` (`labels`) of `QueueView` (`pasteLabels`) and of `useQueueController` (`QueueActionLabels`, now required, with `alreadyQueued`). `alreadyQueuedNotice` takes the app's sentence.
+- `./queue`: the app supplies the words of `useWorkspaceController`, `sourceSubtitle`, `sourceRowLine`, `sourceSections` and `typeLabelForSource` (`WorkspaceLabels`), of `usePasteBarController` (`PasteBarLabels`), of `PasteBar` (`labels`) and of `useQueueController` (`QueueActionLabels`, now required, with `alreadyQueued`). `alreadyQueuedNotice` takes the app's sentence.
+- `./queue`: `QueueView`, `QueueBoard`, `WorkbenchPreview` and `JobStatePreview` are removed. Only ScrapeRight had them and it draws its own; their logic stays as `useQueueBoardFilter`, `useWorkbenchPreview`, `useWorkbenchSelection` and `useJobSignIn`.
 - `splitSlideText`: the slide texts of a carousel, for a host with its own markup. Additive.
 - `splitQueryMatches` and `activeLineIndex`: the match splitting and playing-line rule of a transcript, for a host with its own markup. Additive.
 
-- `./queue`: the queue's logic as headless hooks and functions, with the engine calls injected by the host: `useQueueController` (`QueueClient`), `useQueueStore`, `useQueueIntake`, `useQueueActions`, `usePasteBarController`, `useJobSignIn`, `useQueueBoardFilter`, `useWorkbenchSelection`, `useWorkbenchPreview`, `useWorkspaceController`, `badgeTone` and the workspace list rules (`workspaceSources`). The package's queue components use the same hooks.
+- `./queue`: the queue's logic as headless hooks and functions, with the engine calls injected by the host: `useQueueController` (`QueueClient`), `useQueueStore`, `useQueueIntake`, `useQueueActions`, `usePasteBarController`, `useJobSignIn`, `useQueueBoardFilter`, `useWorkbenchSelection`, `useWorkbenchPreview`, `useWorkspaceController`, `badgeTone` and the workspace list rules (`workspaceSources`).
 - `useEngineEvents`: option `fallbackWithoutSnapshot` (default off) treats a subscription without a snapshot as failed and reads the queue with `get_jobs`.
 - `./queue`: the transcript reader's logic as `useTranscriptDetailController` (`TranscriptDetailClient`, `TranscriptDetailLabels`), with `transcriptExportOptions`, `transcriptSaveName`, `srtToVtt`, `isHttpUrl`, `formatDuration` and `formatDetailDate`.
 Additive. Moved from HeardRight. (bogusyogi/heardright#349)

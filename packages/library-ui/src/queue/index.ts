@@ -1,18 +1,14 @@
-// ScrapeRight's queue screens (paste bar, queue board, job cards, workbench preview, its Detail
-// screen over the library reader). Left in this package until a queue UI package exists; these still
-// call ScrapeRight's Tauri commands by name.
+// The queue's logic (./controllers, ./hooks, ./lib), and the screens ScrapeRight still has here:
+// paste bar, job card, file actions, drop overlay, icons and its Detail screen over the library
+// reader. Those call ScrapeRight's Tauri commands by name.
 
 export * from "./contract.js";
 export * from "./components/CategoryIcon.js";
 export * from "./components/DropOverlay.js";
 export * from "./components/JobCard.js";
-export * from "./components/JobStatePreview.js";
 export * from "./components/PasteBar.js";
-export * from "./components/QueueBoard.js";
-export * from "./components/QueueView.js";
 export * from "./components/SourcePlatformIcon.js";
 export * from "./components/TranscriptFileActions.js";
-export * from "./components/WorkbenchPreview.js";
 export * from "./hooks/useEngineEvents.js";
 export * from "./lib/alreadyQueued.js";
 export * from "./lib/categoryDisplay.js";

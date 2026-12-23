@@ -3,6 +3,11 @@ use rightkit_child_process::reveal::{self, PathScope};
 use rightkit_fs::canonicalize_plain;
 use rightkit_tauri_shell::opener::{open_checked, SystemOpener};
 
+/// The app's sentences about a saved item.
+fn text() -> &'static rightkit_ingest_protocol::host::FileText {
+    &rightkit_ingest_protocol::host::host().text.files
+}
+
 pub(super) fn transcript_row(id: &str, queue: &Queue) -> Result<HistoryRow, String> {
     queue.get_transcript_row(id.to_string())
 }
@@ -10,25 +15,24 @@ pub(super) fn transcript_row(id: &str, queue: &Queue) -> Result<HistoryRow, Stri
 pub(super) fn record_txt_path(id: &str, queue: &Queue) -> Result<String, String> {
     transcript_row(id, queue)?
         .txt_path
-        .ok_or_else(|| "no transcript file on record".to_string())
+        .ok_or_else(|| text().no_transcript.to_string())
 }
 
 pub(super) fn record_media_path(id: &str, queue: &Queue) -> Result<String, String> {
     transcript_row(id, queue)?
         .media_path
-        .ok_or_else(|| "no downloaded media file on record".to_string())
+        .ok_or_else(|| text().no_media.to_string())
 }
 
 /// Canonical path with the Windows verbatim prefix dropped (`rightkit-fs`), so
 /// shell commands and error text never see `\\?\C:\...`.
 pub(super) fn canonical_transcript_path(path: &str) -> Result<PathBuf, String> {
     let canonical =
-        canonicalize_plain(path).map_err(|_| format!("transcript file not found: {path}"))?;
+        canonicalize_plain(path).map_err(|_| text().transcript_missing.replace("{path}", path))?;
     if !canonical.is_file() {
-        return Err(format!(
-            "transcript path is not a file: {}",
-            canonical.display()
-        ));
+        return Err(text()
+            .transcript_not_a_file
+            .replace("{path}", &canonical.display().to_string()));
     }
     Ok(canonical)
 }
@@ -119,9 +123,9 @@ fn attach_attempt_from_row(
         .as_deref()
         .map(str::trim)
         .filter(|p| !p.is_empty())
-        .ok_or_else(|| "this item has no saved media to transcribe".to_string())?;
+        .ok_or_else(|| text().nothing_to_transcribe.to_string())?;
     if !Path::new(media_path).is_file() {
-        return Err("the saved media file is no longer on disk".into());
+        return Err(text().media_gone.into());
     }
     // Only one active attempt per item. A terminal attempt (done, failed,
     // cancelled) never blocks a retry — retries get their own ids.
@@ -130,7 +134,7 @@ fn attach_attempt_from_row(
             && !matches!(job.stage, Stage::Done | Stage::Error | Stage::Cancelled)
     });
     if active {
-        return Err("a transcription is already running for this item".into());
+        return Err(text().already_transcribing.into());
     }
     Ok(JobInfo {
         id: format!("job-{}-attach", now_millis()),
@@ -170,19 +174,15 @@ fn reject_sensitive_save_as_dest(dest: &Path) -> Result<(), String> {
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or_else(|| Path::new("."));
     if output_dir_exposes_sensitive_data(parent) {
-        return Err(format!(
-            "refusing to save into {} application data: {}",
-            rightkit_ingest_protocol::host::host().product,
-            parent.display()
-        ));
+        return Err(text()
+            .save_in_app_data
+            .replace("{folder}", &parent.display().to_string()));
     }
     if let Ok(canonical) = std::fs::canonicalize(parent) {
         if canonical != parent && output_dir_exposes_sensitive_data(&canonical) {
-            return Err(format!(
-                "refusing to save into {} application data: {}",
-                rightkit_ingest_protocol::host::host().product,
-                canonical.display()
-            ));
+            return Err(text()
+                .save_in_app_data
+                .replace("{folder}", &canonical.display().to_string()));
         }
     }
     Ok(())
@@ -196,20 +196,18 @@ fn transcript_export_content(
     format: rightkit_ingest_protocol::ExportFormat,
 ) -> Result<String, String> {
     use rightkit_ingest_protocol::ExportFormat as F;
-    let text = detail.text.clone();
+    let body = detail.text.clone();
     Ok(match format {
-        F::Txt => text,
-        F::Md => detail.md_text.clone().unwrap_or(text),
-        F::TxtTimed => detail.timed_text.clone().unwrap_or(text),
+        F::Txt => body,
+        F::Md => detail.md_text.clone().unwrap_or(body),
+        F::TxtTimed => detail.timed_text.clone().unwrap_or(body),
         F::MdTimed => detail
             .timed_md_text
             .clone()
             .or_else(|| detail.md_text.clone())
-            .unwrap_or(text),
-        F::Srt => detail.srt.clone().unwrap_or(text),
-        F::Vtt | F::Json => {
-            return Err("that export format is only written in the transcript folder".into())
-        }
+            .unwrap_or(body),
+        F::Srt => detail.srt.clone().unwrap_or(body),
+        F::Vtt | F::Json => return Err(text().export_only_in_folder.into()),
     })
 }
 
@@ -266,7 +264,7 @@ fn open_source_url_blocking(id: String, queue: &Queue) -> Result<(), String> {
     let row = transcript_row(&id, queue)?;
     let url = row.url.trim();
     if url.is_empty() {
-        return Err("no source url recorded for this transcript".to_string());
+        return Err(text().no_source.to_string());
     }
     // Web links go through rightkit's checked opener, which admits only the
     // http(s) and mailto schemes. This stops a crafted history entry from
@@ -280,7 +278,7 @@ fn open_source_url_blocking(id: String, queue: &Queue) -> Result<(), String> {
     if Path::new(url).is_file() {
         open_path_in_shell(Path::new(url))
     } else {
-        Err(format!("refusing to open non-web, non-file source: {url}"))
+        Err(text().source_refused.replace("{url}", url))
     }
 }
 
@@ -331,12 +329,13 @@ mod tests {
 
     #[test]
     fn canonical_transcript_path_refuses_a_directory_and_a_missing_path() {
+        crate::test_support::install_for_tests();
         let dir = temp_dir("canonical-dir");
         let err = canonical_transcript_path(&dir.to_string_lossy()).unwrap_err();
-        assert!(err.starts_with("transcript path is not a file: "), "{err}");
+        assert!(err.starts_with("transcript_not_a_file: "), "{err}");
         let missing = dir.join("no-such-transcript.txt");
         let err = canonical_transcript_path(&missing.to_string_lossy()).unwrap_err();
-        assert!(err.starts_with("transcript file not found: "), "{err}");
+        assert!(err.starts_with("transcript_missing: "), "{err}");
         let _ = fs::remove_dir_all(&dir);
     }
 

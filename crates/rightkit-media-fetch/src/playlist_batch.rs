@@ -31,6 +31,8 @@ pub struct BatchContext<'a> {
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum PlaylistErr {
+    /// The link names no playlist or channel.
+    NotAPlaylist,
     /// yt-dlp could not list the playlist (message for the user).
     Failed(String),
     /// The user cancelled the listing.
@@ -73,9 +75,7 @@ pub fn enumerate_entries(
     should_cancel: &dyn Fn() -> bool,
 ) -> Result<Vec<String>, PlaylistErr> {
     if classify_playlist(playlist_url).is_none() {
-        return Err(PlaylistErr::Failed(
-            "that link is not a playlist or channel".into(),
-        ));
+        return Err(PlaylistErr::NotAPlaylist);
     }
     let limit = limit as usize;
     let listing = playlist_listing_url(playlist_url);
@@ -137,7 +137,7 @@ pub fn run_playlist_batch(
     if classify_playlist(url).is_none() {
         return Err(EngineError::new(
             "playlist_unsupported",
-            "that link is not a playlist or channel",
+            ctx.text.not_a_playlist,
         ));
     }
     // Defense in depth: the shell gates this, a crafted request must not skip it.
@@ -146,14 +146,14 @@ pub fn run_playlist_batch(
     let limit = resolve_limit(limit);
     let entries =
         enumerate_entries(lister, url.trim(), limit, should_cancel).map_err(|err| match err {
+            PlaylistErr::NotAPlaylist => EngineError::new("playlist_list", ctx.text.not_a_playlist),
             PlaylistErr::Failed(message) => EngineError::new("playlist_list", message),
-            PlaylistErr::Cancelled => EngineError::new("playlist_list", "listing was cancelled"),
+            PlaylistErr::Cancelled => {
+                EngineError::new("playlist_list", ctx.text.playlist_cancelled)
+            }
         })?;
     if entries.is_empty() {
-        return Err(EngineError::new(
-            "playlist_empty",
-            "no videos were found in that playlist",
-        ));
+        return Err(EngineError::new("playlist_empty", ctx.text.playlist_empty));
     }
     let found = entries.len() as u32;
     let mut job_ids = Vec::new();
@@ -275,6 +275,7 @@ mod tests {
             self.asked.set(limit);
             *self.asked_url.borrow_mut() = listing_url.to_string();
             match &self.fail {
+                Some(PlaylistErr::NotAPlaylist) => Err(PlaylistErr::NotAPlaylist),
                 Some(PlaylistErr::Cancelled) => Err(PlaylistErr::Cancelled),
                 Some(PlaylistErr::Failed(m)) => Err(PlaylistErr::Failed(m.clone())),
                 None => Ok(self.links.clone()),

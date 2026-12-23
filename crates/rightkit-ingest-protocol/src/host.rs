@@ -6,6 +6,7 @@
 
 use std::sync::OnceLock;
 
+pub use crate::text::{CliText, DocumentText, EngineText, FileText, SyncText};
 pub use rightkit_media_fetch::text::FetchText;
 
 /// The CloudKit names both ends of the sync share. The phone app declares the same ones.
@@ -82,6 +83,11 @@ pub struct IngestText {
     pub update_check_stale: &'static str,
     /// The sentences of the media downloads.
     pub fetch: FetchText,
+    pub engine: EngineText,
+    pub sync: SyncText,
+    pub files: FileText,
+    pub documents: DocumentText,
+    pub cli: CliText,
 }
 
 impl IngestText {
@@ -116,6 +122,11 @@ impl IngestText {
         update_not_checked: "update_not_checked",
         update_check_stale: "update_check_stale",
         fetch: FetchText::FIELD_NAMES,
+        engine: EngineText::FIELD_NAMES,
+        sync: SyncText::FIELD_NAMES,
+        files: FileText::FIELD_NAMES,
+        documents: DocumentText::FIELD_NAMES,
+        cli: CliText::FIELD_NAMES,
     };
 }
 
