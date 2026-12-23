@@ -148,7 +148,8 @@ async function managed() {
   console.log(`preflight: repository rules on ${commit}, base ${parent}`);
   const folders = namedFolders(process.env.GATE_WORKSPACES, read(root, ".gate.toml"), (file) => manifestName(root, file));
   console.log(`preflight: build named ${(process.env.GATE_WORKSPACES ?? "").trim() || "no workspace"}; unit rules cover ${folders ? folders.join(", ") : "the whole repository"}`);
-  const code = await main(["--commit", commit], { snapshot: root, folders });
+  const changed = folders ? execFileSync("git", ["diff", "--name-only", "-z", "--no-renames", parent, commit, "--"], { cwd: root, encoding: "utf8", maxBuffer: 1 << 28 }).split("\0").filter(Boolean) : null;
+  const code = await main(["--commit", commit], { snapshot: root, folders, changed });
   if (folders) {
     // A build that names its workspaces dispatches no CI (OD-31), so no CI plan is made for it; the folders it named are still read for secrets.
     console.log(`preflight: no CI plan for a build that names its workspaces; ${await scanFolders(root, folders.filter((folder) => fs.existsSync(path.join(root, folder))))} named directories scanned`);
