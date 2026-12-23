@@ -227,6 +227,7 @@ pub fn counted_length(text: &str) -> usize {
 
 /// How `build` treats the payload's media.
 enum Mode<'a> {
+    /// The text-only builder: any media is refused (the job has no upload step on this path).
     /// The enqueue check: the media must be postable, but nothing is uploaded yet.
     Check,
     /// The create step: the media has been uploaded and these are its URNs, one per item.
