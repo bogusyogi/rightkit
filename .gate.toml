@@ -212,6 +212,16 @@ features = "background-update,companion,crash,daemon-host,host-services,image-pi
 features = "interactive-desktop"
 
 # Registers a product's plugin with the coding harnesses; Go products import it, others build cmd/right-plugin.
+[workspace.ax-go]
+dir = "ax"
+kind = "go"
+toolchain = "go1.27.5"
+build = [
+  { systems = ["macos", "linux"], cmd = "go build -trimpath -buildvcs=false -o \"$GATE_TARGET_DIR/bin/\" ./cmd/...", outputs = ["bin/right-ax{exe}"] },
+  { systems = ["windows"], cmd = "go build -trimpath -buildvcs=false -o \"%GATE_TARGET_DIR%\\bin\\\\\" ./cmd/...", outputs = ["bin/right-ax{exe}"] },
+]
+tests = ["go vet ./...", "go test ./..."]
+
 [workspace.plugin-install-go]
 dir = "plugin-install"
 kind = "go"

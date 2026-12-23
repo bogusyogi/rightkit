@@ -103,6 +103,10 @@ export function managedInputs(dir, env) {
   return { commit, parent, release };
 }
 
+const planRefusal = (error) => /\b(?:npm|Rust) global input\(s\) changed: [^\n]*/.exec(`${error?.stderr ?? ""}\n${error?.message ?? ""}`)?.[0] ?? null;
+/** A range that changes a shared input cannot be expanded into a CI dispatch. That stops a push, CI and publish; a build that named its workspaces dispatches nothing. */
+export const ciOnlyRefusal = (folders, error) => Boolean(folders?.length) && planRefusal(error) !== null;
+
 // The isolated repository deliberately has no remotes. Use only the Git
 // metadata of the source whose objects the gate has mounted, never its files.
 export function sourceRepositoryName(release) {
@@ -138,8 +142,13 @@ async function managed() {
   if (folders) console.log(`preflight: build named ${process.env.GATE_WORKSPACES.trim()}; unit rules cover ${folders.join(", ")}`);
   const code = await main(["--commit", commit], { snapshot: root, folders });
   console.log("preflight: planning Windows and macOS commands and scanning their selected inputs");
-  const { windows, macos, scanned } = await planCommitted(root, parent);
-  console.log(`preflight: ${windows} Windows and ${macos} macOS commands planned, ${scanned} directories scanned`);
+  try {
+    const { windows, macos, scanned } = await planCommitted(root, parent);
+    console.log(`preflight: ${windows} Windows and ${macos} macOS commands planned, ${scanned} directories scanned`);
+  } catch (error) {
+    if (!ciOnlyRefusal(folders, error)) throw error;
+    console.log(`preflight: no CI plan for this range (a build that names its workspaces dispatches none, OD-31): ${planRefusal(error)}`);
+  }
   return code;
 }
 

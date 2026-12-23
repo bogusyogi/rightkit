@@ -77,9 +77,11 @@
 crates/rightkit-tts-qwen-sys/vendor/** -text
 # PDFs are binary even when every byte is ASCII: a converted line ending breaks the xref offsets.
 *.pdf binary
-# The vendored plugin schemas are pinned by digest (packages/ax/plugin/schemas/pins.json, invariant I4):
-# a converted line ending changes the hash and right-ax refuses to run from the checkout.
-packages/ax/plugin/schemas/*.json -text
+# The vendored plugin schemas are pinned by digest (ax/internal/plugin/schemas/pins.json, invariant I4):
+# a converted line ending changes the hash and right-ax refuses them.
+ax/internal/plugin/schemas/*.json -text
+# Golden files are compared byte for byte with what right-ax writes (LF).
+ax/internal/**/testdata/** -text
 # The ownership fixtures are compared byte for byte with what generate.mjs writes (LF): never convert them.
 packages/release/fixtures/ownership/** -text
 # The EmbeddingGemma 2 export scripts are listed with SHA-256 in their FILES.txt: never convert their line endings.

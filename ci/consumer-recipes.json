@@ -547,38 +547,6 @@
         "scripts/ci/npm-recipe-consumer.mjs": "a0e235cbb1540000a57f1af3b603e5f81c6c14322ad481bf189c497d8358e98f"
       }
     },
-    "@rightkit/ax": {
-      "pkId": "PK45",
-      "id": "ci/consumers/npm/ax/consumer.mjs",
-      "recipeId": "ax-plugin-gates-report-consumer",
-      "scenarios": 13,
-      "surface": [
-        "./ax/adversarial",
-        "./ax/behavioral",
-        "./ax/conformance",
-        "./ax/ownership-review",
-        "./ax/report",
-        "./ax/static",
-        "./manifest",
-        "./plugin/hooks",
-        "./plugin/marketplace",
-        "./plugin/portable-core",
-        "./plugin/scaffold",
-        "./plugin/skill-gate",
-        "./plugin/validate"
-      ],
-      "closure": {
-        "install": {},
-        "declaredOnly": []
-      },
-      "files": {
-        "ci/consumers/npm/ax/README.md": "bdc0f6c26a3b6706b433c94364c961b3ea8eb7a71c6594e657ddbcc580083ed1",
-        "ci/consumers/npm/ax/consumer.mjs": "e5dc3431773e944ca587c9c494483377e9f1c9190c24407e554375f0104ea6f3",
-        "ci/consumers/npm/ax/package.json": "17c79ed305de0400e33b94526dc43757e09b4266a9b1f9726a93594b5d140547",
-        "ci/consumers/npm/ax/provenance.mjs": "914e28c39f87c94fb8cc8fbcaf4d975791ec968efa065ac221621f5d2427516d",
-        "scripts/ci/npm-recipe-consumer.mjs": "a0e235cbb1540000a57f1af3b603e5f81c6c14322ad481bf189c497d8358e98f"
-      }
-    },
     "@rightkit/hooks": {
       "pkId": "PK46",
       "id": "ci/consumers/npm/hooks/consumer.mjs",

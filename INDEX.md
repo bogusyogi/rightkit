@@ -290,7 +290,7 @@ The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `r
 | `rightkit-win-ui` | crates.io | 0.1.4 | 0.1.3 | 0.1.4 | staged, not yet published | win32-ui-toolkit | Win32 UI toolkit: RAII window and GDI wrappers, software canvas, GDI surface and text painter, vector glyphs, shell file icons. Empty on other systems. |
 | `rightkit-workflow` | crates.io | 0.2.4 | 0.2.4 | 0.2.4 | ok | scenario-runtime | Shared scenario interpreter and durable state machine for the RightKit scenario runtime (RK8): perform separated from observe_until, idempotency keys, append-only fsync journal, leases with fencing tokens, cooperative cancellation, retake replay, and a remote worker transport trait boundary |
 
-## npm packages (56)
+## npm packages (55)
 
 | Package | Registry | Source | Published | Staged | Flag | CLI | Owns | What it is |
 |---|---|---|---|---|---|---|---|---|
@@ -303,7 +303,6 @@ The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `r
 | `@rightkit/agent-ui-web` | npm | 0.1.0 | 0.1.0 | 0.1.0 | ok |  | agent-ui-web | Browser client for a coding-agent daemon: transcript, input bar, diff, model and usage panels. |
 | `@rightkit/agent-ui-workbench` | npm | 0.1.2 | 0.1.1 | 0.1.2 | staged, not yet published |  | agent-ui-workbench | Workbench and runtime panels for coding-agent UIs. |
 | `@rightkit/app-update` | npm | 0.4.12 | 0.4.10 | 0.4.12 | staged, not yet published |  | update-policy | Shared runtime update policy helper for Right Suite Tauri apps. |
-| `@rightkit/ax` | npm | 0.3.2 | 0.3.2 | 0.3.2 | ok | right-ax | agent-experience-gates | Suite-wide agent-experience (AX) + agent-plugins.org conformance layer: plugin scaffolding/validation and AXA-1 static/conformance/behavioral gates over one product's MCP/CLI surface. |
 | `@rightkit/blender-worker` | npm | 0.1.1 | 0.1.1 | 0.1.1 | ok |  | blender-render-worker | Blender render worker (Python): job protocol, scene authoring, product review and look development, shipped as source for a host to install. |
 | `@rightkit/build-control-policy` | private | 0.1.5-phase1 | none recorded |  | private | rightkit-host-gate | build-control-policy | `ownership-write-hook-cli.mjs` checks Claude `Write`, `Edit`, `MultiEdit` & `Bash` plus Codex `apply_patch` & `exec_command`. Both adapters deny writes targeting ownership exceptions or platform trust records. Ambiguous edits pass through. Build admission remains authoritative. `ownership-session-hook-cli.mjs` provides an ownership lookup command & available update count at startup. |
 | `@rightkit/ci` | npm | 0.5.4 | 0.5.4 | 0.5.4 | ok | right-git | github-workflows | Public-repo-only GitHub Actions workflow layer: templates, visibility gate, sync/drift/adopt/uninstall for right-git. |
@@ -353,4 +352,4 @@ The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `r
 
 ## Version records without a manifest
 
-rightkit-framed-sidecar (cargo), rightkit-jobs (cargo), rightkit-media (cargo), rightkit-ort (cargo), rightkit-process (cargo), rightkit-qts (cargo), rightkit-qts-ggml (cargo), rightkit-qts-ggml-sys (cargo), rightkit-secrets (cargo), rightkit-service (cargo), rightkit-settings (cargo), rightkit-shell (cargo), rightkit-tauri (cargo), rightkit-watch (cargo), @rightkit/app-shell (npm), @rightkit/git (npm), @rightkit/shell (npm), @rightkit/updates (npm).
+rightkit-framed-sidecar (cargo), rightkit-jobs (cargo), rightkit-media (cargo), rightkit-ort (cargo), rightkit-process (cargo), rightkit-qts (cargo), rightkit-qts-ggml (cargo), rightkit-qts-ggml-sys (cargo), rightkit-secrets (cargo), rightkit-service (cargo), rightkit-settings (cargo), rightkit-shell (cargo), rightkit-tauri (cargo), rightkit-watch (cargo), @rightkit/app-shell (npm), @rightkit/ax (npm), @rightkit/git (npm), @rightkit/shell (npm), @rightkit/updates (npm).
