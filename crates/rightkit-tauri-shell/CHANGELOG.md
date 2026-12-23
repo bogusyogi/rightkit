@@ -2,6 +2,8 @@
 
 ## 0.8.23
 
+- Additive, moved from a host, not compiled: `DaemonHost::handle_run_event` with `DaemonRunHost` (save the window, hold the exit back, stop the daemon, then exit), `MainReveal::open_first`, `reveal_restored` and `setup_closing` with `FirstWindow`, `instance_claim::{claim_for_app, release, OpenedLinks}`, `SetupFlag::finish`, `CommandTable::gate` and `unsupported_pro_bridge_commands!`. `MainReveal::request` takes any closure. (bogusyogi/coderight#567)
+- Additive (feature `crash`), not compiled: `CrashSink::with_on_record` calls the host after each renderer error report, also one the rate limit refused. (bogusyogi/coderight#567)
 - Fix: after a login start, a restart for an update opens the window again when it was open. It repeated `--background` and stayed hidden. A window that was hidden stays hidden. (bogusyogi/mailright#81)
 - Fix: at start, an own login entry without arguments gets `--background` (`rightkit-autostart` 0.1.2), so a login start stays hidden. Not under `lifecycle_only`: such a host owns its entry. (bogusyogi/mailright#81)
 - Security: files a page itself put on the clipboard (`rk_shell_clipboard_write`) come back from `rk_shell_clipboard_item` only when they are open already. Before, a page could open any file, also one on another computer, by copying its name. Files the person copied work as before.

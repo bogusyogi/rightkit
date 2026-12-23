@@ -4,6 +4,7 @@ use std::{fs, path::Path};
 
 use rightkit_app_settings::{Document, Error as StoreError};
 use serde::{Deserialize, Serialize};
+use tauri::{AppHandle, Manager, Wry};
 
 /// What the page reads about setup.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -11,6 +12,15 @@ use serde::{Deserialize, Serialize};
 pub struct SetupState {
     pub complete: bool,
     pub version: u32,
+}
+
+/// What [`SetupFlag::finish`] tells the host's log.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SetupFinish {
+    /// The flag is written.
+    Completed,
+    /// The setup window did not close.
+    WindowCloseFailed,
 }
 
 /// The app's flag document.
@@ -78,6 +88,51 @@ impl SetupFlag {
             Err(e) => Err(format!("write onboarding state: {e}")),
         }
     }
+
+    /// Finish setup: write the flag, reveal the window `reveal` (`None` for a launch that stays
+    /// hidden), then close the window `setup_window`.
+    ///
+    /// # Errors
+    ///
+    /// The flag could not be written; no window is touched, so the user can try again.
+    pub fn finish(
+        &self,
+        app: &AppHandle<Wry>,
+        path: &Path,
+        reveal: Option<&str>,
+        setup_window: &str,
+        report: impl Fn(SetupFinish),
+    ) -> Result<SetupState, String> {
+        self.finish_in_order(
+            path,
+            report,
+            || {
+                if reveal.is_some() {
+                    crate::windows::reveal(app, reveal);
+                }
+            },
+            || {
+                app.get_webview_window(setup_window)
+                    .is_none_or(|window| window.close().is_ok())
+            },
+        )
+    }
+
+    fn finish_in_order(
+        &self,
+        path: &Path,
+        report: impl Fn(SetupFinish),
+        reveal: impl FnOnce(),
+        close: impl FnOnce() -> bool,
+    ) -> Result<SetupState, String> {
+        self.try_complete_at(path)?;
+        report(SetupFinish::Completed);
+        reveal();
+        if !close() {
+            report(SetupFinish::WindowCloseFailed);
+        }
+        Ok(self.done())
+    }
 }
 
 /// The app's folder `name` under its configuration directory `base`, created when missing.
@@ -90,4 +145,51 @@ pub fn ensure_app_dir(base: &Path, name: &str) -> Result<std::path::PathBuf, Str
     fs::create_dir_all(&dir)
         .map_err(|e| format!("could not create config dir {}: {e}", dir.display()))?;
     Ok(dir)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::RefCell;
+
+    const FLAG: SetupFlag = SetupFlag {
+        namespace: "test-setup",
+        schema_version: 1,
+        state_version: 1,
+    };
+
+    fn finish(path: &Path) -> (Result<SetupState, String>, Vec<String>) {
+        let steps = RefCell::new(Vec::new());
+        let result = FLAG.finish_in_order(
+            path,
+            |event| steps.borrow_mut().push(format!("{event:?}")),
+            || {
+                assert!(FLAG.resolve_state_at(path).complete);
+                steps.borrow_mut().push("reveal".into());
+            },
+            || {
+                steps.borrow_mut().push("close".into());
+                false
+            },
+        );
+        (result, steps.into_inner())
+    }
+
+    #[test]
+    fn the_flag_is_written_before_the_windows_change() {
+        let dir = tempfile::tempdir().unwrap();
+        let (result, steps) = finish(&dir.path().join("setup.json"));
+        assert!(result.unwrap().complete);
+        assert_eq!(steps, ["Completed", "reveal", "close", "WindowCloseFailed"]);
+    }
+
+    #[test]
+    fn a_flag_that_cannot_be_written_leaves_the_windows_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("file");
+        fs::write(&file, b"x").unwrap();
+        let (result, steps) = finish(&file.join("setup.json"));
+        assert!(result.is_err());
+        assert!(steps.is_empty());
+    }
 }

@@ -50,6 +50,14 @@ impl<C: fmt::Display> fmt::Display for CommandRefusal<C> {
 
 impl<C: fmt::Debug + fmt::Display> std::error::Error for CommandRefusal<C> {}
 
+/// Why [`CommandTable::gate`] refused a call.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum GateRefusal<C> {
+    NotAllowed(CommandRefusal<C>),
+    /// The caller may use the command, but the host has its feature switched off.
+    Disabled,
+}
+
 /// The app's allowlist.
 pub struct CommandTable<C: 'static> {
     pub rules: &'static [CommandRule<C>],
@@ -92,6 +100,23 @@ impl<C: Copy> CommandTable<C> {
             })
         }
     }
+
+    /// [`Self::authorize`] for a command behind the feature switch `enabled`. The caller is checked
+    /// first, so a window that may not call the command does not learn whether the feature is on.
+    pub fn gate(
+        &self,
+        window_label: &str,
+        command: &str,
+        enabled: bool,
+    ) -> Result<(), GateRefusal<C>> {
+        self.authorize(window_label, command)
+            .map_err(GateRefusal::NotAllowed)?;
+        if enabled {
+            Ok(())
+        } else {
+            Err(GateRefusal::Disabled)
+        }
+    }
 }
 
 /// Wrap an invoke handler so that only calls the table allows reach it.
@@ -112,6 +137,36 @@ where
                 invoke.resolver.reject(error.to_string());
                 true
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const TABLE: CommandTable<&str> = CommandTable {
+        rules: &[CommandRule {
+            command: "list",
+            capability: "devices",
+            scope: WindowScope::Main,
+        }],
+        main_window: "main",
+        onboarding_window: "setup",
+    };
+
+    #[test]
+    fn the_gate_checks_the_caller_before_the_feature_switch() {
+        assert_eq!(TABLE.gate("main", "list", true), Ok(()));
+        assert_eq!(
+            TABLE.gate("main", "list", false),
+            Err(GateRefusal::Disabled)
+        );
+        for enabled in [true, false] {
+            assert!(matches!(
+                TABLE.gate("setup", "list", enabled),
+                Err(GateRefusal::NotAllowed(_))
+            ));
         }
     }
 }

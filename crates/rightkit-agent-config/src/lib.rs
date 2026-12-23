@@ -31,7 +31,7 @@ pub mod workspace_trust;
 pub use agent_config::{find_agents_dir, AgentMcpConfig, AgentMcpServer};
 pub use host_start::{
     apply_host_options, ensure_budget_defaults, ensure_retired_config_keys, host_option,
-    remove_inherited_env, toml_file_as_json, HostOption,
+    remove_inherited_env, remove_inherited_provider_hooks, toml_file_as_json, HostOption,
 };
 pub use instructions::{
     find_project_root, instruction_cap_marker_path, set_hardened_instructions, Frontmatter,

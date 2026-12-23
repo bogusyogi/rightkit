@@ -6,6 +6,42 @@ use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 
 use tauri::{AppHandle, Manager, Runtime, Wry};
 
+use crate::windows::WindowSpec;
+
+/// What the host supplies to open its first window.
+pub struct FirstWindow {
+    pub main_label: &'static str,
+    /// Whether this launch shows no window.
+    pub hidden: fn() -> bool,
+    /// Restore the saved placement of a window, and show and activate it when the flag says so.
+    /// `false` when there was none.
+    pub restore: fn(&AppHandle<Wry>, &str, bool) -> Result<bool, String>,
+    /// Whether first-run setup is still to do. A state that cannot be read counts as pending.
+    pub setup_pending: fn(&AppHandle<Wry>) -> bool,
+    pub setup_window: fn() -> WindowSpec,
+    /// The host's log.
+    pub report: fn(&AppHandle<Wry>, FirstWindowEvent),
+}
+
+/// What happened to the first window.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FirstWindowEvent {
+    /// The first reveal of the main window and its cause, see [`MainReveal::first_reveal`].
+    MainRevealed(&'static str),
+    SetupOpened,
+    /// The setup window could not be opened; the main window is shown instead.
+    SetupFailed,
+    /// The setup window was closed with setup still pending.
+    SetupDeferred,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum FirstSurface {
+    HiddenMain,
+    Setup,
+    Main,
+}
+
 /// The reveal state of one main window, kept in a `static`.
 #[derive(Default)]
 pub struct MainReveal {
@@ -72,7 +108,7 @@ impl MainReveal {
         &'static self,
         app: &AppHandle<R>,
         wait: impl Future<Output = ()> + Send + 'static,
-        reveal: fn(&AppHandle<R>),
+        reveal: impl Fn(&AppHandle<R>) + Send + 'static,
     ) {
         self.wanted.store(true, SeqCst);
         if self.ready.load(SeqCst) {
@@ -115,5 +151,91 @@ impl MainReveal {
     /// Whether onboarding, not the main window, is the surface to open.
     pub fn opens_onboarding(&self, setup_pending: bool) -> bool {
         setup_pending && !self.setup_deferred.load(SeqCst)
+    }
+
+    fn first_surface(&self, hidden: bool, setup_pending: impl FnOnce() -> bool) -> FirstSurface {
+        if hidden {
+            FirstSurface::HiddenMain
+        } else if self.opens_onboarding(setup_pending()) {
+            FirstSurface::Setup
+        } else {
+            FirstSurface::Main
+        }
+    }
+
+    /// Open the first window: a hidden launch only restores the main window's placement; pending
+    /// setup opens in place of the main window, which is revealed after all when that fails, so the
+    /// app is never left without a window; otherwise the main window is revealed once its page is
+    /// ready, or after `wait`.
+    pub fn open_first(
+        &'static self,
+        app: &AppHandle<Wry>,
+        host: &'static FirstWindow,
+        wait: impl Future<Output = ()> + Send + 'static,
+    ) {
+        match self.first_surface((host.hidden)(), || (host.setup_pending)(app)) {
+            FirstSurface::HiddenMain => {
+                if let Err(error) = (host.restore)(app, host.main_label, false) {
+                    eprintln!("[window-state] restore failed: {error}");
+                }
+            }
+            FirstSurface::Main => {
+                self.request(app, wait, move |app| self.reveal_restored(app, host));
+            }
+            FirstSurface::Setup => {
+                let spec = (host.setup_window)();
+                match crate::windows::open_in_place_of(app, host.main_label, &spec) {
+                    Ok(true) => (host.report)(app, FirstWindowEvent::SetupOpened),
+                    Ok(false) => {}
+                    Err(error) => {
+                        eprintln!("[window] {} failed to open: {error}", spec.label);
+                        (host.report)(app, FirstWindowEvent::SetupFailed);
+                        self.reveal_restored(app, host);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Restore the main window's placement and [`present`](Self::present) it.
+    pub fn reveal_restored(&self, app: &AppHandle<Wry>, host: &FirstWindow) {
+        let restored = (host.restore)(app, host.main_label, true);
+        self.present(app, host.main_label, restored, |reason| {
+            (host.report)(app, FirstWindowEvent::MainRevealed(reason));
+        });
+    }
+
+    /// The setup window is closing. With setup still pending it is put off for this run and the main
+    /// window takes its place, unless the launch is hidden.
+    pub fn setup_closing(&self, app: &AppHandle<Wry>, host: &FirstWindow) {
+        if !(host.setup_pending)(app) {
+            return;
+        }
+        self.defer_setup();
+        (host.report)(app, FirstWindowEvent::SetupDeferred);
+        if !(host.hidden)() {
+            self.reveal_restored(app, host);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_hidden_launch_wins_over_setup_and_deferred_setup_opens_main() {
+        let reveal = MainReveal::new();
+        assert_eq!(
+            reveal.first_surface(true, || panic!("a hidden launch does not read setup")),
+            FirstSurface::HiddenMain
+        );
+        assert_eq!(reveal.first_surface(false, || true), FirstSurface::Setup);
+        assert_eq!(reveal.first_surface(false, || false), FirstSurface::Main);
+
+        reveal.defer_setup();
+        assert_eq!(reveal.first_surface(false, || true), FirstSurface::Main);
+        reveal.resume_setup();
+        assert_eq!(reveal.first_surface(false, || true), FirstSurface::Setup);
     }
 }
