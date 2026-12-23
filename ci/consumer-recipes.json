@@ -4985,7 +4985,7 @@
       "files": {
         "Cargo.toml": "5ea9d89ff9a4237093afe54c6d5abbb4934b5f08e5df9eb165acd891173fb990",
         "README.md": "f657bcc234a21a8e8b1572328bda6ad1952b9d30afffc39a298f3d9f85bea757",
-        "src/main.rs": "36eb4cd089ea28d3e513715489ceaee72d23ac7dde615643fac71bfef3e73154"
+        "src/main.rs": "617a14dd4abc9226a6b0b62a1d5ff97496eb74d8f24b3633b1ce27e081614d80"
       }
     },
     "rightkit-ingest-engine": {
@@ -4994,7 +4994,7 @@
       "files": {
         "Cargo.toml": "d99733fb4da83606f94fb1f2325bc4332fc9f99cfa1769d76b20a9c7824a3632",
         "README.md": "45ec84aed419930b6d76c90f0487b6fcb6570c4452d971533aaae3b3b515caf0",
-        "src/main.rs": "8c955f290f8e158b72e3d523fe5faefaa48cbcf3d74b9e05396f3f2ad2e84193"
+        "src/main.rs": "5536e2e1b0ca5b29eeebf62f0c42a57a7d2ac89610996917b056bb7dc9ccbc0b"
       }
     },
     "rightkit-ingest-tauri": {
@@ -5003,7 +5003,7 @@
       "files": {
         "Cargo.toml": "8c60adfaecd6f8780bee172aa4b6abddebcace783db93df3a3f6ae4d97e34e40",
         "README.md": "c544bccdacea27cd6ac02a9a3c368410799b80207f17a3d11c4e3725d0405d85",
-        "src/main.rs": "a73ad61c5c5b70b32548aac8c78230ee632512a8ab2c60ab53f4f171017bf7a8"
+        "src/main.rs": "a32a85eb8d0f819a2d57380a6c01d3d4430e6f04546f28f2f94d0e0c61aad95c"
       }
     },
     "rightkit-mail-engine": {
