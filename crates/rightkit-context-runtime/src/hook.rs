@@ -947,6 +947,8 @@ fn outcome_from_response(response: &Value) -> RecallOutcome {
                 "id": block.get("id"),
                 "sourceRef": block.get("sourceRef"),
                 "sourceHash": block.get("sourceHash"),
+                "trustClass": block.get("trustClass"),
+                "instructionPolicy": block.get("instructionPolicy"),
             });
             if let Some(handle) = block
                 .get("resolver")

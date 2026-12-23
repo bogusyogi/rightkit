@@ -465,7 +465,13 @@ fn assert_pull_delivers(step: &str, pull: &Called, pushed: &Value, forbidden: &[
         pull.describe()
     );
     for source in sources {
-        for field in ["id", "sourceRef", "sourceHash"] {
+        for field in [
+            "id",
+            "sourceRef",
+            "sourceHash",
+            "trustClass",
+            "instructionPolicy",
+        ] {
             assert!(
                 source[field]
                     .as_str()
