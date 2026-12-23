@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.4
+
+- Search: curly quotes mark a phrase like straight ones. macOS replaces typed quotes with curly ones, so a phrase search was refused as an invalid operator. (bogusyogi/mailright#14)
+
 ## 0.1.3
 
 - Search: `search_threads_sorted` ranks text queries by relevance; a rejected query is an error; `in:spam`/`in:trash`/`in:anywhere` reach past all-mail scope; `in:` and flag filters are no longer dropped by the candidate paths.

@@ -41,6 +41,8 @@ pub mod content_webview;
 pub mod crash_commands;
 #[cfg(feature = "crash")]
 pub mod crash_hang;
+#[cfg(feature = "daemon-stream")]
+pub mod daemon_stream;
 pub mod devtools;
 #[cfg(feature = "engine")]
 pub mod engine;
@@ -1246,6 +1248,10 @@ pub(crate) fn install(cfg: ShellBuilder) -> TauriPlugin<Wry> {
     // Every profile, `lifecycle_only` included: the first render already knows the OS.
     if let Some(script) = platform_init_script() {
         plugin = plugin.js_init_script(script);
+    }
+    // Before Tauri's own drag script sees the press (window capture phase).
+    if cfg!(target_os = "macos") {
+        plugin = plugin.js_init_script(include_str!("titlebar_zoom.js").to_string());
     }
     if harden_webviews {
         plugin = match script_scope {

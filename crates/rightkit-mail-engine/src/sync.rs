@@ -162,6 +162,13 @@ pub async fn drain_pending_ops(
                         // The class or status only: the rest is Google's response body.
                         e.split(':').next().unwrap_or_default()
                     ));
+                    // Only a refusal of this change uses up one of its attempts. Being offline,
+                    // throttled or signed out says nothing about the change: it stays queued.
+                    match op_failure(&e) {
+                        OpFailure::Account => break,
+                        OpFailure::Server => continue,
+                        OpFailure::Refused => {}
+                    }
                     if let Err(e) = repos.write.pending_ops_bump_attempt(&op.id) {
                         crate::write_perf_diag(&format!(
                             "SYNC pending_op_bump_failed op={} reason={e}",
@@ -173,6 +180,29 @@ pub async fn drain_pending_ops(
                 }
             }
         }
+    }
+}
+/// Why Gmail did not take a queued label change, read from the text of a `GoogleError`.
+#[derive(Debug, PartialEq, Eq)]
+enum OpFailure {
+    /// Offline, throttled or signed out: every change of this account waits for a later pass.
+    Account,
+    /// Google failed on its side (5xx): this change waits, the others go on.
+    Server,
+    /// Google refused this change.
+    Refused,
+}
+fn op_failure(error: &str) -> OpFailure {
+    let class = error.split(':').next().unwrap_or_default();
+    match class {
+        "rate limited"
+        | "transient error"
+        | "outcome unknown"
+        | "auth failed (re-consent required)" => OpFailure::Account,
+        // Gmail also throttles with a 403 whose body names the limit (`userRateLimitExceeded`).
+        "http 403" if error.contains("ateLimitExceeded") => OpFailure::Account,
+        _ if class.starts_with("http 5") => OpFailure::Server,
+        _ => OpFailure::Refused,
     }
 }
 /// What a queued op applies to. A thread missing from `map` failed to read;
