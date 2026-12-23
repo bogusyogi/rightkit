@@ -1472,6 +1472,7 @@ fn setup(
             .map(|d| d.join("shell"))
             .unwrap_or_else(|_| std::env::temp_dir().join(&cfg.app_id)),
     };
+    lifecycle::take_open_window(&state_dir);
     let exe = std::env::current_exe().unwrap_or_default();
     let tray_runtime = cfg.tray.as_ref().map(|t| tray::TrayRuntime {
         icon: Mutex::new(None),
@@ -1545,6 +1546,16 @@ fn setup(
                 "rightkit-tauri-shell: could not migrate the tauri-plugin-autostart login entry: {e}"
             ),
         }
+    }
+    // A lifecycle-only host may move its own entry; two writers would leave two entries.
+    if !cfg.lifecycle_only {
+        // Off the start: on Windows it asks `reg`.
+        let login_entry = autostart_spec.clone();
+        std::thread::spawn(move || {
+            if let Err(e) = autostart::add_missing_args(&login_entry) {
+                eprintln!("rightkit-tauri-shell: the login entry still lacks its arguments: {e}");
+            }
+        });
     }
     if cfg.autostart.macos_backend == autostart::MacosBackend::ServiceManagement {
         // Move the shell's own LaunchAgent plist to SMAppService (macOS 13+ in a bundle; a no-op elsewhere).

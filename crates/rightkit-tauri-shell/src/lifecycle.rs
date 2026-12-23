@@ -19,17 +19,73 @@
 //! Dock reopen restores), host `RunEvent::Reopen`, host `window_state` save hooks.
 
 use std::ffi::{OsStr, OsString};
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::OnceLock;
+use std::time::Duration;
 
 use tauri::{AppHandle, Emitter, Manager, RunEvent, Runtime, WindowEvent, Wry};
 
 use crate::quit::QuitStep;
 use crate::{ShellState, EVENT_DEEP_LINK, EVENT_MENU, EVENT_QUIT_REQUESTED, EVENT_SECOND_INSTANCE};
 
-/// True when this launch asked to stay in the tray (`--background`).
+/// True when this launch asked to stay in the tray (`--background`). A restart after an update repeats the first
+/// launch's arguments; when the window was open at that moment, this launch shows it again.
 pub fn launched_in_background() -> bool {
-    std::env::args().any(|a| a == crate::autostart::BACKGROUND_ARG)
+    !REOPENS_WINDOW.get().copied().unwrap_or(false)
+        && std::env::args().any(|a| a == crate::autostart::BACKGROUND_ARG)
+}
+
+static REOPENS_WINDOW: OnceLock<bool> = OnceLock::new();
+const REOPEN_FILE: &str = "reopen-window";
+/// An older note is from a restart that never came; the login start after it stays hidden.
+const REOPEN_WITHIN: Duration = Duration::from_secs(10 * 60);
+
+/// Before a restart for an update: note that a window is open, minimized counts, for the next launch.
+#[cfg(feature = "update")]
+pub(crate) fn note_open_window(app: &AppHandle<Wry>) {
+    let open = app
+        .webview_windows()
+        .values()
+        .any(|w| w.is_visible().unwrap_or(false) || w.is_minimized().unwrap_or(false));
+    let Some(state) = app.try_state::<ShellState>() else {
+        return;
+    };
+    if open {
+        if let Err(e) = write_reopen_note(state.windows.dir()) {
+            eprintln!("rightkit-tauri-shell: the window may stay hidden after the update: {e}");
+        }
+    }
+}
+
+/// The install failed, so no restart follows.
+#[cfg(all(windows, feature = "update"))]
+pub(crate) fn forget_open_window(app: &AppHandle<Wry>) {
+    if let Some(state) = app.try_state::<ShellState>() {
+        let _ = std::fs::remove_file(state.windows.dir().join(REOPEN_FILE));
+    }
+}
+
+/// At setup, before any window is ready.
+pub(crate) fn take_open_window(dir: &Path) {
+    let _ = REOPENS_WINDOW.set(take_reopen_note(dir, REOPEN_WITHIN));
+}
+
+#[cfg(any(feature = "update", test))]
+fn write_reopen_note(dir: &Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(dir)?;
+    std::fs::write(dir.join(REOPEN_FILE), b"")
+}
+
+fn take_reopen_note(dir: &Path, within: Duration) -> bool {
+    let path = dir.join(REOPEN_FILE);
+    let fresh = std::fs::metadata(&path)
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|at| at.elapsed().ok())
+        .is_some_and(|age| age <= within);
+    // A note that cannot be removed does not count, or every login start would open the window.
+    std::fs::remove_file(&path).is_ok() && fresh
 }
 
 static OWNER_REVEAL: OnceLock<fn() -> (bool, bool)> = OnceLock::new();
@@ -771,6 +827,20 @@ mod tests {
     use std::sync::{Arc, Mutex};
 
     type Calls = Arc<Mutex<Vec<(Vec<String>, String)>>>;
+
+    #[test]
+    fn a_reopen_note_counts_once_and_only_while_it_is_fresh() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = dir.path().join("shell");
+        assert!(!take_reopen_note(&state, REOPEN_WITHIN));
+        write_reopen_note(&state).unwrap();
+        assert!(take_reopen_note(&state, REOPEN_WITHIN));
+        assert!(!take_reopen_note(&state, REOPEN_WITHIN));
+        write_reopen_note(&state).unwrap();
+        std::thread::sleep(Duration::from_millis(20));
+        assert!(!take_reopen_note(&state, Duration::from_millis(1)));
+        assert!(!state.join(REOPEN_FILE).exists(), "an old note goes too");
+    }
 
     #[test]
     fn default_runs_without_a_callback() {

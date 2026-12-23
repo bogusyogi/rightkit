@@ -105,6 +105,7 @@ pub struct AutostartStatus {
     pub login_item: Option<LoginItemStatus>,
 }
 
+#[derive(Debug, Clone)]
 pub struct AutostartSpec {
     /// Reverse-DNS or short id; the LaunchAgent label and the registry value name.
     pub app_id: String,
@@ -633,6 +634,80 @@ pub fn migrate_plugin_entry_in(
     Ok(AutostartMigration::Migrated)
 }
 
+/// Give the shell's own login entry the configured arguments when an older version wrote it without any, so a login
+/// start stays in the background. An absent entry stays absent, and an entry that starts another program (a second
+/// copy of the app, a test build) is left alone. True when it was rewritten.
+pub fn add_missing_args(spec: &AutostartSpec) -> Result<bool, String> {
+    let keys = RegistryKeys::default();
+    if spec.options.args.is_empty()
+        || reports_unsupported(&spec.options, cfg!(target_os = "macos"))
+        || uses_service_management(spec)
+        || !entry_without_args(&keys, spec)
+    {
+        return Ok(false);
+    }
+    write_entry(&keys, spec)?;
+    Ok(true)
+}
+
+/// Whether the shell's entry starts this executable with no argument.
+fn entry_without_args(keys: &RegistryKeys, spec: &AutostartSpec) -> bool {
+    #[cfg(windows)]
+    {
+        reg(&["QUERY", &keys.run, "/v", &spec.app_id])
+            .ok()
+            .filter(|out| out.status.success())
+            .is_some_and(|out| {
+                run_value_without_args(&String::from_utf8_lossy(&out.stdout), &spec.executable)
+            })
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = keys;
+        let mut bare = spec.clone();
+        bare.options.args.clear();
+        entry_path(spec)
+            .and_then(|path| fs::read_to_string(path).ok())
+            .is_some_and(|body| body == entry_body(&bare))
+    }
+}
+
+/// Whether the `reg QUERY` answer `out` holds a command that is only `exe`, quoted or not (`tauri-plugin-autostart`
+/// wrote it bare, with a space after it).
+#[cfg(any(windows, test))]
+fn run_value_without_args(out: &str, exe: &Path) -> bool {
+    out.lines()
+        .find_map(|line| line.split_once("REG_SZ"))
+        .is_some_and(|(_, command)| {
+            command
+                .trim()
+                .trim_matches('"')
+                .eq_ignore_ascii_case(&exe.to_string_lossy())
+        })
+}
+
+/// The login entry's file content.
+#[cfg(not(windows))]
+fn entry_body(spec: &AutostartSpec) -> String {
+    #[cfg(target_os = "macos")]
+    {
+        macos_plist_with(
+            &our_stem(spec),
+            &macos_program_arguments_with(&spec.executable, &spec.options.args),
+            spec.options.low_priority_io,
+        )
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        linux_desktop_entry_for(
+            &spec.app_name,
+            &spec.executable,
+            &spec.options.args,
+            spec.options.startup_wm_class.as_deref(),
+        )
+    }
+}
+
 fn write_entry(keys: &RegistryKeys, spec: &AutostartSpec) -> Result<(), String> {
     #[cfg(not(windows))]
     let _ = keys;
@@ -663,20 +738,7 @@ fn write_entry(keys: &RegistryKeys, spec: &AutostartSpec) -> Result<(), String> 
         if let Some(dir) = path.parent() {
             fs::create_dir_all(dir).map_err(|e| format!("create {}: {e}", dir.display()))?;
         }
-        #[cfg(target_os = "macos")]
-        let body = macos_plist_with(
-            &our_stem(spec),
-            &macos_program_arguments_with(&spec.executable, &spec.options.args),
-            spec.options.low_priority_io,
-        );
-        #[cfg(not(target_os = "macos"))]
-        let body = linux_desktop_entry_for(
-            &spec.app_name,
-            &spec.executable,
-            &spec.options.args,
-            spec.options.startup_wm_class.as_deref(),
-        );
-        fs::write(&path, body).map_err(|e| format!("write {}: {e}", path.display()))
+        fs::write(&path, entry_body(spec)).map_err(|e| format!("write {}: {e}", path.display()))
     }
 }
 
@@ -727,7 +789,8 @@ fn remove_legacy(
     let _ = keys;
     #[cfg(windows)]
     {
-        if legacy_name == spec.app_id
+        // The registry ignores case: a name that differs only in case is the entry just written.
+        if legacy_name.eq_ignore_ascii_case(&spec.app_id)
             || !legacy_present(keys, legacy_name, spec.options.config_home.as_deref())
         {
             return Ok(false);
@@ -834,6 +897,29 @@ mod tests {
         };
         assert!(reports_unsupported(&off, true));
         assert!(!reports_unsupported(&off, false), "only macOS is affected");
+    }
+
+    #[test]
+    fn a_run_value_with_only_the_program_is_recognised() {
+        let exe = Path::new(r"C:\Program Files\Demo\demo.exe");
+        let answer = |command: &str| {
+            format!("\r\nHKEY_CURRENT_USER\\...\\Run\r\n    demo    REG_SZ    {command}\r\n\r\n")
+        };
+        assert!(run_value_without_args(
+            &answer(r#""C:\Program Files\Demo\demo.exe""#),
+            exe
+        ));
+        assert!(run_value_without_args(
+            &answer(r"C:\program files\Demo\demo.exe "),
+            exe
+        ));
+        for command in [
+            r#""C:\Program Files\Demo\demo.exe" --background"#,
+            r#""C:\Program Files\Demo\demo-dev.exe""#,
+            "",
+        ] {
+            assert!(!run_value_without_args(&answer(command), exe), "{command}");
+        }
     }
 
     #[test]
@@ -953,6 +1039,30 @@ mod tests {
             );
             // Turning it off is harmless.
             assert!(set_enabled(&s, false).is_ok());
+        }
+
+        #[test]
+        fn an_own_entry_without_arguments_gets_them_and_no_other_entry_is_touched() {
+            let home = tempfile::tempdir().unwrap();
+            let options = |args: &[&str]| AutostartOptions {
+                args: args.iter().map(|a| (*a).to_owned()).collect(),
+                config_home: Some(home.path().to_path_buf()),
+                ..AutostartOptions::default()
+            };
+            let now = spec("com.example.old", options(&[BACKGROUND_ARG]), None);
+            let path = entry_path(&now).unwrap();
+            assert!(!add_missing_args(&now).unwrap());
+            assert!(!path.exists(), "an absent entry stays absent");
+
+            set_enabled(&spec("com.example.old", options(&[]), None), true).unwrap();
+            let mut other = now.clone();
+            other.executable = PathBuf::from("/opt/other/demo-dev");
+            assert!(!add_missing_args(&other).unwrap());
+            assert!(!fs::read_to_string(&path).unwrap().contains(BACKGROUND_ARG));
+
+            assert!(add_missing_args(&now).unwrap());
+            assert!(fs::read_to_string(&path).unwrap().contains(BACKGROUND_ARG));
+            assert!(!add_missing_args(&now).unwrap(), "nothing is left to do");
         }
 
         #[test]

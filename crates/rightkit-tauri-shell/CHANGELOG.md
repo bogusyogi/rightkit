@@ -2,6 +2,8 @@
 
 ## 0.8.23
 
+- Fix: after a login start, a restart for an update opens the window again when it was open. It repeated `--background` and stayed hidden. A window that was hidden stays hidden. (bogusyogi/mailright#81)
+- Fix: at start, an own login entry without arguments gets `--background` (`rightkit-autostart` 0.1.2), so a login start stays hidden. Not under `lifecycle_only`: such a host owns its entry. (bogusyogi/mailright#81)
 - Security: files a page itself put on the clipboard (`rk_shell_clipboard_write`) come back from `rk_shell_clipboard_item` only when they are open already. Before, a page could open any file, also one on another computer, by copying its name. Files the person copied work as before.
 - Security: a stored path (recent file, recovered file) on which a link now leads to another computer is refused, not followed. Additive: `broker::refuse_new_network_link`.
 - Security: a link in a folder that leads to another computer is read, not followed, unless that place is open. `PathBroker` refuses it for files, write targets, streams and site assets, `site` refuses it for assets, links and index files, and such a link does not mark a site root. On Windows, following it contacts that server and can send it the user's login. Requires `rightkit-fs` 0.5.6.

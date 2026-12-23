@@ -393,6 +393,7 @@ pub fn rightkit_update_relaunch(webview: Webview<Wry>) -> Result<(), UpdateHostE
             UpdateMessage::UpdateFailed,
         ));
     }
+    crate::lifecycle::note_open_window(webview.app_handle());
     crate::single_instance::SingleInstance::destroy();
     webview.app_handle().request_restart();
     Ok(())
