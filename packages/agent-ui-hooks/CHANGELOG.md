@@ -2,6 +2,7 @@
 
 ## 0.2.0 (unpublished)
 
+- New hooks `useWorkbenchDerivations` and `app/useDeeplinkQueue`; new `useWorktreeProject`.
 - New hooks `useAttentionDensity`, `useEscapeClosesPanels` and `useOpenRightPanel`; `useDictation` exports `dictationQueueWhy`.
 - **Breaking:** requires `@rightkit/agent-ui-core` 0.2; its types are in the public API. `isPlaceholderSessionTitle` moved to `@rightkit/agent-ui-core/lib/sessionTitle`.
 - Storage keys, stream event names and session export names follow `setHostAppName()`; `ONBOARDING_MODEL_KEY`/`CONDUCTOR_MODEL_KEY` become `onboardingModelKey()`/`conductorModelKey()`, `HERMES_PATHS_MIME` becomes `WORKSPACE_PATHS_MIME`, `useDictation` takes `unavailableText`, and `useRecoverableFileOperations` (daemon routes gone) is removed.

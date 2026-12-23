@@ -1,3 +1,4 @@
+import { rolesArePerRole } from "@rightkit/agent-ui-settings/hooks/roleModels";
 import { Checkbox, Select } from "@rightkit/react-shell/react";
 import { useEffect, useState } from "react";
 import Icon from "@rightkit/agent-ui-core/components/Icon";
@@ -92,7 +93,7 @@ export default function ModelsTab({
                     })} label="Role model policy" className="h-8 shrink-0 rounded-lg border border-line bg-panel-2 px-2 text-[12px] text-text outline-none" />
               ) : null}
             </div>
-            {settingsDraft.roleModelSplitAvailable && settingsDraft.roleModelMode === "split" ? (
+            {rolesArePerRole(settingsDraft) ? (
               <div className="flex flex-col border-t border-line/60 pt-2">
                 <h5 className="px-1 pb-1 text-[12px] font-semibold text-text-2">Per-role models</h5>
                 {settings.agents.map((agent) => {

@@ -2,6 +2,7 @@ import { useState } from "react";
 import { ConfirmDialog } from "@rightkit/react-shell/react";
 import Icon from "@rightkit/agent-ui-core/components/Icon";
 import type { PersistentPermissionRuleRow } from "@rightkit/agent-ui-core/lib/types";
+import { persistentPermissionRuleKey } from "./persistentPermissionRuleKey.js";
 
 export default function PersistentPermissionRuleList({
   title,
@@ -27,7 +28,7 @@ export default function PersistentPermissionRuleList({
       {rules.length > 0 ? (
         <div className="flex flex-col divide-y divide-line">
           {rules.map((rule) => {
-            const key = `${rule.scope}:${rule.workspaceRoot ?? ""}:${rule.index}`;
+            const key = persistentPermissionRuleKey(rule);
             return (
               <article
                 className="grid grid-cols-[36px_minmax(0,1fr)_70px_auto] items-center gap-3 px-4 py-3"

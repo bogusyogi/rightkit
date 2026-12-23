@@ -2,6 +2,7 @@
 
 ## 0.1.1
 
+- New subpaths for the Markdown parser, diff parser, input helpers, transcript window, link rule and the daemon and session contexts, so a host can render its own screens.
 - Every input and icon button has an accessible name; keyboard focus is visible; motion stops under `prefers-reduced-motion`.
 - `App` takes `daemonUrl` and `token` from the host. The client no longer reads `VITE_RIGHTKIT_DAEMON_*` or `window.__CR_TOKEN`.
 - Daemon calls time out after 30 s (`daemonFetch`); streams are exempt.

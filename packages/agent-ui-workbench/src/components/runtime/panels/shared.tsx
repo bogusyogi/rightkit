@@ -1,3 +1,5 @@
+import { clampUnit } from "@rightkit/agent-ui-core/lib/utils";
+
 export function scoreColor(v: number): string {
   if (v >= 0.85) return "var(--color-accent-2)"; // green — strong
   if (v >= 0.6) return "var(--color-warning)"; // amber — fair
@@ -43,7 +45,7 @@ export function ScoreBar({
   color?: string;
   trackClassName?: string;
 }) {
-  const pct = Math.max(0, Math.min(1, value)) * 100;
+  const pct = clampUnit(value) * 100;
   return (
     <div className={trackClassName}>
       <div

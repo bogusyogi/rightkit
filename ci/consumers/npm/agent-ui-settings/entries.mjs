@@ -53,9 +53,9 @@ export const entries = {
   "./components/settings/tabs/shared": {"values":["DiagnosticsStat","NumberField","OfflinePanel","diagnosticsCardStatusClass","diagnosticsLabel","diagnosticsStatusClass"]},
   "./components/settings/tabs/skills/SkillShared": {"values":["SkillBodyPreview","SkillIcon","SkillProposalMeta","SkillProposalStat","skillProvenanceSeverityClass","skillTrainingStatusClass"]},
   "./components/settings/tabs/skills/SkillTrainingRunList": {"values":["default"]},
-  "./components/settings/tabs/skills/skillViews": {"values":["canReviewSkillDraft","filterSkills","isSkillPending","latestVerdictFor","proposalCounts","proposalFacts","selectSkillGovernance","selectTrainingRun","skillEffectsText","trainingRunFacts","trainingRunTotals"]},
+  "./components/settings/tabs/skills/skillViews": {"values":["canReviewSkillDraft","filterSkills","isProposalPending","isSkillPending","latestVerdictFor","proposalCounts","proposalFacts","selectSkillGovernance","selectTrainingRun","skillEffectsText","trainingRunFacts","trainingRunTotals"]},
   "./components/settings/tools/toolsetDraft": {"values":["toolsetDraftFromProfile","useToolsetDeletion"],"types":["ToolsetDraft"]},
-  "./hooks/roleModels": {"values":["plainRoleName","roleModelChoices","roleSelectionForKey","splitRoleAgents","withRoleSelection"]},
+  "./hooks/roleModels": {"values":["followsPrimary","plainRoleName","roleModelChoices","roleSelectionForKey","rolesArePerRole","splitRoleAgents","withRoleSelection"]},
   "./hooks/useAnalyticsConsent": {"values":["useAnalyticsConsent"],"types":["AnalyticsConsentOptions"]},
   "./hooks/useApiKeyAccounts": {"values":["useApiKeyAccounts"],"types":["ApiKeyAccountLabels"]},
   "./hooks/useAppleSync": {"values":["appleSyncFullyOn","summarizeAppleSync","useAppleSync"],"types":["AppleSyncLabels","AppleSyncTone"]},
@@ -73,4 +73,6 @@ export const entries = {
   "./package.json": {"file":"./package.json"},
   "./hooks/browserConsentStatus": {"values":["browserConsentStatus"],"types":["BrowserConsentStatus"]},
   "./components/settings/settingsConfigUnavailable": {"values":["isSettingsConfigUnavailable"]},
+  "./components/settings/tabs/permissions/persistentPermissionRuleKey": {"values":["persistentPermissionRuleKey"]},
+  "./components/settings/tabs/execution/capabilities": {"values":["advertisedCapabilityLabels","capabilityLabel"]},
 };

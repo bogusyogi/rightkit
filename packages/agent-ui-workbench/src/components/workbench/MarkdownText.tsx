@@ -5,17 +5,13 @@ import { githubRepositoryIdentity } from "@rightkit/agent-ui-core/lib/types/refe
 import Icon from "@rightkit/agent-ui-core/components/Icon";
 import { renderInlineReference } from "./references/referenceRegistry.js";
 import ReferenceLink, { type ReferenceLinkProps } from "./references/ReferenceLink.js";
+import { splitTextReferences } from "./textReferences.js";
 
 // Parsing, GFM, block/inline rendering, autolinks, URL and HTML safety are all RightKit's
 // `MarkdownRenderer` (@rightkit/doc-render), rendered with its published structure. This module only
 // supplies the host app styling classes plus three hooks: external links open through `openExternal`
 // (GitHub repository chips), plain text resolves file-path / @mention inline references, and task
 // list items keep their accessible checkbox label.
-
-// File-path-shaped tokens and @mentions are only looked for inside plain text
-// nodes, so code spans, links and URLs stay inert.
-const TEXT_REFERENCE =
-  /((?<!\S)(?:\/|[A-Za-z]:\\|\.\.?[\\/])\S+\.\w{1,6}\b|\b[A-Za-z0-9_.-]+\.\w{1,6}\b)|(?<![\w@])@([A-Za-z][A-Za-z0-9_-]{1,63})\b/g;
 
 const LINK_CLASS =
   "text-accent underline decoration-line-2 hover:decoration-accent break-words cursor-pointer";
@@ -55,47 +51,34 @@ function classNamesFor(look: typeof defaultLook & MarkdownTextLook): MarkdownCla
 }
 
 function renderText(value: string, kp: string, Link?: typeof ReferenceLink): React.ReactNode | undefined {
-  const out: React.ReactNode[] = [];
-  let last = 0;
-  let index = 0;
-  for (const match of value.matchAll(TEXT_REFERENCE)) {
-    if (match.index > last) {
-      out.push(
-        <React.Fragment key={`${kp}-${index}t`}>{value.slice(last, match.index)}</React.Fragment>,
-      );
+  const segments = splitTextReferences(value);
+  if (!segments) return undefined;
+  return segments.map((segment, index) => {
+    if (segment.kind === "text") {
+      return <React.Fragment key={`${kp}-${index}t`}>{segment.text}</React.Fragment>;
     }
-    if (match[1] != null) {
+    if (segment.kind === "path") {
       // A known workspace path or document becomes a typed affordance; an
       // unknown path keeps the inert dotted-underline treatment.
-      const known = renderInlineReference(match[1], match[1], Link);
-      out.push(
-        known !== undefined ? (
-          <React.Fragment key={`${kp}-${index}r`}>{known}</React.Fragment>
-        ) : (
-          <span
-            key={`${kp}-${index}p`}
-            className="font-mono text-text underline decoration-dotted decoration-line-2"
-          >
-            {match[1]}
-          </span>
-        ),
-      );
-    } else if (match[2] != null) {
-      const known = renderInlineReference(`@${match[2]}`, undefined, Link);
-      out.push(
-        <React.Fragment key={`${kp}-${index}s`}>
-          {known !== undefined ? known : `@${match[2]}`}
-        </React.Fragment>,
+      const known = renderInlineReference(segment.text, segment.text, Link);
+      return known !== undefined ? (
+        <React.Fragment key={`${kp}-${index}r`}>{known}</React.Fragment>
+      ) : (
+        <span
+          key={`${kp}-${index}p`}
+          className="font-mono text-text underline decoration-dotted decoration-line-2"
+        >
+          {segment.text}
+        </span>
       );
     }
-    last = match.index + match[0].length;
-    index += 1;
-  }
-  if (out.length === 0) return undefined;
-  if (last < value.length) {
-    out.push(<React.Fragment key={`${kp}-${index}t`}>{value.slice(last)}</React.Fragment>);
-  }
-  return out;
+    const known = renderInlineReference(`@${segment.name}`, undefined, Link);
+    return (
+      <React.Fragment key={`${kp}-${index}s`}>
+        {known !== undefined ? known : `@${segment.name}`}
+      </React.Fragment>
+    );
+  });
 }
 
 function componentsFor(repositoryLink: string): MarkdownComponents {

@@ -1,3 +1,4 @@
+import { toolListStatus } from "@rightkit/agent-ui-core/lib/utils";
 import Icon from "@rightkit/agent-ui-core/components/Icon";
 import type { PendingApproval } from "@rightkit/agent-ui-hooks/hooks/useApprovals";
 import type { SessionRow } from "@rightkit/agent-ui-core/lib/types";
@@ -30,14 +31,14 @@ export function ApprovalOriginDetails({
   selected: SessionRow | null;
 }) {
   const activeToolset = selected?.toolset?.trim();
-  const allowedTools = selected?.allowedTools ?? [];
-  const disallowedTools = selected?.disallowedTools ?? [];
-  const allowedStatus = allowedTools.includes(pendingApproval.name)
-    ? `${pendingApproval.name} is present in the effective session allow-list`
-    : allowedTools.length
-      ? `${pendingApproval.name} is not listed in the effective session allow-list`
-      : "No explicit session allow-list is active";
-  const disallowedStatus = disallowedTools.includes(pendingApproval.name)
+  const policy = toolListStatus(pendingApproval.name, selected?.allowedTools, selected?.disallowedTools);
+  const allowedStatus =
+    policy.allowList === "listed"
+      ? `${pendingApproval.name} is present in the effective session allow-list`
+      : policy.allowList === "unlisted"
+        ? `${pendingApproval.name} is not listed in the effective session allow-list`
+        : "No explicit session allow-list is active";
+  const disallowedStatus = policy.disallowed
     ? "blocked by the effective session disallow-list"
     : "not disallowed by the session profile";
 

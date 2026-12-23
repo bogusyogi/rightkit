@@ -705,6 +705,10 @@
     "./lib/worktrees/worktreeSession": {
       "types": "./dist/lib/worktrees/worktreeSession.d.ts",
       "import": "./dist/lib/worktrees/worktreeSession.js"
+    },
+    "./components/commandPaletteItems": {
+      "types": "./dist/components/commandPaletteItems.d.ts",
+      "import": "./dist/components/commandPaletteItems.js"
     }
   },
   "files": [

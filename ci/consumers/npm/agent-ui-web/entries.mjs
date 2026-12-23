@@ -7,4 +7,13 @@ export const entries = {
   "./appName": {"values":["hostAppName","setHostAppName"]},
   "./package.json": {"file":"./package.json"},
   "./styles.css": {"file":"./dist/styles.css"},
+  "./markdownSecurity": {"values":["safeLinkHref"]},
+  "./contexts/SessionContext": {"values":["SessionProvider","useSession"],"types":["Attachment","CreateSessionRequest","Msg","Role","SessionContextValue","SessionEffort"]},
+  "./contexts/DaemonContext": {"values":["DAEMON_CALL_TIMEOUT_MS","DaemonProvider","daemonFetch","daemonHeaders","eventStreamUrl","useDaemon"],"types":["DaemonConfig","DaemonContextValue","DaemonDefaults"]},
+  "./components/diffUtils": {"values":["looksLikeDiff"]},
+  "./components/UsagePanel": {"values":["EMPTY_USAGE","UsagePanel"],"types":["UsageState"]},
+  "./markdownParser": {"values":["parseBlocks","parseInline"],"types":["BlockToken","InlineToken","TableAlignment","TableToken"]},
+  "./components/useTranscriptWindow": {"values":["BUFFER_PX","ESTIMATED_HEIGHT","computeWindow","useTranscriptWindow"],"types":["TranscriptRow","UseTranscriptWindowOptions","VirtualState"]},
+  "./components/inputBarHelpers": {"values":["ACCEPTED_TYPES","commandActionKind","fileToAttachment"],"types":["CommandInfo","CommandResult"]},
+  "./components/diffParse": {"values":["COLLAPSE_THRESHOLD","INITIAL_SHOW","parseDiff"],"types":["DiffLine"]},
 };

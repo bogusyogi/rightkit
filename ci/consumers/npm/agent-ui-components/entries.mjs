@@ -24,7 +24,7 @@ export const entries = {
   "./components/goals/parser": {"values":["parseGoals"],"types":["GoalUpdate"]},
   "./components/panels/filesPanelModel": {"values":["FILES_ROW_HEIGHT","basenameOf","deriveSuffixFromName","formatBytes","gitStatusGlyph","joinWorkspacePath","useFilesTreeWindow","useLiveFilesTree","useStaticFileRow","useStaticFilesFilter","usesLiveFilesTree"],"types":["FileEntry","FilesPanelProps","FilesPanelStatus","FlatRow"]},
   "./components/panels/useFilePalettes": {"values":["useQuickOpen","useRecentFiles"]},
-  "./components/panels/useSearchPanel": {"values":["debounce","groupSearchHits","highlightMatch","useSearchPanel"],"types":["SearchFileGroup"]},
+  "./components/panels/useSearchPanel": {"values":["contentHitCount","debounce","groupSearchHits","highlightMatch","matchStart","searchStatusKind","useSearchPanel"],"types":["SearchFileGroup"]},
   "./components/performance/LongTranscriptViewport": {"values":["LongTranscriptViewport","default"],"types":["LongTranscriptViewportProps"]},
   "./components/review/reviewDiffModel": {"values":["anchorOf","groupHunks","lineLabelOf","placeComments"],"types":["CommentTarget","Hunk","KeyedRow","ReviewDiffLabels"]},
   "./components/review/runChangesClient": {"values":["captureRunChanges","decideProposal","getDiffBody","getRunChangesInventory","getRunChangesSummary","recordRevisionComment","undoRunChange"],"types":["AnchorStatus","CaptureSnapshotRequest","CaptureSnapshotResponse","ChangeClassification","ChangeEntry","ChangeStage","CommentKind","DiffBodyRequest","DiffBodyResponse","DiffRow","GitBaselineSummary","HunkDecision","InventoryRequest","Proposal","ProposalDecisionRequest","ProposalDecisionResponse","ProposalState","RevisionUpdateRequest","RevisionUpdateResponse","RunChangesInventory","RunChangesRequestError","RunChangesSummary","UndoBody","UndoRequest","UndoResponse"]},
@@ -108,4 +108,6 @@ export const entries = {
   "./hooks/connectionEditorSubmit": {"values":["canSubmitConnectionEditor"]},
   "./components/panels/kebabMenuItems": {"values":["groupedMenuItems"],"types":["GroupedMenuEntry"]},
   "./components/bots/botsTriggers": {"values":["removeTrigger","toggleTriggerPaused"]},
+  "./components/themes/ImportedThemeProvider": {"values":["ImportedThemeProvider","useImportedTheme"],"types":["ImportedThemeContextValue"]},
+  "./lib/hostSkillMetadata": {"values":["hostSkillMetadata"],"types":["HostSkillMetadata"]},
 };

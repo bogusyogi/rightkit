@@ -1,3 +1,4 @@
+import { atLeastOne } from "@rightkit/agent-ui-core/lib/utils";
 import { Select } from "@rightkit/react-shell/react";
 import type { DaemonConfig } from "@rightkit/agent-ui-core/lib/types";
 import { blankBot, splitTrigger, useBotsPane, type BotsPaneLabels, type TriggerKind } from "./useBotsPane.js";
@@ -265,7 +266,7 @@ export function BotsPane({
                     onChange={(event) =>
                       setDraft({
                         ...draft,
-                        concurrencyCap: Math.max(1, Number(event.target.value) || 1),
+                        concurrencyCap: atLeastOne(event.target.value),
                       })
                     }
                     className="mt-1 min-h-7 w-full rounded border border-line bg-bg px-2 text-[11px] text-text focus-visible:outline focus-visible:outline-2 focus-visible:outline-focus"

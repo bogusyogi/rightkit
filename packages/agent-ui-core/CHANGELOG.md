@@ -2,6 +2,7 @@
 
 ## 0.2.0 (unpublished)
 
+- New subpath `components/commandPaletteItems`; new `isWaitingOnApproval`, `formatTurnCost`, `shownTokenCount`, `ringGeometry`, `quietProcessMs`, `projectBrandFor` and `toolListStatus`.
 - New `withSessionTitle`, `pendingDeleteTarget` and `closeShellWindowQuietly`.
 - New subpaths `lib/accounts/accountSignIn`, `lib/hostCall`, `lib/questionPreview`, `lib/remote/telegramUserName`, `lib/storedString` and `lib/worktrees/worktreeSession`; new `splitDeeplinkUrls`, `hasSessionUsage`, `noteApprovalEvent` and `noteSessionWorking`.
 - A refused link code shows the reason the licence owner gave, not "Something went wrong.": `licenseErrorMessage` reads the cause inside a `TauriCommandError`.

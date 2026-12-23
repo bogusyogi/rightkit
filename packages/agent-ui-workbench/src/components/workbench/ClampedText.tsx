@@ -1,7 +1,6 @@
 import { useState } from "react";
+import { isClampedText } from "./clampText.js";
 
-const CLAMP_CHARS = 160;
-const CLAMP_LINES = 3;
 
 export default function ClampedText({
   text,
@@ -13,7 +12,7 @@ export default function ClampedText({
   className?: string;
 }) {
   const [expanded, setExpanded] = useState(false);
-  const long = text.length > CLAMP_CHARS || text.split("\n").length > CLAMP_LINES;
+  const long = isClampedText(text);
   return (
     <div className="min-w-0">
       <p

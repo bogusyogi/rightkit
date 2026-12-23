@@ -1,7 +1,13 @@
 import Icon from "@rightkit/agent-ui-core/components/Icon";
 import type { DaemonConfig } from "@rightkit/agent-ui-core/lib/types/settings-plugins";
 import type { WorkspaceSearchHit } from "@rightkit/agent-ui-core/lib/types/workspace-files";
-import { highlightMatch, useSearchPanel } from "./useSearchPanel.js";
+import {
+  contentHitCount,
+  highlightMatch,
+  matchStart,
+  searchStatusKind,
+  useSearchPanel,
+} from "./useSearchPanel.js";
 
 export { debounce, groupSearchHits, highlightMatch, type SearchFileGroup } from "./useSearchPanel.js";
 
@@ -13,6 +19,14 @@ export interface SearchPanelProps {
   /** Opens the hit in the host editor/viewer, preserving line metadata. */
   onOpenFile?: (hit: WorkspaceSearchHit) => void;
 }
+
+const STATUS_WORDS = {
+  disconnected: "Connect to a daemon to search the workspace.",
+  noWorkspace: "Open a workspace to search its files.",
+  idle: "Search in files",
+  searching: "Searching…",
+  cancelled: "Search cancelled",
+};
 
 export function formatResultCount(total: number, fileCount: number): string {
   const resultWord = total === 1 ? "result" : "results";
@@ -42,19 +56,13 @@ export default function SearchPanel({
     resultLimit,
   } = useSearchPanel({ config, workspaceRoot });
 
-  const statusMessage = !config
-    ? "Connect to a daemon to search the workspace."
-    : !workspaceRoot.trim()
-      ? "Open a workspace to search its files."
-      : !hasQuery
-        ? "Search in files"
-        : isSearching
-          ? "Searching…"
-          : search.status === "error"
-            ? (search.reason ?? "Search failed")
-            : search.status === "cancelled"
-              ? "Search cancelled"
-              : formatResultCount(search.hits.length, groups.length);
+  const statusKind = searchStatusKind(Boolean(config), workspaceRoot, hasQuery, isSearching, search.status);
+  const statusMessage =
+    statusKind === "results"
+      ? formatResultCount(search.hits.length, groups.length)
+      : statusKind === "error"
+        ? (search.reason ?? "Search failed")
+        : STATUS_WORDS[statusKind];
 
   return (
     <aside
@@ -187,7 +195,7 @@ export default function SearchPanel({
                 {group.path}
               </span>
               <span className="shrink-0 tabular-nums text-[10px] text-text-3">
-                {group.hits.filter((hit) => hit.kind === "content").length || (group.hasPathMatch ? "path" : 0)}
+                {contentHitCount(group.hits) || (group.hasPathMatch ? "path" : 0)}
               </span>
             </button>
             {!collapsedFiles.has(group.path) ? (
@@ -221,8 +229,8 @@ export default function SearchPanel({
 }
 
 function HighlightedSnippet({ snippet, query }: { snippet: string; query: string }) {
-  const start = snippet.toLocaleLowerCase().indexOf(query.toLocaleLowerCase());
-  if (!query || start < 0) return <>{snippet}</>;
+  const start = matchStart(snippet, query);
+  if (start < 0) return <>{snippet}</>;
   const parts = highlightMatch(snippet, start, start + query.length);
   return (
     <>

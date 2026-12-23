@@ -1,3 +1,4 @@
+import { useClearOnKeyChange } from "@rightkit/agent-ui-hooks/hooks/useWorkbenchDerivations";
 import { useEffect, useRef, useState } from "react";
 import RuntimePane from "@rightkit/agent-ui-workbench/components/RuntimePane";
 import TerminalPane from "@rightkit/terminal-ui/components/TerminalPane";
@@ -244,10 +245,7 @@ export default function WorkbenchContent(props: WorkbenchContentProps) {
 
   // Reset the dismiss state when the user switches sessions — a fresh session
   // deserves a fresh digest card regardless of how the previous one ended.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: each selected session owns independent dismissal state.
-  useEffect(() => {
-    setAwaySummaryDismissed(false);
-  }, [props.selected?.id]);
+  useClearOnKeyChange(props.selected?.id, setAwaySummaryDismissed);
   const {
     findOpen,
     findQuery,

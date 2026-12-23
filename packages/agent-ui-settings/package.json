@@ -295,6 +295,14 @@
     "./hooks/browserConsentStatus": {
       "types": "./dist/hooks/browserConsentStatus.d.ts",
       "import": "./dist/hooks/browserConsentStatus.js"
+    },
+    "./components/settings/tabs/execution/capabilities": {
+      "types": "./dist/components/settings/tabs/execution/capabilities.d.ts",
+      "import": "./dist/components/settings/tabs/execution/capabilities.js"
+    },
+    "./components/settings/tabs/permissions/persistentPermissionRuleKey": {
+      "types": "./dist/components/settings/tabs/permissions/persistentPermissionRuleKey.d.ts",
+      "import": "./dist/components/settings/tabs/permissions/persistentPermissionRuleKey.js"
     }
   },
   "files": [
