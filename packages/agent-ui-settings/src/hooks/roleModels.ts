@@ -62,3 +62,13 @@ export function withRoleSelection<D extends { roleSelections?: Record<string, In
 ) {
   return { ...draft, roleSelections: { ...(draft.roleSelections ?? {}), [id]: selection } };
 }
+
+/** Each role has its own model only when the split is both available and chosen. */
+export function rolesArePerRole(draft: { roleModelSplitAvailable?: boolean; roleModelMode?: string }): boolean {
+  return Boolean(draft.roleModelSplitAvailable) && draft.roleModelMode === "split";
+}
+
+/** A role whose selection has the primary's key follows the primary. */
+export function followsPrimary(selection: InferenceSelection, primaryKey: string): boolean {
+  return inferenceSelectionKey(selection) === primaryKey;
+}

@@ -432,6 +432,14 @@
     "./hooks/connectionEditorSubmit": {
       "types": "./dist/hooks/connectionEditorSubmit.d.ts",
       "import": "./dist/hooks/connectionEditorSubmit.js"
+    },
+    "./lib/hostSkillMetadata": {
+      "types": "./dist/lib/hostSkillMetadata.d.ts",
+      "import": "./dist/lib/hostSkillMetadata.js"
+    },
+    "./components/themes/ImportedThemeProvider": {
+      "types": "./dist/components/themes/ImportedThemeProvider.d.ts",
+      "import": "./dist/components/themes/ImportedThemeProvider.js"
     }
   },
   "files": [

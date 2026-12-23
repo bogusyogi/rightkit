@@ -31,6 +31,7 @@ export default function DriverLifecycleStrip({
     lifecycle,
     recoveryReason,
     refreshing,
+    leaseReconnecting,
     refresh,
     label,
     tone,
@@ -69,10 +70,10 @@ export default function DriverLifecycleStrip({
         <button
           type="button"
           className="cr-control-pill shrink-0 px-2 py-1 text-[11px]"
-          disabled={recoveryReason === "lease_expired" && refreshing}
+          disabled={leaseReconnecting}
           onClick={primaryAction}
         >
-          {recoveryReason === "lease_expired" && refreshing ? "Reconnecting…" : primaryActionLabel}
+          {leaseReconnecting ? "Reconnecting…" : primaryActionLabel}
         </button>
       ) : (
         <>

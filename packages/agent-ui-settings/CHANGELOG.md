@@ -2,6 +2,7 @@
 
 ## 0.2.0 (unpublished)
 
+- New subpaths for the durable permission rule key and the execution backend capabilities; new `isProposalPending`, `rolesArePerRole` and `followsPrimary`.
 - New `roleSelectionForKey` in `hooks/roleModels`.
 - New subpaths `components/settings/settingsConfigUnavailable` and `hooks/browserConsentStatus`; new `allowedChildProviderIds`.
 - **Security, breaking:** `LspTab` requires `onAllow` and `onAllowDiscovered`. It shows the full program, arguments and file types of each server the project's `lsp.json` names, with an Allow button, one switch for the servers found on this computer, and the reason when `lsp.json` cannot be read (bogusyogi/coderight#567).

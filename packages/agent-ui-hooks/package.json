@@ -215,6 +215,14 @@
     "./hooks/useOpenRightPanel": {
       "types": "./dist/hooks/useOpenRightPanel.d.ts",
       "import": "./dist/hooks/useOpenRightPanel.js"
+    },
+    "./hooks/app/useDeeplinkQueue": {
+      "types": "./dist/hooks/app/useDeeplinkQueue.d.ts",
+      "import": "./dist/hooks/app/useDeeplinkQueue.js"
+    },
+    "./hooks/useWorkbenchDerivations": {
+      "types": "./dist/hooks/useWorkbenchDerivations.d.ts",
+      "import": "./dist/hooks/useWorkbenchDerivations.js"
     }
   },
   "files": [

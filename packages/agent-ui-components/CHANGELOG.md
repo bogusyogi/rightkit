@@ -2,6 +2,7 @@
 
 ## 0.2.0 (unpublished)
 
+- New subpaths `lib/hostSkillMetadata` and `components/themes/ImportedThemeProvider`; `useSearchPanel` exports `searchStatusKind`, `contentHitCount` and `matchStart`.
 - New subpaths `components/bots/botsTriggers`, `components/panels/kebabMenuItems` and `hooks/connectionEditorSubmit`.
 - `WorkspaceQuickOpen` and `WorkspaceRecentMenu` load in plain Node: their import of `useFilePalettes` names its file extension.
 - **Breaking:** `SettingsPaneProps` requires `onAllowLspServer` and `onAllowDiscoveredLsp`; `lspDraft` rows are `LspServerDraft` (bogusyogi/coderight#567).

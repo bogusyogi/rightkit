@@ -22,7 +22,43 @@
     "./App.css": "./dist/App.css",
     "./Markdown.css": "./dist/Markdown.css",
     "./styles.css": "./dist/styles.css",
-    "./package.json": "./package.json"
+    "./package.json": "./package.json",
+    "./components/diffParse": {
+      "types": "./dist/components/diffParse.d.ts",
+      "import": "./dist/components/diffParse.js"
+    },
+    "./components/inputBarHelpers": {
+      "types": "./dist/components/inputBarHelpers.d.ts",
+      "import": "./dist/components/inputBarHelpers.js"
+    },
+    "./components/useTranscriptWindow": {
+      "types": "./dist/components/useTranscriptWindow.d.ts",
+      "import": "./dist/components/useTranscriptWindow.js"
+    },
+    "./markdownParser": {
+      "types": "./dist/markdownParser.d.ts",
+      "import": "./dist/markdownParser.js"
+    },
+    "./components/UsagePanel": {
+      "types": "./dist/components/UsagePanel.d.ts",
+      "import": "./dist/components/UsagePanel.js"
+    },
+    "./components/diffUtils": {
+      "types": "./dist/components/diffUtils.d.ts",
+      "import": "./dist/components/diffUtils.js"
+    },
+    "./contexts/DaemonContext": {
+      "types": "./dist/contexts/DaemonContext.d.ts",
+      "import": "./dist/contexts/DaemonContext.js"
+    },
+    "./contexts/SessionContext": {
+      "types": "./dist/contexts/SessionContext.d.ts",
+      "import": "./dist/contexts/SessionContext.js"
+    },
+    "./markdownSecurity": {
+      "types": "./dist/markdownSecurity.d.ts",
+      "import": "./dist/markdownSecurity.js"
+    }
   },
   "files": [
     "dist",

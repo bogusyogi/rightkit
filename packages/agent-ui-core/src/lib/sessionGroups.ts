@@ -59,3 +59,9 @@ export function groupSessionsByFolder(
   for (const row of newestFirst) if (!placed.has(row.id)) add(row);
   return [...groups.values()];
 }
+
+/** The open session needs the user and has an approval pending. */
+export function isWaitingOnApproval(sessions: SessionRow[], openSessionId: string | null | undefined): boolean {
+  const chat = sessions.find((session) => session.id === openSessionId)?.chatState;
+  return Boolean(chat?.needsYou && chat.pendingApprovals > 0);
+}

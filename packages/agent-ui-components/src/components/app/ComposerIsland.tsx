@@ -53,6 +53,7 @@ import {
 import { useComposerSubmit } from "../../hooks/composer/useComposerSubmit.js";
 import { downloadJson, useTemplateLibrary } from "../../hooks/useTemplateLibrary.js";
 import { formatElapsed, formatTokens } from "./composerIsland/format.js";
+import { shownTokenCount } from "@rightkit/agent-ui-core/lib/usage/usageProjection";
 import { hostAppName } from "../../appName.js";
 import { hostAppSlug } from "../../appSlug.js";
 
@@ -494,9 +495,8 @@ export default function ComposerIsland(props: ComposerIslandProps) {
   const submitIcon: IconName =
     submitIsStop ? "stop" : isQueuing ? "queue" : "send";
 
-  const tokenEstimate = hasUsage
-    ? `${formatTokens(tokensTotal)} tokens`
-    : `${formatTokens(usageContextTokens)} ctx`;
+  const shown = shownTokenCount(hasUsage, tokensTotal, usageContextTokens);
+  const tokenEstimate = `${formatTokens(shown.count)} ${shown.sessionTotal ? "tokens" : "ctx"}`;
   const effortLabel = EFFORT_LABELS[effortTier(effort)];
 
   return (

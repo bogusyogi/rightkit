@@ -1,3 +1,4 @@
+import { formatTurnCost } from "@rightkit/agent-ui-core/lib/usage/usageProjection";
 import { useMemo, useState, type ReactNode } from "react";
 import Icon from "@rightkit/agent-ui-core/components/Icon";
 import DiffView from "@rightkit/agent-ui-hooks/components/workbench/DiffView";
@@ -64,12 +65,6 @@ function extractExitCode(resultText: string): number | null {
   const explicit = /(?:exit(?:ed)?[_ -]?code|exit)[:=]\s*(-?\d+)/i.exec(resultText);
   if (explicit) return Number(explicit[1]);
   return null;
-}
-
-function fmtCost(costUsd: number): string {
-  if (costUsd < 0.0001) return `$${costUsd.toFixed(6)}`;
-  if (costUsd < 1) return `$${costUsd.toFixed(4)}`;
-  return `$${costUsd.toFixed(2)}`;
 }
 
 export type StreamDensity = TranscriptDensity | "compact" | "comfortable";
@@ -388,7 +383,7 @@ export function RoutingChip({
         →
       </span>
       <span className="text-text-2">{modelId}</span>
-      {typeof cost === "number" ? <span>· est. {fmtCost(cost)}</span> : null}
+      {typeof cost === "number" ? <span>· est. {formatTurnCost(cost)}</span> : null}
       {tier ? <span>· reason: {tier}</span> : null}
       {onRetryCapable ? (
         <button

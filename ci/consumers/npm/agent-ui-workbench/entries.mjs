@@ -103,4 +103,7 @@ export const entries = {
   "./components/workbench/transcriptDisplay": {"values":["diffDisplayPath","truncateOutput"]},
   "./components/workbench/stepDisclosure": {"values":["toggleAllStepKinds","toggleStepKind","totalStepDurationMs"]},
   "./components/runtime/panels/formatPanelTime": {"values":["formatPanelTime"]},
+  "./components/workbench/clampText": {"values":["isClampedText"]},
+  "./components/runtime/runtimePaneTabs": {"values":["RUNTIME_PICKER_TABS","RUNTIME_TABS"]},
+  "./components/workbench/textReferences": {"values":["splitTextReferences"],"types":["TextReferenceSegment"]},
 };

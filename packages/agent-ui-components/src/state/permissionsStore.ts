@@ -1,3 +1,4 @@
+import { persistentPermissionRuleKey } from "@rightkit/agent-ui-settings/components/settings/tabs/permissions/persistentPermissionRuleKey";
 import { create } from "zustand";
 
 import {
@@ -430,7 +431,7 @@ export const usePermissionsStore = create<PermissionsStoreState>((set, get) => (
     if (!config || get().persistentActionPending) return;
     const contextKey = permissionContextKey(config, activeWorkspace.trim());
     const contextRevision = persistentContextRevision;
-    set({ persistentActionPending: `${rule.scope}:${rule.workspaceRoot ?? ""}:${rule.index}` });
+    set({ persistentActionPending: persistentPermissionRuleKey(rule) });
     try {
       await deletePersistentPermissionRule(config, rule);
       const contextIsCurrent =

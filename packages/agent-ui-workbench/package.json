@@ -415,6 +415,18 @@
     "./components/workbench/transcriptEvents": {
       "types": "./dist/components/workbench/transcriptEvents.d.ts",
       "import": "./dist/components/workbench/transcriptEvents.js"
+    },
+    "./components/workbench/textReferences": {
+      "types": "./dist/components/workbench/textReferences.d.ts",
+      "import": "./dist/components/workbench/textReferences.js"
+    },
+    "./components/runtime/runtimePaneTabs": {
+      "types": "./dist/components/runtime/runtimePaneTabs.d.ts",
+      "import": "./dist/components/runtime/runtimePaneTabs.js"
+    },
+    "./components/workbench/clampText": {
+      "types": "./dist/components/workbench/clampText.d.ts",
+      "import": "./dist/components/workbench/clampText.js"
     }
   },
   "files": [

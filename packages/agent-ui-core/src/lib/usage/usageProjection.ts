@@ -249,3 +249,15 @@ export function promptCacheShare(promptTokens: number, cacheReadTokens: number) 
 export function hasSessionUsage(totalTokens: number, costUsd: number, note?: string | null): boolean {
   return totalTokens > 0 || costUsd > 0 || Boolean(note);
 }
+
+/** Cost of one turn: finer decimals the smaller it is. */
+export function formatTurnCost(costUsd: number): string {
+  if (costUsd < 0.0001) return `$${costUsd.toFixed(6)}`;
+  if (costUsd < 1) return `$${costUsd.toFixed(4)}`;
+  return `$${costUsd.toFixed(2)}`;
+}
+
+/** The session total once there is usage, otherwise the context size. */
+export function shownTokenCount(hasUsage: boolean, totalTokens: number, contextTokens: number) {
+  return { sessionTotal: hasUsage, count: hasUsage ? totalTokens : contextTokens };
+}

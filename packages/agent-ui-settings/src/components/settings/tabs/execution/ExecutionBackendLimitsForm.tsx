@@ -3,6 +3,7 @@ import { ResourceLimitInput } from "./TextSettingInput.js";
 import Icon from "@rightkit/agent-ui-core/components/Icon";
 import { parseResourceLimitsDraft } from "./drafts.js";
 import { resourceLimitsFormState } from "./useExecutionDrafts.js";
+import { advertisedCapabilityLabels } from "./capabilities.js";
 
 interface ExecutionBackendLimitsFormProps {
   backend: ExecutionBackendConfig;
@@ -64,9 +65,7 @@ function CapabilitiesList({ backend, mutedClassName, chipClassName }: { backend:
   mutedClassName: string;
   chipClassName: string;
 }) {
-  const labels = Object.entries(backend.supports)
-    .filter(([, enabled]) => enabled)
-    .map(([name]) => capabilityLabel(name));
+  const labels = advertisedCapabilityLabels(backend.supports);
   if (labels.length === 0) {
     return <span className={mutedClassName}>No live controls advertised</span>;
   }
@@ -82,10 +81,6 @@ function CapabilitiesList({ backend, mutedClassName, chipClassName }: { backend:
       ))}
     </div>
   );
-}
-
-function capabilityLabel(value: string) {
-  return value.replace(/([A-Z])/g, " $1").replace(/^./, (match) => match.toUpperCase());
 }
 
 function formatResourceLimits(backend: ExecutionBackendConfig) {
