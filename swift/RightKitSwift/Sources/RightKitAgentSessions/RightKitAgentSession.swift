@@ -1,0 +1,71 @@
+import Combine
+import Foundation
+
+/// One agent session as a notch or menu shows it.
+public struct RightKitAgentSession: Identifiable, Equatable, Sendable, RightKitWatchedSession {
+    public typealias State = RightKitSessionRunState
+
+    public let id: String
+    public let name: String
+    public let detail: String
+    public let state: State
+    public let waitingFor: String?
+    public let since: Date
+    public let processID: pid_t?
+
+    public init(
+        id: String,
+        name: String,
+        detail: String,
+        state: State,
+        waitingFor: String?,
+        since: Date,
+        processID: pid_t? = nil
+    ) {
+        self.id = id
+        self.name = name
+        self.detail = detail
+        self.state = state
+        self.waitingFor = waitingFor
+        self.since = since
+        self.processID = processID
+    }
+
+    public var runState: RightKitSessionRunState { state }
+}
+
+@MainActor
+public protocol RightKitAgentActivityMonitor: AnyObject {
+    var sessions: [RightKitAgentSession] { get }
+    var sessionsPublisher: AnyPublisher<[RightKitAgentSession], Never> { get }
+    func start()
+    func stop()
+}
+
+/// How fast a monitor polls, and the notification that asks it to read again. The host shortens the
+/// interval while somebody is looking.
+public struct RightKitActivityCadence {
+    public var seconds: @MainActor (TimeInterval) -> TimeInterval
+    public var revealed: Notification.Name
+
+    public init(revealed: Notification.Name,
+                seconds: @escaping @MainActor (TimeInterval) -> TimeInterval) {
+        self.revealed = revealed
+        self.seconds = seconds
+    }
+}
+
+public enum RightKitActivityLease {
+    /// True while any file in `folder` was touched less than `ttl` seconds ago.
+    public static func isHeld(in folder: URL, ttl: TimeInterval = 10, now: Date = Date()) -> Bool {
+        guard let names = try? FileManager.default.contentsOfDirectory(atPath: folder.path) else { return false }
+        for name in names {
+            let path = folder.appendingPathComponent(name).path
+            if let modified = (try? FileManager.default.attributesOfItem(atPath: path))?[.modificationDate] as? Date,
+               now.timeIntervalSince(modified) < ttl {
+                return true
+            }
+        }
+        return false
+    }
+}

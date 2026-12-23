@@ -17,6 +17,19 @@ public enum RightKitFinderMenuActions {
         return state
     }
 
+    /// The host app's side of `hiddenItems(notification:)`: sets the state and tells the extension.
+    @MainActor public static func publishHiddenItems(_ hidden: UInt64, notification: String) {
+        var token = publishTokens[notification] ?? 0
+        if publishTokens[notification] == nil {
+            guard notify_register_check(notification, &token) == 0 else { return }
+            publishTokens[notification] = token
+        }
+        _ = notify_set_state(token, hidden)
+        _ = notify_post(notification)
+    }
+
+    @MainActor private static var publishTokens: [String: Int32] = [:]
+
     /// The selection, or the folder the menu was opened in.
     public static func targets(_ controller: FIFinderSyncController = .default()) -> [URL] {
         if let selected = controller.selectedItemURLs(), !selected.isEmpty { return selected }

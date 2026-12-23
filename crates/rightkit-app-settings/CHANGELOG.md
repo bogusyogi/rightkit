@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.7
+
+- Additive, moved from a host. The owner side of the command folder: `CommandFolder::pending` and `CommandFolder::answer`, `is_command_stamp` and `command_stamp_is_fresh`. Not compiled or run.
+
 ## 0.4.6
 
 - Add `read_rebuildable_snapshot` and `replace_rebuildable_snapshot`: typed read and replace of an owner-private flat `{"version", "data"}` snapshot without a `serde_json::Value` tree or `Store` copies (a growing multi-megabyte history was cloned many times per save). Reads keep the legacy bytes (either key order) and never write; a replace serialises once, checks the current file under the process writer lock, and never overwrites a newer, ambiguous or envelope file. Additive; `Store` semantics are unchanged.

@@ -9,6 +9,7 @@
 //! * [`coalesce`] — rename-storm coalescing that reports net filesystem truth per batch.
 
 pub mod coalesce;
+pub mod folder;
 pub mod native;
 pub mod options;
 pub mod session;
@@ -18,6 +19,7 @@ pub mod sync;
 pub mod typed;
 
 pub use coalesce::{ChangeBatch, ChangeCoalescer, CoalesceTotals, RawChange, Rename};
+pub use folder::{debounce, watch_folder, FolderChanges, FolderWatch};
 pub use native::{Granularity, TypedOptions, WatchBackend, WatchCursor};
 /// Backend types use exactly this crate's `notify` dependency.
 pub use notify;

@@ -83,6 +83,7 @@ pub mod probe_failure;
 mod record;
 mod registration;
 pub mod reload;
+pub mod resident_supervisor;
 mod server;
 mod service;
 mod shutdown;

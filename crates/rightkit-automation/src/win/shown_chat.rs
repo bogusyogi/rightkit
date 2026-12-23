@@ -3,6 +3,10 @@
 //! record to confirm it is shown, run the caller's send step, and give the foreground back.
 
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use super::chat_send::{self, ChatApp, SendOutcome};
+use super::WinPlatform;
+use crate::{Automation, Policy};
 use windows::core::BOOL;
 use windows::Win32::Foundation::{HWND, LPARAM, RECT};
 use windows::Win32::System::SystemInformation::GetTickCount;
@@ -34,6 +38,95 @@ pub enum NotShown {
     Busy(String),
     /// The app cannot be driven; the message says why.
     Unavailable(String),
+}
+
+/// A message another device asked to have typed into a shown conversation.
+pub struct TypingRequest {
+    pub url: String,
+    pub name: String,
+    pub record_file: String,
+    pub text: String,
+}
+
+impl TypingRequest {
+    /// Reads the fields `app`, `url`, `name`, `recordFile` and `text` through `field`. `None`
+    /// unless the request is for `app`, its link starts with `url_prefix` and it has text.
+    pub fn read<'a>(
+        field: impl Fn(&str) -> Option<&'a str>,
+        app: &str,
+        url_prefix: &str,
+    ) -> Option<Self> {
+        let url = field("url")?;
+        let text = field("text")?;
+        if field("app") != Some(app) || !url.starts_with(url_prefix) || text.is_empty() {
+            return None;
+        }
+        Some(Self {
+            url: url.to_string(),
+            name: field("name").unwrap_or("").trim().to_string(),
+            record_file: field("recordFile").unwrap_or("").to_string(),
+            text: text.to_string(),
+        })
+    }
+}
+
+/// What became of a [`TypingRequest`].
+pub enum TypingOutcome {
+    Typed,
+    /// The composer holds a draft; try again later.
+    Waiting(String),
+    /// The owner is using the computer; try again later.
+    Busy(String),
+    /// It cannot be typed; deliver it another way.
+    Fallback(String),
+    /// It may or may not have been sent.
+    Unknown(String),
+}
+
+impl TypingOutcome {
+    /// The state name and reason to report.
+    pub fn parts(&self) -> (&'static str, &str) {
+        match self {
+            TypingOutcome::Typed => ("typed", ""),
+            TypingOutcome::Waiting(why) => ("waiting", why),
+            TypingOutcome::Busy(why) => ("busy", why),
+            TypingOutcome::Fallback(why) => ("fallback", why),
+            TypingOutcome::Unknown(why) => ("unknown", why),
+        }
+    }
+}
+
+/// Shows the request's conversation in `app` and sends its text there while the owner stays idle.
+pub fn type_request(
+    app: ChatApp<'_>,
+    request: &TypingRequest,
+    quiet: Duration,
+    open: impl FnOnce(&str) -> bool,
+) -> TypingOutcome {
+    let automation = Automation::new(WinPlatform::new(), Policy::new([app.exe]));
+    let chat = ShownChat {
+        exe: app.exe,
+        label: app.label,
+        url: &request.url,
+        record_file: &request.record_file,
+        quiet,
+    };
+    let sent = send_into_shown_chat(&chat, open, |quiet| {
+        chat_send::send_message(&automation, app, &request.name, &request.text, quiet)
+    });
+    match sent {
+        Ok(SendOutcome::Sent) => TypingOutcome::Typed,
+        Ok(SendOutcome::NotSent(why)) if why == chat_send::HOLDS_DRAFT => {
+            TypingOutcome::Waiting(why)
+        }
+        Ok(SendOutcome::NotSent(why)) if why == chat_send::OWNER_STARTED => {
+            TypingOutcome::Busy(why)
+        }
+        Ok(SendOutcome::NotSent(why)) => TypingOutcome::Fallback(why),
+        Ok(SendOutcome::Unknown(why)) => TypingOutcome::Unknown(why),
+        Err(NotShown::Busy(why)) => TypingOutcome::Busy(why),
+        Err(NotShown::Unavailable(why)) => TypingOutcome::Fallback(why),
+    }
 }
 
 /// Shows the conversation and runs `send`, which is given the "the owner is still idle" check.

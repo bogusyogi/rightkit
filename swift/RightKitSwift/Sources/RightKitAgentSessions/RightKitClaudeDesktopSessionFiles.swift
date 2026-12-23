@@ -1,0 +1,84 @@
+#if os(macOS)
+import Foundation
+import RightKitWatch
+
+/// The layout of Claude Desktop's `claude-code-sessions` folder: one folder per account, then per
+/// organisation, then `local_<id>.json` records.
+public enum RightKitClaudeDesktopSessionFiles {
+    /// Whether a change at `path` can alter the chats of `account`.
+    public static func affectsRecords(path: String, kind: RightKitWatchItemKind, account: String) -> Bool {
+        let parts = path.split(separator: "/", omittingEmptySubsequences: true)
+        guard parts.count >= 3 else { return true }
+        let name = parts[parts.count - 1]
+        let parent = parts[parts.count - 2]
+        let grand = parts[parts.count - 3]
+        if parent.count == 36, grand.lowercased() == account.lowercased() {
+            return (name.hasPrefix("local_") && name.hasSuffix(".json"))
+                || name.hasPrefix("deleted_") || name == "archived-sessions.idx"
+        }
+        if parent.lowercased() == account.lowercased(), name.count == 36 {
+            return !kind.isDisjoint(with: [.created, .removed, .renamed])
+        }
+        return false
+    }
+}
+
+/// Watches the sessions folder for account folders and reports the ids that were not there before.
+/// The host says which accounts exist.
+@MainActor
+public final class RightKitClaudeAccountScan {
+    private var stream: RightKitFolderEventStream?
+    private var known: Set<String>?
+    private var scanning = false
+    private var dirty = false
+    private let list: @Sendable () -> Set<String>?
+    private let found: (_ new: [String], _ all: [String]) -> Void
+
+    /// `list` blocks and runs off the main thread; nil means the question was not answered.
+    public init(list: @escaping @Sendable () -> Set<String>?,
+                found: @escaping (_ new: [String], _ all: [String]) -> Void) {
+        self.list = list
+        self.found = found
+    }
+
+    public func start(sessionsFolder folder: String) {
+        guard stream == nil else { return }
+        stream = RightKitFolderEventStream(
+            path: folder, latency: 2,
+            include: { path, kind in
+                let parts = path.split(separator: "/", omittingEmptySubsequences: true)
+                let rootParts = folder.split(separator: "/", omittingEmptySubsequences: true)
+                return parts.count == rootParts.count + 1
+                    && !kind.isDisjoint(with: [.created, .removed, .renamed])
+            }
+        ) { [weak self] in
+            self?.scan()
+        }
+        scan()
+    }
+
+    public func stop() {
+        stream?.stop()
+        stream = nil
+    }
+
+    private func scan() {
+        if scanning { dirty = true; return }
+        scanning = true
+        let list = list
+        Task { @MainActor [weak self] in
+            let ids: Set<String>? = await Task.detached(priority: .utility, operation: { list() }).value
+            guard let self else { return }
+            self.scanning = false
+            if let ids {
+                let previous = self.known
+                self.known = ids
+                if let previous, !ids.subtracting(previous).isEmpty {
+                    self.found(Array(ids.subtracting(previous)).sorted(), Array(ids).sorted())
+                }
+            }
+            if self.dirty { self.dirty = false; self.scan() }
+        }
+    }
+}
+#endif

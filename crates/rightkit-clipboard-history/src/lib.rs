@@ -28,6 +28,7 @@ pub mod seal;
 pub mod search;
 #[cfg(all(feature = "history", windows))]
 pub mod shelf;
+pub mod strip;
 #[cfg(all(feature = "history", windows))]
 pub mod win;
 

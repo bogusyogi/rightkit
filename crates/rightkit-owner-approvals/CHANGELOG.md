@@ -2,6 +2,8 @@
 
 ## 0.1.6
 
+- New module `key_file_write` (Unix): the root-owned phone key file change through `sudo`, with the read-back and restore, taken over from the app. Not compiled.
+- New module `pending_queue`, moved from a host: `CardQueue` and `AskQueue` (which waiting request the approval card shows), `UnlockWays`. New module `unlock`: the deny, signed and PIN approval, settings repair and PIN reset calls, confirmed by the engine's reply. Not compiled or run.
 - New module `pending`: the open approval requests (with the ten-minute expiry), payment claims, waiting privileged commands, phone message asks and the decision confirmation check, moved from Pulse's Windows shell.
 - New module `windows_hello` (Windows): owner-presence confirmation and signing of the approval message with the enrolled Hello key, with the refusals unchanged. Adds the WinRT `windows` features it needs. Not compiled.
 

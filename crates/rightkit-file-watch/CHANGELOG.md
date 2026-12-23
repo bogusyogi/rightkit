@@ -2,6 +2,7 @@
 
 ## 0.4.5 (unpublished)
 
+- Additive, moved from a host. `folder`: `watch_folder` (a typed watch on one folder, retried while the folder is missing, stoppable) and `debounce` (quiet period with a longest hold). Depends on `rightkit-wait`. Not compiled or run.
 - Acceptance test for the watcher health counters: a real overflow and real coalescing read from `status()`, reset only by a new watcher (#1282).
 
 ## 0.4.4 (unpublished)

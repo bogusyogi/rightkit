@@ -16,7 +16,7 @@ path = "src/lib.rs"
 
 [dependencies]
 rightkit-device-link-types = { version = "0.1.5", path = "../rightkit-device-link-types" }
-rightkit-owner-approvals = { version = "0.1.3", path = "../rightkit-owner-approvals" }
+rightkit-owner-approvals = { version = "0.1.6", path = "../rightkit-owner-approvals" }
 # Device identity seed in the OS credential store.
 rightkit-credentials = { version = "0.5.0", path = "../rightkit-credentials" }
 rightkit-crypto = { version = "0.1.0", path = "../rightkit-crypto" }
@@ -29,3 +29,14 @@ rightkit-roots = { version = "0.3.0", path = "../rightkit-roots" }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 thiserror = "2.0.17"
+# Bounded waits for the sudo child and the admin pipe.
+rightkit-wait = { version = "0.1.0", path = "../rightkit-wait" }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+rightkit-child-process = { version = "0.5.20", path = "../rightkit-child-process" }
+rightkit-sys = { version = "0.1.0", path = "../rightkit-sys" }
+
+[target.'cfg(windows)'.dependencies]
+rightkit-env = { version = "0.1.0", path = "../rightkit-env" }
+rightkit-sys = { version = "0.1.0", path = "../rightkit-sys", features = ["windows-api"] }

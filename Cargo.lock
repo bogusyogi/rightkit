@@ -10794,6 +10794,7 @@ version = "0.1.0"
 dependencies = [
  "rightkit-child-process",
  "rightkit-fs",
+ "serde_json",
 ]
 
 [[package]]
@@ -10852,7 +10853,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-app-settings"
-version = "0.4.6"
+version = "0.4.7"
 dependencies = [
  "rightkit-credentials",
  "rightkit-db",
@@ -11646,13 +11647,18 @@ version = "0.1.0"
 name = "rightkit-device-link-core"
 version = "0.1.6"
 dependencies = [
+ "libc 0.2.191",
+ "rightkit-child-process",
  "rightkit-credentials",
  "rightkit-crypto",
  "rightkit-device-link-types",
+ "rightkit-env",
  "rightkit-fs",
  "rightkit-owner-approvals",
  "rightkit-roots",
  "rightkit-sidecar",
+ "rightkit-sys",
+ "rightkit-wait",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
@@ -12209,6 +12215,7 @@ version = "0.4.5"
 dependencies = [
  "notify",
  "rightkit-child-process",
+ "rightkit-wait",
  "tempfile",
  "tokio",
  "tracing",
@@ -13123,6 +13130,7 @@ name = "rightkit-overlay-win"
 version = "0.1.9"
 dependencies = [
  "rightkit-overlay",
+ "serde_json",
  "windows-sys 0.61.2",
 ]
 
@@ -13133,6 +13141,7 @@ dependencies = [
  "libc 0.2.191",
  "rightkit-app-host",
  "rightkit-approvals",
+ "rightkit-child-process",
  "rightkit-credentials",
  "rightkit-crypto",
  "rightkit-device-link-types",
