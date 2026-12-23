@@ -6,7 +6,7 @@ final class PointerRegionAndGapTests: XCTestCase {
         let containerWidth: CGFloat = 96
         let barWidth: CGFloat = 25
         let timerWidth: CGFloat = 32.67
-        let gap = RightKitEqualGapLayout.gap(containerWidth: containerWidth, itemWidths: [barWidth, timerWidth])
+        let gap = RightKitEqualGap.gap(containerWidth: containerWidth, itemWidths: [barWidth, timerWidth])
 
         let trailingGap = containerWidth - gap - barWidth - gap - timerWidth
         XCTAssertEqual(gap, 12.776, accuracy: 0.001)
