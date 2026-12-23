@@ -6,6 +6,16 @@
 - A deleted tree's graph is pruned. A full build records the repository's volume in `volume.id` beside `graph.db` (Windows volume serial; macOS volume UUID, from `stat` and `diskutil`). A root that is not found while its nearest existing ancestor is on the recorded volume is pruned even when its parent is gone; a different volume keeps it. Graphs without a record, so every graph built before this version until its next full build, and other systems keep the old rule that the parent must exist. A stored root holding U+FFFD is kept. The seven-day wait is unchanged. An empty `-wal` file, which a read-only open creates, no longer counts as a write.
 - A prune that cannot rename or delete a directory logs `blueprint store.prune_failed`; a later prune retries the `.pruning-*` directory.
 
+- A full build reads `.tf`, `.tfvars` and Dockerfile files as a refresh does: the same file row (language, parse status, end line) and the same Terraform and Docker facts (bogusyogi/prana#827).
+- A Dockerfile `ENTRYPOINT` fact names the program only (the base name of its first word or first JSON element), never an argument; a first word holding `=` leaves the fact unnamed.
+- `.tf`, `.tfvars` and Dockerfile files are no longer read for ORM table access, so `FROM <word>` in them makes no `DatabaseTable` node.
+- `export` with `format: "mermaid"` answers with the architecture flowchart inline (`kind`, `view`, `generationId`, `complete`, `text`) and writes no file; it was refused as unsupported (bogusyogi/prana#894).
+- Mermaid node labels, here and in `graph mermaid`, have known token shapes and database URL passwords redacted, and carriage returns removed. Unlabelled 40-character secrets are not redacted, so long paths stay readable.
+- A refresh keeps a domain node's edge to a file it did not rebuild, such as `CrateRoot` `CONFIGURES` `src/lib.rs` after `Cargo.toml` changes or `lib.rs` is repaired as a dependent (bogusyogi/prana#897).
+- A refresh that rewrites or deletes a file first drops the domain-sourced framework edges whose evidence is in it, so an edge the file no longer makes goes even when another file owns the domain node.
+- `status` hook measures: `hook_p95_ms` no longer includes post-edit syncs, which are reported as `post_edit_sync_p95_ms`, with `hook_p95_samples` and `post_edit_sync_samples`. The 30 ms budget is unchanged (bogusyogi/prana#901).
+- Provider version `native-rust-3`: an existing graph is set aside and rebuilt once. Named snapshots are carried into the new store unchanged, so one taken earlier keeps what it held.
+
 ## 0.4.4
 
 - First builds now charge each new file the intended estimate of 100 rows. Previously an empty store counted one row per file, allowing up to 12,288 files into a batch. The existing budget now admits at most 122 new files per batch. Stored files keep their existing counts.

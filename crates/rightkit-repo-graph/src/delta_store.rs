@@ -595,7 +595,8 @@ pub fn apply_file_delta(
     options: ApplyOptions,
 ) -> Result<ApplyResult, ApplyFileDeltaError> {
     let tx = conn.transaction()?;
-    let result = apply_file_delta_tx(&tx, delta, &options, false)?;
+    let domain_edges = domain_edges_by_evidence_path(&tx)?;
+    let result = apply_file_delta_tx(&tx, delta, &options, false, &domain_edges)?;
     tx.commit()?;
     Ok(result)
 }
@@ -637,6 +638,7 @@ pub fn apply_file_deltas_on(
 ) -> Result<Vec<ApplyResult>, ApplyFileDeltaError> {
     let started = std::time::Instant::now();
     let mut results = Vec::with_capacity(deltas.len());
+    let domain_edges = domain_edges_by_evidence_path(tx)?;
     for (index, delta) in deltas.iter().enumerate() {
         if index % 32 == 0 {
             if let Some(cancellation) = options.cancellation.as_ref() {
@@ -645,7 +647,7 @@ pub fn apply_file_deltas_on(
                 }
             }
         }
-        results.push(apply_file_delta_tx(tx, delta, options, true)?);
+        results.push(apply_file_delta_tx(tx, delta, options, true, &domain_edges)?);
     }
     if let Some(cancellation) = options.cancellation.as_ref() {
         if cancellation.is_cancelled() {
@@ -716,6 +718,24 @@ pub fn apply_file_deltas_on(
         serde_json::json!({"event":"blueprint_apply_phase","phase":"rows","elapsedMs":started.elapsed().as_millis()})
     );
     Ok(results)
+}
+
+fn domain_edges_by_evidence_path(
+    tx: &Connection,
+) -> Result<std::collections::HashMap<String, Vec<String>>, ApplyFileDeltaError> {
+    let mut statement = tx.prepare(
+        "SELECT json_extract(evidence, '$[0].path'), id FROM edges \
+         WHERE source >= 'domain:' AND source < 'domain;' \
+         AND id LIKE '%:blueprint-framework-intelligence:%'",
+    )?;
+    let mut rows = statement.query([])?;
+    let mut found = std::collections::HashMap::<String, Vec<String>>::new();
+    while let Some(row) = rows.next()? {
+        if let Some(path) = row.get::<_, Option<String>>(0)? {
+            found.entry(path).or_default().push(row.get(1)?);
+        }
+    }
+    Ok(found)
 }
 
 /// A domain node lists every file that uses it in `frameworkEvidence`. A file the refresh deleted
@@ -796,6 +816,7 @@ fn apply_file_delta_tx(
     delta: &FileDelta,
     options: &ApplyOptions,
     defer_manifest_counts: bool,
+    domain_edges: &std::collections::HashMap<String, Vec<String>>,
 ) -> Result<ApplyResult, ApplyFileDeltaError> {
     let path = delta.path.replace('\\', "/");
     if delta.is_document_delta {
@@ -897,6 +918,15 @@ fn apply_file_delta_tx(
         .map(|owner| owner.fact_id.clone())
         .collect();
 
+    if matches!(delta.event_kind, EventKind::Delete | EventKind::Rename) || replace_all_providers {
+        let renamed_over = (new_path != path).then_some(&new_path);
+        for rewritten in std::iter::once(&path).chain(renamed_over) {
+            for id in domain_edges.get(rewritten).into_iter().flatten() {
+                tx.prepare_cached("DELETE FROM edges WHERE id = ?1")?
+                    .execute(params![id])?;
+            }
+        }
+    }
     if matches!(delta.event_kind, EventKind::Delete | EventKind::Rename) {
         unresolve_edges_targeting(tx, &old_node_ids)?;
         delete_facts_by_owner(tx, &path, None)?;
@@ -982,6 +1012,7 @@ fn apply_file_delta_tx(
                 let source_node_path = edge
                     .get("source")
                     .and_then(Value::as_str)
+                    .filter(|source_id| !source_id.starts_with("domain:"))
                     .and_then(|source_id| node_paths.get(source_id).copied().flatten());
                 upsert_parsed_edge(
                     tx,

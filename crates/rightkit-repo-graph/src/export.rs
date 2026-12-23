@@ -354,7 +354,10 @@ fn digest_value(value: &Value) -> Result<String, BlueprintError> {
         serde_json::to_vec(value).map_err(|error| BlueprintError::malformed(error.to_string()))?;
     Ok(rightkit_fs::digest::sha256_bytes(&bytes))
 }
-fn ensure_response_bytes(value: &Value, context: &RequestContext) -> Result<(), BlueprintError> {
+pub(crate) fn ensure_response_bytes(
+    value: &Value,
+    context: &RequestContext,
+) -> Result<(), BlueprintError> {
     let bytes =
         serde_json::to_vec(value).map_err(|error| BlueprintError::malformed(error.to_string()))?;
     if bytes.len() > context.bounds.max_response_bytes {
