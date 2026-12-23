@@ -49,6 +49,7 @@ pub mod policy;
 pub mod registry;
 pub mod relay_admit;
 pub mod transport;
+pub mod tunnel;
 pub mod wire;
 
 pub use identity::{

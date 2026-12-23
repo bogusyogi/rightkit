@@ -2,6 +2,8 @@
 
 ## 0.1.6
 
+- `tunnel`: the status bytes, the loopback connect and the token-proven local accept of a byte tunnel over a paired stream, taken over from the app. Who may open a tunnel stays the host's check. Written, not compiled.
+
 - Additive (bogusyogi/coderight#784). `phone_policy` gains `skills.install` (`SkillInstalls`, `SkillOffer`, `SkillInstaller`): a skill a paired phone offers is held on `Asks` until the owner at the computer allows it, and only then handed to the host's own install pipeline. Declined, unanswered or malformed offers install nothing; a retry with the same `clientMsgId` installs once. Not compiled; no host calls it yet.
 
 - The pairing derivations move to `rightkit_device_link_types::pairing`; `join_verifier`, `key_fingerprint`,
