@@ -66,6 +66,18 @@ struct Role {
     child_pid: u32,
 }
 
+/// However the test ends, neither the role process nor its child stays.
+impl Drop for Role {
+    fn drop(&mut self) {
+        // `kill` signals nothing once the process has been waited for.
+        let _ = self.process.kill();
+        let _ = self.process.wait();
+        if self.child_pid > 1 && !is_gone(self.child_pid) {
+            group_kill(self.child_pid);
+        }
+    }
+}
+
 fn start_role(mode: &str) -> Role {
     let mut command = Command::new(std::env::current_exe().expect("test binary path"));
     command
@@ -79,8 +91,11 @@ fn start_role(mode: &str) -> Role {
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
-    let mut process = command.spawn().expect("spawn role");
-    let stdout = process.stdout.take().expect("role stdout is piped");
+    let mut role = Role {
+        process: command.spawn().expect("spawn role"),
+        child_pid: 0,
+    };
+    let stdout = role.process.stdout.take().expect("role stdout is piped");
     let (sender, receiver) = mpsc::channel();
     thread::spawn(move || {
         for line in BufReader::new(stdout).lines() {
@@ -97,10 +112,10 @@ fn start_role(mode: &str) -> Role {
             }
         }
     });
-    let child_pid = receiver
+    role.child_pid = receiver
         .recv_timeout(Duration::from_secs(20))
         .expect("role published its child pid");
-    Role { process, child_pid }
+    role
 }
 
 fn sigkill(pid: u32) {
@@ -205,9 +220,6 @@ fn tied_child_dies_when_its_parent_is_killed_right_after_spawn() {
         sigkill(role.process.id());
         role.process.wait().expect("reap killed role");
         let gone = wait_until_gone(role.child_pid, GONE_WITHIN);
-        if !gone {
-            group_kill(role.child_pid);
-        }
         assert!(
             gone,
             "round {round}: child {} outlived its parent killed right after spawn",
@@ -262,9 +274,6 @@ fn untied_child_survives_its_parent_being_sigkilled() {
     // Longer than the tied path's grace, so a delayed kill would also show up here.
     thread::sleep(GONE_WITHIN);
     let survived = !is_gone(role.child_pid);
-    if survived {
-        group_kill(role.child_pid);
-    }
     assert!(
         survived,
         "untied child {} died with its parent without the option",

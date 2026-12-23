@@ -92,3 +92,6 @@ pub use token_plan_auth::{
     TokenPlanRefreshClient, TokenPlanRefreshError, TokenPlanStore,
 };
 pub use transport::{CompletionDelta, ProtocolFamily, ProviderError, RateLimitMetadata};
+
+#[cfg(test)]
+mod cut_and_malformed_streams;
