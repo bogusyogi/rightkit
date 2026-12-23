@@ -212,6 +212,7 @@ export function useDriverLifecycleStrip({
     lifecycle,
     recoveryReason,
     refreshing,
+    leaseReconnecting: recoveryReason === "lease_expired" && refreshing,
     refresh,
     label,
     tone,

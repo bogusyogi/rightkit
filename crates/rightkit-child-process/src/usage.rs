@@ -1127,54 +1127,46 @@ mod tests {
         assert!(rates.cpu_percent >= 0.0);
     }
 
-    /// Windows reports wake-ups as summed thread context switches: present, and not decreasing
-    /// while the threads that did the waking are still alive.
+    /// Windows reports wake-ups as summed thread context switches: the total holds at least what
+    /// one live thread was given. The total itself may drop between two samples, because a thread
+    /// that ends takes its count with it, and other tests end threads.
     #[cfg(all(windows, target_pointer_width = "64"))]
     #[test]
     fn windows_wakeups_count_thread_context_switches() {
-        use std::sync::{mpsc, Arc, Mutex};
-        let (tx, rx) = mpsc::channel::<()>();
-        let rx = Arc::new(Mutex::new(rx));
-        let (done_tx, done_rx) = mpsc::channel::<()>();
-        let workers: Vec<_> = (0..3)
-            .map(|_| {
-                let rx = rx.clone();
-                let done = done_tx.clone();
-                std::thread::spawn(move || {
-                    // Each message wakes one worker.
-                    while rx.lock().map(|r| r.recv().is_ok()).unwrap_or(false) {
-                        let _ = done.send(());
-                    }
-                })
-            })
-            .collect();
-        // Other tests in this process may end threads between samples (their counts leave the
-        // sum), so allow a few attempts for a non-decreasing pair.
-        let mut ok = false;
+        use std::sync::mpsc;
+        let (id_tx, id_rx) = mpsc::channel::<u32>();
+        let (wake_tx, wake_rx) = mpsc::channel::<()>();
+        let (ack_tx, ack_rx) = mpsc::channel::<()>();
+        let probe = std::thread::spawn(move || {
+            // SAFETY: no arguments; returns the calling thread's id.
+            id_tx
+                .send(unsafe { windows::Win32::System::Threading::GetCurrentThreadId() })
+                .unwrap();
+            while wake_rx.recv().is_ok() {
+                let _ = ack_tx.send(());
+            }
+        });
+        let id = u64::from(id_rx.recv().unwrap());
         for _ in 0..5 {
-            let first = process_usage()
-                .unwrap()
-                .wakeups_total
-                .expect("windows reports wake-ups");
-            for _ in 0..5 {
-                std::thread::sleep(Duration::from_millis(10));
-                tx.send(()).unwrap();
-                done_rx.recv().unwrap();
-            }
-            let second = process_usage()
-                .unwrap()
-                .wakeups_total
-                .expect("windows reports wake-ups");
-            if second >= first {
-                ok = true;
-                break;
-            }
+            std::thread::sleep(Duration::from_millis(10));
+            wake_tx.send(()).unwrap();
+            ack_rx.recv().unwrap();
         }
-        drop(tx);
-        for worker in workers {
-            let _ = worker.join();
-        }
-        assert!(ok, "wake-up total decreased on every attempt");
+        let given = process_usage_with_threads()
+            .unwrap()
+            .threads
+            .iter()
+            .find(|t| t.thread_id == id)
+            .and_then(|t| t.wakeups)
+            .expect("the probe thread is listed with its wake-ups");
+        let total = process_usage()
+            .unwrap()
+            .wakeups_total
+            .expect("windows reports wake-ups");
+        drop(wake_tx);
+        probe.join().unwrap();
+        assert!(given >= 1, "the probe thread was never woken");
+        assert!(total >= given, "total {total}, one live thread {given}");
     }
 
     #[cfg(any(

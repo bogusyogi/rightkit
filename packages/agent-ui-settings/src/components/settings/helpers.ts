@@ -49,3 +49,13 @@ export function mcpApprovalTarget(server: McpServerRow): string {
   const pending = server.approval?.pending;
   return pending ? [pending.command, ...pending.args].join("\n") : "";
 }
+
+/** Health of the read-only tool count shown on the MCP status card. */
+export function mcpReadOnlyToolsTone(readOnlyToolCount: number): "pass" | "warn" {
+  return readOnlyToolCount > 0 ? "pass" : "warn";
+}
+
+/** Health of the mutation opt-in shown on the MCP status card. */
+export function mcpMutationOptInTone(mutatingRequiresOptIn: boolean): "pass" | "block" {
+  return mutatingRequiresOptIn ? "pass" : "block";
+}

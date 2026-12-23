@@ -66,9 +66,9 @@ impl RequestHost for Host {
 
     fn kind(&self, name: &str) -> KindRule {
         KindRule {
-            local_only: false,
-            effect_free: name == "note",
-            owner_paired_only: false,
+            local_only: name == "local",
+            effect_free: name == "note" || name == "owner",
+            owner_paired_only: name == "owner",
         }
     }
 

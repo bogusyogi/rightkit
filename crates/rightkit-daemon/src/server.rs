@@ -429,6 +429,8 @@ struct Shared {
     released: Mutex<bool>,
     released_cv: Condvar,
     inflight: AtomicUsize,
+    /// Requests admitted to the handler whose reply is not written yet; the handoff waits on these.
+    admitted: AtomicUsize,
     next_conn: AtomicU64,
     conns: Mutex<HashMap<u64, Arc<dyn Fn() + Send + Sync>>>,
     /// What the takeover monitor blocks on; `release` stops it.
@@ -638,7 +640,7 @@ impl Shared {
 pub struct ServiceStatus {
     /// Connections open now.
     pub connections: usize,
-    /// Requests being served now (the queue the handoff waits on).
+    /// Requests whose handler is running now. The handoff also waits for their replies.
     pub inflight: usize,
     /// A takeover was accepted and the host is draining.
     pub handoff_requested: bool,
@@ -865,6 +867,7 @@ fn start_host(
         released: Mutex::new(false),
         released_cv: Condvar::new(),
         inflight: AtomicUsize::new(0),
+        admitted: AtomicUsize::new(0),
         next_conn: AtomicU64::new(1),
         conns: Mutex::new(HashMap::new()),
         bell: Arc::new(Bell::new()),
@@ -1091,6 +1094,22 @@ fn takeover_monitor(s: Arc<Shared>) {
     }
 }
 
+/// One admitted request, counted until it is dropped.
+struct Admitted<'a>(&'a AtomicUsize);
+
+impl<'a> Admitted<'a> {
+    fn enter(count: &'a AtomicUsize) -> Self {
+        count.fetch_add(1, Ordering::SeqCst);
+        Self(count)
+    }
+}
+
+impl Drop for Admitted<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
 /// Accept a takeover: stop admitting work, let in-flight requests reach a boundary (up to
 /// `handoff_grace`), then release.
 fn hand_off(s: &Shared, t: TakeoverRequest, their: u8) {
@@ -1101,7 +1120,7 @@ fn hand_off(s: &Shared, t: TakeoverRequest, their: u8) {
     });
     s.handler.on_handoff();
     let until = Instant::now() + s.cfg.handoff_grace;
-    while s.inflight.load(Ordering::SeqCst) > 0
+    while s.admitted.load(Ordering::SeqCst) > 0
         && Instant::now() < until
         && !s.stop.load(Ordering::SeqCst)
     {
@@ -1507,6 +1526,14 @@ fn serve_conn(s: Arc<Shared>, conn: Conn, mut pre: PreHandshake) {
                 }
             })
         };
+        // Counted before the handoff is checked again (the secret above may have taken long to
+        // arrive), so either `hand_off` sees this request or this request sees the handoff. Held
+        // to the end of the iteration: releasing closes the connection under an unwritten reply.
+        let _admitted = Admitted::enter(&s.admitted);
+        if s.handoff.load(Ordering::SeqCst) {
+            respond_err(ServiceError::handoff());
+            continue;
+        }
         let depth = s.inflight.fetch_add(1, Ordering::SeqCst) + 1;
         s.metrics.note_inflight(depth);
         let started = Instant::now();
@@ -1605,6 +1632,142 @@ fn _assert_transport_used() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Counts dispatches of `mutate`; when `hand_off` is filled, each one also accepts a takeover
+    /// while it runs, so the reply leaves a host that refuses the next request.
+    #[derive(Default)]
+    struct Mutates {
+        dispatched: AtomicUsize,
+        hand_off: std::sync::OnceLock<Arc<AtomicBool>>,
+    }
+
+    impl Handler for Mutates {
+        fn call(
+            &self,
+            _cx: &CallContext,
+            _method: &str,
+            _params: &Value,
+            _emit: &Emit,
+        ) -> Result<Value, ServiceError> {
+            self.dispatched.fetch_add(1, Ordering::SeqCst);
+            if let Some(handoff) = self.hand_off.get() {
+                handoff.store(true, Ordering::SeqCst);
+            }
+            // Larger than the frame limit below, so it is announced and fetched in pieces.
+            Ok(json!("x".repeat(20_000)))
+        }
+    }
+
+    fn mutating_host(dir: &tempfile::TempDir) -> (Suite, Hosted, Arc<Mutates>) {
+        let suite = Suite::at(dir.path().join("suite")).unwrap();
+        let mut cfg = ServiceConfig::new(
+            "replay",
+            "incumbent",
+            5,
+            "test",
+            Allowlist::new().allow("app", ["mutate"]),
+        );
+        cfg.frame_limit = 4096;
+        let handler = Arc::new(Mutates::default());
+        let options = HostOptions::new().max_message(1 << 20);
+        let hosted = host_with_options(&suite, cfg, handler.clone(), options).unwrap();
+        (suite, hosted, handler)
+    }
+
+    fn replay_policy(idempotent: bool) -> crate::RetryPolicy {
+        crate::RetryPolicy {
+            max_attempts: 3,
+            backoff: Duration::from_millis(1),
+            give_up_after: Duration::from_secs(30),
+            request_deadline: Some(Duration::from_secs(10)),
+            idempotent,
+        }
+    }
+
+    #[test]
+    fn a_completed_call_whose_result_meets_a_handoff_is_never_dispatched_again() {
+        for idempotent in [false, true] {
+            for pooled in [false, true] {
+                let dir = tempfile::tempdir().unwrap();
+                let (suite, hosted, handler) = mutating_host(&dir);
+                let handoff = hosted.shared.handoff.clone();
+                handler.hand_off.set(handoff.clone()).unwrap();
+                // Each new connection finds a host that accepts, as after a takeover, so a
+                // resent request would be dispatched and counted.
+                let connect = move |deadline| {
+                    handoff.store(false, Ordering::SeqCst);
+                    crate::Client::connect_with(&suite, "replay", "app", deadline)
+                        .map_err(crate::ConnectError::from)
+                };
+                let policy = replay_policy(idempotent);
+                let result = if pooled {
+                    crate::ClientPool::new(1, connect).call_with_policy(
+                        "mutate",
+                        Value::Null,
+                        policy,
+                        &mut |_| {},
+                    )
+                } else {
+                    crate::Client::call_retrying_over(
+                        connect,
+                        "mutate",
+                        Value::Null,
+                        policy,
+                        &mut |_| {},
+                    )
+                };
+                let e = result.unwrap_err();
+                assert_eq!(e.code, crate::error::ERROR_RESULT_UNDELIVERED, "{e:?}");
+                assert!(!e.retryable, "{e:?}");
+                assert_eq!(
+                    e.details().unwrap()["cause"]["code"],
+                    crate::error::ERROR_HOST_HANDOFF
+                );
+                assert_eq!(handler.dispatched.load(Ordering::SeqCst), 1);
+            }
+        }
+    }
+
+    #[test]
+    fn a_request_refused_by_a_handoff_before_dispatch_is_still_resent() {
+        for pooled in [false, true] {
+            let dir = tempfile::tempdir().unwrap();
+            let (suite, hosted, handler) = mutating_host(&dir);
+            let handoff = hosted.shared.handoff.clone();
+            let connects = Arc::new(AtomicUsize::new(0));
+            let counted = connects.clone();
+            // The takeover is accepted after the first hello, ahead of its request.
+            let connect = move |deadline| {
+                handoff.store(false, Ordering::SeqCst);
+                let client = crate::Client::connect_with(&suite, "replay", "app", deadline)?;
+                handoff.store(
+                    counted.fetch_add(1, Ordering::SeqCst) == 0,
+                    Ordering::SeqCst,
+                );
+                Ok::<_, crate::ConnectError>(client)
+            };
+            let policy = replay_policy(false);
+            let result = if pooled {
+                crate::ClientPool::new(1, connect).call_with_policy(
+                    "mutate",
+                    Value::Null,
+                    policy,
+                    &mut |_| {},
+                )
+            } else {
+                crate::Client::call_retrying_over(
+                    connect,
+                    "mutate",
+                    Value::Null,
+                    policy,
+                    &mut |_| {},
+                )
+            };
+            assert_eq!(result.unwrap(), json!("x".repeat(20_000)));
+            assert_eq!(connects.load(Ordering::SeqCst), 2);
+            assert_eq!(handler.dispatched.load(Ordering::SeqCst), 1);
+        }
+    }
 
     #[test]
     fn pipe_instance_cap_is_small_finite_and_clamped() {
@@ -1747,6 +1910,120 @@ mod tests {
     /// A pid that is not this process's: the monitor ignores requests from its own process.
     fn other_pid() -> u32 {
         std::process::id().wrapping_add(1)
+    }
+
+    #[cfg(unix)]
+    struct Slow {
+        returned: AtomicBool,
+    }
+
+    #[cfg(unix)]
+    impl Handler for Slow {
+        fn call(
+            &self,
+            _cx: &CallContext,
+            _method: &str,
+            _params: &Value,
+            _emit: &Emit,
+        ) -> Result<Value, ServiceError> {
+            self.returned.store(true, Ordering::SeqCst);
+            // Far more than a socket buffer holds, so the reply's write blocks on the reader.
+            Ok(Value::String("x".repeat(8 * 1024 * 1024)))
+        }
+        fn call_secret(
+            &self,
+            _cx: &CallContext,
+            _method: &str,
+            _secret: Zeroizing<Vec<u8>>,
+        ) -> Result<Value, ServiceError> {
+            Ok(json!({}))
+        }
+    }
+
+    /// A host on a fresh suite and a raw connection to it that has finished its hello.
+    #[cfg(unix)]
+    fn raw_peer(
+        dir: &tempfile::TempDir,
+    ) -> (
+        Hosted,
+        Arc<Slow>,
+        std::os::unix::net::UnixStream,
+        std::io::BufReader<std::os::unix::net::UnixStream>,
+    ) {
+        use std::io::{BufRead, Write};
+        let suite = Suite::at(dir.path().join("suite")).unwrap();
+        let mut cfg = ServiceConfig::new(
+            "drain",
+            "incumbent",
+            5,
+            "test",
+            Allowlist::new().allow("*", ["echo"]),
+        );
+        cfg.handoff_grace = Duration::from_secs(30);
+        cfg.frame_limit = 64 * 1024 * 1024;
+        let handler = Arc::new(Slow {
+            returned: AtomicBool::new(false),
+        });
+        let hosted = host(&suite, cfg, handler.clone()).expect("host starts");
+        let mut writer =
+            std::os::unix::net::UnixStream::connect(&hosted.record().endpoint).unwrap();
+        writer
+            .set_read_timeout(Some(Duration::from_secs(20)))
+            .unwrap();
+        let mut reader = std::io::BufReader::new(writer.try_clone().unwrap());
+        let hello = json!({
+            "type": "hello",
+            "app": "raw",
+            "protocol_major": crate::record::PROTOCOL_MAJOR,
+        });
+        writeln!(writer, "{hello}").unwrap();
+        let mut line = String::new();
+        reader.read_line(&mut line).unwrap();
+        assert!(line.contains("\"ok\":true"), "{line}");
+        (hosted, handler, writer, reader)
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_handoff_waits_until_the_reply_of_an_admitted_request_is_written() {
+        use std::io::{BufRead, Write};
+        let dir = tempfile::tempdir().unwrap();
+        let (hosted, handler, mut writer, mut reader) = raw_peer(&dir);
+        let req = json!({"type": "request", "id": 1, "method": "echo", "params": {}});
+        writeln!(writer, "{req}").unwrap();
+        let until = Instant::now() + Duration::from_secs(20);
+        while !handler.returned.load(Ordering::SeqCst) && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        // Let the host reach the write, which blocks because nothing is read yet.
+        std::thread::sleep(Duration::from_millis(500));
+        let shared = hosted.shared.clone();
+        let handoff =
+            std::thread::spawn(move || hand_off(&shared, request("shell", 0, other_pid()), 0));
+        std::thread::sleep(Duration::from_millis(300));
+        let mut reply = Vec::new();
+        reader.read_until(b'\n', &mut reply).unwrap();
+        assert_eq!(reply.last(), Some(&b'\n'), "the reply was cut off");
+        assert!(reply.len() > 8 * 1024 * 1024);
+        handoff.join().unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_handoff_accepted_while_a_secret_is_arriving_refuses_the_call() {
+        use std::io::{BufRead, Write};
+        let dir = tempfile::tempdir().unwrap();
+        let (hosted, _handler, mut writer, mut reader) = raw_peer(&dir);
+        let req = json!({"type": "request", "id": 1, "method": "echo", "secret_bytes": 3});
+        writeln!(writer, "{req}").unwrap();
+        let mut line = String::new();
+        reader.read_line(&mut line).unwrap();
+        assert!(line.contains("\"ready\""), "{line}");
+        hosted.shared.handoff.store(true, Ordering::SeqCst);
+        writer.write_all(b"abc").unwrap();
+        line.clear();
+        reader.read_line(&mut line).unwrap();
+        assert!(line.contains(crate::error::ERROR_HOST_HANDOFF), "{line}");
     }
 
     #[test]

@@ -4,7 +4,7 @@ import { planDictationInsertion } from "@rightkit/agent-ui-core/lib/voice/dictat
 import { useComposerStore } from "@rightkit/agent-ui-core/state/composerStore";
 import { useReferenceStore } from "@rightkit/agent-ui-core/state/referenceStore";
 import { toDaemonAttachments, useAttachmentStaging } from "@rightkit/agent-ui-hooks/hooks/useAttachmentStaging";
-import type { ComposerEditorHandle } from "../../components/composer/RichComposerEditor.js";
+import type { ComposerEditorHandle } from "@rightkit/agent-ui-hooks/hooks/useComposerEditorProjection";
 import { addAttachmentFiles, stagedImageReference } from "../../lib/composer/attachmentFiles.js";
 
 export type ComposerSendAction = "stop" | "queue" | "goal" | "send";

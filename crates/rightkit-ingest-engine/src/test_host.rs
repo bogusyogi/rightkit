@@ -1,6 +1,6 @@
 //! The made-up host every test of this crate runs under.
 
-use rightkit_ingest_protocol::host::{CloudNames, IngestHostConfig, LicenceNames};
+use rightkit_ingest_protocol::host::{CloudNames, IngestHostConfig, IngestText, LicenceNames};
 
 /// Made-up names for the engine's unit tests: no product, no real credential or zone.
 const TEST_HOST: IngestHostConfig = IngestHostConfig {
@@ -28,6 +28,7 @@ const TEST_HOST: IngestHostConfig = IngestHostConfig {
         requests_extras_key: "rightkit.test.requests",
         default_device_name: "Rightkit Test Device",
     },
+    text: IngestText::FIELD_NAMES,
 };
 
 /// Install the test host. The first install wins for the whole test program; every test

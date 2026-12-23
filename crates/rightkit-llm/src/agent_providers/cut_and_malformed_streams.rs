@@ -17,8 +17,9 @@ const ROLE: &str = "RK_CUT_STREAMS_ROLE";
 /// In that process: sets the options and returns `true`.
 fn alone(test: &str) -> bool {
     if std::env::var_os(ROLE).is_some() {
-        CatalogSource::use_embedded_for_tests();
+        // First: loading the catalog reads the options, which fixes them.
         options();
+        CatalogSource::use_embedded_for_tests();
         return true;
     }
     let module = module_path!().split_once("::").expect("a module path").1;
@@ -37,12 +38,12 @@ fn alone(test: &str) -> bool {
 }
 
 fn options() {
-    set_host_options(ProviderHostOptions {
+    assert!(set_host_options(ProviderHostOptions {
         forward_malformed_tool_calls: true,
         lenient_model_lookup: true,
         surface_cut_tool_calls: true,
         ..ProviderHostOptions::DEFAULT
-    });
+    }));
 }
 
 /// Answers one request with `body` as an event stream, then closes the connection.

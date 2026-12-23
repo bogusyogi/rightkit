@@ -232,3 +232,23 @@ export const useSessionAttentionStore = create<SessionAttentionStoreState>((set,
 
 export const sessionAttentionStore = useSessionAttentionStore;
 export { statusFromRow };
+
+/** An approval request means the session waits for the user. */
+export function noteApprovalEvent(event: { $kind: string; sessionId: string }): void {
+  if (event.$kind === "toolApprovalRequested") {
+    useSessionAttentionStore.getState().markNeedsInput(event.sessionId, "approval");
+  }
+}
+
+/** Marks the event's session, or the selected one when the event names none, as running or finished. */
+export function noteSessionWorking(
+  working: boolean,
+  eventSessionId: string | undefined,
+  selectedSessionId: string | null,
+): void {
+  const sessionId = eventSessionId ?? selectedSessionId;
+  if (!sessionId) return;
+  const attention = useSessionAttentionStore.getState();
+  if (working) attention.markRunning(sessionId);
+  else attention.markFinished(sessionId, selectedSessionId);
+}

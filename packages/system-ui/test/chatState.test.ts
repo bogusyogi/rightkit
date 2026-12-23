@@ -1,0 +1,79 @@
+// @vitest-environment jsdom
+import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
+import { afterEach, expect, it, vi } from "vitest";
+import { useChatState, type ChatClient, type ChatPeer, type ChatReceipt } from "../src/chatState.js";
+
+// Node's own `localStorage` hides the page's.
+vi.stubGlobal("localStorage", (globalThis as unknown as { jsdom: { window: Window } }).jsdom.window.localStorage);
+
+afterEach(() => {
+  cleanup();
+  localStorage.clear();
+});
+
+const peer = (id: string): ChatPeer => ({
+  id, name: `chat ${id}`, display: `chat ${id}`, device: "here", local: true, kind: "claude", state: "idle",
+  liveness: "live", updatedMs: null, folder: "", account: "",
+});
+
+/** Two chats, and sends that stay open until the test settles them. */
+async function openChats() {
+  const open = new Map<string, { took: (state: string) => void; failed: (why: string) => void }>();
+  const client: ChatClient = {
+    status: () => Promise.resolve({ enabled: true, hubRunning: true, device: "here", chatsHere: 2, links: [] }),
+    inbox: () => Promise.resolve({ messages: [], evicted: 0 }),
+    peers: () => Promise.resolve([peer("a"), peer("b")]),
+    send: (target) => new Promise<ChatReceipt>((resolve, reject) => {
+      open.set(target, {
+        took: (state) => resolve({ msgId: `m-${target}`, chat: target, state, detail: `detail ${target}` }),
+        failed: (why) => reject(new Error(why)),
+      });
+    }),
+    link: () => Promise.reject(new Error("not in this test")),
+    unlink: () => Promise.reject(new Error("not in this test")),
+  };
+  const { result } = renderHook(() => useChatState({ client, keptChatKey: "chat", keptDraftKey: "draft" }));
+  await waitFor(() => expect(result.current.list).toHaveLength(2));
+  return {
+    now: () => result.current,
+    choose: (id: string) => act(() => result.current.setSelectedId(id)),
+    write: (text: string) => act(() => result.current.setDraft(text)),
+    send: () => act(() => result.current.send()),
+    settle: async (id: string, how: "took" | "failed", what: string) => {
+      const pending = open.get(id);
+      if (!pending) throw new Error(`nothing was sent to ${id}`);
+      await act(async () => pending[how](what));
+    },
+  };
+}
+
+it("the outcome of a send is shown with the chat it went to, and the draft of another chat stays", async () => {
+  const chats = await openChats();
+  chats.choose("a");
+  chats.write("yes");
+  chats.send();
+  chats.choose("b");
+  await chats.settle("a", "took", "delivered");
+  expect(chats.now().receipt).toBeNull();
+  expect(chats.now().draft).toBe("yes");
+  chats.choose("a");
+  expect(chats.now().receipt?.detail).toBe("detail a");
+});
+
+it("a slow send to one chat does not hold up another, and its late error is kept for its own chat", async () => {
+  const chats = await openChats();
+  chats.choose("a");
+  chats.write("first");
+  chats.send();
+  expect(chats.now().canSend).toBe(false);
+  chats.choose("b");
+  chats.write("second");
+  expect(chats.now().canSend).toBe(true);
+  chats.send();
+  await chats.settle("b", "took", "delivered");
+  expect(chats.now().draft).toBe("");
+  await chats.settle("a", "failed", "ssh is gone");
+  expect(chats.now().sendError).toBeNull();
+  chats.choose("a");
+  expect(chats.now().sendError).toContain("ssh is gone");
+});

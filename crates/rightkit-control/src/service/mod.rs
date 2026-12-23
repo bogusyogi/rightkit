@@ -3,6 +3,9 @@ mod file_drop;
 mod handler;
 #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
 mod input;
+#[cfg(all(target_os = "macos", feature = "live-window-test"))]
+#[path = "../../tests/live_window/hook.rs"]
+pub mod live;
 #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
 mod native;
 #[cfg(windows)]

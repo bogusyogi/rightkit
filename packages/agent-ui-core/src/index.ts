@@ -2,7 +2,6 @@
 // Every module is also importable directly by subpath, e.g. `<package>/lib/foo`.
 
 export * from "./appName.js";
-export * from "./components/CommandPalette.js";
 export * from "./components/Icon.js";
 export * from "./components/PaneLoading.js";
 export * from "./components/app/RunIndicators.js";

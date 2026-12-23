@@ -151,7 +151,10 @@ pub(crate) fn scrape_threads_cancelable(
 ) -> Result<String, ExtractionError> {
     with_fetcher(|fetcher| fetcher.scrape_threads_cancelable(url, profile_dir, &should_cancel))
         .map_err(|error| match error {
-            ThreadsScrapeError::NeedsAuth => ExtractionError::needs_auth("Threads"),
+            ThreadsScrapeError::NeedsAuth => ExtractionError::needs_auth(
+                "Threads",
+                &rightkit_ingest_protocol::host::host().text.fetch,
+            ),
             ThreadsScrapeError::Other(message) => ExtractionError::other(message),
         })
 }

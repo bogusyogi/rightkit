@@ -29,11 +29,11 @@ export function nearBottom(el: HTMLElement, threshold = 240): boolean {
   return el.scrollHeight - el.scrollTop - el.clientHeight < threshold;
 }
 
-/** "N of M" for the list header, or just N when the engine sent no total. */
+/** The count for the list header: the host's "N of M", or just N when the engine sent no total. */
 export function countLabel(
   loaded: number,
   total: number | null | undefined,
-  format: (loaded: number, total: number) => string = (shown, all) => `${shown} of ${all}`,
+  format: (loaded: number, total: number) => string,
 ): string {
   return typeof total === "number" ? format(loaded, total) : `${loaded}`;
 }

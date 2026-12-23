@@ -4,6 +4,10 @@ const FILE_EDIT_TOOL_NAMES = new Set(["edit_file", "multi_edit", "write_file", "
 const HUNK_HEADER_PATTERN = /^@@ -\d+(?:,(\d+))? \+\d+(?:,(\d+))? @@/;
 const DIFF_SHAPE_PATTERN = /^@@|\n@@|\n[+-]|\n```diff/m;
 
+export function looksLikeDiff(text: string): boolean {
+  return DIFF_SHAPE_PATTERN.test(text);
+}
+
 export interface EditedFileChange {
   filePath: string;
   additions: number;
@@ -105,7 +109,7 @@ export function createEditedFileCollector() {
     resultAdded(result: { toolCallId?: string | null; summary: string }): boolean {
       const toolCallId = result.toolCallId;
       const filePath = toolCallId ? pendingCallPaths.get(toolCallId) : undefined;
-      if (!toolCallId || !filePath || !DIFF_SHAPE_PATTERN.test(result.summary)) return false;
+      if (!toolCallId || !filePath || !looksLikeDiff(result.summary)) return false;
       pendingCallPaths.delete(toolCallId);
       const diff = extractStdout(result.summary);
       pending.push({ filePath, ...countDiffStats(diff), diff });

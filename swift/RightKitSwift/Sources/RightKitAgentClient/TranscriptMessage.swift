@@ -45,6 +45,12 @@ public struct TranscriptMessage: Identifiable, Equatable, Sendable {
     public var isCompactionBoundary: Bool
     public var delivery: MessageDeliveryReceipt?
 
+    /// The tool card to draw; only a tool message shows one.
+    public var renderedToolActivity: ToolActivity? { role == .tool ? toolActivity : nil }
+
+    /// The request card to draw; only an approval message shows one.
+    public var renderedInteraction: ApprovalInteractionState? { role == .approval ? interaction : nil }
+
     public init(
         id: String, role: MessageRole, text: String,
         toolCallId: String? = nil, streaming: Bool = false, nonce: String? = nil,

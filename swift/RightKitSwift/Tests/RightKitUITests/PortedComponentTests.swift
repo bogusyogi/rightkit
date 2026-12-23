@@ -3,8 +3,8 @@ import XCTest
 
 final class PortedComponentTests: XCTestCase {
     func testEqualGapSharesTheFreeWidthAndNeverGoesNegative() {
-        XCTAssertEqual(RightKitEqualGapLayout.gap(containerWidth: 96, itemWidths: [25, 41]), 10)
-        XCTAssertEqual(RightKitEqualGapLayout.gap(containerWidth: 10, itemWidths: [25, 41]), 0)
+        XCTAssertEqual(RightKitEqualGap.gap(containerWidth: 96, itemWidths: [25, 41]), 10)
+        XCTAssertEqual(RightKitEqualGap.gap(containerWidth: 10, itemWidths: [25, 41]), 0)
     }
 
     func testFlowWrapsWhenTheNextItemDoesNotFit() {

@@ -1331,16 +1331,218 @@ fn decode_page_cursor(
     Ok(parsed)
 }
 
-/// Page a frontier answer (#601). The lists the cursor has already delivered are dropped, the rest
-/// is fitted to the request's byte bound, and an answer that still had more to give comes back
-/// `truncated: true` with a `nextCursor` that resumes after what this page kept; the last page has
-/// no cursor. The cursor is bound to the generation, the operation and the seed, so it can never
-/// resume a different answer; an answer that is not oversized is returned whole and untouched.
-pub(crate) fn page_envelope(
+/// Page a frontier answer (#601) and attach what the caller adds to every page. This is the only
+/// place a paged list is cut: the page is fitted, `attach` adds the engine's receipts, and while
+/// those do not fit the bound a shorter page is cut from the same full lists, so `nextCursor`
+/// always resumes after the last item actually sent. The last resort (`fit_any_result`) then sees
+/// either a page within the bound or a one-item-per-list page, whose lists it cannot shorten.
+///
+/// `paging_request` is `request` with its byte bound lowered by the receipt reserve.
+pub(crate) fn deliver_page(
+    result: &mut Value,
+    paging_request: &BlueprintRequest,
+    request: &BlueprintRequest,
+    context: &RequestContext,
+    generation_id: &str,
+    mut attach: impl FnMut(&mut Value) -> Result<(), BlueprintError>,
+) -> Result<(), BlueprintError> {
+    let full = std::mem::take(result);
+    let mut carried = 0usize;
+    for attempt in 1..=PAGE_ATTEMPTS {
+        let mut page = full.clone();
+        page_envelope(&mut page, paging_request, context, generation_id, carried)?;
+        attach(&mut page)?;
+        let excess = cut_receipts(&mut page, request, context);
+        *result = page;
+        if excess == 0 {
+            break;
+        }
+        // The last attempt asks for the shortest page there is.
+        carried = if attempt + 1 == PAGE_ATTEMPTS {
+            usize::MAX
+        } else {
+            carried.saturating_add(excess)
+        };
+    }
+    fit_any_result(result, request, context);
+    Ok(())
+}
+
+/// `deliver_page` for an answer whose producer cuts its own list and sets its own cursor (search,
+/// traverse, architecture flows): while the answer and its receipts do not fit, `produce` is asked
+/// for a page of fewer items. An answer with no such list is attached and fitted as before.
+pub(crate) fn deliver_cursor_page(
+    result: &mut Value,
+    request: &BlueprintRequest,
+    context: &RequestContext,
+    mut attach: impl FnMut(&mut Value) -> Result<(), BlueprintError>,
+    mut produce: impl FnMut(&BlueprintRequest) -> Result<Value, BlueprintError>,
+) -> Result<(), BlueprintError> {
+    let mut page_request = request.clone();
+    loop {
+        attach(result)?;
+        if cursor_lists(request).is_empty() {
+            break;
+        }
+        let excess = cut_receipts(result, request, context);
+        if excess == 0 {
+            break;
+        }
+        let Some(shorter) = shorter_page(&page_request, result, excess) else {
+            break;
+        };
+        page_request = shorter;
+        *result = produce(&page_request)?;
+    }
+    fit_any_result(result, request, context);
+    Ok(())
+}
+
+/// The lists of an answer that a cursor or offset resumes. Only the code that sets that cursor may
+/// shorten them; every other byte fit leaves them alone.
+fn cursor_lists(request: &BlueprintRequest) -> &'static [&'static str] {
+    match request.method {
+        Operation::Impact | Operation::Expand => &["nodes", "edges", "impact", "depths"],
+        Operation::Search => &["candidates"],
+        Operation::Traverse => &["nodes", "edges", "impacted", "path", "examples"],
+        Operation::Architecture
+            if request.input.get("view").and_then(Value::as_str) == Some("flows") =>
+        {
+            &["flows"]
+        }
+        _ => &[],
+    }
+}
+
+/// Cut what is not paged until the answer fits with room for timing. Returns the bytes still over.
+fn cut_receipts(result: &mut Value, request: &BlueprintRequest, context: &RequestContext) -> usize {
+    let budget = Limits::from(request, context).bytes;
+    let ceiling = budget.saturating_sub(envelope_wrapper_bytes(request));
+    let over = |result: &Value| {
+        serialized_len(result)
+            .saturating_add(TIMING_RECEIPT_BYTES)
+            .saturating_sub(ceiling)
+    };
+    if over(&*result) > 0 {
+        fit_to_byte_ceiling(result, budget.saturating_sub(TIMING_RECEIPT_BYTES), request);
+    }
+    over(&*result)
+}
+
+/// The request for a page about `excess` bytes shorter than `result`; `None` once it holds one item.
+fn shorter_page(
+    request: &BlueprintRequest,
+    result: &Value,
+    excess: usize,
+) -> Option<BlueprintRequest> {
+    let knob = match request.method {
+        Operation::Search => "maxCandidates",
+        Operation::Traverse => "pageRows",
+        Operation::Architecture => "maxFlows",
+        _ => return None,
+    };
+    let sizes: Vec<usize> = cursor_lists(request)
+        .iter()
+        .filter_map(|field| result.get(field).and_then(Value::as_array))
+        .flatten()
+        .map(serialized_len)
+        .collect();
+    if sizes.len() <= 1 {
+        return None;
+    }
+    let average = (sizes.iter().sum::<usize>() / sizes.len()).max(1);
+    let keep = sizes
+        .len()
+        .saturating_sub(excess.div_ceil(average))
+        .clamp(1, sizes.len() - 1);
+    let mut shorter = request.clone();
+    shorter.input[knob] = json!(keep);
+    Some(shorter)
+}
+
+/// Pages tried before the receipts themselves are cut.
+const PAGE_ATTEMPTS: usize = 4;
+/// Room for the `timing` receipt, which is attached after the page is delivered.
+const TIMING_RECEIPT_BYTES: usize = 320;
+
+fn serialized_len(value: &Value) -> usize {
+    serde_json::to_vec(value)
+        .map(|bytes| bytes.len())
+        .unwrap_or(usize::MAX)
+}
+
+/// The paged lists of one answer, cut off at the request's cursor.
+struct PageFrame<'a> {
+    method: &'a str,
+    key: String,
+    generation_id: &'a str,
+    paged: bool,
+    start: BTreeMap<String, usize>,
+    totals: Map<String, Value>,
+    rest: Vec<(&'static str, Vec<Value>)>,
+    depths: Option<Value>,
+}
+
+impl PageFrame<'_> {
+    /// `base` with the first `take[i]` remaining items of list `i`, and the cursor that resumes
+    /// after exactly those.
+    fn assemble(&self, base: &Value, take: &[usize]) -> Value {
+        let mut page = base.clone();
+        let mut offsets = self.start.clone();
+        let mut more = false;
+        for ((field, items), &count) in self.rest.iter().zip(take) {
+            page[*field] = Value::Array(items.iter().take(count).cloned().collect());
+            more |= count < items.len();
+            *offsets.entry((*field).to_owned()).or_insert(0) += count;
+        }
+        if let Some(Value::Object(all)) = &self.depths {
+            let kept: HashSet<&str> = page
+                .get("nodes")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(|node| node.get("id").and_then(Value::as_str))
+                .collect();
+            let depths: Map<String, Value> = all
+                .iter()
+                .filter(|(id, _)| kept.contains(id.as_str()))
+                .map(|(id, depth)| (id.clone(), depth.clone()))
+                .collect();
+            page["depths"] = Value::Object(depths);
+        }
+        if more || self.paged {
+            page["truncated"] = json!(more);
+            page["nextCursor"] = if more {
+                json!(page_cursor(
+                    self.generation_id,
+                    self.method,
+                    &self.key,
+                    &offsets
+                ))
+            } else {
+                Value::Null
+            };
+            page["page"] = json!({"offsets": offsets, "totals": self.totals});
+        }
+        if more && page["state"] == "complete" {
+            page["state"] = json!("partial");
+        }
+        page
+    }
+}
+
+/// One page of a frontier answer. The lists the cursor has already delivered are dropped and the
+/// page takes the longest prefix of the rest that fits the request's byte bound less `carried`
+/// bytes, always at least one item of every list that has one. An answer with more to give comes
+/// back `truncated: true` with a `nextCursor`; the last page has no cursor. The cursor is bound to
+/// the generation, the operation and the seed, so it can never resume a different answer; an answer
+/// that is not oversized is returned whole and untouched.
+fn page_envelope(
     result: &mut Value,
     request: &BlueprintRequest,
     context: &RequestContext,
     generation_id: &str,
+    carried: usize,
 ) -> Result<(), BlueprintError> {
     if !result.is_object() {
         return Ok(());
@@ -1358,102 +1560,115 @@ pub(crate) fn page_envelope(
             .map(|field| ((*field).to_owned(), 0usize))
             .collect(),
     };
-    let mut totals = serde_json::Map::new();
-    let mut remaining: BTreeMap<String, usize> = BTreeMap::new();
+    let mut totals = Map::new();
+    let mut rest = Vec::new();
     for field in PAGED_FIELDS {
         if let Some(list) = result.get_mut(field).and_then(Value::as_array_mut) {
             totals.insert(field.into(), json!(list.len()));
             let offset = start.get(field).copied().unwrap_or(0).min(list.len());
             list.drain(..offset);
             start.insert(field.to_owned(), offset);
-            remaining.insert(field.to_owned(), list.len());
+            rest.push((field, std::mem::take(list)));
         }
     }
-    let depths = result.get_mut("depths").map(Value::take);
-    let paged = request.input.get("cursor").is_some();
+    let frame = PageFrame {
+        method,
+        key,
+        generation_id,
+        paged: request.input.get("cursor").is_some(),
+        start,
+        totals,
+        rest,
+        depths: result.get_mut("depths").map(Value::take),
+    };
     let budget = Limits::from(request, context).bytes;
     let ceiling = budget.saturating_sub(envelope_wrapper_bytes(request));
-    let mut reserve = 0usize;
-    let mut measured = 0usize;
-    for _ in 0..16 {
-        let mut trial = result.clone();
-        fit_envelope_bytes(&mut trial, budget.saturating_sub(reserve), request);
-        // A paged list that a byte cut shortens is deferred to the next page by the cursor, not
-        // omitted: its cut is not recorded as a `byte_ceiling` omission, which on a minimal page
-        // costs more than the items it describes.
-        if let Some(omissions) = trial.get_mut("omissions").and_then(Value::as_array_mut) {
-            omissions.retain(|entry| {
-                entry.get("reason").and_then(Value::as_str) != Some("byte_ceiling")
-                    || !entry
-                        .get("field")
-                        .and_then(Value::as_str)
-                        .is_some_and(|field| remaining.contains_key(field))
-            });
-        }
-        let mut offsets = start.clone();
-        let mut more = false;
-        for (field, before) in &remaining {
-            let kept = trial
-                .get(field.as_str())
-                .and_then(Value::as_array)
-                .map_or(0, Vec::len);
-            if kept < *before {
-                more = true;
-            }
-            let base = offsets.get(field).copied().unwrap_or(0);
-            offsets.insert(field.clone(), base + kept);
-        }
-        if let Some(Value::Object(all)) = &depths {
-            let kept_ids: std::collections::HashSet<&str> = trial
-                .get("nodes")
-                .and_then(Value::as_array)
-                .map(|nodes| {
-                    nodes
-                        .iter()
-                        .filter_map(|node| node.get("id").and_then(Value::as_str))
-                        .collect()
-                })
-                .unwrap_or_default();
-            let page: serde_json::Map<String, Value> = all
+    let room = ceiling.saturating_sub(carried);
+    // Each item is measured once; `+ 1` is its separating comma.
+    let sizes: Vec<Vec<usize>> = frame
+        .rest
+        .iter()
+        .map(|(_, items)| {
+            items
                 .iter()
-                .filter(|(id, _)| kept_ids.contains(id.as_str()))
-                .map(|(id, depth)| (id.clone(), depth.clone()))
-                .collect();
-            trial["depths"] = Value::Object(page);
-        }
-        if more || paged {
-            trial["truncated"] = json!(more);
-            trial["nextCursor"] = if more {
-                json!(page_cursor(generation_id, method, &key, &offsets))
-            } else {
-                Value::Null
-            };
-            trial["page"] = json!({"offsets": offsets, "totals": totals});
-        }
-        if more {
-            if trial["state"] == "complete" {
-                trial["state"] = json!("partial");
-            }
-            trial["truncated"] = json!(true);
-        }
-        let size = serde_json::to_vec(&trial)
-            .map(|bytes| bytes.len())
-            .unwrap_or(usize::MAX);
-        if size <= ceiling {
-            *result = trial;
+                .map(|item| serialized_len(item).saturating_add(1))
+                .collect()
+        })
+        .collect();
+    let all: Vec<usize> = sizes.iter().map(Vec::len).collect();
+    if sizes.iter().flatten().sum::<usize>() <= room {
+        let whole = frame.assemble(result, &all);
+        if serialized_len(&whole) <= room {
+            *result = whole;
             return Ok(());
         }
-        measured = size;
-        if reserve >= ceiling {
-            break;
-        }
-        reserve += size - ceiling;
     }
-    Err(BlueprintError::oversized_by(
-        "frontier page",
-        measured,
-        ceiling,
-    ))
+    // What is repeated on every page is cut only if the shortest page does not fit, and while
+    // there is more to page it leaves half of the page to the paged items.
+    let floor: Vec<usize> = all.iter().map(|&len| len.min(1)).collect();
+    let mut base = result.clone();
+    let shortest = serialized_len(&frame.assemble(&base, &floor));
+    let repeated = shortest.saturating_sub(serialized_len(&base));
+    let half = ceiling / 2;
+    let goal = if floor != all && repeated < half {
+        half
+    } else {
+        room.max(half)
+    };
+    if shortest > goal {
+        let fixed = goal.saturating_sub(repeated) + envelope_wrapper_bytes(request);
+        fit_envelope_bytes(&mut base, fixed, request);
+    }
+    let mut page = frame.assemble(&base, &floor);
+    if serialized_len(&page) > ceiling {
+        // One item of each list is already too much: cut inside the items, or refuse.
+        fit_envelope_bytes(&mut page, budget, request);
+        let size = serialized_len(&page);
+        if size > ceiling {
+            return Err(BlueprintError::oversized_by("frontier page", size, ceiling));
+        }
+        *result = page;
+        return Ok(());
+    }
+    // The order items join the page: always from the list that has used the fewest bytes, so the
+    // lists share the page. Then the longest run of that order that fits.
+    let mut counts = floor.clone();
+    let mut used: Vec<usize> = sizes
+        .iter()
+        .map(|list| list.first().copied().unwrap_or(0))
+        .collect();
+    let mut total: usize = used.iter().sum();
+    let mut order = Vec::new();
+    while total <= room {
+        let Some(next) = (0..all.len())
+            .filter(|&list| counts[list] < all[list])
+            .min_by_key(|&list| used[list])
+        else {
+            break;
+        };
+        let size = sizes[next][counts[next]];
+        used[next] += size;
+        total += size;
+        counts[next] += 1;
+        order.push(next);
+    }
+    let (mut low, mut high) = (0, order.len());
+    while low < high {
+        let middle = low + (high - low).div_ceil(2);
+        let mut take = floor.clone();
+        for &list in &order[..middle] {
+            take[list] += 1;
+        }
+        let trial = frame.assemble(&base, &take);
+        if serialized_len(&trial) <= room {
+            low = middle;
+            page = trial;
+        } else {
+            high = middle - 1;
+        }
+    }
+    *result = page;
+    Ok(())
 }
 
 fn envelope_wrapper_bytes(request: &BlueprintRequest) -> usize {
@@ -1541,7 +1756,11 @@ fn fit_envelope_bytes(result: &mut Value, budget: usize, request: &BlueprintRequ
     /// before delivered evidence.
     /// Paths are tracked as key segments: object keys routinely contain `.`
     /// (file paths, node ids), so a dotted string cannot be navigated back.
-    fn largest_collection(value: &Value, include_candidates: bool) -> Option<(Vec<String>, usize)> {
+    fn largest_collection(
+        value: &Value,
+        include_candidates: bool,
+        protected: &[&str],
+    ) -> Option<(Vec<String>, usize)> {
         let mut best: Option<(Vec<String>, usize)> = None;
         let mut stack: Vec<(Vec<String>, &Value)> = vec![(Vec::new(), value)];
         while let Some((segments, node)) = stack.pop() {
@@ -1569,7 +1788,9 @@ fn fit_envelope_bytes(result: &mut Value, budget: usize, request: &BlueprintRequ
                     // A lone candidate larger than the whole budget is dropped
                     // (recorded as a byte_ceiling omission) rather than
                     // failing the entire response as oversized.
-                    if list.len() > 1 || (is_candidates && list.len() == 1) {
+                    if !protected.contains(&path.as_str())
+                        && (list.len() > 1 || (is_candidates && list.len() == 1))
+                    {
                         let size = serde_json::to_vec(node).map(|b| b.len()).unwrap_or(0);
                         if size > best.as_ref().map_or(0, |(_, current)| *current) {
                             best = Some((segments.clone(), size));
@@ -1580,7 +1801,7 @@ fn fit_envelope_bytes(result: &mut Value, budget: usize, request: &BlueprintRequ
                     // Only flat presentational maps are shrink candidates;
                     // semantic objects (candidateSet, receipts, orientation)
                     // must never lose arbitrary keys.
-                    if path == "depths" && map.len() > 1 {
+                    if path == "depths" && map.len() > 1 && !protected.contains(&"depths") {
                         let size = serde_json::to_vec(node).map(|b| b.len()).unwrap_or(0);
                         if size > best.as_ref().map_or(0, |(_, current)| *current) {
                             best = Some((segments.clone(), size));
@@ -1611,8 +1832,9 @@ fn fit_envelope_bytes(result: &mut Value, budget: usize, request: &BlueprintRequ
         if envelope_size(result) <= budget {
             return;
         }
-        let Some((segments, _)) =
-            largest_collection(result, false).or_else(|| largest_collection(result, true))
+        let protected = cursor_lists(request);
+        let Some((segments, _)) = largest_collection(result, false, protected)
+            .or_else(|| largest_collection(result, true, protected))
         else {
             return;
         };
@@ -3159,5 +3381,173 @@ fn execute_query_impl(
             "query does not support operation {}",
             request.method.as_str()
         ))),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::api::{Bounds, CancellationToken, Deadline};
+
+    const GENERATION: &str = "generation";
+    const FIELDS: [&str; 3] = ["nodes", "edges", "impact"];
+
+    fn request(max_bytes: usize, cursor: Option<&str>) -> BlueprintRequest {
+        let mut request = BlueprintRequest::new("page", Operation::Impact, "repo");
+        request.input["maxBytes"] = json!(max_bytes);
+        if let Some(cursor) = cursor {
+            request.input["cursor"] = json!(cursor);
+        }
+        request
+    }
+
+    fn context(request: &BlueprintRequest) -> RequestContext {
+        RequestContext {
+            scope: request.scope().expect("scope"),
+            deadline: Deadline::from_millis(20_000, request.method).expect("deadline"),
+            cancellation: CancellationToken::new(),
+            bounds: Bounds::default(),
+        }
+    }
+
+    /// Three lists much longer than a page, of items of uneven size.
+    fn answer(count: usize) -> Value {
+        let item = |kind: &str, index: usize| json!({"id": format!("{kind}-{index:05}"), "text": "x".repeat((index * 37) % 211)});
+        let list = |kind: &str| (0..count).map(|i| item(kind, i)).collect::<Vec<_>>();
+        let depths: Map<String, Value> = (0..count)
+            .map(|i| (format!("nodes-{i:05}"), json!(1)))
+            .collect();
+        json!({
+            "state": "complete", "requestedSeed": "seed", "root": "root", "omissions": [],
+            "nodes": list("nodes"), "edges": list("edges"), "impact": list("impact"),
+            "depths": depths,
+        })
+    }
+
+    /// Follow the cursor to the end; `attached` bytes of receipts are added to every page after it
+    /// is cut, as the engine adds its own, under a paging bound lowered by `reserve`.
+    fn walk(full: &Value, max_bytes: usize, reserve: usize, attached: usize) -> Vec<Value> {
+        let mut pages = Vec::new();
+        let mut cursor: Option<String> = None;
+        loop {
+            let outer = request(max_bytes, cursor.as_deref());
+            let paging = request(max_bytes - reserve, cursor.as_deref());
+            let mut page = full.clone();
+            deliver_page(
+                &mut page,
+                &paging,
+                &outer,
+                &context(&outer),
+                GENERATION,
+                |page| {
+                    page["receipt"] = json!("r".repeat(attached));
+                    Ok(())
+                },
+            )
+            .expect("page");
+            let size = serialized_len(&page) + envelope_wrapper_bytes(&outer);
+            assert!(size <= max_bytes, "page of {size} bytes over {max_bytes}");
+            cursor = page["nextCursor"].as_str().map(str::to_owned);
+            assert_eq!(page["truncated"] == json!(true), cursor.is_some());
+            pages.push(page);
+            assert!(pages.len() <= 3_000, "paging does not end");
+            if cursor.is_none() {
+                return pages;
+            }
+        }
+    }
+
+    fn assert_whole(full: &Value, pages: &[Value]) {
+        for field in FIELDS {
+            let collected: Vec<&Value> = pages
+                .iter()
+                .flat_map(|page| page[field].as_array().expect("list"))
+                .collect();
+            let expected: Vec<&Value> = full[field].as_array().expect("list").iter().collect();
+            assert_eq!(collected, expected, "{field}: every item once, in order");
+        }
+        let depths: usize = pages
+            .iter()
+            .map(|page| page["depths"].as_object().map_or(0, Map::len))
+            .sum();
+        assert_eq!(depths, full["depths"].as_object().map_or(0, Map::len));
+    }
+
+    #[test]
+    fn every_item_arrives_once_at_every_byte_bound() {
+        let full = answer(400);
+        for max_bytes in [2_048, 3_001, 8_192, 32_768] {
+            let pages = walk(&full, max_bytes, 0, 0);
+            assert!(pages.len() > 1);
+            assert_whole(&full, &pages);
+        }
+    }
+
+    #[test]
+    fn receipts_larger_than_their_reserve_skip_nothing() {
+        let full = answer(400);
+        for (reserve, attached) in [(1_024, 3_000), (0, 600), (1_024, 6_000)] {
+            assert_whole(&full, &walk(&full, 8_192, reserve, attached));
+        }
+    }
+
+    #[test]
+    fn pages_are_full_and_few() {
+        let full = answer(400);
+        let item_bytes: usize = FIELDS
+            .iter()
+            .flat_map(|field| full[*field].as_array().expect("list"))
+            .map(|item| serialized_len(item) + 1)
+            .sum::<usize>()
+            + serialized_len(&full["depths"]);
+        // The largest item with its depth entry, and the envelope, cursor and offsets.
+        let (largest, frame) = (270, 950);
+        for max_bytes in [2_048, 8_192, 32_768] {
+            let pages = walk(&full, max_bytes, 0, 0);
+            let bound = item_bytes.div_ceil(max_bytes - frame - largest) + 1;
+            assert!(
+                pages.len() <= bound,
+                "{} pages of {max_bytes} bytes, bound {bound}",
+                pages.len()
+            );
+            for page in &pages[..pages.len() - 1] {
+                let size = serialized_len(page);
+                assert!(
+                    size + TIMING_RECEIPT_BYTES + largest + 200 > max_bytes,
+                    "short page of {size} bytes under {max_bytes}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_small_answer_is_returned_whole_without_a_cursor() {
+        let full = answer(3);
+        let pages = walk(&full, 16_384, 0, 0);
+        assert_eq!(pages.len(), 1);
+        assert!(pages[0].get("nextCursor").is_none());
+        assert_whole(&full, &pages);
+    }
+
+    #[test]
+    fn an_item_larger_than_a_page_is_refused_not_skipped() {
+        let mut full = answer(20);
+        full["nodes"][7]["text"] = json!("x".repeat(5_000));
+        let mut cursor: Option<String> = None;
+        let mut collected = 0;
+        let error = loop {
+            let request = request(2_048, cursor.as_deref());
+            let mut page = full.clone();
+            match page_envelope(&mut page, &request, &context(&request), GENERATION, 0) {
+                Ok(()) => {
+                    collected += page["nodes"].as_array().expect("list").len();
+                    cursor = page["nextCursor"].as_str().map(str::to_owned);
+                    assert!(cursor.is_some(), "the large item was passed over");
+                }
+                Err(error) => break error,
+            }
+        };
+        assert_eq!(error.code, "blueprint_oversized");
+        assert_eq!(collected, 7, "every item before the large one arrived");
     }
 }

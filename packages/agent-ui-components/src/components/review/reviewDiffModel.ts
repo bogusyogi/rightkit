@@ -1,5 +1,37 @@
-import type { DiffRow } from "./runChangesClient.js";
+import type { ChangeEntry, DiffRow } from "./runChangesClient.js";
 import type { RevisionComment } from "./runChangesStore.js";
+
+const SCOPE_ORDER: ChangeEntry["classification"][] = [
+  "tracked",
+  "untracked",
+  "renamed",
+  "deleted",
+  "generated",
+  "binary",
+  "secret",
+  "too_large",
+  "conflict",
+  "complete",
+  "partial",
+];
+
+export interface GroupedScope {
+  scope: ChangeEntry["classification"];
+  entries: ChangeEntry[];
+}
+
+export function groupByScope(entries: ChangeEntry[]): GroupedScope[] {
+  const byScope = new Map<ChangeEntry["classification"], ChangeEntry[]>();
+  for (const entry of entries) {
+    const bucket = byScope.get(entry.classification) ?? [];
+    bucket.push(entry);
+    byScope.set(entry.classification, bucket);
+  }
+  return SCOPE_ORDER.filter((scope) => byScope.has(scope)).map((scope) => ({
+    scope,
+    entries: byScope.get(scope) ?? [],
+  }));
+}
 
 export interface ReviewDiffLabels {
   changes: string;

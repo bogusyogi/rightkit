@@ -42,6 +42,9 @@ type Config struct {
 	EvidenceRoot string
 	// Visible shows the app's window. Without it the app runs hidden.
 	Visible bool
+	// Never names what no order and no command of the journey may use, such as a control or a command that changes a key
+	// the session cannot restore. It is refused before it is sent. A click by coordinates names nothing and is not caught.
+	Never []string
 }
 
 // Session is one tester session. A failed step ends the test.
@@ -52,6 +55,7 @@ type Session struct {
 	open     bool
 	// noPicture: a wait that times out leaves no picture of the page.
 	noPicture bool
+	log       string
 }
 
 // One right-ctl order may take a minute at most, so a longer wait is several.
@@ -113,7 +117,7 @@ func Open(t testing.TB, config Config, journey string) *Session {
 	if config.Visible {
 		args = append(args, "--visible")
 	}
-	_, err := qa(config, "open", args, nil)
+	opened, err := qa(config, "open", args, nil)
 	// Refused because of a session that someone else has open: that one is not ours to close.
 	if err != nil && (strings.Contains(err.Error(), "is already recorded") || strings.Contains(err.Error(), "another qa open")) {
 		t.Fatal(err)
@@ -128,7 +132,29 @@ func Open(t testing.TB, config Config, journey string) *Session {
 	if err != nil {
 		t.Fatal(err)
 	}
+	var report struct {
+		Log string `json:"log"`
+	}
+	if err := json.Unmarshal(opened, &report); err != nil {
+		t.Fatalf("read the report of qa open: %v", err)
+	}
+	s.log = report.Log
 	return s
+}
+
+// Log is what the app has written to its output and its error output since the session opened,
+// restarts included. A log that cannot be read ends the test. It can name the owner's files: keep it
+// out of messages.
+func (s *Session) Log() string {
+	s.t.Helper()
+	if s.log == "" {
+		s.t.Fatal("right-ctl named no app log for this session")
+	}
+	log, err := os.ReadFile(s.log)
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	return string(log)
 }
 
 // Restart quits the app and starts it again on the data the session has now.
@@ -173,6 +199,9 @@ func (s *Session) Close() json.RawMessage {
 // Command runs a product command of the app under test, `right-ctl <app> <args>`, such as
 // Command("open", path), and returns what it printed.
 func (s *Session) Command(args ...string) (json.RawMessage, error) {
+	if err := s.config.refuseNever(args); err != nil {
+		return nil, err
+	}
 	return rightCtl(s.config.RightCtl, append([]string{s.config.App}, args...), nil)
 }
 
@@ -240,6 +269,9 @@ type step struct {
 func (s *Session) Do(method string, params map[string]any) (json.RawMessage, error) {
 	if params == nil {
 		params = map[string]any{}
+	}
+	if err := s.config.refuseNever([]step{{method, params}}); err != nil {
+		return nil, err
 	}
 	answer, err := qa(s.config, "do", nil, []step{{method, params}})
 	if err != nil {

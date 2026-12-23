@@ -1578,6 +1578,57 @@ impl UpdateHost {
     }
 }
 
+/// The licensed Right Suite update host for `app_key`. The app's `plugins.updater.pubkey` must be
+/// the suite contract's key.
+#[cfg(feature = "update-license")]
+pub fn right_suite_licensed_host(
+    app: &tauri::AppHandle<Wry>,
+    client: &rightkit_license::LicenseClient,
+    app_key: &str,
+    check_timeout: Duration,
+    download_timeout: Duration,
+    requirement: rightkit_license::LicenseRequirement,
+) -> Result<UpdateHost, String> {
+    let config = suite_transport_config(
+        app.config().plugins.0.get("updater"),
+        app_key,
+        check_timeout,
+        download_timeout,
+    )?;
+    let transport = TauriUpdateTransport::new(app.clone(), config)
+        .map_err(|error| format!("update transport is invalid: {error:?}"))?;
+    let auth = rightkit_license::UpdateAuthConfig::right_suite(app_key)
+        .map(|config| config.with_requirement(requirement))
+        .map_err(|error| format!("update authorization is not configured: {error}"))?;
+    let authority = LicenseAuthority::new(rightkit_license::UpdateAuthProvider::new(client, auth));
+    let policy = UpdateHostPolicy::right_suite(app_key)
+        .map_err(|error| format!("update host policy is invalid: {error:?}"))?;
+    UpdateHost::new(UpdatePolicy::new(policy), authority, transport)
+        .map_err(|error| format!("update host is invalid: {error:?}"))
+}
+
+#[cfg(feature = "update-license")]
+fn suite_transport_config(
+    section: Option<&serde_json::Value>,
+    app_key: &str,
+    check_timeout: Duration,
+    download_timeout: Duration,
+) -> Result<TauriUpdateConfig, String> {
+    let section = section.ok_or("tauri.conf.json has no plugins.updater section")?;
+    let public_key = section
+        .get("pubkey")
+        .and_then(serde_json::Value::as_str)
+        .map(str::trim)
+        .filter(|key| !key.is_empty())
+        .ok_or("plugins.updater.pubkey is missing")?;
+    let config = TauriUpdateConfig::suite_timeouts(app_key, check_timeout, download_timeout)
+        .map_err(|error| format!("update transport configuration is invalid: {error:?}"))?;
+    if config.public_key.trim() != public_key {
+        return Err("plugins.updater.pubkey differs from the Right Suite contract's key".into());
+    }
+    Ok(config)
+}
+
 // ---- licence adapter -------------------------------------------------------------------------
 
 /// [`UpdateAuthority`] over `rightkit-license`'s `UpdateAuthProvider` (feature `update-license`).

@@ -1,6 +1,10 @@
 # Changelog
 
 ## 0.2.0 (unpublished)
+- **Breaking:** the screens an app draws itself are gone, with their class, look and label props and their subpaths; the hooks, rules and types behind them stay. Lines below that announce such props no longer apply.
+- `TasksPaneProps` is exported from `components/workbench/taskState`.
+- New subpaths `components/workbench/textReferences`, `components/workbench/clampText` and `components/runtime/runtimePaneTabs`.
+- New subpaths `components/runtime/panels/formatPanelTime`, `components/workbench/stepDisclosure`, `components/workbench/transcriptDisplay` and `components/workbench/transcriptEvents`; new `planStepRows`, `looksLikeDiff` and `turnResultMeta`.
 - `MarkdownArtifactView` takes an optional `look` object and `markdown` renderer; its default renderer now loads lazily.
 - `RecipeScheduleDialog` takes an optional `look` object; defaults are the same as before.
 - `ReferenceChip` uses `useReferenceChip`; it and `ReferenceChipStrip` take an optional `look` object; defaults are the same as before.

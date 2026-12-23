@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 import { alreadyQueuedNotice, duplicatesOf } from "../dist/queue/lib/alreadyQueued.js";
 import { addJobsFailure } from "../dist/queue/lib/errorMessage.js";
 
+const text = (duplicates) => `app: ${duplicates.map((d) => d.input).join(", ")}`;
+
 const dup = (input) => ({ input, existing_job_id: `job-${input.length}` });
 
 describe("already queued notice (#109)", () => {
@@ -16,29 +18,22 @@ describe("already queued notice (#109)", () => {
     assert.deepEqual(duplicatesOf(null), []);
   });
 
-  it("names a single duplicate input", () => {
+  it("is the app's sentence over every duplicate", () => {
     assert.equal(
-      alreadyQueuedNotice([dup("https://example.com/a")]),
-      "Already queued: https://example.com/a",
-    );
-  });
-
-  it("counts several duplicates", () => {
-    assert.equal(
-      alreadyQueuedNotice([dup("https://example.com/a"), dup("https://example.com/b")]),
-      "Already queued: 2 links",
+      alreadyQueuedNotice([dup("https://example.com/a"), dup("https://example.com/b")], text),
+      "app: https://example.com/a, https://example.com/b",
     );
   });
 
   it("is null when nothing was a duplicate", () => {
-    assert.equal(alreadyQueuedNotice([]), null);
+    assert.equal(alreadyQueuedNotice([], text), null);
   });
 
   it("duplicate-only rejection has no error message, so it is not a failure", () => {
     const rejection = { accepted: [], error: "", duplicates: [dup("https://example.com/a")] };
     const failed = addJobsFailure(rejection);
     assert.equal(failed.message, "");
-    assert.equal(alreadyQueuedNotice(duplicatesOf(rejection)) !== null, true);
+    assert.equal(alreadyQueuedNotice(duplicatesOf(rejection), text) !== null, true);
   });
 
   it("mixed rejection keeps accepted jobs and a real error alongside the notice", () => {
@@ -50,6 +45,6 @@ describe("already queued notice (#109)", () => {
     const failed = addJobsFailure(rejection);
     assert.equal(failed.accepted.length, 1);
     assert.equal(failed.message, "[down] engine is down");
-    assert.notEqual(alreadyQueuedNotice(duplicatesOf(rejection)), null);
+    assert.notEqual(alreadyQueuedNotice(duplicatesOf(rejection), text), null);
   });
 });

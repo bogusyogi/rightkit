@@ -13,8 +13,27 @@ public struct EditorLinkWorkspace: Sendable {
     }
 }
 
+extension LocalWorkspaceStore {
+    public var editorLinkWorkspaces: [EditorLinkWorkspace] {
+        workspaces.map { EditorLinkWorkspace(id: $0.id, name: $0.name, root: url(for: $0)) }
+    }
+}
+
+/// What an opened URL means to the editor.
+public enum EditorLinkOpening: Equatable, Sendable {
+    case notEditorLink
+    case outsideWorkspaces
+    case open(URL)
+}
+
 /// `scheme://editor?workspace=..&path=..` and `scheme://editor?path=..` links.
 public enum EditorLink {
+    /// A file is opened only when it lies inside one of the workspaces.
+    public static func opening(_ url: URL, scheme: String, workspaces: [EditorLinkWorkspace]) -> EditorLinkOpening {
+        guard let file = fileURL(from: url, scheme: scheme, workspaces: workspaces) else { return .notEditorLink }
+        return isInsideWorkspace(file, workspaces: workspaces) ? .open(file) : .outsideWorkspaces
+    }
+
     /// The file a link names, or nil when it is not an editor link or names no usable path.
     /// A workspace path must be relative and free of "..".
     public static func fileURL(from url: URL, scheme: String, workspaces: [EditorLinkWorkspace]) -> URL? {

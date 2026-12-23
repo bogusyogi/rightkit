@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.4.11
+- Fixed: on Windows, `right-ctl qa close` starts the restore with no console window.
 
 - Security: `file_open::existing_file` and `checked_open_path` refuse a network or device path from its text, before the disk is asked. On Windows, looking at such a path contacts that server. A file on a mapped drive keeps its drive name, so it still opens.
 - `right-ctl qa`: the session's `app.log` holds the dev app's standard output too, not only its errors, and a restart adds to it. `open` and `close` answer its path as `log`.

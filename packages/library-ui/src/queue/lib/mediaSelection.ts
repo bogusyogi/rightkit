@@ -1,5 +1,5 @@
 import mediaTypes from "../generated/media-types.json" with { type: "json" };
-import type { AudioQuality, JobInfo, MediaSpec, VideoQuality } from "../contract.js";
+import type { AudioQuality, MediaSpec, VideoQuality } from "../contract.js";
 
 /** Output choices exposed by the queue command strip. `images` saves the
  * post's image files (single image, carousel slides, profile batch) — #248. */
@@ -10,22 +10,25 @@ type MediaInputKind = "none" | "audio" | "video" | "mixed" | "unknown" | "local"
 
 export interface MediaInputInfo {
   kind: MediaInputKind;
-  /** Known audio-only hosts, used for labels and to prevent video requests. */
-  audioHost?: string;
+  /** The known audio-only host, which offers no video. */
+  audioHost?: AudioHost;
 }
 
-const AUDIO_HOSTS: ReadonlyArray<[string, string]> = [
-  ["soundcloud.com", "SoundCloud"],
-  ["mixcloud.com", "Mixcloud"],
-  ["bandcamp.com", "Bandcamp"],
-  ["podbean.com", "Podbean"],
-  ["buzzsprout.com", "Buzzsprout"],
-  ["spreaker.com", "Spreaker"],
-  ["libsyn.com", "Libsyn"],
-  ["megaphone.fm", "Megaphone"],
-  ["castbox.fm", "Castbox"],
-  ["audioboom.com", "Audioboom"],
-];
+const AUDIO_HOSTS = [
+  "soundcloud.com",
+  "mixcloud.com",
+  "bandcamp.com",
+  "podbean.com",
+  "buzzsprout.com",
+  "spreaker.com",
+  "libsyn.com",
+  "megaphone.fm",
+  "castbox.fm",
+  "audioboom.com",
+] as const;
+
+/** Domain of an audio-only host; the host app names it. */
+export type AudioHost = (typeof AUDIO_HOSTS)[number];
 
 const VIDEO_HOSTS = [
   "youtube.com",
@@ -75,8 +78,8 @@ function hostMatches(host: string, domain: string): boolean {
  * the action is not offered there. */
 const IMAGE_HOSTS = ["instagram.com", "tiktok.com", "x.com", "twitter.com"] as const;
 
-function knownAudioHost(host: string): string | undefined {
-  return AUDIO_HOSTS.find(([domain]) => hostMatches(host, domain))?.[1];
+function knownAudioHost(host: string): AudioHost | undefined {
+  return AUDIO_HOSTS.find((domain) => hostMatches(host, domain));
 }
 
 /** Return media capability for one pasted input without a network request. */
@@ -126,8 +129,8 @@ export function mediaKindForInputs(inputs: string): MediaInputInfo {
   return { kind: "none" };
 }
 
-/** Host-aware label for queue/library badges (SoundCloud must not read Video). */
-export function sourceLabelForInput(input: string): string | undefined {
+/** The audio-only host of a link, for a host-aware badge (SoundCloud must not read Video). */
+export function audioHostForInput(input: string): AudioHost | undefined {
   const host = hostForInput(input);
   return host ? knownAudioHost(host) : undefined;
 }
@@ -212,14 +215,6 @@ export function imageSpecForInputs(inputs: string): MediaSpec | undefined {
   return canSaveImages(inputs) ? { action: "images" } : undefined;
 }
 
-/** Label for the image kind on Library rows and queue/sidebar badges. */
-export const IMAGE_KIND_LABEL = "Images";
-
-/** Count text for saved image files: "1 image", "3 images", "0 images". */
-export function imageCountLabel(count: number): string {
-  return count === 1 ? "1 image" : `${count} images`;
-}
-
 /** Shape of the image-job facts the engine writes into `media_meta` (#248). */
 export interface ImageJobMeta {
   count: number;
@@ -259,19 +254,6 @@ export function imageCountForRow(row: { media_meta?: string | null }): number {
   return imageJobMeta(row.media_meta)?.count ?? 0;
 }
 
-export function mediaModeLabel(mode: MediaMode): string {
-  switch (mode) {
-    case "audio":
-      return "Audio";
-    case "video":
-      return "Video + audio";
-    case "images":
-      return "Save images";
-    default:
-      return "Transcribe";
-  }
-}
-
 /** Build the wire spec for a selected output. Transcription stays absent for
  * compatibility with older queue entries and non-media inputs. `withTranscript`
  * (WS-5's "+ Transcript" pill) upgrades a download request to `action: "both"`
@@ -296,17 +278,6 @@ export function mediaSpecForMode(
 /** The video quality a plan may request: the free tier stops at 1080p, so 4K and source fall back to it. */
 export function allowedVideoQuality(quality: VideoQuality, pro: boolean): VideoQuality {
   return !pro && (quality === "p2160" || quality === "source") ? "p1080" : quality;
-}
-
-/** Human-readable output badge for a submitted queue row. */
-export function outputLabelForJob(job: Pick<JobInfo, "media">): string {
-  const media = job.media;
-  if (media?.action === "images") return IMAGE_KIND_LABEL;
-  if (!media || media.action === "transcribe") return "Transcribe";
-  if (media.video) {
-    return media.action === "both" ? "Video + audio + transcript" : "Video + audio";
-  }
-  return media.action === "both" ? "Audio + transcript" : "Audio";
 }
 
 // Containers that always carry a video stream when the host app writes them. An

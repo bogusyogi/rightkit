@@ -82,7 +82,7 @@ pub async fn legal_receipt_hand_over(
         legal_for(&host, "read", &caller.facts())?
     };
     let page: PageReceipt = serde_json::from_str(&receipt)
-        .map_err(|_| HostError::invalid("the stored agreement is not readable"))?;
+        .map_err(|_| HostError::invalid(crate::text().licence.agreement_unreadable))?;
     tauri::async_runtime::spawn_blocking(move || {
         *HANDED_OVER.lock().unwrap_or_else(PoisonError::into_inner) = Some(LegalRecord {
             version: page.legal_acceptance_version,
@@ -93,5 +93,5 @@ pub async fn legal_receipt_hand_over(
         service.read_state().map(drop)
     })
     .await
-    .map_err(|_| HostError::other("the stored agreement could not be imported"))?
+    .map_err(|_| HostError::other(crate::text().licence.agreement_not_imported))?
 }

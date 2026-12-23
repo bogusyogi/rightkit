@@ -1,5 +1,7 @@
 import { useEffect, useState } from "react";
 import { getSessionAgentRoster } from "@rightkit/agent-ui-core/lib/daemon";
+import { formatCost } from "@rightkit/agent-ui-core/lib/usage/usageProjection";
+import { formatSpan, type ResultInfo } from "@rightkit/agent-ui-core/lib/turnSummary";
 
 const REVIEW_ROLE = /review|audit|verif/i;
 
@@ -46,4 +48,11 @@ export function turnTestsFailed(
   tests: { failed: number; outcome: string } | null | undefined,
 ): boolean {
   return Boolean(tests && (tests.failed > 0 || tests.outcome === "failed"));
+}
+
+/** The turn's duration and cost, joined for the result header; empty when neither is known. */
+export function turnResultMeta(result: ResultInfo): string {
+  return [formatSpan(result.startedAt, result.endedAt), result.costUsd === null ? null : formatCost(result.costUsd)]
+    .filter(Boolean)
+    .join(" · ");
 }

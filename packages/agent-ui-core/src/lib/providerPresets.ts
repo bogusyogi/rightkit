@@ -134,3 +134,24 @@ export function checkKeyFormat(preset: ProviderPreset, rawValue: string): KeyFor
   }
   return { status: "valid", message: "Looks valid" };
 }
+
+/** True when any key draft has text in it. */
+export function hasProviderDraft(drafts: Record<string, string>): boolean {
+  return Object.values(drafts).some((value) => value.trim().length > 0);
+}
+
+/** True when the engine already holds a configured key for the provider. */
+export function isProviderConfigured(
+  statuses: ReadonlyArray<{ provider: string; configured: boolean }>,
+  providerId: string,
+): boolean {
+  return statuses.some((row) => row.provider === providerId && row.configured);
+}
+
+/** A format check is shown only for a non-empty draft that was checked. */
+export function shouldShowKeyValidation(
+  draftValue: string,
+  validation: KeyFormatCheck | undefined,
+): validation is KeyFormatCheck {
+  return draftValue.length > 0 && validation !== undefined && validation.status !== "empty";
+}

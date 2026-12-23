@@ -219,6 +219,15 @@ pub struct LicenseView {
 }
 
 impl LicenseView {
+    /// Whether this view authorizes `tier`: a committed, resolved view of an accessing licence
+    /// on that tier.
+    pub fn grants_tier(&self, tier: &str) -> bool {
+        !self.busy
+            && !self.unresolved
+            && self.lifecycle.grants_access()
+            && self.tier.as_deref() == Some(tier)
+    }
+
     /// The view of a build with licensing disabled.
     pub fn disabled() -> Self {
         Self {

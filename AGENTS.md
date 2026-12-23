@@ -55,8 +55,8 @@ Resolve workspace paths from `/Volumes/D/claude` or `D:\claude`. Read matching r
 - Assign one owner per capability; when changing a shared capability, migrate named consumers, verify them & retire superseded paths in the same change.
 
 ## Working
-- Work in the primary checkout, on `main` or one branch; `gate preflight|build` run the files on disk, committed or not; commit only before a package, a push or CI. An edit does not stop a build, but that build is no release: run it again (OD-20).
-- Use worktrees only for a swarm, never to build; whoever merges its branches builds in the primary checkout & removes the worktrees in that same piece of work, once they hold nothing unmerged (OD-21).
+- Work & build only in the repository's own folder in the workspace, on `main` or one branch, never in a clone or scratch: Gate refuses it (OD-21); `gate preflight|build` run the files on disk, committed or not; commit only before a package, a push or CI. An edit does not stop a build, but that build is no release: run it again (OD-20).
+- Use worktrees only for a swarm, never to build; whoever merges its branches builds there & removes the worktrees in that same piece of work, once they hold nothing unmerged (OD-21).
 - Write code & do routine work yourself; use lower-cost agents only for independent slices whose result you can check, never where a mistake could pass the checks.
 - Treat another agent's objection as a claim to check: fix it if it holds, or cite the line that disproves it & finish. Required gates, owner rulings & Adrian's limits still bind.
 - Read files and repo state before asking; message peer chats only through Pulse chat (`/Applications/Pulse.app/Contents/Helpers/pulse chat peers|send|reply`), never native agent lists.

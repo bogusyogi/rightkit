@@ -261,7 +261,7 @@ impl RequestHooks {
                                 ledger,
                                 out,
                                 &request.id,
-                                "the Mac restarted mid-job — resubmit it from the phone",
+                                crate::text().sync.phone_job_interrupted,
                             );
                             return;
                         }
@@ -373,7 +373,7 @@ impl RequestHooks {
                         out,
                         &request_id,
                         QueueRequestStatus::Failed,
-                        Some("the job vanished from this Mac's queue".to_string()),
+                        Some(crate::text().sync.phone_job_vanished.to_string()),
                         None,
                     );
                     continue;
@@ -392,7 +392,7 @@ impl RequestHooks {
                     QueueRequestStatus::Failed,
                     job.error
                         .clone()
-                        .or_else(|| Some("the job failed on this Mac".to_string())),
+                        .or_else(|| Some(crate::text().sync.phone_job_failed.to_string())),
                     None,
                 ),
                 Stage::Cancelled => self.set_terminal(
@@ -428,9 +428,12 @@ impl RequestHooks {
                 out,
                 request_id,
                 QueueRequestStatus::Failed,
-                Some(format!(
-                    "finished but the transcript could not be read: {e}"
-                )),
+                Some(
+                    crate::text()
+                        .sync
+                        .phone_transcript_unreadable
+                        .replace("{error}", &e.to_string()),
+                ),
                 None,
             );
             return;
@@ -631,7 +634,7 @@ mod tests {
         let claim = claimed(&mut rig, "r1");
         assert_eq!(claim.status, QueueRequestStatus::Running);
         assert_eq!(claim.executing_device.as_deref(), Some("mac1"));
-        assert_eq!(claim.status_detail.as_deref(), Some("Queued on this Mac"));
+        assert_eq!(claim.status_detail.as_deref(), Some("stage_queued"));
         assert_eq!(
             claim.url, "https://example.com/video",
             "the claim keeps the request's own fields"
@@ -742,7 +745,7 @@ mod tests {
         let first = requests_in(&rig.hooks.outbound(&mut rig.extras));
         assert_eq!(
             first[0].status_detail.as_deref(),
-            Some("Transcribing — 40%")
+            Some("stage_transcribing — 40%")
         );
         assert!(
             requests_in(&rig.hooks.outbound(&mut rig.extras)).is_empty(),
@@ -750,7 +753,10 @@ mod tests {
         );
         rig.bridge.set_job(job("qr-r1", Stage::Transcribing, 50));
         let next = requests_in(&rig.hooks.outbound(&mut rig.extras));
-        assert_eq!(next[0].status_detail.as_deref(), Some("Transcribing — 50%"));
+        assert_eq!(
+            next[0].status_detail.as_deref(),
+            Some("stage_transcribing — 50%")
+        );
     }
 
     #[test]
@@ -794,7 +800,7 @@ mod tests {
             .status_detail
             .as_deref()
             .unwrap()
-            .contains("transcript could not be read"));
+            .contains("phone_transcript_unreadable"));
     }
 
     #[test]
@@ -831,7 +837,7 @@ mod tests {
             .status_detail
             .as_deref()
             .unwrap()
-            .contains("vanished"));
+            .contains("phone_job_vanished"));
     }
 
     #[test]
@@ -873,7 +879,7 @@ mod tests {
             .status_detail
             .as_deref()
             .unwrap()
-            .contains("restarted"));
+            .contains("phone_job_interrupted"));
     }
 
     #[test]

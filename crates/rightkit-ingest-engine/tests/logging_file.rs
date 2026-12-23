@@ -2,7 +2,9 @@
 //! nothing else. One test per file: the tracing subscriber is process-global.
 
 use rightkit_ingest_engine::logging;
-use rightkit_ingest_protocol::host::{install, CloudNames, IngestHostConfig, LicenceNames};
+use rightkit_ingest_protocol::host::{
+    install, CloudNames, IngestHostConfig, IngestText, LicenceNames,
+};
 
 /// Made-up names: no product, no real credential or zone.
 const ENGINE_NAME: &str = "rightkit-test-engine";
@@ -32,6 +34,7 @@ const TEST_HOST: IngestHostConfig = IngestHostConfig {
         requests_extras_key: "rightkit.test.requests",
         default_device_name: "Rightkit Test Device",
     },
+    text: IngestText::FIELD_NAMES,
 };
 
 #[test]

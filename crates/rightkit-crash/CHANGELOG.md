@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.6
+
+- Additive, moved from a host, not compiled: `WindowErrorReport::kind_name`. (bogusyogi/coderight#567)
+
 ## 0.4.5
 
 - `panic_log_line` and `window_error_log_line`: content-free one-line summaries of a panic and a window error. Moved from HeardRight. (bogusyogi/heardright#349)

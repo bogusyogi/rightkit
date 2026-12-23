@@ -6,6 +6,7 @@ import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { managedInputs, selectedRange, sourceRepositoryName } from "./gate-preflight.mjs";
+import { checkForeignSymbols } from "./foreign-symbols.mjs";
 import { parseYaml } from "./workflow-yaml.mjs";
 import { RULES } from "../preflight.mjs";
 
@@ -53,6 +54,52 @@ test("a selected check compares its own first parent and refuses a foreign or mi
   assert.deepEqual(selectedRange(dir, commit), { commit, parent });
   assert.throws(() => selectedRange(dir, parent), /GATE_COMMIT/);
   assert.throws(() => selectedRange(dir, ""), /GATE_COMMIT/);
+});
+
+test("uncommitted files are checked as a commit of the files on disk, and any other tree is refused", (t) => {
+  const { dir, git, commit, parent } = history(t);
+  const write = (name, text) => fs.writeFileSync(path.join(dir, name), text);
+  const treeOf = (...names) => {
+    git("add", "--", ...names);
+    const tree = git("write-tree");
+    git("reset", "-q");
+    return tree;
+  };
+  write("note.txt", "on disk\n");
+  write("second.txt", "new\n");
+  const partial = treeOf("note.txt");
+  const tree = treeOf("note.txt", "second.txt");
+  const range = selectedRange(dir, tree);
+  assert.equal(range.parent, parent);
+  assert.equal(git("rev-parse", `${range.commit}^{tree}`), tree);
+  assert.equal(git("rev-parse", `${range.commit}^@`), `${commit}\n${parent}`);
+  assert.equal(git("diff", "--name-only", parent, range.commit), "note.txt\nsecond.txt");
+  assert.equal(git("status", "--porcelain"), "?? note.txt\n?? second.txt");
+  for (const other of [partial, git("rev-parse", "HEAD^{tree}")]) assert.throws(() => selectedRange(dir, other), /GATE_COMMIT/);
+  write("note.txt", "edited since\n");
+  assert.throws(() => selectedRange(dir, tree), /GATE_COMMIT/);
+});
+test("uncommitted files on a merge that main already has are compared with that merge", (t) => {
+  const { dir, git, commit, parent } = history(t);
+  const make = (...args) => git("-c", "user.name=Preflight", "-c", "user.email=preflight@example.invalid", "commit-tree", `${commit}^{tree}`, ...args);
+  const side = make("-p", parent, "-m", "side");
+  const merge = make("-p", commit, "-p", side, "-m", "merge");
+  git("reset", "-q", "--hard", merge);
+  git("update-ref", "refs/remotes/origin/main", merge);
+  fs.writeFileSync(path.join(dir, "note.txt"), "on disk\n");
+  git("add", "note.txt");
+  const range = selectedRange(dir, git("write-tree"));
+  assert.equal(range.parent, commit);
+  assert.equal(git("merge-base", "--all", range.commit, "origin/main"), merge);
+  assert.equal(git("rev-list", "--no-merges", `${merge}..${range.commit}`), "");
+});
+
+test("the system function check reads the files it is given, one git does not know yet too", { skip: process.platform !== "darwin" }, (t) => {
+  const { dir } = history(t);
+  const file = "crates/probe/src/macos.rs";
+  fs.mkdirSync(path.join(dir, path.dirname(file)), { recursive: true });
+  fs.writeFileSync(path.join(dir, file), 'extern "C" {\n    fn zz_not_a_system_function();\n}\n');
+  assert.match(checkForeignSymbols({ root: dir, files: [file, "README.md"] }).problems.join(), /zz_not_a_system_function/);
 });
 
 test("Windows path checks resolve the source origin when the managed copy has no remote", (t) => {

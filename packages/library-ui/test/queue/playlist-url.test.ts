@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { isPlaylistUrl, playlistQueuedNotice } from "../../src/queue/lib/playlistUrl";
+import { isPlaylistUrl } from "../../src/queue/lib/playlistUrl";
 
 test("playlist and channel links are detected", () => {
   for (const url of [
@@ -31,10 +31,4 @@ test("single videos and other pages are not playlists", () => {
   ]) {
     assert.equal(isPlaylistUrl(url), false, url);
   }
-});
-
-test("the queued notice counts videos", () => {
-  assert.equal(playlistQueuedNotice({ accepted: 12, rejected: [] }), "Queued 12 videos");
-  assert.equal(playlistQueuedNotice({ accepted: 1, rejected: [] }), "Queued 1 video");
-  assert.equal(playlistQueuedNotice({ accepted: 3, rejected: ["full"] }), "Queued 3 videos (1 skipped)");
 });

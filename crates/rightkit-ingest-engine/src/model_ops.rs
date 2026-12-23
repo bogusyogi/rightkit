@@ -32,7 +32,7 @@ fn single_flight() -> Result<MutexGuard<'static, ()>, EngineError> {
         Ok(guard) => Ok(guard),
         // The guard protects no data, so a panicked earlier holder leaves nothing to repair.
         Err(TryLockError::Poisoned(poisoned)) => Ok(poisoned.into_inner()),
-        Err(TryLockError::WouldBlock) => Err(fail("a model download is already in progress")),
+        Err(TryLockError::WouldBlock) => Err(fail(crate::text().engine.model_download_running)),
     }
 }
 
@@ -103,10 +103,12 @@ pub fn ensure(
             .filter(|s| !s.can_download())
             .map(|s| s.label)
             .collect();
-        return Err(fail(format!(
-            "no download endpoint on this platform for: {}",
-            missing.join(", ")
-        )));
+        return Err(fail(
+            crate::text()
+                .engine
+                .model_not_offered
+                .replace("{models}", &missing.join(", ")),
+        ));
     }
     let _single_flight = single_flight()?;
     for spec in &targets {

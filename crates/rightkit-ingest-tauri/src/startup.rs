@@ -41,7 +41,7 @@ pub fn hold_single_instance() -> Result<SingleInstanceGuard, String> {
         |_message| {},
     ) {
         ClaimOutcome::Primary(guard) => Ok(guard),
-        ClaimOutcome::Forwarded => Err(format!("{} is running", host().product)),
+        ClaimOutcome::Forwarded => Err(host().text.engine.already_running.to_string()),
         ClaimOutcome::Failed(failure) => Err(failure.to_string()),
     }
 }

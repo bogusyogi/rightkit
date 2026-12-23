@@ -791,3 +791,141 @@ pub async fn pro_bridge_suppress_consumption(
     })
     .await
 }
+
+/// A [`ProBridgeHost`] over the app's licence client: Pro means the client's current status grants
+/// `tier`.
+pub struct ClientBridgeHost {
+    pub client: fn() -> Option<LicenseClient>,
+    pub tier: &'static str,
+}
+
+impl ProBridgeHost for ClientBridgeHost {
+    fn license_client(&self) -> Option<LicenseClient> {
+        (self.client)()
+    }
+
+    fn has_pro(&self) -> bool {
+        (self.client)().is_some_and(|client| client.status().grants_tier(self.tier))
+    }
+
+    fn log(&self, event: &str, detail: &str) {
+        eprintln!("[pro-bridge] {event}: {detail}");
+    }
+}
+
+/// The process's one bridge, built on first use.
+pub struct LazyProBridge(std::sync::OnceLock<Arc<ProBridge>>);
+
+impl LazyProBridge {
+    pub const fn new() -> Self {
+        Self(std::sync::OnceLock::new())
+    }
+
+    /// The bridge, built by `make` the first time. A failed build is tried again on the next call.
+    ///
+    /// # Errors
+    ///
+    /// What `make` returned.
+    pub fn get_or_build(
+        &self,
+        make: impl FnOnce() -> Result<ProBridge, String>,
+    ) -> Result<Arc<ProBridge>, String> {
+        if let Some(bridge) = self.0.get() {
+            return Ok(bridge.clone());
+        }
+        let bridge = Arc::new(make()?);
+        Ok(self.0.get_or_init(|| bridge).clone())
+    }
+}
+
+impl Default for LazyProBridge {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// Run the launch step off the main thread, reporting a bridge that could not be built.
+pub fn spawn_launch(make: impl FnOnce() -> Result<Arc<ProBridge>, String> + Send + 'static) {
+    tauri::async_runtime::spawn(async move {
+        if let Err(error) = tauri::async_runtime::spawn_blocking(move || match make() {
+            Ok(bridge) => bridge.run_launch(),
+            Err(error) => eprintln!("[pro-bridge] pro_bridge_state_path_error: {error}"),
+        })
+        .await
+        {
+            eprintln!("[pro-bridge] launch task failed and was ignored: {error:?}");
+        }
+    });
+}
+
+/// Run one blocking bridge call for the command `command`.
+///
+/// # Errors
+///
+/// What `work` returned, or the task failed.
+pub async fn on_bridge<T: Send + 'static>(
+    bridge: Arc<ProBridge>,
+    command: &'static str,
+    work: impl FnOnce(&ProBridge) -> Result<T, String> + Send + 'static,
+) -> Result<T, String> {
+    tauri::async_runtime::spawn_blocking(move || work(&bridge))
+        .await
+        .map_err(|error| format!("join {command}: {error}"))?
+}
+
+/// The bridge status of a platform that has the bridge.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SupportedProBridgeStatus {
+    #[serde(flatten)]
+    status: ProBridgeStatus,
+    supported: bool,
+}
+
+/// The bridge status of a platform that has no bridge: everything off, and why.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UnsupportedProBridgeStatus {
+    keychain_sync_enabled: bool,
+    pro_resolution_enabled: bool,
+    keychain_ready: bool,
+    keychain_detail: Option<String>,
+    consumption_suppressed: bool,
+    pro_resolution_status: &'static str,
+    supported: bool,
+}
+
+impl UnsupportedProBridgeStatus {
+    pub fn new(detail: &str) -> Self {
+        Self {
+            keychain_sync_enabled: false,
+            pro_resolution_enabled: false,
+            keychain_ready: false,
+            keychain_detail: Some(detail.to_string()),
+            consumption_suppressed: false,
+            pro_resolution_status: "off",
+            supported: false,
+        }
+    }
+}
+
+impl ProBridge {
+    /// [`ProBridge::status`] marked as supported.
+    pub fn supported_status(&self) -> SupportedProBridgeStatus {
+        SupportedProBridgeStatus {
+            status: self.status(),
+            supported: true,
+        }
+    }
+
+    /// Consume again after an activation on this device, then run the launch algorithm.
+    ///
+    /// # Errors
+    ///
+    /// The suppression could not be lifted; the algorithm is then not run.
+    pub fn resume_after_activation(&self) -> Result<(), String> {
+        self.suppress_consumption(false)?;
+        self.run_launch_algorithm();
+        Ok(())
+    }
+}

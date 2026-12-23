@@ -1,4 +1,4 @@
-import type { ConfiguredMcpServerProjection, McpRegistryServer } from "@rightkit/agent-ui-core/lib/daemon/marketplaces";
+import type { ConfiguredMcpServerProjection, McpRegistryServer, RegistryHealthProjection } from "@rightkit/agent-ui-core/lib/daemon/marketplaces";
 
 export type McpInstallAgent = "claude" | "codex";
 
@@ -44,4 +44,28 @@ export function isInstalled(
   return identifier
     ? rows.some((item) => item.args?.some((arg) => namesPackage(arg, identifier)))
     : false;
+}
+
+export interface McpDiscoverPanelProps {
+  projectCwd?: string;
+  query: string;
+  results: McpRegistryServer[];
+  popularResults?: McpRegistryServer[];
+  selectedServer?: McpRegistryServer | null;
+  installedServers?: ConfiguredMcpServerProjection[];
+  health?: RegistryHealthProjection | null;
+  searching?: boolean;
+  refreshing?: boolean;
+  operationLoading?: string | null;
+  installAgent?: McpInstallAgent;
+  installScope?: McpInstallScope;
+  onQueryChange: (query: string) => void;
+  onAgentChange?: (agent: McpInstallAgent) => void;
+  onScopeChange?: (scope: McpInstallScope) => void;
+  onRefresh?: () => void;
+  onSelect: (server: McpRegistryServer) => void;
+  onClearSelection?: () => void;
+  onInstall: (server: McpRegistryServer, selection: McpInstallSelection) => void | Promise<void>;
+  onImportClaudeDesktop?: () => void | Promise<void>;
+  onImportJson?: (file: File) => void | Promise<void>;
 }

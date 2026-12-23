@@ -2,14 +2,12 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   canSaveImages,
-  imageCountLabel,
   imageCountForRow,
   imageJobMeta,
   imageSpecForInputs,
   isImageRow,
   isProfileUrl,
   needsAuthPlatform,
-  outputLabelForJob,
   splitImageLines,
   supportsImageAction,
 } from "../../src/queue/lib/mediaSelection.ts";
@@ -41,12 +39,6 @@ test("profile URLs are detected, posts and feeds are not", () => {
   assert.equal(isProfileUrl("https://x.com/someone/status/1"), false);
   assert.equal(isProfileUrl("https://www.tiktok.com/@someone/photo/7300"), false);
   assert.equal(isProfileUrl("https://www.threads.net/@someone"), false);
-});
-
-test("image count label reads 1 image, N images and 0 images", () => {
-  assert.equal(imageCountLabel(0), "0 images");
-  assert.equal(imageCountLabel(1), "1 image");
-  assert.equal(imageCountLabel(3), "3 images");
 });
 
 test("image rows are recognised from media_action and media_meta, defensively", () => {
@@ -82,8 +74,4 @@ test("needs_auth errors carry the platform for the sign-in prompt", () => {
   assert.equal(needsAuthPlatform("[needs_auth] TikTok"), "TikTok");
   assert.equal(needsAuthPlatform("[profile_busy] a listing is running"), null);
   assert.equal(needsAuthPlatform("[needs_auth] "), null);
-});
-
-test("a queued images job is labelled Images", () => {
-  assert.equal(outputLabelForJob({ media: { action: "images" } } as Parameters<typeof outputLabelForJob>[0]), "Images");
 });

@@ -9,14 +9,14 @@ import {
 } from "../../../lib/appSurfaceProps/index.js";
 import { buildSessionActions, type SessionActions } from "./sessionActions.js";
 import type { DaemonConfig } from "@rightkit/agent-ui-core/lib/types";
-import type WorkspaceTrustGate from "@rightkit/agent-ui-core/components/app/WorkspaceTrustGate";
+import type { WorkspaceTrustGateProps } from "@rightkit/agent-ui-core/lib/types";
 import type { AppSurfaceInputs } from "./types.js";
-import type { RuntimeTab } from "@rightkit/agent-ui-workbench/components/RuntimePane";
+import type { RuntimeTab } from "@rightkit/agent-ui-workbench/components/runtime/runtimePaneTypes";
 
 export interface ShellSurfaces {
   headerProps: ReturnType<typeof buildHeaderProps>;
   sidebarProps: ReturnType<typeof buildSidebarProps>;
-  trustGateProps: Parameters<typeof WorkspaceTrustGate>[0] | null;
+  trustGateProps: WorkspaceTrustGateProps | null;
   sessionActions: SessionActions;
 }
 
@@ -108,7 +108,7 @@ export function buildShellSurfaces<Runtime extends RuntimeTab, Settings extends 
 
   const workspaceTrustRequiresDecision = Boolean(permissions.workspaceTrust?.requiresTrust);
 
-  const trustGateProps: Parameters<typeof WorkspaceTrustGate>[0] | null =
+  const trustGateProps: WorkspaceTrustGateProps | null =
     workspaceRoot.trim() && workspaceTrustRequiresDecision && permissions.workspaceTrust
       ? buildTrustGateProps({
           workspaceRoot,
