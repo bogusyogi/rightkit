@@ -598,7 +598,7 @@ impl Sender {
 }
 
 /// The manifest cut into items under the small-item cap.
-fn manifest_parts(entries: &[send::Entry]) -> Vec<Vec<ManifestEntry>> {
+pub fn manifest_parts(entries: &[send::Entry]) -> Vec<Vec<ManifestEntry>> {
     let mut parts: Vec<Vec<ManifestEntry>> = Vec::new();
     let mut current: Vec<ManifestEntry> = Vec::new();
     let mut bytes = 0usize;
