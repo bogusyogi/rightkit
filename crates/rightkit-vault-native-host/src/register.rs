@@ -17,6 +17,8 @@
 //! reported; no profile folder is ever created. Each write is atomic (a temporary file in the same folder, then a
 //! rename, mode 0644 on Unix), and a target that is a symbolic link is refused before anything is written.
 //!
+//! [`command_line`] registers from explicit extension ids instead, for headless installs.
+//!
 //! [`uninstall`] and [`status`] only touch an entry whose `name` is the host name and whose `path` is the given host
 //! path. Anything else is left in place and reported as [`Outcome::Foreign`].
 
@@ -33,6 +35,9 @@ use crate::identity::{
     FIREFOX_MANIFEST_FILE,
 };
 use crate::HOST_NAME;
+
+#[path = "register_cli.rs"]
+pub mod command_line;
 
 /// The registry key that holds the vendor keys on Windows, under `HKEY_CURRENT_USER`.
 pub const DEFAULT_REGISTRY_ROOT: &str = "Software";
@@ -231,7 +236,8 @@ pub fn install(source: &Path, host: &Path, locations: &Locations) -> Result<Repo
         let mut foreign = false;
         if body.is_some() && slot.present() {
             refuse_symlink(&slot.file)?;
-            foreign = status_entry(&slot, &host_text)? == Outcome::Foreign && !abandoned(&slot)?;
+            foreign = status_entry(&slot, HOST_NAME, &host_text)? == Outcome::Foreign
+                && !abandoned(&slot)?;
         }
         jobs.push((target, slot, body, foreign));
     }
@@ -273,7 +279,7 @@ pub fn status(host: &Path, locations: &Locations) -> Result<Report, RegisterErro
     let mut report: Report = Vec::new();
     for (target, slot) in plan(locations, HOST_NAME)? {
         let outcome = if slot.present() {
-            status_entry(&slot, &host_text)?
+            status_entry(&slot, HOST_NAME, &host_text)?
         } else {
             Outcome::Skipped
         };
@@ -374,9 +380,13 @@ fn plan(locations: &Locations, name: &str) -> Result<Vec<(BrowserTarget, Slot)>,
 #[cfg(not(windows))]
 fn slot_for(locations: &Locations, target: BrowserTarget, name: &str) -> Slot {
     let profile = profile_dir(target, locations);
-    let file = profile
-        .join("NativeMessagingHosts")
-        .join(format!("{name}.json"));
+    // Firefox on Linux names its folder differently from every other browser and platform.
+    let folder = if target.is_firefox() && cfg!(not(target_os = "macos")) {
+        "native-messaging-hosts"
+    } else {
+        "NativeMessagingHosts"
+    };
+    let file = profile.join(folder).join(format!("{name}.json"));
     Slot { file, profile }
 }
 
@@ -447,8 +457,15 @@ fn native_roots(home: &Path) -> (PathBuf, PathBuf) {
 
 #[cfg(all(not(windows), not(target_os = "macos")))]
 fn native_roots(home: &Path) -> (PathBuf, PathBuf) {
-    let config = absolute_env("XDG_CONFIG_HOME").unwrap_or_else(|| home.join(".config"));
-    (config, home.to_path_buf())
+    let xdg = env::var_os("XDG_CONFIG_HOME").map(PathBuf::from);
+    (config_home(home, xdg), home.to_path_buf())
+}
+
+/// `XDG_CONFIG_HOME` counts only when it is an absolute path, as the XDG specification requires.
+#[cfg(all(not(windows), not(target_os = "macos")))]
+fn config_home(home: &Path, xdg: Option<PathBuf>) -> PathBuf {
+    xdg.filter(|path| path.is_absolute())
+        .unwrap_or_else(|| home.join(".config"))
 }
 
 #[cfg(not(windows))]
@@ -644,9 +661,9 @@ fn abandoned(slot: &Slot) -> Result<bool, RegisterError> {
         }))
 }
 
-/// Whether `path` is our manifest: a regular file, not a link, whose `name` is the host name and whose `path` is
+/// Whether `path` is our manifest: a regular file, not a link, whose `name` is `name` and whose `path` is
 /// `host`. Anything unreadable, oversize or not a JSON object is foreign.
-fn file_state(path: &Path, host: &str) -> Result<FileState, RegisterError> {
+fn file_state(path: &Path, name: &str, host: &str) -> Result<FileState, RegisterError> {
     let meta = match fs::symlink_metadata(path) {
         Ok(meta) => meta,
         Err(error) if error.kind() == ErrorKind::NotFound => return Ok(FileState::Absent),
@@ -667,7 +684,7 @@ fn file_state(path: &Path, host: &str) -> Result<FileState, RegisterError> {
         Ok(value) => value,
         Err(_) => return Ok(FileState::Foreign),
     };
-    let ours = value.get("name").and_then(Value::as_str) == Some(HOST_NAME)
+    let ours = value.get("name").and_then(Value::as_str) == Some(name)
         && value.get("path").and_then(Value::as_str) == Some(host);
     Ok(if ours {
         FileState::Ours
@@ -687,7 +704,7 @@ fn write_entry(slot: &Slot, body: &[u8]) -> Result<(), RegisterError> {
 
 fn remove_entry(slot: &Slot, host: &str) -> Result<Outcome, RegisterError> {
     let file = path_text(&slot.file)?;
-    let state = file_state(&slot.file, host)?;
+    let state = file_state(&slot.file, HOST_NAME, host)?;
     let link = slot.link()?;
     let registered = link.as_deref() == Some(file);
     if state == FileState::Foreign || (link.is_some() && !registered) {
@@ -705,9 +722,9 @@ fn remove_entry(slot: &Slot, host: &str) -> Result<Outcome, RegisterError> {
     Ok(Outcome::Removed)
 }
 
-fn status_entry(slot: &Slot, host: &str) -> Result<Outcome, RegisterError> {
+fn status_entry(slot: &Slot, name: &str, host: &str) -> Result<Outcome, RegisterError> {
     let file = path_text(&slot.file)?;
-    let state = file_state(&slot.file, host)?;
+    let state = file_state(&slot.file, name, host)?;
     let link = slot.link()?;
     let registered = link.as_deref() == Some(file);
     if state == FileState::Foreign || (link.is_some() && !registered) {
