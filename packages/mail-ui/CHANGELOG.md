@@ -3,6 +3,12 @@
 ## 0.4.6
 
 - Fix: the semantic model page shows download progress, and shows the model as installed while meaning search is off. The reason meaning search could not be switched on stays on screen. (bogusyogi/mailright#61)
+- Add `useOpenMessageScroll(rootRef, reader, { item, open })`, which opens an oldest-first thread at its first open message. The host passes its row selectors.
+- Add `useMessageInvite(messageId, open?)`, which takes the open thread's account when none is given; the three-argument form still works. Add the `InviteCardModel` type.
+- Add `useComposeModel().dropProps`, the drop handlers that attach files dropped anywhere on the compose drawer.
+- Add `label` to each `useComposeDrafts()` item: the subject, else the recipients, empty when neither is set.
+- Add `useReaderMessage().trackerNote`, the "N trackers blocked" note, or null.
+- Add `name` and `email` to `useReaderMessage().senderCard.shown`, with the card's fallbacks to the message's sender.
 
 ## 0.4.5
 
