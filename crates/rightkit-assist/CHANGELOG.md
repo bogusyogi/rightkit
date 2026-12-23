@@ -6,8 +6,9 @@
 
 - Additive: `owner_api`, the reads of signals and facts and the edits of the sender lists and owner addresses from a client's JSON params.
 - Fixed: a failed reconcile no longer drops the mail cursor; a message given up after repeated fetch failures (not one the source says is gone) is kept as a `triage_failed` signal; `last_ok_at` moves only on a complete pass; a recovery through `PollHost::reconcile` lists up to 500 messages, not 25.
-- Not fixed: a recovery leaves messages beyond the newest 500 unread, with no record of them. A reconcile made inside a host's own `discover` (as in `rightkit-google-apis`) still lists 25 and counts as a complete pass, and ids it cannot read there are not recorded.
-- Source change: `Counts` has a new field, `incomplete`.
+- Fixed: a mail that cannot be read is kept in `PollState::pending` (at most 1000, local to the computer) and the cursor moves on; `Found` carries `unread`, `left_out` and `listing_full`; a full listing is read again through `PollHost::reconcile` with the limit doubling from 500 to 8000 and the cursor held. The synced cursor row now holds the last complete pass that left nothing pending.
+- Not fixed: a host that sets none of the new `Found` fields still loses what its own reconcile does not list. A host without `reconcile` (also after a stale cursor, which starts it from a baseline), or a listing still full at 8000, leaves older mail unread; `unlisted_since_ms` records it, is cleared only by a later recovery that lists everything since it, and is not synced. Admitted signals are not synced, so a computer that takes over can handle a mail again unless `holds_claim` refuses it. A pending mail whose claim another computer holds stays pending, because the crate cannot learn that it was handled; while it does, no row is synced, and it counts toward the 1000.
+- Source change: `Counts` has a new field, `incomplete`; `Found` and `PollState` have new fields (build `Found` with `..Found::default()`).
 - Additive: `rule_admin`, proposing, approving, disabling and removing standing instructions, what an approval covers, the holdback check and the log-only and brief-key files (same names and shapes).
 - Written, not compiled.
 

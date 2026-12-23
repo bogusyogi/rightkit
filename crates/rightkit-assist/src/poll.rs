@@ -6,7 +6,7 @@
 //! Neutral logic only. The host supplies the mail source, the model call, the Inbox and the log through [`PollHost`], the records
 //! directory through [`Pass`], and the clock through `now`. Nothing here reads a clock, reaches a network or names a product.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -25,8 +25,16 @@ use crate::triage::TriageRequest;
 pub const ACCOUNT: &str = "primary";
 /// How many of the newest messages a reconcile lists.
 pub const RECONCILE_MAX: usize = 25;
-/// A recovery lists more: what it leaves out is older than the new cursor and is not read again.
+/// A recovery lists more. One that comes back full keeps the cursor, and the next lists twice as many.
 const RECOVER_MAX: usize = 500;
+/// A listing still full at this size is left behind ([`MAIL_UNLISTED`]): a source may say "full" for ever.
+const RECOVER_CAP: usize = 8000;
+/// Most message ids kept to be read again. A pass that would add one more keeps the cursor instead, so none is dropped.
+pub const PENDING_MAX: usize = 1000;
+/// The code a pass leaves in [`PollState::last_error`] when [`PENDING_MAX`] held the cursor.
+pub const PENDING_FULL: &str = "pending_full";
+/// The code for mail that could not all be listed ([`PollState::unlisted_since_ms`]).
+pub const MAIL_UNLISTED: &str = "mail_unlisted";
 /// Mail received this long before the switch was first on still counts as new.
 pub const SLACK_MS: i64 = 5 * 60 * 1000;
 /// A message that failed to fetch this many times stops holding the cursor back.
@@ -60,7 +68,9 @@ pub const CURSOR_STALE: &str = "cursor_stale";
 /// The code [`PollHost::reconcile`] returns by default: the host has no way to list mail since a time.
 pub const RECONCILE_UNSUPPORTED: &str = "reconcile_unsupported";
 
-/// What a discovery found, in the loop's terms.
+/// What a discovery found, in the loop's terms. Build it with `..Found::default()`: a source that reads everything it
+/// names leaves the last three empty.
+#[derive(Debug, Default, Clone)]
 pub struct Found {
     pub cursor: String,
     pub ids: Vec<String>,
@@ -68,6 +78,12 @@ pub struct Found {
     pub baseline: bool,
     /// False when a message failed inside the source's own delta, so the cursor stayed where it was.
     pub advanced: bool,
+    /// Ids the source could not read. The cursor it returns has moved past them.
+    pub unread: Vec<String>,
+    /// Ids of new messages the source named and left out of `ids`, its cursor past them.
+    pub left_out: Vec<String>,
+    /// The listing reached its limit, so older mail may not be in it.
+    pub listing_full: bool,
 }
 
 /// What the loop needs from its host. Errors are stable codes (`google_sign_in_again`, `google_not_found`, ...).
@@ -98,7 +114,8 @@ pub trait PollHost {
     /// A log line that names no signal and no text.
     fn warn(&self, event: &str, message: &str);
     /// The newest messages received since `not_before_ms`, at most `reconcile_max`, with the cursor to continue from:
-    /// what a pass reads after [`CURSOR_STALE`]. Messages already admitted are skipped by the pass, so a message seen
+    /// what a pass reads after [`CURSOR_STALE`] or a [`Found::listing_full`] discovery. Set `listing_full` when more
+    /// messages since that time exist than are listed. Messages already admitted are skipped by the pass, so a message seen
     /// before the cursor went stale is never run twice. The result is not a baseline. Default: unsupported, and the
     /// pass starts over from a baseline (mail between the last good pass and now is then not read).
     fn reconcile(&self, _not_before_ms: i64, _reconcile_max: usize) -> Result<Found, String> {
@@ -106,8 +123,8 @@ pub trait PollHost {
     }
     /// Whether this computer holds the confirmed claim on `claim_id` (the mail,
     /// [`crate::instruction::mail_claim_id`]). False when another computer holds it or the claim is not confirmed
-    /// yet: the message is left alone and the cursor is held back, so it is read on a later pass if the other
-    /// holder did not. Default: true, the one computer's own claim.
+    /// yet: the message is left alone and the cursor is held back (a message the source's cursor has passed stays in
+    /// [`PollState::pending`] instead), so it is read on a later pass if the other holder did not. Default: true, the one computer's own claim.
     fn holds_claim(&self, _claim_id: &str) -> bool {
         true
     }
@@ -151,6 +168,24 @@ pub struct PollState {
     /// When the last recovery happened, in Unix seconds; 0 when there has been none.
     #[serde(default)]
     pub last_recovery_at: i64,
+    /// Ids still to be read: the cursor has moved past them. Local to this computer, never synced.
+    #[serde(default)]
+    pub pending: BTreeSet<String>,
+    /// The cursor and time (seconds) of the last complete pass that left nothing pending: what is synced.
+    #[serde(default)]
+    pub complete_cursor: Option<String>,
+    #[serde(default)]
+    pub complete_at: i64,
+    /// When a pass here last changed the cursor (seconds): an older synced row must not move it back.
+    #[serde(default)]
+    pub cursor_at: i64,
+    /// How many the next recovery lists; 0 means the usual number.
+    #[serde(default)]
+    pub recover_max: usize,
+    /// Set (ms) when a listing was full and could not be followed further back: mail received since then may be
+    /// unread. Cleared by a later recovery that lists everything since it.
+    #[serde(default)]
+    pub unlisted_since_ms: i64,
 }
 
 impl PollState {
@@ -161,6 +196,32 @@ impl PollState {
         } else {
             0
         }
+    }
+
+    /// A record written before `complete_at` existed: its last good pass is the complete one.
+    fn seed_complete(&mut self) {
+        if self.complete_at == 0 && self.pending.is_empty() && self.unlisted_since_ms == 0 {
+            self.complete_cursor = self.cursor.clone();
+            self.complete_at = self.last_ok_at;
+        }
+    }
+
+    fn move_cursor(&mut self, cursor: String, now: i64) {
+        if self.cursor.as_ref() != Some(&cursor) {
+            self.cursor = Some(cursor);
+            self.cursor_at = now;
+        }
+    }
+
+    /// Keeps `id` to be read again. False when the set is full.
+    fn park(&mut self, id: &str) -> bool {
+        if self.pending.contains(id) {
+            return true;
+        }
+        if self.pending.len() >= PENDING_MAX {
+            return false;
+        }
+        self.pending.insert(id.to_string())
     }
 }
 
@@ -324,7 +385,7 @@ pub struct Counts {
     pub waiting: usize,
     pub skipped: usize,
     pub new_items: usize,
-    /// Mail may be left unread: held back, a delta that did not advance, a recovery from a baseline or a full listing.
+    /// Mail may be left unread: held back, pending, a delta that did not advance, a recovery from a baseline or a full listing.
     pub incomplete: bool,
 }
 
@@ -353,8 +414,9 @@ fn give_up(pass: &mut Pass, id: &str, code: &str) -> bool {
     give_up
 }
 
-/// One pass over mail: discover what changed, admit and run each new message, move the cursor once everything found is admitted
-/// (or given up on), then take up the backlog. `Err` is a stable code from the host.
+/// One pass over mail: discover what changed, admit and run each new and each pending message, move the cursor once everything
+/// found is admitted, given up on or kept in [`PollState::pending`], then take up the backlog. A pending message another
+/// computer holds the claim on does not make the pass incomplete. `Err` is a stable code from the host.
 pub fn poll_pass<H: PollHost, S: AssistStore>(
     host: &H,
     store: &S,
@@ -363,21 +425,58 @@ pub fn poll_pass<H: PollHost, S: AssistStore>(
 ) -> Result<Counts, String> {
     let now_ms = now.saturating_mul(1000);
     let mut counts = Counts::default();
-    let found = match host.discover(
+    pass.poll.seed_complete();
+    let since = last_complete_ms(pass);
+    let max = recover_max(pass);
+    // Whether this pass listed mail again since the last complete one, and whether the host cannot.
+    let mut relisted = false;
+    let mut unsupported = false;
+    // A stale cursor the host could not list behind: it starts over from a baseline.
+    let mut started_over = false;
+    let mut found = match host.discover(
         pass.poll.cursor.as_deref(),
         pass.poll.not_before_ms,
         RECONCILE_MAX,
     ) {
+        // A baseline reads nothing, however full.
+        Ok(found) if found.listing_full && !found.baseline => match host.reconcile(since, max) {
+            Ok(more) => {
+                relisted = true;
+                note_recovery(pass, now);
+                widened(found, more, max)
+            }
+            Err(code) if code == RECONCILE_UNSUPPORTED => {
+                unsupported = true;
+                found
+            }
+            Err(code) => return Err(code),
+        },
         Ok(found) => found,
         Err(code) if code == CURSOR_STALE => {
             let found = recover(host, pass, now)?;
-            counts.incomplete = found.baseline || found.ids.len() >= RECOVER_MAX;
+            started_over = found.baseline;
+            relisted = !found.baseline;
             found
         }
         Err(code) => return Err(code),
     };
+    // Holding the cursor would not bring the older mail back, so it moves and the gap is kept on record.
+    let unlisted =
+        unsupported || started_over || (relisted && found.listing_full && max >= RECOVER_CAP);
+    if unlisted {
+        if pass.poll.unlisted_since_ms == 0 {
+            pass.poll.unlisted_since_ms = since;
+        }
+        host.warn(
+            "assist.mail_unlisted",
+            "mail since the last complete pass could not all be listed; older mail may be unread",
+        );
+        found.listing_full = false;
+        relisted = false;
+        counts.incomplete = true;
+    }
     if found.baseline {
-        pass.poll.cursor = Some(found.cursor.clone());
+        pass.poll.move_cursor(found.cursor.clone(), now);
         pass.poll.not_before_ms = now_ms.saturating_sub(SLACK_MS);
     }
     let snapshot = store.snapshot()?;
@@ -389,12 +488,37 @@ pub fn poll_pass<H: PollHost, S: AssistStore>(
     let lists = snapshot.sender_lists;
     let mut held_back = false;
     let mut attempted: HashSet<String> = HashSet::new();
-    for id in &found.ids {
+    // The source's cursor is already past these: they are kept here or lost.
+    let passed: HashSet<&String> = found.unread.iter().chain(&found.left_out).collect();
+    let pending: Vec<String> = pass.poll.pending.iter().cloned().collect();
+    let mut seen: HashSet<&String> = HashSet::new();
+    let mut overflow = false;
+    // Pending ids another computer holds: it is reading them.
+    let mut elsewhere = 0;
+    for id in found
+        .ids
+        .iter()
+        .chain(&found.left_out)
+        .chain(&found.unread)
+        .chain(&pending)
+    {
+        if !seen.insert(id) {
+            continue;
+        }
         if known.contains(&dedupe_key(Source::Mail, ACCOUNT, id)) {
+            pass.poll.pending.remove(id);
             continue;
         }
         if !host.holds_claim(&mail_claim_id(id)) {
-            held_back = true;
+            // A listed message holds the cursor, as it may not be this computer's to keep.
+            if !passed.contains(id) && !pass.poll.pending.contains(id) {
+                held_back = true;
+            } else if pass.poll.park(id) {
+                // The crate cannot learn whether the holder finished it (signals are not synced), so it stays.
+                elsewhere += 1;
+            } else {
+                overflow = true;
+            }
             continue;
         }
         let mail = match host.fetch(id) {
@@ -402,7 +526,7 @@ pub fn poll_pass<H: PollHost, S: AssistStore>(
             Err(code) if code == "google_sign_in_again" => return Err(code),
             Err(code) => {
                 if !give_up(pass, id, &code) {
-                    held_back = true;
+                    overflow |= !pass.poll.park(id);
                     continue;
                 }
                 // The message may still exist: keep a record that `replay` can read again.
@@ -418,6 +542,7 @@ pub fn poll_pass<H: PollHost, S: AssistStore>(
                     })?;
                     abandon(host, store, &admission.signal_id, "message_unavailable");
                 }
+                pass.poll.pending.remove(id);
                 counts.skipped += 1;
                 continue;
             }
@@ -432,6 +557,7 @@ pub fn poll_pass<H: PollHost, S: AssistStore>(
                 trust: lists.trust_of(&mail),
             })
         })?;
+        pass.poll.pending.remove(id);
         if !admission.created {
             continue;
         }
@@ -443,20 +569,47 @@ pub fn poll_pass<H: PollHost, S: AssistStore>(
         }
         pass.save(host);
     }
-    counts.incomplete |= held_back || !found.advanced;
-    // Everything found is now admitted (or given up on), so the cursor may move.
-    if !held_back && found.advanced && !found.baseline {
-        pass.poll.cursor = Some(found.cursor);
+    if overflow {
+        held_back = true;
+        host.warn(
+            "assist.pending_full",
+            "too many messages are waiting to be read again; the cursor is held",
+        );
+    }
+    counts.incomplete |=
+        held_back || !found.advanced || found.listing_full || pass.poll.pending.len() > elsewhere;
+    if found.listing_full {
+        pass.poll.recover_max = max.saturating_mul(2);
+    } else {
+        pass.poll.recover_max = 0;
+        if relisted {
+            pass.poll.unlisted_since_ms = 0;
+        }
+    }
+    // Everything found is now admitted, given up on or pending, so the cursor may move.
+    if !held_back && found.advanced && !found.baseline && !found.listing_full {
+        pass.poll.move_cursor(found.cursor, now);
     }
     backlog(host, store, pass, &mut counts, &attempted, now)?;
+    // After the messages, so a model wait code does not cover these.
+    if unlisted {
+        pass.poll.last_error = Some(MAIL_UNLISTED.to_string());
+    }
+    if overflow {
+        pass.poll.last_error = Some(PENDING_FULL.to_string());
+    }
+    // A gap already on record ([`PollState::unlisted_since_ms`]) does not stop later rows: it may never be cleared.
+    if !counts.incomplete && pass.poll.pending.is_empty() {
+        pass.poll.complete_cursor = pass.poll.cursor.clone();
+        pass.poll.complete_at = now;
+    }
     Ok(counts)
 }
 
-/// The cursor went stale. Reads from the last pass that succeeded (less [`SLACK_MS`]), never from before
-/// the time the switch was first on. The reconcile lists at most 500 messages. A host that cannot
-/// reconcile starts over from a baseline, which is logged.
-fn recover<H: PollHost>(host: &H, pass: &mut Pass, now: i64) -> Result<Found, String> {
-    let last_good = if pass.poll.last_ok_at > 0 {
+/// Where a listing of possibly missed mail starts: the last complete pass (less [`SLACK_MS`]) or an older gap, never
+/// before the time the switch was first on.
+fn last_complete_ms(pass: &Pass) -> i64 {
+    let mut since = if pass.poll.last_ok_at > 0 {
         pass.poll
             .last_ok_at
             .saturating_mul(1000)
@@ -464,8 +617,36 @@ fn recover<H: PollHost>(host: &H, pass: &mut Pass, now: i64) -> Result<Found, St
     } else {
         pass.poll.not_before_ms
     };
-    let from = last_good.max(pass.poll.not_before_ms);
-    let found = match host.reconcile(from, RECOVER_MAX) {
+    if pass.poll.unlisted_since_ms > 0 {
+        since = since.min(pass.poll.unlisted_since_ms);
+    }
+    since.max(pass.poll.not_before_ms)
+}
+
+fn recover_max(pass: &Pass) -> usize {
+    pass.poll.recover_max.clamp(RECOVER_MAX, RECOVER_CAP)
+}
+
+fn note_recovery(pass: &mut Pass, now: i64) {
+    pass.poll.recoveries = pass.poll.recoveries.saturating_add(1);
+    pass.poll.last_recovery_at = now;
+}
+
+/// A full discovery and the wider listing made after it, as one.
+fn widened(found: Found, mut more: Found, max: usize) -> Found {
+    more.listing_full |= more.ids.len() >= max;
+    more.advanced &= found.advanced;
+    more.ids.extend(found.ids);
+    more.unread.extend(found.unread);
+    more.left_out.extend(found.left_out);
+    more
+}
+
+/// The cursor went stale. Lists from the last complete pass. A host that cannot reconcile starts over from a
+/// baseline, which is logged.
+fn recover<H: PollHost>(host: &H, pass: &mut Pass, now: i64) -> Result<Found, String> {
+    let max = recover_max(pass);
+    let found = match host.reconcile(last_complete_ms(pass), max) {
         Err(code) if code == RECONCILE_UNSUPPORTED => {
             host.warn(
                 "assist.cursor_recovery_baseline",
@@ -473,10 +654,12 @@ fn recover<H: PollHost>(host: &H, pass: &mut Pass, now: i64) -> Result<Found, St
             );
             host.discover(None, pass.poll.not_before_ms, RECONCILE_MAX)
         }
-        other => other,
+        other => other.map(|mut found| {
+            found.listing_full |= found.ids.len() >= max;
+            found
+        }),
     }?;
-    pass.poll.recoveries = pass.poll.recoveries.saturating_add(1);
-    pass.poll.last_recovery_at = now;
+    note_recovery(pass, now);
     Ok(found)
 }
 
@@ -533,39 +716,48 @@ pub fn mail_cursor(dir: &Path) -> Option<String> {
     poll_read(dir).ok().and_then(|poll| poll.cursor)
 }
 
-/// The poll's resume point as one sync row: the cursor and the receive time before which mail is not read, versioned by when the
-/// last pass succeeded (milliseconds). `None` before the first successful pass. Ids and times only.
+/// The poll's resume point as one sync row: the cursor and time of the last complete pass that left nothing pending,
+/// and the receive time before which mail is not read, versioned by that time (milliseconds). `None` before the first such
+/// pass. Ids and times only.
 pub fn cursor_row(dir: &Path) -> Result<Option<(i64, Vec<u8>)>, String> {
-    let poll = poll_read(dir)?;
-    if poll.last_ok_at == 0 {
+    let mut poll = poll_read(dir)?;
+    poll.seed_complete();
+    if poll.complete_at == 0 {
         return Ok(None);
     }
     let body = serde_json::json!({
-        "cursor": poll.cursor,
+        "cursor": poll.complete_cursor,
         "notBeforeMs": poll.not_before_ms,
-        "lastOkAt": poll.last_ok_at,
+        "lastOkAt": poll.complete_at,
     });
     Ok(Some((
-        poll.last_ok_at.saturating_mul(1000),
+        poll.complete_at.saturating_mul(1000),
         body.to_string().into_bytes(),
     )))
 }
 
-/// Takes the resume point another of the owner's computers synced, only when it is newer than this one's. A computer that takes
-/// duty over then reads on from where the last one stopped instead of starting a full reconcile. A failed write is passed to
-/// `warn` (event name, message), not raised.
+/// Takes the resume point another of the owner's computers synced, only when it is newer than this one's last good pass
+/// and cursor. A computer that takes duty over then reads on from where the last one stopped instead of starting a full
+/// reconcile. Pending ids here are untouched. A failed write is passed to `warn` (event name, message), not raised.
 pub fn cursor_apply(dir: &Path, body: &[u8], warn: impl FnOnce(&str, &str)) -> Result<(), String> {
     let value: Value =
         serde_json::from_slice(body).map_err(|_| "a cursor row could not be read".to_string())?;
     let last_ok_at = value["lastOkAt"].as_i64().unwrap_or(0);
-    let mut poll = poll_read(dir)?;
-    if last_ok_at <= poll.last_ok_at {
+    // One lock over read and write, so a pass saving in between keeps its pending ids.
+    let guard = file_store::lock();
+    let path = dir.join(POLL_FILE);
+    let mut poll: PollState = file_store::read_json(&path)?.unwrap_or_default();
+    if last_ok_at <= poll.last_ok_at.max(poll.cursor_at) {
         return Ok(());
     }
     poll.cursor = value["cursor"].as_str().map(str::to_owned);
     poll.not_before_ms = value["notBeforeMs"].as_i64().unwrap_or(poll.not_before_ms);
     poll.last_ok_at = last_ok_at;
-    if let Err(error) = poll_save(dir, &poll) {
+    poll.complete_cursor = poll.cursor.clone();
+    poll.complete_at = last_ok_at;
+    let written = file_store::write_json(dir, &path, &poll);
+    drop(guard);
+    if let Err(error) = written {
         warn("assist.poll_state_failed", &error);
     }
     Ok(())
@@ -661,6 +853,7 @@ pub(crate) mod tests {
                 ids: (0..self.listed.min(max)).map(|n| format!("m{n}")).collect(),
                 baseline,
                 advanced: true,
+                ..Found::default()
             }
         }
     }
@@ -754,5 +947,279 @@ pub(crate) mod tests {
         let mut pass = Pass::new(dir("recover-many"), state());
         let counts = poll_pass(&host, &MemoryAssistStore::default(), &mut pass, 2000);
         assert!(matches!(counts, Ok(c) if c.skipped == 30));
+    }
+
+    /// A source that says what `found` says; ids in `broken` cannot be read, ids in `unclaimed` are another computer's,
+    /// and `older` messages can be listed since a time (none: no reconcile).
+    #[derive(Default)]
+    struct Scripted {
+        found: Found,
+        broken: Vec<&'static str>,
+        unclaimed: Vec<&'static str>,
+        older: usize,
+        /// Nothing can be read.
+        down: bool,
+        /// Every listing since a time says it is full.
+        always_full: bool,
+    }
+
+    fn names(ids: &[&str]) -> Vec<String> {
+        ids.iter().map(|id| id.to_string()).collect()
+    }
+
+    fn listed(ids: &[&str]) -> Found {
+        Found {
+            cursor: "new".to_string(),
+            ids: names(ids),
+            advanced: true,
+            ..Found::default()
+        }
+    }
+
+    impl PollHost for Scripted {
+        fn discover(&self, _: Option<&str>, _: i64, _: usize) -> Result<Found, String> {
+            Ok(self.found.clone())
+        }
+        fn reconcile(&self, _: i64, max: usize) -> Result<Found, String> {
+            if self.older == 0 && !self.always_full {
+                return Err(RECONCILE_UNSUPPORTED.to_string());
+            }
+            Ok(Found {
+                ids: (0..self.older.min(max)).map(|n| format!("o{n}")).collect(),
+                listing_full: self.always_full,
+                ..listed(&[])
+            })
+        }
+        fn fetch(&self, id: &str) -> Result<InboundMail, String> {
+            if self.down || self.broken.contains(&id) {
+                return Err("google_unavailable".to_string());
+            }
+            Ok(InboundMail {
+                from: "a@example.com".to_string(),
+                subject: String::new(),
+                headers: Vec::new(),
+                plain_text: String::new(),
+                html: None,
+            })
+        }
+        fn events(&self, _: i64, _: i64, _: &[String]) -> Result<Vec<InboundEvent>, String> {
+            Ok(Vec::new())
+        }
+        fn model_switch_on(&self) -> bool {
+            false
+        }
+        fn answer(&self, _: &str, _: &str) -> Result<String, String> {
+            Err("agent_off".to_string())
+        }
+        fn deliver(&self, _: RunReport) -> usize {
+            0
+        }
+        fn warn(&self, _: &str, _: &str) {}
+        fn holds_claim(&self, claim_id: &str) -> bool {
+            !self
+                .unclaimed
+                .iter()
+                .any(|id| mail_claim_id(id) == claim_id)
+        }
+    }
+
+    fn one_pass(host: &Scripted, store: &MemoryAssistStore, pass: &mut Pass) -> Counts {
+        poll_pass(host, store, pass, 2000).unwrap_or_default()
+    }
+
+    fn admitted(store: &MemoryAssistStore, id: &str) -> bool {
+        store
+            .snapshot()
+            .is_ok_and(|s| s.signals.values().any(|s| s.message_id == id))
+    }
+
+    #[test]
+    fn a_bad_message_is_kept_and_the_cursor_moves() {
+        let host = Scripted {
+            found: listed(&["bad", "good"]),
+            broken: vec!["bad"],
+            ..Scripted::default()
+        };
+        let mut pass = Pass::new(dir("bad-one"), state());
+        let counts = one_pass(&host, &MemoryAssistStore::default(), &mut pass);
+        assert!(counts.incomplete);
+        assert_eq!(pass.poll.cursor.as_deref(), Some("new"));
+        assert!(pass.poll.pending.iter().eq(["bad"]));
+    }
+
+    #[test]
+    fn what_the_source_moved_past_is_read_again() {
+        let mut host = Scripted {
+            found: Found {
+                unread: names(&["u"]),
+                left_out: names(&["l"]),
+                ..listed(&["u"])
+            },
+            broken: vec!["u"],
+            unclaimed: vec!["l"],
+            ..Scripted::default()
+        };
+        let store = MemoryAssistStore::default();
+        let mut pass = Pass::new(dir("passed"), state());
+        one_pass(&host, &store, &mut pass);
+        assert!(pass.poll.pending.iter().eq(["l", "u"]));
+        host = Scripted {
+            found: listed(&[]),
+            ..Scripted::default()
+        };
+        let counts = one_pass(&host, &store, &mut pass);
+        assert!(!counts.incomplete && pass.poll.pending.is_empty());
+        assert!(admitted(&store, "u") && admitted(&store, "l"));
+    }
+
+    #[test]
+    fn a_full_pending_set_holds_the_cursor() {
+        let host = Scripted {
+            found: listed(&["bad"]),
+            down: true,
+            ..Scripted::default()
+        };
+        let mut pass = Pass::new(dir("full"), state());
+        pass.poll.pending = (0..PENDING_MAX).map(|n| format!("p{n}")).collect();
+        let counts = poll_pass(&host, &MemoryAssistStore::default(), &mut pass, 2000);
+        assert!(counts.is_ok_and(|c| c.incomplete));
+        assert_eq!(pass.poll.cursor.as_deref(), Some("old"));
+        assert_eq!(pass.poll.last_error.as_deref(), Some(PENDING_FULL));
+        assert_eq!(pass.poll.pending.len(), PENDING_MAX);
+    }
+
+    #[test]
+    fn a_full_listing_keeps_the_cursor_until_one_is_whole() {
+        let host = Scripted {
+            found: Found {
+                listing_full: true,
+                ..listed(&[])
+            },
+            older: RECOVER_MAX + 1,
+            ..Scripted::default()
+        };
+        let store = MemoryAssistStore::default();
+        let mut pass = Pass::new(dir("wider"), state());
+        assert!(one_pass(&host, &store, &mut pass).incomplete);
+        assert_eq!(pass.poll.cursor.as_deref(), Some("old"));
+        assert!(!admitted(&store, "o500"));
+        one_pass(&host, &store, &mut pass);
+        assert_eq!(pass.poll.cursor.as_deref(), Some("new"));
+        assert!(admitted(&store, "o500"));
+    }
+
+    #[test]
+    fn a_full_baseline_reads_nothing() {
+        let host = Scripted {
+            found: Found {
+                baseline: true,
+                listing_full: true,
+                ..listed(&[])
+            },
+            older: 1,
+            ..Scripted::default()
+        };
+        let store = MemoryAssistStore::default();
+        let mut pass = Pass::new(dir("full-baseline"), PollState::default());
+        one_pass(&host, &store, &mut pass);
+        assert!(!admitted(&store, "o0"));
+    }
+
+    #[test]
+    fn a_source_that_always_says_full_does_not_hold_the_cursor_for_ever() {
+        let host = Scripted {
+            found: Found {
+                listing_full: true,
+                ..listed(&[])
+            },
+            always_full: true,
+            ..Scripted::default()
+        };
+        let store = MemoryAssistStore::default();
+        let mut pass = Pass::new(dir("always-full"), state());
+        pass.poll.recover_max = RECOVER_CAP / 2;
+        one_pass(&host, &store, &mut pass);
+        assert_eq!(pass.poll.cursor.as_deref(), Some("old"));
+        one_pass(&host, &store, &mut pass);
+        assert_eq!(pass.poll.cursor.as_deref(), Some("new"));
+        assert_eq!(pass.poll.last_error.as_deref(), Some(MAIL_UNLISTED));
+        assert_eq!(pass.poll.unlisted_since_ms, 1000 * 1000 - SLACK_MS);
+    }
+
+    #[test]
+    fn a_pending_message_another_computer_holds_does_not_stop_complete_passes() {
+        let host = Scripted {
+            found: Found {
+                left_out: names(&["l"]),
+                ..listed(&[])
+            },
+            unclaimed: vec!["l"],
+            ..Scripted::default()
+        };
+        let mut pass = Pass::new(dir("elsewhere"), state());
+        assert!(!one_pass(&host, &MemoryAssistStore::default(), &mut pass).incomplete);
+        assert!(pass.poll.pending.iter().eq(["l"]));
+    }
+
+    #[test]
+    fn a_full_listing_with_no_way_back_is_recorded() {
+        let host = Scripted {
+            found: Found {
+                listing_full: true,
+                ..listed(&["a"])
+            },
+            ..Scripted::default()
+        };
+        let mut pass = Pass::new(dir("no-way-back"), state());
+        assert!(one_pass(&host, &MemoryAssistStore::default(), &mut pass).incomplete);
+        assert_eq!(pass.poll.last_error.as_deref(), Some(MAIL_UNLISTED));
+        assert_eq!(pass.poll.unlisted_since_ms, 1000 * 1000 - SLACK_MS);
+        // The gap stays on record and later complete passes are published.
+        let host = Scripted {
+            found: listed(&[]),
+            ..Scripted::default()
+        };
+        assert!(!one_pass(&host, &MemoryAssistStore::default(), &mut pass).incomplete);
+        assert_eq!(pass.poll.complete_at, 2000);
+        assert_eq!(pass.poll.unlisted_since_ms, 1000 * 1000 - SLACK_MS);
+    }
+
+    #[test]
+    fn a_stale_cursor_started_over_is_recorded() {
+        let host = FakeMail {
+            stale: true,
+            listed: 0,
+            reconcile_error: Some(RECONCILE_UNSUPPORTED),
+            fetch_error: "google_unavailable",
+        };
+        let mut pass = Pass::new(dir("started-over"), state());
+        assert!(poll_pass(&host, &MemoryAssistStore::default(), &mut pass, 2000).is_ok());
+        assert_eq!(pass.poll.unlisted_since_ms, 1000 * 1000 - SLACK_MS);
+    }
+
+    #[test]
+    fn an_incomplete_pass_publishes_the_older_complete_cursor() {
+        let at = dir("publish");
+        let host = Scripted {
+            found: listed(&["bad"]),
+            broken: vec!["bad"],
+            ..Scripted::default()
+        };
+        let mut pass = Pass::new(&at, state());
+        one_pass(&host, &MemoryAssistStore::default(), &mut pass);
+        assert!(poll_save(&at, &pass.poll).is_ok());
+        let (_, body) = cursor_row(&at).ok().flatten().unwrap_or_default();
+        let row: Value = serde_json::from_slice(&body).unwrap_or_default();
+        assert_eq!(row["cursor"], "old");
+        assert_eq!(row["lastOkAt"], 1000);
+        // A row from before this computer's cursor moved (at 2000) does not move it back.
+        let older = br#"{"cursor":"9","notBeforeMs":1,"lastOkAt":1500}"#;
+        assert!(cursor_apply(&at, older, |_, _| {}).is_ok());
+        assert!(matches!(poll_read(&at), Ok(p) if p.cursor.as_deref() == Some("new")));
+        let newer = br#"{"cursor":"9","notBeforeMs":1,"lastOkAt":3000}"#;
+        assert!(cursor_apply(&at, newer, |_, _| {}).is_ok());
+        assert!(
+            matches!(poll_read(&at), Ok(p) if p.cursor.as_deref() == Some("9") && p.pending.len() == 1)
+        );
     }
 }
