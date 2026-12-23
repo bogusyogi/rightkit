@@ -186,6 +186,27 @@ impl PathBroker {
         Self::default()
     }
 
+    /// Whether `path`, by its text alone, is a granted network folder or lies below one. A part that
+    /// is only dots and spaces refuses the whole path: Windows reads `.. ` as `..`. It never looks at
+    /// the disk.
+    pub(crate) fn below_granted_network_folder(&self, path: &str) -> bool {
+        let wanted = text_form(path);
+        let climbs = |part: &str| !part.is_empty() && part.trim_matches(['.', ' ']).is_empty();
+        if wanted.split('\\').any(climbs) {
+            return false;
+        }
+        self.allowed.lock().is_ok_and(|allowed| {
+            allowed.iter().any(|granted| {
+                let granted = text_form(&path_to_string(granted));
+                let granted = granted.trim_end_matches('\\');
+                is_network(granted)
+                    && wanted
+                        .strip_prefix(granted)
+                        .is_some_and(|rest| rest.is_empty() || rest.starts_with('\\'))
+            })
+        })
+    }
+
     /// Whether `path`, by its text alone, is a granted file or a folder at or above one. It never
     /// looks at the disk, so it can be asked about a network path before anything contacts the
     /// server.
