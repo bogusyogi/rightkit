@@ -309,3 +309,30 @@ fn select_tls_client_library(dir: &Path, expected_name: &str) -> Option<PathBuf>
     let path = dir.join(expected_name);
     path.is_file().then_some(path)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::select_tls_client_library;
+
+    #[test]
+    fn selection_returns_the_expected_file_not_a_sibling_architecture() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join("tls-client-darwin-amd64-1.15.1.dylib"),
+            b"x",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.path().join("tls-client-darwin-arm64-1.15.1.dylib"),
+            b"x",
+        )
+        .unwrap();
+        let picked = select_tls_client_library(dir.path(), "tls-client-darwin-arm64-1.15.1.dylib");
+        assert_eq!(
+            picked,
+            Some(dir.path().join("tls-client-darwin-arm64-1.15.1.dylib"))
+        );
+        let missing = select_tls_client_library(dir.path(), "tls-client-darwin-x64-9.dylib");
+        assert_eq!(missing, None);
+    }
+}

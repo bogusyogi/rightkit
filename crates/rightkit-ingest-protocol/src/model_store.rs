@@ -85,6 +85,26 @@ pub struct ModelStoreStatusDto {
     pub found_in: Option<String>,
 }
 
+#[cfg(test)]
+mod found_in_tests {
+    use super::*;
+
+    #[test]
+    fn status_without_found_in_still_parses() {
+        let json =
+            r#"{"storeRoot":"r","effectiveModelDir":null,"effectiveSource":"none","models":[]}"#;
+        let status: ModelStoreStatusDto = serde_json::from_str(json).unwrap();
+        assert_eq!(status.found_in, None);
+    }
+
+    #[test]
+    fn status_round_trips_found_in() {
+        let json = r#"{"storeRoot":"r","effectiveModelDir":"d","effectiveSource":"other_app","models":[],"foundIn":"HeardRight"}"#;
+        let status: ModelStoreStatusDto = serde_json::from_str(json).unwrap();
+        assert_eq!(status.found_in.as_deref(), Some("HeardRight"));
+    }
+}
+
 /// Payload of the frontend's `model-store://progress` event.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

@@ -152,3 +152,75 @@ pub async fn brand_request(request: BrandRequest) -> Result<BrandResponse, Strin
         .await
         .map_err(|error| format!("request task failed: {error}"))?
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::shell_config::config;
+    use crate::test_support::install_for_tests;
+
+    /// The API host of the installed test config, as the `/v1/` URLs spell it.
+    fn api(path: &str) -> String {
+        install_for_tests();
+        format!("https://{}{path}", config().api_host)
+    }
+
+    #[test]
+    fn accepts_v1_api_urls_with_queries() {
+        assert!(validate_url(&api("/v1/apps/ingest/releases/status.json?platform=darwin")).is_ok());
+        assert!(validate_url(&api("/v1/license/activate")).is_ok());
+    }
+
+    #[test]
+    fn rejects_other_hosts_schemes_paths_and_traversal() {
+        install_for_tests();
+        let host = config().api_host;
+        assert!(validate_url(&format!("http://{host}/v1/license/activate")).is_err());
+        assert!(validate_url("https://example.com/v1/license/activate").is_err());
+        assert!(validate_url(&api("/admin")).is_err());
+        assert!(validate_url(&api("/v1/")).is_err());
+        assert!(validate_url(&api("/v1/../admin")).is_err());
+        assert!(validate_url(&api("/v1/a\\..\\b")).is_err());
+        assert!(validate_url(&api("/v1/license/activate\n")).is_err());
+        assert!(validate_url(&api("/v1/x#frag")).is_err());
+    }
+
+    #[test]
+    fn the_client_is_pinned_to_the_first_party_host_without_redirects() {
+        install_for_tests();
+        let config_under_test = client_config();
+        assert!(config_under_test.address_policy.is_first_party());
+        assert_eq!(config_under_test.max_redirects, 0);
+        assert!(config_under_test.max_redirects_will_error);
+    }
+
+    #[test]
+    fn allows_only_get_and_post() {
+        assert_eq!(parse_method("GET"), Ok(Method::Get));
+        assert_eq!(parse_method("POST"), Ok(Method::Post));
+        assert!(parse_method("PUT").is_err());
+        assert!(parse_method("get").is_err());
+        assert!(parse_method("DELETE").is_err());
+    }
+
+    #[test]
+    fn post_needs_json_body_and_get_takes_none() {
+        assert_eq!(validate_body(Method::Get, None), Ok(None));
+        assert!(validate_body(Method::Get, Some("{}".to_string())).is_err());
+        assert!(validate_body(Method::Post, None).is_err());
+        assert!(validate_body(Method::Post, Some("not json".to_string())).is_err());
+        assert_eq!(
+            validate_body(Method::Post, Some(r#"{"key":"x"}"#.to_string())),
+            Ok(Some(r#"{"key":"x"}"#.to_string()))
+        );
+    }
+
+    #[test]
+    fn caps_request_and_response_bodies() {
+        let big = format!("\"{}\"", "a".repeat(MAX_BYTES as usize));
+        assert!(validate_body(Method::Post, Some(big)).is_err());
+        assert!(decode_response_body(vec![b' '; (MAX_BYTES + 1) as usize]).is_err());
+        assert_eq!(decode_response_body(b"{}".to_vec()), Ok("{}".to_string()));
+        assert!(decode_response_body(vec![0xff, 0xfe]).is_err());
+    }
+}

@@ -357,3 +357,428 @@ fn pump_loop(
 pub fn spawn(engine: SupervisorEngine) -> CloudSyncHandle {
     CloudSyncHandle::start(Arc::new(engine))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::VecDeque;
+    use std::path::Path;
+    use std::sync::atomic::AtomicUsize;
+
+    use rightkit_ingest_protocol::{CloudTransportEnvelope, CloudTransportOk};
+    use rightkit_sync::{AlwaysAvailable, Backend, ChangePage, RawRecord, RecordOutcome};
+    use rightkit_sync::{SavePolicy, SyncResult};
+
+    fn wait_until(what: &str, mut ready: impl FnMut() -> bool) {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !ready() {
+            assert!(Instant::now() < deadline, "timed out waiting for {what}");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    fn status(enabled: bool) -> CloudSyncServiceStatus {
+        CloudSyncServiceStatus {
+            enabled,
+            state: if enabled {
+                CloudSyncServiceState::Ready
+            } else {
+                CloudSyncServiceState::Off
+            },
+            detail: None,
+        }
+    }
+
+    /// A zone stand-in that holds no records: these tests drive the pump and
+    /// the engine link, not the zone.
+    struct IdleZone;
+
+    impl Backend for IdleZone {
+        fn prepare(&self) -> SyncResult<()> {
+            Ok(())
+        }
+
+        fn fetch_changes(&self, _since: Option<&[u8]>) -> SyncResult<ChangePage> {
+            Ok(ChangePage::default())
+        }
+
+        fn fetch_record(&self, _record_name: &str) -> SyncResult<Option<RawRecord>> {
+            Ok(None)
+        }
+
+        fn save_records(
+            &self,
+            _records: &[RawRecord],
+            _policy: SavePolicy,
+        ) -> SyncResult<Vec<RecordOutcome>> {
+            Ok(Vec::new())
+        }
+    }
+
+    /// A scripted engine: records every call and answers from queues.
+    struct FakeLink {
+        status: Mutex<CloudSyncServiceStatus>,
+        controls: Mutex<Vec<CloudSyncControlOp>>,
+        queue: Mutex<VecDeque<CloudTransportEnvelope>>,
+        replies: Mutex<Vec<(u64, CloudTransportReply)>>,
+        polls: AtomicUsize,
+        fail_control: AtomicBool,
+        fail_next_poll: AtomicBool,
+        reject_next_reply: AtomicBool,
+        /// When set, `SetEnabled` behaves like the engine's worker: it posts this
+        /// call and does not return until the pump has answered it.
+        call_during_toggle: Mutex<Option<CloudTransportCall>>,
+    }
+
+    impl FakeLink {
+        fn new(enabled: bool) -> Arc<Self> {
+            Arc::new(Self {
+                status: Mutex::new(status(enabled)),
+                controls: Mutex::new(Vec::new()),
+                queue: Mutex::new(VecDeque::new()),
+                replies: Mutex::new(Vec::new()),
+                polls: AtomicUsize::new(0),
+                fail_control: AtomicBool::new(false),
+                fail_next_poll: AtomicBool::new(false),
+                reject_next_reply: AtomicBool::new(false),
+                call_during_toggle: Mutex::new(None),
+            })
+        }
+
+        fn post(&self, call_id: u64, call: CloudTransportCall) {
+            lock(&self.queue).push_back(CloudTransportEnvelope { call_id, call });
+        }
+
+        fn answered(&self, call_id: u64) -> Option<CloudTransportReply> {
+            lock(&self.replies)
+                .iter()
+                .find(|(id, _)| *id == call_id)
+                .map(|(_, reply)| reply.clone())
+        }
+
+        fn started(&self) -> usize {
+            lock(&self.controls)
+                .iter()
+                .filter(|op| **op == CloudSyncControlOp::Start)
+                .count()
+        }
+    }
+
+    impl EngineLink for FakeLink {
+        fn control(
+            &self,
+            _dir: &Path,
+            op: CloudSyncControlOp,
+        ) -> Result<CloudSyncServiceStatus, String> {
+            lock(&self.controls).push(op.clone());
+            if self.fail_control.load(Ordering::SeqCst) {
+                return Err("engine down".into());
+            }
+            if let CloudSyncControlOp::GrantConsent { .. } = op {
+                *lock(&self.status) = status(true);
+            }
+            if let CloudSyncControlOp::SetEnabled { enabled } = op {
+                if let Some(call) = lock(&self.call_during_toggle).take() {
+                    self.post(900, call);
+                    let deadline = Instant::now() + Duration::from_secs(5);
+                    while self.answered(900).is_none() {
+                        if Instant::now() > deadline {
+                            return Err("the pump never answered the engine's call".into());
+                        }
+                        std::thread::sleep(Duration::from_millis(5));
+                    }
+                }
+                *lock(&self.status) = status(enabled);
+            }
+            Ok(lock(&self.status).clone())
+        }
+
+        fn poll(&self, _wait_ms: u32) -> Result<Option<CloudTransportEnvelope>, String> {
+            self.polls.fetch_add(1, Ordering::SeqCst);
+            if self.fail_next_poll.swap(false, Ordering::SeqCst) {
+                return Err("engine restarted".into());
+            }
+            let next = lock(&self.queue).pop_front();
+            if next.is_none() {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            Ok(next)
+        }
+
+        fn reply(&self, call_id: u64, reply: CloudTransportReply) -> Result<(), String> {
+            if self.reject_next_reply.swap(false, Ordering::SeqCst) {
+                return Err("request is too large to send to the engine".into());
+            }
+            lock(&self.replies).push((call_id, reply));
+            Ok(())
+        }
+    }
+
+    /// A transport factory that counts how often the pump builds a transport and
+    /// how often the pump released one.
+    fn counting_factory() -> (TransportFactory, Arc<AtomicUsize>, Arc<AtomicUsize>) {
+        let builds = Arc::new(AtomicUsize::new(0));
+        let stops = Arc::new(AtomicUsize::new(0));
+        let (b, s) = (builds.clone(), stops.clone());
+        let factory: TransportFactory = Arc::new(move || {
+            b.fetch_add(1, Ordering::SeqCst);
+            let s = s.clone();
+            LocalTransport::live(
+                Arc::new(IdleZone),
+                Arc::new(AlwaysAvailable),
+                Arc::new(move || {
+                    s.fetch_add(1, Ordering::SeqCst);
+                }),
+            )
+        });
+        (factory, builds, stops)
+    }
+
+    fn handle(link: &Arc<FakeLink>) -> (CloudSyncHandle, Arc<AtomicUsize>, Arc<AtomicUsize>) {
+        let (factory, builds, stops) = counting_factory();
+        let handle = CloudSyncHandle::start_at(PathBuf::from("sync"), link.clone(), factory);
+        (handle, builds, stops)
+    }
+
+    #[test]
+    fn the_status_wire_maps_to_the_ui_state() {
+        let unavailable = CloudSyncServiceStatus {
+            enabled: true,
+            state: CloudSyncServiceState::Unavailable,
+            detail: Some("Sign in".into()),
+        };
+        assert_eq!(
+            SyncState::from(&unavailable),
+            SyncState::Unavailable("Sign in".into())
+        );
+        let no_detail = CloudSyncServiceStatus {
+            detail: None,
+            ..unavailable
+        };
+        assert!(matches!(SyncState::from(&no_detail), SyncState::Unavailable(m) if !m.is_empty()));
+        assert_eq!(SyncState::from(&status(false)), SyncState::Off);
+        assert_eq!(SyncState::from(&status(true)), SyncState::Ready);
+        let syncing = CloudSyncServiceStatus {
+            state: CloudSyncServiceState::Syncing,
+            ..status(true)
+        };
+        assert_eq!(SyncState::from(&syncing), SyncState::Syncing);
+        let waiting = CloudSyncServiceStatus {
+            state: CloudSyncServiceState::ConsentNeeded,
+            ..status(true)
+        };
+        assert_eq!(SyncState::from(&waiting), SyncState::ConsentNeeded);
+    }
+
+    #[test]
+    fn boot_starts_the_engine_service_and_adopts_its_status() {
+        let link = FakeLink::new(true);
+        let (handle, _, _) = handle(&link);
+        wait_until("the engine's status", || handle.is_enabled());
+        assert_eq!(handle.state(), SyncState::Ready);
+        assert!(link.started() >= 1);
+    }
+
+    #[test]
+    fn a_disabled_service_is_never_polled() {
+        let link = FakeLink::new(false);
+        let (handle, builds, _) = handle(&link);
+        wait_until("the start call", || link.started() == 1);
+        std::thread::sleep(Duration::from_millis(150));
+        assert_eq!(
+            link.polls.load(Ordering::SeqCst),
+            0,
+            "sync off means no polling"
+        );
+        assert_eq!(
+            builds.load(Ordering::SeqCst),
+            0,
+            "and no transport is even built"
+        );
+        assert!(!handle.is_enabled());
+        assert_eq!(handle.state(), SyncState::Off);
+    }
+
+    #[test]
+    fn an_enabled_service_has_its_calls_run_locally_and_answered() {
+        let link = FakeLink::new(true);
+        link.post(7, CloudTransportCall::Prepare);
+        link.post(8, CloudTransportCall::Availability);
+        let (_handle, builds, _) = handle(&link);
+        wait_until("both answers", || {
+            link.answered(7).is_some() && link.answered(8).is_some()
+        });
+        assert!(matches!(
+            link.answered(7).unwrap().result,
+            Ok(CloudTransportOk::Done)
+        ));
+        assert!(matches!(
+            link.answered(8).unwrap().result,
+            Ok(CloudTransportOk::Available { .. })
+        ));
+        assert_eq!(
+            builds.load(Ordering::SeqCst),
+            1,
+            "one transport serves the calls"
+        );
+    }
+
+    #[test]
+    fn an_answer_the_engine_refuses_is_replaced_by_an_error_so_the_worker_does_not_hang() {
+        let link = FakeLink::new(true);
+        link.reject_next_reply.store(true, Ordering::SeqCst);
+        link.post(7, CloudTransportCall::Prepare);
+        let (_handle, _, _) = handle(&link);
+        wait_until("the fallback answer", || link.answered(7).is_some());
+        match link.answered(7).unwrap().result {
+            Err(error) => {
+                assert_eq!(error.kind, "transient");
+                assert!(error.message.contains("too large"), "{}", error.message);
+            }
+            Ok(other) => panic!("expected a transient refusal, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn enabling_opens_the_pump_before_the_engine_is_told() {
+        let link = FakeLink::new(false);
+        *lock(&link.call_during_toggle) = Some(CloudTransportCall::Prepare);
+        let (handle, _, _) = handle(&link);
+        wait_until("the start call", || link.started() == 1);
+        handle.set_enabled(true, link.clone());
+        assert!(
+            link.answered(900).is_some(),
+            "the engine's first call was answered while it was still enabling"
+        );
+        assert!(handle.is_enabled());
+        assert_eq!(handle.state(), SyncState::Ready);
+    }
+
+    #[test]
+    fn disabling_keeps_answering_until_the_engine_has_released_the_transport() {
+        let link = FakeLink::new(true);
+        let (handle, builds, stops) = handle(&link);
+        wait_until("the start call", || handle.is_enabled());
+        *lock(&link.call_during_toggle) = Some(CloudTransportCall::Stop);
+        handle.set_enabled(false, link.clone());
+        assert!(
+            link.answered(900).is_some(),
+            "the engine's stop call was answered during the toggle"
+        );
+        assert_eq!(
+            stops.load(Ordering::SeqCst),
+            1,
+            "the transport was released"
+        );
+        assert_eq!(builds.load(Ordering::SeqCst), 1);
+        assert!(!handle.is_enabled());
+        assert_eq!(handle.state(), SyncState::Off);
+
+        wait_until("the pump to go idle", || {
+            let before = link.polls.load(Ordering::SeqCst);
+            std::thread::sleep(Duration::from_millis(60));
+            link.polls.load(Ordering::SeqCst) == before
+        });
+    }
+
+    #[test]
+    fn a_toggle_the_engine_refuses_is_reported_unavailable_and_not_enabled() {
+        let link = FakeLink::new(false);
+        let (handle, _, _) = handle(&link);
+        wait_until("the start call", || link.started() == 1);
+        link.fail_control.store(true, Ordering::SeqCst);
+        handle.set_enabled(true, link.clone());
+        assert!(!handle.is_enabled());
+        assert_eq!(handle.state(), SyncState::Unavailable("engine down".into()));
+    }
+
+    #[test]
+    fn a_restarted_engine_gets_its_service_started_again() {
+        let link = FakeLink::new(true);
+        let (_handle, _, _) = handle(&link);
+        wait_until("the first start", || link.started() == 1);
+        link.fail_next_poll.store(true, Ordering::SeqCst);
+        wait_until("the second start", || link.started() == 2);
+    }
+
+    #[test]
+    fn an_engine_that_is_down_is_retried_until_it_answers() {
+        let link = FakeLink::new(true);
+        link.fail_control.store(true, Ordering::SeqCst);
+        let (handle, _, _) = handle(&link);
+        wait_until("a few retries", || link.started() >= 3);
+        assert!(!handle.is_enabled());
+        link.fail_control.store(false, Ordering::SeqCst);
+        wait_until("the service to come up", || handle.is_enabled());
+    }
+
+    #[test]
+    fn the_consent_answer_reaches_the_engine_and_the_new_status_is_adopted() {
+        let link = FakeLink::new(true);
+        let (handle, _, _) = handle(&link);
+        wait_until("the start call", || handle.is_enabled());
+        *lock(&link.status) = CloudSyncServiceStatus {
+            state: CloudSyncServiceState::ConsentNeeded,
+            ..status(true)
+        };
+        wait_until("the consent pause", || {
+            handle.state() == SyncState::ConsentNeeded
+        });
+
+        handle.grant_consent(true).unwrap();
+        assert_eq!(
+            handle.state(),
+            SyncState::Ready,
+            "the engine's reply is adopted"
+        );
+        handle.grant_consent(false).unwrap();
+        let answers: Vec<CloudSyncControlOp> = lock(&link.controls)
+            .iter()
+            .filter(|op| matches!(op, CloudSyncControlOp::GrantConsent { .. }))
+            .cloned()
+            .collect();
+        assert_eq!(
+            answers,
+            vec![
+                CloudSyncControlOp::GrantConsent {
+                    choice: CloudConsentChoice::Merge
+                },
+                CloudSyncControlOp::GrantConsent {
+                    choice: CloudConsentChoice::StartFresh
+                },
+            ],
+            "upload maps to merge, keep on this Mac to start fresh"
+        );
+    }
+
+    #[test]
+    fn a_consent_answer_the_engine_cannot_take_is_an_error() {
+        let link = FakeLink::new(true);
+        let (handle, _, _) = handle(&link);
+        wait_until("the start call", || handle.is_enabled());
+        link.fail_control.store(true, Ordering::SeqCst);
+        assert_eq!(handle.grant_consent(true), Err("engine down".to_string()));
+    }
+
+    #[test]
+    fn dropping_the_handle_stops_the_pump_and_releases_the_transport() {
+        let link = FakeLink::new(true);
+        link.post(7, CloudTransportCall::Prepare);
+        let (handle, builds, stops) = handle(&link);
+        wait_until("the first answer", || link.answered(7).is_some());
+        assert_eq!(builds.load(Ordering::SeqCst), 1);
+        drop(handle);
+        assert_eq!(
+            stops.load(Ordering::SeqCst),
+            1,
+            "the helper is not left running"
+        );
+        let polls = link.polls.load(Ordering::SeqCst);
+        std::thread::sleep(Duration::from_millis(60));
+        assert_eq!(
+            link.polls.load(Ordering::SeqCst),
+            polls,
+            "no polling after the drop"
+        );
+    }
+}

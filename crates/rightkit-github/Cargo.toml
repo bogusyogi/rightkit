@@ -33,3 +33,6 @@ default = []
 # Read-only delivery observation and engineering diagnostics (moved from Legion's github_observer.rs
 # and engineering.rs).
 observer = ["dep:rightkit-agent-orchestration", "dep:rightkit-code-audit-provider-sdk", "dep:rightkit-review", "dep:tokio-util"]
+
+[dev-dependencies]
+tempfile = "3"

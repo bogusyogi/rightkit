@@ -701,9 +701,8 @@ impl Drop for StagedPool {
 /// cancellation while buffered, heartbeats while waiting, and shutdown. Coordination is by
 /// channels: a recording handler reports every `prepare`, `compute` and `idle` call as an event,
 /// and gates (channels of permits) hold prepare or compute open. Jobs live in a temporary store.
-#[cfg(test)]
+#[cfg(all(test, feature = "store"))]
 mod restored_pool_tests {
-    #![cfg(feature = "store")]
     use std::collections::HashMap;
     use std::rc::Rc;
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};

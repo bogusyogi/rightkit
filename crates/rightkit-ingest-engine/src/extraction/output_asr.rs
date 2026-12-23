@@ -356,3 +356,6 @@ pub(crate) fn build_asr_json_export(
     });
     serde_json::to_string_pretty(&json).map_err(|e| e.to_string())
 }
+
+#[cfg(test)]
+mod tests;
