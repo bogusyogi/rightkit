@@ -25,10 +25,11 @@ mod staging;
 
 pub use choice::{
     choose_default_input, default_input, default_input_replacement, give_up_input_replacement,
-    DefaultInputReason,
+    has_signal, open_or_fall_back, DeadInput, DefaultInputReason,
 };
 pub use device::{
-    list_input_devices, resolve_device, CaptureFormFactor, CaptureTransport, DeviceInfo,
+    endpoint_bus, list_input_devices, resolve_device, CaptureFormFactor, CaptureTransport,
+    DeviceInfo,
 };
 pub use downmix::MonoDownmix;
 pub use metrics::{CaptureErrorKind, MetricsSnapshot};

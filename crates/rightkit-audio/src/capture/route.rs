@@ -3,7 +3,7 @@
 
 use super::anyhow;
 use super::{
-    choice::{default_input, give_up_input_replacement, DefaultInputReason},
+    choice::{default_input, give_up_input_replacement, open_or_fall_back, DefaultInputReason},
     device::{list_input_devices, CaptureFormFactor, CaptureTransport, DeviceInfo},
     session::{CaptureSession, OutDType, SessionConfig},
     Result,
@@ -99,13 +99,15 @@ pub fn open_capture_paused(
     let route = resolve_capture_route(saved_platform_id, &devices)?;
     let replaced =
         saved_platform_id.is_none() && route.as_ref().is_some_and(|r| !r.uses_system_default);
-    match open_route_paused(route, target_rate) {
-        Err(_) if replaced => {
+    open_or_fall_back(replaced, |use_default| {
+        let route = if use_default {
             give_up_input_replacement();
-            open_route_paused(resolve_capture_route(None, &devices)?, target_rate)
-        }
-        opened => opened,
-    }
+            resolve_capture_route(None, &devices)?
+        } else {
+            route.clone()
+        };
+        open_route_paused(route, target_rate)
+    })
 }
 
 fn open_route_paused(

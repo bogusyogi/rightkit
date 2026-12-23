@@ -72,12 +72,12 @@ fn macos_transport(platform_id: &str) -> CaptureTransport {
     use objc2_core_audio::{
         kAudioDevicePropertyTransportType, kAudioDeviceTransportTypeAggregate,
         kAudioDeviceTransportTypeBluetooth, kAudioDeviceTransportTypeBluetoothLE,
-        kAudioDeviceTransportTypeBuiltIn, kAudioDeviceTransportTypeContinuityCaptureWired,
-        kAudioDeviceTransportTypeFireWire, kAudioDeviceTransportTypePCI,
-        kAudioDeviceTransportTypeThunderbolt, kAudioDeviceTransportTypeUSB,
-        kAudioDeviceTransportTypeVirtual, kAudioHardwarePropertyTranslateUIDToDevice,
-        kAudioObjectPropertyElementMain, kAudioObjectPropertyScopeGlobal, kAudioObjectSystemObject,
-        AudioObjectGetPropertyData, AudioObjectID, AudioObjectPropertyAddress,
+        kAudioDeviceTransportTypeBuiltIn, kAudioDeviceTransportTypeFireWire,
+        kAudioDeviceTransportTypePCI, kAudioDeviceTransportTypeThunderbolt,
+        kAudioDeviceTransportTypeUSB, kAudioDeviceTransportTypeVirtual,
+        kAudioHardwarePropertyTranslateUIDToDevice, kAudioObjectPropertyElementMain,
+        kAudioObjectPropertyScopeGlobal, kAudioObjectSystemObject, AudioObjectGetPropertyData,
+        AudioObjectID, AudioObjectPropertyAddress,
     };
     use objc2_core_foundation::CFString;
 
@@ -132,9 +132,10 @@ fn macos_transport(platform_id: &str) -> CaptureTransport {
             CaptureTransport::BuiltIn
         }
         kAudioDeviceTransportTypeUSB => CaptureTransport::Usb,
-        kAudioDeviceTransportTypeFireWire
-        | kAudioDeviceTransportTypeThunderbolt
-        | kAudioDeviceTransportTypeContinuityCaptureWired => CaptureTransport::Wired,
+        // A Continuity (phone) microphone stays `Unknown`, wired or not.
+        kAudioDeviceTransportTypeFireWire | kAudioDeviceTransportTypeThunderbolt => {
+            CaptureTransport::Wired
+        }
         kAudioDeviceTransportTypeVirtual => CaptureTransport::Virtual,
         kAudioDeviceTransportTypeAggregate => CaptureTransport::Aggregate,
         _ => CaptureTransport::Unknown,
@@ -143,11 +144,20 @@ fn macos_transport(platform_id: &str) -> CaptureTransport {
 
 /// The transport of the bus a Windows endpoint's adapter enumerates on. cpal knows `BTHENUM`
 /// only; a hands-free microphone is `BTHHFENUM`, and many laptop microphones are `INTELAUDIO`.
+///
+/// A headset on `HDAUDIO` is on the codec's jack. On `INTELAUDIO` it may be an offloaded Bluetooth
+/// one and no property read here tells the two apart, so it stays `BuiltIn`, which is neither
+/// replaced as a default nor chosen as a replacement.
 #[cfg(any(target_os = "windows", test))]
-fn enumerator_transport(enumerator: &str) -> Option<CaptureTransport> {
+fn enumerator_transport(
+    enumerator: &str,
+    form_factor: CaptureFormFactor,
+) -> Option<CaptureTransport> {
     let enumerator = enumerator.to_ascii_uppercase();
     if enumerator.starts_with("BTH") {
         Some(CaptureTransport::Bluetooth)
+    } else if enumerator == "HDAUDIO" && form_factor == CaptureFormFactor::Headset {
+        Some(CaptureTransport::Wired)
     } else if enumerator == "HDAUDIO" || enumerator == "INTELAUDIO" {
         Some(CaptureTransport::BuiltIn)
     } else {
@@ -178,6 +188,20 @@ fn windows_enumerator(platform_id: &str) -> Option<String> {
     };
     let name = value.to_string();
     (!name.is_empty()).then_some(name)
+}
+
+/// The Windows bus enumerator of an input endpoint, for diagnostics; `None` elsewhere. Call after
+/// [`list_input_devices`] on the same thread.
+pub fn endpoint_bus(platform_id: &str) -> Option<String> {
+    #[cfg(target_os = "windows")]
+    {
+        windows_enumerator(platform_id)
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = platform_id;
+        None
+    }
 }
 
 pub fn list_input_devices() -> Result<Vec<DeviceInfo>> {
@@ -216,7 +240,7 @@ pub fn list_input_devices() -> Result<Vec<DeviceInfo>> {
         let transport = platform_id
             .as_deref()
             .and_then(windows_enumerator)
-            .and_then(|enumerator| enumerator_transport(&enumerator))
+            .and_then(|enumerator| enumerator_transport(&enumerator, form_factor))
             .unwrap_or(transport);
         // Line-level, loopback & unnamed Windows endpoints are not microphones.
         #[cfg(target_os = "windows")]
@@ -312,19 +336,17 @@ mod tests {
 
     #[test]
     fn windows_bus_names_give_the_transport() {
+        use CaptureFormFactor::{Headset, Microphone};
+        use CaptureTransport::{Bluetooth, BuiltIn, Wired};
         for bluetooth in ["BTHHFENUM", "BTHENUM", "BthLEDevice"] {
-            assert_eq!(
-                enumerator_transport(bluetooth),
-                Some(CaptureTransport::Bluetooth)
-            );
+            assert_eq!(enumerator_transport(bluetooth, Headset), Some(Bluetooth));
         }
         for built_in in ["HDAUDIO", "INTELAUDIO"] {
-            assert_eq!(
-                enumerator_transport(built_in),
-                Some(CaptureTransport::BuiltIn)
-            );
+            assert_eq!(enumerator_transport(built_in, Microphone), Some(BuiltIn));
         }
-        assert_eq!(enumerator_transport("USB"), None);
-        assert_eq!(enumerator_transport("ROOT"), None);
+        assert_eq!(enumerator_transport("HDAUDIO", Headset), Some(Wired));
+        assert_eq!(enumerator_transport("INTELAUDIO", Headset), Some(BuiltIn));
+        assert_eq!(enumerator_transport("USB", Microphone), None);
+        assert_eq!(enumerator_transport("ROOT", Microphone), None);
     }
 }

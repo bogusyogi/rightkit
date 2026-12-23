@@ -269,8 +269,12 @@ impl Worker {
             self.poll_windows_lifecycle();
             self.wake
                 .drain_results(&self.asr_executor, &self.capture.stream, &self.event_tx);
-            self.wake
-                .pump_audio(&self.asr_executor, &mut self.capture.stream, &self.event_tx);
+            let input_dead =
+                self.wake
+                    .pump_audio(&self.asr_executor, &mut self.capture.stream, &self.event_tx);
+            if input_dead {
+                self.replace_dead_wake_input();
+            }
             // A sealed recording takes no more audio and produces no more partials; it waits for
             // its stop (which finalizes the sealed buffer).
             if self.session.is_some() && !self.session_sealed && !self.session_seal_failed {
@@ -936,6 +940,24 @@ impl Worker {
         self.wake.open_follow_up(window);
         let _ = reply.send(Ok(()));
         Flow::Proceed
+    }
+
+    /// Wake or follow-up listening heard nothing from a replacement microphone: reopen on the
+    /// default headset. Once only, as that route is no replacement.
+    fn replace_dead_wake_input(&mut self) {
+        let saved = self.capture.saved_device.clone();
+        if !abandon_replaced_input(saved.as_deref(), self.capture.route.as_ref()) {
+            return;
+        }
+        self.capture.stream = None;
+        match open_capture(saved.as_deref()) {
+            Ok((c, route)) => {
+                self.capture.stream = Some(c);
+                self.capture.route = route;
+            }
+            // Left without a stream; the next start opens one.
+            Err(error) => tracing::error!("capture_input_fallback_failed {error}"),
+        }
     }
 
     fn start_wake_listen(&mut self, threshold: f32, reply: Sender<Result<(), String>>) -> Flow {

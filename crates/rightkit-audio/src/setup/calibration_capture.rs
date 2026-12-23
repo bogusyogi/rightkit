@@ -46,11 +46,16 @@ pub struct CaptureSettings {
     pub max_seconds: u32,
 }
 
+/// How long a replacement microphone may stay silent to the last bit before the default is used.
+const REPLACEMENT_START: Duration = Duration::from_millis(1500);
+
 /// The device the host selected for this capture.
 #[derive(Clone)]
 pub struct CaptureDevice {
     pub device_id: Option<usize>,
     pub platform_id: Option<String>,
+    /// The id stands in for a default Bluetooth headset: fall back to the default if it fails.
+    pub replaced: bool,
 }
 
 /// The host's side of `start`, called in this order while the recorder's lock is held.
@@ -209,25 +214,39 @@ impl Recorder {
         let worker = std::thread::Builder::new()
             .name("onboarding-recognition-capture".to_string())
             .spawn(move || {
-                let mut capture =
-                    match crate::capture::CaptureSession::start(crate::capture::SessionConfig {
-                        device_id,
-                        device_platform_id: device_worker.platform_id.clone(),
+                let open = |use_default: bool| {
+                    crate::capture::CaptureSession::start(crate::capture::SessionConfig {
+                        device_id: device_id.filter(|_| !use_default),
+                        device_platform_id: device_worker
+                            .platform_id
+                            .clone()
+                            .filter(|_| !use_default),
                         target_rate: sample_rate,
                         target_channels: 1,
                         target_dtype: crate::capture::OutDType::Float32,
                         block_ms: 20,
-                    }) {
-                        Ok(capture) => capture,
-                        Err(error) => {
-                            *error_worker
-                                .lock()
-                                .unwrap_or_else(|poisoned| poisoned.into_inner()) =
-                                Some(format!("capture_unavailable:{error}"));
-                            media_worker.restore("capture_open_failed");
-                            return;
-                        }
-                    };
+                    })
+                };
+                let mut on_replacement = device_worker.replaced;
+                let opened = crate::capture::open_or_fall_back(on_replacement, |use_default| {
+                    if use_default {
+                        crate::capture::give_up_input_replacement();
+                        on_replacement = false;
+                    }
+                    open(use_default)
+                });
+                let mut capture = match opened {
+                    Ok(capture) => capture,
+                    Err(error) => {
+                        *error_worker
+                            .lock()
+                            .unwrap_or_else(|poisoned| poisoned.into_inner()) =
+                            Some(format!("capture_unavailable:{error}"));
+                        media_worker.restore("capture_open_failed");
+                        return;
+                    }
+                };
+                let mut heard = false;
                 let max_samples = (sample_rate * max_seconds) as usize;
                 let mut limit_reached = false;
                 while !stop_worker.load(Ordering::Acquire) {
@@ -242,6 +261,7 @@ impl Recorder {
                             let mut samples = samples_worker
                                 .lock()
                                 .unwrap_or_else(|poisoned| poisoned.into_inner());
+                            heard |= crate::capture::has_signal(&block);
                             samples.extend(block);
                             if samples.len() >= max_samples {
                                 // Keep what was captured for Stop; release the mic
@@ -260,6 +280,19 @@ impl Recorder {
                             drop(capture);
                             media_worker.restore("capture_read_failed");
                             return;
+                        }
+                    }
+                    // A replacement with no frames or only zeros: record the default instead.
+                    if on_replacement && !heard && capture_started.elapsed() >= REPLACEMENT_START {
+                        on_replacement = false;
+                        crate::capture::give_up_input_replacement();
+                        if let Ok(next) = open(true) {
+                            let _ = capture.stop();
+                            capture = next;
+                            samples_worker
+                                .lock()
+                                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                                .clear();
                         }
                     }
                 }
@@ -438,14 +471,19 @@ pub fn selected_capture_device(
     choose: impl FnOnce(&[crate::capture::DeviceInfo]) -> Result<Option<usize>, String>,
 ) -> Result<CaptureDevice, String> {
     let devices = crate::capture::list_input_devices().unwrap_or_default();
-    let device_id =
-        choose(&devices)?.or_else(|| crate::capture::default_input_replacement(&devices));
+    let chosen = choose(&devices)?;
+    let replacement = match chosen {
+        Some(_) => None,
+        None => crate::capture::default_input_replacement(&devices),
+    };
+    let device_id = chosen.or(replacement);
     let selected = device_id
         .and_then(|id| devices.iter().find(|device| device.id == id))
         .or_else(|| devices.iter().find(|device| device.is_default));
     Ok(CaptureDevice {
         device_id,
         platform_id: selected.and_then(|device| device_id.and_then(|_| device.platform_id.clone())),
+        replaced: replacement.is_some(),
     })
 }
 

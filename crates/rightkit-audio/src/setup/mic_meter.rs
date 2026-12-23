@@ -313,12 +313,13 @@ impl MicMeter {
                 return Err(error);
             }
         };
-        let mut opened = open_session(&config, device_id, device_platform_id.as_deref());
-        if opened.is_err() && replaced {
-            crate::capture::give_up_input_replacement();
-            (device_id, device_platform_id, replaced) = (None, None, false);
-            opened = open_session(&config, device_id, device_platform_id.as_deref());
-        }
+        let opened = crate::capture::open_or_fall_back(replaced, |use_default| {
+            if use_default {
+                crate::capture::give_up_input_replacement();
+                (device_id, device_platform_id, replaced) = (None, None, false);
+            }
+            open_session(&config, device_id, device_platform_id.as_deref())
+        });
         let mut session = match opened {
             Ok(session) => session,
             Err(_) => {
@@ -370,6 +371,8 @@ impl MicMeter {
                 let mut needs_health_probe = true;
                 let mut probe_started = Instant::now();
                 let mut signal_confirmed = false;
+                // Anything but exact zeros since the start; quiet is not failure.
+                let mut heard = false;
                 while state.is_current(epoch) {
                     let Some(active_session) = session.as_mut() else {
                         break;
@@ -403,6 +406,7 @@ impl MicMeter {
                                 }
                             }
                             needs_health_probe = false;
+                            heard |= crate::capture::has_signal(&samples);
                             let rms = (samples.iter().map(|s| s * s).sum::<f32>()
                                 / samples.len() as f32)
                                 .sqrt();
@@ -442,7 +446,7 @@ impl MicMeter {
                                         epoch,
                                         &config,
                                         &mut repair_attempt,
-                                        replaced,
+                                        replaced && !heard,
                                         device_id,
                                         device_platform_id.as_deref(),
                                     ) else {
@@ -498,7 +502,7 @@ impl MicMeter {
                                 epoch,
                                 &config,
                                 &mut repair_attempt,
-                                replaced,
+                                replaced && !heard,
                                 device_id,
                                 device_platform_id.as_deref(),
                             ) else {
@@ -632,7 +636,7 @@ impl MeterState {
         epoch: u64,
         config: &MeterConfig,
         repair_attempt: &mut u8,
-        replaced: bool,
+        fall_back: bool,
         device_id: Option<usize>,
         device_platform_id: Option<&str>,
     ) -> Option<OpenResult> {
@@ -641,7 +645,7 @@ impl MeterState {
         }
         *repair_attempt = repair_attempt.saturating_add(1);
         // A replacement for a default headset that gave no audio reopens the default itself.
-        let result = if replaced {
+        let result = if fall_back {
             crate::capture::give_up_input_replacement();
             open_session(config, None, None)
         } else {

@@ -537,11 +537,11 @@ impl CaptureDevice {
             return Err("capture stream is not live".to_string());
         };
         let settle_ms = capture_settle_budget_ms(self.route.as_ref(), false);
+        let replaced = is_replaced_input(saved.as_deref(), self.route.as_ref());
         let (capture_needs_reopen, capture_health_outcome) =
-            match wait_for_first_capture_buffer(cap, settle_ms, decision_clock) {
+            match wait_for_live_capture_buffer(cap, settle_ms, decision_clock, replaced) {
                 Ok(first) => {
-                    let needs_reopen =
-                        !cap.is_replay() && capture_first_buffer_requires_reopen(&first);
+                    let needs_reopen = !cap.is_replay() && capture_start_failed(&first, replaced);
                     let first_outcome = capture_first_buffer_outcome(&first);
                     let outcome = match first {
                         CaptureFirstBuffer::Data(seed) => {
@@ -576,7 +576,7 @@ impl CaptureDevice {
         // reopen. Digital-zero PCM remains valid quiet/noise-gated input.
         // Repair does not delay recording-state activation or pill rendering.
         if capture_needs_reopen {
-            abandon_replaced_input(saved.as_deref(), self.route.as_ref());
+            let _ = abandon_replaced_input(saved.as_deref(), self.route.as_ref());
             trace_recording_start(
                 session_id,
                 capture_health_outcome,

@@ -104,10 +104,16 @@ pub(crate) fn open_capture_paused(
 pub(crate) fn abandon_replaced_input(
     saved_device: Option<&str>,
     route: Option<&CaptureRouteSignature>,
-) {
-    if saved_device.is_none() && route.is_some_and(|route| !route.uses_system_default) {
-        give_up_input_replacement();
-    }
+) -> bool {
+    is_replaced_input(saved_device, route) && give_up_input_replacement()
+}
+
+/// Whether `route` stands in for a default headset.
+pub(crate) fn is_replaced_input(
+    saved_device: Option<&str>,
+    route: Option<&CaptureRouteSignature>,
+) -> bool {
+    saved_device.is_none() && route.is_some_and(|route| !route.uses_system_default)
 }
 
 fn open_selected_paused(
@@ -134,7 +140,18 @@ fn open_selected_paused(
             (None, true) => DefaultInputReason::SystemDefault.as_str(),
             (None, false) => DefaultInputReason::DefaultHeadsetReplaced.as_str(),
         };
-        tracing::info!(device = %route.name, reason, "capture_input");
+        // Buses & form factors show why a headset was or was not replaced.
+        let default = devices.iter().find(|device| device.is_default);
+        let bus = |platform_id: Option<&str>| platform_id.and_then(endpoint_bus);
+        tracing::info!(
+            device = %route.name,
+            reason,
+            form_factor = ?route.form_factor,
+            enumerator = ?bus(route.platform_id.as_deref()),
+            default_form_factor = ?default.map(|device| device.form_factor),
+            default_enumerator = ?bus(default.and_then(|device| device.platform_id.as_deref())),
+            "capture_input"
+        );
     }
     Ok((WorkerCapture::Live(capture), route))
 }
@@ -223,7 +240,8 @@ pub(crate) fn reopen_zero_capture(
     saved_device: Option<&str>,
     decision_clock: &dyn worker_clock::WorkerClock,
 ) -> Result<Vec<f32>, String> {
-    abandon_replaced_input(saved_device, route.as_ref());
+    // The reopen follows whether or not there was a replacement to give up.
+    let _ = abandon_replaced_input(saved_device, route.as_ref());
     reopen_zero_capture_with(capture, route, decision_clock, || {
         open_capture(saved_device)
     })
@@ -286,6 +304,12 @@ pub(crate) fn capture_first_buffer_requires_reopen(first: &CaptureFirstBuffer) -
     }
 }
 
+/// A replacement microphone that starts with only zeros (a closed lid) has given no frames.
+pub(crate) fn capture_start_failed(first: &CaptureFirstBuffer, replaced: bool) -> bool {
+    capture_first_buffer_requires_reopen(first)
+        || (replaced && matches!(first, CaptureFirstBuffer::Data(samples) if !has_signal(samples)))
+}
+
 pub(crate) fn capture_first_buffer_outcome(first: &CaptureFirstBuffer) -> &'static str {
     match first {
         CaptureFirstBuffer::Data(samples) if samples.is_empty() => "capture_stream_empty_data",
@@ -324,6 +348,17 @@ pub(crate) fn wait_for_first_capture_buffer(
     timeout_ms: u64,
     decision_clock: &dyn worker_clock::WorkerClock,
 ) -> Result<CaptureFirstBuffer, String> {
+    wait_for_live_capture_buffer(capture, timeout_ms, decision_clock, false)
+}
+
+/// [`wait_for_first_capture_buffer`]; with `require_signal` it waits the whole budget for
+/// anything but exact zeros before it returns them.
+pub(crate) fn wait_for_live_capture_buffer(
+    capture: &mut WorkerCapture,
+    timeout_ms: u64,
+    decision_clock: &dyn worker_clock::WorkerClock,
+    require_signal: bool,
+) -> Result<CaptureFirstBuffer, String> {
     let timeout = Duration::from_millis(timeout_ms);
     let deadline = decision_clock.now().saturating_add(timeout);
     // Blocking capture waits consume this budget even when a test source has
@@ -346,7 +381,9 @@ pub(crate) fn wait_for_first_capture_buffer(
         {
             CaptureFirstBuffer::Data(mut chunk) => {
                 samples.append(&mut chunk);
-                if samples.len() >= CAPTURE_LIVENESS_MIN_SAMPLES {
+                if samples.len() >= CAPTURE_LIVENESS_MIN_SAMPLES
+                    && (!require_signal || has_signal(&samples))
+                {
                     return Ok(CaptureFirstBuffer::Data(samples));
                 }
             }
@@ -570,15 +607,29 @@ pub(crate) fn run_windows_audio_lifecycle_recovery(
         Some((mut cap, route)) => {
             let settle_ms = capture_settle_budget_ms(route.as_ref(), retry_count > 0);
             let first_buffer_started = Instant::now();
-            let first = wait_for_first_capture_buffer(&mut cap, settle_ms, decision_clock);
+            let replaced = is_replaced_input(saved_device, route.as_ref());
+            let first = wait_for_live_capture_buffer(&mut cap, settle_ms, decision_clock, replaced);
             let first_buffer_ms = Some(
                 first_buffer_started
                     .elapsed()
                     .as_millis()
                     .min(u64::MAX as u128) as u64,
             );
-            let healthy =
-                matches!(first, Ok(ref first) if !capture_first_buffer_requires_reopen(first));
+            let healthy = matches!(first, Ok(ref first) if !capture_start_failed(first, replaced));
+            // One more pass on the headset itself; it cannot repeat, as that is no replacement.
+            if !healthy && abandon_replaced_input(saved_device, route.as_ref()) {
+                cap.pause();
+                drop(cap);
+                return run_windows_audio_lifecycle_recovery(
+                    saved_device,
+                    capture,
+                    last_capture_route,
+                    recording,
+                    wake_listening,
+                    suspend_only,
+                    decision_clock,
+                );
+            }
             // Only a healthy `Data` seed is real, useful PCM; `capture_first_
             // buffer_requires_reopen` already rejects empty/non-finite data,
             // so a healthy outcome here is always `Ok(CaptureFirstBuffer::

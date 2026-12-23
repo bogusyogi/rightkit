@@ -22,6 +22,8 @@ pub(crate) struct WakeListener {
     /// An open session (see `FollowUpWatch`). Never set while `listening`, `start_pending` or a
     /// recording is active.
     follow_up: Option<FollowUpWatch>,
+    /// No callbacks or only zeros while listening; restarts itself after a pause in polling.
+    input: DeadInput,
 }
 
 impl WakeListener {
@@ -37,6 +39,7 @@ impl WakeListener {
             idle_audio_origin: 0,
             handoff_audio: Vec::with_capacity(SAMPLE_RATE as usize * 2),
             follow_up: None,
+            input: DeadInput::new(Instant::now()),
         }
     }
 
@@ -219,23 +222,28 @@ impl WakeListener {
     }
 
     /// Feed idle KWS while listening, or buffer handoff audio while the
-    /// runtime has not yet sent StartRecording.
+    /// runtime has not yet sent StartRecording. Returns whether the input being listened to has
+    /// failed.
     pub(crate) fn pump_audio(
         &mut self,
         asr_executor: &AsrExecutor,
         capture: &mut Option<WorkerCapture>,
         event_tx: &Sender<WorkerEvent>,
-    ) {
+    ) -> bool {
         if !self.is_active() {
-            return;
+            return false;
         }
         let Some(cap) = capture else {
             // No stream (a lost device, a suspend): a window cannot hear anything, so it ends.
             self.follow_up = None;
-            return;
+            return false;
         };
         cap.wait_for_audio(CAPTURE_POLL);
-        match cap.read_f32(usize::MAX) {
+        let read = cap.read_f32(usize::MAX);
+        let dead = read
+            .as_ref()
+            .is_ok_and(|chunk| self.input.observe(chunk, Instant::now()));
+        match read {
             Ok(chunk) if !chunk.is_empty() => {
                 if self.follow_up.is_some() {
                     self.pump_follow_up(&chunk, cap, event_tx);
@@ -273,5 +281,6 @@ impl WakeListener {
                 *capture = None;
             }
         }
+        dead
     }
 }
