@@ -37,16 +37,17 @@ function rustArguments(command: string): Map<string, { optional: boolean }> {
 function setup() {
   const calls: { command: string; args: Record<string, unknown> }[] = [];
   const picked: unknown[] = [];
+  const heard: string[] = [];
   const clients = createIngestClients({
     pickFiles: async (options) => { picked.push(options); return ["/a.mp4"]; },
     pickSavePath: async () => "/out.txt",
     fileTypeName: "Files",
     historyPageSize: 40,
     invoke: async <T>(command: string, args: Record<string, unknown> = {}) => { calls.push({ command, args }); return undefined as T; },
-    listen: async () => () => {},
+    listen: async (event) => { heard.push(event); return () => {}; },
     fileUrl: (path) => `asset://${path}`,
   });
-  return { calls, picked, clients };
+  return { calls, picked, heard, clients };
 }
 
 test("every call names a command of the shell and sends the arguments it takes", async () => {
@@ -82,6 +83,33 @@ test("every call names a command of the shell and sends the arguments it takes",
     for (const name of Object.keys(args)) assert.ok(takes.has(name), `${command} takes no ${name}`);
     for (const [name, { optional }] of takes) assert.ok(optional || name in args, `${command} needs ${name}`);
   }
+});
+
+test("sign-in, file and settings calls reach their own command with their own values", async () => {
+  const { calls, heard, clients } = setup();
+  await clients.detail.onJobUpdate(() => {});
+  assert.deepEqual(heard, ["job://update"]);
+  await clients.queue.addJobs(["https://a/1"], { action: "download", video: "p720" });
+  await clients.pasteBar.signIn("instagram", "https://a/1");
+  await clients.signIn.importAuthFromBrowser("instagram", "edge");
+  await clients.signIn.openAuthUrlInBrowser("instagram", "edge", "https://a/1");
+  await clients.detail.saveTranscriptAs("7", "/out.srt", "srt");
+  for (const action of ["openTranscript", "revealTranscript", "openMedia", "revealMedia"] as const) await clients.detail.fileAction(action, "7");
+  assert.deepEqual(calls.map(({ command, args }) => [command, args]), [
+    ["add_jobs", { inputs: ["https://a/1"], media: { action: "download", video: "p720" } }],
+    ["sign_in", { platform: "instagram", url: "https://a/1" }],
+    ["import_auth_from_browser", { platform: "instagram", browser: "edge" }],
+    ["open_auth_url_in_browser", { platform: "instagram", browser: "edge", url: "https://a/1" }],
+    ["save_transcript_as", { id: "7", dest: "/out.srt", format: "srt" }],
+    ["open_file", { id: "7" }],
+    ["reveal_in_folder", { id: "7" }],
+    ["open_media_file", { id: "7" }],
+    ["reveal_media_in_folder", { id: "7" }],
+  ]);
+  assert.equal(INGEST_AUTH_COMMANDS.test, "test_auth");
+  assert.equal(INGEST_AUTH_COMMANDS.clear, "clear_auth");
+  assert.equal(INGEST_SETTINGS_COMMANDS.bridgeSetKeychainSync, "pro_bridge_set_keychain_sync_enabled");
+  assert.equal(INGEST_SETTINGS_COMMANDS.bridgeSetProResolution, "pro_bridge_set_pro_resolution_enabled");
 });
 
 test("the settings and account command names exist in the shell", () => {
