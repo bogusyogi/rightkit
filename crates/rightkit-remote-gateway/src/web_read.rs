@@ -23,7 +23,8 @@
 //! `address_not_public`, `redirect_off_site`, `redirect_loop`, `http_status`, `unsupported_content`,
 //! `too_large`, `web_timeout` and `web_failed`.
 
-use super::{Origin, Refusal, Result, approvals, redact};
+use super::settings::Settings;
+use super::{Call, Origin, Refusal, Result, approvals, browser_tools, redact};
 use rightkit_http::{Client, ClientConfig, HttpError, Request, RetryPolicy};
 use serde_json::{Value, json};
 use std::time::Duration;
@@ -81,6 +82,25 @@ pub fn owner_grant(origin: Origin) -> impl Fn(&str, &str) -> Result<()> {
         }
         Err(approvals::request_session_held(origin, family, summary))
     }
+}
+
+/// `browser.read` for one call: the agent-browser gate, then [`read`] with the grant kept in this
+/// crate's approvals store ([`owner_grant`]).
+pub fn read_for_agent(
+    settings: &Settings,
+    call: &Call,
+    user_agent: &str,
+    args: &Value,
+) -> Result<Value> {
+    browser_tools::agent_gate(settings, call)?;
+    let grant = owner_grant(call.origin);
+    read(
+        &ReadConfig {
+            grant: &grant,
+            user_agent,
+        },
+        args,
+    )
 }
 
 /// `browser.read {url, maxChars?}`, after the host app's own gate has passed.

@@ -93,6 +93,7 @@ pub mod config;
 pub mod confine;
 pub mod docs;
 pub mod docs_write;
+pub mod domains;
 pub mod files;
 pub mod files_fetch;
 pub mod files_write;
@@ -101,6 +102,8 @@ pub mod google;
 pub mod google_write;
 pub mod gptchat;
 pub mod manifest;
+#[cfg(feature = "mcp-server")]
+pub mod mcp_server;
 pub mod media;
 pub mod memory;
 pub mod owner_settings;
@@ -215,6 +218,37 @@ static HOST_TOOLS: std::sync::OnceLock<HostTools> = std::sync::OnceLock::new();
 /// otherwise.
 pub fn set_host_tools(tools: HostTools) -> bool {
     HOST_TOOLS.set(tools).is_ok()
+}
+
+/// The host's words in refusals an owner or an agent reads, and the folder its own data lives in.
+#[derive(Clone, Copy)]
+pub struct HostNames {
+    /// The app's name as the owner knows it.
+    pub app: &'static str,
+    /// The folder under the host's state folder for this crate's own files (the specialist book).
+    pub state_folder: &'static str,
+}
+
+static HOST_NAMES: std::sync::OnceLock<HostNames> = std::sync::OnceLock::new();
+
+/// Installs the host's names. Only the first call takes effect; returns `false` otherwise.
+pub fn set_host_names(names: HostNames) -> bool {
+    HOST_NAMES.set(names).is_ok()
+}
+
+fn app_name() -> &'static str {
+    HOST_NAMES
+        .get()
+        .map_or_else(crate::config::product, |names| names.app)
+}
+
+fn state_folder() -> Option<std::path::PathBuf> {
+    let names = HOST_NAMES.get()?;
+    Some(
+        rightkit_app_host::host()
+            .state_root()?
+            .join(names.state_folder),
+    )
 }
 
 fn tool_changes_things(tool: &str) -> bool {
@@ -406,7 +440,45 @@ fn changes_things(tool: &str) -> bool {
             | "chat_reply"
             | "chat_start"
             | "chat_term_write"
+            | "memory.push"
+            | "browser.start"
+            | "browser.go"
+            | "browser.do"
+            | "browser.handoff"
+            | "google.mail_draft"
+            | "google.mail_label"
+            | "google.mail_archive"
+            | "google.mail_send"
+            | "google.calendar_add"
     )
+}
+
+#[cfg(test)]
+mod changes_things_tests {
+    use super::changes_things;
+
+    #[test]
+    fn the_read_only_switch_covers_every_tool_that_changes_or_sends() {
+        for tool in [
+            "memory.push",
+            "browser.start",
+            "browser.go",
+            "browser.do",
+            "browser.handoff",
+            "google.mail_draft",
+            "google.mail_label",
+            "google.mail_archive",
+            "google.mail_send",
+            "google.calendar_add",
+            "files.patch",
+            "term.exec",
+        ] {
+            assert!(changes_things(tool), "{tool}");
+        }
+        for tool in ["memory.search", "browser.look", "browser.stop", "term.stop"] {
+            assert!(!changes_things(tool), "{tool}");
+        }
+    }
 }
 
 fn need_path(call: &Call) -> Result<&str> {
