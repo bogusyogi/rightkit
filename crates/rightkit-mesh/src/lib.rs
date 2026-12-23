@@ -32,6 +32,7 @@ pub mod identity;
 pub mod keys;
 pub mod mailbox;
 pub mod pump;
+pub mod queue;
 pub mod seal;
 mod sealed_keys;
 pub mod settings;
