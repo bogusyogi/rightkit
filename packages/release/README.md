@@ -658,7 +658,7 @@ Bins: `right-release` (`cli/right-release.mjs`), `rightkit-gate` (`bin/rightkit-
 
 | Dependency | Range | Note |
 |---|---|---|
-| `@rightkit/outdated` | `0.2.0` (exact) | The updater behind `right-release update` and the stale-pin refusals (plan item 2.10, C4-17). Kept in step with the workspace version of `packages/outdated` by `rightkit-registry-resolver.test.mjs` |
+| `@rightkit/outdated` | `0.3.2` (exact) | The updater behind `right-release update` and the stale-pin refusals (plan item 2.10, C4-17). Kept in step with the workspace version of `packages/outdated` by `rightkit-registry-resolver.test.mjs` |
 | `smol-toml` | `1.9.1` (exact) | Used to parse lock and manifest files |
 
 Peer dependencies: none.

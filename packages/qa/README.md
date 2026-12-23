@@ -19,7 +19,7 @@ Shared browser and QA primitives for Right Suite apps: run storage and evidence 
 
 `runBrowserJourneys` runs an app's browser journeys (dev server, browser, one page per journey, teardown, `results.json`); the browser launcher is passed in. `viteDevServerOptions` builds the `startDevServer` options for a Vite dev server.
 
-Dependency: `@rightkit/qa-chrome` (exact `0.1.10`).
+Dependency: `@rightkit/qa-chrome` (exact `0.2.0`).
 
 Peer dependencies: none.
 
@@ -231,7 +231,7 @@ This package drives no native app and no WebView2 window it never replaces the R
 
 ## Known issues
 
-- `@rightkit/qa-chrome` is pinned exactly to `0.1.10` (the published 0.5.2 pins `0.1.10`). A qa-chrome release therefore needs a `@rightkit/qa` republish to reach consumers.
+- `@rightkit/qa-chrome` is pinned exactly to `0.2.0`. A qa-chrome release therefore needs a `@rightkit/qa` republish to reach consumers.
 
 ## UI checks
 

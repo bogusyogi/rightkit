@@ -109,7 +109,7 @@
   },
   "packageManager": "pnpm@12.29.0",
   "dependencies": {
-    "@rightkit/outdated": "0.3.1",
+    "@rightkit/outdated": "workspace:*",
     "smol-toml": "1.9.1"
   }
 }

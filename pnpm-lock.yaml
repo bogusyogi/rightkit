@@ -199,6 +199,8 @@ importers:
         specifier: 3.0.4
         version: 3.0.4
 
+  packages/agent-rpc-client: {}
+
   packages/agent-ui-approvals:
     dependencies:
       '@tauri-apps/api':
@@ -1440,8 +1442,8 @@ importers:
   packages/qa:
     dependencies:
       '@rightkit/qa-chrome':
-        specifier: 0.1.12
-        version: 0.1.12
+        specifier: workspace:*
+        version: link:../qa-chrome
     devDependencies:
       '@types/node':
         specifier: ^26.6.6
@@ -1490,7 +1492,7 @@ importers:
   packages/release:
     dependencies:
       '@rightkit/outdated':
-        specifier: 0.3.1
+        specifier: workspace:*
         version: link:../outdated
       smol-toml:
         specifier: 1.9.1
@@ -2583,10 +2585,6 @@ packages:
 
   '@radix-ui/rect@1.1.3':
     resolution: {integrity: sha512-JtyZR+mqgBibTo8xea3B6ZRmzZiM/YeVBtUkas6zMuXjAlfIFIW2FgqeM9eLyvEaYX66vr6DJMK+4U6LV0KhNw==}
-
-  '@rightkit/qa-chrome@0.1.12':
-    resolution: {integrity: sha512-ZyjFSo3duHHLkshk40kvFYNJq6jwz5lcMEIL+TQsepHKh9Oz1mQ6uiybQTtJX64/bULtd7X4zA5kYYkWmaOI5w==}
-    hasBin: true
 
   '@rolldown/binding-android-arm-eabi@1.2.14':
     resolution: {integrity: sha512-aWR+XKH9+rW7m5fWq/5360J3mHycrx/o6xZM2DQFdJnTMdyP7/WzxPjhtLbVWdKo2y612/4U1bWqb3HQhiF7vg==}
@@ -5745,8 +5743,6 @@ snapshots:
       '@types/react-dom': 19.3.0(@types/react@19.3.0)
 
   '@radix-ui/rect@1.1.3': {}
-
-  '@rightkit/qa-chrome@0.1.12': {}
 
   '@rolldown/binding-android-arm-eabi@1.2.14':
     optional: true
