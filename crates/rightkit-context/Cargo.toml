@@ -30,5 +30,3 @@ clap = { version = "4", features = ["derive"] }
 
 [dev-dependencies]
 tempfile = { version = "3" }
-rightkit-db = { version = "0.5.3", path = "../rightkit-db" }
-rightkit-memory-core = { version = "0.2.0", path = "../rightkit-memory-core" }

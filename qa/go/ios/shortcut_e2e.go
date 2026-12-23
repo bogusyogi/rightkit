@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -106,7 +107,11 @@ func sessionFinished(rows []*Object, session *Object, finished []string) bool {
 	})
 }
 
-// above0 is JavaScript's `value > 0`.
+// decimalText is a non-negative decimal number as JavaScript's Number() reads it. ParseFloat alone also
+// reads "inf", "infinity", "nan" and hexadecimal floats, which Number() refuses.
+var decimalText = regexp.MustCompile(`^\+?(\d+(\.\d*)?|\.\d+)([eE][+-]?\d+)?$`)
+
+// above0 is JavaScript's `value > 0`, except that a hexadecimal, octal or binary string is refused.
 func above0(value any) bool {
 	switch v := value.(type) {
 	case float64:
@@ -114,7 +119,14 @@ func above0(value any) bool {
 	case bool:
 		return v
 	case string:
-		n, err := strconv.ParseFloat(jsTrim(v), 64)
+		s := jsTrim(v)
+		if s == "Infinity" || s == "+Infinity" {
+			return true
+		}
+		if !decimalText.MatchString(s) {
+			return false
+		}
+		n, err := strconv.ParseFloat(s, 64)
 		return err == nil && n > 0
 	}
 	return false
@@ -196,6 +208,44 @@ func encodeURIComponent(s string) string {
 		}
 	}
 	return out.String()
+}
+
+// appProcesses returns the process ids of the app's main executable in the JSON of `devicectl device
+// info processes`. A list or an entry that cannot be read is an error, not "none".
+func appProcesses(data []byte, name, processName string) ([]any, error) {
+	parsed, err := ParseJSON(data)
+	if err != nil {
+		return nil, err
+	}
+	root, _ := parsed.(*Object)
+	result, _ := root.Get("result").(*Object)
+	listed, ok := result.Get("runningProcesses").([]any)
+	if !ok {
+		return nil, fmt.Errorf("%s has no result.runningProcesses list", name)
+	}
+	pids := []any{}
+	for _, item := range listed {
+		process, ok := item.(*Object)
+		if !ok {
+			return nil, fmt.Errorf("%s has an entry that is not a process", name)
+		}
+		var executable string
+		// A missing executable is another process; one that is not a string cannot be judged.
+		if value, present := process.Lookup("executable"); present && value != nil {
+			if executable, ok = value.(string); !ok {
+				return nil, fmt.Errorf("%s has a process whose executable is not a string", name)
+			}
+		}
+		if !strings.HasSuffix(executable, "/"+processName+".app/"+processName) {
+			continue
+		}
+		pid, ok := process.Get("processIdentifier").(float64)
+		if !ok {
+			return nil, fmt.Errorf("%s has a process without processIdentifier", name)
+		}
+		pids = append(pids, pid)
+	}
+	return pids, nil
 }
 
 // RunShortcutE2E drives the installed app on the named device through its real Shortcut and microphone.
@@ -290,33 +340,7 @@ func RunShortcutE2E(config ShortcutE2EConfig, options ShortcutE2EOptions, stdout
 		if err != nil {
 			return nil, err
 		}
-		parsed, err := ParseJSON(data)
-		if err != nil {
-			return nil, err
-		}
-		root, _ := parsed.(*Object)
-		result, _ := root.Get("result").(*Object)
-		listed, ok := result.Get("runningProcesses").([]any)
-		if !ok {
-			return nil, fmt.Errorf("%s has no result.runningProcesses list", name)
-		}
-		pids := []any{}
-		for _, item := range listed {
-			process, ok := item.(*Object)
-			if !ok {
-				return nil, fmt.Errorf("%s has an entry that is not a process", name)
-			}
-			executable, _ := process.Get("executable").(string)
-			if !strings.HasSuffix(executable, "/"+config.ProcessName+".app/"+config.ProcessName) {
-				continue
-			}
-			pid, ok := process.Get("processIdentifier").(float64)
-			if !ok {
-				return nil, fmt.Errorf("%s has a process without processIdentifier", name)
-			}
-			pids = append(pids, pid)
-		}
-		return pids, nil
+		return appProcesses(data, name, config.ProcessName)
 	}
 
 	latestStart := func(rows []*Object) *Object {

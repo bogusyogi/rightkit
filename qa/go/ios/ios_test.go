@@ -97,6 +97,8 @@ func TestEvidenceNeedsStatesSizesNoOverlayAndFreshness(t *testing.T) {
 	age, now := 1.0, 2000.0
 	refused(item("ok.png"), EvidenceOptions{RequiredStates: []string{"home"}, Dir: dir, MaxAgeMinutes: &age, Now: &now}, "older than")
 	refused([]byte(`{}`), options, "no screenshots list")
+	refused([]byte(`{"screenshots":[]}`), EvidenceOptions{Dir: dir}, "no required screenshot states")
+	refused(item("ok.png"), EvidenceOptions{Dir: dir}, "no required screenshot states")
 }
 
 func parsed(t *testing.T, text string) any {
@@ -193,5 +195,36 @@ func TestPlistAndReceiptText(t *testing.T) {
 	}
 	if got, want := Stringify(value, "  ", true), "{\n  \"a\": [\n    \"<\",\n    {}\n  ],\n  \"b\": 1.5\n}"; got != want {
 		t.Error(got)
+	}
+}
+
+func TestPositiveRefusesWhatNumberRefuses(t *testing.T) {
+	for _, value := range []any{"inf", "infinity", "INFINITY", "nan", "0x1p4", "0x10", "1_000", "-1", "", 0.0, false, nil} {
+		if above0(value) {
+			t.Errorf("above zero: %#v", value)
+		}
+	}
+	for _, value := range []any{"3", " 1.5e2 ", ".5", "Infinity", 2.0, true} {
+		if !above0(value) {
+			t.Errorf("not above zero: %#v", value)
+		}
+	}
+}
+
+func TestProcessListThatCannotBeReadIsAnError(t *testing.T) {
+	list := func(entries string) []byte { return []byte(`{"result":{"runningProcesses":[` + entries + `]}}`) }
+	pids, err := appProcesses(list(`{"executable":"/a/App.app/App","processIdentifier":7},{"processIdentifier":8}`), "p.json", "App")
+	if err != nil || len(pids) != 1 || pids[0] != 7.0 {
+		t.Fatalf("pids=%v err=%v", pids, err)
+	}
+	for _, data := range [][]byte{
+		list(`{"executable":{"path":"/a/App.app/App"},"processIdentifier":7}`),
+		list(`{"executable":7,"processIdentifier":7}`),
+		list(`{"executable":"/a/App.app/App"}`),
+		[]byte(`{"result":{}}`),
+	} {
+		if _, err := appProcesses(data, "p.json", "App"); err == nil {
+			t.Errorf("passed: %s", data)
+		}
 	}
 }
