@@ -516,7 +516,7 @@ impl BrowserSession {
         mut opts: LaunchOptions,
     ) -> Result<Self> {
         use crate::real_session::{
-            attach_profile_name, browser_executable, BrowserKind, BrowserSource, ImportSpec,
+            browser_executable, imported_profile_name, BrowserKind, BrowserSource, ImportSpec,
         };
         consent.check_active()?;
         let source = match consent.browser {
@@ -536,7 +536,8 @@ impl BrowserSession {
             }
         };
         let exe = browser_executable(consent.browser).ok_or(BrowserError::ChromeNotFound)?;
-        let name = attach_profile_name(&consent);
+        let root = root.into();
+        let name = imported_profile_name(&root, &consent);
         let import = ImportSpec {
             browser: source,
             source_profile: Some(consent.profile.clone()),
@@ -549,11 +550,7 @@ impl BrowserSession {
         opts.use_system_chrome_only = false;
         opts.allow_system_chrome = false;
         opts.headless = false;
-        opts.profile = ProfileSpec::ImportedFrom {
-            root: root.into(),
-            name,
-            import,
-        };
+        opts.profile = ProfileSpec::ImportedFrom { root, name, import };
         Self::launch(opts).await
     }
 

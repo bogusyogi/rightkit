@@ -945,8 +945,12 @@ pub fn purge_imported_profile(root: &Path, name: &str) -> Result<()> {
     Ok(())
 }
 
-/// Profile name for [`crate::BrowserSession::attach_user_browser`].
-pub(crate) fn attach_profile_name(consent: &UserConsentReceipt) -> String {
+/// Name, under `root`, of the private copy of the browser profile that `consent` is for. Attach and
+/// import share it. Two profiles never share a copy: the name ends in a digest of the exact profile
+/// name, because `Work 1` and `Work-1` are spelled alike in a folder name. A copy made before that rule
+/// (`user-chrome-work-1`) keeps its name when its import record names exactly this profile.
+pub fn imported_profile_name(root: &Path, consent: &UserConsentReceipt) -> String {
+    use sha2::Digest as _;
     let slug: String = consent
         .profile
         .chars()
@@ -958,7 +962,21 @@ pub(crate) fn attach_profile_name(consent: &UserConsentReceipt) -> String {
             }
         })
         .collect();
-    format!("user-{}-{}", consent.browser.name(), slug)
+    let old = format!("user-{}-{slug}", consent.browser.name());
+    if imported_source_profile(&root.join(&old)).as_deref() == Some(consent.profile.as_str()) {
+        return old;
+    }
+    let digest = sha2::Sha256::digest(consent.profile.as_bytes());
+    let digest: String = digest[..6].iter().map(|b| format!("{b:02x}")).collect();
+    // A profile name holds up to 64 characters, and so does a folder name with everything added.
+    let slug: String = slug.chars().take(32).collect();
+    format!("user-{}-{slug}-{digest}", consent.browser.name())
+}
+
+fn imported_source_profile(dir: &Path) -> Option<String> {
+    let text = std::fs::read_to_string(dir.join(IMPORT_MARKER)).ok()?;
+    let value: serde_json::Value = serde_json::from_str(&text).ok()?;
+    value.get("source_profile")?.as_str().map(str::to_string)
 }
 
 #[cfg(test)]
