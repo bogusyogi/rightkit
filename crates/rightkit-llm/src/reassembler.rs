@@ -187,6 +187,7 @@ impl ToolCallChunkReassembler {
 
     /// [`Self::drain_completed`] without the arguments check, for a reply the provider finished
     /// whose consumer answers a call with bad arguments itself. Id and name are still required.
+    #[cfg(feature = "agent_providers")]
     pub(crate) fn drain_unchecked_arguments(
         &mut self,
     ) -> Result<Vec<ReassembledToolCall>, ReassembleError> {

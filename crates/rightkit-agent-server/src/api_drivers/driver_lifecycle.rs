@@ -879,50 +879,6 @@ fn close_approval_card(
     lock_recover(pending, "session.pending_approvals").remove(call_id);
 }
 
-#[cfg(test)]
-mod withdrawal_tests {
-    use super::*;
-
-    #[test]
-    fn withdrawal_removes_the_card_without_approving_it() {
-        let (sender, mut receiver) = tokio::sync::oneshot::channel::<bool>();
-        let pending = std::sync::Mutex::new(HashMap::from([("call-1".to_string(), sender)]));
-        close_approval_card(&pending, "call-1");
-        assert!(pending.lock().unwrap().is_empty());
-        assert!(matches!(
-            receiver.try_recv(),
-            Err(tokio::sync::oneshot::error::TryRecvError::Closed)
-        ));
-    }
-
-    #[test]
-    fn a_withdrawal_ends_only_the_wait_for_approval() {
-        let status = |previous| {
-            driver_status_after_event(
-                DriverKind::Claude,
-                previous,
-                &NormalizedEventKind::ApprovalWithdrawn {
-                    request_id: "r1".into(),
-                },
-            )
-        };
-        assert_eq!(status("waiting_for_approval"), "running");
-        assert_eq!(status("interrupted"), "interrupted");
-    }
-
-    #[test]
-    fn typed_reasons_pick_the_failure_class() {
-        use rightkit_agents::{AssistantError, TurnFailureReason};
-        let mut reason = TurnFailureReason {
-            subtype: "error_max_budget_usd".into(),
-            ..TurnFailureReason::default()
-        };
-        assert_eq!(turn_failure_kind(&reason), "budget");
-        reason.error = Some(AssistantError::RateLimit);
-        assert_eq!(turn_failure_kind(&reason), "rate_limited");
-    }
-}
-
 /// Put one driver event on the chat's own event stream: text as it arrives, the finished
 /// message, the end of the turn, a failure, and account telemetry. No storage is touched, so
 /// both launch paths can call it: the driver routes through `apply_normalized_driver_event`,
@@ -1262,28 +1218,6 @@ pub(crate) fn credential_mismatch(chosen: AccountKind, api_key_source: &str) -> 
     Some(format!(
         "You chose {chosen}, but Claude Code is using {found} (apiKeySource: {api_key_source})."
     ))
-}
-
-#[cfg(test)]
-mod credential_tests {
-    use super::{claude_account_kind, credential_mismatch, AccountKind};
-
-    #[test]
-    fn another_providers_account_is_not_a_claude_choice() {
-        assert!(claude_account_kind("api_key/claude/work") == Some(AccountKind::ApiKey));
-        assert!(claude_account_kind("api_key/openai/work").is_none());
-    }
-
-    #[test]
-    fn only_a_credential_of_the_other_kind_is_reported() {
-        for source in ["none", "oauth"] {
-            assert!(credential_mismatch(AccountKind::Subscription, source).is_none());
-            assert!(credential_mismatch(AccountKind::ApiKey, source).is_some());
-        }
-        assert!(credential_mismatch(AccountKind::Subscription, "ANTHROPIC_API_KEY").is_some());
-        assert!(credential_mismatch(AccountKind::ApiKey, "ANTHROPIC_API_KEY").is_none());
-        assert!(credential_mismatch(AccountKind::ApiKey, "apiKeyHelper").is_some());
-    }
 }
 
 struct AccountStamp {
@@ -1740,5 +1674,71 @@ pub(crate) async fn managed_driver_probe_within(
             let _ = child.cancel().await;
             Err("driver probe timed out".to_string())
         }
+    }
+}
+
+#[cfg(test)]
+mod withdrawal_tests {
+    use super::*;
+
+    #[test]
+    fn withdrawal_removes_the_card_without_approving_it() {
+        let (sender, mut receiver) = tokio::sync::oneshot::channel::<bool>();
+        let pending = std::sync::Mutex::new(HashMap::from([("call-1".to_string(), sender)]));
+        close_approval_card(&pending, "call-1");
+        assert!(pending.lock().unwrap().is_empty());
+        assert!(matches!(
+            receiver.try_recv(),
+            Err(tokio::sync::oneshot::error::TryRecvError::Closed)
+        ));
+    }
+
+    #[test]
+    fn a_withdrawal_ends_only_the_wait_for_approval() {
+        let status = |previous| {
+            driver_status_after_event(
+                DriverKind::Claude,
+                previous,
+                &NormalizedEventKind::ApprovalWithdrawn {
+                    request_id: "r1".into(),
+                },
+            )
+        };
+        assert_eq!(status("waiting_for_approval"), "running");
+        assert_eq!(status("interrupted"), "interrupted");
+    }
+
+    #[test]
+    fn typed_reasons_pick_the_failure_class() {
+        use rightkit_agents::{AssistantError, TurnFailureReason};
+        let mut reason = TurnFailureReason {
+            subtype: "error_max_budget_usd".into(),
+            ..TurnFailureReason::default()
+        };
+        assert_eq!(turn_failure_kind(&reason), "budget");
+        reason.error = Some(AssistantError::RateLimit);
+        assert_eq!(turn_failure_kind(&reason), "rate_limited");
+    }
+}
+
+#[cfg(test)]
+mod credential_tests {
+    use super::{claude_account_kind, credential_mismatch, AccountKind};
+
+    #[test]
+    fn another_providers_account_is_not_a_claude_choice() {
+        assert!(claude_account_kind("api_key/claude/work") == Some(AccountKind::ApiKey));
+        assert!(claude_account_kind("api_key/openai/work").is_none());
+    }
+
+    #[test]
+    fn only_a_credential_of_the_other_kind_is_reported() {
+        for source in ["none", "oauth"] {
+            assert!(credential_mismatch(AccountKind::Subscription, source).is_none());
+            assert!(credential_mismatch(AccountKind::ApiKey, source).is_some());
+        }
+        assert!(credential_mismatch(AccountKind::Subscription, "ANTHROPIC_API_KEY").is_some());
+        assert!(credential_mismatch(AccountKind::ApiKey, "ANTHROPIC_API_KEY").is_none());
+        assert!(credential_mismatch(AccountKind::ApiKey, "apiKeyHelper").is_some());
     }
 }

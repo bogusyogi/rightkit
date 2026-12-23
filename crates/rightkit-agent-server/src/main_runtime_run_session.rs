@@ -28,15 +28,6 @@ mod hosted_run_session {
         std::time::Duration::from_millis(250 << reconnects.saturating_sub(1))
     }
 
-    #[cfg(test)]
-    mod reconnect_backoff_tests {
-        #[test]
-        fn each_reconnect_waits_twice_as_long_as_the_one_before() {
-            let millis = |attempt| super::reconnect_delay(attempt).as_millis();
-            assert_eq!((millis(1), millis(2)), (250, 500));
-        }
-    }
-
     /// Canonical Refactor-1 run path. Both InlineHost and ServiceHost enter the
     /// same prompt normalization, output projection, semantic event handling,
     /// resync, terminal disposition, and exit-code logic here.
@@ -1133,6 +1124,15 @@ mod hosted_run_session {
                 kind.display_name(),
                 unsupported.join(", ")
             ))
+        }
+    }
+
+    #[cfg(test)]
+    mod reconnect_backoff_tests {
+        #[test]
+        fn each_reconnect_waits_twice_as_long_as_the_one_before() {
+            let millis = |attempt| super::reconnect_delay(attempt).as_millis();
+            assert_eq!((millis(1), millis(2)), (250, 500));
         }
     }
 }

@@ -1265,7 +1265,7 @@ async fn wait_ready(ready: &watch::Receiver<bool>) -> Result<(), DriverRuntimeEr
 }
 
 async fn write_json(stdin: &StdinHandle, value: &Value) -> Result<(), DriverRuntimeError> {
-    write_frame(&mut *stdin.lock().await, value).await
+    write_frame(&mut stdin.lock().await, value).await
 }
 
 async fn write_frame(

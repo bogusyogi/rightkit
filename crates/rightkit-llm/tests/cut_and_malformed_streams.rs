@@ -64,7 +64,7 @@ async fn a_cut_anthropic_stream_names_the_closed_call_once() {
     let body = [
         r#"{"type":"message_start","message":{"usage":{"input_tokens":1}}}"#,
         r#"{"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"toolu_1","name":"read_file","input":{}}}"#,
-        r#"{"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"{\\"path\\":\\"a\\"}"}}"#,
+        r#"{"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"{\"path\":\"a\"}"}}"#,
         r#"{"type":"content_block_stop","index":0}"#,
     ]
     .iter()

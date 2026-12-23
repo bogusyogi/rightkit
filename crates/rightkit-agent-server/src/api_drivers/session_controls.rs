@@ -1,7 +1,6 @@
 //! What a client can ask of a running Claude Code session besides a text turn: attachments,
 //! a model change and the read-only queries.
 
-use axum::response::{IntoResponse, Response};
 use rightkit_agents::claude::{
     control_query_frame, next_request_id, parse_control_answer, set_model_frame,
     user_content_frame, ContextDetail, ControlAnswer, ControlQuery, InitializeResponse,
@@ -15,12 +14,14 @@ use crate::driver_host_runtime::DriverRuntimeError;
 /// handler and is refused by name.
 pub(crate) const CLAUDE_PROMPT_BODY_LIMIT: usize = MAX_USER_CONTENT_BYTES + 8 * 1024 * 1024;
 
-fn refusal(status: StatusCode, code: &str, message: String) -> Response {
+/// A refused request. A tuple, not a built `Response`, which is too large to return as an error.
+type Refusal = (StatusCode, Json<Value>);
+
+fn refusal(status: StatusCode, code: &str, message: String) -> Refusal {
     (
         status,
         Json(json!({"error": {"code": code, "message": message}})),
     )
-        .into_response()
 }
 
 /// The blocks of one Claude Code turn with attachments. Every block is sent or the turn is
@@ -28,7 +29,7 @@ fn refusal(status: StatusCode, code: &str, message: String) -> Response {
 pub(crate) fn claude_turn_content(
     text: &str,
     attachments: &[crate::api::Attachment],
-) -> Result<Vec<UserContent>, Response> {
+) -> Result<Vec<UserContent>, Refusal> {
     let most = crate::api_sessions::messages::MAX_MESSAGE_ATTACHMENTS;
     if attachments.len() > most {
         return Err(refusal(
@@ -137,7 +138,7 @@ async fn owned_claude_binding(
     Ok(())
 }
 
-fn control_failure(error: DriverRuntimeError) -> Response {
+fn control_failure(error: DriverRuntimeError) -> Refusal {
     let status = match &error {
         DriverRuntimeError::NotRunning(_) | DriverRuntimeError::Unsupported(_) => {
             StatusCode::CONFLICT
@@ -292,10 +293,9 @@ mod tests {
     #[test]
     fn an_over_limit_attachment_refuses_the_whole_turn() {
         let large = image("A".repeat(MAX_ATTACHMENT_BYTES + 1));
-        let refused = claude_turn_content("look", &[image("aGk=".into()), large])
-            .err()
-            .expect("refused");
-        assert_eq!(refused.status(), StatusCode::PAYLOAD_TOO_LARGE);
+        let refused =
+            claude_turn_content("look", &[image("aGk=".into()), large]).expect_err("refused");
+        assert_eq!(refused.0, StatusCode::PAYLOAD_TOO_LARGE);
     }
 
     #[test]
