@@ -202,6 +202,8 @@ struct Budget {
 }
 
 const BUDGET_COLUMNS: &str = "id, project, currency, limit_micros, created_at, approved_at";
+/// The price version written with every reservation of a budget; one scheme exists.
+const PRICE_VERSION: &str = "1";
 
 fn budget_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Budget> {
     Ok(Budget {
@@ -601,14 +603,13 @@ impl Store {
         let at = now();
         self.settle_expired(at)?;
         let tx = self.ledger.begin()?;
-        let budgets: Vec<Budget> = {
-            let mut statement = tx.prepare(&format!(
-                "SELECT {BUDGET_COLUMNS} FROM budgets ORDER BY created_at, id"
-            ))?;
-            statement
-                .query_map([], budget_from_row)?
-                .collect::<rusqlite::Result<_>>()?
-        };
+        let mut statement = tx.prepare(&format!(
+            "SELECT {BUDGET_COLUMNS} FROM budgets ORDER BY created_at, id"
+        ))?;
+        let budgets: Vec<Budget> = statement
+            .query_map([], budget_from_row)?
+            .collect::<rusqlite::Result<_>>()?;
+        drop(statement);
         let rows = budgets
             .iter()
             .map(|budget| budget_json(&self.ledger, &tx, budget))
@@ -879,25 +880,24 @@ impl Store {
     pub fn audit_log(&mut self, budget_id: Option<&str>, limit: usize) -> Result<Value> {
         let limit = i64::try_from(limit.clamp(1, 1000)).unwrap_or(1000);
         let tx = self.ledger.begin()?;
-        let rows: Vec<Value> = {
-            let mut statement = tx.prepare(
-                "SELECT seq, at, action, budget_id, allowance_id, detail FROM audit \
-                 WHERE (?1 IS NULL OR budget_id = ?1) ORDER BY seq DESC LIMIT ?2",
-            )?;
-            statement
-                .query_map(params![budget_id, limit], |row| {
-                    let detail: String = row.get(5)?;
-                    Ok(json!({
-                        "seq": row.get::<_, i64>(0)?,
-                        "at": row.get::<_, i64>(1)?,
-                        "action": row.get::<_, String>(2)?,
-                        "budget": row.get::<_, Option<String>>(3)?,
-                        "allowance": row.get::<_, Option<String>>(4)?,
-                        "detail": serde_json::from_str::<Value>(&detail).unwrap_or(Value::Null),
-                    }))
-                })?
-                .collect::<rusqlite::Result<_>>()?
-        };
+        let mut statement = tx.prepare(
+            "SELECT seq, at, action, budget_id, allowance_id, detail FROM audit \
+             WHERE (?1 IS NULL OR budget_id = ?1) ORDER BY seq DESC LIMIT ?2",
+        )?;
+        let rows: Vec<Value> = statement
+            .query_map(params![budget_id, limit], |row| {
+                let detail: String = row.get(5)?;
+                Ok(json!({
+                    "seq": row.get::<_, i64>(0)?,
+                    "at": row.get::<_, i64>(1)?,
+                    "action": row.get::<_, String>(2)?,
+                    "budget": row.get::<_, Option<String>>(3)?,
+                    "allowance": row.get::<_, Option<String>>(4)?,
+                    "detail": serde_json::from_str::<Value>(&detail).unwrap_or(Value::Null),
+                }))
+            })?
+            .collect::<rusqlite::Result<_>>()?;
+        drop(statement);
         tx.commit()?;
         Ok(json!({ "audit": rows }))
     }

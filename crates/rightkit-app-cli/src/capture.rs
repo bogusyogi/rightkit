@@ -17,8 +17,8 @@ const TIMEOUT_EXIT: u8 = 124;
 pub struct Spec<'a> {
     /// The command as the user types it, which starts every message.
     pub command: &'a str,
-    pub app_name: &'a str,
-    pub organisation: &'a str,
+    pub app_name: &'static str,
+    pub organisation: &'static str,
     /// The start of each kept file's name.
     pub spill_prefix: &'a str,
 }
