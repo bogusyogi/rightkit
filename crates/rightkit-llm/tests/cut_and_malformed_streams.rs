@@ -12,6 +12,7 @@ use std::io::{BufRead, BufReader, Read, Write};
 fn options() {
     set_host_options(ProviderHostOptions {
         forward_malformed_tool_calls: true,
+        lenient_model_lookup: true,
         surface_cut_tool_calls: true,
         ..ProviderHostOptions::DEFAULT
     });
