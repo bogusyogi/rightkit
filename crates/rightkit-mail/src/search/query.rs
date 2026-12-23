@@ -338,6 +338,8 @@ mod tests {
         }
         let s = parse_search_checked("Re:\"march invoice\"").unwrap();
         assert_eq!(s.phrases, vec!["re march invoice"]);
+        let s = parse_search_checked("Re:Fwd:\"march invoice\"").unwrap();
+        assert_eq!(s.phrases, vec!["re:fwd march invoice"]);
     }
 
     #[test]

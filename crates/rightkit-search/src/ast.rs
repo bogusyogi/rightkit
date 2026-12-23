@@ -264,7 +264,7 @@ impl Parser<'_> {
                             is_phrase: true,
                         });
                     }
-                    if self.syntax.is_text_prefix(&op) {
+                    if op.split(':').all(|word| self.syntax.is_text_prefix(word)) {
                         return Ok(Leaf {
                             op: None,
                             value: format!("{op} {body}"),
