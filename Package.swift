@@ -95,6 +95,7 @@ let package = Package(
         .library(name: "RightKitMonitorClient", targets: ["RightKitMonitorClient"]),
         .library(name: "RightKitMemoryClient", targets: ["RightKitMemoryClient"]),
         .library(name: "RightKitInboxClient", targets: ["RightKitInboxClient"]),
+        .library(name: "RightKitActivityClient", targets: ["RightKitActivityClient"]),
         .library(name: "RightKitAppsClient", targets: ["RightKitAppsClient"]),
         .library(name: "RightKitSettingsModel", targets: ["RightKitSettingsModel"]),
         .library(name: "RightKitMeshClient", targets: ["RightKitMeshClient"]),
@@ -230,7 +231,7 @@ let package = Package(
         .testTarget(name: "RightKitHubTests", dependencies: ["RightKitHub", "RightKitHubQA"], path: "swift/RightKitSwift/Tests/RightKitHubTests"),
         // Line-JSON `rightkit-sync-helper/1` CloudKit helper over RightKitCloudSync (macOS only; empty elsewhere).
         .executableTarget(name: "rightkit-cloudkit-helper", dependencies: ["RightKitCloudSync"], path: "swift/RightKitSwift/Sources/rightkit-cloudkit-helper"),
-        .target(name: "RightKitSend", path: "swift/RightKitSwift/Sources/RightKitSend"),
+        .target(name: "RightKitSend", dependencies: ["RightKitEngineClient"], path: "swift/RightKitSwift/Sources/RightKitSend"),
         .target(name: "RightKitJobQueue", path: "swift/RightKitSwift/Sources/RightKitJobQueue"),
         .target(name: "RightKitCLIProtocol", path: "swift/RightKitSwift/Sources/RightKitCLIProtocol"),
         .target(name: "RightKitURLPolicy", path: "swift/RightKitSwift/Sources/RightKitURLPolicy"),
@@ -275,11 +276,12 @@ let package = Package(
         .target(name: "RightKitMonitorClient", dependencies: ["RightKitEngineClient"], path: "swift/RightKitSwift/Sources/RightKitMonitorClient"),
         .target(name: "RightKitMemoryClient", dependencies: ["RightKitEngineClient"], path: "swift/RightKitSwift/Sources/RightKitMemoryClient"),
         .target(name: "RightKitInboxClient", dependencies: ["RightKitEngineClient"], path: "swift/RightKitSwift/Sources/RightKitInboxClient"),
+        .target(name: "RightKitActivityClient", dependencies: ["RightKitEngineClient", "RightKitSystem"], path: "swift/RightKitSwift/Sources/RightKitActivityClient"),
         .target(name: "RightKitAppsClient", dependencies: ["RightKitEngineClient"], path: "swift/RightKitSwift/Sources/RightKitAppsClient"),
         .target(name: "RightKitSettingsModel", dependencies: ["RightKitHub", "RightKitEngineClient", "RightKitLLM"], path: "swift/RightKitSwift/Sources/RightKitSettingsModel"),
         .target(name: "RightKitMeshClient", dependencies: ["RightKitMeshLink", "RightKitApprovals"], path: "swift/RightKitSwift/Sources/RightKitMeshClient"),
-        .target(name: "RightKitAssistantClient", path: "swift/RightKitSwift/Sources/RightKitAssistantClient"),
-        .target(name: "RightKitAgentLoop", path: "swift/RightKitSwift/Sources/RightKitAgentLoop"),
+        .target(name: "RightKitAssistantClient", dependencies: ["RightKitMeshClient"], path: "swift/RightKitSwift/Sources/RightKitAssistantClient"),
+        .target(name: "RightKitAgentLoop", dependencies: ["RightKitAssistantClient", "RightKitLLM", "RightKitMeshClient", "RightKitPresentation"], path: "swift/RightKitSwift/Sources/RightKitAgentLoop"),
         // The Mac clipboard history on disk: sealed files, their JSON form and retention (macOS only; empty elsewhere).
         .target(name: "RightKitClipboardStore", dependencies: ["RightKitAppleCredentials", "RightKitLauncher"], path: "swift/RightKitSwift/Sources/RightKitClipboardStore", swiftSettings: [.swiftLanguageMode(.v5)]),
         // AI subscription usage readings: credential files and response parsing. Swift twin of rightkit-ai-accounts, so readings work with the engine off.

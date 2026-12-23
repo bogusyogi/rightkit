@@ -450,6 +450,28 @@ public final class SecureBoxModel {
         return pinAsk == nil && problem == nil
     }
 
+    /// "$25.00" for 2500.
+    public nonisolated static func dollarText(cents: Int) -> String {
+        "$\(cents / 100).\(cents % 100 < 10 ? "0" : "")\(cents % 100)"
+    }
+
+    /// What a card has used this month: its own figure, else the listing's. Nil for anything but a card.
+    public func monthSpent(_ item: Item) -> Int? {
+        item.kind == "card" ? (item.spentCents ?? spent[item.id]) : nil
+    }
+
+    public func monthLeft(_ item: Item, spent: Int) -> Int {
+        max(0, (effectiveMonth(item) ?? 0) - spent)
+    }
+
+    /// The global caps that would hold back a card's typed limits; nil where the limit is within the cap.
+    public func capsHolding(_ card: CardEntry) -> (auto: Int?, month: Int?) {
+        var held: (auto: Int?, month: Int?) = (nil, nil)
+        if let cap = capAuto, let auto = Self.cents(card.autoDollars), auto > cap { held.auto = cap }
+        if let cap = capMonth, let month = Self.cents(card.monthDollars), month > cap { held.month = cap }
+        return held
+    }
+
     public func isHeld(_ item: Item) -> Bool {
         (item.held ?? 0) > 0 || (unknown[item.id] ?? 0) > 0
     }

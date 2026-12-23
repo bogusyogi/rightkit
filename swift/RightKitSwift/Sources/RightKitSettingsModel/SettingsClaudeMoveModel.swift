@@ -82,6 +82,8 @@ public struct SettingsClaudeElsewhere: Decodable, Sendable, Equatable {
             case usedPercent = "used_percent"
         }
 
+        public var wholePercent: Int { Int(usedPercent.rounded()) }
+
         public init(label: String, usedPercent: Double) {
             self.label = label
             self.usedPercent = usedPercent
@@ -98,6 +100,8 @@ public struct SettingsClaudeElsewhere: Decodable, Sendable, Equatable {
             case id, label, limits
             case ageSeconds = "age_seconds"
         }
+
+        public var ageMinutes: Int? { ageSeconds.map { $0 / 60 } }
 
         public init(id: String, label: String, ageSeconds: Int? = nil, limits: [Limit]) {
             self.id = id

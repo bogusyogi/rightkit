@@ -137,6 +137,11 @@ public enum SettingsRules {
         Swift.min(max, Swift.max(min, parsed.rounded()))
     }
 
+    /// The entries of a one-per-line text: trimmed, with empty lines dropped.
+    public static func listLines(_ text: String) -> [String] {
+        text.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+    }
+
     /// The stored form of a string list: a JSON array, or the same array as text when `asText`.
     public static func encodeList(_ list: [String], asText: Bool) -> SettingsJSON {
         if asText {
