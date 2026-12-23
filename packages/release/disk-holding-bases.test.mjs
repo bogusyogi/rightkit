@@ -27,7 +27,7 @@ test("a policy that names only a scratch folder reaches no holding folder of the
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 
-test("the shipped policy still names every holding folder the cleanup fills on the Mac and the Dell", () => {
+test("the shipped policy names the usual holding folders of the Mac and the Dell", () => {
   const mac = knownHoldingBases({ policy: shipped, platform: "darwin", env: {}, home: "/Users/a" });
   assert.deepEqual(mac.sort(), ["/Users/a/.rightkit-swept", "/Volumes/D/.rightkit-swept"]);
   const win = knownHoldingBases({ policy: shipped, platform: "win32", env: { LOCALAPPDATA: "C:\\Users\\a\\AppData\\Local" }, home: "C:\\Users\\a" });
