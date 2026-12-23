@@ -198,7 +198,19 @@ export function assertSignedInPlace(files, { ctx = windowsSigningContext({ quiet
   });
 }
 
-export function signWindowsFiles(files,{ ctx = windowsSigningContext(), receiptPath = null } = {}) {
+// The worker's check, after its last signing step: what it signed or saw a hook rewrite (`signed`), and every stored binary whose bytes changed.
+export function assertWindowsRunSigned({ platform, dryRun = false, signed, storedInput, resolve, verify = assertSignedInPlace }) {
+  if (platform !== "win" || dryRun) return [];
+  const stored = storedInput ? rewrittenStoredBinaries({ payload: storedInput.document.payload, expected: storedInput.receipt.expected, resolve }) : [];
+  return verify([...signed, ...stored]);
+}
+
+// The seal's check, on the copies that are sealed: the app's preSeal hook runs after the worker's check and may replace any artifact.
+export function assertSealedWindowsBinaries({ platform, files, verify = assertSignedInPlace }) {
+  return platform === "win" ? verify(files.filter((file) => SIGNABLE.test(file))) : [];
+}
+
+export function signWindowsFiles(files, { ctx = windowsSigningContext(), receiptPath = null } = {}) {
   const absolute = files.map((file) => path.resolve(file));
   assertNoPrivateDevEntry(absolute, "Windows production signing");
   requireWindowsHost(ctx, absolute);

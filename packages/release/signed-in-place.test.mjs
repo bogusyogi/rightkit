@@ -1,11 +1,11 @@
 // bogusyogi/rightkit#2302: a binary re-signed in place is admitted only with a valid signature by the product's signer.
 // The verifier is the real one (sign-windows.mjs); only signtool's answer is faked, through the signing context's `run`.
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { assertSignedInPlace, rewrittenStoredBinaries, windowsSigningContext } from "./sign-windows.mjs";
+import { assertSealedWindowsBinaries, assertSignedInPlace, assertWindowsRunSigned, rewrittenStoredBinaries, windowsSigningContext } from "./sign-windows.mjs";
 import { restoreUnsignedApp, treeDigests } from "./unsigned-app.mjs";
 
 const signedBy = (leaf) => ({ status: 0, stdout: [
@@ -103,4 +103,39 @@ test("every stored binary rewritten after restore is checked, and only those", (
   const changed = rewrittenStoredBinaries({ payload, expected, resolve });
   assert.deepEqual(changed.toSorted(), ["bin/side-x86_64.exe", "stage/sub/lib.dll", "stage/tool.exe"].map(resolve).toSorted());
   assert.throws(() => assertSignedInPlace(changed, { ctx: context(signtool, { "lib.dll": UNSIGNED }) }), refusedWith("RK_SIGNED_IN_PLACE_UNSIGNED", resolve("stage/sub/lib.dll")));
+});
+
+const verifierWith = (ctx) => (files) => assertSignedInPlace(files, { ctx });
+
+test("the worker's check stops a Windows run on a wrong signer, for a signed file and for a rewritten stored one", (t) => {
+  const { dir, signtool, files } = fixture(t, ["setup.exe", "stored.dll"]);
+  const [signedFile, storedFile] = files;
+  const verify = verifierWith(context(signtool, { "setup.exe": signedBy("Someone Else") }));
+  assert.throws(() => assertWindowsRunSigned({ platform: "win", signed: new Set([signedFile]), storedInput: null, verify }), refusedWith("RK_SIGNED_IN_PLACE_WRONG_SIGNER", signedFile));
+  const storedInput = { document: { payload: [{ store: "stored.dll", restoreTo: "stored.dll" }] }, receipt: { expected: { "stored.dll": "0".repeat(64) } } };
+  const run = { platform: "win", signed: new Set(), storedInput, resolve: (declared) => path.join(dir, declared), verify: verifierWith(context(signtool, { "stored.dll": signedBy("Someone Else") })) };
+  assert.throws(() => assertWindowsRunSigned(run), refusedWith("RK_SIGNED_IN_PLACE_WRONG_SIGNER", storedFile));
+  assert.deepEqual(assertWindowsRunSigned({ ...run, platform: "mac" }), []);
+});
+
+test("the seal's check stops on a sealed Windows binary with a wrong signer and ignores files that carry no Authenticode signature", (t) => {
+  const { signtool, files } = fixture(t, ["setup.exe", "setup.exe.sig"]);
+  const verify = verifierWith(context(signtool, { "setup.exe": signedBy("Someone Else"), "setup.exe.sig": UNSIGNED }));
+  assert.throws(() => assertSealedWindowsBinaries({ platform: "win", files, verify }), refusedWith("RK_SIGNED_IN_PLACE_WRONG_SIGNER", files[0]));
+  assert.deepEqual(assertSealedWindowsBinaries({ platform: "win", files: [files[1]], verify }), []);
+  assert.deepEqual(assertSealedWindowsBinaries({ platform: "mac", files, verify }), []);
+});
+
+// The two release scripts run at top level and cannot be run here without a Windows signer, so where they call the checks is read from their text.
+test("the worker checks before its upload routes and the seal checks before it publishes the sealed folder", () => {
+  const read = (file) => readFileSync(new URL(file, import.meta.url), "utf8");
+  const at = (text, pattern) => { const found = pattern.exec(text); assert.ok(found, String(pattern)); return found.index; };
+  const worker = read("./release.mjs");
+  const call = at(worker, /^try \{\n {2}assertWindowsRunSigned\(\{ platform: opts\.platform, dryRun: opts\.dryRun, signed: signedInPlace, storedInput,[^\n]*\n\} catch \(error\) \{ fail\(error\.message\); \}$/m);
+  assert.ok(call > at(worker, /^if \(!hardened && [^\n]*await runHardening\(\);$/m), "after the last signing and hardening step");
+  assert.ok(call < at(worker, /^if \(opts\.upload && target\.publish\) \{$/m), "before the upload routes");
+  const seal = read("./build-release.mjs");
+  const check = at(seal, /^ {2}try \{\n {4}assertSealedWindowsBinaries\(\{ platform, files: files\.map\(\(file\) => path\.join\(temp, file\.name\)\) \}\);\n {2}\} catch \(error\) \{ fail\(error\.message\); \}$/m);
+  assert.ok(check > at(seal, /copyFileSync\(source, path\.join\(temp, name\)\);/), "on the sealed copies");
+  assert.ok(check < at(seal, /renameSync\(temp, sealedDir\);/), "before the sealed folder exists");
 });
