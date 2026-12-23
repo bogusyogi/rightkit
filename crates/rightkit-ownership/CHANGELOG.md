@@ -1,6 +1,8 @@
 # Changelog
 
 ## 0.4.8 (unpublished)
+- Fixed: the ACL check accepts create rights on an existing `C:\ProgramData`, as `@rightkit/release` does. It compared the path with a wrong length, so the rule never applied. (bogusyogi/mailright#81)
+- Fixed: the embedded catalogue is again a byte copy of `packages/release/rightkit-ownership.json`. (bogusyogi/mailright#81)
 - Fixed: the embedded shipped list `src/ownership-repositories.json` is again a byte copy of `packages/release/ownership-repositories.json`. It had kept `bogusyogi/pulse` and lacked `bogusyogi/prana` and `orthic-labs/playright`, so Prana and PlayRight were refused by the Rust fallback while `@rightkit/release` admitted them. RightKit's `syncConsumerCopies` now writes this copy and preflight `consumer-copies` refuses drift.
 
 ## 0.4.7

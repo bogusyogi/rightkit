@@ -83,7 +83,7 @@ pub fn evaluate_windows_acl(info: &Value, target: &str, require_non_elevated: bo
     let b = normalized.as_bytes();
     let is_drive_root = b.len() == 2 && b[0].is_ascii_lowercase() && b[1] == b':';
     let is_program_data =
-        b.len() == 12 && b[0].is_ascii_lowercase() && &normalized[1..] == ":\\programdata";
+        b.first().is_some_and(u8::is_ascii_lowercase) && &normalized[1..] == ":\\programdata";
     let permit_creation = (is_drive_root || is_program_data)
         && field(info, "directory").as_bool() == Some(true)
         && field(info, "nonempty").as_bool() == Some(true);
