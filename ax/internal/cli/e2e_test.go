@@ -1616,7 +1616,7 @@ func TestMarketplaceBuildWritesTheClaudeManifestFromTheList(t *testing.T) {
 	sources := filepath.Join(dir, "marketplace", "plugins.json")
 	code, report := runJSON(t, "marketplace", "build", "--sources", sources, "--out", dir)
 	wantExit(t, code, 0, report)
-	expectAt(t, report, ".claude-plugin/marketplace.json", "written", 0)
+	expectAt(t, report, filepath.Join(dir, ".claude-plugin", "marketplace.json"), "written", 0)
 	claude := readJSON(t, filepath.Join(dir, ".claude-plugin", "marketplace.json"))
 	expectAt(t, claude, "https://github.com/Orthic-Labs/legion.git", "plugins", 1, "source", "url")
 	expectAt(t, claude, strings.Repeat("a", 40), "plugins", 1, "source", "sha")
@@ -1770,7 +1770,10 @@ func TestMarketplaceValidateCountsAKnownIssueAsWaivedNotClean(t *testing.T) {
 		t.Fatalf("the waiver does not count the errors\n%s", dump(report))
 	}
 	wantRule(t, at(report, "plugins", 0, "findings"), "skill-description-length", "error", "")
-	wantRule(t, at(report, "findings"), "marketplace-waived", "warning", "pulse/claude")
+	wantRule(t, at(report, "findings"), "marketplace-waived", "warning", "the pulse chat owns this description")
+	if claim := fmt.Sprint(ruleFinding(at(report, "findings"), "marketplace-waived")["claim"]); !strings.HasPrefix(claim, "pulse/claude: ") {
+		t.Fatalf("the waiver does not name the plugin and host: %s", claim)
+	}
 	other := t.TempDir()
 	pulseCheckout(t, other, "other", "0.1.0", "A chat tool.")
 	code, report = runJSON(t, "marketplace", "validate", "--sources", sources, "--workspace", other, "--no-drift")
