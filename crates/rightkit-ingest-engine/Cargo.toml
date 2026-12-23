@@ -60,6 +60,11 @@ rightkit-onnx = { version = "0.3.2", default-features = false, features = ["sess
 # The engine tests' temporary data folders.
 tempfile = "3"
 
+# The program is also the engine it starts, so it has its own `main`.
+[[test]]
+name = "engine_protocol"
+harness = false
+
 [package.metadata.rightkit]
 continuous = true
 continuous_reason = "the engine process runs while its app is open: a queue worker, a stdin reader and an event drainer that block on their channels, a sync worker when the user turned sync on, and a browser that is dropped when idle."

@@ -12,11 +12,14 @@ pub fn license_dir() -> std::path::PathBuf {
     crate::app_data_root().join("license")
 }
 
-/// The app's credential store: the licence record and the device id live in this namespace.
+/// The app's credential store: the licence record and the device id live in this namespace. In an
+/// isolated process every operation on it fails and the OS store is not touched.
 pub fn credential_store() -> Result<rightkit_credentials::Store, String> {
     let namespace = rightkit_credentials::Namespace::new(host().licence.credential_service)
         .map_err(|error| error.to_string())?;
+    let isolated = crate::paths::isolated_root().is_some();
     Ok(rightkit_credentials::Store::open(
-        rightkit_credentials::Config::new(namespace),
+        rightkit_credentials::Config::new(namespace)
+            .guard_when(isolated, rightkit_credentials::GuardMode::Deny),
     ))
 }

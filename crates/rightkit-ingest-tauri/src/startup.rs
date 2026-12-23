@@ -64,14 +64,12 @@ fn crash_config(app_data_root: &std::path::Path) -> rightkit_crash::CrashConfig 
     .process_kind(rightkit_crash::ProcessKind::Window)
 }
 
-/// The app invoke handler: the RightKit shell commands plus the app's own. Platform-only commands
-/// come in as `$extra` from the caller, so each platform compiles only the commands it has.
+/// The app invoke handler: the RightKit shell commands plus the app's own.
 type InvokeHandler = Box<dyn Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Send + Sync>;
 
 macro_rules! ingest_handler {
-    ($($extra:path),* $(,)?) => {
+    () => {
         rightkit_tauri_shell::handler![
-            $($extra,)*
             commands::commands_jobs::add_jobs,
             commands::commands_jobs::add_pasted_image,
             commands::cancel_job,
@@ -116,15 +114,11 @@ macro_rules! ingest_handler {
             commands::commands_auth::auth_status,
             commands::commands_auth::clear_auth,
             commands::commands_auth::test_auth,
-            // The licence commands (`rightkit_license_*`) are the shell's: `handler!` lists them.
+            // The licence and Pro bridge commands (`rightkit_license_*`, `pro_bridge_*`) are the
+            // shell's: `handler!` lists them.
             crate::legal_host::legal_receipt_hand_over,
             crate::license::update_native_check,
             crate::license::update_native_install,
-            // WS-9: Pro continuity across Apple devices (iCloud Keychain
-            // bridge token) — macOS only; Windows keeps the key flow.
-            // The Keychain-credential channel and the backend Pro-resolution
-            // channel are separate state machines with separate setters; the
-            // Settings control drives both.
             crate::diagnostics::rightkit_logs_write,
             crate::diagnostics::rightkit_logs_collect,
             crate::diagnostics::rightkit_logs_clear,
@@ -146,6 +140,7 @@ pub fn start(
         eprintln!("{error}");
         std::process::exit(2);
     }
+    rightkit_ingest_protocol::use_real_user_folders();
     // RightKit decides release vs test mode and refuses partial test setups before any store opens.
     rightkit_roots::mode::init_or_exit(&shell_config::config().app_id);
     rightkit_onnx::clear_inherited_runtime_for_release();
@@ -174,15 +169,7 @@ pub fn start(
     let hidden = extension.hidden();
     let builder = extension.attach(tauri::Builder::default().plugin(webview_idle_plugin(hidden)));
 
-    #[cfg(target_os = "macos")]
-    let invoke_handler: InvokeHandler = Box::new(ingest_handler![
-        crate::pro_bridge::pro_bridge_status,
-        crate::pro_bridge::pro_bridge_set_keychain_sync_enabled,
-        crate::pro_bridge::pro_bridge_set_pro_resolution_enabled,
-        crate::pro_bridge::pro_bridge_suppress_consumption,
-    ]);
-    #[cfg(not(target_os = "macos"))]
-    let invoke_handler: InvokeHandler = Box::new(ingest_handler![]);
+    let invoke_handler: InvokeHandler = Box::new(ingest_handler!());
     let built = builder
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
@@ -351,7 +338,7 @@ fn start_sidecar_queue(
     // Apple-device bridge when Pro + opted in, or consume an existing bridge
     // when Free. macOS only; every failure is logged and swallowed.
     #[cfg(target_os = "macos")]
-    crate::pro_bridge::start();
+    crate::license::start_pro_bridge();
     spawn_engine_lifecycle_forwarder(app, supervisor.clone())?;
     Ok(queue::Queue::from_sidecar(supervisor))
 }
