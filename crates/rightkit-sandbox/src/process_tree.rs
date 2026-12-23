@@ -5,7 +5,10 @@ use std::io;
 use std::time::Duration;
 
 #[cfg(unix)]
-use std::time::Instant;
+use std::{num::NonZeroU32, time::Instant};
+
+#[cfg(unix)]
+use rightkit_child_process::{AdoptedIdentity, AdoptedSignal, IdentityCheck};
 
 /// Hard bound on tree size we will enumerate or signal.
 pub const MAX_TREE_NODES: usize = 4096;
@@ -133,10 +136,6 @@ mod imp {
             && !is_zombie(pid)
     }
 
-    pub fn signal(pid: u32, sig: i32) {
-        unsafe { libc::kill(pid as libc::pid_t, sig) };
-    }
-
     pub fn signal_group_if_leader(root: u32, sig: i32) {
         let pg = unsafe { libc::getpgid(root as libc::pid_t) };
         if pg == root as libc::pid_t {
@@ -179,43 +178,74 @@ pub struct TreeKillReport {
     pub survivors: Vec<u32>,
 }
 
+#[cfg(unix)]
+fn bounded_descendants(leader: &AdoptedIdentity) -> io::Result<Vec<AdoptedIdentity>> {
+    let found = leader.descendants()?;
+    if found.len() > MAX_TREE_NODES {
+        return Err(io::Error::other("process tree exceeds MAX_TREE_NODES"));
+    }
+    Ok(found)
+}
+
+/// A process whose state cannot be read counts as running, so it is reported and not forgotten.
+#[cfg(unix)]
+fn is_running(process: &AdoptedIdentity) -> bool {
+    process.is_running().unwrap_or(true)
+}
+
 /// Terminate every descendant of `root` (and its process group if `root` leads
 /// one): SIGTERM, wait up to `grace`, then SIGKILL. `root` itself is signalled
 /// too but is the caller's to reap, so it is not reported as a survivor.
 pub fn kill_tree(root: u32, grace: Duration) -> io::Result<TreeKillReport> {
     #[cfg(unix)]
     {
-        let kids = imp::descendants(root)?;
+        // Every process is remembered with its start time, so a number that was given to another
+        // process during the waits is never signalled.
+        let mut report = TreeKillReport {
+            signalled: Vec::new(),
+            survivors: Vec::new(),
+        };
+        let Some(leader) = NonZeroU32::new(root)
+            .map(AdoptedIdentity::capture)
+            .transpose()?
+            .flatten()
+        else {
+            return Ok(report);
+        };
+        let mut all = bounded_descendants(&leader)?;
         imp::signal_group_if_leader(root, libc::SIGTERM);
-        for &p in kids.iter().chain(std::iter::once(&root)) {
-            imp::signal(p, libc::SIGTERM);
+        for process in all.iter().chain(std::iter::once(&leader)) {
+            let _ = process.signal(AdoptedSignal::Graceful);
         }
         let start = Instant::now();
-        while start.elapsed() < grace && kids.iter().any(|&p| imp::is_alive(p)) {
+        while start.elapsed() < grace && all.iter().any(is_running) {
             std::thread::sleep(Duration::from_millis(20));
         }
         // Re-enumerate: children forked during the grace window must not escape.
-        let mut all = kids.clone();
-        if let Ok(more) = imp::descendants(root) {
-            for p in more {
-                if !all.contains(&p) {
-                    all.push(p);
+        if let Ok(more) = bounded_descendants(&leader) {
+            for process in more {
+                if !all.contains(&process) {
+                    all.push(process);
                 }
             }
         }
-        imp::signal_group_if_leader(root, libc::SIGKILL);
-        for &p in all.iter().chain(std::iter::once(&root)) {
-            imp::signal(p, libc::SIGKILL);
+        if matches!(leader.verify(), Ok(IdentityCheck::Same)) {
+            imp::signal_group_if_leader(root, libc::SIGKILL);
+        }
+        for process in all.iter().chain(std::iter::once(&leader)) {
+            let _ = process.signal(AdoptedSignal::Force);
         }
         let settle = Instant::now();
-        while settle.elapsed() < Duration::from_secs(2) && all.iter().any(|&p| imp::is_alive(p)) {
+        while settle.elapsed() < Duration::from_secs(2) && all.iter().any(is_running) {
             std::thread::sleep(Duration::from_millis(20));
         }
-        let survivors = all.iter().copied().filter(|&p| imp::is_alive(p)).collect();
-        Ok(TreeKillReport {
-            signalled: all,
-            survivors,
-        })
+        report.survivors = all
+            .iter()
+            .filter(|p| is_running(p))
+            .map(AdoptedIdentity::pid)
+            .collect();
+        report.signalled = all.iter().map(AdoptedIdentity::pid).collect();
+        Ok(report)
     }
     #[cfg(not(unix))]
     {

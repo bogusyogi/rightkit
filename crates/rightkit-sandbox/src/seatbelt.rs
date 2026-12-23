@@ -7,7 +7,7 @@
 //! children use the `sandbox-exec -p` wrapper because `portable-pty` exposes
 //! no `pre_exec`.
 
-use crate::deny_read::{glob_to_deny_regex, plan_deny_read_paths};
+use crate::deny_read::{glob_to_deny_regex, glob_to_regex, plan_deny_read_paths};
 use crate::{ConfinementMode, DenyReadEntry, NetworkPolicy, SandboxPolicy, UnixSocketPolicy};
 use std::collections::HashSet;
 use std::ffi::{CString, OsString};
@@ -499,7 +499,8 @@ fn resolve_glob_prefix(pattern: &str) -> String {
 /// `deny_read` rules: for every path both its configured spelling and its resolved one (and the
 /// canonical target when it exists), for every glob a regex over the resolved prefix. Emitted
 /// after all allows, so they win (the last matching rule decides in SBPL). Both read and write
-/// are denied so a protected location cannot be overwritten either.
+/// are denied so a protected location cannot be overwritten either. The folders above it cannot be
+/// renamed or removed: the rules name paths, so a secret in a moved folder would be readable.
 fn deny_read_rules(entries: &[DenyReadEntry]) -> std::io::Result<String> {
     let mut out = String::new();
     let mut seen_paths: HashSet<PathBuf> = HashSet::new();
@@ -511,9 +512,11 @@ fn deny_read_rules(entries: &[DenyReadEntry]) -> std::io::Result<String> {
             DenyReadEntry::Glob(_) => None,
         })
         .collect();
+    let mut seen_parents: HashSet<PathBuf> = HashSet::new();
     for planned in plan_deny_read_paths(&paths)? {
         for candidate in [planned.clone(), resolve_for_profile(&planned)] {
             if seen_paths.insert(candidate.clone()) {
+                pin_folders(candidate.parent(), &mut seen_parents, &mut out);
                 out.push_str(&format!(
                     "(deny file-read* file-write* (subpath {}))\n",
                     quote(&candidate)
@@ -530,11 +533,45 @@ fn deny_read_rules(entries: &[DenyReadEntry]) -> std::io::Result<String> {
                     out.push_str(&format!(
                         "(deny file-read* file-write* (regex #\"{regex}\"))\n"
                     ));
+                    pin_glob_folders(spelling, &mut seen_parents, &mut out);
                 }
             }
         }
     }
     Ok(out)
+}
+
+/// Denies renaming or removing `folder` and every folder above it. Writing in them stays allowed.
+fn pin_folders(folder: Option<&Path>, seen: &mut HashSet<PathBuf>, out: &mut String) {
+    for folder in folder.into_iter().flat_map(Path::ancestors) {
+        if folder.parent().is_some() && seen.insert(folder.to_path_buf()) {
+            out.push_str(&format!(
+                "(deny file-write-unlink (literal {}))\n",
+                quote(folder)
+            ));
+        }
+    }
+}
+
+/// [`pin_folders`] for a glob: its literal folders, then the folders each wildcard segment
+/// matches. It stops at `**`: that matches at any depth, so a move below it stays denied, and
+/// pinning would forbid renaming every folder.
+fn pin_glob_folders(pattern: &str, seen: &mut HashSet<PathBuf>, out: &mut String) {
+    let Some(first_wildcard) = pattern.find(['*', '?']) else {
+        return pin_folders(Path::new(pattern).parent(), seen, out);
+    };
+    let literal = pattern[..first_wildcard].rfind('/').unwrap_or(0);
+    pin_folders(Some(Path::new(&pattern[..literal])), seen, out);
+    for (at, _) in pattern[literal + 1..].match_indices('/') {
+        let folder = &pattern[..literal + 1 + at];
+        if folder.contains("**") {
+            break;
+        }
+        out.push_str(&format!(
+            "(deny file-write-unlink (require-all (vnode-type DIRECTORY) (regex #\"{}\")))\n",
+            glob_to_regex(folder)
+        ));
+    }
 }
 
 /// Build the SBPL profile for `policy`, or say why it cannot be built (a `deny_read` entry that

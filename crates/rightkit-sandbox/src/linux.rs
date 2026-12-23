@@ -276,7 +276,8 @@ fn add_root(
     let Ok(root) = std::fs::canonicalize(path) else {
         return Ok(()); // a missing path grants nothing
     };
-    if withheld.contains(&root) {
+    // At or below a withheld path the deny wins, as on macOS.
+    if withheld.iter().any(|w| root.starts_with(w)) {
         return Ok(());
     }
     *budget += 1;
@@ -398,8 +399,9 @@ fn build_ruleset(policy: &SandboxPolicy) -> io::Result<Option<std::fs::File>> {
     }
     let raw = ruleset.as_raw_fd();
     let withheld = withheld_paths(policy)?;
+    let mut budget = 0usize;
     for p in system_roots_for(policy) {
-        add_rule(raw, &p, EXEC, abi)?;
+        add_root(raw, &p, EXEC, abi, &withheld, &mut budget)?;
     }
     let mut budget = 0usize;
     for p in &policy.read_paths {

@@ -3,6 +3,9 @@
 ## 0.7.1
 
 - **Fixed (feature `execution`): a process that a command leaves running in its process group is stopped when the command exits.** `LocalEffectPerformer` saw the exit first and then signalled nothing, so the leftover kept running and the caller got `Internal` for a command that had succeeded. The result now carries the command's own status with `cleanup_attempted`.
+- **Fixed (macOS): a secret under `deny_read` could be read after moving a folder above it.** The rules name paths, so renaming a parent took the secret out of the rule. Those folders can no longer be renamed or removed by the child; files beside the secret still can. For a glob this covers its literal folders and those that `*` and `?` match, up to `**`. What remains: a folder below `**` moved to a writable root outside the glob.
+- **Fixed (Linux): `deny_read` wins over a root granted inside it, and holds in the system roots.** Both got a full grant before.
+- **Fixed: `process_tree::kill_tree` checks who a process is before each signal.** It remembered numbers across its waits, so a number given to another process in between could be signalled.
 
 ## 0.7.0
 

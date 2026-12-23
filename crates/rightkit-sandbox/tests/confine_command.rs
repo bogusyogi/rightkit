@@ -234,6 +234,54 @@ mod macos {
         let _ = fs::remove_dir_all(&root);
     }
 
+    /// The rules name paths, so a secret in a folder that was moved would be readable.
+    #[test]
+    fn a_denied_secret_cannot_be_reached_by_moving_a_folder_above_it() {
+        for mode in [ConfinementMode::Strict, ConfinementMode::WriteOnly] {
+            for by_glob in [false, true] {
+                let root = scratch("deny-move");
+                fs::create_dir_all(root.join("a/b")).unwrap();
+                fs::write(root.join("a/b/key"), "TOP-SECRET").unwrap();
+                fs::write(root.join("a/free"), "PUBLIC").unwrap();
+                let policy = SandboxPolicy::new()
+                    .mode(mode)
+                    .allow_write(&root)
+                    .network(NetworkPolicy::Allow);
+                let policy = if by_glob {
+                    policy.deny_read_glob(format!("{}/*/b/key", root.display()))
+                } else {
+                    policy.deny_read(root.join("a/b/key"))
+                };
+                let script = "/bin/mv a/b moved; /bin/cat moved/key > leak1; \
+                              /bin/mv a up; /bin/cat up/b/key > leak2; \
+                              /bin/mv a/free free";
+                let child = sandbox()
+                    .spawn(
+                        &policy,
+                        SandboxCommand::new("/bin/sh")
+                            .arg("-c")
+                            .arg(script)
+                            .cwd(&root),
+                    )
+                    .unwrap();
+                let _ = child.wait_with_output(T).unwrap();
+                for leak in ["leak1", "leak2"] {
+                    let text = fs::read_to_string(root.join(leak)).unwrap_or_default();
+                    assert!(
+                        !text.contains("TOP-SECRET"),
+                        "{mode:?}, glob {by_glob}: {leak} holds the secret"
+                    );
+                }
+                assert_eq!(
+                    fs::read_to_string(root.join("free")).unwrap(),
+                    "PUBLIC",
+                    "{mode:?}, glob {by_glob}: a file beside it can still be moved"
+                );
+                let _ = fs::remove_dir_all(&root);
+            }
+        }
+    }
+
     #[test]
     fn exec_any_runs_a_script_from_an_unlisted_directory_and_the_default_does_not() {
         use std::os::unix::fs::PermissionsExt;
