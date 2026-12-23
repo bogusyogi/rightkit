@@ -167,6 +167,10 @@
       "types": "./dist/components/settings/tabs/models/smokeCandidate.d.ts",
       "import": "./dist/components/settings/tabs/models/smokeCandidate.js"
     },
+    "./hooks/useDriverControls": {
+      "types": "./dist/hooks/useDriverControls.d.ts",
+      "import": "./dist/hooks/useDriverControls.js"
+    },
     "./package.json": "./package.json"
   },
   "files": [
