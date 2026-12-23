@@ -257,10 +257,6 @@ fn empty_keyset_is_a_typed_error_not_a_panic() {
         compiled.page("SELECT id, ts FROM msgs", &empty, Some(&cur), 2),
         Err(CursorError::EmptyKeyset)
     ));
-    assert_eq!(
-        CursorError::EmptyKeyset.to_string(),
-        "keyset has no sort columns"
-    );
 }
 
 #[test]

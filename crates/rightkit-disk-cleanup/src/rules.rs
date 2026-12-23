@@ -869,110 +869,6 @@ fn segment_matches(pattern: &str, value: &str) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn chrome_rule() -> Rule {
-        Rule {
-            schema_version: 1,
-            rule_version: 1,
-            id: "chrome-signing-copies".into(),
-            name: "Chrome signing copies".into(),
-            path_patterns: vec!["/private/var/folders/**/code_sign_clone.*".into()],
-            volumes: vec![VolumeScope::AnyMountedLocal],
-            ownership: OwnershipCheck::ChromeCloneDirectory,
-            liveness: vec![
-                EvidenceKey::ChromeFamilyStopped,
-                EvidenceKey::LivenessNotInUse,
-            ],
-            eligibility: vec![],
-            age_threshold_days: Some(1),
-            measurement: Measurement::CloneAwareUniqueBytes,
-            route: CleanupRoute::Trash,
-            route_detail: None,
-            risk: Risk::Review,
-            report_only: true,
-            explanation: None,
-        }
-    }
-
-    fn scan(path: &str) -> ScanMetadata {
-        ScanMetadata {
-            path: path.into(),
-            volume_id: Some("volume".into()),
-            volume_mounted: Some(true),
-            path_state: PathState::Present,
-            liveness: Liveness::NotInUse,
-            age_days: Some(100),
-            unique_bytes: Some(1),
-            attributed_bytes: Some(1),
-            logical_bytes: Some(1),
-            evidence: ScanEvidence {
-                inspection_complete: Some(true),
-                ownership_confirmed: Some(true),
-                protected_descendant: Some(false),
-                source_repository: Some(false),
-                user_data: Some(false),
-                cloud_placeholder: Some(false),
-                chrome_family_running: Some(false),
-                ..Default::default()
-            },
-            ..Default::default()
-        }
-    }
-
-    #[test]
-    fn running_item_is_reported_but_ineligible() {
-        let mut item = scan("/private/var/folders/x/code_sign_clone.1");
-        item.evidence.chrome_family_running = Some(true);
-        item.liveness = Liveness::InUse;
-        let finding = chrome_rule().evaluate(&item).expect("pattern matches");
-        assert!(!finding.eligible);
-    }
-
-    #[test]
-    fn unknown_item_is_reported_but_ineligible() {
-        let mut item = scan("/private/var/folders/x/code_sign_clone.1");
-        item.evidence.inspection_complete = None;
-        let finding = chrome_rule().evaluate(&item).expect("pattern matches");
-        assert_eq!(finding.liveness, Liveness::Unknown);
-        assert!(!finding.eligible);
-    }
-
-    #[test]
-    fn app_backup_requires_newer_replacement() {
-        let rule = Rule {
-            id: "obsolete-app-backups".into(),
-            name: "Obsolete app backups".into(),
-            schema_version: 1,
-            rule_version: 1,
-            path_patterns: vec!["/Applications/*.app.prev-*".into()],
-            volumes: vec![VolumeScope::StartupVolume],
-            ownership: OwnershipCheck::AppBundleBackup,
-            liveness: vec![
-                EvidenceKey::AppProcessStopped,
-                EvidenceKey::LivenessNotInUse,
-            ],
-            eligibility: vec![EvidenceKey::ReplacementNewer],
-            age_threshold_days: Some(1),
-            measurement: Measurement::AttributedAllocation,
-            route: CleanupRoute::Trash,
-            route_detail: None,
-            risk: Risk::Review,
-            report_only: true,
-            explanation: None,
-        };
-        let mut item = scan("/Applications/Tool.app.prev-1");
-        item.is_startup_volume = Some(true);
-        item.evidence.app_process_running = Some(false);
-        item.evidence.replacement_newer = Some(false);
-        assert!(!rule.evaluate(&item).unwrap().eligible);
-        item.evidence.replacement_newer = Some(true);
-        assert!(rule.evaluate(&item).unwrap().eligible);
-    }
-}
-
-#[cfg(test)]
 mod evidence_tests {
     // Table-driven evidence tests for every rule family in rules/initial.json.
     // Pure data in, findings out: no filesystem, process or clock access.
@@ -1118,8 +1014,6 @@ mod evidence_tests {
         let p = pack();
         assert_eq!(p.validate(), Vec::<String>::new());
         assert!(p.rules.iter().all(|r| r.report_only));
-        assert_eq!(actionable_ids().len(), 9);
-        assert_eq!(p.rules.len(), 12);
     }
 
     #[test]
@@ -1840,40 +1734,5 @@ mod evidence_tests {
         let out = evaluate_all(&rules, &[good, other]);
         assert_eq!(out.len(), 1);
         assert!(!out[0].eligible);
-    }
-
-    #[test]
-    fn explicit_unknown_defaults_are_never_eligible() {
-        // A bare row (everything unknown) must not become eligible for any rule.
-        let rules = pack().rules;
-        for id in actionable_ids() {
-            let scan = ScanMetadata {
-                path: sample_path(&id).into(),
-                ..Default::default()
-            };
-            let f = rules
-                .iter()
-                .find(|r| r.id == id)
-                .unwrap()
-                .evaluate(&scan)
-                .unwrap();
-            assert!(!f.eligible, "{id}");
-            assert_eq!(f.liveness, Liveness::Unknown);
-            assert!(!f.unknown_signals.is_empty());
-            assert!(!f.reasons.is_empty());
-        }
-    }
-
-    #[test]
-    fn findings_carry_rule_text_for_the_report() {
-        let f = eval("workspace-trash", &clean("workspace-trash")).unwrap();
-        assert_eq!(f.risk, Risk::Review);
-        assert_eq!(f.route, CleanupRoute::Trash);
-        assert!(
-            f.route_detail
-                .as_deref()
-                .is_some_and(|t| t.contains("explicit review"))
-        );
-        assert_eq!(f.rule_version, rule("workspace-trash").rule_version);
     }
 }

@@ -404,21 +404,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn button_frame_maps_an_appkit_frame() {
-        let f = ButtonFrame::new((7.0, 6.5), (14.0, 16.0), true);
-        assert_eq!(
-            f,
-            ButtonFrame {
-                x: 7.0,
-                y: 6.5,
-                width: 14.0,
-                height: 16.0,
-                hidden: true,
-            }
-        );
-    }
-
-    #[test]
     fn button_frames_json_keeps_the_viewright_shape_and_order() {
         let frames = ButtonFrames {
             close: ButtonFrame::new((7.0, 6.0), (14.0, 16.0), false),

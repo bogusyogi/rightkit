@@ -270,3 +270,47 @@ struct ManagedGitOutput {
 // OUTSIDE the workspace root by design (sibling directories for parallel
 // branches — this very audit lane runs from one), so rejecting out-of-root
 // paths would break the intended usage.
+
+#[cfg(test)]
+mod worktree_boundary_tests {
+    use super::*;
+    use rightkit_agent_policy::{PermissionMode, WorkspaceTrust};
+
+    // Both tools declare GitWrite explicitly, so classification never depends
+    // on the name-inference table falling through to Unknown.
+    #[test]
+    fn worktree_tools_declare_gitwrite_capability_class() {
+        assert_eq!(
+            EnterWorktreeTool.capability_class(),
+            Some(CapabilityClass::GitWrite)
+        );
+        assert_eq!(
+            ExitWorktreeTool.capability_class(),
+            Some(CapabilityClass::GitWrite)
+        );
+    }
+
+    // GitWrite is treated as a file write, so in AutoSafe mode a worktree
+    // operation goes through the same gate as a file write (deny-glob backstop
+    // applies) instead of being invisible to policy via Unknown.
+    #[test]
+    fn autosafe_mode_gates_worktree_gitwrite_like_a_file_write() {
+        let engine = rightkit_agent_policy::PermissionEngine::new();
+        let cls = EnterWorktreeTool.capability_class().unwrap();
+        assert!(rightkit_agent_policy::is_file_write(cls));
+
+        let verdict = engine.evaluate(
+            cls,
+            PermissionMode::AutoSafe,
+            WorkspaceTrust::Trusted,
+            Some("../../outside-the-workspace"),
+            false,
+        );
+        // Worktrees outside the root are the intended use case, so this
+        // specific path is still Allow.
+        assert_eq!(
+            verdict.decision,
+            rightkit_agent_policy::PermissionDecision::Allow
+        );
+    }
+}

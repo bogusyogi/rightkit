@@ -361,23 +361,6 @@ mod tests {
     }
 
     #[test]
-    fn host_windows_names_are_the_expected_list_in_declaration_order() {
-        assert_eq!(
-            ModuleSet::host_windows().names(),
-            vec![
-                "js_hardening",
-                "navigation_policy",
-                "reveal_on_reopen",
-                "broker",
-                "stream",
-                "recovery",
-                "frameless",
-                "clipboard",
-            ]
-        );
-    }
-
-    #[test]
     fn with_navigation_policy_after_lifecycle_only_re_enables_it() {
         let set = ModuleSet::lifecycle_only().with(Module::NavigationPolicy);
         assert!(set.contains(Module::NavigationPolicy));

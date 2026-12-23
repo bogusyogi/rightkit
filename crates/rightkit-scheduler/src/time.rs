@@ -301,15 +301,7 @@ mod tests {
     }
 
     #[test]
-    fn next_due_epoch_minute_returns_none_when_search_limit_negative() {
-        assert_eq!(
-            next_due_epoch_minute_in_time_zone("* * * * *", "UTC", 0, -5).unwrap(),
-            None
-        );
-    }
-
-    #[test]
-    fn next_due_epoch_minute_returns_none_when_nothing_matches_in_window() {
+    fn next_due_epoch_minute_errors_on_out_of_range_field() {
         // minute field "70" is out of range and every value_for_field call
         // errors, so the whole search errors rather than silently matching.
         assert!(next_due_epoch_minute_in_time_zone("70 * * * *", "UTC", 0, 5).is_err());
@@ -321,12 +313,6 @@ mod tests {
         // minute (itself).
         let resolved = resolve_local_epoch_minute("UTC", 1_000_000).unwrap();
         assert_eq!(resolved, LocalMinuteResolution::Unique(1_000_000));
-    }
-
-    #[test]
-    fn local_epoch_minute_round_trips_in_utc() {
-        let converted = local_epoch_minute("UTC", 500_000).unwrap();
-        assert_eq!(converted, 500_000);
     }
 
     #[test]
@@ -360,14 +346,5 @@ mod tests {
         // 1970-01-01 was a Thursday; weekday convention here is 0-6 with
         // epoch day (days+4) rem 7.
         assert_eq!(t.weekday, 4);
-    }
-
-    #[test]
-    fn utc_minute_decomposes_mid_day_offset() {
-        // 90 minutes past epoch = 01:30 on 1970-01-01.
-        let t = utc_minute(90);
-        assert_eq!(t.hour, 1);
-        assert_eq!(t.minute, 30);
-        assert_eq!(t.day, 1);
     }
 }

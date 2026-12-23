@@ -113,15 +113,18 @@ fn fetch_rows(
     Ok(rows)
 }
 
+/// The fixture and the query a scan runs against.
+struct Scan<'a> {
+    conn: &'a Connection,
+    filters: &'a Compiled,
+    ks: &'a Keyset,
+    matcher: &'a TextMatcher,
+    dir: &'a Path,
+}
+
 /// One bounded scan page: the title is checked first, the body only when undecided.
-// The eight inputs are the fixture, the query, and the page position; a struct would only rename them.
-#[allow(clippy::too_many_arguments)]
 fn run_scan(
-    conn: &Connection,
-    filters: &Compiled,
-    ks: &Keyset,
-    matcher: &TextMatcher,
-    dir: &Path,
+    scan: &Scan,
     after: Option<Cursor>,
     limit: usize,
     budget: ScanBudget,
@@ -130,39 +133,24 @@ fn run_scan(
         after,
         limit,
         budget,
-        |cursor, n| fetch_rows(conn, filters, ks, cursor, n),
+        |cursor, n| fetch_rows(scan.conn, scan.filters, scan.ks, cursor, n),
         key,
-        |e| matcher.matches_with(&[e.title.as_str()], || vec![body(dir, e)]),
+        |e| {
+            scan.matcher
+                .matches_with(&[e.title.as_str()], || vec![body(scan.dir, e)])
+        },
     )
 }
 
 /// Drain every page, following cursors until one is absent.
-fn all_pages(
-    conn: &Connection,
-    filters: &Compiled,
-    ks: &Keyset,
-    matcher: &TextMatcher,
-    dir: &Path,
-    limit: usize,
-    budget: ScanBudget,
-) -> Vec<Entry> {
+fn all_pages(scan: &Scan, limit: usize, budget: ScanBudget) -> Vec<Entry> {
     let mut out = Vec::new();
     let mut cursor = None;
     let mut calls = 0;
     loop {
         calls += 1;
         assert!(calls < 100, "scan did not terminate");
-        let page = run_scan(
-            conn,
-            filters,
-            ks,
-            matcher,
-            dir,
-            cursor.take(),
-            limit,
-            budget,
-        )
-        .expect("scan page");
+        let page = run_scan(scan, cursor.take(), limit, budget).expect("scan page");
         assert!(page.hits.len() <= limit);
         out.extend(page.hits);
         match page.next {
@@ -185,17 +173,14 @@ fn pages_concatenate_to_full_hit_set_and_body_hit_has_snippet() {
     let filters = schema.compile(&q.filters_only()).unwrap();
     let ks = newest_first();
 
-    let full = run_scan(
-        &conn,
-        &filters,
-        &ks,
-        &matcher,
-        dir.path(),
-        None,
-        1000,
-        ScanBudget::new(1000, 1000),
-    )
-    .unwrap();
+    let scan = Scan {
+        conn: &conn,
+        filters: &filters,
+        ks: &ks,
+        matcher: &matcher,
+        dir: dir.path(),
+    };
+    let full = run_scan(&scan, None, 1000, ScanBudget::new(1000, 1000)).unwrap();
     assert!(full.next.is_none(), "source exhausted in one page");
     let full_ids: Vec<i64> = full.hits.iter().map(|e| e.id).collect();
     // Row 3 is a chat, row 4 has "budget" in its title, row 9 has no body but its title
@@ -203,15 +188,7 @@ fn pages_concatenate_to_full_hit_set_and_body_hit_has_snippet() {
     assert_eq!(full_ids, vec![2, 6, 8, 11, 10]);
 
     // Budget of 3 rows per call and pages of 2 force several resumptions.
-    let paged = all_pages(
-        &conn,
-        &filters,
-        &ks,
-        &matcher,
-        dir.path(),
-        2,
-        ScanBudget::new(3, 2),
-    );
+    let paged = all_pages(&scan, 2, ScanBudget::new(3, 2));
     let paged_ids: Vec<i64> = paged.iter().map(|e| e.id).collect();
     assert_eq!(
         paged_ids, full_ids,

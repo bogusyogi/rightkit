@@ -156,12 +156,4 @@ mod tests {
         assert!(m.as_bytes().len() <= MAX_MESSAGE_BYTES);
         assert!(m.to_str().is_ok());
     }
-
-    #[test]
-    fn the_flag_round_trips() {
-        set_debug_logging(true);
-        assert!(debug_logging_enabled());
-        set_debug_logging(false);
-        assert!(!debug_logging_enabled());
-    }
 }

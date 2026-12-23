@@ -210,3 +210,62 @@ fn save_workspace_config(
     std::fs::write(&path, text)
         .map_err(|e| format!("Failed to write config '{}': {e}", path.display()))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rightkit_agent_policy::PermissionMode;
+    use rightkit_agent_policy::WorkspaceTrust;
+
+    #[tokio::test]
+    async fn test_invalid_key_format() {
+        let tool = ConfigTool::new();
+        let temp_dir = tempfile::tempdir().unwrap();
+        let ctx = ToolContext::new(
+            "test",
+            temp_dir.path(),
+            PermissionMode::Plan,
+            WorkspaceTrust::Trusted,
+        );
+
+        let result = tool
+            .execute(
+                json!({"operation": "set", "key": "invalid-key!", "value": "value"}),
+                &ctx,
+            )
+            .await;
+
+        assert!(result.is_error);
+    }
+
+    #[tokio::test]
+    async fn test_config_persists_in_workspace_between_tool_instances() {
+        let temp_dir = tempfile::tempdir().unwrap();
+        let ctx = ToolContext::new(
+            "test",
+            temp_dir.path(),
+            PermissionMode::Plan,
+            WorkspaceTrust::Trusted,
+        );
+
+        let first = ConfigTool::new();
+        let set_result = first
+            .execute(
+                json!({"operation": "set", "key": "agent.review.depth", "value": "deep"}),
+                &ctx,
+            )
+            .await;
+        assert!(!set_result.is_error);
+
+        let second = ConfigTool::new();
+        let get_result = second
+            .execute(
+                json!({"operation": "get", "key": "agent.review.depth"}),
+                &ctx,
+            )
+            .await;
+
+        assert!(!get_result.is_error);
+        assert!(get_result.content.contains("deep"));
+    }
+}

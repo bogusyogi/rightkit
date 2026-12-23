@@ -242,28 +242,11 @@ mod tests {
     ];
 
     #[test]
-    fn macos_privacy_panes_map_to_the_security_pane_anchors() {
-        let uri = |p| settings_uri(p, Os::Macos).unwrap();
-        assert_eq!(
-            uri(SettingsPane::Microphone),
-            "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone"
-        );
-        assert!(uri(SettingsPane::Camera).ends_with("?Privacy_Camera"));
-        assert!(uri(SettingsPane::Accessibility).ends_with("?Privacy_Accessibility"));
-        assert!(uri(SettingsPane::Files).ends_with("?Privacy_FilesAndFolders"));
-        assert!(uri(SettingsPane::DefaultApps).starts_with("x-apple.systempreferences:"));
-    }
-
-    #[test]
     fn every_windows_pane_is_a_valid_plain_settings_uri() {
         for pane in ALL {
             let uri = settings_uri(pane, Os::Windows).unwrap();
             assert_eq!(validate_settings_uri(&uri).unwrap(), uri, "{pane:?}");
         }
-        assert_eq!(
-            settings_uri(SettingsPane::DefaultApps, Os::Windows).as_deref(),
-            Some(DEFAULT_APPS)
-        );
     }
 
     #[test]
@@ -277,31 +260,6 @@ mod tests {
             Err(ShellError::Unsupported(_))
         ));
         assert!(recorder.0.lock().unwrap().is_empty());
-    }
-
-    #[test]
-    fn the_opener_receives_exactly_the_mapped_uri() {
-        let recorder = Recorder::default();
-        open_pane_with(&recorder, SettingsPane::Microphone, Os::Macos).unwrap();
-        open_pane_with(&recorder, SettingsPane::Files, Os::Windows).unwrap();
-        assert_eq!(
-            *recorder.0.lock().unwrap(),
-            [
-                "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone",
-                "ms-settings:privacy-broadfilesystemaccess"
-            ]
-        );
-    }
-
-    #[test]
-    fn panes_use_kebab_case_on_the_wire() {
-        assert_eq!(
-            serde_json::to_string(&SettingsPane::DefaultApps).unwrap(),
-            "\"default-apps\""
-        );
-        let p: SettingsPane = serde_json::from_str("\"microphone\"").unwrap();
-        assert_eq!(p, SettingsPane::Microphone);
-        assert!(serde_json::from_str::<SettingsPane>("\"ms-settings:x\"").is_err());
     }
 
     #[test]

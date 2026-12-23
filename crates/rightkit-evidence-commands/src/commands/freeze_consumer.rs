@@ -684,7 +684,7 @@ mod tests {
         .is_err());
     }
     #[test]
-    fn expired_or_over_budget_authorization_never_commits_and_preserves_journal() {
+    fn expired_authorization_never_commits_and_keeps_the_journal() {
         use std::{cell::Cell, time::Duration};
         let effect = prepared(
             serde_json::from_value(frame()).unwrap(),

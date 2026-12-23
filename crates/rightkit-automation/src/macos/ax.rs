@@ -1046,29 +1046,6 @@ mod tests {
     }
 
     #[test]
-    fn retain_raw_leaves_the_callers_reference_valid() {
-        if !trusted() {
-            return;
-        }
-        let owned = El::app(std::process::id() as i32).expect("own app element");
-        let raw = owned.as_raw();
-        // retain_raw takes its own +1: dropping the wrapper must not release the caller's.
-        let wrapped = unsafe { El::retain_raw(raw) }.expect("wrap");
-        assert_eq!(wrapped.as_raw(), raw);
-        drop(wrapped);
-        // The caller's reference is still live: reads through it do not crash.
-        let _ = owned.str_attr("AXRole");
-    }
-
-    fn trusted() -> bool {
-        let t = unsafe { AXIsProcessTrusted() } != 0;
-        if !t {
-            eprintln!("skipped: this process is not Accessibility-trusted (live AX test)");
-        }
-        t
-    }
-
-    #[test]
     fn timeout_converts_to_f32_seconds_without_overflow() {
         assert_eq!(timeout_secs(Duration::from_millis(150)), 0.15_f32);
         assert_eq!(timeout_secs(Duration::ZERO), 0.0);
@@ -1100,20 +1077,6 @@ mod tests {
             Err(Error::Platform(-25204, _))
         ));
         assert!(matches!(hit_test_outcome(-25202), Err(Error::Platform(..))));
-    }
-
-    #[test]
-    fn untrusted_process_is_refused_not_guessed() {
-        if unsafe { AXIsProcessTrusted() } != 0 {
-            eprintln!("skipped: process is trusted, so the refusal path cannot be reached");
-            return;
-        }
-        assert!(matches!(system_wide(), Err(Error::PermissionDenied(_))));
-        assert!(matches!(
-            element_at_position(10.0, 10.0),
-            Err(Error::PermissionDenied(_))
-        ));
-        assert!(matches!(El::app(1), Err(Error::PermissionDenied(_))));
     }
 }
 

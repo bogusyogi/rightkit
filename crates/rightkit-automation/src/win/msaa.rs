@@ -89,11 +89,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn client_object_id_is_objid_client() {
-        assert_eq!(OBJID_CLIENT as i32, -4);
-    }
-
-    #[test]
     fn only_success_codes_take_a_com_reference() {
         assert!(init_needs_uninit(0)); // S_OK
         assert!(init_needs_uninit(1)); // S_FALSE

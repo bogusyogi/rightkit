@@ -94,13 +94,6 @@ mod tests {
     }
 
     #[test]
-    fn rfc3339_known_instant_shape() {
-        let text = rfc3339_now();
-        assert_eq!(text.len(), 20);
-        assert!(text.ends_with('Z'));
-    }
-
-    #[test]
     fn init_command_creates_then_refuses() {
         let dir = std::env::temp_dir().join(format!("rightkit-keys-cmd-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);

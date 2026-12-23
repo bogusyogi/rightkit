@@ -237,6 +237,7 @@ pub(crate) fn measure(
 
 #[cfg(test)]
 mod tests {
+    use super::MeasureError;
     use crate::cuts::{EditingStyle, FillerPolicy, GapMs, Pace, Preset, Provenance};
     use rightkit_transcript::{
         EndSource, ModelRef, Span, Transcript, Word, LEGACY_SCHEMA as SCHEMA,
@@ -399,13 +400,10 @@ mod tests {
     #[test]
     fn empty_reference_edit_is_an_error() {
         let err = EditingStyle::measure(&synthetic(), &[], Preset::Natural).unwrap_err();
-        assert_eq!(err.to_string(), "the reference edit keeps no ranges");
+        assert_eq!(err, MeasureError::NoKeptRanges);
 
         let err =
             EditingStyle::measure(&synthetic(), &[(9_000, 9_500)], Preset::Natural).unwrap_err();
-        assert_eq!(
-            err.to_string(),
-            "the reference edit keeps no transcript words"
-        );
+        assert_eq!(err, MeasureError::NoKeptWords);
     }
 }

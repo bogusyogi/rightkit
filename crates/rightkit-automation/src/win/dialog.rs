@@ -35,11 +35,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn click_message_is_wm_user_plus_102() {
-        assert_eq!(TDM_CLICK_BUTTON, 0x0400 + 102);
-    }
-
-    #[test]
     fn null_window_is_refused_without_posting() {
         assert!(matches!(task_dialog_click(0, 1), Err(Error::NotFound(_))));
     }

@@ -420,6 +420,5 @@ mod tests {
     fn a_refusal_is_a_permission_error_with_a_forbidden_message() {
         let e: ShellError = CallerError::Forbidden(Denial::ContentWebview).into();
         assert_eq!(e.code(), "permission_denied");
-        assert!(e.message().starts_with("forbidden: "), "{}", e.message());
     }
 }

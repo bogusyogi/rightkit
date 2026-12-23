@@ -267,3 +267,31 @@ impl Tool for rightkit_ffmpeg::agent_media::NativeMediaTool {
 // factories use. They are filterable through the toolset gateway
 // (`--allowed-tools` / `--disallowed-tools` / `--toolset`) like every
 // other tool — no hardcoded always-on / always-off list.
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ToolRegistry;
+
+    #[test]
+    fn media_tool_is_excluded_when_not_in_allow_list() {
+        let reg = ToolRegistry::build_for_allowed(&["shell".to_string()]);
+        let names: Vec<&str> = reg.all().iter().map(|t| t.name()).collect();
+        for name in MEDIA_TOOL_NAMES {
+            assert!(
+                !names.contains(name),
+                "media tool `{name}` must not be implied by shell authority"
+            );
+        }
+    }
+
+    #[test]
+    fn media_allow_list_includes_media_without_shell() {
+        let reg = ToolRegistry::build_for_allowed(&["media".to_string()]);
+        let names: Vec<&str> = reg.all().iter().map(|t| t.name()).collect();
+        for name in MEDIA_TOOL_NAMES {
+            assert!(names.contains(name), "media grant should include `{name}`");
+        }
+        assert!(!names.contains(&"shell"));
+    }
+}

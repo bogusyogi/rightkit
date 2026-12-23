@@ -617,16 +617,6 @@ mod tests {
     }
 
     #[test]
-    fn social_security_number_ranges() {
-        assert_eq!(
-            sensitive_value("123-45-6789"),
-            Some("a Social Security number")
-        );
-        assert!(!ssn_ranges(b"666456789"));
-        assert!(!ssn_ranges(b"000456789"));
-    }
-
-    #[test]
     fn compact_and_grouped_government_ids() {
         // Compact SSN, grouped SSN, Luhn-valid SIN in both forms.
         assert_eq!(

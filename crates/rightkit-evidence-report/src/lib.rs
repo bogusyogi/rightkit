@@ -700,8 +700,6 @@ mod tests {
         let ponytail = render_ponytail(&lifted).unwrap();
         assert!(ponytail.contains(&format!("yagni {case}. {action}. [src/lib.rs:2]")));
         assert!(ponytail.contains("net: unavailable"));
-        assert!(ponytail.contains("inspired by Ponytail"));
-        assert!(review.contains("inspired by CodeRabbit"));
         assert!(ponytail.contains("provider denominator unavailable"));
 
         let mut missing = lifted.clone();

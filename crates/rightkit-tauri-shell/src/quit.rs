@@ -163,9 +163,7 @@ mod tests {
     }
 
     #[test]
-    fn the_bound_has_a_documented_default_and_a_ceiling() {
-        assert_eq!(DEFAULT_QUIT_DRAIN_BOUND, Duration::from_secs(15));
-        assert_eq!(MAX_QUIT_DRAIN_BOUND, Duration::from_secs(120));
+    fn the_bound_is_kept_up_to_a_ceiling_and_none_means_no_bound() {
         assert_eq!(
             QuitGate::new(Some(Duration::from_secs(7))).bound(),
             Some(Duration::from_secs(7))

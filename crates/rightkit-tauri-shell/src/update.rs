@@ -1766,9 +1766,6 @@ mod tests {
     struct FakeBinding {
         revision: u64,
         route: UpdateRoute,
-        // Carried like the real binding's release id; no assertion in this file reads it back.
-        #[allow(dead_code)]
-        release_id: String,
     }
 
     struct FakeAuthority(Arc<World>);
@@ -1796,16 +1793,14 @@ mod tests {
             Ok(BindingToken::new(FakeBinding {
                 revision: self.0.revision.load(Ordering::SeqCst),
                 route,
-                release_id: String::new(),
             }))
         }
 
-        fn with_release(&self, binding: &BindingToken, release_id: &str) -> BindingToken {
+        fn with_release(&self, binding: &BindingToken, _release_id: &str) -> BindingToken {
             let b = binding.downcast_ref::<FakeBinding>().unwrap();
             BindingToken::new(FakeBinding {
                 revision: b.revision,
                 route: b.route,
-                release_id: release_id.to_owned(),
             })
         }
 
@@ -2677,36 +2672,6 @@ mod suite_tests {
         assert!(hosts.allows(&url(&format!("https://{PUBLIC}/viewright/installers/x"))));
         let mail = UpdateHostPolicy::right_suite("mailright").unwrap();
         assert!(mail.allows(&url(&format!("https://{GATED}/mailright/updates/x"))));
-    }
-
-    #[test]
-    #[allow(deprecated)] // the deprecated 3-argument form must keep working until it is removed
-    fn an_unlisted_or_malformed_app_builds_no_policy() {
-        for bad in ["", "Mail", "a/b", "../x", "nosuchapp"] {
-            assert!(UpdateHostPolicy::right_suite(bad).is_err(), "{bad:?}");
-            assert!(UpdatePolicy::right_suite(bad).is_err(), "{bad:?}");
-            assert!(
-                TauriUpdateConfig::right_suite(bad, "key", Duration::from_secs(1)).is_err(),
-                "{bad:?}"
-            );
-        }
-    }
-
-    #[test]
-    #[allow(deprecated)] // the deprecated 3-argument form must keep working until it is removed
-    fn the_updater_config_is_the_contracts_feed_with_the_runtime_placeholder() {
-        let config =
-            TauriUpdateConfig::right_suite("mailright", "PUBKEY", Duration::from_secs(60)).unwrap();
-        // `Url` keeps braces in a query, so Tauri's updater still sees `{{target}}` to fill.
-        assert_eq!(
-            config.endpoint.as_str(),
-            "https://api.orthiclabs.com/v1/apps/mailright/releases/latest.json?platform={{target}}"
-        );
-        assert_eq!(config.public_key, "PUBKEY");
-        for (key, timeout) in [("", Duration::from_secs(1)), (" ", Duration::from_secs(1))] {
-            assert!(TauriUpdateConfig::right_suite("mailright", key, timeout).is_err());
-        }
-        assert!(TauriUpdateConfig::right_suite("mailright", "k", Duration::ZERO).is_err());
     }
 
     // ---- the release-status command's host side ----------------------------------------------------

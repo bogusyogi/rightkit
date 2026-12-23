@@ -1173,15 +1173,7 @@ mod tests {
     }
 
     #[test]
-    fn registry_paths_are_read_paths_and_values_decode() {
-        assert_eq!(
-            user_choice_subkey("md"),
-            "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\.md\\UserChoice"
-        );
-        assert_eq!(
-            classes_subkey("md"),
-            ("Software\\Classes\\.md".to_owned(), ".md".to_owned())
-        );
+    fn registry_values_decode_and_a_lone_surrogate_is_refused() {
         let utf16 = |s: &str| s.encode_utf16().collect::<Vec<u16>>();
         let mut with_nul = utf16("Example Markdown");
         with_nul.extend([0, 0, 0]);

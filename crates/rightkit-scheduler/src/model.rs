@@ -5,8 +5,6 @@ use std::collections::BTreeMap;
 
 use crate::time::default_time_zone;
 
-#[cfg(test)]
-pub use crate::profile::{BotBudget, BrowserPolicy, VerifierBinding};
 pub use crate::profile::{BotProfileV1, ScheduleLifecycleState};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -419,15 +417,6 @@ mod tests {
     }
 
     #[test]
-    fn validate_interval_accepts_one_second() {
-        let spec = ScheduleSpec::Interval {
-            every_seconds: 1,
-            start_unix_ms: None,
-        };
-        assert!(spec.validate().is_ok());
-    }
-
-    #[test]
     fn validate_monitor_rejects_empty_topic() {
         let spec = ScheduleSpec::Monitor {
             topic: "".to_string(),
@@ -481,12 +470,12 @@ mod tests {
     }
 
     #[test]
-    fn next_at_interval_defaults_start_to_one_step_after_after_time() {
+    fn next_at_interval_without_stored_start_has_no_occurrence() {
         let spec = ScheduleSpec::Interval {
             every_seconds: 60,
             start_unix_ms: None,
         };
-        assert_eq!(spec.next_at(1_000), Some(61_000));
+        assert_eq!(spec.next_at(1_000), None);
     }
 
     #[test]

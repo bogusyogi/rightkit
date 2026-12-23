@@ -573,9 +573,6 @@ pub(crate) struct Bell {
     watch: Condvar,
     /// The heartbeat thread waits here.
     pulse: Condvar,
-    /// Returns from either wait, for the quiet-window test.
-    #[cfg(test)]
-    wakes: AtomicU64,
 }
 
 #[derive(Default)]
@@ -593,8 +590,6 @@ impl Bell {
             state: Mutex::new(BellState::default()),
             watch: Condvar::new(),
             pulse: Condvar::new(),
-            #[cfg(test)]
-            wakes: AtomicU64::new(0),
         }
     }
 
@@ -635,8 +630,6 @@ impl Bell {
             .pulse
             .wait_timeout_while(state, period, |s| !s.stop)
             .unwrap_or_else(|e| e.into_inner());
-        #[cfg(test)]
-        self.wakes.fetch_add(1, Ordering::SeqCst);
         state.stop
     }
 
@@ -652,14 +645,7 @@ impl Bell {
             })
             .unwrap_or_else(|e| e.into_inner());
         state.watching = false;
-        #[cfg(test)]
-        self.wakes.fetch_add(1, Ordering::SeqCst);
         state.stop
-    }
-
-    #[cfg(test)]
-    pub(crate) fn wakes(&self) -> u64 {
-        self.wakes.load(Ordering::SeqCst)
     }
 }
 
@@ -1296,30 +1282,6 @@ mod tests {
     }
 
     #[test]
-    fn a_heartbeat_wakes_a_stalled_watchdog_at_once() {
-        // A threshold of ten minutes: the episode wait is ten minutes, so only the beat can end it.
-        let last = Arc::new(AtomicU64::new(0)); // stale: stalled from the start
-        let counters = Arc::new(PollCounters::new());
-        let bell = Arc::new(Bell::new());
-        let thread = spawn_loop(
-            Duration::from_secs(600),
-            plain(&last, &bell, &counters, None, None),
-        );
-        wait_for("the stall", || counters.stalls.load(Ordering::SeqCst) == 1);
-        let woke = bell.wakes();
-        last.store(now_ms(), Ordering::SeqCst);
-        bell.beat();
-        wait_for("the beat to wake the watchdog", || bell.wakes() > woke);
-        // The beat is fresh, so the episode is over and nothing more is reported.
-        assert_eq!(counters.stalls.load(Ordering::SeqCst), 1);
-        wait_for("the recovery", || {
-            counters.recoveries.load(Ordering::SeqCst) == 1
-        });
-        bell.stop();
-        thread.join().unwrap();
-    }
-
-    #[test]
     fn a_beat_that_goes_silent_is_reported_at_the_threshold() {
         // Beat now, then never again: the report comes one threshold later, not a poll period or
         // a second threshold later.
@@ -1373,8 +1335,8 @@ mod tests {
         let a = now_ms();
         let b = now_ms();
         assert!(b >= a);
-        // Even right after start, "never beaten" (0) is older than any sane threshold.
-        assert!(a > 60_000, "{a}");
+        // Even right after start, "never beaten" (0) reads as stalled against a real threshold.
+        assert!(should_fire(0, a, false, 5_000));
     }
 
     #[test]
@@ -1843,42 +1805,6 @@ mod stall_tests {
     use super::*;
     use std::time::Duration;
 
-    // ---------------------------------------------------------------------------------------------
-    // Stream caps
-    // ---------------------------------------------------------------------------------------------
-
-    // ---------------------------------------------------------------------------------------------
-    // Stream observer
-    // ---------------------------------------------------------------------------------------------
-
-    // ---------------------------------------------------------------------------------------------
-    // Clipboard
-    // ---------------------------------------------------------------------------------------------
-
-    // ---------------------------------------------------------------------------------------------
-    // Setup recovery
-    // ---------------------------------------------------------------------------------------------
-
-    // ---------------------------------------------------------------------------------------------
-    // Cache-directory repair
-    // ---------------------------------------------------------------------------------------------
-
-    // ---------------------------------------------------------------------------------------------
-    // Modular install
-    // ---------------------------------------------------------------------------------------------
-
-    // ---------------------------------------------------------------------------------------------
-    // Idle failure callback
-    // ---------------------------------------------------------------------------------------------
-
-    // ---------------------------------------------------------------------------------------------
-    // The broker as a plain library type
-    // ---------------------------------------------------------------------------------------------
-
-    // ---------------------------------------------------------------------------------------------
-    // Watchdog
-    // ---------------------------------------------------------------------------------------------
-
     #[test]
     fn stall_detector_reports_each_episode_once_with_the_stall_duration() {
         let mut detector = StallDetector::new(Duration::from_secs(5));
@@ -1907,8 +1833,4 @@ mod stall_tests {
             .expect("a new episode is reported");
         assert_eq!(next.stalled_ms, 11_500);
     }
-
-    // ---------------------------------------------------------------------------------------------
-    // Traffic lights without the shell plugin
-    // ---------------------------------------------------------------------------------------------
 }

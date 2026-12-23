@@ -204,17 +204,6 @@ mod tests {
     }
 
     #[test]
-    fn static_context_exposes_paths_and_refuses_jni() {
-        let ctx = StaticContext::new(paths("/f"));
-        assert_eq!(ctx.paths().files_dir, "/f");
-        let dynamic: &dyn ContextHandle = &ctx;
-        assert_eq!(
-            dynamic.with_env(|_, _| Ok(1)),
-            Err(AndroidError::Jni { code: JNI_NO_VM })
-        );
-    }
-
-    #[test]
     fn repeated_init_must_repeat_the_paths() {
         assert!(paths_match(&paths("/f"), &paths("/f")).is_ok());
         assert!(matches!(

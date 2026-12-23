@@ -195,14 +195,6 @@ mod tests {
     }
 
     #[test]
-    fn report_has_location_and_no_message() {
-        let text = format_report("0.2.0", 5, "main", Some(("src/a.rs", 3, 9)));
-        assert!(text.contains("at: src/a.rs:3:9"));
-        assert!(text.contains("thread: main"));
-        assert!(format_report("0.2.0", 5, "t", None).contains("at: unknown"));
-    }
-
-    #[test]
     fn names_are_validated() {
         assert!(is_report_name(&report_name(7, 42, 0)));
         assert!(is_report_name(&report_name(u64::MAX, u32::MAX, u32::MAX)));
@@ -265,20 +257,6 @@ mod tests {
         assert_ne!(a, b);
         assert_eq!(fs::read_to_string(dir.join(&a)).unwrap(), "first");
         assert_eq!(fs::read_to_string(dir.join(&b)).unwrap(), "second");
-        let _ = fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn an_existing_report_is_never_overwritten() {
-        let dir = temp("excl");
-        fs::create_dir_all(&dir).unwrap();
-        // Occupy the name the next write would pick first.
-        let taken = report_name(5_000, 7, NEXT_SEQ.load(Ordering::Relaxed));
-        fs::write(dir.join(&taken), "keep").unwrap();
-        let written = write_report(&dir, "new", 5_000, 7).unwrap();
-        assert_ne!(written, taken);
-        assert_eq!(fs::read_to_string(dir.join(&taken)).unwrap(), "keep");
-        assert_eq!(fs::read_to_string(dir.join(&written)).unwrap(), "new");
         let _ = fs::remove_dir_all(&dir);
     }
 

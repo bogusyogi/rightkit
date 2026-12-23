@@ -464,6 +464,7 @@ mod tests {
             })
             .unwrap();
         assert!(result.estimate.is_none());
+        assert_eq!(result.measured_saved_bytes, 600);
         assert_eq!(plan.lifecycle, CompressionLifecycle::Completed);
     }
 

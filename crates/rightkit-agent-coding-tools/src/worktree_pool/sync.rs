@@ -587,3 +587,46 @@ fn copy_file_to_worktree(source: &Path, worktree: &Path, rel_path: &str) -> Resu
 
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_is_submodule_entry() {
+        assert!(is_submodule_entry(
+            "1 .M SC.. 160000 160000 160000 aeed4e8a def456 submodules/example-submodule"
+        ));
+        assert!(is_submodule_entry(
+            "1 .M SCMU 160000 160000 160000 aeed4e8a def456 submodules/foo"
+        ));
+        assert!(!is_submodule_entry(
+            "1 .M N... 100644 100644 100644 abc123 def456 src/main.rs"
+        ));
+        assert!(is_submodule_entry(
+            "2 R. SC.. 160000 160000 160000 abc123 def456 R100 submodules/new-name"
+        ));
+        assert!(is_submodule_entry(
+            "u UU SC.. 160000 160000 160000 160000 abc123 def456 ghi789 submodules/foo"
+        ));
+        assert!(!is_submodule_entry("? some/path"));
+    }
+
+    #[test]
+    fn test_extract_ordinary_path_type1() {
+        let line = "1 .M N... 100644 100644 100644 abc123 def456 src/main.rs";
+        assert_eq!(extract_ordinary_path(line), "src/main.rs");
+    }
+
+    #[test]
+    fn test_extract_ordinary_path_type2() {
+        let line = "2 R. N... 100644 100644 100644 abc123 def456 R100 new_name.rs";
+        assert_eq!(extract_ordinary_path(line), "new_name.rs");
+    }
+
+    #[test]
+    fn test_extract_ordinary_path_unmerged() {
+        let line = "u UU N... 100644 100644 100644 100644 abc123 def456 ghi789 conflict.rs";
+        assert_eq!(extract_ordinary_path(line), "conflict.rs");
+    }
+}

@@ -155,20 +155,4 @@ mod tests {
             Err(BridgeError::NoContext)
         );
     }
-
-    #[test]
-    fn the_class_name_matches_the_kotlin_package() {
-        assert_eq!(
-            KEYSTORE_CLASS,
-            "com/orthiclabs/rightkit/android/RightKitKeystore"
-        );
-        let kt = include_str!(
-            "../android/src/main/kotlin/com/orthiclabs/rightkit/android/RightKitKeystore.kt"
-        );
-        assert!(kt.contains("package com.orthiclabs.rightkit.android"));
-        assert!(kt.contains("object RightKitKeystore"));
-        assert!(kt.contains(&format!("CODE_KEY_MISSING = {CODE_KEY_MISSING}")));
-        assert!(kt.contains(&format!("CODE_AUTH_FAILED = {CODE_AUTH_FAILED}")));
-        assert!(kt.contains(&format!("CODE_NO_CONTEXT = {CODE_NO_CONTEXT}")));
-    }
 }

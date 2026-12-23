@@ -1044,7 +1044,7 @@ mod tests {
             "scan-a.b",
             "other-1",
             "scan-é",
-            &format!("scan-{}", "a".repeat(80)),
+            format!("scan-{}", "a".repeat(80)).as_str(),
         ] {
             let err = save(&d, &snap(id, 1)).unwrap_err();
             assert_eq!(err.kind(), std::io::ErrorKind::InvalidInput, "{id}");
@@ -1325,16 +1325,6 @@ mod tests {
         );
     }
 
-    #[cfg(windows)]
-    #[test]
-    fn windows_capability_note_is_reported() {
-        let t = Temp::new("note");
-        let d = t.state();
-        save(&d, &snap("scan-1", 1)).unwrap();
-        let report = history_report(&d).unwrap();
-        assert!(report.capability_notes.iter().any(|n| n.contains("ACL")));
-    }
-
     #[test]
     fn missing_directory_is_empty_history() {
         let t = Temp::new("missing");
@@ -1596,8 +1586,7 @@ mod tests {
             fs::metadata(&d).unwrap().permissions().mode() & 0o777,
             0o777
         );
-        // And a group/other-writable leaf is still refused when it is the only
-        // problem (parent chain fine).
+        // Once the mode is private again, saving works.
         fs::set_permissions(&d, fs::Permissions::from_mode(0o755)).unwrap();
         save(&d, &snap("scan-1", 1)).unwrap();
     }

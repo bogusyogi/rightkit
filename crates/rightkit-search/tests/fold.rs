@@ -66,7 +66,7 @@ fn turkic_option_folds_i_pairs() {
 }
 
 #[test]
-fn existing_behaviour_is_kept() {
+fn accents_fold_but_decomposed_forms_do_not_match() {
     assert_eq!(fold("ÉCOLE"), "école");
     assert!(hit("Café", "CAFÉ"));
     // No normalisation: decomposed does not match precomposed.

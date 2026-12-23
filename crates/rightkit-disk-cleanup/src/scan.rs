@@ -2432,12 +2432,16 @@ mod tests {
             .map(|d| d.as_nanos())
             .unwrap_or(0);
         let canon_var = fs::canonicalize(var).unwrap();
-        let real = canon_var.join(format!("rightkit-alias-{}-{nanos}", std::process::id()));
+        let canon_tmp = fs::canonicalize(std::env::temp_dir()).unwrap();
+        let real = canon_tmp.join(format!("rightkit-alias-{}-{nanos}", std::process::id()));
+        let Ok(inside_var) = real.strip_prefix(&canon_var) else {
+            return; // the temp dir is not under /var here
+        };
         if fs::create_dir(&real).is_err() {
             return; // not writable here
         }
         fs::write(real.join("a.txt"), b"hello").unwrap();
-        let alias = var.join(real.strip_prefix(&canon_var).unwrap());
+        let alias = var.join(inside_var);
         let report = scan(&[alias], &ScanOptions::default());
         let found = report.entries.iter().any(|e| e.path.ends_with("a.txt"));
         let _ = fs::remove_dir_all(&real);
@@ -2651,83 +2655,89 @@ mod runtime_tests {
         assert_eq!(attributed, report.accounting.attributed_allocation_bytes);
     }
 
-    /// Provider that deletes a listed child before the scanner inspects it,
-    /// exercising the enumeration-to-inspection race conservatively.
-    #[cfg_attr(not(unix), allow(dead_code))] // only the unix race test constructs it
-    struct RemoveOnList {
-        inner: StdFilesystemProvider,
-        victim: PathBuf,
-        removed: Cell<bool>,
-    }
-
-    impl FilesystemProvider for RemoveOnList {
-        fn inspect(&self, path: &Path) -> Result<FileMetadata, FsError> {
-            self.inner.inspect(path)
-        }
-        fn inspect_detailed(&self, path: &Path) -> Result<(FileMetadata, Vec<String>), FsError> {
-            self.inner.inspect_detailed(path)
-        }
-        fn children(&self, path: &Path) -> Result<Vec<PathBuf>, FsError> {
-            self.inner.children(path)
-        }
-        fn children_bounded(
-            &self,
-            path: &Path,
-            limit: usize,
-        ) -> Result<(Vec<PathBuf>, bool), FsError> {
-            let (children, truncated) = self.inner.children_bounded(path, limit)?;
-            if !self.removed.get() && children.iter().any(|c| c == &self.victim) {
-                fs::remove_file(&self.victim).expect("remove victim");
-                self.removed.set(true);
-            }
-            Ok((children, truncated))
-        }
-        fn volume_usage(&self, volume: &VolumeIdentity) -> Result<VolumeUsage, FsError> {
-            self.inner.volume_usage(volume)
-        }
-        fn begin_scan(&self) {
-            self.inner.begin_scan();
-        }
-    }
-
     #[cfg(unix)]
-    #[test]
-    fn removed_between_listing_and_inspection_is_rejected() {
-        let temp = TempDir::new("race");
-        let victim = temp.0.join("victim.bin");
-        fs::write(&victim, b"gone").unwrap();
-        fs::write(temp.0.join("kept.bin"), b"stay").unwrap();
-        let provider = RemoveOnList {
+    mod race {
+        use super::*;
+
+        /// Provider that deletes a listed child before the scanner inspects it,
+        /// exercising the enumeration-to-inspection race conservatively.
+        struct RemoveOnList {
             inner: StdFilesystemProvider,
-            victim: victim.clone(),
-            removed: Cell::new(false),
-        };
-        let report = scan_with_provider(
-            &provider,
-            std::slice::from_ref(&temp.0),
-            &ScanOptions::default(),
-        );
-        assert!(
-            provider.removed.get(),
-            "fixture must have removed the child"
-        );
-        assert!(
-            report.entries.iter().all(|e| e.path != victim),
-            "a removed entry must never contribute to totals"
-        );
-        assert!(
-            report
-                .inspection_errors
-                .iter()
-                .any(|e| e.path == victim && e.operation == "inspect"),
-            "removal must surface as an inspection error: {:?}",
-            report.inspection_errors
-        );
-        assert!(report.accounting.incomplete);
-        assert!(
-            report.entries.iter().any(|e| e.path.ends_with("kept.bin")),
-            "unrelated entries still scan"
-        );
+            victim: PathBuf,
+            removed: Cell<bool>,
+        }
+
+        impl FilesystemProvider for RemoveOnList {
+            fn inspect(&self, path: &Path) -> Result<FileMetadata, FsError> {
+                self.inner.inspect(path)
+            }
+            fn inspect_detailed(
+                &self,
+                path: &Path,
+            ) -> Result<(FileMetadata, Vec<String>), FsError> {
+                self.inner.inspect_detailed(path)
+            }
+            fn children(&self, path: &Path) -> Result<Vec<PathBuf>, FsError> {
+                self.inner.children(path)
+            }
+            fn children_bounded(
+                &self,
+                path: &Path,
+                limit: usize,
+            ) -> Result<(Vec<PathBuf>, bool), FsError> {
+                let (children, truncated) = self.inner.children_bounded(path, limit)?;
+                if !self.removed.get() && children.iter().any(|c| c == &self.victim) {
+                    fs::remove_file(&self.victim).expect("remove victim");
+                    self.removed.set(true);
+                }
+                Ok((children, truncated))
+            }
+            fn volume_usage(&self, volume: &VolumeIdentity) -> Result<VolumeUsage, FsError> {
+                self.inner.volume_usage(volume)
+            }
+            fn begin_scan(&self) {
+                self.inner.begin_scan();
+            }
+        }
+
+        #[test]
+        fn removed_between_listing_and_inspection_is_rejected() {
+            let temp = TempDir::new("race");
+            let victim = temp.0.join("victim.bin");
+            fs::write(&victim, b"gone").unwrap();
+            fs::write(temp.0.join("kept.bin"), b"stay").unwrap();
+            let provider = RemoveOnList {
+                inner: StdFilesystemProvider,
+                victim: victim.clone(),
+                removed: Cell::new(false),
+            };
+            let report = scan_with_provider(
+                &provider,
+                std::slice::from_ref(&temp.0),
+                &ScanOptions::default(),
+            );
+            assert!(
+                provider.removed.get(),
+                "fixture must have removed the child"
+            );
+            assert!(
+                report.entries.iter().all(|e| e.path != victim),
+                "a removed entry must never contribute to totals"
+            );
+            assert!(
+                report
+                    .inspection_errors
+                    .iter()
+                    .any(|e| e.path == victim && e.operation == "inspect"),
+                "removal must surface as an inspection error: {:?}",
+                report.inspection_errors
+            );
+            assert!(report.accounting.incomplete);
+            assert!(
+                report.entries.iter().any(|e| e.path.ends_with("kept.bin")),
+                "unrelated entries still scan"
+            );
+        }
     }
 
     #[cfg(unix)]

@@ -431,3 +431,80 @@ fn local_goto_definition(target: &Target, ctx: &ToolContext) -> ToolResult {
         ))
     }
 }
+
+#[cfg(test)]
+mod local_fallback_tests {
+    use super::*;
+    use crate::context::ToolContext;
+    use rightkit_agent_policy::{PermissionMode, WorkspaceTrust};
+    use serde_json::json;
+    use tempfile::tempdir;
+
+    fn ctx(root: &std::path::Path) -> ToolContext {
+        ToolContext::new("s1", root, PermissionMode::Bypass, WorkspaceTrust::Trusted)
+    }
+
+    #[tokio::test]
+    async fn local_scan_skips_symlinked_directories() {
+        let dir = tempdir().unwrap();
+        std::fs::write(
+            dir.path().join("lib.rs"),
+            "pub fn compute(x: i32) -> i32 { x + 1 }\n",
+        )
+        .unwrap();
+
+        // A symlinked directory that points back at the workspace root would
+        // make an unbounded recursive walk cycle forever; the scan must skip
+        // symlinks rather than follow them. A platform that refuses to create
+        // the link (unprivileged Windows) leaves the walk without a cycle to
+        // find, so the assertion still holds.
+        #[cfg(unix)]
+        let _ = std::os::unix::fs::symlink(dir.path(), dir.path().join("cycle"));
+        #[cfg(windows)]
+        let _ = std::os::windows::fs::symlink_dir(dir.path(), dir.path().join("cycle"));
+
+        let result = LspTool
+            .execute(
+                json!({
+                    "operation": "goto_definition",
+                    "path": "lib.rs",
+                    "line": 1,
+                    "character": 10
+                }),
+                &ctx(dir.path()),
+            )
+            .await;
+
+        assert!(!result.is_error, "{}", result.content);
+        assert!(result.content.contains("lib.rs:1"), "{}", result.content);
+    }
+
+    #[tokio::test]
+    async fn local_fallback_refuses_oversized_target_file() {
+        let dir = tempdir().unwrap();
+        let file = dir.path().join("huge.rs");
+        // Sparse-write a file that reports as larger than the fallback bound
+        // without actually allocating that much disk.
+        let f = std::fs::File::create(&file).unwrap();
+        f.set_len(3 * 1024 * 1024).unwrap();
+
+        let result = LspTool
+            .execute(
+                json!({
+                    "operation": "goto_definition",
+                    "path": "huge.rs",
+                    "line": 1,
+                    "character": 0
+                }),
+                &ctx(dir.path()),
+            )
+            .await;
+
+        assert!(result.is_error);
+        assert!(
+            result.content.contains("refuses files over"),
+            "{}",
+            result.content
+        );
+    }
+}

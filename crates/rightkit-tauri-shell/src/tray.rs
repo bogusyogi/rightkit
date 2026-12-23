@@ -576,26 +576,6 @@ mod tests {
     }
 
     #[test]
-    fn default_options_keep_show_custom_quit_order_and_labels() {
-        let spec = TraySpec {
-            show_label: "Open".into(),
-            quit_label: "Exit".into(),
-            items: vec![MenuEntry::item("stop", "Stop")],
-            ..Default::default()
-        };
-        assert_eq!(
-            TrayOptions::default().menu_items(&spec).unwrap(),
-            vec![
-                MenuEntry::item(ID_SHOW, "Open"),
-                MenuEntry::Separator,
-                MenuEntry::item("stop", "Stop"),
-                MenuEntry::Separator,
-                MenuEntry::item(ID_QUIT, "Exit")
-            ]
-        );
-    }
-
-    #[test]
     fn ids_are_validated_and_independent_specs_do_not_share_rows() {
         let mut spec = TraySpec {
             items: vec![MenuEntry::item("stop", "Stop")],

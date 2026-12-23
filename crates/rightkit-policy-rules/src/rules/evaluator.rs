@@ -477,17 +477,15 @@ impl PolicyEvaluationError {
     }
 }
 
-//
-// Bounded property tests for the Guard's typed policy boundary.
-//
-// These tests deliberately exercise the policy evaluator and its precedence
-// helpers rather than a model.  The hook adapter is a separate binary crate;
-// its JSON-shaped inputs are represented here by bounded serde values and by
-// the canonical `EffectRequest`/`PolicyContext` shapes.  No generated input
-// may cause an evaluator panic, an authorization fallback, or an implicit
-// interpretation of an unknown class.
 #[cfg(test)]
 mod tests {
+    // Bounded property tests for the Guard's typed policy boundary.
+    // These tests deliberately exercise the policy evaluator and its precedence
+    // helpers rather than a model.  The hook adapter is a separate binary crate;
+    // its JSON-shaped inputs are represented here by bounded serde values and by
+    // the canonical `EffectRequest`/`PolicyContext` shapes.  No generated input
+    // may cause an evaluator panic, an authorization fallback, or an implicit
+    // interpretation of an unknown class.
     use std::{collections::BTreeSet, panic::AssertUnwindSafe};
 
     use crate::model::{

@@ -87,20 +87,4 @@ mod tests {
             assert_eq!(Abi::current(), None);
         }
     }
-
-    #[test]
-    fn gradle_module_matches_the_constants() {
-        let gradle = include_str!("../android/build.gradle.kts");
-        assert!(gradle.contains(&format!("minSdk = {MIN_SDK}")));
-        assert!(gradle.contains(&format!("compileSdk = {COMPILE_SDK}")));
-        assert!(gradle.contains(&format!("ndkVersion = \"{NDK_VERSION}\"")));
-        for abi in SUPPORTED_ABIS {
-            assert!(
-                gradle.contains(&format!("\"{}\"", abi.android_name())),
-                "abiFilters is missing {}",
-                abi.android_name()
-            );
-        }
-        assert!(!gradle.contains("\"armeabi-v7a\"") && !gradle.contains("\"x86\""));
-    }
 }

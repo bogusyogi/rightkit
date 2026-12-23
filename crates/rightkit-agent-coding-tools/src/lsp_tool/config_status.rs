@@ -289,3 +289,104 @@ pub(super) fn language_id(path: &Path) -> Option<&'static str> {
         _ => None,
     }
 }
+
+#[cfg(test)]
+mod config_status_tests {
+    use super::*;
+    use crate::context::ToolContext;
+    use rightkit_agent_policy::{PermissionMode, WorkspaceTrust};
+    use serde_json::json;
+    use tempfile::tempdir;
+
+    fn ctx(root: &Path) -> ToolContext {
+        ToolContext::new("s1", root, PermissionMode::Bypass, WorkspaceTrust::Trusted)
+    }
+
+    #[test]
+    fn workspace_lsp_config_roundtrips_and_status_prefers_config() {
+        let dir = tempdir().unwrap();
+        let executable = dir.path().join("custom-rust-analyzer.exe");
+        std::fs::write(&executable, "test executable identity").unwrap();
+        let config = LspWorkspaceConfig {
+            servers: vec![LspWorkspaceServer {
+                language: "rust".to_string(),
+                extensions: vec!["rs".to_string()],
+                server_path: executable.display().to_string(),
+                server_args: vec!["--stdio".to_string()],
+            }],
+        };
+
+        write_lsp_workspace_config(dir.path(), &config).unwrap();
+
+        let loaded = load_lsp_workspace_config(dir.path());
+        assert_eq!(loaded, config);
+        let status = lsp_status(dir.path());
+        let rust = status
+            .servers
+            .iter()
+            .find(|server| server.language == "rust")
+            .unwrap();
+        assert_eq!(
+            rust.configured_path.as_deref(),
+            Some(executable.to_str().unwrap())
+        );
+        assert_eq!(
+            rust.effective_path.as_deref(),
+            Some(executable.to_str().unwrap())
+        );
+        assert!(rust.available);
+        assert_eq!(rust.source, "workspace-config");
+        assert!(status.fallback_enabled);
+
+        let target = dir.path().join("lib.rs");
+        let resolved =
+            server_config_from_args_or_path(&json!({}), &target, &ctx(dir.path())).unwrap();
+        assert_eq!(resolved.server_path, executable.display().to_string());
+    }
+
+    #[test]
+    fn configured_missing_server_is_not_reported_available() {
+        let dir = tempdir().unwrap();
+        write_lsp_workspace_config(
+            dir.path(),
+            &LspWorkspaceConfig {
+                servers: vec![LspWorkspaceServer {
+                    language: "python".to_string(),
+                    extensions: vec!["py".to_string()],
+                    server_path: "rightkit-agent-deliberately-missing-pyright-server".to_string(),
+                    server_args: vec!["--stdio".to_string()],
+                }],
+            },
+        )
+        .unwrap();
+        let status = lsp_status(dir.path());
+        let python = status
+            .servers
+            .iter()
+            .find(|row| row.language == "python")
+            .unwrap();
+        assert_eq!(python.source, "workspace-config");
+        assert!(!python.available);
+        assert!(python.effective_path.is_none());
+        assert!(server_config_from_args_or_path(
+            &json!({}),
+            &dir.path().join("x.py"),
+            &ctx(dir.path())
+        )
+        .is_none());
+    }
+
+    #[test]
+    fn relative_configured_server_is_resolved_against_workspace() {
+        let dir = tempdir().unwrap();
+        std::fs::create_dir(dir.path().join("tools")).unwrap();
+        let executable = dir.path().join("tools/server.exe");
+        std::fs::write(&executable, "test executable identity").unwrap();
+        assert_eq!(
+            resolve_server_executable(Path::new("tools/server.exe"), dir.path()),
+            Some(executable)
+        );
+        assert_eq!(default_server_args(Path::new("x.py")), vec!["--stdio"]);
+        assert_eq!(default_server_args(Path::new("x.rs")), Vec::<String>::new());
+    }
+}

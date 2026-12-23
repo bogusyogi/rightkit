@@ -383,7 +383,6 @@ mod tests {
         assert!(rendered.contains("Not checked:"));
         assert!(rendered.contains("coverage:partial"));
         assert!(rendered.contains("provider:degraded"));
-        assert!(rendered.contains("inspired by Ponytail"));
     }
 
     #[test]

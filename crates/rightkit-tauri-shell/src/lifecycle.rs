@@ -937,23 +937,6 @@ mod lifecycle_host_tests {
     }
 
     #[test]
-    fn lifecycle_only_defaults_show_on_ready_and_cache_repair_off_unless_the_host_turns_them_on() {
-        // show on ready: (module in set, lifecycle_only, explicit)
-        assert!(!show_on_ready_installed(false, true, None));
-        assert!(!show_on_ready_installed(false, true, Some(false)));
-        assert!(show_on_ready_installed(false, true, Some(true)));
-        // Not lifecycle_only: the module alone decides, an explicit call does not resurrect it.
-        assert!(show_on_ready_installed(true, false, None));
-        assert!(!show_on_ready_installed(false, false, Some(true)));
-        // cache repair: (explicit, lifecycle_only)
-        assert!(!repair_cache_enabled(None, true));
-        assert!(repair_cache_enabled(Some(true), true));
-        assert!(!repair_cache_enabled(Some(false), true));
-        assert!(repair_cache_enabled(None, false));
-        assert!(!repair_cache_enabled(Some(false), false));
-    }
-
-    #[test]
     #[should_panic(expected = "never_show_env")]
     fn an_empty_never_show_environment_name_is_a_startup_error() {
         let _ = Shell::builder("test-vis").never_show_env("");

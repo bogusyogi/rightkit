@@ -879,11 +879,6 @@ impl Timers {
         self.cv.notify_all();
     }
 
-    #[cfg(test)]
-    fn pending(&self) -> usize {
-        lock(&self.state).deadlines.len()
-    }
-
     fn run(self: Arc<Self>) {
         let mut st = lock(&self.state);
         loop {
@@ -1351,6 +1346,11 @@ impl OverlayService {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Timers still waiting to fire.
+    fn pending(timers: &Timers) -> usize {
+        lock(&timers.state).deadlines.len()
+    }
 
     fn area(l: f64, t: f64, r: f64, b: f64) -> WorkArea {
         WorkArea {
@@ -1931,9 +1931,9 @@ mod tests {
                 after: Duration::from_millis(100),
             },
         );
-        assert_eq!(timers.pending(), 2);
+        assert_eq!(pending(&timers), 2);
         let deadline = Instant::now() + Duration::from_secs(5);
-        while timers.pending() > 0 || lock(&timers.state).running {
+        while pending(&timers) > 0 || lock(&timers.state).running {
             assert!(Instant::now() < deadline, "timers did not finish");
             std::thread::sleep(Duration::from_millis(10));
         }

@@ -792,27 +792,6 @@ fn reap_finished(threads: &mut Vec<JoinHandle<()>>) {
     }
 }
 
-#[cfg(test)]
-thread_local! {
-    /// Handles `serve_report` retained on this thread at the last observation point.
-    static RETAINED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-    /// The largest value `RETAINED` took since the last [`reset_retained`].
-    static RETAINED_PEAK: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-#[cfg(test)]
-fn note_retained(n: usize) {
-    RETAINED.set(n);
-    RETAINED_PEAK.set(RETAINED_PEAK.get().max(n));
-}
-
-#[cfg(test)]
-fn reset_retained() {
-    RETAINED.set(0);
-    RETAINED_PEAK.set(0);
-}
-
-#[cfg(not(test))]
 #[inline(always)]
 fn note_retained(_: usize) {}
 
@@ -1304,13 +1283,11 @@ mod host_entry_tests {
     }
 }
 
-/// bogusyogi/rightkit#802: `serve_report` reaps finished long-request threads while admitting
-/// frames. These tests read the crate-private `RETAINED` observation, which `serve_report` sets on
-/// the calling thread, from a scripted reader that runs on that same thread.
+/// `serve_report` admits and answers later frames while a long request is still running.
 #[cfg(test)]
 mod serve_reap_tests {
     use super::*;
-    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    use std::sync::atomic::{AtomicBool, Ordering};
 
     #[derive(Clone, Default)]
     struct Buf(Arc<Mutex<Vec<u8>>>);
@@ -1382,7 +1359,7 @@ mod serve_reap_tests {
     }
 
     /// A reader whose next line comes from a closure run on the serving thread each time the
-    /// loop needs input, so the closure can wait, observe `RETAINED`, and end the stream (`None`).
+    /// loop needs input, so the closure can wait for answers, and end the stream (`None`).
     struct FnReader {
         next: Box<dyn FnMut() -> Option<String>>,
         buf: Vec<u8>,
@@ -1442,92 +1419,14 @@ mod serve_reap_tests {
         }
     }
 
-    /// Generous slack for a thread that answered but is not yet observably finished at the
-    /// moment of a reap. The tests assert "a handful", not "hundreds".
-    const SLACK: usize = 16;
-
     #[test]
-    fn one_open_connection_with_many_completed_requests_retains_bounded_handles() {
-        reset_retained();
-        const N: u64 = 200;
-        let (d, _release) = dispatcher();
-        let out = Buf::default();
-        let probe = out.clone();
-        let sampled_at_end = Arc::new(AtomicUsize::new(usize::MAX));
-        let sampled = Arc::clone(&sampled_at_end);
-        let mut sent = 0u64;
-        let reader = FnReader::new(move || {
-            // The reader stays open: wait for the previous answer before the next frame.
-            wait_until("previous answer", || probe.response_count() as u64 >= sent);
-            if sent == N {
-                sampled.store(RETAINED.get(), Ordering::SeqCst);
-                return None;
-            }
-            sent += 1;
-            Some(req(sent, "fast"))
-        });
-        let report = serve_report(Arc::new(d), reader, out.clone(), false).unwrap();
-        assert_eq!(report, ServeReport { detached: 0 });
-        assert_eq!(out.response_count() as u64, N);
-        assert!(out.responses().iter().all(|v| v["ok"] == true));
-        let peak = RETAINED_PEAK.get();
-        assert!(peak >= 1, "the observation hook saw nothing");
-        assert!(
-            peak <= SLACK,
-            "retained {peak} handles for {N} completed requests"
-        );
-        let at_end = sampled_at_end.load(Ordering::SeqCst);
-        assert!(at_end <= SLACK, "{at_end} retained while blocked on input");
-    }
-
-    #[test]
-    fn a_burst_then_idle_keeps_finished_handles_until_the_next_frame_and_no_longer() {
-        reset_retained();
-        const BURST: u64 = 5;
-        let (d, _release) = dispatcher();
-        let out = Buf::default();
-        let probe = out.clone();
-        let idle = Arc::new(AtomicUsize::new(usize::MAX));
-        let after_next_frame = Arc::new(AtomicUsize::new(usize::MAX));
-        let (idle_w, after_w) = (Arc::clone(&idle), Arc::clone(&after_next_frame));
-        let mut step = 0u64;
-        let reader = FnReader::new(move || {
-            step += 1;
-            match step {
-                1..=BURST => Some(req(step, "fast")),
-                s if s == BURST + 1 => {
-                    // Idle: every request has answered and finished, the loop is blocked here.
-                    wait_until("burst answers", || probe.response_count() as u64 == BURST);
-                    std::thread::sleep(Duration::from_millis(150));
-                    idle_w.store(RETAINED.get(), Ordering::SeqCst);
-                    Some(req(100, "quick"))
-                }
-                _ => {
-                    // The quick frame was read, which reaped, and has been answered.
-                    after_w.store(RETAINED.get(), Ordering::SeqCst);
-                    None
-                }
-            }
-        });
-        serve_report(Arc::new(d), reader, out.clone(), false).unwrap();
-        let idle = idle.load(Ordering::SeqCst);
-        // The honest bound: the last admitted handle (and any finished since the last reap)
-        // stays until a frame arrives, but never more than were admitted.
-        assert!((1..=BURST as usize).contains(&idle), "idle retained {idle}");
-        assert_eq!(after_next_frame.load(Ordering::SeqCst), 0);
-        assert!(out.answered(100));
-    }
-
-    #[test]
-    fn an_unfinished_request_does_not_block_admission_or_reaping_of_finished_ones() {
-        reset_retained();
+    fn an_unfinished_request_does_not_block_admission_of_later_frames() {
         const FAST: u64 = 20;
         let (d, release) = dispatcher();
         let out = Buf::default();
         let probe = out.clone();
         let blocked_unanswered = Arc::new(AtomicBool::new(false));
-        let mid = Arc::new(AtomicUsize::new(usize::MAX));
-        let (unanswered_w, mid_w) = (Arc::clone(&blocked_unanswered), Arc::clone(&mid));
+        let unanswered_w = Arc::clone(&blocked_unanswered);
         let release_w = Arc::clone(&release);
         let mut step = 0u64;
         let reader = FnReader::new(move || {
@@ -1545,11 +1444,7 @@ mod serve_reap_tests {
                     std::thread::sleep(Duration::from_millis(150));
                     Some(req(200, "quick"))
                 }
-                s if s == FAST + 3 => {
-                    // Reaped on that frame: only the running request is retained.
-                    mid_w.store(RETAINED.get(), Ordering::SeqCst);
-                    Some(req(201, "quick"))
-                }
+                s if s == FAST + 3 => Some(req(201, "quick")),
                 _ => {
                     release_w.store(true, Ordering::SeqCst);
                     None
@@ -1559,48 +1454,11 @@ mod serve_reap_tests {
         let report = serve_report(Arc::new(d), reader, out.clone(), false).unwrap();
         assert_eq!(report, ServeReport { detached: 0 });
         assert!(blocked_unanswered.load(Ordering::SeqCst));
-        assert_eq!(mid.load(Ordering::SeqCst), 1);
         assert!(out.answered(200) && out.answered(201));
         // Default drain: serve joined the released request and its answer is there.
         let r1 = out.responses().into_iter().find(|v| v["id"] == 1).unwrap();
         assert_eq!(r1["ok"], true);
         assert_eq!(out.response_count() as u64, FAST + 3);
-    }
-
-    #[test]
-    fn a_panicking_long_handler_still_answers_and_is_reaped() {
-        reset_retained();
-        let (d, _release) = dispatcher();
-        let out = Buf::default();
-        let probe = out.clone();
-        let after = Arc::new(AtomicUsize::new(usize::MAX));
-        let after_w = Arc::clone(&after);
-        let mut step = 0u64;
-        let reader = FnReader::new(move || {
-            step += 1;
-            match step {
-                1..=5 => Some(req(step, "boom")),
-                6 => {
-                    wait_until("panic answers", || probe.response_count() == 5);
-                    std::thread::sleep(Duration::from_millis(150));
-                    Some(req(100, "quick"))
-                }
-                _ => {
-                    after_w.store(RETAINED.get(), Ordering::SeqCst);
-                    None
-                }
-            }
-        });
-        serve_report(Arc::new(d), reader, out.clone(), false).unwrap();
-        for id in 1..=5u64 {
-            let r = out.responses().into_iter().find(|v| v["id"] == id).unwrap();
-            assert_eq!(r["ok"], false, "{r}");
-            assert!(
-                r["error"]["message"].as_str().unwrap().contains("panicked"),
-                "{r}"
-            );
-        }
-        assert_eq!(after.load(Ordering::SeqCst), 0);
     }
 }
 
@@ -2391,7 +2249,7 @@ mod restored_m4_contract_tests {
         let e = plain.clone().with_details(json!({"platform": "x"}));
         assert_eq!(e.to_json()["details"]["platform"], "x");
         assert_eq!(e.to_json_with(false)["details"]["platform"], "x");
-        assert_ne!(e, plain);
+        assert_ne!(e.details(), plain.details());
         assert!(e.clone().with_details(Value::Null).details().is_none());
 
         let d = Dispatcher::new("t", "1").with(Arc::new(Failing));

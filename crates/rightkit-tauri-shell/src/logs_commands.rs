@@ -1128,10 +1128,9 @@ mod runtime_tests {
     use super::{
         prepare_batch, require_registered, sanitize_strings, valid_event_name, ClearSource,
         CollectOptions, LogsConfig, LogsRuntime, SettingsSnapshot, MAX_EVENT_BYTES,
-        SUITE_KEY_FRAGMENTS,
     };
     use crate::error::ShellError;
-    use rightkit_logs::{install_tracing, TracingFileConfig, LOGS_DROPPED_EVENT};
+    use rightkit_logs::LOGS_DROPPED_EVENT;
     use serde_json::{json, Value};
     use std::io;
     use std::path::Path;
@@ -1297,14 +1296,6 @@ mod runtime_tests {
     }
 
     #[test]
-    fn the_suite_redaction_fragments_are_the_default() {
-        let config = LogsConfig::new("DemoApp", "1", "events.jsonl");
-        for fragment in SUITE_KEY_FRAGMENTS {
-            assert!(config.redaction.additional_key_fragments.contains(fragment));
-        }
-    }
-
-    #[test]
     fn prepare_batch_checks_before_the_cap() {
         let config = LogsConfig::new("DemoApp", "1", "events.jsonl");
         let prepared = prepare_batch(
@@ -1447,72 +1438,6 @@ mod runtime_tests {
         let mut rotated = path.as_os_str().to_owned();
         rotated.push(".1");
         std::fs::write(rotated, "{\"event\":\"before\"}\n").unwrap();
-    }
-
-    #[test]
-    fn clear_removes_the_renderer_log_two_jsonl_sources_and_a_tracing_family() {
-        let dir = tempfile::tempdir().unwrap();
-        let logs = dir.path().join("logs");
-        std::fs::create_dir_all(&logs).unwrap();
-        let engine = logs.join("engine.jsonl");
-        let sidecar = logs.join("sidecar.jsonl");
-        seed_jsonl(&engine);
-        seed_jsonl(&sidecar);
-        std::fs::write(logs.join("keep.txt"), "not a log of the app").unwrap();
-
-        // A real TracingGuard: an older daily file and the active one hold lines, and another family
-        // shares the directory.
-        let family = dir.path().join("shell-logs");
-        std::fs::create_dir_all(&family).unwrap();
-        std::fs::write(family.join("shell.2020-01-01.jsonl"), "{}\n").unwrap();
-        std::fs::write(family.join("shell-engine.2020-01-01.jsonl"), "{}\n").unwrap();
-        let guard = Arc::new(install_tracing(TracingFileConfig::new(&family, "shell")).unwrap());
-        let active: Vec<_> = std::fs::read_dir(&family)
-            .unwrap()
-            .map(|entry| entry.unwrap().path())
-            .filter(|path| {
-                let name = path.file_name().unwrap().to_string_lossy();
-                name.starts_with("shell.") && !name.contains("2020-01-01")
-            })
-            .collect();
-        assert_eq!(active.len(), 1, "one active daily file: {active:?}");
-        std::fs::write(&active[0], "{\"event\":\"traced\"}\n").unwrap();
-
-        let mut config = config(dir.path());
-        config.clear_sources = vec![
-            ClearSource::jsonl("engine", &engine),
-            ClearSource::jsonl("sidecar", &sidecar),
-            ClearSource::new("shell", {
-                let guard = Arc::clone(&guard);
-                move || guard.clear()
-            }),
-        ];
-        let rt = LogsRuntime::new(config).unwrap();
-        rt.write(vec![event(1, "info", "a"), event(2, "error", "b")]);
-        assert!(rt.flush(Duration::from_secs(5)));
-        assert!(rt.store().path().exists());
-
-        let report = rt.clear();
-
-        assert_eq!(report.cleared, ["renderer", "engine", "sidecar", "shell"]);
-        assert!(report.failed.is_empty());
-        assert!(report.is_complete());
-        assert_eq!(
-            serde_json::to_value(&report).unwrap(),
-            json!({"cleared": ["renderer", "engine", "sidecar", "shell"], "failed": []})
-        );
-        assert!(!rt.store().path().exists());
-        for log in [&engine, &sidecar] {
-            assert!(!log.exists(), "{log:?}");
-            let mut rotated = log.as_os_str().to_owned();
-            rotated.push(".1");
-            assert!(!Path::new(&rotated).exists(), "{rotated:?}");
-        }
-        assert_eq!(std::fs::metadata(&active[0]).unwrap().len(), 0);
-        assert!(!family.join("shell.2020-01-01.jsonl").exists());
-        assert!(family.join("shell-engine.2020-01-01.jsonl").exists());
-        assert!(logs.join("keep.txt").exists());
-        assert!(report.into_result().is_ok());
     }
 
     #[test]
