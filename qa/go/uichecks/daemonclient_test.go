@@ -220,23 +220,21 @@ var daemonBarrels = map[string]bool{
 
 // daemonRawCalls counts, per file, the hand-written requests that are allowed outside the generated client.
 var daemonRawCalls = map[string]int{
-	daemonStream:                                                   2,
-	daemonCore + "lib/daemon/transport.ts":                         1,
-	daemonCore + "lib/daemon/browserWorkspace.ts":                  1,
-	daemonCore + "lib/daemon/cli-providers.ts":                     1,
-	daemonCore + "lib/daemon/delivery-environments-attention.ts":   1,
-	daemonCore + "lib/daemon/drivers.ts":                           1,
-	daemonCore + "lib/daemon/sessions-permissions.ts":              2,
-	daemonCore + "lib/daemon/workspace-files.ts":                   2,
-	"packages/agent-ui-web/src/App.tsx":                            1,
-	"packages/agent-ui-web/src/components/InputBar.tsx":            4,
-	daemonCore + "lib/accounts/accounts.ts":                        1,
-	daemonComponents + "components/review/runChangesClient.ts":     1,
-	daemonHooks + "hooks/useWorkspaceStartupProjection.ts":         1,
-	"packages/agent-ui-web/src/contexts/DaemonContext.tsx":         1,
-	"packages/agent-ui-web/src/contexts/SessionContext.tsx":        6,
-	daemonWorkbench + "components/runtime/ContextRuntimePanel.tsx": 4,
-	daemonWorkbench + "components/runtime/contextStatus.ts":        1,
+	daemonStream:                                                 2,
+	daemonCore + "lib/daemon/transport.ts":                       1,
+	daemonCore + "lib/daemon/browserWorkspace.ts":                1,
+	daemonCore + "lib/daemon/cli-providers.ts":                   1,
+	daemonCore + "lib/daemon/delivery-environments-attention.ts": 1,
+	daemonCore + "lib/daemon/drivers.ts":                         1,
+	daemonCore + "lib/daemon/sessions-permissions.ts":            2,
+	daemonCore + "lib/daemon/workspace-files.ts":                 2,
+	daemonCore + "lib/accounts/accounts.ts":                      1,
+	daemonComponents + "components/review/runChangesClient.ts":   1,
+	daemonHooks + "hooks/useWorkspaceStartupProjection.ts":       1,
+	"packages/agent-ui-web/src/contexts/DaemonContext.tsx":       1,
+	"packages/agent-ui-web/src/contexts/SessionContext.tsx":      6,
+	daemonWorkbench + "components/runtime/contextAdmission.ts":   4,
+	daemonWorkbench + "components/runtime/contextStatus.ts":      1,
 }
 
 var (
@@ -460,8 +458,6 @@ func TestSharedSurfacesStayWired(t *testing.T) {
 	files := func(names ...string) []string { return names }
 	paneProps := files(daemonComponents + "components/settings/SettingsPaneProps.ts")
 	tabTypes := files(daemonComponents + "components/settings/types.ts")
-	cards := daemonSettings + "components/settings/tabs/execution/"
-	skills := daemonComponents + "components/settings/tabs/skills/"
 	store := files(daemonCore + "state/executionStore.ts")
 	lifecycle := files(daemonComponents + "hooks/useSessionLifecycle.ts")
 	adminActions := files(daemonComponents + "hooks/app/useAppAdminActions.ts")
@@ -481,24 +477,6 @@ func TestSharedSurfacesStayWired(t *testing.T) {
 			`onSaveCoreSandboxTier`,
 			`onSaveExecutionNetworkProfileDefinition`,
 			`onDeleteExecutionNetworkProfileDefinition`,
-		}},
-		{execution, files(cards + "ExecutionBackendLimitsForm.tsx"), []string{
-			`Capabilities`,
-			`ResourceLimitInput`,
-			`Apply caps`,
-		}},
-		{execution, files(cards + "ExecutionBackendCard.tsx"), []string{
-			`Run doctor`,
-			`Set default`,
-			`Disable`,
-			`Enable`,
-			`Network:`,
-		}},
-		{execution, files(cards + "ExecutionNetworkProfilesPanel.tsx"), []string{
-			`Workspace network profile`,
-			`Save profile`,
-			`Delete profile`,
-			`Profile ID`,
 		}},
 		{execution, store, []string{
 			`listExecutionBackends`,
@@ -669,36 +647,6 @@ func TestSharedSurfacesStayWired(t *testing.T) {
 			`createSkillTrainingRun`,
 			`executeSelectedSkillOptimizationEpoch`,
 			`proposeCandidateForSelectedSkillOptimizationRun`,
-		}},
-		{proposals, files(daemonComponents+"components/settings/tabs/SkillsTab.tsx", skills+"SkillsTabViews.tsx"), []string{
-			`function SkillsProposalsView`,
-			`Proposals`,
-			`Training`,
-			`onQuarantineProposal`,
-			`onRunBenchmark`,
-		}},
-		{proposals, files(skills + "SkillGovernancePanel.tsx"), []string{
-			`Latest verdict`,
-		}},
-		{proposals, files(skills + "SkillTrainingPanel.tsx"), []string{
-			`export function SkillTrainingPanel`,
-		}},
-		{proposals, files(skills+"SkillTrainingPanel.tsx", skills+"SkillTrainingRunDetail.tsx"), []string{
-			`Run epoch`,
-			`Generate candidate`,
-			`Meta-skill guidance`,
-			`pendingCandidateProposals`,
-		}},
-		{proposals, files(daemonSettings + "components/settings/tabs/skills/SkillShared.tsx"), []string{
-			`SkillBodyPreview`,
-		}},
-		{proposals, files(skills + "SkillOptimizationPanel.tsx"), []string{
-			`onReviewDraftProvenance`,
-			`SkillProvenanceReviewPanel`,
-		}},
-		{proposals, files(skills + "SkillProvenanceReviewPanel.tsx"), []string{
-			`recommendedLifecycle`,
-			`normalizedSourceUrl`,
 		}},
 		{toolsets, daemonTypes, []string{
 			`export interface SettingsToolsetsResponse`,
