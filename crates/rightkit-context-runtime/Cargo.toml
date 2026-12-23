@@ -19,7 +19,8 @@ llmlingua-onnx = ["dep:tokenizers", "dep:rightkit-onnx"]
 
 [dependencies]
 rightkit-time = { version = "0.1.1", path = "../rightkit-time" }
-rightkit-memory-store = { version = "0.2.0", path = "../rightkit-memory-store" }
+rightkit-search = { version = "0.4.6", path = "../rightkit-search", default-features = false }
+rightkit-memory-store = { version = "0.2.6", path = "../rightkit-memory-store" }
 rightkit-memory-core = { version = "0.2.0", path = "../rightkit-memory-core", features = ["embed"] }
 rightkit-context-protocol = { version = "0.2.0", path = "../rightkit-context-protocol" }
 rightkit-repo-graph = { version = "0.5.0", path = "../rightkit-repo-graph" }
@@ -38,9 +39,11 @@ rightkit-daemon = { version = "0.9.9", path = "../rightkit-daemon" }
 rightkit-sync = { version = "0.4.7", path = "../rightkit-sync" }
 rightkit-file-watch = { version = "0.4.2", path = "../rightkit-file-watch" }
 rightkit-hooks = { version = "0.4.0", path = "../rightkit-hooks" }
+rightkit-sandbox = { version = "0.7.0", path = "../rightkit-sandbox" }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1" }
 thiserror = { version = "2" }
+ruzstd = { version = "0.9.1" }
 clap = { version = "4", features = ["derive"] }
 tokio = { version = "1", features = ["rt-multi-thread", "net", "io-util", "time", "macros"] }
 tokio-util = { version = "0.7" }

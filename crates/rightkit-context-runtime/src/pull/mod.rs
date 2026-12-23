@@ -14,6 +14,7 @@ pub(crate) mod federation_sources;
 pub mod metrics;
 pub(crate) mod native_federation;
 pub mod placement;
+pub mod plain_search;
 pub mod publication;
 
 // Reduction, selection, protected-span validation, spill, and recovery are
@@ -39,6 +40,8 @@ pub mod packet_selection;
 pub mod prep;
 #[path = "../push/recovery.rs"]
 pub mod recovery;
+#[path = "../push/secret_check.rs"]
+pub mod secret_check;
 #[path = "../push/selection.rs"]
 pub mod selection;
 #[path = "../push/skel.rs"]

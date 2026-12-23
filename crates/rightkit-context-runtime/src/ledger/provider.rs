@@ -18,11 +18,11 @@ use std::{collections::BTreeMap, future::Future, path::Path, pin::Pin, sync::Arc
 /// progress handler and per-candidate validation loops. A lane that still
 /// cannot finish inside its window reports the typed deadline/cancelled gap
 /// from the worker instead of a blanket availability floor.
-pub(crate) struct LedgerProvider {
+pub struct LedgerProvider {
     owner: Option<Arc<LedgerService>>,
 }
 impl LedgerProvider {
-    pub(crate) fn new(owner: Option<Arc<LedgerService>>) -> Self {
+    pub fn new(owner: Option<Arc<LedgerService>>) -> Self {
         Self { owner }
     }
 }
@@ -245,11 +245,11 @@ fn materialize(
 /// durable skill insights remain a Cortex lane, not this index.
 ///
 /// Registration lives in `pull/native_federation.rs` (`ProviderId::Skills`).
-pub(crate) struct LedgerSkillProvider {
+pub struct LedgerSkillProvider {
     owner: Option<Arc<LedgerService>>,
 }
 impl LedgerSkillProvider {
-    pub(crate) fn new(owner: Option<Arc<LedgerService>>) -> Self {
+    pub fn new(owner: Option<Arc<LedgerService>>) -> Self {
         Self { owner }
     }
 }

@@ -48,7 +48,10 @@ pub mod serve;
 pub mod service;
 pub mod source_resolution;
 pub mod store;
-mod wake;
+pub mod sensor_compile_control;
+pub mod sensor_one_shot;
+pub mod sensor_supervisor;
+pub mod wake;
 pub use provenance::{
     capture_working_tree, observe, record_provenance, ProvenanceError, ProvenanceRowV1,
     WorkingTreeSnapshotV1, PROVENANCE_ROW_SCHEMA_VERSION, WORKING_TREE_SNAPSHOT_SCHEMA_VERSION,

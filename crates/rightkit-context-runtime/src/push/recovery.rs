@@ -176,11 +176,14 @@ impl RecoveryScope {
     }
     pub fn local() -> Result<Self, RecoveryError> {
         let session =
-            std::env::var("RIGHTKIT_CONTEXT_PUSH_SESSION").unwrap_or_else(|_| "local".into());
+            std::env::var(crate::paths::PUSH_SESSION_ENV).unwrap_or_else(|_| "local".into());
         Self::new(&workspace_root(), &session)
     }
 }
 pub fn workspace_root() -> PathBuf {
+    if let Some(root) = crate::paths::resident_workspace() {
+        return root;
+    }
     if let Some(root) = crate::qa_env::repo_root().or_else(crate::qa_env::workspace_root) {
         return root.into();
     }
@@ -317,6 +320,10 @@ impl RecoveryStore {
     }
     pub fn configured() -> Self {
         Self::at(default_directory())
+    }
+    /// The store every process of one installation shares, under the state root.
+    pub fn shared() -> Self {
+        Self::at(crate::paths::state_root().join("tools/.cache/runc"))
     }
     fn connection(&self) -> Result<Connection, RecoveryError> {
         std::fs::create_dir_all(&self.directory).map_err(|_| RecoveryError::Unavailable)?;
