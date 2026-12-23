@@ -46,6 +46,24 @@ pub fn run<R: Runtime>(win: &WebviewWindow<R>, request: Value) -> Result<Value, 
     parse(&raw)
 }
 
+/// `run` for an order with a deadline: on macOS the page gets `wait`, elsewhere as `run`.
+pub fn run_within<R: Runtime>(
+    win: &WebviewWindow<R>,
+    request: Value,
+    wait: Duration,
+) -> Result<Value, Box<ServiceError>> {
+    #[cfg(target_os = "macos")]
+    {
+        let raw = native::eval_with_timeout(win, &script(request), wait).map_err(control_error)?;
+        parse(&raw)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = wait;
+        run(win, request)
+    }
+}
+
 pub fn wait<R: Runtime>(
     win: &WebviewWindow<R>,
     mut request: Value,

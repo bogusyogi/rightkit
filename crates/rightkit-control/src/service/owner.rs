@@ -1,4 +1,5 @@
 use super::file_drop;
+use super::input::{locate_then_send, Elapsed};
 use super::native_input;
 use super::native_window::{self, NativeTarget};
 use super::orders::{self, png_reply, Out, ViewportCtx};
@@ -112,6 +113,14 @@ fn readable_storage_key<'a>(
         )));
     }
     Ok(key)
+}
+
+/// Where one order goes, and the clock it started on.
+struct Target<'a, R: Runtime> {
+    win: Option<&'a WebviewWindow<R>>,
+    label: &'a str,
+    native: Option<&'a str>,
+    elapsed: Elapsed<'a>,
 }
 
 struct OwnerService<R: Runtime> {
@@ -349,26 +358,49 @@ impl<R: Runtime> OwnerService<R> {
             Some(_) => None,
             None => Some(self.window(&label)?),
         };
-        let resolved: Cow<Value> = match (&win, method) {
-            (Some(w), "click" | "drop_file") => Cow::Owned(orders::resolve_click(w, params)?),
-            _ => Cow::Borrowed(params),
-        };
-        let params = resolved.as_ref();
+        let start = Instant::now();
+        let elapsed = move || start.elapsed();
+        locate_then_send(
+            &elapsed,
+            |wait| match (&win, method) {
+                (Some(w), "click" | "drop_file") => {
+                    orders::resolve_click(w, params, wait).map(Cow::Owned)
+                }
+                _ => Ok(Cow::Borrowed(params)),
+            },
+            |resolved, elapsed| {
+                let target = Target {
+                    win: win.as_ref(),
+                    label: &label,
+                    native,
+                    elapsed,
+                };
+                self.admit(owner, method, resolved.as_ref(), &target)
+            },
+        )
+    }
+
+    fn admit(
+        &self,
+        owner: &OwnerDoor,
+        method: &str,
+        params: &Value,
+        target: &Target<R>,
+    ) -> Result<Value, Box<ServiceError>> {
         let Some(kind) = effect_kind(method) else {
-            return self.execute(owner, method, params, win.as_ref(), &label, native);
+            return self.execute(owner, method, params, target);
         };
-        let gate_label = native.unwrap_or(&label);
+        let gate_label = target.native.unwrap_or(target.label);
         let request = EffectRequest::new(kind, method, gate_label).with_params(gate_params(params));
         let cancel = CancelToken::new();
         let exec = |_: &CancelToken| {
-            self.execute(owner, method, params, win.as_ref(), &label, native)
-                .map_err(|e| {
-                    ExecError::Failed(if e.code == "control_error" {
-                        e.message
-                    } else {
-                        format!("{}: {}", e.code, e.message)
-                    })
+            self.execute(owner, method, params, target).map_err(|e| {
+                ExecError::Failed(if e.code == "control_error" {
+                    e.message
+                } else {
+                    format!("{}: {}", e.code, e.message)
                 })
+            })
         };
         if matches!(kind, EffectKind::Input) && owner.lease.snapshot().attached {
             let epoch = u64_param(params, "leaseEpoch")?;
@@ -423,10 +455,14 @@ impl<R: Runtime> OwnerService<R> {
         owner: &OwnerDoor,
         method: &str,
         params: &Value,
-        win: Option<&WebviewWindow<R>>,
-        label: &str,
-        native: Option<&str>,
+        target: &Target<R>,
     ) -> Result<Value, Box<ServiceError>> {
+        let &Target {
+            win,
+            label,
+            native,
+            elapsed,
+        } = target;
         let out = match (native, win) {
             (Some(target), _) => {
                 let t = native_window::lookup(&owner.natives, target)?;
@@ -451,7 +487,9 @@ impl<R: Runtime> OwnerService<R> {
             (None, Some(win)) if method == "storage_clear" => {
                 Out::Json(super::probe::run(win, json!({"op": "storage_clear"}))?)
             }
-            (None, Some(win)) => orders::route(method, params, win, label, &owner.viewport)?,
+            (None, Some(win)) => {
+                orders::route(method, params, win, label, &owner.viewport, elapsed)?
+            }
             (None, None) => {
                 return Err(Box::new(ServiceError::retryable(
                     "window_not_found",
