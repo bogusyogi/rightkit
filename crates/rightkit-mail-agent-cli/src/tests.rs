@@ -12,7 +12,9 @@ use rightkit_roots::mode::AppId;
 use serde_json::{json, Value};
 use std::cell::RefCell;
 
+#[cfg(test)]
 mod kinds;
+#[cfg(test)]
 mod mutate;
 
 const PRODUCT: &str = "ExampleMail";

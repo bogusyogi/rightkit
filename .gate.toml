@@ -221,7 +221,7 @@ features = "rightapps"
 
 # Tests of these sat behind a feature on a module below lib.rs, on a module written in the file or on the test itself; no step turned it on.
 [workspace.rightkit-db]
-features = "cipher,encrypted-lifecycle,sqlcipher-libtomcrypt"
+features = "cipher,encrypted-lifecycle,hooks,sqlcipher-libtomcrypt"
 
 [workspace.rightkit-device]
 features = "credentials"
@@ -687,14 +687,14 @@ package = [
 [workspace.react-shell]
 dir = "packages/react-shell"
 kind = "node"
-extra_reads = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"]
+extra_reads = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", "packages/qa-chrome"]
 setup = [
   { cmd = "pnpm install --frozen-lockfile --ignore-scripts --offline", reads = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"] },
   # Its workspace dependencies only, in pnpm's order; their dist is ignored by git.
   { cmd = "pnpm --filter \"@rightkit/react-shell^...\" run build", reads = ["packages"] },
 ]
 build = ["pnpm run build"]
-tests = ["pnpm run typecheck", "pnpm run test"]
+tests = ["pnpm run typecheck", "pnpm run test", "pnpm run test:e2e"]
 package = [
   { systems = ["windows"], cmd = "pnpm pack --out \"%GATE_TARGET_DIR%\\rightkit-react-shell.tgz\"", outputs = ["rightkit-react-shell.tgz"] },
   { systems = ["macos", "linux"], cmd = "pnpm pack --out \"$GATE_TARGET_DIR/rightkit-react-shell.tgz\"", outputs = ["rightkit-react-shell.tgz"] },
@@ -880,9 +880,6 @@ package = [
   { systems = ["macos", "linux"], cmd = "pnpm pack --out \"$GATE_TARGET_DIR/rightkit-release.tgz\" && pnpm --dir ../ci pack --out \"$GATE_TARGET_DIR/rightkit-ci.tgz\"", outputs = ["rightkit-release.tgz", "rightkit-ci.tgz"] },
 ]
 
-[workspace.rightkit-db]
-features = "encrypted-lifecycle,hooks,sqlcipher-libtomcrypt"
-
 [workspace.rightkit-motion]
 features = "assemble,browser-source,encode,engine-commands,server"
 
@@ -894,9 +891,3 @@ features = "gateway-async,google,server"
 
 [workspace.rightkit-ffmpeg]
 features = "agent_media"
-
-[workspace.rightkit-memory-client]
-features = "agent_host"
-
-[workspace.rightkit-tts]
-features = "engine"
