@@ -62,19 +62,14 @@ fn classify_description(description: &DeviceDescription) -> (CaptureTransport, C
     (transport, form_factor)
 }
 
+/// One `u32` property of a CoreAudio device; `None` when it cannot be read.
 #[cfg(target_os = "macos")]
-#[allow(non_upper_case_globals)]
-fn macos_transport(platform_id: &str) -> CaptureTransport {
+fn macos_device_u32(platform_id: &str, selector: u32, scope: u32) -> Option<u32> {
     use std::ffi::c_void;
     use std::mem::size_of;
     use std::ptr::{null, NonNull};
 
     use objc2_core_audio::{
-        kAudioDevicePropertyTransportType, kAudioDeviceTransportTypeAggregate,
-        kAudioDeviceTransportTypeBluetooth, kAudioDeviceTransportTypeBluetoothLE,
-        kAudioDeviceTransportTypeBuiltIn, kAudioDeviceTransportTypeFireWire,
-        kAudioDeviceTransportTypePCI, kAudioDeviceTransportTypeThunderbolt,
-        kAudioDeviceTransportTypeUSB, kAudioDeviceTransportTypeVirtual,
         kAudioHardwarePropertyTranslateUIDToDevice, kAudioObjectPropertyElementMain,
         kAudioObjectPropertyScopeGlobal, kAudioObjectSystemObject, AudioObjectGetPropertyData,
         AudioObjectID, AudioObjectPropertyAddress,
@@ -101,29 +96,120 @@ fn macos_transport(platform_id: &str) -> CaptureTransport {
         )
     };
     if status != 0 || device_id == 0 {
-        return CaptureTransport::Unknown;
+        return None;
     }
 
     let address = AudioObjectPropertyAddress {
-        mSelector: kAudioDevicePropertyTransportType,
-        mScope: kAudioObjectPropertyScopeGlobal,
+        mSelector: selector,
+        mScope: scope,
         mElement: kAudioObjectPropertyElementMain,
     };
-    let mut transport = 0u32;
-    let mut transport_size = size_of::<u32>() as u32;
+    let mut value = 0u32;
+    let mut value_size = size_of::<u32>() as u32;
     let status = unsafe {
         AudioObjectGetPropertyData(
             device_id,
             NonNull::from(&address),
             0,
             null(),
-            NonNull::from(&mut transport_size),
-            NonNull::from(&mut transport).cast(),
+            NonNull::from(&mut value_size),
+            NonNull::from(&mut value).cast(),
         )
     };
     if status != 0 {
-        return CaptureTransport::Unknown;
+        return None;
     }
+    Some(value)
+}
+
+/// The input data source of a CoreAudio device (`'imic'`, `'emic'`, `'line'`, ...).
+pub(super) fn input_data_source(platform_id: &str) -> Option<u32> {
+    #[cfg(target_os = "macos")]
+    {
+        use objc2_core_audio::{kAudioDevicePropertyDataSource, kAudioObjectPropertyScopeInput};
+        macos_device_u32(
+            platform_id,
+            kAudioDevicePropertyDataSource,
+            kAudioObjectPropertyScopeInput,
+        )
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = platform_id;
+        None
+    }
+}
+
+/// Whether a Mac laptop's lid is closed, which switches its internal microphone off in hardware
+/// while leaving it listed. A Mac without a lid, another system or an unreadable state is open.
+pub(super) fn lid_closed() -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        use std::ffi::{c_char, c_void};
+        use std::ptr::{null, NonNull};
+
+        use objc2_core_foundation::{CFBoolean, CFRetained, CFString, CFType};
+
+        #[link(name = "IOKit", kind = "framework")]
+        unsafe extern "C" {
+            fn IOServiceMatching(name: *const c_char) -> *mut c_void;
+            fn IOServiceGetMatchingService(main_port: u32, matching: *mut c_void) -> u32;
+            fn IORegistryEntryCreateCFProperty(
+                entry: u32,
+                key: *const CFString,
+                allocator: *const c_void,
+                options: u32,
+            ) -> *mut CFType;
+            fn IOObjectRelease(object: u32) -> i32;
+        }
+
+        let key = CFString::from_str("AppleClamshellState");
+        // SAFETY: the class name is a C string; the dictionary made from it, null or not, is
+        // consumed by IOServiceGetMatchingService. Port 0 is kIOMainPortDefault.
+        let root = unsafe {
+            IOServiceGetMatchingService(0, IOServiceMatching(c"IOPMrootDomain".as_ptr()))
+        };
+        if root == 0 {
+            return false;
+        }
+        // SAFETY: `root` is a live registry entry and `key` outlives the call; a null allocator
+        // is the default one.
+        let value = unsafe { IORegistryEntryCreateCFProperty(root, &*key, null(), 0) };
+        // SAFETY: `root` is the reference obtained above, released once.
+        unsafe { IOObjectRelease(root) };
+        NonNull::new(value).is_some_and(|value| {
+            // SAFETY: a non-null result follows the Create rule: this owns its one reference.
+            let value = unsafe { CFRetained::from_raw(value) };
+            value
+                .downcast_ref::<CFBoolean>()
+                .is_some_and(CFBoolean::as_bool)
+        })
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        false
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[allow(non_upper_case_globals)]
+fn macos_transport(platform_id: &str) -> CaptureTransport {
+    use objc2_core_audio::{
+        kAudioDevicePropertyTransportType, kAudioDeviceTransportTypeAggregate,
+        kAudioDeviceTransportTypeBluetooth, kAudioDeviceTransportTypeBluetoothLE,
+        kAudioDeviceTransportTypeBuiltIn, kAudioDeviceTransportTypeFireWire,
+        kAudioDeviceTransportTypePCI, kAudioDeviceTransportTypeThunderbolt,
+        kAudioDeviceTransportTypeUSB, kAudioDeviceTransportTypeVirtual,
+        kAudioObjectPropertyScopeGlobal,
+    };
+
+    let Some(transport) = macos_device_u32(
+        platform_id,
+        kAudioDevicePropertyTransportType,
+        kAudioObjectPropertyScopeGlobal,
+    ) else {
+        return CaptureTransport::Unknown;
+    };
     match transport {
         kAudioDeviceTransportTypeBluetooth | kAudioDeviceTransportTypeBluetoothLE => {
             CaptureTransport::Bluetooth

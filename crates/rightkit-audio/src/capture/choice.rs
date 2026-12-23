@@ -6,12 +6,15 @@
 //! here. A replacement that does not open, errors or gives no frames, or whose finished recording
 //! is nothing but exact zeros, is dropped
 //! ([`give_up_input_replacement`]) until the default changes, a device comes or goes, or
-//! [`GIVEN_UP_FOR`] has passed.
+//! [`GIVEN_UP_FOR`] has passed. While a Mac laptop's lid is closed, its internal microphone is
+//! switched off, so it is never a replacement; one in the headphone jack still is.
 
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use super::device::{CaptureFormFactor, CaptureTransport, DeviceInfo};
+use super::device::{
+    input_data_source, lid_closed, CaptureFormFactor, CaptureTransport, DeviceInfo,
+};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum DefaultInputReason {
@@ -69,17 +72,42 @@ fn replacement_rank(device: &DeviceInfo) -> Option<(u8, u8)> {
     usable.then_some((class, kind))
 }
 
+/// Whether a built-in input is the headphone jack rather than the laptop's own microphone: Apple
+/// silicon names it in the UID, older Macs in the input data source.
+fn on_headphone_jack(device: &DeviceInfo, data_source: impl Fn(&str) -> Option<u32>) -> bool {
+    device.platform_id.as_deref().is_some_and(|uid| {
+        uid.contains("HeadphoneInput")
+            || data_source(uid).is_some_and(|source| {
+                [u32::from_be_bytes(*b"emic"), u32::from_be_bytes(*b"line")].contains(&source)
+            })
+    })
+}
+
 /// The input the default setting records from. `kept_default` is the platform id of a default
 /// headset whose replacement failed: while it is still the default it is used as it is.
 pub fn choose_default_input<'a>(
     devices: &'a [DeviceInfo],
     kept_default: Option<&str>,
 ) -> Option<(&'a DeviceInfo, DefaultInputReason)> {
+    choose(devices, kept_default, lid_closed(), input_data_source)
+}
+
+fn choose<'a>(
+    devices: &'a [DeviceInfo],
+    kept_default: Option<&str>,
+    lid_closed: bool,
+    data_source: impl Fn(&str) -> Option<u32>,
+) -> Option<(&'a DeviceInfo, DefaultInputReason)> {
     let default = devices.iter().find(|device| device.is_default)?;
     let kept = kept_default.is_some() && default.platform_id.as_deref() == kept_default;
     if default.transport == CaptureTransport::Bluetooth && !kept {
         let better = devices
             .iter()
+            .filter(|device| {
+                !lid_closed
+                    || device.transport != CaptureTransport::BuiltIn
+                    || on_headphone_jack(device, &data_source)
+            })
             .filter_map(|device| replacement_rank(device).map(|rank| (rank, device)))
             .min_by_key(|(rank, _)| *rank);
         if let Some((_, device)) = better {
@@ -122,6 +150,7 @@ impl Replacement {
         &mut self,
         devices: &'a [DeviceInfo],
         now: Instant,
+        lid_closed: bool,
     ) -> Option<(&'a DeviceInfo, DefaultInputReason)> {
         let default = devices.iter().find(|device| device.is_default)?;
         let present = present_devices(devices);
@@ -136,7 +165,7 @@ impl Replacement {
             .given_up
             .as_ref()
             .map(|given_up| given_up.headset.as_str());
-        let choice = choose_default_input(devices, kept)?;
+        let choice = choose(devices, kept, lid_closed, input_data_source)?;
         self.replaced = default
             .platform_id
             .clone()
@@ -165,7 +194,7 @@ pub fn default_input(devices: &[DeviceInfo]) -> Option<(&DeviceInfo, DefaultInpu
     REPLACEMENT
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
-        .choose(devices, Instant::now())
+        .choose(devices, Instant::now(), lid_closed())
 }
 
 /// The device id to open instead of the system default, when the default is replaced.
@@ -216,7 +245,7 @@ mod tests {
     }
 
     fn chosen(devices: &[DeviceInfo]) -> (usize, DefaultInputReason) {
-        let (device, reason) = choose_default_input(devices, None).expect("a default");
+        let (device, reason) = choose(devices, None, false, |_| None).expect("a default");
         (device.id, reason)
     }
 
@@ -240,7 +269,7 @@ mod tests {
     }
 
     fn pick(state: &mut Replacement, devices: &[DeviceInfo], now: Instant) -> usize {
-        state.choose(devices, now).expect("a default").0.id
+        state.choose(devices, now, false).expect("a default").0.id
     }
 
     #[test]
@@ -299,6 +328,31 @@ mod tests {
     }
 
     #[test]
+    fn a_closed_lid_rules_out_the_internal_microphone_but_not_the_jack() {
+        let closed = |devices: &[DeviceInfo], source: &[u8; 4]| {
+            let source = u32::from_be_bytes(*source);
+            let (device, reason) =
+                choose(devices, None, true, |_| Some(source)).expect("a default");
+            (device.id, reason)
+        };
+        let internal = device(1, BuiltIn, CaptureFormFactor::Unknown, false);
+        let usb = device(2, Usb, CaptureFormFactor::Unknown, false);
+        let with_usb = [headset(), internal.clone(), usb];
+        assert_eq!(chosen(&with_usb), (1, DefaultHeadsetReplaced));
+        assert_eq!(closed(&with_usb, b"imic"), (2, DefaultHeadsetReplaced));
+        assert_eq!(closed(&with_usb[..2], b"imic"), (0, SystemDefault));
+        // Apple silicon: the jack is a device of its own.
+        let mut jack = device(3, BuiltIn, CaptureFormFactor::Unknown, false);
+        jack.platform_id = Some("BuiltInHeadphoneInputDevice".into());
+        let with_jack = [headset(), internal.clone(), jack];
+        assert_eq!(closed(&with_jack, b"imic"), (3, DefaultHeadsetReplaced));
+        // Older Macs: one built-in device whose data source says what is plugged in.
+        let shared = [headset(), internal];
+        assert_eq!(closed(&shared, b"emic"), (1, DefaultHeadsetReplaced));
+        assert_eq!(closed(&shared, b"line"), (1, DefaultHeadsetReplaced));
+    }
+
+    #[test]
     fn a_default_that_is_not_bluetooth_is_left_alone() {
         let devices = [
             device(0, Usb, Microphone, true),
@@ -310,9 +364,10 @@ mod tests {
     #[test]
     fn a_failed_replacement_keeps_the_headset_until_the_default_changes() {
         let devices = [headset(), device(1, BuiltIn, Microphone, false)];
-        let (kept, reason) = choose_default_input(&devices, Some("id-0")).expect("a default");
+        let open = |kept| choose(&devices, Some(kept), false, |_| None).expect("a default");
+        let (kept, reason) = open("id-0");
         assert_eq!((kept.id, reason), (0, SystemDefault));
-        let other = choose_default_input(&devices, Some("id-9")).expect("a default");
+        let other = open("id-9");
         assert_eq!(other.1, DefaultHeadsetReplaced);
     }
 
