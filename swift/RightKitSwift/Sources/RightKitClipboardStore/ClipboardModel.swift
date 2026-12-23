@@ -238,4 +238,45 @@ public struct ClipPrepared: Sendable {
         self.forceScreenshot = forceScreenshot
     }
 }
+
+public enum ClipDateFilter: Equatable, Sendable {
+    case any, today, yesterday, last7, last30
+    case range(from: Date, to: Date)
+}
+
+public struct ClipFilters: Equatable, Sendable {
+    public var kinds: Set<ClipKind> = []
+    public var apps: Set<String> = []
+    public var appTerms: [String] = []
+    public var date: ClipDateFilter = .any
+    public var board: String?
+    public var boardTerms: [String] = []
+    public var pinnedOnly = false
+    public var before: Date?
+    public var after: Date?
+    public var stackId: String?
+
+    public init() {}
+
+    public var isEmpty: Bool {
+        kinds.isEmpty && apps.isEmpty && appTerms.isEmpty && date == .any && boardTerms.isEmpty
+            && !pinnedOnly && before == nil && after == nil && stackId == nil
+    }
+}
+
+public struct ClipQuery: Equatable, Sendable {
+    public var terms: [String]
+    public var chips: [String]
+    public var filters: ClipFilters
+
+    public init(terms: [String], chips: [String], filters: ClipFilters) {
+        self.terms = terms
+        self.chips = chips
+        self.filters = filters
+    }
+}
+
+public enum ClipClearScope: Sendable {
+    case all, lastHour, olderThanDay
+}
 #endif
