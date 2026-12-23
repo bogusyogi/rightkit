@@ -418,6 +418,9 @@ pub(crate) struct Inner {
     /// Someone asked for a sweep; the scanner thread takes it.
     #[cfg(all(feature = "multicast", not(target_os = "ios")))]
     pub scan_requested: AtomicBool,
+    /// Started by [`Service::start_loopback`]: nothing is ever announced or looked for.
+    #[cfg(all(feature = "multicast", not(target_os = "ios")))]
+    pub loopback_only: bool,
     /// This Mac's own addresses and when they were read.
     pub own_ips: Mutex<(Instant, Vec<Ipv4Addr>)>,
     /// Bonjour instance name to the fingerprint it resolved to, so a Remove can be
@@ -811,6 +814,8 @@ impl Service {
             scanning: AtomicBool::new(false),
             #[cfg(all(feature = "multicast", not(target_os = "ios")))]
             scan_requested: AtomicBool::new(false),
+            #[cfg(all(feature = "multicast", not(target_os = "ios")))]
+            loopback_only: address.is_loopback(),
             own_ips: Mutex::new((Instant::now(), local_ipv4s())),
             #[cfg(all(feature = "bonjour", target_os = "macos"))]
             bonjour_names: Mutex::new(HashMap::new()),
@@ -951,10 +956,11 @@ impl Service {
     }
 
     /// Look for devices again now: announce on multicast and sweep the local
-    /// networks (the sweep is skipped while one is already running).
+    /// networks (the sweep is skipped while one is already running). Does nothing on a service
+    /// from [`Service::start_loopback`].
     pub fn refresh(&self) {
         #[cfg(all(feature = "multicast", not(target_os = "ios")))]
-        {
+        if !self.inner.loopback_only {
             let inner = self.inner.clone();
             thread::spawn(move || {
                 let _ = discovery::announce(&inner.me, inner.config().port, true);

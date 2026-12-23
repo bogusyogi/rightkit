@@ -136,7 +136,7 @@ const ARGV_LIMIT: usize = 100_000;
 
 /// `~/.codex`, or `$CODEX_HOME`.
 pub fn codex_home() -> PathBuf {
-    match std::env::var_os("CODEX_HOME").filter(|v| !v.is_empty()) {
+    match crate::chat::env_folder("CODEX_HOME") {
         Some(dir) => PathBuf::from(dir),
         None => crate::chat::account_home().join(".codex"),
     }

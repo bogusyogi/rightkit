@@ -3426,6 +3426,23 @@ pub(crate) fn account_home() -> std::path::PathBuf {
     home
 }
 
+/// The folder the environment variable `name` names, when it is set. A unit test takes only one inside
+/// the temp folder: a variable of the shell that runs the tests can name the user's real folder.
+pub(crate) fn env_folder(name: &str) -> Option<std::ffi::OsString> {
+    std::env::var_os(name)
+        .filter(|v| !v.is_empty())
+        .filter(|v| !cfg!(test) || std::path::Path::new(v).starts_with(std::env::temp_dir()))
+}
+
+/// `%APPDATA%` of the account; in a unit test, a folder of the scratch home.
+#[cfg(windows)]
+pub(crate) fn app_data_folder() -> Option<std::path::PathBuf> {
+    if cfg!(test) {
+        return Some(account_home().join("AppData").join("Roaming"));
+    }
+    rightkit_app_host::env_var("APPDATA").map(std::path::PathBuf::from)
+}
+
 /// The Claude config folders the offline-reply proofs read, and no others: the account's own
 /// `.claude`, and, while `claudeProfiles` is on, `<account home>/ClaudeProfiles/<profile>/.claude`
 /// and `.../claude-config` for each profile folder (a plain folder, never a link) and the folders

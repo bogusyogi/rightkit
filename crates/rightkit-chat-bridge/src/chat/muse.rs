@@ -51,7 +51,7 @@ pub fn muse_wake_command() -> Option<std::process::Command> {
 
 /// Muse's data folder.
 pub fn data_dir() -> PathBuf {
-    match std::env::var_os("XDG_DATA_HOME").filter(|v| !v.is_empty()) {
+    match crate::chat::env_folder("XDG_DATA_HOME") {
         Some(dir) => PathBuf::from(dir).join("muse"),
         None => crate::chat::account_home()
             .join(".local")
