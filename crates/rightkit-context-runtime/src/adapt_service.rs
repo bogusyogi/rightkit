@@ -83,9 +83,7 @@ fn select_for(
         dimension_identity_matches && scope_visible
     });
     let plan = match query {
-        Some(query) => {
-            select_delivery_candidates_matching(&inventory.candidates, context, query)
-        }
+        Some(query) => select_delivery_candidates_matching(&inventory.candidates, context, query),
         None => select_delivery_candidates(&inventory.candidates, context),
     };
     Ok((inventory, plan))

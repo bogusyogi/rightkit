@@ -29,11 +29,8 @@ fn admit(store: &MemoryStore, rules: &[&str]) {
         .zip(rules)
         .map(|(sequence, rule)| user_said(sequence, rule))
         .collect();
-    let candidates = rightkit_adapt::taste::extract_candidates_with_source(
-        &events,
-        "global",
-        &"a".repeat(64),
-    );
+    let candidates =
+        rightkit_adapt::taste::extract_candidates_with_source(&events, "global", &"a".repeat(64));
     assert_eq!(candidates.len(), rules.len());
     let gate1 = store.taste_gate1_review_context().unwrap();
     let pending = build_pending_manifest(
