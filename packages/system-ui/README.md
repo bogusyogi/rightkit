@@ -1,8 +1,7 @@
 # @rightkit/system-ui
 
-System views for desktop utility apps: Storage (disk map, search, file actions, compress), Cleanup, Duplicates,
-Drive health, Apps (inventory, updates, uninstall, startup items) and Activity, with the chart and live-metrics
-helpers. The views hold no IPC and no product: they render over typed clients the host supplies.
+System views for desktop utility apps: Drive health and Activity, with the chart and live-metrics
+helpers. The views hold no IPC and no product: they render over typed clients the host supplies. Storage and Duplicates ship only their logic hooks: `useStorageScreen`, `useItemPreview` (`/storageScreen`) and `useDuplicatesScreen` (`/duplicatesScreen`). Apps and Cleanup ship only their logic hooks: `useAppsList`, `useAppDetail`, `useStartsByItself` and `useCleanupScreen`.
 
 | Item | Value |
 |---|---|
@@ -17,13 +16,14 @@ helpers. The views hold no IPC and no product: they render over typed clients th
 | `@rightkit/system-ui` | The views, the clients (`api`, `appsApi`) and their types, the host contract, chart and metrics helpers. |
 | `@rightkit/system-ui/host` | `configureSystemHost`, `systemHost`, `SystemHost`, `SystemEventMap`. |
 | `@rightkit/system-ui/api` | `SystemClient`, `AppsClient`, the data model and formatting helpers (`bytes`, `ago`, `tone`, ...). |
-| `@rightkit/system-ui/metrics`, `/activityLease`, `/visible`, `/components/Chart`, `/views/Storage` | Live metrics, the activity lease, visibility-aware intervals, charts, the Storage view and its `Bar`. |
+| `@rightkit/system-ui/metrics`, `/activityLease`, `/visible`, `/monitorModel` | Live metrics, the activity lease, visibility-aware intervals, the process monitor's state and rules (`useMonitorModel`, `isSystem`, `comparator`). |
+| `@rightkit/system-ui/storageScreen` | Storage logic: `useStorageScreen`, `useItemPreview`, and the group and pane rules (`VISIBLE_GROUPS`, `VISIBLE_NOTES`, `actionable`, `onNetwork`). |
+| `@rightkit/system-ui/duplicatesScreen` | Duplicates logic: `useDuplicatesScreen`. |
 | `@rightkit/system-ui/tauri` | `tauriSystemHost`, `tauriSystemClient`, `tauriAppsClient`, `tauriSystemSubscribe`: the Tauri implementation (the only entry that imports `@tauri-apps/api`). |
-| `@rightkit/system-ui/styles.css`, `/views/monitor.css` | Stylesheets (Node cannot import CSS from JS; hosts import `styles.css` once). |
 
 ## Labels
 
-Every word comes from `@rightkit/system-ui/labels`. Without a provider the neutral English `systemLabels` apply; wrap the views in `<SystemLabelsProvider labels={...} locale={...}>` to pass the host's strings. Overrides merge per group (`storage`, `apps`, `cleanup`, `activity`, `driveHealth`, `duplicates`, `chromeSnapshots`, `systemCharts`, `api`, `storageKinds`).
+The package holds no wording. `@rightkit/system-ui/labels` exports only the `SystemLabels` type, the `SystemLabelOverrides` type, `SystemLabelsProvider` and `useSystemLabels`. The app must wrap the views in `<SystemLabelsProvider labels={...} locale={...}>` and pass a complete label set (`storage`, `api`). `useSystemLabels` throws outside the provider, and the provider does not merge defaults.
 
 ## Host contract
 
