@@ -42,6 +42,19 @@ export function splitRoleAgents<A extends { id: string }>(
   };
 }
 
+/**
+ * The role change a picker key stands for: a blank key clears the role's own model (it follows the
+ * conductor again); an unknown key yields no change.
+ */
+export function roleSelectionForKey(
+  models: ReadonlyMap<string, { selection: InferenceSelection }>,
+  key: string,
+): { selection: InferenceSelection | null } | undefined {
+  if (!key) return { selection: null };
+  const model = models.get(key);
+  return model ? { selection: model.selection } : undefined;
+}
+
 export function withRoleSelection<D extends { roleSelections?: Record<string, InferenceSelection | null> | null }>(
   draft: D,
   id: string,

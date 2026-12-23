@@ -47,6 +47,11 @@ extension FileViewerDocument {
         return ext == "md" || ext == "markdown" || ext == "mdx"
     }
 
+    /// The folder that holds the open file.
+    public var containingDirectory: String {
+        URL(fileURLWithPath: filePath).deletingLastPathComponent().path
+    }
+
     public var diffPreview: String {
         makeSimpleDiff(oldText: originalContent, newText: content)
     }

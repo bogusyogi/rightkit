@@ -2,6 +2,7 @@
 
 ## 0.2.0
 
+- `context_off`: the phone context binding, with the schema strings passed in. Moved from a host, not compiled.
 - `android::host` and `export_android_natives!`: the JNI surface bound with `RegisterNatives` to a class the host names.
 - The `android` feature takes `jni` 0.22.4 boolean arguments as `bool`.
 

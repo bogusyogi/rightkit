@@ -55,7 +55,7 @@ export const entries = {
   "./components/settings/tabs/skills/SkillTrainingRunList": {"values":["default"]},
   "./components/settings/tabs/skills/skillViews": {"values":["canReviewSkillDraft","filterSkills","isSkillPending","latestVerdictFor","proposalCounts","proposalFacts","selectSkillGovernance","selectTrainingRun","skillEffectsText","trainingRunFacts","trainingRunTotals"]},
   "./components/settings/tools/toolsetDraft": {"values":["toolsetDraftFromProfile","useToolsetDeletion"],"types":["ToolsetDraft"]},
-  "./hooks/roleModels": {"values":["plainRoleName","roleModelChoices","splitRoleAgents","withRoleSelection"]},
+  "./hooks/roleModels": {"values":["plainRoleName","roleModelChoices","roleSelectionForKey","splitRoleAgents","withRoleSelection"]},
   "./hooks/useAnalyticsConsent": {"values":["useAnalyticsConsent"],"types":["AnalyticsConsentOptions"]},
   "./hooks/useApiKeyAccounts": {"values":["useApiKeyAccounts"],"types":["ApiKeyAccountLabels"]},
   "./hooks/useAppleSync": {"values":["appleSyncFullyOn","summarizeAppleSync","useAppleSync"],"types":["AppleSyncLabels","AppleSyncTone"]},

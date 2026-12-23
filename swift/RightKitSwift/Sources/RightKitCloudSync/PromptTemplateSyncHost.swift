@@ -53,6 +53,11 @@ public final class PromptTemplateSyncHost {
         persisted && isICloudAvailable
     }
 
+    /// ``isOn(persisted:)`` over the stored choice.
+    public var isOn: Bool {
+        Self.isOn(persisted: UserDefaults.standard.bool(forKey: configuration.enabledKey))
+    }
+
     public nonisolated static var isICloudAvailable: Bool {
         FileManager.default.ubiquityIdentityToken != nil
     }

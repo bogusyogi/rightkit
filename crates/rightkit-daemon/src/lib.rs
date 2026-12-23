@@ -59,6 +59,7 @@ pub mod event_log;
 mod fail_limit;
 pub mod hang_dump;
 pub mod heartbeat;
+mod host_call;
 mod host_identity;
 mod incumbent;
 pub mod inflight;
@@ -119,6 +120,7 @@ pub use discovery::{
     discover_installed_cli_candidates, InstalledCliCandidate, InstalledCliCandidateState,
     InstalledCliDiscovery, InstalledCliProbeFailure,
 };
+pub use host_call::{call_sibling_host, SiblingCallError};
 pub use license_snapshot::{deliver_license_snapshot, SnapshotDeliveryError};
 pub use private::{
     exit_when_stdin_closes, watch_reader_eof, watch_stdin_eof, PrivateChild, PrivateSecret,
