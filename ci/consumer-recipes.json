@@ -107,26 +107,26 @@
       "scenarios": 4,
       "surface": [
         ".",
-        "./account-logins",
+        "./account-logins-logic",
         "./appearance",
         "./core",
         "./headless",
-        "./launcher-lists",
-        "./nearby-share",
-        "./order-rows",
-        "./owner-pin",
-        "./path-lists",
-        "./permissions",
-        "./pin-rows",
-        "./remote-approvals",
-        "./rows",
-        "./secure-box",
-        "./service-rows",
-        "./service-updates",
+        "./launcher-lists-logic",
+        "./nearby-share-logic",
+        "./order-rows-logic",
+        "./owner-pin-logic",
+        "./path-lists-logic",
+        "./permissions-logic",
+        "./pin-rows-logic",
+        "./remote-approvals-logic",
+        "./rows-logic",
+        "./secure-box-logic",
+        "./service-rows-logic",
+        "./service-updates-logic",
         "./settings.css",
         "./shell-adapter",
         "./standard",
-        "./window-shortcuts"
+        "./window-shortcuts-logic"
       ],
       "closure": {
         "install": {
@@ -162,7 +162,7 @@
           "react": "19.3.1",
           "react-dom": "19.3.1"
         },
-        "./account-logins": {
+        "./account-logins-logic": {
           "@rightkit/platform-ui": "0.4.7",
           "@rightkit/react-shell": "0.9.4",
           "@rightkit/theme": "0.3.6",
@@ -182,81 +182,81 @@
         "./headless": {
           "react": "19.3.1"
         },
-        "./launcher-lists": {
+        "./launcher-lists-logic": {
           "@rightkit/platform-ui": "0.4.7",
           "@rightkit/react-shell": "0.9.4",
           "@rightkit/theme": "0.3.6",
           "react": "19.3.1",
           "react-dom": "19.3.1"
         },
-        "./nearby-share": {
+        "./nearby-share-logic": {
           "@rightkit/platform-ui": "0.4.7",
           "@rightkit/react-shell": "0.9.4",
           "@rightkit/theme": "0.3.6",
           "react": "19.3.1",
           "react-dom": "19.3.1"
         },
-        "./order-rows": {
+        "./order-rows-logic": {
           "@rightkit/platform-ui": "0.4.7",
           "@rightkit/react-shell": "0.9.4",
           "@rightkit/theme": "0.3.6",
           "react": "19.3.1",
           "react-dom": "19.3.1"
         },
-        "./owner-pin": {
+        "./owner-pin-logic": {
           "@rightkit/platform-ui": "0.4.7",
           "@rightkit/react-shell": "0.9.4",
           "@rightkit/theme": "0.3.6",
           "react": "19.3.1",
           "react-dom": "19.3.1"
         },
-        "./path-lists": {
+        "./path-lists-logic": {
           "@rightkit/platform-ui": "0.4.7",
           "@rightkit/react-shell": "0.9.4",
           "@rightkit/theme": "0.3.6",
           "react": "19.3.1",
           "react-dom": "19.3.1"
         },
-        "./permissions": {
+        "./permissions-logic": {
           "@rightkit/platform-ui": "0.4.7",
           "@rightkit/react-shell": "0.9.4",
           "@rightkit/theme": "0.3.6",
           "react": "19.3.1",
           "react-dom": "19.3.1"
         },
-        "./pin-rows": {
+        "./pin-rows-logic": {
           "@rightkit/platform-ui": "0.4.7",
           "@rightkit/react-shell": "0.9.4",
           "@rightkit/theme": "0.3.6",
           "react": "19.3.1",
           "react-dom": "19.3.1"
         },
-        "./remote-approvals": {
+        "./remote-approvals-logic": {
           "react": "19.3.1",
           "react-dom": "19.3.1"
         },
-        "./rows": {
+        "./rows-logic": {
           "@rightkit/platform-ui": "0.4.7",
           "@rightkit/react-shell": "0.9.4",
           "@rightkit/theme": "0.3.6",
           "react": "19.3.1",
           "react-dom": "19.3.1"
         },
-        "./secure-box": {
+        "./secure-box-logic": {
           "@rightkit/platform-ui": "0.4.7",
           "@rightkit/react-shell": "0.9.4",
           "@rightkit/theme": "0.3.6",
           "react": "19.3.1",
           "react-dom": "19.3.1"
         },
-        "./service-rows": {
+        "./service-rows-logic": {
           "@rightkit/platform-ui": "0.4.7",
           "@rightkit/react-shell": "0.9.4",
           "@rightkit/theme": "0.3.6",
           "react": "19.3.1",
           "react-dom": "19.3.1"
         },
-        "./service-updates": {
+        "./service-updates-logic": {
           "@rightkit/license": "0.3.7",
           "@rightkit/platform-ui": "0.4.7",
           "@rightkit/react-shell": "0.9.4",
@@ -276,7 +276,7 @@
           "react": "19.3.1",
           "react-dom": "19.3.1"
         },
-        "./window-shortcuts": {
+        "./window-shortcuts-logic": {
           "@rightkit/platform-ui": "0.4.7",
           "@rightkit/react-shell": "0.9.4",
           "@rightkit/theme": "0.3.6",
@@ -2124,41 +2124,33 @@
         ".",
         "./activityLease",
         "./activityTimeline",
+        "./alwaysOnState",
         "./api",
+        "./askState",
+        "./browserLogins",
         "./chartGeometry",
-        "./components/Chart",
+        "./chatState",
+        "./devicesPage",
         "./duplicateReview",
+        "./duplicatesScreen",
+        "./guestsPage",
         "./healthReadings",
         "./host",
+        "./inbox",
         "./labels",
         "./levels",
         "./metrics",
+        "./monitorModel",
+        "./needsYou",
         "./overview",
         "./package.json",
+        "./phonePairingPage",
         "./processHistory",
-        "./styles.css",
+        "./sendState",
+        "./standing",
+        "./storageScreen",
+        "./taskRecords",
         "./tauri",
-        "./views/Activity",
-        "./views/AlwaysOn",
-        "./views/Apps",
-        "./views/AskConversation",
-        "./views/BrowserLogins",
-        "./views/Chat",
-        "./views/ChromeSnapshots",
-        "./views/Cleanup",
-        "./views/Devices",
-        "./views/DriveHealth",
-        "./views/Duplicates",
-        "./views/Guests",
-        "./views/Inbox",
-        "./views/Monitor",
-        "./views/NeedsYou",
-        "./views/PhonePairing",
-        "./views/Send",
-        "./views/Standing",
-        "./views/Storage",
-        "./views/TaskRecords",
-        "./views/monitor.css",
         "./visible",
         "./visiblePoll"
       ],
@@ -2180,8 +2172,8 @@
         ]
       },
       "files": {
-        "ci/consumers/npm/system-ui/README.md": "a20081a2b3c56f2875de517424504758f008f9bd4c1b73d4c3afbb558fd84a3b",
-        "ci/consumers/npm/system-ui/consumer.mjs": "99d47d10c3377d1eab1dd224a74cefac4e4bb6b4ac27b35c15f05949304509e8",
+        "ci/consumers/npm/system-ui/README.md": "b79e4e32d3a9b8eda685b24ce071739a9411c5ffb46e99b1b4473ba06e8e6bf9",
+        "ci/consumers/npm/system-ui/consumer.mjs": "77e8c07e6a55d727641881103fcf0db4143b9882f9fbc60a542f1b088538db2f",
         "ci/consumers/npm/system-ui/package.json": "98e98b7e34ba02e48a5677fb3522c747db8da643ed5719d58d9fcc3c8ed4c624",
         "ci/consumers/npm/system-ui/provenance.mjs": "914e28c39f87c94fb8cc8fbcaf4d975791ec968efa065ac221621f5d2427516d",
         "scripts/ci/npm-recipe-consumer.mjs": "a0e235cbb1540000a57f1af3b603e5f81c6c14322ad481bf189c497d8358e98f"
