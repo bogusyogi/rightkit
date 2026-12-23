@@ -922,3 +922,6 @@ impl Component for Transcript {
         (total as u16).min(available)
     }
 }
+
+#[cfg(test)]
+mod journey_tests;

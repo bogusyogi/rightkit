@@ -212,4 +212,45 @@ mod tests_process_contract {
             assert_eq!(status, StatusCode::NOT_FOUND, "{action}");
         }
     }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn attach_refuses_to_guess_whether_unacknowledged_input_ran() {
+        let app = app_with_session("tp-reconcile", "tp-reconcile");
+        let (status, created) = call(
+            &app,
+            "POST",
+            "/execution/processes",
+            Some(serde_json::json!({"sessionId": "tp-reconcile", "persistence": "service"})),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{created}");
+        let process = &created["process"];
+        let base = format!("/execution/processes/{}", process["id"].as_str().unwrap());
+        let (status, written) = call(
+            &app,
+            "POST",
+            &format!("{base}/stdin"),
+            Some(serde_json::json!({
+                "input": "echo unacknowledged",
+                "appendNewline": true,
+                "leaseEpoch": process["leaseEpoch"],
+                "inputSequence": process["nextInputSequence"],
+            })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{written}");
+        let (status, detached) = call(&app, "POST", &format!("{base}/detach"), None).await;
+        assert_eq!(status, StatusCode::OK, "{detached}");
+        let (status, refused) = call(&app, "POST", &format!("{base}/attach"), None).await;
+        let (reconciled_status, reconciled) = call(
+            &app,
+            "POST",
+            &format!("{base}/attach"),
+            Some(serde_json::json!({"reconcileUnacknowledgedInput": "delivered"})),
+        )
+        .await;
+        let _ = call(&app, "POST", &format!("{base}/kill"), None).await;
+        assert_eq!(status, StatusCode::CONFLICT, "{refused}");
+        assert_eq!(reconciled_status, StatusCode::OK, "{reconciled}");
+    }
 }

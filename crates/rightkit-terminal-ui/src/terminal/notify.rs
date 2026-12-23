@@ -404,3 +404,38 @@ pub fn notification_sequence(method: NotifyMethod, message: &str) -> String {
 fn sanitize(text: &str) -> String {
     text.chars().filter(|c| !c.is_control()).collect()
 }
+
+#[cfg(test)]
+mod focus_tests {
+    use super::*;
+
+    /// One turn from start to finish, returning every byte written to the terminal.
+    fn turn(focused: bool) -> String {
+        let mut notifier = TerminalNotifier::new(
+            NotifyMethod::Osc9,
+            false,
+            std::path::Path::new("workspace-fixture"),
+        );
+        notifier.set_focus(focused);
+        let mut out = Vec::new();
+        notifier.observe(&mut out, true, false).unwrap();
+        notifier.observe(&mut out, false, false).unwrap();
+        String::from_utf8(out).unwrap()
+    }
+
+    #[test]
+    fn a_finished_turn_notifies_via_osc9_when_unfocused() {
+        let written = turn(false);
+        let notification = written
+            .split_once("\u{1b}]9;")
+            .unwrap_or_else(|| panic!("no OSC 9 notification: {written:?}"))
+            .1;
+        assert!(notification.contains("finished"), "{written:?}");
+    }
+
+    #[test]
+    fn a_focused_terminal_gets_no_notification() {
+        let written = turn(true);
+        assert!(!written.contains("\u{1b}]9;"), "{written:?}");
+    }
+}

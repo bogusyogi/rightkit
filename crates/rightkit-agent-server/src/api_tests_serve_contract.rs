@@ -664,3 +664,66 @@ async fn workspace_trust_validates_its_input_and_survives_a_restart() {
         "an explicit untrusted decision is still a recorded decision"
     );
 }
+
+#[tokio::test]
+async fn mcp_save_refuses_a_bad_scope_name_or_preset_and_writes_nothing() {
+    let root = unique_temp_dir("contract-mcp-refusals");
+    let config = root.join("mcp.json");
+    let mut state = DaemonState::new("");
+    state.mcp_user_config_path = config.clone();
+    let app = build_router(state);
+    let server = serde_json::json!({"type": "stdio", "command": "node"});
+    for body in [
+        serde_json::json!({"scope": "galaxy", "name": "ok-name", "config": server}),
+        serde_json::json!({"scope": "user", "name": "bad name!", "config": server}),
+        serde_json::json!({
+            "scope": "user", "name": "x", "config": server, "trustPreset": "not-a-preset"
+        }),
+    ] {
+        let (status, _) = contract_call(&app, "POST", "/mcp/servers", Some(body.clone())).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    }
+    assert!(!config.exists(), "no partial writes");
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[tokio::test]
+async fn plugin_install_over_an_installed_id_needs_overwrite() {
+    let plugin_dir = unique_temp_dir("contract-plugin-install");
+    let source_dir = unique_temp_dir("contract-plugin-source");
+    write_executable_test_plugin(
+        &source_dir,
+        "admin-fixture",
+        false,
+        serde_json::json!([]),
+        serde_json::json!(["adm"]),
+    );
+    let app = build_router(DaemonState::new("").with_plugin_dir(plugin_dir.clone()));
+    let install = |overwrite: bool| {
+        serde_json::json!({
+            "sourcePath": source_dir.join("admin-fixture"),
+            "trustAccepted": true,
+            "overwrite": overwrite
+        })
+    };
+
+    let (status, body) =
+        contract_call(&app, "POST", "/plugins/install", Some(install(false))).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["overwritten"], false);
+
+    let (status, body) =
+        contract_call(&app, "POST", "/plugins/install", Some(install(false))).await;
+    assert_eq!(
+        status,
+        StatusCode::CONFLICT,
+        "not silently replaced: {body}"
+    );
+
+    let (status, body) = contract_call(&app, "POST", "/plugins/install", Some(install(true))).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["overwritten"], true);
+
+    let _ = std::fs::remove_dir_all(plugin_dir);
+    let _ = std::fs::remove_dir_all(source_dir);
+}

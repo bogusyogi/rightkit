@@ -640,3 +640,81 @@ impl Component for ModelPicker {
         self.picker.desired_height(width, available)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+
+    fn model(id: &str) -> ProviderModel {
+        ProviderModel {
+            model_id: id.into(),
+            hidden: false,
+            choice: ModelChoice::new(id, id).efforts(vec![
+                EffortChoice::new("low", "Low"),
+                EffortChoice::new("medium", "Medium"),
+                EffortChoice::new("high", "High"),
+            ]),
+        }
+    }
+
+    fn provider(id: &str, label: &str, model_id: &str) -> ProviderChoice {
+        ProviderChoice {
+            id: id.into(),
+            label: label.into(),
+            is_current: false,
+            configured: true,
+            models: vec![model(model_id)],
+            kind: ProviderKind::ApiKey,
+            ready: true,
+            note: None,
+        }
+    }
+
+    fn picker() -> ModelPicker {
+        ModelPicker::provider_first(
+            1,
+            vec![
+                provider("fixture-a", "Fixture A", "fixture/model-one"),
+                provider("fixture-b", "Fixture B", "fixture/model-two"),
+            ],
+        )
+    }
+
+    fn press(picker: &mut ModelPicker, code: KeyCode) {
+        picker.handle(&Event::Key(KeyEvent::new(code, KeyModifiers::NONE)));
+    }
+
+    #[test]
+    fn escape_on_the_provider_list_cancels_without_selecting_anything() {
+        let mut picker = picker();
+        press(&mut picker, KeyCode::Esc);
+        assert!(picker.is_done());
+        assert!(!picker.committed());
+        assert!(
+            picker.drain_intents().is_empty(),
+            "the route stays untouched"
+        );
+    }
+
+    #[test]
+    fn picking_provider_model_and_effort_emits_the_new_route() {
+        let mut picker = picker();
+        for ch in "fixture b".chars() {
+            press(&mut picker, KeyCode::Char(ch));
+        }
+        press(&mut picker, KeyCode::Enter); // provider
+        press(&mut picker, KeyCode::Enter); // its model
+        assert!(picker.drain_intents().is_empty(), "the level is still open");
+        press(&mut picker, KeyCode::Down);
+        press(&mut picker, KeyCode::Enter); // second level
+        assert_eq!(
+            picker.drain_intents(),
+            vec![
+                NavIntent::SelectModel("fixture/model-two".into()),
+                NavIntent::SelectEffort("medium".into()),
+            ]
+        );
+        assert!(picker.committed());
+    }
+}

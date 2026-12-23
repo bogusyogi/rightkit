@@ -1184,3 +1184,126 @@ mod origin_seam_integration_tests {
         SessionEngine::new(llm, tools, conduit, cfg)
     }
 }
+
+#[cfg(all(test, feature = "host"))]
+mod sandbox_grant_retry_tests {
+    //! One operator approval buys one rerun of one exact call; without it the
+    //! sandbox denial stands.
+    use super::*;
+    use crate::llm::ScriptedLlm;
+    use rightkit_agent_coding_tools::sandbox::{SandboxDenial, SandboxDenialKind, SandboxGrant};
+    use rightkit_agent_coding_tools::UserQuestioner;
+    use std::sync::{Arc, Mutex};
+
+    struct Operator {
+        answer: &'static str,
+        supports: bool,
+        asked: Mutex<Vec<serde_json::Value>>,
+    }
+
+    impl UserQuestioner for Operator {
+        fn supports_sandbox_grants(&self) -> bool {
+            self.supports
+        }
+
+        fn ask(
+            &self,
+            questions: serde_json::Value,
+        ) -> std::pin::Pin<
+            Box<dyn std::future::Future<Output = Result<serde_json::Value, String>> + Send>,
+        > {
+            self.asked.lock().unwrap().push(questions);
+            let answer = self.answer;
+            Box::pin(async move { Ok(serde_json::json!({ "0": answer })) })
+        }
+    }
+
+    /// Offer a retry for a denied call; returns the retry result ids and the
+    /// questions the operator saw.
+    async fn offer(
+        operator: Option<(&'static str, bool)>,
+        grant: Option<SandboxGrant>,
+    ) -> (Vec<String>, Vec<serde_json::Value>) {
+        let mut engine = SessionEngine::new(
+            Arc::new(ScriptedLlm::new(Vec::new())),
+            Arc::new(ToolRegistry::build_default()),
+            Arc::new(Conduit::new(8)),
+            SessionEngineConfig {
+                permission_mode: PermissionMode::Bypass,
+                ..Default::default()
+            },
+        );
+        let operator = operator.map(|(answer, supports)| {
+            Arc::new(Operator {
+                answer,
+                supports,
+                asked: Mutex::new(Vec::new()),
+            })
+        });
+        if let Some(operator) = &operator {
+            engine.set_questioner(operator.clone());
+        }
+        let call = ToolCall {
+            id: "denied-1".into(),
+            name: "get_time".into(),
+            arguments_json: r#"{"operation":"current_time","timezone":"UTC"}"#.into(),
+        };
+        let denial = SandboxDenial {
+            kind: SandboxDenialKind::Network,
+            category: rightkit_agent_coding_tools::sandbox::DenialCategory::Network,
+            tier: rightkit_agent_policy::SandboxTier::Strict,
+            rule_id: "sandbox-denial:network".into(),
+            message: "The sandbox blocked network access.".into(),
+            requested_grant: grant,
+        };
+        let mut results = std::collections::HashMap::new();
+        engine
+            .offer_sandbox_grant_retry(&call, denial, &mut results)
+            .await;
+        assert!(
+            engine.approved_effect_digests.lock().unwrap().is_empty(),
+            "no reusable consent is left behind"
+        );
+        assert!(
+            engine.sandbox_retry_grants.is_empty(),
+            "the grant does not outlive the rerun"
+        );
+        let asked =
+            operator.map_or_else(Vec::new, |operator| operator.asked.lock().unwrap().clone());
+        (results.into_keys().collect(), asked)
+    }
+
+    #[tokio::test]
+    async fn an_approved_denial_reruns_the_call_once() {
+        let (reruns, asked) =
+            offer(Some(("Approve rerun", true)), Some(SandboxGrant::network())).await;
+        assert_eq!(reruns, ["denied-1.sandbox-grant-retry"]);
+        assert_eq!(asked.len(), 1);
+        assert_eq!(asked[0][0]["header"], "Sandbox");
+        assert!(asked[0][0]["question"]
+            .as_str()
+            .unwrap()
+            .contains("network"));
+    }
+
+    #[tokio::test]
+    async fn a_refused_denial_does_not_rerun() {
+        let (reruns, asked) = offer(Some(("Deny", true)), Some(SandboxGrant::network())).await;
+        assert!(reruns.is_empty(), "{reruns:?}");
+        assert_eq!(asked.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn headless_and_ungrantable_denials_are_never_asked() {
+        let network = || Some(SandboxGrant::network());
+        for (operator, grant) in [
+            (None, network()),
+            (Some(("Approve rerun", false)), network()),
+            (Some(("Approve rerun", true)), None),
+        ] {
+            let (reruns, asked) = offer(operator, grant).await;
+            assert!(reruns.is_empty(), "{reruns:?}");
+            assert!(asked.is_empty(), "{asked:?}");
+        }
+    }
+}

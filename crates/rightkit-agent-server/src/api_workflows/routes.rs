@@ -3013,4 +3013,153 @@ mod tests {
         assert_eq!(value["nested"]["opaque"], "[redacted]");
         assert_eq!(value["safe"], "completed");
     }
+
+    async fn exchange(
+        app: &axum::Router,
+        method: &str,
+        uri: &str,
+        body: Option<Value>,
+    ) -> (StatusCode, Value) {
+        let request = Request::builder()
+            .method(method)
+            .uri(uri)
+            .header("content-type", "application/json")
+            .body(body.map_or_else(Body::empty, |body| Body::from(body.to_string())))
+            .unwrap();
+        let response = app.clone().oneshot(request).await.unwrap();
+        let status = response.status();
+        let bytes = to_bytes(response.into_body(), 1024 * 1024)
+            .await
+            .expect("body");
+        (
+            status,
+            serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+        )
+    }
+
+    fn sample_definition(root: &std::path::Path) -> Value {
+        serde_json::json!({
+            "kind": "sample-workflow/v1", "schema_version": 1, "id": "wfd-sample",
+            "name": "Sample", "trigger": {"schedule": {"cron": "0 * * * *", "tz": "UTC"}},
+            "inputs": {}, "capabilities": ["Capability::ReadFiles"],
+            "nodes": [{"id": "read", "kind": "Transform",
+                "capabilities": ["Capability::ReadFiles"],
+                "attempt": {"max_attempts": 1,
+                    "backoff": {"kind": "fixed", "base_ms": 0}, "retry_on": []},
+                "payload": {"transform": "read-ledger-window", "template": "Read only."}}],
+            "edges": [{"from": "start", "to": "read"}, {"from": "read", "to": "end"}],
+            "budgets": {"cost_usd": 0.01, "tokens": 200, "wall_time_seconds": 10, "depth": 1},
+            "workspace": {"root": root.to_string_lossy(), "trust": "trusted"},
+        })
+    }
+
+    #[tokio::test]
+    async fn create_refuses_bad_definitions_and_an_unknown_workflow_cannot_run() {
+        let app = attached(enabled_state());
+        for bad in [
+            serde_json::json!({"name": "  ", "definition": {}}),
+            serde_json::json!({"name": "bad", "definition": {"nodes": "nope"}}),
+        ] {
+            let (status, body) = exchange(&app, "POST", "/workflows", Some(bad)).await;
+            assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+        }
+        let (status, body) = exchange(
+            &app,
+            "POST",
+            "/workflows/wfd_missing/runs",
+            Some(serde_json::json!({})),
+        )
+        .await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+    }
+
+    #[tokio::test]
+    async fn a_run_pauses_resumes_cancels_and_its_journal_is_durable() {
+        let workspace = tempfile::tempdir().unwrap();
+        let shared = open_storage();
+        let state = |shared: SharedStorage| {
+            let api_state = WorkflowApiState::new(shared.clone(), FeatureGate::from_bool(true));
+            DaemonState::new("")
+                .with_storage(shared)
+                .with_workflows_feature(FeatureGate::from_bool(true))
+                .with_workflow_api_state(api_state)
+        };
+        let app = attached(state(shared.clone()));
+        let (status, created) = exchange(
+            &app,
+            "POST",
+            "/workflows",
+            Some(serde_json::json!({
+                "name": "sample run",
+                "definition": sample_definition(workspace.path()),
+            })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CREATED, "{created}");
+        assert_eq!(created["publicationState"], "draft");
+        let id = created["id"].as_str().unwrap().to_string();
+        let version = created["versionId"].as_str().unwrap().to_string();
+        for step in ["validate", "publish"] {
+            let (status, body) = exchange(
+                &app,
+                "POST",
+                &format!("/workflows/{id}/versions/{version}/{step}"),
+                Some(serde_json::json!({})),
+            )
+            .await;
+            assert!(status.is_success(), "{step}: {status} {body}");
+        }
+        let (status, run) = exchange(
+            &app,
+            "POST",
+            &format!("/workflows/{id}/runs"),
+            Some(serde_json::json!({"input": {"n": 1}})),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CREATED, "{run}");
+        assert_eq!(run["workflowVersionId"], version.as_str());
+        assert_eq!(run["lifecyclePhase"], "running");
+        let run = run["id"].as_str().unwrap().to_string();
+
+        for (action, phase) in [
+            ("pause", "suspended"),
+            ("resume", "running"),
+            ("cancel", "cancelled"),
+        ] {
+            let (status, body) = exchange(
+                &app,
+                "POST",
+                &format!("/runs/{run}/{action}"),
+                Some(serde_json::json!({})),
+            )
+            .await;
+            assert!(status.is_success(), "{action}: {status} {body}");
+            let (_, row) = exchange(&app, "GET", &format!("/runs/{run}"), None).await;
+            assert_eq!(row["lifecyclePhase"], phase, "after {action}");
+        }
+
+        // A second daemon over the same store reads the same run and journal.
+        let restarted = attached(state(shared));
+        let (status, row) = exchange(&restarted, "GET", &format!("/runs/{run}"), None).await;
+        assert_eq!(status, StatusCode::OK, "{row}");
+        assert_eq!(row["lifecyclePhase"], "cancelled");
+        let (status, journal) =
+            exchange(&restarted, "GET", &format!("/runs/{run}/journal"), None).await;
+        assert_eq!(status, StatusCode::OK, "{journal}");
+        let kinds: Vec<&str> = journal["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|entry| entry["eventKind"].as_str())
+            .collect();
+        let at = |kind: &str| {
+            kinds
+                .iter()
+                .position(|seen| *seen == kind)
+                .unwrap_or_else(|| panic!("{kind} missing in {kinds:?}"))
+        };
+        assert_eq!(at("run_started"), 0, "{kinds:?}");
+        assert!(at("run_paused") < at("run_resumed"), "{kinds:?}");
+        assert!(at("run_resumed") < at("run_cancelled"), "{kinds:?}");
+    }
 }

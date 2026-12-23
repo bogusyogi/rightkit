@@ -658,3 +658,57 @@ pub fn rgb_to_ansi16(r: u8, g: u8, b: u8) -> u8 {
     };
     if max > 0xc0 { base + 8 } else { base }
 }
+
+#[cfg(test)]
+mod no_color_tests {
+    use super::*;
+    use crate::component::{Role, Theme};
+    use crate::terminal::Background;
+    use ratatui::style::Color;
+
+    struct FixedEnv(&'static [(&'static str, &'static str)]);
+
+    impl Env for FixedEnv {
+        fn get(&self, key: &str) -> Option<String> {
+            self.0
+                .iter()
+                .find(|(name, _)| *name == key)
+                .map(|(_, value)| (*value).to_string())
+        }
+    }
+
+    #[test]
+    fn no_color_leaves_no_role_coloured() {
+        const ROLES: [Role; 10] = [
+            Role::Text,
+            Role::Dim,
+            Role::Running,
+            Role::Success,
+            Role::Failure,
+            Role::Attention,
+            Role::Border,
+            Role::Added,
+            Role::Removed,
+            Role::Selected,
+        ];
+        let coloured = |depth| {
+            let theme = Theme::new(Background::Dark, depth);
+            ROLES.iter().any(|role| theme.color(*role) != Color::Reset)
+        };
+
+        // Baseline, so the check below is not vacuous.
+        let default = detect_color_depth(&FixedEnv(&[
+            ("TERM", "xterm-256color"),
+            ("COLORTERM", "truecolor"),
+        ]));
+        assert!(coloured(default), "the default render carries colour");
+
+        let depth = detect_color_depth(&FixedEnv(&[
+            ("TERM", "xterm-256color"),
+            ("COLORTERM", "truecolor"),
+            ("NO_COLOR", "1"),
+        ]));
+        assert_eq!(depth, ColorDepth::Monochrome);
+        assert!(!coloured(depth), "NO_COLOR must leave no coloured role");
+    }
+}

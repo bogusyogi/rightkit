@@ -1045,4 +1045,146 @@ mod tests {
         assert_eq!(parse_unix_ms("not-a-time"), 0);
         assert_eq!(parse_unix_ms(""), 0);
     }
+
+    /// Stand-in `membrane` executable: logs every argv, refuses an append at
+    /// cursor 0 with a committed end of 5, commits the retry, and keeps the
+    /// `adapt observe` request body.
+    #[cfg(windows)]
+    fn scripted_membrane(dir: &std::path::Path) -> MembraneCli {
+        let path = dir.join("membrane.cmd");
+        let script = [
+            "@echo off",
+            r#"echo %*>>"%~dp0calls.log""#,
+            r#"if "%1"=="adapt" goto observe"#,
+            r#"if "%6"=="0" goto conflict"#,
+            r#"echo {"schema":"membrane.transcript.append.v1","cursor":6,"receipt":{"inserted":1,"alreadyPresent":0,"lastSeq":6}}"#,
+            "exit /b 0",
+            ":conflict",
+            r#"echo {"schema":"membrane.transcript.append.v1","conflict":true,"status":409,"code":"transcript_cursor_mismatch","current_cursor":5}"#,
+            "exit /b 2",
+            ":observe",
+            r#"%SystemRoot%\System32\findstr.exe "^" > "%~dp0observe.json""#,
+            r#"echo {"schema":"membrane.adapt.observe.v1","result":{}}"#,
+            "exit /b 0",
+            "",
+        ]
+        .join("\r\n");
+        std::fs::write(&path, script).unwrap();
+        MembraneCli::new(path)
+    }
+
+    #[cfg(unix)]
+    fn scripted_membrane(dir: &std::path::Path) -> MembraneCli {
+        use std::os::unix::fs::PermissionsExt;
+        let path = dir.join("membrane");
+        let script = r#"#!/bin/sh
+here=$(dirname "$0")
+echo "$@" >> "$here/calls.log"
+if [ "$1" = adapt ]; then
+  cat > "$here/observe.json"
+  echo '{"schema":"membrane.adapt.observe.v1","result":{}}'
+  exit 0
+fi
+if [ "$6" = 0 ]; then
+  echo '{"schema":"membrane.transcript.append.v1","conflict":true,"status":409,"code":"transcript_cursor_mismatch","current_cursor":5}'
+  exit 2
+fi
+echo '{"schema":"membrane.transcript.append.v1","cursor":6,"receipt":{"inserted":1,"alreadyPresent":0,"lastSeq":6}}'
+"#;
+        std::fs::write(&path, script).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        MembraneCli::new(path)
+    }
+
+    fn logged_calls(dir: &std::path::Path) -> Vec<Vec<String>> {
+        std::fs::read_to_string(dir.join("calls.log"))
+            .unwrap_or_default()
+            .lines()
+            .map(|line| line.split_whitespace().map(str::to_string).collect())
+            .collect()
+    }
+
+    fn storage_with_events(config_json: &str, events: &[ProtocolEvent]) -> SharedStorage {
+        let mut storage = rightkit_agent_engine_storage::Storage::open_in_memory().unwrap();
+        storage
+            .create_session(&rightkit_agent_engine_storage::SessionRow {
+                id: "s-1".into(),
+                title: "Export".into(),
+                workspace_root: "/tmp".into(),
+                created_at: "2026-01-01T00:00:00Z".into(),
+                updated_at: "2026-01-01T00:00:00Z".into(),
+                parent_session_id: None,
+                role: None,
+                status: "dormant".into(),
+                config_json: config_json.into(),
+                tags: String::new(),
+                recovery_marker: None,
+            })
+            .unwrap();
+        for event in events {
+            let json = serde_json::to_value(event).unwrap();
+            let kind = json["$kind"].as_str().unwrap().to_string();
+            storage
+                .append_event("s-1", &kind, &json.to_string())
+                .unwrap();
+        }
+        SharedStorage::new(storage)
+    }
+
+    #[test]
+    fn transcript_append_recovers_from_a_cursor_conflict() {
+        let dir = tempfile::tempdir().unwrap();
+        let events: Vec<ProtocolEvent> = (1..=6).map(session_event).collect();
+        let storage = storage_with_events("{}", &events);
+        let exporter = NativeTranscriptExporter::with_cli(Some(scripted_membrane(dir.path())));
+
+        let outcome = exporter.export_session(&storage, &Default::default(), "s-1");
+
+        assert_eq!(outcome, ExportOutcome::UpToDate { exported: 1 });
+        let appends: Vec<Vec<String>> = logged_calls(dir.path())
+            .into_iter()
+            .filter(|call| call.first().is_some_and(|verb| verb == "transcript"))
+            .collect();
+        let cursors: Vec<&str> = appends.iter().map(|call| call[5].as_str()).collect();
+        assert_eq!(cursors, ["0", "5"], "the retry adopts the committed end");
+        assert!(appends.iter().all(|call| call[3] == "s-1"), "{appends:?}");
+        let cursor = storage
+            .blocking_lock()
+            .transcript_export_cursor("s-1")
+            .unwrap()
+            .expect("committed cursor is stored");
+        assert_eq!(cursor.last_stream_seq, 6);
+    }
+
+    #[test]
+    fn execution_observations_are_submitted_to_adapt_observe() {
+        let dir = tempfile::tempdir().unwrap();
+        let usage: ProtocolEvent = serde_json::from_value(json!({
+            "$kind": "turnUsage", "sessionId": "s-1", "seq": 1,
+            "createdAt": "2026-06-08T00:00:10Z",
+            "inputTokens": 10, "cachedInputTokens": 0, "outputTokens": 3,
+        }))
+        .unwrap();
+        let storage = storage_with_events(r#"{"model":"acme/model-x"}"#, &[usage]);
+        let exporter = NativeTranscriptExporter::with_cli(Some(scripted_membrane(dir.path())));
+
+        exporter.export_execution_observations(&storage, "s-1", "scope-a");
+
+        assert!(
+            logged_calls(dir.path())
+                .iter()
+                .any(|call| call.len() >= 2 && call[0] == "adapt" && call[1] == "observe"),
+            "adapt observe invoked"
+        );
+        let body = std::fs::read_to_string(dir.path().join("observe.json")).unwrap();
+        let body: Value = serde_json::from_str(body.trim()).unwrap();
+        assert_eq!(body["operation"], "analyze", "{body}");
+        assert_eq!(body["session_id"], "s-1", "{body}");
+        assert!(
+            body["observations"]
+                .as_array()
+                .is_some_and(|rows| !rows.is_empty()),
+            "{body}"
+        );
+    }
 }

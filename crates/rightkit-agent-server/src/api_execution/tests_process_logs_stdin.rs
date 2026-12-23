@@ -116,6 +116,7 @@ mod tests_process_logs_stdin {
 
         let reloaded = crate::api::build_router(DaemonState::new(""));
         let history = reloaded
+            .clone()
             .oneshot(
                 Request::builder()
                     .uri(format!("/execution/processes?workspaceRoot={root_query}"))
@@ -133,6 +134,24 @@ mod tests_process_logs_stdin {
         assert_eq!(history["processes"][0]["command"], command);
         assert_eq!(history["processes"][0]["live"], false);
         assert_eq!(history["processes"][0]["status"], "unavailable");
+        assert_eq!(
+            history["processes"][0]["controlMode"],
+            "historicalUnavailable"
+        );
+        // The new daemon owns no handle on the process, so it must not signal it.
+        let denied = reloaded
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri(format!(
+                        "/execution/processes/{shell_id}/kill?workspaceRoot={root_query}"
+                    ))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(denied.status(), StatusCode::CONFLICT);
         assert!(PathBuf::from(history["storePath"].as_str().unwrap()).exists());
 
         let _ = app

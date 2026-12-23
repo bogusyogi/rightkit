@@ -2594,3 +2594,6 @@ impl Component for Composer {
             .min(available.max(1))
     }
 }
+
+#[cfg(test)]
+mod journey_tests;

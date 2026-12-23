@@ -79,4 +79,5 @@ mod tests {
     include!("api_tests_part_37.rs");
     include!("api_tests_part_38.rs");
     include!("api_tests_serve_contract.rs");
+    include!("api_tests_journeys.rs");
 }

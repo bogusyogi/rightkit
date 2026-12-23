@@ -1192,6 +1192,12 @@ mod hosted_run_session {
         use super::*;
         include!("main_runtime_cancel_tests.rs");
     }
+
+    #[cfg(test)]
+    mod hosted_journey_tests {
+        use super::*;
+        include!("main_runtime_journey_tests.rs");
+    }
 }
 
 // Preserve the root names consumed by main_runtime_entry.rs. There is one
