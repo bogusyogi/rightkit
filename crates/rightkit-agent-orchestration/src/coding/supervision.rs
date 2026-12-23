@@ -92,6 +92,8 @@ pub enum WorktreeLifecycleError {
     PathEscapesRepo { path: String },
     #[error("worktree branch {branch} already exists, so it cannot be created from {base_ref}")]
     BranchExists { branch: String, base_ref: String },
+    #[error("worktree branch {branch} differs only in upper and lower case from {existing}")]
+    BranchCase { branch: String, existing: String },
 }
 
 /// Derive the enter plan. Pure & deterministic: the same request always
@@ -302,24 +304,69 @@ fn run_managed_command(
     .map_err(|_| "managed command worker panicked".to_string())?
 }
 
+/// Whether the repository has the branch. A name that differs from an existing branch only in case
+/// is refused: on a disk that ignores case both name one file, and creating the second would move
+/// the first.
 fn branch_exists(
     executor: &dyn GitWorktreeExecutor,
     repo_root: &Path,
     branch: &str,
 ) -> Result<bool, String> {
-    let reference = format!("refs/heads/{branch}");
-    let output = executor.run(
+    let listed = git_stdout(
+        executor,
         repo_root,
-        &argv(&["show-ref", "--verify", "--quiet", &reference]),
+        &argv(&["for-each-ref", "--format=%(refname)", "refs/heads/"]),
     )?;
-    match output.code {
-        0 => Ok(true),
-        1 => Ok(false),
-        code => Err(format!(
-            "git show-ref {reference} exited with {code}: {}",
-            output.stderr.trim()
-        )),
+    let branches = || {
+        listed
+            .lines()
+            .filter_map(|line| line.strip_prefix("refs/heads/"))
+    };
+    if branches().any(|existing| existing == branch) {
+        return Ok(true);
     }
+    let folded = branch.to_lowercase();
+    match branches().find(|existing| existing.to_lowercase() == folded) {
+        Some(existing) => Err(WorktreeLifecycleError::BranchCase {
+            branch: branch.to_string(),
+            existing: existing.to_string(),
+        }
+        .to_string()),
+        None => Ok(false),
+    }
+}
+
+/// One entry of `git worktree list`.
+struct Registered {
+    path: PathBuf,
+    /// The full ref, `None` on a detached `HEAD`.
+    branch: Option<String>,
+}
+
+fn registered_worktrees(
+    executor: &dyn GitWorktreeExecutor,
+    repo_root: &Path,
+) -> Result<Vec<Registered>, String> {
+    let listed = git_stdout(
+        executor,
+        repo_root,
+        &argv(&["worktree", "list", "--porcelain"]),
+    )?;
+    let mut worktrees: Vec<Registered> = Vec::new();
+    for line in listed.lines() {
+        if let Some(path) = line.strip_prefix("worktree ") {
+            let path = PathBuf::from(path);
+            worktrees.push(Registered {
+                path: path.canonicalize().unwrap_or(path),
+                branch: None,
+            });
+        } else if let (Some(branch), Some(last)) =
+            (line.strip_prefix("branch "), worktrees.last_mut())
+        {
+            last.branch = Some(branch.to_string());
+        }
+    }
+    Ok(worktrees)
 }
 
 fn registered_worktree_matches(
@@ -333,20 +380,10 @@ fn registered_worktree_matches(
     let Ok(requested_path) = repo_root.join(requested_path).canonicalize() else {
         return Ok(false);
     };
-    let listed = git_stdout(
-        executor,
-        repo_root,
-        &argv(&["worktree", "list", "--porcelain"]),
-    )?;
-    let branch_line = format!("branch refs/heads/{requested_branch}");
-    Ok(listed.replace("\r\n", "\n").split("\n\n").any(|entry| {
-        let path_matches = entry
-            .lines()
-            .find_map(|line| line.strip_prefix("worktree "))
-            .and_then(|path| Path::new(path).canonicalize().ok())
-            .is_some_and(|path| path == requested_path);
-        path_matches && entry.lines().any(|line| line == branch_line)
-    }))
+    let branch = format!("refs/heads/{requested_branch}");
+    Ok(registered_worktrees(executor, repo_root)?
+        .iter()
+        .any(|entry| entry.path == requested_path && entry.branch.as_deref() == Some(&branch)))
 }
 
 /// Enter a worktree lifecycle end-to-end. An existing branch keeps its
@@ -381,69 +418,154 @@ pub fn enter_worktree(
     })
 }
 
+/// What a checkout holds that exists nowhere else, in words for whoever asked for its removal;
+/// `None` when removing it loses nothing:
+///
+/// * changed or untracked files;
+/// * an unfinished rebase, merge, cherry-pick, revert or bisect;
+/// * commits that no branch, tag, remote or `repo_root`'s own `HEAD` has. Git deletes the
+///   checkout's `HEAD` log with it, so commits it made and then left count too. `reused` says the
+///   checkout served somebody before, whose commits that log still lists: then only the present
+///   `HEAD` counts;
+/// * another worktree inside it.
+///
+/// Files git ignores do not count, as for `git worktree remove`, nor does an edit the checkout
+/// told git to overlook (`skip-worktree`, `assume-unchanged`). A checkout that is gone from the
+/// disk holds nothing. An `Err` means git could not answer: treat the checkout as holding work.
+pub fn unsaved_work(
+    executor: &dyn GitWorktreeExecutor,
+    repo_root: &Path,
+    worktree_path: &Path,
+    reused: bool,
+) -> Result<Option<String>, String> {
+    let Ok(checkout) = repo_root.join(worktree_path).canonicalize() else {
+        return Ok(None);
+    };
+    let path = git_path_arg(worktree_path);
+    let in_checkout = |args: &[&str]| {
+        let mut full = argv(&["--no-optional-locks", "-C", &path]);
+        full.extend(argv(args));
+        git_stdout(executor, repo_root, &full)
+    };
+    let mut holds = Vec::new();
+
+    // Said out loud, because the user's `status.showUntrackedFiles=no` would hide new files.
+    let changed = in_checkout(&[
+        "status",
+        "--porcelain",
+        "--untracked-files=normal",
+        "--ignore-submodules=none",
+    ])?;
+    let changed = changed.lines().filter(|line| !line.trim().is_empty());
+    match changed.count() {
+        0 => {}
+        count => holds.push(format!("{count} uncommitted change(s)")),
+    }
+
+    let git_dir = in_checkout(&["rev-parse", "--absolute-git-dir"])?;
+    let git_dir = Path::new(git_dir.trim_end_matches(['\r', '\n']));
+    if UNFINISHED.iter().any(|name| git_dir.join(name).exists()) {
+        holds.push("an unfinished rebase, merge or bisect".to_string());
+    }
+
+    let worktrees = registered_worktrees(executor, repo_root)?;
+    let branch = worktrees
+        .iter()
+        .find(|entry| entry.path == checkout)
+        .and_then(|entry| entry.branch.as_deref());
+    let mut commits = vec!["HEAD".to_string()];
+    if !reused {
+        let log = |reference: &str| {
+            in_checkout(&[
+                "-c",
+                "log.showSignature=false",
+                "reflog",
+                "show",
+                "--format=%H",
+                reference,
+            ])
+        };
+        // An amended commit is still in its branch's own log, which outlives the checkout.
+        let in_branch_log = branch.map(log).transpose()?.unwrap_or_default();
+        let in_branch_log: std::collections::HashSet<&str> = in_branch_log.lines().collect();
+        let in_head_log = log("HEAD")?;
+        let left: std::collections::BTreeSet<&str> = in_head_log
+            .lines()
+            .filter(|commit| !commit.is_empty() && !in_branch_log.contains(commit))
+            .collect();
+        commits.extend(left.into_iter().map(str::to_string));
+    }
+    let own_head = executor.run(
+        repo_root,
+        &argv(&["rev-parse", "--verify", "--quiet", "HEAD"]),
+    )?;
+    // In parts, because a command line has a limit (32 767 characters on Windows).
+    for part in commits.chunks(200) {
+        let mut args = vec!["rev-list", "--count"];
+        args.extend(part.iter().map(String::as_str));
+        args.extend(["--not", "--branches", "--tags", "--remotes"]);
+        if own_head.code == 0 {
+            args.push(own_head.stdout.trim());
+        }
+        let count = in_checkout(&args)?;
+        if count.trim() != "0" {
+            holds.push(format!("{} commit(s) on no branch", count.trim()));
+            break;
+        }
+    }
+
+    if worktrees
+        .iter()
+        .any(|entry| entry.path != checkout && entry.path.starts_with(&checkout))
+    {
+        holds.push("another worktree".to_string());
+    }
+    Ok((!holds.is_empty()).then(|| holds.join(" and ")))
+}
+
+/// What git keeps in a checkout's own data while an operation is unfinished.
+const UNFINISHED: [&str; 7] = [
+    "rebase-merge",
+    "rebase-apply",
+    "sequencer",
+    "MERGE_HEAD",
+    "CHERRY_PICK_HEAD",
+    "REVERT_HEAD",
+    "BISECT_LOG",
+];
+
 /// Exit a worktree lifecycle end-to-end. `cleanup == false` keeps the
 /// checkout and runs no git command. `cleanup == true` removes it only when
-/// nothing would be lost: a checkout with changed or untracked files, or
-/// whose `HEAD` is on commits that no branch, tag or remote has, is kept.
-/// Files git ignores do not count, as for `git worktree remove` itself.
-/// Never forced, so git's own refusals (a locked worktree, a file that
-/// appeared after the check) hold too; those are an `Err`, and the checkout
-/// is still there.
+/// [`unsaved_work`] finds nothing in it. Never forced, so git's own refusals
+/// (a locked worktree, a file that appeared after the check) hold too; those
+/// are an `Err`, and the checkout is still there.
 pub fn exit_worktree(
     repo_root: &Path,
     worktree_path: &Path,
     cleanup: bool,
     executor: &dyn GitWorktreeExecutor,
 ) -> Result<WorktreeExit, String> {
-    let kept = |reason: &str| {
-        Ok(WorktreeExit::Kept {
-            reason: reason.to_string(),
-        })
-    };
     if !cleanup {
-        return kept("no cleanup was asked for");
+        return Ok(WorktreeExit::Kept {
+            reason: "no cleanup was asked for".to_string(),
+        });
     }
-    let path = git_path_arg(worktree_path);
-    // The user's `status.showUntrackedFiles=no` would hide new files from this check, and from
-    // `git worktree remove` too.
-    let changed = git_stdout(
-        executor,
-        repo_root,
-        &argv(&[
-            "--no-optional-locks",
-            "-C",
-            &path,
-            "status",
-            "--porcelain",
-            "--untracked-files=normal",
-            "--ignore-submodules=none",
-        ]),
-    )?;
-    if !changed.trim().is_empty() {
-        return kept("it has uncommitted changes");
-    }
-    let unreachable = git_stdout(
-        executor,
-        repo_root,
-        &argv(&[
-            "-C",
-            &path,
-            "rev-list",
-            "--max-count=1",
-            "HEAD",
-            "--not",
-            "--branches",
-            "--tags",
-            "--remotes",
-        ]),
-    )?;
-    if !unreachable.trim().is_empty() {
-        return kept("it has commits that are on no branch");
+    if let Some(held) = unsaved_work(executor, repo_root, worktree_path, false)? {
+        return Ok(WorktreeExit::Kept {
+            reason: format!("it holds {held}"),
+        });
     }
     git_stdout(
         executor,
         repo_root,
-        &argv(&["worktree", "remove", "--", &path]),
+        &argv(&[
+            "-c",
+            "status.showUntrackedFiles=normal",
+            "worktree",
+            "remove",
+            "--",
+            &git_path_arg(worktree_path),
+        ]),
     )?;
     Ok(WorktreeExit::Removed)
 }
@@ -691,6 +813,101 @@ mod tests {
         let exit = exit_worktree(repo, Path::new("wt"), true, &RealGit).expect("exit");
         assert!(matches!(exit, WorktreeExit::Kept { .. }));
         assert!(checkout.exists());
+    }
+
+    fn assert_kept(repo: &Path, why: &str) {
+        match exit_worktree(repo, Path::new("wt"), true, &RealGit).expect("exit") {
+            WorktreeExit::Kept { reason } => assert!(reason.contains(why), "{reason}"),
+            WorktreeExit::Removed => panic!("removed, with {why}"),
+        }
+        assert!(repo.join("wt").exists());
+    }
+
+    #[test]
+    fn a_branch_that_differs_only_in_case_is_refused() {
+        let (dir, unpushed) = repository();
+        let repo = dir.path();
+        git(repo, &["pack-refs", "--all"]);
+        let error = enter_worktree(&request(repo, "Work", None), &RealGit).expect_err("refused");
+        assert!(error.contains("upper and lower case"), "{error}");
+        assert_eq!(git(repo, &["rev-parse", "work"]), unpushed);
+    }
+
+    #[test]
+    fn cleanup_keeps_commits_the_checkout_made_and_left() {
+        let (dir, _) = repository();
+        let repo = dir.path();
+        enter_worktree(&request(repo, "work", None), &RealGit).expect("enter");
+        let checkout = repo.join("wt");
+        git(&checkout, &["checkout", "-q", "--detach"]);
+        commit(&checkout, "left behind");
+        git(&checkout, &["checkout", "-q", "work"]);
+        assert_kept(repo, "on no branch");
+        // The next user of a checkout that is handed on does not answer for them.
+        assert_eq!(
+            unsaved_work(&RealGit, repo, Path::new("wt"), true),
+            Ok(None)
+        );
+    }
+
+    #[test]
+    fn an_amended_commit_does_not_keep_the_checkout() {
+        let (dir, _) = repository();
+        let repo = dir.path();
+        enter_worktree(&request(repo, "work", None), &RealGit).expect("enter");
+        let checkout = repo.join("wt");
+        commit(&checkout, "by the child");
+        git(&checkout, &["commit", "-q", "--amend", "-m", "reworded"]);
+        assert_eq!(
+            exit_worktree(repo, Path::new("wt"), true, &RealGit),
+            Ok(WorktreeExit::Removed)
+        );
+    }
+
+    #[test]
+    fn cleanup_keeps_an_unfinished_merge() {
+        let (dir, _) = repository();
+        let repo = dir.path();
+        commit(repo, "second on main");
+        enter_worktree(&request(repo, "work", None), &RealGit).expect("enter");
+        let checkout = repo.join("wt");
+        // Its outcome is the branch's own files, so `git status` alone shows no changed file.
+        git(
+            &checkout,
+            &["merge", "-q", "--no-commit", "-s", "ours", "main"],
+        );
+        assert_eq!(git(&checkout, &["status", "--porcelain"]), "");
+        assert_kept(repo, "unfinished");
+    }
+
+    #[test]
+    fn cleanup_keeps_a_checkout_with_another_worktree_inside() {
+        let (dir, _) = repository();
+        let repo = dir.path();
+        enter_worktree(&request(repo, "work", None), &RealGit).expect("enter");
+        let checkout = repo.join("wt");
+        std::fs::create_dir(checkout.join("inner")).expect("folder");
+        std::fs::write(checkout.join("inner/.gitignore"), "*\n").expect("write");
+        git(
+            &checkout,
+            &["worktree", "add", "-q", "-b", "grandchild", "inner/wt"],
+        );
+        std::fs::write(checkout.join("inner/wt/new.txt"), "unsaved").expect("write");
+        assert_kept(repo, "another worktree");
+    }
+
+    #[test]
+    fn cleanup_clears_a_checkout_whose_folder_is_gone() {
+        let (dir, _) = repository();
+        let repo = dir.path();
+        let request = request(repo, "work", None);
+        enter_worktree(&request, &RealGit).expect("enter");
+        std::fs::remove_dir_all(repo.join("wt")).expect("remove");
+        assert_eq!(
+            exit_worktree(repo, Path::new("wt"), true, &RealGit),
+            Ok(WorktreeExit::Removed)
+        );
+        assert!(enter_worktree(&request, &RealGit).expect("again").created);
     }
 
     #[test]

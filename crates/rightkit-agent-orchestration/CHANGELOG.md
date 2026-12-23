@@ -2,8 +2,8 @@
 
 ## 0.2.0
 
-- Data loss fixed: `coding::supervision::enter_worktree` no longer resets an existing branch (`git worktree add -B`), which left its unpushed commits in the reflog alone. An existing branch is checked out where it stands; a `base_ref` for one is refused.
-- Data loss fixed: `exit_worktree` with `cleanup` no longer forces the removal. A checkout with changed or untracked files, or with commits on no branch, tag or remote, is kept. Files git ignores are still removed with it.
+- Data loss fixed: `coding::supervision::enter_worktree` no longer resets an existing branch (`git worktree add -B`), which left its unpushed commits in the reflog alone. An existing branch is checked out where it stands. A `base_ref` for one is refused, and so is a name that differs from an existing branch only in case.
+- Data loss fixed: `exit_worktree` with `cleanup` no longer forces the removal. A checkout is kept when `unsaved_work` (new) finds something in it: changed or untracked files, an unfinished rebase or merge, commits it made that are on no branch, tag or remote, or another worktree. Files git ignores are still removed with it.
 - Breaking: `enter_worktree` returns `EnteredWorktree` (`created` is false for a checkout that was already there), `exit_worktree` returns `WorktreeExit`, `plan_enter` takes `branch_exists`, `GitWorktreeExecutor::run` returns `GitOutput`; `plan_exit` and `WorktreeExitPlan` are gone.
 - Breaking: removed the unused modules `coding::{artifact_rollback, info_flow, roster_proof, router_proof, skill_agent}` and their re-exports (bogusyogi/rightkit#2006).
 - Requires `rightkit-agent-coding-tools` 0.3.0.
