@@ -237,6 +237,9 @@ export function useSettingsController<
     [refreshBridge],
   );
 
+  // The one switch reads on only when both channels are on.
+  const channels = bridgeStatus as { keychainSyncEnabled?: boolean; proResolutionEnabled?: boolean } | null;
+  const bridgeOn = Boolean(channels?.keychainSyncEnabled && channels.proResolutionEnabled);
   const supported = sync.status?.supported;
   useEffect(() => {
     if (supported) refreshBridge();
@@ -274,6 +277,7 @@ export function useSettingsController<
     toggleSync,
     syncNow,
     bridgeStatus,
+    bridgeOn,
     toggleBridge,
   };
 }

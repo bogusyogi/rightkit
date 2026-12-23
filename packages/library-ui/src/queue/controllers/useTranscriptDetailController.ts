@@ -14,6 +14,7 @@ import { formatInvokeError } from "../lib/errorMessage.js";
 import { useFlash } from "../lib/flash.js";
 import { isTerminalStage } from "../lib/jobState.js";
 import { toLibraryDetail } from "../lib/libraryDetail.js";
+import { isImageRow, savedMediaKind } from "../lib/mediaSelection.js";
 import type { TranscriptFileAction } from "../lib/transcriptActions.js";
 import { copyTextToClipboard } from "../lib/workbench.js";
 
@@ -88,6 +89,29 @@ export function transcriptExportOptions(
     gated("mdTime", detail.timed_md_text),
     gated("srt", detail.srt),
   ];
+}
+
+/** What a transcript record holds, and so which parts of the reader apply to it. */
+export function transcriptViewState(detail: TranscriptDetail, tab: DetailTab = "txt") {
+  // Image jobs (#248) are recorded as carousels, so the image check must run
+  // before the carousel check; `slides` lists the saved image files.
+  const isImages = isImageRow(detail);
+  const isCarousel = !isImages && detail.slides.length > 0;
+  const hasTranscript = Boolean(detail.text.trim());
+  const mediaParts = detail.media_path?.split(/[\\/]/);
+  return {
+    isImages,
+    isCarousel,
+    hasTranscript,
+    hasTimedText: Boolean(detail.timed_text?.trim()),
+    findable: hasTranscript && !isCarousel && tab !== "srt",
+    hasUrl: Boolean(detail.url?.trim()),
+    mediaKind: savedMediaKind(detail.media_meta, detail.media_path),
+    mediaName: mediaParts?.[mediaParts.length - 1],
+    downloadOnly: Boolean(detail.media_path && !hasTranscript && !isCarousel),
+    /** A transcript with a saved download beside it. */
+    hasDownloadActions: Boolean(hasTranscript && detail.media_path),
+  };
 }
 
 /** Load, refetch, find, playback, copy, file actions and save-as of one transcript. */

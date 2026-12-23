@@ -33,6 +33,20 @@ export function retryGroups(jobs: readonly DisplayJob[]): RetryGroup[] {
   return [...groups.values()];
 }
 
+/** Whether one job offers a retry: it failed or was cancelled. */
+export function canRetryJob(job: Pick<DisplayJob, "stage">): boolean {
+  return job.stage === "error" || job.stage === "cancelled";
+}
+
+/** Retries one job: the after-sign-in path when it waits on a sign-in, else a plain re-run. */
+export function retryJob<J extends Pick<DisplayJob, "needs_auth">>(
+  job: J,
+  actions: { retryAfterSignin: (job: J) => void; rerun: (job: J) => void },
+): void {
+  if (job.needs_auth) actions.retryAfterSignin(job);
+  else actions.rerun(job);
+}
+
 /** Remove, cancel, re-run, clear and retry over the queue store. */
 export function useQueueActions(args: {
   client: QueueClient;
