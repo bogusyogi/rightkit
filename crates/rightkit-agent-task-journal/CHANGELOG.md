@@ -3,6 +3,7 @@
 ## 0.1.4
 
 - Additive, feature `drive-sync`: `Carrier` and `CarrierReport`, the journal records over a `rightkit_sync::Backend` change feed with persisted cursors. Adds optional dependencies `rightkit-sync` and `rightkit-time`. Not compiled here.
+- Additive: `claude_cli::codex_candidates`, where the Codex CLI is usually installed. Not compiled here.
 - Additive: `run_relay`, forwarding a verified relay task to its target and following it to the end. Adds `rightkit-wait`. Not compiled here.
 - Additive: `WorkStore` (`WorkJournal`, `WaitRecord`), work links and durable waits in one private file, with their decisions. Not compiled here.
 - Additive: `RunCtl::tool_event` records one tool call of a run as a `task.tool` event (new entry in `TOPICS`). It moves no status. Not compiled here.
