@@ -32,6 +32,8 @@ Its value helpers (Rust-style renderings, JSON comparison, file digests and need
 
 `installed` checks an installed app's engine from outside: its signature and delivery receipt, a staged copy, the engine's requests over its pipes, and a stop that proves nothing is left running.
 
+`programs` holds the tests of a crate's own built program, one folder a crate. The crate's gate workspace runs them after its build and names the folder of the built programs after `-args`; without it they are skipped.
+
 `legalgate` passes an app's first-run agreement in a `rightctl` session: it checks the boxes the caller names, agrees, sees the gate close, and can go on to the main view.
 
 `synthetic` makes the logins of import, speed and memory journeys at run time and writes them as a Chrome password export. Remove that file in a defer: it holds the made-up passwords in plain text.
