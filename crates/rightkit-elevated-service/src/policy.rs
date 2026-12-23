@@ -203,9 +203,11 @@ const DATA_TOOLS: [&str; 26] = [
     "xcopy",
 ];
 
-const MODULES_OFF: &str = "$PSModuleAutoloadingPreference='None'; ";
-
-const LAUNCHERS: [&str; 46] = [
+const LAUNCHERS: [&str; 50] = [
+    "powershell",
+    "cmd",
+    "python*",
+    "node",
     "pwsh",
     "wscript",
     "cscript",
@@ -254,77 +256,6 @@ const LAUNCHERS: [&str; 46] = [
     "winrs",
 ];
 
-struct Shell {
-    stems: &'static [&'static str],
-    lead: &'static [&'static str],
-    text_flags: &'static [&'static str],
-    canon: &'static [&'static str],
-    banned_words: &'static [&'static str],
-    python: bool,
-}
-
-static SHELLS: [Shell; 4] = [
-    Shell {
-        stems: &["powershell"],
-        lead: &["-NoProfile", "-NonInteractive"],
-        text_flags: &["-Command", "-c"],
-        canon: &["-NoProfile", "-NonInteractive", "-Command"],
-        banned_words: &[
-            "iex",
-            "invoke-expression",
-            "-encodedcommand",
-            "-enc",
-            "-ec",
-            "-file",
-            "frombase64string",
-            "[scriptblock]::create",
-        ],
-        python: false,
-    },
-    Shell {
-        stems: &["cmd"],
-        lead: &["/d", "/s"],
-        text_flags: &["/c"],
-        canon: &["/d", "/s", "/c"],
-        banned_words: &[],
-        python: false,
-    },
-    Shell {
-        stems: &["python*"],
-        lead: &["-I"],
-        text_flags: &["-c"],
-        canon: &["-I", "-c"],
-        banned_words: &[],
-        python: true,
-    },
-    Shell {
-        stems: &["node"],
-        lead: &[],
-        text_flags: &["-e", "--eval"],
-        canon: &["-e"],
-        banned_words: &[],
-        python: false,
-    },
-];
-
-const PROFILE_WORDS: [&str; 15] = [
-    "%userprofile%",
-    "%appdata%",
-    "%localappdata%",
-    "%homepath%",
-    "%homedrive%",
-    "%public%",
-    "%onedrive%",
-    "$home",
-    "$env:userprofile",
-    "$env:appdata",
-    "$env:localappdata",
-    "$env:homepath",
-    "$env:onedrive",
-    "$env:public",
-    "getfolderpath",
-];
-
 const HASH_MAX: u64 = 256 * 1024 * 1024;
 
 fn stem_is(stem: &str, entry: &str) -> bool {
@@ -334,18 +265,8 @@ fn stem_is(stem: &str, entry: &str) -> bool {
     }
 }
 
-fn shell_for(stem: &str) -> Option<&'static Shell> {
-    SHELLS
-        .iter()
-        .find(|s| s.stems.iter().any(|e| stem_is(stem, e)))
-}
-
 fn is_launcher(stem: &str) -> bool {
     LAUNCHERS.iter().any(|e| stem_is(stem, e))
-}
-
-fn names_interpreter(stem: &str) -> bool {
-    shell_for(stem).is_some() || is_launcher(stem)
 }
 
 fn system_copies(name: &str) -> Vec<PathBuf> {
@@ -360,11 +281,7 @@ fn system_copies(name: &str) -> Vec<PathBuf> {
 
 fn identity_stem(program: &Path) -> Option<&'static str> {
     let id = file_id(program)?;
-    let exact = SHELLS
-        .iter()
-        .flat_map(|s| s.stems.iter())
-        .chain(LAUNCHERS.iter())
-        .filter(|n| !n.ends_with('*'));
+    let exact = LAUNCHERS.iter().filter(|n| !n.ends_with('*'));
     for name in exact {
         for copy in system_copies(name) {
             if file_id(&copy).as_deref() == Some(id.as_str()) {
@@ -520,17 +437,8 @@ fn ends_path(c: char) -> bool {
     )
 }
 
-fn scan_paths(
-    text: &str,
-    cwd: &Path,
-    whole: bool,
-    python: bool,
-    pins: &mut Vec<Pin>,
-) -> Result<(), Refusal> {
-    let mut flat = text.replace('/', "\\");
-    if python {
-        flat = flat.replace("\\\\", "\\");
-    }
+fn scan_paths(text: &str, cwd: &Path, pins: &mut Vec<Pin>) -> Result<(), Refusal> {
+    let flat = text.replace('/', "\\");
     let lower = flat.to_ascii_lowercase();
     if lower.contains("file:\\") {
         return Err(not_locked("a file: address is refused"));
@@ -600,7 +508,7 @@ fn scan_paths(
         .split(|c: char| c.is_whitespace() || ends_path(c) || matches!(c, '(' | ')' | '=' | ':'))
         .filter(|t| !t.is_empty() && t.len() <= 260)
         .collect();
-    if whole && !had_drive && flat.len() <= 260 {
+    if !had_drive && flat.len() <= 260 {
         tokens.push(flat.as_str());
     }
     for token in tokens {
@@ -621,246 +529,6 @@ fn scan_paths(
         } else if !rooted && tail.split('\\').any(|part| part == "..") {
             creatable_only_by_admins(&candidate)?;
         }
-    }
-    Ok(())
-}
-
-fn inline_text<'a>(rest: &'a [String], shell: &Shell) -> Option<&'a str> {
-    let same = |a: &str, set: &[&str]| set.iter().any(|f| f.eq_ignore_ascii_case(a));
-    let mut at = 0;
-    while rest.get(at).is_some_and(|a| same(a, shell.lead)) {
-        at += 1;
-    }
-    let flag = rest.get(at)?;
-    let text = rest.get(at + 1)?;
-    (same(flag, shell.text_flags) && rest.len() == at + 2 && !text.is_empty())
-        .then_some(text.as_str())
-}
-
-fn has_banned_word(text: &str, banned: &[&str]) -> bool {
-    let lowered = text.to_ascii_lowercase();
-    let words: Vec<&str> = lowered
-        .split(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '-' | '_')))
-        .collect();
-    banned.iter().any(|b| {
-        if b.len() > 6 {
-            lowered.contains(b)
-        } else {
-            words.contains(b)
-        }
-    })
-}
-
-const MOVES_FOLDER: [&str; 11] = [
-    "cd",
-    "chdir",
-    "sl",
-    "pushd",
-    "popd",
-    "set-location",
-    "push-location",
-    "pop-location",
-    "subst",
-    "new-psdrive",
-    "mklink",
-];
-
-const UNPROVABLE: [&str; 20] = [
-    "chdir",
-    "currentdirectory",
-    "env:",
-    "environ",
-    "getenv",
-    "process.env",
-    "expand",
-    "gettemp",
-    "tempfile",
-    "tmpdir",
-    "homedir",
-    "[char",
-    "chr(",
-    "fromcharcode",
-    "join",
-    "concat",
-    "format(",
-    "::format",
-    "combine",
-    "replace",
-];
-
-fn unproven() -> Refusal {
-    not_locked(
-        "the text holds a path this service cannot prove only administrators can change: write each path out in full, without variables, joined strings, wildcards, .. , a bare drive or a change of folder",
-    )
-}
-
-fn prove_path(path: &str, pins: &mut Vec<Pin>) -> Result<(), Refusal> {
-    if path.contains(['*', '?', '[', ']']) {
-        return Err(unproven());
-    }
-    let path = Path::new(path.trim_end_matches([' ', '.']));
-    if std::fs::symlink_metadata(path).is_ok() {
-        pin_existing(path, pins)
-    } else {
-        creatable_only_by_admins(path)
-    }
-}
-
-fn drive_at(chars: &[char], i: usize) -> bool {
-    chars[i].is_ascii_alphabetic()
-        && chars.get(i + 1) == Some(&':')
-        && (i == 0 || !chars[i - 1].is_alphanumeric())
-}
-
-/// `divides`: a lone `/` here is python's or node's division, not the drive root.
-fn prove_token(
-    raw: &[char],
-    cmd: bool,
-    divides: bool,
-    drive: &str,
-    pins: &mut Vec<Pin>,
-) -> Result<(), Refusal> {
-    let flat: Vec<char> = raw
-        .iter()
-        .map(|&c| if c == '/' { '\\' } else { c })
-        .collect();
-    if let Some(at) = (0..flat.len()).find(|&i| drive_at(&flat, i)) {
-        let path: String = flat[at..].iter().collect();
-        return prove_path(&path, pins);
-    }
-    let at = flat.iter().rposition(|&c| c == ':').map_or(0, |i| i + 1);
-    if flat.get(at) != Some(&'\\') {
-        return Ok(());
-    }
-    let tail: String = flat[at..].iter().collect();
-    let body = tail.trim_start_matches('\\');
-    if body.is_empty() {
-        return if raw[at..].contains(&'\\') || !divides {
-            Err(unproven())
-        } else {
-            Ok(())
-        };
-    }
-    let switch = cmd
-        && raw[at] == '/'
-        && body
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '?');
-    if switch {
-        return Ok(());
-    }
-    prove_path(&format!("{drive}\\{body}"), pins)
-}
-
-/// Fail-closed check of inline interpreter text: every path written in it must be literal,
-/// whole and proven administrator-only, and nothing may build a path or move the folder.
-fn prove_inline(text: &str, shell: &Shell, cwd: &Path, pins: &mut Vec<Pin>) -> Result<(), Refusal> {
-    let powershell = shell.stems.contains(&"powershell");
-    let cmd = shell.stems.contains(&"cmd");
-    let body = if powershell {
-        text.strip_prefix(MODULES_OFF).unwrap_or(text)
-    } else {
-        text
-    };
-    let body = if shell.python {
-        body.replace("\\\\", "\\")
-    } else {
-        body.to_string()
-    };
-    let lower = body.to_ascii_lowercase().replace('/', "\\");
-    let quoted = body.contains(['"', '\'']);
-    let pathy = lower.contains('\\');
-    let mut words = lower.split(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '-' | '_')));
-    if body.contains(['$', '%', '`', '^', '~'])
-        || body
-            .chars()
-            .any(|c| matches!(c, '\u{A0}' | '\u{2000}'..='\u{206F}' | '\u{3000}'))
-        || (cmd && (body.contains('!') || (pathy && body.contains('\''))))
-        || lower.contains("..")
-        || UNPROVABLE.iter().any(|w| lower.contains(w))
-        || words.any(|w| MOVES_FOLDER.contains(&w) || (powershell && quoted && w == "-f"))
-        || (body.contains('+') && (quoted || pathy || lower.contains(':')))
-        || (body.contains('#') && (quoted || pathy))
-    {
-        return Err(unproven());
-    }
-
-    let chars: Vec<char> = body.chars().collect();
-    let flat: Vec<char> = chars
-        .iter()
-        .map(|&c| if c == '/' { '\\' } else { c })
-        .collect();
-    for i in 0..flat.len() {
-        if !drive_at(&flat, i) {
-            continue;
-        }
-        let first: String = flat[i + 2..]
-            .iter()
-            .skip(1)
-            .take_while(|&&c| c != '\\' && c != ')' && !ends_path(c))
-            .collect();
-        if flat.get(i + 2) != Some(&'\\') || first.trim_matches([' ', '.']).is_empty() {
-            return Err(unproven());
-        }
-    }
-
-    let drive: String = cwd.to_string_lossy().chars().take(2).collect();
-    let breaks = |c: char| {
-        c.is_whitespace()
-            || matches!(
-                c,
-                '(' | ')' | ',' | ';' | '|' | '&' | '=' | '<' | '>' | '{' | '}'
-            )
-    };
-    let mut start = 0;
-    let mut at = 0;
-    while at <= chars.len() {
-        let c = chars.get(at).copied();
-        let mark = c.filter(|&c| c == '"' || (c == '\'' && !cmd));
-        if c.is_some_and(|c| !breaks(c)) && mark.is_none() {
-            at += 1;
-            continue;
-        }
-        if start < at {
-            if mark.is_some() {
-                return Err(unproven());
-            }
-            let token = &chars[start..at];
-            // A break that the program may read as part of the name would leave the path only
-            // proven as far as the break.
-            let more = chars.get(at + 1).is_some_and(|&n| !breaks(n));
-            let cut = match c {
-                Some('=' | '{' | '}' | '(') => true,
-                Some(')') => more,
-                Some(',' | ';') => cmd && more,
-                _ => false,
-            };
-            if cut && token.iter().any(|&c| c == '\\' || c == '/') {
-                return Err(unproven());
-            }
-            let divides = !powershell && !cmd;
-            prove_token(token, cmd, divides, &drive, pins)?;
-        }
-        if let Some(mark) = mark {
-            let close = chars[at + 1..]
-                .iter()
-                .position(|&c| c == mark)
-                .map(|n| at + 1 + n)
-                .ok_or_else(unproven)?;
-            let rest = &chars[close + 1..];
-            let joined = rest.first().is_some_and(|&c| !breaks(c))
-                || rest
-                    .iter()
-                    .find(|c| !c.is_whitespace())
-                    .is_some_and(|&c| c == '"' || (c == '\'' && !cmd));
-            if joined {
-                return Err(unproven());
-            }
-            prove_token(&chars[at + 1..close], false, false, &drive, pins)?;
-            at = close;
-        }
-        at += 1;
-        start = at;
     }
     Ok(())
 }
@@ -902,7 +570,27 @@ pub fn resolve(argv: &[String], cwd: Option<&str>) -> Result<Resolved, Refusal> 
         return Err(folder_unsafe());
     }
 
+    let stem_of = |p: &Path| {
+        p.file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("")
+            .to_ascii_lowercase()
+    };
+    let interpreter = || {
+        refuse(
+            "unsupported_interpreter",
+            &format!(
+                "{} cannot pin what an interpreter or launcher would run, so none runs here, with inline text or a script file; ask for the program itself with plain arguments",
+                config().app_name
+            ),
+        )
+    };
     let looks_like_path = named.contains(['\\', '/', ':']);
+    if (!looks_like_path || Path::new(named).is_absolute())
+        && is_launcher(&stem_of(Path::new(named)))
+    {
+        return Err(interpreter());
+    }
     let candidate = if looks_like_path {
         let path = PathBuf::from(named);
         if !path.is_absolute() {
@@ -947,7 +635,7 @@ pub fn resolve(argv: &[String], cwd: Option<&str>) -> Result<Resolved, Refusal> 
     if !is_exe {
         return Err(refuse(
             "unsupported_interpreter",
-            "only .exe programs run; a .bat, .cmd, .ps1 or script file is text nobody pinned (use powershell -Command <text>)",
+            "only .exe programs run; a .bat, .cmd, .ps1 or script file is text nobody pinned",
         ));
     }
     if !locked_down(&program, false) {
@@ -959,25 +647,12 @@ pub fn resolve(argv: &[String], cwd: Option<&str>) -> Result<Resolved, Refusal> 
         .ok_or_else(|| refuse("program_unsafe", "the program's name is not text"))?
         .to_string();
 
-    let stem_of = |p: &Path| {
-        p.file_stem()
-            .and_then(|s| s.to_str())
-            .unwrap_or("")
-            .to_ascii_lowercase()
-    };
     let (stem, typed) = (stem_of(&program), stem_of(Path::new(named)));
     let mut names = vec![stem, typed];
     names.extend(identity_stem(&program).map(str::to_string));
     if names.iter().any(|n| is_launcher(n)) {
-        return Err(refuse(
-            "unsupported_interpreter",
-            &format!(
-                "{} cannot pin what this program would run; ask for the program itself, or powershell, cmd, python or node with inline text",
-                config().app_name
-            ),
-        ));
+        return Err(interpreter());
     }
-    let shell = names.iter().find_map(|n| shell_for(n));
     let data_tool = program
         .parent()
         .is_some_and(|dir| same_spelling(dir, &system_root().join("System32")))
@@ -986,63 +661,24 @@ pub fn resolve(argv: &[String], cwd: Option<&str>) -> Result<Resolved, Refusal> 
     let rest = &argv[1..];
     let mut run = vec![program_text];
     let mut pins: Vec<Pin> = Vec::new();
-    if let Some(shell) = shell {
-        let text = inline_text(rest, shell).ok_or_else(|| {
-            refuse(
-                "unsupported_interpreter",
-                "this program runs here only with inline text (powershell -Command <text>, cmd /c <text>, python -c <text>, node -e <text>); -File, -EncodedCommand, response files and script files are refused",
-            )
-        })?;
-        if text.len() > 64 * 1024 {
-            return Err(refuse("invalid", "the inline text is over 64 KB"));
-        }
-        if has_banned_word(text, shell.banned_words) {
-            return Err(refuse(
-                "unsupported_interpreter",
-                "the text runs text from somewhere else (iex, Invoke-Expression, -EncodedCommand, -File, base64); write out what should run",
-            ));
-        }
-        let lowered = text.to_ascii_lowercase();
-        if PROFILE_WORDS.iter().any(|w| lowered.contains(w))
-            || lowered.contains("~\\")
-            || lowered.contains("~/")
-        {
-            return Err(not_locked(
-                "the text names the owner's profile folders, which the agent can change",
-            ));
-        }
-        scan_paths(text, &folder, false, shell.python, &mut pins)?;
-        prove_inline(text, shell, &folder, &mut pins)?;
-        run.extend(shell.canon.iter().map(|s| s.to_string()));
-        if shell.stems.contains(&"powershell") {
-            if text.starts_with(MODULES_OFF) {
-                run.push(text.to_string());
-            } else {
-                run.push(format!("{MODULES_OFF}{text}"));
-            }
-        } else {
-            run.push(text.to_string());
-        }
-    } else {
-        if !data_tool {
-            for arg in rest {
-                let stem = stem_of(Path::new(arg.trim_matches('"')));
-                if arg.starts_with('@') || names_interpreter(&stem) || arg.contains("://") {
-                    return Err(refuse(
-                        "unsupported_interpreter",
-                        &format!(
-                            "this program may not be given a response file (@file), another interpreter or program to start, or a web address: {} cannot pin what it would then run",
-                            config().app_name
-                        ),
-                    ));
-                }
-            }
-        }
+    if !data_tool {
         for arg in rest {
-            scan_paths(arg, &folder, true, false, &mut pins)?;
+            let stem = stem_of(Path::new(arg.trim_matches('"')));
+            if arg.starts_with('@') || is_launcher(&stem) || arg.contains("://") {
+                return Err(refuse(
+                    "unsupported_interpreter",
+                    &format!(
+                        "this program may not be given a response file (@file), another interpreter or program to start, or a web address: {} cannot pin what it would then run",
+                        config().app_name
+                    ),
+                ));
+            }
         }
-        run.extend(rest.iter().cloned());
     }
+    for arg in rest {
+        scan_paths(arg, &folder, &mut pins)?;
+    }
+    run.extend(rest.iter().cloned());
     pins.sort_by(|a, b| a.path.cmp(&b.path));
     pins.dedup_by(|a, b| a.path == b.path && a.id == b.id && a.hash == b.hash);
     let program_id = pins_digest(&program_pin, &pins);
@@ -1081,14 +717,6 @@ fn quote(arg: &str) -> String {
 }
 
 pub fn command_line(argv: &[String]) -> String {
-    let stem = Path::new(&argv[0])
-        .file_stem()
-        .and_then(|s| s.to_str())
-        .unwrap_or("")
-        .to_ascii_lowercase();
-    if stem == "cmd" && argv.len() == 5 && argv[1] == "/d" && argv[2] == "/s" && argv[3] == "/c" {
-        return format!("\"{}\" /d /s /c \"{}\"", argv[0], argv[4]);
-    }
     argv.iter()
         .enumerate()
         .map(|(i, a)| if i == 0 { format!("\"{a}\"") } else { quote(a) })
@@ -1221,24 +849,10 @@ mod tests {
     }
 
     #[test]
-    fn command_line_wraps_cmd_text_as_one_quoted_string() {
+    fn command_line_quotes_cmd_arguments_like_any_other_program() {
         assert_eq!(
-            command_line(&args(&[
-                r"C:\Windows\System32\cmd.exe",
-                "/d",
-                "/s",
-                "/c",
-                "echo a b"
-            ])),
-            r#""C:\Windows\System32\cmd.exe" /d /s /c "echo a b""#
-        );
-    }
-
-    #[test]
-    fn command_line_takes_the_cmd_form_only_for_its_exact_shape() {
-        assert_eq!(
-            command_line(&args(&["cmd", "/c", "x y"])),
-            r#""cmd" /c "x y""#
+            command_line(&args(&["cmd", "/d", "/s", "/c", r#"a "b""#])),
+            r#""cmd" /d /s /c "a \"b\"""#
         );
     }
 
@@ -1278,80 +892,25 @@ mod tests {
     }
 
     #[test]
-    fn powershell_text_that_runs_other_text_is_flagged() {
-        let banned = SHELLS[0].banned_words;
-        assert!(has_banned_word("Invoke-Expression 'x'", banned));
-        assert!(has_banned_word("iex 'Write-Output 1'", banned));
-        assert!(has_banned_word("powershell -enc abc", banned));
-        assert!(has_banned_word(
-            "[System.Convert]::FromBase64String('eA==')",
-            banned
-        ));
-        assert!(has_banned_word("[ScriptBlock]::Create('x')", banned));
-    }
-
-    #[test]
-    fn banned_words_match_whole_words_only() {
-        let banned = SHELLS[0].banned_words;
-        assert!(!has_banned_word("Get-Index", banned));
-        assert!(!has_banned_word("Get-ChildItem -Recurse", banned));
-    }
-
-    #[test]
-    fn launchers_and_interpreters_are_recognised_by_name() {
-        assert!(is_launcher("wscript"));
-        assert!(is_launcher("powershell_ise"));
-        assert!(!is_launcher("cmd"));
+    fn interpreters_and_launchers_are_recognised_by_name() {
+        for name in [
+            "powershell",
+            "pwsh",
+            "cmd",
+            "python",
+            "python3",
+            "python311",
+            "pythonw",
+            "py",
+            "pyw",
+            "node",
+            "wscript",
+            "powershell_ise",
+        ] {
+            assert!(is_launcher(name), "{name}");
+        }
         assert!(!is_launcher("sort"));
-        assert!(names_interpreter("py"));
-        assert!(names_interpreter("python311"));
-        assert!(names_interpreter("cmd"));
-        assert!(!names_interpreter("sort"));
-    }
-
-    #[test]
-    fn python_matches_by_prefix_and_powershell_ise_is_not_a_shell() {
-        assert_eq!(shell_for("python311").map(|s| s.python), Some(true));
-        assert!(shell_for("powershell_ise").is_none());
-        assert!(shell_for("node").is_some_and(|s| !s.python));
-    }
-
-    #[test]
-    fn powershell_runs_only_inline_text_after_its_leading_switches() {
-        let ps = &SHELLS[0];
-        assert_eq!(
-            inline_text(&args(&["-Command", "Get-Date"]), ps),
-            Some("Get-Date")
-        );
-        assert_eq!(
-            inline_text(
-                &args(&["-noprofile", "-noninteractive", "-COMMAND", "x"]),
-                ps
-            ),
-            Some("x")
-        );
-        assert_eq!(inline_text(&args(&["-NoLogo", "-Command", "x"]), ps), None);
-        assert_eq!(inline_text(&args(&["-File", "x.ps1"]), ps), None);
-        assert_eq!(inline_text(&args(&["-EncodedCommand", "ZQBj"]), ps), None);
-        assert_eq!(inline_text(&args(&["-Command", ""]), ps), None);
-        assert_eq!(inline_text(&args(&["-Command"]), ps), None);
-        assert_eq!(inline_text(&args(&["-Command", "a", "extra"]), ps), None);
-    }
-
-    #[test]
-    fn cmd_python_and_node_take_one_inline_text_argument() {
-        assert_eq!(
-            inline_text(&args(&["/d", "/s", "/c", "dir"]), &SHELLS[1]),
-            Some("dir")
-        );
-        assert_eq!(inline_text(&args(&["/k", "dir"]), &SHELLS[1]), None);
-        assert_eq!(
-            inline_text(&args(&["-I", "-c", "print(1)"]), &SHELLS[2]),
-            Some("print(1)")
-        );
-        assert_eq!(inline_text(&args(&["-m", "pip"]), &SHELLS[2]), None);
-        assert_eq!(inline_text(&args(&["-e", "1+1"]), &SHELLS[3]), Some("1+1"));
-        assert_eq!(inline_text(&args(&["script.js"]), &SHELLS[3]), None);
+        assert!(!is_launcher("whoami"));
     }
 
     #[test]
@@ -1412,9 +971,7 @@ mod tests {
             "type file:///C:/Windows/win.ini",
         ] {
             assert_eq!(
-                scan_paths(text, cwd, false, false, &mut pins)
-                    .err()
-                    .map(|r| r.code),
+                scan_paths(text, cwd, &mut pins).err().map(|r| r.code),
                 Some("argument_not_locked_down"),
                 "{text}"
             );
@@ -1422,14 +979,12 @@ mod tests {
     }
 
     #[test]
-    fn scan_paths_still_refuses_a_network_path_escaped_for_python() {
+    fn scan_paths_still_refuses_a_network_path_with_doubled_backslashes() {
         let cwd = Path::new(r"C:\Windows\System32");
         let mut pins = Vec::new();
         let text = r"print(open('\\\\server\\share\\x.txt').read())";
         assert_eq!(
-            scan_paths(text, cwd, false, true, &mut pins)
-                .err()
-                .map(|r| r.code),
+            scan_paths(text, cwd, &mut pins).err().map(|r| r.code),
             Some("argument_not_locked_down")
         );
     }
@@ -1441,8 +996,6 @@ mod tests {
             scan_paths(
                 "echo hello world",
                 Path::new(r"C:\Windows\System32"),
-                false,
-                false,
                 &mut pins
             )
             .is_ok()
@@ -1613,156 +1166,112 @@ mod tests {
         crate::install_test_config();
         let folder = system32();
         let f = Some(folder.as_str());
-        assert_eq!(
-            refusal_code(resolve(
-                &args(&["powershell", "-Command", "Get-ChildItem $env:USERPROFILE"]),
-                f
-            )),
-            "argument_not_locked_down"
-        );
         let big = format!("Write-Output {}", "a".repeat(64 * 1024));
-        assert_eq!(
-            refusal_code(resolve(&args(&["powershell", "-Command", big.as_str()]), f)),
-            "invalid"
-        );
-    }
-
-    #[test]
-    fn resolve_wraps_powershell_text_and_resolving_its_output_again_is_stable() {
-        crate::install_test_config();
-        let folder = system32();
-        let first = resolved(resolve(
-            &args(&["powershell", "-Command", "Get-Date"]),
-            Some(folder.as_str()),
-        ));
-        assert!(
-            first.argv[0]
-                .to_ascii_lowercase()
-                .ends_with(r"\powershell.exe")
-        );
-        assert_eq!(
-            &first.argv[1..4],
-            &["-NoProfile", "-NonInteractive", "-Command"]
-        );
-        assert_eq!(
-            first.argv[4],
-            "$PSModuleAutoloadingPreference='None'; Get-Date"
-        );
-        assert!(first.cwd.to_ascii_lowercase().ends_with(r"\system32"));
-        let second = resolved(resolve(&first.argv, Some(first.cwd.as_str())));
-        assert_eq!(second.argv, first.argv);
-        assert_eq!(second.program_id, first.program_id);
-    }
-
-    #[test]
-    fn resolve_refuses_a_user_file_named_by_splitting_its_drive_letter() {
-        // A script the agent can write under C:\Users must not be reachable by writing the drive
-        // root and the rest of the path as two strings. The file does not need to exist.
-        crate::install_test_config();
-        let folder = system32();
-        for text in [
-            r". ('C:\'+'Users\Public\run.ps1')",
-            r". ('C:\'+'Users\f10-probe\run.ps1')",
-            r"& ('C:\' + 'Users\Public\run.ps1')",
-        ] {
+        for text in ["Get-ChildItem $env:USERPROFILE", big.as_str()] {
             assert_eq!(
-                refusal_code(resolve(
-                    &args(&["powershell", "-Command", text]),
-                    Some(folder.as_str())
-                )),
-                "argument_not_locked_down",
-                "{text}"
+                refusal_code(resolve(&args(&["powershell", "-Command", text]), f)),
+                "unsupported_interpreter"
             );
         }
     }
 
     #[test]
-    fn resolve_refuses_inline_text_whose_paths_cannot_be_proven() {
+    fn resolve_refuses_text_that_named_a_user_file_by_splitting_its_drive_letter() {
         crate::install_test_config();
         let folder = system32();
-        let powershell: &[&str] = &[
-            r"Get-ChildItem C:\",
-            "Get-ChildItem C:",
-            "Get-ChildItem C:/",
-            r"Get-ChildItem 'C:\'",
-            r#"Get-ChildItem "  C:\  ""#,
-            r"Get-ChildItem C:\.",
-            r". C:run.ps1",
-            r". ('C:' + '\Users\Public\run.ps1')",
-            r". (Join-Path 'C:\Windows' 'Temp\run.ps1')",
-            r". ('C:\Windows' 'Temp\run.ps1')",
-            r". C:\Windows\'Temp'\run.ps1",
-            r". 'C:\Windows'\Temp\run.ps1",
-            r". 'C:\Windows f10\run.ps1'",
-            r". '\Windows f10\run.ps1'",
-            r". \f10-missing\run.ps1",
-            r". \",
-            "Get-ChildItem '/'",
-            r". \Windows=f10\run.ps1",
-            r". C:\Windows\Tem*\run.ps1",
-            r". C:\Windows\T[e]mp\run.ps1",
-            r". \\server\share\run.ps1",
-            r". //server/share/run.ps1",
-            r". \\?\C:\Users\Public\run.ps1",
-            r". \\.\C:\Users\Public\run.ps1",
-            r". C:/Users/Public/run.ps1",
-            r". /f10-missing/run.ps1",
-            r". $env:TEMP\run.ps1",
-            r". %TEMP%\run.ps1",
-            r". $PSScriptRoot\run.ps1",
-            r". (gi env:TEMP).Value",
-            r"Set-Location \; . Users\Public\run.ps1",
-            r"sl \Users; . .\run.ps1",
-            r"pushd \Users\Public; . .\run.ps1",
-            r"cd ..; . .\run.ps1",
+        let text = r". ('C:\'+'Users\Public\run.ps1')";
+        assert_eq!(
+            refusal_code(resolve(
+                &args(&["powershell", "-Command", text]),
+                Some(folder.as_str())
+            )),
+            "unsupported_interpreter"
+        );
+    }
+
+    #[test]
+    fn resolve_refuses_every_interpreter_however_it_is_named() {
+        crate::install_test_config();
+        let folder = system32();
+        let f = Some(folder.as_str());
+        let cases: [(&str, &[&str]); 18] = [
+            ("powershell", &["-Command", "Get-Date"]),
+            ("powershell", &["-c", "Get-Date"]),
+            ("powershell", &["-EncodedCommand", "ZQBj"]),
+            ("powershell", &["-File", "x.ps1"]),
+            ("pwsh", &["-Command", "Get-Date"]),
+            ("pwsh", &["-c", "Get-Date"]),
+            ("pwsh", &["-EncodedCommand", "ZQBj"]),
+            ("pwsh", &["-File", "x.ps1"]),
+            ("cmd", &["/c", "dir"]),
+            ("cmd", &["/k", "dir"]),
+            ("python", &["-c", "print(1)"]),
+            ("python", &["-m", "pip"]),
+            ("python3", &["-c", "print(1)"]),
+            ("python3", &["-m", "pip"]),
+            ("py", &["-c", "print(1)"]),
+            ("py", &["-m", "pip"]),
+            ("node", &["-e", "1+1"]),
+            ("node", &["-p", "1+1"]),
         ];
-        let cmd: &[&str] = &[
-            r"cd C:\ & x",
-            r"cd\ & Users\Public\run.exe",
-            r"pushd \Users\Public & run.exe",
-            r"%TEMP%\run.exe",
-            r"C:run.exe",
-            r#"C:\Windows\"Temp"\run.exe"#,
-            r"C:\Win^dows\Temp\run.exe",
-            r"type C:\Windows)f10\run.exe",
-        ];
-        for (shell, flag, texts) in [("powershell", "-Command", powershell), ("cmd", "/c", cmd)] {
-            for text in texts {
+        for (name, rest) in cases {
+            let full = match name {
+                "powershell" => format!(r"{folder}\WindowsPowerShell\v1.0\powershell.exe"),
+                "cmd" => format!(r"{folder}\cmd.exe"),
+                _ => format!(r"C:\Program Files\f10-missing\{name}.exe"),
+            };
+            let upper = name.to_ascii_uppercase();
+            let with_exe = format!("{name}.exe");
+            for program in [name, with_exe.as_str(), upper.as_str(), full.as_str()] {
+                let mut argv = args(&[program]);
+                argv.extend(args(rest));
                 assert_eq!(
-                    refusal_code(resolve(&args(&[shell, flag, text]), Some(folder.as_str()))),
-                    "argument_not_locked_down",
-                    "{shell}: {text}"
+                    refusal_code(resolve(&argv, f)),
+                    "unsupported_interpreter",
+                    "{argv:?}"
                 );
             }
         }
     }
 
     #[test]
-    fn prove_inline_still_accepts_plain_and_administrator_only_text() {
+    fn resolve_refuses_a_renamed_copy_of_an_interpreter_the_agent_made() {
         crate::install_test_config();
-        let cwd = PathBuf::from(system32());
-        let file = format!(r"{}\cmd.exe", system32());
-        // The number is the entry in SHELLS: powershell, cmd, python, node.
-        let cases = [
-            (0, "Get-Date".to_string()),
-            (0, format!("{MODULES_OFF}Get-Date")),
-            (0, "Write-Output hello".to_string()),
-            (0, "Get-ChildItem -Recurse".to_string()),
-            (0, format!("Get-Content '{file}'")),
-            (1, "dir".to_string()),
-            (1, "dir /b".to_string()),
-            (1, "echo a b".to_string()),
-            (1, "echo hello world".to_string()),
-            (1, format!(r#"type "{file}""#)),
-            (1, format!("type {file}")),
-            (2, "print(1)".to_string()),
-            (3, "1+1".to_string()),
-        ];
-        for (shell, text) in cases {
-            let mut pins = Vec::new();
-            if let Err(refusal) = prove_inline(&text, &SHELLS[shell], &cwd, &mut pins) {
-                panic!("{text}: {}", refusal.message);
-            }
-        }
+        let folder = system32();
+        let copy = std::env::temp_dir().join(format!("f10-renamed-{}.exe", std::process::id()));
+        std::fs::copy(format!(r"{folder}\cmd.exe"), &copy).unwrap();
+        let program = copy.to_string_lossy().into_owned();
+        let code = refusal_code(resolve(
+            &args(&[program.as_str(), "/c", "dir"]),
+            Some(folder.as_str()),
+        ));
+        std::fs::remove_file(&copy).unwrap();
+        assert_eq!(code, "program_unsafe");
+    }
+
+    #[test]
+    fn identity_stem_names_powershell_by_its_file_identity() {
+        let program = PathBuf::from(system32())
+            .join("WindowsPowerShell")
+            .join("v1.0")
+            .join("powershell.exe");
+        assert_eq!(identity_stem(&program), Some("powershell"));
+    }
+
+    #[test]
+    fn resolve_accepts_a_pinned_program_with_plain_arguments_and_is_stable() {
+        crate::install_test_config();
+        let folder = system32();
+        let first = resolved(resolve(&args(&["whoami", "/all"]), Some(folder.as_str())));
+        assert!(
+            first.argv[0]
+                .to_ascii_lowercase()
+                .ends_with(r"\system32\whoami.exe")
+        );
+        assert_eq!(&first.argv[1..], &["/all"]);
+        assert!(first.cwd.to_ascii_lowercase().ends_with(r"\system32"));
+        let second = resolved(resolve(&first.argv, Some(first.cwd.as_str())));
+        assert_eq!(second.argv, first.argv);
+        assert_eq!(second.program_id, first.program_id);
     }
 }
