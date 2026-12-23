@@ -31,7 +31,7 @@ use rightkit_agent_coding_tools::{SpawnRuntimeKind, SubagentSpawnOptions};
 use rightkit_agent_engine_protocol::ProtocolEvent;
 use rightkit_agent_engine_storage::{DriverBindingRow, SessionCapabilityLeaseRow};
 use rightkit_agent_orchestration::coding::supervision::{
-    enter_worktree, exit_worktree, SystemGitWorktreeExecutor, WorktreeEnterRequest,
+    enter_worktree, exit_worktree, SystemGitWorktreeExecutor, WorktreeEnterRequest, WorktreeExit,
 };
 use rightkit_agents::driver_host::cli_runtime::{
     resolve_child_runtime, AgentKind, AgentResult, AgentResultStatus, AgentRuntimeBackend,
@@ -337,17 +337,14 @@ fn enter_child_worktree(
         base_ref: None,
         path: requested.path.as_deref().map(PathBuf::from),
     };
-    let plan = enter_worktree(&request, &SystemGitWorktreeExecutor)
+    let entered = enter_worktree(&request, &SystemGitWorktreeExecutor)
         .map_err(|error| format!("worktree enter rejected: {error}"))?;
-    let path = if plan.worktree_path.is_absolute() {
-        plan.worktree_path
-    } else {
-        repo_root.join(plan.worktree_path)
-    };
+    let path = repo_root.join(entered.worktree_path);
     Ok(Some(EnteredChildWorktree {
         repo_root,
         path,
-        cleanup: requested.cleanup,
+        // A checkout that was already there is another child's, or the user's.
+        cleanup: requested.cleanup && entered.created,
     }))
 }
 
@@ -355,13 +352,19 @@ fn leave_child_worktree(worktree: Option<&EnteredChildWorktree>) {
     let Some(worktree) = worktree else {
         return;
     };
-    if let Err(error) = exit_worktree(
+    match exit_worktree(
         &worktree.repo_root,
         &worktree.path,
         worktree.cleanup,
         &SystemGitWorktreeExecutor,
     ) {
-        tracing::warn!(path = %worktree.path.display(), %error, "worktree exit failed after CLI child");
+        Ok(WorktreeExit::Kept { reason }) if worktree.cleanup => {
+            tracing::warn!(path = %worktree.path.display(), %reason, "worktree kept after CLI child");
+        }
+        Ok(_) => {}
+        Err(error) => {
+            tracing::warn!(path = %worktree.path.display(), %error, "worktree exit failed after CLI child");
+        }
     }
 }
 
