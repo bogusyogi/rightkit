@@ -829,7 +829,7 @@ mod tests {
             Arc::new(move |observation| sink.lock().unwrap().push(observation));
         let http = crate::agent_providers::http::provider_client(
             &endpoint,
-            crate::agent_providers::http::Route::Ambient,
+            crate::agent_providers::http::Route::NoProxy,
         );
         let error = send_observed_stream_request_with_retry(
             &http,

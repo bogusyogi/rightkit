@@ -36,9 +36,17 @@ fn to_cc_bcc_from_operators_match_exact_prefix_and_domain() {
     )
     .unwrap();
 
-    assert_eq!(ids(&conn, "to:bob@example.com"), vec!["t1"], "to: exact address");
+    assert_eq!(
+        ids(&conn, "to:bob@example.com"),
+        vec!["t1"],
+        "to: exact address"
+    );
     assert_eq!(ids(&conn, "to:bob"), vec!["t1"], "to: prefix on local-part");
-    assert_eq!(ids(&conn, "from:alice"), vec!["t1"], "from: prefix matches sender name");
+    assert_eq!(
+        ids(&conn, "from:alice"),
+        vec!["t1"],
+        "from: prefix matches sender name"
+    );
     assert_eq!(
         ids(&conn, "from:anderson"),
         Vec::<String>::new(),
@@ -52,18 +60,42 @@ fn to_cc_bcc_from_operators_match_exact_prefix_and_domain() {
     );
     let mut domain_hits = ids(&conn, "to:@example.com");
     domain_hits.sort();
-    assert_eq!(domain_hits, vec!["t1"], "to:@domain matches every example.com recipient");
+    assert_eq!(
+        domain_hits,
+        vec!["t1"],
+        "to:@domain matches every example.com recipient"
+    );
     assert_eq!(
         ids(&conn, "to:@somewhere.net"),
         vec!["t2"],
         "to:@domain scopes to the right thread"
     );
-    assert_eq!(ids(&conn, "to:nobody"), Vec::<String>::new(), "to: miss returns empty");
+    assert_eq!(
+        ids(&conn, "to:nobody"),
+        Vec::<String>::new(),
+        "to: miss returns empty"
+    );
 
-    assert_eq!(ids(&conn, "in:inbox -to:bob"), vec!["t2"], "-to: excludes the thread");
-    assert_eq!(ids(&conn, "in:inbox -cc:dave"), vec!["t2"], "-cc: excludes the thread");
-    assert_eq!(ids(&conn, "in:inbox -bcc:gary"), vec!["t2"], "-bcc: excludes the thread");
-    assert_eq!(ids(&conn, "in:inbox -from:alice"), vec!["t2"], "-from: excludes the thread");
+    assert_eq!(
+        ids(&conn, "in:inbox -to:bob"),
+        vec!["t2"],
+        "-to: excludes the thread"
+    );
+    assert_eq!(
+        ids(&conn, "in:inbox -cc:dave"),
+        vec!["t2"],
+        "-cc: excludes the thread"
+    );
+    assert_eq!(
+        ids(&conn, "in:inbox -bcc:gary"),
+        vec!["t2"],
+        "-bcc: excludes the thread"
+    );
+    assert_eq!(
+        ids(&conn, "in:inbox -from:alice"),
+        vec!["t2"],
+        "-from: excludes the thread"
+    );
 }
 
 #[test]
@@ -84,7 +116,10 @@ fn recipient_operators_survive_display_name_with_comma() {
             |r| r.get(0),
         )
         .unwrap();
-    assert_eq!(n, 2, "exactly two recipients parsed out of the comma-name pair");
+    assert_eq!(
+        n, 2,
+        "exactly two recipients parsed out of the comma-name pair"
+    );
 }
 
 // An upgrade from v10 with messages already on disk backfills
@@ -139,7 +174,10 @@ fn backfill_populates_message_recipients_from_existing_header_columns() {
             |r| r.get(0),
         )
         .unwrap();
-    assert_eq!(table_exists, 0, "message_recipients must not exist before the migration");
+    assert_eq!(
+        table_exists, 0,
+        "message_recipients must not exist before the migration"
+    );
 
     migrate(&conn).expect("migrate v10 -> latest");
     let uv: i64 = conn
@@ -151,7 +189,10 @@ fn backfill_populates_message_recipients_from_existing_header_columns() {
     let total: i64 = conn
         .query_row("SELECT COUNT(*) FROM message_recipients", [], |r| r.get(0))
         .unwrap();
-    assert_eq!(total, 5, "backfill count must match parsed to+cc+bcc+from recipients");
+    assert_eq!(
+        total, 5,
+        "backfill count must match parsed to+cc+bcc+from recipients"
+    );
 
     let m1_to: Vec<String> = {
         let mut stmt = conn
@@ -165,7 +206,10 @@ fn backfill_populates_message_recipients_from_existing_header_columns() {
             .map(Result::unwrap)
             .collect()
     };
-    assert_eq!(m1_to, vec!["bob@x.com".to_string(), "carol@x.com".to_string()]);
+    assert_eq!(
+        m1_to,
+        vec!["bob@x.com".to_string(), "carol@x.com".to_string()]
+    );
 }
 
 /// v6->v7 needs threads.important before SCHEMA_V7's index references it,
@@ -190,7 +234,10 @@ fn backfill_is_idempotent_on_a_second_migrate_call() {
     let after: i64 = conn
         .query_row("SELECT COUNT(*) FROM message_recipients", [], |r| r.get(0))
         .unwrap();
-    assert_eq!(before, after, "second migrate must not duplicate or touch rows");
+    assert_eq!(
+        before, after,
+        "second migrate must not duplicate or touch rows"
+    );
 }
 
 #[test]
@@ -211,7 +258,11 @@ fn fts_candidate_path_still_applies_account_and_label_scope() {
     assert_eq!(a_only[0].account_id, "a@x.com");
 
     let all = search_threads_scoped(&conn, "needle", None, None, None).unwrap();
-    assert_eq!(all.len(), 2, "unscoped candidate search covers both accounts");
+    assert_eq!(
+        all.len(),
+        2,
+        "unscoped candidate search covers both accounts"
+    );
 }
 
 // Contact search is prefix-based: a mid-string substring is intentionally not

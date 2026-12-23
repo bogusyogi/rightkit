@@ -168,7 +168,10 @@ fn search_thread_level_negation_multi_message() {
         !after.contains(&"multi".to_string()),
         "multi-msg thread with Alice reply dropped"
     );
-    assert!(after.contains(&"clean".to_string()), "clean thread survives");
+    assert!(
+        after.contains(&"clean".to_string()),
+        "clean thread survives"
+    );
 }
 
 #[test]
@@ -224,7 +227,11 @@ fn search_label_positive_and_negated() {
     assert!(r.contains(&"lpos".to_string()));
     assert!(r.contains(&"ldrop".to_string()));
     let labeled = ids("subject:receipts label:Receipts");
-    assert_eq!(labeled.len(), 2, "positive label restricts to labeled threads");
+    assert_eq!(
+        labeled.len(),
+        2,
+        "positive label restricts to labeled threads"
+    );
     assert!(labeled.contains(&"lpos".to_string()));
     assert!(labeled.contains(&"ldrop".to_string()));
     assert_eq!(

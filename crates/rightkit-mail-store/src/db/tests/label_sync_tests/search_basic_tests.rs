@@ -35,7 +35,11 @@ fn apply_search_messages_indexes_fts() {
     apply_search_messages(&conn, "a@x.com", &[m]).unwrap();
 
     let hits = search_threads_scoped(&conn, "needle", None, None, None).unwrap();
-    assert_eq!(hits.len(), 1, "server-search upserts are locally searchable");
+    assert_eq!(
+        hits.len(),
+        1,
+        "server-search upserts are locally searchable"
+    );
     assert_eq!(hits[0].thread_id, "t-search");
 }
 
@@ -98,7 +102,10 @@ fn incremental_apply_leaves_other_threads_rollups_and_fts_untouched() {
             |r| r.get(0),
         )
         .unwrap();
-    assert_eq!(thread_a_count, 2, "thread A rollup reflects the new message");
+    assert_eq!(
+        thread_a_count, 2,
+        "thread A rollup reflects the new message"
+    );
 }
 
 #[test]
@@ -117,9 +124,8 @@ fn search_threads_scoped_respects_account_and_label() {
     .unwrap();
     apply_messages(&conn, "b@x.com", &[msg("b-inbox", &["INBOX"], false, 10)]).unwrap();
 
-    let ids = |hits: Vec<ThreadRow>| -> Vec<String> {
-        hits.into_iter().map(|t| t.thread_id).collect()
-    };
+    let ids =
+        |hits: Vec<ThreadRow>| -> Vec<String> { hits.into_iter().map(|t| t.thread_id).collect() };
     let all_inboxes = search_threads_scoped(&conn, "subj", None, Some("INBOX"), None).unwrap();
     assert_eq!(ids(all_inboxes), vec!["a-inbox", "b-inbox"]);
 

@@ -23,14 +23,12 @@ fn search_has_attachment_is_scoped_by_account() {
     apply_messages(&conn, "a@x.com", &[a]).unwrap();
     apply_messages(&conn, "b@x.com", &[b]).unwrap();
 
-    let in_a =
-        search_threads_scoped(&conn, "has:attachment", Some("a@x.com"), None, None).unwrap();
+    let in_a = search_threads_scoped(&conn, "has:attachment", Some("a@x.com"), None, None).unwrap();
     assert!(
         in_a.iter().any(|t| t.thread_id == "same"),
         "a@x.com has the attachment"
     );
-    let in_b =
-        search_threads_scoped(&conn, "has:attachment", Some("b@x.com"), None, None).unwrap();
+    let in_b = search_threads_scoped(&conn, "has:attachment", Some("b@x.com"), None, None).unwrap();
     assert!(
         !in_b.iter().any(|t| t.thread_id == "same"),
         "b@x.com has no attachment, no leak"

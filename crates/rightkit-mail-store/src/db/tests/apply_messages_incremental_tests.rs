@@ -169,7 +169,10 @@ fn apply_messages_incremental_updates_important_flag() {
             Ok(r.get::<_, i64>(0)? != 0)
         })
         .unwrap();
-    assert!(!important_before, "no IMPORTANT label means important=false");
+    assert!(
+        !important_before,
+        "no IMPORTANT label means important=false"
+    );
 
     let mut important_msg = msg("t1", &["INBOX", "IMPORTANT"], false, 2_000);
     important_msg.subject = "important now".into();
@@ -210,5 +213,9 @@ fn apply_messages_empty_batch_is_a_noop() {
 
     let n = apply_messages(&conn, "a@x.com", &[]).unwrap();
     assert_eq!(n, 0, "empty batch returns 0");
-    assert_eq!(before, snapshot(&conn), "empty apply must not touch anything");
+    assert_eq!(
+        before,
+        snapshot(&conn),
+        "empty apply must not touch anything"
+    );
 }

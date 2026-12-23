@@ -54,7 +54,10 @@ fn above_threshold_checkpoint_does_not_wait_on_an_active_reader() {
     upsert_account(&conn, "a@x.com").unwrap();
     apply_messages(&conn, "a@x.com", &[msg("t1", &["INBOX"], true, 1)]).unwrap();
 
-    assert!(wal_len(&db_path) > 0, "WAL should have grown from the write above");
+    assert!(
+        wal_len(&db_path) > 0,
+        "WAL should have grown from the write above"
+    );
 
     let reader = Connection::open(&db_path).expect("open reader");
     reader

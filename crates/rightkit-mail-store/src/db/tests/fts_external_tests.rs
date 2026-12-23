@@ -64,7 +64,11 @@ fn html_text_is_searchable_and_markup_is_not() {
     assert_eq!(hits(&conn, "zeppelin"), 1);
     assert_eq!(hits(&conn, "zep*"), 1, "prefix query");
     for markup in ["div", "wrapperbox", "style", "class", "color"] {
-        assert_eq!(hits(&conn, markup), 0, "markup term {markup} must not match");
+        assert_eq!(
+            hits(&conn, markup),
+            0,
+            "markup term {markup} must not match"
+        );
     }
     let snip: String = conn
         .query_row(
