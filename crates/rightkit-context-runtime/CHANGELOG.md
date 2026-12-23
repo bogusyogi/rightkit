@@ -58,6 +58,7 @@
 - Transcript lane: archived Codex rollouts (`.jsonl.zst`) are read and their citations verify; a current message that lost its search chunks gets them back; a failed WAL scrub or `secure_delete` after an erasure is an error, not silence.
 - A ledger work-budget handler that cannot be installed is an error.
 - Written, not compiled.
+- Security: a path from outside that is a network path is refused from its text, before the disk is asked, unless it is or lies below a root in the installation registry; `\\.\` and `\??\` paths are always refused. On Windows, looking at `\\server\share` contacts that server and can send it the user's login. Covers `/federate` `repo`, the `pull` and hook `cwd`, and the `blueprint` op's `cwd` and file. Drive paths, mapped letters included, are unchanged. A repository on a share or under `\\wsl.localhost` must be enrolled.
 
 ## 0.1.11
 

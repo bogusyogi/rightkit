@@ -1302,6 +1302,19 @@ fn refusal_with_stage_timings(
     refusal
 }
 
+/// The repository folder a `/federate` request names, or the error body that refuses it.
+fn request_root(repo_text: &str) -> Result<PathBuf, &'static str> {
+    if !crate::outside_path::accepted(repo_text) {
+        return Err(
+            "{\"error\":\"repo must not be a network or device path unless it is enrolled\"}",
+        );
+    }
+    match PathBuf::from(repo_text).canonicalize() {
+        Ok(path) if path.is_dir() => Ok(path),
+        _ => Err("{\"error\":\"repo must be an existing directory\"}"),
+    }
+}
+
 /// Resident `/federate` entrypoint. Production routes call this native path;
 /// legacy worker framing remains isolated for shadow qualification only.
 pub fn native_route_response(body: &str) -> (u16, String) {
@@ -1365,14 +1378,9 @@ fn native_route_response_with_deadline_and_control(
     let Some(repo_text) = value.get("repo").and_then(Value::as_str) else {
         return (400, "{\"error\":\"repo required\"}".to_owned());
     };
-    let root = match PathBuf::from(repo_text).canonicalize() {
-        Ok(path) if path.is_dir() => path,
-        _ => {
-            return (
-                400,
-                "{\"error\":\"repo must be an existing directory\"}".to_owned(),
-            );
-        }
+    let root = match request_root(repo_text) {
+        Ok(root) => root,
+        Err(refusal) => return (400, refusal.to_owned()),
     };
     let max_tokens = value
         .get("maxTokens")
@@ -3744,5 +3752,40 @@ fn mark_stale_blueprint_candidates(candidates: &mut Value) {
                 Value::String("stale_snapshot".to_owned()),
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod request_root_tests {
+    use super::*;
+
+    /// The network refusal has its own text: a look at the disk would answer "must be an
+    /// existing directory".
+    #[test]
+    fn a_network_or_device_repo_is_refused_before_the_disk_is_asked() {
+        for raw in [
+            r"\\name.invalid\share",
+            "//name.invalid/share",
+            r"\/name.invalid\share",
+            r"/\name.invalid\share",
+            r"\\?\UNC\name.invalid\share",
+            "//?/UNC/name.invalid/share",
+            r"\??\UNC\name.invalid\share",
+            r"\\.\C:\",
+        ] {
+            let body = serde_json::json!({"task": "t", "repo": raw}).to_string();
+            let (status, answer) = native_route_response(&body);
+            assert_eq!(status, 400, "{raw}");
+            assert!(answer.contains("network or device path"), "{raw}: {answer}");
+        }
+    }
+
+    #[test]
+    fn a_local_folder_is_accepted_plain_and_in_its_long_form() {
+        let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let plain = request_root(folder.to_str().expect("utf-8")).expect("local folder");
+        // On Windows the canonical path is the `\\?\C:\..` form.
+        let long = request_root(plain.to_str().expect("utf-8")).expect("canonical folder");
+        assert_eq!(long, plain);
     }
 }

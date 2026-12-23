@@ -46,6 +46,8 @@ fn shared_blueprint_client() -> Arc<BlueprintClient> {
 /// composition. Unbound owners remain absent so providers report an omission.
 #[derive(Clone)]
 pub struct NativeSourceBindings {
+    /// The repository root this request was accepted for, the only one its engine resolves.
+    pub(crate) accepted_root: std::path::PathBuf,
     pub(crate) ledger: Option<Arc<crate::ledger::service::LedgerService>>,
     pub skills: Option<Arc<dyn SkillCatalogSource>>,
     pub memory: Option<Arc<dyn MemoryCandidateSource>>,
@@ -107,13 +109,14 @@ pub(crate) fn authorized_read_scope(
 
 impl NativeSourceBindings {
     pub(crate) fn with_ambient_store_and_deadline(
-        _repository_root: &Path,
+        repository_root: &Path,
         scope_grant_id: Option<&str>,
         store: crate::MemoryStore,
         deadline: rightkit_context_federation::deadline::Deadline,
         explicit_pull: bool,
     ) -> Result<Self, String> {
         Self::with_store_and_deadline_mode(
+            repository_root,
             scope_grant_id,
             store,
             Some(deadline),
@@ -123,15 +126,23 @@ impl NativeSourceBindings {
     }
 
     pub(crate) fn with_store_and_deadline(
-        _repository_root: &Path,
+        repository_root: &Path,
         scope_grant_id: Option<&str>,
         store: crate::MemoryStore,
         deadline: Option<rightkit_context_federation::deadline::Deadline>,
     ) -> Result<Self, String> {
-        Self::with_store_and_deadline_mode(scope_grant_id, store, deadline, false, false)
+        Self::with_store_and_deadline_mode(
+            repository_root,
+            scope_grant_id,
+            store,
+            deadline,
+            false,
+            false,
+        )
     }
 
     fn with_store_and_deadline_mode(
+        repository_root: &Path,
         scope_grant_id: Option<&str>,
         store: crate::MemoryStore,
         deadline: Option<rightkit_context_federation::deadline::Deadline>,
@@ -154,6 +165,7 @@ impl NativeSourceBindings {
         let cortex_recall = Arc::new(Mutex::new(None));
 
         Ok(Self {
+            accepted_root: repository_root.to_path_buf(),
             ledger: crate::ledger::service::active_owner()
                 .or_else(|_| crate::ledger::service::open_explicit_owner())
                 .ok(),

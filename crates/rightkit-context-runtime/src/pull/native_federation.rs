@@ -10,6 +10,7 @@ use rightkit_context_federation::providers::{
     anchors::AnchorsProvider, blueprint::BlueprintProvider, cortex::CortexProvider,
     git::GitProvider, live_files::LiveFilesProvider, rules::RulesProvider,
 };
+use rightkit_context_federation::root::{CanonicalRepositoryRoot, RootError, RootPathSource};
 use rightkit_context_federation::{
     FederationConfig, FederationEngine, FusionStrategy, ProviderConfig, ProviderRegistry,
 };
@@ -23,7 +24,7 @@ use rightkit_context_provider_sdk::{
 };
 use std::collections::HashMap;
 use std::future::Future;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::{Arc, Mutex, OnceLock};
 use tokio::sync::Semaphore;
@@ -91,6 +92,48 @@ impl std::fmt::Debug for NativeFederation {
             .field("freshness", &"injected")
             .finish()
     }
+}
+
+/// Resolves the one root the runtime already accepted, a network root included: the decision on its
+/// text was taken where it came in (`crate::outside_path`), and a mapped drive's canonical form names
+/// its share. Links and junctions are refused as `FilesystemRootSource` refuses them.
+struct AcceptedRootSource {
+    accepted: PathBuf,
+}
+
+impl RootPathSource for AcceptedRootSource {
+    fn resolve_root(&self, requested: &Path) -> Result<CanonicalRepositoryRoot, RootError> {
+        if requested != self.accepted {
+            return Err(RootError::OutsideWorktree);
+        }
+        if !requested.is_absolute() {
+            return Err(RootError::NotAbsolute);
+        }
+        for ancestor in requested.ancestors() {
+            if std::fs::symlink_metadata(ancestor).is_ok_and(|metadata| is_alias(&metadata)) {
+                return Err(RootError::Aliased);
+            }
+        }
+        let canonical = requested
+            .canonicalize()
+            .map_err(|_| RootError::Unavailable)?;
+        if !canonical.is_dir() {
+            return Err(RootError::NotDirectory);
+        }
+        let repository_id = rightkit_context_federation::root::canonical_repository_id(&canonical);
+        CanonicalRepositoryRoot::new(canonical.clone(), repository_id, canonical)
+    }
+}
+
+#[cfg(windows)]
+fn is_alias(metadata: &std::fs::Metadata) -> bool {
+    use std::os::windows::fs::MetadataExt;
+    metadata.file_type().is_symlink() || metadata.file_attributes() & 0x400 != 0
+}
+
+#[cfg(not(windows))]
+fn is_alias(metadata: &std::fs::Metadata) -> bool {
+    metadata.file_type().is_symlink()
 }
 
 impl NativeFederation {
@@ -236,10 +279,17 @@ impl NativeFederation {
             ),
         ];
         let registry = ProviderRegistry::new(providers).map_err(|e| e.to_string())?;
-        let engine =
-            FederationEngine::with_release_source(registry, config, bindings.source_set(), release)
-                .map_err(|e| e.to_string())?
-                .with_fusion_strategy(FusionStrategy::FixedOrder);
+        let engine = FederationEngine::with_release_and_root_source(
+            registry,
+            config,
+            bindings.source_set(),
+            release,
+            AcceptedRootSource {
+                accepted: bindings.accepted_root.clone(),
+            },
+        )
+        .map_err(|e| e.to_string())?
+        .with_fusion_strategy(FusionStrategy::FixedOrder);
         Ok(Self {
             engine,
             metrics: Arc::new(FederationMetrics::new()),
@@ -723,5 +773,35 @@ impl Provider for RetiredLaneProvider {
 
     fn list_capabilities(&self) -> Vec<rightkit_context_provider_sdk::CapabilityV1> {
         Vec::new()
+    }
+}
+
+#[cfg(test)]
+mod accepted_root_tests {
+    use super::*;
+
+    fn source(accepted: &str) -> AcceptedRootSource {
+        AcceptedRootSource {
+            accepted: PathBuf::from(accepted),
+        }
+    }
+
+    /// The canonical form of a mapped drive. `Unavailable` is the disk's answer for a server that
+    /// does not resolve: the root was not refused by its text.
+    #[cfg(windows)]
+    #[test]
+    fn a_mapped_drive_canonical_root_is_not_refused_by_its_text() {
+        let root = r"\\?\UNC\name.invalid\share\repo";
+        let answer = source(root).resolve_root(Path::new(root));
+        assert_eq!(answer, Err(RootError::Unavailable));
+    }
+
+    #[test]
+    fn only_the_accepted_root_is_resolved() {
+        let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let accepted = folder.to_str().expect("utf-8");
+        assert!(source(accepted).resolve_root(&folder).is_ok());
+        let other = source(accepted).resolve_root(Path::new(env!("CARGO_MANIFEST_DIR")));
+        assert_eq!(other, Err(RootError::OutsideWorktree));
     }
 }
