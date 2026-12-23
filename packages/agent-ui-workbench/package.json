@@ -296,6 +296,10 @@
       "types": "./dist/components/workbench/useToolApproval.d.ts",
       "import": "./dist/components/workbench/useToolApproval.js"
     },
+    "./components/workbench/useQuestionCardKeys": {
+      "types": "./dist/components/workbench/useQuestionCardKeys.d.ts",
+      "import": "./dist/components/workbench/useQuestionCardKeys.js"
+    },
     "./components/workbench/transcriptParsing": {
       "types": "./dist/components/workbench/transcriptParsing.d.ts",
       "import": "./dist/components/workbench/transcriptParsing.js"
