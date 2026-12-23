@@ -3,6 +3,7 @@
 ## 0.5.1
 
 - Added `manifest_store::ManifestStore<K>` and `Kept`: the bounded store of manifest chunks (entries per chunk and per batch, batches per peer, ten-minute life) that `transport::Receiver` held privately, public so a host with its own receive rules applies the same bounds. `Receiver` uses it; its verdicts are unchanged. Written, not compiled.
+- Added `quota`: `RollingQuota` (sends and bytes in a rolling window), `fits_with_reserve` (free space left after a take) and `real_folder` (a destination that is never a symlink), with the limits passed in by the host.
 
 ## 0.5.0
 

@@ -21,6 +21,7 @@ pub mod manifest_store;
 pub mod net;
 mod policy;
 pub mod proto;
+pub mod quota;
 mod receive;
 pub mod send;
 pub mod transport;
