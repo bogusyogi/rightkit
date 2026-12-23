@@ -943,9 +943,14 @@ mod lifecycle_host_tests {
         let lifecycle = Shell::builder("test-lifecycle").build().lifecycle_plugin();
         assert_eq!(lifecycle.name(), "rightkit-shell");
         // Platform scripts only: every profile gets those, the lifecycle one no hardening.
-        assert!(lifecycle
+        let script = lifecycle
             .initialization_script_2()
-            .is_none_or(|script| !script.script.contains("root.__rkShell")));
+            .map(|script| script.script)
+            .unwrap_or_default();
+        assert!(!script.contains("root.__rkShell"));
+        if let Some(platform) = crate::platform_init_script() {
+            assert!(script.contains(&platform));
+        }
 
         let full = Shell::builder("test-lifecycle").build().plugin();
         assert!(full

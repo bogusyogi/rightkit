@@ -5,6 +5,7 @@
 - `busyWhenStateIn`, `desktopUpdatePlatform` and `updateSessionLog`. Moved from a host app; additive.
 - `updateStatusText`. Additive.
 - `createLicensedUpdater` (manual check, then install with a licence refresh before a feature update) and `createTextRequestFetch` (a `fetch` over a native text request command). Additive.
+- Fix: a check after an installed update, while the app still runs, answers `ready` (flow: `installing`) with that version, and installing again restarts the app. Before, the flow offered a manual download of the installed version and the client showed a busy error. `UpdateState` gains `installed`, `UPDATE_MESSAGES` gains `restartRequired`; needs `rightkit-tauri-shell` 0.8.23.
 
 ## 0.4.11
 

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { UPDATE_MESSAGES, createUpdateFlow } from "../dist/native/index.js";
+import { UPDATE_MESSAGES, createNativeAutoUpdateClient, createNativeUpdateClient, createUpdateFlow } from "../dist/native/index.js";
 
 const checkAvailable = (extra = {}) => ({
   available: true, kind: "patch", version: "0.2.0", eligible: true, refusal: "none", handleId: "h1", checkedAt: 1, fresh: true, ...extra,
@@ -99,6 +99,42 @@ test("a failed relaunch after a completed install still reports installing", asy
   });
   await run(flow);
   assert.equal(await flow.installPendingUpdate(() => {}), "installing");
+});
+
+const restartRequired = () => { throw { code: "busy", message: "restartRequired" }; };
+const installedStatus = { state: "installed", version: "0.3.0", kind: "patch", message: "restartRequired" };
+
+test("a check after an install says restart and installing again relaunches, with and without a stored check", async () => {
+  for (const seeded of [false, true]) {
+    let check = () => checkCurrent;
+    const { flow, t } = harness({
+      rightkit_update_check: () => check(),
+      rightkit_update_status: installedStatus,
+      rightkit_update_release_status: () => releaseStatus(seeded ? null : "0.3.0"),
+      rightkit_update_relaunch: () => undefined,
+    }, { ttl: 0 });
+    if (seeded) assert.equal((await run(flow)).state, "current");
+    check = restartRequired;
+    t.calls.length = 0;
+    const { state, seen } = await run(flow);
+    assert.equal(state, "installing");
+    assert.equal(seen.version, "0.3.0");
+    assert.equal(seen.tier, "patch");
+    assert.equal(flow.hasPendingExternalUpdate(), false);
+    assert.equal(await flow.checkForBackgroundUpdate(), null);
+    assert.equal(await flow.installPendingUpdate(() => {}), "installing");
+    assert.deepEqual(t.calls, ["rightkit_update_check", "rightkit_update_status", "rightkit_update_check", "rightkit_update_relaunch"]);
+  }
+});
+
+test("the native client answers ready, not an error, while an installed update waits for the restart", async () => {
+  const seen = [];
+  const client = createNativeAutoUpdateClient(
+    createNativeUpdateClient(transport({ rightkit_update_check: restartRequired, rightkit_update_status: installedStatus })),
+    { onStatus: (status) => seen.push(status.kind) },
+  );
+  assert.deepEqual(await client.checkOnce(), { kind: "ready", version: "0.3.0", tier: "patch" });
+  assert.deepEqual(seen, ["checking", "ready"]);
 });
 
 test("a licence refusal at check time shows the licence state, not a failure", async () => {
