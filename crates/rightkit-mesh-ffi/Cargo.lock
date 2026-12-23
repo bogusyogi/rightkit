@@ -1977,6 +1977,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "rightkit-agent-task-contract"
+version = "0.1.6"
+dependencies = [
+ "rightkit-approvals",
+ "rightkit-crypto",
+ "serde",
+ "serde_json",
+ "thiserror",
+]
+
+[[package]]
+name = "rightkit-approvals"
+version = "0.2.4"
+dependencies = [
+ "getrandom 0.4.3",
+ "rightkit-fs",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "rightkit-child-process"
 version = "0.5.20"
 dependencies = [
@@ -1992,6 +2013,15 @@ dependencies = [
  "blake3",
  "ring",
  "serde_json",
+]
+
+[[package]]
+name = "rightkit-device-link-types"
+version = "0.1.5"
+dependencies = [
+ "rightkit-agent-task-contract",
+ "rightkit-crypto",
+ "serde",
 ]
 
 [[package]]
@@ -2038,9 +2068,9 @@ name = "rightkit-mesh-ffi"
 version = "0.1.0"
 dependencies = [
  "rightkit-crypto",
+ "rightkit-device-link-types",
  "rightkit-fs",
  "rightkit-mesh",
- "ring",
  "serde",
  "serde_json",
  "tokio",
