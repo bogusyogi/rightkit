@@ -2,6 +2,7 @@
 
 ## 0.1.5
 
+- `shell.dialogs.pickSave` (over `tauri-plugin-dialog`), `shellPickers`, `createConcealedClipboard` and `tauriConcealedClipboard`.
 - `shell.window.setFullscreen(on)` (`rk_shell_set_fullscreen`). Additive. (bogusyogi/rightkit#746)
 - New `dialogs.pickFile` and `dialogs.pickFolder` over the shell's own picker commands.
 

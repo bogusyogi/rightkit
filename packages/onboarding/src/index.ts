@@ -100,3 +100,5 @@ export type {
   LegalReceiptGateStatus,
   UseLegalReceiptGateOptions,
 } from "./legal-gate.js";
+export { isSetupComplete, readSetupGate, useSetupGate } from "./setupGate.js";
+export type { SetupGatePhase, SetupGateSources, SetupRequirements } from "./setupGate.js";

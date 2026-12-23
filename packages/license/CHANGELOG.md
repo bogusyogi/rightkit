@@ -1,3 +1,7 @@
+## 0.3.7
+
+- `isLicenseConfigured(view)`. Additive.
+
 ## 0.3.6
 Additive; existing exports and behaviour unchanged.
 

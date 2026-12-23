@@ -617,3 +617,4 @@ export {
   startBackgroundUpdateChecks,
   type QaUpdateStatusOptions,
 } from './session-helpers.js';
+export { tauriUpdateCheck, type TauriUpdaterUpdate } from './tauri-check.js';

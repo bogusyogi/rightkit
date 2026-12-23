@@ -9,6 +9,12 @@ import type { ViewGuard } from "./records.js";
 import { useTimedSecret } from "./reveal.js";
 import type { VaultClient } from "./vault.js";
 
+/** The longest passphrase separator the engine takes, in characters. */
+export const MAX_SEPARATOR_CHARS = 4;
+
+/** Passwords and passphrases are secrets: masked until shown and copied as secrets. A user name is not one. */
+export const isSecretMode = (mode: GeneratedKind): boolean => mode !== "username";
+
 export interface GeneratorSettings {
   mode: GeneratedKind;
   length: number;
@@ -51,7 +57,13 @@ export interface GeneratorState {
   error: "generate" | "keep" | "copy" | undefined;
   keptError: "list" | "show" | "change" | undefined;
   note: "copied" | "copiedSecret" | "kept" | "forgotten" | "cleared" | undefined;
+  /** The question before clearing every kept value is open. */
+  clearAsk: boolean;
 }
+
+/** The value a form may take over: a made password or passphrase. */
+export const usableValue = ({ settings, generated }: Pick<GeneratorState, "settings" | "generated">): string | undefined =>
+  isSecretMode(settings.mode) ? generated?.value : undefined;
 
 const noClassIn = (s: GeneratorSettings) => s.mode === "password" && !s.lower && !s.upper && !s.digits && !s.symbols;
 
@@ -65,6 +77,7 @@ export function createGenerator({ vault, generators, kept, guard, copyText, copy
     error: undefined,
     keptError: undefined,
     note: undefined,
+    clearAsk: false,
   };
   const listeners = new Set<() => void>();
   let ticket = 0;
@@ -127,6 +140,8 @@ export function createGenerator({ vault, generators, kept, guard, copyText, copy
     generate,
     /** Changes settings and, when one differs, asks for a new value. A change of mode drops the old value at once. */
     change: (patch: Partial<GeneratorSettings>) => {
+      // Choosing a mode closes the clear question.
+      if (patch.mode !== undefined && state.clearAsk) set({ clearAsk: false });
       const names = Object.keys(patch) as (keyof GeneratorSettings)[];
       if (names.every((name) => patch[name] === state.settings[name])) return;
       const settings = { ...state.settings, ...patch };
@@ -137,7 +152,7 @@ export function createGenerator({ vault, generators, kept, guard, copyText, copy
     copy: () => {
       if (state.generated === undefined) return;
       const { value } = state.generated;
-      const secret = state.settings.mode !== "username";
+      const secret = isSecretMode(state.settings.mode);
       void guard(async () => {
         await (secret ? copySecret(value) : copyText(value));
         set({ note: secret ? "copiedSecret" : "copied" });
@@ -168,7 +183,10 @@ export function createGenerator({ vault, generators, kept, guard, copyText, copy
         await loadKept();
       }, () => set({ keptError: "change" }));
     },
+    askClear: () => set({ clearAsk: true }),
+    cancelClear: () => set({ clearAsk: false }),
     clearKept: () => {
+      set({ clearAsk: false });
       void guard(async () => {
         await kept.clear();
         unreveal();
@@ -188,10 +206,13 @@ export function useGenerator(sources: GeneratorSources) {
   );
   useEffect(() => generator.start(), [generator]);
   const state = useSyncExternalStore(generator.subscribe, generator.getState);
-  const { generate, change, copy, keep, show, forget, clearKept } = generator;
+  const { generate, change, copy, keep, show, forget, askClear, cancelClear, clearKept } = generator;
   const toggleValue = () => {
     if (shownValue !== undefined) hideValue();
     else void showValue(async () => generator.getState().generated?.value ?? "");
   };
-  return { ...state, shownValue, shownKept, toggleValue, hideKept, generate, change, copy, keep, show, forget, clearKept };
+  return {
+    ...state, secret: isSecretMode(state.settings.mode), usable: usableValue(state), shownValue, shownKept, toggleValue,
+    hideKept, generate, change, copy, keep, show, forget, askClear, cancelClear, clearKept,
+  };
 }

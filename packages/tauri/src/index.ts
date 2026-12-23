@@ -64,3 +64,4 @@ export {
   createViewRightTauriClient,
   rightSuiteTauriAppConfigs,
 } from './deprecated-app-clients.js';
+export { createInvoke, type InvokeOptions } from './invoke.js';

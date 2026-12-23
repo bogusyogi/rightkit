@@ -381,6 +381,8 @@ export function isLicensed(view: LicenseView | null): boolean {
   return !!view && view.mode === 'configured' && !view.busy && !view.unresolved && view.revisionState === 'active'
     && (view.status === 'active' || view.status === 'grace') && lifecycleGrantsAccess(view.lifecycle);
 }
+/** True when the native side has registered licensing: only then does a status, licensed or not, mean something. */
+export function isLicenseConfigured(view: LicenseView | null): boolean { return !!view && view.mode !== 'disabled'; }
 export function tier(view: LicenseView | null): string | null { return view?.tier ?? null; }
 export function hasFeature(view: LicenseView | null, feature: string): boolean { return isLicensed(view) && !!view?.features.includes(feature); }
 function tierRank(value: string | null): number { return value === 'pro' ? 2 : value === 'plus' ? 1 : 0; }

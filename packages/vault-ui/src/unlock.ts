@@ -115,6 +115,18 @@ export function createUnlock({ vault, status, onUnlocked }: UnlockSources) {
   };
 }
 
+/** What the unlock screen offers for this status and what is typed. */
+export function unlockEligibility(status: VaultStatus, typed: Pick<UnlockState, "password" | "busy" | "deviceBusy">) {
+  const creating = !status.exists;
+  return {
+    creating,
+    deviceOffered: !creating && status.device_unlock?.state === "enrolled",
+    /** The platform's name for its device unlock, empty when it gives none. */
+    mechanism: status.device_unlock?.mechanism?.trim() || "",
+    canSubmit: !typed.busy && !typed.deviceBusy && typed.password.length > 0,
+  };
+}
+
 /** `createUnlock` for a React view. `status` is read once, when the view opens. */
 export function useUnlock(sources: UnlockSources) {
   const unlockedRef = useRef(sources.onUnlocked);
@@ -124,5 +136,5 @@ export function useUnlock(sources: UnlockSources) {
   const [unlock] = useState(() => createUnlock({ ...sources, onUnlocked: () => unlockedRef.current() }));
   const state = useSyncExternalStore(unlock.subscribe, unlock.getState);
   const { setPassword, setConfirm, setSecretKey, submit, unlockWithDevice, acknowledgeKit } = unlock;
-  return { ...state, setPassword, setConfirm, setSecretKey, submit, unlockWithDevice, acknowledgeKit };
+  return { ...state, ...unlockEligibility(sources.status, state), setPassword, setConfirm, setSecretKey, submit, unlockWithDevice, acknowledgeKit };
 }

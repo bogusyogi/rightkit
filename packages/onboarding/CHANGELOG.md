@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.6.17
+
+- `isSetupComplete`, `readSetupGate` and `useSetupGate`: the startup decision between setup and the app. Additive.
+
 ## 0.6.16
 
 - Fix: `createLegalContract` hashes only the documents the user agrees to, like `materialAcceptanceDigest` in `@rightkit/legal`. It hashed the whole manifest file, so every release with new third-party notices asked for the agreement again. A receipt stored with the old digest is asked for once more. A native `LegalManifest` must use the same digest. (bogusyogi/mailright#70)
