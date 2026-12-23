@@ -1,6 +1,16 @@
 # Changelog
 
 ## 0.1.2
+- Add `components/workbench/runPlacement`.
+- Add `components/workbench/useResultSummary`.
+- Add `components/workbench/useCompetingResults`.
+- Add `components/workbench/sessionRules`.
+- Add `components/workbench/useRunAnnouncement`.
+- Add `components/workbench/taskState`.
+- Add `components/workbench/useApprovalCardFocus`.
+- Add `components/workbench/useQuestionSelections`.
+- Add `components/workbench/usePlanDraft`.
+- Add `components/workbench/transcriptParsing`.
 
 - `RuntimePaneProps` takes the host's own tab union as an optional type parameter.
 - `useConversationFind` closes on Escape through the shell's escape-owner stack, so only the topmost owner reacts.

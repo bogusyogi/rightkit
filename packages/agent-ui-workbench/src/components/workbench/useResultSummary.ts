@@ -1,0 +1,49 @@
+import { useEffect, useState } from "react";
+import { getSessionAgentRoster } from "@rightkit/agent-ui-core/lib/daemon";
+
+const REVIEW_ROLE = /review|audit|verif/i;
+
+export interface RunReviewer {
+  role: string;
+  model: string | null;
+}
+
+/** The session's reviewing agent: null when it has none, undefined while unknown. */
+export function useRunReviewer(
+  config: Parameters<typeof getSessionAgentRoster>[0] | null | undefined,
+  sessionId: string | null | undefined,
+): RunReviewer | null | undefined {
+  const [reviewer, setReviewer] = useState<RunReviewer | null | undefined>(undefined);
+  useEffect(() => {
+    if (!config || !sessionId) return;
+    let cancelled = false;
+    getSessionAgentRoster(config, sessionId)
+      .then((roster) => {
+        if (cancelled) return;
+        const found = roster.agents.find((agent) => REVIEW_ROLE.test(agent.role));
+        setReviewer(found ? { role: found.role, model: found.model ?? null } : null);
+      })
+      .catch(() => {
+        if (!cancelled) setReviewer(undefined);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [config, sessionId]);
+  return reviewer;
+}
+
+export function totalChanges(
+  entries: ReadonlyArray<{ additions: number; deletions: number }>,
+): { additions: number; deletions: number } {
+  return {
+    additions: entries.reduce((total, entry) => total + entry.additions, 0),
+    deletions: entries.reduce((total, entry) => total + entry.deletions, 0),
+  };
+}
+
+export function turnTestsFailed(
+  tests: { failed: number; outcome: string } | null | undefined,
+): boolean {
+  return Boolean(tests && (tests.failed > 0 || tests.outcome === "failed"));
+}

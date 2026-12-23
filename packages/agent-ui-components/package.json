@@ -52,6 +52,10 @@
       "types": "./dist/components/review/runChangesClient.d.ts",
       "import": "./dist/components/review/runChangesClient.js"
     },
+    "./components/review/undoRunFiles": {
+      "types": "./dist/components/review/undoRunFiles.d.ts",
+      "import": "./dist/components/review/undoRunFiles.js"
+    },
     "./components/review/runChangesStore": {
       "types": "./dist/components/review/runChangesStore.d.ts",
       "import": "./dist/components/review/runChangesStore.js"

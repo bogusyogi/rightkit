@@ -40,3 +40,29 @@ export function approvalRequestPaths(
   }
   return [...found];
 }
+
+/** What an approval card shows about a request: its kind, text, affected paths and reason. */
+export function describeApprovalRequest(request: {
+  name?: string;
+  detail?: string;
+  hunks?: ReadonlyArray<{ filePath?: string | null }>;
+  effects?: { changes?: string[] | null } | null;
+  riskLabel?: string | null;
+}) {
+  const name = request.name ?? "";
+  const detail = request.detail ?? "";
+  const effectPaths = request.effects?.changes ?? [];
+  const rawReason = request.riskLabel?.trim();
+  return {
+    name,
+    detail,
+    kind: name ? approvalKind(name) : ("other" as const),
+    shown: name ? approvalDisplayDetail(name, detail) : detail,
+    paths:
+      effectPaths.length > 0
+        ? effectPaths
+        : approvalRequestPaths(detail, (request.hunks ?? []).map((hunk) => hunk.filePath as string)),
+    /** A risk label is a reason only when it reads as a sentence, not a code. */
+    reason: rawReason && /\s/.test(rawReason) ? rawReason : undefined,
+  };
+}
