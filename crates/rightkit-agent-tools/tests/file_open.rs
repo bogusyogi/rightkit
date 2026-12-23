@@ -161,10 +161,7 @@ fn bundle_beside_finds_the_enclosing_app_bundle() {
 
 #[test]
 fn bundle_beside_is_none_outside_a_bundle() {
-    assert_eq!(
-        bundle_beside(Path::new("/usr/local/bin/sample-cli")),
-        None
-    );
+    assert_eq!(bundle_beside(Path::new("/usr/local/bin/sample-cli")), None);
 }
 
 #[test]

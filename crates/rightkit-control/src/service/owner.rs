@@ -41,6 +41,10 @@ const OWNER_METHODS: &[&str] = &[
     "ax",
     "timing",
     "storage",
+    "storage_clear",
+    "caret",
+    "errors",
+    "script_policy",
     "screenshot",
     "native_input",
     "set_viewport",
@@ -423,6 +427,16 @@ impl<R: Runtime> OwnerService<R> {
                     win,
                     json!({"op": "storage", "key": key}),
                 )?)
+            }
+            // Only in a dev session: its data is the session's own and is put back afterwards.
+            (None, Some(win)) if method == "storage_clear" => {
+                if owner.tester.is_none() {
+                    return Err(Box::new(ServiceError::new(
+                        "not_allowed",
+                        "storage_clear is only for an app's dev entry session",
+                    )));
+                }
+                Out::Json(super::probe::run(win, json!({"op": "storage_clear"}))?)
             }
             (None, Some(win)) => orders::route(method, params, win, label, &owner.viewport)?,
             (None, None) => {

@@ -89,6 +89,15 @@ pub fn wait<R: Runtime>(
     }
 }
 
+/// The page's answer to run-time code and to a script from another address (`page_probe.js`).
+pub fn script_policy<R: Runtime>(win: &WebviewWindow<R>) -> Result<Value, Box<ServiceError>> {
+    const DECIDE_MS: u64 = 15_000;
+    let request = json!({"op": "script_policy", "sliceMs": DECIDE_MS});
+    let wait = Duration::from_millis(DECIDE_MS + 3_000);
+    let raw = native::wait_slice(win, &compile(&request), wait).map_err(control_error)?;
+    parse(&raw)
+}
+
 pub fn truncate_text(text: &mut String) -> bool {
     if text.len() <= MAX_TEXT_BYTES {
         return false;

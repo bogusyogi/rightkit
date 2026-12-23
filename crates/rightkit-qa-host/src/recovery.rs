@@ -13,6 +13,9 @@ const MANIFEST: &str = "manifest.json";
 const LIVE_APP_USED: &str = "live-app-used";
 const PROBLEM: &str = "problem.txt";
 const SESSION_DATA: &str = "session-data.json";
+const RESTART: &str = "restart-asked";
+const NEXT_APP: &str = "next-app";
+const GUARDED_APP: &str = "guarded-app";
 
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
 enum Entry {
@@ -197,6 +200,48 @@ impl Recovery {
         fs::write(&path, b"").map_err(at(&path))
     }
 
+    /// The next app start belongs to this session, so the guard waits for it before it restores.
+    pub fn ask_restart(&self) -> Result<(), String> {
+        if !self.pending() {
+            return Err("no session is open".to_string());
+        }
+        self.forget_restart()?;
+        self.write(RESTART, &true)
+    }
+
+    pub fn restart_asked(&self) -> bool {
+        self.folder.join(RESTART).exists()
+    }
+
+    pub fn forget_restart(&self) -> Result<(), String> {
+        for name in [RESTART, NEXT_APP, GUARDED_APP] {
+            forget(&self.folder.join(name))?;
+        }
+        Ok(())
+    }
+
+    fn read_pid(&self, name: &str) -> Option<u32> {
+        serde_json::from_slice(&fs::read(self.folder.join(name)).ok()?).ok()
+    }
+
+    /// The restarted app names itself, then waits until the guard names it too.
+    pub fn offer_app(&self, pid: u32) -> Result<(), String> {
+        self.write(NEXT_APP, &pid)
+    }
+
+    pub fn offered_app(&self) -> Option<u32> {
+        self.read_pid(NEXT_APP)
+    }
+
+    pub fn accept_app(&self, pid: u32) -> Result<(), String> {
+        self.forget_restart()?;
+        self.write(GUARDED_APP, &pid)
+    }
+
+    pub fn guarded_app(&self) -> Option<u32> {
+        self.read_pid(GUARDED_APP)
+    }
+
     pub fn snapshot(&self, live: &[PathBuf], key: String, newest: Newest) -> Result<(), String> {
         if self.pending() {
             return Err("an earlier session is not restored yet".to_string());
@@ -247,6 +292,7 @@ impl Recovery {
     }
 
     fn clear(&self) -> Result<(), String> {
+        self.forget_restart()?;
         forget(&self.folder.join(MANIFEST))?;
         forget(&self.folder.join(LIVE_APP_USED))?;
         forget(&self.folder.join(PROBLEM))

@@ -2,6 +2,14 @@
 
 ## 0.6.13
 
+Fixed answers a tester needs that a picture cannot give. No order takes a script.
+
+- `caret {selector | role | text}`: whether the caret is inside the element, its offset in characters, whether the selection is empty and whether the element has the focus.
+- `errors`: uncaught page errors and rejected promises since the first `errors` order.
+- `script_policy`: whether the page's policy refuses `eval`, `new Function` and a script from another address.
+- `dom` also gives `scroll` (nearest scrolling box) and, for a picture, `image` (complete, natural size). `styles` also takes `font-size`, `line-height` and `transition-duration`.
+- `dom`, `wait` and `caret` take `frame`, the selector of a frame to search. A frame the page cannot read fails with `frame_unreadable`.
+- `storage_clear`: empties the page's local storage, only in a dev entry session.
 - Owner order `set_position {x, y, window?}` (coderight#810): moves a window in logical pixels, keeps its title bar on a monitor, replies with the settled position and refuses a maximised, fullscreen or minimised window.
 - Owner order `drop_file {path, x, y | selector, role, text}` (coderight#807), Windows only: drops a regular file of at most 16 MiB on a window declared with `dragDropEnabled: false`; folders, links and larger files are refused.
 

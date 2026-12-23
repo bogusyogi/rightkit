@@ -5,10 +5,13 @@ use std::io::{BufRead, BufReader, Read};
 use std::num::NonZeroU32;
 use std::process::{ChildStdin, Stdio};
 use std::sync::OnceLock;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const GUARD_READY: &str = "guard ready";
 const EXIT_WAIT: Duration = Duration::from_secs(60);
+const NEXT_APP_WAIT: Duration = Duration::from_secs(60);
+const ACCEPT_WAIT: Duration = Duration::from_secs(20);
+const POLL: Duration = Duration::from_millis(50);
 const OWNER_CHOICE: &str = "--qa-restore-now puts the earlier data back and keeps the present data beside it; --qa-keep-now keeps the present data in place";
 
 static GUARD: OnceLock<ChildStdin> = OnceLock::new();
@@ -65,6 +68,33 @@ pub fn begin<A: QaApp>() -> Result<rightkit_control::OwnerSession, String> {
     let session = rightkit_control::admit_dev_entry()?;
     start_guard()?;
     recovery::<A>().snapshot(&A::data_roots(), key_print::<A>()?, &A::newest_work)?;
+    drop(instance);
+    Ok(session)
+}
+
+/// Starts the app again inside the open session: no new snapshot, and the session's guard, which has
+/// waited since the last app ended, takes this process over before the data is opened.
+pub fn resume<A: QaApp>() -> Result<rightkit_control::OwnerSession, String> {
+    A::use_production_data();
+    let recovery = recovery::<A>();
+    if !recovery.pending() || !recovery.restart_asked() {
+        return Err("no open session asked for a restart".to_string());
+    }
+    if live_app_runs::<A>()? {
+        return Err(format!("{} is running", A::NAME));
+    }
+    wait_for_helpers::<A>()?;
+    let instance = A::hold_single_instance()?;
+    let session = rightkit_control::admit_dev_entry()?;
+    let own = std::process::id();
+    recovery.offer_app(own)?;
+    let deadline = Instant::now() + ACCEPT_WAIT;
+    while recovery.guarded_app() != Some(own) {
+        if Instant::now() >= deadline {
+            return Err("the restore guard did not take the restarted app over".to_string());
+        }
+        std::thread::sleep(POLL);
+    }
     drop(instance);
     Ok(session)
 }
@@ -132,17 +162,14 @@ fn watch<A: QaApp>(app: u32) -> Result<(), String> {
     if let Some(app) = app {
         wait_until_gone(&app)?;
     }
+    guard_restarted_apps(&recovery, NEXT_APP_WAIT, &live_app_runs::<A>)?;
     if !recovery.pending() {
         return Ok(());
     }
     if live_app_runs::<A>()? {
         return recovery.live_app_used();
     }
-    for helper in A::HELPERS {
-        for process in processes(helper)? {
-            wait_until_gone(&process)?;
-        }
-    }
+    wait_for_helpers::<A>()?;
     match A::hold_single_instance() {
         Ok(_instance) => recovery.restore(&key_print::<A>()?, false, &A::newest_work),
         Err(reason) => {
@@ -150,6 +177,43 @@ fn watch<A: QaApp>(app: u32) -> Result<(), String> {
             Err(reason)
         }
     }
+}
+
+/// Follows the session from one app to the next. Returns when the last app has ended and no other
+/// is coming: none was asked for, none came within `wait`, or the shipped app has started.
+fn guard_restarted_apps(
+    recovery: &Recovery,
+    wait: Duration,
+    live_app_runs: &dyn Fn() -> Result<bool, String>,
+) -> Result<(), String> {
+    let mut deadline = Instant::now() + wait;
+    while recovery.restart_asked() && Instant::now() < deadline && !live_app_runs()? {
+        let offered = recovery.offered_app().and_then(NonZeroU32::new);
+        let next = match offered {
+            Some(pid) => AdoptedIdentity::capture(pid).map_err(|error| error.to_string())?,
+            None => None,
+        };
+        let Some(app) = next else {
+            std::thread::sleep(POLL);
+            continue;
+        };
+        recovery.accept_app(app.pid())?;
+        while !app
+            .wait_confirmed_gone(EXIT_WAIT)
+            .map_err(|error| error.to_string())?
+        {}
+        deadline = Instant::now() + wait;
+    }
+    recovery.forget_restart()
+}
+
+fn wait_for_helpers<A: QaApp>() -> Result<(), String> {
+    for helper in A::HELPERS {
+        for process in processes(helper)? {
+            wait_until_gone(&process)?;
+        }
+    }
+    Ok(())
 }
 
 fn wait_until_gone(process: &AdoptedIdentity) -> Result<(), String> {
@@ -162,6 +226,8 @@ fn wait_until_gone(process: &AdoptedIdentity) -> Result<(), String> {
 
 fn after_the_guard<A: QaApp>() -> Result<(), String> {
     let recovery = recovery::<A>();
+    // The session is closing: a guard that waits for a restarted app restores now.
+    recovery.forget_restart()?;
     let _lock = recovery.guard_lock()?;
     if !recovery.pending() {
         return Ok(());
@@ -193,6 +259,18 @@ fn keep_now<A: QaApp>() -> Result<(), String> {
     recovery.keep_present_data()
 }
 
+/// Asks the guard to wait for the next app start. `right-ctl qa restart` stops the app only after
+/// this answered `restart: true`.
+pub fn ask_restart<A: QaApp>() -> i32 {
+    A::use_production_data();
+    let (report, code) = match recovery::<A>().ask_restart() {
+        Ok(()) => (serde_json::json!({"restart": true}), 0),
+        Err(error) => (serde_json::json!({"restart": false, "error": error}), 1),
+    };
+    println!("{report}");
+    code
+}
+
 pub enum Settle {
     AfterTheGuard,
     RestoreNow,
@@ -219,10 +297,12 @@ pub fn settle<A: QaApp>(how: Settle) -> i32 {
 
 #[cfg(test)]
 mod tests {
-    use super::{begin, restore_now};
+    use super::{begin, guard_restarted_apps, restore_now};
+    use crate::recovery::Recovery;
     use crate::QaApp;
     use std::path::{Path, PathBuf};
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    use std::time::{Duration, Instant};
 
     static READY_CALLS: AtomicUsize = AtomicUsize::new(0);
     static HOLDS: AtomicUsize = AtomicUsize::new(0);
@@ -281,5 +361,71 @@ mod tests {
         assert_eq!(READY_CALLS.load(Ordering::SeqCst), 1);
         assert_eq!(HOLDS.load(Ordering::SeqCst), 1);
         let _ = std::fs::remove_dir_all(Probe::recovery_folder());
+    }
+
+    const LONG: Duration = Duration::from_secs(30);
+
+    fn open_session(root: &Path) -> (Recovery, PathBuf) {
+        let live = root.join("App");
+        std::fs::create_dir_all(&live).unwrap();
+        std::fs::write(live.join("settings"), "before").unwrap();
+        let recovery = Recovery::new(root.join("recovery"));
+        drop(recovery.guard_lock().unwrap());
+        recovery
+            .snapshot(std::slice::from_ref(&live), "k".into(), &|_| None)
+            .unwrap();
+        (recovery, live)
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_restart_keeps_the_session_data_until_the_last_app_ends() {
+        let root = tempfile::tempdir().unwrap();
+        let (recovery, live) = open_session(root.path());
+        std::fs::write(live.join("settings"), "changed in the session").unwrap();
+        recovery.ask_restart().unwrap();
+        std::thread::scope(|scope| {
+            let guard = scope.spawn(|| guard_restarted_apps(&recovery, LONG, &|| Ok(false)));
+            for _ in 0..2 {
+                let mut app = std::process::Command::new("/bin/sleep")
+                    .arg("60")
+                    .spawn()
+                    .unwrap();
+                recovery.offer_app(app.id()).unwrap();
+                let deadline = Instant::now() + LONG;
+                while recovery.guarded_app() != Some(app.id()) {
+                    assert!(Instant::now() < deadline, "the guard took no app over");
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                assert!(!guard.is_finished() && recovery.pending());
+                let kept = std::fs::read_to_string(live.join("settings")).unwrap();
+                assert_eq!(kept, "changed in the session");
+                recovery.ask_restart().unwrap();
+                app.kill().unwrap();
+                app.wait().unwrap();
+            }
+            // `qa close`: nothing more is coming.
+            recovery.forget_restart().unwrap();
+            guard.join().unwrap().unwrap();
+        });
+        recovery.restore("k", false, &|_| None).unwrap();
+        let restored = std::fs::read_to_string(live.join("settings")).unwrap();
+        assert_eq!(restored, "before");
+    }
+
+    #[test]
+    fn a_restart_that_never_comes_ends_the_wait() {
+        let root = tempfile::tempdir().unwrap();
+        let (recovery, _live) = open_session(root.path());
+        recovery.ask_restart().unwrap();
+        guard_restarted_apps(&recovery, Duration::from_millis(100), &|| Ok(false)).unwrap();
+        assert!(!recovery.restart_asked() && recovery.pending());
+        // The shipped app started in between: the wait ends at once.
+        recovery.ask_restart().unwrap();
+        let started = Instant::now();
+        guard_restarted_apps(&recovery, LONG, &|| Ok(true)).unwrap();
+        assert!(started.elapsed() < LONG);
+        recovery.restore("k", false, &|_| None).unwrap();
+        assert!(recovery.ask_restart().is_err());
     }
 }
