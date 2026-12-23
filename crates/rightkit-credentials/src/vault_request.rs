@@ -2473,7 +2473,11 @@ impl Vault {
             );
         }
         if let Err(f) = self.actuator.request_takeover(&session) {
-            lock(&self.takeovers).remove(&key);
+            // Only this takeover: it may have ended meanwhile and a newer one begun.
+            let mut takeovers = lock(&self.takeovers);
+            if takeovers.get(&key).is_some_and(|r| r.session.id() == id) {
+                takeovers.remove(&key);
+            }
             return refused(f.reason());
         }
         VaultOutcome::Takeover {
@@ -2531,13 +2535,18 @@ impl Vault {
         check: &ReturnCheck,
     ) -> VResult<u64> {
         let key = agent_key(owner, agent_id);
-        let fence = self.with_takeover(owner, agent_id, |s| {
-            if s.state() == TakeoverState::ReturnRequested {
-                s.begin_reconcile()?;
-            }
-            s.hand_back(check)
-        })?;
-        lock(&self.takeovers).remove(&key);
+        // One lock from the end of the session to the new fence, so a takeover that starts now is not
+        // the one removed.
+        let mut takeovers = lock(&self.takeovers);
+        let Some(record) = takeovers.get_mut(&key) else {
+            return Err(invalid("takeover", "is not running"));
+        };
+        let session = &mut record.session;
+        if session.state() == TakeoverState::ReturnRequested {
+            session.begin_reconcile()?;
+        }
+        let fence = session.hand_back(check)?;
+        takeovers.remove(&key);
         lock(&self.fences).insert(key, fence);
         Ok(fence)
     }
@@ -2549,10 +2558,15 @@ impl Vault {
         agent_id: &str,
         to: TakeoverState,
     ) -> VResult<()> {
-        self.with_takeover(owner, agent_id, |s| s.terminate(to))?;
         let key = agent_key(owner, agent_id);
+        // One lock, as in `takeover_hand_back`.
+        let mut takeovers = lock(&self.takeovers);
+        let Some(record) = takeovers.get_mut(&key) else {
+            return Err(invalid("takeover", "is not running"));
+        };
+        record.session.terminate(to)?;
         self.retire_fence(&key);
-        lock(&self.takeovers).remove(&key);
+        takeovers.remove(&key);
         Ok(())
     }
 

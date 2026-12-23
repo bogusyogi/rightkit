@@ -313,6 +313,8 @@ enum Slot {
         card: ProviderCard,
         order: CardOrder,
     },
+    /// Charged and settled, but the provider has not confirmed the card closed.
+    SettledOpen(ProviderCard),
     Closed,
 }
 
@@ -490,22 +492,28 @@ impl CardIssuer {
         }
     }
 
-    /// Close the card of a live order so no later charge can succeed.
+    /// Close the card of a live order, or of a settled one whose card is still open, so no later
+    /// charge can succeed.
     pub fn close_card(&self, effect_key: &str) -> Result<(), CardProviderError> {
-        let id = match self.slots().get(effect_key) {
-            Some(Slot::Live { card, .. }) => card.provider_card_id.clone(),
+        let (id, settled) = match self.slots().get(effect_key) {
+            Some(Slot::Live { card, .. }) => (card.provider_card_id.clone(), false),
+            Some(Slot::SettledOpen(card)) => (card.provider_card_id.clone(), true),
             _ => return Err(CardProviderError::UnknownOrder),
         };
         self.provider
             .deactivate(&id)
-            .map_err(|_| CardProviderError::Unresolved)
+            .map_err(|_| CardProviderError::Unresolved)?;
+        if settled {
+            self.set(effect_key, Slot::Closed);
+        }
+        Ok(())
     }
 
     /// End a live order from what the provider shows. A charge settles the reservation to the actual
     /// amount; no charge releases it once the card is closed; anything else leaves it reserved.
     pub fn reconcile(&self, effect_key: &str) -> Result<Reconciled, CardProviderError> {
-        let (id, order) = match self.slots().get(effect_key) {
-            Some(Slot::Live { card, order }) => (card.provider_card_id.clone(), order.clone()),
+        let (card, order) = match self.slots().get(effect_key) {
+            Some(Slot::Live { card, order }) => (card.clone(), order.clone()),
             _ => return Err(CardProviderError::UnknownOrder),
         };
         // The card is closed before the answer is final, then read again: a charge can land between
@@ -513,7 +521,7 @@ impl CardIssuer {
         let (state, card_deactivated) = match self.provider.charge_state(effect_key) {
             ChargeState::Unknown => return Ok(Reconciled::Pending),
             first => {
-                if self.provider.deactivate(&id).is_err() {
+                if self.provider.deactivate(&card.provider_card_id).is_err() {
                     (first, false)
                 } else {
                     match (first, self.provider.charge_state(effect_key)) {
@@ -533,7 +541,12 @@ impl CardIssuer {
                 self.ledger
                     .settle(effect_key, minor_units)
                     .map_err(|LedgerRefusal(code)| CardProviderError::LedgerRefused(code))?;
-                self.set(effect_key, Slot::Closed);
+                let slot = if card_deactivated {
+                    Slot::Closed
+                } else {
+                    Slot::SettledOpen(card)
+                };
+                self.set(effect_key, slot);
                 Ok(Reconciled::Settled {
                     minor_units,
                     card_deactivated,
@@ -573,6 +586,8 @@ mod tests {
         charges: Arc<Mutex<(ChargeState, ChargeState)>>,
         closed: Arc<Mutex<Vec<String>>>,
         released: Arc<Mutex<Vec<String>>>,
+        /// The provider refuses to close a card.
+        stuck: Arc<Mutex<bool>>,
     }
 
     impl CardProvider for Shown {
@@ -589,6 +604,9 @@ mod tests {
             Ok(None)
         }
         fn deactivate(&self, id: &str) -> Result<(), ProviderFailure> {
+            if *self.stuck.lock().unwrap() {
+                return Err(ProviderFailure::Unknown);
+            }
             self.closed.lock().unwrap().push(id.to_string());
             Ok(())
         }
@@ -632,6 +650,7 @@ mod tests {
             charges: Arc::new(Mutex::new((before, after))),
             closed: Arc::default(),
             released: Arc::default(),
+            stuck: Arc::default(),
         };
         let issuer = CardIssuer::new(
             CardProviderConfig { enabled: true },
@@ -692,6 +711,27 @@ mod tests {
         issue(&issuer, "k").unwrap();
         assert_eq!(issuer.reconcile("k"), Err(CardProviderError::Overcharge));
         assert_eq!(*shown.closed.lock().unwrap(), vec!["k".to_string()]);
+    }
+
+    #[test]
+    fn a_settled_card_that_did_not_close_can_be_closed_later() {
+        let paid = ChargeState::Charged { minor_units: 400 };
+        let (issuer, shown) = rig(paid, paid);
+        issue(&issuer, "k").unwrap();
+        *shown.stuck.lock().unwrap() = true;
+        assert_eq!(
+            issuer.reconcile("k"),
+            Ok(Reconciled::Settled {
+                minor_units: 400,
+                card_deactivated: false
+            })
+        );
+        assert_eq!(issuer.close_card("k"), Err(CardProviderError::Unresolved));
+        *shown.stuck.lock().unwrap() = false;
+        assert_eq!(issuer.close_card("k"), Ok(()));
+        assert_eq!(*shown.closed.lock().unwrap(), vec!["k".to_string()]);
+        // Settled once: the order cannot be reconciled again.
+        assert_eq!(issuer.reconcile("k"), Err(CardProviderError::UnknownOrder));
     }
 
     #[test]

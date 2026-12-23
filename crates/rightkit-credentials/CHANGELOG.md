@@ -2,7 +2,8 @@
 
 ## 0.5.18
 - `card_provider`: `reconcile` closes the card before it answers and reads the charges again, so a late charge is not released and an overcharged card is closed. Closed orders no longer count towards `MAX_TRACKED_ORDERS`.
-- `vault_request`: a takeover that expires or is terminated advances the agent's fence, as a hand-back does.
+- `card_provider`: after `Settled { card_deactivated: false }` the card can still be closed with `close_card`; it answered `UnknownOrder`.
+- `vault_request`: a takeover that expires or is terminated advances the agent's fence, as a hand-back does. Ending one takeover can no longer remove a newer one that started meanwhile.
 - The crate's own base64 encoder is gone; it uses `rightkit-crypto`, which is now a dependency of every build.
 - macOS: `set_isolated` and `access_admits_only_self` no longer reject the "any application" entries that Apple puts on a new item for encrypting and for its integrity record, which by reading of the code and of Apple's published source refused and deleted every new isolated slot (bogusyogi/rightkit#884). Decrypt, export, any, change-access and unknown authorizations are checked as before. A partition list that also names `unsigned:` programs is refused. Another program of the same team can still replace a stored value; only reading is limited to the creator. Untested: not compiled, and no run against a real keychain. A test on a temporary keychain file is not written, because `SecKeychainCreate` saves the new keychain into the user's search list.
 
