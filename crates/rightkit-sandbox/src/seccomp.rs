@@ -226,46 +226,9 @@ pub(crate) fn network_only_program(
 }
 
 #[cfg(test)]
-pub(crate) mod interpreter {
-    //! A minimal classic-BPF evaluator over `seccomp_data`, for the program tests.
-    use super::*;
-
-    /// Run `prog` for a syscall `nr` made under `arch` with first argument `arg0`.
-    pub(crate) fn run(prog: &[SockFilter], arch: u32, nr: u32, arg0: u64) -> u32 {
-        let mut acc = 0u32;
-        let mut pc = 0usize;
-        // A classic-BPF program cannot loop; the bound is only a guard against a broken test.
-        for _ in 0..prog.len() + 1 {
-            let insn = prog[pc];
-            pc += 1;
-            match insn.code {
-                c if c == BPF_LD | BPF_W | BPF_ABS => {
-                    acc = match insn.k {
-                        OFFSET_NR => nr,
-                        OFFSET_ARCH => arch,
-                        OFFSET_ARG0_LOW => arg0 as u32,
-                        other => panic!("filter reads unexpected seccomp_data offset {other}"),
-                    };
-                }
-                c if c == BPF_JMP | BPF_JEQ | BPF_K => {
-                    pc += usize::from(if acc == insn.k { insn.jt } else { insn.jf });
-                }
-                c if c == BPF_JMP | BPF_JGE | BPF_K => {
-                    pc += usize::from(if acc >= insn.k { insn.jt } else { insn.jf });
-                }
-                c if c == BPF_RET | BPF_K => return insn.k,
-                other => panic!("unsupported BPF opcode {other:#x}"),
-            }
-            assert!(pc < prog.len(), "jump past the end of the program");
-        }
-        panic!("program did not terminate");
-    }
-}
-
-#[cfg(test)]
 mod tests {
-    use super::interpreter::run;
     use super::*;
+    use crate::seccomp_interpreter::run;
 
     const I386: u32 = 0x4000_0003;
     const ARM: u32 = 0x4000_0028;

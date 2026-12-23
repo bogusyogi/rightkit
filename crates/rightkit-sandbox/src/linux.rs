@@ -648,7 +648,7 @@ const ALLOWED_SYSCALLS: &[u32] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::seccomp::interpreter::run;
+    use crate::seccomp_interpreter::run;
 
     /// x86_64 syscall numbers that can open or use a network connection.
     const NETWORK_SYSCALLS: &[(u32, &str)] = &[

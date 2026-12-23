@@ -276,7 +276,7 @@ open files:
 
     #[test]
     fn each_death_is_recorded_once_and_the_cursor_survives_a_second_launch() {
-        let _serial = crate::hook::tests::SERIAL
+        let _serial = crate::test_support::SERIAL
             .lock()
             .unwrap_or_else(|p| p.into_inner());
         let dir = std::env::temp_dir().join(format!(

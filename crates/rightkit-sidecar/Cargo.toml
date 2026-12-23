@@ -37,8 +37,6 @@ windows-sys = { version = "0.61.2", features = [
 [dev-dependencies]
 # Tests build `serde_json::value::RawValue`, which serde_json gates behind `raw_value`.
 serde_json = { version = "1.0.154", features = ["raw_value"] }
-
-[target.'cfg(windows)'.dev-dependencies]
 # Named-pipe server in tests/deadline_windows.rs; the same version as the normal dependency.
 windows-sys = { version = "0.61.2", features = [
     "Win32_Foundation",

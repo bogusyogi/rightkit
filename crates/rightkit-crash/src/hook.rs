@@ -632,12 +632,10 @@ fn persist_report(
 }
 
 #[cfg(test)]
-pub(crate) mod tests {
+mod tests {
     use super::*;
+    use crate::test_support::SERIAL;
     use std::sync::Arc;
-
-    /// Recording is process-wide; every test that records or toggles it takes this.
-    pub(crate) static SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
     fn temp_dir(label: &str) -> PathBuf {
         let nonce = std::time::SystemTime::now()

@@ -7,21 +7,13 @@ use std::sync::{Mutex, MutexGuard};
 #[derive(Default)]
 pub struct MemoryBackend {
     map: Mutex<HashMap<(String, String), Secret>>,
-    durable: bool,
+    /// Whether it claims to keep what it is given.
+    pub durable: bool,
 }
 
 impl MemoryBackend {
     pub fn new() -> Self {
         Self::default()
-    }
-
-    /// For migration tests: a destination that claims to keep what it is given.
-    #[allow(dead_code)]
-    pub fn simulating_durable() -> Self {
-        Self {
-            durable: true,
-            ..Self::default()
-        }
     }
 
     fn items(&self) -> MutexGuard<'_, HashMap<(String, String), Secret>> {

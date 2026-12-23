@@ -166,7 +166,7 @@ mod tests {
     use std::sync::{Arc, Mutex};
 
     fn serial() -> std::sync::MutexGuard<'static, ()> {
-        crate::hook::tests::SERIAL
+        crate::test_support::SERIAL
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }

@@ -12,6 +12,13 @@ use rightkit_credentials::{
 mod support;
 use support::MemoryBackend;
 
+/// For migration tests: a destination that claims to keep what it is given.
+fn durable_memory() -> MemoryBackend {
+    let mut backend = MemoryBackend::new();
+    backend.durable = true;
+    backend
+}
+
 fn memory_store(service: &str) -> Store {
     Store::open(
         Config::new(Namespace::new(service).unwrap()).backend(Arc::new(MemoryBackend::new())),
@@ -718,7 +725,7 @@ fn migrate_one(conditional_delete: bool, replace_after_read: bool) -> Migrated {
     );
     let to = store_for(
         Namespace::new("dev.rightkit.secrets.test.mig-race-to").unwrap(),
-        Arc::new(MemoryBackend::simulating_durable()),
+        Arc::new(durable_memory()),
     );
     let report = rightkit_credentials::migrate_between(&from, &to, &["acct"]);
     let text = |s: Option<Secret>| s.map(|s| s.expose_str().unwrap().to_string());
@@ -1363,10 +1370,7 @@ fn timed_out_rotation_primary_keeps_its_marker_until_the_native_write_finishes()
 // ---- fourth read, finding 8: destructive migration needs a durable destination ----
 
 fn durable_source(service: &str) -> Store {
-    let from = store_for(
-        Namespace::new(service).unwrap(),
-        Arc::new(MemoryBackend::simulating_durable()),
-    );
+    let from = store_for(Namespace::new(service).unwrap(), Arc::new(durable_memory()));
     from.set_str("acct", "persistent-value").unwrap();
     from
 }
@@ -1423,7 +1427,7 @@ fn a_durable_destination_still_moves_the_source() {
     let from = durable_source("dev.rightkit.secrets.test.durable-dest-from");
     let to = store_for(
         Namespace::new("dev.rightkit.secrets.test.durable-dest-to").unwrap(),
-        Arc::new(MemoryBackend::simulating_durable()),
+        Arc::new(durable_memory()),
     );
     assert!(to.is_durable());
     let report = rightkit_credentials::migrate_between(&from, &to, &["acct"]);

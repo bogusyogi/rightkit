@@ -2,7 +2,6 @@
 //!
 //! Such a store cannot be pointed at a temporary copy, so these tests run only on CI
 //! (`GITHUB_ACTIONS=true`) or with `RIGHTKIT_TEST_REAL_USER_STORES=1`.
-#![allow(dead_code)]
 
 /// The opt-in variable, one name for the whole repository.
 pub const OPT_IN: &str = "RIGHTKIT_TEST_REAL_USER_STORES";

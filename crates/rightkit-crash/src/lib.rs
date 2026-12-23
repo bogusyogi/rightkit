@@ -40,6 +40,8 @@ mod pending;
 mod report;
 mod retention;
 mod summary;
+#[cfg(test)]
+mod test_support;
 #[cfg(feature = "window-errors")]
 mod window;
 #[cfg(windows)]

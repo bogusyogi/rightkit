@@ -405,9 +405,9 @@ impl Backend for CredentialManagerBackend {
     }
 }
 
-// These use named mutexes only; none touches Credential Manager.
 #[cfg(test)]
 mod tests {
+    // These use named mutexes only; none touches Credential Manager.
     use super::*;
     use crate::namespace::{normalize_target_name, WindowsTarget};
     use std::sync::mpsc;

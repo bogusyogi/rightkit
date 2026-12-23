@@ -4432,8 +4432,8 @@ mod tests {
     #[test]
     fn pipe_pair_launch_still_refuses_network_before_any_lease() {
         // The relaxed ancestor policy does not touch the network capability: Allow is refused
-        // before a profile is created. The child-side proof is the pipe-pair test in
-        // tests/windows_outbound_denial.rs, which runs this same path.
+        // before a profile is created. The child-side proof is the pipe-pair
+        // egress test among the crate's own tests, which runs this same path.
         let policy = SandboxPolicy::new().network(NetworkPolicy::Allow);
         let command = SandboxCommand::new("rightkit-never-launched.exe");
         let refused = spawn_with_pipe_pair(&policy, &command, "--remote-debugging-io-pipes", None);

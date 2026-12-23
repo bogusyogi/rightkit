@@ -240,7 +240,6 @@ fn breakaway_helper_child() {
 /// Starts the helper, assigns it to `job`, opens the gate and returns what it reported and the
 /// helper child. The helper is assigned to `job` (kill-on-close) at once and every caller waits
 /// on the returned child, so a panic between spawn and return cannot leave it running.
-#[allow(clippy::zombie_processes)]
 fn run_breakaway_helper(job: &WindowsJob, mode: &str, dir: &Path) -> (String, std::process::Child) {
     let gate = dir.join(format!("{mode}.gate"));
     let out = dir.join(format!("{mode}.out"));

@@ -1825,7 +1825,6 @@ mod tests {
     /// started is reported in `holder.err` (the raw OS error, 5 when the job refused breakaway)
     /// and the leader ends.
     #[cfg(windows)]
-    #[allow(clippy::zombie_processes)] // The holder is meant to outlive the leader.
     fn run_leader(dir: &std::path::Path, holder: &str, breakaway: bool, then: &str) {
         use std::io::Write;
         use std::os::windows::process::CommandExt;
@@ -1866,12 +1865,14 @@ mod tests {
                 return;
             }
         };
+        // The holder is meant to outlive the leader, so nothing waits for it.
+        let holder_pid = child.id();
+        drop(child);
         if !wait_for_file(&ready, Duration::from_secs(30)) {
             write_atomic(&dir.join("holder.err"), "the holder never became ready");
             return;
         }
-        write_atomic(&dir.join("holder.pid"), &child.id().to_string());
-        drop(child);
+        write_atomic(&dir.join("holder.pid"), &holder_pid.to_string());
         match then {
             "echo" => echo_stdin_framed(),
             "exit" => {}

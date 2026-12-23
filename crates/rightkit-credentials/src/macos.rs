@@ -656,9 +656,9 @@ pub fn user_interaction_allowed() -> Result<bool> {
     }
 }
 
-// Scripted OS answers and null keychain references only: nothing here opens a keychain.
 #[cfg(test)]
 mod tests {
+    // Scripted OS answers and null keychain references only: nothing here opens a keychain.
     use super::*;
 
     const READ_ONLY: OSStatus = -25292;

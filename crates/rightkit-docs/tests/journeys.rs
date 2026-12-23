@@ -1179,3 +1179,12 @@ fn ops_and_errors_round_trip_as_wire_json() {
     assert!(v["touchedParts"].is_array() && v["sourceSha256"].is_string());
     let _: BTreeMap<String, serde_json::Value> = serde_json::from_value(v).unwrap();
 }
+
+fn files_in(dir: &Path) -> Vec<String> {
+    let mut v: Vec<String> = std::fs::read_dir(dir)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    v.sort();
+    v
+}
