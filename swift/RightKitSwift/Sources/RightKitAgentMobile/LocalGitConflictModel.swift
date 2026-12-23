@@ -27,10 +27,19 @@ public final class LocalGitConflictModel {
         self.git = git
     }
 
-    private var mode: String { conflictState?.state ?? "none" }
-    public var inProgress: Bool { mode == "merge" || mode == "rebase" }
-    public var isRebasing: Bool { mode == "rebase" }
+    private var operation: LocalGitOperation? { conflictState.flatMap { LocalGitOperation(rawValue: $0.state) } }
+    public var inProgress: Bool { operation != nil }
+    public var isRebasing: Bool { operation == .rebase }
     public var conflictsRemain: Bool { !(conflictState?.conflicts.isEmpty ?? true) }
+
+    /// Whether a merge of `branch`, or a rebase onto it, can start.
+    public func canStart(branch: String, authorName: String, authorEmail: String) -> Bool {
+        !isBusy && !inProgress && !branch.isEmpty && LocalGitAuthor.isReady(name: authorName, email: authorEmail)
+    }
+
+    public func canContinue(authorName: String, authorEmail: String) -> Bool {
+        !isBusy && !conflictsRemain && LocalGitAuthor.isReady(name: authorName, email: authorEmail)
+    }
 
     public func load() async {
         do {

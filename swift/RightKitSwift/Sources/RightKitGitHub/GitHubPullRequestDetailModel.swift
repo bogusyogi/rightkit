@@ -1,7 +1,33 @@
 import Foundation
 import Observation
 
+/// The verdict of a review, by GitHub's own names.
+public enum GitHubReviewEvent: String, Sendable {
+    case approve = "APPROVE"
+    case requestChanges = "REQUEST_CHANGES"
+    case comment = "COMMENT"
+}
+
+public enum GitHubMergeMethod: String, CaseIterable, Sendable {
+    case merge, squash, rebase
+}
+
 extension GitHubPullRequestDetail {
+    public enum Stage: Equatable, Sendable {
+        case draft, merged
+        /// GitHub's own state, `open` or `closed`.
+        case other(String)
+    }
+
+    public var stage: Stage { draft ? .draft : merged ? .merged : .other(state) }
+
+    /// A merged pull request takes no more reviews, edits or merges.
+    public var acceptsChanges: Bool { !merged }
+
+    public var canMarkReady: Bool { draft && acceptsChanges }
+
+    public var canConvertToDraft: Bool { !draft && acceptsChanges }
+
     /// False for a draft, or when GitHub has said it cannot merge. Unknown mergeability is allowed.
     public var allowsMerge: Bool { !draft && mergeable != false }
 }
@@ -41,7 +67,7 @@ public final class GitHubPullRequestDetailModel {
     public private(set) var error: String?
     public var newComment = ""
     public var reviewComment = ""
-    public var mergeMethod = "merge"
+    public var mergeMethod = GitHubMergeMethod.merge
 
     public var canPostComment: Bool { !newComment.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
     public var canComment: Bool { !reviewComment.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
@@ -129,14 +155,14 @@ public final class GitHubPullRequestDetailModel {
         }
     }
 
-    public func review(event: String, result: String, token tokenProvider: TokenProvider) async {
+    public func review(event: GitHubReviewEvent, result: String, token tokenProvider: TokenProvider) async {
         await perform(result: result, token: tokenProvider) {
             let token = try await tokenProvider()
             try await GitHubPRAPI.submitReview(
                 owner: identity.owner,
                 repository: identity.repository,
                 number: number,
-                review: PullRequestReview(event: event, body: reviewComment),
+                review: PullRequestReview(event: event.rawValue, body: reviewComment),
                 token: token
             )
             reviewComment = ""
@@ -166,7 +192,7 @@ public final class GitHubPullRequestDetailModel {
                 owner: identity.owner,
                 repository: identity.repository,
                 number: number,
-                mergeMethod: mergeMethod,
+                mergeMethod: mergeMethod.rawValue,
                 token: token
             )
         }

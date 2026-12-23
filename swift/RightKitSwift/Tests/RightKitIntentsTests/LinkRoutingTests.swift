@@ -19,6 +19,18 @@ final class LinkRoutingTests: XCTestCase {
         XCTAssertEqual(request.errorURL, try url("host://failed"))
     }
 
+    func testABuiltCallbackURLReadsBack() throws {
+        let built = try XCTUnwrap(CallbackURLHandler.url(
+            scheme: "host", action: .openSession, parameters: ["id": "50% a&b=/c"], source: "Shortcuts"))
+        let request = try XCTUnwrap(CallbackURLHandler.parse(built, redirectSchemes: []))
+        XCTAssertEqual(request.action, .openSession)
+        XCTAssertEqual(request.parameters, ["id": "50% a&b=/c"])
+        XCTAssertEqual(request.sourceName, "Shortcuts")
+        XCTAssertEqual(
+            CallbackURLHandler.url(scheme: "host", action: .newSession)?.absoluteString,
+            "host://x-callback-url/new-session")
+    }
+
     func testInternalSchemesNeedNoConsent() throws {
         let classifier = ExternalSchemeClassifier(internalSchemes: ["https"])
         XCTAssertFalse(classifier.requiresExternalConsent(try url("https://example.com")))

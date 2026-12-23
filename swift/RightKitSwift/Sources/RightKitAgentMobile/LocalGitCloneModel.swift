@@ -70,7 +70,8 @@ public final class LocalGitCloneModel {
         }
     }
 
-    /// Creates a workspace for the clone and removes it again when the clone fails. Returns it on success.
+    /// Creates a workspace for the clone, records where it came from and removes it again when the clone fails.
+    /// Returns it on success.
     public func cloneIntoNewWorkspace(
         remoteURL: String,
         workspaces: LocalWorkspaceStore,
@@ -91,7 +92,9 @@ public final class LocalGitCloneModel {
             },
             discard: { if let workspace { workspaces.delete(workspace) } }
         )
-        return succeeded ? workspace : nil
+        guard succeeded, let workspace else { return nil }
+        workspaces.setSource(remoteURL, for: workspace)
+        return workspaces.workspaces.first { $0.id == workspace.id }
     }
 
     public func cancel(_ operationId: String) async {

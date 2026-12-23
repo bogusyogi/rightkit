@@ -5,13 +5,26 @@ import CloudKit
 #if canImport(Network)
 import Network
 #endif
+#if canImport(UIKit) && !os(watchOS)
+import UIKit
+#endif
 
 public enum BackgroundFetchOutcome: Equatable, Sendable {
     case newData, noData, failed
+
+    #if canImport(UIKit) && !os(watchOS)
+    public var fetchResult: UIBackgroundFetchResult {
+        switch self {
+        case .newData: .newData
+        case .noData: .noData
+        case .failed: .failed
+        }
+    }
+    #endif
 }
 
 /// Silent-push entry point. Wire `application(_:didReceiveRemoteNotification:fetchCompletionHandler:)`
-/// to `CloudSyncPush.handle`, then map `BackgroundFetchOutcome` to `UIBackgroundFetchResult`.
+/// to `CloudSyncPush.handle`, then pass on `BackgroundFetchOutcome.fetchResult`.
 public struct CloudSyncPush: Sendable {
     public var containerIdentifier: String
     public var subscriptionID: String

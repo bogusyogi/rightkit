@@ -15,3 +15,11 @@ extension LocalGitSourceModel {
             && LocalGitAuthor.isReady(name: authorName, email: authorEmail)
     }
 }
+
+extension LocalGitHistoryModel {
+    /// A tag needs a name; one with a message is annotated and needs an author too.
+    public func canCreateTag(name: String, message: String, authorName: String, authorEmail: String) -> Bool {
+        !isBusy && !name.trimmingCharacters(in: .whitespaces).isEmpty
+            && (message.isEmpty || LocalGitAuthor.isReady(name: authorName, email: authorEmail))
+    }
+}

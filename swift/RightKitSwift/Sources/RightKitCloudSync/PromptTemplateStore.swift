@@ -31,12 +31,23 @@ public struct PromptTemplate: Identifiable, Codable, Hashable, Sendable {
             .trimmingCharacters(in: .whitespacesAndNewlines)
             .filter { !$0.isWhitespace }
     }
+
+    /// A template needs a command, a title and a body.
+    public static func isComplete(command: String, title: String, body: String) -> Bool {
+        [command, title, body].allSatisfy { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    }
 }
 
 /// Slash-command prompt templates persisted in `UserDefaults`, with tombstones for sync.
 @MainActor
 @Observable
 public final class PromptTemplateStore {
+    public enum SaveResult: Equatable, Sendable {
+        case saved, incomplete, commandTaken
+        /// The stored templates could not be read, or the edited one is gone.
+        case refused
+    }
+
     public private(set) var templates: [PromptTemplate]
 
     public private(set) var tombstones: [UUID: Date]
@@ -108,7 +119,7 @@ public final class PromptTemplateStore {
     @discardableResult
     public func add(command: String, title: String, body: String) -> PromptTemplate? {
         let normalized = PromptTemplate.normalizeCommand(command)
-        guard isLoaded, !normalized.isEmpty, !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+        guard isLoaded, PromptTemplate.isComplete(command: normalized, title: title, body: body),
               !templates.contains(where: { $0.command == normalized })
         else {
             return nil
@@ -120,20 +131,26 @@ public final class PromptTemplateStore {
         return template
     }
 
-    /// Stores an edit of `editing`, or else a new template. False, with nothing written, when another
-    /// template already owns the command.
-    public func save(command: String, title: String, body: String, editing: PromptTemplate?) -> Bool {
+    /// Stores an edit of `editing`, or else a new template. Anything but `saved` wrote nothing.
+    public func save(command: String, title: String, body: String, editing: PromptTemplate?) -> SaveResult {
+        guard PromptTemplate.isComplete(command: command, title: title, body: body) else { return .incomplete }
         let normalized = PromptTemplate.normalizeCommand(command)
-        guard !templates.contains(where: { $0.command == normalized && $0.id != editing?.id }) else { return false }
-        if var existing = editing {
-            existing.command = normalized
-            existing.title = title
-            existing.body = body
-            update(existing)
-        } else {
-            _ = add(command: normalized, title: title, body: body)
+        guard !templates.contains(where: { $0.command == normalized && $0.id != editing?.id }) else { return .commandTaken }
+        guard var existing = editing else {
+            return add(command: normalized, title: title, body: body) == nil ? .refused : .saved
         }
-        return true
+        guard isLoaded, templates.contains(where: { $0.id == existing.id }) else { return .refused }
+        existing.command = normalized
+        existing.title = title
+        existing.body = body
+        update(existing)
+        return .saved
+    }
+
+    /// Removes the templates at `offsets` of the list `matching(query)` shows.
+    public func remove(at offsets: IndexSet, matching query: String) {
+        let shown = matching(query)
+        for id in offsets.map({ shown[$0].id }) { remove(id) }
     }
 
     public func remove(_ id: PromptTemplate.ID) {

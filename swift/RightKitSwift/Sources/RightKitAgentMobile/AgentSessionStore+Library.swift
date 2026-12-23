@@ -17,6 +17,9 @@ extension AgentSessionStore {
         Array(sessions.sorted { $0.updatedAt > $1.updatedAt }.prefix(limit))
     }
 
+    /// The chats these ids name, in their order; an id that names none is left out.
+    public func records(ids: [String]) -> [Record] { ids.compactMap { record(id: $0) } }
+
     public var favoriteSessions: [Record] { activeSessions.filter(\.favorite) }
 
     /// The first `limit` active chats that are not favorites.
