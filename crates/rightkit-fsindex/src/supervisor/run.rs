@@ -258,7 +258,7 @@ impl Backend for Guarded {
         self.inner.name()
     }
 
-    fn check_supported(&self) -> rightkit_fsindex::Result<()> {
+    fn check_supported(&self) -> crate::Result<()> {
         self.inner.check_supported()
     }
 
@@ -330,7 +330,7 @@ impl Backend for Guarded {
         since: Option<u64>,
         latency: Duration,
         tx: Sender<WatchMsg>,
-    ) -> rightkit_fsindex::Result<Box<dyn Watcher>> {
+    ) -> crate::Result<Box<dyn Watcher>> {
         self.inner.watch(roots, since, latency, tx)
     }
 
