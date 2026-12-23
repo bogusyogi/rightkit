@@ -2,6 +2,7 @@
 
 ## 0.1.3
 
+- `hooks/useHarnessStatus` gains `attestationAge`.
 - New: `components/run/runFacts` (model, span, cost and reply parsing), `components/run/useRunStrip` and `components/run/useRunPanel`.
 - New: `components/app/usageDerivations` (`contextUsage`, `rateLimitChoices`).
 - New: `components/app/useLegalGate`, `components/app/useAccountNotices` and `components/app/composerIsland/useActivityStack`.
