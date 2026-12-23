@@ -1396,8 +1396,10 @@ mod idle_option_tests {
             effective_delay(host, Some(Duration::from_secs(10 * 24 * 3600))),
             MAX_SUSPEND_AFTER
         );
-        let mut options = IdleOptions::default();
-        options.suspend_after = Duration::from_secs(120);
+        let options = IdleOptions {
+            suspend_after: Duration::from_secs(120),
+            ..IdleOptions::default()
+        };
         let configured = IdleHost::new(DEFAULT_SUSPEND_AFTER).with_options(options);
         assert_eq!(configured.suspend_after, Duration::from_secs(120));
         assert_eq!(configured.options.suspend_after, Duration::from_secs(120));
@@ -1504,8 +1506,10 @@ mod idle_option_tests {
 
     #[test]
     fn a_provider_returning_none_falls_back_to_the_fixed_suspend_after() {
-        let mut options = IdleOptions::default();
-        options.suspend_after = Duration::from_secs(120);
+        let options = IdleOptions {
+            suspend_after: Duration::from_secs(120),
+            ..IdleOptions::default()
+        };
         let options = options.suspend_after_with(|| None);
         assert_eq!(
             options.hide_delay(Duration::from_secs(120), None),
