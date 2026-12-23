@@ -17,7 +17,7 @@ RightKit holds the shared packages, crates, QA, licensing, logging, & release to
 - Read signing, distribution, & licensing runbooks before publication.
 
 ## Commands
-- Compile & test through RightKit CI, or in a cloud chat that compiles on Linux, naming every crate built; never use the local Gate queue on the Mac or Dell, which is for apps (OD-35, `docs/CI.md`).
+- Compile & test here through `gate` when the machine is free, naming every crate built; when it is busy with app builds use RightKit CI or a cloud chat on Linux, whichever is faster, & never wait in line behind apps (OD-35, `docs/CI.md`).
 - Run preflight on the exact commit before every push (`node scripts/preflight.mjs`: seconds, files only).
 - Qualify each named package in CI before merge or publish; never hand-format.
 - Record a red unit in `ci/known-red.json` with its reason; never publish a unit listed there.
