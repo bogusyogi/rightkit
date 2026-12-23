@@ -26,7 +26,9 @@ Its value helpers (Rust-style renderings, JSON comparison, file digests and need
 
 `clipboard` reads and writes the clipboard's text on macOS and Windows and restores it after a journey. A failed read is an error, not an empty text. It refuses to start (BLOCKED) when the clipboard holds a picture, a file or anything else that is not text; a text's formatting is not kept.
 
-`stepplugin` is the plugin side of the step protocol that `rightkit-qa`'s runner drives over stdio: `Serve` answers the runner, a `Product` names the installed app, and a `Plugin` adds the app's own step kinds. It carries the shared steps `ClipboardText`, `MCP`, `OSRead`, `ObjectsStep` and `ScreenStep`. Nothing is removed on its own at the end: a scenario calls the `remove`, `restore` and `close` steps, and removals touch only what the test made.
+`stepplugin` is the plugin side of the step protocol that `rightkit-qa`'s runner drives over stdio: `Serve` answers the runner, a `Product` names the installed app, and a `Plugin` adds the app's own step kinds. It carries the shared steps `ClipboardText`, `MCP`, `OSRead`, `ObjectsStep` and `ScreenStep`. Nothing is removed on its own at the end: a scenario calls the `remove`, `restore` and `close` steps, and removals touch only what the test made. A journey that calls those steps without a runner uses `HostedLink`, which starts the programs itself.
+
+`owner.UIDom` is the `ui_dom` step over an `*OwnerApp` or another `PageReader`; `Pick`, `NativeHits` and `NativeTarget` point other steps at the same elements.
 
 `installed` checks an installed app's engine from outside: its signature and delivery receipt, a staged copy, the engine's requests over its pipes, and a stop that proves nothing is left running.
 
@@ -36,6 +38,9 @@ Its value helpers (Rust-style renderings, JSON comparison, file digests and need
 
 `desktopinput` is real desktop input: `PressChord` and `HoldKey` send keys only while the test's own paste window has the focus (or through `ShowDesktop`, while the desktop has it), `PlayWAV` plays on the default speakers and restores their volume, and `RecordFrames` saves PNG pictures of one screen region. Call `desktopinput.Main()` first in `TestMain`: the paste window is a second process of the test binary (`cmd/paste-target` is the same program on its own). macOS needs Accessibility and Screen Recording permission for the test runner, and `ShowDesktop` needs Finder to show no window. It uses no cgo and no script host; other systems get a "not supported" error.
 
+## Source checks of an interface
+
+`uichecks` is the Go form of `@rightkit/qa/ui-checks`: `A11yContract`, `TargetSize`, `Motion`, `Contrast`, `OrphanModules` and `Markup` read an app's sources and return findings; `Report` renders them. They start no program: `OrphanModules` reads the tracked files from the git index. Fail the test on every finding and on every error: a source pattern that matches nothing, a missing entry or a check that could never fail is an error. `uichecks/agentui_test.go` runs them over the `agent-ui-*` packages of this repository. Those files are outside the Go module, so Go's test cache does not see them change: run that test with `-count=1` (`go test -count=1 ./uichecks`), as the `qa-owner-go` workspace in `.gate.toml` does.
 ## Running journeys
 
 `journeys` (command `cmd/qa-journeys`) runs the Go journeys that an app lists in `journeys.toml`. It compiles nothing. An entry names its test next to its other keys:
