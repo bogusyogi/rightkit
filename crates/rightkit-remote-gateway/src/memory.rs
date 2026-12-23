@@ -190,7 +190,7 @@ fn scoped_push(specialist: &str, args: &Value) -> Result<Value> {
     let in_scope = stored_scope(&done) == scope;
     if !in_scope || done["provenance"].as_str() != Some("outside") {
         let removed = done["id"].as_str().is_some_and(|id| {
-            scoped_scoped_membrane(
+            scoped_membrane(
                 None,
                 vec!["memory".into(), "delete".into(), id.to_string()],
                 &[],
