@@ -273,9 +273,7 @@ mod tests {
 
     #[test]
     fn a_build_location_is_never_eligible_for_a_login_entry() {
-        assert!(!is_eligible_install_location(
-            Path::new("/Applications/target/release/Example.app/Contents/MacOS/a"),
-            SEGMENTS
-        ));
+        let build = Path::new("/Applications/target").join("release/Example.app/Contents/MacOS/a");
+        assert!(!is_eligible_install_location(&build, SEGMENTS));
     }
 }
