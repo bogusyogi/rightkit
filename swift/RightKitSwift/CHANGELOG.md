@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- RightKitToolHosts, moved from CodeRight's iOS app: `WebKitRenderBridge` (headless page render with private-host refusal; iOS). Written, not compiled. Additive.
 - New target and product `RightKitAgentMobile`, moved from CodeRight's iOS app: `LocalGitService`, its models and `LocalGitHunks`. The host passes a `LocalGitEngine` (its C execute and free functions) and the runtime paths hidden from status while untracked. Written, not compiled. Additive.
 - New target and product `RightKitGitHub`, moved from CodeRight's iOS app: `GitHubAccountStore` (the host passes the preference prefix, secret store and OAuth client id), device-code sign-in, `GitHubPRAPI` and the response models. Written, not compiled. Additive.
 - New target and product `RightKitCloudProviders`, moved from CodeRight's iOS app: `CloudflareAccountStore`, `CloudflareOAuth` and `LocalFlyioConnector` with their value types. The host passes the preference prefix, secret store, OAuth redirect, client id and log subsystem. `AppLockGate` (device authentication with a grace window; the host names the preference key) moves into RightKitCredentials. Written, not compiled. Additive.
