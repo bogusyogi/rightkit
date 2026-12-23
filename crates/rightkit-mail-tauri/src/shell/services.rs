@@ -183,7 +183,7 @@ pub(super) fn install_host_services(app: &AppHandle, config: &ShellConfig) -> Re
 /// The shell's own link routes (`rk_shell_open_external`, new windows, external navigation) do
 /// not pass through `open_external`. An address goes to the composer (on macOS a click in an email
 /// arrives here); while outside changes are held every other link opens nothing.
-pub fn hold_external_links(
+pub(super) fn hold_external_links(
     shell: rightkit_tauri_shell::ShellBuilder,
 ) -> rightkit_tauri_shell::ShellBuilder {
     shell.opener(MailOpener).external_open_policy(|url| {

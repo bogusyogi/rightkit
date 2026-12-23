@@ -65,6 +65,24 @@ impl Reply {
     }
 }
 
+/// The whole program: the read-only `contract` declaration, or one request with [`run`]. Returns
+/// the exit code. `contract` is answered before anything reads a folder, a credential or the app.
+pub fn run_app(config: AgentCliConfig, app: &ContractApp<'_>) -> i32 {
+    let args: Vec<String> = std::env::args_os()
+        .skip(1)
+        .map(|arg| arg.to_string_lossy().into_owned())
+        .collect();
+    let answered = rightkit_agent_tools::contract_entry::handle_read_only_entry(
+        &args,
+        || Ok(contract(&config, app)),
+        &mut std::io::stdout().lock(),
+    );
+    match answered {
+        Some(code) => code.unwrap_or(1),
+        None => run(config, std::env::args_os()),
+    }
+}
+
 /// Run one request and return the exit code. `args` starts with the program name, as
 /// `std::env::args_os()` does. It installs the process crash hook, so call it from `main`.
 /// Stdin is read only for a command that takes JSON and has no `--json`.

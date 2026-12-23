@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.1.1
+- Add `run_app`: answers the read-only `contract` first, then runs the request, so an app's `main` only supplies its names. (bogusyogi/mailright#81)
 
 - The private service link boxes its error, so the crate passes the lint gate. Error codes, messages and the public interface are unchanged.
 
