@@ -1,6 +1,7 @@
 # RightKitSwift changelog
 
 ## 0.13.1 - 2026-12-23
+- **Breaking**, not compiled: one app's views went back to that app. RightKitUI no longer has `RightKitEqualGapLayout` (`RightKitEqualGap.gap` keeps its rule), `RightKitHoverIconButton`, `RightKitHoverIconStyle`, `RightKitHoverTextButton` and `RightKitPressScaleButtonStyle`; RightKitDictationPill `RightKitPillLevelBars` keeps only its rules `height` and `centered`; RightKitLiveActivity `StaticWaveformGeometry` keeps `barWidth`.
 - Moved from a host app (iOS), additive, written, not compiled: RightKitLLM `TranscriptPolishRun.Selection.Cloud.keyed` (the cloud route over a user's stored key, including the unreadable-key failure; the host passes the error and the send call).
 - Moved from a host app (iOS), additive, written, not compiled: RightKitIngest `JobLabel`, `SourceThumbnail` and `ArtifactStore.matching(_:)`; RightKitIngestSync `IngestStoreSyncHost`, the `IngestSyncHost` over RightKitIngest's library and queue (the host words `MacQueueUnavailable`; the target now depends on RightKitIngest); RightKitImportQueue `SharedImportQueue.drain(file:text:)`; RightKitPurchases `PurchaseController` conforms to `ProPurchaseAuthorizing`, so an app drops its own conformance.
 - Fixed: RightKitAgentSessions compiles: `RightKitCodexActivityMonitor.sessions` and `sessionsPublisher` are public, as its protocol asks, and `RightKitCodexThread` declares its public initializer in the type.

@@ -1,8 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createPairValidator } from "../dist/pair-validator.js";
-import { micPickerState, unavailableMicName } from "../dist/mic-device-select.js";
-import { resolveMicSelection } from "../dist/mic-device-options.js";
+import { micPickerState, resolveMicSelection, unavailableMicName } from "../dist/mic-device-options.js";
 
 test("pair validator checks the key before the value", () => {
   const validate = createPairValidator({
