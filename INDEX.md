@@ -311,7 +311,7 @@ The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `r
 | `@rightkit/library-ui` | npm | 0.2.7 | 0.2.6 | 0.2.7 | staged, not yet published |  | library-ui | Library list and reader over a host-supplied LibrarySource (no IPC); ScrapeRight queue screens on ./queue. |
 | `@rightkit/license` | npm | 0.3.7 | 0.3.6 | 0.3.7 | staged, not yet published |  | licensing | Native licence invoke client & safe display views for Right Suite apps. |
 | `@rightkit/lint` | npm | 0.2.3 | 0.2.3 | 0.2.3 | ok | rightkit-lint | lint-rules | The RightKit lint rule set, the no-comments ratchet and the agent-prose ratchet every app runs. |
-| `@rightkit/logs` | npm | 0.1.9 | 0.1.9 | 0.1.9 | ok |  | structured-logging | Local-only structured logging and diagnostics client for Right Suite apps. |
+| `@rightkit/logs` | npm | 0.1.10 | 0.1.9 | 0.1.10 | staged, not yet published |  | structured-logging | Local-only structured logging and diagnostics client for Right Suite apps. |
 | `@rightkit/mail-ui` | npm | 0.4.6 | 0.4.5 | 0.4.6 | staged, not yet published |  | mail-ui | Headless mail client: models, store, IPC client, sandboxed email frame and compose editor core. Screens belong to the app. |
 | `@rightkit/markdown-editor` | npm | 0.4.3 | 0.4.3 | 0.4.3 | ok |  | markdown-editor | Markdown and MDX editor: ProseMirror WYSIWYG, source mode, math, diagrams and properties panel. |
 | `@rightkit/media-gen-ui` | npm | 0.2.1 | 0.2.1 | 0.2.1 | ok |  | media-gen-ui | Media-generation UI components (generate form, jobs, gallery, voices, models, recipes and production panels) over a host-supplied engine client. |
@@ -330,7 +330,7 @@ The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `r
 | `@rightkit/social-ui` | npm | 0.2.1 | 0.2.1 | 0.2.1 | ok |  | social-ui | Social media management UI: accounts, drafts, approvals and analytics screens with their data layer. |
 | `@rightkit/sync-worker` | private | 0.3.0 | none recorded |  | private |  | sync-worker | Cloudflare Worker (D1 + R2) implementing the server side of rightkit-sync-http/1: opaque encrypted records, per-account auth, version preconditions, paged change feeds, rate limits, account erase and tombstone compaction. |
 | `@rightkit/system-ui` | npm | 0.2.2 | 0.2.2 | 0.2.2 | ok |  | system-ui | System views (storage, cleanup, duplicates, drive health, apps, activity) and chart helpers for desktop utility apps, over typed clients the host supplies. |
-| `@rightkit/tauri` | npm | 0.4.8 | 0.4.8 | 0.4.8 | ok |  | tauri-host-adapters | Typed host adapters for shared Right Suite Tauri commands. |
+| `@rightkit/tauri` | npm | 0.4.9 | 0.4.8 | 0.4.9 | staged, not yet published |  | tauri-host-adapters | Typed host adapters for shared Right Suite Tauri commands. |
 | `@rightkit/tauri-shell` | npm | 0.1.5 | 0.1.4 | 0.1.5 | staged, not yet published |  | desktop-shell | Typed renderer bridge for the rightkit-tauri-shell Tauri crate: window controls, menu/tray events, deep links, autostart, rich clipboard, engine calls. |
 | `@rightkit/terminal-ui` | npm | 0.1.0 | 0.1.0 | 0.1.0 | ok |  | terminal-ui-components | Persistent terminal pane and its React hook. |
 | `@rightkit/theme` | npm | 0.3.6 | 0.3.5 | 0.3.6 | staged, not yet published | rightkit-theme | theme-ui | Brand file to CSS tokens generator for Right Suite apps: light/dark/system, derived dark accent, WCAG contrast and hard-coded-colour checks, runtime brand application. |
