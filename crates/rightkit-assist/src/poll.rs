@@ -16,7 +16,7 @@ use crate::calendar::InboundEvent;
 use crate::file_store::{self, POLL_FILE};
 use crate::instruction::mail_claim_id;
 use crate::pipeline::{self, Applied, Prepared, RunReport};
-use crate::signal::{dedupe_key, NewSignal, SignalState, Source};
+use crate::signal::{dedupe_key, NewSignal, SignalState, Source, Trust};
 use crate::sort::{Category, InboundMail};
 use crate::state::AssistStore;
 use crate::triage::TriageRequest;
@@ -25,6 +25,8 @@ use crate::triage::TriageRequest;
 pub const ACCOUNT: &str = "primary";
 /// How many of the newest messages a reconcile lists.
 pub const RECONCILE_MAX: usize = 25;
+/// A recovery lists more: what it leaves out is older than the new cursor and is not read again.
+const RECOVER_MAX: usize = 500;
 /// Mail received this long before the switch was first on still counts as new.
 pub const SLACK_MS: i64 = 5 * 60 * 1000;
 /// A message that failed to fetch this many times stops holding the cursor back.
@@ -52,8 +54,8 @@ pub fn daily_limit_text(limit: u32, where_to_change: &str) -> String {
 /// How long a sign-in the mail source refused pauses the poll.
 pub const PAUSE_SIGN_IN_SECS: i64 = 30 * 60;
 /// The stable code a mail source returns from [`PollHost::discover`] when it no longer honours the cursor it was
-/// given (the history it names has expired). The pass then drops the cursor and reconciles from the last good pass
-/// ([`PollHost::reconcile`]) instead of failing for ever.
+/// given (the history it names has expired). The pass then reconciles from the last good pass ([`PollHost::reconcile`])
+/// instead of failing for ever; the old cursor is kept until a pass can replace it.
 pub const CURSOR_STALE: &str = "cursor_stale";
 /// The code [`PollHost::reconcile`] returns by default: the host has no way to list mail since a time.
 pub const RECONCILE_UNSUPPORTED: &str = "reconcile_unsupported";
@@ -123,6 +125,7 @@ pub struct PollState {
     pub not_before_ms: i64,
     #[serde(default)]
     pub last_poll_at: i64,
+    /// The last complete mail pass ([`Counts::incomplete`]).
     #[serde(default)]
     pub last_ok_at: i64,
     /// The code the last pass ended on, when it did not end well.
@@ -321,6 +324,8 @@ pub struct Counts {
     pub waiting: usize,
     pub skipped: usize,
     pub new_items: usize,
+    /// Mail may be left unread: held back, a delta that did not advance, a recovery from a baseline or a full listing.
+    pub incomplete: bool,
 }
 
 fn finish<H: PollHost>(host: &H, counts: &mut Counts, outcome: Outcome, pass: &mut Pass) {
@@ -357,16 +362,20 @@ pub fn poll_pass<H: PollHost, S: AssistStore>(
     now: i64,
 ) -> Result<Counts, String> {
     let now_ms = now.saturating_mul(1000);
+    let mut counts = Counts::default();
     let found = match host.discover(
         pass.poll.cursor.as_deref(),
         pass.poll.not_before_ms,
         RECONCILE_MAX,
     ) {
         Ok(found) => found,
-        Err(code) if code == CURSOR_STALE => recover(host, pass, now)?,
+        Err(code) if code == CURSOR_STALE => {
+            let found = recover(host, pass, now)?;
+            counts.incomplete = found.baseline || found.ids.len() >= RECOVER_MAX;
+            found
+        }
         Err(code) => return Err(code),
     };
-    let mut counts = Counts::default();
     if found.baseline {
         pass.poll.cursor = Some(found.cursor.clone());
         pass.poll.not_before_ms = now_ms.saturating_sub(SLACK_MS);
@@ -392,11 +401,24 @@ pub fn poll_pass<H: PollHost, S: AssistStore>(
             Ok(mail) => mail,
             Err(code) if code == "google_sign_in_again" => return Err(code),
             Err(code) => {
-                if give_up(pass, id, &code) {
-                    counts.skipped += 1;
-                } else {
+                if !give_up(pass, id, &code) {
                     held_back = true;
+                    continue;
                 }
+                // The message may still exist: keep a record that `replay` can read again.
+                if code != "google_not_found" {
+                    let admission = store.update(|state| {
+                        state.admit(&NewSignal {
+                            source: Source::Mail,
+                            account: ACCOUNT.to_string(),
+                            message_id: id.clone(),
+                            seen_at: now,
+                            trust: Trust::Outside,
+                        })
+                    })?;
+                    abandon(host, store, &admission.signal_id, "message_unavailable");
+                }
+                counts.skipped += 1;
                 continue;
             }
         };
@@ -421,6 +443,7 @@ pub fn poll_pass<H: PollHost, S: AssistStore>(
         }
         pass.save(host);
     }
+    counts.incomplete |= held_back || !found.advanced;
     // Everything found is now admitted (or given up on), so the cursor may move.
     if !held_back && found.advanced && !found.baseline {
         pass.poll.cursor = Some(found.cursor);
@@ -429,8 +452,8 @@ pub fn poll_pass<H: PollHost, S: AssistStore>(
     Ok(counts)
 }
 
-/// The cursor went stale. Drops it and reads from the last pass that succeeded (less [`SLACK_MS`]), never from before
-/// the time the switch was first on. The reconcile lists at most [`RECONCILE_MAX`] messages. A host that cannot
+/// The cursor went stale. Reads from the last pass that succeeded (less [`SLACK_MS`]), never from before
+/// the time the switch was first on. The reconcile lists at most 500 messages. A host that cannot
 /// reconcile starts over from a baseline, which is logged.
 fn recover<H: PollHost>(host: &H, pass: &mut Pass, now: i64) -> Result<Found, String> {
     let last_good = if pass.poll.last_ok_at > 0 {
@@ -442,10 +465,7 @@ fn recover<H: PollHost>(host: &H, pass: &mut Pass, now: i64) -> Result<Found, St
         pass.poll.not_before_ms
     };
     let from = last_good.max(pass.poll.not_before_ms);
-    pass.poll.cursor = None;
-    pass.poll.recoveries = pass.poll.recoveries.saturating_add(1);
-    pass.poll.last_recovery_at = now;
-    match host.reconcile(from, RECONCILE_MAX) {
+    let found = match host.reconcile(from, RECOVER_MAX) {
         Err(code) if code == RECONCILE_UNSUPPORTED => {
             host.warn(
                 "assist.cursor_recovery_baseline",
@@ -454,7 +474,10 @@ fn recover<H: PollHost>(host: &H, pass: &mut Pass, now: i64) -> Result<Found, St
             host.discover(None, pass.poll.not_before_ms, RECONCILE_MAX)
         }
         other => other,
-    }
+    }?;
+    pass.poll.recoveries = pass.poll.recoveries.saturating_add(1);
+    pass.poll.last_recovery_at = now;
+    Ok(found)
 }
 
 /// Takes up unfinished signals an earlier pass left (a restart, a model that was not reachable).
@@ -615,5 +638,121 @@ pub fn one_pattern(arguments: &[String]) -> Option<&String> {
     match arguments {
         [pattern] if !pattern.starts_with("--") => Some(pattern),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+    use crate::state::MemoryAssistStore;
+
+    /// A mail source with `listed` messages, none of which can be fetched.
+    pub(crate) struct FakeMail {
+        pub stale: bool,
+        pub listed: usize,
+        pub reconcile_error: Option<&'static str>,
+        pub fetch_error: &'static str,
+    }
+
+    impl FakeMail {
+        fn found(&self, max: usize, baseline: bool) -> Found {
+            Found {
+                cursor: "new".to_string(),
+                ids: (0..self.listed.min(max)).map(|n| format!("m{n}")).collect(),
+                baseline,
+                advanced: true,
+            }
+        }
+    }
+
+    impl PollHost for FakeMail {
+        fn discover(&self, cursor: Option<&str>, _: i64, max: usize) -> Result<Found, String> {
+            match cursor {
+                Some(_) if self.stale => Err(CURSOR_STALE.to_string()),
+                _ => Ok(self.found(max, cursor.is_none())),
+            }
+        }
+        fn reconcile(&self, _: i64, max: usize) -> Result<Found, String> {
+            match self.reconcile_error {
+                Some(code) => Err(code.to_string()),
+                None => Ok(self.found(max, false)),
+            }
+        }
+        fn fetch(&self, _: &str) -> Result<InboundMail, String> {
+            Err(self.fetch_error.to_string())
+        }
+        fn events(&self, _: i64, _: i64, _: &[String]) -> Result<Vec<InboundEvent>, String> {
+            Ok(Vec::new())
+        }
+        fn model_switch_on(&self) -> bool {
+            false
+        }
+        fn answer(&self, _: &str, _: &str) -> Result<String, String> {
+            Err("agent_off".to_string())
+        }
+        fn deliver(&self, _: RunReport) -> usize {
+            0
+        }
+        fn warn(&self, _: &str, _: &str) {}
+    }
+
+    pub(crate) fn state() -> PollState {
+        PollState {
+            cursor: Some("old".to_string()),
+            last_ok_at: 1000,
+            ..PollState::default()
+        }
+    }
+
+    pub(crate) fn dir(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("poll-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        dir
+    }
+
+    #[test]
+    fn a_failed_reconcile_keeps_the_cursor() {
+        let host = FakeMail {
+            stale: true,
+            listed: 0,
+            reconcile_error: Some("google_unavailable"),
+            fetch_error: "google_unavailable",
+        };
+        let mut pass = Pass::new(dir("reconcile"), state());
+        assert!(poll_pass(&host, &MemoryAssistStore::default(), &mut pass, 2000).is_err());
+        assert_eq!(pass.poll.cursor.as_deref(), Some("old"));
+    }
+
+    #[test]
+    fn a_message_given_up_on_leaves_a_record() {
+        let host = FakeMail {
+            stale: false,
+            listed: 1,
+            reconcile_error: None,
+            fetch_error: "google_unavailable",
+        };
+        let store = MemoryAssistStore::default();
+        let mut pass = Pass::new(dir("unread"), state());
+        pass.poll
+            .fetch_failures
+            .insert("m0".to_string(), FETCH_FAIL_MAX - 1);
+        assert!(poll_pass(&host, &store, &mut pass, 2000).is_ok());
+        let signals = store.snapshot().map(|s| s.signals).unwrap_or_default();
+        assert!(signals.values().any(|s| s.message_id == "m0"
+            && s.state == SignalState::TriageFailed
+            && s.last_error.as_deref() == Some("message_unavailable")));
+    }
+
+    #[test]
+    fn a_recovery_reads_past_the_newest_25() {
+        let host = FakeMail {
+            stale: true,
+            listed: 30,
+            reconcile_error: None,
+            fetch_error: "google_not_found",
+        };
+        let mut pass = Pass::new(dir("recover-many"), state());
+        let counts = poll_pass(&host, &MemoryAssistStore::default(), &mut pass, 2000);
+        assert!(matches!(counts, Ok(c) if c.skipped == 30));
     }
 }

@@ -5,6 +5,9 @@
 - Additive: feature `sync`, module `synced` (`FactRows`, `InstructionRows`, `CursorRows`): these records as `rightkit-sync` families, same row ids and bodies.
 
 - Additive: `owner_api`, the reads of signals and facts and the edits of the sender lists and owner addresses from a client's JSON params.
+- Fixed: a failed reconcile no longer drops the mail cursor; a message given up after repeated fetch failures (not one the source says is gone) is kept as a `triage_failed` signal; `last_ok_at` moves only on a complete pass; a recovery through `PollHost::reconcile` lists up to 500 messages, not 25.
+- Not fixed: a recovery leaves messages beyond the newest 500 unread, with no record of them. A reconcile made inside a host's own `discover` (as in `rightkit-google-apis`) still lists 25 and counts as a complete pass, and ids it cannot read there are not recorded.
+- Source change: `Counts` has a new field, `incomplete`.
 - Additive: `rule_admin`, proposing, approving, disabling and removing standing instructions, what an approval covers, the holdback check and the log-only and brief-key files (same names and shapes).
 - Written, not compiled.
 
