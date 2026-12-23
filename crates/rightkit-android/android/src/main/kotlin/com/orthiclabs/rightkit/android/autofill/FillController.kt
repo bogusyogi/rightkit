@@ -1,6 +1,7 @@
 package com.orthiclabs.rightkit.android.autofill
 
 import com.orthiclabs.rightkit.android.provider.NativeCall
+import com.orthiclabs.rightkit.android.provider.RevealedLogin
 import com.orthiclabs.rightkit.android.unlock.OperationThreads
 import com.orthiclabs.rightkit.android.unlock.UnlockDevice
 import com.orthiclabs.rightkit.android.unlock.UnlockFailure
@@ -119,9 +120,8 @@ public class FillController<A : Any>(
                 key.fill(0)
             }
             threads.foreground {
-                val username = answer.okText("username")
-                val password = answer.okText("password")
-                if (username == null || password == null) screen.cancel() else screen.fill(username, password)
+                val login = RevealedLogin.of(answer)
+                if (login == null) screen.cancel() else screen.fill(login.username, login.password)
             }
         }
     }
