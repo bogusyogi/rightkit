@@ -8,6 +8,7 @@
   - `authorize_existing_for_read` and `remote_images` refuse a network path that is not granted before the disk is asked.
   - `PathGrants` gains `granted_at_or_above_by_text`, without a default. A host on `rightkit-tauri-shell` 0.8.23 returns `PathBroker::granted_at_or_above_by_text(path)`.
 - Fixed: `run_folder_search` finds its folder itself. It asked the host for a file, and a host on `rightkit-tauri-shell` refuses a folder there, so every search ended in an error.
+- Fixed: a search hit on a mapped drive is spelled with the drive, so it can be opened; a missing folder is `FileNotFound` in every system language.
 - Security: `open_linked_document` with a source document judges a network path by its text, before the disk is asked: the source must be granted and the target must lie below its site root. On Windows, looking at such a path contacts that server.
 - `inline_assets`: capped reads of images, styles and scripts for an inlined page; scripts need their own consent.
 - `remote_images` (feature `remote-images`): fetches a remote image only after consent for that document.

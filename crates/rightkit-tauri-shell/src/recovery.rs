@@ -128,6 +128,7 @@ impl RecoveryStore {
     pub fn save(&self, snapshot: &str, broker: &PathBroker) -> Result<(), ShellError> {
         let parsed = self.validate(snapshot)?;
         for p in self.file_paths(&parsed) {
+            broker.refuse_unopened_network(&p)?;
             let normalized = crate::broker::normalize_existing_file(&p)?;
             if !broker.is_granted_normalized(&normalized)? {
                 return Err(ShellError::BrokerDenied(
@@ -290,6 +291,20 @@ mod tests {
 
         store.clear().unwrap();
         assert_eq!(store.load(&reader).unwrap(), None);
+    }
+
+    #[test]
+    fn a_snapshot_naming_an_unopened_network_document_is_refused_by_text() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = RecoveryStore::new(RecoverySpec::documents(), dir.path());
+        // The file does not exist, so asking the disk first would answer something else.
+        for path in [r"\\server\share\a.md", "//server/share/a.md"] {
+            assert!(matches!(
+                store.save(&snapshot_for(Path::new(path)), &PathBroker::default()),
+                Err(ShellError::BrokerDenied(_))
+            ));
+        }
+        assert!(!store.path().exists());
     }
 
     #[test]

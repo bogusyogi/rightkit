@@ -275,6 +275,16 @@ pub struct PickOptions {
     pub keep_shortcuts: bool,
 }
 
+impl PickOptions {
+    /// Drop a network starting folder that holds nothing opened: the dialog would contact its server.
+    fn without_unopened_directory(mut self, broker: &crate::broker::PathBroker) -> Self {
+        self.directory = self.directory.filter(|dir| {
+            broker.refuse_unopened_network(dir).is_ok() || broker.granted_at_or_above_by_text(dir)
+        });
+        self
+    }
+}
+
 /// The picked path, canonicalised and granted to the path broker; `None` when the person closed the
 /// dialog. The grant is the person's own choice, so the app reads the file without a second prompt.
 #[cfg(feature = "dialog")]
@@ -349,6 +359,7 @@ pub async fn rk_shell_pick_file(
 ) -> Result<Option<String>, ShellError> {
     guard_command(&webview, "rk_shell_pick_file")?;
     let app = webview.app_handle().clone();
+    let options = options.without_unopened_directory(&app.state::<ShellState>().broker);
     tauri::async_runtime::spawn_blocking(move || pick_blocking(&app, &options, false))
         .await
         .map_err(|e| ShellError::Other(format!("file dialog: {e}")))?
@@ -362,6 +373,7 @@ pub async fn rk_shell_pick_folder(
 ) -> Result<Option<String>, ShellError> {
     guard_command(&webview, "rk_shell_pick_folder")?;
     let app = webview.app_handle().clone();
+    let options = options.without_unopened_directory(&app.state::<ShellState>().broker);
     tauri::async_runtime::spawn_blocking(move || pick_blocking(&app, &options, true))
         .await
         .map_err(|e| ShellError::Other(format!("folder dialog: {e}")))?
@@ -1160,6 +1172,22 @@ mod secret_guard_tests {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_picker_starts_in_no_network_folder_that_holds_nothing_opened() {
+        let broker = crate::broker::PathBroker::default();
+        let kept = |dir: &str| {
+            let options = super::PickOptions {
+                directory: Some(dir.into()),
+                ..Default::default()
+            };
+            options.without_unopened_directory(&broker).directory
+        };
+        assert_eq!(kept(r"\\server\share"), None);
+        assert_eq!(kept("//server/share"), None);
+        assert_eq!(kept("/Users/ann").as_deref(), Some("/Users/ann"));
+        assert_eq!(kept(r"C:\Users\ann").as_deref(), Some(r"C:\Users\ann"));
+    }
+
     #[test]
     fn the_exempt_commands_own_url_policy_binds_every_caller() {
         use crate::commands::{external_url_shape_allowed, MAX_EXTERNAL_URL_BYTES};

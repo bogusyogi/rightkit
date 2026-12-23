@@ -102,7 +102,7 @@ fn within(folders: &[String], dir: &str) -> bool {
 
 /// The spelling an entry of `dir` is handed out in: its real path, but on a mapped drive, whose real
 /// path is the share behind it, the drive's own spelling, so that the folder below can be opened.
-fn entry_path(dir: &str, name: &str, real: String) -> String {
+pub(crate) fn entry_path(dir: &str, name: &str, real: String) -> String {
     if read_text(&real).0 && !read_text(dir).0 {
         return Path::new(dir).join(name).to_string_lossy().into_owned();
     }
