@@ -3,6 +3,7 @@
 ## 0.1.2
 
 - `./cors` and `./rate-limit` entry points.
+- `./update-feed`: the thin updater-manifest proxy for older installs. A malformed `Authorization` answers 401, and `platform` is passed to the upstream.
 
 ## 0.1.1
 
