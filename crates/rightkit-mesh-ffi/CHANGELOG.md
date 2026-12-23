@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Delivery to hosts: the host's own static library crate takes this crate from a RightKit tag (README "Linking into a host"); the Swift side is the RightKitSwift product `RightKitMeshLink`. Not compiled here.
 - The phone checks the relay of a scanned QR against the owner-signed token grant and refuses a different one with `invalid_relay` (prana#457). The saved in-flight pairing gains `qr_relay`.
 - A phone applies a removal of any age that expires within 30 days of its clock. Not compiled here.
 - A finished pairing keeps the relay the computer sends in its enrolment (`PairEnrol::relay`), over the one the QR named. Not compiled here.

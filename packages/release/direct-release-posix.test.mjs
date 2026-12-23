@@ -356,7 +356,10 @@ test("renderPosixBootstrap hides GITHUB_TOKEN from argv, passes sh -n, detects t
     });
     assert.equal(script.includes('-H "Authorization:'), false, "GITHUB_TOKEN must not be in curl argv");
     assert.equal(script.includes('--header="Authorization:'), false, "GITHUB_TOKEN must not be in wget argv");
-    assert.equal(script.includes('curl -fsSL -K "$_cfg"'), true);
+    assert.equal(script.includes('curl -fsSL --connect-timeout 10 -K "$_cfg"'), true);
+    // One of GitHub's download addresses did not answer on 23 December 2026 and each file waited 75 s on it: every download gives up on a connect.
+    assert.equal(script.match(/\bcurl -fsSL (?!--connect-timeout 10 )/g), null);
+    assert.equal(script.match(/\bwget -q (?!-T 20 )/g), null);
     assert.equal(script.includes('WGETRC="$_cfg" wget'), true);
     assert.deepEqual(
       validatePosixBootstrap(script, { product: "legion", allowLocalReleaseRoot: true, acceptedPosixSignerIds: [TEST_POSIX_SIGNER.id] }),

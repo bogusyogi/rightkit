@@ -18,10 +18,10 @@
     "@rightkit/onboarding": "0.6.17",
     "@rightkit/outdated": "0.3.1",
     "@rightkit/platform-ui": "0.4.7",
-    "@rightkit/react-shell": "0.9.3",
+    "@rightkit/react-shell": "0.9.4",
     "@rightkit/release": "0.6.52",
     "@rightkit/tauri-shell": "0.1.5",
     "@rightkit/theme": "0.3.6",
-    "@rightkit/tauri": "0.4.8"
+    "@rightkit/tauri": "0.4.9"
   }
 }

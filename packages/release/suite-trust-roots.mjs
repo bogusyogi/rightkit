@@ -1,5 +1,5 @@
-import fs from "node:fs";
 import path from "node:path";
+import { readBytes } from "./run-files.mjs";
 import { RIGHT_SUITE_LICENSE_PUBLIC_KEY_HEX, RIGHT_SUITE_UPDATER_PUBLIC_KEYS } from "./suite-api.generated.mjs";
 
 const literal = (text) => text.replace(/[\\^$.*+?()[\]{}|/]/g, "\\$&");
@@ -22,9 +22,8 @@ const OWNER_FILES = new Set([
 ]);
 
 function textOf(root, file) {
-  let bytes;
-  try { bytes = fs.readFileSync(path.join(root, file)); } catch { return null; }
-  return bytes.includes(0) ? null : bytes.toString("utf8");
+  const bytes = readBytes(root, file);
+  return bytes === null || bytes.includes(0) ? null : bytes.toString("utf8");
 }
 
 function matchLines(text, pattern) {

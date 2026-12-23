@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-vault-mcp"
-version = "0.1.1"
+version = "0.2.0"
 edition = "2021"
 rust-version = "1.98.0"
 description = "The RightPass agent surface: a typed-tools-only MCP server (stdio) and a thin Rust SDK for agents. An agent can use a credential and never read it: the engine runs the connector, so no credential ever reaches this crate; no vault search, no generic HTTP, no process tool, no approval tool, results are redacted connector output, receipts and status only."
@@ -18,7 +18,7 @@ broker = ["dep:rightkit-vault-workload"]
 
 # Staged outside the RightKit workspace. Path dependencies are absolute until the crate moves into `crates/`.
 [dependencies]
-rightkit-mcp = { version = "0.10.1", path = "../rightkit-mcp", default-features = false }
+rightkit-mcp = { version = "0.11.0", path = "../rightkit-mcp", default-features = false }
 rightkit-daemon = { version = "0.9.5", path = "../rightkit-daemon" }
 rightkit-vault-workload = { version = "0.1.1", path = "../rightkit-vault-workload", features = ["broker"], optional = true }
 serde = { version = "1", features = ["derive"] }

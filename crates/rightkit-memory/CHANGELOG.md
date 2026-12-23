@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.0 (unpublished)
+
+- **Breaking:** requires `rightkit-memory-store` 0.3; it is re-exported whole. Opening a store upgrades it to schema 2; see that crate.
+
 ## 0.3.1
 
 - Requires `rightkit-memory-store` 0.2.1, so the re-exported `memory::store` module (`pub use rightkit_memory_store::*`) always carries the new `neutral` export and import. No source change in this crate since 0.3.0.

@@ -6576,7 +6576,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-mcp"
-version = "0.10.4"
+version = "0.11.0"
 dependencies = [
  "getrandom 0.4.3",
  "rightkit-fs",

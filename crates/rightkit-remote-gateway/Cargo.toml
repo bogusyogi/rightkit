@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-remote-gateway"
-version = "0.1.12"
+version = "0.2.0"
 edition = "2024"
 rust-version = "1.98.0"
 description = "Remote tools for agents on this computer: files, documents, terminals, processes, screen, app launch, media, clipboard, chat read and start, saved logins and payments; folder confinement, per-chat unlock, local approvals, owner settings and the activity trail."
@@ -43,7 +43,7 @@ rightkit-google-apis = { version = "0.3.0", path = "../rightkit-google-apis" }
 rightkit-google-identity = { version = "0.4.0", path = "../rightkit-google-identity" }
 rightkit-time = { version = "0.1.5", path = "../rightkit-time" }
 rightkit-wait = { version = "0.1.0", path = "../rightkit-wait" }
-rightkit-mcp = { version = "0.10.3", default-features = false, path = "../rightkit-mcp", optional = true }
+rightkit-mcp = { version = "0.11.0", default-features = false, path = "../rightkit-mcp", optional = true }
 rightkit-agent-tools = { version = "0.4.10", default-features = false, path = "../rightkit-agent-tools", optional = true }
 
 [target.'cfg(unix)'.dependencies]

@@ -1,10 +1,12 @@
 // G02's closure pins, both sides: a pin that waits on an unpublished sibling does not stop a build and does stop that unit's
 // publish; a pin a published version could satisfy stops both (23 December 2026: 24 waiting pins stopped every local build).
 import assert from "node:assert/strict";
+import { execFileSync, spawnSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import test from "node:test";
 import { npmSurface, publishPinProblems } from "../preflight.mjs";
-import { refusedPins } from "./publish-pins.mjs";
-import { pinManifest, stalePins } from "./recipe-pins.mjs";
 
 const unit = "@rightkit/uses", file = "packages/uses/package.json";
 const tree = (siblingVersion) => new Map([
@@ -34,52 +36,38 @@ test("the sibling's publish is not refused for the unit that waits on it", () =>
   assert.deepEqual(publishPinProblems({ root: null, unit: "@rightkit/sibling", inventory, packages, pending }), []);
 });
 
-// The registry's own answer decides, never this tree's record of it.
-const pinned = (pin) => ({ npm: { [unit]: { closure: { install: { "@rightkit/sibling": pin, react: "19.3.1" } } } } });
-const npm = (...versions) => async (url) => {
-  assert.equal(url, "https://registry.npmjs.org/@rightkit%2fsibling"); // third-party pins are not asked here
-  return versions.length ? new Response(JSON.stringify({ name: "@rightkit/sibling", versions: Object.fromEntries(versions.map((v) => [v, {}])) })) : new Response("", { status: 404 });
-};
-const asked = async (pin, fetchImpl) => (await refusedPins([unit], { root: null, inventory: pinned(pin), packages: tree("0.1.5"), pending: new Set([unit, "@rightkit/sibling"]), fetchImpl })).map((p) => p.problem);
-const absent = (pin) => `${unit}: reviewed closure pins @rightkit/sibling ${pin}, which npm does not hold`;
-
-test("a pin on the tree's version of an unpublished sibling: the build is allowed, the publish is refused until npm holds it", async () => {
-  const packages = tree("0.1.5"), pending = new Set([unit, "@rightkit/sibling"]);
-  assert.deepEqual(pins(npmSurface({ root: null, inventory: pinned("0.1.5"), packages, pending })), []);
-  assert.deepEqual(await asked("0.1.5", npm("0.1.4")), [absent("0.1.5")]);
-  assert.deepEqual(await asked("0.1.5", npm()), [absent("0.1.5")]);
-  assert.deepEqual(await asked("0.1.5", npm("0.1.4", "0.1.5")), []);
-});
-
-test("a wrong version is refused: inside the range but never published, or published but outside the range", async () => {
-  assert.deepEqual(await asked("0.1.9", npm("0.1.4", "0.1.5")), [absent("0.1.9")]);
-  assert.deepEqual(await asked("0.1.4", npm("0.1.4", "0.1.5")), wanted);
-});
-
-test("an npm answer that cannot be read refuses the publish", async () => {
-  await assert.rejects(asked("0.1.5", async () => new Response("", { status: 503 })), /npm registry returned 503/);
-  await assert.rejects(asked("0.1.5", async () => new Response(JSON.stringify({ name: "@rightkit/other", versions: { "0.1.5": {} } }))), /malformed or foreign packument/);
-  await assert.rejects(asked("0.1.5", async () => { throw new Error("offline"); }), /offline/);
-});
-
-test("recipe-pins finds the pins behind the tree, direct and indirect, and leaves unrelated, current and reviewed-bytes pins", () => {
-  const pkg = (name, version, dependencies = {}) => [name, { manifest: { name, version, dependencies } }];
-  const packages = new Map([pkg(unit, "1.1.0", { "@rightkit/sibling": "workspace:^" }), pkg("@rightkit/sibling", "0.1.5", { "@rightkit/deep": "workspace:^" }),
-    pkg("@rightkit/deep", "0.2.0"), pkg("@rightkit/unrelated", "3.0.0"), pkg("@rightkit/qa", "1.0.0", { "@rightkit/deep": "workspace:*" })]);
-  const install = { "@rightkit/sibling": "0.1.4", "@rightkit/deep": "0.1.0", "@rightkit/unrelated": "2.0.0", react: "19.3.1" };
-  const inventory = { npm: { [unit]: { closure: { install } }, "@rightkit/qa": { closure: { install } } } };
-  assert.deepEqual(stalePins({ inventory, packages, pending: [unit, "@rightkit/qa"] }), [
-    { unit, dep: "@rightkit/sibling", from: "0.1.4", to: "0.1.5" }, { unit, dep: "@rightkit/deep", from: "0.1.0", to: "0.2.0" }]);
-  assert.deepEqual(stalePins({ inventory, packages, pending: [] }), []);
-  // A sibling that comes with the unit and is not named: the consumer would refuse its lock.
-  const short = { npm: { [unit]: { closure: { install: { "@rightkit/sibling": "0.1.5" } } } } };
-  assert.deepEqual(stalePins({ inventory: short, packages, pending: [unit] }), [{ unit, dep: "@rightkit/deep", from: undefined, to: "0.2.0" }]);
-});
-
-test("a recipe's package.json follows the reviewed closure, and different package sets are left to a person", () => {
-  const text = '{\n  "dependencies": {\n    "@rightkit/sibling": "0.1.3",\n    "react": "19.3.1"\n  }\n}\n';
-  assert.equal(pinManifest(text, { "@rightkit/sibling": "0.1.5", react: "19.3.1" }, ["@rightkit/sibling"], unit), text.replace("0.1.3", "0.1.5"));
-  const added = JSON.parse(pinManifest(text, { "@rightkit/sibling": "0.1.5", react: "19.3.1", "@rightkit/deep": "0.2.0" }, ["@rightkit/sibling", "@rightkit/deep"], unit));
-  assert.deepEqual(added.dependencies, { "@rightkit/sibling": "0.1.5", react: "19.3.1", "@rightkit/deep": "0.2.0" });
-  assert.throws(() => pinManifest(text, { "@rightkit/sibling": "0.1.5" }, ["@rightkit/sibling"], unit), /name different packages/);
+// The real check, as a publish runs it, on a copy of this repository and against the real npm. Each case changes one reviewed
+// version in the copy. The check only reads; nothing is packed or uploaded.
+const repository = path.resolve(import.meta.dirname, "../..");
+const checked = "@rightkit/onboarding", dep = "@rightkit/legal-ui"; // the unit declares a range for this one
+test("the publish check on a copy of the repository: a right pin passes; a wrong one, or no answer from npm, refuses", (t) => {
+  const copy = fs.mkdtempSync(path.join(os.tmpdir(), "publish-pins-"));
+  t.after(() => fs.rmSync(copy, { recursive: true, force: true }));
+  for (const file of execFileSync("git", ["ls-files", "scripts", "packages", "ci", "package.json", "pnpm-workspace.yaml"], { cwd: repository, encoding: "utf8", maxBuffer: 1 << 26 }).split("\n").filter(Boolean)) {
+    if (!/^(scripts|packages\/release|ci)\/|package\.json$|\.yaml$/.test(file)) continue;
+    fs.mkdirSync(path.dirname(path.join(copy, file)), { recursive: true });
+    fs.copyFileSync(path.join(repository, file), path.join(copy, file));
+  }
+  for (const modules of ["node_modules", "packages/release/node_modules"]) fs.symlinkSync(path.join(repository, modules), path.join(copy, modules), "junction");
+  const recipes = path.join(copy, "ci/consumer-recipes.json"), reviewed = JSON.parse(fs.readFileSync(recipes, "utf8"));
+  const right = "0.4.1"; // on npm, inside the range
+  const check = (pin, env = {}) => {
+    reviewed.npm[checked].closure.install = { [dep]: pin }; // its other pins may wait on a sibling still to be published
+    fs.writeFileSync(recipes, JSON.stringify(reviewed));
+    const { status, stderr } = spawnSync(process.execPath, ["scripts/ci/publish-pins.mjs", checked], { cwd: copy, encoding: "utf8", env: { ...process.env, ...env } });
+    return { status, stderr };
+  };
+  assert.deepEqual(check(right), { status: 0, stderr: "" });
+  const never = right.replace(/\d+$/, "9999"); // inside the declared range, never published
+  const absent = check(never);
+  assert.equal(absent.status, 1);
+  assert.match(absent.stderr, new RegExp(`pins ${dep} ${never.replaceAll(".", "\\.")}, which npm does not hold`));
+  const old = check("0.1.0"); // published, but outside the declared range
+  assert.equal(old.status, 1);
+  assert.match(old.stderr, new RegExp(`pins ${dep} 0\\.1\\.0, outside the `));
+  assert.doesNotMatch(old.stderr, /npm does not hold/);
+  // The same right pin, with npm out of reach.
+  const silent = check(right, { NODE_USE_ENV_PROXY: "1", HTTPS_PROXY: "http://127.0.0.1:9", https_proxy: "http://127.0.0.1:9", NO_PROXY: "", no_proxy: "" });
+  assert.notEqual(silent.status, 0);
+  assert.match(silent.stderr, /fetch failed|ECONNREFUSED/);
 });

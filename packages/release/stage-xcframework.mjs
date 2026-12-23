@@ -35,7 +35,7 @@ export function parseStageXcframeworkArgs(argv) {
     if (!opts.sources.length) fail("--check needs --source");
     return opts;
   }
-  for (const key of ["crate", "headers", "out"]) if (!opts[key]) fail(`--${key} is required`);
+  for (const key of ["crate", "out"])if (!opts[key]) fail(`--${key} is required`);
   if (!opts.targets.length) fail("--targets is required (for example aarch64-apple-ios,aarch64-apple-ios-sim)");
   const bad = opts.targets.filter((target) => !XCFRAMEWORK_TARGETS.includes(target));
   if (bad.length) fail(`unsupported target(s) ${bad.join(", ")} (allowed: ${XCFRAMEWORK_TARGETS.join(", ")})`);
@@ -107,11 +107,11 @@ export function stageXcframework(opts, { run = defaultRun, xcodebuild = spawnSyn
   if (platform !== "darwin") fail("stage-xcframework runs on macOS (xcodebuild assembles the xcframework)");
   const crate = path.resolve(cwd, opts.crate);
   const manifest = path.join(crate, "Cargo.toml");
-  const headers = path.resolve(cwd, opts.headers);
+  const headers = opts.headers ? path.resolve(cwd, opts.headers) : null;
   const out = path.resolve(cwd, opts.out);
   if (!existsSync(manifest)) fail(`no Cargo.toml in the crate directory ${crate}`);
-  if (!existsSync(headers) || !lstatSync(headers).isDirectory()) fail(`headers directory not found: ${headers}`);
-  if (!readdirSync(headers).length) fail(`headers directory ${headers} is empty`);
+  if (headers && (!existsSync(headers) || !lstatSync(headers).isDirectory())) fail(`headers directory not found: ${headers}`);
+  if (headers && !readdirSync(headers).length) fail(`headers directory ${headers} is empty`);
   const inside = (file) => { const relative = path.relative(path.resolve(cwd), file); return relative !== "" && !relative.startsWith("..") && !path.isAbsolute(relative); };
   if (!inside(out)) fail(`--out ${out} must be inside the working directory`);
   const sourceSha256 = opts.sources?.length ? digestSources(cwd, opts.sources) : undefined;
@@ -133,11 +133,11 @@ export function stageXcframework(opts, { run = defaultRun, xcodebuild = spawnSyn
   }
   rmSync(out, { recursive: true, force: true });
   mkdirSync(path.dirname(out), { recursive: true });
-  const created = xcodebuild("xcodebuild", ["-create-xcframework", ...libraries.flatMap((item) => ["-library", item.source, "-headers", headers]), "-output", out], { encoding: "utf8", windowsHide: true, shell: false });
+  const created = xcodebuild("xcodebuild", ["-create-xcframework", ...libraries.flatMap((item) => ["-library", item.source, ...(headers ? ["-headers", headers] : [])]), "-output", out], { encoding: "utf8", windowsHide: true, shell: false });
   if (created?.error || created?.status !== 0) { rmSync(out, { recursive: true, force: true }); fail(`xcodebuild -create-xcframework failed (${created?.error?.message ?? `exit ${created?.status}`}): ${String(created?.stderr ?? created?.stdout ?? "").trim()}`); }
   const plist = path.join(out, "Info.plist");
   if (!existsSync(plist)) { rmSync(out, { recursive: true, force: true }); fail(`xcodebuild reported success but ${plist} does not exist`); }
-  const receipt = { schema: 1, crate: path.relative(cwd, crate).split(path.sep).join("/") || ".", targets: libraries.map(({ target, sha256 }) => ({ target, sha256 })), headersSha256: digestTree(headers), xcframeworkInfoPlistSha256: sha256File(plist), profile: "release", ...(sourceSha256 ? { sourceSha256 } : {}) };
+  const receipt = { schema: 1, crate: path.relative(cwd, crate).split(path.sep).join("/") || ".", targets: libraries.map(({ target, sha256 }) => ({ target, sha256 })), ...(headers ? { headersSha256: digestTree(headers) } : {}),xcframeworkInfoPlistSha256: sha256File(plist), profile: "release", ...(sourceSha256 ? { sourceSha256 } : {}) };
   writeFileSync(`${out}.receipt.json`, `${JSON.stringify(receipt, null, 2)}\n`);
   log(`stage-xcframework: wrote ${out} (${libraries.length} slice(s)) and ${path.basename(out)}.receipt.json`);
   return { out, receipt };

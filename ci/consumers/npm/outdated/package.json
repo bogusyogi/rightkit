@@ -6,7 +6,7 @@
   "packageManager": "pnpm@12.29.0",
   "scripts": { "consumer": "node consumer.mjs" },
   "dependencies": {
-    "@rightkit/ci": "0.3.0",
+    "@rightkit/ci": "0.5.5",
     "smol-toml": "1.9.1"
   }
 }

@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { readBytes as keptBytes } from "./run-files.mjs";
 
 const SKIPPED_TREE = /(^|\/)(node_modules|vendor|target|tests\/fixtures)\//;
 const PLATFORMS = ["macos", "windows", "linux", "ios", "android"];
@@ -11,7 +12,7 @@ const BRIDGE_FILE = fileURLToPath(new URL("./shell-contract-bridge.json", import
 const TAURI_SHELL_INDEX = fileURLToPath(new URL("../tauri-shell/src/index.ts", import.meta.url));
 const POLICY_FILE = fileURLToPath(new URL("./devtools-policy.json", import.meta.url));
 
-const readText = (root, rel) => { try { return fs.readFileSync(path.join(root, rel), "utf8").replace(/^\uFEFF/, ""); } catch { return null; } };
+const readText = (root, rel) => keptBytes(root, rel)?.toString("utf8").replace(/^\uFEFF/, "") ?? null;
 const parseJson = (text) => { try { return { json: JSON.parse(text) }; } catch (error) { return { error: String(error?.message ?? error) }; } };
 const isObject = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
 const blank = (s) => s.replace(/[^\n]/g, " ");

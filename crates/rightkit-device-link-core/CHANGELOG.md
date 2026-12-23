@@ -1,7 +1,8 @@
 # Changelog
 
-## 0.1.6
+## 0.2.0 (unpublished)
 
+- **Breaking:** `DeviceLink::complete_pairing_with_grant` refuses a grant whose relay differs from the relay it is given, including a grant without one; 0.1.4 accepted it. `PairEnrol` gains the public field `relay`.
 - `pair_hooks::{PairHooks, PairHost}`: what a host does at each step of a pairing it offers (record the joiner, admit it, refuse an unsigned guest, confirm or revoke at the end), from the app.
 - `pair_session::{PairingSlot, OfferPlan, open_offer}`, `join_request::{status_answer, pending_answer, publishable}`, `join_token::redeem_relay`, `relay_repair`, `revoke::revoke_and_tell`, `link_inbound::outgoing_request` and `linux_install::guest_offer`, from the app. Not compiled.
 - `link_inbound` (a paired device's signed task request, through `RequestHost`), `relay_admit_host` (applying a minter's admission call and writing the admit list), `guest_duty` (guest rows, who to cut off, a device by name or id), `pair_session` (the offered pairing's view and the owner's decision, the join slot) and `circle_outbox::{build, revocations}`, taken over from the app. Written, not compiled.- `circle_inbound`: what a device does with a paired device's member list, introduction, removal, check key and revoke notice, through `CircleInboundHost`. `circle_place`: `PlaceCall` (the parameters of a placement call) and `place_answer`. Written, not compiled.
