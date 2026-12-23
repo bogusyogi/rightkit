@@ -203,6 +203,10 @@
     "./components/workbench/structuredAnswers": {
       "types": "./dist/components/workbench/structuredAnswers.d.ts",
       "import": "./dist/components/workbench/structuredAnswers.js"
+    },
+    "./components/workbench/turnDerivations": {
+      "types": "./dist/components/workbench/turnDerivations.d.ts",
+      "import": "./dist/components/workbench/turnDerivations.js"
     }
   },
   "files": [
