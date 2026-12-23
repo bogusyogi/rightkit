@@ -2,6 +2,7 @@
 
 ## 0.2.6
 
+- `SealedKeyStore`: pair keys in one sealed private file, from Prana. The host passes the path, key domain and record id. Not compiled.
 - New binary `rightkit-mesh-admission`: the circle-only relay admission callback (`POST /admit`, allowlist and grant file, loopback only), taken over from the app that ran it. `rightkit-mesh-relay-admission` is unchanged. Written, not compiled.
 
 ## 0.2.5
