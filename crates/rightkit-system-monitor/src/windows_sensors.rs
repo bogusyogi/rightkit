@@ -51,6 +51,7 @@ pub struct Host {
 #[derive(Default)]
 struct Latch(bool);
 
+#[derive(PartialEq, Eq)]
 enum Transition {
     Failed,
     Recovered,

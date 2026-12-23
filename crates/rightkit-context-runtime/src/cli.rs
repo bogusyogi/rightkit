@@ -3139,7 +3139,9 @@ fn run_native_adapt_mine_stream(
         };
         let native_rows: Vec<(u64, serde_json::Value)> =
             rows.into_iter().map(|row| (row.seq, row.payload)).collect();
-        let normalized = rightkit_agent_transcript::parse_absorbed_rows(
+        let host = stream::stream_host(&native_rows);
+        let normalized = rightkit_agent_transcript::parse_absorbed_rows_for_host(
+            &host,
             &session_id,
             &tip.prefix_digest,
             &native_rows,
@@ -3153,9 +3155,7 @@ fn run_native_adapt_mine_stream(
         }
         taste_review_sources.push(TasteReviewSourceV1 {
             path: PathBuf::new(),
-            host: Some(
-                rightkit_context_protocol::session_transcript::SESSION_TRANSCRIPT_HOST.to_string(),
-            ),
+            host: Some(host),
             prefix_digest: tip.prefix_digest.clone(),
             stream_id: Some(session_id.clone()),
             tip_seq: Some(tip.last_seq),
@@ -3319,7 +3319,12 @@ pub(crate) fn execute_adapt_command(
                         .map_err(|error| format!("re-read Taste stream {stream_id}: {error}"))?;
                     let native_rows: Vec<(u64, serde_json::Value)> =
                         rows.into_iter().map(|row| (row.seq, row.payload)).collect();
-                    let normalized = rightkit_agent_transcript::parse_absorbed_rows(
+                    // A source recorded before hosts were recorded for streams is CodeRight's.
+                    let host = source.host.as_deref().unwrap_or(
+                        rightkit_context_protocol::session_transcript::SESSION_TRANSCRIPT_HOST,
+                    );
+                    let normalized = rightkit_agent_transcript::parse_absorbed_rows_for_host(
+                        host,
                         stream_id,
                         &tip.prefix_digest,
                         &native_rows,

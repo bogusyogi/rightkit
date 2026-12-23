@@ -121,10 +121,10 @@ pub fn open_new_note(dir: &Path, text: &str) -> bool {
 
 /// Restores a note from the trash and opens it in its own program.
 pub fn open_restored_note(dir: &Path, path: &Path) {
-    if launcher_notes::restore(dir, path) {
-        if let Some(note) = launcher_notes::list(dir, false, "").into_iter().next() {
-            apps::open(&note.path.to_string_lossy());
-        }
+    if launcher_notes::restore(dir, path)
+        && let Some(note) = launcher_notes::list(dir, false, "").into_iter().next()
+    {
+        apps::open(&note.path.to_string_lossy());
     }
 }
 
@@ -510,14 +510,16 @@ impl<H: ListHost> Panel<H> {
                         (found, false)
                     }
                 };
-                if !folders.is_empty() && found.len() < FILES_MAX && !stale() {
-                    if let Some(matched) = engine_search(method, &text, FILES_MAX, &folders) {
-                        for hit in matched {
-                            if found.len() < FILES_MAX
-                                && !found.iter().any(|held| held.path == hit.path)
-                            {
-                                found.push(hit);
-                            }
+                if !folders.is_empty()
+                    && found.len() < FILES_MAX
+                    && !stale()
+                    && let Some(matched) = engine_search(method, &text, FILES_MAX, &folders)
+                {
+                    for hit in matched {
+                        if found.len() < FILES_MAX
+                            && !found.iter().any(|held| held.path == hit.path)
+                        {
+                            found.push(hit);
                         }
                     }
                 }
@@ -592,10 +594,10 @@ impl<H: ListHost> Panel<H> {
                 put(&mail.answer, (run, question, answer));
                 handle.post(WM_AI_ANSWER);
             });
-        if spawned.is_err() {
-            if let Some(output) = self.output.as_mut() {
-                output.ask = Some(AskView::error(words.ask_not_started, words.ask_retry));
-            }
+        if spawned.is_err()
+            && let Some(output) = self.output.as_mut()
+        {
+            output.ask = Some(AskView::error(words.ask_not_started, words.ask_retry));
         }
         self.draw();
     }
@@ -649,10 +651,10 @@ impl<H: ListHost> Panel<H> {
                 put(&mail.definition, (run, found));
                 handle.post(WM_DEFINE);
             });
-        if spawned.is_err() {
-            if let Some(output) = self.output.as_mut() {
-                output.lines = vec![words.lookup_not_started.to_string()];
-            }
+        if spawned.is_err()
+            && let Some(output) = self.output.as_mut()
+        {
+            output.lines = vec![words.lookup_not_started.to_string()];
         }
         self.draw();
     }

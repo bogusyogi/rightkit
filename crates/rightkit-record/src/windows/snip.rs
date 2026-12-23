@@ -5,7 +5,7 @@
 
 use super::{snapshot, still};
 use crate::region::{scale_into, RectI};
-use ::windows::core::{w, Error, PCWSTR};
+use ::windows::core::{Error, PCWSTR};
 use ::windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, POINT, WPARAM};
 use ::windows::Win32::Graphics::Dwm::DwmFlush;
 use ::windows::Win32::Graphics::Gdi::ValidateRect;
@@ -47,6 +47,9 @@ pub struct Windows {
     pub owner_title: &'static str,
     pub thread_name: &'static str,
 }
+
+// SAFETY: the class names point at constant strings that are only ever read.
+unsafe impl Sync for Windows {}
 
 /// The premultiplied `0xAARRGGBB` washes of the picker.
 #[derive(Clone, Copy, Debug)]
