@@ -160,7 +160,7 @@ features = "host"
 [workspace.rightkit-agent-tools]
 # The demo set builds the same right-ctl program as the default set: its test runs here, then the default program is put back.
 extra_build = [
-  "cargo test -p rightkit-agent-tools --locked --release --features demo --test demo_cli",
+  "cargo test -p rightkit-agent-tools --locked --release --features demo --lib --test demo_cli",
   "cargo build -p rightkit-agent-tools --locked --release",
 ]
 
@@ -210,7 +210,7 @@ features = "agent_hooks-host-env"
 features = "commands"
 
 [workspace.rightkit-job-queue]
-features = "serve"
+features = "serve,store,supervisor,contract,doctor,ffi,service,crash"
 
 [workspace.rightkit-llm]
 features = "agent_providers"
@@ -244,7 +244,7 @@ features = "project-budgets"
 features = "cli-run,tool-broker"
 
 [workspace.rightkit-tauri-shell]
-features = "background-update,companion,crash,daemon-host,host-services,image-pixels,logs,quick-fill,resident-attach,update"
+features = "app-lock,background-update,companion,crash,daemon-host,host-services,image-pixels,license,logs,overlay,pdf-host,qa-probes,quick-fill,resident-attach,update,update-license"
 
 # Its two desktop tests are ignored by default; this keeps them compiling and leaves the program to run by hand.
 [workspace.rightkit-overlay-win]
@@ -849,3 +849,16 @@ package = [
   { systems = ["windows"], cmd = "pnpm pack --out \"%GATE_TARGET_DIR%\\rightkit-release.tgz\" && pnpm --dir ../ci pack --out \"%GATE_TARGET_DIR%\\rightkit-ci.tgz\"", outputs = ["rightkit-release.tgz", "rightkit-ci.tgz"] },
   { systems = ["macos", "linux"], cmd = "pnpm pack --out \"$GATE_TARGET_DIR/rightkit-release.tgz\" && pnpm --dir ../ci pack --out \"$GATE_TARGET_DIR/rightkit-ci.tgz\"", outputs = ["rightkit-release.tgz", "rightkit-ci.tgz"] },
 ]
+
+# Their tests sit in source files behind these features.
+[workspace.rightkit-autoedit]
+features = "engine-commands"
+
+[workspace.rightkit-compose]
+features = "native,still-finish"
+
+[workspace.rightkit-search]
+features = "filename-index"
+
+[workspace.rightkit-typeset]
+features = "latex,embedded-fonts"
