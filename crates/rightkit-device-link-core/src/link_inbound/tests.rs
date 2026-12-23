@@ -178,7 +178,7 @@ fn a_replay_is_answered_once_and_a_revoke_still_applies() {
         Err(RequestError::Link(LinkError::Replay))
     ));
 
-    f.link.revoke_local(&f.peer.device_id(), NOW).unwrap();
+    f.link.revoke_local(f.peer.device_id(), NOW).unwrap();
     assert!(matches!(
         f.deliver(&request),
         Err(RequestError::Link(LinkError::Revoked))

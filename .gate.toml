@@ -285,7 +285,11 @@ package = [
 dir = "packages/agent-ui-approvals"
 kind = "node"
 extra_reads = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"]
-setup = [{ cmd = "pnpm install --frozen-lockfile --ignore-scripts --offline", reads = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"] }]
+setup = [
+  { cmd = "pnpm install --frozen-lockfile --ignore-scripts --offline", reads = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"] },
+  # Its workspace dependencies only, in pnpm's order; their dist is ignored by git.
+  { cmd = "pnpm --filter \"@rightkit/agent-ui-approvals^...\" run build", reads = ["packages"] },
+]
 build = ["pnpm run build"]
 tests = ["pnpm run typecheck", "pnpm run test"]
 package = [
@@ -606,11 +610,7 @@ package = [
 dir = "packages/outdated"
 kind = "node"
 extra_reads = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"]
-setup = [
-  { cmd = "pnpm install --frozen-lockfile --ignore-scripts --offline", reads = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"] },
-  # Its workspace dependencies only, in pnpm's order; their dist is ignored by git.
-  { cmd = "pnpm --filter \"@rightkit/outdated^...\" run build", reads = ["packages"] },
-]
+setup = [{ cmd = "pnpm install --frozen-lockfile --ignore-scripts --offline", reads = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"] }]
 build = ["pnpm run build"]
 tests = ["pnpm run typecheck"]
 package = [
@@ -654,7 +654,11 @@ package = [
 dir = "packages/tauri"
 kind = "node"
 extra_reads = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"]
-setup = [{ cmd = "pnpm install --frozen-lockfile --ignore-scripts --offline", reads = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"] }]
+setup = [
+  { cmd = "pnpm install --frozen-lockfile --ignore-scripts --offline", reads = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"] },
+  # Its workspace dependencies only, in pnpm's order; their dist is ignored by git.
+  { cmd = "pnpm --filter \"@rightkit/tauri^...\" run build", reads = ["packages"] },
+]
 build = ["pnpm run build"]
 tests = ["pnpm run typecheck", "pnpm run test"]
 package = [
@@ -682,7 +686,11 @@ package = [
 dir = "packages/onboarding"
 kind = "node"
 extra_reads = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"]
-setup = [{ cmd = "pnpm install --frozen-lockfile --ignore-scripts --offline", reads = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"] }]
+setup = [
+  { cmd = "pnpm install --frozen-lockfile --ignore-scripts --offline", reads = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"] },
+  # Its workspace dependencies only, in pnpm's order; their dist is ignored by git.
+  { cmd = "pnpm --filter \"@rightkit/onboarding^...\" run build", reads = ["packages"] },
+]
 build = ["pnpm run build"]
 tests = ["pnpm run typecheck", "pnpm run test"]
 package = [
@@ -694,7 +702,11 @@ package = [
 dir = "packages/settings-ui"
 kind = "node"
 extra_reads = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"]
-setup = [{ cmd = "pnpm install --frozen-lockfile --ignore-scripts --offline", reads = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"] }]
+setup = [
+  { cmd = "pnpm install --frozen-lockfile --ignore-scripts --offline", reads = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"] },
+  # Its workspace dependencies only, in pnpm's order; their dist is ignored by git.
+  { cmd = "pnpm --filter \"@rightkit/settings-ui^...\" run build", reads = ["packages"] },
+]
 build = ["pnpm run build"]
 tests = ["pnpm run typecheck", "pnpm run test"]
 package = [
@@ -738,7 +750,11 @@ package = [
 dir = "packages/workspace-ui"
 kind = "node"
 extra_reads = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"]
-setup = [{ cmd = "pnpm install --frozen-lockfile --ignore-scripts --offline", reads = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"] }]
+setup = [
+  { cmd = "pnpm install --frozen-lockfile --ignore-scripts --offline", reads = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"] },
+  # Its workspace dependencies only, in pnpm's order; their dist is ignored by git.
+  { cmd = "pnpm --filter \"@rightkit/workspace-ui^...\" run build", reads = ["packages"] },
+]
 build = ["pnpm run build"]
 tests = ["pnpm run typecheck"]
 package = [
