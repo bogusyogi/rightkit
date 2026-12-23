@@ -212,7 +212,8 @@ let package = Package(
         // Swift 5 mode: the monitors hand transcript readers and store caches to their own read queues.
         .target(name: "RightKitAgentSessions", dependencies: ["RightKitSystem", "RightKitWatch", "RightKitDB"], swiftSettings: [.swiftLanguageMode(.v5)]),
         .testTarget(name: "RightKitAgentSessionsTests", dependencies: ["RightKitAgentSessions"], swiftSettings: [.swiftLanguageMode(.v5)]),
-        .target(name: "RightKitLauncher"),
+        .target(name: "RightKitLauncher", dependencies: ["RightKitAccessibility", "RightKitSystem"]),
+        .testTarget(name: "RightKitLauncherTests", dependencies: ["RightKitLauncher", "RightKitSystem"]),
         .target(name: "RightKitHubQA", dependencies: ["RightKitHub"]),
         .testTarget(name: "RightKitEngineClientTests", dependencies: ["RightKitEngineClient"]),
         .testTarget(name: "RightKitHubTests", dependencies: ["RightKitHub", "RightKitHubQA"]),
@@ -220,6 +221,7 @@ let package = Package(
         .executableTarget(name: "rightkit-cloudkit-helper", dependencies: ["RightKitCloudSync"]),
         // Bonjour discovery and certificate-pinned TLS for peer-to-peer send (rightkit#762).
         .target(name: "RightKitSend"),
+        .testTarget(name: "RightKitSendTests", dependencies: ["RightKitSend"]),
         // Durable FIFO job queue on one atomically written file (rightkit#762).
         .target(name: "RightKitJobQueue"),
         // Line-JSON framing and request/response envelope for the CLI helper protocol (rightkit#762).

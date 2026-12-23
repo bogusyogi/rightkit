@@ -1,4 +1,8 @@
 # Changelog
+
+## 0.3.6
+- Additive, moved from a host: `history_worker::HistoryWorker`, the sampling thread a preference turns on and off. Written, not compiled.
+- Additive, moved from a host: `child_cap::ChildCapWatch`, when to read a supervised child's footprint, when it is over its cap and how often the cap may restart it. Written, not compiled.
 ## 0.3.5
 - Additive, moved from a host: `memory_guard::CapRestarts`, the restarts a cap has caused within a window. Not compiled or run.
 

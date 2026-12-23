@@ -23,13 +23,13 @@
 
 use super::error::Error;
 use super::lock;
-use super::manifest_store::{Kept, ManifestStore};
+use super::manifest_store::{Kept, ListRefusal, ManifestStore};
 use super::policy::Policy;
 use super::proto::{random_hex, sanitize_relative};
 use super::send::{self, Outcome, Phase, Progress, SendItem};
 use super::trust::{Admission, TrustState, TrustStore, TrustSubject};
 use serde::{Deserialize, Serialize};
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{HashMap, VecDeque};
 use std::io::Read;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -625,6 +625,8 @@ pub fn manifest_parts(entries: &[send::Entry]) -> Vec<Vec<ManifestEntry>> {
 
 // ---- receiving -----------------------------------------------------------------------
 
+type PeerRule = Box<dyn Fn(&TrustSubject) -> bool + Send + Sync>;
+
 /// What the owner is asked about.
 #[derive(Clone, Debug)]
 pub struct Request {
@@ -709,6 +711,7 @@ pub struct Receiver {
     trust: Arc<Mutex<TrustStore>>,
     policy: Policy,
     announce_only: bool,
+    announce_only_from: Option<PeerRule>,
     state: Mutex<State>,
 }
 
@@ -718,6 +721,7 @@ impl Receiver {
             trust,
             policy,
             announce_only: false,
+            announce_only_from: None,
             state: Mutex::new(State::default()),
         }
     }
@@ -726,6 +730,15 @@ impl Receiver {
     /// names. Off by default: the manifest is the boundary for names.
     pub fn announce_only(mut self, yes: bool) -> Receiver {
         self.announce_only = yes;
+        self
+    }
+
+    /// [`Receiver::announce_only`] for the peers `rule` names, a phone for one, and no other.
+    pub fn announce_only_from(
+        mut self,
+        rule: impl Fn(&TrustSubject) -> bool + Send + Sync + 'static,
+    ) -> Receiver {
+        self.announce_only_from = Some(Box::new(rule));
         self
     }
 
@@ -797,25 +810,31 @@ impl Receiver {
                 if count == 0 || count > FILES_MAX || split_name(&format!("{id}/x")).is_none() {
                     return Verdict::Dropped("announce_malformed");
                 }
-                let manifest: Option<Vec<ManifestEntry>> = if parts > 0 {
-                    let Some(all) = self.manifest_for(from, &id, parts, count, bytes) else {
+                let bare_allowed = self.announce_only
+                    || self
+                        .announce_only_from
+                        .as_ref()
+                        .is_some_and(|rule| rule(from));
+                let listed = lock(&self.state).manifests.announced(
+                    from,
+                    &id,
+                    parts,
+                    count,
+                    bytes,
+                    bare_allowed,
+                    self.policy.max_file_bytes,
+                );
+                let manifest = match listed {
+                    Ok(manifest) => manifest,
+                    Err(ListRefusal::Missing) => {
                         return Verdict::Dropped("manifest_missing_or_mismatched");
-                    };
-                    let mut unique = HashSet::new();
-                    let fine = all.iter().all(|f| {
-                        strict_relative(&f.name).is_ok()
-                            && f.size <= self.policy.max_file_bytes
-                            && unique.insert(f.name.as_str())
-                    });
-                    if !fine {
-                        self.forget_manifest(from, &id);
+                    }
+                    Err(ListRefusal::Invalid) => {
                         return Verdict::Dropped("manifest_names_invalid");
                     }
-                    Some(all)
-                } else if self.announce_only {
-                    None
-                } else {
-                    return Verdict::Dropped("announce_without_manifest");
+                    Err(ListRefusal::Required) => {
+                        return Verdict::Dropped("announce_without_manifest");
+                    }
                 };
                 if !proven
                     && (count > self.policy.unproven_max_files
@@ -990,19 +1009,6 @@ impl Receiver {
             Kept::Malformed => Verdict::Dropped("manifest_malformed"),
             Kept::TooManyFiles => Verdict::Dropped("manifest_too_many_files"),
         }
-    }
-
-    fn manifest_for(
-        &self,
-        from: &TrustSubject,
-        id: &str,
-        parts: u32,
-        count: usize,
-        bytes: u64,
-    ) -> Option<Vec<ManifestEntry>> {
-        lock(&self.state)
-            .manifests
-            .complete(from, id, parts, count, bytes)
     }
 
     fn forget_manifest(&self, from: &TrustSubject, id: &str) {

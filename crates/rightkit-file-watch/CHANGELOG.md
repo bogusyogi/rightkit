@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.6
+
+- Additive, moved from a host: `one_file::OneFileWatch`, the change signal for one named file in a folder. Written, not compiled.
+
 ## 0.4.5 (unpublished)
 
 - Additive, moved from a host. `folder`: `watch_folder` (a typed watch on one folder, retried while the folder is missing, stoppable) and `debounce` (quiet period with a longest hold). Depends on `rightkit-wait`. Not compiled or run.

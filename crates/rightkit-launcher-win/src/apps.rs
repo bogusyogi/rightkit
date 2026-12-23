@@ -3,14 +3,18 @@
 //! text for a search field. Plain queries of the shell and the registry; nothing here writes, and
 //! nothing is cached (the application schedules its own scans).
 
+use crate::host::log_info;
+use rightkit_win_ui::process::{image_path, product_name};
 use std::collections::HashSet;
 use std::ffi::c_void;
 use std::path::{Path, PathBuf};
 use windows::Win32::Foundation::{HWND, LPARAM};
 use windows::Win32::Graphics::Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute};
+use windows::Win32::System::Threading::GetCurrentProcessId;
 use windows::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, GW_OWNER, GWL_EXSTYLE, GetWindow, GetWindowLongPtrW, GetWindowTextW,
-    GetWindowThreadProcessId, IsWindowVisible,
+    EnumWindows, GW_OWNER, GWL_EXSTYLE, GetForegroundWindow, GetWindow, GetWindowLongPtrW,
+    GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindowVisible, SW_MINIMIZE, SW_RESTORE,
+    SetForegroundWindow, ShowWindow,
 };
 use windows::core::BOOL;
 
@@ -248,6 +252,108 @@ pub fn clipboard_text(max_chars: usize) -> Option<String> {
         }
         ffi::CloseClipboard();
         text
+    }
+}
+
+/// A program with a window open now.
+pub struct Running {
+    pub name: String,
+    pub path: String,
+    pub window: isize,
+}
+
+/// The programs with open app windows, front to back, one entry per program, this one left out.
+pub fn running() -> Vec<Running> {
+    let mut seen = HashSet::new();
+    let mut found = Vec::new();
+    // SAFETY: a plain query of this process's id.
+    for window in app_windows(unsafe { GetCurrentProcessId() }) {
+        let Some(path) = image_path(window.pid) else {
+            continue;
+        };
+        if seen.insert(path.to_lowercase()) {
+            let stem = Path::new(&path)
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or("App");
+            found.push(Running {
+                name: product_name(&path).unwrap_or_else(|| display_name(stem)),
+                path,
+                window: window.hwnd,
+            });
+        }
+    }
+    found
+}
+
+/// Brings a window forward, restoring it first when it is minimised.
+pub fn focus(window: isize) {
+    let hwnd = HWND(window as *mut c_void);
+    // SAFETY: calls on a window handle from the running-app list; a handle that has gone makes the
+    // calls fail or do nothing.
+    unsafe {
+        if IsIconic(hwnd).as_bool() {
+            let _was_visible = ShowWindow(hwnd, SW_RESTORE);
+        }
+        let _brought_forward = SetForegroundWindow(hwnd);
+    }
+}
+
+/// Minimises the program at `path` when it is in front, else brings it forward, else starts it.
+pub fn toggle(path: &str) {
+    // SAFETY: a plain query of the foreground window.
+    let front = unsafe { GetForegroundWindow() };
+    let mut front_pid = 0u32;
+    // SAFETY: `front_pid` is a live, writable u32.
+    let _ = unsafe { GetWindowThreadProcessId(front, Some(&mut front_pid)) };
+    if image_path(front_pid).is_some_and(|p| p.eq_ignore_ascii_case(path)) {
+        // SAFETY: minimises the window that is in front; no pointers are passed.
+        let _was_visible = unsafe { ShowWindow(front, SW_MINIMIZE) };
+        return;
+    }
+    match running()
+        .into_iter()
+        .find(|app| app.path.eq_ignore_ascii_case(path))
+    {
+        Some(app) => focus(app.window),
+        None => open(path),
+    }
+}
+
+/// Opens a web address in the default browser, or a file, folder or app entry with the shell.
+pub fn open(target: &str) {
+    if target.starts_with("https://") || target.starts_with("http://") {
+        if let Err(error) = rightkit_child_process::open_url(target) {
+            log_info("launcher_open_url_failed", &[("error", &error.to_string())]);
+        }
+        return;
+    }
+    open_with_shell(target);
+}
+
+fn open_with_shell(target: &str) {
+    use rightkit_child_process::reveal::{PathScope, RevealAction, RevealPlatform, plan};
+    use std::process::Stdio;
+    let path = Path::new(target);
+    let planned = path
+        .exists()
+        .then(|| PathScope::new([path]).and_then(|scope| scope.resolve(path)))
+        .and_then(Result::ok)
+        .and_then(|canonical| plan(RevealPlatform::Windows, RevealAction::Open, &canonical).ok());
+    let (program, args) = match planned {
+        Some(plan) => (plan.program, plan.args),
+        None => ("explorer.exe".into(), vec![target.into()]),
+    };
+    let mut command = rightkit_child_process::OwnedCommand::new(&program);
+    command
+        .command_mut()
+        .args(&args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    command.windows_visible();
+    if let Err(error) = command.spawn_uncontained_detached() {
+        log_info("launcher", &[("open_failed", error.to_string().as_str())]);
     }
 }
 

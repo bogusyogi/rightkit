@@ -99,6 +99,21 @@ impl ApprovalsAlerts {
             .collect()
     }
 
+    /// Gives `deliver` each approval owed an alert now and records those it says reached a phone.
+    pub fn deliver_due(
+        &self,
+        waiting: &[String],
+        now: i64,
+        computer_in_use: impl FnOnce() -> bool,
+        mut deliver: impl FnMut(&str) -> bool,
+    ) {
+        for id in self.due(waiting, now, computer_in_use) {
+            if deliver(&id) {
+                self.mark_alerted(id);
+            }
+        }
+    }
+
     /// Records that `id` reached at least one phone, so it is not alerted again.
     pub fn mark_alerted(&self, id: String) {
         let mut state = self.lock();

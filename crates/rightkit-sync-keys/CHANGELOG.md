@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.1.1
+- Additive: `HostKeys`, one application's key in the OS credential store (namespace, app and account are the host's) with its handover sessions. Written, not compiled.
+
 ## Unreleased
 
 - Dependency `rightkit-fs` 0.5.0 (`fs`) added, for the deadman record and private atomic writes (`deadman.rs`). Not compiled.

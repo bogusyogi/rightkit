@@ -1,10 +1,12 @@
 //! Manifest chunks held until their announce arrives, for [`crate::transport::Receiver`] and for
 //! a host that applies its own receive rules. `K` is whatever names the proven peer.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::time::{Duration, Instant};
 
-use crate::transport::{FILES_MAX, MANIFEST_PART_ENTRIES, ManifestEntry, NAME_MAX, split_name};
+use crate::transport::{
+    FILES_MAX, MANIFEST_PART_ENTRIES, ManifestEntry, NAME_MAX, split_name, strict_relative,
+};
 
 /// A manifest waits this long for its announce.
 const MANIFEST_LIFE: Duration = Duration::from_secs(10 * 60);
@@ -20,6 +22,17 @@ pub enum Kept {
     Malformed,
     /// The batch passed [`FILES_MAX`] entries and was dropped whole.
     TooManyFiles,
+}
+
+/// Why an announce's file list is refused.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ListRefusal {
+    /// A chunk is missing or the totals differ.
+    Missing,
+    /// A name is unsafe or repeated, or a file is over the host's size; the list is dropped.
+    Invalid,
+    /// The announce sent no list and this peer must send one.
+    Required,
 }
 
 struct Pending<K> {
@@ -123,6 +136,41 @@ impl<K: Clone + PartialEq> ManifestStore<K> {
         (all.len() == count && total == bytes).then_some(all)
     }
 
+    /// The checked file list of an announce that says it sent `parts` chunks. `bare_allowed`:
+    /// this peer may announce without one, which gives `None`.
+    pub fn announced(
+        &mut self,
+        from: &K,
+        id: &str,
+        parts: u32,
+        count: usize,
+        bytes: u64,
+        bare_allowed: bool,
+        max_file_bytes: u64,
+    ) -> Result<Option<Vec<ManifestEntry>>, ListRefusal> {
+        if parts == 0 {
+            return if bare_allowed {
+                Ok(None)
+            } else {
+                Err(ListRefusal::Required)
+            };
+        }
+        let all = self
+            .complete(from, id, parts, count, bytes)
+            .ok_or(ListRefusal::Missing)?;
+        let mut unique = HashSet::new();
+        let fine = all.iter().all(|f| {
+            strict_relative(&f.name).is_ok()
+                && f.size <= max_file_bytes
+                && unique.insert(f.name.as_str())
+        });
+        if !fine {
+            self.forget(from, id);
+            return Err(ListRefusal::Invalid);
+        }
+        Ok(Some(all))
+    }
+
     pub fn forget(&mut self, from: &K, id: &str) {
         self.pending.retain(|m| !(&m.from == from && m.batch == id));
     }
@@ -174,6 +222,29 @@ mod tests {
             Some(2)
         );
         store.forget(&1, BATCH);
+        assert!(store.is_empty());
+    }
+
+    #[test]
+    fn an_announce_without_a_list_is_allowed_only_per_peer() {
+        let mut store = ManifestStore::new();
+        assert_eq!(
+            store.announced(&1, BATCH, 0, 1, 1, false, u64::MAX),
+            Err(ListRefusal::Required)
+        );
+        assert_eq!(
+            store.announced(&1, BATCH, 0, 1, 1, true, u64::MAX),
+            Ok(None)
+        );
+        assert_eq!(
+            store.announced(&1, BATCH, 1, 1, 3, true, u64::MAX),
+            Err(ListRefusal::Missing)
+        );
+        assert_eq!(store.keep(&1, BATCH, 0, files(1, 3)), Kept::Stored);
+        assert_eq!(
+            store.announced(&1, BATCH, 1, 1, 3, false, 2),
+            Err(ListRefusal::Invalid)
+        );
         assert!(store.is_empty());
     }
 

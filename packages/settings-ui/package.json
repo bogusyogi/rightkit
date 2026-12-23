@@ -27,6 +27,10 @@
       "types": "./dist/headless.d.ts",
       "import": "./dist/headless.js"
     },
+    "./remote-approvals": {
+      "types": "./dist/remote-approvals.d.ts",
+      "import": "./dist/remote-approvals.js"
+    },
     "./settings.css": "./settings.css",
     "./shell-adapter": {
       "types": "./dist/shell-adapter.d.ts",

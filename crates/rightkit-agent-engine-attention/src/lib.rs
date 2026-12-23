@@ -40,6 +40,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 
 pub mod inbox;
+pub mod inbox_api;
 pub mod model_request;
 
 pub mod act_plan;
@@ -48,6 +49,8 @@ pub mod phone_ask;
 pub mod phone_relay;
 #[cfg(feature = "server")]
 mod server;
+#[cfg(feature = "sync")]
+pub mod synced;
 #[cfg(feature = "server")]
 pub use server::{attention_routes, AttentionRouterState};
 

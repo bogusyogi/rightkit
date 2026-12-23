@@ -2,6 +2,7 @@
 
 ## 0.4.7
 
+- Additive: `fields`, strict reading of a host's settings document into its own types (`Bounds`, `Fields`, `ParseError`), `FileStoreError` for a settings file checked before use, `is_reparse_attributes` and the list and keyed-value rules setters share. Moved from Pulse's `windows/src/settings.rs`. Not compiled here.
 - Additive, moved from a host. The owner side of the command folder: `CommandFolder::pending` and `CommandFolder::answer`, `is_command_stamp` and `command_stamp_is_fresh`. Not compiled or run.
 
 ## 0.4.6

@@ -24,7 +24,11 @@
 
 pub mod caps;
 pub mod circle;
+pub mod circle_household;
+#[cfg(feature = "circle-keys")]
+pub mod circle_keys;
 pub mod circle_ledger;
+pub mod circle_pull;
 pub mod endpoint;
 pub mod error;
 pub mod frame;
@@ -63,6 +67,11 @@ impl rightkit_device_link_core::host_support::PathObservation for PathEvent {
         self.change
     }
 }
+
+#[cfg(feature = "devicelink")]
+mod registry_trust;
+#[cfg(feature = "devicelink")]
+pub use registry_trust::RegistryTrust;
 
 mod util;
 

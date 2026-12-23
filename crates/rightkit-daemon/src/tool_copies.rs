@@ -93,3 +93,24 @@ mod tests {
         assert_eq!(parse_version("latest"), None);
     }
 }
+
+/// `binary` shipped with this program: beside the executable, in its `Helpers` folder, or, for an
+/// executable inside a helper bundle, in the outer `Helpers` folder.
+pub fn beside_program(binary: &str) -> Option<PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    let dir = exe.parent()?;
+    let candidates = vec![dir.join(binary), dir.join("Helpers").join(binary)];
+    #[cfg(not(windows))]
+    let mut candidates = candidates;
+    #[cfg(not(windows))]
+    {
+        if let Some(helpers) = exe
+            .ancestors()
+            .nth(4)
+            .filter(|folder| folder.file_name().is_some_and(|name| name == "Helpers"))
+        {
+            candidates.push(helpers.join(binary));
+        }
+    }
+    candidates.into_iter().find(|path| path.is_file())
+}

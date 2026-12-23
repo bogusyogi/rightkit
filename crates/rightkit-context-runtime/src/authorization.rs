@@ -19,6 +19,7 @@
 //! [`AuthorizationDenial`] naming the failed gate — never silent scope widening,
 //! never downgrade-and-continue.
 
+use rightkit_memory_store::scope::{CallerScopeV1, ScopeDescriptorV1, VisibilityFilter};
 use serde::Serialize;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
@@ -1268,4 +1269,189 @@ pub fn validate_installation_manifest(binding_root: &Path) -> Result<(), Authori
         }
     }
     Ok(())
+}
+
+/// Host environment suffix that turns caller-scoped memory off.
+pub const MEMORY_SCOPE_SWITCH: &str = "MEMORY_SCOPE";
+
+pub fn memory_scope_enforced() -> bool {
+    !crate::paths::host_env(MEMORY_SCOPE_SWITCH)
+        .ok()
+        .is_some_and(|value| matches!(value.trim(), "off" | "0" | "false"))
+}
+
+/// Host environment suffix that names the calling principal.
+pub const MEMORY_CALLER: &str = "CALLER";
+
+struct NamedMemoryCaller {
+    subject_id: String,
+    household_id: Option<String>,
+    agent_id: String,
+}
+
+fn named_memory_caller(name: &str) -> Result<NamedMemoryCaller, AuthorizationDenial> {
+    let token = |value: &str| {
+        !value.is_empty()
+            && value
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+    };
+    let named = match name.split_once(':') {
+        Some(("specialist", id)) if token(id) => Some(NamedMemoryCaller {
+            subject_id: format!("specialist-{id}"),
+            household_id: None,
+            agent_id: id.to_owned(),
+        }),
+        Some(("guest", id)) if token(id) => Some(NamedMemoryCaller {
+            subject_id: format!("guest-{id}"),
+            household_id: None,
+            agent_id: session_agent_id(),
+        }),
+        Some(("member", person)) => person
+            .split_once('@')
+            .filter(|(id, household)| token(id) && token(household))
+            .map(|(id, household)| NamedMemoryCaller {
+                subject_id: format!("person-{id}"),
+                household_id: Some(format!("household-{household}")),
+                agent_id: session_agent_id(),
+            }),
+        _ => None,
+    };
+    named.ok_or_else(|| {
+        AuthorizationDenial::new(
+            AuthorizationGate::RepositoryScopeChain,
+            "memory caller is not specialist:<id>, guest:<id> or member:<id>@<household>",
+        )
+    })
+}
+
+pub fn session_named_caller() -> Result<Option<String>, AuthorizationDenial> {
+    let Some(name) = std::env::var_os(crate::paths::host_env_name(MEMORY_CALLER)) else {
+        return Ok(None);
+    };
+    let name = name.to_string_lossy().into_owned();
+    named_memory_caller(&name)?;
+    Ok(Some(name))
+}
+
+#[derive(Debug, Clone)]
+pub struct AuthenticatedMemoryCaller<'a> {
+    pub caller_root: &'a str,
+    pub subject_id: &'a str,
+    pub household_id: Option<&'a str>,
+    pub agent_id: &'a str,
+    pub purpose: &'a str,
+    pub cleared_domains: &'a [String],
+    pub owner: bool,
+}
+
+pub fn mint_caller_scope(
+    caller: &AuthenticatedMemoryCaller<'_>,
+) -> Result<CallerScopeV1, AuthorizationDenial> {
+    let scope_descriptor = match authorize_context_read(caller.caller_root)? {
+        ContextReadScope::Enrolled {
+            scope_descriptor, ..
+        } => serde_json::from_value::<ScopeDescriptorV1>(scope_descriptor).ok(),
+        ContextReadScope::Unenrolled => None,
+    };
+    CallerScopeV1::mint(
+        caller.subject_id,
+        caller.household_id.map(str::to_owned),
+        caller.agent_id,
+        scope_descriptor,
+        caller.purpose,
+        caller.cleared_domains.to_vec(),
+    )
+    .map(|scope| {
+        if caller.owner {
+            scope.as_owner()
+        } else {
+            scope
+        }
+    })
+    .map_err(|error| {
+        AuthorizationDenial::new(
+            AuthorizationGate::RepositoryScopeChain,
+            format!("memory caller scope refused: {error}"),
+        )
+    })
+}
+
+pub const OWNER_SUBJECT_ID: &str = "owner";
+pub const SESSION_PURPOSE: &str = "general";
+const SESSION_AGENT_FALLBACK: &str = "cli";
+
+fn session_agent_id() -> String {
+    crate::paths::host_env("CLIENT")
+        .ok()
+        .map(|value| value.trim().to_owned())
+        .filter(|value| {
+            !value.is_empty()
+                && value.len() <= 128
+                && value
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+        })
+        .unwrap_or_else(|| SESSION_AGENT_FALLBACK.to_owned())
+}
+
+pub fn session_caller_root() -> String {
+    std::env::current_dir()
+        .map(|path| path.to_string_lossy().into_owned())
+        .unwrap_or_default()
+}
+
+pub fn session_memory_caller() -> Result<Option<CallerScopeV1>, AuthorizationDenial> {
+    session_memory_caller_for(false, None, None)
+}
+
+pub fn session_memory_caller_for(
+    enforce_requested: bool,
+    caller_name: Option<&str>,
+    caller_root: Option<&str>,
+) -> Result<Option<CallerScopeV1>, AuthorizationDenial> {
+    let named = match session_named_caller()?.as_deref().or(caller_name) {
+        Some(name) => Some(named_memory_caller(name)?),
+        None => None,
+    };
+    if named.is_none() && !(enforce_requested || memory_scope_enforced()) {
+        return Ok(None);
+    }
+    let caller_root = match caller_root.map(str::trim).filter(|root| !root.is_empty()) {
+        Some(root) => root.to_owned(),
+        None => session_caller_root(),
+    };
+    let owner = named.is_none();
+    let caller = named.unwrap_or_else(|| NamedMemoryCaller {
+        subject_id: OWNER_SUBJECT_ID.to_owned(),
+        household_id: None,
+        agent_id: session_agent_id(),
+    });
+    let cleared_domains: Vec<String> = Vec::new();
+    mint_caller_scope(&AuthenticatedMemoryCaller {
+        caller_root: &caller_root,
+        subject_id: &caller.subject_id,
+        household_id: caller.household_id.as_deref(),
+        agent_id: &caller.agent_id,
+        purpose: SESSION_PURPOSE,
+        cleared_domains: &cleared_domains,
+        owner,
+    })
+    .map(Some)
+}
+
+pub fn memory_visibility(
+    caller: Option<&CallerScopeV1>,
+    first_index: usize,
+) -> Result<Option<VisibilityFilter>, AuthorizationDenial> {
+    if !memory_scope_enforced() {
+        return Ok(None);
+    }
+    match caller {
+        Some(caller) => Ok(Some(caller.visibility_filter(first_index))),
+        None => Err(AuthorizationDenial::new(
+            AuthorizationGate::RepositoryScopeChain,
+            "memory query refused: no authenticated caller scope",
+        )),
+    }
 }

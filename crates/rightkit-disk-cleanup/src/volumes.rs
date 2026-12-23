@@ -6,7 +6,7 @@
 //! (`f_fstypename`) and source (`f_mntfromname`); smbfs, afpfs, nfs and webdav are network volumes
 //! and the source is the share ([`network_share_line`]). On Windows, `GetDriveTypeW` returning
 //! `DRIVE_REMOTE` marks a lettered network drive and `WNetGetConnectionW` gives its UNC name
-//! (`share_of`). Running `mount` or `df` is the caller's: this module parses their text.
+//! (`share_of`). On unix `share_of` and `capacity` run `mount` and `df` and parse their text.
 //!
 //! Time limit: every query about a volume that may be remote runs on a worker thread through
 //! [`answer_in_time`]. A late answer is dropped, so one dead share cannot hold the caller.
@@ -323,6 +323,30 @@ pub fn capacity(mount: &str) -> Option<(u64, u64)> {
     // SAFETY: `root` is NUL-terminated; the three out pointers are live u64 values.
     let ok = unsafe { GetDiskFreeSpaceExW(root.as_ptr(), &mut to_caller, &mut total, &mut free) };
     (ok != 0).then_some((total, to_caller))
+}
+
+#[cfg(unix)]
+fn run_text<const N: usize>(program: &str, args: [&str; N]) -> Option<String> {
+    let out = rightkit_child_process::run(
+        program,
+        args,
+        &rightkit_child_process::RunOptions::new(Duration::from_secs(10)),
+    )
+    .ok()
+    .filter(|out| !out.timed_out)?;
+    Some(String::from_utf8_lossy(&out.stdout.bytes).into_owned())
+}
+
+/// The share mounted at `mount` when it is a network volume, from `/sbin/mount`.
+#[cfg(unix)]
+pub fn share_of(mount: &str) -> Option<String> {
+    share_in_mount_table(&run_text("/sbin/mount", [])?, mount)
+}
+
+/// Total and available bytes of the volume at `mount`, from `/bin/df -Pk`.
+#[cfg(unix)]
+pub fn capacity(mount: &str) -> Option<(u64, u64)> {
+    parse_df_capacity(&run_text("/bin/df", ["-Pk", mount])?)
 }
 
 /// Total and free bytes of the volume holding `path`, from `df -Pk`. `None` on Windows.

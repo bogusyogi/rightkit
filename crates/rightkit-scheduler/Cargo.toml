@@ -14,11 +14,15 @@ name = "rightkit_scheduler"
 path = "src/lib.rs"
 
 [features]
+# `synced`: these records as `rightkit-sync` families.
+sync = ["dep:rightkit-sync"]
 # Every IANA zone from a bundled time zone database (`jiff`), where the default knows UTC, fixed offsets and
 # eleven named zones. Off by default: adding `jiff` to RightKit's dependency allowlist is an open owner decision.
 iana-full = ["dep:jiff"]
 
 [dependencies]
+rightkit-sync = { version = "0.4.6", path = "../rightkit-sync", default-features = false, features = ["cipher"], optional = true }
+rightkit-wait = { version = "0.1.0", path = "../rightkit-wait" }
 rightkit-agent-engine-protocol = { version = "0.5.0", path = "../rightkit-agent-engine-protocol" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

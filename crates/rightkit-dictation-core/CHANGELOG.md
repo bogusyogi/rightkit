@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.15
+
+- Pins `rightkit-speech-client` 0.5.5.
+
 ## 0.3.14
 
 - BREAKING for Rust constructors: `EnginePayload::FileTranscriptionRequest` gains `verbatim` (absent on the wire means false).

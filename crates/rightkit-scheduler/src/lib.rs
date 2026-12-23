@@ -8,6 +8,9 @@ pub mod profile;
 pub mod rows;
 pub mod runner;
 pub mod service;
+#[cfg(feature = "sync")]
+pub mod synced;
+pub mod ticker;
 pub mod time;
 pub mod timezone;
 #[cfg(feature = "iana-full")]

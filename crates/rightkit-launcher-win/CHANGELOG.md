@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.2
+- Added `app_keys::sync` (per-program global shortcuts) and `apps::{Running, running, focus, toggle, open}`, moved from a launcher panel.
+- Windows now also depends on `rightkit-child-process` and `rightkit-win-ui`.
+
 ## 0.2.1
 
 - Logic moved from Pulse into this crate (bogusyogi/pulse#643): see the module docs for what each new module holds.

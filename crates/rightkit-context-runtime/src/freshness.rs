@@ -1075,3 +1075,94 @@ fn json_string(value: &serde_json::Value, paths: &[&[&str]]) -> Option<String> {
 fn elapsed_ms(started: Instant) -> u64 {
     u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX)
 }
+
+#[derive(Clone, Debug)]
+pub struct CommittedWrite {
+    pub id: String,
+    pub body: String,
+    pub keywords: Vec<String>,
+    pub scope: rightkit_memory_store::scope::RowScopeV1,
+    pub revision: u64,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PacketRevisionsV1 {
+    pub source_revision: Option<String>,
+    pub grant_revision: u64,
+    pub index_revision: Option<String>,
+    pub overlay_revision: u64,
+}
+
+static COMMITTED_WRITES: OnceLock<Mutex<Vec<CommittedWrite>>> = OnceLock::new();
+static COMMITTED_REVISION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+fn committed_writes() -> std::sync::MutexGuard<'static, Vec<CommittedWrite>> {
+    COMMITTED_WRITES
+        .get_or_init(|| Mutex::new(Vec::new()))
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+pub fn record_committed_write(
+    id: &str,
+    body: &str,
+    keywords: &[String],
+    scope: rightkit_memory_store::scope::RowScopeV1,
+) -> u64 {
+    let revision = COMMITTED_REVISION.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+    let mut writes = committed_writes();
+    writes.retain(|write| write.id != id);
+    writes.push(CommittedWrite {
+        id: id.to_owned(),
+        body: body.to_owned(),
+        keywords: keywords.to_vec(),
+        scope,
+        revision,
+    });
+    revision
+}
+
+pub fn committed_write_revision() -> u64 {
+    COMMITTED_REVISION.load(std::sync::atomic::Ordering::SeqCst)
+}
+
+pub fn forget_committed_write(id: &str) {
+    committed_writes().retain(|write| write.id != id);
+}
+
+pub fn retire_committed_writes_through(revision: u64) {
+    committed_writes().retain(|write| write.revision > revision);
+}
+
+pub fn committed_writes_matching(
+    query: &str,
+    caller: Option<&rightkit_memory_store::scope::CallerScopeV1>,
+    limit: usize,
+) -> Vec<CommittedWrite> {
+    let terms: Vec<String> = query
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|term| term.len() > 1)
+        .map(str::to_lowercase)
+        .collect();
+    if terms.is_empty() {
+        return Vec::new();
+    }
+    let mut hits: Vec<(usize, CommittedWrite)> = committed_writes()
+        .iter()
+        .filter(|write| caller.is_none_or(|caller| caller.can_read(&write.scope)))
+        .filter_map(|write| {
+            let haystack = format!("{} {}", write.body, write.keywords.join(" ")).to_lowercase();
+            let score = terms
+                .iter()
+                .filter(|term| haystack.contains(term.as_str()))
+                .count();
+            (score > 0).then(|| (score, write.clone()))
+        })
+        .collect();
+    hits.sort_by(|a, b| b.0.cmp(&a.0).then(b.1.revision.cmp(&a.1.revision)));
+    hits.into_iter()
+        .take(limit)
+        .map(|(_, write)| write)
+        .collect()
+}

@@ -152,12 +152,11 @@ mod tests {
 
     #[test]
     fn path_keeps_order_adds_known_folders_and_drops_duplicates() {
-        let out = merge_path(
-            Some("/a:/usr/bin:"),
-            Some("/b:/a"),
-            Some("/Users/x/"),
+        let out = merge_path(Some("/a:/usr/bin:"), Some("/b:/a"), Some("/Users/x/"));
+        assert!(
+            out.starts_with("/a:/usr/bin:/b:/opt/homebrew/bin:"),
+            "{out}"
         );
-        assert!(out.starts_with("/a:/usr/bin:/b:/opt/homebrew/bin:"), "{out}");
         assert!(out.contains("/Users/x/.local/bin"), "{out}");
         assert_eq!(out.split(':').filter(|e| *e == "/a").count(), 1, "{out}");
         assert!(!out.split(':').any(str::is_empty), "{out}");

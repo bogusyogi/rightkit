@@ -31,29 +31,16 @@ use crate::memdb::MemDb;
 use rightkit_db::rusqlite::{self, OptionalExtension, TransactionBehavior};
 use tokio_util::sync::CancellationToken;
 
-/// Cap on retrieved memories injected into context, to keep prompts bounded.
 const RETRIEVE_LIMIT: usize = 5;
 
-/// Minimum cosine similarity for a semantic-only match (no shared keyword) to
-/// count as relevant. Keeps unrelated memories out of the injected context.
-const SEMANTIC_THRESHOLD: f32 = 0.30;
+pub(crate) const SEMANTIC_THRESHOLD: f32 = 0.30;
 
-/// Token budget for injected memories (conservative estimate to leave room for
-/// the goal, instructions, and other context).
 const MEMORY_TOKEN_BUDGET: usize = 2000;
 
-/// Soft preference for earlier scopes in a scope chain. This keeps exact-project
-/// memories ahead on ties, while allowing a clearly better global/parent memory
-/// to surface. Hard scope-rank sorting was too blunt for global design/audit
-/// memories.
 const SCOPE_CHAIN_SOFT_BONUS: f32 = 0.02;
 
-/// Hybrid RRF is only a candidate generator; keep its scoped window wide enough that
-/// semantically strong rules survive lexical noise before the final cosine rerank.
 const SCOPED_CANDIDATE_FLOOR: usize = 128;
 
-/// Query embeddings are independent of corpus mutations. A small content-free
-/// cache removes repeated native inference without retaining prompt text.
 const QUERY_EMBEDDING_CACHE_CAPACITY: usize = 256;
 const MAX_MEMORY_BATCH_ITEMS: usize = 64;
 const MAX_MEMORY_BATCH_CONTENT_CHARS: usize = 256 * 1024;
@@ -116,8 +103,6 @@ fn utility_recall_score(entry: &MemoryEntry, semantic_score: f32) -> f32 {
     (semantic_score * (0.9_f32 + utility * 0.1_f32) + frequency).clamp(0.0_f32, 1.0_f32)
 }
 
-/// Monotonic counter so entries recorded within the same millisecond get
-/// distinct ids (the registry is keyed by id; collisions would overwrite).
 static MEM_SEQ: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Default)]
@@ -188,8 +173,6 @@ impl QueryEmbeddingCache {
     }
 }
 
-/// Content-free attribution attached to a lifecycle event. Callers may identify the
-/// product surface and correlate a session/trace, but cannot attach arbitrary text.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct MemoryEventContext {
     pub surface: String,
@@ -366,7 +349,6 @@ pub enum MemoryBatchError {
     Persist(String),
 }
 
-/// One near-duplicate comparison hit from the §16.3 pre-filter.
 pub(crate) struct AdmissionNearDuplicateHit {
     pub existing_id: String,
     pub similarity: f64,
@@ -380,8 +362,6 @@ pub fn provenance_support_count(source_refs: &[String]) -> usize {
     source_refs.iter().collect::<HashSet<_>>().len()
 }
 
-/// Conservative, deterministic protection for facts a semantic vector may blur.
-/// Compare original text so identifier case survives admission normalization.
 fn admission_material_difference(left: &str, right: &str) -> bool {
     fn signature(text: &str) -> (bool, BTreeMap<String, usize>) {
         let mut negated = false;
@@ -394,7 +374,6 @@ fn admission_material_difference(left: &str, right: &str) -> bool {
                 )
         }) {
             let token = token.trim_matches(|ch| matches!(ch, ':' | '\'' | '\u{2019}'));
-            // A sentence-ending period is punctuation, not a code identifier.
             let token = token.trim_end_matches('.');
             if !token.chars().any(char::is_alphanumeric) {
                 continue;
@@ -434,27 +413,17 @@ fn admission_material_difference(left: &str, right: &str) -> bool {
     signature(left) != signature(right)
 }
 
-/// §16.3 typed write-admission outcome. Every variant is a SUCCESS: a
-/// duplicate, metadata union, or conflict is a classified disposition, never
-/// a caller-parsed error string. `Err` stays reserved for invalid requests,
-/// storage failures, or unavailable infrastructure.
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub(crate) enum AdmissionDispositionV1 {
-    /// No near-duplicate found; a new durable record was created.
-    Inserted { id: String },
-    /// Exact/near-exact content already durable under a different id, and
-    /// the incoming write carried no source/evidence the existing record
-    /// didn't already have. No write occurred.
-    NoOp { existing_id: String },
-    /// Exact/near-exact content already durable, and the incoming write
-    /// carried source/evidence refs the existing record didn't have.
-    /// Provenance was unioned atomically; authority, validity and canonical
-    /// content were not touched.
-    UpdateMetadataOnly { existing_id: String },
-    /// Content is near-identical but not provably the same record (in the lexical
-    /// conflict band, or a semantic candidate with material differences). The incoming
-    /// candidate was preserved in quarantine for review — never admitted as
-    /// a second active truth row, never silently discarded.
+    Inserted {
+        id: String,
+    },
+    NoOp {
+        existing_id: String,
+    },
+    UpdateMetadataOnly {
+        existing_id: String,
+    },
     ConflictQuarantined {
         candidate_id: String,
         conflicts_with: String,
@@ -462,11 +431,6 @@ pub(crate) enum AdmissionDispositionV1 {
     },
 }
 
-/// Map a typed §16.3 admission disposition onto the legacy id-or-error
-/// contract every `try_put_*` wrapper shares: `Inserted`/`NoOp`/
-/// `UpdateMetadataOnly` all name a real, active, recallable record, so the id
-/// is `Ok`; `ConflictQuarantined` admitted nothing, so it is the `Err` a
-/// legacy caller already treats as "did not admit".
 fn legacy_put_result(disposition: AdmissionDispositionV1) -> Result<String, String> {
     match disposition {
         AdmissionDispositionV1::Inserted { id } => Ok(id),
@@ -484,18 +448,10 @@ fn legacy_put_result(disposition: AdmissionDispositionV1) -> Result<String, Stri
     }
 }
 
-/// A CTX-043 immutable push-source row awaiting the memory id admission
-/// resolves. `try_admit_idempotent_observed` inserts it into
-/// `cortex_agent_memory_source_v1` inside the same immediate transaction
-/// that resolves the target, so an admitted push can never commit without
-/// its submitted bytes on record — and a rolled-back admission leaves no
-/// orphaned source row either.
 #[derive(Clone, Copy)]
 pub(crate) struct PendingAgentSourceRow<'a> {
     pub request_id: &'a str,
     pub repository_id: &'a str,
-    /// The caller-declared scope (what the replay check queries), not the
-    /// normalized scope the canonical id embeds.
     pub scope_id: &'a str,
     pub caller_id: &'a str,
     pub raw_body: &'a [u8],
@@ -825,9 +781,6 @@ pub const SENSITIVITY_UNCLASSIFIED: &str = "unclassified";
 /// no lineage, and saying so explicitly is what the atom requires.
 pub const DERIVATION_ORIGINAL: &str = "original";
 
-/// Producers/record types whose output is, by construction, derived from
-/// already-admitted Cortex records rather than authored fresh. Kept as an
-/// explicit list so an unknown producer is never silently called "derived".
 fn derived_producer_kind(metadata: &MemoryRecordMetadata) -> Option<&'static str> {
     match (metadata.producer.as_str(), metadata.record_type.as_str()) {
         ("dream_memory", _) | (_, "consolidated_memory") => Some("consolidated"),
@@ -835,15 +788,6 @@ fn derived_producer_kind(metadata: &MemoryRecordMetadata) -> Option<&'static str
     }
 }
 
-/// CTX-004: bind `derivation` from lineage the admission actually holds.
-///
-/// Precedence is by strength of evidence:
-/// 1. `lifecycle.supersedes` — the caller named the parent record and
-///    `apply_lifecycle_input_on` validated it (same scope, active, acyclic),
-///    so the parent id is recorded verbatim;
-/// 2. a derived producer (Dream consolidation / curation) — the record was
-///    synthesized from other records by a known pipeline;
-/// 3. otherwise `original` — a direct authored write with no parent.
 fn classify_derivation(
     metadata: &MemoryRecordMetadata,
     lifecycle: &MemoryLifecycleInputV1,
@@ -862,15 +806,6 @@ fn classify_derivation(
     DERIVATION_ORIGINAL.to_owned()
 }
 
-/// CTX-004: bind `sensitivity` from the signals admission carries.
-///
-/// The only structural signal in this store that conservatively determines a
-/// restriction is quarantine disposition (`quarantined = true`): such a row is
-/// withheld from recall pending review. `artifact_family`, `producer`,
-/// `record_type`, scope and authority describe *where a record came from and
-/// how much it may influence*, not how sensitive its content is — treating
-/// them as a sensitivity classifier would assert more than the inputs support.
-/// Every other row is therefore bound to the explicit `unclassified` value.
 fn classify_sensitivity(quarantined: bool) -> &'static str {
     if quarantined {
         SENSITIVITY_RESTRICTED
@@ -965,9 +900,6 @@ impl CortexCompletenessV1 {
 /// answer incomplete, and it is not an omission or a source warning.
 pub const LEXICAL_SCAN_FALLBACK_CAUSE: &str = "lexical_scan_fallback";
 
-/// Truncate a ranked, eligible lexical result to `limit` and report its completeness: exact when
-/// nothing was dropped, otherwise a lower bound caused by the ceiling. `extra_cause` (the scan
-/// fallback) is recorded in either case.
 fn finish_lexical_recall(
     mut ranked: Vec<(MemoryEntry, f32)>,
     limit: usize,
@@ -1105,17 +1037,13 @@ impl MemoryEventContext {
         self
     }
 
-    /// Resolve a content-free decision identity from the process environment. Codex exposes its
-    /// provider thread as `CODEX_THREAD_ID`; other clients can provide portable MEMBRANE_*
-    /// variables. Missing values receive unique opaque fallbacks rather than collapsing unrelated
-    /// invocations into one synthetic session.
     pub fn from_environment(fallback_surface: &str) -> Self {
-        let surface = std::env::var("RIGHTKIT_CONTEXT_CLIENT")
+        let surface = crate::paths::host_env("CLIENT")
             .ok()
             .filter(|value| !value.trim().is_empty())
             .unwrap_or_else(|| fallback_surface.to_string());
         let mut context = Self::new(&surface);
-        let session = std::env::var("RIGHTKIT_CONTEXT_SESSION_ID")
+        let session = crate::paths::host_env("SESSION_ID")
             .ok()
             .filter(|value| !value.trim().is_empty())
             .or_else(|| {
@@ -1127,7 +1055,7 @@ impl MemoryEventContext {
         if let Some(session) = session.as_deref() {
             context = context.with_session(session);
         }
-        let trace = std::env::var("RIGHTKIT_CONTEXT_TRACE_ID")
+        let trace = crate::paths::host_env("TRACE_ID")
             .ok()
             .filter(|value| !value.trim().is_empty())
             .or_else(|| Some(rightkit_logs::identity::random_uuid()))
@@ -1135,7 +1063,7 @@ impl MemoryEventContext {
         if let Some(trace) = trace.as_deref() {
             context = context.with_trace(trace);
         }
-        let turn = std::env::var("RIGHTKIT_CONTEXT_TURN_ID")
+        let turn = crate::paths::host_env("TURN_ID")
             .ok()
             .filter(|value| !value.trim().is_empty())
             .or_else(|| trace.clone());
@@ -1264,23 +1192,37 @@ fn normalized_turn(context: &MemoryEventContext, trace_id: &str) -> String {
         .unwrap_or_else(|| opaque_correlation_token(trace_id, "turn"))
 }
 
-#[allow(clippy::too_many_arguments)]
+#[derive(Clone, Copy)]
+struct LifecycleBase<'a> {
+    attribution: &'a OperationAttribution,
+    ts: &'a str,
+    context: &'a MemoryEventContext,
+    metadata: &'a MemoryRecordMetadata,
+    operation: &'a str,
+    scope_id: Option<&'a str>,
+    memory_id: Option<&'a str>,
+    quantity: usize,
+}
+
 fn lifecycle_event(
-    attribution: &OperationAttribution,
+    base: LifecycleBase<'_>,
     event_id: String,
-    ts: &str,
-    context: &MemoryEventContext,
     trace_id: &str,
-    metadata: &MemoryRecordMetadata,
     phase: &str,
-    operation: &str,
     status: &str,
     reason_code: Option<&str>,
-    scope_id: Option<&str>,
-    memory_id: Option<&str>,
-    quantity: usize,
     links: Vec<ContextEventLink>,
 ) -> ContextEvent {
+    let LifecycleBase {
+        attribution,
+        ts,
+        context,
+        metadata,
+        operation,
+        scope_id,
+        memory_id,
+        quantity,
+    } = base;
     ContextEvent {
         schema_version: 1,
         event_id: event_id.clone(),
@@ -1324,73 +1266,81 @@ fn lifecycle_event(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn terminal_lifecycle_events(
-    attribution: &OperationAttribution,
+    base: LifecycleBase<'_>,
     base_id: &str,
-    ts: &str,
-    context: &MemoryEventContext,
-    metadata: &MemoryRecordMetadata,
-    operation: &str,
     stage: ExternalLifecycleStage,
     terminal_status: &str,
     reason_code: Option<&str>,
-    scope_id: Option<&str>,
-    memory_id: Option<&str>,
-    quantity: usize,
 ) -> Vec<ContextEvent> {
+    let LifecycleBase {
+        attribution,
+        ts,
+        context,
+        metadata,
+        operation,
+        scope_id,
+        memory_id,
+        quantity,
+    } = base;
     let trace_id = normalized_trace(context, base_id);
     let mut events = Vec::new();
     if matches!(operation, "write" | "update" | "delete") {
         events.push(lifecycle_event(
-            attribution,
+            LifecycleBase {
+                attribution,
+                ts,
+                context,
+                metadata,
+                operation,
+                scope_id,
+                memory_id,
+                quantity,
+            },
             format!("{base_id}.write.requested"),
-            ts,
-            context,
             &trace_id,
-            metadata,
             "write.requested",
-            operation,
             "expected",
             None,
-            scope_id,
-            memory_id,
-            quantity,
             Vec::new(),
         ));
     }
     let mut pair = |phase: &str, terminal_phase: &str, status: &str, reason: Option<&str>| {
         let start_id = format!("{base_id}.{phase}");
         events.push(lifecycle_event(
-            attribution,
+            LifecycleBase {
+                attribution,
+                ts,
+                context,
+                metadata,
+                operation,
+                scope_id,
+                memory_id,
+                quantity,
+            },
             start_id.clone(),
-            ts,
-            context,
             &trace_id,
-            metadata,
             phase,
-            operation,
             "started",
             None,
-            scope_id,
-            memory_id,
-            quantity,
             Vec::new(),
         ));
         events.push(lifecycle_event(
-            attribution,
+            LifecycleBase {
+                attribution,
+                ts,
+                context,
+                metadata,
+                operation,
+                scope_id,
+                memory_id,
+                quantity,
+            },
             format!("{base_id}.{terminal_phase}"),
-            ts,
-            context,
             &trace_id,
-            metadata,
             terminal_phase,
-            operation,
             status,
             reason,
-            scope_id,
-            memory_id,
-            quantity,
             vec![ContextEventLink {
                 relation: "terminal_of".to_string(),
                 target_event_id: start_id,
@@ -1506,46 +1456,38 @@ fn metadata_for_on(
     Ok(MemoryRecordMetadata::default())
 }
 
-#[allow(clippy::too_many_arguments)]
+#[derive(Clone, Copy)]
+struct MemoryEvent<'a> {
+    kind: &'a str,
+    memory_id: Option<&'a str>,
+    scope_id: Option<&'a str>,
+    context: &'a MemoryEventContext,
+    quantity: usize,
+    metadata: Option<&'a MemoryRecordMetadata>,
+}
+
 fn log_memory_event(
     attribution: &OperationAttribution,
     conn: &rusqlite::Connection,
-    event_kind: &str,
-    memory_id: Option<&str>,
-    scope_id: Option<&str>,
-    context: &MemoryEventContext,
-    quantity: usize,
-    metadata: Option<&MemoryRecordMetadata>,
+    event: MemoryEvent<'_>,
 ) -> rusqlite::Result<()> {
-    log_memory_event_with_meta(
-        attribution,
-        conn,
-        event_kind,
+    log_memory_event_with_meta(attribution, conn, event, None)
+}
+
+fn log_memory_event_with_meta(
+    attribution: &OperationAttribution,
+    conn: &rusqlite::Connection,
+    event: MemoryEvent<'_>,
+    meta: Option<serde_json::Value>,
+) -> rusqlite::Result<()> {
+    let MemoryEvent {
+        kind: event_kind,
         memory_id,
         scope_id,
         context,
         quantity,
         metadata,
-        None,
-    )
-}
-
-/// Same as [`log_memory_event`], with an additional typed JSON `meta` payload
-/// for disposition-specific facts (§16.3 admission receipts: existing id,
-/// similarity, candidate id). `meta: None` behaves exactly like
-/// `log_memory_event` — every prior call site is unaffected.
-#[allow(clippy::too_many_arguments)]
-fn log_memory_event_with_meta(
-    attribution: &OperationAttribution,
-    conn: &rusqlite::Connection,
-    event_kind: &str,
-    memory_id: Option<&str>,
-    scope_id: Option<&str>,
-    context: &MemoryEventContext,
-    quantity: usize,
-    metadata: Option<&MemoryRecordMetadata>,
-    meta: Option<serde_json::Value>,
-) -> rusqlite::Result<()> {
+    } = event;
     let ts = crate::time::now_iso();
     let session_id = normalized_session(context);
     let trace_id = normalized_trace(context, &format!("legacy-{event_kind}-{ts}"));
@@ -1619,68 +1561,76 @@ fn log_memory_event_with_meta(
     };
     let events = match event_kind {
         "put" | "update" => terminal_lifecycle_events(
-            attribution,
-            &event_id,
-            &ts,
-            &lifecycle_context,
-            &metadata,
-            if event_kind == "update" {
-                "update"
-            } else {
-                "write"
-            },
-            ExternalLifecycleStage::Commit,
-            "success",
-            None,
-            scope_id,
-            memory_id,
-            quantity,
-        ),
-        "delete" => terminal_lifecycle_events(
-            attribution,
-            &event_id,
-            &ts,
-            &lifecycle_context,
-            &metadata,
-            "delete",
-            ExternalLifecycleStage::Commit,
-            "success",
-            None,
-            scope_id,
-            memory_id,
-            quantity,
-        ),
-        "get" => {
-            let mut events = terminal_lifecycle_events(
+            LifecycleBase {
                 attribution,
-                &event_id,
-                &ts,
-                &lifecycle_context,
-                &metadata,
-                "read",
-                ExternalLifecycleStage::Provider,
-                "success",
-                None,
+                ts: &ts,
+                context: &lifecycle_context,
+                metadata: &metadata,
+                operation: if event_kind == "update" {
+                    "update"
+                } else {
+                    "write"
+                },
                 scope_id,
                 memory_id,
                 quantity,
+            },
+            &event_id,
+            ExternalLifecycleStage::Commit,
+            "success",
+            None,
+        ),
+        "delete" => terminal_lifecycle_events(
+            LifecycleBase {
+                attribution,
+                ts: &ts,
+                context: &lifecycle_context,
+                metadata: &metadata,
+                operation: "delete",
+                scope_id,
+                memory_id,
+                quantity,
+            },
+            &event_id,
+            ExternalLifecycleStage::Commit,
+            "success",
+            None,
+        ),
+        "get" => {
+            let mut events = terminal_lifecycle_events(
+                LifecycleBase {
+                    attribution,
+                    ts: &ts,
+                    context: &lifecycle_context,
+                    metadata: &metadata,
+                    operation: "read",
+                    scope_id,
+                    memory_id,
+                    quantity,
+                },
+                &event_id,
+                ExternalLifecycleStage::Provider,
+                "success",
+                None,
             );
             events.insert(
                 1,
                 lifecycle_event(
-                    attribution,
+                    LifecycleBase {
+                        attribution,
+                        ts: &ts,
+                        context: &lifecycle_context,
+                        metadata: &metadata,
+                        operation: "read",
+                        scope_id,
+                        memory_id,
+                        quantity,
+                    },
                     format!("{event_id}.candidate.retrieved"),
-                    &ts,
-                    &lifecycle_context,
                     &trace_id,
-                    &metadata,
                     "candidate.retrieved",
-                    "read",
                     "success",
                     None,
-                    scope_id,
-                    memory_id,
-                    quantity,
                     Vec::new(),
                 ),
             );
@@ -1689,19 +1639,21 @@ fn log_memory_event_with_meta(
         _ => {
             let (phase, operation, status, reason_code) = operation_shape(event_kind);
             vec![lifecycle_event(
-                attribution,
+                LifecycleBase {
+                    attribution,
+                    ts: &ts,
+                    context: &lifecycle_context,
+                    metadata: &metadata,
+                    operation,
+                    scope_id,
+                    memory_id,
+                    quantity,
+                },
                 event_id,
-                &ts,
-                &lifecycle_context,
                 &trace_id,
-                &metadata,
                 phase,
-                operation,
                 status,
                 reason_code,
-                scope_id,
-                memory_id,
-                quantity,
                 Vec::new(),
             )]
         }
@@ -1718,8 +1670,8 @@ pub struct MemoryHealth {
     pub embedder_model: &'static str,
     pub embedder_fingerprint: String,
     pub embedder_issue: Option<String>,
-    /// Execution provider actually serving embeddings (None for the hash embedder).
     pub embedder_provider: Option<rightkit_memory_core::EmbedProviderReport>,
+    pub model: crate::resident_model::ModelStatus,
     pub writes_enabled: bool,
     pub last_persist_error: Option<String>,
 }
@@ -1753,35 +1705,32 @@ pub struct SkillResolvedRead {
     pub completeness: CortexCompletenessV1,
 }
 
-/// Why the semantic model is or is not usable (#433). Each reason names one cause, so status,
-/// doctor and the notch can tell a temporary wait from a fault that needs a repair.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ModelReadiness {
-    /// No model ships in this build (A7); there is nothing to load. Persistent by design.
     NotShipped,
-    /// A model exists, but the resident has not been asked to fetch it yet. Temporary.
+    Off,
     NotRequested,
-    /// The resident is fetching the model into `state/models/`. Temporary.
     Downloading,
-    /// The fetched files fail their digest check. Persistent fault until re-fetched.
+    Loading,
+    FetchFailed,
+    InUse,
     VerifyFailed,
-    /// The ONNX runtime the model needs is not installed. Packaging fault.
     RuntimeMissing,
-    /// The model files verify but do not load. Runtime fault.
     LoadFailed,
-    /// The model loads but its vectors disagree with the reference fixture. Model fault.
     ParityFailed,
-    /// The model is loaded and its fingerprint is recorded on every row it wrote.
     Ready,
 }
 
 impl ModelReadiness {
-    /// Stable machine code for `status --json`, doctor and logs.
     pub fn code(self) -> &'static str {
         match self {
             Self::NotShipped => "not_shipped",
+            Self::Off => "off",
             Self::NotRequested => "not_requested",
             Self::Downloading => "downloading",
+            Self::Loading => "loading",
+            Self::FetchFailed => "fetch_failed",
+            Self::InUse => "in_use",
             Self::VerifyFailed => "verify_failed",
             Self::RuntimeMissing => "runtime_missing",
             Self::LoadFailed => "load_failed",
@@ -1790,40 +1739,52 @@ impl ModelReadiness {
         }
     }
 
-    /// Temporary states clear without repair; the rest need a look at the cause.
     pub fn is_temporary(self) -> bool {
-        matches!(self, Self::NotRequested | Self::Downloading)
+        matches!(
+            self,
+            Self::NotRequested
+                | Self::Downloading
+                | Self::Loading
+                | Self::FetchFailed
+                | Self::InUse
+        )
     }
 
-    /// Sentence for doctor's repair column and for humans reading `status`.
     pub fn reason(self) -> &'static str {
         match self {
             Self::NotShipped => {
-                "no model ships with the host app yet; retrieval is lexical and graph-only until RightKit's model entries land and the resident fetches one"
+                "There is no search model for this system. Search matches words, not meaning."
             }
+            Self::Off => "The search model is turned off. Search matches words, not meaning.",
             Self::NotRequested => {
-                "the model is not requested yet; retrieval is lexical and graph-only until semantic recall is switched on"
+                concat!("The search model loads when memory is searched while ", env!("RIGHTKIT_CONTEXT_HOST_TITLE"), " is running, and unloads after a few idle minutes. Until it is loaded search matches words.")
             }
             Self::Downloading => {
-                "the model is downloading; retrieval is lexical and graph-only until it verifies"
+                "The search model is downloading. Until it is ready search matches words."
+            }
+            Self::Loading => "The search model is loading. Until it is ready search matches words.",
+            Self::FetchFailed => {
+                concat!("The search model could not be downloaded. Search matches words, and ", env!("RIGHTKIT_CONTEXT_HOST_TITLE"), " tries again later.")
+            }
+            Self::InUse => {
+                concat!("Another app is using the search model. Search matches words, and ", env!("RIGHTKIT_CONTEXT_HOST_TITLE"), " tries again later.")
             }
             Self::VerifyFailed => {
-                "the fetched model failed its digest check; re-fetch it or leave semantic recall off"
+                concat!("The search model files are incomplete or damaged. Search matches words until ", env!("RIGHTKIT_CONTEXT_HOST_TITLE"), " restarts and checks them again.")
             }
             Self::RuntimeMissing => {
-                "the ONNX runtime for the model is missing from this install; reinstall the host app"
+                concat!("A file the search model needs is missing from this install. Reinstall ", env!("RIGHTKIT_CONTEXT_HOST_TITLE"), ".")
             }
             Self::LoadFailed => {
-                "the model files verify but do not load; check the resident log for the load error"
+                "The search model did not load. Search matches words. The memory service log has the error."
             }
             Self::ParityFailed => {
-                "the model loads but its vectors do not match the reference; semantic recall stays off"
+                "The search model loaded but its results do not match the reference. Search matches words."
             }
-            Self::Ready => "the semantic model is loaded and every row records its fingerprint",
+            Self::Ready => "The search model is loaded. Search matches meaning as well as words.",
         }
     }
 
-    /// The `model: <code>` line that status and startup print.
     pub fn line(self) -> String {
         format!("model: {}", self.code())
     }
@@ -1845,25 +1806,15 @@ impl ModelReadiness {
 /// `NotShipped`: persistent by design, not a fault (#433).
 pub const MODEL_READINESS: ModelReadiness = ModelReadiness::NotShipped;
 
-/// Pick the embedding backend: the dependency-free hash embedder, whose rows are served by the
-/// lexical and graph lanes. Rows it writes carry `embed_model = hash-256`, so a later model can
-/// re-embed them with `reindex`. The reason travels in `embedder_issue`.
 fn default_embedder() -> (Arc<dyn Embedder>, Option<String>, bool) {
-    let issue = format!(
-        "{} (recall is lexical and graph-only)",
-        MODEL_READINESS.line()
-    );
+    let issue = "the search model is not loaded (recall is lexical and graph-only)".to_owned();
     (Arc::new(HashEmbedder::new()), Some(issue), true)
 }
 
-/// Encode an embedding as a quantized (i8 TurboQuant) blob — ~4× smaller than
-/// the f32 representation, near-lossless at 8-bit.
 fn embedding_to_quantized_blob(v: &[f32]) -> Vec<u8> {
     rightkit_memory_core::QuantizedVector::quantize(v).to_bytes()
 }
 
-/// Decode a quantized embedding blob back to f32, or `None` if it isn't a valid
-/// quantized blob.
 fn quantized_blob_to_embedding(b: &[u8]) -> Option<Vec<f32>> {
     rightkit_memory_core::QuantizedVector::from_bytes(b).map(|q| q.dequantize())
 }
@@ -1884,10 +1835,136 @@ fn validate_embedding(vector: Vec<f32>, expected_dim: usize) -> Result<Vec<f32>,
     Ok(vector)
 }
 
+#[derive(Default)]
+struct AdmitOptions<'a> {
+    supplied_metadata: Option<&'a MemoryRecordMetadata>,
+    admission_receipt: Option<(&'a str, &'a str)>,
+    extra_keywords: &'a [String],
+    pending_source: Option<PendingAgentSourceRow<'a>>,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct PutRecord<'a> {
+    pub name: &'a str,
+    pub content: &'a str,
+    pub scope: &'a str,
+    pub tier: MemoryTier,
+}
+
+#[derive(Clone, Debug, PartialEq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FactValue {
+    pub record_id: String,
+    pub object: serde_json::Value,
+    pub authority: String,
+    pub superseded_by: Option<String>,
+    pub invalid_at: Option<String>,
+}
+
+macro_rules! fact_value {
+    ($record:expr) => {{
+        let record = &$record;
+        FactValue {
+            record_id: record.record_id.clone(),
+            object: record.object.clone(),
+            authority: record.authority.clone(),
+            superseded_by: record.superseded_by.clone(),
+            invalid_at: record.invalid_at.clone(),
+        }
+    }};
+}
+
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FactStatus {
+    pub current: Vec<FactValue>,
+    pub superseded: Vec<FactValue>,
+    pub disputed: Vec<FactValue>,
+}
+
+#[derive(Clone, Copy)]
+pub struct RecallWindow {
+    pub as_of_ms: i64,
+    pub include_expired: bool,
+    pub graph_enabled: Option<bool>,
+}
+
+#[derive(Clone, Copy)]
+pub struct ExternalOutcome<'a> {
+    pub stage: ExternalLifecycleStage,
+    pub status: &'a str,
+    pub reason_code: &'a str,
+}
+
+#[derive(Clone, Copy)]
+pub struct ExternalRecord<'a> {
+    pub memory_id: Option<&'a str>,
+    pub scope_id: Option<&'a str>,
+    pub artifact_family: &'a str,
+    pub producer: &'a str,
+}
+
+#[derive(Clone, Copy)]
+pub struct RecordOrigin<'a> {
+    pub artifact_family: &'a str,
+    pub producer: &'a str,
+    pub record_type: &'a str,
+}
+
+#[derive(Clone, Copy)]
+pub struct Provenance<'a> {
+    pub updated_at: &'a str,
+    pub source_ids: &'a [String],
+}
+
 impl MemoryStore {
-    /// Durable temporal-fact lane sharing this store's admission database.
     pub fn temporal_facts(&self) -> rightkit_memory_store::TemporalFactStore {
         rightkit_memory_store::TemporalFactStore::new(self.db.clone())
+    }
+
+    pub fn fact_status(
+        &self,
+        scopes: &[String],
+        subject: &str,
+        predicate: &str,
+        as_of: &str,
+    ) -> Result<FactStatus, String> {
+        if scopes.is_empty() {
+            return Err("fact_status_scope_required".into());
+        }
+        let facts = self.temporal_facts();
+        let outcome = facts.query_validity(
+            scopes.to_vec(),
+            subject.to_owned(),
+            predicate.to_owned(),
+            as_of.to_owned(),
+        )?;
+        let mut status = FactStatus::default();
+        if let Some(conflict) = outcome.conflict {
+            for id in &conflict.record_ids {
+                for record in facts.lineage(id)? {
+                    if record.record_id == *id {
+                        status.disputed.push(fact_value!(record));
+                    }
+                }
+            }
+            status
+                .disputed
+                .sort_by(|a, b| a.record_id.cmp(&b.record_id));
+            status.disputed.dedup_by(|a, b| a.record_id == b.record_id);
+            return Ok(status);
+        }
+        for record in &outcome.records {
+            for member in facts.lineage(&record.record_id)? {
+                let value = fact_value!(member);
+                if member.record_id == record.record_id {
+                    status.current.push(value);
+                } else if member.superseded_by.is_some() || member.invalid_at.is_some() {
+                    status.superseded.push(value);
+                }
+            }
+        }
+        Ok(status)
     }
 
     /// Compose ordinary memory recall with an explicitly scoped temporal query.
@@ -1937,9 +2014,6 @@ impl MemoryStore {
         out
     }
 
-    /// Optional temporal + graph arms for Cortex candidate retrieval. Each
-    /// auxiliary arm is capped at 20% (maximum eight slots); no arm admits or
-    /// publishes context, so Membrane retains final authority.
     pub fn recall_typed_bounded(
         &self,
         query: &str,
@@ -2000,8 +2074,6 @@ impl MemoryStore {
             }
         }
 
-        // Return unused temporal capacity to ordinary memory recall so opting
-        // into the auxiliary arm never weakens local-first fallback coverage.
         let memory_slots = limit.saturating_sub(items.len());
         let (memory_hits, _, memory_completeness) = self.recall_scored_detailed_timed_cancellable(
             query,
@@ -2037,6 +2109,7 @@ impl MemoryStore {
         }
     }
     fn embed_query_cached(&self, text: &str) -> Vec<f32> {
+        crate::resident_model::request();
         let pipeline = self.embedder.pipeline_fingerprint();
         let key = format!("{}:{}:{}", pipeline.digest, "query", content_hash(text));
         if let Some(vector) = self
@@ -2047,14 +2120,17 @@ impl MemoryStore {
         {
             return vector;
         }
-        // Never hold the cache lock across native inference. The FastEmbedder's
-        // own single-execution gate remains authoritative; a rare concurrent
-        // duplicate miss is cheaper than convoying unrelated cache hits.
-        let vector = self.embedder.embed_query(text);
-        self.query_embedding_cache
-            .lock()
-            .unwrap_or_else(|error| error.into_inner())
-            .insert(key, vector)
+        match self.embedder.try_embed_query(text) {
+            Ok(vector) => self
+                .query_embedding_cache
+                .lock()
+                .unwrap_or_else(|error| error.into_inner())
+                .insert(key, vector),
+            Err(error) => {
+                self.persist_error(format!("query embedding failed: {error}"));
+                vec![0.0; self.embedder.dim()]
+            }
+        }
     }
 
     fn embed_for_write(&self, text: &str) -> Result<Vec<f32>, String> {
@@ -2086,10 +2162,6 @@ impl MemoryStore {
     }
 }
 
-/// Content hash for embedding memoization: a row whose (content_hash, embed_model)
-/// both match the current embedder needs no re-embedding on `reindex`.
-/// SKILL.md frontmatter `description`, folding `>`/`|` block scalars — byte-parity with the shared
-/// YAML-free parser (`tools/lib/skill_frontmatter.py`) so catalog/verifier/engine agree.
 fn skill_frontmatter_description(body: &str) -> String {
     if !body.trim_start().starts_with("---") {
         return String::new();
@@ -2176,10 +2248,6 @@ fn valid_privacy_key(key: &str) -> bool {
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-' | b'_'))
 }
 
-/// CTX-017: a bare `rightkit_memory_core::MemoryNode` id-placeholder for the in-process resolution
-/// graphs built here (`linked_neighbors`, `relationship_graph`) — these graphs exist only to
-/// answer "does this id resolve" and "is this relation canonical", never to carry content or
-/// temporal validity, so every field but `id` is empty.
 fn diagnostic_node(id: &str) -> MemoryNode {
     MemoryNode {
         id: id.to_string(),
@@ -2190,10 +2258,236 @@ fn diagnostic_node(id: &str) -> MemoryNode {
     }
 }
 
+#[derive(Debug, Default, Clone, serde::Serialize)]
+pub struct SkillLibraryIngest {
+    pub library_version: String,
+    pub manifest_sha256: String,
+    pub ingested: usize,
+    pub pruned: usize,
+    pub refused: Vec<String>,
+}
+
+pub struct SkillLibraryEntry {
+    pub id: String,
+    pub version: String,
+    pub digest: String,
+    pub path: String,
+    pub description: String,
+    pub skill_md_sha256: String,
+}
+
+pub struct SkillLibraryEntries {
+    pub version: String,
+    pub manifest_sha256: String,
+    pub skills: Vec<SkillLibraryEntry>,
+}
+
+impl SkillLibraryEntry {
+    pub fn verified_body(&self, library_root: &Path) -> Option<String> {
+        let library_dir = std::fs::canonicalize(library_root.join("library")).ok()?;
+        let path = std::fs::canonicalize(library_root.join(&self.path).join("SKILL.md")).ok()?;
+        if !path.starts_with(&library_dir) {
+            return None;
+        }
+        let body = std::fs::read_to_string(&path).ok()?.replace("\r\n", "\n");
+        (sha256_bytes(body.as_bytes()) == self.skill_md_sha256).then_some(body)
+    }
+}
+
+fn skill_library_segment_ok(segment: &str) -> bool {
+    !segment.is_empty()
+        && segment.len() <= 128
+        && !segment.starts_with('.')
+        && segment
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+}
+
+pub fn read_skill_library(library_root: &Path) -> Result<SkillLibraryEntries, String> {
+    let manifest_path = library_root.join("library").join("manifest.json");
+    let bytes = std::fs::read(&manifest_path).map_err(|error| {
+        format!(
+            "skill library manifest {}: {error}",
+            manifest_path.display()
+        )
+    })?;
+    let manifest: serde_json::Value = serde_json::from_slice(&bytes).map_err(|error| {
+        format!(
+            "skill library manifest {}: {error}",
+            manifest_path.display()
+        )
+    })?;
+    if manifest["schema"].as_u64() != Some(1)
+        || manifest["package"]["kind"].as_str() != Some("skill-library")
+    {
+        return Err(format!(
+            "skill library manifest {}: not a schema 1 skill-library manifest",
+            manifest_path.display()
+        ));
+    }
+    let version = manifest["package"]["version"]
+        .as_str()
+        .filter(|version| skill_library_segment_ok(&version.replace('.', "-")))
+        .ok_or_else(|| "skill library manifest: no package version".to_owned())?
+        .to_owned();
+    let mut skills = Vec::new();
+    for skill in manifest["skills"]
+        .as_array()
+        .map(Vec::as_slice)
+        .unwrap_or_default()
+    {
+        let text = |key: &str| skill[key].as_str().unwrap_or_default().to_owned();
+        let (id, path) = (text("id"), text("path"));
+        let mut segments = path.split('/');
+        let path_ok = segments.next() == Some("library")
+            && segments.clone().count() == 2
+            && segments.all(skill_library_segment_ok);
+        let skill_md_sha256 = skill["files"]
+            .as_array()
+            .map(Vec::as_slice)
+            .unwrap_or_default()
+            .iter()
+            .find(|file| file["path"].as_str() == Some("SKILL.md"))
+            .and_then(|file| file["sha256"].as_str())
+            .unwrap_or_default()
+            .to_owned();
+        if !skill_library_segment_ok(&id) || !path_ok || skill_md_sha256.len() != 64 {
+            return Err(format!("skill library manifest: entry {id:?} is not valid"));
+        }
+        skills.push(SkillLibraryEntry {
+            id,
+            version: text("version"),
+            digest: text("digest"),
+            path,
+            description: text("description"),
+            skill_md_sha256,
+        });
+    }
+    Ok(SkillLibraryEntries {
+        version,
+        manifest_sha256: sha256_bytes(&bytes),
+        skills,
+    })
+}
+
 fn content_hash(content: &str) -> String {
     let mut h = Sha256Hasher::new();
     h.update(content.as_bytes());
     h.finalize()
+}
+
+const IDENTIFIED_VECTOR_FILE_SUFFIX: &str = ".vectors.sqlite3";
+const IDENTIFIED_VECTOR_FORM: &str = "f32";
+
+fn identified_vector_path(conn: &rusqlite::Connection) -> Option<PathBuf> {
+    let main = conn.path().map(PathBuf::from)?;
+    if main.as_os_str().is_empty()
+        || rightkit_memory_store::db::key_provider_installed()
+        || rightkit_memory_store::db::store_is_sealed(&main)
+    {
+        return None;
+    }
+    let mut name = main.file_name()?.to_os_string();
+    name.push(IDENTIFIED_VECTOR_FILE_SUFFIX);
+    Some(main.with_file_name(name))
+}
+
+fn put_identified_vector(
+    conn: &rusqlite::Connection,
+    record_id: &str,
+    scope: &str,
+    revision: &str,
+    content: &str,
+    pipeline_id: &str,
+    vector: &[f32],
+) -> Result<(), String> {
+    let Some(path) = identified_vector_path(conn) else {
+        return Ok(());
+    };
+    let mut store = rightkit_embed::VectorStore::open(&path, vector.len())
+        .map_err(|error| format!("identified vector store {}: {error}", path.display()))?;
+    store
+        .put_identified(
+            record_id,
+            revision,
+            &rightkit_embed::VectorIdentity {
+                scope: scope.to_owned(),
+                content_hash: content_hash(content),
+                pipeline_id: pipeline_id.to_owned(),
+                stored_form: IDENTIFIED_VECTOR_FORM.to_owned(),
+            },
+            vector,
+            &rightkit_embed::ExecutionIdentity {
+                backend: pipeline_id.to_owned(),
+                binary: env!("CARGO_PKG_NAME").to_owned(),
+                accelerator: String::new(),
+                parity: None,
+            },
+        )
+        .map(|_| ())
+        .map_err(|error| format!("identified vector write for {record_id}: {error}"))
+}
+
+pub(crate) fn purge_identified_vector(
+    conn: &rusqlite::Connection,
+    record_id: &str,
+) -> Result<(), String> {
+    let Some(path) = identified_vector_path(conn) else {
+        return Ok(());
+    };
+    if !path.is_file() {
+        return Ok(());
+    }
+    let scopes: Vec<String> = {
+        let mut statement = conn
+            .prepare("SELECT scope_id FROM memories WHERE id = ?1")
+            .map_err(|error| format!("identified vector purge lookup for {record_id}: {error}"))?;
+        let rows = statement
+            .query_map(rusqlite::params![record_id], |row| row.get::<_, String>(0))
+            .map_err(|error| format!("identified vector purge lookup for {record_id}: {error}"))?;
+        rows.collect::<rusqlite::Result<Vec<_>>>()
+            .map_err(|error| format!("identified vector purge lookup for {record_id}: {error}"))?
+    };
+    if scopes.is_empty() {
+        return Ok(());
+    }
+    let mut store = rightkit_embed::VectorStore::open(&path, rightkit_embed::DEFAULT_VECTOR_DIM)
+        .map_err(|error| format!("identified vector store {}: {error}", path.display()))?;
+    for scope in scopes {
+        store
+            .purge_record(&scope, record_id)
+            .map_err(|error| format!("identified vector purge for {record_id}: {error}"))?;
+    }
+    Ok(())
+}
+
+fn purge_all_identified_vectors(conn: &rusqlite::Connection) -> Result<(), String> {
+    let Some(path) = identified_vector_path(conn) else {
+        return Ok(());
+    };
+    if !path.is_file() {
+        return Ok(());
+    }
+    let pairs: Vec<(String, String)> = {
+        let mut statement = conn
+            .prepare("SELECT scope_id, id FROM memories")
+            .map_err(|error| format!("identified vector purge listing: {error}"))?;
+        let rows = statement
+            .query_map([], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            })
+            .map_err(|error| format!("identified vector purge listing: {error}"))?;
+        rows.collect::<rusqlite::Result<Vec<_>>>()
+            .map_err(|error| format!("identified vector purge listing: {error}"))?
+    };
+    let mut store = rightkit_embed::VectorStore::open(&path, rightkit_embed::DEFAULT_VECTOR_DIM)
+        .map_err(|error| format!("identified vector store {}: {error}", path.display()))?;
+    for (scope, id) in pairs {
+        store
+            .purge_record(&scope, &id)
+            .map_err(|error| format!("identified vector purge for {id}: {error}"))?;
+    }
+    Ok(())
 }
 
 fn valid_opaque_id(value: &str, max: usize) -> bool {
@@ -2362,26 +2656,8 @@ fn recall_eligible_ids_on(
         .collect::<rusqlite::Result<HashSet<_>>>()
 }
 
-/// Chunk size for `recall_eligible_ids_among`'s `id IN (...)` lookups. Kept comfortably under
-/// SQLite's historical `SQLITE_MAX_VARIABLE_NUMBER` (999) even after reserving one bound slot
-/// for the shared `as_of_ms` parameter, so an unusually large candidate slate is split across
-/// multiple statements instead of risking a "too many SQL variables" error.
 const RECALL_ELIGIBILITY_ID_CHUNK: usize = 900;
 
-/// Same eligibility predicate as `recall_eligible_ids_on`, but scoped to a caller-supplied
-/// candidate slate via `id IN (...)` instead of scanning/materializing the whole table.
-///
-/// Every hot recall path only needs to know which of a SMALL, already-bounded candidate set
-/// (produced by retrieval, itself capped at `limit * N`) is eligible. Fetching and hashing
-/// every eligible id in the corpus to answer that question is O(corpus) memory and CPU on
-/// every single recall; this is O(candidates) instead, letting `idx_memories_authority_lifecycle_eligibility`
-/// serve a narrow lookup rather than a near-full-table scan.
-///
-/// The predicate is intentionally byte-for-byte identical to `recall_eligible_ids_on`'s (same
-/// `authority`, `lifecycle_state`/`superseded_by`/`effective_until_ms`, and `include_expired`
-/// branches) with only one addition: an `id IN (...)` restriction to the candidate slate. Since
-/// every other clause is already AND-ed at the top level, intersecting with `id IN (...)` cannot
-/// change which of the candidate rows would have been included in the full eligible set.
 fn recall_eligible_ids_among(
     connection: &rusqlite::Connection,
     as_of_ms: i64,
@@ -2397,9 +2673,6 @@ fn recall_eligible_ids_among(
     )
 }
 
-/// Supersession / expiry / suppression admission for `candidate_ids` with a
-/// caller-chosen authority clause (empty = lifecycle rules only, used by the
-/// explicit-arm CLI recall where unverified A0 rows are still inspectable).
 fn lifecycle_visible_ids_among(
     connection: &rusqlite::Connection,
     as_of_ms: i64,
@@ -2417,8 +2690,6 @@ fn lifecycle_visible_ids_among(
     };
     let mut eligible = HashSet::with_capacity(candidate_ids.len());
     for chunk in candidate_ids.chunks(RECALL_ELIGIBILITY_ID_CHUNK) {
-        // Numbered placeholders: ?1 is the shared as_of_ms (reused by the expiry clause exactly
-        // as in `recall_eligible_ids_on`), ?2.. are the candidate ids for this chunk.
         let placeholders = (0..chunk.len())
             .map(|i| format!("?{}", i + 2))
             .collect::<Vec<_>>()
@@ -2470,29 +2741,13 @@ fn db_path(db: &MemDb) -> Option<PathBuf> {
         })
 }
 
-fn workspace_root_for_store(db_path: Option<&Path>) -> Option<PathBuf> {
+pub(crate) fn workspace_root_for_store(db_path: Option<&Path>) -> Option<PathBuf> {
     let db_path = db_path?;
-    // The database's own path is authoritative whenever it sits under the
-    // conventional `<workspace>/tools/...` layout -- this is true for both the
-    // installed product's fixed state directory and a development checkout, and
-    // it is immune to an ambient `WORKSPACE_ROOT` left over from an unrelated
-    // dev session. An installed run's identity must never be redirected by a
-    // stray environment variable (the installed workspace root comes from the
-    // state root alone and would disagree with a store that honored `WORKSPACE_ROOT`).
-    if let Some(root) = db_path
+    db_path
         .ancestors()
         .find(|ancestor| ancestor.file_name().is_some_and(|name| name == "tools"))
         .and_then(Path::parent)
         .map(Path::to_path_buf)
-    {
-        return Some(root);
-    }
-    // Fall back to an explicit `WORKSPACE_ROOT` only when the db path itself
-    // does not resolve one (e.g. an ad hoc/test database outside the usual
-    // `tools/.cache/memory` layout).
-    crate::qa_env::workspace_root()
-        .map(PathBuf::from)
-        .filter(|configured| !configured.as_os_str().is_empty())
 }
 
 pub fn operation_attribution_for_store(
@@ -2511,11 +2766,12 @@ pub fn operation_attribution_for_store(
     let paths = crate::installation_identity::InstallationPaths::for_workspace(&workspace_root);
     let identity = crate::installation_identity::load_or_create_installation(&paths.identity)
         .map_err(|error| format!("load operation installation identity: {error}"))?;
-    let service_instance_id = std::env::var("RIGHTKIT_CONTEXT_SERVICE_INSTANCE_ID")
-        .ok()
+    let service_instance_id = crate::service::resident_service_id()
+        .map(str::to_owned)
+        .or_else(|| crate::paths::host_env("SERVICE_INSTANCE_ID").ok())
         .filter(|value| !value.trim().is_empty())
         .unwrap_or_else(rightkit_logs::identity::random_uuid);
-    let workspace_seed = std::env::var("RIGHTKIT_CONTEXT_WORKSPACE_ID")
+    let workspace_seed = crate::paths::host_env("WORKSPACE_ID")
         .ok()
         .filter(|value| !value.trim().is_empty())
         .unwrap_or_else(|| {
@@ -2564,7 +2820,6 @@ impl MtimeLock {
     }
 }
 
-/// Shared, cloneable handle to the memory registry.
 #[derive(Clone)]
 pub struct MemoryStore {
     registry: Arc<RwLock<MemoryRegistry>>,
@@ -2576,11 +2831,6 @@ pub struct MemoryStore {
     effectiveness_history: Arc<Mutex<Vec<MemoryUsageRecord>>>,
     pending_injections: Arc<Mutex<Vec<String>>>,
     last_recall_status: Arc<Mutex<Option<String>>>,
-    /// Which lexical lane the most recent recall actually used: `"fts5"` when
-    /// `cortex_fts5` bm25 relevance fed the RRF fusion, or `"degraded:<reason>"`
-    /// when a missing/corrupt projection forced the registry-derived fallback
-    /// (see `fts5_lexical_hits`). CTX-011: this exists so degradation is
-    /// observable rather than silent.
     last_recall_lexical_mode: Arc<Mutex<Option<String>>>,
     last_route: Arc<Mutex<Option<(rightkit_memory_core::QueryFeatures, RetrievalTier)>>>,
     dream_status: Arc<Mutex<DreamStatus>>,
@@ -2631,16 +2881,11 @@ impl MemoryStore {
         Self::try_open_with_operation_attribution_mode(db, attribution, true, None)
     }
 
-    /// Open a native Cortex store with a caller-supplied embedding pipeline.
-    /// Used by deterministic replay/evaluation harnesses that carry real model vectors.
     pub fn try_open_with_embedder(db: MemDb, embedder: Arc<dyn Embedder>) -> Result<Self, String> {
         let attribution = operation_attribution_for_store(db_path(&db).as_deref())?;
         Self::try_open_with_operation_attribution_mode(db, attribution, true, Some(embedder))
     }
 
-    /// Open persisted Cortex rows without initializing an embedding backend.
-    /// Foreground hooks use the FTS5/keyword lane only; persisted vectors are
-    /// retained but never queried or rewritten by this owner.
     pub fn try_open_lexical(db: MemDb) -> Result<Self, String> {
         let attribution = operation_attribution_for_store(db_path(&db).as_deref())?;
         Self::try_open_with_operation_attribution_mode(db, attribution, false, None)
@@ -2720,8 +2965,7 @@ impl MemoryStore {
         let hydration_started = std::time::Instant::now();
         {
             let conn = db.lock();
-            #[allow(clippy::type_complexity)]
-            let rows: Vec<(
+            type HydrationRow = (
                 String,
                 String,
                 String,
@@ -2732,7 +2976,8 @@ impl MemoryStore {
                 Option<Vec<u8>>,
                 String,
                 Option<String>,
-            )> = conn
+            );
+            let rows: Vec<HydrationRow> = conn
                 .prepare(
                     "SELECT id, tier, content, keywords, score, created_at, access_count, embedding_q, scope_id, embed_model \
                      FROM memories",
@@ -2756,9 +3001,6 @@ impl MemoryStore {
                 })
                 .map_err(|e| format!("registry row load failed: {e}"))?;
             let row_count = rows.len();
-            // A row embedded by another model lives in a different vector space.
-            // Recall serves it lexically until `reindex` re-embeds it; scoring it
-            // against this model's queries would silently mis-rank.
             let current_model = initialize_embedder.then(|| embedder.model_id());
             let mut foreign_model_rows = 0usize;
             for (
@@ -2821,9 +3063,9 @@ impl MemoryStore {
             routing_policy: Arc::new(Mutex::new(RoutingPolicy::new())),
             effectiveness_history: Arc::new(Mutex::new(Vec::new())),
             pending_injections: Arc::new(Mutex::new(Vec::new())),
+            last_route: Arc::new(Mutex::new(None)),
             last_recall_status: Arc::new(Mutex::new(None)),
             last_recall_lexical_mode: Arc::new(Mutex::new(None)),
-            last_route: Arc::new(Mutex::new(None)),
             dream_status: Arc::new(Mutex::new(DreamStatus {
                 agent_id: "dream-memory".into(),
                 status: "idle".into(),
@@ -2874,22 +3116,33 @@ impl MemoryStore {
         Ok(store)
     }
 
-    /// Record an external operation that terminates before the normal store path can append its
-    /// atomic success lifecycle. The event set is content-free and committed as one linked batch.
-    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn with_embedder(&self, embedder: Arc<dyn Embedder>) -> Self {
+        Self {
+            embedder,
+            embedder_issue: None,
+            ..self.clone()
+        }
+    }
+
     pub fn record_external_lifecycle(
         &self,
         context: &MemoryEventContext,
         operation: &str,
-        stage: ExternalLifecycleStage,
-        status: &str,
-        reason_code: &str,
-        memory_id: Option<&str>,
-        scope_id: Option<&str>,
-        artifact_family: &str,
-        producer: &str,
+        outcome: ExternalOutcome<'_>,
+        record: ExternalRecord<'_>,
         quantity: usize,
     ) -> Result<(), String> {
+        let ExternalOutcome {
+            stage,
+            status,
+            reason_code,
+        } = outcome;
+        let ExternalRecord {
+            memory_id,
+            scope_id,
+            artifact_family,
+            producer,
+        } = record;
         if !matches!(operation, "read" | "write" | "update" | "delete")
             || !matches!(
                 status,
@@ -2909,18 +3162,20 @@ impl MemoryStore {
             record_type: "external_attempt".to_string(),
         };
         let events = terminal_lifecycle_events(
-            &self.operation_attribution,
+            LifecycleBase {
+                attribution: &self.operation_attribution,
+                ts: &ts,
+                context,
+                metadata: &metadata,
+                operation,
+                scope_id,
+                memory_id,
+                quantity,
+            },
             &base_id,
-            &ts,
-            context,
-            &metadata,
-            operation,
             stage,
             status,
             Some(reason_code),
-            scope_id,
-            memory_id,
-            quantity,
         );
         let mut conn = self.db.lock();
         let tx = conn.transaction().map_err(|error| {
@@ -2935,23 +3190,6 @@ impl MemoryStore {
         drop(conn);
         self.flush_event_outbox()?;
         Ok(())
-    }
-
-    /// Write one entry through to the database.
-    fn persist_entry_on(
-        &self,
-        conn: &rusqlite::Connection,
-        entry: &MemoryEntry,
-        updated_at: &str,
-        source_ids: &[String],
-    ) -> Result<(), String> {
-        self.persist_entry_with_record_on(
-            conn,
-            entry,
-            updated_at,
-            source_ids,
-            &MemoryRecordMetadata::default(),
-        )
     }
 
     fn persist_entry_with_record_on(
@@ -2994,9 +3232,26 @@ impl MemoryStore {
         }
         let tier = serde_json::to_string(&entry.tier).unwrap_or_else(|_| "\"Episodic\"".into());
         let keywords = serde_json::to_string(&entry.keywords).unwrap_or_else(|_| "[]".into());
+        let stored_producer: Option<String> = conn
+            .query_row(
+                "SELECT producer FROM memories WHERE id = ?1",
+                rusqlite::params![entry.id],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(|e| self.persist_error(format!("memory producer lookup failed: {e}")))?;
+        if let Some(stored) = stored_producer {
+            if crate::memory_provenance::is_reserved_producer(&stored)
+                && !crate::memory_provenance::is_reserved_producer(&metadata.producer)
+            {
+                return Err(self.persist_error(format!(
+                    "memory persist refused for {}: the row was pushed ({stored}) and only a push may rewrite it",
+                    entry.id
+                )));
+            }
+        }
         let source_ids = serde_json::to_string(source_ids)
             .map_err(|e| self.persist_error(format!("memory provenance encode failed: {e}")))?;
-        // Store the compact quantized blob.
         let blob_q = entry.embedding.as_deref().map(embedding_to_quantized_blob);
         conn.execute(
             "INSERT INTO memories
@@ -3048,16 +3303,28 @@ impl MemoryStore {
                 lifecycle.confidence,
                 lifecycle.confidence_basis.as_deref(),
                 lifecycle.priority_class.is_some(),
-                // CTX-004 (?27/?28): bound from what this admission actually
-                // knows — quarantine disposition (none here: this sink writes
-                // active `memories` rows) and the caller's declared lineage.
                 classify_sensitivity(false),
                 classify_derivation(metadata, lifecycle),
             ],
         )
         .map_err(|e| self.persist_error(format!("memory persist failed for {}: {e}", entry.id)))?;
-        // A (re)written id is alive again — drop any deletion tombstone so cross-machine
-        // sync doesn't re-delete a re-created memory.
+        if entry.scope_id.starts_with("virtual:") {
+            rightkit_memory_store::memdb::stamp_named_scopes_on(conn).map_err(|e| {
+                self.persist_error(format!("memory scope stamp failed for {}: {e}", entry.id))
+            })?;
+        }
+        if let Some(embedding) = entry.embedding.as_deref() {
+            put_identified_vector(
+                conn,
+                &entry.id,
+                &entry.scope_id,
+                updated_at,
+                &entry.content,
+                self.embedder.model_id(),
+                embedding,
+            )
+            .map_err(|e| self.persist_error(e))?;
+        }
         conn.execute(
             "DELETE FROM deletions WHERE id = ?1",
             rusqlite::params![entry.id],
@@ -3068,8 +3335,6 @@ impl MemoryStore {
                 entry.id
             ))
         })?;
-        // Persist this memory's `[[wikilink]]` edges (the OKF link graph) so linked-neighbour
-        // recall can one-hop from a semantic hit. Replace the src's edge set (an edit changes links).
         conn.execute(
             "DELETE FROM links WHERE src_id = ?1",
             rusqlite::params![entry.id],
@@ -3084,22 +3349,10 @@ impl MemoryStore {
                 self.persist_error(format!("link persist failed for {}: {e}", entry.id))
             })?;
         }
-        // CTX-011: this is the common write sink for `remember`, `try_put`/admission
-        // inserts and updates, and Dream's governed consolidation — keep `cortex_fts5`
-        // in step here rather than relying solely on `reindex`/restore to (re)build it,
-        // or recall's FTS5-backed lexical channel would return nothing for rows written
-        // through this path. Reads the row back rather than trusting the caller's
-        // in-flight values, so the projection reflects exactly what `memories` now
-        // holds (lifecycle columns this call did not set keep their DB defaults).
         self.sync_fts5_projection_on(conn, &entry.id)?;
         Ok(())
     }
 
-    /// Upsert one row of the `cortex_fts5` lexical projection from the canonical
-    /// `memories` row `id` now holds, inside `conn`'s transaction. A missing `id` is
-    /// not an error (nothing to project yet); a projection write failure is, mirroring
-    /// `hard_erase`'s treatment of the same table — a silently-stale FTS5 row would
-    /// make recall's lexical channel diverge from canonical truth.
     fn sync_fts5_projection_on(&self, conn: &rusqlite::Connection, id: &str) -> Result<(), String> {
         let row: Option<(String, String, String, String, String, String)> = conn
             .query_row(
@@ -3136,13 +3389,9 @@ impl MemoryStore {
             .map_err(|e| self.persist_error(format!("fts5 sync failed for {id}: {e}")))
     }
 
-    /// Rebuild the entire `links` table from every memory's content. Idempotent; covers rows
-    /// written before link-persistence and any write path that bypasses `persist_entry_on`.
-    /// Returns (edges_written, resolvable_slugs) — resolvable = distinct targets that match a real
-    /// memory id, the concrete dangling-link-rate measurement.
     pub fn backfill_links(&self) -> (usize, usize) {
         let conn = self.db.lock();
-        let _ = conn.execute("DELETE FROM links", []);
+        conn.execute("DELETE FROM links", []).unwrap_or_default();
         let rows: Vec<(String, String)> = match conn.prepare("SELECT id, content FROM memories") {
             Ok(mut stmt) => stmt
                 .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
@@ -3176,18 +3425,6 @@ impl MemoryStore {
         (edges, resolvable)
     }
 
-    /// One-hop linked neighbours of the seed memories, resolved to real in-scope entries and
-    /// returned at a fixed discounted score (below any direct semantic hit). Dangling links (target
-    /// not written, or out of scope) resolve to nothing — no phantom candidate.
-    ///
-    /// CTX-017 convergence: resolution is routed through `rightkit_memory_core::MemoryGraph` rather than
-    /// an ad hoc registry probe, so "resolved" here means exactly what it means everywhere else
-    /// this vocabulary is enforced. `[[wikilink]]` edges are added via the tolerant
-    /// `add_edge`/`neighbors` path with relation `"wikilink"` — outside `CANONICAL_RELATIONS` —
-    /// never `add_canonical_edge`/`canonical_neighbors`, so this structural-navigation lane can
-    /// never be mistaken for evidence traversal. A dangling or out-of-scope target gets no node
-    /// and so never appears here; the underlying row stays visible for diagnostics in the
-    /// `links` table (see `backfill_links`) regardless.
     pub fn linked_neighbors(
         &self,
         seed_ids: &[String],
@@ -3246,13 +3483,18 @@ impl MemoryStore {
                 break;
             }
         }
-        // "wikilink" is never in `CANONICAL_RELATIONS`: this recall lane's resolved hits stay
-        // structural-diagnostic, never evidence, no matter how many nodes resolve.
         out
     }
 
-    /// Write one entry and clear its tombstone in one transaction.
     fn persist_entry(&self, entry: &MemoryEntry) -> Result<(), String> {
+        self.persist_entry_with_metadata(entry, &MemoryRecordMetadata::default())
+    }
+
+    fn persist_entry_with_metadata(
+        &self,
+        entry: &MemoryEntry,
+        metadata: &MemoryRecordMetadata,
+    ) -> Result<(), String> {
         let mut conn = self.db.lock();
         let tx = conn
             .transaction()
@@ -3266,16 +3508,18 @@ impl MemoryStore {
             .optional()
             .map_err(|e| self.persist_error(format!("memory event lookup failed: {e}")))?
             .is_some();
-        self.persist_entry_on(&tx, entry, &crate::time::now_iso(), &[])?;
+        self.persist_entry_with_record_on(&tx, entry, &crate::time::now_iso(), &[], metadata)?;
         log_memory_event(
             &self.operation_attribution,
             &tx,
-            if existed { "update" } else { "put" },
-            Some(&entry.id),
-            Some(&entry.scope_id),
-            &MemoryEventContext::default(),
-            1,
-            None,
+            MemoryEvent {
+                kind: if existed { "update" } else { "put" },
+                memory_id: Some(&entry.id),
+                scope_id: Some(&entry.scope_id),
+                context: &MemoryEventContext::default(),
+                quantity: 1,
+                metadata: None,
+            },
         )
         .map_err(|e| self.persist_error(format!("memory lifecycle event failed: {e}")))?;
         tx.commit()
@@ -3313,12 +3557,9 @@ impl MemoryStore {
             .map_err(|e| {
                 self.persist_error(format!("memory delete lookup failed for {id}: {e}"))
             })?;
+        purge_identified_vector(&tx, id).map_err(|e| self.persist_error(e))?;
         tx.execute("DELETE FROM memories WHERE id = ?1", rusqlite::params![id])
             .map_err(|e| self.persist_error(format!("memory delete failed for {id}: {e}")))?;
-        // Deletion ledger: the ONLY durable record that this id was removed on purpose.
-        // Cross-machine sync reads it to tombstone the mirror instead of resurrecting the
-        // row from the other machine's copy (curate/dashboard deletes were silently undone
-        // by the next sync before this existed).
         tx.execute(
             "INSERT INTO deletions (id, deleted_at) VALUES (?1, ?2)
              ON CONFLICT(id) DO UPDATE SET deleted_at=excluded.deleted_at",
@@ -3331,12 +3572,14 @@ impl MemoryStore {
             log_memory_event(
                 &self.operation_attribution,
                 &tx,
-                "delete",
-                Some(id),
-                Some(scope_id),
-                context,
-                1,
-                Some(metadata),
+                MemoryEvent {
+                    kind: "delete",
+                    memory_id: Some(id),
+                    scope_id: Some(scope_id),
+                    context,
+                    quantity: 1,
+                    metadata: Some(metadata),
+                },
             )
             .map_err(|e| self.persist_error(format!("memory delete event failed for {id}: {e}")))?;
         }
@@ -3353,7 +3596,6 @@ impl MemoryStore {
         Ok(())
     }
 
-    /// Run one restricted dream consolidation pass now.
     pub fn dream_now(&self, today: &str) -> Result<DreamStatus, String> {
         self.dream_now_observed(today, &MemoryEventContext::new("curate"))
     }
@@ -3363,20 +3605,53 @@ impl MemoryStore {
         today: &str,
         context: &MemoryEventContext,
     ) -> Result<DreamStatus, String> {
+        self.dream_now_inner(today, context, None)
+            .map(|(status, _)| status)
+    }
+
+    pub fn dream_now_guarded(
+        &self,
+        today: &str,
+        guard: &crate::background_review::CurateGuard,
+    ) -> Result<
+        (
+            DreamStatus,
+            Vec<crate::background_review::ReviewGuardRefusal>,
+        ),
+        String,
+    > {
+        self.dream_now_inner(today, &MemoryEventContext::new("curate"), Some(guard))
+    }
+
+    fn dream_now_inner(
+        &self,
+        today: &str,
+        context: &MemoryEventContext,
+        guard: Option<&crate::background_review::CurateGuard>,
+    ) -> Result<
+        (
+            DreamStatus,
+            Vec<crate::background_review::ReviewGuardRefusal>,
+        ),
+        String,
+    > {
         let policy = DreamAgentPolicy::restricted();
         let as_of_ms = crate::time::now_millis() as i64;
         let eligible_ids = self.recall_eligible_ids_at(as_of_ms, false);
         let entries = self
             .registry
             .read()
-            .unwrap()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .all()
             .into_iter()
             .filter(|entry| eligible_ids.contains(&entry.id))
             .cloned()
             .collect::<Vec<_>>();
         let expected_corpus = dream_registry_digest(&entries)?;
-        *self.dream_status.lock().unwrap() = DreamStatus {
+        *self
+            .dream_status
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = DreamStatus {
             agent_id: "dream-memory".into(),
             status: "running".into(),
             model: policy.model.clone(),
@@ -3391,7 +3666,39 @@ impl MemoryStore {
         if policy.shell_allowed {
             return Err("dream agent policy unexpectedly allows shell".into());
         }
-        let mut plan = consolidate_dream_memories(&entries, today);
+        let mut refusals: Vec<crate::background_review::ReviewGuardRefusal> = Vec::new();
+        let planned: Vec<MemoryEntry> = match guard {
+            Some(guard) => {
+                let unguarded = consolidate_dream_memories(&entries, today);
+                for id in unguarded
+                    .consolidated
+                    .iter()
+                    .flat_map(|item| item.source_ids.iter())
+                    .chain(unguarded.duplicate_quarantine_ids.iter())
+                    .chain(unguarded.quarantined_ids.iter())
+                {
+                    if guard.protected.contains(id)
+                        && !refusals.iter().any(|refusal| {
+                            matches!(refusal, crate::background_review::ReviewGuardRefusal::ProtectedTarget { memory_id, .. } if memory_id == id)
+                        })
+                    {
+                        refusals.push(
+                            crate::background_review::ReviewGuardRefusal::ProtectedTarget {
+                                proposal_id: "curate".to_owned(),
+                                memory_id: id.clone(),
+                            },
+                        );
+                    }
+                }
+                entries
+                    .iter()
+                    .filter(|entry| !guard.protected.contains(&entry.id))
+                    .cloned()
+                    .collect()
+            }
+            None => entries.clone(),
+        };
+        let mut plan = consolidate_dream_memories(&planned, today);
         let prepared_embeddings = plan
             .consolidated
             .iter()
@@ -3414,7 +3721,10 @@ impl MemoryStore {
         let current_corpus = dream_database_digest(&tx, &current_eligible)?;
         if current_corpus != expected_corpus {
             let error = "memory DB changed while dream consolidation was preparing writes";
-            self.dream_status.lock().unwrap().status = format!("failed: {error}");
+            self.dream_status
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .status = format!("failed: {error}");
             return Err(error.into());
         }
         let expired_ids = expired_curation_ids_on(&tx, as_of_ms)
@@ -3422,6 +3732,20 @@ impl MemoryStore {
         plan.quarantined_ids.extend(expired_ids.iter().cloned());
         plan.quarantined_ids.sort();
         plan.quarantined_ids.dedup();
+        if let Some(guard) = guard {
+            plan.quarantined_ids.retain(|id| {
+                let keep = !guard.protected.contains(id);
+                if !keep {
+                    refusals.push(
+                        crate::background_review::ReviewGuardRefusal::ProtectedTarget {
+                            proposal_id: "curate".to_owned(),
+                            memory_id: id.clone(),
+                        },
+                    );
+                }
+                keep
+            });
+        }
         let mut never_exposed = Vec::with_capacity(plan.quarantined_ids.len());
         for id in &plan.quarantined_ids {
             if expired_ids.contains(id) {
@@ -3445,14 +3769,86 @@ impl MemoryStore {
                     self.persist_error(format!("dream exposure lookup failed for {id}: {e}"))
                 })?
                 .unwrap_or((0, false));
-            // A zero inject count is trustworthy only for a row whose lifecycle began after
-            // durable exposure accounting existed. Legacy rows without that provenance are
-            // protected: absence of an event is not evidence that no preview was delivered.
             if exposure.0 == 0 && exposure.1 {
                 never_exposed.push(id.clone());
             }
         }
         plan.quarantined_ids = never_exposed;
+        if let Some(guard) = guard {
+            let touched: std::collections::BTreeSet<&str> = plan
+                .consolidated
+                .iter()
+                .map(|item| item.id.as_str())
+                .chain(plan.duplicate_quarantine_ids.iter().map(String::as_str))
+                .chain(plan.quarantined_ids.iter().map(String::as_str))
+                .collect();
+            if !guard
+                .ledger
+                .is_cleared(crate::background_review::CURATE_ROUTE)
+            {
+                let mut lines: Vec<String> = Vec::new();
+                for item in &plan.consolidated {
+                    lines.push(
+                        serde_json::json!({
+                            "route": crate::background_review::CURATE_ROUTE,
+                            "kind": "consolidate",
+                            "id": item.id,
+                            "sources": item.source_ids,
+                        })
+                        .to_string(),
+                    );
+                }
+                for (kind, ids) in [
+                    ("quarantine_duplicate", &plan.duplicate_quarantine_ids),
+                    ("quarantine_low_effectiveness", &plan.quarantined_ids),
+                ] {
+                    for id in ids {
+                        lines.push(
+                            serde_json::json!({
+                                "route": crate::background_review::CURATE_ROUTE,
+                                "kind": kind,
+                                "id": id,
+                            })
+                            .to_string(),
+                        );
+                    }
+                }
+                guard
+                    .record_dry_run(&lines)
+                    .map_err(|error| self.persist_error(format!("curate dry run: {error}")))?;
+                refusals.push(crate::background_review::ReviewGuardRefusal::DryRunOnly {
+                    route: crate::background_review::CURATE_ROUTE.to_owned(),
+                });
+                let status = DreamStatus {
+                    agent_id: "dream-memory".into(),
+                    status: "dry_run".into(),
+                    model: policy.model,
+                    shell_allowed: policy.shell_allowed,
+                    read_count: entries.len(),
+                    consolidated_count: 0,
+                    pruned_count: 0,
+                    quarantined_count: 0,
+                    duplicate_quarantined_count: 0,
+                };
+                *self
+                    .dream_status
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner) = status.clone();
+                return Ok((status, refusals));
+            }
+            if let Err(refusal) = crate::background_review::check_touched_breaker(
+                touched.len(),
+                entries.len(),
+                guard.percent,
+            ) {
+                let reason = format!("{}: {refusal:?}", refusal.code());
+                self.dream_status
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .status = format!("failed: {reason}");
+                return Err(reason);
+            }
+        }
         for (consolidated, embedding) in plan.consolidated.iter().zip(prepared_embeddings) {
             let content = consolidated.content.trim();
             let (access, created_at) = tx
@@ -3494,12 +3890,14 @@ impl MemoryStore {
             log_memory_event(
                 &self.operation_attribution,
                 &tx,
-                "curate_consolidate",
-                Some(&entry.id),
-                Some(&entry.scope_id),
-                context,
-                1,
-                Some(&metadata),
+                MemoryEvent {
+                    kind: "curate_consolidate",
+                    memory_id: Some(&entry.id),
+                    scope_id: Some(&entry.scope_id),
+                    context,
+                    quantity: 1,
+                    metadata: Some(&metadata),
+                },
             )
             .map_err(|e| {
                 self.persist_error(format!(
@@ -3509,11 +3907,6 @@ impl MemoryStore {
             })?;
             consolidated_entries.push(entry);
         }
-        // Reversibly quarantine exact-duplicate secondaries absorbed into a
-        // primary during consolidation, and separately, low-score/expired
-        // entries. Neither list is ever hard-deleted here: quarantine-before-
-        // destructive is a locked invariant — no automated curation permanently
-        // destroys a row in the same pass that judges it.
         if !plan.duplicate_quarantine_ids.is_empty() || !plan.quarantined_ids.is_empty() {
             crate::cortex_lifecycle::migrate_agent_sources(&tx).map_err(|e| {
                 self.persist_error(format!("quarantine schema upgrade failed: {e}"))
@@ -3601,6 +3994,7 @@ impl MemoryStore {
             .map_err(|e| {
                 self.persist_error(format!("{fail_prefix} persist failed for {id}: {e}"))
             })?;
+            purge_identified_vector(&tx, id).map_err(|e| self.persist_error(e))?;
             tx.execute("DELETE FROM memories WHERE id = ?1", rusqlite::params![id])
                 .map_err(|e| {
                     self.persist_error(format!("{fail_prefix} removal failed for {id}: {e}"))
@@ -3609,12 +4003,14 @@ impl MemoryStore {
                 log_memory_event(
                     &self.operation_attribution,
                     &tx,
-                    event_kind,
-                    Some(id.as_str()),
-                    Some(scope_id),
-                    context,
-                    1,
-                    Some(metadata),
+                    MemoryEvent {
+                        kind: event_kind,
+                        memory_id: Some(id.as_str()),
+                        scope_id: Some(scope_id),
+                        context,
+                        quantity: 1,
+                        metadata: Some(metadata),
+                    },
                 )
                 .map_err(|e| {
                     self.persist_error(format!("{fail_prefix} event failed for {id}: {e}"))
@@ -3645,14 +4041,15 @@ impl MemoryStore {
             shell_allowed: policy.shell_allowed,
             read_count: entries.len(),
             consolidated_count: plan.consolidated.len(),
-            // Duplicate consolidation no longer deletes anything — it quarantines
-            // reversibly (below), so nothing here is destroyed in this pass.
             pruned_count: 0,
             quarantined_count: plan.quarantined_ids.len(),
             duplicate_quarantined_count: plan.duplicate_quarantine_ids.len(),
         };
-        *self.dream_status.lock().unwrap() = status.clone();
-        Ok(status)
+        *self
+            .dream_status
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = status.clone();
+        Ok((status, refusals))
     }
 
     /// Latest DreamStatus for the agent roster surface.
@@ -3661,7 +4058,6 @@ impl MemoryStore {
         self.dream_status.lock().unwrap().clone()
     }
 
-    /// IDs currently held outside active recall by reversible curation.
     pub fn quarantined_ids(&self) -> Vec<String> {
         let conn = self.db.lock();
         let mut ids = conn
@@ -3676,7 +4072,6 @@ impl MemoryStore {
         ids
     }
 
-    /// Restore one quarantined row exactly as it was, without creating or retaining a tombstone.
     pub fn restore_quarantined(&self, id: &str) -> Result<bool, String> {
         let lock = MtimeLock::acquire(self.db_path.clone());
         lock.verify()?;
@@ -3703,14 +4098,6 @@ impl MemoryStore {
             })?
             .unwrap_or_default();
 
-        // A row quarantined by the §16.3 admission-conflict path (see
-        // `try_admit_with_record_metadata_observed`) never became active
-        // truth — it was preserved for review, not admitted. Restoring it
-        // with the raw INSERT below would bypass the same duplicate/conflict
-        // scan every other write goes through. Detect that origin from the
-        // `reason` prefix it writes and re-enter full admission instead;
-        // every other quarantine origin (e.g. Dream's staleness quarantine)
-        // keeps the raw restore this function has always done.
         let quarantine_origin: Option<(String, String, String, String, String)> = self
             .db
             .lock()
@@ -3754,22 +4141,21 @@ impl MemoryStore {
             let context = MemoryEventContext::new("quarantine_restore");
             let now = crate::time::now_iso();
             let disposition = self.try_admit_with_record_metadata_observed(
-                &name,
-                &content,
-                &scope_id,
-                tier,
-                &now,
-                &source_ids,
+                PutRecord {
+                    name: &name,
+                    content: &content,
+                    scope: &scope_id,
+                    tier,
+                },
+                Provenance {
+                    updated_at: &now,
+                    source_ids: &source_ids,
+                },
                 Some(restored_metadata),
                 &context,
                 &MemoryLifecycleInputV1::default(),
                 &[],
             )?;
-            // `Inserted`/`UpdateMetadataOnly`/`NoOp` all resolve the
-            // candidate into, or against, active truth in `memories` — the
-            // original quarantine row is now stale residue. `ConflictQuarantined`
-            // already rewrote this exact row in place (same id, `ON CONFLICT(id)
-            // DO UPDATE`), so it must not be deleted out from under itself.
             if !matches!(
                 disposition,
                 AdmissionDispositionV1::ConflictQuarantined { .. }
@@ -3823,9 +4209,6 @@ impl MemoryStore {
         if restored == 0 {
             return Ok(false);
         }
-        // CTX-004: this row's lineage is now known exactly — it was promoted out
-        // of quarantine — and the lineage it carried while quarantined is kept
-        // inside the new value rather than discarded or re-guessed.
         let prior_derivation: String = tx
             .query_row(
                 "SELECT derivation FROM memories WHERE id=?1",
@@ -3858,6 +4241,9 @@ impl MemoryStore {
                 "quarantine restore metadata failed for {id}: {error}"
             ))
         })?;
+        rightkit_memory_store::memdb::stamp_named_scopes_on(&tx).map_err(|error| {
+            self.persist_error(format!("quarantine restore scope failed for {id}: {error}"))
+        })?;
         tx.execute(
             "DELETE FROM memory_quarantine WHERE id = ?1",
             rusqlite::params![id],
@@ -3867,11 +4253,6 @@ impl MemoryStore {
             .map_err(|e| {
                 self.persist_error(format!("quarantine tombstone cleanup failed for {id}: {e}"))
             })?;
-        // This raw restore writes `memories` directly (unlike the admission_conflict
-        // origin above, which re-enters `try_admit_with_record_metadata_observed` and
-        // so already goes through `persist_entry_with_record_lifecycle_on`'s FTS5
-        // sync) — a restored-but-unindexed row would be recallable semantically but
-        // invisible to the FTS5-backed lexical channel, so sync it here too.
         self.sync_fts5_projection_on(&tx, id)?;
         let context = MemoryEventContext::new("quarantine_restore");
         let scope_id = tx
@@ -3886,12 +4267,14 @@ impl MemoryStore {
         log_memory_event(
             &self.operation_attribution,
             &tx,
-            "quarantine_restore",
-            Some(id),
-            Some(&scope_id),
-            &context,
-            1,
-            Some(&restored_metadata),
+            MemoryEvent {
+                kind: "quarantine_restore",
+                memory_id: Some(id),
+                scope_id: Some(&scope_id),
+                context: &context,
+                quantity: 1,
+                metadata: Some(&restored_metadata),
+            },
         )
         .map_err(|e| {
             self.persist_error(format!("quarantine restore event failed for {id}: {e}"))
@@ -4044,16 +4427,18 @@ impl MemoryStore {
                 log_memory_event(
                     &self.operation_attribution,
                     &tx,
-                    if succeeded {
-                        "outcome_success"
-                    } else {
-                        "outcome_failure"
+                    MemoryEvent {
+                        kind: if succeeded {
+                            "outcome_success"
+                        } else {
+                            "outcome_failure"
+                        },
+                        memory_id: Some(id),
+                        scope_id: Some(scope_id),
+                        context: &context,
+                        quantity: 1,
+                        metadata: None,
                     },
-                    Some(id),
-                    Some(scope_id),
-                    &context,
-                    1,
-                    None,
                 )
                 .map_err(|e| self.persist_error(format!("outcome event failed: {e}")))?;
             }
@@ -4066,33 +4451,10 @@ impl MemoryStore {
         Ok(())
     }
 
-    /// Record one per-candidate feedback row (the Membrane feedback rail). Fail-closed: the
-    /// record must validate (a cited-verdict row needs a resolvable `verdict_ref`) before it is
-    /// persisted. Idempotent by `(trace_id, candidate_id)` — a re-run at compaction upserts, never
-    /// double-counts. Rows remain evidence-only until a preregistered controlled experiment is
-    /// qualified and applied; caller-selected feedback never changes ranking directly.
     pub fn record_feedback(&self, rec: &FeedbackRecord) -> Result<(), String> {
         self.record_feedback_observed(rec, &MemoryEventContext::default())
     }
 
-    /// MEM-024: resolve a `CitedVerdict` row's `verdict_ref` against the durable verdict ledger.
-    ///
-    /// A `verdict_ref` resolves only when ALL of the following hold:
-    ///   - it names the `event_id` of a `context_event_log` row with `phase='verdict.recorded'`
-    ///     and `status='success'` (the durable verdict/receipt store — verdicts are events, not
-    ///     a separate table; see `rightkit_memory_store::context_telemetry`);
-    ///   - that verdict event is on the SAME trace as this feedback row (`trace_id` equal to the
-    ///     canonicalized `trace_id` join key), so a verdict from one trace cannot be cited to
-    ///     rank a candidate observed on another; and
-    ///   - that verdict event's `artifact_id` or `artifact_sha256` identifies THIS candidate
-    ///     (matches one of its known artifact-id forms, or its `content_sha256`) — i.e. the
-    ///     verdict "explicitly names this candidate id + sha", per the module doc.
-    ///
-    /// Separately, even a resolvable reference is refused if it has already been consumed by a
-    /// *different* candidate's verified feedback row: one receipt verifies one candidate. Without
-    /// this, a single legitimate verdict event could be cited by many unrelated feedback rows to
-    /// manufacture ranking signal for candidates it never actually verified — the "receipt
-    /// identity is reused without resolution" half of MEM-024.
     fn resolve_cited_verdict(
         &self,
         rec: &FeedbackRecord,
@@ -4157,11 +4519,6 @@ impl MemoryStore {
         let full_digest = content_hash(&rec.candidate_id);
         let memory_artifact_id = format!("memory.{full_digest}");
         let provider_artifact_id = format!("artifact.{full_digest}");
-        // MEM-024 fail-closed gate: a `CitedVerdict` row must not be persisted (and so must
-        // never reach ranking) unless its `verdict_ref` actually resolves to a durable verdict
-        // naming THIS candidate, and that verdict has not already been consumed by a different
-        // candidate. `validate()` only checked that `verdict_ref` is non-empty; this is the real
-        // resolution the module doc promises.
         if rec.source == FeedbackSource::CitedVerdict
             && !self.resolve_cited_verdict(
                 rec,
@@ -4555,11 +4912,6 @@ impl MemoryStore {
         if updated != 1 {
             return Err("lifecycle supersedes subject is not active".into());
         }
-        // CTX-017: the supersession and the canonical evidence relation that
-        // records it are one act. Writing the relation on a separate connection
-        // afterwards would let a crash in between commit a supersession with no
-        // relation, which is the divergence the relation table exists to
-        // prevent — so it goes in this transaction, on this handle.
         rightkit_memory_store::memdb::MemDb::record_canonical_relation_on(
             tx,
             &rightkit_memory_store::memdb::CanonicalRelationEdge {
@@ -4584,12 +4936,6 @@ impl MemoryStore {
         Ok(())
     }
 
-    /// Close a bounded, completed observation window with an explicit provisional value state.
-    ///
-    /// A delivery is never treated as useful merely because it was read. After the caller's
-    /// bounded observation window has elapsed, this emits one `candidate.unknown` only for a
-    /// delivery with no existing `outcome_for` value terminal. The original delivery identity is
-    /// preserved so reconciliation can join the terminal without manual telemetry fabrication.
     pub fn close_unresolved_deliveries(
         &self,
         observed_since: &str,
@@ -4824,18 +5170,6 @@ impl MemoryStore {
             .collect()
     }
 
-    /// Ingest every git-tracked skill body into the engine `skills` table — the portability store.
-    /// Git stays the AUTHORING source (commit → reingest, like memories); the DB row is what
-    /// travels cross-machine with the engine, so a session without the skills directory can still
-    /// load skills. Returns (ingested, skipped, pruned). Tracked-only (git ls-files) — untracked
-    /// drafts never enter the store.
-    ///
-    /// Reconciles rather than only adding: a skill deleted or folded in git is removed here too.
-    /// Without this the row outlives its source forever and the skills provider keeps advertising
-    /// a skill whose body, pipeline, and vocabulary are all gone (observed with `adapt`, which
-    /// survived its own deletion and kept pointing at a removed pipeline and the retired name
-    /// "Cortex"). Pruning is skipped entirely when the workspace yielded no skills, so a machine
-    /// checked out without `tools/skills/` cannot wipe the portability store it was meant to carry.
     pub fn ingest_skills(&self, workspace: &Path) -> (usize, usize, usize) {
         let skills_dir = workspace.join("tools").join("skills");
         let args = [
@@ -4848,7 +5182,6 @@ impl MemoryStore {
         let options = rightkit_child_process::RunOptions::new(std::time::Duration::from_secs(30))
             .stdout_cap(16 * 1024 * 1024)
             .stderr_cap(16 * 1024 * 1024);
-        // A missed deadline (`timed_out`) is the same empty result as a spawn failure.
         let Ok(out) = rightkit_child_process::run("git", args, &options) else {
             return (0, 0, 0);
         };
@@ -4862,7 +5195,6 @@ impl MemoryStore {
         let conn = self.db.lock();
         for rel in listing.lines() {
             let rel = rel.trim().replace('\\', "/");
-            // Only the skill entrypoint: tools/skills/<name>/SKILL.md
             let Some(rest) = rel.strip_prefix("tools/skills/") else {
                 continue;
             };
@@ -4893,8 +5225,6 @@ impl MemoryStore {
                 skipped += 1
             }
         }
-        // Only reconcile against a workspace that actually produced skills. An empty result means
-        // "no skills tree here", never "every skill was deleted".
         let mut pruned = 0usize;
         if ingested > 0 {
             let existing: Vec<String> = conn
@@ -4917,7 +5247,75 @@ impl MemoryStore {
         (ingested, skipped, pruned)
     }
 
-    /// Engine-served skill body: (body, body_sha256) from the `skills` table, or None.
+    pub fn ingest_skill_library(&self, library_root: &Path) -> Result<SkillLibraryIngest, String> {
+        let entries = read_skill_library(library_root)?;
+        let mut report = SkillLibraryIngest {
+            library_version: entries.version.clone(),
+            manifest_sha256: entries.manifest_sha256.clone(),
+            ..SkillLibraryIngest::default()
+        };
+        let mut seen: HashSet<String> = HashSet::new();
+        let conn = self.db.lock();
+        for entry in &entries.skills {
+            let Some(body) = entry.verified_body(library_root) else {
+                report.refused.push(entry.id.clone());
+                seen.insert(entry.id.clone());
+                continue;
+            };
+            let resources = serde_json::json!([{
+                "kind": "skill-library",
+                "id": entry.id,
+                "version": entry.version,
+                "digest": entry.digest,
+                "path": entry.path,
+                "libraryVersion": entries.version,
+            }])
+            .to_string();
+            let stored = conn
+                .execute(
+                    "INSERT INTO skills (name, description, body, body_sha256, resources, updated_at)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+                     ON CONFLICT(name) DO UPDATE SET description=excluded.description,
+                         body=excluded.body, body_sha256=excluded.body_sha256,
+                         resources=excluded.resources, updated_at=excluded.updated_at",
+                    rusqlite::params![
+                        entry.id,
+                        entry.description,
+                        body,
+                        content_hash(&body),
+                        resources,
+                        crate::time::now_iso()
+                    ],
+                )
+                .is_ok();
+            if stored {
+                report.ingested += 1;
+                seen.insert(entry.id.clone());
+            } else {
+                report.refused.push(entry.id.clone());
+            }
+        }
+        if report.ingested > 0 {
+            let existing: Vec<String> = conn
+                .prepare("SELECT name FROM skills")
+                .and_then(|mut stmt| {
+                    stmt.query_map([], |row| row.get::<_, String>(0))
+                        .map(|rows| rows.filter_map(Result::ok).collect())
+                })
+                .unwrap_or_default();
+            for name in existing {
+                if !seen.contains(&name)
+                    && conn
+                        .execute("DELETE FROM skills WHERE name=?1", rusqlite::params![name])
+                        .is_ok()
+                {
+                    report.pruned += 1;
+                }
+            }
+        }
+        Ok(report)
+    }
+
     pub fn skill_from_db(&self, name: &str) -> Option<(String, String)> {
         self.db
             .lock()
@@ -4931,8 +5329,6 @@ impl MemoryStore {
             .flatten()
     }
 
-    /// Stable, content-only generation seal for the engine-owned skills snapshot.
-    /// Timestamps are deliberately excluded so a same-content reingest preserves the epoch.
     pub fn skills_snapshot(&self) -> Result<SkillsSnapshot, String> {
         let conn = self.db.lock();
         let mut statement = conn
@@ -4974,9 +5370,6 @@ impl MemoryStore {
         self.skills_snapshot().map(|snapshot| snapshot.generation)
     }
 
-    /// Search the engine-owned skill index without returning skill bodies.
-    /// Bodies are available only through `skill_read_bounded`, keeping discovery
-    /// separate from governed content disclosure.
     pub fn search_skills(
         &self,
         query: &str,
@@ -5062,9 +5455,6 @@ impl MemoryStore {
         })
     }
 
-    /// Resolve one indexed skill body with a hard character ceiling. Private
-    /// values use `{{membrane-private:key}}`; caller-owned values are restored
-    /// only in returned text & never written back to Cortex.
     pub fn skill_read_bounded(
         &self,
         name: &str,
@@ -5119,18 +5509,11 @@ impl MemoryStore {
         })
     }
 
-    /// Content sha256 for a memory id WITHOUT recording a use (a pure peek). Backs the delivery
-    /// provenance seal: verify a delivered block's `sourceHash` matches a real, current DB row
-    /// before its text reaches the model. Uses the warm registry — no `get`, no use-count churn.
     pub fn content_sha256(&self, id: &str) -> Option<String> {
         let reg = self.registry.read().unwrap_or_else(|e| e.into_inner());
         reg.get(id).map(|e| content_hash(&e.content))
     }
 
-    /// Best-effort inline capture of an OBSERVED per-candidate action as VERIFIED feedback — the
-    /// non-dark auto-caller. `get` → `Used`; delete/supersede → `Contradicted`. Skips silently when
-    /// there is no `trace_id` to key on (a bare CLI action has no recall trace). Never fails the
-    /// caller: a feedback write must not break a get or a delete.
     fn record_observed_feedback(
         &self,
         id: &str,
@@ -5161,10 +5544,6 @@ impl MemoryStore {
         }
     }
 
-    /// Gate history for a recall: durable per-candidate feedback for exactly these candidates, with
-    /// STALE vetoes dropped. A verified `contradicted` vetoes only while its `content_sha256` still
-    /// matches the candidate's CURRENT content — a superseding edit (new bytes) clears the veto, so
-    /// "veto-until-superseded" holds even for same-id updates. Bounded to the candidate slate.
     pub fn gate_history_for(&self, candidates: &[&MemoryEntry]) -> Vec<MemoryUsageRecord> {
         if candidates.is_empty() {
             return Vec::new();
@@ -5203,8 +5582,6 @@ impl MemoryStore {
             .flatten()
             .filter_map(|(id, outcome, verified, sha)| {
                 let outcome = parse_outcome(&outcome).ok()?;
-                // Drop a stale veto: a verified contradiction whose sha no longer matches the
-                // current bytes has been superseded — it must not veto the corrected memory.
                 if verified
                     && outcome == Outcome::Contradicted
                     && current_sha
@@ -5298,11 +5675,6 @@ impl MemoryStore {
         entry
     }
 
-    /// `remember` with caller-chosen placement: `scope` (already validated by the caller, default
-    /// `global`), `tier` (default Semantic) and an optional `name`. A named memory has the stable
-    /// id `<scope>/<name>`, so pushing the same name in the same scope again replaces it; an
-    /// unnamed one gets a fresh `mem-manual-*` id. Unlike `remember`, a failed write is an error,
-    /// so the id returned always names a stored row.
     pub fn remember_with(
         &self,
         content: &str,
@@ -5310,6 +5682,73 @@ impl MemoryStore {
         name: Option<&str>,
         scope: Option<&str>,
         tier: Option<MemoryTier>,
+    ) -> Result<MemoryEntry, String> {
+        self.remember_placed(
+            content,
+            keywords,
+            name,
+            scope,
+            tier,
+            MemoryRecordMetadata::default(),
+        )
+    }
+
+    pub fn remember_with_provenance(
+        &self,
+        content: &str,
+        keywords: Vec<String>,
+        name: Option<&str>,
+        scope: Option<&str>,
+        tier: Option<MemoryTier>,
+        provenance: crate::memory_provenance::Provenance,
+    ) -> Result<MemoryEntry, String> {
+        self.remember_placed(
+            content,
+            keywords,
+            name,
+            scope,
+            tier,
+            MemoryRecordMetadata {
+                producer: provenance.producer().into(),
+                ..MemoryRecordMetadata::default()
+            },
+        )
+    }
+
+    pub fn provenance_labels(
+        &self,
+        ids: &[&str],
+    ) -> std::collections::HashMap<String, &'static str> {
+        let conn = self.db.lock();
+        let mut labels = std::collections::HashMap::new();
+        for id in ids {
+            let producer = conn
+                .query_row(
+                    "SELECT producer FROM memories WHERE id = ?1",
+                    rusqlite::params![*id],
+                    |row| row.get::<_, String>(0),
+                )
+                .optional()
+                .ok()
+                .flatten();
+            if let Some(producer) = producer {
+                labels.insert(
+                    (*id).to_owned(),
+                    crate::memory_provenance::label_of(&producer),
+                );
+            }
+        }
+        labels
+    }
+
+    fn remember_placed(
+        &self,
+        content: &str,
+        keywords: Vec<String>,
+        name: Option<&str>,
+        scope: Option<&str>,
+        tier: Option<MemoryTier>,
+        metadata: MemoryRecordMetadata,
     ) -> Result<MemoryEntry, String> {
         let trimmed = content.trim();
         refuse_secret_material(trimmed, &keywords)?;
@@ -5338,15 +5777,15 @@ impl MemoryStore {
         let entry = MemoryEntry {
             id,
             tier: tier.unwrap_or(MemoryTier::Semantic),
-            embedding: Some(self.embedder.embed(trimmed)),
-            content: trimmed.to_string(),
+            embedding: Some(self.embed_for_write(trimmed)?),
+            content: content.to_string(),
             keywords,
             score: 1.0,
             created_at: crate::time::now_iso(),
             access_count: 0,
             scope_id,
         };
-        self.persist_entry(&entry)?;
+        self.persist_entry_with_metadata(&entry, &metadata)?;
         self.registry
             .write()
             .unwrap_or_else(|e| e.into_inner())
@@ -5354,16 +5793,13 @@ impl MemoryStore {
         Ok(entry)
     }
 
-    /// Add or update a deterministic consolidation memory.
-    ///
-    /// Daily/background memory managers use stable ids so repeated analysis is
-    /// idempotent instead of producing duplicate durable memories every night.
     pub fn remember_consolidated(
         &self,
         id: &str,
         content: &str,
         keywords: Vec<String>,
         score: f64,
+        scope: Option<&str>,
     ) -> Option<MemoryEntry> {
         let id = sanitize_memory_id(id);
         let trimmed = content.trim();
@@ -5382,14 +5818,17 @@ impl MemoryStore {
         let entry = MemoryEntry {
             id,
             tier: MemoryTier::Semantic,
-            embedding: Some(self.embedder.embed(trimmed)),
+            embedding: Some(self.embed_for_write(trimmed).ok()?),
             content: trimmed.to_string(),
             keywords,
             score: score.clamp(0.0, 1.0),
             created_at: crate::time::now_iso(),
             access_count: 0,
-            // P2 will thread the active project; default 'global' until then.
-            scope_id: rightkit_memory_core::default_scope(),
+            scope_id: scope
+                .map(str::trim)
+                .filter(|scope| !scope.is_empty())
+                .map(crate::scope::normalize_scope)
+                .unwrap_or_else(rightkit_memory_core::default_scope),
         };
         if self.persist_entry(&entry).is_err() {
             return None;
@@ -5401,12 +5840,11 @@ impl MemoryStore {
         Some(entry)
     }
 
-    /// Most recent memory entries, bounded for API/UI display.
     pub fn entries(&self, limit: usize) -> Vec<MemoryEntry> {
         let mut entries = self
             .registry
             .read()
-            .unwrap()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .all()
             .into_iter()
             .cloned()
@@ -5478,25 +5916,12 @@ impl MemoryStore {
             .collect())
     }
 
-    /// CTX-017 convergence: canonical `supersedes` evidence edges among `ids`, validated through
-    /// `rightkit_memory_core::MemoryGraph::add_canonical_edge`. A `memories.superseded_by` pointer is
-    /// resolved, provenance-bound lifecycle fact (see `apply_lifecycle_input_on`), so it is
-    /// exactly the kind of edge `CANONICAL_RELATIONS` exists to admit. A row whose successor
-    /// falls outside `ids` — pruned by `relationship_graph`'s node ceiling, or simply not
-    /// persisted — is rejected as a dangling endpoint here and dropped: diagnostic only (visible
-    /// via `lifecycle_json_for`/vault export), never emitted into the traversable graph.
     fn canonical_supersedes_edges(&self, ids: &HashSet<String>) -> Vec<(String, String)> {
         if ids.is_empty() {
             return Vec::new();
         }
         let rows: Vec<(String, String)> = {
             let conn = self.db.lock();
-            // Prefer the durable canonical relation table (canonical relation table), which
-            // records provenance alongside each edge. Fall back to the
-            // `memories.superseded_by` pointer for rows superseded before that
-            // table existed, so history stays traversable. The union is
-            // deduplicated by the graph's own `add_canonical_edge` below, which
-            // refuses a repeat of the same edge.
             let mut rows: Vec<(String, String)> = conn
                 .prepare(
                     "SELECT target_id, source_id FROM memory_relation WHERE relation='supersedes'",
@@ -5542,7 +5967,6 @@ impl MemoryStore {
             .collect()
     }
 
-    /// Deterministic embedding-neighbor graph for the local and anonymous dashboards.
     pub fn relationship_graph(&self, neighbors: usize, min_cosine: f32) -> RelationshipGraph {
         const MAX_GRAPH_NODES: usize = 512;
         let mut entries = self
@@ -5757,7 +6181,6 @@ impl MemoryStore {
         })
     }
 
-    /// Search memory entries without marking them as injected into a model context.
     pub fn search(&self, query: &str, limit: usize) -> Vec<MemoryEntry> {
         let qvec = self.embed_query_cached(query);
         let registry = self.registry.read().unwrap_or_else(|e| e.into_inner());
@@ -5806,8 +6229,6 @@ impl MemoryStore {
         )
     }
 
-    /// Explicit-arm recall that honors the same lifecycle eligibility
-    /// (supersession, expiry, quarantine) as the hybrid path.
     pub fn recall_scored_with_arm_at(
         &self,
         query: &str,
@@ -5821,7 +6242,6 @@ impl MemoryStore {
         let registry = self.registry.read().unwrap_or_else(|e| e.into_inner());
         let eligible =
             (!scopes.is_empty()).then_some(scopes.iter().map(String::as_str).collect::<Vec<_>>());
-        // Over-fetch so lifecycle-ineligible rows cannot crowd out eligible ones.
         let fetch = limit.saturating_mul(4).max(limit.saturating_add(16));
         let candidates: Vec<&MemoryEntry> =
             rightkit_memory_core::MemoryRetriever::retrieve_with_arm(
@@ -5941,33 +6361,25 @@ impl MemoryStore {
         }
     }
 
-    /// Return the content-free status of the most recent recall operation.
-    /// `insufficient_confidence` means candidates existed but every one was below the
-    /// authority boundary, so callers must abstain instead of treating an empty result as
-    /// ordinary "no match".
     pub fn last_recall_status(&self) -> Option<String> {
-        self.last_recall_status.lock().unwrap().clone()
+        self.last_recall_status
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
     }
 
-    /// CTX-011 observability: which lexical lane the most recent
-    /// `recall_scored*` call actually used. `Some("fts5")` means the
-    /// `cortex_fts5` bm25 projection fed the RRF fusion; `Some("degraded:...")`
-    /// means a missing or corrupt projection forced the registry-derived
-    /// fallback lane (the reason follows the colon). `None` before any recall.
     pub fn last_recall_lexical_mode(&self) -> Option<String> {
-        self.last_recall_lexical_mode.lock().unwrap().clone()
+        self.last_recall_lexical_mode
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
     }
 
-    /// Content-free lifecycle admission set for deterministic replay and audit.
     pub fn recall_eligible_ids_at(&self, as_of_ms: i64, include_expired: bool) -> HashSet<String> {
         let conn = self.db.lock();
         recall_eligible_ids_on(&conn, as_of_ms, include_expired).unwrap_or_default()
     }
 
-    /// Lifecycle-eligibility membership for exactly `candidate_ids`, not the whole corpus. Use
-    /// this on hot recall paths where only a small, already-bounded candidate slate needs an
-    /// eligibility check — `recall_eligible_ids_at` above is for callers that genuinely need the
-    /// complete admission set (dream consolidation's full-registry filter, audit/replay, tests).
     fn recall_eligible_ids_among_at(
         &self,
         candidate_ids: &[String],
@@ -5979,7 +6391,6 @@ impl MemoryStore {
             .unwrap_or_default()
     }
 
-    /// Content-free lifecycle fields for `/get` and dashboard editing.
     pub fn lifecycle_json_for(&self, id: &str) -> Result<serde_json::Value, String> {
         let conn = self.db.lock();
         conn.query_row(
@@ -6004,13 +6415,6 @@ impl MemoryStore {
         .map_err(|error| format!("lifecycle lookup failed for {id}: {error}"))
     }
 
-    /// Checks whether `cortex_fts5` exists and is a genuine FTS5 virtual table, without
-    /// creating or otherwise mutating it (unlike `Fts5Projection::ensure_schema`, which
-    /// would auto-vivify a missing table — recall must be able to tell "never built" apart
-    /// from "built and healthy" instead of silently getting an empty freshly-created one).
-    /// `Ok(false)` is the ordinary missing-projection case (fresh DB, or a store predating
-    /// CTX-011); `Err` means the table exists under that name but is not an FTS5 table —
-    /// a genuine corruption, not an absence.
     fn fts5_table_present(&self, conn: &rusqlite::Connection) -> Result<bool, String> {
         let sql: Option<String> = conn
             .query_row(
@@ -6027,26 +6431,23 @@ impl MemoryStore {
         }
     }
 
-    /// CTX-011: the lexical channel recall fuses via RRF now reads bm25 relevance
-    /// from the `cortex_fts5` projection instead of a registry-derived keyword score,
-    /// when the projection is present and healthy. Returns `None` to signal "use the
-    /// existing registry-derived lexical lane" — a missing table degrades quietly
-    /// (recall must keep working without it), while a corrupt table records a
-    /// persistence error before degrading the same way, since a table that exists but
-    /// fails its schema check is a real fault, not an absence. Every path here updates
-    /// `last_recall_lexical_mode` so the caller can distinguish an FTS5-backed recall
-    /// from a degraded one rather than the degradation being silent.
     fn fts5_lexical_hits(&self, query: &str, limit: usize) -> Option<Vec<LexicalHit>> {
         let conn = self.db.lock();
         match self.fts5_table_present(&conn) {
             Ok(false) => {
-                *self.last_recall_lexical_mode.lock().unwrap() =
+                *self
+                    .last_recall_lexical_mode
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner) =
                     Some("degraded:missing_table".to_string());
                 None
             }
             Err(error) => {
                 self.persist_error(format!("cortex_fts5 degraded: {error}"));
-                *self.last_recall_lexical_mode.lock().unwrap() =
+                *self
+                    .last_recall_lexical_mode
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner) =
                     Some(format!("degraded:corrupt:{error}"));
                 None
             }
@@ -6055,7 +6456,11 @@ impl MemoryStore {
                     .search(query, None, None, None, limit, 0)
                 {
                     Ok(hits) => {
-                        *self.last_recall_lexical_mode.lock().unwrap() = Some("fts5".to_string());
+                        *self
+                            .last_recall_lexical_mode
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner) =
+                            Some("fts5".to_string());
                         Some(
                             hits.into_iter()
                                 .map(|hit| LexicalHit::new(hit.record_id, hit.score))
@@ -6064,7 +6469,10 @@ impl MemoryStore {
                     }
                     Err(error) => {
                         self.persist_error(format!("cortex_fts5 search failed: {error}"));
-                        *self.last_recall_lexical_mode.lock().unwrap() =
+                        *self
+                            .last_recall_lexical_mode
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner) =
                             Some(format!("degraded:search_error:{error}"));
                         None
                     }
@@ -6073,9 +6481,6 @@ impl MemoryStore {
         }
     }
 
-    /// Read-only lexical recall for foreground hooks. It uses the persisted
-    /// FTS5 projection when present, with deterministic keyword/content
-    /// scoring as its documented degraded path, and never embeds `query`.
     pub fn recall_lexical_bounded(
         &self,
         query: &str,
@@ -6133,7 +6538,6 @@ impl MemoryStore {
         finish_lexical_recall(ranked, limit, None)
     }
 
-    /// Lifecycle-eligible subset (ordinary recall rules, as of now) of the ids in `ranked`.
     fn lexical_eligible_ids(&self, ranked: &[(MemoryEntry, f32)]) -> HashSet<String> {
         let candidate_ids = ranked
             .iter()
@@ -6148,19 +6552,6 @@ impl MemoryStore {
         .unwrap_or_default()
     }
 
-    /// Lexical recall for an explicit pull. It is `recall_lexical_bounded` (same scope chain,
-    /// lifecycle eligibility, limit guard and completeness reporting) plus one fallback: the
-    /// persisted FTS5 projection ANDs every word of its query, so a natural-language task is
-    /// answered with nothing by a memory that holds only some of its words, and an empty FTS
-    /// answer is final there. When the FTS query yields no in-scope eligible memory (or no FTS
-    /// projection serves the query), the registry is scanned once with
-    /// `rightkit_memory_core::lexical::match_score`, which scores only actual term matches (no stored
-    /// priority, so a memory with no matching term is never admitted), over
-    /// `MemoryRetriever::query_terms`, admitting a score above zero and ordering ties by id as
-    /// `retrieve_lexical_only` does. The scope filter and lifecycle eligibility are applied to
-    /// the scan exactly as to the FTS hits. The completeness carries
-    /// `LEXICAL_SCAN_FALLBACK_CAUSE` and `last_recall_lexical_mode` names the scan, so the
-    /// receipt says which index answered. Hooks keep `recall_lexical_bounded`.
     pub fn recall_lexical_bounded_explicit(
         &self,
         query: &str,
@@ -6192,11 +6583,6 @@ impl MemoryStore {
         let mut fallback = false;
         if ranked.is_empty() {
             fallback = true;
-            // The registry's own lexical-only arm (`retrieve_lexical_only`): `match_score` over
-            // `query_terms`, score above zero, score descending then id. Its order is kept as
-            // is; the reported score is the same match score, recovered from `score_entry` (match
-            // score plus stored priority) by removing the priority, which is an integer-valued
-            // quantity before it is added.
             let terms = rightkit_memory_core::MemoryRetriever::query_terms(query);
             let all = registry.len().max(1);
             ranked = rightkit_memory_core::retriever::MemoryRetriever::retrieve_with_arm(
@@ -6216,7 +6602,10 @@ impl MemoryStore {
             .collect();
             let eligible = self.lexical_eligible_ids(&ranked);
             ranked.retain(|(entry, _)| eligible.contains(&entry.id));
-            *self.last_recall_lexical_mode.lock().unwrap() = Some(if fts_unavailable {
+            *self
+                .last_recall_lexical_mode
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(if fts_unavailable {
                 "scan_fallback:fts_unavailable".to_owned()
             } else {
                 "scan_fallback:fts_empty".to_owned()
@@ -6237,16 +6626,6 @@ impl MemoryStore {
         )
     }
 
-    /// Scope-aware recall: unscoped calls keep the measured hybrid-candidate + cosine order.
-    /// Scoped calls retrieve per scope in chain order (self, ancestors, global) and sort by
-    /// cosine within each scope so a large global corpus cannot drown out workspace memories.
-    ///
-    /// TESTED AND KEPT (2026-07-05): shipping the fused order end-to-end was tried and REVERTED
-    /// same-day — the pre-flip gate (30 known-useful targets vs the frozen ship snapshot) showed
-    /// fused ranking degrading mean rank 2.37 → 6.07 (+3.70; tolerance +1.0). The lexical RRF
-    /// channel floods rank positions with keyword-popular entries, displacing exact semantic
-    /// matches. Fused-for-candidates + cosine-for-order is the measured right architecture for
-    /// this corpus; re-test only if real-traffic replay (recall_log.query_preview) says otherwise.
     pub fn recall_scored(
         &self,
         query: &str,
@@ -6262,7 +6641,6 @@ impl MemoryStore {
         )
     }
 
-    /// Replay/audit recall at a fixed instant. `include_expired` is audit-only and never changes ranking.
     pub fn recall_scored_at(
         &self,
         query: &str,
@@ -6275,9 +6653,11 @@ impl MemoryStore {
             query,
             limit,
             scopes,
-            as_of_ms,
-            include_expired,
-            None,
+            RecallWindow {
+                as_of_ms,
+                include_expired,
+                graph_enabled: None,
+            },
             None,
         )
         .0
@@ -6286,7 +6666,6 @@ impl MemoryStore {
         .collect()
     }
 
-    /// Stable recall output plus a content-free decomposition used by phase-0 telemetry.
     pub fn recall_scored_timed(
         &self,
         query: &str,
@@ -6297,17 +6676,17 @@ impl MemoryStore {
             query,
             limit,
             scopes,
-            crate::time::now_millis() as i64,
-            false,
-            None,
+            RecallWindow {
+                as_of_ms: crate::time::now_millis() as i64,
+                include_expired: false,
+                graph_enabled: None,
+            },
             None,
         );
         let hits = hits.into_iter().map(|hit| (hit.entry, hit.score)).collect();
         (hits, elapsed)
     }
 
-    /// Shared recall with an explicit origin marker for content-free link-inclusion telemetry.
-    /// Keep `recall_scored` as the stable tuple API used by existing callers.
     pub fn recall_scored_detailed(
         &self,
         query: &str,
@@ -6318,17 +6697,16 @@ impl MemoryStore {
             query,
             limit,
             scopes,
-            crate::time::now_millis() as i64,
-            false,
-            None,
+            RecallWindow {
+                as_of_ms: crate::time::now_millis() as i64,
+                include_expired: false,
+                graph_enabled: None,
+            },
             None,
         )
         .0
     }
 
-    /// Bounded recall arm for native Pull. Cancellation is observed between
-    /// embedding, scoped retrieval, graph expansion, & ranking. `graph_enabled`
-    /// controls Cortex candidate generation only; Membrane remains final planner.
     pub fn recall_scored_detailed_timed_cancellable(
         &self,
         query: &str,
@@ -6345,30 +6723,40 @@ impl MemoryStore {
             query,
             limit,
             scopes,
-            crate::time::now_millis() as i64,
-            false,
-            Some(graph_enabled),
+            RecallWindow {
+                as_of_ms: crate::time::now_millis() as i64,
+                include_expired: false,
+                graph_enabled: Some(graph_enabled),
+            },
             Some(cancellation),
         )
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn recall_scored_detailed_timed_at(
         &self,
         query: &str,
         limit: usize,
         scopes: &[String],
-        as_of_ms: i64,
-        include_expired: bool,
-        graph_enabled: Option<bool>,
+        window: RecallWindow,
         cancellation: Option<&CancellationToken>,
     ) -> (
         Vec<ScoredRecallHit>,
         RecallStageElapsed,
         CortexCompletenessV1,
     ) {
-        *self.last_recall_status.lock().unwrap() = None;
-        *self.last_recall_lexical_mode.lock().unwrap() = None;
+        let RecallWindow {
+            as_of_ms,
+            include_expired,
+            graph_enabled,
+        } = window;
+        *self
+            .last_recall_status
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+        *self
+            .last_recall_lexical_mode
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
         let mut elapsed = RecallStageElapsed::default();
         if limit == 0 {
             return (Vec::new(), elapsed, CortexCompletenessV1::exact(0, 0, 0));
@@ -6381,10 +6769,6 @@ impl MemoryStore {
             );
         }
         let link_enabled = !scopes.is_empty() && graph_enabled.unwrap_or(true);
-        // Reserve a small, bounded graph lane. Direct semantic ranking keeps at least 80% of the
-        // caller's budget; one-hop neighbours can use at most eight slots and never expand beyond
-        // `limit`. This prevents hubs from flooding the context while allowing useful links to
-        // displace only the lowest direct tail.
         let link_slots = if link_enabled && limit > 1 {
             (limit / 5).clamp(1, 8).min(limit - 1)
         } else {
@@ -6392,8 +6776,6 @@ impl MemoryStore {
         };
         let direct_limit = limit - link_slots;
         let candidate_limit = limit.saturating_mul(4).max(limit);
-        // embed_query, not embed: BGE is asymmetric — queries get the instruction prefix
-        // (FastEmbedder override); symmetric embedders default embed_query to embed.
         let embed_started = Instant::now();
         let qvec = self.embed_query_cached(query);
         elapsed.embed_ms = embed_started.elapsed().as_secs_f64() * 1000.0;
@@ -6408,13 +6790,6 @@ impl MemoryStore {
         let registry = self.registry.read().unwrap_or_else(|e| e.into_inner());
         let lock_ms = lock_started.elapsed().as_secs_f64() * 1000.0;
         let recall_started = Instant::now();
-        // CTX-011: prefer the `cortex_fts5` bm25 lexical channel over the
-        // registry-derived keyword score. `fts5_lexical` is `None` when the
-        // projection is missing or corrupt, in which case both branches below
-        // fall back to exactly the pre-CTX-011 retrieval calls (including the
-        // `vector_dispatch_v2` indexed fast path) — degradation changes the
-        // lexical source, never the fused-ranking architecture the 2026-07-05
-        // gate measured above.
         let fts5_lexical = self.fts5_lexical_hits(query, candidate_limit.saturating_mul(4).max(64));
         let mut direct_candidates: Vec<(MemoryEntry, f32)> = if scopes.is_empty() {
             let retrieved = if let Some(lexical_hits) = fts5_lexical.as_ref() {
@@ -6507,8 +6882,6 @@ impl MemoryStore {
             .map(|(entry, _)| entry.id.clone())
             .collect::<Vec<_>>();
         let observed_considered = candidate_ids.len();
-        // Bounded to exactly this recall's candidate slate (`candidate_limit`, ~`limit * 4`) via
-        // `id IN (...)`, not a full-corpus scan/materialization — see `recall_eligible_ids_among`.
         let eligible_ids =
             self.recall_eligible_ids_among_at(&candidate_ids, as_of_ms, include_expired);
         let confidence_abstained =
@@ -6522,16 +6895,12 @@ impl MemoryStore {
         }
         drop(registry);
 
-        // Retrieval-time utility/frequency adjustment closes the feedback loop without
-        // replacing semantic relevance or allowing a low-quality row to leap the gate.
         for (entry, score) in &mut direct_candidates {
             *score = utility_recall_score(entry, *score);
         }
         direct_candidates
             .sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
 
-        // Apply the feedback rail before reserving graph capacity so vetoed direct candidates are
-        // backfilled from the bounded semantic slate.
         let direct_refs = direct_candidates
             .iter()
             .map(|(entry, _)| entry)
@@ -6564,11 +6933,6 @@ impl MemoryStore {
             let linked = self.linked_neighbors(&seed_ids, scopes, link_slots.saturating_mul(4));
             let linked_refs = linked.iter().map(|(entry, _)| entry).collect::<Vec<_>>();
             history.extend(self.gate_history_for(&linked_refs));
-            // Graph neighbours are only discovered here, after direct ranking — a separate small
-            // slate (capped at `link_slots * 4`) from `candidate_ids`/`eligible_ids` above, so its
-            // eligibility is looked up against exactly this list rather than reusing the direct
-            // slate's set (which would incorrectly treat every linked id as ineligible) or a
-            // full-corpus fetch.
             let linked_candidate_ids = linked
                 .iter()
                 .map(|(entry, _)| entry.id.clone())
@@ -6589,8 +6953,6 @@ impl MemoryStore {
                 }
             }
         }
-        // Any unused graph lane (no links, dangling links, or vetoed links) is returned to direct
-        // semantic recall so enabling graph recall never shrinks ordinary k-result coverage.
         let mut seen = hits
             .iter()
             .map(|(entry, _)| entry.id.clone())
@@ -6616,7 +6978,11 @@ impl MemoryStore {
             })
             .collect();
         if confidence_abstained && hits.is_empty() {
-            *self.last_recall_status.lock().unwrap() = Some("insufficient_confidence".to_string());
+            *self
+                .last_recall_status
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner) =
+                Some("insufficient_confidence".to_string());
         }
         elapsed.rank_ms = rank_started.elapsed().as_secs_f64() * 1000.0;
         let completeness = if cancelled_before_graph
@@ -6645,7 +7011,6 @@ impl MemoryStore {
         (hits, elapsed, completeness)
     }
 
-    /// Distinct scope_ids present in the store (for computing a recall scope chain).
     pub fn scopes(&self) -> Vec<String> {
         let registry = self.registry.read().unwrap_or_else(|e| e.into_inner());
         let mut s: Vec<String> = registry.all().iter().map(|e| e.scope_id.clone()).collect();
@@ -6654,29 +7019,32 @@ impl MemoryStore {
         s
     }
 
-    fn retrieval_tier_for(
-        &self,
-        goal: &str,
-    ) -> (rightkit_memory_core::QueryFeatures, RetrievalTier) {
+    fn retrieval_tier_for(&self, goal: &str) -> RetrievalTier {
         let features = RoutingPolicy::features(goal);
-        let tier = self.routing_policy.lock().unwrap().route(&features);
-        (features, tier)
+        self.routing_policy
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .route(&features)
     }
 
-    /// A compact block of relevant past experience for `goal`, or `None` if the
-    /// store has nothing relevant.
     pub fn context_for(&self, goal: &str, limit: usize) -> Option<String> {
-        *self.last_recall_status.lock().unwrap() = None;
+        *self
+            .last_recall_status
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
         let terms = keywords_of(goal);
         let eval_gate = MemoryRetrievalEvalGate::default();
         let effectiveness_gate = EffectivenessGate::default();
         let mut token_accounting = ContextTokenAccounting::new(MEMORY_TOKEN_BUDGET);
-        let (features, tier) = self.retrieval_tier_for(goal);
-        *self.last_route.lock().unwrap() = Some((features, tier));
+        let tier = self.retrieval_tier_for(goal);
+        *self
+            .last_route
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) =
+            Some((RoutingPolicy::features(goal), tier));
         let qvec = self.embed_query_cached(goal);
         let registry = self.registry.read().unwrap_or_else(|e| e.into_inner());
 
-        // Decide retrieval strategy using the learned routing policy.
         let candidates = match tier {
             RetrievalTier::Low => MemoryRetriever::retrieve(&registry, goal, limit * 3),
             RetrievalTier::Mid => {
@@ -6691,14 +7059,10 @@ impl MemoryStore {
         .collect::<Vec<_>>();
         drop(registry);
 
-        // Apply quality eval gate: drop low-quality entries.
         let candidate_ids = candidates
             .iter()
             .map(|entry| entry.id.clone())
             .collect::<Vec<_>>();
-        // Bounded to this recall's candidate slate (`limit * 2`/`limit * 3` from the tier above)
-        // via `id IN (...)`, not a full-corpus scan/materialization — see
-        // `recall_eligible_ids_among`.
         let eligible_ids = self.recall_eligible_ids_among_at(
             &candidate_ids,
             crate::time::now_millis() as i64,
@@ -6713,17 +7077,20 @@ impl MemoryStore {
             .cloned()
             .collect::<Vec<_>>();
         if confidence_abstained {
-            *self.last_recall_status.lock().unwrap() = Some("insufficient_confidence".to_string());
+            *self
+                .last_recall_status
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner) =
+                Some("insufficient_confidence".to_string());
         }
-        // Gate history = live in-RAM task-level rows UNION durable per-candidate feedback rows.
-        // The DB rows are what survive a serve restart and carry verified `contradicted` vetoes.
-        // Bounded to just this recall's candidate slate — never a full-table scan. sha-aware:
-        // a superseded contradiction (content edited since) no longer vetoes.
-        let mut effectiveness_history = self.effectiveness_history.lock().unwrap().clone();
+        let mut effectiveness_history = self
+            .effectiveness_history
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
         let filtered_refs = filtered.iter().collect::<Vec<_>>();
         effectiveness_history.extend(self.gate_history_for(&filtered_refs));
 
-        // Keep only entries that are genuinely relevant (lexical or semantic match).
         let relevant: Vec<&MemoryEntry> = filtered
             .iter()
             .filter(|h| effectiveness_gate.should_inject(&effectiveness_history, &h.id))
@@ -6742,8 +7109,6 @@ impl MemoryStore {
             })
             .collect();
 
-        // Truncate to fit within token budget: stop adding entries if the next one
-        // would exceed the budget.
         let mut block_entries = Vec::new();
         for entry in relevant.into_iter().take(limit) {
             if token_accounting.would_exceed(&entry.content) {
@@ -6760,7 +7125,10 @@ impl MemoryStore {
                 .iter()
                 .map(|entry| entry.id.clone())
                 .collect::<Vec<_>>();
-            *self.pending_injections.lock().unwrap() = ids.clone();
+            *self
+                .pending_injections
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner) = ids.clone();
             let block = block_entries
                 .into_iter()
                 .map(|h| format!("- {}\n", h.content))
@@ -6774,12 +7142,10 @@ impl MemoryStore {
         }
     }
 
-    /// Convenience: default-limit retrieval.
     pub fn context(&self, goal: &str) -> Option<String> {
         self.context_for(goal, RETRIEVE_LIMIT)
     }
 
-    /// Number of stored entries (diagnostics).
     pub fn len(&self) -> usize {
         self.registry
             .read()
@@ -6787,9 +7153,44 @@ impl MemoryStore {
             .len()
     }
 
-    /// Whether the store has no entries.
     pub fn is_empty(&self) -> bool {
         self.len() == 0
+    }
+
+    pub fn log_recall_to(
+        &self,
+        sink: crate::memdb::RecallLogSink,
+        row: &crate::memdb::RecallLog<'_>,
+    ) -> Result<(), String> {
+        let crate::memdb::RecallLog {
+            ts,
+            client,
+            session_id,
+            trace_id,
+            ..
+        } = *row;
+        let client = client.unwrap_or("unknown");
+        let session_id = session_id
+            .map(|value| opaque_correlation_token(value, "session"))
+            .unwrap_or_else(|| {
+                opaque_correlation_token(&format!("recall:{client}:{ts}"), "session")
+            });
+        let trace_id = trace_id
+            .map(|value| opaque_correlation_token(value, "trace"))
+            .unwrap_or_else(|| opaque_correlation_token(&format!("recall:{client}:{ts}"), "trace"));
+        let turn_id = opaque_correlation_token(&trace_id, "turn");
+        self.db.log_recall_to(
+            sink,
+            &crate::memdb::RecallLog {
+                client: Some(client),
+                session_id: Some(&session_id),
+                trace_id: Some(&trace_id),
+                installation_id: Some(&self.operation_attribution.installation_id),
+                service_instance_id: Some(&self.operation_attribution.service_instance_id),
+                turn_id: Some(&turn_id),
+                ..*row
+            },
+        )
     }
 
     /// Record one recall's full-corpus-vs-injected-skeleton size for the savings report
@@ -6938,15 +7339,10 @@ impl MemoryStore {
         )
     }
 
-    /// 2026-07-09 (add-now plan, Phase 1): expose per-client serve counts so the metrics block
-    /// can answer "which clients actually used recall this session". Empty if no recalls yet.
     pub fn client_recall_counts(&self) -> Vec<(String, u64)> {
         self.db.client_recall_counts()
     }
 
-    /// Persist a deterministic session-level holdout assignment. The assignment is derived only
-    /// from stable identifiers, so retries and process restarts cannot move a session between
-    /// control and candidate. No prompt or memory content is stored.
     pub fn assign_context_policy(
         &self,
         session_id: &str,
@@ -6978,7 +7374,9 @@ impl MemoryStore {
         hash.update(&[0]);
         hash.update(session_id.as_bytes());
         let digest = hash.finalize_bytes();
-        let bucket = u64::from_be_bytes(digest[..8].try_into().expect("sha256 prefix")) % 100;
+        let mut prefix = [0u8; 8];
+        prefix.copy_from_slice(&digest[..8]);
+        let bucket = u64::from_be_bytes(prefix) % 100;
         let cohort = if bucket < u64::from(control_pct) {
             "control"
         } else {
@@ -7019,7 +7417,6 @@ impl MemoryStore {
         Ok(persisted)
     }
 
-    /// Preregister one immutable ranking experiment and its exact ordered update set.
     pub fn register_learning_experiment(
         &self,
         request: &LearningExperimentV1,
@@ -7133,7 +7530,6 @@ impl MemoryStore {
             [experiment_id], |row| Ok(LearningPromotionReceiptV1 { schema_version:1, experiment_id:experiment_id.into(), evidence_sha256:row.get(0)?, control_count:row.get::<_,i64>(1)? as u32, control_success:row.get::<_,i64>(2)? as u32, candidate_count:row.get::<_,i64>(3)? as u32, candidate_success:row.get::<_,i64>(4)? as u32, effect_bps:row.get::<_,i64>(5)? as i32, disposition:row.get(6)?, reason_code:row.get(7)?, applied_count:row.get::<_,i64>(8)? as u32 })).optional().map_err(|e| e.to_string())
     }
 
-    /// Evaluate only persisted trusted evidence, then atomically apply the preregistered deltas.
     pub fn qualify_learning_experiment(
         &self,
         experiment_id: &str,
@@ -7338,12 +7734,10 @@ impl MemoryStore {
         Ok(receipt)
     }
 
-    /// Token-savings report for `membrane cli metrics`. `None` if nothing has been recalled yet.
     pub fn recall_metrics(&self) -> Option<crate::memdb::RecallMetrics> {
         self.db.recall_metrics()
     }
 
-    /// Record that a memory entry was used (increments access_count and persists it).
     pub fn record_use(&self, id: &str) -> Result<u32, String> {
         self.record_use_observed(id, &MemoryEventContext::default())
     }
@@ -7377,12 +7771,14 @@ impl MemoryStore {
         log_memory_event(
             &self.operation_attribution,
             &tx,
-            "get",
-            Some(id),
-            Some(&scope_id),
-            context,
-            1,
-            None,
+            MemoryEvent {
+                kind: "get",
+                memory_id: Some(id),
+                scope_id: Some(&scope_id),
+                context,
+                quantity: 1,
+                metadata: None,
+            },
         )
         .map_err(|e| self.persist_error(format!("memory get event failed for {id}: {e}")))?;
         tx.commit()
@@ -7401,7 +7797,6 @@ impl MemoryStore {
         Ok(new_count)
     }
 
-    /// Live-usage feed for the dashboard: recent recalls, newest first.
     pub fn activity_json(&self, n: usize) -> serde_json::Value {
         let recalls: Vec<serde_json::Value> = self
             .db
@@ -7424,23 +7819,15 @@ impl MemoryStore {
         serde_json::json!({ "recalls": recalls })
     }
 
-    /// The active embedder's dimension — 768 = EmbeddingGemma, 384 = BGE, 256 = the degraded hash
-    /// embedder. Surfaced in `/health` so a mis-built (feature-less) or mis-configured binary is
-    /// visible at a glance instead of silently writing wrong-space vectors.
     pub fn embedder_dim(&self) -> usize {
         self.embedder.dim()
     }
 
-    /// Load the bounded Taste delivery universe from Cortex. Stored manifest bytes
-    /// are treated as immutable evidence, while lifecycle and influence eligibility
-    /// are read from the current Cortex envelope on every request.
     pub fn taste_delivery_inventory(&self) -> Result<TasteDeliveryInventoryV1, String> {
         use rightkit_adapt::record::{InfluenceClass, LifecycleState, RecordClass};
 
         let now = crate::time::now_millis() as i64;
         let conn = self.db.lock();
-        // Keep the complete identity set so generic recall can exclude every
-        // Taste row without deserializing an unbounded historical archive.
         let memory_ids = conn
             .prepare(
                 "SELECT id FROM memories
@@ -7493,8 +7880,6 @@ impl MemoryStore {
             }
             rows.truncate(MAX_TASTE_DELIVERY_CANDIDATES);
         }
-        // Eligibility is looked up only for this already-bounded (`MAX_TASTE_DELIVERY_CANDIDATES`,
-        // 128) row set via `id IN (...)`, not the whole corpus — see `recall_eligible_ids_among`.
         let candidate_ids = rows.iter().map(|row| row.0.clone()).collect::<Vec<_>>();
         let eligible_ids =
             recall_eligible_ids_among(&conn, now, false, &candidate_ids).map_err(|error| {
@@ -7628,19 +8013,12 @@ impl MemoryStore {
         })
     }
 
-    /// Load the complete live canonical Taste rule universe for Gate 1.
-    ///
-    /// Review fails closed if any live row cannot be parsed and revalidated;
-    /// evaluating a proposal against a partial inventory could miss either an
-    /// exact duplicate or a contradiction.
     pub fn taste_gate1_review_context(
         &self,
     ) -> Result<rightkit_adapt::proposal::Gate1ReviewContextV1, String> {
         self.taste_gate1_review_context_excluding(&BTreeMap::new())
     }
 
-    /// As [`Self::taste_gate1_review_context`], excluding the manifest's own
-    /// records when an idempotent apply rechecks the pre-application pool.
     pub fn taste_gate1_review_context_excluding(
         &self,
         excluded_record_payloads: &BTreeMap<String, String>,
@@ -7792,9 +8170,6 @@ impl MemoryStore {
         )
     }
 
-    /// Persist the complete Taste selection decision before `/recall` exposes any
-    /// selected rule. Selected receipts are delivery events; omissions remain
-    /// filtered candidates and can never be mistaken for delivered context.
     pub fn persist_taste_delivery_receipts(
         &self,
         inventory: &TasteDeliveryInventoryV1,
@@ -7892,15 +8267,10 @@ impl MemoryStore {
         Ok(())
     }
 
-    /// Read-only accessor for the underlying DB. Lane B (memory provider) uses this from
-    /// integration tests to set up fixtures (e.g. a row with a low score so the demotion gate
-    /// can be exercised). The provider itself does NOT use this accessor — it reads through
-    /// the higher-level public methods (`entries`, `scopes`).
     pub fn db(&self) -> &crate::memdb::MemDb {
         &self.db
     }
 
-    /// Stable identity advertised by the resident Hub handshake.
     pub fn service_instance_id(&self) -> &str {
         &self.operation_attribution.service_instance_id
     }
@@ -7925,8 +8295,6 @@ impl MemoryStore {
         crate::digest::digest_str(&binding)
     }
 
-    /// Apply one typed lifecycle event as one SQLite transaction. Replaying the
-    /// same event is a no-op; a reused id with different content fails closed.
     pub fn apply_lifecycle_event(
         &self,
         event: &MemoryLifecycleEventV1,
@@ -8068,8 +8436,6 @@ impl MemoryStore {
         Ok(())
     }
 
-    /// Execute an explicit lifecycle verb using a verified execution identity.
-    /// Request descriptors intentionally contain no actor or authority fields.
     pub fn execute_lifecycle_operation(
         &self,
         request: &MemoryLifecycleOperationV1,
@@ -8206,11 +8572,8 @@ impl MemoryStore {
                     return Err(format!("memory {:?} not found", request.memory_id));
                 }
                 let now = crate::time::now_iso();
-                // CTX-004: `sensitivity` re-binds to the conservative `restricted` value a
-                // quarantined row earns by disposition; `derivation` is copied from the
-                // source row, since moving a record to quarantine does not change where
-                // it came from.
                 tx.execute("INSERT INTO memory_quarantine (id,tier,content,keywords,score,created_at,updated_at,access_count,embedding_q,scope_id,inject_count,content_hash,embed_model,source_ids,authority,influence_class,lifecycle_state,effective_from_ms,effective_until_ms,expires_at_ms,review_after_ms,superseded_by,priority_class,confidence,confidence_basis,quarantined_at,reason,sensitivity,derivation) SELECT id,tier,content,keywords,score,created_at,updated_at,access_count,embedding_q,scope_id,inject_count,content_hash,embed_model,source_ids,authority,influence_class,lifecycle_state,effective_from_ms,effective_until_ms,expires_at_ms,review_after_ms,superseded_by,priority_class,confidence,confidence_basis,?2,?3,?4,derivation FROM memories WHERE id=?1 ON CONFLICT(id) DO UPDATE SET quarantined_at=excluded.quarantined_at,reason=excluded.reason,sensitivity=excluded.sensitivity,derivation=excluded.derivation", rusqlite::params![&request.memory_id, now, &request.reason_ref, classify_sensitivity(true)]).map_err(|e| e.to_string())?;
+                purge_identified_vector(&tx, &request.memory_id)?;
                 tx.execute(
                     "DELETE FROM memories WHERE id=?1",
                     rusqlite::params![&request.memory_id],
@@ -8305,6 +8668,7 @@ impl MemoryStore {
             embedder_fingerprint: self.embedder.pipeline_fingerprint().label,
             embedder_issue: self.embedder_issue.clone(),
             embedder_provider: self.embedder.execution_provider(),
+            model: crate::resident_model::status(),
             writes_enabled: self.writes_enabled,
             last_persist_error,
         }
@@ -8323,10 +8687,7 @@ impl MemoryStore {
             "embedder_model": h.embedder_model,
             "embedder_fingerprint": h.embedder_fingerprint,
             "embedder_issue": h.embedder_issue,
-            // Typed readiness (#433); `embedder_issue` above stays for older readers.
-            "model": MODEL_READINESS.status_json(),
-            // Provider is health-only: it never feeds embedder_fingerprint (see
-            // rightkit_memory_core::EmbedProviderReport).
+            "model": h.model.to_json(),
             "embedder_provider": h.embedder_provider.as_ref().map(|p| p.to_json()),
             "provider_requested": h.embedder_provider.as_ref().map(|p| p.requested.clone()),
             "provider_used": h.embedder_provider.as_ref().map(|p| p.used.clone()),
@@ -8364,8 +8725,6 @@ impl MemoryStore {
             .unwrap_or_else(|e| e.into_inner()) = None;
     }
 
-    /// The metrics report (recall savings + curate counts) as JSON —
-    /// shared by `membrane cli metrics` and the serve `GET /metrics` route / dashboard.
     pub fn metrics_json(&self) -> serde_json::Value {
         let mut out = match self.recall_metrics() {
             None => serde_json::json!({"recalls": 0, "note": "no recalls logged yet"}),
@@ -8374,16 +8733,11 @@ impl MemoryStore {
                 "injected_chars": m.injected_chars,
                 "potential_chars_saved": m.chars_saved(),
                 "potential_tokens_saved_est": m.tokens_saved(),
-                // Compatibility aliases. These are potential preview-vs-full savings, not a
-                // measured counterfactual of what the downstream model would have consumed.
                 "chars_saved": m.chars_saved(),
                 "tokens_saved_est": m.tokens_saved(),
                 "since": m.first_ts, "through": m.last_ts,
             }),
         };
-        // Effectiveness block (2026-07-05, §10.2 paired-metric protocol): the fetch-after-inject
-        // rate is ADVISORY — a lower bound on usefulness, suppressed by preview sufficiency and
-        // fetch friction. Kill/clear decisions pair it with the blind relevance spot-check.
         let (corpus, injected_distinct, fetched) = self.db.effectiveness_metrics();
         out["effectiveness"] = serde_json::json!({
             "corpus": corpus,
@@ -8420,9 +8774,6 @@ impl MemoryStore {
                 "invalidated": state_count("invalidated"), "draft": state_count("draft"),
             });
         }
-        // Feedback rail (2026-07-15): per-candidate recall outcomes. `verified_*` counts drive
-        // ranking (observed actions / cited verdicts); `advisory_total` is observability only.
-        // `active_vetoes` = distinct candidates currently suppressed by a verified contradiction.
         {
             let conn = self.db.lock();
             let (used, contradicted, advisory, distinct): (i64, i64, i64, i64) = conn
@@ -8456,9 +8807,6 @@ impl MemoryStore {
                 "distinct_candidates_with_feedback": distinct,
             });
         }
-        // Governance + graph delivery telemetry. Contextual enrichment is intentionally explicit:
-        // the 2026-07-16 production-corpus gate exceeded its bounded runtime, so coverage stays zero
-        // until a future implementation clears the frozen promotion gate.
         {
             let conn = self.db.lock();
             let quarantine_count: i64 = conn
@@ -8545,8 +8893,6 @@ impl MemoryStore {
                 "multi_hop": "not_promoted"
             });
         }
-        // 2026-07-09 (add-now plan, Phase 1): cross-client attribution. Lets a one-line read
-        // answer "which clients used recall this session" without scraping raw rows.
         let client_counts = self.db.client_recall_counts();
         let visibility_counts: std::collections::BTreeMap<String, u64> = {
             let conn = self.db.lock();
@@ -8650,6 +8996,15 @@ impl MemoryStore {
                 "reserved Adapt authority requires a verified native admission path".into(),
             ));
         }
+        if request
+            .items
+            .iter()
+            .any(|item| crate::memory_provenance::is_reserved_producer(&item.producer))
+        {
+            return Err(MemoryBatchError::Invalid(
+                "the producer namespace `push:` is reserved for memory push".into(),
+            ));
+        }
         self.try_put_batch_inner(request, None)
     }
 
@@ -8728,9 +9083,6 @@ impl MemoryStore {
                     }),
                 ));
             }
-            // All-rejected manifests still consume a durable batch identity. This
-            // keeps an identical replay idempotent, while binding any changed
-            // adjudication to a conflict even when no memory rows are written.
             let request_sha256 = rightkit_adapt::canonical::sha256_canonical(&serde_json::json!({
                 "batch_id": &manifest.batch_id,
                 "manifest_sha256": &manifest.manifest_sha256,
@@ -8828,48 +9180,54 @@ impl MemoryStore {
                 "duplicate verified Adapt Insight issue id".into(),
             ));
         }
+        let batch_material = serde_json::to_value(&ids).map_err(|error| {
+            MemoryBatchError::Invalid(format!("Insight ids serialize: {error}"))
+        })?;
         let batch_id = format!(
             "adapt-insights-{}",
-            rightkit_adapt::canonical::sha256_canonical(
-                &serde_json::to_value(&ids).expect("Insight ids serialize")
-            )
+            rightkit_adapt::canonical::sha256_canonical(&batch_material)
         );
         let items = issues
             .iter()
-            .map(|issue| MemoryBatchItem {
-                item_id: issue.issue_id.clone(),
-                name: issue.payload.family.clone(),
-                content: serde_json::to_string(issue).expect("sealed Insight serializes"),
-                scope: issue
-                    .payload
-                    .applicability
-                    .get("repos")
-                    .and_then(|values| values.first())
-                    .cloned()
-                    .unwrap_or_else(|| "global".into()),
-                tier: "Semantic".into(),
-                artifact_family: "adapt".into(),
-                producer: "adapt_native".into(),
-                record_type: "insight_issue".into(),
-                client: "membrane_adapt".into(),
-                session_id: batch_id.clone(),
-                turn_id: String::new(),
-                trace_id: issue.payload_sha256.clone(),
-                source_ids: issue
-                    .payload
-                    .episode_refs
-                    .iter()
-                    .map(|reference| reference.episode_id.clone())
-                    .collect(),
-                lifecycle: MemoryLifecycleInputV1 {
-                    authority: Some("A5".into()),
-                    influence_class: Some("reference".into()),
-                    confidence: Some(issue.payload.confidence),
-                    confidence_basis: Some(issue.payload.evidence_quality.as_str().into()),
-                    ..Default::default()
-                },
+            .map(|issue| -> Result<MemoryBatchItem, MemoryBatchError> {
+                let content = serde_json::to_string(issue).map_err(|error| {
+                    MemoryBatchError::Invalid(format!("sealed Insight serializes: {error}"))
+                })?;
+                Ok(MemoryBatchItem {
+                    item_id: issue.issue_id.clone(),
+                    name: issue.payload.family.clone(),
+                    content,
+                    scope: issue
+                        .payload
+                        .applicability
+                        .get("repos")
+                        .and_then(|values| values.first())
+                        .cloned()
+                        .unwrap_or_else(|| "global".into()),
+                    tier: "Semantic".into(),
+                    artifact_family: "adapt".into(),
+                    producer: "adapt_native".into(),
+                    record_type: "insight_issue".into(),
+                    client: "membrane_adapt".into(),
+                    session_id: batch_id.clone(),
+                    turn_id: String::new(),
+                    trace_id: issue.payload_sha256.clone(),
+                    source_ids: issue
+                        .payload
+                        .episode_refs
+                        .iter()
+                        .map(|reference| reference.episode_id.clone())
+                        .collect(),
+                    lifecycle: MemoryLifecycleInputV1 {
+                        authority: Some("A5".into()),
+                        influence_class: Some("reference".into()),
+                        confidence: Some(issue.payload.confidence),
+                        confidence_basis: Some(issue.payload.evidence_quality.as_str().into()),
+                        ..Default::default()
+                    },
+                })
             })
-            .collect();
+            .collect::<Result<Vec<_>, MemoryBatchError>>()?;
         self.try_put_batch_inner(&MemoryBatchRequest { batch_id, items }, None)
     }
 
@@ -9050,16 +9408,18 @@ impl MemoryStore {
             log_memory_event(
                 &self.operation_attribution,
                 &tx,
-                if disposition == "updated" {
-                    "update"
-                } else {
-                    "put"
+                MemoryEvent {
+                    kind: if disposition == "updated" {
+                        "update"
+                    } else {
+                        "put"
+                    },
+                    memory_id: Some(&entry.id),
+                    scope_id: Some(&entry.scope_id),
+                    context: &context,
+                    quantity: 1,
+                    metadata: Some(&metadata),
                 },
-                Some(&entry.id),
-                Some(&entry.scope_id),
-                &context,
-                1,
-                Some(&metadata),
             )
             .map_err(|e| MemoryBatchError::Persist(e.to_string()))?;
             let item_sha256 = memory_batch_item_hash(item)?;
@@ -9111,8 +9471,6 @@ impl MemoryStore {
         })
     }
 
-    /// DB-first write path: upsert a memory THROUGH the engine. Embeds immediately, persists,
-    /// updates the in-RAM registry. Existing effectiveness counters survive the update.
     pub fn try_put(
         &self,
         name: &str,
@@ -9132,10 +9490,12 @@ impl MemoryStore {
         context: &MemoryEventContext,
     ) -> Result<String, String> {
         self.try_put_with_metadata_observed(
-            name,
-            content,
-            scope,
-            tier,
+            PutRecord {
+                name,
+                content,
+                scope,
+                tier,
+            },
             &crate::time::now_iso(),
             &[],
             context,
@@ -9155,10 +9515,12 @@ impl MemoryStore {
         context: &MemoryEventContext,
     ) -> Result<String, String> {
         self.try_put_attributed_lifecycle_observed(
-            name,
-            content,
-            scope,
-            tier,
+            PutRecord {
+                name,
+                content,
+                scope,
+                tier,
+            },
             artifact_family,
             producer,
             record_type,
@@ -9195,12 +9557,16 @@ impl MemoryStore {
             format!("source-revision:{source_revision}"),
         ];
         self.try_put_with_record_metadata_observed(
-            &format!("document_projection:{document_id}"),
-            content,
-            scope,
-            MemoryTier::Semantic,
-            &crate::time::now_iso(),
-            &source_ids,
+            PutRecord {
+                name: &format!("document_projection:{document_id}"),
+                content,
+                scope,
+                tier: MemoryTier::Semantic,
+            },
+            Provenance {
+                updated_at: &crate::time::now_iso(),
+                source_ids: &source_ids,
+            },
             Some(MemoryRecordMetadata {
                 artifact_family: "document_projection".into(),
                 producer: "ledger".into(),
@@ -9211,30 +9577,40 @@ impl MemoryStore {
         )
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub fn try_put_attributed_lifecycle_observed(
         &self,
-        name: &str,
-        content: &str,
-        scope: &str,
-        tier: MemoryTier,
+        record: PutRecord<'_>,
         artifact_family: &str,
         producer: &str,
         record_type: &str,
         context: &MemoryEventContext,
         lifecycle: &MemoryLifecycleInputV1,
     ) -> Result<String, String> {
+        let PutRecord {
+            name,
+            content,
+            scope,
+            tier,
+        } = record;
         if !crate::context_telemetry::registered_artifact_family(artifact_family)
             || !valid_registry_token(producer)
             || !valid_registry_token(record_type)
         {
             return Err("memory write attribution is invalid or unregistered".into());
         }
+        if crate::memory_provenance::is_reserved_producer(producer) {
+            return Err(
+                "memory write attribution: the producer namespace `push:` is reserved for memory push"
+                    .into(),
+            );
+        }
         self.try_put_with_record_metadata_observed(
-            name,
-            content,
-            scope,
-            tier,
+            PutRecord {
+                name,
+                content,
+                scope,
+                tier,
+            },
             &crate::time::now_iso(),
             &[],
             Some(MemoryRecordMetadata {
@@ -9247,8 +9623,6 @@ impl MemoryStore {
         )
     }
 
-    /// Metadata-aware write used by sync/import paths. The caller-supplied update timestamp and
-    /// consolidation provenance are stored verbatim for deterministic LWW/tombstone decisions.
     pub fn try_put_with_metadata(
         &self,
         name: &str,
@@ -9259,32 +9633,38 @@ impl MemoryStore {
         source_ids: &[String],
     ) -> Result<String, String> {
         self.try_put_with_metadata_observed(
-            name,
-            content,
-            scope,
-            tier,
+            PutRecord {
+                name,
+                content,
+                scope,
+                tier,
+            },
             updated_at,
             source_ids,
             &MemoryEventContext::default(),
         )
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub fn try_put_with_metadata_observed(
         &self,
-        name: &str,
-        content: &str,
-        scope: &str,
-        tier: MemoryTier,
+        record: PutRecord<'_>,
         updated_at: &str,
         source_ids: &[String],
         context: &MemoryEventContext,
     ) -> Result<String, String> {
-        self.try_put_with_record_metadata_observed(
+        let PutRecord {
             name,
             content,
             scope,
             tier,
+        } = record;
+        self.try_put_with_record_metadata_observed(
+            PutRecord {
+                name,
+                content,
+                scope,
+                tier,
+            },
             updated_at,
             source_ids,
             None,
@@ -9293,37 +9673,32 @@ impl MemoryStore {
         )
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn try_put_with_record_metadata_observed(
         &self,
-        name: &str,
-        content: &str,
-        scope: &str,
-        tier: MemoryTier,
+        record: PutRecord<'_>,
         updated_at: &str,
         source_ids: &[String],
         supplied_metadata: Option<MemoryRecordMetadata>,
         context: &MemoryEventContext,
         lifecycle: &MemoryLifecycleInputV1,
     ) -> Result<String, String> {
-        // Legacy id-returning V1 boundary. `Inserted`/`NoOp`/`UpdateMetadataOnly`
-        // all name a real, ACTIVE, recallable record — returning that id as `Ok`
-        // is honest under the old "id of what you can now recall" contract.
-        // `ConflictQuarantined` is NOT active or recallable: returning its
-        // candidate id as `Ok` would tell a legacy caller a write succeeded
-        // when nothing entered durable truth. That case surfaces as `Err`
-        // instead — legacy callers already treat `Err` as "did not admit",
-        // which is exactly what happened. Callers that need the full typed
-        // disposition (including which existing record it conflicts with, and
-        // the similarity score) should call
-        // [`try_admit_with_record_metadata_observed`] directly.
-        legacy_put_result(self.try_admit_with_record_metadata_observed(
+        let PutRecord {
             name,
             content,
             scope,
             tier,
-            updated_at,
-            source_ids,
+        } = record;
+        legacy_put_result(self.try_admit_with_record_metadata_observed(
+            PutRecord {
+                name,
+                content,
+                scope,
+                tier,
+            },
+            Provenance {
+                updated_at,
+                source_ids,
+            },
             supplied_metadata,
             context,
             lifecycle,
@@ -9331,106 +9706,123 @@ impl MemoryStore {
         )?)
     }
 
-    /// CTX-043 agent-push write: the governed admission path plus
-    /// caller-declared keyword hints and the caller's immutable source row.
-    /// Extra keywords union into the durable `keywords` projection on insert
-    /// (and into the merged record on a duplicate admission) so a caller's
-    /// retrieval hints actually reach recall; they never reach content,
-    /// authority, or provenance. `pending_source` is inserted inside the same
-    /// admission transaction, bound to whichever memory id admission
-    /// resolves — so source fidelity and canonical admission commit or roll
-    /// back together.
-    #[allow(clippy::too_many_arguments)]
     pub(crate) fn try_put_attributed_lifecycle_keywords_observed(
         &self,
-        name: &str,
-        content: &str,
-        scope: &str,
-        tier: MemoryTier,
-        artifact_family: &str,
-        producer: &str,
-        record_type: &str,
+        record: PutRecord<'_>,
+        origin: RecordOrigin<'_>,
         context: &MemoryEventContext,
         lifecycle: &MemoryLifecycleInputV1,
         extra_keywords: &[String],
         pending_source: Option<PendingAgentSourceRow<'_>>,
     ) -> Result<String, String> {
+        let RecordOrigin {
+            artifact_family,
+            producer,
+            record_type,
+        } = origin;
+        let PutRecord {
+            name,
+            content,
+            scope,
+            tier,
+        } = record;
         if !crate::context_telemetry::registered_artifact_family(artifact_family)
             || !valid_registry_token(producer)
             || !valid_registry_token(record_type)
         {
             return Err("memory write attribution is invalid or unregistered".into());
         }
+        if crate::memory_provenance::is_reserved_producer(producer) && pending_source.is_none() {
+            return Err(
+                "memory write attribution: the producer namespace `push:` is reserved for memory push"
+                    .into(),
+            );
+        }
+        let admit_metadata = MemoryRecordMetadata {
+            artifact_family: artifact_family.into(),
+            producer: producer.into(),
+            record_type: record_type.into(),
+        };
         legacy_put_result(self.try_admit_idempotent_observed(
-            name,
-            content,
-            scope,
-            tier,
+            PutRecord {
+                name,
+                content,
+                scope,
+                tier,
+            },
             &crate::time::now_iso(),
             &[],
-            Some(MemoryRecordMetadata {
-                artifact_family: artifact_family.into(),
-                producer: producer.into(),
-                record_type: record_type.into(),
-            }),
             context,
             lifecycle,
-            None,
-            extra_keywords,
-            pending_source,
+            AdmitOptions {
+                supplied_metadata: Some(&admit_metadata),
+                extra_keywords,
+                pending_source,
+                ..AdmitOptions::default()
+            },
         )?)
     }
 
-    /// §16.3 typed write admission — the primary entry point. `Err` is
-    /// reserved for invalid requests, storage failures, or unavailable
-    /// infrastructure. A duplicate, metadata-only update, or conflict is a
-    /// successful typed [`AdmissionDispositionV1`], never a parse-me string.
-    #[allow(clippy::too_many_arguments)]
     fn try_admit_with_record_metadata_observed(
         &self,
-        name: &str,
-        content: &str,
-        scope: &str,
-        tier: MemoryTier,
-        updated_at: &str,
-        source_ids: &[String],
+        record: PutRecord<'_>,
+        provenance: Provenance<'_>,
         supplied_metadata: Option<MemoryRecordMetadata>,
         context: &MemoryEventContext,
         lifecycle: &MemoryLifecycleInputV1,
         extra_keywords: &[String],
     ) -> Result<AdmissionDispositionV1, String> {
-        self.try_admit_idempotent_observed(
+        let Provenance {
+            updated_at,
+            source_ids,
+        } = provenance;
+        let PutRecord {
             name,
             content,
             scope,
             tier,
+        } = record;
+        self.try_admit_idempotent_observed(
+            PutRecord {
+                name,
+                content,
+                scope,
+                tier,
+            },
             updated_at,
             source_ids,
-            supplied_metadata,
             context,
             lifecycle,
-            None,
-            extra_keywords,
-            None,
+            AdmitOptions {
+                supplied_metadata: supplied_metadata.as_ref(),
+                extra_keywords,
+                ..AdmitOptions::default()
+            },
         )
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn try_admit_idempotent_observed(
         &self,
-        name: &str,
-        content: &str,
-        scope: &str,
-        tier: MemoryTier,
+        record: PutRecord<'_>,
         updated_at: &str,
         source_ids: &[String],
-        supplied_metadata: Option<MemoryRecordMetadata>,
         context: &MemoryEventContext,
         lifecycle: &MemoryLifecycleInputV1,
-        admission_receipt: Option<(&str, &str)>,
-        extra_keywords: &[String],
-        pending_source: Option<PendingAgentSourceRow<'_>>,
+        options: AdmitOptions<'_>,
     ) -> Result<AdmissionDispositionV1, String> {
+        let AdmitOptions {
+            supplied_metadata,
+            admission_receipt,
+            extra_keywords,
+            pending_source,
+        } = options;
+        let supplied_metadata = supplied_metadata.cloned();
+        let PutRecord {
+            name,
+            content,
+            scope,
+            tier,
+        } = record;
         if updated_at.trim().is_empty() {
             return Err("updated_at is required".into());
         }
@@ -9448,17 +9840,8 @@ impl MemoryStore {
         }
         let scope = crate::scope::normalize_scope(scope);
         let id = format!("{scope}/{name}");
-        // Embed before taking the write transaction: the embedder may be slow
-        // and the admission transaction below must stay short. A duplicate,
-        // no-op, or conflict admission wastes one embedding; the fence stays
-        // race-free regardless.
         let embedding = self.embed_for_write(content)?;
         let mut conn = self.db.lock();
-        // §16.3 atomicity: same-id lookup, near-duplicate scan, disposition
-        // side-effects and the insert all commit inside ONE immediate
-        // transaction, so two concurrent writers cannot both pass the scan and
-        // create duplicate rows. BEGIN IMMEDIATE takes the write lock up
-        // front; busy_timeout governs cross-process contention.
         let tx = conn
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
             .map_err(|e| self.persist_error(format!("memory transaction failed: {e}")))?;
@@ -9524,15 +9907,6 @@ impl MemoryStore {
                 .map(|(_, _, metadata)| metadata)
                 .unwrap_or_default()
         });
-        // §16.3 write-time duplicate/conflict detection: runs BEFORE the durable
-        // upsert, inside the same immediate transaction, so a near-identical
-        // write under a different id yields a typed successful disposition
-        // instead of a second silent record. Same-id rewrites (the update
-        // path) skip the scan entirely — that is governed by
-        // lifecycle/supersession, not the pre-filter.
-        // Caller-declared keyword hints (agent push): they union into the
-        // derived `keywords` projection — recall vocabulary only — and never
-        // reach content, source_ids, authority, or provenance.
         let mut entry_keywords = keywords_of(&format!("{name} {content}"));
         for keyword in extra_keywords {
             if !entry_keywords.iter().any(|existing| existing == keyword) {
@@ -9562,11 +9936,6 @@ impl MemoryStore {
                         || hit.exact
                         || hit.similarity >= Self::ADMISSION_PREFILTER_DUPLICATE_THRESHOLD);
                 if is_duplicate {
-                    // A different logical id is not provenance by itself: only
-                    // union when the incoming write actually names source/
-                    // evidence refs the existing record does not already have.
-                    // Caller keyword hints union the same way — recall
-                    // vocabulary the merged record did not already carry.
                     let existing_projection: Option<(String, String)> = tx
                         .query_row(
                             "SELECT source_ids, keywords FROM memories WHERE id = ?1",
@@ -9603,8 +9972,6 @@ impl MemoryStore {
                         }
                     }
                     if added_new {
-                        // Union provenance atomically; authority, validity and
-                        // canonical content are not touched.
                         let union_json = serde_json::to_string(&union).map_err(|e| {
                             self.persist_error(format!("source_ids serialize failed: {e}"))
                         })?;
@@ -9623,12 +9990,14 @@ impl MemoryStore {
                         log_memory_event_with_meta(
                             &self.operation_attribution,
                             &tx,
-                            "admission_update_metadata_only",
-                            Some(&hit.existing_id),
-                            Some(&scope),
-                            context,
-                            1,
-                            Some(&metadata),
+                            MemoryEvent {
+                                kind: "admission_update_metadata_only",
+                                memory_id: Some(&hit.existing_id),
+                                scope_id: Some(&scope),
+                                context,
+                                quantity: 1,
+                                metadata: Some(&metadata),
+                            },
                             Some(serde_json::json!({
                                 "disposition": "update_metadata_only",
                                 "existing_id": hit.existing_id,
@@ -9641,10 +10010,6 @@ impl MemoryStore {
                         .map_err(|e| {
                             self.persist_error(format!("memory admission event failed: {e}"))
                         })?;
-                        // CTX-043: the pushed submission's immutable source
-                        // row binds the merged record inside this same
-                        // transaction — memory admission and source admission
-                        // commit or roll back together.
                         if let Some(pending) = pending_source {
                             crate::cortex_lifecycle::insert_agent_memory_source_pending_on(
                                 &tx,
@@ -9671,19 +10036,17 @@ impl MemoryStore {
                             existing_id: hit.existing_id,
                         });
                     }
-                    // Same content, no new evidence: successful no-op. No
-                    // memories row changes, but the disposition itself is a
-                    // durable typed receipt — persisted and committed inside
-                    // the same admission transaction, not silently dropped.
                     log_memory_event_with_meta(
                         &self.operation_attribution,
                         &tx,
-                        "admission_no_op",
-                        Some(&hit.existing_id),
-                        Some(&scope),
-                        context,
-                        1,
-                        Some(&metadata),
+                        MemoryEvent {
+                            kind: "admission_no_op",
+                            memory_id: Some(&hit.existing_id),
+                            scope_id: Some(&scope),
+                            context,
+                            quantity: 1,
+                            metadata: Some(&metadata),
+                        },
                         Some(serde_json::json!({
                             "disposition": "no_op",
                             "existing_id": hit.existing_id,
@@ -9694,9 +10057,6 @@ impl MemoryStore {
                     .map_err(|e| {
                         self.persist_error(format!("memory admission event failed: {e}"))
                     })?;
-                    // CTX-043: same atomic source-row binding as the
-                    // update-metadata-only arm — a deduplicated push still
-                    // records its own immutable submission row.
                     if let Some(pending) = pending_source {
                         crate::cortex_lifecycle::insert_agent_memory_source_pending_on(
                             &tx,
@@ -9722,10 +10082,6 @@ impl MemoryStore {
                         existing_id: hit.existing_id,
                     });
                 }
-                // Conflict band: near-identical but not provably the same
-                // record. Prevent a second active truth row under a
-                // different id, but never discard the incoming evidence —
-                // preserve it in quarantine, unresolved, for review.
                 let now = crate::time::now_iso();
                 let tier_json =
                     serde_json::to_string(&tier).unwrap_or_else(|_| "\"Episodic\"".into());
@@ -9759,9 +10115,6 @@ impl MemoryStore {
                         content_hash(content),
                         source_ids_json,
                         reason,
-                        // CTX-004: quarantined by disposition, and its lineage
-                        // is known exactly — this candidate was held against a
-                        // specific existing record, recorded verbatim.
                         classify_sensitivity(true),
                         serde_json::json!({
                             "kind": "admission_conflict",
@@ -9773,19 +10126,17 @@ impl MemoryStore {
                 .map_err(|e| {
                     self.persist_error(format!("admission conflict quarantine failed: {e}"))
                 })?;
-                // The `reason` column on the quarantine row is a human-readable
-                // note (shared with other quarantine origins); the durable TYPED
-                // receipt callers must rely on is this event's `meta`, not that
-                // string — persisted inside the same admission transaction.
                 log_memory_event_with_meta(
                     &self.operation_attribution,
                     &tx,
-                    "admission_conflict_quarantined",
-                    Some(&id),
-                    Some(&scope),
-                    context,
-                    1,
-                    Some(&metadata),
+                    MemoryEvent {
+                        kind: "admission_conflict_quarantined",
+                        memory_id: Some(&id),
+                        scope_id: Some(&scope),
+                        context,
+                        quantity: 1,
+                        metadata: Some(&metadata),
+                    },
                     Some(serde_json::json!({
                         "disposition": "conflict_quarantined",
                         "candidate_id": id,
@@ -9829,16 +10180,16 @@ impl MemoryStore {
         log_memory_event(
             &self.operation_attribution,
             &tx,
-            event_kind,
-            Some(&entry.id),
-            Some(&entry.scope_id),
-            context,
-            1,
-            Some(&metadata),
+            MemoryEvent {
+                kind: event_kind,
+                memory_id: Some(&entry.id),
+                scope_id: Some(&entry.scope_id),
+                context,
+                quantity: 1,
+                metadata: Some(&metadata),
+            },
         )
         .map_err(|e| self.persist_error(format!("memory {event_kind} event failed: {e}")))?;
-        // CTX-043: the pushed submission's immutable source row inserts in the
-        // same transaction that committed the canonical record it binds.
         if let Some(pending) = pending_source {
             crate::cortex_lifecycle::insert_agent_memory_source_pending_on(&tx, &id, pending)
                 .map_err(|e| {
@@ -9869,31 +10220,18 @@ impl MemoryStore {
     /// a lifecycle mutation consolidating existing records is not a new admission.
     pub const ADMISSION_PREFILTER_SCHEMA_VERSION: &str = "membrane.admission-prefilter.v1";
 
-    /// At or above this Jaccard similarity the incoming write adds no information:
-    /// it is a duplicate of the already-durable record.
     pub const ADMISSION_PREFILTER_DUPLICATE_THRESHOLD: f64 = 0.92;
 
-    /// At or above this threshold but below the duplicate threshold the content is
-    /// near-identical but not provably the same: ambiguous, so `conflict` surfaces
-    /// for review instead of a second silent record or a silent overwrite.
     pub const ADMISSION_PREFILTER_CONFLICT_THRESHOLD: f64 = 0.80;
 
-    /// Semantic candidates require this cosine before material-difference checking.
     pub const ADMISSION_PARAPHRASE_COSINE_THRESHOLD: f32 = 0.92;
 
-    /// Content below this many normalized characters is not specific enough for
-    /// near-duplicate judgment; only an exact normalized match may duplicate it.
     const ADMISSION_PREFILTER_MIN_SPECIFICITY_CHARS: usize = 24;
 
-    /// Upper bound on candidate rows compared per write, newest first. A bounded
-    /// linear scan keeps the write path O(candidates) with no model call.
     const ADMISSION_PREFILTER_CANDIDATE_LIMIT: usize = 512;
 
-    /// Word-shingle width for the Jaccard comparison.
     const ADMISSION_PREFILTER_SHINGLE_WIDTH: usize = 4;
 
-    /// Normalize content for comparison: whitespace-collapsed lowercase. Exact
-    /// normalization first; only near-duplicate work needs more.
     fn normalized_admission_text(content: &str) -> String {
         content
             .split_whitespace()
@@ -9902,7 +10240,6 @@ impl MemoryStore {
             .to_lowercase()
     }
 
-    /// Word-shingle set of the normalized text.
     fn admission_shingles(normalized: &str) -> HashSet<String> {
         let words: Vec<&str> = normalized.split(' ').collect();
         let width = Self::ADMISSION_PREFILTER_SHINGLE_WIDTH;
@@ -9927,10 +10264,6 @@ impl MemoryStore {
         intersection as f64 / union.max(1) as f64
     }
 
-    /// One near-duplicate scan over the recent durable corpus in the same scope.
-    /// Returns the most similar eligible record when it clears the conflict floor.
-    /// An exact normalized match duplicates at ANY length; the specificity gate
-    /// only bounds the near-duplicate (Jaccard) portion.
     fn admission_near_duplicate_scan(
         conn: &rusqlite::Connection,
         scope_id: &str,
@@ -9971,8 +10304,6 @@ impl MemoryStore {
                 }));
             }
             let Some(incoming_shingles) = &incoming_shingles else {
-                // Specificity gate: trivial content never near-duplicates, it
-                // can only ever be an exact duplicate (handled above).
                 continue;
             };
             let similarity =
@@ -9998,9 +10329,57 @@ impl MemoryStore {
         Ok(best.map(|(_, hit)| hit))
     }
 
-    /// Called only after a lexical miss, inside the same admission transaction.
-    /// No inference or new vector authority: reuse the write embedding and durable
-    /// vectors from the same model, with the lexical scan's scope, state and cap.
+    fn admission_identified_neighbor(
+        &self,
+        conn: &rusqlite::Connection,
+        scope_id: &str,
+        incoming_id: &str,
+        incoming_content: &str,
+        incoming_embedding: &[f32],
+    ) -> Option<AdmissionNearDuplicateHit> {
+        let path = identified_vector_path(conn)?;
+        if !path.is_file() {
+            return None;
+        }
+        let store = rightkit_embed::VectorStore::open(&path, incoming_embedding.len()).ok()?;
+        let nearest = store
+            .nearest_identified(
+                scope_id,
+                self.embedder.model_id(),
+                incoming_embedding,
+                Self::ADMISSION_PREFILTER_CANDIDATE_LIMIT.saturating_add(1),
+            )
+            .ok()?;
+        for hit in nearest {
+            if hit.key == incoming_id {
+                continue;
+            }
+            if !hit.score.is_finite() || hit.score < Self::ADMISSION_PARAPHRASE_COSINE_THRESHOLD {
+                return None;
+            }
+            let content: Option<String> = conn
+                .query_row(
+                    "SELECT content FROM memories
+                     WHERE id = ?1 AND scope_id = ?2 AND lifecycle_state = 'active'",
+                    rusqlite::params![hit.key, scope_id],
+                    |row| row.get(0),
+                )
+                .optional()
+                .ok()?;
+            let Some(content) = content else {
+                continue;
+            };
+            return Some(AdmissionNearDuplicateHit {
+                existing_id: hit.key,
+                similarity: f64::from(hit.score),
+                exact: false,
+                semantic: true,
+                material_difference: admission_material_difference(incoming_content, &content),
+            });
+        }
+        None
+    }
+
     fn admission_semantic_duplicate_scan(
         &self,
         conn: &rusqlite::Connection,
@@ -10012,9 +10391,17 @@ impl MemoryStore {
         let Some(incoming_embedding) = incoming_embedding else {
             return Ok(None);
         };
-        // The degraded hash backend is lexical, not a semantic paraphrase model.
         if self.embedder.model_id() == "hash-256" {
             return Ok(None);
+        }
+        if let Some(hit) = self.admission_identified_neighbor(
+            conn,
+            scope_id,
+            incoming_id,
+            incoming_content,
+            incoming_embedding,
+        ) {
+            return Ok(Some(hit));
         }
         let mut statement = conn
             .prepare(
@@ -10076,28 +10463,6 @@ impl MemoryStore {
         Ok(best)
     }
 
-    /// Rebuild the `cortex_fts5` lexical projection from canonical `memories`
-    /// content. Called after restore and reindex so every projection reflects
-    /// the same canonical corpus.
-    ///
-    /// CTX-011: runtime lexical recall DOES read `cortex_fts5` — see
-    /// `fts5_lexical_hits`, which feeds its bm25 relevance into the RRF fusion
-    /// `recall_scored_detailed_timed_at` performs, falling back to the
-    /// registry-derived lexical score only when the projection is missing or
-    /// corrupt. This rebuild keeps that projection in step with canonical
-    /// content after restore/reindex; the write path (`try_put`/admission via
-    /// `persist_entry_with_record_lifecycle_on`) keeps it in step incrementally
-    /// on every insert/update, so this bulk rebuild is a repair/recovery path,
-    /// not the only way rows get in. Suppressed rows are excluded, mirroring
-    /// `reindex`'s recall-eligibility skip; suppression itself survives in
-    /// `cortex_recall_suppression_v1` (CTX-041) and is untouched here.
-    ///
-    /// Reports the outcome: `Ok(count)` is the number of
-    /// documents written into the projection, `Err` names the source-query
-    /// or projection-write failure so a caller can decide whether an
-    /// incomplete rebuild is acceptable for its own contract (and, on
-    /// failure, this records a persist error so `last_persist_error`
-    /// reflects the incomplete projection rather than staying clean).
     fn try_rebuild_fts5_from_canonical(&self) -> Result<usize, String> {
         let documents: Vec<rightkit_memory_store::Fts5Document> = {
             let conn = self.db.lock();
@@ -10134,12 +10499,21 @@ impl MemoryStore {
         Ok(count)
     }
 
-    /// §16.4 governed hard erase. Distinct from the reversible quarantine: the
-    /// payload is provably cleared from every Cortex-owned projection path — the
-    /// durable `memories` row, the outbound and now-dangling inbound `links`
-    /// edges, any quarantined copy, the deletion tombstone, and the `cortex_fts5`
-    /// lexical document — in one transaction, with a content-free
-    /// lifecycle event recording that the erase happened.
+    pub fn erase_source(&self, id: &str, request_id: &str) -> Result<bool, String> {
+        if id.trim().is_empty() || request_id.trim().is_empty() {
+            return Err("erasing a source requires a memory id and a source id".into());
+        }
+        let mut conn = self.db.lock();
+        let tx = conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(|e| self.persist_error(format!("source erase transaction failed: {e}")))?;
+        let removed = crate::cortex_lifecycle::erase_agent_memory_source_on(&tx, id, request_id)
+            .map_err(|e| self.persist_error(format!("source erase failed for {id}: {e}")))?;
+        tx.commit()
+            .map_err(|e| self.persist_error(format!("source erase commit failed: {e}")))?;
+        Ok(removed > 0)
+    }
+
     pub fn hard_erase(&self, id: &str) -> Result<bool, String> {
         if id.trim().is_empty() {
             return Err("hard erase requires a memory id".into());
@@ -10148,20 +10522,8 @@ impl MemoryStore {
         let tx = conn
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(|e| self.persist_error(format!("hard erase transaction failed: {e}")))?;
-        // The CTX-043 source table may not exist yet on a store that has
-        // never seen a push; ensure it inside this transaction so the
-        // payload probe below and the gated erase both have it.
         crate::cortex_lifecycle::ensure_memory_schema(&tx)
             .map_err(|e| self.persist_error(format!("hard erase schema ensure failed: {e}")))?;
-        // A payload may exist only in `memories`, only in `memory_quarantine`
-        // (already relocated by prune or a §16.3 conflict disposition), only
-        // in the CTX-043 immutable source table (a pushed body whose canonical
-        // row is already gone), or in any combination. Erasure must clear
-        // every projection it is found in, so the existence check spans all
-        // three — `memories` first, since `artifact_family`/`producer`/
-        // `record_type` live only there; the other tables have no equivalent
-        // columns, so a quarantine-only or source-only row erases with
-        // default metadata.
         let found = tx
             .query_row(
                 "SELECT scope_id, artifact_family, producer, record_type FROM memories WHERE id = ?1",
@@ -10209,16 +10571,10 @@ impl MemoryStore {
         }) else {
             return Ok(false);
         };
-        // Reversibility ends here by explicit governed act; every payload-bearing
-        // projection this store owns is cleared in the same transaction.
-        // CTX-043/CTX-025: the immutable push-source rows bound to this id are
-        // payload-bearing Cortex state — erasure must clear them too. This is
-        // the ONLY delete the source table's immutable-delete trigger permits
-        // (see `erase_agent_memory_sources_on`); the content-free `hard_erase`
-        // event logged below is the erasure evidence that remains.
         crate::cortex_lifecycle::erase_agent_memory_sources_on(&tx, id).map_err(|e| {
             self.persist_error(format!("hard erase source rows failed for {id}: {e}"))
         })?;
+        purge_identified_vector(&tx, id).map_err(|e| self.persist_error(e))?;
         tx.execute("DELETE FROM memories WHERE id = ?1", rusqlite::params![id])
             .map_err(|e| self.persist_error(format!("hard erase failed for {id}: {e}")))?;
         tx.execute(
@@ -10230,12 +10586,6 @@ impl MemoryStore {
         })?;
         tx.execute("DELETE FROM links WHERE src_id = ?1", rusqlite::params![id])
             .map_err(|e| self.persist_error(format!("hard erase links failed for {id}: {e}")))?;
-        // Inbound edges reference the target by slug, not by raw id: `dst_slug`
-        // stores the `[[wikilink]]` target text, which resolves to this id when
-        // it equals the full id or the leaf segment after the last '/' (the same
-        // resolution `backfill_links`, `linked_neighbors`, and the doctor
-        // dangling-link check use). Edges that still resolve to a surviving
-        // memory are kept; only edges left dangling by this erase are removed.
         let leaf_slug = id.rsplit('/').next().unwrap_or(id);
         tx.execute(
             "DELETE FROM links WHERE (dst_slug = ?1 OR dst_slug = ?2)
@@ -10246,30 +10596,17 @@ impl MemoryStore {
         .map_err(|e| {
             self.persist_error(format!("hard erase inbound links failed for {id}: {e}"))
         })?;
-        tx.execute("DELETE FROM deletions WHERE id = ?1", rusqlite::params![id])
-            .map_err(|e| {
-                self.persist_error(format!("hard erase tombstone failed for {id}: {e}"))
-            })?;
-        // A recall-suppression decision bound to the erased payload must not
-        // silently gate a future record that reuses this id — resolve gates
-        // on memory_id alone. The signed decision receipt stays in
-        // cortex_reviewed_controls_v1 as content-free evidence; the live
-        // suppression state is erased with the payload it bound.
+        tx.execute(
+            "INSERT INTO deletions (id, deleted_at) VALUES (?1, ?2)
+             ON CONFLICT(id) DO UPDATE SET deleted_at=excluded.deleted_at",
+            rusqlite::params![id, crate::time::now_iso()],
+        )
+        .map_err(|e| self.persist_error(format!("hard erase tombstone failed for {id}: {e}")))?;
         tx.execute(
             "DELETE FROM cortex_recall_suppression_v1 WHERE memory_id = ?1",
             rusqlite::params![id],
         )
         .map_err(|e| self.persist_error(format!("hard erase suppression failed for {id}: {e}")))?;
-        // Lexical projection: CTX-011 made runtime lexical recall a genuine
-        // reader of `cortex_fts5` (`fts5_lexical_hits`), so "every projection"
-        // is not just a §16.4 formality here — a surviving row really could
-        // resurface through recall. A missing projection table means there is
-        // nothing to delete, which is not a failure; a projection that exists
-        // but fails to delete IS a failure — a stale `cortex_fts5` row
-        // surviving under an id §16.4 claims to have erased would let that
-        // content resurface through anything that reads the projection. That
-        // failure aborts this transaction rather than letting a partial erase
-        // commit and report success.
         let fts_exists: bool = tx
             .query_row(
                 "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='cortex_fts5')",
@@ -10290,12 +10627,14 @@ impl MemoryStore {
         log_memory_event(
             &self.operation_attribution,
             &tx,
-            "hard_erase",
-            Some(id),
-            Some(&scope_id),
-            &context,
-            1,
-            Some(&metadata),
+            MemoryEvent {
+                kind: "hard_erase",
+                memory_id: Some(id),
+                scope_id: Some(&scope_id),
+                context: &context,
+                quantity: 1,
+                metadata: Some(&metadata),
+            },
         )
         .map_err(|e| self.persist_error(format!("hard erase event failed for {id}: {e}")))?;
         tx.commit()
@@ -10310,10 +10649,23 @@ impl MemoryStore {
         Ok(true)
     }
 
-    /// §16.4 backup: dump every Cortex-owned durable payload row (memories +
-    /// quarantine + the link projection) into one versioned, digest-sealed
-    /// envelope. The caller owns the destination bytes; restore consumes exactly
-    /// this envelope.
+    pub fn purge(&self, id: &str) -> Result<crate::cortex_lifecycle::PurgeReceiptV1, String> {
+        let receipt =
+            crate::cortex_lifecycle::purge_memory(self, id).map_err(|error| error.to_string())?;
+        {
+            let mut registry = self.registry.write().unwrap_or_else(|e| e.into_inner());
+            for purged in &receipt.purged_ids {
+                registry.remove(purged);
+            }
+        }
+        if !receipt.purged_ids.is_empty() {
+            crate::cortex_lifecycle::scrub_purged_pages(&self.db.lock()).map_err(|error| {
+                format!("memory {id} is removed, but its old pages could not be cleared: {error}")
+            })?;
+        }
+        Ok(receipt)
+    }
+
     pub fn backup_cortex(&self) -> Result<CortexBackupV1, String> {
         let conn = self.db.lock();
         let mut memories = Vec::new();
@@ -10335,12 +10687,6 @@ impl MemoryStore {
             .map_err(|e| format!("backup read failed: {e}"))?;
         memories.extend(rows);
         let mut quarantined = Vec::new();
-        // `memory_quarantine` never carries `artifact_family`/`producer`/
-        // `record_type` — those columns exist only on `memories` (see
-        // the DDL in cortex-store `memdb.rs`). Substitute the same
-        // literal defaults `MemoryRecordMetadata::default()` uses so the
-        // column POSITIONS still line up with `backup_row_from_row`, which
-        // reads both queries by the same fixed index layout.
         let mut statement = conn
             .prepare(
                 "SELECT id, tier, content, keywords, score, created_at, updated_at, access_count,
@@ -10394,10 +10740,6 @@ impl MemoryStore {
             .map_err(|e| format!("backup suppression read failed: {e}"))?;
         suppression.extend(rows);
         drop(statement);
-        // CTX-017: the evidence-relation table is Cortex-owned durable payload
-        // too. Backing up its endpoint rows while dropping its edges would have
-        // restore silently delete every supports/contradicts/supersedes/
-        // derived_from assertion.
         let mut relations = Vec::new();
         let mut statement = conn
             .prepare(
@@ -10423,9 +10765,6 @@ impl MemoryStore {
             .map_err(|e| format!("backup relations read failed: {e}"))?;
         relations.extend(rows);
         drop(statement);
-        // CTX-043: the immutable push-source rows are Cortex-owned durable
-        // payload too — sealed into the same envelope so a restore reproduces
-        // the admission records, not just the projections derived from them.
         let agent_sources = crate::cortex_lifecycle::agent_memory_sources_on(&conn)
             .map_err(|e| format!("backup agent-source read failed: {e}"))?;
         let payload_sha256 = cortex_backup_digest(
@@ -10450,11 +10789,6 @@ impl MemoryStore {
         })
     }
 
-    /// §16.4 restore: wipe Cortex-owned durable payload, then restore the exact
-    /// backup envelope in one transaction. The caller proves recall equivalence by
-    /// dumping before wipe, restoring, and comparing recall output — this method
-    /// rebuilds the in-memory registry from the restored rows so public recall
-    /// alone drives that proof.
     pub fn restore_cortex(&self, backup: &CortexBackupV1) -> Result<usize, String> {
         if backup.schema_version != CORTEX_BACKUP_SCHEMA_VERSION {
             return Err(format!(
@@ -10474,17 +10808,16 @@ impl MemoryStore {
             return Err("backup payload digest mismatch".into());
         }
         let mut conn = self.db.lock();
+        conn.execute_batch("PRAGMA secure_delete=ON;")
+            .map_err(|e| self.persist_error(format!("restore secure delete failed: {e}")))?;
         let tx = conn
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(|e| self.persist_error(format!("restore transaction failed: {e}")))?;
-        // Wipe first, atomically with the restore: a partial restore never
-        // coexists with stale rows. The CTX-043 source table is wiped through
-        // the same governed erase gate `hard_erase` uses — its rows reference
-        // `memories`, so they clear before the memory wipe either way.
         crate::cortex_lifecycle::ensure_memory_schema(&tx)
             .map_err(|e| self.persist_error(format!("restore schema ensure failed: {e}")))?;
         crate::cortex_lifecycle::erase_all_agent_memory_sources_on(&tx)
             .map_err(|e| self.persist_error(format!("restore source wipe failed: {e}")))?;
+        purge_all_identified_vectors(&tx).map_err(|e| self.persist_error(e))?;
         tx.execute("DELETE FROM memories", [])
             .map_err(|e| self.persist_error(format!("restore wipe failed: {e}")))?;
         tx.execute("DELETE FROM memory_quarantine", [])
@@ -10493,10 +10826,6 @@ impl MemoryStore {
             .map_err(|e| self.persist_error(format!("restore wipe failed: {e}")))?;
         tx.execute("DELETE FROM cortex_recall_suppression_v1", [])
             .map_err(|e| self.persist_error(format!("restore suppression wipe failed: {e}")))?;
-        // Relations are wiped with their endpoints and restored from the same
-        // envelope, so the post-restore store is exactly what was sealed. A v1
-        // envelope carries none, which is faithful: it was taken from a store
-        // whose schema had no `memory_relation` table at all.
         tx.execute("DELETE FROM memory_relation", [])
             .map_err(|e| self.persist_error(format!("restore relations wipe failed: {e}")))?;
         for row in &backup.memories {
@@ -10519,14 +10848,6 @@ impl MemoryStore {
             )
             .map_err(|e| self.persist_error(format!("restore suppression failed: {e}")))?;
         }
-        // CTX-017: relations are restored WHOLESALE, not filtered to surviving
-        // endpoints. The durable schema stores endpoints as plain text rather
-        // than foreign keys precisely so an edge whose endpoint is gone stays
-        // queryable as a diagnostic while `traversable_relations_from` keeps it
-        // out of traversal. Dropping such an edge here would silently destroy
-        // evidence that the doctrine says must remain visible; keeping it
-        // reproduces the sealed state exactly and leaves the existing traversal
-        // filter to contain it.
         for relation in &backup.relations {
             tx.execute(
                 "INSERT INTO memory_relation
@@ -10550,10 +10871,6 @@ impl MemoryStore {
                 ))
             })?;
         }
-        // CTX-043: source rows reinsert after `memories` (their foreign key
-        // target) and only from a v3 envelope; a v1/v2 envelope legitimately
-        // carries none. The update trigger makes verbatim reinsert the only
-        // thing restore can do — there is no rewrite path for these rows.
         for row in &backup.agent_sources {
             crate::cortex_lifecycle::insert_agent_memory_source_on(&tx, row).map_err(|e| {
                 self.persist_error(format!(
@@ -10562,30 +10879,36 @@ impl MemoryStore {
                 ))
             })?;
         }
+        rightkit_memory_store::memdb::stamp_named_scopes_on(&tx)
+            .map_err(|e| self.persist_error(format!("restore scope stamp failed: {e}")))?;
+        crate::cortex_lifecycle::replay_purges_on(&tx)
+            .map_err(|e| self.persist_error(format!("restore purge replay failed: {e}")))?;
+        let restored: i64 = tx
+            .query_row(
+                "SELECT (SELECT COUNT(*) FROM memories) + (SELECT COUNT(*) FROM memory_quarantine)",
+                [],
+                |row| row.get(0),
+            )
+            .map_err(|e| self.persist_error(format!("restore count failed: {e}")))?;
         tx.commit()
             .map_err(|e| self.persist_error(format!("restore commit failed: {e}")))?;
         drop(conn);
         self.flush_event_outbox()?;
         self.reload_registry_from_db()?;
-        // Canonical rows are back; rebuild the lexical projection from them so
-        // "every projection" holds without changing recall behavior. A failed
-        // rebuild here leaves a persist error recorded rather than silently
-        // reporting a clean restore.
         self.try_rebuild_fts5_from_canonical()?;
+        crate::cortex_lifecycle::scrub_purged_pages(&self.db.lock())
+            .map_err(|e| self.persist_error(format!("restore page clearing failed: {e}")))?;
         self.clear_last_persist_error();
-        Ok(backup.memories.len() + backup.quarantined.len())
+        usize::try_from(restored).map_err(|e| format!("restore count failed: {e}"))
     }
 
-    /// Rebuild the in-memory registry from the restored durable rows so recall
-    /// sees exactly what the database sees. Locks are taken db → registry,
-    /// sequentially, matching every other path that touches both.
     fn reload_registry_from_db(&self) -> Result<(), String> {
         let rows: Vec<MemoryEntry> = {
             let conn = self.db.lock();
             let mut stmt = conn
                 .prepare(
                     "SELECT id, tier, content, keywords, score, created_at, access_count,
-                        embedding_q, scope_id FROM memories ORDER BY id",
+                        embedding_q, scope_id, embed_model FROM memories ORDER BY id",
                 )
                 .map_err(|e| format!("registry reload read failed: {e}"))?;
             let collected = stmt
@@ -10603,6 +10926,8 @@ impl MemoryStore {
                         }
                         None => None,
                     };
+                    let stored: Option<String> = row.get(9)?;
+                    let foreign = stored.is_some_and(|model| model != self.embedder.model_id());
                     Ok(MemoryEntry {
                         id: row.get(0)?,
                         tier: serde_json::from_str(&row.get::<_, String>(1)?)
@@ -10613,20 +10938,16 @@ impl MemoryStore {
                         score: row.get(4)?,
                         created_at: row.get(5)?,
                         access_count: row.get::<_, i64>(6)?.max(0) as u32,
-                        embedding,
+                        embedding: embedding.filter(|_| !foreign),
                         scope_id: row.get(8)?,
                     })
                 })
                 .map_err(|e| format!("registry reload read failed: {e}"))?
                 .collect::<Result<Vec<_>, _>>()
                 .map_err(|e| format!("registry reload read failed: {e}"))?;
-            // Bind before the block ends so `stmt`/`conn` drop after the rows
-            // are fully materialized.
             collected
         };
         let mut registry = self.registry.write().unwrap_or_else(|e| e.into_inner());
-        // Drain by id (remove keeps the resident vector projection coherent),
-        // then insert the restored rows.
         let existing_ids: Vec<String> = registry
             .all()
             .into_iter()
@@ -10666,8 +10987,6 @@ impl MemoryStore {
         }
     }
 
-    /// CTX-035 eligibility is explicit, versioned, evaluated before canonical
-    /// mutation, & never treats low observed usage as rejection evidence.
     pub(crate) fn admission_utility_eligibility(payload: &serde_json::Value) -> serde_json::Value {
         let explicit_user = payload
             .get("explicitUser")
@@ -10744,8 +11063,6 @@ impl MemoryStore {
         receipt
     }
 
-    /// Replay-safe effect of independently authorized proposal review. Exact
-    /// payload hash & typed disposition commit with canonical admission.
     pub(crate) fn admit_reviewed_proposal(
         &self,
         proposal_id: &str,
@@ -10784,27 +11101,25 @@ impl MemoryStore {
             MemoryTier::Semantic
         };
         let disposition = self.try_admit_idempotent_observed(
-            &name,
-            text,
-            scope,
-            tier,
+            PutRecord {
+                name: &name,
+                content: text,
+                scope,
+                tier,
+            },
             &crate::time::now_iso(),
             &sources,
-            None,
             &MemoryEventContext::new("proposal_admission"),
             &lifecycle,
-            Some((proposal_id, payload_hash)),
-            &[],
-            None,
+            AdmitOptions {
+                admission_receipt: Some((proposal_id, payload_hash)),
+                ..AdmitOptions::default()
+            },
         )?;
         self.reload_registry_from_db()?;
         Ok(Self::reviewed_disposition_json(disposition, utility))
     }
 
-    /// Frozen interface 1 (§16.1 admission side): route one approved proposal
-    /// into Cortex admission — through the §16.3 pre-filter, so a near-duplicate
-    /// approved proposal resolves to a typed disposition instead of a second
-    /// silent record.
     pub fn admit_approved_proposal(
         &self,
         proposal_id: &str,
@@ -10835,10 +11150,6 @@ impl MemoryStore {
             "proposal-{}",
             &crate::digest::digest_str(proposal_id)[7..39]
         );
-        // The §16.3 pre-filter owns the duplicate/conflict disposition: run the
-        // same deterministic scan the durable write path runs so an approved
-        // near-duplicate resolves to a typed outcome instead of a second silent
-        // record (or a string-parsed error).
         let normalized = Self::normalized_admission_text(text);
         let near_duplicate = {
             let conn = self.db.lock();
@@ -10855,17 +11166,17 @@ impl MemoryStore {
                 existing_id: hit.existing_id,
             });
         }
-        // The governed Cortex admission path also classifies semantic candidates;
-        // preserve its typed dispositions at the approved-proposal boundary. Failure
-        // (embedding unavailable, durable write failed, …) propagates — nothing
-        // silently stays approved-and-unconsumed.
         self.try_admit_with_record_metadata_observed(
-            &name,
-            text,
-            &scope,
-            MemoryTier::Semantic,
-            &crate::time::now_iso(),
-            &[],
+            PutRecord {
+                name: &name,
+                content: text,
+                scope: &scope,
+                tier: MemoryTier::Semantic,
+            },
+            Provenance {
+                updated_at: &crate::time::now_iso(),
+                source_ids: &[],
+            },
             None,
             &MemoryEventContext::new("proposal_admission"),
             &MemoryLifecycleInputV1::default(),
@@ -10898,7 +11209,6 @@ impl MemoryStore {
             })
     }
 
-    /// DB-first delete: removes the row and the in-RAM entry.
     pub fn try_delete(&self, id: &str) -> Result<bool, String> {
         self.try_delete_observed(id, &MemoryEventContext::default())
     }
@@ -10908,9 +11218,6 @@ impl MemoryStore {
         id: &str,
         context: &MemoryEventContext,
     ) -> Result<bool, String> {
-        // delete_entry removes from BOTH the DB and the registry — snapshot content+scope first so
-        // we can record the deletion as an observed contradiction (the strongest "this recall was
-        // wrong" signal) after the row is gone.
         let snapshot = self
             .registry
             .read()
@@ -10920,7 +11227,6 @@ impl MemoryStore {
         let existed = snapshot.is_some();
         self.delete_entry(id, context)?;
         if let Some((content, scope_id)) = snapshot {
-            // Non-dark auto-caller: deleting a recalled memory is an observed contradiction.
             self.record_observed_feedback(id, &content, Outcome::Contradicted, &scope_id, context);
         }
         Ok(existed)
@@ -10936,7 +11242,6 @@ impl MemoryStore {
         })
     }
 
-    /// Fallible browse path for external callers: id, tier, content chars, access, inject per entry.
     pub fn try_list(&self, scope: Option<&str>) -> Result<Vec<MemoryListRow>, String> {
         let conn = self.db.lock();
         let sql = "SELECT id, tier, length(content), access_count, inject_count FROM memories \
@@ -10964,26 +11269,36 @@ impl MemoryStore {
         Ok(listed)
     }
 
-    /// Bounded external list surface with an N+1 probe. A full tail is never
-    /// represented as exact zero dropped records.
     pub fn try_list_bounded(
         &self,
         scope: Option<&str>,
+        caller: Option<&rightkit_memory_store::scope::CallerScopeV1>,
         limit: usize,
     ) -> Result<CortexResultPage<MemoryListRow>, String> {
         if limit == 0 {
             return Err("memory list limit must be greater than zero".to_owned());
         }
-        let conn = self.db.lock();
-        let sql = "SELECT id, tier, length(content), access_count, inject_count FROM memories \
-                   WHERE (?1 IS NULL OR scope_id = ?1) ORDER BY id LIMIT ?2";
-        let mut statement = conn.prepare(sql).map_err(|error| {
-            self.persist_error(format!("bounded memory list prepare failed: {error}"))
-        })?;
         let probe = i64::try_from(limit.saturating_add(1))
             .map_err(|_| "memory list limit exceeds SQLite integer range".to_owned())?;
+        let mut bound = vec![
+            rusqlite::types::Value::from(scope.map(str::to_owned)),
+            rusqlite::types::Value::from(probe),
+        ];
+        let visible = caller.map_or_else(String::new, |caller| {
+            let filter = caller.visibility_filter(3);
+            bound.extend(filter.params.into_iter().map(rusqlite::types::Value::from));
+            format!("AND {} ", filter.clause)
+        });
+        let conn = self.db.lock();
+        let sql = format!(
+            "SELECT id, tier, length(content), access_count, inject_count FROM memories \
+             WHERE (?1 IS NULL OR scope_id = ?1) {visible}ORDER BY id LIMIT ?2"
+        );
+        let mut statement = conn.prepare(&sql).map_err(|error| {
+            self.persist_error(format!("bounded memory list prepare failed: {error}"))
+        })?;
         let rows = statement
-            .query_map(rusqlite::params![scope, probe], |row| {
+            .query_map(rusqlite::params_from_iter(bound), |row| {
                 Ok((
                     row.get(0)?,
                     row.get::<_, String>(1)?.trim_matches('"').to_string(),
@@ -11022,33 +11337,6 @@ impl MemoryStore {
         })
     }
 
-    /// CTX-010 intake seam: record one externally-originated lifecycle review
-    /// signal. This is the call another Membrane subsystem (Ledger on document
-    /// supersession, Blueprint on repository re-anchoring) makes to hand Cortex
-    /// a "this changed, enqueue a review" observation.
-    ///
-    /// Invariant (the atom's core): this ENQUEUES REVIEW ONLY. The single write
-    /// it performs is an append to `cortex_lifecycle_review_signals_v1`; it
-    /// never writes `memories` — not content, not `authority`, not
-    /// `lifecycle_state`, not `superseded_by` — and never marks a record
-    /// expired, superseded or archived. The signal becomes visible through
-    /// [`lifecycle_reviews_due`](Self::lifecycle_reviews_due), where a governed
-    /// reviewer decides what (if anything) happens to the record.
-    ///
-    /// Idempotent by the signal's OWN identity, not by a name the caller
-    /// picked: the delivery key is derived from (origin, target record/scope,
-    /// reason, observed time) via [`derive_lifecycle_review_signal_key`]. Two
-    /// semantically identical signals therefore collide — the second returns
-    /// `Ok(false)` and leaves the stored row byte-identical — and two
-    /// different signals cannot collide, whatever a transport labels them.
-    /// `signal.idempotency_key` is an optional override that must equal the
-    /// derived key; a mismatch is a typed refusal
-    /// (`lifecycle_review_signal_idempotency_conflict`), never a silently
-    /// swallowed duplicate.
-    /// A signal whose target record does not exist is still recorded — the
-    /// signal is evidence about an observation, not an assertion about
-    /// Cortex's current contents — but it surfaces nothing until a matching
-    /// active record exists.
     pub fn record_lifecycle_review_signal(
         &self,
         signal: &LifecycleReviewSignalV1,
@@ -11083,8 +11371,6 @@ impl MemoryStore {
         if signal.observed_at_ms < 0 {
             return Err("lifecycle review signal observed_at_ms must be non-negative".to_owned());
         }
-        // The key is a function of the signal, so identity — not a transport's
-        // labelling discipline — decides what counts as the same review.
         let key = derive_lifecycle_review_signal_key(
             origin,
             memory_id,
@@ -11093,9 +11379,6 @@ impl MemoryStore {
             signal.observed_at_ms,
         );
         if !supplied_key.is_empty() && supplied_key != key {
-            // Refuse rather than insert-or-ignore under the caller's key: that
-            // is exactly the path that let a second, DIFFERENT signal be
-            // reported as an already-recorded duplicate and never enqueued.
             return Err(format!(
                 "lifecycle_review_signal_idempotency_conflict: supplied key {supplied_key} does not match the key derived from this signal ({key})"
             ));
@@ -11128,38 +11411,6 @@ impl MemoryStore {
         Ok(inserted == 1)
     }
 
-    /// CTX-010 time trigger as a read-only scan: active rows whose
-    /// `review_after_ms` or `expires_at_ms` has passed at `now_ms`. Bounded
-    /// with exact/lower-bound completeness. Surfacing review-due performs no
-    /// canonical mutation: authority, lifecycle state and recall eligibility
-    /// are untouched by this call.
-    ///
-    /// Also runs two Cortex-owned lifecycle triggers over the same read-only
-    /// path, each enqueue-only (this call never writes `memories`,
-    /// `lifecycle_state`, or content):
-    /// - `version_changed`: an active row's content was revised in place (an
-    ///   `update` event in `memory_event_log`) since it was first admitted,
-    ///   outside the governed supersession path — whatever review clock was
-    ///   set at admission no longer speaks to the content that is actually
-    ///   live.
-    /// - `outcome_contradicted`: an observed, verified `contradicted` outcome
-    ///   was recorded in `context_feedback` against this still-active row —
-    ///   real recall usage says the row disagreed with what happened, but
-    ///   nothing has revisited it.
-    ///
-    /// - `external_signal_<origin>`: another Membrane subsystem (Ledger on
-    ///   document supersession, Blueprint on repository re-anchoring, ...)
-    ///   recorded a signal through
-    ///   [`record_lifecycle_review_signal`](Self::record_lifecycle_review_signal)
-    ///   naming this record or its scope. Like every other trigger here it is
-    ///   read-only and enqueue-only: the external origin can cause a review to
-    ///   be surfaced, never a rewrite of authority, lifecycle state or content.
-    ///
-    /// No subsystem in this repository calls the intake seam on its own
-    /// schedule yet: Ledger's supersession path and Blueprint's re-anchoring
-    /// path still have to be wired to it, and that wiring lives in those
-    /// subsystems' own modules. What is landed here is the Cortex side —
-    /// durable intake, idempotent recording, and surfacing.
     pub fn lifecycle_reviews_due(
         &self,
         scope: Option<&str>,
@@ -11211,8 +11462,6 @@ impl MemoryStore {
         drop(statement);
         let mut seen: HashSet<String> = items.iter().map(|item| item.memory_id.clone()).collect();
 
-        // CTX-010 version-change trigger: enqueue-only, read-only — never rewrites
-        // `memories`. Excludes ids the time trigger already surfaced.
         let mut version_statement = conn.prepare(
             "SELECT m.id, m.scope_id, m.authority, m.lifecycle_state, m.review_after_ms, m.expires_at_ms \
              FROM memories m \
@@ -11255,8 +11504,6 @@ impl MemoryStore {
             }
         }
 
-        // CTX-010 outcome-change trigger: enqueue-only, read-only — never rewrites
-        // `memories`. Excludes ids an earlier trigger already surfaced.
         let mut outcome_statement = conn.prepare(
             "SELECT m.id, m.scope_id, m.authority, m.lifecycle_state, m.review_after_ms, m.expires_at_ms \
              FROM memories m \
@@ -11299,12 +11546,6 @@ impl MemoryStore {
             }
         }
 
-        // CTX-010 external-signal trigger: enqueue-only, read-only — this scan
-        // joins `memories` against the intake table and writes nothing. A
-        // signal naming a record matches that record; a signal naming only a
-        // scope matches the active records in that scope. The surfaced origin
-        // is the most recently observed signal for the row (ties broken by
-        // idempotency key) so the reason token is deterministic.
         let mut external_statement = conn.prepare(
             "SELECT m.id, m.scope_id, m.authority, m.lifecycle_state, m.review_after_ms, m.expires_at_ms, \
                     (SELECT s.origin_subsystem FROM cortex_lifecycle_review_signals_v1 s \
@@ -11416,73 +11657,82 @@ impl MemoryStore {
                 })),
             );
         }
-        let rows: Vec<(String, String, Option<String>, Option<String>)> = {
+        type ReindexRow = (
+            String,
+            String,
+            Option<String>,
+            Option<String>,
+            Option<Vec<u8>>,
+        );
+        let rows: Vec<ReindexRow> = {
             let conn = self.db.lock();
             conn.prepare(
-                "SELECT id, content, content_hash, embed_model FROM memories
+                "SELECT id, content, content_hash, embed_model, embedding_q FROM memories
                  WHERE NOT EXISTS (SELECT 1 FROM cortex_recall_suppression_v1 s
                    WHERE s.memory_id=memories.id AND s.suppressed=1)",
             )
             .and_then(|mut st| {
-                st.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
-                    .and_then(|rows| rows.collect())
+                st.query_map([], |r| {
+                    Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
+                })
+                .and_then(|rows| rows.collect())
             })
             .map_err(|e| self.persist_error(format!("reindex row load failed: {e}")))?
         };
         let model = self.embedder.model_id();
-        let (mut n, mut skipped) = (0usize, 0usize);
+        let mut vectors: HashMap<String, Vec<f32>> = HashMap::new();
         let mut updates = Vec::new();
-        for (id, content, hash, emb_model) in rows {
+        for (id, content, hash, emb_model, stored) in rows {
             let want = content_hash(&content);
-            // Memoization: unchanged content already embedded by THIS model — skip.
             if hash.as_deref() == Some(want.as_str()) && emb_model.as_deref() == Some(model) {
-                skipped += 1;
-                continue;
+                if let Some(vector) = stored.as_deref().and_then(quantized_blob_to_embedding) {
+                    vectors.insert(id, vector);
+                    continue;
+                }
             }
             let emb = self.embed_for_write(&content)?;
             let blob = embedding_to_quantized_blob(&emb);
-            updates.push((id, emb, blob, want));
+            updates.push((id, emb, blob, want, content));
         }
+        let skipped = vectors.len();
         let mut conn = self.db.lock();
         let tx = conn
             .transaction()
             .map_err(|e| self.persist_error(format!("reindex transaction failed: {e}")))?;
-        for (id, _emb, blob, want) in &updates {
+        for (id, emb, blob, want, content) in updates {
             let changed = tx
                 .execute(
-                    "UPDATE memories SET embedding_q = ?1, content_hash = ?2, embed_model = ?3 WHERE id = ?4",
-                    rusqlite::params![blob, want, model, id],
+                    "UPDATE memories SET embedding_q = ?1, content_hash = ?2, embed_model = ?3 WHERE id = ?4 AND content = ?5",
+                    rusqlite::params![blob, want, model, id, content],
                 )
                 .map_err(|e| self.persist_error(format!("reindex update failed for {id}: {e}")))?;
-            if changed != 1 {
-                return Err(self.persist_error(format!("reindex target disappeared: {id}")));
+            if changed == 1 {
+                vectors.insert(id, emb);
             }
         }
         tx.commit()
             .map_err(|e| self.persist_error(format!("reindex commit failed: {e}")))?;
         drop(conn);
+        let n = vectors.len() - skipped;
+        let dim = self.embedder.dim();
         let mut reg = self.registry.write().unwrap_or_else(|e| e.into_inner());
-        for (id, emb, _, _) in updates {
-            if let Some(entry) = reg.remove(&id) {
-                reg.insert(MemoryEntry {
-                    embedding: Some(emb),
-                    ..entry
-                });
-            }
-            n += 1;
+        let mut rebuilt = MemoryRegistry::new_indexed();
+        for entry in reg.all() {
+            let embedding = vectors
+                .remove(&entry.id)
+                .or_else(|| entry.embedding.clone().filter(|held| held.len() == dim));
+            rebuilt.insert(MemoryEntry {
+                embedding,
+                ..entry.clone()
+            });
         }
+        *reg = rebuilt;
         drop(reg);
-        // Embeddings are fresh; rebuild the lexical projection from the same
-        // canonical content so "every projection" holds without changing
-        // recall behavior. Suppressed rows stay excluded (see the helper). A
-        // failed rebuild leaves a persist error recorded rather than
-        // reporting reindex as fully clean.
         self.try_rebuild_fts5_from_canonical()?;
         self.clear_last_persist_error();
         Ok((n, skipped))
     }
 
-    /// Write a deterministic, content-free-by-default vault review artifact.
     pub fn export_vault_review(
         &self,
         path: &Path,
@@ -11564,16 +11814,10 @@ impl MemoryStore {
         Ok(report["memories"].as_array().map_or(0, Vec::len))
     }
 
-    /// Export the whole store as a markdown tree — the audit trail + cross-machine sync medium.
-    /// The DB stays authoritative; these files are generated FROM it (provenance DB->file).
-    /// Scopes under the workspace root are canonicalized to `WS[-…]` so mirrors from different
-    /// machines line up.
     pub fn export_md(&self, dir: &std::path::Path) -> usize {
-        let ws_slug = crate::scope::workspace_root()
+        let ws_slug = crate::paths::resident_workspace()
+            .or_else(crate::scope::workspace_root)
             .map(|root| crate::scope::path_to_scope(&root.to_string_lossy()));
-        // Session checkpoints are short-lived orientation artifacts.  They remain
-        // resident in the DB for the compaction handoff, but never enter the
-        // Markdown mirror / cross-machine sync surface.
         let rows: Vec<MarkdownExportRow> = {
             let conn = self.db.lock();
             conn.prepare(
@@ -11623,9 +11867,6 @@ impl MemoryStore {
             confidence_basis,
         ) in rows
         {
-            // Leading '-' guard: mac project slugs are "-Users-…" while path_to_scope
-            // trims the dash — without this the prefix match misses and the export
-            // writes raw per-machine scope dirs (the 2026-07-02 cross-machine bug).
             let s_norm = scope.trim_start_matches('-');
             let canon = if ws_slug.as_deref() == Some(s_norm) {
                 "WS".to_string()
@@ -11680,8 +11921,6 @@ impl MemoryStore {
         n
     }
 
-    /// Record that these entries were injected into a context (returned by a recall). Persisted;
-    /// paired with `record_use`, effectiveness = (access_count+1)/(inject_count+2). Best-effort.
     pub fn record_injections(&self, ids: &[String]) -> Result<(), String> {
         self.record_injections_observed(ids, &MemoryEventContext::default())
     }
@@ -11722,12 +11961,14 @@ impl MemoryStore {
             log_memory_event(
                 &self.operation_attribution,
                 &tx,
-                "inject",
-                Some(id),
-                Some(&scope_id),
-                context,
-                1,
-                None,
+                MemoryEvent {
+                    kind: "inject",
+                    memory_id: Some(id),
+                    scope_id: Some(&scope_id),
+                    context,
+                    quantity: 1,
+                    metadata: None,
+                },
             )
             .map_err(|e| {
                 self.persist_error(format!("memory injection event failed for {id}: {e}"))
@@ -11741,7 +11982,6 @@ impl MemoryStore {
         Ok(())
     }
 
-    /// Persisted inject_count for an entry (diagnostics/tests).
     pub fn inject_count(&self, id: &str) -> u32 {
         self.db
             .lock()
@@ -11856,7 +12096,10 @@ fn atomic_review_write(path: &Path, bytes: &[u8]) -> Result<(), String> {
         }
     }
     static TEMP_ID: AtomicU64 = AtomicU64::new(0);
-    let name = path.file_name().unwrap().to_string_lossy();
+    let Some(name) = path.file_name() else {
+        return Err("vault export path is unsafe".into());
+    };
+    let name = name.to_string_lossy();
     let temp = parent.join(format!(
         ".{name}.{}.{}.tmp",
         std::process::id(),
@@ -11871,7 +12114,8 @@ fn atomic_review_write(path: &Path, bytes: &[u8]) -> Result<(), String> {
         file.write_all(&payload)
             .and_then(|_| file.sync_all())
             .map_err(|e| format!("vault export write failed: {e}"))?;
-        std::fs::rename(&temp, path).map_err(|e| format!("vault export atomic replace failed: {e}"))
+        rightkit_fs::publish_file(&temp, path)
+            .map_err(|e| format!("vault export atomic replace failed: {e}"))
     })();
     if result.is_err() {
         crate::paths::remove_file_reporting(&temp, "vault export temp file");
@@ -11894,8 +12138,6 @@ pub(crate) fn refuse_secret_material(content: &str, keywords: &[String]) -> Resu
     }
 }
 
-/// Extract distinctive keywords from a goal: lowercased words ≥ 4 chars,
-/// deduplicated, minus a few common stopwords.
 fn keywords_of(goal: &str) -> Vec<String> {
     const STOP: &[&str] = &[
         "the", "and", "with", "that", "this", "from", "into", "your", "create", "make", "file",
@@ -11922,28 +12164,16 @@ pub enum ApprovedProposalAdmissionV1 {
     Conflict { existing_id: String },
 }
 
-/// Storage-layer failures that are not raw SQLite errors. Kept separate from
-/// `rightkit_memory_store::db::StoreError` (the observable-events writer) because this
-/// surface owns admission semantics, not event persistence.
 #[derive(Debug, thiserror::Error)]
 pub enum StoreError {
-    /// The admission write was refused. The message carries the typed
-    /// disposition (`duplicate`/`conflict`) and the existing record id when the
-    /// §16.3 pre-filter produced it.
     #[error("admission refused: {0}")]
     Admission(String),
-    /// The durable write itself failed.
     #[error("durable write failed: {0}")]
     Durable(String),
 }
 
-/// §16.4 envelope format. v3 seals the CTX-004 `sensitivity`/`derivation`
-/// columns, the CTX-017 `memory_relation` section and the CTX-043 immutable
-/// push-source section inside the digest. No other envelope version restores.
 const CORTEX_BACKUP_SCHEMA_VERSION: &str = "membrane.cortex-backup.v3";
 
-/// One durable payload row in a §16.4 backup envelope. Column shape mirrors
-/// `memories`/`memory_quarantine` exactly so restore is a faithful reinsert.
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct CortexBackupRowV1 {
     pub id: String,
@@ -11974,20 +12204,10 @@ pub struct CortexBackupRowV1 {
     pub priority_class: String,
     pub confidence: Option<f64>,
     pub confidence_basis: Option<String>,
-    /// CTX-004 `sensitivity`. Security-relevant and therefore inside the
-    /// digest: losing it would downgrade a `restricted` row on restore.
     pub sensitivity: String,
-    /// CTX-004 `derivation`. Same digest treatment as `sensitivity`.
     pub derivation: String,
-    /// `memory_quarantine.quarantined_at` — `TEXT NOT NULL` with no default in
-    /// the real DDL (see cortex-store `memdb.rs`). `None` here for `memories`
-    /// rows, which have no such column; a quarantine row must carry `Some`,
-    /// or restore refuses it (see `restore_backup_row`).
     #[serde(default)]
     pub quarantined_at: Option<String>,
-    /// `memory_quarantine.reason` — `TEXT NOT NULL` with no default. Governed
-    /// metadata: `restore_quarantined()` branches on the `admission_conflict:`
-    /// prefix, so this must round-trip byte-exact through backup/restore.
     #[serde(default)]
     pub reason: Option<String>,
 }
@@ -11998,9 +12218,6 @@ pub struct CortexBackupLinkV1 {
     pub dst_slug: String,
 }
 
-/// One CTX-017 evidence relation edge, provenance included. Endpoints are
-/// plain text in the durable schema (not foreign keys), so this round-trips
-/// verbatim.
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct CortexBackupRelationV1 {
     pub relation_id: String,
@@ -12021,7 +12238,6 @@ pub struct CortexBackupSuppressionV1 {
     pub decision_hash: String,
 }
 
-/// One versioned, digest-sealed Cortex backup envelope.
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct CortexBackupV1 {
     pub schema_version: String,
@@ -12032,14 +12248,8 @@ pub struct CortexBackupV1 {
     pub links: Vec<CortexBackupLinkV1>,
     #[serde(default)]
     pub suppression: Vec<CortexBackupSuppressionV1>,
-    /// CTX-017 evidence relations. Absent (empty) in a v1 envelope, which
-    /// predates the `memory_relation` table.
     #[serde(default)]
     pub relations: Vec<CortexBackupRelationV1>,
-    /// CTX-043 immutable push-source records (submitted bytes + caller
-    /// input verbatim). Absent (empty) in a v1/v2 envelope, which predates
-    /// the sealed source section; restore refuses a pre-v3 envelope that
-    /// nonetheless carries them.
     #[serde(default)]
     pub agent_sources: Vec<crate::cortex_lifecycle::AgentMemorySourceRowV1>,
     pub payload_sha256: String,
@@ -12077,15 +12287,11 @@ fn backup_row_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<CortexBackup
         confidence_basis: row.get(27)?,
         sensitivity: row.get(28)?,
         derivation: row.get(29)?,
-        // `memories` has no `quarantined_at`/`reason` columns.
         quarantined_at: None,
         reason: None,
     })
 }
 
-/// Same column layout as `backup_row_from_row` plus the two quarantine-only
-/// governance columns, read from the trailing two positions the quarantine
-/// SELECT appends.
 fn backup_quarantine_row_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<CortexBackupRowV1> {
     let mut backup_row = backup_row_from_row(row)?;
     backup_row.quarantined_at = row.get(30)?;
@@ -12093,21 +12299,11 @@ fn backup_quarantine_row_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<C
     Ok(backup_row)
 }
 
-/// Length-prefix and feed one field's raw bytes: an 8-byte little-endian
-/// length followed by the bytes themselves. Unlike a NUL- or otherwise
-/// separator-delimited join, this cannot let a value's own bytes be
-/// misread as a field boundary — two adjacent fields whose *content*
-/// happens to contain the separator (e.g. `content` holding an embedded
-/// NUL) can never collide with a different field split.
 fn hash_len_prefixed(hasher: &mut Sha256Hasher, bytes: &[u8]) {
     hasher.update(&(bytes.len() as u64).to_le_bytes());
     hasher.update(bytes);
 }
 
-/// Feed an `Option<T>` field: a presence tag (`0` = None, `1` = Some)
-/// followed by the length-prefixed bytes when present. The tag keeps
-/// `None` distinguishable from `Some("")`/`Some(0)` — both would otherwise
-/// hash identically to an elided field.
 fn hash_opt_len_prefixed(hasher: &mut Sha256Hasher, bytes: Option<&[u8]>) {
     match bytes {
         Some(bytes) => {
@@ -12118,12 +12314,6 @@ fn hash_opt_len_prefixed(hasher: &mut Sha256Hasher, bytes: Option<&[u8]>) {
     }
 }
 
-/// Canonical backup digest: every field length-prefixed (and, for optional
-/// fields, presence-tagged) before hashing, so no field's own bytes can be
-/// misread as a delimiter belonging to an adjacent field — restore refuses
-/// any envelope that does not reproduce it.
-/// The v3 envelope seals the CTX-004 columns, the CTX-017 relation table and the
-/// CTX-043 immutable push-source section.
 fn cortex_backup_digest(
     memories: &[CortexBackupRowV1],
     quarantined: &[CortexBackupRowV1],
@@ -12133,9 +12323,6 @@ fn cortex_backup_digest(
     agent_sources: &[crate::cortex_lifecycle::AgentMemorySourceRowV1],
 ) -> String {
     let mut hasher = Sha256Hasher::new();
-    // Length-prefixed, presence-tagged field encoding (see
-    // `hash_len_prefixed`/`hash_opt_len_prefixed`): no field's bytes can be
-    // misread as a delimiter.
     hasher.update(b"membrane.cortex-backup-digest.v2");
     for section in [memories, quarantined] {
         for row in section {
@@ -12193,14 +12380,9 @@ fn cortex_backup_digest(
                     .as_ref()
                     .map(|b| b.as_slice()),
             );
-            // CTX-004: sealed, never appended outside the digest — a
-            // `sensitivity` an attacker could edit without breaking the seal
-            // would be worse than not backing it up at all.
             hash_len_prefixed(&mut hasher, row.sensitivity.as_bytes());
             hash_len_prefixed(&mut hasher, row.derivation.as_bytes());
         }
-        // Section terminator: an empty length-prefixed marker field so an
-        // empty trailing section cannot be confused with one fewer row.
         hash_len_prefixed(&mut hasher, b"\x01section-end");
     }
     for link in links {
@@ -12208,7 +12390,6 @@ fn cortex_backup_digest(
         hash_len_prefixed(&mut hasher, link.dst_slug.as_bytes());
     }
     hash_len_prefixed(&mut hasher, b"\x01links-end");
-    // Suppression rows append a domain-separated canonical control section.
     if !suppression.is_empty() {
         hash_len_prefixed(&mut hasher, b"suppression");
         for row in suppression {
@@ -12223,7 +12404,6 @@ fn cortex_backup_digest(
             hash_len_prefixed(&mut hasher, &[u8::from(row.suppressed)]);
         }
     }
-    // CTX-017 relation section. Domain-separated and unconditionally tagged.
     {
         hash_len_prefixed(&mut hasher, b"\x01relations");
         for relation in relations {
@@ -12241,9 +12421,6 @@ fn cortex_backup_digest(
         }
         hash_len_prefixed(&mut hasher, b"\x01relations-end");
     }
-    // CTX-043 immutable push-source section. Domain-separated and
-    // unconditionally tagged. `raw_body` hashes as its raw bytes — length-prefixed, so a binary body
-    // can never be confused with a field boundary.
     {
         hash_len_prefixed(&mut hasher, b"\x01agent-sources");
         for row in agent_sources {
@@ -12266,24 +12443,12 @@ fn cortex_backup_digest(
     format!("sha256:{}", hasher.finalize())
 }
 
-/// Reinsert one backed-up payload row. `quarantined` selects the destination
-/// table; both carry the same column shape.
 fn restore_backup_row(
     tx: &rusqlite::Transaction<'_>,
     row: &CortexBackupRowV1,
     quarantined: bool,
 ) -> Result<(), String> {
-    // `memory_quarantine` has no `artifact_family`/`producer`/`record_type`
-    // columns (see the backup-side SELECT above) — the INSERT column list
-    // and named-parameter set must both differ by target table, not just
-    // the literal SQL text.
     if quarantined {
-        // `memory_quarantine.quarantined_at`/`reason` are `TEXT NOT NULL` with
-        // no default (see cortex-store `memdb.rs`) — an envelope that lost
-        // this metadata (e.g. a pre-fix backup) cannot restore a governed
-        // quarantine row, and substituting a placeholder would corrupt the
-        // `admission_conflict:`-prefix branch `restore_quarantined()` relies
-        // on. Fail loudly instead.
         let quarantined_at = row.quarantined_at.as_ref().ok_or_else(|| {
             format!(
                 "backup restore of {} failed: quarantine row missing quarantined_at",

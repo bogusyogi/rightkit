@@ -11,6 +11,7 @@
 pub mod coalesce;
 pub mod folder;
 pub mod native;
+pub mod one_file;
 pub mod options;
 pub mod session;
 #[cfg(feature = "async")]

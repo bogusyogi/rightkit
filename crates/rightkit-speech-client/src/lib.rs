@@ -19,6 +19,7 @@ mod host;
 mod preflight;
 mod protocol;
 mod route;
+mod session_watch;
 mod stage;
 
 pub use capture::{
@@ -30,6 +31,9 @@ pub use cues::{parse_srt_cues, Cue};
 pub use host::{answers_handshake, ensure_host, HostLaunch, Stance};
 pub use preflight::preflight_file;
 pub use route::{transcribe_via_running_host, LocalReason, RouteOutcome, ServiceRoute};
+pub use session_watch::{
+    watch_sessions, SessionError, SessionSignal, SessionWatch, SessionWatcher,
+};
 pub use stage::{StageInput, DEFAULT_STAGE_LIMIT_BYTES};
 
 use stage::{host_could_not_read, prepare, StageRoots, Staged};

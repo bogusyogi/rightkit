@@ -1,6 +1,8 @@
 # Changelog
 
 ## 0.1.3
+- Additive: `noticing` (`run_pass`, `replay`, `Recheck`, `spawn`), `calendar::organizer_is_self` and `PollState::calls_on`. New dependency `rightkit-wait`.
+- Additive: feature `sync`, module `synced` (`FactRows`, `InstructionRows`, `CursorRows`): these records as `rightkit-sync` families, same row ids and bodies.
 
 - Additive: `owner_api`, the reads of signals and facts and the edits of the sender lists and owner addresses from a client's JSON params.
 - Additive: `rule_admin`, proposing, approving, disabling and removing standing instructions, what an approval covers, the holdback check and the log-only and brief-key files (same names and shapes).

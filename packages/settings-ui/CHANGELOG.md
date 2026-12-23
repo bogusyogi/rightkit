@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.8.3
+- `./remote-approvals`: `RemoteApprovals`, the list of requests remote tools wait on, with PIN approval and unlock; the host passes `client`, `labels` and `classNames`. Moved from an app. Additive.
 - `./headless`: `useDraftCommit`, a field draft that is saved on the host's commit. Additive.
 - `errText` is exported from `./core`: the text of a rejection (`Error`, host error envelope or any value). Additive.
 - `./headless`: `useHostSnapshot`, `createGuardedSend` (protected keys go through the host's owner check) and `useOwnerKey` (an owner-gated key upload with a PIN fallback). The host supplies the client. Additive.

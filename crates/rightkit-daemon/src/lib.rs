@@ -97,6 +97,7 @@ mod takeover_watch;
 pub mod thread_window;
 pub mod ticker;
 pub mod tool_copies;
+pub mod tool_handover;
 mod transport;
 pub mod wake;
 

@@ -8,7 +8,7 @@ const recipeId = 'config-root-export-consumer';
 const result = { recipeId, schemaVersion: 1, ok: false, host: { platform: process.platform, arch: process.arch, node: process.version }, artifact: null, scenarios: [], errors: [], nativeHostQualified: false };
 const failure = error => ({ name: error?.name ?? 'Error', message: String(error?.message ?? error) });
 const required = name => { assert(process.env[name], `${name} is required`); return process.env[name]; };
-const surface = [".", "./eslint", "./rust/*", "./tsconfig/base.json", "./tsconfig/library.json", "./tsconfig/react-app.json", "./vite"];
+const surface = [".", "./eslint", "./rust/*", "./settings-manifest", "./tsconfig/base.json", "./tsconfig/library.json", "./tsconfig/react-app.json", "./vite"];
 const expected = ["DEFAULT_WATCH_IGNORED", "rightkitViteConfig", "DEFAULT_ESLINT_IGNORES"];
 
 try {

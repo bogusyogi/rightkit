@@ -103,6 +103,8 @@ pub mod quick_fill;
 pub mod quit;
 pub mod recovery;
 pub mod relaunch;
+#[cfg(feature = "resident-attach")]
+pub mod resident_attach;
 pub mod run_support;
 pub mod save_pdf;
 pub mod script_actions;

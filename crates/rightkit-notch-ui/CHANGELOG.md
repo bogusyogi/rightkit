@@ -2,6 +2,8 @@
 
 ## 0.2.7
 
+- Added `wheel_face` (Windows): paints a `wheel` tool wheel from the host's `Style`, text masks and icons; and `wheel::circle`.
+
 Additive.
 
 - Added `panels`: `Bounds` (converts to and from `RECT` on Windows), `MonitorSpec`, `PanelAction`, `plan_panels`, `sampling_interval_ms` with `VISIBLE_INTERVAL_MS` and `HIDDEN_INTERVAL_MS`, and `ReconcileGate`, for a host that keeps one panel per monitor.
