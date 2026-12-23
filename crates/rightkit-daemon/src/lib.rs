@@ -117,7 +117,10 @@ pub use error::{
     ERROR_SUITE_UNRESOLVED, ERROR_TIMEOUT, ERROR_UNAUTHENTICATED, ERROR_UNAVAILABLE,
 };
 pub use fail_limit::FailLimiter;
-pub use host_identity::{HostExpectation, HostIdentityError, HostIdentityReason, HostProcess};
+pub use host_identity::{
+    executable_name, locate_program, HostExpectation, HostIdentityError, HostIdentityReason,
+    HostProcess,
+};
 pub use incumbent::{stop_identity, stop_incumbent, IncumbentError, IncumbentStop, StopOptions};
 pub use lifecycle::{
     DaemonLifecycle, LifecycleError, Provenance, ERROR_NOT_OWNED, ERROR_RESTART_EXHAUSTED,

@@ -1390,6 +1390,14 @@
       "sha256": "30a06df9ee42e7c4ddc87fc09cda46b18394308df3929c169bd93edf971142fc",
       "reviewer": "Independent Oracle source review in two passes (legion:oracle, claude-sonnet-5-6): no finding that blocks the tag. Clear All and the text-recognition stall were fixed after the first pass and rechecked. Open: host text in the transcript sync module, and tombstones kept when an alias merge fails. Some support files were sampled, not read in full",
       "reviewRef": "agent-review:oracle-rks-0.12.0-0cad0230e-194afe788-PASS-2026-12-22"
+    },
+    {
+      "registry": "swift",
+      "name": "RightKitSwift",
+      "version": "0.13.0",
+      "sha256": "bb435cfb03353c220de3fcd0e276abbef0d2e98914712954d1becc1513426522",
+      "reviewer": "Independent Oracle source review in two passes (legion:oracle, claude-opus-5-6): PASS with notes, no finding that blocks the tag. The NUL refusal before any prompt was added after the first pass and rechecked. Open: assertPasskey, VaultCopyIdentitySource and key zeroing have no test, and an unreadable identity listing throws a raw DecodingError (it fails closed). VaultCopyBackend, VaultCopyLibrary, VaultWriter and their tests were read in full; the unchanged supporting files were sampled",
+      "reviewRef": "agent-review:oracle-rks-0.13.0-91c0ef72a-77e726138-PASS-2026-12-23"
     }
   ]
 }

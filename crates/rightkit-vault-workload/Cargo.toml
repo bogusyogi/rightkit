@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-vault-workload"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2021"
 rust-version = "1.98.0"
 description = "Vault access for unattended machines: a signed, expiring workload credential, secrets sealed to one machine's key, signed revocation lists, OIDC sign-in for jobs, the owner's enrolment commands and the broker that serves agents on that machine."

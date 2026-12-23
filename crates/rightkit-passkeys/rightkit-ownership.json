@@ -3,7 +3,7 @@
   "capabilities": [
     {
       "capability": "passkeys",
-      "summary": "Platform-neutral passkey authenticator core for Right Suite apps: ES256 (P-256) discoverable credentials, none attestation, exact CTAP2/WebAuthn authenticator data and COSE bytes, origin and relying-party checks through the credential matcher, truthful UP/UV/BE/BS flags, and a versioned stored-credential record.; declaration-only detection (no precise implementation fingerprint)",
+      "summary": "Platform-neutral passkey authenticator core for Right Suite apps: ES256 (P-256) discoverable credentials, none attestation, exact CTAP2/WebAuthn authenticator data and COSE bytes, origin and relying-party checks through the credential matcher, truthful UP/UV/BE/BS flags, and a versioned stored-credential record. The plugin module adds the codec, ceremonies, host rules, daemon connection and Windows COM glue of a platform passkey plugin.; declaration-only detection (no precise implementation fingerprint)",
       "fingerprints": [],
       "detection": "declaration-only",
       "policyNotes": [

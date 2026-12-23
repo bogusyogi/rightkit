@@ -26,6 +26,12 @@ export function toEngineError(thrown: unknown): EngineError {
   return new EngineError(code, text);
 }
 
+/** An engine refusal reads `code: words`. People see the words; the code stays on the error for callers that match it. */
+export const errorText = (e: unknown): string => {
+  const words = (e instanceof Error ? e.message : String(e)).replace(/^[a-z_]+: /, "");
+  return words.charAt(0).toUpperCase() + words.slice(1);
+};
+
 /** True when the engine refused because the vault is locked. */
 export const isLocked = (e: unknown): boolean => e instanceof EngineError && e.code === "locked";
 

@@ -1,5 +1,11 @@
 # RightKitSwift changelog
 
+## 0.13.0 - 2026-12-23
+
+Additive (#2521).
+
+- RightKitVaultProvider: `VaultCopyBackend`, `VaultCopyIdentitySource` and `VaultWriter`, generic over `VaultCopyLibrary`, the small protocol an app's own C functions satisfy. They own the order (refuse, verify, open, run, close, zero), the answer parsing and the login filter. A field with a NUL byte is refused before any prompt. Prompt text stays with the app.
+
 ## 0.12.0 - 2026-12-22
 
 Additive: logic moved from HeardRight's iPhone, Watch and Mac apps (bogusyogi/heardright#349).

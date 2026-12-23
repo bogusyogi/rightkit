@@ -58,7 +58,7 @@ impl SiblingService {
 
 /// The file name of a program on this platform.
 pub fn sibling_file(program: &str) -> String {
-    format!("{program}{}", std::env::consts::EXE_SUFFIX)
+    rightkit_daemon::executable_name(program)
 }
 
 struct SiblingHandler {

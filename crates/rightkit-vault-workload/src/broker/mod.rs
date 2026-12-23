@@ -47,6 +47,7 @@ use rightkit_vault_connectors::HttpTransport;
 use serde_json::{json, Map, Value};
 use zeroize::Zeroizing;
 
+pub use args::{flags, read_document};
 pub use enroll::{Enrolled, Enrollment, MAX_MESSAGE_BYTES};
 pub use fetch::Source;
 pub use rightkit_vault_sync::MAX_WRONG_CODES;
@@ -62,6 +63,7 @@ use crate::package::Package;
 use crate::seal;
 use crate::text::hex_encode;
 
+mod args;
 mod enroll;
 mod fetch;
 mod identity;

@@ -952,10 +952,10 @@
           "@rightkit/logs": "0.1.9",
           "@rightkit/onboarding": "0.6.16",
           "@rightkit/outdated": "0.3.1",
-          "@rightkit/platform-ui": "0.4.6",
+          "@rightkit/platform-ui": "0.4.7",
           "@rightkit/react-shell": "0.9.2",
           "@rightkit/release": "0.6.52",
-          "@rightkit/tauri-shell": "0.1.4",
+          "@rightkit/tauri-shell": "0.1.5",
           "@rightkit/theme": "0.3.5"
         },
         "declaredOnly": [
@@ -969,7 +969,7 @@
       "files": {
         "ci/consumers/npm/agent-ui-core/README.md": "80128c86df54e0d298c40f89690e108d4c5fbf0ab0e43a064ad2df1aaf8bbde9",
         "ci/consumers/npm/agent-ui-core/consumer.mjs": "dbf03977682a09f7ff267b16bc0bf414c8ad38e14ee63be905156dcb6b116ca5",
-        "ci/consumers/npm/agent-ui-core/package.json": "1d528d478270dcea19c371faf733cbf128d5eecae925a52d018d0cd1b3af70f6",
+        "ci/consumers/npm/agent-ui-core/package.json": "503140758549601d1af3d5e338bd4eb19330378c0fb7aea1c3351bd9e81f5f5e",
         "ci/consumers/npm/agent-ui-core/provenance.mjs": "914e28c39f87c94fb8cc8fbcaf4d975791ec968efa065ac221621f5d2427516d",
         "scripts/ci/npm-recipe-consumer.mjs": "a0e235cbb1540000a57f1af3b603e5f81c6c14322ad481bf189c497d8358e98f"
       }
@@ -2361,7 +2361,7 @@
       "pkId": "PK15",
       "id": "ci/consumers/rightkit-automation/src/main.rs",
       "files": {
-        "Cargo.toml": "a144df6f82d9cc903c5720957bf59b76b20ae888556d0b5fa3157a976ba63904",
+        "Cargo.toml": "19af9a7f6ef2ea5080e4357b0d451bbbf82796e28395058917066a5c65470f9b",
         "README.md": "c0762e3a1609a37bca539212d8cdbcb1d3fd9e9620d44d542d4303935a465a70",
         "src/main.rs": "b5730ec4bf6a4680eb13b5c794332c4c085887863332d8c74ef2be659604bcff"
       }
@@ -2526,7 +2526,7 @@
       "gateEvidence": "per-run private temp suites removed on drop; local current-user IPC to same process for PK07 R2; no TCP or real user data",
       "consumes": "PK07 named consumers per docs/plans/2026-10-20-rightkit-implementation/01-packages.md: HeardRight and ScrapeRight data-folder move; Pulse migrated_app_root() retirement (PK07-3); CutoverParticipant surface at crates/rightkit-roots/src/root_cutover.rs:231 (re-exported by rightkit-daemon since 0.8.0); PK07 R2 Service builder/local host, Client::connect_expecting, echo, method/app denial & executable mismatch",
       "files": {
-        "Cargo.toml": "6976c9abfdd1ec3c6f5340d81b7766ec4f041311b5707d56a165a39a7236d6a7",
+        "Cargo.toml": "d98265d52551c4fdbb68be7e625b6812ce858a568cad8f2965f19f62c07451aa",
         "README.md": "f22334339f3882d892f14678425f5bf1b4e975607ad9e181dcc01240bba7c7f0",
         "src/main.rs": "920602389c552c7fd74e75726e828410076f06a64b1ecb783171e5fc64a37e98"
       },
@@ -2638,7 +2638,7 @@
       "gateEvidence": "no assets needed; deterministic, in-process; no ci/asset-gated.json entry needed",
       "consumes": "no app pins this version yet; publication unblocks adoption (recipe exercises the public API family named in its README)",
       "files": {
-        "Cargo.toml": "42190165adb9f1ff93af15ddfe15ad3b8137427c714e795bc76aac3434c5373e",
+        "Cargo.toml": "c2bb9d567b9dbbcbfe6463cb1ad1d10f37abd5cc12deb62d65d1374eade082db",
         "README.md": "88ef4a07a2bd563cdb00ab9cb3a40214eee67892928d26fb7f09d2e4caf16ef0",
         "src/main.rs": "0753109093b9d045cdd485b669731915d79d50ee3c694ffa9cd121dea6370415"
       },
@@ -2706,7 +2706,7 @@
       "pkId": "PK263",
       "id": "ci/consumers/rightkit-password-vault/src/main.rs",
       "files": {
-        "Cargo.toml": "abc026050cbfaf053fd8d6bece57cb94fd2ed2744b2c4bb2ac0d5fd97ef1285e",
+        "Cargo.toml": "1524cbc966762658b06a962c2564d9674dc9fc587f79bebf333378539070232f",
         "README.md": "a16fbf8d8d57f6a37a1cc1348b53fdd4a77572514396bf3314ea4a56456a7c1d",
         "src/main.rs": "32bdbb4512c636f8e54ab7ad7a84182034b917e901da7bae1279da50fc2635e9"
       }
@@ -2742,7 +2742,7 @@
       "pkId": "PK267",
       "id": "ci/consumers/rightkit-vault-import/src/main.rs",
       "files": {
-        "Cargo.toml": "9e5f7fbc27243cd075d8f80bacbd48877d37a0ac5d80ab9b861871f7ed4684d6",
+        "Cargo.toml": "a1f15a4ebd9ecf3f6e0287c9b73873aff8fe99cc457e981221bd6a5feffa97f2",
         "README.md": "0cbbf8b722051bf4734e990e3b84c70b6d3d1b97eba522fee6fb3aa046ec87c9",
         "src/main.rs": "4782a931106b3a89b0852a8f7b30469954349e78248c25ad51dad920ef46eac6",
         "fixtures/bitwarden.csv": "c294679444236c92613452d38a1766e8aedc68bd79325d6a3dfa498097aca3da",
@@ -2758,7 +2758,7 @@
       "pkId": "PK268",
       "id": "ci/consumers/rightkit-vault-mcp/src/main.rs",
       "files": {
-        "Cargo.toml": "da1f6c12ffc4c5b8a4ef8fb81f1ef934a544fb67a387c12389b9f08566c58e09",
+        "Cargo.toml": "351d95baba9703d189e00091d1d5fd37cf245ab1aac28d52ce48c594b88b2bac",
         "README.md": "f1581ec0b2c5ab1047751daf974031858f9b78f9f54ad467c39a3ec97dd88cc9",
         "src/main.rs": "f4cf97c07e62f2bc13e1246b56fff588b65330c673e34866c52bdfa8d08607ae",
         "mcp-tools.json": "f5e6e01a7da9bb103997314ff12bedace83eff03dc5e9a600624f52b1f3ac10d"
@@ -2768,7 +2768,7 @@
       "pkId": "PK269",
       "id": "ci/consumers/rightkit-vault-native-host/src/main.rs",
       "files": {
-        "Cargo.toml": "3e480f744b8a87b4476615cb0b4e8a976c671510e23f1e3e441159a7d07aa43c",
+        "Cargo.toml": "4a152f1ed5eb4d316ca2e4c03940f754404c81a50e6e3b6e5f2c9f0b5f716f19",
         "README.md": "c004a8cd9744e3e5f1db448baa94cbf1fbd5244052d2a36ed8635c0753e30c2f",
         "src/main.rs": "f3a78e395df46b7649dbc27974b42816e98d738fdd5a20ca160493b9e600ca81"
       }
@@ -4397,7 +4397,7 @@
       "pkId": "PK204",
       "id": "ci/consumers/rightkit-passkeys/src/main.rs",
       "files": {
-        "Cargo.toml": "6d075ea2892ceb224d45061385bb88a1e7697d70bb504351a2872b4ae09deb57",
+        "Cargo.toml": "d8bc2f458a1eac11646a4aeb67eb2dabce43f81f90a70b8d661a6d771229edff",
         "README.md": "2290d2929b8cd89e9f78c294e81bffde71caf420cb0ecb300affdd6c7c8360b6",
         "src/main.rs": "60492e0dbe54c7f5e16fa284c8f30c38160d13c615a426ac965b045b2088e0b4"
       }
@@ -4622,7 +4622,7 @@
       "pkId": "PK280",
       "id": "ci/consumers/rightkit-vault-workload/src/main.rs",
       "files": {
-        "Cargo.toml": "75ee63f998725dfb641ba68f2d2c5eea86829bb730fe427f924b566f87c24048",
+        "Cargo.toml": "d7776f0c572f8d69c50569131f6853c0ca43997e7996c65c1c1eecf156322995",
         "README.md": "6fc50b3649e1bc38da36052f44a9f313a2db0f5c011e35d4b90bec9ce5e1dfc6",
         "src/main.rs": "970f6128a3762bd1a0286f9166cb3a4fc845ab5445d44d639fed8837b2406743"
       }
@@ -4640,7 +4640,7 @@
       "pkId": "PK277",
       "id": "ci/consumers/rightkit-vault-cli/src/main.rs",
       "files": {
-        "Cargo.toml": "987cf09c5600ccfeadebc15c9d57c9784593874df6334df2ceb8aceaaeca9c40",
+        "Cargo.toml": "965d249f0db8279bae1bd5c158e974fae4d5374109f7851c749a1a0720a1fcb1",
         "README.md": "8110b9282aed0900f4a54b13410ff686daff9f51655a493dd90f088f815f346c",
         "src/main.rs": "c272e6f14e659e9a661b636da7deb9548cef620d911a12ca98d09dbecd8bd0d6"
       }
@@ -4649,7 +4649,7 @@
       "pkId": "PK278",
       "id": "ci/consumers/rightkit-vault-engine/src/main.rs",
       "files": {
-        "Cargo.toml": "9334dec4c3f220f15baeb1e59fdeca25f7bb1ce62b21180ce9d8a3903c63aab5",
+        "Cargo.toml": "df2838e00c694b665977ceaa25489af55a4a865b86353e9cc46e8d3ad9c59b57",
         "README.md": "b93a8d75e6f8eab05e3fdd115c85173d1d91f205f3797eaf7e57287856d966ec",
         "src/main.rs": "3a27b1a8946ea028b386c75caa1165654a3352b55b5f866bc20bbcd065acf4d4"
       }

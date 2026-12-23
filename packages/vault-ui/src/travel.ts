@@ -39,3 +39,23 @@ export function createTravelClient(call: EngineCall<TravelCommand>) {
 }
 
 export type TravelClient = ReturnType<typeof createTravelClient>;
+
+/** The collections that are still on this device. */
+export const travelAvailable = <C extends { id: string }>(collections: readonly C[], away: readonly string[]): C[] =>
+  collections.filter((c) => !away.includes(c.id));
+
+export const toggleChosen = (chosen: readonly string[], id: string, on: boolean): string[] => {
+  const others = chosen.filter((x) => x !== id);
+  return on ? [...others, id] : others;
+};
+
+/** What `leave` takes, or undefined when there is no folder or no chosen collection is still on this device. */
+export function travelLeaveRequest(
+  folder: string,
+  chosen: readonly string[],
+  available: readonly { id: string }[],
+): { folder: string; collections: string[] } | undefined {
+  const collections = chosen.filter((id) => available.some((c) => c.id === id));
+  const path = folder.trim();
+  return collections.length === 0 || path === "" ? undefined : { folder: path, collections };
+}

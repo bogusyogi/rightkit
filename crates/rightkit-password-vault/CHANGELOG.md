@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.4
+
+- Additive. `client::Outcome` writes its own fallback line and request id for a failure that never reached the engine, and a failed write of the answer is `transport_failure`.
+
 ## 0.3.3
 
 - `Vault::in_one_write`: many changes, one write of the file. If the work or the write fails, the items, the collections and the keys are as they were.

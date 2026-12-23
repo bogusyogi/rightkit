@@ -2,6 +2,8 @@
 //! form: definite lengths, shortest integer heads, map keys in length-first bytewise order (the caller
 //! writes them in that order).
 
+#![forbid(unsafe_code)]
+
 const MAJOR_UINT: u8 = 0;
 const MAJOR_NINT: u8 = 1;
 const MAJOR_BSTR: u8 = 2;

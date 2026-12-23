@@ -1,7 +1,8 @@
 //! Passkey authenticator core for Right Suite apps (W2-02): the pure, platform-neutral part of
 //! a FIDO2 / WebAuthn software authenticator. The Windows plugin (W2-03), the Apple extension (W2-04), the
 //! Android provider (W2-05) and the browser extension (W2-06) each do their own prompting and OS plumbing
-//! and call this for everything that has to be byte-exact.
+//! and call this for everything that has to be byte-exact. The reusable parts of the Windows plugin itself (its
+//! rules, engine connection, COM server, signature check, prompt and registration) are in [`plugin`].
 //!
 //! * [`create`] / [`create_with`]: a discoverable ES256 (P-256, COSE -7) credential, `none` attestation,
 //!   `authenticatorData = rpIdHash || flags || signCount || AAGUID || credIdLen || credId || COSE_Key` in
@@ -35,7 +36,9 @@
 //! The core reads no clock, opens no file and holds no state; the private key and the PRF secrets never
 //! leave [`PasskeyCredential`] except in its record.
 
-#![forbid(unsafe_code)]
+// On Windows `plugin::win` needs unsafe code and `forbid` cannot be lifted for one module, so there every other file
+// forbids it itself.
+#![cfg_attr(not(windows), forbid(unsafe_code))]
 #![deny(
     clippy::unwrap_used,
     clippy::expect_used,

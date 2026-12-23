@@ -28,7 +28,7 @@ A browser finds the host through a per-user manifest it reads from its own folde
 
 * Source: a folder holding the bundled manifests `CHROMIUM_MANIFEST_FILE` and/or `FIREFOX_MANIFEST_FILE` (see `src/identity.rs`). Both checks (allowlist, lockdown) run before anything is written. A wildcard, a placeholder id, an empty allowlist or a bad manifest writes nothing. Neither file present is an error.
 * Host: an absolute path to an existing regular file.
-* Places, per user only: macOS under `Application Support` (`Google/Chrome`, `Chromium`, `BraveSoftware/Brave-Browser`, `Microsoft Edge`, `Mozilla`), Linux under `~/.config` and `~/.mozilla` (the folders `packaging/linux/install-native-hosts.sh` writes), and on Windows a caller-given folder plus `HKCU\Software\<vendor>\NativeMessagingHosts\<name>` default values. On Windows the Firefox file is `<name>.firefox.json`.
+* Places, per user only: macOS under `Application Support` (`Google/Chrome`, `Chromium`, `BraveSoftware/Brave-Browser`, `Microsoft Edge`, `Mozilla`), Linux under `~/.config` and `~/.mozilla`, and on Windows a caller-given folder plus `HKCU\Software\<vendor>\NativeMessagingHosts\<name>` default values. On Windows the Firefox file is `<name>.firefox.json`.
 * A browser whose profile folder is absent (macOS, Linux) is reported as `Skipped`; its profile folder is never created.
 * Writes are atomic (temporary file in the same folder, then rename; mode 0644 on Unix). A target that is a symbolic link is refused.
 * `Locations::current_user()` gives the real folders; tests pass temporary ones.

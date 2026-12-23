@@ -3,6 +3,7 @@
  * calls and their shapes only. The access recovery code and the Secret Key cross it as the answer to one call each, to be
  * shown for a moment (the kit, on Reveal) or until the person has written them down (the code), and then dropped.
  */
+import { useState } from "react";
 import type { EngineCall } from "./engine.js";
 
 /** The commands of the recovery client. */
@@ -125,3 +126,71 @@ export function createBackupClient(call: EngineCall<BackupCommand>) {
 
 export type RecoveryClient = ReturnType<typeof createRecoveryClient>;
 export type BackupClient = ReturnType<typeof createBackupClient>;
+
+/** Whether a recovery code can be set or rotated now: a sync server is set and its token is stored. */
+export const recoveryReady = (status: RecoveryStatus | undefined): boolean => status?.configured === true && status.token_present;
+
+/**
+ * The call a status leads to: the engine's own offer. With nothing on offer (an active code) a set code is rotated; only
+ * an account with none is set up.
+ */
+export const recoveryAction = (status: RecoveryStatus): "setup" | "rotate" => status.offer ?? (status.state === "not_set" ? "setup" : "rotate");
+
+/** A whole number typed in a form field. Empty means the engine's usual value. Anything else is refused here. */
+export function wholeOrEmpty(text: string): number | null | "bad" {
+  const t = text.trim();
+  if (t === "") return null;
+  if (!/^\d+$/.test(t)) return "bad";
+  return Number(t);
+}
+
+/** The automatic backup settings as a form holds them. */
+export interface BackupForm {
+  folder: string;
+  everyHours: string;
+  keep: string;
+}
+
+export const backupForm = (status: BackupStatus): BackupForm => ({
+  folder: status.folder ?? "",
+  everyHours: status.every_hours === null ? "" : String(status.every_hours),
+  keep: status.keep === null ? "" : String(status.keep),
+});
+
+/** What `configure` takes from a form, or which number in it is not a whole number. */
+export function parseBackupForm(form: BackupForm): { folder: string; everyHours: number | null; keep: number | null } | { error: "every_hours" | "keep" } {
+  const everyHours = wholeOrEmpty(form.everyHours);
+  if (everyHours === "bad") return { error: "every_hours" };
+  const keep = wholeOrEmpty(form.keep);
+  if (keep === "bad") return { error: "keep" };
+  return { folder: form.folder.trim(), everyHours, keep };
+}
+
+/** Sends a password and Secret Key once, and drops both however the call ends. */
+export async function spendSecrets<T>(
+  password: string,
+  secretKey: string,
+  call: (password: string, secretKey: string) => Promise<T>,
+  drop: () => void,
+): Promise<T> {
+  try {
+    return await call(password, secretKey.trim());
+  } finally {
+    drop();
+  }
+}
+
+/** The password and Secret Key a restore or a drill takes, held only until the call that uses them returns. */
+export function useBackupSecrets() {
+  const [password, setPassword] = useState("");
+  const [secretKey, setSecretKey] = useState("");
+  return {
+    password,
+    secretKey,
+    setPassword,
+    setSecretKey,
+    ready: password !== "" && secretKey.trim() !== "",
+    spend: <T>(call: (password: string, secretKey: string) => Promise<T>) =>
+      spendSecrets(password, secretKey, call, () => { setPassword(""); setSecretKey(""); }),
+  };
+}

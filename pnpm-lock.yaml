@@ -1400,6 +1400,9 @@ importers:
       '@tauri-apps/plugin-os':
         specifier: ^2.4.0
         version: 2.4.0
+      '@types/node':
+        specifier: ^22.0.0
+        version: 22.20.8
       '@types/react':
         specifier: ^19.3.0
         version: 19.3.0

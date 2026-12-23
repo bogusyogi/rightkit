@@ -11,13 +11,14 @@
 //! (6) only then is the password read ([`QuickFillPorts::reveal`]) and typed in small chunks, each of which
 //! re-proves focus. Any doubt ends the fill with nothing more typed.
 //!
-//! This module owns the order, the trust decision and the reply reading. The caller owns the engine calls,
-//! the menu, the words of every notice, the item cap and what "open" does, through [`QuickFillPorts`].
+//! This module owns the order, the trust decision, the engine methods it names and the reading of their replies
+//! and refusals. The caller owns the connection to its engine, the menu, the words of every notice, the item cap
+//! and what "open" does, through [`QuickFillPorts`].
 
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use serde_json::Value;
+use serde_json::{json, Value};
 
 use super::verified_fill::{ArmedTarget, FillRefusal, ForegroundIdentity, ForegroundSnapshot};
 use crate::secret::{FieldOrigin, Secret};
@@ -71,6 +72,33 @@ pub enum Failure {
     NotReady,
     /// Any other failure.
     Failed,
+}
+
+impl Failure {
+    /// An engine call that failed: `None` when no engine runs, else its stable error code.
+    fn of(code: Option<&str>) -> Failure {
+        match code {
+            None => Failure::NotReady,
+            Some("locked") => Failure::Locked,
+            Some(_) => Failure::Failed,
+        }
+    }
+}
+
+/// The app's engine, one method and its parameters at a time. `Err(None)` when no engine runs, else the
+/// engine's stable error code.
+pub type EngineCall<'a> = dyn Fn(&str, Value) -> Result<Value, Option<String>> + 'a;
+
+/// [`QuickFillPorts::matches`] over a vault engine: `vault.matches` for the page origin. The engine owns
+/// the decision (exact origin, https, saved bindings).
+pub fn engine_matches(call: &EngineCall<'_>, origin: &str) -> Result<Value, Failure> {
+    call("vault.matches", json!({ "url": origin })).map_err(|code| Failure::of(code.as_deref()))
+}
+
+/// [`QuickFillPorts::reveal`] over a vault engine: the password of login `id`.
+pub fn engine_reveal(call: &EngineCall<'_>, id: &str) -> Result<Value, Failure> {
+    call("vault.reveal", json!({ "id": id, "field": "password" }))
+        .map_err(|code| Failure::of(code.as_deref()))
 }
 
 /// One login that can be filled: the engine's id, its title and its username, as the engine holds them.
@@ -722,5 +750,34 @@ mod tests {
                 username: None
             }]
         );
+    }
+
+    #[test]
+    fn engine_calls_name_the_vault_method_and_read_the_refusal() {
+        let echo = |method: &str, params: Value| -> Result<Value, Option<String>> {
+            Ok(json!([method, params]))
+        };
+        assert_eq!(
+            engine_matches(&echo, "https://example.test"),
+            Ok(json!(["vault.matches", {"url": "https://example.test"}]))
+        );
+        assert_eq!(
+            engine_reveal(&echo, "a"),
+            Ok(json!(["vault.reveal", {"id": "a", "field": "password"}]))
+        );
+        for (code, failure) in [
+            (None, Failure::NotReady),
+            (Some("locked"), Failure::Locked),
+            (Some("method_not_allowed"), Failure::Failed),
+        ] {
+            let refuse = |_: &str, _: Value| -> Result<Value, Option<String>> {
+                Err(code.map(str::to_string))
+            };
+            assert_eq!(
+                engine_matches(&refuse, "https://example.test"),
+                Err(failure)
+            );
+            assert_eq!(engine_reveal(&refuse, "a"), Err(failure));
+        }
     }
 }

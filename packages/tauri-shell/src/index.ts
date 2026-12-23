@@ -104,6 +104,21 @@ export const UPDATE_COMMANDS = Object.freeze({
 /** Progress event of an update download, sent only to the window that started it. Payload `UpdateProgress`. */
 export const UPDATE_PROGRESS_EVENT = 'rightkit://update-progress';
 
+/** A file dialog filter. Extensions carry no dot. */
+export interface FileFilter {
+  name: string;
+  extensions: string[];
+}
+export interface PickFolderOptions {
+  title?: string;
+  /** A starting folder, a hint only: it grants nothing. */
+  directory?: string;
+}
+export interface PickFileOptions extends PickFolderOptions {
+  /** None means any file. */
+  filters?: FileFilter[];
+}
+
 /** Drain budget for quit handlers when neither `createShell` nor `quit()` sets one. */
 export const DEFAULT_QUIT_TIMEOUT_MS = 10_000;
 
@@ -812,6 +827,19 @@ export function createShell(transport: ShellTransport = tauriTransport(), option
       /** Tell the idle machine the main window was hidden (`true`) or shown (`false`) by the app. */
       note: (hidden: boolean) => invoke<void>('rk_shell_idle_note', { hidden }),
       onChange: (h: (e: { state: 'hidden' | 'visible' | 'suspended' | 'resumed' }) => void) => listen(EVENTS.idle, h),
+    },
+
+    /**
+     * Native pickers (crate feature `dialog`). Each resolves to the granted full path, or `undefined` when the person
+     * cancels.
+     */
+    dialogs: {
+      pickFile: async ({ title, directory, filters }: PickFileOptions = {}): Promise<string | undefined> => {
+        const pairs = filters?.map((f): [string, string[]] => [f.name, f.extensions]);
+        return (await invoke<string | null>('rk_shell_pick_file', { options: { title, directory, filters: pairs } })) ?? undefined;
+      },
+      pickFolder: async (options: PickFolderOptions = {}): Promise<string | undefined> =>
+        (await invoke<string | null>('rk_shell_pick_folder', { options })) ?? undefined,
     },
 
     paths: {
