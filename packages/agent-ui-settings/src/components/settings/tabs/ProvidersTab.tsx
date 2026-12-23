@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { useDirectConnections } from "../../../hooks/useDirectConnections.js";
+import { useEffect, useState, type ReactNode } from "react";
 import Icon from "@rightkit/agent-ui-core/components/Icon";
 import {
   buildProviderCardSnapshots,
@@ -18,15 +19,6 @@ import {
 } from "@rightkit/agent-ui-core/lib/daemon/cli-providers";
 import ChildProviderPolicy from "./ChildProviderPolicy.js";
 import ApiKeyAccounts from "./ApiKeyAccounts.js";
-import type { CatalogGroup, DirectConnection, LoadSnapshot } from "@rightkit/agent-ui-core/lib/types/inference";
-import {
-  createDirectConnection,
-  deleteDirectConnection,
-  getInferenceLoad,
-  listInferenceCatalog,
-  listInferenceConnections,
-  probeInferenceConnection,
-} from "@rightkit/agent-ui-core/lib/daemon/inference";
 import { hostAppName } from "../../../appName.js";
 
 function Disclosure({ label, children }: { label: string; children: ReactNode }) {
@@ -113,9 +105,8 @@ export default function ProvidersTab({
   const [attestationError, setAttestationError] = useState<string | null>(null);
   const [pendingProvider, setPendingProvider] = useState<string | null>(null);
   const [delegationPolicy, setDelegationPolicyState] = useState<CliDelegationPolicy | null>(null);
-  const [connections, setConnections] = useState<DirectConnection[]>([]);
-  const [catalogGroups, setCatalogGroups] = useState<CatalogGroup[]>([]);
-  const [load, setLoad] = useState<LoadSnapshot | null>(null);
+  const { connections, catalogGroups, load, addConnection, probeConnection, deleteConnection } =
+    useDirectConnections({ config, onError: setAttestationError, withCatalog: true });
 
   useEffect(() => {
     let cancelled = false;
@@ -153,45 +144,6 @@ export default function ProvidersTab({
       cancelled = true;
     };
   }, [config, sessionId]);
-
-  const refreshInference = useCallback(async () => {
-    if (!config) return;
-    const [nextConnections, nextCatalog, nextLoad] = await Promise.all([
-      listInferenceConnections(config),
-      listInferenceCatalog(config),
-      getInferenceLoad(config),
-    ]);
-    setConnections(nextConnections);
-    setCatalogGroups(nextCatalog);
-    setLoad(nextLoad);
-  }, [config]);
-  useEffect(() => {
-    void refreshInference().catch((error) =>
-      setAttestationError(
-        error instanceof Error ? error.message : "Inference authority unavailable",
-      ),
-    );
-  }, [refreshInference]);
-  const addConnection = async () => {
-    if (!config) return;
-    try {
-      await createDirectConnection(config, {
-        name: "New Direct connection",
-        protocol: "openai_compatible",
-        normalizedBaseUrl: "http://127.0.0.1:11434",
-        authKind: "none",
-        authHeaderName: null,
-        publicHeaders: {},
-        manualModelIds: [],
-        trustPrivateNetwork: false,
-      });
-      await refreshInference();
-    } catch (error) {
-      setAttestationError(
-        error instanceof Error ? error.message : "Could not add Direct connection",
-      );
-    }
-  };
 
   const updateDelegationPolicy = async (policy: CliDelegationPolicy) => {
     if (!config || !sessionId) return;
@@ -296,28 +248,14 @@ export default function ProvidersTab({
               <button
                 type="button"
                 className="rounded border border-line px-2 py-1 text-[11px] text-text-2"
-                onClick={() =>
-                  config &&
-                  void probeInferenceConnection(config, "direct", connection.id)
-                    .then(refreshInference)
-                    .catch((error) =>
-                      setAttestationError(error instanceof Error ? error.message : "Probe failed"),
-                    )
-                }
+                onClick={() => probeConnection(connection.id)}
               >
                 Probe
               </button>
               <button
                 type="button"
                 className="rounded border border-danger/40 px-2 py-1 text-[11px] text-danger"
-                onClick={() =>
-                  config &&
-                  void deleteDirectConnection(config, connection.id)
-                    .then(refreshInference)
-                    .catch((error) =>
-                      setAttestationError(error instanceof Error ? error.message : "Delete failed"),
-                    )
-                }
+                onClick={() => deleteConnection(connection.id)}
               >
                 Delete
               </button>

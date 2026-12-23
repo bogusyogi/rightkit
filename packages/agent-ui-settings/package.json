@@ -135,6 +135,10 @@
       "types": "./dist/components/settings/tabs/shared.d.ts",
       "import": "./dist/components/settings/tabs/shared.js"
     },
+    "./components/settings/tabs/skills/skillViews": {
+      "types": "./dist/components/settings/tabs/skills/skillViews.d.ts",
+      "import": "./dist/components/settings/tabs/skills/skillViews.js"
+    },
     "./components/settings/tabs/skills/SkillShared": {
       "types": "./dist/components/settings/tabs/skills/SkillShared.d.ts",
       "import": "./dist/components/settings/tabs/skills/SkillShared.js"
@@ -150,6 +154,18 @@
     "./hooks/useBrowserConsent": {
       "types": "./dist/hooks/useBrowserConsent.d.ts",
       "import": "./dist/hooks/useBrowserConsent.js"
+    },
+    "./hooks/useReadinessSnapshot": {
+      "types": "./dist/hooks/useReadinessSnapshot.d.ts",
+      "import": "./dist/hooks/useReadinessSnapshot.js"
+    },
+    "./hooks/useLicenseUpdates": {
+      "types": "./dist/hooks/useLicenseUpdates.d.ts",
+      "import": "./dist/hooks/useLicenseUpdates.js"
+    },
+    "./hooks/useDirectConnections": {
+      "types": "./dist/hooks/useDirectConnections.d.ts",
+      "import": "./dist/hooks/useDirectConnections.js"
     },
     "./hooks/useApiKeyAccounts": {
       "types": "./dist/hooks/useApiKeyAccounts.d.ts",
