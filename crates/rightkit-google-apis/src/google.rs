@@ -258,7 +258,7 @@ enum Grant {
     },
     /// A grant held in a caller-supplied store; clones of the client share this holder.
     Stored(Arc<AccessTokens>),
-    /// One fixed access token for a stand-in on this computer; there is nothing to refresh.
+    /// A stand-in for Gmail on this computer; there is no token to hold or refresh.
     Loopback(loopback::Loopback),
 }
 
@@ -348,8 +348,8 @@ impl Google {
     /// Transient failures (network / 5xx / 429) are retried on `gmail_retry_policy`; an
     /// `invalid_grant` is surfaced as `Auth` (re-consent required).
     async fn access_token(&self) -> Result<String, GoogleError> {
-        if let Grant::Loopback(stand_in) = &self.grant {
-            return Ok(stand_in.access_token.clone());
+        if let Grant::Loopback(_) = &self.grant {
+            return Ok(loopback::STAND_IN_TOKEN.to_string());
         }
         let policy = gmail_retry_policy();
         let mut attempt = 0;
