@@ -17,6 +17,10 @@ const madeUp = "QA_JOURNEYS_MADE_UP"
 
 func TestMadeUpPass(t *testing.T) {
 	if os.Getenv(madeUp) != "" {
+		// The runner starts a journey in its package's folder.
+		if _, err := os.Stat("made_up_test.go"); err != nil {
+			t.Fatal(err)
+		}
 		t.Run("part", func(t *testing.T) {})
 	}
 }
