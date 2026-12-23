@@ -47,7 +47,8 @@ func processAlive(pid int) bool {
 	if err != nil {
 		return false
 	}
-	return process.Signal(syscall.Signal(0)) == nil
+	process.Release()
+	return true
 }
 
 func signalProcess(pid int, sig syscall.Signal) error {
