@@ -57,5 +57,6 @@ pub fn isolate_home(command: &mut Command, home: &Path) {
         .env("LOCALAPPDATA", home)
         .env("XDG_DATA_HOME", home.join(".local").join("share"))
         .env("XDG_CACHE_HOME", home.join(".cache"))
-        .env("XDG_CONFIG_HOME", home.join(".config"));
+        .env("XDG_CONFIG_HOME", home.join(".config"))
+        .env_remove("CLAUDE_CONFIG_DIR");
 }

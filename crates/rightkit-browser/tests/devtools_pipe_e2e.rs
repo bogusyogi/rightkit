@@ -63,6 +63,10 @@ fn command_line(pid: u32) -> String {
 }
 
 #[tokio::test]
+#[cfg_attr(
+    target_os = "macos",
+    ignore = "Chrome uses the real login Keychain (rightkit#1306); run it with --ignored"
+)]
 async fn chrome_answers_cdp_over_the_devtools_pipe_and_opens_no_port() {
     if let Err(error) = resolve_chrome() {
         println!(

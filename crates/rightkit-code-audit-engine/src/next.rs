@@ -2821,6 +2821,7 @@ mod tests {
     // -- filesystem layer ---------------------------------------------------
 
     fn temp_run(name: &str) -> PathBuf {
+        crate::snapshot::tests::isolate_state_root();
         static NEXT: AtomicU64 = AtomicU64::new(0);
         let nanos = SystemTime::now()
             .duration_since(UNIX_EPOCH)

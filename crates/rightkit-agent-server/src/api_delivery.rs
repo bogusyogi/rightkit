@@ -1989,6 +1989,8 @@ mod worktree_listing_tests {
             let done = std::process::Command::new("git")
                 .args(["-c", "user.name=t", "-c", "user.email=t@example.invalid"])
                 .args(args)
+                .env("GIT_CONFIG_GLOBAL", "/dev/null")
+                .env("GIT_CONFIG_NOSYSTEM", "1")
                 .current_dir(&repo)
                 .status()
                 .expect("git runs");

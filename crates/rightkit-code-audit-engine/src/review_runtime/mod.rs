@@ -2116,6 +2116,7 @@ mod tests {
     impl JsonInputFixture {
         fn new() -> Self {
             use std::sync::atomic::{AtomicU64, Ordering};
+            crate::snapshot::tests::isolate_state_root();
             static SEQUENCE: AtomicU64 = AtomicU64::new(0);
             let path = std::env::temp_dir().join(format!(
                 "legion-runtime-json-{}-{}",

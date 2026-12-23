@@ -6842,6 +6842,7 @@ mod runtime_evidence_tests {
     use std::sync::atomic::{AtomicU64, Ordering};
 
     fn setup() -> (PathBuf, ReasoningInvocation) {
+        crate::snapshot::tests::isolate_state_root();
         static SEQUENCE: AtomicU64 = AtomicU64::new(0);
         let run = std::env::temp_dir().join(format!(
             "legion-runtime-proof-{}-{}",

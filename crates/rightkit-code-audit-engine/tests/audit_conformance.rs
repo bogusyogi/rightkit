@@ -52,8 +52,7 @@ fn case_2_execution_status_failing_command_fails_gate() {
 // --- Case 6: Discovery authority — Blueprint owns classification ---
 #[test]
 fn case_6_discovery_authority_blueprint_owns_classification() {
-    let empty_registry =
-        json!({ "schemaVersion": 1, "kind": "audit-provider-registry", "discoveryOwner": "reasoning", "providers": [], "coverageFamilies": [] });
+    let empty_registry = json!({ "schemaVersion": 1, "kind": "audit-provider-registry", "discoveryOwner": "reasoning", "providers": [], "coverageFamilies": [] });
     assert_eq!(
         validate_provider_registry(&empty_registry),
         Err(RegistryValidationError::BadDiscoveryOwner),
