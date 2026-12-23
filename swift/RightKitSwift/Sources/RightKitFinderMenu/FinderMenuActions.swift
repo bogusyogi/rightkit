@@ -1,0 +1,61 @@
+#if os(macOS)
+import AppKit
+import FinderSync
+import notify
+
+/// What the items of a Finder extension's context menu do. The extension keeps its titles, symbols
+/// and notification names. Safe to link into an app extension.
+public enum RightKitFinderMenuActions {
+    /// The 64-bit state the host app published under `notification`, 0 when it published none. Hosts
+    /// use one bit per hidden item.
+    public static func hiddenItems(notification: String) -> UInt64 {
+        var token: Int32 = 0
+        guard notify_register_check(notification, &token) == 0 else { return 0 }
+        defer { notify_cancel(token) }
+        var state: UInt64 = 0
+        _ = notify_get_state(token, &state)
+        return state
+    }
+
+    /// The selection, or the folder the menu was opened in.
+    public static func targets(_ controller: FIFinderSyncController = .default()) -> [URL] {
+        if let selected = controller.selectedItemURLs(), !selected.isEmpty { return selected }
+        return controller.targetedURL().map { [$0] } ?? []
+    }
+
+    public static func copyPaths(_ urls: [URL]) {
+        let paths = urls.map(\.path)
+        guard !paths.isEmpty else { return }
+        let pasteboard = NSPasteboard.general
+        pasteboard.clearContents()
+        pasteboard.setString(paths.joined(separator: "\n"), forType: .string)
+    }
+
+    /// Puts the files on the pasteboard and tells the host app, by Darwin notification, that they were
+    /// cut.
+    public static func cut(_ urls: [URL], notification: String) {
+        guard !urls.isEmpty else { return }
+        let pasteboard = NSPasteboard.general
+        pasteboard.clearContents()
+        pasteboard.writeObjects(urls as [NSURL])
+        CFNotificationCenterPostNotification(
+            CFNotificationCenterGetDarwinNotifyCenter(),
+            CFNotificationName(notification as CFString), nil, nil, true)
+    }
+
+    public static func openInTerminal(_ url: URL, bundleIdentifier: String = "com.apple.Terminal") {
+        guard let terminal = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleIdentifier)
+        else { return }
+        let folder = isFolder(url) ? url : url.deletingLastPathComponent()
+        NSWorkspace.shared.open([folder], withApplicationAt: terminal,
+                                configuration: NSWorkspace.OpenConfiguration())
+    }
+
+    static func isFolder(_ url: URL) -> Bool {
+        guard let values = try? url.resourceValues(forKeys: [.isDirectoryKey, .isPackageKey]) else {
+            return url.hasDirectoryPath
+        }
+        return values.isDirectory == true && values.isPackage != true
+    }
+}
+#endif
