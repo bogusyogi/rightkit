@@ -14,6 +14,19 @@ export function useExecutionBackendDrafts(backend: ExecutionBackendConfig, docto
   return { resourceDraft, setResourceDraft, networkDraft, setNetworkDraft, networkDirty, verdict };
 }
 
+/** The default backend stays enabled, and only an enabled backend can become the default. */
+export function executionBackendActions(backend: {
+  enabled: boolean;
+  isDefault: boolean;
+  enabledPending: boolean;
+  defaultPending: boolean;
+}) {
+  return {
+    canToggleEnabled: !backend.isDefault && !backend.enabledPending,
+    canSetDefault: !backend.isDefault && backend.enabled && !backend.defaultPending,
+  };
+}
+
 export function resourceLimitsFormState(backend: ExecutionBackendConfig, draft: ResourceLimitsDraft) {
   const baseline = resourceLimitsDraft(backend);
   const dirty =

@@ -1,7 +1,7 @@
 import { useCallback, useMemo } from "react";
 import type { ChangeEvent } from "react";
 import type { DaemonConfig } from "@rightkit/agent-ui-core/lib/types/settings-plugins";
-import { useEditorBuffer } from "@rightkit/agent-ui-hooks/hooks/useEditorBuffer";
+import { useEditorBuffer, type EditorBufferStatus } from "@rightkit/agent-ui-hooks/hooks/useEditorBuffer";
 import type { WorkspaceFileSaveOutcome } from "@rightkit/agent-ui-core/lib/types/workspace-files";
 
 export interface UseWorkspaceFileViewerOptions {
@@ -14,6 +14,12 @@ export interface UseWorkspaceFileViewerOptions {
   reloadToken?: number;
   onSaved?: (outcome: WorkspaceFileSaveOutcome) => void;
   onResolvedConflict?: (choice: "re-read" | "kept-local") => void;
+}
+
+/** Only a ready buffer may be saved: a stale or failed one would overwrite the file with old text. */
+export function workspaceFileActions(buffer: { status: EditorBufferStatus; dirty: boolean; loading: boolean }) {
+  const canRevert = buffer.dirty && !buffer.loading;
+  return { canRevert, canSave: canRevert && buffer.status === "ready" };
 }
 
 /** The editor buffer and the explicit conflict choices behind a workspace file viewer. */
@@ -52,10 +58,13 @@ export function useWorkspaceFileViewer({
     [setContent],
   );
 
+  const { canRevert, canSave } = workspaceFileActions({ status, dirty, loading });
+
   const handleSave = useCallback(async () => {
+    if (!canSave) return;
     const outcome = await save();
     onSaved?.(outcome);
-  }, [onSaved, save]);
+  }, [canSave, onSaved, save]);
 
   const handleReread = useCallback(async () => {
     const hadConflict = Boolean(remoteConflict);
@@ -104,6 +113,8 @@ export function useWorkspaceFileViewer({
     content,
     dirty,
     loading,
+    canRevert,
+    canSave,
     revert,
     showConflict,
     handleChange,

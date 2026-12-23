@@ -19,6 +19,13 @@ export function approvalKind(name: string): ApprovalKind {
   return "other";
 }
 
+/** Reads a middleware's free-text decision. A refusal wins over any word of approval beside it. */
+export function middlewareDecisionOutcome(decision: string): "deny" | "allow" | "neutral" {
+  if (/deny|denied|block|reject/i.test(decision)) return "deny";
+  if (/approve|allow|permit/i.test(decision)) return "allow";
+  return "neutral";
+}
+
 export function approvalRequestPaths(
   detail: string,
   hunkPaths: Array<string | null | undefined> = [],
