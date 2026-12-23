@@ -1,6 +1,8 @@
 # Changelog
 
 ## 0.4.0
+
+- Additive. `WEB_CLIENT_CORE_JS` also holds the browser client's card actions (approval, question, plan, fork, rewind), session requests, slash command parsing and file browser rules.
 - Additive. `WEB_CLIENT_CORE_JS`: the headless half of a browser client (sign-in token, requests, session event stream, replay, rewind and listing rules). The host page renders and supplies the storage key.
 - Adapt observations are sent with the field names the intake accepts; it refused every analyze request before (bogusyogi/coderight#121).
 - Resumable attachment uploads (bogusyogi/coderight#850): `POST /attachment-uploads`, `PUT /attachment-uploads/{id}?offset=`, `GET` and `DELETE` on the id, and `POST .../commit`, which checks the SHA-256. `POST /sessions/{id}/messages` takes committed uploads as `uploadIds`. Images only, under 20 MiB, at most 32 held (a new one then replaces the oldest committed); an upload untouched for a day is deleted when the next one starts. Not compiled.

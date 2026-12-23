@@ -1,5 +1,6 @@
 // Headless half of a browser client for the daemon: sign-in token, requests, the session event
-// stream and the transcript rules. No markup and no wording; the host page renders.
+// stream, the transcript rules, card actions, slash command parsing and file browser rules. No
+// markup and no wording; the host page renders.
 "use strict";
 
 globalThis.createAgentWebClient = function createAgentWebClient(config) {
@@ -172,5 +173,140 @@ globalThis.createAgentWebClient = function createAgentWebClient(config) {
     return modeNames[name] || "";
   }
 
-  return { api, keepToken, readToken, renewalRefused, follow, applyMarker, sessionLabel, visibleSessions, briefArgs, diffLineKind, daemonModeName };
+  const sessionPath = (id) => `/sessions/${encodeURIComponent(id)}`;
+
+  // "provider::model" names a provider; anything else is a bare model.
+  function newSessionBody({ title, workspaceRoot, permissionMode, model, channel }) {
+    const body = { title, workspaceRoot, permissionMode, mcpChannel: channel };
+    if (model) {
+      const split = model.indexOf("::");
+      if (split > 0) {
+        body.providerId = model.slice(0, split);
+        body.model = model.slice(split + 2);
+      } else {
+        body.model = model;
+      }
+    }
+    return body;
+  }
+
+  function modelRef(session) {
+    return session.providerId ? `${session.providerId}::${session.model}` : session.model;
+  }
+
+  const createSession = (fields) => api("POST", "/sessions", newSessionBody(fields));
+
+  function sendMessage(session, text) {
+    const body = { text };
+    if (session.workspaceRoot) body.workspaceRoot = session.workspaceRoot;
+    return api("POST", `${sessionPath(session.id)}/messages`, body);
+  }
+
+  const interrupt = (sessionId) => api("POST", `${sessionPath(sessionId)}/interrupt`, {});
+  const compact = (sessionId) => api("POST", `${sessionPath(sessionId)}/compact`, {});
+  const redo = (sessionId) => api("POST", `${sessionPath(sessionId)}/redo`, {});
+
+  const decideApproval = (sessionId, toolCallId, approved) =>
+    api("POST", `${sessionPath(sessionId)}/tool-approval`, { toolCallId, approved });
+  const answerQuestion = (sessionId, questionId, answers) =>
+    api("POST", `${sessionPath(sessionId)}/answer-question`, { questionId, answers });
+  const resolvePlan = (sessionId, planId, approved) =>
+    api("POST", `${sessionPath(sessionId)}/resolve-plan`, { planId, approved });
+
+  // replies[i] = { typed, chosen } for questions[i]; an unanswered question is left out.
+  function questionAnswers(questions, replies) {
+    const answers = {};
+    questions.forEach((q, index) => {
+      const typed = replies[index].typed.trim();
+      const chosen = replies[index].chosen;
+      if (typed) answers[String(index)] = q.multiSelect ? [...chosen, typed] : typed;
+      else if (chosen.length) answers[String(index)] = q.multiSelect ? chosen : chosen[0];
+    });
+    return answers;
+  }
+
+  function prettyArgs(argumentsJson) {
+    const args = argumentsJson || "";
+    try { return JSON.stringify(JSON.parse(args), null, 2); } catch (_) { return args; }
+  }
+
+  // body.beforeSeq forks before that message; without it the whole session is forked.
+  async function fork(sessionId, body) {
+    const forked = await api("POST", `${sessionPath(sessionId)}/fork`, body);
+    await api("POST", `${sessionPath(forked.id)}/resume`, {});
+    return forked;
+  }
+
+  async function rewindPoints(sessionId) {
+    const points = await api("GET", `${sessionPath(sessionId)}/rewind/points`);
+    return Array.isArray(points) ? points : [];
+  }
+
+  function findRewindPoint(points, message) {
+    return points.find((p) => p.createdAt === message.createdAt && p.text === message.text)
+      || points.find((p) => p.text === message.text)
+      || null;
+  }
+
+  async function rewind(sessionId, point) {
+    const report = await api("POST", `${sessionPath(sessionId)}/rewind`, { point, mode: "both" });
+    return {
+      restored: ((report && report.filesRestored) || []).length,
+      conflicts: ((report && report.fileConflicts) || []).length,
+    };
+  }
+
+  // Changes the permission mode and records it on every row of that session.
+  async function setMode(sessionId, mode, rows) {
+    const applied = daemonModeName(await api("POST", `${sessionPath(sessionId)}/permission-mode`, { mode }));
+    for (const row of rows) {
+      if (row && row.id === sessionId) row.permissionMode = applied || null;
+    }
+    return applied;
+  }
+
+  // commands is an object keyed by command name; the values are the host's descriptions.
+  function parseSlash(text, commands) {
+    const match = /^\/(\S+)(?:\s+(.*))?$/.exec(text.trim());
+    if (!match || !(match[1] in commands)) return null;
+    return { name: match[1], arg: match[2] };
+  }
+
+  // Command names to hint while the first word of a one-line prompt is being typed.
+  function slashMatches(text, commands) {
+    const match = /^\/(\S*)$/.exec(text.split("\n")[0]);
+    if (!match || text.includes("\n")) return [];
+    return Object.keys(commands).filter((name) => name.startsWith(match[1]));
+  }
+
+  const folderName = (path) => (path ? path.split(/[\\/]/).filter(Boolean).pop() : "");
+  const parentPath = (path) => path.split("/").slice(0, -1).join("/");
+
+  // Directories first, then by name.
+  function sortEntries(entries) {
+    return entries.sort((a, b) => (a.kind === b.kind ? a.name.localeCompare(b.name) : a.kind === "directory" ? -1 : 1));
+  }
+
+  async function workspaceTree(workspaceRoot, path) {
+    const query = new URLSearchParams({ workspaceRoot });
+    if (path) query.set("path", path);
+    const tree = await api("GET", "/workspace/tree?" + query.toString());
+    return { entries: sortEntries((tree && tree.entries) || []), truncated: Boolean(tree && tree.truncated) };
+  }
+
+  function workspaceFile(workspaceRoot, path) {
+    const query = new URLSearchParams({ workspaceRoot, path });
+    return api("GET", "/workspace/file?" + query.toString());
+  }
+
+  function appendMention(text, path) {
+    return (text && !text.endsWith(" ") ? text + " " : text) + "@" + path + " ";
+  }
+
+  return {
+    api, keepToken, readToken, renewalRefused, follow, applyMarker, sessionLabel, visibleSessions, briefArgs, diffLineKind, daemonModeName,
+    newSessionBody, modelRef, createSession, sendMessage, interrupt, compact, redo, setMode,
+    decideApproval, answerQuestion, resolvePlan, questionAnswers, prettyArgs, fork, rewindPoints, findRewindPoint, rewind,
+    parseSlash, slashMatches, folderName, parentPath, sortEntries, workspaceTree, workspaceFile, appendMention,
+  };
 };
