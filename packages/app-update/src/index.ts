@@ -617,3 +617,4 @@ export {
   startBackgroundUpdateChecks,
   type QaUpdateStatusOptions,
 } from './session-helpers.js';
+export * from './status-text.js';
