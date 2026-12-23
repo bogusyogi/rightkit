@@ -1,5 +1,4 @@
 import { Select } from "@rightkit/react-shell/react";
-import { useState } from "react";
 import type {
   BenchmarkReport,
   BenchmarkRunRequest,
@@ -7,6 +6,7 @@ import type {
   TerminalBenchTask,
 } from "@rightkit/agent-ui-core/lib/types";
 import { RuntimeEmpty, ScoreBar, formatPanelTime, panelWrap, scoreColor } from "./shared.js";
+import { benchmarkRowSummary, useBenchmarkForm } from "../useBenchmarkForm.js";
 import { hostAppName } from "../../../appName.js";
 
 export function BenchmarksPanel({
@@ -28,25 +28,34 @@ export function BenchmarksPanel({
   onRunBenchmark: (body: BenchmarkRunRequest) => void;
   onRunTerminalBench: (taskId: string, agent: string) => void;
 }) {
-  const [role, setRole] = useState("coder");
-  const [model, setModel] = useState("");
-  const [goal, setGoal] = useState("");
-  const [repeats, setRepeats] = useState(3);
-  const [terminalTaskId, setTerminalTaskId] = useState("");
-  const [terminalAgent, setTerminalAgent] = useState("coder");
-  const effectiveTaskId = terminalTaskId || terminalBenchTasks[0]?.id || "";
-  const selectedTerminalTask = terminalBenchTasks.find((task) => task.id === effectiveTaskId);
-  const canRun =
-    Boolean(selectedSessionId) &&
-    role.trim().length > 0 &&
-    goal.trim().length > 0 &&
-    repeats > 0 &&
-    !pending;
-  const canRunTerminal =
-    Boolean(selectedSessionId) &&
-    Boolean(effectiveTaskId) &&
-    terminalAgent.trim().length > 0 &&
-    !terminalBenchPending;
+  const {
+    role,
+    setRole,
+    model,
+    setModel,
+    goal,
+    setGoal,
+    repeats,
+    setRepeats,
+    setTerminalTaskId,
+    terminalAgent,
+    setTerminalAgent,
+    effectiveTaskId,
+    selectedTerminalTask,
+    canRun,
+    canRunTerminal,
+    run,
+    runTerminal,
+  } = useBenchmarkForm({
+    defaultRole: "coder",
+    defaultAgent: "coder",
+    selectedSessionId,
+    pending,
+    terminalBenchTasks,
+    terminalBenchPending,
+    onRunBenchmark,
+    onRunTerminalBench,
+  });
 
   return (
     <div className={panelWrap}>
@@ -80,14 +89,7 @@ export function BenchmarksPanel({
             type="button"
             className="inline-flex items-center justify-center h-8 px-3 rounded-lg border border-accent/40 bg-accent/10 text-accent text-[12px] font-semibold cursor-pointer hover:bg-accent/15 disabled:opacity-40 disabled:cursor-not-allowed"
             disabled={!canRun}
-            onClick={() =>
-              onRunBenchmark({
-                role: role.trim(),
-                model: model.trim() || undefined,
-                goal: goal.trim(),
-                repeats,
-              })
-            }
+            onClick={run}
           >
             {pending ? "Running" : "Run"}
           </button>
@@ -133,7 +135,7 @@ export function BenchmarksPanel({
             type="button"
             className="inline-flex items-center justify-center h-8 px-3 rounded-lg border border-accent-2/40 bg-accent-2/10 text-accent-2 text-[12px] font-semibold cursor-pointer hover:bg-accent-2/15 disabled:opacity-40 disabled:cursor-not-allowed"
             disabled={!canRunTerminal}
-            onClick={() => onRunTerminalBench(effectiveTaskId, terminalAgent.trim())}
+            onClick={runTerminal}
           >
             {terminalBenchPending ? "Running" : "Run task"}
           </button>
@@ -193,8 +195,7 @@ export function BenchmarksPanel({
         />
       ) : null}
       {rows.map((r) => {
-        const rate = Number.isFinite(r.successRate) ? r.successRate : 0;
-        const modelSlug = r.model.includes("/") ? r.model.split("/").slice(-1)[0] : r.model;
+        const { rate, modelSlug } = benchmarkRowSummary(r);
         return (
           <div
             key={r.id}

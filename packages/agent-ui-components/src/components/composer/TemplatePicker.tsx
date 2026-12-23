@@ -1,10 +1,5 @@
-import { useDismiss } from "@rightkit/platform-ui/headless";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import {
-  TEMPLATE_CATEGORIES,
-  type PromptTemplate,
-  type TemplateCategory,
-} from "@rightkit/agent-ui-core/lib/promptTemplates/templates";
+import { TEMPLATE_CATEGORIES, type PromptTemplate } from "@rightkit/agent-ui-core/lib/promptTemplates/templates";
+import { useTemplatePicker } from "../../hooks/useTemplatePicker.js";
 
 export interface TemplatePickerProps {
   builtInTemplates: PromptTemplate[];
@@ -24,8 +19,6 @@ export interface TemplatePickerProps {
   onDeleteGroup: (name: string) => void;
   onMoveToGroup: (templateId: string, group: string | null) => void;
 }
-
-type TabId = "built-in" | "my-templates";
 
 const buttonClass = "rounded border border-line px-2 py-1 text-xs text-text-2 hover:bg-panel-2";
 
@@ -48,104 +41,48 @@ export function TemplatePicker({
   onDeleteGroup,
   onMoveToGroup,
 }: TemplatePickerProps) {
-  const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
-  const [search, setSearch] = useState("");
-  const [activeTab, setActiveTab] = useState<TabId>("built-in");
-  const [hoveredId, setHoveredId] = useState<string | null>(null);
-  const [moveMenuId, setMoveMenuId] = useState<string | null>(null);
-  const [newGroup, setNewGroup] = useState("");
-  const [showNewGroup, setShowNewGroup] = useState(false);
-  const [editingGroup, setEditingGroup] = useState<string | null>(null);
-  const [editingName, setEditingName] = useState("");
-  const buttonRef = useRef<HTMLButtonElement>(null);
-  const panelRef = useRef<HTMLDivElement>(null);
-  const searchRef = useRef<HTMLInputElement>(null);
-  const newGroupRef = useRef<HTMLInputElement>(null);
-  const editGroupRef = useRef<HTMLInputElement>(null);
-
-  useEffect(() => {
-    if (!open) return;
-    setSearch("");
-    setMoveMenuId(null);
-    setShowNewGroup(false);
-    setEditingGroup(null);
-    requestAnimationFrame(() => searchRef.current?.focus());
-  }, [open]);
-
-  useDismiss(
-    (reason) => {
-      if (reason === "escape" && search) setSearch("");
-      else onToggle();
-    },
-    { enabled: open, container: panelRef, ignore: [buttonRef], preventDefault: false },
-  );
-
-  useEffect(() => {
-    if (showNewGroup) requestAnimationFrame(() => newGroupRef.current?.focus());
-  }, [showNewGroup]);
-  useEffect(() => {
-    if (editingGroup) requestAnimationFrame(() => editGroupRef.current?.focus());
-  }, [editingGroup]);
-
-  const allTemplates = useMemo(
-    () => [...builtInTemplates, ...userTemplates],
-    [builtInTemplates, userTemplates],
-  );
-  const filtered = useMemo(() => {
-    const query = search.trim().toLowerCase();
-    if (!query) return null;
-    const source = activeTab === "built-in" ? builtInTemplates : userTemplates;
-    return source.filter((template) => {
-      const category = TEMPLATE_CATEGORIES[template.category];
-      return [template.name, template.description, category?.label, template.group]
-        .filter(Boolean)
-        .some((field) => field?.toLowerCase().includes(query));
-    });
-  }, [activeTab, builtInTemplates, search, userTemplates]);
-  const builtInGroups = useMemo(() => {
-    const groups = new Map<TemplateCategory, PromptTemplate[]>();
-    for (const category of Object.keys(TEMPLATE_CATEGORIES) as TemplateCategory[]) {
-      const templates = builtInTemplates.filter((template) => template.category === category);
-      if (templates.length) groups.set(category, templates);
-    }
-    return groups;
-  }, [builtInTemplates]);
-  const userGroups = useMemo(() => {
-    const groups = new Map<string, PromptTemplate[]>(templateGroups.map((group) => [group, []]));
-    const ungrouped: PromptTemplate[] = [];
-    for (const template of userTemplates) {
-      if (!template.group) ungrouped.push(template);
-      else groups.set(template.group, [...(groups.get(template.group) ?? []), template]);
-    }
-    return { groups, ungrouped };
-  }, [templateGroups, userTemplates]);
-  const pinned = useMemo(() => {
-    const byId = new Map(allTemplates.map((template) => [template.id, template]));
-    return [...pinnedIds].map((id) => byId.get(id)).filter(Boolean) as PromptTemplate[];
-  }, [allTemplates, pinnedIds]);
-  const hovered = hoveredId ? allTemplates.find((template) => template.id === hoveredId) : null;
-
-  const select = useCallback(
-    (template: PromptTemplate) => {
-      onSelect(template);
-      onToggle();
-    },
-    [onSelect, onToggle],
-  );
-  const createGroup = useCallback(() => {
-    const name = newGroup.trim();
-    if (!name) return;
-    onCreateGroup(name);
-    setNewGroup("");
-    setShowNewGroup(false);
-  }, [newGroup, onCreateGroup]);
-  const renameGroup = useCallback(() => {
-    if (!editingGroup) return;
-    const name = editingName.trim();
-    if (name && name !== editingGroup) onRenameGroup(editingGroup, name);
-    setEditingGroup(null);
-    setEditingName("");
-  }, [editingGroup, editingName, onRenameGroup]);
+  const {
+    collapsed,
+    toggleCollapsed,
+    search,
+    setSearch,
+    activeTab,
+    setActiveTab,
+    setHoveredId,
+    hovered,
+    moveMenuId,
+    setMoveMenuId,
+    newGroup,
+    setNewGroup,
+    showNewGroup,
+    setShowNewGroup,
+    editingGroup,
+    setEditingGroup,
+    editingName,
+    setEditingName,
+    buttonRef,
+    panelRef,
+    searchRef,
+    newGroupRef,
+    editGroupRef,
+    filtered,
+    builtInGroups,
+    userGroups,
+    pinned,
+    select,
+    createGroup,
+    renameGroup,
+  } = useTemplatePicker({
+    builtInTemplates,
+    userTemplates,
+    templateGroups,
+    pinnedIds,
+    open,
+    onToggle,
+    onSelect,
+    onCreateGroup,
+    onRenameGroup,
+  });
 
   const renderTemplate = (template: PromptTemplate, showCategory = false) => {
     const user = !template.builtIn;
@@ -335,11 +272,7 @@ export function TemplatePicker({
                     type="button"
                     className="flex w-full items-center gap-2 px-2 py-1 text-left text-xs font-semibold text-text-2"
                     onClick={() =>
-                      setCollapsed((current) => {
-                        const next = new Set(current);
-                        next.has(category) ? next.delete(category) : next.add(category);
-                        return next;
-                      })
+                      toggleCollapsed(category)
                     }
                   >
                     <span>{collapsed.has(category) ? "▸" : "▾"}</span>
@@ -400,12 +333,7 @@ export function TemplatePicker({
                       <button
                         type="button"
                         onClick={() =>
-                          setCollapsed((current) => {
-                            const next = new Set(current);
-                            const key = `group:${group}`;
-                            next.has(key) ? next.delete(key) : next.add(key);
-                            return next;
-                          })
+                          toggleCollapsed(`group:${group}`)
                         }
                       >
                         {collapsed.has(`group:${group}`) ? "▸" : "▾"}

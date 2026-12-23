@@ -1,56 +1,24 @@
 import { Select } from "@rightkit/react-shell/react";
-import { useCallback, useEffect, useState } from "react";
 import {
-  createBot,
   deleteBot,
   exportBot,
-  getBot,
   importBot,
-  listBots,
   runBot,
   updateBot,
-  type BotListItem,
-  type BotProfileView,
 } from "@rightkit/agent-ui-core/lib/daemon";
 import type { DaemonConfig } from "@rightkit/agent-ui-core/lib/types";
+import { blankBot, splitTrigger, useBotsPane, type BotsPaneLabels, type TriggerKind } from "./useBotsPane.js";
 
-type TriggerKind = "cron" | "once" | "interval" | "monitor";
-
-function blankBot(): BotProfileView {
-  return {
-    schemaVersion: 1,
-    id: "",
-    name: "",
-    version: 1,
-    rolePack: "assistant",
-    model: "catalog/default",
-    instructions: "",
-    browser: { mode: "disabled", allowNetwork: false },
-    budget: {},
-    verifier: { required: false },
-    triggers: [],
-    concurrency: "skip",
-    concurrencyCap: 1,
-    enabled: true,
-  };
-}
-
-function triggerExpression(kind: TriggerKind, expression: string) {
-  void kind;
-  // Contract carries kind separately; daemon adds its scheduler prefix once.
-  return expression.trim();
-}
-
-function splitTrigger(expression: string | null | undefined): {
-  kind: TriggerKind;
-  expression: string;
-} {
-  const value = expression?.trim() ?? "";
-  for (const kind of ["once", "interval", "monitor"] as const) {
-    if (value.startsWith(`${kind}:`)) return { kind, expression: value.slice(kind.length + 1) };
-  }
-  return { kind: "cron", expression: value };
-}
+const LABELS: BotsPaneLabels = {
+  loadFailed: "Bots could not be loaded",
+  loadOneFailed: "Bot could not be loaded",
+  actionFailed: (label) => `${label} failed`,
+  requiredFields: "ID, name, role pack & model are required",
+  save: "Save bot",
+  create: "Create bot",
+  saved: "Bot profile & trigger schedules saved",
+  created: "Bot created with isolated runs",
+};
 
 export function BotsPane({
   config,
@@ -59,99 +27,31 @@ export function BotsPane({
   config: DaemonConfig;
   workspaceRoot: string;
 }) {
-  const [bots, setBots] = useState<BotListItem[]>([]);
-  const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [profile, setProfile] = useState<BotProfileView | null>(null);
-  const [busy, setBusy] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
-  const [importText, setImportText] = useState("");
-  const [draft, setDraft] = useState<BotProfileView | null>(null);
-  const [editingExisting, setEditingExisting] = useState(false);
-  const [triggerKind, setTriggerKind] = useState<TriggerKind>("cron");
-  const [triggerValue, setTriggerValue] = useState("");
-
-  const refresh = useCallback(async () => {
-    setError(null);
-    try {
-      const rows = await listBots(config);
-      setBots(rows);
-      setSelectedId((current) =>
-        current && rows.some((row) => row.id === current) ? current : (rows[0]?.id ?? null),
-      );
-    } catch (value) {
-      setError(value instanceof Error ? value.message : "Bots could not be loaded");
-    }
-  }, [config]);
-
-  useEffect(() => {
-    void refresh();
-  }, [refresh]);
-
-  useEffect(() => {
-    if (!selectedId) {
-      setProfile(null);
-      return;
-    }
-    let cancelled = false;
-    void getBot(config, selectedId)
-      .then((next) => {
-        if (!cancelled) setProfile(next);
-      })
-      .catch((value) => {
-        if (!cancelled)
-          setError(value instanceof Error ? value.message : "Bot could not be loaded");
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [config, selectedId]);
-
-  const perform = async (label: string, action: () => Promise<void>) => {
-    setBusy(label);
-    setError(null);
-    setNotice(null);
-    try {
-      await action();
-    } catch (value) {
-      setError(value instanceof Error ? value.message : `${label} failed`);
-    } finally {
-      setBusy(null);
-    }
-  };
-
-  const saveDraft = () =>
-    void perform(editingExisting ? "Save bot" : "Create bot", async () => {
-      if (!draft) return;
-      if (!draft.id.trim() || !draft.name.trim() || !draft.rolePack.trim() || !draft.model.trim()) {
-        throw new Error("ID, name, role pack & model are required");
-      }
-      const next = { ...draft, id: draft.id.trim(), name: draft.name.trim() };
-      const saved = editingExisting
-        ? await updateBot(config, next, workspaceRoot)
-        : await createBot(config, next, workspaceRoot);
-      setDraft(null);
-      await refresh();
-      setSelectedId(saved.id);
-      setProfile(saved);
-      setNotice(
-        editingExisting
-          ? "Bot profile & trigger schedules saved"
-          : "Bot created with isolated runs",
-      );
-    });
-
-  const addTrigger = () => {
-    if (!draft || !triggerValue.trim()) return;
-    const trigger = {
-      id: `${triggerKind}-${crypto.randomUUID()}`,
-      schedule: triggerKind,
-      expression: triggerExpression(triggerKind, triggerValue),
-      paused: false,
-    };
-    setDraft({ ...draft, triggers: [...(draft.triggers ?? []), trigger] });
-    setTriggerValue("");
-  };
+  const {
+    bots,
+    selectedId,
+    setSelectedId,
+    profile,
+    busy,
+    error,
+    notice,
+    importText,
+    setImportText,
+    draft,
+    setDraft,
+    editingExisting,
+    setEditingExisting,
+    triggerKind,
+    setTriggerKind,
+    triggerValue,
+    setTriggerValue,
+    refresh,
+    perform,
+    saveDraft,
+    addTrigger,
+    setProfile,
+    setNotice,
+  } = useBotsPane({ config, workspaceRoot, labels: LABELS });
 
   return (
     <section className="flex h-full min-h-0 flex-col bg-panel" aria-label="Bots">

@@ -15,6 +15,10 @@
       "types": "./dist/components/RuntimePane.d.ts",
       "import": "./dist/components/RuntimePane.js"
     },
+    "./components/useBlindCompare": {
+      "types": "./dist/components/useBlindCompare.d.ts",
+      "import": "./dist/components/useBlindCompare.js"
+    },
     "./components/VirtualizedCodeBlock": {
       "types": "./dist/components/VirtualizedCodeBlock.d.ts",
       "import": "./dist/components/VirtualizedCodeBlock.js"
@@ -187,6 +191,10 @@
     "./components/runtime/useWebhookTriggers": {
       "types": "./dist/components/runtime/useWebhookTriggers.d.ts",
       "import": "./dist/components/runtime/useWebhookTriggers.js"
+    },
+    "./components/runtime/recipeRules": {
+      "types": "./dist/components/runtime/recipeRules.d.ts",
+      "import": "./dist/components/runtime/recipeRules.js"
     },
     "./components/runtime/scheduleDraft": {
       "types": "./dist/components/runtime/scheduleDraft.d.ts",

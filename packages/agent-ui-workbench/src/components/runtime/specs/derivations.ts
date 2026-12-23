@@ -71,3 +71,23 @@ export function implementRow(implement: SpecImplementResponse, emptyPromptDetail
     detail: implement.prompt.split("\n").find(Boolean) ?? emptyPromptDetail,
   };
 }
+
+export function specOpPending(pending: string | null, op: string, specId: string): boolean {
+  return pending === `${op}:${specId}`;
+}
+
+export function canCreateSpec(draft: { description: string }, pending: string | null): boolean {
+  return pending !== "create" && draft.description.trim().length > 0;
+}
+
+export function canAddSpecTask(draft: { description: string }, taskPending: boolean): boolean {
+  return !taskPending && draft.description.trim().length > 0;
+}
+
+export function canRecordConstitutionDecision(draft: { rule: string }, pending: boolean): boolean {
+  return !pending && draft.rule.trim().length > 0;
+}
+
+export function specEvidenceState(evidence: { verdictPassed?: boolean | null; shippable?: boolean }) {
+  return evidence.verdictPassed === false ? "failed" : evidence.shippable ? "shippable" : "open";
+}

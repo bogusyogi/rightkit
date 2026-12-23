@@ -1,0 +1,178 @@
+import Foundation
+
+/// A save refused because the file changed on disk since it was read.
+public struct FileSaveConflict: Equatable {
+    public let expectedEtag: String
+    public let actualEtag: String
+    public let localContent: String
+
+    public init(expectedEtag: String, actualEtag: String, localContent: String) {
+        self.expectedEtag = expectedEtag
+        self.actualEtag = actualEtag
+        self.localContent = localContent
+    }
+}
+
+/// One open file: load, edit, save, conflict and revision rules. The host's state type holds the fields.
+public protocol FileViewerDocument {
+    var filePath: String { get }
+    var isLoading: Bool { get set }
+    var isSaving: Bool { get set }
+    var language: String { get set }
+    var etag: String { get set }
+    var totalLines: Int { get set }
+    var content: String { get set }
+    var originalContent: String { get set }
+    var revisions: [CachedFileRevision] { get set }
+    var showDiff: Bool { get set }
+    var isEditing: Bool { get set }
+    var exitEditingAfterSave: Bool { get set }
+    var errorMessage: String? { get set }
+    var conflict: FileSaveConflict? { get set }
+}
+
+extension FileViewerDocument {
+    public var isDirty: Bool {
+        content != originalContent
+    }
+
+    public var isMarkdownDocument: Bool {
+        let normalizedLanguage = language
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased()
+        if normalizedLanguage == "markdown" || normalizedLanguage == "md" || normalizedLanguage == "mdx" {
+            return true
+        }
+        let ext = URL(fileURLWithPath: filePath).pathExtension.lowercased()
+        return ext == "md" || ext == "markdown" || ext == "mdx"
+    }
+
+    public var diffPreview: String {
+        makeSimpleDiff(oldText: originalContent, newText: content)
+    }
+
+    public mutating func beginRefresh() {
+        isLoading = true
+        errorMessage = nil
+    }
+
+    public mutating func showCached(_ payload: FileContentPayload) {
+        language = payload.language
+        etag = payload.etag
+        totalLines = payload.totalLines
+        content = payload.fullText
+        originalContent = payload.fullText
+    }
+
+    public mutating func loaded(_ payload: FileContentPayload) {
+        isLoading = false
+        showCached(payload)
+        errorMessage = nil
+        conflict = nil
+    }
+
+    /// - Parameter keptCache: words the error when cached content stays on screen.
+    public mutating func loadFailed(
+        _ error: FilePreviewError,
+        keptCache: (String) -> String = { "Refresh failed, showing the cached copy: \($0)" }
+    ) {
+        isLoading = false
+        if content.isEmpty {
+            errorMessage = error.localizedDescription
+        } else {
+            errorMessage = keptCache(error.localizedDescription)
+        }
+    }
+
+    public mutating func received(revisions newRevisions: [CachedFileRevision]) {
+        revisions = newRevisions
+        if content.isEmpty, let revision = newRevisions.first {
+            content = revision.content
+            originalContent = revision.content
+            etag = revision.etag
+        }
+    }
+
+    public mutating func revisionsFailed(_ error: FilePreviewError) {
+        if content.isEmpty {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    /// The write to perform, or nil when a save is running or there is nothing to save before leaving.
+    public mutating func beginSave(andExit: Bool) -> FileWriteRequest? {
+        guard !isSaving else { return nil }
+        if andExit, !isDirty {
+            isEditing = false
+            return nil
+        }
+        isSaving = true
+        exitEditingAfterSave = andExit
+        errorMessage = nil
+        return FileWriteRequest(path: filePath, content: content, expectedEtag: etag)
+    }
+
+    public mutating func beginOverwrite() -> FileWriteRequest? {
+        guard conflict != nil, !isSaving else { return nil }
+        conflict = nil
+        isSaving = true
+        errorMessage = nil
+        return FileWriteRequest(path: filePath, content: content, expectedEtag: nil)
+    }
+
+    public mutating func saved(etag newEtag: String) {
+        isSaving = false
+        etag = newEtag
+        originalContent = content
+        if exitEditingAfterSave {
+            isEditing = false
+            showDiff = false
+        }
+        exitEditingAfterSave = false
+        errorMessage = nil
+        conflict = nil
+    }
+
+    public mutating func saveFailed(_ error: FilePreviewError) {
+        isSaving = false
+        exitEditingAfterSave = false
+        if case let .staleRevision(expected, actual) = error {
+            errorMessage = nil
+            conflict = FileSaveConflict(expectedEtag: expected, actualEtag: actual, localContent: content)
+        } else {
+            conflict = nil
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    public mutating func discardForReload() {
+        conflict = nil
+        content = originalContent
+    }
+
+    public mutating func cancelEditing() {
+        content = originalContent
+        isEditing = false
+        showDiff = false
+        exitEditingAfterSave = false
+    }
+
+    public mutating func setEditing(_ editing: Bool) {
+        isEditing = editing
+        if editing {
+            showDiff = false
+        }
+    }
+
+    public mutating func setShowDiff(_ show: Bool) {
+        showDiff = show
+        if show {
+            isEditing = false
+        }
+    }
+
+    public mutating func restore(_ revision: CachedFileRevision) {
+        content = revision.content
+        showDiff = false
+    }
+}

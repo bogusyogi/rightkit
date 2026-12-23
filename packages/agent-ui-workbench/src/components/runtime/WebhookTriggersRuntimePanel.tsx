@@ -1,6 +1,6 @@
 import { EmptyState } from "@rightkit/react-shell/react";
 import type { WebhookTrigger, WebhookTriggerDeliveryAuditRow } from "@rightkit/agent-ui-core/lib/types";
-import { useWebhookTriggers, deliveryEndpoint, formatAuditTime } from "./useWebhookTriggers.js";
+import { useWebhookTriggers, deliveryEndpoint, formatAuditTime, recentDeliveries } from "./useWebhookTriggers.js";
 import type { WebhookTriggerDraft } from "@rightkit/agent-ui-hooks/hooks/useRuntimeAggregates";
 import { ActionDialog, Checkbox, Select } from "@rightkit/react-shell/react";
 import Icon from "@rightkit/agent-ui-core/components/Icon";
@@ -41,7 +41,7 @@ export default function WebhookTriggersRuntimePanel({
   onEnabled,
   onDelete,
 }: WebhookTriggersRuntimePanelProps) {
-  const { pendingDelete, setPendingDelete, copiedId, saving, canSave, copyEndpoint } =
+  const { pendingDelete, setPendingDelete, deleting, copiedId, saving, canSave, copyEndpoint } =
     useWebhookTriggers({ connected, daemonUrl, pendingId, draft });
 
   return (
@@ -315,10 +315,7 @@ export default function WebhookTriggersRuntimePanel({
         ) : (
           <div className="overflow-x-auto">
             <div className="grid min-w-[720px] grid-cols-[150px_120px_110px_minmax(120px,1fr)_minmax(120px,1fr)] gap-x-3 gap-y-2 text-[11px] text-text-3">
-              {audit
-                .slice(-8)
-                .reverse()
-                .map((row, index) => (
+              {recentDeliveries(audit).map((row, index) => (
                   <div
                     className="contents"
                     key={`${row.createdAt}-${row.triggerId}-${row.deliveryId ?? index}`}
@@ -351,21 +348,21 @@ export default function WebhookTriggersRuntimePanel({
           title="Delete webhook trigger?"
           description={`Delete "${pendingDelete ?? ""}"? Its delivery endpoint will stop accepting events.`}
           role="alertdialog"
-          dismissible={!(pendingId === `delete:${pendingDelete}`)}
+          dismissible={!deleting}
           onClose={() => setPendingDelete(null)}
           actions={[
             {
               id: "cancel",
               label: "Cancel",
               autoFocus: true,
-              disabled: pendingId === `delete:${pendingDelete}`,
+              disabled: deleting,
               onClick: () => setPendingDelete(null),
             },
             {
               id: "confirm",
               label: "Delete trigger",
               variant: "danger",
-              disabled: pendingId === `delete:${pendingDelete}`,
+              disabled: deleting,
               onClick: () => {
                 if (pendingDelete) onDelete(pendingDelete);
                 setPendingDelete(null);

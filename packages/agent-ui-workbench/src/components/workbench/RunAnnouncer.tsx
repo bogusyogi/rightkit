@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useRunAnnouncement } from "./useRunAnnouncement.js";
 
 interface RunAnnouncerProps {
   /** Whole transcript; only completed assistant turns are announced. */
@@ -7,7 +7,11 @@ interface RunAnnouncerProps {
   isWorking: boolean;
 }
 
-const MAX_SPOKEN_CHARS = 400;
+const LABELS = {
+  working: "Working…",
+  replied: "Assistant replied.",
+  truncated: "… response continues in the transcript",
+};
 
 /**
  * Speaks run progress to assistive tech.
@@ -21,34 +25,7 @@ const MAX_SPOKEN_CHARS = 400;
  * full text remains readable in the transcript itself.
  */
 export default function RunAnnouncer({ messages, isWorking }: RunAnnouncerProps) {
-  const [announcement, setAnnouncement] = useState("");
-  const lastSpokenRef = useRef<string | null>(null);
-  const wasWorkingRef = useRef(false);
-
-  useEffect(() => {
-    if (isWorking && !wasWorkingRef.current) {
-      setAnnouncement("Working…");
-    }
-    wasWorkingRef.current = isWorking;
-  }, [isWorking]);
-
-  useEffect(() => {
-    if (isWorking) return;
-    const lastAssistant = [...messages]
-      .reverse()
-      .find((m) => m.$kind === "assistant" && (m.content ?? "").trim().length > 0);
-    if (!lastAssistant) return;
-
-    const text = (lastAssistant.content ?? "").trim();
-    if (text === lastSpokenRef.current) return;
-    lastSpokenRef.current = text;
-
-    const spoken =
-      text.length > MAX_SPOKEN_CHARS
-        ? `${text.slice(0, MAX_SPOKEN_CHARS)}… response continues in the transcript`
-        : text;
-    setAnnouncement(`Assistant replied. ${spoken}`);
-  }, [messages, isWorking]);
+  const announcement = useRunAnnouncement(messages, isWorking, LABELS);
 
   return (
     <div aria-live="polite" aria-atomic="true" className="sr-only">

@@ -4,6 +4,7 @@
 
 - The skill list, governance, draft review and detail panels take more derivations from `@rightkit/agent-ui-settings`; `SkillEffectsText` is now `skillEffectsText` there.
 
+- `BotsPane`, `BrowserPane` and `TemplatePicker` use their shared hooks; `useBlindCompare` now lives in `@rightkit/agent-ui-workbench` and is re-exported here.
 - The skills panels and diagnostics readiness take their derivations from `@rightkit/agent-ui-settings`.
 
 - `hooks/useHarnessStatus` gains `attestationAge`.

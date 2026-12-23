@@ -1,4 +1,5 @@
 import { EmptyState } from "@rightkit/react-shell/react";
+import { canAddSpecTask, specOpPending } from "./derivations.js";
 import type { SpecTaskEditorProps } from "./types.js";
 
 export default function SpecTaskEditor({
@@ -9,7 +10,7 @@ export default function SpecTaskEditor({
   onTaskDraft,
   onAddTask,
 }: SpecTaskEditorProps) {
-  const taskPending = pending === `task:${specId}`;
+  const taskPending = specOpPending(pending, "task", specId);
   return (
     <div className="min-w-0">
       <div className="border-b border-line px-5 py-2 text-[11px] font-semibold uppercase text-text-3">
@@ -55,7 +56,7 @@ export default function SpecTaskEditor({
         </div>
         <button
           className="mt-2 inline-flex h-8 items-center rounded-md border border-line bg-raised px-3 text-[12px] font-semibold text-text disabled:cursor-not-allowed disabled:opacity-50"
-          disabled={taskPending || !taskDraft.description.trim()}
+          disabled={!canAddSpecTask(taskDraft, taskPending)}
           type="button"
           onClick={onAddTask}
         >

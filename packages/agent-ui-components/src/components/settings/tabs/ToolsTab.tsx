@@ -1,7 +1,7 @@
-import { useState } from "react";
 import { Checkbox, ConfirmDialog } from "@rightkit/react-shell/react";
 import Icon from "@rightkit/agent-ui-core/components/Icon";
 import type { ToolsetDraft } from "../types.js";
+import { toolsetDraftFromProfile, useToolsetDeletion } from "@rightkit/agent-ui-settings/components/settings/tools/toolsetDraft";
 import { OfflinePanel } from "@rightkit/agent-ui-settings/components/settings/tabs/shared";
 
 import type {
@@ -10,18 +10,6 @@ import type {
   ToolGatewayStatus,
   ToolsetProfile,
 } from "@rightkit/agent-ui-core/lib/types";
-
-function toolsetDraftFromProfile(toolset: ToolsetProfile): ToolsetDraft {
-  return {
-    id: toolset.id,
-    name: toolset.name,
-    description: toolset.description,
-    allowedTools: toolset.allowedTools.join(", "),
-    disallowedTools: toolset.disallowedTools.join(", "),
-    readOnly: toolset.readOnly,
-    defaultBehavioralSkills: toolset.defaultBehavioralSkills.join(", "),
-  };
-}
 
 function ToolsetList({
   title,
@@ -153,7 +141,10 @@ export default function ToolsTab({
   onSave: () => void;
   onDelete: (id: string) => void;
 }) {
-  const [pendingDelete, setPendingDelete] = useState<ToolsetProfile | null>(null);
+  const { pendingDelete, requestDelete, cancelDelete, confirmDelete } = useToolsetDeletion(
+    snapshot?.configured ?? [],
+    onDelete,
+  );
   return (
     <section className="flex flex-col gap-5 p-6">
       <div className="flex items-start gap-3">
@@ -181,10 +172,7 @@ export default function ToolsTab({
           empty="No workspace toolsets configured yet."
           pendingId={pendingId}
           onSelect={(toolset) => onDraft(toolsetDraftFromProfile(toolset))}
-          onDelete={(id) => {
-            const toolset = (snapshot?.configured ?? []).find((t) => t.id === id);
-            if (toolset) setPendingDelete(toolset);
-          }}
+          onDelete={requestDelete}
         />
         <ToolsetList
           title="Effective toolsets"
@@ -200,11 +188,8 @@ export default function ToolsTab({
           description={`Delete toolset "${pendingDelete?.name || pendingDelete?.id || ""}"? Sessions referencing it fall back to the default toolset.`}
           confirmLabel="Delete"
           danger
-          onCancel={() => setPendingDelete(null)}
-          onConfirm={() => {
-            if (pendingDelete) onDelete(pendingDelete.id);
-            setPendingDelete(null);
-          }}
+          onCancel={cancelDelete}
+          onConfirm={confirmDelete}
         />
       ) : null}
 

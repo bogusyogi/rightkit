@@ -11,6 +11,8 @@ import {
   recipeParamsDraftWithValue,
 } from "./runtimeUtils.js";
 
+import { recipeActionState, recipeToolset } from "./recipeRules.js";
+
 export default function RecipesRuntimePanel({
   recipes,
   selectedRecipeId,
@@ -41,6 +43,7 @@ export default function RecipesRuntimePanel({
 }: RecipesRuntimePanelProps) {
   const selectedRecipe = recipes.find((recipe) => recipe.id === selectedRecipeId) ?? null;
   const parameterValues = parseRecipeParamsDraft(recipeParamsDraft);
+  const { busy, rendering, running, scheduling } = recipeActionState(pendingId);
   return (
     <div className="relative flex-1 min-h-0 overflow-y-auto p-5 grid grid-cols-1 xl:grid-cols-[360px_minmax(0,1fr)] gap-4">
       <section className="rounded border border-line bg-panel overflow-hidden">
@@ -95,7 +98,7 @@ export default function RecipesRuntimePanel({
                 <button
                   type="button"
                   className="inline-flex items-center gap-2 h-8 px-3 rounded border border-line text-[12px] text-text-2 hover:text-text disabled:opacity-40"
-                  disabled={pendingId !== null}
+                  disabled={busy}
                   onClick={onInstallFile}
                 >
                   <Icon name="folder" size={13} />
@@ -104,7 +107,7 @@ export default function RecipesRuntimePanel({
                 <button
                   type="button"
                   className="inline-flex items-center gap-2 h-8 px-3 rounded border border-line text-[12px] text-text-2 hover:text-text disabled:opacity-40"
-                  disabled={pendingId !== null}
+                  disabled={busy}
                   onClick={onValidateDraft}
                 >
                   <Icon name="check" size={13} />
@@ -113,7 +116,7 @@ export default function RecipesRuntimePanel({
                 <button
                   type="button"
                   className="inline-flex items-center gap-2 h-8 px-3 rounded border border-line text-[12px] text-text-2 hover:text-text disabled:opacity-40"
-                  disabled={pendingId !== null}
+                  disabled={busy}
                   onClick={onInstallDraft}
                 >
                   <Icon name="download" size={13} />
@@ -132,7 +135,7 @@ export default function RecipesRuntimePanel({
               <button
                 type="button"
                 className="inline-flex items-center gap-2 h-8 px-3 rounded border border-line text-[12px] text-text-2 hover:text-text disabled:opacity-40"
-                disabled={pendingId !== null || !recipeUrlDraft.trim()}
+                disabled={busy || !recipeUrlDraft.trim()}
                 onClick={onInstallUrl}
               >
                 <Icon name="download" size={13} />
@@ -188,9 +191,7 @@ export default function RecipesRuntimePanel({
                   <div className="min-w-0">
                     <span className="block text-[11px] uppercase text-text-3">Toolset</span>
                     <code className="block truncate text-[12px] text-accent-2">
-                      {selectedRecipe.recipe.settings.toolset ||
-                        selectedRecipe.recipe.requiredToolsets[0] ||
-                        "default"}
+                      {recipeToolset(selectedRecipe, "default")}
                     </code>
                   </div>
                   <div className="min-w-0">
@@ -246,25 +247,25 @@ export default function RecipesRuntimePanel({
                 <button
                   type="button"
                   className="inline-flex items-center gap-2 h-8 px-3 rounded border border-line text-[12px] text-text-2 hover:text-text disabled:opacity-40"
-                  disabled={!selectedRecipeId || pendingId !== null}
+                  disabled={!selectedRecipeId || busy}
                   onClick={onRenderSelected}
                 >
                   <Icon name="activity" size={13} />
-                  {pendingId?.startsWith("render:") ? "Rendering" : "Render"}
+                  {rendering ? "Rendering" : "Render"}
                 </button>
                 <button
                   type="button"
                   className="inline-flex items-center gap-2 h-8 px-3 rounded border border-line text-[12px] text-text-2 hover:text-text disabled:opacity-40"
-                  disabled={!selectedRecipeId || pendingId !== null}
+                  disabled={!selectedRecipeId || busy}
                   onClick={onRunSelected}
                 >
                   <Icon name="play" size={13} />
-                  {pendingId?.startsWith("run:") ? "Running" : "Run"}
+                  {running ? "Running" : "Run"}
                 </button>
                 <button
                   type="button"
                   className="inline-flex items-center gap-2 h-8 px-3 rounded border border-line text-[12px] text-text-2 hover:text-text disabled:opacity-40"
-                  disabled={!selectedRecipeId || pendingId !== null}
+                  disabled={!selectedRecipeId || busy}
                   onClick={onOpenSchedule}
                 >
                   <Icon name="flag" size={13} />
@@ -354,7 +355,7 @@ export default function RecipesRuntimePanel({
         <RecipeScheduleDialog
           draft={scheduleDraft}
           recipe={selectedRecipe}
-          pending={pendingId?.startsWith("schedule:") ?? false}
+          pending={scheduling}
           onClose={() => onScheduleOpen(false)}
           onDraft={onScheduleDraft}
           onSubmit={onScheduleSelected}

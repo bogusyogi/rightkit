@@ -14,6 +14,7 @@ import {
   formatBytes,
   stripAgentBookkeeping,
 } from "@rightkit/agent-ui-core/lib/messageNotices";
+import { useCopyState } from "./useCopyState.js";
 
 export type DensityProp = TranscriptDensity | "compact" | "comfortable";
 
@@ -272,23 +273,13 @@ export function TranscriptBubbleInner({
   density?: DensityProp | null;
 }) {
   const [expanded, setExpanded] = useState(false);
-  const [copied, setCopied] = useState(false);
-  const [copyFailed, setCopyFailed] = useState(false);
+  const { copied, copyFailed, copy } = useCopyState();
   const d = resolveDensity(density);
   const dens = BUBBLE_DENSITY[d];
 
   function copyToClipboard() {
     const content = "content" in message ? (message.content as string) : "";
-    navigator.clipboard
-      .writeText(content ?? "")
-      .then(() => {
-        setCopied(true);
-        setTimeout(() => setCopied(false), 1500);
-      })
-      .catch(() => {
-        setCopyFailed(true);
-        setTimeout(() => setCopyFailed(false), 2000);
-      });
+    copy(content ?? "");
   }
 
   if (message.$kind === "system") return null;

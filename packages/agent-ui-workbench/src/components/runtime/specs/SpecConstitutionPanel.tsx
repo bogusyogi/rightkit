@@ -1,4 +1,5 @@
 import { Select } from "@rightkit/react-shell/react";
+import { canRecordConstitutionDecision, constitutionVerdictCounts } from "./derivations.js";
 import type { ConstitutionSource } from "@rightkit/agent-ui-core/lib/types";
 import type { SpecConstitutionPanelProps, SpecConstitutionVerdictProps } from "./types.js";
 
@@ -146,7 +147,7 @@ function SpecConstitutionDraftForm({
       />
       <button
         className="mt-2 inline-flex h-8 items-center rounded-md border border-line bg-raised px-3 text-[12px] font-semibold text-text disabled:cursor-not-allowed disabled:opacity-50"
-        disabled={pending || !draft.rule.trim()}
+        disabled={!canRecordConstitutionDecision(draft, pending)}
         type="button"
         onClick={onRecord}
       >
@@ -164,8 +165,7 @@ export default function SpecConstitutionPanel({
   onDraft,
   onRecord,
 }: SpecConstitutionPanelProps) {
-  const violations = decisions.filter((decision) => decision.verdict === "violation").length;
-  const overrides = decisions.filter((decision) => decision.verdict === "overridden").length;
+  const { violations, overrides } = constitutionVerdictCounts(decisions);
   return (
     <div className="mt-3 rounded-md border border-line bg-panel">
       <div className="flex items-center gap-3 border-b border-line px-3 py-2">
