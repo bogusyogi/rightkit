@@ -85,7 +85,7 @@ func checked(t testing.TB, s *rightctl.Session, box string, limit time.Duration)
 		Matched *bool `json:"matched"`
 	}
 	if err := json.Unmarshal(answer, &reply); err != nil || reply.Matched == nil {
-		t.Fatalf("the agreement: the answer to wait names no match: %s", answer)
+		t.Fatal("the agreement: the answer to wait names no match")
 	}
 	return *reply.Matched
 }
