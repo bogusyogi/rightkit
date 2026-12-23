@@ -253,6 +253,22 @@
       "types": "./dist/hooks/app/useCliAccountProfiles.d.ts",
       "import": "./dist/hooks/app/useCliAccountProfiles.js"
     },
+    "./hooks/composer/useComposerMenus": {
+      "types": "./dist/hooks/composer/useComposerMenus.d.ts",
+      "import": "./dist/hooks/composer/useComposerMenus.js"
+    },
+    "./hooks/composer/useComposerPicking": {
+      "types": "./dist/hooks/composer/useComposerPicking.d.ts",
+      "import": "./dist/hooks/composer/useComposerPicking.js"
+    },
+    "./hooks/composer/useComposerSelection": {
+      "types": "./dist/hooks/composer/useComposerSelection.d.ts",
+      "import": "./dist/hooks/composer/useComposerSelection.js"
+    },
+    "./hooks/composer/useComposerSubmit": {
+      "types": "./dist/hooks/composer/useComposerSubmit.d.ts",
+      "import": "./dist/hooks/composer/useComposerSubmit.js"
+    },
     "./hooks/composer/useElapsedSeconds": {
       "types": "./dist/hooks/composer/useElapsedSeconds.d.ts",
       "import": "./dist/hooks/composer/useElapsedSeconds.js"

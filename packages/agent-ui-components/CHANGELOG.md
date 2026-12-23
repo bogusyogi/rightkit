@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.1.3
+- New entry points `hooks/composer/useComposerSelection`, `useComposerMenus`, `useComposerPicking` and `useComposerSubmit`. `ComposerIsland` uses them and the shared attachment, template and elapsed-time code; only image files now join the byte attachments, every picked file still gets a reference.
 
 - The skill list, governance, draft review and detail panels take more derivations from `@rightkit/agent-ui-settings`; `SkillEffectsText` is now `skillEffectsText` there.
 
