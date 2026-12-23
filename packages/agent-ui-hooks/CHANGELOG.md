@@ -2,6 +2,7 @@
 
 ## 0.1.2
 - New entry point `hooks/useSessionBranching`.
+- New `hooks/useSessionRail`: running-process, agent-roster and delivery-push polling, done rows, elapsed time and engine host.
 - Hooks and helpers follow CodeRight's current desktop; adds `useClaudeSessionUsage`, `useDictation`, `usePersistentTerminal` and `useTranscriptSteps`.
 - `DiffView` shows one unified row list instead of Before and After columns.
 - `useWorkspaceStartupProjection` no longer listens for startup events; `view.output` is always empty.

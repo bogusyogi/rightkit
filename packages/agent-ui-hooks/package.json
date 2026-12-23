@@ -151,6 +151,10 @@
       "types": "./dist/hooks/useSessionBranching.d.ts",
       "import": "./dist/hooks/useSessionBranching.js"
     },
+    "./hooks/useSessionRail": {
+      "types": "./dist/hooks/useSessionRail.d.ts",
+      "import": "./dist/hooks/useSessionRail.js"
+    },
     "./package.json": "./package.json"
   },
   "files": [
