@@ -279,16 +279,7 @@ export function TranscriptBubbleInner({
 
   function copyToClipboard() {
     const content = "content" in message ? (message.content as string) : "";
-    navigator.clipboard
-      .writeText(content ?? "")
-      .then(() => {
-        setCopied(true);
-        setTimeout(() => setCopied(false), 1500);
-      })
-      .catch(() => {
-        setCopyFailed(true);
-        setTimeout(() => setCopyFailed(false), 2000);
-      });
+    copy(content ?? "");
   }
 
   if (message.$kind === "system") return null;

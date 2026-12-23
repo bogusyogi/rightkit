@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.1.2
+- The benchmark, team, plan, announcer and bubble components use their shared hooks.
 - Add `components/useBlindCompare` (moved from `@rightkit/agent-ui-components`); `ComparePanel` uses it.
 - Add `components/runtime/recipeRules`, schedule row state and delete confirmation, webhook delivery rows, spec coverage totals, submit rules and evidence state; the panels use them.
 - Add `components/workbench/calendarDay`: whole calendar days between two dates.
