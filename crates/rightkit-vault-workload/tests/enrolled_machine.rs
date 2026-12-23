@@ -786,7 +786,11 @@ mod machine {
         }
     }
 
-    fn interactive(dir: &StateDir, input: &mut impl BufRead, screen: &Screen) -> Result<(), String> {
+    fn interactive(
+        dir: &StateDir,
+        input: &mut impl BufRead,
+        screen: &Screen,
+    ) -> Result<(), String> {
         let mut output = screen.clone();
         enroll_interactive(
             dir,
