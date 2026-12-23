@@ -1,2 +1,2 @@
-{"version": 1, "scenario": "auth_failure", "recorded_at": "2026-08-10T16:52:54Z", "redacted": true, "provider": "openrouter", "model": "test-model"}
+{"version": 1, "scenario": "auth_failure", "source": "script", "redacted": true}
 {"error": {"kind": "auth", "message": "auth failed"}}
