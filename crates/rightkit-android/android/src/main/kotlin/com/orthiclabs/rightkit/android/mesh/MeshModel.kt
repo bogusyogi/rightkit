@@ -16,7 +16,23 @@ public data class MeshState(
     public val resumeFailure: String? = null,
     public val pairing: PairingStep? = null,
     public val refreshing: Boolean = false,
-)
+) {
+    /** The chats of computers of one kind; every chat when [platform] is null. */
+    public fun chatsOn(platform: PeerPlatform?): List<ChatSummary> =
+        chats.filter { platform == null || it.peer.platform == platform }
+
+    /** The listed chat whose [ChatSummary.key] is [key]. */
+    public fun chat(key: String?): ChatSummary? = key?.let { wanted -> chats.firstOrNull { it.key == wanted } }
+}
+
+/** The number a computer shows to confirm a pairing: eight digits. */
+public object PairingNumber {
+    private const val LENGTH = 8
+
+    public fun clean(input: String): String = input.filter(Char::isDigit).take(LENGTH)
+
+    public fun isComplete(number: String): Boolean = number.length == LENGTH
+}
 
 /** Peers, chats and pairing over a [MeshClient]. */
 public class MeshModel(public val client: MeshClient) : ViewModel() {
@@ -65,6 +81,11 @@ public class MeshModel(public val client: MeshClient) : ViewModel() {
                 mutable.update { it.copy(error = e.message, resumeFailure = client.resumeFailure) }
             }
         }
+    }
+
+    /** Pairs from an opened link when it starts with [prefix]; any other link is ignored. */
+    public fun openLink(uri: String?, prefix: String) {
+        if (uri != null && uri.startsWith(prefix)) pair(uri)
     }
 
     public fun completePairing(code: String) {
