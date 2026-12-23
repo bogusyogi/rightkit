@@ -345,6 +345,7 @@ export function renderPowerShellBootstrap({
   healthAssertions = null,
   preflightArgs = [],
   postSwapArgs = [],
+  windowsSwitchWaitSeconds = 0,
   priorExecutableMinVersion = null,
   allowLocalReleaseRoot = false,
 }) {
@@ -352,6 +353,7 @@ export function renderPowerShellBootstrap({
   if (!VERSION.test(bootstrapVersion)) throw new Error("invalid bootstrap version");
   if (typeof allowLocalReleaseRoot !== "boolean") throw new Error("allowLocalReleaseRoot must be boolean");
   if (!Array.isArray(postSwapArgs) || postSwapArgs.some((arg) => typeof arg !== "string")) throw new Error("postSwapArgs must be an array of strings");
+  if (!Number.isInteger(windowsSwitchWaitSeconds) || windowsSwitchWaitSeconds < 0 || windowsSwitchWaitSeconds > 86400) throw new Error("windowsSwitchWaitSeconds must be a whole number from 0 to 86400");
   if (priorExecutableMinVersion !== null && !VERSION.test(priorExecutableMinVersion)) throw new Error("priorExecutableMinVersion must be a semantic version");
   assertRelativeFile(executablePath, "executable path");
   if (!Array.isArray(acceptedManifestSigners) || !acceptedManifestSigners.length) throw new Error("accepted manifest signers are required");
@@ -392,6 +394,7 @@ export function renderPowerShellBootstrap({
     healthAssertions: assertions,
     preflightArgs,
     ...(postSwapArgs.length ? { postSwapArgs } : {}),
+    ...(windowsSwitchWaitSeconds ? { windowsSwitchWaitSeconds } : {}),
     ...(priorExecutableMinVersion ? { priorExecutableMinVersion } : {}),
     ...(allowLocalReleaseRoot ? { allowLocalReleaseRoot: true } : {}),
   };
@@ -547,6 +550,11 @@ function Invoke-BoundedExe($Path, [string[]]$Arguments, [int]$TimeoutSeconds) {
     "Remove-Retired $Previous",
     "$Switched = $false; $PriorDetached = $false",
     "try {",
+    // Windows deletes no program that runs: a build begun during the download made the install fail and roll back, twice (Gate on the Dell, 23 December 2026).
+    ...(windowsSwitchWaitSeconds ? [
+      "  $InUse = [IO.Path]::GetFullPath($Current) + [IO.Path]::DirectorySeparatorChar; $WaitEnds = (Get-Date).AddSeconds(" + windowsSwitchWaitSeconds + "); $Told = $false",
+      "  while ($Running = @(Get-Process | Where-Object { $_.Path -and $_.Path.StartsWith($InUse, [StringComparison]::OrdinalIgnoreCase) })) { if ((Get-Date) -gt $WaitEnds) { throw ('The installed program is still running (' + (($Running | ForEach-Object { $_.ProcessName + ' ' + $_.Id }) -join ', ') + '): nothing was changed') }; if (-not $Told) { Write-Output ('downloaded and verified; waiting for ' + (($Running | ForEach-Object { $_.ProcessName + ' ' + $_.Id }) -join ', ') + ' to end'); $Told = $true }; Start-Sleep -Milliseconds 500 }",
+    ] : []),
     "  if (Test-Path $Current) { Rename-Item -LiteralPath $Current -NewName (Split-Path -Leaf $Previous); $PriorDetached = $true }; Rename-Item -LiteralPath $Staging -NewName (Split-Path -Leaf $Current); $Switched = $true",
     "  $StableExe = Join-Path $Current " + psQuote(executablePath.replaceAll("/", "\\")),
     "  if ($PreflightArgs.Count) { Invoke-BoundedExe $StableExe $PreflightArgs 120 | Out-Null; if ($LASTEXITCODE -ne 0) { throw 'Activation preflight failed' } }",
@@ -617,6 +625,7 @@ export function validatePowerShellBootstrap(script, expected = {}) {
       healthAssertions: contract.healthAssertions,
       preflightArgs: contract.preflightArgs,
       postSwapArgs: contract.postSwapArgs ?? [],
+      windowsSwitchWaitSeconds: contract.windowsSwitchWaitSeconds ?? 0,
       priorExecutableMinVersion: contract.priorExecutableMinVersion ?? null,
       allowLocalReleaseRoot: contract.allowLocalReleaseRoot === true,
     });
