@@ -57,7 +57,7 @@
 - Requires `rightkit-llm` 0.9.0.
 - Requires `rightkit-memory-client` 0.3.0.
 - Requires `rightkit-scheduler` 0.4.0.
-- Fixed: in a subfolder of a repository or a linked worktree, a sub-agent's worktree is made without the pool where the sandbox allows it, and refused with the reason elsewhere. Sub-agents that run at the same time and did not ask for a worktree share the workspace there instead of failing.
+- Fixed: where git's data lies outside the workspace (a subfolder of a repository, a linked worktree), a sub-agent's `cleanup` worktree is refused with the reason before git starts. Sub-agents that run at the same time and did not ask for a worktree share the workspace there instead of failing, and the result's `sharedWorkspace` tells the parent why.
 
 ## 0.3.20
 

@@ -1300,28 +1300,14 @@ pub(crate) fn governed_workspace_worktree_pool(
     ))
 }
 
-/// Why a worktree made without the pool cannot be added at `path`, or `None`.
-fn subagent_worktree_refusal(parent_workspace: &str, path: &str) -> Option<String> {
+/// Why git, confined to the workspace alone, cannot make a worktree in it, or `None` when it can.
+pub(crate) fn confined_worktree_refusal(parent_workspace: &str) -> Option<String> {
+    let workspace = std::path::Path::new(parent_workspace);
     rightkit_agent_coding_tools::repository_root::worktree_add_refusal(
-        std::path::Path::new(parent_workspace),
-        std::path::Path::new(&crate::api_environments::managed_sandbox_root(
-            parent_workspace,
-        )),
-        std::path::Path::new(path),
+        workspace,
+        workspace,
+        &workspace.join(rightkit_agent_config::state_dir_name()),
     )
-}
-
-/// Whether a sub-agent of `parent_workspace` can get a worktree of its own at the default place.
-pub(crate) fn can_isolate_subagent(parent_workspace: &str) -> bool {
-    let place =
-        std::path::Path::new(parent_workspace).join(rightkit_agent_config::state_dir_name());
-    match subagent_worktree_refusal(parent_workspace, &place.to_string_lossy()) {
-        None => true,
-        Some(reason) => {
-            tracing::info!(%reason, "sub-agent shares its parent's workspace");
-            false
-        }
-    }
 }
 
 pub(crate) async fn prepare_subagent_workspace(
@@ -1350,20 +1336,25 @@ pub(crate) async fn prepare_subagent_workspace(
             .as_deref()
             .is_none_or(|branch| branch.trim().is_empty())
         && worktree.cleanup;
-    // The pool confines git to the workspace. Where the repository's data lies outside it, the
-    // worktree is made below without the pool, or refused with the reason if that cannot work either.
-    let pool_works = rightkit_agent_coding_tools::repository_root::worktree_add_refusal(
-        &parent,
-        &parent,
-        std::path::Path::new(&path),
-    )
-    .is_none();
-    if worktree.path.is_none() && !(interchangeable && pool_works) {
-        if let Some(reason) = subagent_worktree_refusal(parent_workspace, &path) {
-            return Err(format!("failed to create sub-agent worktree: {reason}"));
-        }
+    // The pool confines git to the workspace; the older path below confines it to the main
+    // repository. Where the repository's data lies outside that, git is not started.
+    let refusal = if interchangeable {
+        confined_worktree_refusal(parent_workspace)
+    } else if worktree.path.is_none() {
+        rightkit_agent_coding_tools::repository_root::worktree_add_refusal(
+            &parent,
+            std::path::Path::new(&crate::api_environments::managed_sandbox_root(
+                parent_workspace,
+            )),
+            std::path::Path::new(&path),
+        )
+    } else {
+        None
+    };
+    if let Some(reason) = refusal {
+        return Err(format!("failed to create sub-agent worktree: {reason}"));
     }
-    if interchangeable && pool_works {
+    if interchangeable {
         let process_adapter =
             crate::main_runtime::governed_child_process_launcher().map_err(|error| {
                 format!("sub-agent worktree process authority unavailable: {error}")
