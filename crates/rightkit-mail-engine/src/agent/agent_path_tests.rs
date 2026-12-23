@@ -217,6 +217,15 @@ fn a_forward_with_an_attachment_fetches_it_makes_a_draft_and_sends_nothing() {
             "GET /drafts/d1"
         ]
     );
+    // The fetched file is in the draft: its name, and "hello" as base64.
+    let body = &w.gmail.bodies()[1];
+    let raw = body["message"]["raw"].as_str().unwrap();
+    let mime = rightkit_crypto::base64url_decode(raw.trim_end_matches('=')).unwrap();
+    let mime = String::from_utf8(mime).unwrap();
+    assert!(
+        mime.contains("plan.txt") && mime.contains("aGVsbG8="),
+        "{mime}"
+    );
 }
 
 #[test]
