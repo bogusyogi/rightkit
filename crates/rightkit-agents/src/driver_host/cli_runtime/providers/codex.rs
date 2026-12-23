@@ -435,10 +435,13 @@ mod tests {
     #[test]
     fn normalize_provider_event_emits_gateway_ready_for_startup_status() {
         let adapter = CodexAdapter::new();
-        let event: serde_json::Value = serde_json::from_str(
-            r#"{"method":"mcpServer/startupStatus/updated","params":{"server":"host","status":"connected"}}"#,
-        )
-        .unwrap();
+        let event = serde_json::json!({
+            "method": "mcpServer/startupStatus/updated",
+            "params": {
+                "server": crate::driver_host::host_names::mcp_server_name(),
+                "status": "connected",
+            },
+        });
         let normalized = adapter
             .normalize_provider_event(event)
             .unwrap()

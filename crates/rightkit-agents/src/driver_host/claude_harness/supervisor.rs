@@ -483,13 +483,21 @@ mod tests {
     }
 
     #[test]
-    fn supervisor_spawn_failure_propagates_as_transport_error() {
+    fn supervisor_spawn_failure_reports_the_spawner_reason_and_leaves_nothing_running() {
         let spawner: HarnessSpawner =
             Box::new(|_launch| Err(std::io::Error::other("failed to start claude")));
         let supervisor = ClaudeHarnessSupervisor::new(spawner).unwrap();
-        let error = supervisor.start(&minimal_launch()).unwrap_err();
-        assert!(
-            matches!(error, HarnessError::Transport { ref code, .. } if code == "cli_process_spawn")
-        );
+        for error in [
+            supervisor.start(&minimal_launch()).unwrap_err(),
+            supervisor.restart(&minimal_launch()).unwrap_err(),
+        ] {
+            let HarnessError::InvalidState(reason) = &error else {
+                panic!("a failed boot is InvalidState with the supervisor's reason: {error:?}");
+            };
+            assert!(reason.contains("spawn_failed"), "{reason}");
+            assert!(reason.contains("failed to start claude"), "{reason}");
+        }
+        assert_eq!(supervisor.pid().unwrap(), None);
+        assert!(supervisor.io().is_err(), "no stdio after a failed boot");
     }
 }
