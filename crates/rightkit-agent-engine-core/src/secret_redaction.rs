@@ -26,7 +26,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use rightkit_agent_engine_protocol::secret_scan::{
-    rename_members, replace_argument_secrets, replace_secrets,
+    is_secret_value, rename_members, replace_argument_secrets, replace_secrets,
     SECRET_PLACEHOLDER_CLOSE as PLACEHOLDER_CLOSE, SECRET_PLACEHOLDER_OPEN as PLACEHOLDER_OPEN,
 };
 
@@ -170,13 +170,16 @@ impl SecretRedactor {
     /// is put back escaped, so the result is still JSON. A text that does not parse is restored as
     /// it is.
     pub fn restore_json(&self, text: &str) -> String {
-        fn walk(redactor: &SecretRedactor, value: &mut serde_json::Value) {
+        fn walk(redactor: &SecretRedactor, name: &str, value: &mut serde_json::Value) {
             match value {
                 serde_json::Value::String(text) => {
                     let restored = redactor.restore(text);
                     let number = text
                         .strip_prefix(PLACEHOLDER_OPEN)
                         .is_some_and(|rest| rest.starts_with(NUMBER))
+                        // Only such a name had a number masked; elsewhere the model wrote a text.
+                        .then(|| is_secret_value(name, &restored))
+                        .unwrap_or(false)
                         .then(|| serde_json::from_str::<serde_json::Number>(&restored).ok())
                         .flatten();
                     *value = match number {
@@ -185,10 +188,12 @@ impl SecretRedactor {
                     };
                 }
                 serde_json::Value::Array(items) => {
-                    items.iter_mut().for_each(|item| walk(redactor, item))
+                    items.iter_mut().for_each(|item| walk(redactor, name, item))
                 }
                 serde_json::Value::Object(members) => {
-                    members.values_mut().for_each(|item| walk(redactor, item));
+                    for (name, item) in members.iter_mut() {
+                        walk(redactor, name, item);
+                    }
                     rename_members(members, &mut |name| {
                         name.contains(PLACEHOLDER_OPEN)
                             .then(|| redactor.restore(name))
@@ -202,7 +207,7 @@ impl SecretRedactor {
         }
         match serde_json::from_str(text) {
             Ok(mut value) => {
-                walk(self, &mut value);
+                walk(self, "", &mut value);
                 value.to_string()
             }
             Err(_) => self.restore(text),
@@ -467,6 +472,15 @@ mod tests {
         let restored = redactor.restore_call(call("write_file", masked));
         let restored: Value = serde_json::from_str(&restored.arguments_json).expect("still JSON");
         assert_eq!(restored, arguments);
+
+        // The same number in a text the model writes stays a text.
+        let number = redactor.placeholder(NUMBER, "84729384");
+        let written = json!({ "content": number }).to_string();
+        let restored = redactor.restore_call(call("write_file", written));
+        assert_eq!(
+            restored.arguments_json,
+            json!({ "content": "84729384" }).to_string()
+        );
     }
 
     #[test]

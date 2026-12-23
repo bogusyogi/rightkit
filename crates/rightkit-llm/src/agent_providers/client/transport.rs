@@ -532,6 +532,7 @@ fn prepare_actual_chat_request(
         metadata.tool_catalog_generation,
         client.request_authority.as_ref(),
         continuation,
+        &client.rendered,
     )
 }
 

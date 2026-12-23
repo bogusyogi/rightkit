@@ -91,7 +91,17 @@ fn mask_turn(turn: &mut Value, rendered: &HashSet<String>) -> bool {
             Value::Array(blocks) if name == "content" => {
                 for block in blocks {
                     let signed = assistant && is_kind(block, &["thinking", "redacted_thinking"]);
-                    if !signed && !is_rendered(block, rendered) {
+                    if signed {
+                        continue;
+                    }
+                    if is_rendered(block, rendered) {
+                        // Only the text itself was masked before.
+                        for (name, value) in block.as_object_mut().into_iter().flatten() {
+                            if name != "text" {
+                                changed |= mask_value(name, value);
+                            }
+                        }
+                    } else {
                         changed |= mask_value("", block);
                     }
                 }
