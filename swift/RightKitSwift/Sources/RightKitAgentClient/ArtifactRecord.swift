@@ -46,7 +46,24 @@ public struct ArtifactRecord: Identifiable, Equatable, Codable, Sendable {
     }
 }
 
+/// How an artifact's content is previewed. Only `html` content runs, so it belongs in a sandbox.
+public enum ArtifactPreviewKind: Equatable, Sendable {
+    case markdown, diff, html, text
+
+    /// - Parameter kind: the engine's artifact kind; one it does not know shows as plain text.
+    public init(artifactKind kind: String) {
+        switch kind {
+        case "markdown", "plan": self = .markdown
+        case "diff": self = .diff
+        case "html-preview": self = .html
+        default: self = .text
+        }
+    }
+}
+
 extension ArtifactRecord {
+    public var previewKind: ArtifactPreviewKind { ArtifactPreviewKind(artifactKind: kind) }
+
     public static let transcriptToolNames: Set<String> = ["artifact_create", "artifact_update"]
 
     public static func fromToolResult(toolName: String, output: String) -> ArtifactRecord? {

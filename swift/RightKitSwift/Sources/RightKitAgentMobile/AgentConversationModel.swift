@@ -399,9 +399,11 @@ extension AgentConversationModel {
         await runtime.interrupt()
     }
 
+    /// Starts a goal from what the person typed; blank text is ignored.
     public func createGoal(_ text: String) async {
-        guard let runtime else { return }
-        await goal.create(text, on: runtime) { await checkpointNow() }
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, let runtime else { return }
+        await goal.create(trimmed, on: runtime) { await checkpointNow() }
     }
 
     public func auditGoal() async {

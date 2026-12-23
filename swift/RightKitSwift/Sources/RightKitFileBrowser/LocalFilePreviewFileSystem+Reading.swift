@@ -177,7 +177,7 @@ extension LocalFilePreviewFileSystem {
             }
             guard values?.isRegularFile == true,
                   let size = values?.fileSize,
-                  size <= 2_000_000,
+                  size <= FilePreviewLimits.fileBytes,
                   let data = try? Data(contentsOf: url, options: .mappedIfSafe),
                   let text = String(data: data, encoding: .utf8)
             else { continue }

@@ -6,6 +6,11 @@ public enum TerminalOutputSanitizer {
         return stream.feed(text)
     }
 
+    /// Output as shown on screen: without escape sequences, then cut to `limit` characters.
+    public static func display(_ text: String, limit: Int) -> String {
+        String(strip(text).prefix(limit))
+    }
+
     private enum State {
         case normal
         case escape

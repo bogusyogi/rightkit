@@ -168,3 +168,17 @@ public enum SkillInstallSource {
         )
     }
 }
+
+/// An install action for catalog skills and the name of the target it installs on.
+public struct SkillInstallOffer {
+    public let targetLabel: String
+    public let install: @MainActor (SkillCatalogEntry) async throws -> Void
+}
+
+extension SkillInstallSource {
+    /// Only a cloud target with a live client takes skills; a computer refuses an install from a phone.
+    public static func offer(on target: DaemonConfig?, client: (any DaemonClienting)?) -> SkillInstallOffer? {
+        guard let target, target.targetKind == .cloud, let client else { return nil }
+        return SkillInstallOffer(targetLabel: target.label) { entry in try await install(entry, on: client) }
+    }
+}

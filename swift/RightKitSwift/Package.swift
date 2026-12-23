@@ -142,7 +142,7 @@ let package = Package(
         .testTarget(name: "RightKitWatchBridgeTests", dependencies: ["RightKitWatchBridge"]),
         .target(name: "RightKitSpeech", dependencies: ["RightKitAudio", "RightKitArtifacts"], resources: [.copy("Resources/whisper_mel_128.bin")]),
         .testTarget(name: "RightKitSpeechTests", dependencies: ["RightKitSpeech", "RightKitAudio", "RightKitArtifacts"]),
-        .target(name: "RightKitIntents"),
+        .target(name: "RightKitIntents", dependencies: ["RightKitStore"]),
         .testTarget(name: "RightKitIntentsTests", dependencies: ["RightKitIntents"]),
         .target(name: "RightKitAppleCredentials"),
         // Extension lifecycle and bounded bridge for an ASCredentialProviderViewController host (rightkit#968). No test target: end-to-end on a device only.
@@ -274,12 +274,13 @@ let package = Package(
         .target(name: "RightKitGitHub", dependencies: ["RightKitCredentials", "RightKitOAuth"]),
         // On-device agent services over a host-supplied engine; the runtime client, session journal, deferred inbox, team fleet and git service.
         .target(name: "RightKitAgentMobile", dependencies: ["RightKitAgentClient", "RightKitAppleCredentials", "RightKitCloudProviders", "RightKitCredentials", "RightKitFS", "RightKitGitHub", "RightKitIntents", "RightKitLLM", "RightKitStore", "RightKitTranscriptContent"]),
+        .testTarget(name: "RightKitAgentMobileTests", dependencies: ["RightKitAgentMobile", "RightKitAgentClient"]),
         // Client halves of rightkit-daemon: cross-process wake and Darwin notify observer (rightkit#404), SSE parser
         // and Last-Event-ID replay stream (rightkit#1120). Foundation/Darwin only.
         .target(name: "CRightKitDarwinNotify"),
         .target(name: "RightKitDaemonClient", dependencies: ["CRightKitDarwinNotify"]),
-        .target(name: "RightKitAgentClient", dependencies: ["RightKitApprovals", "RightKitDaemonClient", "RightKitJobQueue", "RightKitStore"]),
-        .testTarget(name: "RightKitAgentClientTests", dependencies: ["RightKitAgentClient"]),
+        .target(name: "RightKitAgentClient", dependencies: ["RightKitApprovals", "RightKitDaemonClient", "RightKitJobQueue", "RightKitLiveActivity", "RightKitStore"]),
+        .testTarget(name: "RightKitAgentClientTests", dependencies: ["RightKitAgentClient", "RightKitLiveActivity", "RightKitStore"]),
         // Transcript export to Markdown and JSON, session package import, terminal escape stripping and message
         // link normalizing. Foundation; the export menu is iOS only.
         // File browser data: listing, search, read, contained write and revision caches under a workspace root.
