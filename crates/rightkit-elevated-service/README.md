@@ -17,17 +17,16 @@ These exact commands pass although the argument rules further down would refuse 
 | `chkdsk.exe` | a drive letter and colon (`C:`), then `/f` |
 | `net.exe` | `start` or `stop`, then a service name |
 
-A row applies only when the resolved program is that file in System32 and the working folder is System32. Switches and verbs match in either case. A service name is 1 to 256 ASCII letters, digits and `_ - . $`; one that is a launcher's name is still refused. No row allows `?`, a value attached to a switch or any other `/word`. Every other check (administrator-only program, pinning, approval, password) applies as for any command.
+A row applies only when the resolved program is that file in System32 and the working folder is System32. Switches and verbs match in either case. A service name is 1 to 256 ASCII letters, digits and `_ - . $`, starting with a letter, digit or `_`; one that is a launcher's name is still refused. No row allows `?`, a value attached to a switch or any other `/word`. Every other check (administrator-only program, pinning, approval, password) applies as for any command. These four System32 programs run no other way: with any other arguments, none, or from another working folder they are refused.
 
 ### Everything outside the table
 
 An argument passes only if it is one of these:
 
 - A word of letters, digits and `- _ . +`. If a file of that name is in the working folder, it is pinned.
-- A whole path to an existing file that only administrators can change, either `X:\...` or below the working folder.
-- `/name`, only if only administrators can create names at the root of the drive. A default Windows drive root lets ordinary users create folders, so there `/all` and the like are refused.
+- A whole path to an existing file that only administrators can change, either `X:\...` or below the working folder, written with backslashes.
 
-Everything else is refused: folders, paths attached to a switch, network paths, paths from a drive root, bare drives, wildcards, arguments over 260 characters, environment variables, addresses, registry paths, and anything with a colon, `=`, a space or another character outside the word set. Many ordinary administrator commands are refused by this.
+Everything else is refused: folders, paths attached to a switch, network paths, paths from a drive root (so every `/name` switch), paths written with `/`, bare drives, wildcards, arguments over 260 characters, environment variables, addresses, registry paths, and anything with a colon, `=`, a space or another character outside the word set. Many ordinary administrator commands are refused by this.
 
 ## Remaining risk
 

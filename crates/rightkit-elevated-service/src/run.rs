@@ -3,6 +3,7 @@ use std::fs::File;
 use std::io::Read;
 use std::os::windows::io::FromRawHandle;
 use std::path::Path;
+use std::sync::{Mutex, MutexGuard};
 use std::time::Duration;
 
 use windows::Win32::Foundation::{
@@ -62,6 +63,85 @@ impl Drop for Owned {
                 crate::service::log("warn", &format!("a handle did not close: {error}"));
             }
         }
+    }
+}
+
+/// What the service stop handler needs to know about the run in progress.
+struct Active {
+    stopping: bool,
+    /// The running program's job handle. It is listed only while its `Listed` lives, so the handle
+    /// is open whenever it is read under the lock.
+    job: Option<usize>,
+}
+
+static ACTIVE: Mutex<Active> = Mutex::new(Active {
+    stopping: false,
+    job: None,
+});
+
+/// Held only for a few statements, never across a wait, so `stop` cannot deadlock with a run.
+fn active() -> MutexGuard<'static, Active> {
+    ACTIVE.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+struct Listed;
+
+impl Drop for Listed {
+    fn drop(&mut self) {
+        active().job = None;
+    }
+}
+
+/// Lists the job for `stop`. `None` once the service is stopping: the program must not be resumed.
+/// Declare the result after `job`, so that it is dropped before the handle closes.
+fn list_job(job: &Owned) -> Option<Listed> {
+    let mut active = active();
+    if active.stopping {
+        return None;
+    }
+    active.job = Some(job.0.0 as usize);
+    Some(Listed)
+}
+
+/// The service is stopping: no program is resumed from now on, and the running one's job is ended.
+/// This does not wait; the run waits for its process and then lets go of the pinned files.
+pub fn stop() {
+    let mut active = active();
+    active.stopping = true;
+    if let Some(job) = active.job {
+        // SAFETY: a listed job handle is open, and it stays listed while this lock is held.
+        let ended = unsafe { TerminateJobObject(HANDLE(job as *mut c_void), 1) };
+        if let Err(error) = ended {
+            crate::service::log("warn", &format!("the job was not ended: {error}"));
+        }
+    }
+}
+
+/// Ends a program that was never resumed, and returns only once it has ended, because the caller
+/// then releases the pinned files. If it never ends, this never returns: the files stay held, later
+/// runs are refused as busy and the service does not finish stopping. That is preferred to
+/// releasing the files under a process that still exists.
+fn end_suspended(process: &Owned) {
+    let mut warned = false;
+    loop {
+        // SAFETY: `process.0` is the process handle `process` owns, open for both calls.
+        let (ended, waited) = unsafe {
+            (
+                TerminateProcess(process.0, 1),
+                WaitForSingleObject(process.0, 1_000),
+            )
+        };
+        if waited == WAIT_OBJECT_0 {
+            return;
+        }
+        if let Err(error) = ended
+            && !warned
+        {
+            crate::service::log("warn", &format!("the program was not stopped: {error}"));
+            warned = true;
+        }
+        // A wait that fails returns at once.
+        std::thread::sleep(Duration::from_millis(200));
     }
 }
 
@@ -381,14 +461,13 @@ pub fn execute(
         let process = Owned(info.hProcess);
         let thread = Owned(info.hThread);
         if AssignProcessToJobObject(job.0, process.0).is_err() {
-            if let Err(error) = TerminateProcess(process.0, 1) {
-                crate::service::log("warn", &format!("the program was not stopped: {error}"));
-            } else {
-                // The caller holds the program's file until the process has ended.
-                WaitForSingleObject(process.0, INFINITE);
-            }
+            end_suspended(&process);
             return Err(failed("could not put the program in its job"));
         }
+        let Some(_listed) = list_job(&job) else {
+            end_suspended(&process);
+            return Err(failed("the service is stopping; nothing ran"));
+        };
         ResumeThread(thread.0);
         drop(out_w);
         drop(err_w);

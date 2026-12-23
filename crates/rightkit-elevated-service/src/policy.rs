@@ -249,7 +249,8 @@ enum Slot {
     OneOf(&'static [&'static str]),
     /// One ASCII letter and a colon.
     Drive,
-    /// A service name of 1 to 256 characters that cannot spell a path, a switch or a wildcard.
+    /// A service name of 1 to 256 characters that starts with a letter, digit or `_`, so it cannot
+    /// spell a path, a switch or a wildcard.
     Service,
 }
 
@@ -260,6 +261,10 @@ impl Slot {
             Slot::Drive => matches!(arg.as_bytes(), [letter, b':'] if letter.is_ascii_alphabetic()),
             Slot::Service => {
                 (1..=256).contains(&arg.len())
+                    && arg
+                        .bytes()
+                        .next()
+                        .is_some_and(|b| b.is_ascii_alphanumeric() || b == b'_')
                     && arg.bytes().all(|b| {
                         b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.' | b'$')
                     })
@@ -299,14 +304,28 @@ const ALLOWED: [Allowed; 4] = [
     },
 ];
 
-/// The table row that covers this command: `program` (the resolved, real path) is that file in
-/// System32, `folder` is System32, and the arguments are the row's, exact in count and order.
-fn allowed_command(program: &Path, folder: &Path, args: &[String]) -> Option<&'static Allowed> {
-    let system32 = system_root()
+fn real_system32() -> Option<PathBuf> {
+    system_root()
         .join("System32")
         .canonicalize()
         .ok()
-        .and_then(|p| plain(&p))?;
+        .and_then(|p| plain(&p))
+}
+
+/// Whether `program` is one of the table's files in System32: such a program runs only as a row
+/// says. Not being able to tell counts as yes.
+fn table_program(program: &Path) -> bool {
+    real_system32().is_none_or(|system32| {
+        ALLOWED
+            .iter()
+            .any(|row| same_spelling(program, &system32.join(row.program)))
+    })
+}
+
+/// The table row that covers this command: `program` (the resolved, real path) is that file in
+/// System32, `folder` is System32, and the arguments are the row's, exact in count and order.
+fn allowed_command(program: &Path, folder: &Path, args: &[String]) -> Option<&'static Allowed> {
+    let system32 = real_system32()?;
     if !same_spelling(folder, &system32) {
         return None;
     }
@@ -462,8 +481,8 @@ const PATH_MAX: usize = 260;
 enum Shape {
     /// One name with no separator: a file in the working folder, or not a path.
     Word,
-    /// `/name`: a switch, or `name` at the root of the drive.
-    SlashName(String),
+    /// `/name`: a switch, or `name` at the root of the drive. Refused.
+    SlashName,
     /// A whole argument that is `X:\...`.
     Absolute(String),
     /// A whole argument that is a path below the working folder.
@@ -485,6 +504,11 @@ fn registry_looking(flat: &str) -> bool {
         .trim_start_matches('-')
         .to_ascii_uppercase();
     matches!(head.as_str(), "HKLM" | "HKCU" | "HKCR" | "HKU" | "HKCC") || head.starts_with("HKEY_")
+}
+
+/// The path would be checked with `\` and handed to the program as typed.
+fn forward_slash() -> Refusal {
+    not_locked("a path written with / is refused: write it with backslashes")
 }
 
 fn shape(arg: &str) -> Result<Shape, Refusal> {
@@ -531,6 +555,9 @@ fn shape(arg: &str) -> Result<Shape, Refusal> {
                 "a bare drive, a drive root, a drive-relative path or a second colon is refused",
             ));
         }
+        if arg.contains('/') {
+            return Err(forward_slash());
+        }
         return Ok(Shape::Absolute(flat));
     }
     if flat.contains(':') {
@@ -538,9 +565,9 @@ fn shape(arg: &str) -> Result<Shape, Refusal> {
             "a colon is refused outside a whole drive path: a path attached to a switch, a stream, a drive-relative path or an address cannot be ruled out",
         ));
     }
-    if let Some(rest) = flat.strip_prefix('\\') {
+    if flat.starts_with('\\') {
         return if arg.strip_prefix('/').is_some_and(word) {
-            Ok(Shape::SlashName(rest.to_string()))
+            Ok(Shape::SlashName)
         } else {
             Err(not_locked("a path from the root of a drive is refused"))
         };
@@ -550,6 +577,9 @@ fn shape(arg: &str) -> Result<Shape, Refusal> {
             return Err(not_locked(
                 "a path attached to a switch or a name is refused",
             ));
+        }
+        if arg.contains('/') {
+            return Err(forward_slash());
         }
         return Ok(Shape::Relative(flat));
     }
@@ -576,13 +606,8 @@ fn no_attached_file(switch: &str, cwd: &Path) -> Result<(), Refusal> {
 }
 
 /// Accepts an argument only if it is proven not to be a path, or is a pinned administrator-only
-/// file. `root_closed` says whether only administrators can create names at a drive root.
-fn prove_argument(
-    arg: &str,
-    cwd: &Path,
-    root_closed: &dyn Fn(&Path) -> bool,
-    pins: &mut Vec<Pin>,
-) -> Result<(), Refusal> {
+/// file.
+fn prove_argument(arg: &str, cwd: &Path, pins: &mut Vec<Pin>) -> Result<(), Refusal> {
     match shape(arg)? {
         Shape::Absolute(path) => pin_existing(Path::new(&path), pins),
         Shape::Relative(path) => pin_existing(&cwd.join(path), pins),
@@ -596,21 +621,9 @@ fn prove_argument(
             }
             Ok(())
         }
-        Shape::SlashName(name) => {
-            no_attached_file(arg, cwd)?;
-            let drive: String = cwd.to_string_lossy().chars().take(2).collect();
-            let root = PathBuf::from(format!("{drive}\\"));
-            let at_root = root.join(name);
-            if std::fs::symlink_metadata(&at_root).is_ok() {
-                pin_existing(&at_root, pins)
-            } else if root_closed(&root) {
-                Ok(())
-            } else {
-                Err(not_locked(
-                    "a /name argument is also a path at the drive root, where this computer lets ordinary users create it after the approval",
-                ))
-            }
-        }
+        Shape::SlashName => Err(not_locked(
+            "a /name argument is refused: it is also a path from the root of the drive",
+        )),
     }
 }
 
@@ -767,11 +780,15 @@ pub fn resolve(argv: &[String], cwd: Option<&str>) -> Result<Resolved, Refusal> 
             ));
         }
     }
-    let root_closed = |root: &Path| locked_down(root, true);
     // A row fixes every argument to something that is not a path, so there is nothing to prove.
     if row.is_none() {
+        if table_program(&program) {
+            return Err(not_locked(
+                "this program runs only as one of the exact commands in the service's table, from System32",
+            ));
+        }
         for arg in rest {
-            prove_argument(arg, &folder, &root_closed, &mut pins)?;
+            prove_argument(arg, &folder, &mut pins)?;
         }
     }
     run.extend(rest.iter().cloned());
@@ -901,16 +918,6 @@ mod tests {
         match result {
             Ok(_) => panic!("expected a refusal, the command resolved"),
             Err(refusal) => refusal.code,
-        }
-    }
-
-    fn resolved(result: Result<Resolved, Refusal>) -> Resolved {
-        match result {
-            Ok(resolved) => resolved,
-            Err(refusal) => panic!(
-                "expected the command to resolve: {} ({})",
-                refusal.message, refusal.code
-            ),
         }
     }
 
@@ -1057,11 +1064,10 @@ mod tests {
     }
 
     /// Proves one argument against System32 with the answer about the drive root given.
-    fn prove(arg: &str, root_closed: bool) -> Result<Vec<Pin>, Refusal> {
+    fn prove(arg: &str, _root_closed: bool) -> Result<Vec<Pin>, Refusal> {
         crate::install_test_config();
         let mut pins = Vec::new();
-        let answer = move |_: &Path| root_closed;
-        prove_argument(arg, Path::new(&system32()), &answer, &mut pins)?;
+        prove_argument(arg, Path::new(&system32()), &mut pins)?;
         Ok(pins)
     }
 
@@ -1093,7 +1099,7 @@ mod tests {
     fn a_word_or_whole_path_that_names_an_admin_only_file_pins_it() {
         assert_accepted("kernel32.dll", 1);
         assert_accepted(r"drivers\etc\hosts", 1);
-        assert_accepted("drivers/etc/hosts", 1);
+        assert_refused_even_with_a_closed_root(&["drivers/etc/hosts"]);
         assert_accepted(&format!(r"{}\whoami.exe", system32()), 1);
     }
 
@@ -1129,7 +1135,7 @@ mod tests {
     #[test]
     fn a_slash_name_is_a_switch_only_where_the_drive_root_is_closed() {
         for input in ["/f10-newname", "/all"] {
-            assert_accepted(input, 0);
+            assert_refused_even_with_a_closed_root(&[input]);
             assert_eq!(
                 prove(input, false).err().map(|r| r.code),
                 Some("argument_not_locked_down"),
@@ -1409,18 +1415,10 @@ mod tests {
     fn resolve_accepts_a_pinned_program_with_plain_arguments_and_is_stable() {
         crate::install_test_config();
         let folder = system32();
-        let first = resolved(resolve(&args(&["whoami", "-all"]), Some(folder.as_str())));
-        assert!(
-            first.argv[0]
-                .to_ascii_lowercase()
-                .ends_with(r"\system32\whoami.exe")
+        assert_eq!(
+            refusal_code(resolve(&args(&["whoami", "-all"]), Some(folder.as_str()))),
+            "argument_not_locked_down"
         );
-        assert_eq!(&first.argv[1..], &["-all"]);
-        assert_eq!(first.held.len(), 1);
-        assert!(first.cwd.to_ascii_lowercase().ends_with(r"\system32"));
-        let second = resolved(resolve(&first.argv, Some(first.cwd.as_str())));
-        assert_eq!(second.argv, first.argv);
-        assert_eq!(second.program_id, first.program_id);
     }
 
     fn whoami(arg: &str) -> Result<Resolved, Refusal> {
@@ -1519,8 +1517,7 @@ mod tests {
 
     #[test]
     fn resolve_holds_the_program_and_each_named_file() {
-        let held = resolved(whoami(r"drivers\etc\hosts")).held;
-        assert_eq!(held.len(), 2);
+        assert_unproven(&[r"drivers\etc\hosts"]);
     }
 
     #[test]

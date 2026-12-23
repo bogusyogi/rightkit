@@ -738,6 +738,16 @@ fn report(state: windows::Win32::System::Services::SERVICE_STATUS_CURRENT_STATE,
     }
 }
 
+/// Ends the running program's job, then exits only when the run is over. `run_checked` holds
+/// `RUN_LOCK` until `run::execute` has seen its process end and the pinned files are released, so
+/// taking the lock is that wait. Nothing is held while waiting for it.
+fn stop_and_exit() {
+    run::stop();
+    let _idle = RUN_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    report(SERVICE_STOPPED, 0);
+    std::process::exit(0);
+}
+
 unsafe extern "system" fn control(
     code: u32,
     _kind: u32,
@@ -746,8 +756,13 @@ unsafe extern "system" fn control(
 ) -> u32 {
     if code == SERVICE_CONTROL_STOP {
         report(SERVICE_STOP_PENDING, 0);
-        report(SERVICE_STOPPED, 0);
-        std::process::exit(0);
+        // The wait is on its own thread, so this handler returns to the service manager at once.
+        let spawned = std::thread::Builder::new()
+            .name("elevated-service-stop".into())
+            .spawn(stop_and_exit);
+        if spawned.is_err() {
+            stop_and_exit();
+        }
     }
     0
 }
