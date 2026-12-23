@@ -12,7 +12,8 @@
 //!
 //! One run at a time works on a post, also across processes (the app and its command line). The swap
 //! is [`rightkit_fs::publish_dir_retaining`], so a crash leaves both folders on disk, and the next
-//! run for the post settles them: by undoing when the undo had begun, else by keeping the new ones.
+//! run for the post settles them: the new images stay when `keep` had begun, else the earlier ones
+//! return.
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -27,8 +28,8 @@ use crate::extraction::remove_dir_all_retrying;
 
 /// In a saved folder: `<sha256> <name>` of each image a run saved there, one a line.
 const RECORD: &str = ".rightkit-images";
-/// In a published folder whose run failed: it goes, and the earlier folder returns.
-const UNDO: &str = ".rightkit-undo";
+/// In a published folder whose job is saved: it stays, and the earlier folder goes.
+const KEEP: &str = ".rightkit-keep";
 /// How long a run waits for another process that saves the same post.
 const LOCK_WAIT: Duration = Duration::from_secs(120);
 
@@ -95,6 +96,7 @@ impl SlideFolder {
             }
         }
         Ok(PublishedSlides {
+            replaced: !matches!(pending_retained(&self.dest), Ok(None)),
             dest: self.dest.clone(),
             decided: false,
             _lock: self.lock.take(),
@@ -124,6 +126,8 @@ impl Drop for SlideFolder {
 #[must_use = "dropping this puts the earlier images back"]
 pub struct PublishedSlides {
     dest: PathBuf,
+    /// Whether there was an earlier folder.
+    replaced: bool,
     decided: bool,
     _lock: Option<FileLock>,
 }
@@ -145,8 +149,15 @@ impl PublishedSlides {
     /// The job is saved: the new images stay and the earlier ones go, except what the user added.
     pub fn keep(mut self) {
         self.decided = true;
-        if let Err(error) = settle(&self.dest) {
-            warn_unsettled(&self.dest, &error);
+        // First, so that a cleanup that stops halfway is never followed by an undo.
+        let marker = self.dest.join(KEEP);
+        let settled = std::fs::write(&marker, b"")
+            .map_err(|source| io_error(&marker, source))
+            .and_then(|()| settle(&self.dest));
+        match settled {
+            Ok(()) => drop(std::fs::remove_file(&marker)),
+            // The marker stays: the next run for the post goes on from here.
+            Err(error) => warn_unsettled(&self.dest, &error),
         }
     }
 }
@@ -154,7 +165,12 @@ impl PublishedSlides {
 impl Drop for PublishedSlides {
     fn drop(&mut self) {
         if !self.decided {
-            if let Err(error) = undo(&self.dest) {
+            let undone = if self.replaced {
+                undo(&self.dest)
+            } else {
+                remove_images(&self.dest)
+            };
+            if let Err(error) = undone {
                 warn_unsettled(&self.dest, &error);
             }
         }
@@ -195,39 +211,32 @@ fn lock_post(dest: &Path) -> Result<FileLock, FsError> {
     )
 }
 
-/// Decides a swap that is still open. The new images were complete when they were put in place, so
-/// they stay, unless an undo had begun or the crash hit between the two renames.
+/// Decides a swap that is still open: the new images stay when their job was saved, else the earlier
+/// folder returns.
 fn settle(dest: &Path) -> Result<(), FsError> {
-    let present = std::fs::symlink_metadata(dest).is_ok();
-    if present && std::fs::symlink_metadata(dest.join(UNDO)).is_ok() {
+    if std::fs::symlink_metadata(dest.join(KEEP)).is_err() {
         return undo(dest);
     }
     let Some(open) = pending_retained(dest)? else {
         return Ok(());
     };
-    if !present {
-        return undo(dest);
-    }
-    if let Some(earlier) = open.previous() {
-        move_users_files(earlier, dest)?;
-    }
-    open.commit()
+    let Some(earlier) = open.previous().map(Path::to_path_buf) else {
+        return Ok(());
+    };
+    // What cannot be moved or removed, such as a locked file, must not block the post for good.
+    move_users_files(&earlier, dest)
+        .and_then(|()| open.commit())
+        .or_else(|_| set_aside(&earlier, dest))
 }
 
-/// Takes the new images away and puts the earlier folder back. What the user added meanwhile moves
-/// with it, or stays when there is no earlier folder.
+/// Puts the earlier folder back, if there is one, and takes the new images away. What the user added
+/// meanwhile moves with it.
 fn undo(dest: &Path) -> Result<(), FsError> {
-    if std::fs::symlink_metadata(dest).is_ok() {
-        // First, so that a run which finds this half done does not take the new images for saved. A
-        // full disk can refuse it; the renames below need no space.
-        let _ = std::fs::write(dest.join(UNDO), b"");
-        if let Some(open) = pending_retained(dest)? {
-            if let Some(earlier) = open.previous() {
-                move_users_files(dest, earlier)?;
-            }
-        } else {
-            return remove_images(dest);
-        }
+    let Some(open) = pending_retained(dest)? else {
+        return Ok(());
+    };
+    if let (true, Some(earlier)) = (std::fs::symlink_metadata(dest).is_ok(), open.previous()) {
+        move_users_files(dest, earlier).or_else(|_| set_aside(dest, dest))?;
     }
     retry_transient_fs(|| match pending_retained(dest)? {
         Some(open) => open.rollback(),
@@ -235,16 +244,22 @@ fn undo(dest: &Path) -> Result<(), FsError> {
     })
 }
 
-/// Removes this crate's files from a folder, the undo marker last, and the folder when it is empty.
+/// Gives a folder a free numbered name after `dest`: `ABC123 (1)`.
+fn set_aside(folder: &Path, dest: &Path) -> Result<(), FsError> {
+    let parent = dest.parent().unwrap_or_else(|| Path::new("."));
+    let name = dest.file_name().unwrap_or_default().to_string_lossy();
+    move_to_free_name(folder, parent, &numbered(&name)[1..])
+}
+
+/// Removes this crate's files from a folder, and the folder when it is empty.
 fn remove_images(dir: &Path) -> Result<(), FsError> {
     let record = Record::read(dir)?;
     for entry in entries(dir)? {
-        if entry.file_name() != UNDO && record.covers(&entry) {
+        if record.covers(&entry) {
             let path = entry.path();
             retry_transient(|| std::fs::remove_file(&path)).map_err(|e| io_error(&path, e))?;
         }
     }
-    let _ = std::fs::remove_file(dir.join(UNDO));
     // Refused when the user added something, which is the point.
     let _ = std::fs::remove_dir(dir);
     Ok(())
@@ -279,7 +294,7 @@ impl Record {
         // This module's own files and what a file manager makes by itself.
         matches!(
             &*name,
-            RECORD | UNDO | ".DS_Store" | "Thumbs.db" | "desktop.ini"
+            RECORD | KEEP | ".DS_Store" | "Thumbs.db" | "desktop.ini"
         ) || name.starts_with("._")
             || record_line(&entry.path()).is_ok_and(|line| self.0.contains(&line))
     }
@@ -327,15 +342,26 @@ fn move_new(from: &Path, to: &Path) -> Result<(), FsError> {
 /// Moves `from` into `dir` under its own name, or under a numbered one when that is taken.
 fn move_in(from: &Path, dir: &Path) -> Result<(), FsError> {
     let name = from.file_name().unwrap_or_default();
-    let mut result = move_new(from, &dir.join(name));
-    for numbered in rightkit_fs::numbered_candidates(&name.to_string_lossy(), 100)
-        .iter()
-        .skip(1)
-    {
+    match move_new(from, &dir.join(name)) {
+        Err(FsError::AlreadyExists(_)) => {
+            move_to_free_name(from, dir, &numbered(&name.to_string_lossy())[1..])
+        }
+        other => other,
+    }
+}
+
+/// The name itself, then `name (1)`, `name (2)` and so on.
+fn numbered(name: &str) -> Vec<String> {
+    rightkit_fs::numbered_candidates(name, 100)
+}
+
+fn move_to_free_name(from: &Path, dir: &Path, names: &[String]) -> Result<(), FsError> {
+    let mut result = Err(FsError::AlreadyExists(from.to_path_buf()));
+    for name in names {
+        result = move_new(from, &dir.join(name));
         if !matches!(result, Err(FsError::AlreadyExists(_))) {
             break;
         }
-        result = move_new(from, &dir.join(numbered));
     }
     result
 }
@@ -440,27 +466,33 @@ mod tests {
     }
 
     #[test]
-    fn a_crash_between_publish_and_keep_loses_nothing_of_the_users() {
-        // Killed after both renames: the new images are in place, the earlier folder beside them.
-        let (root, dest) = saved_post();
-        let fresh = root.path().join("fresh");
-        std::fs::create_dir(&fresh).unwrap();
-        write(&fresh, "slide_01.png", "fresh");
-        let _killed = publish_dir_retaining(&fresh, &dest).unwrap();
-        drop(SlideFolder::create(&dest).unwrap());
-        assert_eq!(names(root.path()), ["ABC123"]);
-        assert_eq!(
-            names(&dest),
-            [
-                "mine",
-                "notes.txt",
-                "slide_01 (1).png",
-                "slide_01.png",
-                "slide_02.png"
-            ]
-        );
-        assert_eq!(read(&dest, "slide_01.png"), "fresh");
-        assert_eq!(read(&dest, "slide_01 (1).png"), "earlier");
+    fn a_crash_after_the_swap_keeps_the_new_images_only_when_their_job_was_saved() {
+        for saved in [false, true] {
+            // Killed after both renames: the new images are in place, the earlier folder beside them.
+            let (root, dest) = saved_post();
+            let fresh = root.path().join("fresh");
+            std::fs::create_dir(&fresh).unwrap();
+            write(&fresh, "slide_01.png", "fresh");
+            write(
+                &fresh,
+                RECORD,
+                &record_line(&fresh.join("slide_01.png")).unwrap(),
+            );
+            let _killed = publish_dir_retaining(&fresh, &dest).unwrap();
+            if saved {
+                write(&dest, KEEP, "");
+            }
+            drop(SlideFolder::create(&dest).unwrap());
+            if !saved {
+                assert_as_before(root.path(), &dest);
+                continue;
+            }
+            assert_eq!(names(root.path()), ["ABC123"]);
+            assert_eq!(read(&dest, "slide_01.png"), "fresh");
+            assert_eq!(read(&dest, "slide_01 (1).png"), "earlier");
+            assert_eq!(read(&dest, "slide_02.png"), "earlier");
+            assert_eq!(read(&dest, "notes.txt"), "note");
+        }
 
         // Killed between the two renames: only the earlier folder exists.
         let (root, dest) = saved_post();
@@ -470,6 +502,27 @@ mod tests {
         std::fs::remove_dir_all(&dest).unwrap();
         drop(SlideFolder::create(&dest).unwrap());
         assert_as_before(root.path(), &dest);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_earlier_folder_that_cannot_be_removed_is_set_aside_and_blocks_nothing() {
+        use std::os::unix::fs::PermissionsExt;
+        let (root, dest) = saved_post();
+        let run = SlideFolder::create(&dest).unwrap();
+        write(run.path(), "slide_01.png", "fresh");
+        let published = run.publish().unwrap();
+        let earlier = pending_retained(&dest).unwrap().unwrap();
+        let earlier = earlier.previous().unwrap();
+        std::fs::set_permissions(earlier, PermissionsExt::from_mode(0o555)).unwrap();
+        published.keep();
+
+        let aside = root.path().join("ABC123 (1)");
+        std::fs::set_permissions(&aside, PermissionsExt::from_mode(0o755)).unwrap();
+        assert_eq!(names(root.path()), ["ABC123", "ABC123 (1)"]);
+        assert_eq!(read(&aside, "slide_01.png"), "earlier");
+        assert_eq!(read(&dest, "slide_01.png"), "fresh");
+        drop(SlideFolder::create(&dest).unwrap());
     }
 
     #[test]
@@ -488,9 +541,8 @@ mod tests {
         let run = SlideFolder::create(&dest).unwrap();
         write(run.path(), "slide_01.png", "cancelled");
         let mut published = run.publish().unwrap();
-        // As when the renames of the undo were refused: only the marker was written.
+        // As when the renames of the undo were refused.
         published.decided = true;
-        write(&dest, UNDO, "");
         write(&dest, "added.txt", "while it ran");
         drop(published);
 
