@@ -102,6 +102,8 @@ async fn run(state: Watchable<State>, mut rx: mpsc::Receiver<()>) {
             }
         }
         debug!(jumped, "network state changed");
-        state.set(new).ok();
+        if state.set(new).is_err() {
+            trace!("network state unchanged on set");
+        }
     }
 }
