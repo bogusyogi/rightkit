@@ -10692,10 +10692,13 @@ dependencies = [
  "jni 0.22.4",
  "rightkit-credentials",
  "rightkit-models",
+ "rightkit-vault-provider",
  "rustls-platform-verifier",
+ "serde_json",
  "thiserror 2.0.21",
  "uniffi",
  "url",
+ "zeroize",
 ]
 
 [[package]]
