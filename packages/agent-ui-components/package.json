@@ -160,6 +160,18 @@
       "types": "./dist/components/app/usageDerivations.d.ts",
       "import": "./dist/components/app/usageDerivations.js"
     },
+    "./components/run/runFacts": {
+      "types": "./dist/components/run/runFacts.d.ts",
+      "import": "./dist/components/run/runFacts.js"
+    },
+    "./components/run/useRunStrip": {
+      "types": "./dist/components/run/useRunStrip.d.ts",
+      "import": "./dist/components/run/useRunStrip.js"
+    },
+    "./components/run/useRunPanel": {
+      "types": "./dist/components/run/useRunPanel.d.ts",
+      "import": "./dist/components/run/useRunPanel.js"
+    },
     "./components/panels/useSearchPanel": {
       "types": "./dist/components/panels/useSearchPanel.d.ts",
       "import": "./dist/components/panels/useSearchPanel.js"
