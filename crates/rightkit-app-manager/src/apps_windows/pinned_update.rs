@@ -6,16 +6,16 @@
 //! version). The returned handle keeps the file unwritable; hold it until the installer has
 //! started. The host names the files, the publisher pin, the binding strings and the launch.
 
-use crate::apps::release_feed::{check_binding, BindingError};
+use crate::apps::release_feed::{BindingError, check_binding};
 use rightkit_http::client::{Client, Request};
 use std::ffi::c_void;
 use std::io::Write;
 use std::os::windows::fs::OpenOptionsExt;
 use std::path::Path;
-use windows::core::PCWSTR;
 use windows::Win32::Storage::FileSystem::{
     GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW,
 };
+use windows::core::PCWSTR;
 
 const FILE_SHARE_READ: u32 = 1;
 

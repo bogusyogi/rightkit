@@ -462,6 +462,51 @@ pub struct LineTail {
     pub truncated: bool,
 }
 
+/// A file's text, `None` when there is no file. With `tail` only its last `max_bytes` are read, from
+/// a line start; without, a longer file is an error.
+pub fn read_capped_text(
+    path: &std::path::Path,
+    max_bytes: u64,
+    tail: bool,
+) -> io::Result<Option<String>> {
+    let file = match File::open(path) {
+        Ok(file) => file,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error),
+    };
+    let bytes = if tail {
+        read_line_tail(file, max_bytes, LineCutoff::AfterNextNewline)?.bytes
+    } else {
+        let len = file.metadata()?.len();
+        if len > max_bytes {
+            return Err(io::Error::other("the file is over the size limit"));
+        }
+        let mut bytes = Vec::new();
+        io::Read::read_to_end(&mut io::Read::take(file, len), &mut bytes)?;
+        bytes
+    };
+    Ok(Some(String::from_utf8_lossy(&bytes).into_owned()))
+}
+
+/// The last `max_lines` lines of the file's last `max_bytes`, each cut to `max_chars`, and whether
+/// anything earlier was left out.
+pub fn read_last_lines(
+    file: File,
+    max_bytes: u64,
+    max_lines: usize,
+    max_chars: usize,
+) -> io::Result<(Vec<String>, bool)> {
+    let tail = read_line_tail(file, max_bytes, LineCutoff::AfterNextNewline)?;
+    let text = String::from_utf8_lossy(&tail.bytes);
+    let all: Vec<&str> = text.lines().collect();
+    let truncated = tail.truncated || all.len() > max_lines;
+    let lines = all[all.len().saturating_sub(max_lines)..]
+        .iter()
+        .map(|line| line.chars().take(max_chars).collect())
+        .collect();
+    Ok((lines, truncated))
+}
+
 /// Read from the caller's open log handle. Open errors and link policy stay with the caller.
 pub fn read_line_tail(file: File, max_bytes: u64, cutoff: LineCutoff) -> io::Result<LineTail> {
     let budget = match cutoff {

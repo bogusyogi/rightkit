@@ -164,7 +164,13 @@ impl OwnerThread {
 
     /// Links `message` to the task it opened and, the first time, records the task's links and
     /// the originating computer's claim on it.
-    pub fn bind(&self, epoch: u64, message: &Message, task_id: &str, device: &str) -> JobResult<()> {
+    pub fn bind(
+        &self,
+        epoch: u64,
+        message: &Message,
+        task_id: &str,
+        device: &str,
+    ) -> JobResult<()> {
         self.with(|conn| {
             link_message_task(
                 conn,

@@ -156,9 +156,7 @@ pub fn still_current<S: AssistStore>(
         .instructions
         .get(&instruction.id)
         .is_some_and(|stored| {
-            stored.revision == instruction.revision
-                && stored.is_active()
-                && covered(stored, tools)
+            stored.revision == instruction.revision && stored.is_active() && covered(stored, tools)
         }))
 }
 
@@ -362,7 +360,10 @@ mod tests {
         let params = json!({ "id": "r1", "revision": 1 });
         assert!(approve(&store, &files, &params, 10, "test", one).is_ok());
         assert_eq!(holdback(&store, &files, "r1", one), Ok(None));
-        assert_eq!(holdback(&store, &files, "r1", two), Ok(Some(Holdback::Stale)));
+        assert_eq!(
+            holdback(&store, &files, "r1", two),
+            Ok(Some(Holdback::Stale))
+        );
     }
 
     #[test]
@@ -377,7 +378,10 @@ mod tests {
         assert!(propose(&store, &rule, |_| true).is_ok());
         let params = json!({ "id": "r1", "revision": 1, "logOnly": true });
         assert!(approve(&store, &files, &params, 10, "test", one).is_ok());
-        assert_eq!(holdback(&store, &files, "r1", one), Ok(Some(Holdback::LogOnly)));
+        assert_eq!(
+            holdback(&store, &files, "r1", one),
+            Ok(Some(Holdback::LogOnly))
+        );
         assert!(remove(&store, &files, &json!({ "id": "r1" })).is_ok());
         assert!(!files.is_log_only("r1"));
     }

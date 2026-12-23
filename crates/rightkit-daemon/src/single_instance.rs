@@ -6,7 +6,9 @@ pub enum SingleInstance {
     /// This process is the copy. Keep the claim for as long as it runs.
     Owned(SpawnClaim),
     /// Another process holds it; `pid` is what its published record says, when there is one.
-    Held { pid: Option<u32> },
+    Held {
+        pid: Option<u32>,
+    },
     Failed(std::io::Error),
 }
 
@@ -36,6 +38,9 @@ mod tests {
             SingleInstance::Held { pid: None }
         ));
         drop(first);
-        assert!(matches!(claim_single(&suite, "svc"), SingleInstance::Owned(_)));
+        assert!(matches!(
+            claim_single(&suite, "svc"),
+            SingleInstance::Owned(_)
+        ));
     }
 }

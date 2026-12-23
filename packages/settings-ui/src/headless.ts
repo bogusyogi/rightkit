@@ -54,6 +54,8 @@ export { useFeedbackForm, feedbackErrorText } from "./feedback-form.js";
 export type { FeedbackForm, FeedbackStatus, UseFeedbackFormOptions } from "./feedback-form.js";
 export { useKeyPanelDisclosure } from "./key-panel.js";
 export type { KeyPanelDisclosure, UseKeyPanelDisclosureOptions } from "./key-panel.js";
+export { useDraftCommit } from "./draft-commit.js";
+export type { DraftCommit } from "./draft-commit.js";
 export { useLaunchAtLogin } from "./launch-at-login.js";
 export type { LaunchAtLogin, UseLaunchAtLoginOptions } from "./launch-at-login.js";
 export { mapLegacyValue, flagKeyChoiceValue, writeFlagKeyChoice, withSelection } from "./setting-choices.js";

@@ -232,11 +232,13 @@ impl MailQueue {
         };
         let peer = hex(&to[..4]);
         match &sent {
-            Ok(_) => (self.host.log)(LogLevel::Info, 
+            Ok(_) => (self.host.log)(
+                LogLevel::Info,
                 "device.mailbox.queued",
                 json!({ "peer": peer, "kind": kind }),
             ),
-            Err(error) => (self.host.log)(LogLevel::Warn, 
+            Err(error) => (self.host.log)(
+                LogLevel::Warn,
                 "device.mailbox.not_queued",
                 json!({ "peer": peer, "kind": kind, "reason": (self.host.error_code)(error) }),
             ),
@@ -266,7 +268,11 @@ impl MailQueue {
         let before = std::mem::replace(&mut *lock(&self.trouble), reason);
         match (reason, before) {
             (Some(reason), before) if before != Some(reason) => {
-                (self.host.log)(LogLevel::Warn, "device.mailbox.unreachable", json!({ "reason": reason }));
+                (self.host.log)(
+                    LogLevel::Warn,
+                    "device.mailbox.unreachable",
+                    json!({ "reason": reason }),
+                );
             }
             (None, Some(_)) => (self.host.log)(LogLevel::Info, "device.mailbox.reached", json!({})),
             _ => {}
@@ -312,11 +318,13 @@ impl MailQueue {
                 self.mesh.mesh().exchange_keys(&peer.endpoint),
             );
             match done {
-                Ok(keys) => (self.host.log)(LogLevel::Info, 
+                Ok(keys) => (self.host.log)(
+                    LogLevel::Info,
                     "device.mailbox.keys_exchanged",
                     json!({ "device": peer.device_id, "epoch": keys.epoch }),
                 ),
-                Err(error) => (self.host.log)(LogLevel::Info, 
+                Err(error) => (self.host.log)(
+                    LogLevel::Info,
                     "device.mailbox.keys_pending",
                     json!({ "device": peer.device_id, "reason": (self.host.error_code)(&error) }),
                 ),
@@ -358,7 +366,11 @@ impl MailQueue {
         }
         let report = pulled?;
         if report.dropped > 0 {
-            (self.host.log)(LogLevel::Warn, "device.mailbox.dropped", json!({ "items": report.dropped }));
+            (self.host.log)(
+                LogLevel::Warn,
+                "device.mailbox.dropped",
+                json!({ "items": report.dropped }),
+            );
         }
         if settled {
             self.wait(
@@ -391,7 +403,8 @@ impl MailQueue {
                 return false;
             }
         };
-        (self.host.log)(LogLevel::Info, 
+        (self.host.log)(
+            LogLevel::Info,
             "device.mailbox.collected",
             json!({ "device": from.device_id, "kind": kind, "verdict": answer }),
         );
@@ -412,7 +425,8 @@ impl MailQueue {
             });
         }
         if let Err(error) = self.save(&state) {
-            (self.host.log)(LogLevel::Error, 
+            (self.host.log)(
+                LogLevel::Error,
                 "device.mailbox.state_not_saved",
                 json!({ "reason": (self.host.error_code)(&error) }),
             );

@@ -1,0 +1,15 @@
+[package]
+name = "rightkit-agent-alerts"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.98.0"
+description = "Decides when AI provider usage meters cross a threshold, reset or run out."
+license = "MIT OR Apache-2.0"
+readme = "README.md"
+repository = "https://github.com/bogusyogi/rightkit"
+keywords = ["alerts", "usage", "limits"]
+include = ["src/**", "Cargo.toml", "README.md", "CHANGELOG.md", "LICENSE-MIT", "LICENSE-APACHE"]
+
+[package.metadata.rightkit]
+continuous = false
+continuous_reason = "Pure state machine stepped by the caller; spawns nothing and does no I/O."

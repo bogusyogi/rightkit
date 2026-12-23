@@ -1,5 +1,6 @@
 //! `OwnedCommand::inherit_handles_only` restricts inheritance to caller handles/fds plus stdio (Unix children inherit no other descriptor by default, `inherit_fds` adds some, `inherit_all_descriptors(true)` opts out); Windows requires `windows_spawn_config` for opaque Command settings.
 
+pub mod adopted_stop;
 mod bundled_app;
 mod bundled_helper;
 mod capture;

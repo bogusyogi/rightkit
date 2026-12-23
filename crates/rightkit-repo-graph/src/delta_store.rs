@@ -649,7 +649,13 @@ pub fn apply_file_deltas_on(
                 }
             }
         }
-        results.push(apply_file_delta_tx(tx, delta, options, true, &domain_edges)?);
+        results.push(apply_file_delta_tx(
+            tx,
+            delta,
+            options,
+            true,
+            &domain_edges,
+        )?);
     }
     if let Some(cancellation) = options.cancellation.as_ref() {
         if cancellation.is_cancelled() {

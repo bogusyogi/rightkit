@@ -20,6 +20,7 @@ pub mod folder_growth;
 pub mod folder_index;
 pub mod history;
 pub mod item_actions;
+pub mod live_refresh;
 pub mod managed_sources;
 pub mod model;
 pub mod platform;

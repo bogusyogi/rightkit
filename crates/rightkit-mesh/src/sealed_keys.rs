@@ -7,8 +7,8 @@ use std::sync::{Mutex, MutexGuard};
 use rightkit_fs::digest::{hex, unhex};
 use serde::{Deserialize, Serialize};
 
-use crate::seal::{KeyStore, PairKeys, open, seal};
 use crate::MeshError;
+use crate::seal::{KeyStore, PairKeys, open, seal};
 
 const NOBODY: [u8; 32] = [0; 32];
 
@@ -87,13 +87,7 @@ impl SealedKeyStore {
     }
 
     fn unseal(wrap: &PairKeys, record: &[u8; 16], sealed: &[u8]) -> Result<Held, MeshError> {
-        let (_, mut plain) = open(
-            std::slice::from_ref(wrap),
-            &NOBODY,
-            &NOBODY,
-            record,
-            sealed,
-        )?;
+        let (_, mut plain) = open(std::slice::from_ref(wrap), &NOBODY, &NOBODY, record, sealed)?;
         let rows = serde_json::from_slice::<Vec<KeyRow>>(&plain);
         plain.fill(0);
         let mut held = Held::new();

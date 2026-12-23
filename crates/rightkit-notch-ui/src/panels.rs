@@ -295,7 +295,12 @@ mod tests {
     fn plan_destroys_first_then_moves_and_creates_once() {
         let plan = plan_panels(
             &[spec("gone", 1), spec("kept", 1), spec("moved", 1)],
-            &[spec("kept", 1), spec("moved", 2), spec("new", 3), spec("new", 4)],
+            &[
+                spec("kept", 1),
+                spec("moved", 2),
+                spec("new", 3),
+                spec("new", 4),
+            ],
         );
         assert_eq!(
             plan,

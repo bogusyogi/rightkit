@@ -10105,6 +10105,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "rightkit-agent-alerts"
+version = "0.1.0"
+
+[[package]]
 name = "rightkit-agent-coding-tools"
 version = "0.3.0"
 dependencies = [
@@ -11935,10 +11939,12 @@ dependencies = [
  "rightkit-app-settings",
  "rightkit-child-process",
  "rightkit-ffmpeg",
+ "rightkit-file-watch",
  "rightkit-fs",
  "rightkit-fsindex",
  "rightkit-search",
  "rightkit-time",
+ "rightkit-wait",
  "serde",
  "serde_json",
  "sysinfo",
@@ -12048,7 +12054,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-engine-host"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "rightkit-child-process",
  "rightkit-daemon",

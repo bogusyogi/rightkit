@@ -38,11 +38,7 @@ pub struct Server {
 pub fn serve(server: Server) -> ExitCode {
     let name = server.name;
     std::panic::set_hook(Box::new(move |info| match info.location() {
-        Some(at) => eprintln!(
-            "{name}: internal error at {}:{}",
-            at.file(),
-            at.line()
-        ),
+        Some(at) => eprintln!("{name}: internal error at {}:{}", at.file(), at.line()),
         None => eprintln!("{name}: internal error"),
     }));
     let version = server.version;

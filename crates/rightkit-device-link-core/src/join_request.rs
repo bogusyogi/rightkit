@@ -163,11 +163,7 @@ pub enum GateRefusal {
 }
 
 /// Whether the owner check for request `id` may run now.
-pub fn gate(
-    requests: &[JoinRequest],
-    id: &str,
-    now: u64,
-) -> Result<Arc<ReqBinding>, GateRefusal> {
+pub fn gate(requests: &[JoinRequest], id: &str, now: u64) -> Result<Arc<ReqBinding>, GateRefusal> {
     let r = requests
         .iter()
         .find(|r| r.id == id)
@@ -214,7 +210,10 @@ mod tests {
         requests[0].pairing_id = Some("p".into());
         let (_, cancel) = add(&mut requests, id(2), "c", 1, 100).unwrap();
         assert_eq!(cancel, vec!["p".to_string()]);
-        assert_eq!(status(&mut requests, &id(1), 2), Status::Denied { locked: false });
+        assert_eq!(
+            status(&mut requests, &id(1), 2),
+            Status::Denied { locked: false }
+        );
         assert_eq!(add(&mut requests, id(2), "c", 2, 100), Err(AlreadyUsed));
         assert_eq!(pending(&requests, 2).map(|r| r.id.clone()), Some(id(2)));
     }
@@ -234,12 +233,21 @@ mod tests {
         let mut requests = Vec::new();
         add(&mut requests, id(1), "a", 0, 1_000_000).unwrap();
         assert_eq!(record_failure(&mut requests, &id(1), 0), Some((1, false)));
-        assert_eq!(gate(&requests, &id(1), 3_999).err(), Some(GateRefusal::RetryLater));
+        assert_eq!(
+            gate(&requests, &id(1), 3_999).err(),
+            Some(GateRefusal::RetryLater)
+        );
         assert!(gate(&requests, &id(1), 4_000).is_ok());
         for _ in 1..MAX_FAILS {
             record_failure(&mut requests, &id(1), 0);
         }
-        assert_eq!(gate(&requests, &id(1), 500_000).err(), Some(GateRefusal::Closed));
-        assert_eq!(status(&mut requests, &id(1), 1), Status::Denied { locked: true });
+        assert_eq!(
+            gate(&requests, &id(1), 500_000).err(),
+            Some(GateRefusal::Closed)
+        );
+        assert_eq!(
+            status(&mut requests, &id(1), 1),
+            Status::Denied { locked: true }
+        );
     }
 }

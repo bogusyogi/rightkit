@@ -2,9 +2,10 @@
 //! itself in its version resource.
 
 use std::ffi::c_void;
-use windows::Win32::Foundation::CloseHandle;
+use windows::Win32::Foundation::{CloseHandle, FILETIME};
 use windows::Win32::System::Threading::{
-    OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
+    GetExitCodeProcess, GetProcessTimes, OpenProcess, PROCESS_NAME_WIN32,
+    PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
 };
 use windows::core::PWSTR;
 
@@ -54,6 +55,54 @@ pub fn image_path(pid: u32) -> Option<String> {
     let _ = unsafe { CloseHandle(process) };
     queried.ok()?;
     Some(String::from_utf16_lossy(&buffer[..size as usize]))
+}
+
+/// Whether `pid` still runs and, when `started_ms` (Unix milliseconds) is given, started within `reuse_ms` of it, so a
+/// recycled id does not count. A process that cannot be opened counts as running unless the id names none.
+pub fn process_alive(
+    pid: u32,
+    started_ms: Option<u64>,
+    reuse_ms: u64,
+    on_close_error: impl FnOnce(&windows::core::Error),
+) -> bool {
+    const STILL_ACTIVE: u32 = 259;
+    const NO_SUCH_PROCESS: u32 = 0x8007_0057;
+    if pid == 0 {
+        return false;
+    }
+    // SAFETY: a query-only handle that is closed below.
+    let process = match unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) } {
+        Ok(process) => process,
+        Err(error) => return error.code().0 as u32 != NO_SUCH_PROCESS,
+    };
+    let mut code = 0u32;
+    // SAFETY: writes one u32 through a valid pointer; the handle has query rights.
+    let running =
+        unsafe { GetExitCodeProcess(process, &mut code) }.is_err() || code == STILL_ACTIVE;
+    let (mut created, mut exited, mut kernel, mut user) = (
+        FILETIME::default(),
+        FILETIME::default(),
+        FILETIME::default(),
+        FILETIME::default(),
+    );
+    // SAFETY: the four FILETIMEs outlive the call; the handle has query rights.
+    let started =
+        unsafe { GetProcessTimes(process, &mut created, &mut exited, &mut kernel, &mut user) }
+            .ok()
+            .and_then(|()| {
+                let ticks =
+                    (u64::from(created.dwHighDateTime) << 32) | u64::from(created.dwLowDateTime);
+                (ticks / 10_000).checked_sub(11_644_473_600_000)
+            });
+    // SAFETY: the handle came from OpenProcess above and is not used again.
+    if let Err(error) = unsafe { CloseHandle(process) } {
+        on_close_error(&error);
+    }
+    running
+        && match (started_ms, started) {
+            (Some(recorded), Some(actual)) => recorded.abs_diff(actual) < reuse_ms,
+            _ => true,
+        }
 }
 
 const VERSION_MAX: u32 = 256 * 1024;

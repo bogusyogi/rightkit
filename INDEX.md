@@ -8,17 +8,18 @@ Version columns: **Source** is the manifest version. **Published** is the latest
 
 Flags: `ok` means source, published and staged agree. `staged, not yet published` is in-flight work. `private` has no registry record by design. `MISMATCH` needs a release decision.
 
-Flagged mismatches: 4.
+Flagged mismatches: 1.
 
 The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `rustright`; its old `rightkit` alias is retired); it is not part of this inventory. `packages/build-control-policy` keeps the agent permission hooks.
 
-## Rust crates (272)
+## Rust crates (273)
 
 | Crate | Registry | Source | Published | Staged | Flag | Owns | What it is |
 |---|---|---|---|---|---|---|---|
-| `rightkit-a11y-win` | crates.io | 0.1.0 | none recorded |  | **MISMATCH public package has no release record** |  | UI Automation provider for self-painted Win32 windows: publish an element tree and answer WM_GETOBJECT. |
+| `rightkit-a11y-win` | crates.io | 0.1.0 | none recorded | 0.1.0 | staged, never published |  | UI Automation provider for self-painted Win32 windows: publish an element tree and answer WM_GETOBJECT. |
 | `rightkit-adapt` | crates.io | 0.2.1 | 0.2.1 | 0.2.1 | ok | adapt, governed-behavioral-learning | Governed behavioural learning from agent transcripts (Pulse's Membrane Adapt): taste preferences and insights, deterministic and model-free. |
 | `rightkit-adapt-taste` | crates.io | 0.1.3 | 0.1.3 | 0.1.3 | ok | adapt-taste, adaptive-learning | Deprecated name of rightkit-adapt (governed behavioural learning: taste and insights); re-exports it unchanged. |
+| `rightkit-agent-alerts` | crates.io | 0.1.0 | none recorded | 0.1.0 | staged, never published |  | Decides when AI provider usage meters cross a threshold, reset or run out. |
 | `rightkit-agent-coding-tools` | crates.io | 0.3.0 | 0.2.9 | 0.3.0 | staged, not yet published | agent-coding-tools | The coding agent's host tools (files, edit and patch, shell and PTY, git, browser, MCP, LSP, tasks, checkpoints, sandboxing) behind an async `Tool` trait and a `ToolRegistry`. |
 | `rightkit-agent-config` | crates.io | 0.2.0 | 0.1.6 | 0.2.0 | staged, not yet published | agent-config | Layered TOML configuration for an agent host: defaults, user, workspace, environment and session layers, state root, workspace trust, instructions and presets. |
 | `rightkit-agent-daemon` | crates.io | 0.3.0 | 0.2.0 | 0.3.0 | staged, not yet published | agent-daemon | Daemon primitives for an agent host: trusted-source authority gate, daemon settings, live-turn handle and the lifecycle authority behind every operator surface. |
@@ -59,7 +60,7 @@ The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `r
 | `rightkit-ai-keys` | crates.io | 0.1.1 | 0.1.1 | 0.1.1 | ok | ai-keys | Bring-your-own AI provider keys in the OS credential store: slot storage, save-time validation, live key check and read-state vocabulary. |
 | `rightkit-align` | private | 0.1.0 | none recorded |  | private | script-alignment | Product-neutral script-to-ASR word alignment: pronunciation normalisation, edit-distance alignment with lexical and timing confidence, ambiguity and mismatch rejection, and control-name coverage |
 | `rightkit-android` | crates.io | 0.3.9 | 0.3.8 | 0.3.9 | staged, not yet published | android-bridge | Android bridge for Right Suite apps: the UniFFI surface and JNI context capture (JavaVM, application Context, app-private paths), the Keystore bridge for rightkit-credentials, a debug logcat sink, and the Gradle library module that packages the native library and generated Kotlin bindings. |
-| `rightkit-app-cli` | crates.io | 0.1.0 | none recorded |  | **MISMATCH public package has no release record** |  | Terminal output shared by application command-line programs: escaped text and byte counts. |
+| `rightkit-app-cli` | crates.io | 0.1.0 | none recorded | 0.1.0 | staged, never published |  | Terminal output shared by application command-line programs: escaped text and byte counts. |
 | `rightkit-app-host` | crates.io | 0.1.3 | 0.1.3 | 0.1.3 | ok | app-host | Host services a desktop app gives RightKit companion crates (state folder, account home, published UI state and settings), installed once per process, with neutral defaults. |
 | `rightkit-app-icon` | crates.io | 0.1.2 | 0.1.1 | 0.1.2 | staged, not yet published | application-icon-extraction | Application icons as PNG bytes or data URLs, by executable path, process name or bundle: shell icon, App Paths, Start-menu shortcuts and packaged-app logos on Windows, NSWorkspace on macOS, with a bounded memory cache and a persistent PNG cache. |
 | `rightkit-app-lock` | crates.io | 0.1.3 | 0.1.3 | 0.1.3 | ok | app-lock | Application lock: lock state machine types, preference fail-closed rules, OS user verification (Windows Hello, Touch ID) and the shell-side unlock flow against an engine transport. |
@@ -138,7 +139,7 @@ The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `r
 | `rightkit-elevated-service` | crates.io | 0.1.0 | none recorded | 0.1.0 | staged, never published |  | Windows elevated runner service: runs one owner-approved, pinned command at a time under the owner's elevated token. |
 | `rightkit-email-alias` | crates.io | 0.1.0 | 0.1.0 | 0.1.0 | ok |  | Create and remove email aliases at SimpleLogin, Addy.io and Fastmail (masked email) through typed calls: one fixed host per provider, an owner approval for every change, checked inputs, strict replies and fixed-text errors. |
 | `rightkit-embed` | crates.io | 0.7.2 | 0.7.2 | 0.7.2 | ok | embeddings | Product-neutral local text embeddings and persistent cosine vector store. |
-| `rightkit-engine-host` | crates.io | 0.2.2 | 0.2.2 | 0.2.2 | ok | engine-host | Engine binary framework: one command registry served as a headless JSON CLI and as a stdio sidecar, shared wire types, contract and TypeScript export, and the caller side of the same CLI for engine-to-engine calls |
+| `rightkit-engine-host` | crates.io | 0.2.3 | 0.2.2 | 0.2.3 | staged, not yet published | engine-host | Engine binary framework: one command registry served as a headless JSON CLI and as a stdio sidecar, shared wire types, contract and TypeScript export, and the caller side of the same CLI for engine-to-engine calls |
 | `rightkit-env` | crates.io | 0.1.0 | none recorded | 0.1.0 | staged, never published |  | One owner of process environment reads: text, OS-string, non-empty and presence reads, and the full variable list. |
 | `rightkit-evidence` | crates.io | 0.1.1 | 0.1.1 | 0.1.1 | ok | evidence | Evidence and spec records: requirement specs, acceptance evidence and verification status for agent work |
 | `rightkit-evidence-application` | crates.io | 0.3.0 | 0.2.0 | 0.3.0 | staged, not yet published | evidence-application | In-process evidence application: composes audit, orchestration, policy and report crates behind host-supplied catalog, report and run sources |
@@ -230,7 +231,7 @@ The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `r
 | `rightkit-reframe` | crates.io | 0.2.1 | 0.2.1 | 0.2.1 | ok | video-reframe | Tracked 9:16 reframe for Right Suite video apps: ONNX face detection (YuNet; CoreML, DirectML or CPU), subject tracking, a smoothed crop path, and approval-gated crop plans. |
 | `rightkit-remote-compute` | crates.io | 0.2.2 | 0.2.2 | 0.2.2 | ok | remote-compute | Rented GPU workers: SSH and Vast.ai drivers, register/stage/run/teardown lifecycle, a host-replaceable worker store, and the time-billed spend bracket with duration, budget and idle enforcement |
 | `rightkit-remote-gateway` | crates.io | 0.1.12 | 0.1.11 | 0.1.12 | staged, not yet published | remote-agent-gateway | Remote tools for agents on this computer: files, documents, terminals, processes, screen, app launch, media, clipboard, chat read and start, saved logins and payments; folder confinement, per-chat unlock, local approvals, owner settings and the activity trail. |
-| `rightkit-remote-run` | crates.io | 0.1.0 | none recorded |  | **MISMATCH public package has no release record** |  | The pure parts of running a command for another computer or for the owner: argument and branch checks, text that shows as written, the bound digest and output paging. |
+| `rightkit-remote-run` | crates.io | 0.1.0 | none recorded | 0.1.0 | staged, never published |  | The pure parts of running a command for another computer or for the owner: argument and branch checks, text that shows as written, the bound digest and output paging. |
 | `rightkit-repo-graph` | crates.io | 0.5.0 | 0.4.4 | 0.5.0 | staged, not yet published | repo-graph | Repository code graph: tree-sitter extraction across 30+ languages, symbol/reference graph store, freshness tracking, watch and query. |
 | `rightkit-repo-graph-grammars` | crates.io | 0.1.1 | 0.1.1 | 0.1.1 | ok | repo-graph-grammars | Vendored tree-sitter grammars (ql, systemrdl, vue) for the repository graph, with no crates.io equivalent for tree-sitter-language 0.1. |
 | `rightkit-research` | crates.io | 0.1.2 | 0.1.2 | 0.1.2 | ok | research | Research pipeline: sources, claims and evidence with provenance |

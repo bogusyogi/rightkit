@@ -229,11 +229,9 @@ impl TripLadder {
             self.auto_off = true;
             self.paused_until = None;
         } else {
-            let minutes =
-                (base_minutes << (self.trips - 1).min(10)).min(TRIP_PAUSE_MAX_MINUTES);
+            let minutes = (base_minutes << (self.trips - 1).min(10)).min(TRIP_PAUSE_MAX_MINUTES);
             self.pause_minutes = minutes;
-            self.paused_until =
-                Some(now + i64::try_from(minutes * 60).unwrap_or(i64::MAX / 2));
+            self.paused_until = Some(now + i64::try_from(minutes * 60).unwrap_or(i64::MAX / 2));
         }
     }
 
@@ -252,9 +250,15 @@ mod trip_ladder_tests {
         let mut ladder = TripLadder::new();
         assert!(!ladder.is_tripped());
         ladder.trip("cpu", 3, 5, 1_000);
-        assert_eq!((ladder.pause_minutes, ladder.paused_until), (5, Some(1_300)));
+        assert_eq!(
+            (ladder.pause_minutes, ladder.paused_until),
+            (5, Some(1_300))
+        );
         ladder.trip("cpu", 3, 5, 2_000);
-        assert_eq!((ladder.pause_minutes, ladder.paused_until), (10, Some(2_600)));
+        assert_eq!(
+            (ladder.pause_minutes, ladder.paused_until),
+            (10, Some(2_600))
+        );
         ladder.trip("memory", 3, 5, 3_000);
         assert!(ladder.auto_off);
         assert_eq!(ladder.paused_until, None);

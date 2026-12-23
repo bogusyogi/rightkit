@@ -44,13 +44,13 @@ pub mod receipt;
 pub mod release_identity;
 pub mod runtime_receipt;
 pub mod scratchpad;
+pub mod sensor_compile_control;
+pub mod sensor_one_shot;
+pub mod sensor_supervisor;
 pub mod serve;
 pub mod service;
 pub mod source_resolution;
 pub mod store;
-pub mod sensor_compile_control;
-pub mod sensor_one_shot;
-pub mod sensor_supervisor;
 pub mod wake;
 pub use provenance::{
     capture_working_tree, observe, record_provenance, ProvenanceError, ProvenanceRowV1,

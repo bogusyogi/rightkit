@@ -2,6 +2,8 @@
 
 ## 0.1.12
 - `markdown` and `lifecycle_log` are public.
+- `push::compress::install_token_counter` lets a host name the token counter for Push budgets; the default stays the word count.
+- Agent memory source rows no longer hold a foreign key to `memories`; an older table is rebuilt in place with its rows.
 - Query-aware compression also keeps links, `path:line` citations and fenced blocks.
 
 

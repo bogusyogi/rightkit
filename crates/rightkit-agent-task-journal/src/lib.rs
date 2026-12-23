@@ -20,9 +20,9 @@
 //!   rows, the tool-pick rows and the migration back (`rollback_journal`).
 
 pub mod breaker;
-pub mod claude_cli;
 #[cfg(feature = "drive-sync")]
 mod carrier;
+pub mod claude_cli;
 mod host;
 mod journal;
 mod link;
@@ -31,6 +31,7 @@ pub mod owner_thread;
 mod record_store;
 mod records;
 mod relay;
+mod request;
 pub mod routes;
 mod schema;
 mod work_store;
@@ -49,8 +50,8 @@ pub use record_store::{JournalRecordStore, RecordSeal};
 pub use records::{
     ClaimGrant, ClaimRequest, ClaimStanding, EffectBegin, EffectBegun, EffectOutcome, OwnerHandoff,
 };
-pub use work_store::{WaitRecord, WorkJournal, WorkStore};
 pub use relay::run_relay;
+pub use request::{check_request, parse_request_params, request_result, RequestParams};
 pub use schema::{
     apply_remote, automation_stop, begin_task, changes_since, check_effect_retry, claim_key,
     confirm_claim, effects_for_task, get_claim, get_effect, get_record, get_reservation,
@@ -66,3 +67,4 @@ pub use schema::{
     COLLECTION_TASK, COLLECTION_THREAD, JOURNAL_SCHEMA_VERSION, MAX_RECORD_BODY_BYTES,
     MAX_RECORD_ID_BYTES, SYNC_COLLECTIONS,
 };
+pub use work_store::{WaitRecord, WorkJournal, WorkStore};

@@ -13,5 +13,6 @@ pub mod keys;
 pub mod screen;
 #[cfg(windows)]
 pub mod services;
+pub mod tasklist;
 #[cfg(windows)]
 pub mod window_layout;

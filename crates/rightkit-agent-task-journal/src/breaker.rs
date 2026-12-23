@@ -111,7 +111,10 @@ mod tests {
         assert_eq!(breaker.admit(&path, 1_000), Ok(Admission::Admitted));
         assert_eq!(breaker.admit(&path, 1_001), Ok(Admission::Admitted));
         assert_eq!(breaker.admit(&path, 1_002), Ok(Admission::Tripped));
-        assert_eq!(breaker.admit(&path, 1_000 + 2 * HOUR_MS), Ok(Admission::Tripped));
+        assert_eq!(
+            breaker.admit(&path, 1_000 + 2 * HOUR_MS),
+            Ok(Admission::Tripped)
+        );
         assert!(breaker.tripped(&path));
         assert_eq!(breaker.reset(&path), Ok(()));
         assert!(!breaker.tripped(&path));
@@ -122,8 +125,14 @@ mod tests {
         let path = state_file("hour");
         let breaker = RunBreaker::new(5, 2);
         assert_eq!(breaker.admit(&path, 0), Ok(Admission::Admitted));
-        assert_eq!(breaker.admit(&path, 2 * BURST_WINDOW_MS), Ok(Admission::Admitted));
-        assert_eq!(breaker.admit(&path, 4 * BURST_WINDOW_MS), Ok(Admission::Tripped));
+        assert_eq!(
+            breaker.admit(&path, 2 * BURST_WINDOW_MS),
+            Ok(Admission::Admitted)
+        );
+        assert_eq!(
+            breaker.admit(&path, 4 * BURST_WINDOW_MS),
+            Ok(Admission::Tripped)
+        );
     }
 
     #[test]

@@ -301,7 +301,12 @@ fn extras_loop(host: &'static Host) {
             None => Reading::Unavailable,
         };
         let net_failed = net_on && matches!(network, Reading::Unavailable);
-        log_transition(host, net_latch.observe(net_failed), "GetIfTable2", "network");
+        log_transition(
+            host,
+            net_latch.observe(net_failed),
+            "GetIfTable2",
+            "network",
+        );
         previous = current.map(|now| (taken, now));
 
         let gpu = match read_gpu(&mut gpu_query) {
@@ -310,7 +315,8 @@ fn extras_loop(host: &'static Host) {
             Err(_) => Reading::Unavailable,
         };
         gpu_before = gpu.clone();
-        log_transition(host, 
+        log_transition(
+            host,
             gpu_latch.observe(matches!(gpu, Reading::Unavailable)),
             "PdhGetFormattedCounterArrayW",
             "gpu",
@@ -350,7 +356,8 @@ fn extras_loop(host: &'static Host) {
             fans = Reading::Unavailable;
             gpu_milliwatts = None;
         }
-        log_transition(host, 
+        log_transition(
+            host,
             temp_latch.observe(helper_failed),
             "gpu-temperature",
             "gpu_temperature",
@@ -386,9 +393,7 @@ static SEEN: Mutex<Option<Instant>> = Mutex::new(None);
 /// Somebody is looking at the readings now: sample at the fast pace for a while.
 pub fn watched() {
     let first_look = {
-        let mut seen = SEEN
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
+        let mut seen = SEEN.lock().unwrap_or_else(PoisonError::into_inner);
         let first_look = !seen.is_some_and(|at| at.elapsed() < LOOK_LASTS);
         *seen = Some(Instant::now());
         first_look
@@ -402,8 +407,7 @@ pub fn watched() {
 }
 
 fn looked_at() -> bool {
-    SEEN
-        .lock()
+    SEEN.lock()
         .unwrap_or_else(PoisonError::into_inner)
         .is_some_and(|at| at.elapsed() < LOOK_LASTS)
 }

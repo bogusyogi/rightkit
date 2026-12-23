@@ -86,9 +86,13 @@ mod tests {
         wrong.write_all(b"nope\n").unwrap();
         let mut right = TcpStream::connect(addr).unwrap();
         right.write_all(b"good\nx").unwrap();
-        let mut taken =
-            accept_with_token(&listener, "good", Duration::from_secs(5), std::thread::sleep)
-                .unwrap();
+        let mut taken = accept_with_token(
+            &listener,
+            "good",
+            Duration::from_secs(5),
+            std::thread::sleep,
+        )
+        .unwrap();
         let mut next = [0u8; 1];
         taken.read_exact(&mut next).unwrap();
         assert_eq!(&next, b"x");

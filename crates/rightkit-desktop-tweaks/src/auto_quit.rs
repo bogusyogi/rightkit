@@ -317,8 +317,15 @@ mod tests {
 
     #[test]
     fn normalize_keeps_plain_unprotected_executables_once() {
-        let ids = [" Notes.EXE ", "notes.exe", "explorer.exe", "owner.exe", "a\\b.exe", "tool"]
-            .map(String::from);
+        let ids = [
+            " Notes.EXE ",
+            "notes.exe",
+            "explorer.exe",
+            "owner.exe",
+            "a\\b.exe",
+            "tool",
+        ]
+        .map(String::from);
         assert_eq!(normalize(&policy(), &ids), vec!["notes.exe".to_string()]);
     }
 

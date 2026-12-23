@@ -27,8 +27,7 @@ pub fn answers_handshake(suite_root: &Path) -> bool {
 
 /// Starts `launch` when nothing answers and the plan for `role` is to host.
 pub fn ensure_host(suite_root: &Path, role: HostRole, launch: &HostLaunch) -> Stance {
-    if answers_handshake(suite_root)
-        || !matches!(plan_host(suite_root, role), HostPlan::HostMyself)
+    if answers_handshake(suite_root) || !matches!(plan_host(suite_root, role), HostPlan::HostMyself)
     {
         return Stance::Yielded;
     }

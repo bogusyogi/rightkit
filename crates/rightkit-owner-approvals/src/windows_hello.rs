@@ -1,14 +1,14 @@
 //! The Windows Hello side of an owner approval: confirm a change with the person, and sign the
 //! [`crate::approval_sig`] message with this computer's enrolled Hello key.
 
-use crate::approval_sig::{key_id_of, message, HELLO_DEVICE};
-use serde_json::{json, Value};
+use crate::approval_sig::{HELLO_DEVICE, key_id_of, message};
+use serde_json::{Value, json};
 use std::time::{SystemTime, UNIX_EPOCH};
-use windows::core::HSTRING;
 use windows::Security::Credentials::{KeyCredentialManager, KeyCredentialStatus};
 use windows::Security::Cryptography::Core::CryptographicPublicKeyBlobType;
 use windows::Security::Cryptography::CryptographicBuffer;
 use windows::Storage::Streams::IBuffer;
+use windows::core::HSTRING;
 
 const LIFETIME: u64 = 100;
 
@@ -68,9 +68,7 @@ pin:{pin}"
 }
 
 pub fn confirm(host: &HelloHost, change: &str) -> Result<(), &'static str> {
-    use windows::Security::Credentials::UI::{
-        UserConsentVerificationResult, UserConsentVerifier,
-    };
+    use windows::Security::Credentials::UI::{UserConsentVerificationResult, UserConsentVerifier};
     match UserConsentVerifier::RequestVerificationAsync(&HSTRING::from(change))
         .and_then(|asked| asked.join())
     {
@@ -163,9 +161,7 @@ fn sign(
         .iter()
         .any(|k| k["keyId"] == key_id.as_str() && k["device"] == HELLO_DEVICE)
     {
-        return Err(
-            "The enrolled owner-check key is not this computer's Hello key".to_string(),
-        );
+        return Err("The enrolled owner-check key is not this computer's Hello key".to_string());
     }
     let nonce = match nonce {
         Some(given) => given.to_ascii_lowercase(),

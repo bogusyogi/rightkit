@@ -139,9 +139,7 @@ fn sample(tool: &Path, known: &mut BTreeMap<String, Drive>) {
     }
 }
 
-fn merge_engine(
-    policy: &Policy,
-    known: &mut BTreeMap<String, Drive>, quiet: &mut Option<Quiet>) {
+fn merge_engine(policy: &Policy, known: &mut BTreeMap<String, Drive>, quiet: &mut Option<Quiet>) {
     let Some(dir) = (policy.dir)() else {
         return;
     };
@@ -335,7 +333,10 @@ mod tests {
             last: Some(reading),
             reachable: true,
         };
-        save(&policy, &BTreeMap::from([("disk".to_string(), drive.clone())]));
+        save(
+            &policy,
+            &BTreeMap::from([("disk".to_string(), drive.clone())]),
+        );
         let loaded = load(&policy);
         std::fs::remove_dir_all(dir().unwrap()).unwrap();
         assert_eq!(

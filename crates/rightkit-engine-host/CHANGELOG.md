@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.3
+
+- Additive: `params` (`Failure`, `Reply`, `req`, `opt`, `coded`, `out`, `plain`), param reading and reply shaping for a method table. Not compiled here.
+
 ## 0.2.2
 
 - Additive. `events::EventBroadcaster::stream(cx, emit, stop, after, topics)` is the body of an `events.subscribe` method on a `rightkit-daemon` host: the event log as `event` frames with a resume cursor, and a `dropped` frame when events may be lost. The engine names and registers the method. `close` now ends streams too (bogusyogi/rightkit#2008).

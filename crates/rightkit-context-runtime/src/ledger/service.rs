@@ -366,8 +366,7 @@ impl LedgerService {
         };
         let db = self.read_db();
         let observed = budget.clone();
-        db
-            .lock()
+        db.lock()
             .progress_handler(1000, Some(move || observed.interrupted()))
             .map_err(|error| format!("ledger work budget handler: {error}"))?;
         let _reset = ResetProgress(db);

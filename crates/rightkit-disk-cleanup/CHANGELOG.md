@@ -2,6 +2,9 @@
 
 ## 0.2.7
 
+- `folder_index`: `remove_row`, `nearest_indexed`, `first_below`, `same_device` and `child_differences`, from Prana. Not compiled.
+- `folder_growth::BackgroundSaves`, from Prana. Not compiled.
+- New module `live_refresh`, from Prana: follows a scanned folder's change reports for a host that owns the index. Adds `rightkit-file-watch` and `rightkit-wait`. Not compiled.
 - `folder_index::{Row, Folder, folder_view}` and `volumes::df_figures`, from Prana. Not compiled.
 - `item_actions::choose_folder`: the system folder chooser with the host's prompt, from Prana. `rightkit-child-process` is now a dependency on every platform. Not compiled.
 - A scan at the default limit of 100,000 entries can be saved: the snapshot cap is 128 MiB, not 64. History reads the newest snapshots first, so a spent read budget leaves out the oldest instead of the latest, and `prune` also removes snapshots too old to fit that budget (Prana issue #291). Not compiled.

@@ -112,7 +112,10 @@ mod tests {
         ledger.upsert(row("b", 5, 3));
         ledger.upsert(row("a", 2, 1));
         ledger.upsert(row("b", 1, 1));
-        assert_eq!((ledger.revision, ledger.key_epoch, ledger.rows.len()), (5, 3, 2));
+        assert_eq!(
+            (ledger.revision, ledger.key_epoch, ledger.rows.len()),
+            (5, 3, 2)
+        );
         assert_eq!(ledger.rows[0].record.target_device_id, "b");
     }
 
