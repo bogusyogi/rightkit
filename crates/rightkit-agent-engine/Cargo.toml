@@ -27,3 +27,6 @@ rightkit-agent-engine-core = { version = "0.3.0", path = "../rightkit-agent-engi
 rightkit-agent-engine-protocol = { version = "0.5.0", path = "../rightkit-agent-engine-protocol" }
 # The SQLite session journal, transcripts, tasks and goals.
 rightkit-agent-engine-storage = { version = "0.4.0", path = "../rightkit-agent-engine-storage" }
+
+[dev-dependencies]
+serde_json = "1"

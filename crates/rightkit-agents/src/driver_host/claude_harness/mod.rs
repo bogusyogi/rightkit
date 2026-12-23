@@ -154,3 +154,27 @@ impl From<DriverHostError> for HarnessError {
         }
     }
 }
+
+#[cfg(test)]
+pub(crate) mod test_support;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn harness_errors_render_actionable_messages() {
+        let trust = HarnessError::Trust("workspace root must be absolute".to_string());
+        assert!(trust.to_string().contains("trust boundary"));
+        let transport = HarnessError::Transport {
+            code: "cli_process_spawn".to_string(),
+            message: "failed to start claude".to_string(),
+        };
+        assert!(transport.to_string().contains("cli_process_spawn"));
+        let parse = HarnessError::from(DriverHostError::UnknownRequiredEvent {
+            driver: crate::driver_host::contracts::DriverKind::Claude,
+            method: "system:future_subtype".to_string(),
+        });
+        assert!(parse.to_string().contains("system:future_subtype"));
+    }
+}

@@ -347,4 +347,9 @@ mod tests {
         // epoch day (days+4) rem 7.
         assert_eq!(t.weekday, 4);
     }
+
+    #[test]
+    fn local_epoch_minute_in_utc_is_the_utc_minute() {
+        assert_eq!(local_epoch_minute("UTC", 500_000).unwrap(), 500_000);
+    }
 }
