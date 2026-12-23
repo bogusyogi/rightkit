@@ -35,11 +35,66 @@ private func labels() -> TranscriptPolishRun.Labels {
         legacyService: "legacy",
         credentials: .init(
             read: { ["one": "k1", "two": ""][$0] }, write: { _, _ in }, removeEverywhere: { _ in },
-            hasCompletedMigration: { true }, migrateLegacyItem: { _, _ in }, markMigrationComplete: {}))
+            hasCompletedMigration: { true }, migrateLegacyItem: { _, _ in true }, markMigrationComplete: {}))
     #expect(store.selectedProvider(fallback: Provider.local) == .local)
     store.saveSelectedProvider(Provider.two)
     #expect(store.selectedProvider(fallback: Provider.local) == .two)
     #expect(store.credentials(for: Provider.self) { "\($0.rawValue)=\($1)" } == ["one=k1"])
+}
+
+@MainActor
+@Test func anUnreadableKeyIsNotAMissingOne() {
+    struct Locked: Error {}
+    let store = BYOKPolishKeyStore(
+        providerIDs: ["one", "two", "three"],
+        selectedProviderKey: "selected", lastOutcomeKey: "outcome", defaultProvider: "local",
+        legacyService: "legacy",
+        credentials: .init(
+            read: { provider in
+                if provider == "one" { throw Locked() }
+                return provider == "two" ? "k2" : nil
+            },
+            write: { _, _ in }, removeEverywhere: { _ in },
+            hasCompletedMigration: { true }, migrateLegacyItem: { _, _ in true }, markMigrationComplete: {}))
+    #expect(store.keyState(for: "one") == .unreadable)
+    #expect(store.keyState(for: "two") == .saved)
+    #expect(store.keyState(for: "three") == .missing)
+    #expect(store.key(for: "one") == nil)
+    #expect(store.savedProviders() == ["two"])
+}
+
+@MainActor
+@Test func aFailedKeyMoveIsTriedAgainAndADeletedKeyStaysDeleted() {
+    let suite = "polish-migration-\(UUID().uuidString)"
+    let defaults = UserDefaults(suiteName: suite)!
+    defer { defaults.removePersistentDomain(forName: suite) }
+    var complete = false
+    var failing: Set<String> = ["one", "two"]
+    var tried: [String] = []
+    let store = BYOKPolishKeyStore(
+        providerIDs: ["one", "two", "three"], defaults: defaults,
+        selectedProviderKey: "selected", lastOutcomeKey: "outcome", defaultProvider: "local",
+        legacyService: "legacy",
+        credentials: .init(
+            read: { _ in nil }, write: { _, _ in }, removeEverywhere: { _ in },
+            hasCompletedMigration: { complete },
+            migrateLegacyItem: { _, provider in
+                tried.append(provider)
+                return !failing.contains(provider)
+            },
+            markMigrationComplete: { complete = true }))
+    store.migrateLegacyKeysIfNeeded()
+    #expect(tried == ["one", "two", "three"])
+    #expect(!complete)
+    store.deleteKey(for: "one")
+    failing = []
+    tried = []
+    store.migrateLegacyKeysIfNeeded()
+    #expect(tried == ["two"])
+    #expect(complete)
+    tried = []
+    store.migrateLegacyKeysIfNeeded()
+    #expect(tried.isEmpty)
 }
 
 @Test func consentIsAskedOnlyForAnUnapprovedCloudProvider() {

@@ -176,6 +176,33 @@ class DictationControllerTest {
     }
 
     @Test
+    fun leavingWhileTheModelLoadsKeepsTheMicrophoneClosedAndTheNextTapRecords() {
+        val c = controller(worker = { queued.add(it) })
+        c.start()
+        c.onStop()
+        c.onResume()
+        queued.removeFirst().run()
+        assertFalse(capture.running)
+        assertFalse(c.state.recording)
+        assertEquals(DictationStatus.Idle, c.state.status)
+        c.start()
+        queued.removeFirst().run()
+        assertTrue(c.state.recording)
+    }
+
+    @Test
+    fun aTapAfterComingBackWhileTheModelStillLoadsRecordsOnce() {
+        val c = controller(worker = { queued.add(it) })
+        c.start()
+        c.onStop()
+        c.start()
+        assertEquals(1, queued.size)
+        queued.removeFirst().run()
+        assertTrue(c.state.recording)
+        assertEquals(listOf("load", "start"), engine.calls)
+    }
+
+    @Test
     fun closingBeforeTheModelIsReadyNeverOpensTheMicrophone() {
         val c = controller(worker = { queued.add(it) })
         c.start()
