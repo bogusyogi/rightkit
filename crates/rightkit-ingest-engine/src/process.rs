@@ -331,6 +331,8 @@ pub fn engine_main(host: IngestHostConfig, speech_role: HostRole) {
         eprintln!("{error}");
         std::process::exit(2);
     }
+    // The app's engine works in the user's folders. A test program isolated itself before this call.
+    rightkit_ingest_protocol::use_real_user_folders();
     crate::speech::set_host_role(speech_role);
     rightkit_onnx::clear_inherited_runtime_for_release();
     let cli_args: Vec<String> = std::env::args().collect();

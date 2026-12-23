@@ -142,6 +142,9 @@ pub fn disable_env_name() -> String {
 /// The env var lets a developer running the daemon locally opt out of keychain access.
 #[cfg(feature = "agent_providers-os-keyring")]
 pub fn keychain_disabled() -> bool {
+    if cfg!(test) {
+        return true;
+    }
     if super::host::host_options().ignore_keychain_disable_env {
         return false;
     }

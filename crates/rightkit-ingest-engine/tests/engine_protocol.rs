@@ -1,6 +1,6 @@
 //! Starts the engine process and speaks its stdio protocol: hello, the init request, Health, jobs
-//! whose events stream back, then shutdown and bye. The engine is `examples/engine_host.rs`, a
-//! real `engine_main` under a neutral host identity. The jobs name real things that cannot be
+//! whose events stream back, then shutdown and bye. The engine is this same program, a real
+//! `engine_main` under a neutral host identity. The jobs name real things that cannot be
 //! transcribed, so they fail fast without network or models.
 
 use std::io::{BufRead, BufReader, Write};
@@ -9,35 +9,54 @@ use std::process::{Child, Stdio};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
+use rightkit_ingest_engine::engine_main;
+use rightkit_ingest_protocol::host::{CloudNames, IngestHostConfig, LicenceNames};
 use rightkit_ingest_protocol::{
     parse_event, AuthStateSnapshot, EngineEvent, EnginePaths, EngineRequest, Frame, InitPayload,
     JobInfo, Kind, LicenseTier, Settings, Stage, WireError, ENGINE_CONTRACT_VERSION,
 };
+use rightkit_speech_client::HostRole;
 
 const STEP_TIMEOUT: Duration = Duration::from_secs(30);
 const JOB_TIMEOUT: Duration = Duration::from_secs(60);
 
-/// The `hello` frame's engine name: the host config of `examples/engine_host.rs`.
+/// The `hello` frame's engine name.
 const ENGINE_NAME: &str = "rightkit-test-engine";
-/// The product name in the engine's messages: the host config of `examples/engine_host.rs`.
+/// The product name in the engine's messages.
 const PRODUCT: &str = "Test Host";
 
-/// The engine example, which `cargo test` builds beside this test's binary in `target/<profile>/examples`.
-fn engine_binary() -> PathBuf {
-    let exe = std::env::current_exe().expect("test binary path");
-    let profile = exe
-        .parent()
-        .and_then(Path::parent)
-        .expect("the target profile folder");
-    let binary = profile
-        .join("examples")
-        .join(format!("engine_host{}", std::env::consts::EXE_SUFFIX));
-    assert!(
-        binary.is_file(),
-        "no engine example at {}; cargo test builds it",
-        binary.display()
-    );
-    binary
+const HOST: IngestHostConfig = IngestHostConfig {
+    product: PRODUCT,
+    data_folder: "rightkit-test-host",
+    engine_name: ENGINE_NAME,
+    engine_version: env!("CARGO_PKG_VERSION"),
+    app_version: env!("CARGO_PKG_VERSION"),
+    app_binary: "rightkit-test-host",
+    browser_marker: ".rightkit-test-browser",
+    user_agent: "RightkitTestHost/0.1",
+    tls_client_env: "RIGHTKIT_TEST_TLS_CLIENT",
+    licence: LicenceNames {
+        app_key: "rightkit-test-host",
+        host: "licence.test.invalid",
+        credential_service: "rightkit-test-host",
+        device_account: "device-id",
+        entitlements_arg: "--rightkit-test-entitlements",
+    },
+    cloud: CloudNames {
+        container: "iCloud.test.invalid.rightkit",
+        zone: "RightkitTestSync",
+        subscription: "rightkit.test.sync.v1",
+        settings_file: "sync-settings.json",
+        requests_extras_key: "rightkit.test.requests",
+        default_device_name: "Rightkit Test Device",
+    },
+};
+
+/// The argument of the run that names no folder.
+const NO_FOLDER: &str = "--no-folder";
+
+fn this_program() -> PathBuf {
+    std::env::current_exe().expect("this program's path")
 }
 
 /// This crate's own README: a real file with no sound in it.
@@ -54,7 +73,7 @@ impl Engine {
     fn spawn(root: &Path) -> Self {
         let data = root.join("data");
         std::fs::create_dir_all(&data).expect("data dir");
-        let mut child = rightkit_child_process::command_std(engine_binary())
+        let mut child = rightkit_child_process::command_std(this_program())
             // Isolation by injection: `--data-dir` pins the data root before the log and crash
             // folders open; the Init request carries the same root. No environment switch exists.
             .arg("--data-dir")
@@ -63,7 +82,7 @@ impl Engine {
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .spawn()
-            .expect("spawn the engine example");
+            .expect("spawn the engine");
         let stdout = child.stdout.take().expect("engine stdout");
         let (tx, frames) = mpsc::channel();
         std::thread::spawn(move || {
@@ -284,7 +303,6 @@ impl Engine {
     }
 }
 
-#[test]
 fn engine_speaks_init_job_events_and_shutdown() {
     let dir = tempfile::tempdir().expect("tempdir");
     let root = dir.path();
@@ -311,7 +329,6 @@ fn engine_speaks_init_job_events_and_shutdown() {
 }
 
 /// What the window's Retry does: the same link as a new job, then the old row removed.
-#[test]
 fn a_failed_job_retried_runs_once_and_leaves_one_row() {
     let dir = tempfile::tempdir().expect("tempdir");
     let mut events = Vec::new();
@@ -341,7 +358,6 @@ fn a_failed_job_retried_runs_once_and_leaves_one_row() {
     engine.close(6, &mut events);
 }
 
-#[test]
 fn an_address_on_this_computer_and_a_free_saved_transcription_are_refused() {
     let dir = tempfile::tempdir().expect("tempdir");
     let mut events = Vec::new();
@@ -369,7 +385,6 @@ fn an_address_on_this_computer_and_a_free_saved_transcription_are_refused() {
     engine.close(4, &mut events);
 }
 
-#[test]
 fn request_before_init_is_refused_with_not_initialized() {
     let dir = tempfile::tempdir().expect("tempdir");
     let mut engine = Engine::spawn(dir.path());
@@ -387,7 +402,6 @@ fn request_before_init_is_refused_with_not_initialized() {
     assert_eq!(error.code, "not_initialized");
 }
 
-#[test]
 fn an_undecodable_request_is_answered_not_dropped() {
     let dir = tempfile::tempdir().expect("tempdir");
     let mut engine = Engine::spawn(dir.path());
@@ -399,7 +413,6 @@ fn an_undecodable_request_is_answered_not_dropped() {
     assert_eq!(error.code, "bad_request");
 }
 
-#[test]
 fn init_with_relative_app_data_dir_is_refused() {
     let dir = tempfile::tempdir().expect("tempdir");
     let root = dir.path();
@@ -421,6 +434,82 @@ fn init_with_relative_app_data_dir_is_refused() {
     loop {
         if matches!(engine.next(STEP_TIMEOUT), Frame::Bye { .. }) {
             break;
+        }
+    }
+}
+
+/// The program again, now asking for the data folder without having said whose folders it uses: it is
+/// stopped before it learns where the user's are.
+fn a_process_that_chose_no_folder_is_stopped() {
+    let output = rightkit_child_process::command_std(this_program())
+        .arg(NO_FOLDER)
+        .output()
+        .expect("run this program");
+    assert!(!output.status.success(), "it went on");
+    assert!(output.stdout.is_empty(), "it learned a folder");
+    let said = String::from_utf8_lossy(&output.stderr);
+    assert!(said.contains("no user folders were chosen"), "{said}");
+}
+
+/// The checks, or with `--data-dir <folder>` first the engine they start: this program is both, so no
+/// check looks for another program's file.
+fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    match args.first().map(String::as_str) {
+        Some("--data-dir") => {
+            let root = args.get(1).expect("--data-dir needs a folder");
+            rightkit_ingest_protocol::isolate_user_folders(Path::new(root));
+            engine_main(HOST, HostRole::Neutral);
+        }
+        Some(NO_FOLDER) => {
+            rightkit_ingest_protocol::host::install(HOST).expect("host config");
+            println!("{}", rightkit_ingest_protocol::app_data_root().display());
+        }
+        _ => run(&args),
+    }
+}
+
+/// Runs each check whose name holds one of the filters in `args`, or all. A failure ends the run.
+fn run(args: &[String]) {
+    let checks: [(&str, fn()); 7] = [
+        (
+            "engine_speaks_init_job_events_and_shutdown",
+            engine_speaks_init_job_events_and_shutdown,
+        ),
+        (
+            "a_failed_job_retried_runs_once_and_leaves_one_row",
+            a_failed_job_retried_runs_once_and_leaves_one_row,
+        ),
+        (
+            "an_address_on_this_computer_and_a_free_saved_transcription_are_refused",
+            an_address_on_this_computer_and_a_free_saved_transcription_are_refused,
+        ),
+        (
+            "request_before_init_is_refused_with_not_initialized",
+            request_before_init_is_refused_with_not_initialized,
+        ),
+        (
+            "an_undecodable_request_is_answered_not_dropped",
+            an_undecodable_request_is_answered_not_dropped,
+        ),
+        (
+            "init_with_relative_app_data_dir_is_refused",
+            init_with_relative_app_data_dir_is_refused,
+        ),
+        (
+            "a_process_that_chose_no_folder_is_stopped",
+            a_process_that_chose_no_folder_is_stopped,
+        ),
+    ];
+    let filters: Vec<&String> = args.iter().filter(|arg| !arg.starts_with('-')).collect();
+    for (name, check) in checks {
+        if !filters.is_empty() && !filters.iter().any(|filter| name.contains(filter.as_str())) {
+            continue;
+        }
+        println!("test {name} ...");
+        if !args.iter().any(|arg| arg == "--list") {
+            check();
+            println!("test {name} ... ok");
         }
     }
 }

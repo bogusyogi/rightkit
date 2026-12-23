@@ -9,6 +9,7 @@
 - With `truncated_tool_call_recovery`, a Codex Responses reply cut inside a call's arguments drops that call and ends with the limit reason instead of failing (bogusyogi/coderight#548).
 - Requires `rightkit-agent-config` 0.2.0.
 - Requires `rightkit-agent-engine-protocol` 0.5.0.
+- Tests: this crate's own test programs never reach the OS keychain, as `keychain_disabled` always said (#2740).
 
 ## 0.8.0
 

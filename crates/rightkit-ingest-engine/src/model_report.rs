@@ -13,8 +13,8 @@ use rightkit_models::suite::store::{status_at, EntryState, ModelStatus};
 use rightkit_models::suite::VerifyMode;
 use std::path::PathBuf;
 
-/// The shared models root. A test process never resolves the real store: its root is injected
-/// by `rightkit_ingest_protocol::models_root_override` (the per-process temp root).
+/// The shared models root. An isolated process never resolves the real store: its root is injected
+/// by `rightkit_ingest_protocol::models_root_override`.
 pub fn models_root() -> PathBuf {
     rightkit_ingest_protocol::models_root_override().unwrap_or_else(paths::models_root)
 }
