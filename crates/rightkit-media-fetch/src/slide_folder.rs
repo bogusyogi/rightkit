@@ -3,7 +3,12 @@
 //! [`SlideFolder`] is where a run writes: a sibling folder, so that a cancelled or failed run never
 //! touches the images an earlier run saved. [`SlideFolder::publish`] puts the finished folder in
 //! place and keeps the earlier one beside it until [`PublishedSlides::keep`]; without `keep` the
-//! earlier folder comes back. Either way, files the user added move to the folder that stays.
+//! earlier folder comes back.
+//!
+//! A saved folder records the name and SHA-256 of each image. Only a file that still matches its
+//! record, or that the new folder holds under the same name with the same bytes, is replaced.
+//! Everything else counts as the user's and moves to the folder that stays, under a numbered name
+//! where its own is taken. So the first new save of a folder without a record keeps its old images.
 //!
 //! One run at a time works on a post, also across processes (the app and its command line). The swap
 //! is [`rightkit_fs::publish_dir_retaining`], so a crash leaves both folders on disk, and the next
@@ -20,7 +25,7 @@ use rightkit_fs::{
 
 use crate::extraction::remove_dir_all_retrying;
 
-/// In a saved folder: the names of the images a run saved there, one a line.
+/// In a saved folder: `<sha256> <name>` of each image a run saved there, one a line.
 const RECORD: &str = ".rightkit-images";
 /// In a published folder whose run failed: it goes, and the earlier folder returns.
 const UNDO: &str = ".rightkit-undo";
@@ -66,7 +71,8 @@ impl SlideFolder {
     pub fn publish(mut self) -> Result<PublishedSlides, FsError> {
         let mut saved = Vec::new();
         for entry in entries(&self.working)? {
-            saved.push(entry.file_name().to_string_lossy().into_owned());
+            let line = record_line(&entry.path());
+            saved.push(line.map_err(|source| io_error(&entry.path(), source))?);
         }
         let record = self.working.join(RECORD);
         std::fs::write(&record, saved.join("\n")).map_err(|source| io_error(&record, source))?;
@@ -254,65 +260,52 @@ fn entries(dir: &Path) -> Result<Vec<std::fs::DirEntry>, FsError> {
 struct Record(HashSet<String>);
 
 impl Record {
-    /// A folder saved before there was a record goes by the names this crate gives, `slide_01.png`
-    /// or `image_01.jpg`, counted from 01 to the first number that is missing.
     fn read(dir: &Path) -> Result<Self, FsError> {
         let path = dir.join(RECORD);
         match std::fs::read_to_string(&path) {
             Ok(text) => Ok(Self(text.lines().map(str::to_owned).collect())),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                let mut present = HashSet::new();
-                for entry in entries(dir)? {
-                    present.insert(entry.file_name().to_string_lossy().into_owned());
-                }
-                Ok(Self(numbered_images(&present)))
-            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Self(HashSet::new())),
             Err(error) => Err(io_error(&path, error)),
         }
     }
 
-    /// False for everything the user added, and for every folder.
+    /// False for every folder and for everything the user added or changed.
     fn covers(&self, entry: &std::fs::DirEntry) -> bool {
         if !entry.file_type().is_ok_and(|kind| kind.is_file()) {
             return false;
         }
         let name = entry.file_name();
-        let Some(name) = name.to_str() else {
-            return false;
-        };
+        let name = name.to_string_lossy();
         // This module's own files and what a file manager makes by itself.
         matches!(
-            name,
+            &*name,
             RECORD | UNDO | ".DS_Store" | "Thumbs.db" | "desktop.ini"
         ) || name.starts_with("._")
-            || self.0.contains(name)
+            || record_line(&entry.path()).is_ok_and(|line| self.0.contains(&line))
     }
 }
 
-fn numbered_images(present: &HashSet<String>) -> HashSet<String> {
-    let mut images = HashSet::new();
-    for prefix in ["slide", "image"] {
-        for number in 1.. {
-            let before = images.len();
-            images.extend(
-                ["png", "jpg", "webp", "gif"]
-                    .map(|extension| format!("{prefix}_{number:02}.{extension}"))
-                    .into_iter()
-                    .filter(|name| present.contains(name)),
-            );
-            if images.len() == before {
-                break;
-            }
-        }
-    }
-    images
+fn record_line(file: &Path) -> std::io::Result<String> {
+    let digest = rightkit_fs::digest::sha256_file(file)?;
+    let name = file.file_name().unwrap_or_default().to_string_lossy();
+    Ok(format!("{digest} {name}"))
 }
 
-/// Moves everything that no run saved from one folder to another. On an error the rest stays.
+/// Whether `dir` holds this file already: the same name with the same bytes.
+fn is_in(entry: &std::fs::DirEntry, dir: &Path) -> bool {
+    let same = dir.join(entry.file_name());
+    let is_file = |path: &Path| std::fs::symlink_metadata(path).is_ok_and(|meta| meta.is_file());
+    is_file(&entry.path())
+        && is_file(&same)
+        && matches!((record_line(&entry.path()), record_line(&same)), (Ok(a), Ok(b)) if a == b)
+}
+
+/// Moves everything that no run saved from one folder to another, except a file that is there already.
+/// On an error the rest stays.
 fn move_users_files(from: &Path, to: &Path) -> Result<(), FsError> {
     let record = Record::read(from)?;
     for entry in entries(from)? {
-        if !record.covers(&entry) {
+        if !record.covers(&entry) && !is_in(&entry, to) {
             move_in(&entry.path(), to)?;
         }
     }
@@ -431,7 +424,15 @@ mod tests {
         assert_eq!(names(root.path()), ["ABC123"]);
         assert_eq!(
             names(&dest),
-            [RECORD, "mine", "notes (1).txt", "notes.txt", "slide_01.jpg"]
+            [
+                RECORD,
+                "mine",
+                "notes (1).txt",
+                "notes.txt",
+                "slide_01.jpg",
+                "slide_01.png",
+                "slide_02.png"
+            ]
         );
         assert_eq!(read(&dest, "notes (1).txt"), "note");
         assert_eq!(read(&dest, "notes.txt"), "newer note");
@@ -448,8 +449,18 @@ mod tests {
         let _killed = publish_dir_retaining(&fresh, &dest).unwrap();
         drop(SlideFolder::create(&dest).unwrap());
         assert_eq!(names(root.path()), ["ABC123"]);
-        assert_eq!(names(&dest), ["mine", "notes.txt", "slide_01.png"]);
+        assert_eq!(
+            names(&dest),
+            [
+                "mine",
+                "notes.txt",
+                "slide_01 (1).png",
+                "slide_01.png",
+                "slide_02.png"
+            ]
+        );
         assert_eq!(read(&dest, "slide_01.png"), "fresh");
+        assert_eq!(read(&dest, "slide_01 (1).png"), "earlier");
 
         // Killed between the two renames: only the earlier folder exists.
         let (root, dest) = saved_post();
@@ -502,39 +513,57 @@ mod tests {
     }
 
     #[test]
-    fn a_recorded_folder_keeps_the_users_file_whatever_its_name() {
+    fn only_the_images_a_run_saved_and_nobody_changed_are_replaced() {
         let root = tempfile::tempdir().unwrap();
         let dest = root.path().join("ABC123");
         for round in ["first", "second"] {
             let run = SlideFolder::create(&dest).unwrap();
             write(run.path(), "image_01.jpg", round);
+            write(run.path(), "image_02.jpg", round);
             run.publish().unwrap().keep();
             if round == "first" {
+                write(&dest, "image_02.jpg", "edited");
                 write(&dest, "image_05.jpg", "mine");
                 std::fs::create_dir(dest.join("slide_03")).unwrap();
             }
         }
         assert_eq!(
             names(&dest),
-            [RECORD, "image_01.jpg", "image_05.jpg", "slide_03"]
+            [
+                RECORD,
+                "image_01.jpg",
+                "image_02 (1).jpg",
+                "image_02.jpg",
+                "image_05.jpg",
+                "slide_03"
+            ]
         );
         assert_eq!(read(&dest, "image_01.jpg"), "second");
+        assert_eq!(read(&dest, "image_02.jpg"), "second");
+        assert_eq!(read(&dest, "image_02 (1).jpg"), "edited");
     }
 
     #[test]
-    fn without_a_record_the_numbered_images_from_one_on_count_as_saved() {
-        let present = [
-            "slide_01.png",
-            "slide_01.jpg",
-            "slide_02.webp",
-            "slide_04.png",
-            "slide_01 copy.png",
-            "image_05.jpg",
-            "image_20240512.jpg",
-            "photo.png",
-        ];
-        let saved = numbered_images(&HashSet::from(present.map(str::to_owned)));
-        let expected = ["slide_01.png", "slide_01.jpg", "slide_02.webp"];
-        assert_eq!(saved, HashSet::from(expected.map(str::to_owned)));
+    fn without_a_record_an_image_with_other_bytes_keeps_its_place_or_gets_a_number() {
+        let (_root, dest) = saved_post();
+        write(&dest, "slide_03.png", "mine");
+        let run = SlideFolder::create(&dest).unwrap();
+        write(run.path(), "slide_01.png", "earlier");
+        write(run.path(), "slide_02.png", "fresh");
+        run.publish().unwrap().keep();
+        assert_eq!(
+            names(&dest),
+            [
+                RECORD,
+                "mine",
+                "notes.txt",
+                "slide_01.png",
+                "slide_02 (1).png",
+                "slide_02.png",
+                "slide_03.png"
+            ]
+        );
+        assert_eq!(read(&dest, "slide_02 (1).png"), "earlier");
+        assert_eq!(read(&dest, "slide_03.png"), "mine");
     }
 }
