@@ -1059,3 +1059,128 @@ impl SessionEngine {
         true
     }
 }
+
+#[cfg(test)]
+mod origin_seam_integration_tests {
+    //! Effect replay and typed-mutation accounting at the dispatch call site:
+    //! the engine's typed-mutation counter mirrors what the daemon-side
+    //! shared counter reads via `LiveSession::typed_mutations`.
+    use super::*;
+    use crate::llm::ScriptedLlm;
+    use std::sync::Arc;
+
+    /// Shared typed-mutation counter wiring: the engine's internal counter
+    /// and the daemon-side shared `Arc<AtomicU32>` MUST stay in lockstep.
+    /// `finalize_goal` reads the shared counter, so a missing mirror would
+    /// silently report zero mutations on a session that produced them — and
+    /// the unbacked-victory gate would refuse a legitimate completion.
+    #[test]
+    fn typed_mutations_counter_mirrors_engine_internal_count() {
+        let shared: Arc<std::sync::atomic::AtomicU32> =
+            Arc::new(std::sync::atomic::AtomicU32::new(0));
+        let mut engine = build_minimal_engine();
+        engine.set_typed_mutations_counter(shared.clone());
+        engine.add_typed_mutations(3);
+        engine.add_typed_mutations(2);
+        assert_eq!(engine.typed_mutations_count(), 5);
+        assert_eq!(shared.load(std::sync::atomic::Ordering::Relaxed), 5);
+        // Symmetry: a process restart hydrates the shared counter from
+        // the persisted row before the engine starts bumping it.
+        shared.store(7, std::sync::atomic::Ordering::Relaxed);
+        let mut engine2 = build_minimal_engine();
+        engine2.set_typed_mutations_counter(shared.clone());
+        engine2.add_typed_mutations(1);
+        assert_eq!(engine2.typed_mutations_count(), 8);
+        assert_eq!(shared.load(std::sync::atomic::Ordering::Relaxed), 8);
+    }
+
+    fn write_call(id: &str, path: &str, content: &str) -> ToolCall {
+        ToolCall {
+            id: id.into(),
+            name: "write_file".into(),
+            arguments_json: serde_json::json!({"path": path, "content": content}).to_string(),
+        }
+    }
+
+    /// A062 retry: a replayed mutating call with the same id and payload is
+    /// answered from its durable settlement and does not execute again.
+    #[tokio::test]
+    async fn retried_mutating_call_with_same_effect_id_is_not_reapplied() {
+        let mut engine = build_minimal_engine();
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("a062-retry.txt");
+        let call = write_call("a062-1", target.to_str().unwrap(), "first");
+        engine
+            .transcript
+            .push_assistant("", None, vec![call.clone()]);
+        engine
+            .transcript
+            .push_tool_result("a062-1", "wrote a062-retry.txt", false);
+        let mut results = std::collections::HashMap::new();
+        engine.dispatch_tool_call(&call, &mut results).await;
+        assert!(!target.exists(), "replayed effect must not touch disk");
+        let replayed = results.get("a062-1").expect("typed replay result");
+        assert!(!replayed.is_error);
+        assert!(replayed.content.contains("suppressed"));
+        assert!(replayed.content.contains("wrote a062-retry.txt"));
+    }
+
+    /// A062 crash replay: recovery's synthetic interrupted/unknown settlement
+    /// also blocks re-execution and keeps the error classification.
+    #[tokio::test]
+    async fn crash_replayed_call_with_interrupted_settlement_is_not_reexecuted() {
+        let mut engine = build_minimal_engine();
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("a062-crash.txt");
+        let call = write_call("a062-2", target.to_str().unwrap(), "x");
+        engine
+            .transcript
+            .push_assistant("", None, vec![call.clone()]);
+        engine.transcript.push_tool_result(
+            "a062-2",
+            "External effect settlement is interrupted/unknown after process recovery; automatic replay is forbidden until reconciled.",
+            true,
+        );
+        let mut results = std::collections::HashMap::new();
+        engine.dispatch_tool_call(&call, &mut results).await;
+        assert!(!target.exists());
+        let replayed = results.get("a062-2").expect("typed replay result");
+        assert!(replayed.is_error);
+        assert!(replayed.content.contains("interrupted/unknown"));
+    }
+
+    /// Same id with a different payload is an id collision, not a replay.
+    #[test]
+    fn same_id_with_different_payload_is_not_a_replay() {
+        let mut engine = build_minimal_engine();
+        let original = write_call("a062-3", "one.txt", "a");
+        engine
+            .transcript
+            .push_assistant("", None, vec![original.clone()]);
+        engine.transcript.push_tool_result("a062-3", "ok", false);
+        assert!(engine.settled_effect_for(&original).is_some());
+        assert!(engine
+            .settled_effect_for(&write_call("a062-3", "two.txt", "b"))
+            .is_none());
+    }
+
+    #[test]
+    fn native_diagnostics_operation_id_is_run_call_stable() {
+        assert_eq!(mutation_operation_id("run-7", "call-4"), "run-7:call-4");
+    }
+
+    /// Construct the minimum SessionEngine that exercises the public
+    /// typed-mutation counter API. We do not need a full LLM harness here —
+    /// the contract under test is the shared-counter synchronization, which
+    /// `set_typed_mutations_counter` owns.
+    fn build_minimal_engine() -> SessionEngine {
+        let llm = Arc::new(ScriptedLlm::new(Vec::new()));
+        let tools = Arc::new(ToolRegistry::build_default());
+        let conduit = Arc::new(Conduit::new(8));
+        let cfg = SessionEngineConfig {
+            permission_mode: PermissionMode::Bypass,
+            ..Default::default()
+        };
+        SessionEngine::new(llm, tools, conduit, cfg)
+    }
+}

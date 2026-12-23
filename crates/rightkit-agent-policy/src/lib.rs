@@ -105,3 +105,6 @@ pub use workspace_trust_gate::{GateOutcome, TrustGateState, WorkspaceTrustGate};
 pub mod legion;
 
 pub use approval_binding::{ApprovalBinding, ApprovalBindingError, PayloadDigest, SessionGrants};
+
+#[cfg(test)]
+mod injection_harness_tests;

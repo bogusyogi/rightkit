@@ -10,3 +10,12 @@ include!("process_rows.rs");
 #[cfg(test)]
 #[path = "contract_tests.rs"]
 mod contract_tests;
+include!("tests_support.rs");
+include!("tests_routes_schema.rs");
+include!("tests_backend_overrides_a.rs");
+include!("tests_backend_overrides_b.rs");
+include!("tests_network_profiles.rs");
+include!("tests_workspaces.rs");
+include!("tests_process_lifecycle_a.rs");
+include!("tests_process_lifecycle_b.rs");
+include!("tests_process_logs_stdin.rs");

@@ -37,3 +37,39 @@ impl TrustPolicy {
         })
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::types::{PermissionMode, WorkspaceTrust};
+
+    // Mirrors C# TrustPolicyTests [Theory].
+    #[test]
+    fn requires_isolation_only_for_unsandboxed_bypass() {
+        // Bypass + Untrusted → true (would mutate real tree unattended)
+        assert!(TrustPolicy::requires_isolation(
+            PermissionMode::Bypass,
+            WorkspaceTrust::Untrusted
+        ));
+        // Bypass + Trusted → true (still unsandboxed)
+        assert!(TrustPolicy::requires_isolation(
+            PermissionMode::Bypass,
+            WorkspaceTrust::Trusted
+        ));
+        // Bypass + Sandboxed → false (already isolated)
+        assert!(!TrustPolicy::requires_isolation(
+            PermissionMode::Bypass,
+            WorkspaceTrust::Sandboxed
+        ));
+        // Ask + Untrusted → false (supervised, not autonomous)
+        assert!(!TrustPolicy::requires_isolation(
+            PermissionMode::Ask,
+            WorkspaceTrust::Untrusted
+        ));
+        // AutoSafe + Trusted → false
+        assert!(!TrustPolicy::requires_isolation(
+            PermissionMode::AutoSafe,
+            WorkspaceTrust::Trusted
+        ));
+    }
+}

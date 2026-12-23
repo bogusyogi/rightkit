@@ -148,3 +148,39 @@ impl<'a> CompletionEvidence<'a> {
 // types is an ownership decision for a later pass — see the dispatch wiring
 // notes — and is deliberately NOT attempted here.
 // ---------------------------------------------------------------------------
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn victory_heuristic_detects_common_phrases_without_forgiving_genuine_doubt() {
+        for positive in [
+            "All done!",
+            "Task is complete.",
+            "I am done with the edits.",
+            "ready for review.",
+        ] {
+            assert!(
+                CompletionEvidence {
+                    typed_mutations: 0,
+                    claim_text: Some(positive),
+                    last_tool_name: Some("read_file"),
+                }
+                .claims_victory(),
+                "expected {positive:?} to be a claim"
+            );
+        }
+        for negative in ["thinking out loud…", "I will retry once more.", ""] {
+            assert!(
+                !CompletionEvidence {
+                    typed_mutations: 0,
+                    claim_text: Some(negative),
+                    last_tool_name: Some("read_file"),
+                }
+                .claims_victory(),
+                "expected {negative:?} NOT to be a claim"
+            );
+        }
+    }
+}

@@ -113,3 +113,10 @@ fn severity_for_count(count: u32) -> StallSeverity {
 
 include!("stall_guardrail_args.rs");
 include!("stall_guardrail_messages.rs");
+
+#[cfg(test)]
+mod stall_guardrail_tests {
+    use super::*;
+
+    include!("stall_guardrail_tests.rs");
+}

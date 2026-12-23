@@ -749,3 +749,91 @@ impl SessionEngine {
         }
     }
 }
+
+#[cfg(test)]
+mod effect_binding_tests {
+    use super::*;
+    use crate::conduit::Conduit;
+    use crate::engine::{SessionEngine, SessionEngineConfig};
+    use crate::llm::{LlmResponse, ScriptedLlm};
+    use rightkit_agent_engine_protocol::ToolCall;
+    use rightkit_agent_policy::PermissionMode;
+    use rightkit_agent_coding_tools::ToolRegistry;
+    use std::sync::Arc;
+
+    /// ENG-28: the approval-requested runtime span must carry a concrete
+    /// effect target (the literal path this Edit would touch) and a
+    /// fingerprint tied to this exact call id + argument bytes, so approving
+    /// this prompt cannot be misread as approving a different file or a
+    /// different call.
+    #[tokio::test]
+    async fn approval_span_binds_to_exact_effect_target() {
+        let call = ToolCall {
+            id: "tc-effect-bind".into(),
+            name: "write_file".into(),
+            arguments_json: serde_json::json!({
+                "path": "src/secrets.rs",
+                "content": "redacted"
+            })
+            .to_string(),
+        };
+        let llm = Arc::new(ScriptedLlm::new(vec![
+            LlmResponse::default().with_tool_call(call),
+            LlmResponse::text("done"),
+        ]));
+        let tools = Arc::new(ToolRegistry::build_default());
+        let conduit = Arc::new(Conduit::new(256));
+        let workspace = tempfile::tempdir().unwrap();
+        let cfg = SessionEngineConfig {
+            permission_mode: PermissionMode::Ask,
+            workspace_root: workspace.path().to_path_buf(),
+            ..Default::default()
+        };
+        let mut engine = SessionEngine::new(llm, tools, conduit.clone(), cfg);
+        let approvals = engine.pending_approvals.clone();
+        let approval_contexts = engine.pending_approval_contexts.clone();
+        let mut sub = conduit.subscribe();
+
+        let engine_task = tokio::spawn(async move { engine.submit_user_message("edit").await });
+
+        // Bounded wait: a missing approval event must fail this test, never
+        // hang the whole suite (an unbounded recv loop here wedged the run).
+        let seen_target = tokio::time::timeout(std::time::Duration::from_secs(10), async {
+            loop {
+                match sub.recv().await {
+                    crate::conduit::ConduitReceive::Event(ev) => {
+                        if let rightkit_agent_engine_protocol::ProtocolEvent::ToolApprovalRequested {
+                            call,
+                            ..
+                        } = ev
+                        {
+                            assert_eq!(call.id, "tc-effect-bind");
+                            let args: serde_json::Value =
+                                serde_json::from_str(&call.arguments_json).unwrap();
+                            let target =
+                                args.get("path").and_then(|v| v.as_str()).map(String::from);
+                            assert!(approval_contexts
+                                .lock()
+                                .unwrap()
+                                .contains_key("tc-effect-bind"));
+                            let sender = approvals.lock().unwrap().remove("tc-effect-bind");
+                            if let Some(tx) = sender {
+                                let _ = tx.send(true);
+                            }
+                            return target;
+                        }
+                    }
+                    // A closed conduit can never deliver the event; stop
+                    // rather than spinning on it forever.
+                    crate::conduit::ConduitReceive::Closed => return None,
+                    _ => continue,
+                }
+            }
+        })
+        .await
+        .expect("timed out waiting for ToolApprovalRequested");
+        assert_eq!(seen_target.as_deref(), Some("src/secrets.rs"));
+        let _ = engine_task.await;
+    }
+
+}

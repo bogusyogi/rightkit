@@ -278,7 +278,10 @@ pub async fn attempt_graceful_summary(
 
 #[cfg(test)]
 mod iteration_budget_tests {
-    use super::IterationBudget;
+    use super::*;
+    use crate::llm::{LlmClient, LlmResponse, ScriptedLlm};
+    use rightkit_agent_engine_protocol::TranscriptMessage;
+    include!("iteration_budget_tests.rs");
 
     #[test]
     fn low_budget_note_speaks_only_when_three_rounds_or_fewer_are_left() {

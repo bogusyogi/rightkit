@@ -1417,3 +1417,120 @@ impl SessionEngine {
 #[cfg(test)]
 #[path = "engine_recovery_tests.rs"]
 mod recovery_tests;
+#[cfg(test)]
+#[path = "run_origin_tests.rs"]
+mod run_origin_tests;
+
+#[cfg(test)]
+#[path = "engine_tests.rs"]
+mod tests;
+
+#[cfg(test)]
+mod idle_grace_tests {
+    use super::IdleGraceCoordinator;
+    use std::time::Duration;
+
+    #[test]
+    fn fresh_coordinator_is_idle_but_not_yet_expired() {
+        let coordinator = IdleGraceCoordinator::new(Duration::from_millis(50));
+        assert!(coordinator.is_idle());
+        assert!(!coordinator.should_teardown());
+        assert!(coordinator.time_until_teardown().is_some());
+    }
+
+    #[test]
+    fn idle_coordinator_expires_after_grace_window() {
+        let coordinator = IdleGraceCoordinator::new(Duration::from_millis(5));
+        std::thread::sleep(Duration::from_millis(20));
+        assert!(coordinator.is_idle());
+        assert!(coordinator.should_teardown());
+        assert_eq!(coordinator.time_until_teardown(), Some(Duration::ZERO));
+    }
+
+    #[test]
+    fn active_turn_blocks_teardown_regardless_of_elapsed_time() {
+        let mut coordinator = IdleGraceCoordinator::new(Duration::from_millis(5));
+        coordinator.begin_turn();
+        std::thread::sleep(Duration::from_millis(20));
+        assert!(!coordinator.is_idle());
+        assert!(!coordinator.should_teardown());
+        assert!(coordinator.time_until_teardown().is_none());
+    }
+
+    #[test]
+    fn ending_turn_restarts_the_idle_clock() {
+        let mut coordinator = IdleGraceCoordinator::new(Duration::from_millis(30));
+        coordinator.begin_turn();
+        std::thread::sleep(Duration::from_millis(40));
+        coordinator.end_turn();
+        // The clock resets on end_turn, so teardown is not yet eligible even
+        // though the turn itself ran longer than the grace window.
+        assert!(coordinator.is_idle());
+        assert!(!coordinator.should_teardown());
+    }
+
+    #[test]
+    fn held_lease_blocks_teardown_even_with_no_active_turn() {
+        let mut coordinator = IdleGraceCoordinator::new(Duration::from_millis(5));
+        coordinator.acquire_lease("ui-session-1");
+        std::thread::sleep(Duration::from_millis(20));
+        assert!(coordinator.has_active_lease());
+        assert!(!coordinator.is_idle());
+        assert!(!coordinator.should_teardown());
+    }
+
+    #[test]
+    fn releasing_the_last_lease_restarts_the_idle_clock() {
+        let mut coordinator = IdleGraceCoordinator::new(Duration::from_millis(30));
+        coordinator.acquire_lease("ui-session-1");
+        std::thread::sleep(Duration::from_millis(40));
+        coordinator.release_lease("ui-session-1");
+        assert!(!coordinator.has_active_lease());
+        assert!(coordinator.is_idle());
+        assert!(!coordinator.should_teardown());
+    }
+
+    #[test]
+    fn releasing_unknown_lease_is_a_harmless_no_op() {
+        let mut coordinator = IdleGraceCoordinator::new(Duration::from_millis(5));
+        coordinator.release_lease("never-acquired");
+        assert!(coordinator.is_idle());
+    }
+
+    #[test]
+    fn multiple_leases_all_must_release_before_idle() {
+        let mut coordinator = IdleGraceCoordinator::new(Duration::from_millis(5));
+        coordinator.acquire_lease("a");
+        coordinator.acquire_lease("b");
+        coordinator.release_lease("a");
+        assert!(coordinator.has_active_lease());
+        assert!(!coordinator.is_idle());
+        coordinator.release_lease("b");
+        assert!(!coordinator.has_active_lease());
+        assert!(coordinator.is_idle());
+    }
+
+    #[test]
+    fn note_activity_postpones_teardown_without_changing_turn_or_lease_state() {
+        let mut coordinator = IdleGraceCoordinator::new(Duration::from_millis(200));
+        std::thread::sleep(Duration::from_millis(120));
+        coordinator.note_activity();
+        std::thread::sleep(Duration::from_millis(30));
+        // Still under the window since the refreshed activity mark, although
+        // most of it had elapsed since construction.
+        assert!(!coordinator.should_teardown());
+        assert!(coordinator.time_until_teardown() > Some(Duration::from_millis(80)));
+    }
+
+    #[test]
+    fn default_uses_the_short_bounded_grace_window() {
+        let coordinator = IdleGraceCoordinator::default();
+        let remaining = coordinator
+            .time_until_teardown()
+            .expect("fresh coordinator is idle");
+        // Freshly constructed: remaining budget must be (just under) the full
+        // default window, not zero and not exceeding it.
+        assert!(remaining <= IdleGraceCoordinator::DEFAULT_IDLE_GRACE);
+        assert!(remaining > IdleGraceCoordinator::DEFAULT_IDLE_GRACE - Duration::from_secs(1));
+    }
+}

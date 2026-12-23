@@ -181,3 +181,67 @@ pub fn is_retryable_stream_failure(error: &str) -> bool {
 pub fn stream_retry_delay(attempt: u32) -> std::time::Duration {
     std::time::Duration::from_millis(1000u64 << attempt.saturating_sub(1).min(3))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn classifies_rate_limit() {
+        assert_eq!(
+            classify_failure("HTTP 429 rate limit exceeded"),
+            FailureKind::RateLimited
+        );
+        assert_eq!(
+            classify_failure("Too Many Requests"),
+            FailureKind::RateLimited
+        );
+    }
+
+    #[test]
+    fn classifies_timeout() {
+        assert_eq!(classify_failure("request timed out"), FailureKind::Timeout);
+    }
+
+    #[test]
+    fn classifies_auth() {
+        assert_eq!(classify_failure("401 Unauthorized"), FailureKind::Auth);
+        assert_eq!(classify_failure("invalid api key"), FailureKind::Auth);
+    }
+
+    #[test]
+    fn classifies_budget() {
+        assert_eq!(
+            classify_failure("session budget exceeded"),
+            FailureKind::Budget
+        );
+    }
+
+    #[test]
+    fn classifies_network() {
+        assert_eq!(classify_failure("connection refused"), FailureKind::Network);
+    }
+
+    #[test]
+    fn classifies_provider_error() {
+        assert_eq!(
+            classify_failure("provider returned 503"),
+            FailureKind::ProviderError
+        );
+    }
+
+    #[test]
+    fn classifies_other() {
+        assert_eq!(
+            classify_failure("something weird happened"),
+            FailureKind::Other
+        );
+    }
+
+    #[test]
+    fn kind_strings_and_hints() {
+        assert_eq!(FailureKind::Network.as_str(), "network");
+        assert!(!FailureKind::Network.hint().is_empty());
+        assert_eq!(FailureKind::Budget.as_str(), "budget");
+    }
+}

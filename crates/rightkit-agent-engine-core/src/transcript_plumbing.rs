@@ -364,3 +364,40 @@ pub(crate) fn advisor_transcript_text(messages: &[TranscriptMessage]) -> String 
     }
     out
 }
+
+#[cfg(test)]
+mod cross_turn_dedupe_tests {
+    use super::*;
+
+    fn call(id: &str) -> ToolCall {
+        ToolCall {
+            id: id.into(),
+            name: "read_file".into(),
+            arguments_json: "{}".into(),
+        }
+    }
+
+    #[test]
+    fn cross_turn_duplicate_tool_call_ids_are_rejected() {
+        let mut transcript = Transcript::new();
+        transcript.push_assistant("", None, vec![call("call_1")]);
+        transcript.push_tool_result("call_1", "ok", false);
+        let mut next = vec![call("call_1"), call("call_2")];
+        let dropped = drop_cross_turn_duplicate_tool_calls(&mut next, &transcript);
+        assert_eq!(dropped.len(), 1);
+        assert_eq!(dropped[0].id, "call_1");
+        assert_eq!(next.len(), 1);
+        assert_eq!(next[0].id, "call_2");
+    }
+
+    #[test]
+    fn current_streaming_assistant_is_not_its_own_prior_turn() {
+        let mut transcript = Transcript::new();
+        let id = match transcript.push_assistant("", None, vec![call("call_9")]) {
+            TranscriptMessage::Assistant { id, .. } => id.clone(),
+            _ => unreachable!(),
+        };
+        assert!(prior_tool_calls(&transcript, Some(&id)).next().is_none());
+        assert!(prior_tool_calls(&transcript, None).any(|call| call.id == "call_9"));
+    }
+}

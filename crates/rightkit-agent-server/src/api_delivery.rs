@@ -2017,3 +2017,81 @@ fn now_iso() -> String {
         .unwrap_or_default();
     format!("unix:{secs}")
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn host_kind_runtime_support_is_local_only() {
+        assert!(DeliveryHostKind::Local.is_runtime_supported());
+        assert!(!DeliveryHostKind::Worktree.is_runtime_supported());
+        assert!(!DeliveryHostKind::Ssh.is_runtime_supported());
+        assert!(!DeliveryHostKind::Wsl.is_runtime_supported());
+        assert!(!DeliveryHostKind::ConfiguredRemote.is_runtime_supported());
+    }
+
+    #[test]
+    fn parse_host_kind_recognises_all_kinds() {
+        assert_eq!(parse_host_kind(None), DeliveryHostKind::Local);
+        assert_eq!(parse_host_kind(Some("local")), DeliveryHostKind::Local);
+        assert_eq!(
+            parse_host_kind(Some("worktree")),
+            DeliveryHostKind::Worktree
+        );
+        assert_eq!(parse_host_kind(Some("ssh")), DeliveryHostKind::Ssh);
+        assert_eq!(parse_host_kind(Some("WSL")), DeliveryHostKind::Wsl);
+        assert_eq!(
+            parse_host_kind(Some("configured-remote")),
+            DeliveryHostKind::ConfiguredRemote
+        );
+        assert_eq!(
+            parse_host_kind(Some("unknown-host")),
+            DeliveryHostKind::Local
+        );
+    }
+
+    #[test]
+    fn sanitize_branch_segment_strips_unsafe_chars() {
+        assert_eq!(sanitize_branch_segment("feature/login"), "feature-login");
+        assert_eq!(sanitize_branch_segment("release_1.2"), "release_1.2");
+        assert_eq!(sanitize_branch_segment("rm -rf /"), "rm-rf-");
+    }
+
+    #[test]
+    fn enforce_workspace_root_requires_absolute_safe_path() {
+        let root = tempfile::tempdir().unwrap();
+        assert!(!enforce_workspace_root(""));
+        assert!(!enforce_workspace_root("relative/path"));
+        assert!(!enforce_workspace_root("/tmp/../etc/passwd"));
+        assert!(enforce_workspace_root(root.path().to_str().unwrap()));
+    }
+
+    #[test]
+    fn git_atoms_and_repo_paths_fail_closed() {
+        assert!(safe_git_atom("feature/compact-card"));
+        assert!(!safe_git_atom("--delete"));
+        assert!(!safe_git_atom("bad branch"));
+        assert!(safe_repo_path("src/main.rs"));
+        assert!(!safe_repo_path("../outside"));
+        assert!(!safe_repo_path("/absolute"));
+    }
+
+    #[test]
+    fn delivery_openapi_components_have_required_schemas() {
+        let components = delivery_openapi_components();
+        for name in [
+            "DeliveryCapabilityKind",
+            "DeliveryHostKind",
+            "DeliveryCapability",
+            "DeliveryAuthorityStatus",
+            "DeliverySnapshot",
+            "CommandStatus",
+            "CommandRecord",
+            "CommandFailure",
+        ] {
+            assert!(components.contains_key(name), "missing schema {name}");
+        }
+    }
+
+}

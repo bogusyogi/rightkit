@@ -387,3 +387,109 @@ impl Drop for ClaudeHarnessSupervisor {
         self.inner.stop();
     }
 }
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use crate::driver_host::claude_harness::test_support::ScriptedVendor;
+
+    fn supervisor_with(lines: Vec<String>) -> (ClaudeHarnessSupervisor, ScriptedVendor) {
+        let vendor = ScriptedVendor::new(lines);
+        let supervisor = ClaudeHarnessSupervisor::new(vendor.harness_spawner()).unwrap();
+        (supervisor, vendor)
+    }
+
+    fn minimal_launch() -> CliLaunchSpec {
+        CliLaunchSpec {
+            provider_id: crate::driver_host::cli_runtime::ids::CliProviderId::new("claude"),
+            transport: crate::driver_host::cli_runtime::ids::CliTransportKind::ClaudeStreamJson,
+            executable: "/usr/local/bin/claude".into(),
+            argv: vec!["--print".to_string()],
+            env_keep: Vec::new(),
+            env_remove: Vec::new(),
+            env: Vec::new(),
+            cwd: "/work".into(),
+            mcp_server: None,
+            profile_hash: "profile".into(),
+            session_id: "550e8400-e29b-41d4-a716-446655440000".into(),
+        }
+    }
+
+    #[test]
+    fn supervisor_start_assigns_the_first_generation_and_exposes_io() {
+        let (supervisor, vendor) = supervisor_with(vec![]);
+        let info = supervisor.start(&minimal_launch()).unwrap();
+        assert_eq!(info.generation, 1);
+        assert_eq!(supervisor.generation().unwrap(), 1);
+        assert_eq!(supervisor.pid().unwrap(), Some(info.pid));
+        // The cloned I/O handle writes to the running process.
+        supervisor.io().unwrap().write_line("ping").unwrap();
+        assert_eq!(vendor.written(1), ["ping"]);
+    }
+
+    #[test]
+    fn supervisor_start_twice_is_rejected_as_already_running() {
+        let (supervisor, _vendor) = supervisor_with(vec![]);
+        supervisor.start(&minimal_launch()).unwrap();
+        let error = supervisor.start(&minimal_launch()).unwrap_err();
+        assert!(matches!(error, HarnessError::AlreadyRunning));
+    }
+
+    #[test]
+    fn supervisor_restart_shuts_the_old_process_and_increments_generation() {
+        let (supervisor, _vendor) = supervisor_with(vec![]);
+        supervisor.start(&minimal_launch()).unwrap();
+        let old_io = supervisor.io().unwrap();
+        let restarted = supervisor.restart(&minimal_launch()).unwrap();
+        assert_eq!(restarted.generation, 2);
+        assert!(
+            old_io.write_line("late").is_err(),
+            "old process must be shut down"
+        );
+        assert_eq!(supervisor.generation().unwrap(), 2);
+        // A second restart advances again.
+        let again = supervisor.restart(&minimal_launch()).unwrap();
+        assert_eq!(again.generation, 3);
+    }
+
+    #[test]
+    fn supervisor_stop_is_idempotent_and_rejects_later_io() {
+        let (supervisor, _vendor) = supervisor_with(vec![]);
+        supervisor.start(&minimal_launch()).unwrap();
+        let old_io = supervisor.io().unwrap();
+        supervisor.stop().unwrap();
+        assert!(old_io.write_line("late").is_err());
+        assert!(supervisor.io().is_err(), "io after stop must fail closed");
+        // Idempotent second stop.
+        supervisor.stop().unwrap();
+        // A plain start after a graceful stop is refused; restart re-arms.
+        assert!(matches!(
+            supervisor.start(&minimal_launch()).unwrap_err(),
+            HarnessError::NotRunning
+        ));
+        let restarted = supervisor.restart(&minimal_launch()).unwrap();
+        assert_eq!(restarted.generation, 2);
+        assert!(supervisor.io().is_ok());
+    }
+
+    #[test]
+    fn supervisor_mark_exited_is_idempotent() {
+        let (supervisor, _vendor) = supervisor_with(vec![]);
+        assert!(!supervisor.mark_exited().unwrap());
+        supervisor.start(&minimal_launch()).unwrap();
+        assert!(supervisor.mark_exited().unwrap());
+        assert!(!supervisor.mark_exited().unwrap());
+        assert!(supervisor.io().is_err());
+    }
+
+    #[test]
+    fn supervisor_spawn_failure_propagates_as_transport_error() {
+        let spawner: HarnessSpawner =
+            Box::new(|_launch| Err(std::io::Error::other("failed to start claude")));
+        let supervisor = ClaudeHarnessSupervisor::new(spawner).unwrap();
+        let error = supervisor.start(&minimal_launch()).unwrap_err();
+        assert!(
+            matches!(error, HarnessError::Transport { ref code, .. } if code == "cli_process_spawn")
+        );
+    }
+}

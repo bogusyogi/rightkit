@@ -88,3 +88,41 @@ impl SessionGrants {
         self.granted.contains(digest)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn digest_grant_matches_only_same_digest() {
+        let mut grants = SessionGrants::default();
+        grants.grant_digest("sha256:aa");
+        assert!(grants.matches_digest("sha256:aa"));
+        assert!(!grants.matches_digest("sha256:ab"));
+    }
+
+    #[test]
+    fn approved_payload_executes() {
+        let payload = br#"{"command":"ls -la"}"#;
+        let binding = ApprovalBinding::bind("shell", payload);
+        assert!(binding.verify("shell", payload).is_ok());
+    }
+
+    #[test]
+    fn mutation_after_approval_is_rejected() {
+        let binding = ApprovalBinding::bind("shell", br#"{"command":"ls -la"}"#);
+        let err = binding
+            .verify("shell", br#"{"command":"rm -rf /"}"#)
+            .unwrap_err();
+        assert!(matches!(err, ApprovalBindingError::PayloadMismatch { .. }));
+        assert!(binding.verify("other", br#"{"command":"ls -la"}"#).is_err());
+    }
+
+    #[test]
+    fn session_grant_matches_final_payload_only() {
+        let mut grants = SessionGrants::default();
+        grants.grant(&ApprovalBinding::bind("shell", b"ls"));
+        assert!(grants.matches("shell", b"ls"));
+        assert!(!grants.matches("shell", b"ls; id"));
+    }
+}

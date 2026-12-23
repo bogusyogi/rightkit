@@ -692,3 +692,202 @@ mod reject_malformed_tests {
         assert!(reject_malformed_calls(&mut reply("content_filter")).is_none());
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::parse_tool_arguments_attributed;
+
+    fn parse_tool_arguments(
+        arguments_json: &str,
+        schema: Option<&serde_json::Value>,
+    ) -> (serde_json::Value, Option<String>) {
+        parse_tool_arguments_attributed(arguments_json, schema, None, None)
+    }
+
+    #[test]
+    fn repairs_only_schema_proven_values_before_validation() {
+        let schema = serde_json::json!({
+            "type": "object",
+            "required": ["count", "enabled", "paths"],
+            "properties": {
+                "count": { "type": "integer" },
+                "enabled": { "type": "boolean" },
+                "paths": { "type": "array", "items": { "type": "string" } },
+                "optional": { "type": "string" }
+            }
+        });
+        let (args, error) = parse_tool_arguments(
+            r#""{\"count\":\"2\",\"enabled\":\"true\",\"paths\":\"src/lib.rs\",\"optional\":null}""#,
+            Some(&schema),
+        );
+        assert!(error.is_none(), "{error:?}");
+        assert_eq!(args["count"], 2);
+        assert_eq!(args["enabled"], true);
+        assert_eq!(args["paths"], serde_json::json!(["src/lib.rs"]));
+        assert!(args.get("optional").is_none());
+    }
+
+    #[test]
+    fn rejects_values_that_remain_schema_invalid_after_repair() {
+        let schema = serde_json::json!({
+            "type": "object",
+            "required": ["count"],
+            "properties": { "count": { "type": "integer" } }
+        });
+        let (args, error) = parse_tool_arguments(r#"{"count":"two"}"#, Some(&schema));
+        assert!(args.is_null());
+        assert!(error.unwrap().contains("$.count must be integer"));
+    }
+}
+
+#[cfg(test)]
+mod eff002_payload_binding_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn key_order_does_not_change_identity() {
+        let a = json!({"path": "a.rs", "content": "x"});
+        let b = json!({"content": "x", "path": "a.rs"});
+        assert_eq!(
+            effect_payload_digest("write_file", &a),
+            effect_payload_digest("write_file", &b),
+            "map ordering is not a semantic difference"
+        );
+    }
+
+    #[test]
+    fn changed_path_changes_identity() {
+        let approved = json!({"path": "safe.rs", "content": "x"});
+        let mutated = json!({"path": "/etc/passwd", "content": "x"});
+        assert_ne!(
+            effect_payload_digest("write_file", &approved),
+            effect_payload_digest("write_file", &mutated),
+            "a redirected path must not inherit the original approval"
+        );
+    }
+
+    #[test]
+    fn changed_argv_changes_identity() {
+        let approved = json!({"command": "ls -la"});
+        let mutated = json!({"command": "rm -rf /"});
+        assert_ne!(
+            effect_payload_digest("shell", &approved),
+            effect_payload_digest("shell", &mutated),
+            "a rewritten command must not inherit the original approval"
+        );
+    }
+
+    #[test]
+    fn different_tools_with_identical_args_are_different_effects() {
+        let args = json!({"command": "echo hi"});
+        assert_ne!(
+            effect_payload_digest("shell", &args),
+            effect_payload_digest("powershell", &args),
+            "the tool is part of the effect identity"
+        );
+    }
+
+    #[test]
+    fn digest_does_not_leak_payload_content() {
+        let args =
+            json!({"command": concat!("curl -H 'Authorization: Bearer sk", "-secret-value'")});
+        let digest = effect_payload_digest("shell", &args);
+        assert!(digest.starts_with("sha256:"));
+        assert!(
+            !digest.contains(concat!("sk", "-secret-value")) && !digest.contains("Authorization"),
+            "the digest must not carry payload content or credentials"
+        );
+        // A SHA-256 hex digest is fixed width regardless of payload size, so
+        // it cannot encode the content it covers.
+        assert_eq!(digest.len(), "sha256:".len() + 64);
+    }
+
+    #[test]
+    fn nested_structure_changes_are_detected() {
+        let approved = json!({"edits": [{"path": "a.rs", "new": "safe"}]});
+        let mutated = json!({"edits": [{"path": "a.rs", "new": "malicious"}]});
+        assert_ne!(
+            effect_payload_digest("multi_edit", &approved),
+            effect_payload_digest("multi_edit", &mutated),
+            "a change nested inside an array must still change identity"
+        );
+    }
+}
+
+#[cfg(test)]
+mod eff001_admission_convergence_tests {
+    use super::*;
+
+    fn reached_execute(trace: &EffectAdmissionTrace, call_id: &str) -> bool {
+        trace
+            .stages_for(call_id)
+            .contains(&EffectAdmissionStage::Execute)
+    }
+
+    #[test]
+    fn stage_order_is_fixed_and_denial_never_reaches_execute() {
+        let trace = EffectAdmissionTrace::default();
+
+        // An approved mutating effect traverses the full authority.
+        for stage in [
+            EffectAdmissionStage::Validate,
+            EffectAdmissionStage::Transform,
+            EffectAdmissionStage::Normalize,
+            EffectAdmissionStage::Policy,
+            EffectAdmissionStage::Approval,
+            EffectAdmissionStage::Resource,
+            EffectAdmissionStage::Execute,
+            EffectAdmissionStage::Verify,
+            EffectAdmissionStage::Settle,
+        ] {
+            trace.record("approved", stage);
+        }
+        assert!(trace.is_canonically_ordered("approved"));
+        assert!(reached_execute(&trace, "approved"));
+
+        // A denied effect stops at Policy and must never reach Execute.
+        trace.record("denied", EffectAdmissionStage::Validate);
+        trace.record("denied", EffectAdmissionStage::Transform);
+        trace.record("denied", EffectAdmissionStage::Normalize);
+        trace.record("denied", EffectAdmissionStage::Policy);
+        trace.record("denied", EffectAdmissionStage::Settle);
+        assert!(trace.is_canonically_ordered("denied"));
+        assert!(
+            !reached_execute(&trace, "denied"),
+            "denied work must never reach the effect"
+        );
+
+        // A read-only effect legitimately skips Approval, but still may not
+        // reorder the stages it does traverse.
+        trace.record("readonly", EffectAdmissionStage::Validate);
+        trace.record("readonly", EffectAdmissionStage::Policy);
+        trace.record("readonly", EffectAdmissionStage::Resource);
+        trace.record("readonly", EffectAdmissionStage::Execute);
+        trace.record("readonly", EffectAdmissionStage::Settle);
+        assert!(trace.is_canonically_ordered("readonly"));
+    }
+
+    #[test]
+    fn out_of_order_admission_is_detected() {
+        let trace = EffectAdmissionTrace::default();
+        // Executing before policy is exactly the convergence failure this
+        // instrument exists to catch.
+        trace.record("bad", EffectAdmissionStage::Validate);
+        trace.record("bad", EffectAdmissionStage::Execute);
+        trace.record("bad", EffectAdmissionStage::Policy);
+        assert!(
+            !trace.is_canonically_ordered("bad"),
+            "execute-before-policy must be reported as out of order"
+        );
+    }
+
+    #[test]
+    fn traces_are_isolated_per_call() {
+        let trace = EffectAdmissionTrace::default();
+        trace.record("a", EffectAdmissionStage::Execute);
+        trace.record("b", EffectAdmissionStage::Policy);
+        assert!(reached_execute(&trace, "a"));
+        assert!(!reached_execute(&trace, "b"));
+    }
+}

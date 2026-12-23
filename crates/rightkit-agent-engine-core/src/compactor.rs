@@ -565,3 +565,67 @@ mod open_task_tests {
         assert_eq!(with_open_tasks(&once, &[]), "summary");
     }
 }
+
+#[cfg(test)]
+#[path = "compactor_tests.rs"]
+mod tests;
+
+#[cfg(test)]
+#[path = "compactor_tests_features.rs"]
+mod features_tests;
+
+#[cfg(test)]
+mod legacy_compaction_safety_tests {
+    use super::*;
+
+    struct FixedLegacySummary;
+
+    #[async_trait]
+    impl Summarizer for FixedLegacySummary {
+        async fn summarize(
+            &self,
+            _messages: &[TranscriptMessage],
+            _prior_summary: Option<&str>,
+        ) -> String {
+            "  legacy summary  ".into()
+        }
+    }
+
+    #[tokio::test]
+    async fn legacy_compaction_safety_pass_runs_before_boundary_write() {
+        let compactor = Compactor::new(0, 1).with_summarizer(Arc::new(FixedLegacySummary));
+        let mut transcript = Transcript::new();
+        transcript.push_user("old request");
+        transcript.push_assistant("old answer", None, Vec::new());
+        transcript.push_user("latest request");
+
+        compactor
+            .compact(&mut transcript, "session", Path::new("/tmp"))
+            .await;
+
+        assert!(transcript.messages().iter().any(|message| matches!(
+            message,
+            TranscriptMessage::Compact { summary, .. } if summary == "legacy summary"
+        )));
+    }
+
+    #[tokio::test]
+    async fn legacy_compaction_retains_open_obligation_outside_summary() {
+        let compactor = Compactor::new(0, 1).with_summarizer(Arc::new(FixedLegacySummary));
+        let mut transcript = Transcript::new();
+        transcript.push_user("old request");
+        transcript.push_tool_result("call-1", "OPEN OBLIGATION: finish release", false);
+        transcript.push_user("latest request");
+
+        compactor
+            .compact(&mut transcript, "session", Path::new("/tmp"))
+            .await;
+
+        assert!(transcript.messages().iter().any(|message| matches!(
+            message,
+            TranscriptMessage::Tool {
+                id, summary, pinned: true, ..
+            } if id == "tool-2" && summary == "OPEN OBLIGATION: finish release"
+        )));
+    }
+}

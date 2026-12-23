@@ -488,3 +488,94 @@ async fn get_push_event_handler(
         "pending": format!("/sessions/{encoded}/pending"),
     })))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn notifications_openapi_components_cover_notification_routes() {
+        let components = notifications_openapi_components();
+        for name in [
+            "NotificationRow",
+            "NotificationsResponse",
+            "DismissNotificationRequest",
+            "DismissNotificationResponse",
+        ] {
+            assert!(components.contains_key(name), "missing {name}");
+        }
+        assert_eq!(
+            notifications_response_schema()["$ref"],
+            "#/components/schemas/NotificationsResponse"
+        );
+        assert_eq!(
+            dismiss_notification_request_schema()["$ref"],
+            "#/components/schemas/DismissNotificationRequest"
+        );
+        assert_eq!(
+            dismiss_notification_response_schema()["$ref"],
+            "#/components/schemas/DismissNotificationResponse"
+        );
+        assert_eq!(
+            components["NotificationsResponse"]["properties"]["notifications"]["items"]["$ref"],
+            "#/components/schemas/NotificationRow"
+        );
+    }
+
+    #[test]
+    fn quiet_hours_gate_holds_desktop_notification_until_quiet_hours_end() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let attention = root
+            .join(rightkit_agent_config::state_dir_name())
+            .join("attention");
+        std::fs::create_dir_all(&attention).unwrap();
+        let policy = json!({
+            "workspaceRoot": root.to_string_lossy(),
+            "enabled": true,
+            "windows": [{"start": "22:00", "end": "07:00", "timezone": null}]
+        });
+        std::fs::write(
+            attention.join("quiet-hours.json"),
+            serde_json::to_string_pretty(&policy).unwrap(),
+        )
+        .unwrap();
+
+        // 23:30 is inside the midnight-crossing quiet window: held until 07:00 next day.
+        let (held, shown) = append_desktop_notification_at(
+            root,
+            "schedule",
+            None,
+            None,
+            "title".to_string(),
+            "body".to_string(),
+            seconds_for_hhmm(23, 30),
+        )
+        .unwrap();
+        assert!(
+            !shown,
+            "notification must not be shown during quiet hours"
+        );
+        assert_eq!(held.release_at, Some(seconds_for_hhmm(24 + 7, 0)));
+        let stored = std::fs::read_to_string(notifications_store_path(root)).unwrap();
+        assert!(stored.contains("releaseAt"), "the held row is stored");
+
+        // 09:00 is outside the quiet window: delivered at once.
+        let (delivered, shown) = append_desktop_notification_at(
+            root,
+            "schedule",
+            None,
+            None,
+            "title".to_string(),
+            "body".to_string(),
+            seconds_for_hhmm(9, 0),
+        )
+        .unwrap();
+        assert!(shown, "notification must be shown outside quiet hours");
+        assert_eq!(delivered.release_at, None);
+    }
+
+    fn seconds_for_hhmm(hours: u64, minutes: u64) -> u64 {
+        hours * 3_600 + minutes * 60
+    }
+}

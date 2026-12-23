@@ -604,3 +604,43 @@ async fn machine_info(State(state): State<DaemonState>) -> impl IntoResponse {
     };
     (StatusCode::OK, Json(json!(payload))).into_response()
 }
+
+#[cfg(test)]
+mod machine_status_schema_tests {
+    use super::*;
+
+    #[test]
+    fn runtime_precedence_distinguishes_stopped_healthy_and_degraded() {
+        assert_eq!(
+            machine_status_for_runtime(false, false, false),
+            MachineStatus::Stopped
+        );
+        assert_eq!(
+            machine_status_for_runtime(true, true, false),
+            MachineStatus::Healthy
+        );
+        assert_eq!(
+            machine_status_for_runtime(true, false, false),
+            MachineStatus::Degraded
+        );
+        assert_eq!(
+            machine_status_for_runtime(true, true, true),
+            MachineStatus::Degraded
+        );
+    }
+
+    #[test]
+    fn every_machine_status_has_the_stable_wire_vocabulary() {
+        let statuses = [
+            (MachineStatus::Healthy, "healthy"),
+            (MachineStatus::Stopped, "stopped"),
+            (MachineStatus::Unreachable, "unreachable"),
+            (MachineStatus::Degraded, "degraded"),
+        ];
+        for (status, expected) in statuses {
+            let value = serde_json::to_value(status).unwrap();
+            assert_eq!(value, serde_json::Value::String(expected.into()));
+        }
+        assert_eq!(MACHINE_STATUS_SCHEMA, "coderight.machine-status.v1");
+    }
+}
