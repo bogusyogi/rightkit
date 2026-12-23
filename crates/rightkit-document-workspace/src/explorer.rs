@@ -898,6 +898,7 @@ mod network_folder_tests {
             r"\\?\UNC\evil\share",
             "//?/UNC/evil/share",
             "//?/C:/../UNC/evil/share",
+            r"\\?\::{208D2C60-3AEA-1069-A2D7-08002B30309D}\\\evil\share",
             r"\??\UNC\evil\share",
             r"\\.\pipe\x",
             r"\\server\share\docs2",

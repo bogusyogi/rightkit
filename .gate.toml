@@ -301,10 +301,14 @@ features = "agent_providers,agent_providers-host-env,agent_router-os-keyring,cli
 
 [workspace.rightkit-models]
 features = "rightapps"
+# Apart from the rest: with this development feature on, the tests of the release behaviour are left out.
+extra_tests = ["cargo test -p rightkit-models --locked --release --features dev-worker-override,rightapps --test dev_worker_override"]
 
 # Tests of these sat behind a feature on a module below lib.rs, on a module written in the file or on the test itself; no step turned it on.
 [workspace.rightkit-db]
 features = "cipher,encrypted-lifecycle,hooks,sqlcipher-libtomcrypt"
+# A build without a cipher must refuse a key.
+extra_tests = ["cargo test -p rightkit-db --locked --release --features bundled --test contract"]
 
 [workspace.rightkit-device]
 features = "credentials"
