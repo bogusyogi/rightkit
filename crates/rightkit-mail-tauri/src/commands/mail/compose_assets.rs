@@ -232,11 +232,13 @@ pub async fn save_attachment_to_drive(
 fn may_resolve(downloads: &std::path::Path, path: &str) -> bool {
     // ASCII case only: wider folding could equate two different server names.
     let plain = |raw: &str| {
+        let exact = raw.starts_with(r"\\?\");
         let raw = raw.replace('/', r"\").to_ascii_lowercase();
         match raw.strip_prefix(r"\\?\") {
             Some(rest) => match rest.strip_prefix(r"unc\") {
                 Some(share) => format!(r"\\{share}"),
-                None if rest.as_bytes().get(1) == Some(&b':') => rest.to_string(),
+                // Only the exact long form: Windows would resolve a `..` in `//?/C:/../UNC/server`.
+                None if exact && rest.as_bytes().get(1) == Some(&b':') => rest.to_string(),
                 None => raw,
             },
             None => raw,
@@ -366,6 +368,7 @@ mod scan_path_tests {
             r"\/server\share\a.pdf",
             r"/\server\share\a.pdf",
             r"\\?\UNC\server\share\a.pdf",
+            "//?/C:/../UNC/server/share/a.pdf",
             r"\??\UNC\server\share\a.pdf",
             r"\\.\C:\Users\me\Downloads\a.pdf",
         ] {
