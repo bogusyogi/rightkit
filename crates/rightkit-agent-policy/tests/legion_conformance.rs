@@ -132,7 +132,12 @@ impl EffectPerformer for Counting {
 
 #[tokio::test]
 async fn digest_and_rule_identity_are_stable() {
-    let first = pack(RuleDecision::Allow);
+    let mut first = pack(RuleDecision::Allow);
+    // A second rule, so that reversing the order changes something.
+    let mut unrelated = first.effect_rules[0].clone();
+    unrelated.id = "connect-only".into();
+    unrelated.predicate.operations = [Operation::Connect].into_iter().collect();
+    first.effect_rules.push(unrelated);
     let mut second = first.clone();
     second.effect_rules.reverse();
     assert_eq!(first.digest().unwrap(), second.digest().unwrap());

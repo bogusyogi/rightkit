@@ -212,7 +212,11 @@ mod tests {
 
     #[test]
     fn all_events_for_unknown_session_is_empty() {
-        let storage = Storage::open_in_memory().expect("in-memory storage");
+        let mut storage = Storage::open_in_memory().expect("in-memory storage");
+        // Another session has rows, so an unfiltered query would return them.
+        storage
+            .append_event("s-other", "kind", "{}")
+            .expect("append");
         let events = storage
             .all_events("does-not-exist")
             .expect("query succeeds");
@@ -221,7 +225,10 @@ mod tests {
 
     #[test]
     fn latest_seq_is_zero_when_session_has_no_events() {
-        let storage = Storage::open_in_memory().expect("in-memory storage");
+        let mut storage = Storage::open_in_memory().expect("in-memory storage");
+        storage
+            .append_event("s-other", "kind", "{}")
+            .expect("append");
         assert_eq!(storage.latest_seq("nothing-here").unwrap(), 0);
     }
 

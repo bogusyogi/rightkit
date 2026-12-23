@@ -513,7 +513,10 @@ mod tests {
         let err = resolve_then_reject_private("localhost", 80)
             .await
             .unwrap_err();
-        assert!(matches!(err, NetGuardError::PrivateTarget(_)));
+        // The message tells the fast path from the DNS path.
+        assert!(
+            matches!(err, NetGuardError::PrivateTarget(ref m) if m == "localhost is a loopback address")
+        );
     }
 
     #[tokio::test]
@@ -521,7 +524,9 @@ mod tests {
         let err = resolve_then_reject_private("LOCALHOST", 80)
             .await
             .unwrap_err();
-        assert!(matches!(err, NetGuardError::PrivateTarget(_)));
+        assert!(
+            matches!(err, NetGuardError::PrivateTarget(ref m) if m == "localhost is a loopback address")
+        );
     }
 
     #[tokio::test]
@@ -529,7 +534,9 @@ mod tests {
         let err = resolve_then_reject_private("192.168.1.1", 443)
             .await
             .unwrap_err();
-        assert!(matches!(err, NetGuardError::PrivateTarget(_)));
+        assert!(
+            matches!(err, NetGuardError::PrivateTarget(ref m) if m == "192.168.1.1 is a private/reserved address")
+        );
     }
 
     #[tokio::test]
@@ -537,21 +544,27 @@ mod tests {
         let err = resolve_then_reject_private("127.0.0.1", 8080)
             .await
             .unwrap_err();
-        assert!(matches!(err, NetGuardError::PrivateTarget(_)));
+        assert!(
+            matches!(err, NetGuardError::PrivateTarget(ref m) if m == "127.0.0.1 is a private/reserved address")
+        );
     }
 
     #[tokio::test]
     async fn literal_private_v6_fast_path() {
         // Bare IPv6 literal (no brackets)
         let err = resolve_then_reject_private("::1", 80).await.unwrap_err();
-        assert!(matches!(err, NetGuardError::PrivateTarget(_)));
+        assert!(
+            matches!(err, NetGuardError::PrivateTarget(ref m) if m == "::1 is a private/reserved address")
+        );
     }
 
     #[tokio::test]
     async fn bracketed_ipv6_literal_fast_path() {
         // reqwest URL-parsed hosts come out as "[::1]" — strip brackets correctly
         let err = resolve_then_reject_private("[::1]", 443).await.unwrap_err();
-        assert!(matches!(err, NetGuardError::PrivateTarget(_)));
+        assert!(
+            matches!(err, NetGuardError::PrivateTarget(ref m) if m == "::1 is a private/reserved address")
+        );
     }
 
     #[tokio::test]
