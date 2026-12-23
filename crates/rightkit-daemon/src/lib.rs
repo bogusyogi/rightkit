@@ -92,6 +92,7 @@ pub mod supervisor;
 pub mod supervisor_record;
 mod takeover_watch;
 pub mod ticker;
+pub mod tool_copies;
 mod transport;
 pub mod wake;
 
