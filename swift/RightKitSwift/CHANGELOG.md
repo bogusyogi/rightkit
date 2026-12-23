@@ -58,6 +58,7 @@ Password-vault copies (#2521), capture exclusion and one-shot sound (#413), devi
 - RightKitIngest: `PhotosPickerItem.loadImportedMedia()` (iOS). Additive.
 - RightKitDictationPill and new target `RightKitPillCABI` (bogusyogi/heardright#349): the C callback table, `RIGHTKIT_PILL_DEFINE_C_ABI` (exports under host-named prefixes), `RightKitPillCABIHost` and `RightKitPillHost.cCallbackTable()`; `RightKitPillLevelBars`; `RightKitPillClipDraft`. Additive. Written, not compiled.
 - RightKitUI (bogusyogi/heardright#349): `RightKitEqualGapLayout`, `RightKitFlowLayout`, `RightKitHoverIconButton`, `RightKitHoverTextButton`, `RightKitPressScaleButtonStyle`, `RightKitHaptics`, `RightKitToast`, `RightKitDevice`, `RightKitLevelBarDriver`, `RightKitBrandFont`. Additive. Written, not compiled.
+- RightKitDictationPill and RightKitCloudSync (bogusyogi/heardright#349): `RightKitPillBarTunings` (level-bar motion with host constants) and `CloudKitWakeCEntry` (the thread handling behind a wake host's C entry points). Additive. Written, not compiled.
 
 Logic moved from HeardRight's iPhone app (bogusyogi/heardright#349). Additive.
 
@@ -67,6 +68,8 @@ Logic moved from HeardRight's iPhone app (bogusyogi/heardright#349). Additive.
 - RightKitCloudSync: `TranscriptCloudSyncDriver`, `TranscriptLibrarySyncRunner`, `AppleSyncStatusText`, `TranscriptDeletionSync` and `OnceOnlyCompletion`.
 - RightKitPurchases: `TieredProOwnership`.
 - RightKitLicense: `LicenseController.requestWindowsLinkCode` and optional guard messages (`emptyKey`, `noActivationToken`); unset, `activate` and `refresh` behave as before.
+- New target and product `RightKitDictationCapture` (tests `RightKitDictationCaptureTests`; bogusyogi/heardright#349): `DictationCaptureOwner` and `DictationEngineCaptureOwner` (recording owner state), `DictationSpeechCaptureHost` (incremental decode, spoken commands, onset cut). Depends on RightKitVoiceCommand, RightKitStore, RightKitAudio and RightKitSpeech. Additive. Written, not compiled.
+- RightKitVoiceCommand: `DictationTranscription`, `DictationSpeechEngine`, `DictationSurfaceLabels`; it still depends on RightKitStore only. Additive. Written, not compiled.
 - RightKitLiveActivity: `RecordingActivityPhase.displayed` and `StaticWaveformGeometry`.
 - New target RightKitOnboarding: `OnboardingFlow`.
 - RightKitVoiceCommand, RightKitAudio (bogusyogi/heardright#349): `DictationStopReason`, `DictationCapturePipeline.finishFromSystem`, `DictationDeferredWork`, `DictationLaunchRecovery`, `RecordingOwnership`, `DictationPlatformActions`; off-actor journal recovery, `RecordingAudioPolicy.isAppActive`, `RecordingSessionErrorPolicy.captureRecovery`, `WarmAudioCapture.meterReading` and `drain`. Additive.

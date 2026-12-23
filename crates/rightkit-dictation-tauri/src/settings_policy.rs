@@ -2,7 +2,7 @@
 //! normalisations over the dictation settings (language, polish mode).
 //!
 //! No model id, default or sentence is fixed here: the host supplies the default backend, the
-//! legacy aliases, the supported list, the entitlement-gated prefix, and a sink for the
+//! retired and legacy aliases, the supported list, the entitlement-gated prefix, and a sink for the
 //! one diagnostic line.
 
 /// Host event sink: `(event, detail)`.
@@ -13,6 +13,9 @@ pub type EventSink = fn(&str, &str);
 pub struct BackendPolicy<'a> {
     /// The backend used when nothing valid is stored.
     pub default_backend: &'a str,
+    /// A retired selection that keeps RUNNING until `replacement_installed` reports the default's
+    /// model on disk; flipping earlier would boot the engine at a missing model.
+    pub retired_until_replacement: &'a str,
     /// Aliases that predate the sidecar split; they normalise to the default immediately.
     pub legacy_aliases: &'a [&'a str],
     /// Backends kept as stored.
@@ -25,12 +28,23 @@ pub struct BackendPolicy<'a> {
 
 impl BackendPolicy<'_> {
     /// The stored backend as a registry alias (`stored` is the raw setting).
-    pub fn resolve(&self, stored: Option<&str>, sink: EventSink) -> String {
+    pub fn resolve(
+        &self,
+        stored: Option<&str>,
+        replacement_installed: impl FnOnce() -> bool,
+        sink: EventSink,
+    ) -> String {
         let value = stored
             .map(str::to_string)
             .unwrap_or_else(|| self.default_backend.to_string());
         let default_backend = self.default_backend;
-        if self.legacy_aliases.contains(&value.as_str()) {
+        if value == self.retired_until_replacement {
+            if replacement_installed() {
+                default_backend.to_string()
+            } else {
+                value
+            }
+        } else if self.legacy_aliases.contains(&value.as_str()) {
             default_backend.to_string()
         } else if self.supported.contains(&value.as_str()) {
             value
@@ -72,5 +86,36 @@ pub fn choice_or_default(stored: Option<&str>, allowed: &[&str], default_value: 
     match stored {
         Some(value) if allowed.contains(&value) => value.to_string(),
         _ => default_value.to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const POLICY: BackendPolicy<'static> = BackendPolicy {
+        default_backend: "current",
+        retired_until_replacement: "retired",
+        legacy_aliases: &["alias"],
+        supported: &["current", "other"],
+        entitled_prefix: "other",
+        unsupported_event: "unsupported",
+    };
+
+    #[test]
+    fn a_retired_selection_runs_until_its_replacement_is_on_disk() {
+        let silent: EventSink = |_, _| panic!("a retired selection is not unsupported");
+        assert_eq!(POLICY.resolve(Some("retired"), || false, silent), "retired");
+        assert_eq!(POLICY.resolve(Some("retired"), || true, silent), "current");
+    }
+
+    #[test]
+    fn only_a_retired_selection_asks_for_the_replacement() {
+        for stored in [None, Some("current"), Some("alias")] {
+            assert_eq!(
+                POLICY.resolve(stored, || panic!("not asked"), |_, _| {}),
+                "current"
+            );
+        }
     }
 }

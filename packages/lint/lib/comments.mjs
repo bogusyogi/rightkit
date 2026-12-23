@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { CliError, Report, usageError } from "./cli-error.mjs";
+import { createStrict, STRICT_DOC_DERIVE, STRICT_OUTSIDE, STRICT_REQUIRED } from "./strict.mjs";
 
 export const BASELINE_PATH = path.join("ci", "comment-baseline.json");
 export const BASELINE_RULE = "no comments in code; a number here may only fall";
@@ -428,14 +429,16 @@ function lexHash(s, name) {
   return out;
 }
 
-export function languageOf(file) {
+export function languageOf(file, rules = null) {
   const base = file.slice(file.lastIndexOf("/") + 1);
   const ext = base.includes(".") ? base.slice(base.lastIndexOf(".") + 1).toLowerCase() : "";
+  if (rules?.strict) return Object.hasOwn(rules.strict.language, ext) ? rules.strict.language[ext] : null;
   if (Object.hasOwn(LANGUAGE, ext)) return LANGUAGE[ext];
   return Object.hasOwn(OPTIONAL_LANGUAGE, ext) ? OPTIONAL_LANGUAGE[ext] : null;
 }
 
 function isCounted(file, rules) {
+  if (rules.strict) return languageOf(file, rules) !== null;
   const ext = file.slice(file.lastIndexOf(".") + 1).toLowerCase();
   return languageOf(file) !== null && (!Object.hasOwn(OPTIONAL_LANGUAGE, ext) || rules.extensions.has(ext));
 }
@@ -463,11 +466,11 @@ function lineStartsOf(text) {
   return starts;
 }
 
-export function commentsOf(file, text) {
-  const lang = languageOf(file);
+export function commentsOf(file, text, rules = null) {
+  const lang = languageOf(file, rules);
   if (!lang) return [];
   const base = file.slice(file.lastIndexOf("/") + 1);
-  const raw = lang === "rust" ? lexRust(text) : lang === "hash" ? lexHash(text, base) : lexFramed(text, lang);
+  const raw = rules?.strict?.comments(lang, file, text) ?? (lang === "rust" ? lexRust(text) : lang === "hash" ? lexHash(text, base) : lexFramed(text, lang));
   const starts = lineStartsOf(text);
   const lineOf = (pos) => {
     let lo = 0;
@@ -539,8 +542,12 @@ function clapItems(text, comments) {
   return items;
 }
 
-function markClap(file, text, comments, groups) {
+function markClap(file, text, comments, groups, rules) {
   if (languageOf(file) !== "rust" || !text.includes("#[derive(")) return;
+  if (rules.strict) {
+    if (STRICT_DOC_DERIVE.test(text)) for (const g of groups) if (/^\/\/[/!]/.test(g.text)) g.clap = true;
+    return;
+  }
   const items = clapItems(text, comments);
   if (items.length === 0) return;
   const lines = text.split("\n");
@@ -567,9 +574,10 @@ function compilePattern(pattern, where) {
   }
 }
 
-export function buildRules(baseline = null) {
-  const outside = [...ALWAYS_OUTSIDE];
-  const required = [...REQUIRED];
+export function buildRules(baseline = null, { root = process.cwd() } = {}) {
+  const strict = baseline?.strict ? createStrict(root, baseline.strict === true ? {} : baseline.strict) : null;
+  const outside = strict ? [...ALWAYS_OUTSIDE, ...STRICT_OUTSIDE] : [...ALWAYS_OUTSIDE];
+  const required = strict ? [...STRICT_REQUIRED] : [...REQUIRED];
   for (const pattern of baseline?.outside ?? []) outside.push(compilePattern(pattern, BASELINE_PATH));
   for (const entry of baseline?.required ?? []) {
     if (!entry || typeof entry.lang !== "string" || typeof entry.test !== "string") {
@@ -587,7 +595,7 @@ export function buildRules(baseline = null) {
     if (!Object.hasOwn(OPTIONAL_LANGUAGE, ext)) throw new CliError(`${BASELINE_PATH}: unknown extension ${ext}`);
     extensions.add(ext);
   }
-  return { outside, required, extensions };
+  return { outside, required, extensions, strict };
 }
 
 export function isOutside(file, rules) {
@@ -595,16 +603,16 @@ export function isOutside(file, rules) {
 }
 
 export function requiredBy(file, group, rules) {
-  const lang = languageOf(file);
+  const lang = languageOf(file, rules);
   if (group.clap) return CLAP_WHY;
-  const hit = rules.required.find((r) => r.lang === lang && (!r.path || r.path.test(file)) && r.test.test(group.text));
+  const hit = rules.required.find((r) => r.lang === lang && (!r.path || r.path.test(file)) && (!r.firstLines || group.firstLine < r.firstLines) && r.test.test(group.text));
   return hit ? hit.why : null;
 }
 
 export function analyse(file, text, rules = buildRules()) {
-  const comments = commentsOf(file, text);
+  const comments = commentsOf(file, text, rules);
   const groups = groupOf(comments, text);
-  markClap(file, text, comments, groups);
+  markClap(file, text, comments, groups, rules);
   let lines = 0;
   for (const g of groups) if (!requiredBy(file, g, rules)) lines += g.lastLine - g.firstLine + 1;
   return { text, groups, lines };
@@ -625,6 +633,7 @@ export function stripText(file, text, rules = buildRules()) {
   const edits = new Map();
   for (const g of doomed) {
     for (const c of g.members) {
+      if (c.sole) continue;
       if (c.ownLine) {
         for (let l = c.firstLine; l <= c.lastLine; l += 1) dropLine.add(l);
         continue;
@@ -675,10 +684,10 @@ export function stripText(file, text, rules = buildRules()) {
   return { text: out.join("\n"), removed };
 }
 
-export function codeOnly(file, text) {
+export function codeOnly(file, text, rules = null) {
   let out = "";
   let at = 0;
-  for (const c of commentsOf(file, text)) {
+  for (const c of commentsOf(file, text, rules)) {
     out += `${text.slice(at, c.start)} `;
     at = c.end;
   }
@@ -711,7 +720,11 @@ export function loadBaseline(root) {
     if (value[key] !== undefined && !Array.isArray(value[key])) throw new CliError(`${BASELINE_PATH}: ${key} is not an array`);
   }
   if (value.outside?.some((p) => typeof p !== "string")) throw new CliError(`${BASELINE_PATH}: outside holds a non-string`);
-  return { files: value.files, outside: value.outside, required: value.required, extensions: value.extensions };
+  const { strict } = value;
+  if (strict !== undefined && typeof strict !== "boolean" && (typeof strict !== "object" || strict === null || Array.isArray(strict) || (strict.typescript !== undefined && typeof strict.typescript !== "string"))) {
+    throw new CliError(`${BASELINE_PATH}: strict is true, false or { "typescript": "<package folder>" }`);
+  }
+  return { files: value.files, outside: value.outside, required: value.required, extensions: value.extensions, strict };
 }
 
 export function renderBaseline(total, files, extra = {}) {
@@ -719,6 +732,7 @@ export function renderBaseline(total, files, extra = {}) {
   const body = { rule: BASELINE_RULE, total, files: sorted };
   if (extra.outside) body.outside = extra.outside;
   if (extra.required) body.required = extra.required;
+  if (extra.strict) body.strict = extra.strict;
   if (extra.extensions) body.extensions = extra.extensions;
   return `${JSON.stringify(body, null, 1)}\n`;
 }
@@ -822,7 +836,9 @@ function listed(root, paths) {
 }
 
 export function tracked(root, paths, rules) {
-  return listed(root, paths).filter((f) => f && isCounted(f, rules) && !isOutside(f, rules) && existsSync(path.join(root, f)));
+  const files = listed(root, paths).filter((f) => f && isCounted(f, rules) && !isOutside(f, rules) && existsSync(path.join(root, f)));
+  rules.strict?.prime(files.map((f) => ({ lang: languageOf(f, rules), text: normalise(readFileSync(path.join(root, f), "utf8")).text })));
+  return files;
 }
 
 function measure(root, file, rules) {
@@ -844,7 +860,7 @@ export function gather(root, rules) {
   for (const file of tracked(root, [], rules)) {
     const { lines } = measure(root, file, rules);
     if (lines) counts[file] = lines;
-    const lang = languageOf(file);
+    const lang = languageOf(file, rules);
     byLanguage[lang] = (byLanguage[lang] ?? 0) + lines;
   }
   const total = Object.values(counts).reduce((a, b) => a + b, 0);
@@ -898,7 +914,7 @@ export function verify(root, paths, rules) {
     const after = normalise(readFileSync(path.join(root, file), "utf8")).text;
     if (before === after) continue;
     seen += 1;
-    if (codeOnly(file, before) !== codeOnly(file, after)) {
+    if (codeOnly(file, before, rules) !== codeOnly(file, after, rules)) {
       bad += 1;
       report.errLine(`CODE CHANGED ${file}`);
     }
@@ -918,7 +934,7 @@ export function count(root, rules) {
 
 export function check(root, { update = false } = {}) {
   const baseline = loadBaseline(root);
-  const rules = buildRules(baseline);
+  const rules = buildRules(baseline, { root });
   const { counts, total } = gather(root, rules);
   const report = new Report();
   const allowed = baseline?.files ?? {};
@@ -933,7 +949,7 @@ export function check(root, { update = false } = {}) {
     }
     const target = path.join(root, BASELINE_PATH);
     mkdirSync(path.dirname(target), { recursive: true });
-    writeFileSync(target, renderBaseline(total, counts, { outside: baseline?.outside, required: baseline?.required, extensions: baseline?.extensions }));
+    writeFileSync(target, renderBaseline(total, counts, { outside: baseline?.outside, required: baseline?.required, extensions: baseline?.extensions, strict: baseline?.strict }));
     report.outLine(`baseline written: ${total} comment lines in ${Object.keys(counts).length} files`);
     return report;
   }
@@ -955,7 +971,7 @@ export function check(root, { update = false } = {}) {
 export function runComments(command, { root, paths = [], update = false }) {
   if (command === "check") return check(root, { update });
   if (!["list", "strip", "verify", "count"].includes(command)) throw usageError(`unknown comments command: ${command ?? ""}`);
-  const rules = buildRules(loadBaseline(root));
+  const rules = buildRules(loadBaseline(root), { root });
   if (command === "list") return list(root, paths, rules);
   if (command === "strip") return strip(root, paths, rules);
   if (command === "verify") return verify(root, paths, rules);

@@ -212,6 +212,7 @@ mod tests {
     static MODEL: ModelHost = ModelHost(ModelPolicy {
         launch_backend: String::new,
         shared_backend: "shared",
+        finalize_retired_switch: || Ok(()),
         model_present: |_| false,
         reclaim_superseded: || {},
         busy: "busy",

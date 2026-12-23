@@ -23,6 +23,8 @@ pub struct ModelPolicy {
     pub launch_backend: fn() -> String,
     /// The backend whose model lives in the shared store.
     pub shared_backend: &'static str,
+    /// Persist the switch off the retired backend, called only after the replacement loaded.
+    pub finalize_retired_switch: fn() -> Result<(), String>,
     /// Whether the model of a backend resolves on disk.
     pub model_present: fn(backend: &str) -> bool,
     /// Reclaim the superseded model directories.
@@ -69,6 +71,10 @@ impl ActivationHost for ModelHost {
             return Err(self.0.busy.to_string());
         }
         Ok(Some(Box::new(RuntimeEngine(runtime))))
+    }
+
+    fn finalize_retired_switch(&self) -> Result<(), String> {
+        (self.0.finalize_retired_switch)()
     }
 
     fn fallback_model_present(&self) -> bool {
@@ -238,6 +244,7 @@ mod tests {
         ModelHost(ModelPolicy {
             launch_backend: launch,
             shared_backend: "parakeet-tdt",
+            finalize_retired_switch: || Ok(()),
             model_present: |backend| backend == "parakeet-tdt",
             reclaim_superseded: || {},
             busy: "busy",

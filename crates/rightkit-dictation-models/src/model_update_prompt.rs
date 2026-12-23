@@ -14,7 +14,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use crate::retired_model_cleanup::{
-    request_replacement_download, take_replacement_download_request, tdt_replacement_pending,
+    replacement_pending, request_replacement_download, take_replacement_download_request,
 };
 
 const EVENT: &str = "model_update_prompt";
@@ -83,7 +83,7 @@ pub fn maybe_prompt_replacement_when_idle(
     show: impl FnOnce() + Send + 'static,
     sink: fn(&str, &str),
 ) {
-    if !tdt_replacement_pending() || gate.0.swap(true, Ordering::SeqCst) {
+    if !replacement_pending() || gate.0.swap(true, Ordering::SeqCst) {
         return;
     }
     let spawned = std::thread::Builder::new()
