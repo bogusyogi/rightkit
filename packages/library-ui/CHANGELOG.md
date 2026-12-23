@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.7
+Additive. Moved from HeardRight. (bogusyogi/heardright#349)
+
+- `selectRecentDeliveries` and `recentDeliveryText`: the rows of a home page's recent strip and the text each shows.
+- `useFileDropZone`: `onDropPath` receives a path dropped inside the zone; `onEnterZone` is now optional.
+- `createFileTranscriptionPort` (`./tauri`): the `useFileTranscription` port built from command names.
+
 ## 0.2.6
 
 - Add `deliveryLibrarySource` (`./tauri`): a `LibrarySource` over a delivery-history host (query mapping, change subscription, export and save path, retention, recovery status, diagnostics export, app icons). Command and event names are options.

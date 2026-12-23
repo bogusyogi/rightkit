@@ -23,7 +23,7 @@
 
 use crate::anim::{AuxPose, Curve, Mode, SpringParams};
 use crate::clipboard::ClipState;
-use crate::draw::{DrawOp, VRect};
+use crate::draw::{transform_ops, DrawOp, VRect};
 use crate::hint::HintContent;
 use crate::regions::{HotSet, Region};
 use crate::text::Fonts;
@@ -250,12 +250,86 @@ impl ClipView<'_> {
         }
     }
 
+    /// Whether the clip card shows one item rather than the recent list.
+    pub fn shows_single(&self) -> bool {
+        self.state.single && self.state.current().is_some()
+    }
+
+    /// The copy button's feedback for the item `id`: failure wins over success.
+    pub fn copy_feedback(&self, id: Option<&str>) -> CopyFeedback {
+        let failed = id.map_or(0.0, |id| self.failed_amount_for(id));
+        if failed > 0.0 {
+            CopyFeedback {
+                failed: true,
+                amount: failed,
+            }
+        } else {
+            CopyFeedback {
+                failed: false,
+                amount: id.map_or(0.0, |id| self.copied_amount_for(id)),
+            }
+        }
+    }
+
     /// The copy-failure feedback amount of the item `id`.
     pub fn failed_amount_for(&self, id: &str) -> f32 {
         match self.failed_id {
             Some(current) if current == id => self.failed_amount,
             _ => 0.0,
         }
+    }
+}
+
+/// Which copy feedback the copy button shows, and how far it has faded in.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CopyFeedback {
+    pub failed: bool,
+    pub amount: f32,
+}
+
+/// How far each status chip of a recent row has faded in: the copy invitation (on hover, giving
+/// way to either result), "copied" and "failed".
+pub fn chip_amounts(hot: f32, copied: f32, failed: f32) -> [f32; 3] {
+    [hot * (1.0 - copied) * (1.0 - failed), copied, failed]
+}
+
+/// A recent row's staggered entrance: faded to `progress` and still `rise` points short of its
+/// place at progress 0.
+pub fn row_entrance(ops: Vec<DrawOp>, rect: VRect, progress: f32, rise: f32) -> Vec<DrawOp> {
+    if progress < 0.999 {
+        transform_ops(
+            &ops,
+            rect.cx(),
+            rect.cy(),
+            1.0,
+            progress,
+            (1.0 - progress) * rise,
+        )
+    } else {
+        ops
+    }
+}
+
+#[cfg(test)]
+mod clip_mapping_tests {
+    use super::*;
+
+    #[test]
+    fn hover_invites_until_a_result_shows() {
+        assert_eq!(chip_amounts(1.0, 0.0, 0.0), [1.0, 0.0, 0.0]);
+        assert_eq!(chip_amounts(1.0, 1.0, 0.0), [0.0, 1.0, 0.0]);
+        assert_eq!(chip_amounts(1.0, 0.0, 0.5), [0.5, 0.0, 0.5]);
+    }
+
+    #[test]
+    fn a_row_rises_into_place_and_then_is_left_alone() {
+        let rect = VRect::new(0.0, 0.0, 10.0, 10.0);
+        let ops = vec![DrawOp::Clip(rect)];
+        assert_eq!(row_entrance(ops.clone(), rect, 1.0, 6.0), ops);
+        assert_eq!(
+            row_entrance(ops, rect, 0.5, 6.0),
+            [DrawOp::Clip(VRect::new(0.0, 3.0, 10.0, 10.0))]
+        );
     }
 }
 

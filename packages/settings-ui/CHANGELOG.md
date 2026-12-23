@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.8.3
+Additive; no export removed. Moved from HeardRight. (bogusyogi/heardright#349)
+
+- `createCommandSettingsBackend`: a settings backend over a host's own load and patch commands, with a changed event and an appearance-name mapping.
+- `useTypedSettings`: `useSettings` typed by the host's shape, with `get(key, fallback)` and `patch(key, value)`.
+- `createProviderKeysPort` and `createVocabularyPort`: ports built from command names.
+- `useProviderKeyPresence`, `createPairValidator`, `MicDeviceSelect` (`micPickerState`, `unavailableMicName`) and `PARAKEET_TDT_LANGUAGE_NAMES`.
+
 ## 0.8.2
 
 - `readSyncPair`, `syncChipState`, `featureChipState` and `backdropDismissProps`. Moved from HeardRight; additive. (bogusyogi/heardright#349)

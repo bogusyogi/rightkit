@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.6.17
+
+- `useSetupGate`/`setupGate`, `finishSetup`, `useApproximateDownloadMegabytes`/`approximateDownloadMegabytes`, `PREVIEW_CHORD_NAMES` and `setupStatusKind`. Moved from HeardRight; additive.
+
 ## 0.6.16
 
 - Fix: `createLegalContract` hashes only the documents the user agrees to, like `materialAcceptanceDigest` in `@rightkit/legal`. It hashed the whole manifest file, so every release with new third-party notices asked for the agreement again. A receipt stored with the old digest is asked for once more. A native `LegalManifest` must use the same digest. (bogusyogi/mailright#70)

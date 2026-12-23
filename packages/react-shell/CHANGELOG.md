@@ -3,6 +3,7 @@
 ## 0.9.3
 
 - `data-theme="light"` and `data-theme="dark"` now set the mode tokens on any element, not only on the root, so a subtree (for example an onboarding root with `theme="light"`) draws in its own mode, scrollbars and native controls included. The app's brand stays. (bogusyogi/rightkit#2013)
+- `ChipRow` and `collapseList` (`./react`): a chip row that collapses past a limit. `useLoadedListState` (a `useLoadedList` that reports a failed load) and `filterNames` (`./headless`). Moved from HeardRight; additive. (bogusyogi/heardright#349)
 
 ## 0.9.2
 

@@ -78,6 +78,7 @@ pub mod capsule;
 pub mod clip_flow;
 pub mod clip_override;
 pub mod clipboard;
+pub mod compose;
 pub(crate) mod clock;
 pub(crate) mod cmd_queue;
 pub mod config;
@@ -114,6 +115,7 @@ pub mod text;
 pub mod tip;
 pub mod visibility;
 pub mod visibility_policy;
+pub mod widgets;
 
 #[cfg(target_os = "windows")]
 mod a11y;

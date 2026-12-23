@@ -51,6 +51,7 @@ Guardian event drains process at most `EVENT_QUEUE_CAPACITY` queued events befor
 | `pill`, `hint`, `clipboard` | Surface state: mode, hover, visibility, size spring, cross-fade, copy feedback, launch bloom and reveal, card entrance and exit, auto-hide and dismiss timers; `clipboard::validate_items`. |
 | `driver` (Windows), `cmd_queue` | The owner thread, the three overlays, frame pumps, placement, topmost re-assertion, hover reconciliation, click dispatch, the pointer watches, the lifecycle; the bounded command queue. |
 | `lifecycle`, `pending`, `retire`, `clock` | The generation and cancellation rules; the token + deadline tracker that keeps host work from being shown as done before the host reports it (and from being accepted after its deadline); the process-wide record of retained owner and window thread handles, live forwarders and running workers that gates a new generation; checked time arithmetic for host numbers. |
+| `compose`, `widgets` | The capsule compositor (chrome, content cross-fade, whole-pill opacity) and the hover, copy-flash and icon cross-fade widgets; colours, sizes and icons are arguments. |
 | `regions` | The interaction region contract and `cursor_at`. |
 | `look` | `Painters`, `Metrics`, `Motion` and the frame and scene types. |
 | `draw`, `text`, `anim`, `gfx` | Display-list types and stroke helpers, font slots, text measurement and wrapping, closed-form springs and fades (the easing curve is the host's), the overlay seam. |

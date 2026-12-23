@@ -1,0 +1,14 @@
+{
+  "package": "rightkit-build-helpers",
+  "capabilities": [
+    {
+      "capability": "build-script-helpers",
+      "summary": "Build-script helpers: Cargo environment reads, Windows manifest and icon embedding, cross-target Tauri config and SwiftPM static libraries",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Build dependency only. Manifests, icons, Swift packages and generator scripts stay in the app and are passed in."
+      ]
+    }
+  ]
+}

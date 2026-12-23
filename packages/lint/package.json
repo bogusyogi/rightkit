@@ -1,6 +1,6 @@
 {
   "name": "@rightkit/lint",
-  "version": "0.2.3",
+  "version": "0.2.4",
   "description": "The RightKit lint rule set, the no-comments ratchet and the agent-prose ratchet every app runs.",
   "license": "MIT OR Apache-2.0",
   "type": "module",
@@ -10,13 +10,14 @@
     "./waivers": "./lib/waivers.mjs",
     "./comments": "./lib/comments.mjs",
     "./docs": "./lib/docs.mjs",
+    "./deadcode": "./lib/deadcode.mjs",
     "./rules/rust.toml": "./rules/rust.toml"
   },
   "bin": {
     "rightkit-lint": "./bin/rightkit-lint.mjs"
   },
   "scripts": {
-    "test": "node --test test/comments.test.mjs test/docs.test.mjs test/cli.test.mjs"
+    "test": "node --test test/comments.test.mjs test/docs.test.mjs test/deadcode.test.mjs test/cli.test.mjs"
   },
   "rightkit": {
     "publishCheck": {

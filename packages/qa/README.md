@@ -230,3 +230,7 @@ This package drives no native app and no WebView2 window it never replaces the R
 ## Known issues
 
 - `@rightkit/qa-chrome` is pinned exactly to `0.1.10` (the published 0.5.2 pins `0.1.10`). A qa-chrome release therefore needs a `@rightkit/qa` republish to reach consumers.
+
+## iOS device and screenshot evidence
+
+`parseIosDevices(json)` reads `devicectl list devices --json-output`; `iosDeviceReadiness`, `findIosDevice` and `selectOneIosDevice` judge the result. `checkScreenshotEvidence(evidence, { requiredStates, maxAgeMinutes })` checks a `{ screenshots: [{ state, path, width, height, timestamp }] }` list; the app owns the state names. PNGs must be 8-bit and not interlaced.

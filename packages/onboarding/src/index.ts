@@ -48,12 +48,20 @@ export type {
   UseSetupRecordingArgs,
 } from "./setup-recording.js";
 export {
+  PREVIEW_CHORD_NAMES,
+  setupStatusKind,
   previewChordKey,
   setupControlsReady,
   setupHardwareReady,
   setupModelAdvancePatch,
   setupStepProgressLabel,
 } from "./setup-flow.js";
+export type { SetupStatusKind } from "./setup-flow.js";
+export { setupGate, useSetupGate } from "./setup-gate.js";
+export type { SetupGate, SetupGateLegalVariant, SetupGateReading } from "./setup-gate.js";
+export { finishSetup } from "./setup-finish.js";
+export type { SetupFinishPort } from "./setup-finish.js";
+export { approximateDownloadMegabytes, useApproximateDownloadMegabytes } from "./model-size.js";
 export { useAccessibilityWatch } from "./accessibility-watch.js";
 export type { AccessibilityWatchPort, UseAccessibilityWatchOptions } from "./accessibility-watch.js";
 /** @deprecated Import from "@rightkit/onboarding/speech"; the root re-export is dropped at the next major (F08). */

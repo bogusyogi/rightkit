@@ -209,3 +209,21 @@ pub fn check_now<R: Runtime>(app: AppHandle<R>, host: Host<R>) {
         record(&app, &host, status);
     });
 }
+
+/// An eligibility rule for [`Host::tier_eligible`]: a `patch` update is free, any other tier needs
+/// the paid entitlement. `paid` is asked only for the other tiers.
+pub fn patch_is_free(tier: &str, paid: impl FnOnce() -> bool) -> bool {
+    tier == "patch" || paid()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::patch_is_free;
+
+    #[test]
+    fn only_a_patch_is_free() {
+        assert!(patch_is_free("patch", || panic!("not asked")));
+        assert!(!patch_is_free("update", || false));
+        assert!(patch_is_free("update", || true));
+    }
+}

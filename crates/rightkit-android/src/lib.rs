@@ -11,8 +11,8 @@
 //! * **Gradle module** under `android/`: Kotlin `RightKit.init`, the Keystore implementation, and
 //!   packaging of `jniLibs/<abi>/*.so` plus the generated bindings.
 //!
-//! App-specific UniFFI functions (HeardRight's `load_model`, `push_pcm`, ...) belong in the app's
-//! own cdylib, which depends on this crate and re-exports [`jni_entry`]; see the README.
+//! An app's own cdylib depends on this crate and re-exports [`jni_entry`]; see the README. Shared
+//! UniFFI sessions (dictation: `rightkit-dictation-ffi`, feature `session`) are linked there too.
 //!
 //! Everything pure (paths, ABI table, pin file, logcat formatting, error mapping) is unit-tested on
 //! the host. The JNI and Keystore paths need a device or emulator and are unverified.

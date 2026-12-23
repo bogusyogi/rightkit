@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.7.1
+
+- Added: iOS device readiness from `devicectl` JSON (`parseIosDevices`, `iosDeviceReadiness`, `findIosDevice`, `selectOneIosDevice`) and `checkScreenshotEvidence` (required states supplied by the app, sizes, capture age, top system overlay).
+
 ## 0.7.0 — unpublished
 
 Breaking (rightkit#1437, GATE-CONTRACT GC-A10). Adrian, 2026-11-03: "dev mode, is mine. im the fucking owner, my data. no dummy data, no fucking made up shit. real data. snapshot and restore." and "End to end tests ONLY". 0.6.3 was never published, so its additive entry below ships inside this version. Not compiled or run by the author; the root integration owner runs the typecheck.

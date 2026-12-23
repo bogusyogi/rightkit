@@ -146,6 +146,11 @@ export interface AppLicenseOptions {
   windowsLinkWording: WindowsLinkWording;
   /** The start of a storage error's text, before the cause. Default `SECURE_STORAGE_UNAVAILABLE`. */
   storageUnavailable?: string;
+  /**
+   * The trial length the app's copy states, in days. The licence server owns the real length; this has no
+   * default so that a screen never claims one the app did not choose.
+   */
+  trialDays?: number;
 }
 
 /**
@@ -225,6 +230,8 @@ export function createAppLicense(options: AppLicenseOptions) {
     licenseCommandError(cause, invalidReason, { messages, deviceLimit: windowsLinkWording.deviceLimit });
 
   return {
+    /** The configured trial length in days; see `AppLicenseOptions.trialDays`. */
+    trialDays: options.trialDays,
     storage,
     monitor,
     loadLicense,

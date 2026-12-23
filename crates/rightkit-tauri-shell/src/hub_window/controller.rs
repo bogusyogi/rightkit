@@ -160,6 +160,21 @@ impl HubController {
         reveal_mode(app, self.host.reveal) == RevealMode::Foreground
     }
 
+    /// Run the native hand-over from the hub back to the pill. It runs only when the guard allows a
+    /// foreground reveal; a suppressed one is logged and is not an error.
+    pub fn animate_to_pill(
+        &self,
+        app: &AppHandle<Wry>,
+        animate: impl FnOnce() -> Result<(), String>,
+    ) -> Result<(), String> {
+        to_pill_guard(
+            self.foreground_reveal_allowed(app),
+            &self.tag("morph_suppressed"),
+            self.host.sink,
+            animate,
+        )
+    }
+
     /// Park an idle hub: keep its webview but hide it and suspend rendering. Does nothing before
     /// onboarding completes. A `blocked` hub needs user action, so it is shown instead.
     /// `before_hide` runs once parking is decided, with or without a hub window.
@@ -566,5 +581,43 @@ impl HubController {
                 self.log(&self.tag("hidden_after_legal"), h.legal.hub_hidden_detail);
             }
         }
+    }
+}
+
+fn to_pill_guard(
+    foreground: bool,
+    event: &str,
+    sink: EventSink,
+    animate: impl FnOnce() -> Result<(), String>,
+) -> Result<(), String> {
+    if !foreground {
+        sink(event, "direction=to_pill path=native");
+        return Ok(());
+    }
+    animate()
+}
+
+#[cfg(test)]
+mod to_pill_tests {
+    use super::to_pill_guard;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    static SUPPRESSED: AtomicUsize = AtomicUsize::new(0);
+
+    #[test]
+    fn the_hand_back_runs_only_for_a_foreground_reveal() {
+        let sink = |_: &str, _: &str| {
+            SUPPRESSED.fetch_add(1, Ordering::SeqCst);
+        };
+        assert_eq!(
+            to_pill_guard(false, "hub_morph_suppressed", sink, || panic!("must not run")),
+            Ok(())
+        );
+        assert_eq!(SUPPRESSED.load(Ordering::SeqCst), 1);
+        assert_eq!(
+            to_pill_guard(true, "hub_morph_suppressed", sink, || Err("native".into())),
+            Err("native".to_string())
+        );
+        assert_eq!(SUPPRESSED.load(Ordering::SeqCst), 1);
     }
 }

@@ -48,6 +48,10 @@ pub mod host;
 pub mod hotkey_wiring;
 pub mod lifecycle;
 pub mod model_host;
+pub mod mic_meter;
+#[cfg(feature = "tauri")]
+pub mod microphone_permission;
+pub mod setup_calibration;
 pub mod renderer_routes;
 pub mod runtime;
 pub mod runtime_lock;

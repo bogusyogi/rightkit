@@ -39,7 +39,7 @@
       "detection": "fingerprinted",
       "policyNotes": [
         "Apps reach the JavaVM, the application Context and Keystore through rightkit-android; app crates do not depend on jni directly for context capture.",
-        "App-specific UniFFI exports (model load, PCM sessions) belong in the app's own cdylib; the dependency allowlist decision for uniffi in app crates is made outside this file.",
+        "Model load and PCM sessions come from rightkit-dictation-ffi (feature session), linked into the app's own cdylib; the dependency allowlist decision for uniffi in app crates is made outside this file.",
         "Fingerprints identify review candidates; published two-host replacement qualification is not recorded."
       ]
     }
