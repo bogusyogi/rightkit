@@ -2,6 +2,7 @@
 
 ## 0.4.0
 
+- Additive. `maintenance::start_background_maintenance`: the launch-time model-store cleanup, skipped in an owner session. Moved from HeardRight. Not compiled.
 - Breaking: `EngineEvent` gains a variant, so an exhaustive match adds an arm. `EngineEvent::VadStatus` carries the engine's voice activity state.
 
 ## 0.3.4

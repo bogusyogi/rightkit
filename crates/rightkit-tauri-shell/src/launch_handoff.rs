@@ -289,6 +289,20 @@ impl SplashTokens {
         self.accepted.load(SeqCst)
     }
 
+    /// Run one native splash show under a fresh token: reserve it, call `native_show` with it and
+    /// settle on the answer. Returns whether that token became the accepted one.
+    pub fn show(&self, native_show: impl FnOnce(u64) -> bool) -> bool {
+        let token = self.reserve();
+        let accepted = native_show(token);
+        self.settle(token, accepted)
+    }
+
+    /// Dismiss the accepted splash. `native_dismiss` is not called when no token is accepted.
+    pub fn dismiss(&self, native_dismiss: impl FnOnce(u64) -> bool) -> bool {
+        let token = self.snapshot_accepted();
+        token != 0 && native_dismiss(token)
+    }
+
     /// Consume the pending or accepted token for a close: true for exactly one close of it, so a
     /// stale or repeated close (and generation 0) retires nothing.
     pub fn consume_close(&self, generation: u64) -> bool {
@@ -307,5 +321,24 @@ impl SplashTokens {
 impl Default for SplashTokens {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+#[cfg(test)]
+mod splash_token_tests {
+    use super::SplashTokens;
+
+    #[test]
+    fn only_an_accepted_show_is_dismissed() {
+        let tokens = SplashTokens::new();
+        assert!(!tokens.dismiss(|_| panic!("nothing is accepted yet")));
+        assert!(!tokens.show(|_| false));
+        assert!(!tokens.dismiss(|_| panic!("a refused show is not dismissed")));
+        let mut shown = 0;
+        assert!(tokens.show(|token| {
+            shown = token;
+            true
+        }));
+        assert!(tokens.dismiss(|token| token == shown));
     }
 }
