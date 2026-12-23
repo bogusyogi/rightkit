@@ -244,6 +244,79 @@ const LAUNCHERS: [&str; 56] = [
 
 const HASH_MAX: u64 = 256 * 1024 * 1024;
 
+/// What one argument of a table row may be. Letters match in either case.
+enum Slot {
+    OneOf(&'static [&'static str]),
+    /// One ASCII letter and a colon.
+    Drive,
+    /// A service name of 1 to 256 characters that cannot spell a path, a switch or a wildcard.
+    Service,
+}
+
+impl Slot {
+    fn takes(&self, arg: &str) -> bool {
+        match self {
+            Slot::OneOf(words) => words.iter().any(|w| arg.eq_ignore_ascii_case(w)),
+            Slot::Drive => matches!(arg.as_bytes(), [letter, b':'] if letter.is_ascii_alphabetic()),
+            Slot::Service => {
+                (1..=256).contains(&arg.len())
+                    && arg.bytes().all(|b| {
+                        b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.' | b'$')
+                    })
+            }
+        }
+    }
+}
+
+/// A whole command of a System32 program that passes although the argument checks would refuse it.
+struct Allowed {
+    program: &'static str,
+    args: &'static [Slot],
+    /// The first argument is the program's own verb, so it is not read as a launcher's name.
+    first_is_verb: bool,
+}
+
+const ALLOWED: [Allowed; 4] = [
+    Allowed {
+        program: "whoami.exe",
+        args: &[Slot::OneOf(&["/all"])],
+        first_is_verb: false,
+    },
+    Allowed {
+        program: "ipconfig.exe",
+        args: &[Slot::OneOf(&["/flushdns"])],
+        first_is_verb: false,
+    },
+    Allowed {
+        program: "chkdsk.exe",
+        args: &[Slot::Drive, Slot::OneOf(&["/f"])],
+        first_is_verb: false,
+    },
+    Allowed {
+        program: "net.exe",
+        args: &[Slot::OneOf(&["start", "stop"]), Slot::Service],
+        first_is_verb: true,
+    },
+];
+
+/// The table row that covers this command: `program` (the resolved, real path) is that file in
+/// System32, `folder` is System32, and the arguments are the row's, exact in count and order.
+fn allowed_command(program: &Path, folder: &Path, args: &[String]) -> Option<&'static Allowed> {
+    let system32 = system_root()
+        .join("System32")
+        .canonicalize()
+        .ok()
+        .and_then(|p| plain(&p))?;
+    if !same_spelling(folder, &system32) {
+        return None;
+    }
+    ALLOWED.iter().find(|row| {
+        same_spelling(program, &system32.join(row.program))
+            && row.args.len() == args.len()
+            && row.args.iter().zip(args).all(|(slot, arg)| slot.takes(arg))
+    })
+}
+
 fn stem_is(stem: &str, entry: &str) -> bool {
     match entry.strip_suffix('*') {
         Some(prefix) => stem.starts_with(prefix),
@@ -681,8 +754,10 @@ pub fn resolve(argv: &[String], cwd: Option<&str>) -> Result<Resolved, Refusal> 
     let rest = &argv[1..];
     let mut run = vec![program_text];
     let mut pins: Vec<Pin> = Vec::new();
-    for arg in rest {
-        if arg.starts_with('@') || holds_launcher(arg) || arg.contains("://") {
+    let row = allowed_command(&program, &folder, rest);
+    for (at, arg) in rest.iter().enumerate() {
+        let verb = at == 0 && row.is_some_and(|row| row.first_is_verb);
+        if arg.starts_with('@') || (!verb && holds_launcher(arg)) || arg.contains("://") {
             return Err(refuse(
                 "unsupported_interpreter",
                 &format!(
@@ -693,8 +768,11 @@ pub fn resolve(argv: &[String], cwd: Option<&str>) -> Result<Resolved, Refusal> 
         }
     }
     let root_closed = |root: &Path| locked_down(root, true);
-    for arg in rest {
-        prove_argument(arg, &folder, &root_closed, &mut pins)?;
+    // A row fixes every argument to something that is not a path, so there is nothing to prove.
+    if row.is_none() {
+        for arg in rest {
+            prove_argument(arg, &folder, &root_closed, &mut pins)?;
+        }
     }
     run.extend(rest.iter().cloned());
     pins.sort_by(|a, b| a.path.cmp(&b.path));
