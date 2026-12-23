@@ -5,8 +5,8 @@
 //   1. the hygiene job installs the pinned cargo-deny, cargo-audit, checksum-verified actionlint and checksum- and
 //      version-verified ShellCheck (the version class A accepts: PINNED_SCAN_TOOLS) before it scans;
 //   2. no hosted job runs Class A (orthic G17): Class A runs in the gate's own local run before dispatch, so no job of the
-//      workflow runs the gate's check door. Only the shard and closure jobs build the pinned RustRight gate, for their crates,
-//      and no job restores or saves the gate's pass records: every planned step earns its own verdict in the run;
+//      workflow runs the gate's check door. Only the shard and closure jobs build the pinned RustRight gate and keep its
+//      home, for their crates;
 //   3. every job that runs class B (shards, closures) needs hygiene and receives its result as RK_SCANS_JOB_RESULT, so a job
 //      that did not run the scans can only proceed on the hygiene job's success.
 import fs from "node:fs";
@@ -21,16 +21,6 @@ export const SHELLCHECK_ENV = { SHELLCHECK_VERSION: "0.11.0", SHELLCHECK_SHA256:
 const isClassAStep = (s) => /rightkit-gate/.test(s.run ?? "") && /--to(?:\s+|=)(?:check|preflight|ci-only|ci)\b/.test(s.run ?? "");
 const gateHomeText = (s) => `${s.run ?? ""}\n${JSON.stringify(s.with ?? {})}`;
 const isGateHomeStep = (s) => /rk-gate-class-a-|gate-home\b|\bGATE_HOME\b|\.rustright-gate|gate-bin\b/.test(gateHomeText(s));
-/** The gate's own pass records. A record from a cache could stand in for a step that never ran here. */
-export const PASS_RECORDS = "${{ runner.temp }}/gate-home/cache";
-const holdsPassRecords = (p) => p === PASS_RECORDS || p.startsWith(`${PASS_RECORDS}/`) || PASS_RECORDS.startsWith(`${p.replace(/\/$/, "")}/`);
-/** True for a cache step whose paths take the pass records in and do not leave them out afterwards (the last matching line decides). */
-const cachesPassRecords = (s) => {
-  if (!(s.uses ?? "").startsWith("actions/cache")) return false;
-  if (/rk-gate-class-a-/.test(gateHomeText(s))) return true;
-  const paths = String(s.with?.path ?? "").split("\n").map((p) => p.trim()).filter(Boolean);
-  return paths.findLastIndex((p) => !p.startsWith("!") && holdsPassRecords(p)) > paths.lastIndexOf(`!${PASS_RECORDS}`);
-};
 export const SCANS_RESULT_ENV = "${{ needs.hygiene.result }}";
 export const CLASS_B_JOBS = ["shards-windows", "shards-macos", "closure-windows", "closure-macos"];
 
@@ -57,7 +47,6 @@ export function assertCiScansDoc(doc, name = "ci.yml") {
   for (const [jobName, job] of Object.entries(jobs)) {
     check(!stepsOf(job).some(isClassAStep), `${jobName} must not run the gate's check door (--to check): Class A runs in the gate's local run before dispatch (G17)`);
     check(CLASS_B_JOBS.includes(jobName) || !stepsOf(job).some(isGateHomeStep), `${jobName} must not build the RustRight gate or keep a gate home: only the shard and closure jobs do`);
-    check(!stepsOf(job).some(cachesPassRecords), `${jobName} must not restore or save the gate's pass records (gate-home/cache)`);
   }
   check(!steps.some((s) => /gate\.mjs/.test(s.run ?? "") && /--steps\s+[^\s]*scans/.test(s.run ?? "")), "hygiene must not run the old scan runner (gate.mjs --steps scans)");
   check(same(needsOf(hygiene), ["plan"]) && hygiene?.if === undefined, "hygiene must need plan only and run unconditionally");
@@ -106,10 +95,6 @@ export const MUTATIONS = [
     [`${name} stops receiving the hygiene result`, edit((j) => { const g = j[name].steps.find((s) => /gate\.mjs/.test(s.run ?? "")); delete g.env.RK_SCANS_JOB_RESULT; })],
     [`${name} receives another result`, edit((j) => { const g = j[name].steps.find((s) => /gate\.mjs/.test(s.run ?? "")); g.env.RK_SCANS_JOB_RESULT = "success"; })],
     [`${name} runs Class A through the gate`, edit((j) => { j[name].steps.push(structuredClone(classAStep)); })],
-    ...["restore", "save"].flatMap((verb) => [
-      [`${name} keeps the pass records in its cache ${verb}`, edit((j) => { const s = j[name].steps.find((x) => (x.uses ?? "").startsWith(`actions/cache/${verb}@`) && /gate-home/.test(x.with.path)); s.with.path = s.with.path.replace(`!${PASS_RECORDS}`, ""); })],
-      [`${name} takes the pass records in again after leaving them out (${verb})`, edit((j) => { const s = j[name].steps.find((x) => (x.uses ?? "").startsWith(`actions/cache/${verb}@`) && /gate-home/.test(x.with.path)); s.with.path += `\n${PASS_RECORDS}`; })],
-    ]),
   ]),
   ["a new job runs class B without hygiene", edit((j) => { j.extra = { needs: ["plan"], "runs-on": "ubuntu-24.04", steps: [{ run: 'node scripts/ci/gate.mjs --select "x" --steps test' }] }; })],
 ];

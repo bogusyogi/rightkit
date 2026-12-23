@@ -7,7 +7,7 @@
 //   crates/rightkit-license/test-vectors/right-suite-api.v1.json  the contract itself, for the crate's tests
 // The client projections never carry legacyHosts outside their LEGACY_HOSTS / RIGHT_SUITE_LEGACY_HOSTS constant:
 // legacy hosts are for the gate and the server, never for a client allowlist. _comment is not projected.
-// Run:   node scripts/gen-suite-api.mjs           (writes the five files)
+// Run:   node scripts/gen-suite-api.mjs           (writes every file above)
 //        node scripts/gen-suite-api.mjs --check   (writes nothing; exit 1 listing each projection that differs)
 // Test-only option: --root <rightkit dir>
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
