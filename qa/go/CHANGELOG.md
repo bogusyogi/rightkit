@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Add `ios` and the command `cmd/rightkit-qa-ios` (`shortcut-e2e`, `trace-summary`, `shortcut-build`; device readiness and screenshot evidence), ported from the TypeScript package (#2320).
+- Add the helpers of an app's in-app journeys on a `rightctl` session: `appdriver` (attributes, windows, waits), `liveapp` (recordings, texts, waits), `capturejourney` and `desktopcapture` (settled stills and frame geometry), `eventlog` (what one run appended to an app's log), `pageaudit`, `overlayqa`, `proof` (assertion log) and `signing` (who signed the program under test). Moved from Rust (#2320).
+- Add to `owner`: `LiveAppConfig.LiveDataRoot`, the app's local data folder.
 - Fix `owner`: a control token file that cannot be removed is an error of `Quit` and of a failed launch, with its path; a scratch folder that stays fails the test (`TestHarness`).
 - Add to `owner`: `App.QuitAtEnd`, which quits at the end of a journey and fails it when that did not go clean.
 - Add `vaultscreen`: create, save, lock and import in a vault app's window in a `rightctl` session, type a secret without waiting on its value, reach controls by Tab and check that they are named.
