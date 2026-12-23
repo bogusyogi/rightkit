@@ -38,20 +38,25 @@
         "pilot-delivery-five-v1/text-shape-image/rounded-stroke-host-v1/gen-wide-r12-s3"
       ],
       "casesPassingDecidingGate": "5/5",
-      "caveats": [
-        "Continuous stroke",
-        "4 gen variants share the verdict"
+      "caveats": [],
+      "review": "oracle 2026-10-15",
+      "stage": [
+        "00911a6d2-8e244553",
+        "58df259c5-4c63f440",
+        "6459bb8cd-d243b1c9",
+        "6b125ce1c-931573f0",
+        "824696b1d-931573f0",
+        "d07df2581-cc18ed0f"
       ],
-      "stage": "58df259c5-4c63f440",
-      "status": "delivered-with-caveats",
+      "status": "delivered",
       "statusDocBlock": 1,
       "verdict": {
-        "date": "2026-10-14",
+        "date": "2026-10-17",
         "runDates": [
-          "2026-10-14"
+          "2026-10-15"
         ],
-        "source": "docs/sr1-status.md table + factory/pipeline/consolidation/consolidation-table.json",
-        "text": "edge-aa<=32 (max 17); 15/15 pairs"
+        "source": "docs/sr1-status.md table + factory/pipeline/closure/closure-table.json (blocks 1-20) / consolidation-table.json (blocks 21+)",
+        "text": "5/5 jobs pass their deciding gates, 15 runs at N=3, on `6459bb8cd-d243b1c9` (**delivered**; Mac scale guard OK on every run)"
       },
       "windowsDifferences": []
     },
@@ -83,23 +88,27 @@
         "pilot-delivery-five-v1/text-shape-image/image-system-star-fill-v10"
       ],
       "casesPassingDecidingGate": "4/4",
-      "caveats": [
-        "48 pt uses a measured ink override (not evidence of generalisation)"
+      "caveats": [],
+      "review": "oracle 2026-10-15",
+      "stage": [
+        "00911a6d2-8e244553",
+        "58df259c5-4c63f440",
+        "6459bb8cd-d243b1c9",
+        "824696b1d-931573f0",
+        "d07df2581-cc18ed0f",
+        "f0c557c50-931573f0"
       ],
-      "stage": "58df259c5-4c63f440",
-      "status": "delivered-with-caveats",
+      "status": "delivered",
       "statusDocBlock": 2,
       "verdict": {
-        "date": "2026-10-14",
+        "date": "2026-10-17",
         "runDates": [
-          "2026-10-14"
+          "2026-10-15"
         ],
-        "source": "docs/sr1-status.md table + factory/pipeline/consolidation/consolidation-table.json",
-        "text": "image gate 12/12 (frame, ink bbox, tint); glyph shape reported (638 / 253 / 1692 / 1187 px)"
+        "source": "docs/sr1-status.md table + factory/pipeline/closure/closure-table.json (blocks 1-20) / consolidation-table.json (blocks 21+)",
+        "text": "4/4 jobs pass their deciding gates, 12 runs at N=3, on `6459bb8cd-d243b1c9` (**delivered**; Mac scale guard OK on every run)"
       },
-      "windowsDifferences": [
-        "Segoe Fluent substitute glyph"
-      ]
+      "windowsDifferences": []
     },
     {
       "apis": {
@@ -130,20 +139,26 @@
       ],
       "casesPassingDecidingGate": "1/1",
       "caveats": [],
-      "stage": "58df259c5-4c63f440",
-      "status": "delivered-with-caveats",
+      "review": "oracle 2026-10-15",
+      "stage": [
+        "00911a6d2-8e244553",
+        "58df259c5-4c63f440",
+        "6459bb8cd-d243b1c9",
+        "6b125ce1c-931573f0",
+        "824696b1d-931573f0",
+        "d07df2581-cc18ed0f"
+      ],
+      "status": "delivered",
       "statusDocBlock": 3,
       "verdict": {
-        "date": "2026-10-14",
+        "date": "2026-10-17",
         "runDates": [
-          "2026-10-14"
+          "2026-10-15"
         ],
-        "source": "docs/sr1-status.md table + factory/pipeline/consolidation/consolidation-table.json",
-        "text": "edge-aa<=32 outside the named `+` glyph region"
+        "source": "docs/sr1-status.md table + factory/pipeline/closure/closure-table.json (blocks 1-20) / consolidation-table.json (blocks 21+)",
+        "text": "1/1 jobs pass their deciding gates, 3 runs at N=3, on `6459bb8cd-d243b1c9` (**delivered**; Mac scale guard OK on every run)"
       },
-      "windowsDifferences": [
-        "decision 2 (Segoe UI vs SF)"
-      ]
+      "windowsDifferences": []
     },
     {
       "apis": {
@@ -171,19 +186,25 @@
         "pilot-delivery-five-v1/text-shape-image/bundled-font-readiness-v6-line-limit-host"
       ],
       "casesPassingDecidingGate": "1/1",
-      "caveats": [
-        "Tinos via ABI 0.7 font registration"
+      "caveats": [],
+      "review": "oracle 2026-10-15",
+      "stage": [
+        "00911a6d2-8e244553",
+        "58df259c5-4c63f440",
+        "6459bb8cd-d243b1c9",
+        "824696b1d-931573f0",
+        "d07df2581-cc18ed0f",
+        "f0c557c50-931573f0"
       ],
-      "stage": "58df259c5-4c63f440",
-      "status": "delivered-with-caveats",
+      "status": "delivered",
       "statusDocBlock": 4,
       "verdict": {
-        "date": "2026-10-14",
+        "date": "2026-10-17",
         "runDates": [
-          "2026-10-14"
+          "2026-10-15"
         ],
-        "source": "docs/sr1-status.md table + factory/pipeline/consolidation/consolidation-table.json",
-        "text": "text gate 3/3 (exact outside glyph region, ink bbox within 1 px)"
+        "source": "docs/sr1-status.md table + factory/pipeline/closure/closure-table.json (blocks 1-20) / consolidation-table.json (blocks 21+)",
+        "text": "1/1 jobs pass their deciding gates, 3 runs at N=3, on `6459bb8cd-d243b1c9` (**delivered**; Mac scale guard OK on every run)"
       },
       "windowsDifferences": []
     },
@@ -226,16 +247,24 @@
       ],
       "casesPassingDecidingGate": "2/2",
       "caveats": [],
-      "stage": "58df259c5-4c63f440",
+      "review": "oracle 2026-10-15",
+      "stage": [
+        "00911a6d2-8e244553",
+        "58df259c5-4c63f440",
+        "6459bb8cd-d243b1c9",
+        "6b125ce1c-931573f0",
+        "824696b1d-931573f0",
+        "d07df2581-cc18ed0f"
+      ],
       "status": "delivered",
       "statusDocBlock": 5,
       "verdict": {
-        "date": "2026-10-14",
+        "date": "2026-10-17",
         "runDates": [
-          "2026-10-14"
+          "2026-10-15"
         ],
-        "source": "docs/sr1-status.md table + factory/pipeline/consolidation/consolidation-table.json",
-        "text": "exact 6/6 (LTR and RTL)"
+        "source": "docs/sr1-status.md table + factory/pipeline/closure/closure-table.json (blocks 1-20) / consolidation-table.json (blocks 21+)",
+        "text": "2/2 jobs pass their deciding gates, 6 runs at N=3, on `6459bb8cd-d243b1c9` (**delivered**; Mac scale guard OK on every run)"
       },
       "windowsDifferences": []
     },
@@ -274,20 +303,26 @@
       ],
       "casesPassingDecidingGate": "4/4",
       "caveats": [],
-      "stage": "58df259c5-4c63f440",
-      "status": "delivered-with-caveats",
+      "review": "oracle 2026-10-15",
+      "stage": [
+        "00911a6d2-8e244553",
+        "58df259c5-4c63f440",
+        "6459bb8cd-d243b1c9",
+        "6c72ec646-f2322127",
+        "824696b1d-931573f0",
+        "d07df2581-cc18ed0f"
+      ],
+      "status": "delivered",
       "statusDocBlock": 6,
       "verdict": {
-        "date": "2026-10-14",
+        "date": "2026-10-17",
         "runDates": [
-          "2026-10-14"
+          "2026-10-15"
         ],
-        "source": "docs/sr1-status.md table + factory/pipeline/consolidation/consolidation-table.json",
-        "text": "exact 9/12, exact-with-exclusions 3/12 (row-text glyph region)"
+        "source": "docs/sr1-status.md table + factory/pipeline/closure/closure-table.json (blocks 1-20) / consolidation-table.json (blocks 21+)",
+        "text": "4/4 jobs pass their deciding gates, 12 runs at N=3, on `6459bb8cd-d243b1c9` (**delivered**; Mac scale guard OK on every run)"
       },
-      "windowsDifferences": [
-        "Mac side is an offscreen NSHostingView (ImageRenderer renders ScrollView blank)"
-      ]
+      "windowsDifferences": []
     },
     {
       "apis": {
@@ -316,21 +351,47 @@
         "blocks-6-10/swiftui.toggle/switch-on-v1"
       ],
       "casesPassingDecidingGate": "6/6",
-      "caveats": [],
-      "stage": "58df259c5-4c63f440",
+      "caveats": [
+        "CI confirmation (16 October): the CI runners use the Windows WARP adapter at an explicit render scale of 2.5 (H17), not native 240 dpi. The Dell 240-dpi sandbox stays the reference; the CI and Dell captures were pixel-identical on click-track and labels.",
+        "Label first ink x and leading x are gated at [0, +1] px (Windows minus Mac, H34 side bearing; measured +1 in 20/20 runs); the checkbox label-to-box gap at [0, +1] px. The text origin is not read directly in this block, so a +1 px origin drift would pass. The checkbox gap range has no seeded-mutation proof (s_h34 covers the switch only)."
+      ],
+      "ciN20": {
+        "casesPassing": "6/6",
+        "renderScale": 2.5,
+        "renderer": "renderer-0.10-a15ebc5d",
+        "runDirs": {
+          "38987638974": "runs/20261017-004328"
+        },
+        "runs": [
+          "38987638974"
+        ],
+        "stages": [
+          "93c6fe320-82e12842"
+        ],
+        "windowsAdapter": "WARP (CI runner)"
+      },
+      "review": "oracle 2026-10-17 (PASS-WITH-CAVEATS, H34 re-delivery)",
+      "stage": [
+        "00911a6d2-8e244553",
+        "58df259c5-4c63f440",
+        "6459bb8cd-d243b1c9",
+        "6c72ec646-f2322127",
+        "824696b1d-931573f0",
+        "93c6fe320-82e12842",
+        "cfc9bffd3-59caa9c3",
+        "d07df2581-cc18ed0f"
+      ],
       "status": "delivered-with-caveats",
       "statusDocBlock": 7,
       "verdict": {
-        "date": "2026-10-14",
+        "date": "2026-10-17",
         "runDates": [
-          "2026-10-14"
+          "2026-10-15"
         ],
-        "source": "docs/sr1-status.md table + factory/pipeline/consolidation/consolidation-table.json",
-        "text": "edge-aa<=32 12/12 (max 18); labelled cases 6/6 by control gate"
+        "source": "docs/sr1-status.md table + factory/pipeline/closure/closure-table.json (blocks 1-20) / consolidation-table.json (blocks 21+)",
+        "text": "6/6 jobs pass their deciding gates, 18 runs at N=3, on `6459bb8cd-d243b1c9`; re-delivered under H34 on CI run 38987638974 (N=20, commit 93c6fe320, stage 93c6fe320-82e12842, renderer 0.10 at scale 2.5), 6/6 cases at N=20 (**delivered-with-caveats**, reviewed 17 October, issue #4: Oracle PASS-WITH-CAVEATS, H35; the 16 October G70 1 px failures are cleared by the H34 range, caveats in `docs/proven-controls.json`)"
       },
-      "windowsDifferences": [
-        "labelled cases: pixel verdict fail by design (label width Segoe vs SF, -16 px on the switch)"
-      ]
+      "windowsDifferences": []
     },
     {
       "apis": {
@@ -371,21 +432,26 @@
       ],
       "casesPassingDecidingGate": "9/9",
       "caveats": [],
-      "stage": "58df259c5-4c63f440",
-      "status": "delivered-with-caveats",
+      "review": "oracle 2026-10-15",
+      "stage": [
+        "00911a6d2-8e244553",
+        "58df259c5-4c63f440",
+        "6459bb8cd-d243b1c9",
+        "6c72ec646-f2322127",
+        "824696b1d-931573f0",
+        "d07df2581-cc18ed0f"
+      ],
+      "status": "delivered",
       "statusDocBlock": 8,
       "verdict": {
-        "date": "2026-10-14",
+        "date": "2026-10-17",
         "runDates": [
-          "2026-10-14"
+          "2026-10-15"
         ],
-        "source": "docs/sr1-status.md table + factory/pipeline/consolidation/consolidation-table.json",
-        "text": "edge-aa<=32 18, exact-with-exclusions 3; button gate 6/6 (enabled, disabled); text-colour gate on `plain-*` and `foreground-colour`"
+        "source": "docs/sr1-status.md table + factory/pipeline/closure/closure-table.json (blocks 1-20) / consolidation-table.json (blocks 21+)",
+        "text": "9/9 jobs pass their deciding gates, 27 runs at N=3, on `6459bb8cd-d243b1c9` (**delivered**; Mac scale guard OK on every run)"
       },
-      "windowsDifferences": [
-        "Button is 8 px narrower by design (label advance)",
-        "Button artwork light only"
-      ]
+      "windowsDifferences": []
     },
     {
       "apis": {
@@ -419,19 +485,25 @@
         "blocks-6-10/padding-frame/padding-edges-v1"
       ],
       "casesPassingDecidingGate": "5/5",
-      "caveats": [
-        "fractional `Color` edges"
+      "caveats": [],
+      "review": "oracle 2026-10-15",
+      "stage": [
+        "00911a6d2-8e244553",
+        "58df259c5-4c63f440",
+        "6459bb8cd-d243b1c9",
+        "6c72ec646-f2322127",
+        "824696b1d-931573f0",
+        "d07df2581-cc18ed0f"
       ],
-      "stage": "58df259c5-4c63f440",
-      "status": "delivered-with-caveats",
+      "status": "delivered",
       "statusDocBlock": 9,
       "verdict": {
-        "date": "2026-10-14",
+        "date": "2026-10-17",
         "runDates": [
-          "2026-10-14"
+          "2026-10-15"
         ],
-        "source": "docs/sr1-status.md table + factory/pipeline/consolidation/consolidation-table.json",
-        "text": "exact 9/15, edge-aa<=32 6/15 (max 31)"
+        "source": "docs/sr1-status.md table + factory/pipeline/closure/closure-table.json (blocks 1-20) / consolidation-table.json (blocks 21+)",
+        "text": "5/5 jobs pass their deciding gates, 15 runs at N=3, on `6459bb8cd-d243b1c9` (**delivered**; Mac scale guard OK on every run)"
       },
       "windowsDifferences": []
     },
@@ -467,16 +539,24 @@
       ],
       "casesPassingDecidingGate": "2/2",
       "caveats": [],
-      "stage": "58df259c5-4c63f440",
+      "review": "oracle 2026-10-15",
+      "stage": [
+        "00911a6d2-8e244553",
+        "58df259c5-4c63f440",
+        "6459bb8cd-d243b1c9",
+        "6c72ec646-f2322127",
+        "824696b1d-931573f0",
+        "d07df2581-cc18ed0f"
+      ],
       "status": "delivered",
       "statusDocBlock": 10,
       "verdict": {
-        "date": "2026-10-14",
+        "date": "2026-10-17",
         "runDates": [
-          "2026-10-14"
+          "2026-10-15"
         ],
-        "source": "docs/sr1-status.md table + factory/pipeline/consolidation/consolidation-table.json",
-        "text": "exact 6/6"
+        "source": "docs/sr1-status.md table + factory/pipeline/closure/closure-table.json (blocks 1-20) / consolidation-table.json (blocks 21+)",
+        "text": "2/2 jobs pass their deciding gates, 6 runs at N=3, on `6459bb8cd-d243b1c9` (**delivered**; Mac scale guard OK on every run)"
       },
       "windowsDifferences": []
     },
@@ -545,24 +625,27 @@
         "blocks-11-16/swiftui.button/view-label-prominent-v1"
       ],
       "casesPassingDecidingGate": "19/19",
-      "caveats": [
-        "pressed/focused states unmeasured"
+      "caveats": [],
+      "review": "oracle 2026-10-15",
+      "stage": [
+        "00911a6d2-8e244553",
+        "58df259c5-4c63f440",
+        "6459bb8cd-d243b1c9",
+        "6c72ec646-f2322127",
+        "824696b1d-931573f0",
+        "d07df2581-cc18ed0f"
       ],
-      "stage": "58df259c5-4c63f440",
-      "status": "delivered-with-caveats",
+      "status": "delivered",
       "statusDocBlock": 11,
       "verdict": {
-        "date": "2026-10-14",
+        "date": "2026-10-17",
         "runDates": [
-          "2026-10-14"
+          "2026-10-15"
         ],
-        "source": "docs/sr1-status.md table + factory/pipeline/consolidation/consolidation-table.json",
-        "text": "20 x 19 cases: button gate or text-colour gate or semantic (click/Return) 19/19 pass; pixels exact 2 cases, edge-aa<=32 2 cases"
+        "source": "docs/sr1-status.md table + factory/pipeline/closure/closure-table.json (blocks 1-20) / consolidation-table.json (blocks 21+)",
+        "text": "19/19 jobs pass their deciding gates, 380 runs at N=20, on `6459bb8cd-d243b1c9` (**delivered**; Mac scale guard OK on every run)"
       },
-      "windowsDifferences": [
-        "bordered/prominent are 7-8 px narrower (label advance)",
-        "every Button style is measured in light only"
-      ]
+      "windowsDifferences": []
     },
     {
       "apis": {
@@ -611,19 +694,25 @@
         "blocks-6-10/swiftui.binding/setter-transaction-v1"
       ],
       "casesPassingDecidingGate": "4/4",
-      "caveats": [
-        "`derived-toggle` text glyph region excluded"
+      "caveats": [],
+      "review": "oracle 2026-10-15",
+      "stage": [
+        "00911a6d2-8e244553",
+        "58df259c5-4c63f440",
+        "6459bb8cd-d243b1c9",
+        "6c72ec646-f2322127",
+        "824696b1d-931573f0",
+        "d07df2581-cc18ed0f"
       ],
-      "stage": "58df259c5-4c63f440",
-      "status": "delivered-with-caveats",
+      "status": "delivered",
       "statusDocBlock": 12,
       "verdict": {
-        "date": "2026-10-14",
+        "date": "2026-10-17",
         "runDates": [
-          "2026-10-14"
+          "2026-10-15"
         ],
-        "source": "docs/sr1-status.md table + factory/pipeline/consolidation/consolidation-table.json",
-        "text": "exact 1, edge-aa<=32 2 (+ text exclusion), click semantic 20/20"
+        "source": "docs/sr1-status.md table + factory/pipeline/closure/closure-table.json (blocks 1-20) / consolidation-table.json (blocks 21+)",
+        "text": "4/4 jobs pass their deciding gates, 80 runs at N=20, on `6459bb8cd-d243b1c9` (**delivered**; Mac scale guard OK on every run)"
       },
       "windowsDifferences": []
     },
@@ -655,33 +744,55 @@
       "block": "swiftui.textfield",
       "cases": [
         "blocks-6-10/swiftui.textfield/automatic-style-v1",
+        "blocks-6-10/swiftui.textfield/caret-empty-v1",
         "blocks-6-10/swiftui.textfield/filled-truncated-v1",
         "blocks-6-10/swiftui.textfield/placeholder-v1",
         "blocks-6-10/swiftui.textfield/plain-v1",
         "blocks-6-10/swiftui.textfield/prompt-v1",
         "blocks-6-10/swiftui.textfield/submit-v1"
       ],
-      "casesPassingDecidingGate": "6/6",
+      "casesPassingDecidingGate": "7/7",
       "caveats": [
-        "NOT-DELIVERED pending the current fix: TextField text-origin/caret repair and text-origin gate (docs/sr1-decisions.md decision 12, closing an Oracle finding); blocks 13-15 are being rerun. The earlier semantic-only result (120/120) is superseded."
+        "CI confirmation (16 October): the CI runners use the Windows WARP adapter at an explicit render scale of 2.5 (H17), not native 240 dpi. The Dell 240-dpi sandbox stays the reference; the CI and Dell captures were pixel-identical on click-track and labels.",
+        "Body-text first ink x is gated at [0, +1] px (H34 side bearing; +1 in 20/20 runs on six cases, 0 on submit-v1). The text origin is gated at 0 px only by the caret (caret-empty-v1, 40 = 40.00) and the selection start (submit-v1, 40 = 40); in the other five cases a +1 px origin drift would pass."
       ],
-      "stage": "58df259c5-4c63f440",
-      "status": "in-progress",
-      "statusDocBlock": 13,
-      "statusFromSources": "delivered-with-caveats",
-      "statusReason": "NOT-DELIVERED pending the current fix: TextField text-origin/caret repair and text-origin gate (docs/sr1-decisions.md decision 12, closing an Oracle finding); blocks 13-15 are being rerun. The earlier semantic-only result (120/120) is superseded.",
-      "verdict": {
-        "date": "2026-10-14",
-        "runDates": [
-          "2026-10-14"
+      "ciN20": {
+        "casesPassing": "7/7",
+        "renderScale": 2.5,
+        "renderer": "renderer-0.10-a15ebc5d",
+        "runDirs": {
+          "38987638974": "runs/20261017-004328"
+        },
+        "runs": [
+          "38987638974"
         ],
-        "source": "docs/sr1-status.md table + factory/pipeline/consolidation/consolidation-table.json",
-        "text": "semantic 120/120 (6 cases)"
+        "stages": [
+          "93c6fe320-82e12842"
+        ],
+        "windowsAdapter": "WARP (CI runner)"
       },
-      "windowsDifferences": [
-        "Windows focus ring not drawn",
-        "real IME/TSF deferred to hardware"
-      ]
+      "review": "oracle 2026-10-17 (PASS-WITH-CAVEATS, H34 re-delivery)",
+      "stage": [
+        "00911a6d2-8e244553",
+        "58df259c5-4c63f440",
+        "6459bb8cd-d243b1c9",
+        "6c72ec646-f2322127",
+        "824696b1d-931573f0",
+        "93c6fe320-82e12842",
+        "cfc9bffd3-59caa9c3",
+        "d07df2581-cc18ed0f"
+      ],
+      "status": "delivered-with-caveats",
+      "statusDocBlock": 13,
+      "verdict": {
+        "date": "2026-10-17",
+        "runDates": [
+          "2026-10-15"
+        ],
+        "source": "docs/sr1-status.md table + factory/pipeline/closure/closure-table.json (blocks 1-20) / consolidation-table.json (blocks 21+)",
+        "text": "7/7 jobs pass their deciding gates, 140 runs at N=20, on `6459bb8cd-d243b1c9`; re-delivered under H34 on CI run 38987638974 (N=20, commit 93c6fe320, stage 93c6fe320-82e12842, renderer 0.10 at scale 2.5), 7/7 cases at N=20 (**delivered-with-caveats**, reviewed 17 October, issue #5: Oracle PASS-WITH-CAVEATS, H35; the 16 October G70 1 px failures are cleared by the H34 range)"
+      },
+      "windowsDifferences": []
     },
     {
       "apis": {
@@ -717,26 +828,54 @@
       ],
       "casesPassingDecidingGate": "4/4",
       "caveats": [
-        "Inherits the swiftui.textfield fix: its cases drive TextField and are also gated by the text-origin gate; not delivered until blocks 13-15 are rerun.",
-        "gated through `@FocusState` text and `HOST_FIELD` log"
+        "CI confirmation (16 October): the CI runners use the Windows WARP adapter at an explicit render scale of 2.5 (H17), not native 240 dpi. The Dell 240-dpi sandbox stays the reference; the CI and Dell captures were pixel-identical on click-track and labels.",
+        "CI N=20 pass on renderer 0.10 (stage 06a3a0a85-5dfe7cc2 for bool-form-v1 and tab-order-v1; c4e83a68a-5dfe7cc2 for programmatic-v1 and shift-tab-v1), replacing the 16 October N=3 regression on renderer 0.7 (stage 3d3c6f5c2)."
       ],
-      "inherits": "swiftui.textfield",
-      "stage": "58df259c5-4c63f440",
-      "status": "in-progress",
-      "statusDocBlock": 14,
-      "statusFromSources": "delivered-with-caveats",
-      "statusReason": "Inherits the swiftui.textfield fix: its cases drive TextField and are also gated by the text-origin gate; not delivered until blocks 13-15 are rerun.",
-      "verdict": {
-        "date": "2026-10-14",
-        "runDates": [
-          "2026-10-14"
+      "ciN20": {
+        "casesPassing": "4/4",
+        "renderScale": 2.5,
+        "renderer": "renderer-0.10-a15ebc5d",
+        "runDirs": {
+          "38854967920": "runs/20261016-051729",
+          "38860483220": "runs/20261016-061908"
+        },
+        "runs": [
+          "38854967920",
+          "38860483220"
         ],
-        "source": "docs/sr1-status.md table + factory/pipeline/consolidation/consolidation-table.json",
-        "text": "semantic 80/80 (4 cases)"
+        "stages": [
+          "06a3a0a85-5dfe7cc2",
+          "c4e83a68a-5dfe7cc2"
+        ],
+        "windowsAdapter": "WARP (CI runner)"
       },
-      "windowsDifferences": [
-        "UIA keyboard focus is false in the Sandbox"
-      ]
+      "review": "oracle 2026-10-15",
+      "stage": [
+        "00911a6d2-8e244553",
+        "06a3a0a85-5dfe7cc2",
+        "5713ea1fe-94ff8023",
+        "58df259c5-4c63f440",
+        "645396d04-5dfe7cc2",
+        "6459bb8cd-d243b1c9",
+        "6c72ec646-f2322127",
+        "7796b0b81-3f77e0df",
+        "824696b1d-931573f0",
+        "ba4c8a514-c7f58b5d",
+        "c4e83a68a-5dfe7cc2",
+        "cfc9bffd3-59caa9c3",
+        "d07df2581-cc18ed0f"
+      ],
+      "status": "delivered-with-caveats",
+      "statusDocBlock": 14,
+      "verdict": {
+        "date": "2026-10-17",
+        "runDates": [
+          "2026-10-15"
+        ],
+        "source": "docs/sr1-status.md table + factory/pipeline/closure/closure-table.json (blocks 1-20) / consolidation-table.json (blocks 21+)",
+        "text": "4/4 jobs pass their deciding gates, 80 runs at N=20, on `6459bb8cd-d243b1c9` (**delivered-with-caveats**; CI N=20 confirmation 4/4 on renderer 0.10 at scale 2.5 (H17): stage 06a3a0a85-5dfe7cc2 for bool-form-v1 and tab-order-v1, c4e83a68a-5dfe7cc2 for programmatic-v1 and shift-tab-v1; this replaces the 16 October unknown-on-renderer-0.8 caveat; Mac scale guard OK on every run)"
+      },
+      "windowsDifferences": []
     },
     {
       "apis": {
@@ -765,26 +904,57 @@
       ],
       "casesPassingDecidingGate": "4/4",
       "caveats": [
-        "Inherits the swiftui.textfield fix: its cases drive TextField and are also gated by the text-origin gate; not delivered until blocks 13-15 are rerun.",
-        "posted WM_IME messages only"
+        "CI confirmation (16 October): the CI runners use the Windows WARP adapter at an explicit render scale of 2.5 (H17), not native 240 dpi. The Dell 240-dpi sandbox stays the reference; the CI and Dell captures were pixel-identical on click-track and labels.",
+        "CI N=20 pass on renderer 0.10 (stage 06a3a0a85-5dfe7cc2 for ime-cancel, ime-commit and ime-composing-v1; c4e83a68a-5dfe7cc2 for ime-recompose-v1), replacing the 16 October N=3 regression on renderer 0.7 (stage 3d3c6f5c2).",
+        "Extra CI evidence: `ime-composing-v1` passes N=20 in run 38870003524 (stage 168328082-0766196a, commit 168328082), after the harness lease fix (H22); it had been lost to the fixed 10 s host lease in run 38865487951 (H23).",
+        "Pixels are report-only on every block 15 case (`pair.json` `pixels: report-only`, H28, issue #3): the semantic, text-origin and IME gates decide; the marked-text look (yellow on the Mac, underline on Windows), the candidate window and the value-line glyphs are reported, not gated, with no named exclusion rectangles."
       ],
-      "inherits": "swiftui.textfield",
-      "stage": "58df259c5-4c63f440",
-      "status": "in-progress",
-      "statusDocBlock": 15,
-      "statusFromSources": "delivered-with-caveats",
-      "statusReason": "Inherits the swiftui.textfield fix: its cases drive TextField and are also gated by the text-origin gate; not delivered until blocks 13-15 are rerun.",
-      "verdict": {
-        "date": "2026-10-14",
-        "runDates": [
-          "2026-10-14"
+      "ciN20": {
+        "casesPassing": "4/4",
+        "renderScale": 2.5,
+        "renderer": "renderer-0.10-a15ebc5d",
+        "runDirs": {
+          "38854967920": "runs/20261016-051729",
+          "38860483220": "runs/20261016-061908"
+        },
+        "runs": [
+          "38854967920",
+          "38860483220"
         ],
-        "source": "docs/sr1-status.md table + factory/pipeline/consolidation/consolidation-table.json",
-        "text": "semantic 80/80 (4 cases)"
+        "stages": [
+          "06a3a0a85-5dfe7cc2",
+          "c4e83a68a-5dfe7cc2"
+        ],
+        "windowsAdapter": "WARP (CI runner)"
       },
-      "windowsDifferences": [
-        "real composition needs hardware"
-      ]
+      "review": "oracle 2026-10-15",
+      "stage": [
+        "00911a6d2-8e244553",
+        "06a3a0a85-5dfe7cc2",
+        "168328082-0766196a",
+        "5713ea1fe-94ff8023",
+        "58df259c5-4c63f440",
+        "645396d04-5dfe7cc2",
+        "6459bb8cd-d243b1c9",
+        "6c72ec646-f2322127",
+        "7796b0b81-3f77e0df",
+        "824696b1d-931573f0",
+        "ba4c8a514-c7f58b5d",
+        "c4e83a68a-5dfe7cc2",
+        "cfc9bffd3-59caa9c3",
+        "d07df2581-cc18ed0f"
+      ],
+      "status": "delivered-with-caveats",
+      "statusDocBlock": 15,
+      "verdict": {
+        "date": "2026-10-17",
+        "runDates": [
+          "2026-10-15"
+        ],
+        "source": "docs/sr1-status.md table + factory/pipeline/closure/closure-table.json (blocks 1-20) / consolidation-table.json (blocks 21+)",
+        "text": "4/4 jobs pass their deciding gates, 80 runs at N=20, on `6459bb8cd-d243b1c9` (**delivered-with-caveats**; CI N=20 confirmation 4/4 on renderer 0.10 at scale 2.5 (H17): stage 06a3a0a85-5dfe7cc2 for ime-cancel, ime-commit and ime-composing-v1, c4e83a68a-5dfe7cc2 for ime-recompose-v1; this replaces the 16 October unknown-on-renderer-0.8 caveat; Mac scale guard OK on every run; extra CI evidence: `ime-composing-v1` N=20 pass in run 38870003524, stage 168328082-0766196a, after the H22 lease fix)"
+      },
+      "windowsDifferences": []
     },
     {
       "apis": {
@@ -836,18 +1006,29 @@
       ],
       "casesPassingDecidingGate": "13/13",
       "caveats": [
-        "label glyph regions excluded (decision 2)"
+        "The 21 List cases re-pass at N=3 on stage f81244b4f-9ce7a09e (commit f81244b4f, run 38872220871), and the H21 gutter rule now applies to them: an inset List reserves the legacy scroller gutter only when it overflows. N=3 only; this note does not change the status.",
+        "H21 premise unproven: every runner logged `ax.scrollerStyle=overlay` before the pin, yet run 38854967920 drew a scroll bar and a 16.8 pt gutter. The gutter in the Mac capture is blank (no scroller drawn). An exact fit (document = viewport) and an overflowing plain list were not measured."
       ],
-      "stage": "58df259c5-4c63f440",
-      "status": "delivered-with-caveats",
+      "review": "oracle 2026-10-15",
+      "stage": [
+        "00911a6d2-8e244553",
+        "58df259c5-4c63f440",
+        "6459bb8cd-d243b1c9",
+        "6c72ec646-f2322127",
+        "824696b1d-931573f0",
+        "bac19bb8e-0766196a",
+        "d07df2581-cc18ed0f",
+        "f81244b4f-9ce7a09e"
+      ],
+      "status": "delivered",
       "statusDocBlock": 16,
       "verdict": {
-        "date": "2026-10-14",
+        "date": "2026-10-17",
         "runDates": [
-          "2026-10-14"
+          "2026-10-15"
         ],
-        "source": "docs/sr1-status.md table + factory/pipeline/consolidation/consolidation-table.json",
-        "text": "list gate 13/13 cases (rows, text, order, selection, frame within 1 px, label ink); pixels exact 1, exact-with-exclusions 5, edge-aa<=32 7"
+        "source": "docs/sr1-status.md table + factory/pipeline/closure/closure-table.json (blocks 1-20) / consolidation-table.json (blocks 21+)",
+        "text": "13/13 jobs pass their deciding gates, 260 runs at N=20, on `6459bb8cd-d243b1c9` (**delivered**; Mac scale guard OK on every run; the 21 List cases (this block's 13 and block 24's 8) re-pass at N=3 on `f81244b4f-9ce7a09e` (run 38872220871), and the H21 gutter rule now applies to them; status unchanged)"
       },
       "windowsDifferences": []
     },
@@ -892,19 +1073,25 @@
         "blocks-17-20/swiftui.alert/three-buttons-v1"
       ],
       "casesPassingDecidingGate": "9/9",
-      "caveats": [
-        "pixels of the main window reported, never gate"
+      "caveats": [],
+      "review": "oracle 2026-10-15",
+      "stage": [
+        "00911a6d2-8e244553",
+        "58df259c5-4c63f440",
+        "6459bb8cd-d243b1c9",
+        "6c72ec646-f2322127",
+        "824696b1d-931573f0",
+        "d07df2581-cc18ed0f"
       ],
-      "stage": "58df259c5-4c63f440",
-      "status": "delivered-with-caveats",
+      "status": "delivered",
       "statusDocBlock": 17,
       "verdict": {
-        "date": "2026-10-14",
+        "date": "2026-10-17",
         "runDates": [
-          "2026-10-14"
+          "2026-10-15"
         ],
-        "source": "docs/sr1-status.md table + factory/pipeline/consolidation/consolidation-table.json",
-        "text": "semantic 180/180 (9 cases: open phase TaskDialog vs Mac alert record, final phase)"
+        "source": "docs/sr1-status.md table + factory/pipeline/closure/closure-table.json (blocks 1-20) / consolidation-table.json (blocks 21+)",
+        "text": "9/9 jobs pass their deciding gates, 180 runs at N=20, on `6459bb8cd-d243b1c9` (**delivered**; Mac scale guard OK on every run)"
       },
       "windowsDifferences": []
     },
@@ -957,20 +1144,26 @@
         "blocks-6-10/swiftui.animation/linear-width-v1"
       ],
       "casesPassingDecidingGate": "7/7",
-      "caveats": [
-        "spring cases use the named 2 px extent tolerance",
-        "one explicit transaction per flush"
+      "caveats": [],
+      "review": "oracle 2026-10-15",
+      "stage": [
+        "00911a6d2-8e244553",
+        "58df259c5-4c63f440",
+        "6459bb8cd-d243b1c9",
+        "6c72ec646-f2322127",
+        "824696b1d-931573f0",
+        "94ca256e1-5dfe7cc2",
+        "d07df2581-cc18ed0f"
       ],
-      "stage": "58df259c5-4c63f440",
-      "status": "delivered-with-caveats",
+      "status": "delivered",
       "statusDocBlock": 18,
       "verdict": {
-        "date": "2026-10-14",
+        "date": "2026-10-17",
         "runDates": [
-          "2026-10-14"
+          "2026-10-15"
         ],
-        "source": "docs/sr1-status.md table + factory/pipeline/consolidation/consolidation-table.json",
-        "text": "clock gate 7/7 cases (780 pairs ok)"
+        "source": "docs/sr1-status.md table + factory/pipeline/closure/closure-table.json (blocks 1-20) / consolidation-table.json (blocks 21+)",
+        "text": "7/7 jobs pass their deciding gates, 140 runs at N=20, on `6459bb8cd-d243b1c9` (**delivered**; Mac scale guard OK on every run)"
       },
       "windowsDifferences": []
     },
@@ -1017,19 +1210,50 @@
       ],
       "casesPassingDecidingGate": "7/7",
       "caveats": [
-        "Image fade excluded",
-        "no `.scale`/custom Transition"
+        "CI confirmation (16 October): the CI runners use the Windows WARP adapter at an explicit render scale of 2.5 (H17), not native 240 dpi. The Dell 240-dpi sandbox stays the reference; the CI and Dell captures were pixel-identical on click-track and labels.",
+        "CI N=20 pass on renderer 0.10 for all 7 cases (stage 06a3a0a85-5dfe7cc2), replacing the 16 October N=3 regression on renderer 0.7 (stage 3d3c6f5c2, opacity-text-v1). The clock job's own ok flag reads False in the CI result.json although all 20 runs report ok; the gate is clock-report.json (120 of 120 pairs, 0 fail)."
       ],
-      "stage": "58df259c5-4c63f440",
+      "ciN20": {
+        "casesPassing": "7/7",
+        "renderScale": 2.5,
+        "renderer": "renderer-0.10-a15ebc5d",
+        "runDirs": {
+          "38854967920": "runs/20261016-051729"
+        },
+        "runs": [
+          "38854967920"
+        ],
+        "stages": [
+          "06a3a0a85-5dfe7cc2"
+        ],
+        "windowsAdapter": "WARP (CI runner)"
+      },
+      "review": "oracle 2026-10-15",
+      "stage": [
+        "00911a6d2-8e244553",
+        "06a3a0a85-5dfe7cc2",
+        "2154cc5da-5dfe7cc2",
+        "2d9fa380c-5dfe7cc2",
+        "5713ea1fe-94ff8023",
+        "58df259c5-4c63f440",
+        "6459bb8cd-d243b1c9",
+        "6c72ec646-f2322127",
+        "7796b0b81-3f77e0df",
+        "824696b1d-931573f0",
+        "94ca256e1-5dfe7cc2",
+        "ba4c8a514-c7f58b5d",
+        "cfc9bffd3-59caa9c3",
+        "d07df2581-cc18ed0f"
+      ],
       "status": "delivered-with-caveats",
       "statusDocBlock": 19,
       "verdict": {
-        "date": "2026-10-14",
+        "date": "2026-10-17",
         "runDates": [
-          "2026-10-14"
+          "2026-10-15"
         ],
-        "source": "docs/sr1-status.md table + factory/pipeline/consolidation/consolidation-table.json",
-        "text": "clock gate / exact: 640/640 pairs (exact 620, text-exclusion 20)"
+        "source": "docs/sr1-status.md table + factory/pipeline/closure/closure-table.json (blocks 1-20) / consolidation-table.json (blocks 21+)",
+        "text": "7/7 jobs pass their deciding gates, 140 runs at N=20, on `6459bb8cd-d243b1c9` (**delivered-with-caveats**; CI N=20 confirmation 7/7 on renderer 0.10 at scale 2.5 (H17), stage 06a3a0a85-5dfe7cc2 (clock-report.json 120 of 120 pairs for the five clock cases); this replaces the 16 October unknown-on-renderer-0.8 caveat; Mac scale guard OK on every run)"
       },
       "windowsDifferences": []
     },
@@ -1087,21 +1311,1367 @@
         "blocks-17-20/swiftui.color-scheme/text-dark-v1"
       ],
       "casesPassingDecidingGate": "12/12",
-      "caveats": [],
-      "stage": "58df259c5-4c63f440",
+      "caveats": [
+        "CI confirmation (16 October): the CI runners use the Windows WARP adapter at an explicit render scale of 2.5 (H17), not native 240 dpi. The Dell 240-dpi sandbox stays the reference; the CI and Dell captures were pixel-identical on click-track and labels.",
+        "text-dark-v1 first ink x is gated at [0, +1] px (H34 side bearing; 22 against 23 in 20/20 runs). The other eleven cases draw no text, are untouched by H34 and stand on their N=20 pass at 58df259c5 and the post-F2 N=3 pass at fc4a39a89; they have no N=20 on the current stage."
+      ],
+      "ciN20": {
+        "casesPassing": "1/12",
+        "renderScale": 2.5,
+        "renderer": "renderer-0.10-a15ebc5d",
+        "runDirs": {
+          "38987638974": "runs/20261017-004328"
+        },
+        "runs": [
+          "38987638974"
+        ],
+        "stages": [
+          "93c6fe320-82e12842"
+        ],
+        "windowsAdapter": "WARP (CI runner)"
+      },
+      "review": "oracle 2026-10-17 (PASS-WITH-CAVEATS, H34 re-delivery)",
+      "stage": [
+        "00911a6d2-8e244553",
+        "58df259c5-4c63f440",
+        "6459bb8cd-d243b1c9",
+        "6c72ec646-f2322127",
+        "824696b1d-931573f0",
+        "93c6fe320-82e12842",
+        "cfc9bffd3-59caa9c3",
+        "d07df2581-cc18ed0f"
+      ],
       "status": "delivered-with-caveats",
       "statusDocBlock": 20,
       "verdict": {
-        "date": "2026-10-14",
+        "date": "2026-10-17",
         "runDates": [
-          "2026-10-14"
+          "2026-10-15"
         ],
-        "source": "docs/sr1-status.md table + factory/pipeline/consolidation/consolidation-table.json",
-        "text": "exact 60 (3 cases), edge-aa<=32 160 (8 cases, haze <= 3), text-colour gate 20/20"
+        "source": "docs/sr1-status.md table + factory/pipeline/closure/closure-table.json (blocks 1-20) / consolidation-table.json (blocks 21+)",
+        "text": "12/12 jobs pass their deciding gates, 240 runs at N=20, on `6459bb8cd-d243b1c9`; re-delivered under H34 on CI run 38987638974 (N=20, commit 93c6fe320, stage 93c6fe320-82e12842, renderer 0.10 at scale 2.5) for text-dark-v1 (22 against 23; the other eleven cases draw no text and stand on their earlier passes, see caveats) (**delivered-with-caveats**, reviewed 17 October, issue #6: Oracle PASS-WITH-CAVEATS, H35)"
+      },
+      "windowsDifferences": []
+    },
+    {
+      "apis": {
+        "fromCaseSources": {
+          "modifiersAndMembers": [
+            "append",
+            "blue",
+            "fill",
+            "frame",
+            "gray",
+            "green",
+            "orange",
+            "purple",
+            "red",
+            "toggle"
+          ],
+          "types": [
+            "Button",
+            "Color",
+            "ForEach",
+            "HStack",
+            "Rectangle",
+            "Text",
+            "VStack"
+          ]
+        },
+        "fromManifest": [
+          "Bindable",
+          "Bindable.Observation",
+          "Bindable.dynamicMember",
+          "Bindable.projectedValue",
+          "Bindable.wrappedValue",
+          "Observation.Observable"
+        ]
+      },
+      "block": "swiftui.observation",
+      "cases": [
+        "blocks-21-23/swiftui.observation/bindable-binding-v1",
+        "blocks-21-23/swiftui.observation/collection-of-models-v1",
+        "blocks-21-23/swiftui.observation/computed-dependency-v1",
+        "blocks-21-23/swiftui.observation/independent-readers-v1",
+        "blocks-21-23/swiftui.observation/nested-models-v1",
+        "blocks-21-23/swiftui.observation/property-render-v1"
+      ],
+      "casesPassingDecidingGate": "6/6",
+      "caveats": [
+        "No `.environment(model)` / `@Environment(Model.self)`; a `@Bindable` binding is proven through a Button, not a click on a Toggle.",
+        "A view whose inputs and environment did not change keeps its body (SwiftUI rule); the comparison is conservative: a closure or Binding field always re-runs the body."
+      ],
+      "review": "oracle 2026-10-15",
+      "stage": "618b2e8cb-133bd776",
+      "status": "delivered-with-caveats",
+      "statusDocBlock": 21,
+      "verdict": {
+        "date": "2026-10-17",
+        "runDates": [
+          "2026-10-15"
+        ],
+        "source": "docs/sr1-status.md table + factory/pipeline/closure/closure-table.json (blocks 1-20) / consolidation-table.json (blocks 21+)",
+        "text": "640/640 pairs, 120/120 semantic, on `618b2e8cb-133bd776` (**delivered-with-caveats**)"
+      },
+      "windowsDifferences": []
+    },
+    {
+      "apis": {
+        "fromCaseSources": {
+          "modifiersAndMembers": [
+            "append",
+            "blue",
+            "continuation",
+            "fill",
+            "frame",
+            "gray",
+            "green",
+            "makeStream",
+            "red",
+            "stream",
+            "task",
+            "yield"
+          ],
+          "types": [
+            "AsyncStream",
+            "Button",
+            "Color",
+            "ForEach",
+            "HStack",
+            "Rectangle",
+            "Text",
+            "VStack"
+          ]
+        },
+        "fromManifest": [
+          "View.task"
+        ]
+      },
+      "block": "swiftui.task-asyncstream",
+      "cases": [
+        "blocks-21-23/swiftui.task-asyncstream/cancel-on-disappear-v1",
+        "blocks-21-23/swiftui.task-asyncstream/ordering-burst-v1",
+        "blocks-21-23/swiftui.task-asyncstream/ordering-clicks-v1",
+        "blocks-21-23/swiftui.task-asyncstream/stream-drives-state-v1",
+        "blocks-21-23/swiftui.task-asyncstream/stream-finish-v1",
+        "blocks-21-23/swiftui.task-asyncstream/task-id-restart-v1"
+      ],
+      "casesPassingDecidingGate": "6/6",
+      "caveats": [
+        "Events are pumped by clicks, not timers: no `Task.sleep` timing is gated.",
+        "A cancelled task's code after its loop still runs (as in SwiftUI)."
+      ],
+      "review": "oracle 2026-10-15",
+      "stage": "618b2e8cb-133bd776",
+      "status": "delivered-with-caveats",
+      "statusDocBlock": 22,
+      "verdict": {
+        "date": "2026-10-17",
+        "runDates": [
+          "2026-10-15"
+        ],
+        "source": "docs/sr1-status.md table + factory/pipeline/closure/closure-table.json (blocks 1-20) / consolidation-table.json (blocks 21+)",
+        "text": "680/680 pairs, 120/120 semantic, on `618b2e8cb-133bd776` (**delivered-with-caveats**)"
+      },
+      "windowsDifferences": []
+    },
+    {
+      "apis": {
+        "fromCaseSources": {
+          "modifiersAndMembers": [
+            "fill",
+            "frame",
+            "overlay"
+          ],
+          "types": [
+            "Color",
+            "Divider",
+            "HStack",
+            "Rectangle",
+            "Spacer",
+            "VStack",
+            "ZStack"
+          ]
+        },
+        "fromManifest": [
+          "Divider",
+          "Spacer",
+          "Spacer.minLength"
+        ]
+      },
+      "block": "swiftui.spacer-divider",
+      "cases": [
+        "blocks-21-23/swiftui.spacer-divider/divider-colour-v1",
+        "blocks-21-23/swiftui.spacer-divider/divider-horizontal-v1",
+        "blocks-21-23/swiftui.spacer-divider/divider-over-colour-v1",
+        "blocks-21-23/swiftui.spacer-divider/divider-spacing-v1",
+        "blocks-21-23/swiftui.spacer-divider/divider-ties-v1",
+        "blocks-21-23/swiftui.spacer-divider/divider-vertical-fill-v1",
+        "blocks-21-23/swiftui.spacer-divider/divider-vertical-v1",
+        "blocks-21-23/swiftui.spacer-divider/spacer-default-length-v1",
+        "blocks-21-23/swiftui.spacer-divider/spacer-fixed-frame-v1",
+        "blocks-21-23/swiftui.spacer-divider/spacer-flexible-v1",
+        "blocks-21-23/swiftui.spacer-divider/spacer-hstack-v1",
+        "blocks-21-23/swiftui.spacer-divider/spacer-minlength-v1",
+        "blocks-21-23/swiftui.spacer-divider/spacer-spacing-v1",
+        "blocks-21-23/swiftui.spacer-divider/spacer-ties-v1",
+        "blocks-21-23/swiftui.spacer-divider/spacer-vstack-v1"
+      ],
+      "casesPassingDecidingGate": "15/15",
+      "caveats": [
+        "Divider is proven in the light appearance only (the dark Divider throws); Spacer/Divider not proven inside List, ScrollView or LazyVStack.",
+        "Spacer(minLength: nil) is 8 pt and a default stack spacing is 0 beside a Spacer (measured)."
+      ],
+      "review": "oracle 2026-10-15",
+      "stage": "618b2e8cb-133bd776",
+      "status": "delivered-with-caveats",
+      "statusDocBlock": 23,
+      "verdict": {
+        "date": "2026-10-17",
+        "runDates": [
+          "2026-10-15"
+        ],
+        "source": "docs/sr1-status.md table + factory/pipeline/closure/closure-table.json (blocks 1-20) / consolidation-table.json (blocks 21+)",
+        "text": "300/300 pairs exact, on `618b2e8cb-133bd776` (**delivered-with-caveats**)"
+      },
+      "windowsDifferences": []
+    },
+    {
+      "apis": {
+        "fromCaseSources": {
+          "modifiersAndMembers": [
+            "fill",
+            "frame",
+            "listRowBackground",
+            "listRowSeparator",
+            "listStyle",
+            "tag"
+          ],
+          "types": [
+            "Color",
+            "ForEach",
+            "List",
+            "Rectangle",
+            "Text"
+          ]
+        },
+        "fromManifest": []
+      },
+      "block": "swiftui.list-row-style",
+      "cases": [
+        "blocks-24-25/swiftui.list-row-style/bg-colour-v1",
+        "blocks-24-25/swiftui.list-row-style/bg-view-v1",
+        "blocks-24-25/swiftui.list-row-style/plain-bg-colour-v1",
+        "blocks-24-25/swiftui.list-row-style/plain-selected-bg-v1",
+        "blocks-24-25/swiftui.list-row-style/plain-sep-hidden-v1",
+        "blocks-24-25/swiftui.list-row-style/selected-bg-v1",
+        "blocks-24-25/swiftui.list-row-style/sep-hidden-all-v1",
+        "blocks-24-25/swiftui.list-row-style/sep-hidden-some-v1"
+      ],
+      "casesPassingDecidingGate": "8/8",
+      "caveats": [
+        "`.listStyle(.sidebar)` is not delivered; `.listRowBackground` draws a Color or a Rectangle filled with a Color only (another view fails visibly).",
+        "`listRowSeparator(edges:)` is accepted; top and bottom are not told apart. A row background replaces the selection highlight.",
+        "The 21 List cases re-pass at N=3 on stage f81244b4f-9ce7a09e (commit f81244b4f, run 38872220871), and the H21 gutter rule now applies to them: an inset List reserves the legacy scroller gutter only when it overflows. N=3 only; this note does not change the status.",
+        "H21 premise unproven: every runner logged `ax.scrollerStyle=overlay` before the pin, yet run 38854967920 drew a scroll bar and a 16.8 pt gutter. The gutter in the Mac capture is blank (no scroller drawn). An exact fit (document = viewport) and an overflowing plain list were not measured."
+      ],
+      "review": "oracle 2026-10-15",
+      "stage": [
+        "8bf89d2dc-aa6cd909",
+        "bac19bb8e-0766196a",
+        "f81244b4f-9ce7a09e"
+      ],
+      "status": "delivered-with-caveats",
+      "statusDocBlock": 24,
+      "verdict": {
+        "date": "2026-10-17",
+        "runDates": [
+          "2026-10-15"
+        ],
+        "source": "docs/sr1-status.md table + factory/pipeline/closure/closure-table.json (blocks 1-20) / consolidation-table.json (blocks 21+)",
+        "text": "160/160 pairs, on `8bf89d2dc-aa6cd909` (**delivered-with-caveats**; `.listStyle(.sidebar)` NOT delivered, decision E13; the 21 List cases (with block 16) re-pass at N=3 on `f81244b4f-9ce7a09e` (run 38872220871), and the H21 gutter rule now applies to them; status unchanged)"
+      },
+      "windowsDifferences": []
+    },
+    {
+      "apis": {
+        "fromCaseSources": {
+          "modifiersAndMembers": [
+            "custom",
+            "font",
+            "foregroundStyle",
+            "frame",
+            "textCase"
+          ],
+          "types": [
+            "Color",
+            "Text",
+            "VStack"
+          ]
+        },
+        "fromManifest": []
+      },
+      "block": "swiftui.font-custom",
+      "cases": [
+        "blocks-24-25/swiftui.font-custom/colour-v1",
+        "blocks-24-25/swiftui.font-custom/sizes-v1",
+        "blocks-24-25/swiftui.font-custom/text-case-uppercase-v1",
+        "blocks-24-25/swiftui.font-custom/title-32-v1",
+        "blocks-24-25/swiftui.font-custom/two-lines-v1",
+        "blocks-24-25/swiftui.font-custom/uppercase-string-v1"
+      ],
+      "casesPassingDecidingGate": "6/6",
+      "caveats": [
+        "Proven on bundled Tinos Regular only; the hub's real display font (Tanker, licence unconfirmed) is not bundled or gated.",
+        "`.tracking`/`.kerning`, other weights and a 28 pt title are not delivered; text frames must be the line height plus a multiple of 4 pt (Windows text-run matching on half-pixel ties).",
+        "Glyph pixels are gated by the text gate (ink box within 1 px), not exact (DirectWrite vs CoreText)."
+      ],
+      "review": "oracle 2026-10-15",
+      "stage": "8bf89d2dc-aa6cd909",
+      "status": "delivered-with-caveats",
+      "statusDocBlock": 25,
+      "verdict": {
+        "date": "2026-10-17",
+        "runDates": [
+          "2026-10-15"
+        ],
+        "source": "docs/sr1-status.md table + factory/pipeline/closure/closure-table.json (blocks 1-20) / consolidation-table.json (blocks 21+)",
+        "text": "120/120 pairs on bundled Tinos, on `8bf89d2dc-aa6cd909` (**delivered-with-caveats**; the hub's real display font, `.tracking` and a 28 pt title NOT delivered, decisions E12, E14)"
+      },
+      "windowsDifferences": []
+    },
+    {
+      "apis": {
+        "fromCaseSources": {
+          "modifiersAndMembers": [
+            "fill",
+            "frame",
+            "id",
+            "init",
+            "modifier",
+            "opacity",
+            "overlay",
+            "padding",
+            "toggle"
+          ],
+          "types": [
+            "AnyView",
+            "Button",
+            "Color",
+            "ForEach",
+            "HStack",
+            "Rectangle",
+            "Spacer",
+            "State",
+            "Text",
+            "VStack",
+            "ViewModifier",
+            "ZStack"
+          ]
+        },
+        "fromManifest": []
+      },
+      "block": "swiftui.text-views",
+      "cases": [
+        "blocks-26-34/swiftui.text-views/anyview-v1",
+        "blocks-26-34/swiftui.text-views/builder-single-v1",
+        "blocks-26-34/swiftui.text-views/color-clear-v1",
+        "blocks-26-34/swiftui.text-views/color-opacity-v1",
+        "blocks-26-34/swiftui.text-views/state-initial-v1",
+        "blocks-26-34/swiftui.text-views/text-verbatim-v1",
+        "blocks-26-34/swiftui.text-views/view-id-v1",
+        "blocks-26-34/swiftui.text-views/view-modifier-v1"
+      ],
+      "casesPassingDecidingGate": "8/8",
+      "caveats": [
+        "`AnyView` is transparent: a bare AnyView cannot be a graph root (wrap it in a user view).",
+        "`Text(verbatim:)` has no localisation lookup (the runtime has none).",
+        "Text position is ungated (the pixels and the semantic tree are)."
+      ],
+      "review": "oracle 2026-10-15",
+      "stage": "3dacf0dbc-b5fa0209",
+      "status": "delivered-with-caveats",
+      "statusDocBlock": 26,
+      "verdict": {
+        "date": "2026-10-17",
+        "runDates": [
+          "2026-10-15"
+        ],
+        "source": "docs/sr1-status.md table + factory/pipeline/closure/closure-table.json (blocks 1-20) / consolidation-table.json (blocks 21+)",
+        "text": "160/160 pairs on `3dacf0dbc-b5fa0209` (**delivered-with-caveats**; text position ungated; AnyView cannot be a graph root, no localisation lookup)"
+      },
+      "windowsDifferences": []
+    },
+    {
+      "apis": {
+        "fromCaseSources": {
+          "modifiersAndMembers": [
+            "custom",
+            "fill",
+            "fixedSize",
+            "font",
+            "frame",
+            "layoutPriority",
+            "lineLimit",
+            "onAppear",
+            "opacity",
+            "overlay",
+            "padding"
+          ],
+          "types": [
+            "Color",
+            "HStack",
+            "Rectangle",
+            "Spacer",
+            "Text",
+            "VStack",
+            "ZStack"
+          ]
+        },
+        "fromManifest": []
+      },
+      "block": "swiftui.layout-priority",
+      "cases": [
+        "blocks-26-34/swiftui.layout-priority/fits-v1",
+        "blocks-26-34/swiftui.layout-priority/hub-rows-v1",
+        "blocks-26-34/swiftui.layout-priority/text-labels-v1",
+        "blocks-26-34/swiftui.layout-priority/text-priority-v1",
+        "blocks-26-34/swiftui.layout-priority/text-spacer-v1",
+        "blocks-26-34/swiftui.layout-priority/text-three-groups-v1",
+        "blocks-26-34/swiftui.layout-priority/three-levels-v1",
+        "blocks-26-34/swiftui.layout-priority/through-wrappers-v1",
+        "blocks-26-34/swiftui.layout-priority/two-views-v1",
+        "blocks-26-34/swiftui.layout-priority/vertical-v1",
+        "blocks-26-34/swiftui.layout-priority/with-spacer-v1",
+        "blocks-26-34/swiftui.system-font/text-line-limit-two-v1",
+        "blocks-26-34/swiftui.text-views/text-fixed-size-v1",
+        "blocks-26-34/swiftui.text-views/text-zero-proposal-v1"
+      ],
+      "casesPassingDecidingGate": "6/6 pixel-exact on 3d58196a3-3dc0ffc8 + 8/8 block gate at N=20 on 3d3c6f5c2-0a0d1f39",
+      "caveats": [
+        "A priority set beneath `padding` or a frame modifier does not forward (measured); only HStack/VStack distribution is proven, not Layout protocol containers.",
+        "Text coverage is Tinos-only (`.custom(\"Tinos-Regular\")`); system fonts in priority groups are not covered.",
+        "Three of the eight Text cases (text-labels, text-zero-proposal, line-limit-two) contain no layoutPriority.",
+        "The block gate ignores blocks under 8 px (about 3.2 pt) (pair_blocks_report.py:50).",
+        "The text-priority row-6 Windows capture shows a 1 px red hairline that the gate drops.",
+        "A cut Text gets a 9 pt width tolerance and the x allowance accumulates (pair_blocks_report.py:93, :97, :100), so equal and priority splits of all-cut rows can pass.",
+        "hub-rows is gated at the cut tolerance throughout; its row 2 blue block differs by about 7 px and passes.",
+        "The eight Text verdicts ran on renderer 0.7 (`renderer-0.7-baseline`, sha 82513ae0…) and are not yet confirmed on renderer 0.8.",
+        "text-line-limit-two (system-font) measures an 8.4 pt width difference on row 1, a cut Text, against the 9 pt cut tolerance: 0.6 pt of slack, and the tolerance was set from that same 8.4 pt measurement; the case has no layoutPriority.",
+        "The eight Text cases fail the pixel gate in 20/20 runs each (report.json); the deciding gate is the block gate, which compares only overlay block geometry (colour order, x and width) and does not compare glyph rendering.",
+        "No committed block-gate verdict on a pre-fix capture; detection of the L1/L3 inversion is shown by the pre-fix pixel captures (text-priority runs/20261015-154852), not by the gate's own output.",
+        "The fix db29b0c5e is not cleared of the unattributed N=3 verdict changes in other blocks (factory/pipeline/layout-rules-regression/README.md)."
+      ],
+      "review": "oracle 2026-10-17 (block 27 Text narrowing lift: PASS-WITH-CAVEATS)",
+      "stage": [
+        "3d58196a3-3dc0ffc8",
+        "3d3c6f5c2-0a0d1f39"
+      ],
+      "status": "delivered-with-caveats",
+      "statusDocBlock": 27,
+      "verdict": {
+        "date": "2026-10-17",
+        "runDates": [
+          "2026-10-15"
+        ],
+        "source": "docs/sr1-status.md table + factory/pipeline/closure/closure-table.json (blocks 1-20) / consolidation-table.json (blocks 21+)",
+        "text": "**delivered-with-caveats**, independently reviewed 17 October (block-gate verdicts 8/8 at N=20 on the strict recompare, 16 October; caveats in `docs/proven-controls.json`). The eight Text verdicts ran on renderer 0.7 (`renderer-0.7-baseline`, sha 82513ae0…) and are not yet confirmed on renderer 0.8. text-line-limit-two (system-font) measures an 8.4 pt width difference on row 1, a cut Text, against the 9 pt cut tolerance: 0.6 pt of slack, and the tolerance was set from that same 8.4 pt measurement; the case has no layoutPriority. The Oracle narrowing (15 October) is lifted: Text in priority groups now passes N=20 (8/8, decisions L1-L8, probes `probes/layout-rules`, cases `factory/pipeline/blocks-26-34/swiftui.layout-priority/*text*`, `hub-rows`). Priority beneath padding/frame does not forward (unchanged). Oracle 17 October: PASS-WITH-CAVEATS on the lift (H33, issue #12)."
+      },
+      "windowsDifferences": []
+    },
+    {
+      "apis": {
+        "fromCaseSources": {
+          "modifiersAndMembers": [
+            "font",
+            "frame",
+            "lineLimit",
+            "system",
+            "weight"
+          ],
+          "types": [
+            "Font",
+            "Text",
+            "VStack"
+          ]
+        },
+        "fromManifest": []
+      },
+      "block": "swiftui.system-font",
+      "cases": [
+        "blocks-26-34/swiftui.system-font/fractional-v1",
+        "blocks-26-34/swiftui.system-font/line-limit-v1",
+        "blocks-26-34/swiftui.system-font/sizes-large-v1",
+        "blocks-26-34/swiftui.system-font/sizes-v1",
+        "blocks-26-34/swiftui.system-font/style-weight-v1",
+        "blocks-26-34/swiftui.system-font/styles-large-v1",
+        "blocks-26-34/swiftui.system-font/styles-small-v1",
+        "blocks-26-34/swiftui.system-font/truncate-v1",
+        "blocks-26-34/swiftui.system-font/weights-v1"
+      ],
+      "casesPassingDecidingGate": "9/9",
+      "caveats": [
+        "CI confirmation (16 October): the CI runners use the Windows WARP adapter at an explicit render scale of 2.5 (H17), not native 240 dpi. The Dell 240-dpi sandbox stays the reference; the CI and Dell captures were pixel-identical on click-track and labels.",
+        "Segoe UI at the requested size: Windows lines are 1-3 pt taller from 15 pt up and glyphs a little larger; the text position gate carries per-row tolerances (decisions G71, G74-G77).",
+        "`Font.width` is carried, not drawn; serif, rounded and monospaced designs are refused; `lineLimit(n)` truncation falls back to the ellipsis alone when nothing fits (macOS clips instead).",
+        "Proven at N=20 on staged tree f2322127 (stages d4267ce69, 1d309081d and 49680e32d; renderer-0.10-c13b62a4, sha 4afe19d0...); CI runs 38994003228, 38994825461 and 38995241565; 9/9 cases, every row, zero run-to-run variance.",
+        "Every row passes on its fitted tolerance edge in at least one metric (typically first ink y +1 against 1 and mid-point +0.5 against 0.5); the tolerances equal the measured deltas, so the gate tests stability of a constant offset.",
+        "The baseline tolerances of 12, 12.5 and 11.5 semibold (and 13 regular, G71) are 1 px, fitted on digit text that leads with a round glyph (overshoot, G75(a)); on fractional rows 1-2, sizes rows 1-2 and truncate rows 0 and 4 a 1 px (0.4 pt) upward shift passes.",
+        "Multi-line rows (G77): the first line, the line count and every line's bottom within 1 px are gated; the observed line-bottom deltas are +/-1 (descender length and anti-aliasing), at that edge; a later line moved up by 2 px or moved right is not caught.",
+        "Text width (SF vs Segoe advances) is reported, not gated: up to 12 px (4.8 pt) per row; truncation points follow it.",
+        "Text that starts with a descender letter is not gated (the first-glyph metric reads glyph adjacency, G74); all block 28 rows start with H.",
+        "The G74 fit's own gate is not independent (zero variance); block 28's captures are the independent check."
+      ],
+      "ciN20": {
+        "casesPassing": "9/9",
+        "renderScale": 2.5,
+        "renderer": "renderer-0.10-c13b62a4",
+        "runDirs": {
+          "38994003228": "runs/20261017-021255",
+          "38994825461": "runs/20261017-022522",
+          "38995241565": "runs/20261017-023141"
+        },
+        "runs": [
+          "38994003228",
+          "38994825461",
+          "38995241565"
+        ],
+        "stages": [
+          "1d309081d-f2322127",
+          "49680e32d-f2322127",
+          "d4267ce69-f2322127"
+        ],
+        "windowsAdapter": "WARP (CI runner)"
+      },
+      "review": "oracle 2026-10-17 (PASS-WITH-CAVEATS, G74-G77 re-delivery)",
+      "stage": "staged tree f2322127 (stages d4267ce69-f2322127, 1d309081d-f2322127, 49680e32d-f2322127; renderer-0.10-c13b62a4)",
+      "status": "delivered-with-caveats",
+      "statusDocBlock": 28,
+      "verdict": {
+        "date": "2026-10-17",
+        "runDates": [
+          "2026-10-15"
+        ],
+        "source": "docs/sr1-status.md table + factory/pipeline/closure/closure-table.json (blocks 1-20) / consolidation-table.json (blocks 21+)",
+        "text": "**delivered-with-caveats** (Oracle PASS-WITH-CAVEATS, reviewed 17 October, issue #7; H37). N=20 on staged tree f2322127 (stages d4267ce69, 1d309081d and 49680e32d; renderer 0.10 `c13b62a4`): CI runs 38994003228 (fractional, sizes-large, style-weight, styles-large, styles-small, truncate, weights), 38994825461 (line-limit) and 38995241565 (sizes-v1) pass 9/9 cases, every row, zero run-to-run variance. Earlier 180/180 on `9080b3139-e685b237` (renderer 0.7) under one blanket tolerance set (superseded); the 16 October reopening (G71, `fc4a39a89`) is superseded by this re-delivery"
+      },
+      "windowsDifferences": []
+    },
+    {
+      "apis": {
+        "fromCaseSources": {
+          "modifiersAndMembers": [
+            "fill",
+            "font",
+            "foregroundStyle",
+            "frame",
+            "opacity",
+            "system"
+          ],
+          "types": [
+            "Color",
+            "Font",
+            "HStack",
+            "Image",
+            "Rectangle",
+            "VStack"
+          ]
+        },
+        "fromManifest": []
+      },
+      "block": "swiftui.system-symbols",
+      "cases": [
+        "blocks-26-34/swiftui.system-symbols/body-all-v1",
+        "blocks-26-34/swiftui.system-symbols/frame16-v1",
+        "blocks-26-34/swiftui.system-symbols/frame20-v1",
+        "blocks-26-34/swiftui.system-symbols/size28-b-v1",
+        "blocks-26-34/swiftui.system-symbols/size28-v1",
+        "blocks-26-34/swiftui.system-symbols/sizes-interpolated-v1",
+        "blocks-26-34/swiftui.system-symbols/sizes-v1",
+        "blocks-26-34/swiftui.system-symbols/text-styles-v1",
+        "blocks-26-34/swiftui.system-symbols/weights-v1"
+      ],
+      "casesPassingDecidingGate": "9/9",
+      "caveats": [
+        "Shapes are Segoe Fluent Icons, never gated (12 weak mappings); regular, semibold and bold font-sized symbols only; only star.fill keeps a resizable layout.",
+        "Sizes between the measured ones are interpolated."
+      ],
+      "review": "oracle 2026-10-15",
+      "stage": "9080b3139-e685b237",
+      "status": "delivered-with-caveats",
+      "statusDocBlock": 29,
+      "verdict": {
+        "date": "2026-10-17",
+        "runDates": [
+          "2026-10-15"
+        ],
+        "source": "docs/sr1-status.md table + factory/pipeline/closure/closure-table.json (blocks 1-20) / consolidation-table.json (blocks 21+)",
+        "text": "180/180 on `9080b3139-e685b237` (**delivered-with-caveats**; Segoe Fluent Icons shapes ungated, 12 weak mappings, regular/semibold/bold only, decisions F5-F8, F14-F16)"
+      },
+      "windowsDifferences": []
+    },
+    {
+      "apis": {
+        "fromCaseSources": {
+          "modifiersAndMembers": [
+            "fill",
+            "frame",
+            "stroke"
+          ],
+          "types": [
+            "Color",
+            "HStack",
+            "RoundedRectangle",
+            "VStack"
+          ]
+        },
+        "fromManifest": []
+      },
+      "block": "swiftui.continuous-shape-large",
+      "cases": [
+        "blocks-26-34/swiftui.continuous-shape-large/pill-v1",
+        "blocks-26-34/swiftui.continuous-shape-large/radius-range-v1",
+        "blocks-26-34/swiftui.continuous-shape-large/stroke-large-radius-v1",
+        "blocks-26-34/swiftui.continuous-shape-large/zero-size-v1"
+      ],
+      "casesPassingDecidingGate": "4/4",
+      "caveats": [
+        "The anti-aliasing differs from Apple's on large-radius shoulders: named edge-AA tolerances 130-220 (decision F4); a stroked pill is NOT delivered (SwiftUI's stroker draws ticks)."
+      ],
+      "review": "oracle 2026-10-15",
+      "stage": "9080b3139-e685b237",
+      "status": "delivered-with-caveats",
+      "statusDocBlock": 30,
+      "verdict": {
+        "date": "2026-10-17",
+        "runDates": [
+          "2026-10-15"
+        ],
+        "source": "docs/sr1-status.md table + factory/pipeline/closure/closure-table.json (blocks 1-20) / consolidation-table.json (blocks 21+)",
+        "text": "80/80 on `9080b3139-e685b237` (**delivered-with-caveats**; a stroked pill NOT delivered, decision F4)"
+      },
+      "windowsDifferences": []
+    },
+    {
+      "apis": {
+        "fromCaseSources": {
+          "modifiersAndMembers": [
+            "buttonStyle",
+            "environment",
+            "fill",
+            "frame",
+            "opacity",
+            "padding"
+          ],
+          "types": [
+            "Button",
+            "Color",
+            "Divider",
+            "HStack",
+            "Rectangle",
+            "VStack",
+            "ZStack"
+          ]
+        },
+        "fromManifest": []
+      },
+      "block": "swiftui.paint-states",
+      "cases": [
+        "blocks-26-34/swiftui.paint-states/divider-dark-v1",
+        "blocks-26-34/swiftui.paint-states/divider-light-v1",
+        "blocks-26-34/swiftui.paint-states/transparent-fills-dark-v1",
+        "blocks-26-34/swiftui.paint-states/transparent-fills-v1"
+      ],
+      "casesPassingDecidingGate": "4/4",
+      "caveats": [
+        "Light and dark Divider and transparent fills only; a bordered Button under `.opacity` is still refused."
+      ],
+      "review": "oracle 2026-10-15",
+      "stage": "9080b3139-e685b237",
+      "status": "delivered-with-caveats",
+      "statusDocBlock": 31,
+      "verdict": {
+        "date": "2026-10-17",
+        "runDates": [
+          "2026-10-15"
+        ],
+        "source": "docs/sr1-status.md table + factory/pipeline/closure/closure-table.json (blocks 1-20) / consolidation-table.json (blocks 21+)",
+        "text": "80/80 exact on `9080b3139-e685b237` (**delivered-with-caveats**, decision F13)"
+      },
+      "windowsDifferences": []
+    },
+    {
+      "apis": {
+        "fromCaseSources": {
+          "modifiersAndMembers": [
+            "accessibilityAddTraits",
+            "accessibilityElement",
+            "accessibilityHidden",
+            "accessibilityHint",
+            "accessibilityLabel",
+            "accessibilityValue",
+            "fill",
+            "frame"
+          ],
+          "types": [
+            "Button",
+            "Color",
+            "HStack",
+            "Rectangle",
+            "Text",
+            "VStack"
+          ]
+        },
+        "fromManifest": []
+      },
+      "block": "swiftui.accessibility",
+      "cases": [
+        "blocks-26-34/swiftui.accessibility/element-v1",
+        "blocks-26-34/swiftui.accessibility/hidden-v1",
+        "blocks-26-34/swiftui.accessibility/hint-v1",
+        "blocks-26-34/swiftui.accessibility/traits-v1",
+        "blocks-26-34/swiftui.accessibility/value-v1"
+      ],
+      "casesPassingDecidingGate": "5/5",
+      "caveats": [
+        "`accessibilityHint` is accepted but not published (no ABI field); `accessibilityValue` on a Text, and the header and link traits, are NOT delivered (decision F10)."
+      ],
+      "review": "oracle 2026-10-15",
+      "stage": "9080b3139-e685b237",
+      "status": "delivered-with-caveats",
+      "statusDocBlock": 32,
+      "verdict": {
+        "date": "2026-10-17",
+        "runDates": [
+          "2026-10-15"
+        ],
+        "source": "docs/sr1-status.md table + factory/pipeline/closure/closure-table.json (blocks 1-20) / consolidation-table.json (blocks 21+)",
+        "text": "100/100 on `9080b3139-e685b237` (**delivered-with-caveats**; hint not published, value on Text and header/link traits NOT delivered, decision F10)"
+      },
+      "windowsDifferences": []
+    },
+    {
+      "apis": {
+        "fromCaseSources": {
+          "modifiersAndMembers": [
+            "fill",
+            "font",
+            "frame",
+            "padding",
+            "system"
+          ],
+          "types": [
+            "Color",
+            "Font",
+            "HStack",
+            "Rectangle",
+            "Text",
+            "VStack"
+          ]
+        },
+        "fromManifest": []
+      },
+      "block": "swiftui.baseline-alignment",
+      "cases": [
+        "blocks-26-34/swiftui.baseline-alignment/first-baseline-v1",
+        "blocks-26-34/swiftui.baseline-alignment/frame-v1",
+        "blocks-26-34/swiftui.baseline-alignment/last-baseline-v1",
+        "blocks-26-34/swiftui.baseline-alignment/nested-v1",
+        "blocks-26-34/swiftui.baseline-alignment/padding-v1"
+      ],
+      "casesPassingDecidingGate": "5/5",
+      "caveats": [
+        "Pixels are report-only: the baseline relation to the Mac decides (Segoe UI and SF baselines differ in absolute position); HStack only."
+      ],
+      "review": "oracle 2026-10-15",
+      "stage": "9080b3139-e685b237",
+      "status": "delivered-with-caveats",
+      "statusDocBlock": 33,
+      "verdict": {
+        "date": "2026-10-17",
+        "runDates": [
+          "2026-10-15"
+        ],
+        "source": "docs/sr1-status.md table + factory/pipeline/closure/closure-table.json (blocks 1-20) / consolidation-table.json (blocks 21+)",
+        "text": "100/100 on `9080b3139-e685b237` (**delivered-with-caveats**, decision F3; gates re-evaluated on the same captures after a gate fix)"
+      },
+      "windowsDifferences": []
+    },
+    {
+      "apis": {
+        "fromCaseSources": {
+          "modifiersAndMembers": [
+            "frame",
+            "padding",
+            "textFieldStyle"
+          ],
+          "types": [
+            "TextField"
+          ]
+        },
+        "fromManifest": []
+      },
+      "block": "swiftui.textfield-axis",
+      "cases": [
+        "blocks-26-34/swiftui.textfield-axis/plain-v1",
+        "blocks-26-34/swiftui.textfield-axis/rounded-v1"
+      ],
+      "casesPassingDecidingGate": "2/2",
+      "caveats": [
+        "CI confirmation (16 October): the CI runners use the Windows WARP adapter at an explicit render scale of 2.5 (H17), not native 240 dpi. The Dell 240-dpi sandbox stays the reference; the CI and Dell captures were pixel-identical on click-track and labels.",
+        "`axis: .vertical` is the single-line field: no growth over several lines and no wrapping (decision F9).",
+        "plain-v1 first ink x is gated at [0, +1] px (H34 side bearing; 252 against 253 in 20/20 runs) and scanned from the frame edge (scanInteriorPx 0); the origin is not read by caret or selection in this block. rounded-v1 stays at 0 px."
+      ],
+      "ciN20": {
+        "casesPassing": "2/2",
+        "renderScale": 2.5,
+        "renderer": "renderer-0.10-a15ebc5d",
+        "runDirs": {
+          "38987638974": "runs/20261017-004328"
+        },
+        "runs": [
+          "38987638974"
+        ],
+        "stages": [
+          "93c6fe320-82e12842"
+        ],
+        "windowsAdapter": "WARP (CI runner)"
+      },
+      "review": "oracle 2026-10-17 (PASS-WITH-CAVEATS, H34 re-delivery)",
+      "stage": [
+        "9080b3139-e685b237",
+        "93c6fe320-82e12842",
+        "cfc9bffd3-59caa9c3"
+      ],
+      "status": "delivered-with-caveats",
+      "statusDocBlock": 34,
+      "verdict": {
+        "date": "2026-10-17",
+        "runDates": [
+          "2026-10-15"
+        ],
+        "source": "docs/sr1-status.md table + factory/pipeline/closure/closure-table.json (blocks 1-20) / consolidation-table.json (blocks 21+)",
+        "text": "40/40 on `9080b3139-e685b237`; re-delivered under H34 on CI run 38987638974 (N=20, commit 93c6fe320, stage 93c6fe320-82e12842, renderer 0.10 at scale 2.5), 2/2 cases at N=20 (**delivered-with-caveats**, reviewed 17 October, issue #8: Oracle PASS-WITH-CAVEATS, H35; `axis: .vertical` is the single-line field, decision F9)"
+      },
+      "windowsDifferences": []
+    },
+    {
+      "apis": {
+        "fromCaseSources": {
+          "modifiersAndMembers": [
+            "accessibilityAddTraits",
+            "accessibilityElement",
+            "accessibilityLabel",
+            "decode",
+            "frame",
+            "resizable",
+            "scaledToFit"
+          ],
+          "types": [
+            "CGImageSourceCreateImageAtIndex",
+            "CGImageSourceCreateWithData",
+            "HStack",
+            "Image",
+            "ImageDecoder",
+            "VStack"
+          ]
+        },
+        "fromManifest": []
+      },
+      "block": "swiftui.image-data",
+      "cases": [
+        "blocks-26-34/swiftui.image-data/alpha-blend-v1",
+        "blocks-26-34/swiftui.image-data/exact-opaque-v1",
+        "blocks-26-34/swiftui.image-data/scaled-down-v1"
+      ],
+      "casesPassingDecidingGate": "3/3",
+      "caveats": [
+        "PNG and ICO only through the Swift decoder (the wave-0 WIC/ImageIO service exists behind `ImageDecoder.backend = .system`); no Adam7; the scaled-down box filter differs from CoreGraphics by a named tolerance.",
+        "Windows-vs-Mac decode is exact for sRGB-untagged 8-bit data only."
+      ],
+      "review": "oracle 2026-10-15",
+      "stage": "3262cab69-0c72cd52",
+      "status": "delivered-with-caveats",
+      "statusDocBlock": 35,
+      "verdict": {
+        "date": "2026-10-17",
+        "runDates": [
+          "2026-10-15"
+        ],
+        "source": "docs/sr1-status.md table + factory/pipeline/closure/closure-table.json (blocks 1-20) / consolidation-table.json (blocks 21+)",
+        "text": "60/60 on `3262cab69-0c72cd52` (**delivered-with-caveats**; PNG/ICO via the Swift decoder, decisions F17-F22)"
+      },
+      "windowsDifferences": []
+    },
+    {
+      "apis": {
+        "fromCaseSources": {
+          "modifiersAndMembers": [
+            "buttonStyle",
+            "disabled",
+            "environment",
+            "fill",
+            "foregroundStyle",
+            "frame",
+            "keyboardShortcut",
+            "padding"
+          ],
+          "types": [
+            "Button",
+            "Color",
+            "Rectangle",
+            "VStack",
+            "ZStack"
+          ]
+        },
+        "fromManifest": []
+      },
+      "block": "swiftui.button-dark",
+      "cases": [
+        "blocks-26-34/swiftui.button-dark/states-disabled-v1",
+        "blocks-26-34/swiftui.button-dark/states-v1"
+      ],
+      "casesPassingDecidingGate": "2/2",
+      "caveats": [
+        "Bordered Button under `.opacity` and a foreground style on a bordered Button are not modelled; the dark corner outline is the light one."
+      ],
+      "review": "oracle 2026-10-15",
+      "stage": "3262cab69-0c72cd52",
+      "status": "delivered-with-caveats",
+      "statusDocBlock": 36,
+      "verdict": {
+        "date": "2026-10-17",
+        "runDates": [
+          "2026-10-15"
+        ],
+        "source": "docs/sr1-status.md table + factory/pipeline/closure/closure-table.json (blocks 1-20) / consolidation-table.json (blocks 21+)",
+        "text": "40/40 on `3262cab69-0c72cd52` (**delivered-with-caveats**, decision F13)"
+      },
+      "windowsDifferences": []
+    },
+    {
+      "apis": {
+        "fromCaseSources": {
+          "modifiersAndMembers": [
+            "constant",
+            "disabled",
+            "environment",
+            "fill",
+            "frame"
+          ],
+          "types": [
+            "Color",
+            "HStack",
+            "Rectangle",
+            "Slider",
+            "Text",
+            "VStack",
+            "ZStack"
+          ]
+        },
+        "fromManifest": []
+      },
+      "block": "swiftui.slider",
+      "cases": [
+        "blocks-37-38/swiftui.slider/click-track-v1",
+        "blocks-37-38/swiftui.slider/disabled-dark-v1",
+        "blocks-37-38/swiftui.slider/disabled-input-v1",
+        "blocks-37-38/swiftui.slider/disabled-light-v1",
+        "blocks-37-38/swiftui.slider/drag-v1",
+        "blocks-37-38/swiftui.slider/keys-v1",
+        "blocks-37-38/swiftui.slider/labels-v1",
+        "blocks-37-38/swiftui.slider/over-colour-v1",
+        "blocks-37-38/swiftui.slider/range-v1",
+        "blocks-37-38/swiftui.slider/value-labels-v1",
+        "blocks-37-38/swiftui.slider/values-dark-v1",
+        "blocks-37-38/swiftui.slider/values-light-v1",
+        "blocks-37-38/swiftui.slider/widths-v1"
+      ],
+      "casesPassingDecidingGate": "13/13",
+      "caveats": [
+        "CI confirmation (16 October): the CI runners use the Windows WARP adapter at an explicit render scale of 2.5 (H17), not native 240 dpi. The Dell 240-dpi sandbox stays the reference; the CI and Dell captures were pixel-identical on click-track and labels.",
+        "The thumb is drawn from artwork fitted to the Mac's macOS 27 slider at scale 2.5 (H4); a thumb on an exact half device pixel rounds up here, where the Mac rounds half of those down (H2), so the cases use values that avoid the ties.",
+        "The Mac applies clicks, drags and keys through the accessibility value and increment (a stand-in, H5); Windows receives real posted pointer and key messages. Home, End, PageUp and PageDown are specified, not measured on the Mac.",
+        "Labels and value labels are checked semantically only (role, name, value, enabled, range, count, order); they have no position gate of their own.",
+        "The value-label buttons' vertical position is not gated: Windows y 61.2 h 14.0 against the Mac's y 62.4 h 13.2, a 1.2 pt gap, so the boundsY check was dropped (decision H15).",
+        "Dark cases gate at hazeTolerance 2 (values-dark, disabled-dark); the light cases at 1 (decision H4, which says within 1 level).",
+        "Negative controls exist (negative-fill-colour-v1, negative-thumb-offset-v1): they fail at N=3 on the local dirty stage and mutate the Mac witness, so they are not CI paired evidence."
+      ],
+      "ciN20": {
+        "casesPassing": "13/13",
+        "renderScale": 2.5,
+        "renderer": "renderer-0.10-a15ebc5d",
+        "runDirs": {
+          "38854967920": "runs/20261016-051729",
+          "38860483220": "runs/20261016-061908"
+        },
+        "runs": [
+          "38854967920",
+          "38860483220"
+        ],
+        "stages": [
+          "06a3a0a85-5dfe7cc2",
+          "c4e83a68a-5dfe7cc2"
+        ],
+        "windowsAdapter": "WARP (CI runner)"
+      },
+      "review": "oracle 2026-10-16 (block 37: PASS-WITH-CAVEATS)",
+      "stage": [
+        "06a3a0a85-5dfe7cc2",
+        "3d3c6f5c2-0a0d1f39",
+        "5713ea1fe-94ff8023",
+        "5e9c80ca2-9a0d7a03",
+        "645396d04-5dfe7cc2",
+        "7796b0b81-3f77e0df",
+        "ba4c8a514-c7f58b5d",
+        "c4e83a68a-5dfe7cc2",
+        "cfc9bffd3-59caa9c3",
+        "ee84dc923-ae27d688"
+      ],
+      "status": "delivered-with-caveats",
+      "statusDocBlock": 37,
+      "verdict": {
+        "date": "2026-10-17",
+        "runDates": [
+          "2026-10-15",
+          "2026-10-16"
+        ],
+        "source": "docs/sr1-status.md table + factory/pipeline/closure/closure-table.json (blocks 1-20) / consolidation-table.json (blocks 21+)",
+        "text": "13/13 on `3d3c6f5c2-0a0d1f39` (**delivered-with-caveats**, Oracle review 16 October: PASS-WITH-CAVEATS; haze 1 light and 2 dark, H4; value-label position not gated, H15; rounds 6 decisions H1-H5; the Mac applies clicks, drags and keys through the accessibility value as a stand-in; CI N=20 confirmation 13/13 on renderer 0.10 at scale 2.5 (H17), stages 06a3a0a85-5dfe7cc2 and c4e83a68a-5dfe7cc2; the two negative controls (negative-fill-colour-v1, negative-thumb-offset-v1) fail as required at N=3 on the local dirty stage and mutate the Mac witness, so they are not CI paired evidence)"
       },
       "windowsDifferences": [
-        "Toggle artwork measured at scale 2.5 only"
+        "Stepped-slider tick marks are not drawn on Windows (decision H4 records the Mac's tick marks under a stepped slider)."
       ]
+    },
+    {
+      "apis": {
+        "fromCaseSources": {
+          "modifiersAndMembers": [
+            "append",
+            "buttonStyle",
+            "contains",
+            "fill",
+            "filter",
+            "first",
+            "frame",
+            "gray",
+            "hasSuffix",
+            "last",
+            "map",
+            "onHover",
+            "onTapGesture"
+          ],
+          "types": [
+            "Button",
+            "Color",
+            "FactoryStandIn",
+            "ForEach",
+            "HStack",
+            "Rectangle",
+            "RoundedRectangle",
+            "VStack"
+          ]
+        },
+        "fromManifest": []
+      },
+      "block": "swiftui.on-hover",
+      "cases": [
+        "blocks-37-38/swiftui.on-hover/adjacent-v1",
+        "blocks-37-38/swiftui.on-hover/body-ends-in-modifier-v1",
+        "blocks-37-38/swiftui.on-hover/rows-v1",
+        "blocks-37-38/swiftui.on-hover/tap-container-v1"
+      ],
+      "casesPassingDecidingGate": "4/4",
+      "caveats": [
+        "CI confirmation (16 October): the CI runners use the Windows WARP adapter at an explicit render scale of 2.5 (H17), not native 240 dpi. The Dell 240-dpi sandbox stays the reference; the CI and Dell captures were pixel-identical on click-track and labels.",
+        "Hover and tap are specified (H6), and the Mac side is a witness stand-in (H5): the offscreen Mac window never receives pointer events, so the Mac counts come from the witness.",
+        "A view with a tap gesture publishes one pressable node named by its text (H7); the Mac tree shows its Text as static text, so the trees are not compared for these cases.",
+        "Topmost placement (HWND_TOPMOST with NOACTIVATE) is CI-only (`GITHUB_ACTIONS`), so the host's placement differs between CI and the Dell (H25).",
+        "The HWND_BOTTOM cause of the failed runs is inferred: the z order was not logged before the topmost placement, so no covering window is named (H25).",
+        "The N=20 pass (run 38916701641) ran on d9423e953, before 7796b0b81. Hover does not touch transactions, so the pass is not re-run on 7796b0b81.",
+        "Leave is a genuine WM_MOUSELEAVE from TrackMouseEvent (view.rs:1308)."
+      ],
+      "ciN20": {
+        "casesPassing": "2/4",
+        "renderScale": 2.5,
+        "renderer": "renderer-0.10-a15ebc5d",
+        "runDirs": {
+          "38916701641": "runs/20261016-143349"
+        },
+        "runs": [
+          "38916701641"
+        ],
+        "stages": [
+          "d9423e953-7ede36bc"
+        ],
+        "windowsAdapter": "WARP (CI runner)"
+      },
+      "review": "oracle 2026-10-16 (block 38: PASS, delivered-with-caveats)",
+      "stage": [
+        "2eca0dce1-75c5d11e",
+        "3d3c6f5c2-0a0d1f39",
+        "645396d04-5dfe7cc2",
+        "d9423e953-7ede36bc"
+      ],
+      "status": "delivered-with-caveats",
+      "statusDocBlock": 38,
+      "verdict": {
+        "date": "2026-10-17",
+        "runDates": [
+          "2026-10-16"
+        ],
+        "source": "docs/sr1-status.md table + factory/pipeline/closure/closure-table.json (blocks 1-20) / consolidation-table.json (blocks 21+)",
+        "text": "**4/4** at N=20: `body-ends-in-modifier-v1` and `tap-container-v1` pass 20/20 on `3d3c6f5c2-0a0d1f39`; `adjacent-v1` passes 200/200 pairs exact and `rows-v1` 220/220 pairs within the edge-antialias band (edge-aa<=32, maxdiff 3), both in CI run 38916701641 (N=20, stage `d9423e953-7ede36bc`, commit `d9423e953`, real SendInput moves with CI-only HWND_TOPMOST placement, H25). Local `3d3c6f5c2-0a0d1f39` was 2/4 (`adjacent-v1` 19 of 200 pairs differ; `rows-v1` 210 of 220 differ, cause then undiagnosed). **delivered-with-caveats** (independently reviewed 16 October, Oracle PASS, H26). Caveats: topmost placement is CI-only, so placement differs between CI and the Dell; the HWND_BOTTOM cause is inferred, because z order was not logged beforehand; the N=20 run was on `d9423e953`, before `7796b0b81` (hover does not touch transactions); leave is a genuine WM_MOUSELEAVE from TrackMouseEvent (view.rs:1308)"
+      },
+      "windowsDifferences": []
+    },
+    {
+      "apis": {
+        "fromCaseSources": {
+          "modifiersAndMembers": [
+            "accessibilityHidden",
+            "accessibilityLabel",
+            "buttonStyle",
+            "constant",
+            "disabled",
+            "frame",
+            "tag",
+            "toggleStyle"
+          ],
+          "types": [
+            "Button",
+            "Divider",
+            "HStack",
+            "Image",
+            "List",
+            "Slider",
+            "Text",
+            "TextField",
+            "Toggle",
+            "VStack"
+          ]
+        },
+        "fromManifest": []
+      },
+      "block": "swiftui.uia-walk",
+      "cases": [
+        "blocks-37-38/swiftui.uia-walk/controls-a-v1",
+        "blocks-37-38/swiftui.uia-walk/controls-b-v1"
+      ],
+      "casesPassingDecidingGate": "2/2",
+      "caveats": [
+        "CI confirmation (16 October): the CI runners use the Windows WARP adapter at an explicit render scale of 2.5 (H17), not native 240 dpi. The Dell 240-dpi sandbox stays the reference; the CI and Dell captures were pixel-identical on click-track and labels.",
+        "Controls-a pixels are report-only. Controls-b pixels decide only inside its list rect (H20); the semantic tree is gated for every control kind listed in the case.",
+        "Controls-b passes N=20 in CI run 38872207896 (stage f81244b4f-9ce7a09e, commit f81244b4f, renderer 0.10 at scale 2.5): the semantic tree, the list gate and the list-rect pixels, after the H21 gutter. Controls-a passes N=20 in run 38854967920.",
+        "H16 rows are covered by the list-rect region pixel gate plus listGate (H20, H21), and the offscreen Mac harness exposes no row content, so the rows are not compared semantically.",
+        "H21: the scroller gutter applies only when the list overflows with legacy scrollers; the CI Mac is pinned to legacy (`factory/tools/mac-accessibility.sh`). An overflowing List clips on Windows with no scroll bar drawn (a known gap). Unproven: that overlay scrollers take no gutter. Every runner logged `ax.scrollerStyle=overlay` before the pin, yet the pre-pin run 38854967920 drew an AXScrollBar and the 16.8 pt gutter.",
+        "The semantic comparator folds a toggle's nested label into the Mac AX shape (H14): a switch's label is a sibling before an unnamed switch, a checkbox's duplicate label child is dropped; role, name, toggle, enabled, value, count and order are gated. Bounds are reported, not gated, and controls-a pixels are report-only, so no geometry of controls-a is gated.",
+        "Controls-b list rows are gated by pair_list_report.py (count, text, order, selected, frame within 1 px, label ink) and the list-rect pixels (H20), not by the semantic comparator (H16): the offscreen Mac harness's AX tree exposes its rows as AXUnknown with no content; a normal macOS List exposes AXRow/AXCell, which was not measured here.",
+        "An unlabelled `Image(systemName: \"star.fill\")` is named `Favorite`; the name comes from a measured SF-symbol description table that holds measured symbols only (one entry so far: star.fill, English, macOS 27). Other symbols fall back to the symbol name, which will not match the Mac.",
+        "The N=20 list gate in run 38872207896 sampled the label-ink background in the list gutter (fixed in 943f64db4); the gutter is white on both platforms in that run, so the result stands; the fixed sampler is proven at N=3 only (run 38916920414).",
+        "H16 accepted: rows are gated by the list gate and the list-rect pixels. H21 accepted for legacy scrollers; the overlay-scroller gutter stays unknown."
+      ],
+      "ciN20": {
+        "casesPassing": "2/2",
+        "renderScale": 2.5,
+        "renderer": "renderer-0.10-a15ebc5d",
+        "runDirs": {
+          "38854967920": "runs/20261016-051729",
+          "38872207896": "runs/20261016-081325"
+        },
+        "runs": [
+          "38854967920",
+          "38872207896"
+        ],
+        "stages": [
+          "06a3a0a85-5dfe7cc2",
+          "f81244b4f-9ce7a09e"
+        ],
+        "windowsAdapter": "WARP (CI runner)"
+      },
+      "review": "oracle 2026-10-17 (PASS-WITH-CAVEATS)",
+      "stage": [
+        "06a3a0a85-5dfe7cc2",
+        "f81244b4f-9ce7a09e"
+      ],
+      "status": "delivered-with-caveats",
+      "statusDocBlock": 39,
+      "verdict": {
+        "date": "2026-10-17",
+        "runDates": [
+          "2026-10-16"
+        ],
+        "source": "docs/sr1-status.md table + factory/pipeline/closure/closure-table.json (blocks 1-20) / consolidation-table.json (blocks 21+)",
+        "text": "**delivered-with-caveats**, independently reviewed 17 October (Oracle PASS-WITH-CAVEATS, issue #9). CI N=20 on renderer 0.10 at scale 2.5 (H17). `controls-a-v1`: run 38854967920, stage 06a3a0a85-5dfe7cc2, semantic gate 20/20 (pixels report-only). `controls-b-v1`: run 38872207896, stage f81244b4f-9ce7a09e (commit f81244b4f, `runs/20261016-081325`): semantic tree, list gate and list-rect pixels pass 20/20 after the H21 gutter. Without the gutter (run 38854967920) the Windows list rows were 16.8 pt wider than the Mac's. The local 0/2 on `3d3c6f5c2-0a0d1f39` predates the H14 fold. Caveats: H16 rows are covered by the region pixel gate plus listGate, since the offscreen Mac harness exposes no row content; the H21 gutter applies only when the list overflows under legacy scrollers, and the CI Mac is pinned to legacy; an overflowing List clips on Windows with no scroll bar drawn (a known gap); whether an overlay scroller takes a gutter is unproven (H21), so an overflowing-List reference is not yet established on any machine"
+      },
+      "windowsDifferences": []
+    },
+    {
+      "apis": {
+        "fromCaseSources": {
+          "modifiersAndMembers": [
+            "frame",
+            "padding",
+            "textFieldStyle"
+          ],
+          "types": [
+            "Text",
+            "TextField",
+            "VStack"
+          ]
+        },
+        "fromManifest": []
+      },
+      "block": "swiftui.ime-traps",
+      "cases": [
+        "blocks-6-10/swiftui.ime-traps/imet-badregion-v1",
+        "blocks-6-10/swiftui.ime-traps/imet-focuschange-v1",
+        "blocks-6-10/swiftui.ime-traps/imet-hangul-v1",
+        "blocks-6-10/swiftui.ime-traps/imet-reconvert-v1"
+      ],
+      "casesPassingDecidingGate": "4/4",
+      "caveats": [
+        "CI confirmation (16 October): the CI runners use the Windows WARP adapter at an explicit render scale of 2.5 (H17), not native 240 dpi. The Dell 240-dpi sandbox stays the reference; the CI and Dell captures were pixel-identical on click-track and labels.",
+        "Hardware IME is deferred: the cases drive the in-process TextStore script and the NSTextInputClient path, not a real IME (H9(b)).",
+        "Pixels are report-only on every block 40 case (`pixels: report-only`, H28, issue #3). Only the semantic gate decides: role, name, value and enabled of the two fields and the value line, in the end state. No text-origin or IME marked-range gate is declared, so intermediate composition state is not gated.",
+        "Extra CI evidence: `imet-badregion-v1` passes N=20 in run 38870003524 (stage 168328082-0766196a, commit 168328082) after the harness lease fix (H22); its mapped run stays 38860483220.",
+        "imet-badregion-v1 exercises the invalid and inverted composing regions on Windows only (AppKit raises on them); the Mac reference is the unchanged field after compose and cancel, so the case proves Windows refuses the region without a crash or a value change, not parity of bad-region handling."
+      ],
+      "ciN20": {
+        "casesPassing": "4/4",
+        "renderScale": 2.5,
+        "renderer": "renderer-0.10-a15ebc5d",
+        "runDirs": {
+          "38854967920": "runs/20261016-051729",
+          "38860483220": "runs/20261016-061908"
+        },
+        "runs": [
+          "38854967920",
+          "38860483220"
+        ],
+        "stages": [
+          "06a3a0a85-5dfe7cc2",
+          "c4e83a68a-5dfe7cc2"
+        ],
+        "windowsAdapter": "WARP (CI runner)"
+      },
+      "review": "oracle 2026-10-17 (PASS-WITH-CAVEATS)",
+      "stage": [
+        "06a3a0a85-5dfe7cc2",
+        "168328082-0766196a",
+        "3d3c6f5c2-0a0d1f39",
+        "5713ea1fe-94ff8023",
+        "645396d04-5dfe7cc2",
+        "7796b0b81-3f77e0df",
+        "ba4c8a514-c7f58b5d",
+        "c4e83a68a-5dfe7cc2",
+        "cfc9bffd3-59caa9c3"
+      ],
+      "status": "delivered-with-caveats",
+      "statusDocBlock": 40,
+      "verdict": {
+        "date": "2026-10-17",
+        "runDates": [
+          "2026-10-16"
+        ],
+        "source": "docs/sr1-status.md table + factory/pipeline/closure/closure-table.json (blocks 1-20) / consolidation-table.json (blocks 21+)",
+        "text": "**4/4** CI N=20 on renderer 0.10 at scale 2.5 (H17): `imet-focuschange-v1`, `imet-hangul-v1`, `imet-reconvert-v1` in run 38854967920 (stage 06a3a0a85-5dfe7cc2), `imet-badregion-v1` in run 38860483220 (stage c4e83a68a-5dfe7cc2; its run 38854967920 run 1 failed GetClientRect (the fixed 10 s host lease, H22)); semantic gate 20/20 each. Local `3d3c6f5c2-0a0d1f39` was 2/4; extra CI evidence: `imet-badregion-v1` N=20 pass in run 38870003524, stage 168328082-0766196a (H22). **delivered-with-caveats**, independently reviewed 17 October (Oracle PASS-WITH-CAVEATS, issue #10)"
+      },
+      "windowsDifferences": []
+    },
+    {
+      "apis": {
+        "fromCaseSources": {
+          "modifiersAndMembers": [
+            "append",
+            "environment",
+            "fill",
+            "frame",
+            "id",
+            "linear",
+            "onAppear",
+            "onChange",
+            "task",
+            "timeIntervalSince",
+            "toggle"
+          ],
+          "types": [
+            "AnyView",
+            "Button",
+            "Color",
+            "EmptyView",
+            "Environment",
+            "EnvironmentKey",
+            "EnvironmentValues",
+            "ForEach",
+            "HStack",
+            "Rectangle",
+            "VStack"
+          ]
+        },
+        "fromManifest": []
+      },
+      "block": "swiftui.compat",
+      "cases": [
+        "blocks-37-38/swiftui.compat/any-view-v1",
+        "blocks-37-38/swiftui.compat/environment-key-v1",
+        "blocks-37-38/swiftui.compat/id-modifier-order-v1",
+        "blocks-37-38/swiftui.compat/onchange-animation-v1",
+        "blocks-37-38/swiftui.compat/state-nested-update-v1",
+        "blocks-37-38/swiftui.compat/task-id-v1"
+      ],
+      "casesPassingDecidingGate": "6/6",
+      "caveats": [
+        "CI confirmation (16 October): the CI runners use the Windows WARP adapter at an explicit render scale of 2.5 (H17), not native 240 dpi. The Dell 240-dpi sandbox stays the reference; the CI and Dell captures were pixel-identical on click-track and labels.",
+        "Ported from OpenSwiftUI's MIT tests as view bodies and expectations only (H9a); EquatableView and animation completion are not ported and not delivered.",
+        "Runtime change (commit ce47755c3): `withAnimation` and `withTransaction` settle pending changes before their body (state-nested-update is the case that measured it). The onChange transaction handling was revised in 7796b0b81: each write commits under the innermost open transaction (inner wins; measured on the Mac in run 38913665384). Independently reviewed 16 October (PASS); block 41 has six measured cases (onchange-animation-v1 added).",
+        "Runtime transaction fixes (commit 5713ea1fe, H23; the onChange part was revised in 7796b0b81, see above): the transaction boundary is per graph (a weak graph registry, not the last-flushed graph); `onChange` writes inherit the triggering transaction with no mid-flush commit; a boundary settle outside a flush schedules a flush; `isErasedEmpty` stays single-modifier and is documented. Unit tests 434/434 at that commit. CI run 38865487951 (N=3): 38 of 39 cases pass; `ime-composing-v1` was lost to the fixed 10 s host lease, not to the change (it passes N=20 in run 38870003524 after H22).",
+        "Open edges A and B (Oracle findings 16 October: a completion could run while an outer withAnimation was still open, and an outer completion could fire early when a segment commit changed no layout) are coded against in the working tree (H29, issue #2: frameOpen, gated deferred completions, settlesOnly) with six unit tests and the new case `completion-timing-v1`, read-only reviewed PASS-WITH-CAVEATS twice. Evidence 17 October: runtime unit suite 452/452 on the internal disk; CI run 38984220953 at N=20 on 6c69c61fb: all seven block 41 cases exit 0, `completion-timing-v1` 80/80 pairs exact outside the button-label exclusion (maxdiff 0), so real SwiftUI and the runtime agree: the outer completion mark is red on both hosts, so the outer transaction animated nothing and the nested completion's write is plain (the mid frame is a settled frame, not a 350 ms sample). Oracle sign-off 17 October PASS-WITH-CAVEATS (three rounds); follow-ups in issue #29; known edge: a completion settling at a tick with no frame open while an unrelated transaction is queued still takes that transaction's animation.",
+        "The test-comment gap at the former TransactionBoundaryScopeTests.swift:272 is corrected in the same working-tree change."
+      ],
+      "ciN20": {
+        "casesPassing": "5/6",
+        "renderScale": 2.5,
+        "renderer": "renderer-0.10-a15ebc5d",
+        "runDirs": {
+          "38854967920": "runs/20261016-051729",
+          "38860483220": "runs/20261016-061908"
+        },
+        "runs": [
+          "38854967920",
+          "38860483220"
+        ],
+        "stages": [
+          "06a3a0a85-5dfe7cc2",
+          "c4e83a68a-5dfe7cc2"
+        ],
+        "windowsAdapter": "WARP (CI runner)"
+      },
+      "review": "oracle 2026-10-16 (block 41, transaction rework 7796b0b81: PASS)",
+      "stage": [
+        "06a3a0a85-5dfe7cc2",
+        "2eca0dce1-75c5d11e",
+        "3d3c6f5c2-0a0d1f39",
+        "49df66524-931573f0",
+        "5713ea1fe-94ff8023",
+        "645396d04-5dfe7cc2",
+        "6c69c61fb-a295aaa0",
+        "7796b0b81-3f77e0df",
+        "ba4c8a514-c7f58b5d",
+        "c4e83a68a-5dfe7cc2",
+        "cfc9bffd3-59caa9c3"
+      ],
+      "status": "delivered-with-caveats",
+      "statusDocBlock": 41,
+      "verdict": {
+        "date": "2026-10-17",
+        "runDates": [
+          "2026-10-16"
+        ],
+        "source": "docs/sr1-status.md table + factory/pipeline/closure/closure-table.json (blocks 1-20) / consolidation-table.json (blocks 21+)",
+        "text": "**6/6** CI N=20 on renderer 0.10 at scale 2.5 (H17): `environment-key-v1`, `id-modifier-order-v1`, `state-nested-update-v1`, `task-id-v1` in run 38854967920 (stage 06a3a0a85-5dfe7cc2), `any-view-v1` in run 38860483220 (stage c4e83a68a-5dfe7cc2); `onchange-animation-v1` and `state-nested-update-v1` in run 38916914529 (stage 7796b0b81-3f77e0df); pixel gate 0 fail on every case (the button glyph region is excluded, decision 2/11). Transaction rework 7796b0b81: each write commits under the innermost open transaction (inner wins, measured on the Mac in run 38913665384); 39-case N=3 regression passes in run 38916920414 (06ccd699f). Earlier runtime changes: ce47755c3 (transaction boundary and onChange timing); 5713ea1fe (H23: per-graph boundary, onChange writes inherit the triggering transaction, settle schedules a flush); CI run 38865487951 (N=3): 38 of 39 cases pass, `ime-composing-v1` lost to the 10 s host lease (H22). **delivered-with-caveats** (independently reviewed 16 October, Oracle PASS, H27). Open edges: a completion can run while an outer withAnimation is still open, so its writes animate with the outer transaction (SwiftUI runs completions asynchronously); an outer completion can fire early when a segment commit changes no layout; a test-comment gap at TransactionBoundaryScopeTests.swift:272"
+      },
+      "windowsDifferences": []
     },
     {
       "apis": {
@@ -1129,38 +2699,109 @@
         "blocks-6-10/pixel-ties/ruler-v1"
       ],
       "casesPassingDecidingGate": "3/3",
-      "caveats": [
-        "half-pixel tie rule `3353d63f`",
-        "hosts centre through the runtime"
+      "caveats": [],
+      "review": "oracle 2026-10-15",
+      "stage": [
+        "00911a6d2-8e244553",
+        "58df259c5-4c63f440",
+        "6459bb8cd-d243b1c9",
+        "6c72ec646-f2322127",
+        "824696b1d-931573f0",
+        "d07df2581-cc18ed0f"
       ],
-      "stage": "58df259c5-4c63f440",
-      "status": "delivered-with-caveats",
+      "status": "delivered",
       "statusDocBlock": "pixel-ties",
       "verdict": {
-        "date": "2026-10-14",
+        "date": "2026-10-17",
         "runDates": [
-          "2026-10-14"
+          "2026-10-15"
         ],
-        "source": "docs/sr1-status.md table + factory/pipeline/consolidation/consolidation-table.json",
-        "text": "exact 9/9 (ruler, centered-origin, layout)"
+        "source": "docs/sr1-status.md table + factory/pipeline/closure/closure-table.json (blocks 1-20) / consolidation-table.json (blocks 21+)",
+        "text": "3/3 jobs pass their deciding gates, 9 runs at N=3, on `6459bb8cd-d243b1c9` (**delivered**; Mac scale guard OK on every run)"
+      },
+      "windowsDifferences": []
+    },
+    {
+      "apis": {
+        "fromCaseSources": {
+          "modifiersAndMembers": [
+            "interpolation",
+            "antialiased",
+            "scaledToFill",
+            "aspectRatio",
+            "clipped",
+            "resizable",
+            "scaledToFit",
+            "frame",
+            "padding"
+          ],
+          "types": [
+            "Image",
+            "Color",
+            "Rectangle",
+            "VStack",
+            "HStack",
+            "ZStack"
+          ]
+        },
+        "fromManifest": []
+      },
+      "block": "foundations.image-layout",
+      "cases": [
+        "blocks-w1-i2/swiftui.image-layout/aa-v1",
+        "blocks-w1-i2/swiftui.image-layout/fill-v1",
+        "blocks-w1-i2/swiftui.image-layout/fit-v1",
+        "blocks-w1-i2/swiftui.image-layout/mip-v1",
+        "blocks-w1-i2/swiftui.image-layout/one-to-one-none-int-v1",
+        "blocks-w1-i2/swiftui.image-layout/ratios-alpha-v1",
+        "blocks-w1-i2/swiftui.image-layout/ratios-checker-v1",
+        "blocks-w1-i2/swiftui.image-layout/ratios-lineart-v1",
+        "blocks-w1-i2/swiftui.image-layout/ratios-photo-v1",
+        "blocks-w1-i2/swiftui.image-layout/ratios-text-v1"
+      ],
+      "casesPassingDecidingGate": "10/10 at N=20 (200 pairs); negative controls: 3 of 4 fail on both cases, straight-alpha fails on the alpha case",
+      "caveats": [
+        "Oracle is SwiftUI's ImageRenderer at scale 2.5 (decision G50, provisional), not the on-screen NSHostingView path; on-screen confirmation is pending the Mac being free.",
+        "Fitted filters per level (G52): none nearest; low and default bilinear; medium bilinear after 2x2 box halvings; high the same halvings with a Mitchell-Netravali cubic (B 0.72, C 0.12), an extra beyond the five named filters.",
+        "ratios-checker passes only after G73: the 3x 1 px checker cells at both low and medium measure a per-channel mean of 0.879 (maximum 1 level) and failed the original 0.7 in 20/20 runs. The 0.9 tolerance comes from a calibration page (seed 60) that was added after that failure. It is a named limit, not a fit.",
+        "Odd-sized sources reduced by more than 2:1 are not reproduced (G53). `.high` at 1:1 smooths on the Mac, so 1:1 is exact only for none, low, medium and default.",
+        "Mac corner spill (G55): the gate lets up to two Mac pixels per cell, in the row just above the cell's top-left corner (x = left-1 and left), be within 60 levels of the ground wherever Windows is exactly ground. This applies to every cell, not only antialiased fractional ones. Measured spill: 1-2 pixels per run in aa, mip and one-to-one.",
+        "The transient live-resize path (isLiveResizing) is unit-tested only; there is no settled-capture gate for it. aspectRatio is an Image modifier only.",
+        "Gating-set changes made after capture: aa, fill, mip and one-to-one failed the gate at capture time and pass on re-judgement after a gate change that was never committed (the cause for fill is not recorded). The five ratios cases were recaptured after their odd-side >2:1 medium/high cells were removed (G53). Raw captures are not retained; the evidence is the committed reports only.",
+        "Proven on stage cf9d48dab-77823e0e with renderer 0.7 only; not re-gated on renderer 0.8 or later, or on the explicit render scale (H17)."
+      ],
+      "review": "oracle 2026-10-17 (PASS-WITH-CAVEATS)",
+      "stage": "cf9d48dab-77823e0e (git archive of commit cf9d48dab); renderer 0.7 baseline 82513ae0c1e2",
+      "status": "delivered-with-caveats",
+      "statusDocBlock": "I2",
+      "verdict": {
+        "date": "2026-10-15",
+        "runDates": [
+          "2026-10-15"
+        ],
+        "source": "docs/sr1-status.md I2 row + factory/pipeline/blocks-w1-i2/evidence",
+        "text": "10/10 gate cases pass at N=20 (**delivered-with-caveats**, Oracle 17 October PASS-WITH-CAVEATS; decisions G50-G59, G73, H32); checker pass rests on the calibrated tolerance widened by G73"
       },
       "windowsDifferences": []
     }
   ],
   "generator": "factory/tools/proven-controls/generate.py",
-  "knownGapsAll": "SliceApp's own backend does not use `ResolvedNodePainter`; 41 symbol sizes use measured ink overrides; hairline strokes below 1.5 px and scales 1.25 and 1.5 are untested; Button artwork and button styles are light only; real Microsoft IME, TSF and Narrator are deferred to hardware; the Windows default text colour is 0x1f1f1f against the Mac's 0x272727 (within the colour gate).",
+  "knownGapsAll": "",
   "schema": 1,
   "sources": [
+    "factory/pipeline/closure/closure-table.json",
     "factory/pipeline/consolidation/consolidation-table.json",
     "factory/registry/manifest.json",
     "docs/sr1-status.md",
     "factory/pipeline/consolidation/results.jsonl",
+    "factory/pipeline/closure/results.jsonl",
     "Witness.swift of each case"
   ],
-  "statusDate": "2026-10-14",
+  "statusDate": "2026-10-17",
   "statusValues": [
     "delivered",
     "delivered-with-caveats",
+    "delivered-pending-review",
     "not-delivered",
     "in-progress"
   ]

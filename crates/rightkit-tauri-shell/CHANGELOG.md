@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.8.21
+
+- `PickOptions` takes `keepShortcuts`: on Windows `rk_shell_pick_file` then answers a picked `.lnk` itself instead of its target (#414). Needs the `windows` feature `Win32_UI_Shell_Common`.
+
 ## 0.8.20
 
 - Fix: a Windows app that uses `webview2_env` or `boot` was refused by `right-release` for "remote-debugging enablement baked into the binary". `webview2_env` spelled the name of the WebView2 browser-arguments variable, which it only removes or sets after validation. The name is now put together at run time, like the ones in `devtools`. The constant `ENV_ADDITIONAL_BROWSER_ARGUMENTS` is replaced by the function `env_additional_browser_arguments()`. (rightkit#2472)

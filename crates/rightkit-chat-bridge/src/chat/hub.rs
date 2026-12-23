@@ -39,6 +39,33 @@ const SWEEP_REST_MAX: Duration = Duration::from_secs(60);
 fn scan_due(age: Duration, sweep: Duration) -> bool {
     age >= SESSION_SCAN_EVERY.max(sweep.min(SWEEP_REST_MAX))
 }
+/// The longest a snapshot stands while the host watches the session folders and reports no change.
+/// A chat whose process died without touching a file, and a chat of a harness whose folder is not
+/// watched, are seen at this age.
+const SWEEP_UNCHANGED_MAX: Duration = Duration::from_secs(30);
+static SESSIONS_WATCHED: AtomicBool = AtomicBool::new(false);
+static SESSIONS_CHANGED: AtomicBool = AtomicBool::new(true);
+
+/// The host's folder watch saw a chat's session files change.
+pub fn sessions_changed() {
+    SESSIONS_CHANGED.store(true, Ordering::SeqCst);
+}
+
+/// Whether the host watches the session folders (`false` when its watch ended or could not start).
+/// A host that never says so keeps the sweep every `SESSION_SCAN_EVERY`.
+pub fn set_sessions_watched(watched: bool) {
+    SESSIONS_WATCHED.store(watched, Ordering::SeqCst);
+    if !watched {
+        sessions_changed();
+    }
+}
+
+fn sweep_due(age: Duration, sweep: Duration) -> bool {
+    scan_due(age, sweep)
+        && (age >= SWEEP_UNCHANGED_MAX
+            || !SESSIONS_WATCHED.load(Ordering::SeqCst)
+            || SESSIONS_CHANGED.load(Ordering::SeqCst))
+}
 /// Whether the background pass asks the linked computers for their chat lists, which only the
 /// hub's page shows. The headless host has no page and turns it off, so it never starts the
 /// device-link broker every minute for a list nobody reads.
@@ -189,7 +216,7 @@ pub(super) fn local_chats(store: &Store) -> LocalChats {
     let snapshot = current_snapshot().filter(|s| s.root.as_path() == store.root());
     if snapshot
         .as_ref()
-        .is_none_or(|s| scan_due(s.at.elapsed(), s.sweep))
+        .is_none_or(|s| sweep_due(s.at.elapsed(), s.sweep))
     {
         request_scan(store);
     }
@@ -962,12 +989,13 @@ fn request_scan(store: &Store) {
 /// caller reads the snapshot (`local_chats`) or looks one chat up (`local_chat`).
 fn scan_pass(store: &Store) {
     if current_snapshot()
-        .is_some_and(|s| s.root.as_path() == store.root() && !scan_due(s.at.elapsed(), s.sweep))
+        .is_some_and(|s| s.root.as_path() == store.root() && !sweep_due(s.at.elapsed(), s.sweep))
     {
         return;
     }
     let _lane = LaneGuard::begin(BG_SCAN, "local_chats");
     let began = Instant::now();
+    SESSIONS_CHANGED.store(false, Ordering::SeqCst);
     let sessions = roster::local_sessions(store);
     publish(store, sessions, began.elapsed());
 }

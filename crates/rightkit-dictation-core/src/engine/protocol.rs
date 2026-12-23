@@ -125,6 +125,8 @@ pub enum EngineSchemaName {
     /// request/response (not accepted-style): the reply is the acknowledgement of its application.
     CaptureSeal,
     RecordingLevel,
+    /// Engine -> shell: the speech detector is loading, ready or failed (`EnginePayload::VadStatus`).
+    VadStatus,
     TranscribingStarted,
     TranscriptPartial,
     TranscriptFinal,
@@ -368,6 +370,14 @@ pub struct EngineErrorPayload {
     pub diagnostics: Option<Value>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum VadState {
+    Loading,
+    Ready,
+    Failed,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum EnginePayload {
@@ -499,6 +509,9 @@ pub enum EnginePayload {
     },
     RecordingLevel {
         level: f32,
+    },
+    VadStatus {
+        state: VadState,
     },
     TranscribingStarted {
         /// Protocol v2 additive field (see `StopKind` doc comment). Absent on

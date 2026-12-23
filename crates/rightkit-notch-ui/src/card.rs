@@ -127,12 +127,14 @@ pub enum Row {
     /// Label on the left, quieter value on the right (a device on the Send card is one such
     /// row with an action).
     Pair { label: String, value: String },
-    /// An agent session: a status ring (turning while `busy`, a closed ring otherwise, the Mac's
-    /// `StatusRing`), the session's name, and a quieter status at the right.
+    /// An agent session: a status ring (turning while `busy`, a half ring in the watch colour
+    /// while `waiting` on the person, a closed ring otherwise, the Mac's `StatusRing`), the
+    /// session's name, and a quieter status at the right.
     Session {
         name: String,
         status: String,
         busy: bool,
+        waiting: bool,
     },
     /// A full-width button plate, the Mac's "Copy last" and "Paste clipboard" rows: an optional
     /// symbol, the label, and a quieter detail at the right. Without a detail the symbol and

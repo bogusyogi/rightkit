@@ -62,16 +62,133 @@ pub fn encode_rgba(width: u32, height: u32, rgba: &[u8]) -> Option<Vec<u8>> {
         z.extend_from_slice(c);
     }
     z.extend_from_slice(&adler32(&raw).to_be_bytes());
+    Some(assemble(width, height, &z))
+}
 
+fn assemble(width: u32, height: u32, zlib: &[u8]) -> Vec<u8> {
     let mut out = vec![0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
     let mut ihdr = Vec::new();
     ihdr.extend_from_slice(&width.to_be_bytes());
     ihdr.extend_from_slice(&height.to_be_bytes());
     ihdr.extend_from_slice(&[8, 6, 0, 0, 0]);
     chunk(&mut out, b"IHDR", &ihdr);
-    chunk(&mut out, b"IDAT", &z);
+    chunk(&mut out, b"IDAT", zlib);
     chunk(&mut out, b"IEND", &[]);
-    Some(out)
+    out
+}
+
+pub fn crop_packed(png: &[u8], part: [f64; 4], max_edge: u32) -> Option<(u32, u32, Vec<u8>)> {
+    let (width, height, rgba) = decode_rgba(png)?;
+    if max_edge == 0 || !part.iter().all(|v| v.is_finite()) {
+        return None;
+    }
+    let at = |fraction: f64, full: u32| (fraction.clamp(0.0, 1.0) * f64::from(full)).round() as u32;
+    let (left, top) = (at(part[0], width), at(part[1], height));
+    let cut_w = at(part[0] + part[2], width).checked_sub(left)?;
+    let cut_h = at(part[1] + part[3], height).checked_sub(top)?;
+    if cut_w == 0 || cut_h == 0 {
+        return None;
+    }
+    let longer = cut_w.max(cut_h);
+    let scaled = |side: u32| {
+        if longer > max_edge {
+            (u64::from(side) * u64::from(max_edge) / u64::from(longer)).max(1) as u32
+        } else {
+            side
+        }
+    };
+    let (out_w, out_h) = (scaled(cut_w), scaled(cut_h));
+    let stride = out_w as usize * 4;
+    let mut raw = Vec::with_capacity((stride + 1) * out_h as usize);
+    let mut above = vec![0u8; stride];
+    let mut row = vec![0u8; stride];
+    for y in 0..out_h {
+        let from_y = top + (u64::from(y) * u64::from(cut_h) / u64::from(out_h)) as u32;
+        for (x, pixel) in row.chunks_exact_mut(4).enumerate() {
+            let from_x = left + (x as u64 * u64::from(cut_w) / u64::from(out_w)) as u32;
+            let from = (from_y as usize * width as usize + from_x as usize) * 4;
+            pixel.copy_from_slice(&rgba[from..from + 4]);
+        }
+        raw.push(2);
+        raw.extend(
+            row.iter()
+                .zip(&above)
+                .map(|(here, up)| here.wrapping_sub(*up)),
+        );
+        std::mem::swap(&mut row, &mut above);
+    }
+    let mut z = vec![0x78, 0x01];
+    deflate_runs(&raw, &mut z);
+    z.extend_from_slice(&adler32(&raw).to_be_bytes());
+    Some((out_w, out_h, assemble(out_w, out_h, &z)))
+}
+
+struct BitsOut<'a> {
+    out: &'a mut Vec<u8>,
+    held: u32,
+    count: u32,
+}
+
+impl BitsOut<'_> {
+    fn put(&mut self, value: u32, length: u32) {
+        self.held |= value << self.count;
+        self.count += length;
+        while self.count >= 8 {
+            self.out.push(self.held as u8);
+            self.held >>= 8;
+            self.count -= 8;
+        }
+    }
+
+    fn symbol(&mut self, symbol: u32) {
+        let (code, length) = match symbol {
+            0..=143 => (0x30 + symbol, 8),
+            144..=255 => (0x190 + symbol - 144, 9),
+            256..=279 => (symbol - 256, 7),
+            _ => (0xC0 + symbol - 280, 8),
+        };
+        self.put(code.reverse_bits() >> (32 - length), length);
+    }
+}
+
+fn deflate_runs(data: &[u8], out: &mut Vec<u8>) {
+    const BASE: [u32; 29] = [
+        3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31, 35, 43, 51, 59, 67, 83, 99, 115,
+        131, 163, 195, 227, 258,
+    ];
+    const EXTRA: [u32; 29] = [
+        0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 0,
+    ];
+    let mut bits = BitsOut {
+        out,
+        held: 0,
+        count: 0,
+    };
+    bits.put(0b011, 3);
+    let mut at = 0;
+    while at < data.len() {
+        let run = match at.checked_sub(1) {
+            Some(last) => data[at..]
+                .iter()
+                .take(258)
+                .take_while(|byte| **byte == data[last])
+                .count(),
+            None => 0,
+        };
+        if run >= 3 {
+            let length = run as u32;
+            let index = BASE.iter().rposition(|base| *base <= length).unwrap_or(0);
+            bits.symbol(257 + index as u32);
+            bits.put(length - BASE[index], EXTRA[index]);
+            bits.put(0, 5);
+            at += run;
+        } else {
+            bits.symbol(u32::from(data[at]));
+            at += 1;
+        }
+    }
+    bits.symbol(256);
+    bits.put(0, 7);
 }
 
 /// Dimensions from a PNG header (for validation).

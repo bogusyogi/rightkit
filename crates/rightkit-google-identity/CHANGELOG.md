@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.0
+
+- Requires `rightkit-google-apis` 0.3.0, which removes `discovery::Fault::Text`.
+
 ## 0.3.0 (unpublished, `publish = false`)
 
 - `publish = false` removed, and the "deprecated" description replaced: the crate now holds Pulse's Google account home. Depends on `rightkit-google-apis` (`sealed-store`), `rightkit-credentials` 0.5.0, `serde_json` and `tokio` (`rt-multi-thread`, `time`). `package.metadata.rightkit` declares the process-wide runtime (`home.rs`). Not compiled.

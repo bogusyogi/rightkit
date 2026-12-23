@@ -173,6 +173,8 @@ pub use transport::{
 /// re-export; implement it from `rightkit_roots`.
 pub use rightkit_roots::CutoverParticipant;
 pub use rightkit_roots::{Suite, SuiteError};
+// The buffer type of `Handler::call_secret`.
+pub use zeroize::Zeroizing;
 
 #[deprecated(since = "0.8.0", note = "use `rightkit_roots::mode`")]
 pub mod mode {

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.9.9
+
+- Additive. `Client::call_secret` and `ClientPool::call_secret` send secret bytes after the request line, once the host has authorised the method and asked for them. The host reads them into a `Zeroizing` buffer and passes it to `Handler::call_secret`, so they are never held in a JSON value or in a line buffer. A handler that does not override it refuses, and a host older than 0.9.9 never asks, so the bytes are not sent to it.
+
 ## 0.9.8
 
 - Additive. New `subscription` module for long-running event subscriptions. `EventHub<T>` fans typed events out to subscribers without blocking publishers, with an optional first snapshot and an explicit `Overflow`: unbounded, or bounded, where a slow subscriber receives `Received::Lagged` and a fresh snapshot, and events marked required are never dropped. `serve_subscription` is the subscribe method's handler body. `Subscription::spawn` is the reconnecting client, with a backoff, a stop handle and a permanent stop on a refused host identity.

@@ -290,7 +290,7 @@ fn dispatch(mut args: Vec<String>, machine: bool) -> Result<(), String> {
         "inbox" => {
             let p = Parsed::new(
                 args,
-                &["--from", "--session", "--refuse", "--reason"],
+                &["--from", "--session", "--refuse", "--reason", "--id"],
                 &["--all", "--ack", "--json", "--self"],
             )?;
             let machine = machine || p.flag("--json");
@@ -300,7 +300,22 @@ fn dispatch(mut args: Vec<String>, machine: bool) -> Result<(), String> {
             if p.flag("--self") && (p.value("--from").is_some() || p.value("--session").is_some()) {
                 return Err("--self is the QA inbox: give no --from or --session".into());
             }
-            inbox(&p, machine)
+            match p.value("--id") {
+                Some(id) => {
+                    let other = ["--from", "--session", "--refuse", "--reason"]
+                        .iter()
+                        .any(|name| p.value(name).is_some())
+                        || ["--self", "--all", "--ack"].iter().any(|name| p.flag(name));
+                    if other {
+                        return Err(
+                            "--id reads one message of the chat this command runs in: give no other option but --json"
+                                .into(),
+                        );
+                    }
+                    inbox_message(id.trim(), machine)
+                }
+                None => inbox(&p, machine),
+            }
         }
         "codex-hook" => std::process::exit(chat::codex_hook::run_hook()),
         "claude-hook" => std::process::exit(chat::codex_hook::run_claude_hook()),
@@ -484,7 +499,7 @@ Changed actions require fresh approval. An unknown answer grants no permission."
 
 Print what the user typed in the chat that sent you a message, oldest first, so you
 can confirm a request it relays as the user's. This is a check, not an approval step.
-<message-id> is the id in the message's header (the route is kept 24 h). A chat also
+<message-id> is the id in the message's header (the route is kept 30 days). A chat also
 works: \"<chat> on <device>\" as `@cli@ chat peers` prints it, <device>:<session-id>, or
 <kind>:<session-id> (claude, codex or muse) for a chat on this computer.
   --limit N  the last N messages the user typed, or answered a pop-up with (default 10,
@@ -562,18 +577,16 @@ send to show where the proof breaks. Prints no secret; session ids are cut to ei
 example: @cli@ chat whoami"
         }
         "install" => {
-            "usage: @cli@ chat install [--claude] [--codex] [--muse] [--claude-plugin] [--dry-run] [--json]
+            "usage: @cli@ chat install [--claude] [--codex] [--muse] [--dry-run] [--json]
 
-Install the @product@ skill for Claude and Codex (both when neither is named), and the @product@ plugin
-for Muse when Muse is installed. For Codex this also adds three hooks to hooks.json so running
-chats read messages; Codex runs them only after you trust them (open Codex, run /hooks). For
-Muse it installs and approves the plugin (`muse plugins install`, `muse plugins approve`); its
-hooks register Muse chats with @product@ and hand them messages. On Windows it also copies
-@launcher@ into the installed @product@ plugin for Claude Code (run it again after a plugin update).
+Install the @product@ skill for Claude and Codex (both when neither is named), register the @product@
+plugin and its hooks in Claude Code and Codex with the shared installer, and install the @product@
+plugin for Muse when Muse is installed. Codex runs the hooks only after you approve them (open
+Codex, run /hooks). For Muse it installs and approves the plugin (`muse plugins install`,
+`muse plugins approve`).
   --claude   Claude only
   --codex    Codex only
   --muse     Muse only
-  --claude-plugin  only the Windows plugin launcher, no skill
   --dry-run  show what would change
   --json     print JSON
 
@@ -597,14 +610,13 @@ asked again until `--reset-declined`. The notch runs this at start and now and t
 example: @cli@ chat plugins --status"
         }
         "uninstall" => {
-            "usage: @cli@ chat uninstall [--claude] [--codex] [--muse] [--claude-plugin] [--dry-run] [--json]
+            "usage: @cli@ chat uninstall [--claude] [--codex] [--muse] [--dry-run] [--json]
 
-Remove the @product@ skill for Claude and Codex and the @product@ plugin for Muse (all when none is
-named). The Windows @launcher@ in the Claude Code plugin is removed only with --claude-plugin.
+Remove the @product@ skill and plugin for Claude Code and Codex and the @product@ plugin for Muse
+(all when none is named).
   --claude   Claude only
   --codex    Codex only
   --muse     Muse only
-  --claude-plugin  only the Windows plugin launcher
   --dry-run  show what would change
   --json     print JSON
 
@@ -612,6 +624,7 @@ example: @cli@ chat uninstall --dry-run"
         }
         "inbox" => {
             "usage: @cli@ chat inbox [--from CHAT|--session ID|--self] [--all] [--ack] [--refuse ID [--reason TEXT]] [--json]
+       @cli@ chat inbox --id ID [--json]
 
 Show messages kept for a chat, and receipts for messages it sent. Unread ones only,
 without marking them read. Acknowledged messages are released: their senders get a
@@ -628,6 +641,8 @@ the chat never showed in its transcript (the harness dropped it) is listed too, 
   --refuse ID    refuse one held message: it is no longer shown, and its sender
                  gets a refused receipt (with --reason TEXT, else a default reason)
   --json         print JSON
+  --id ID        print one message this chat's hook claimed or handed over, kept for 24 hours;
+                 only from inside that chat, with no other option but --json; marks nothing
 
 example: @cli@ chat inbox --ack"
         }
@@ -1503,7 +1518,7 @@ fn reply(id: &str, text: &str, files: &[std::path::PathBuf], machine: bool) -> R
     let (from, to, answered) = chat::trace_result(&store, &trace_id, "reply.lookup", || {
         let route = store
             .reply_route(id.trim())
-            .ok_or("no route for that message id (routes are kept 24 h)")?;
+            .ok_or("no route for that message id (routes are kept 30 days)")?;
         let sessions = roster::local_sessions(&store);
         // A Codex chat is not always in the local roster; look it up by its thread id.
         let known = sessions
@@ -1904,48 +1919,34 @@ fn claude_hook_line() -> String {
         }
         None => "never run (plugin not installed or hooks not active)".to_string(),
     };
-    // Windows: the plugin's hooks run hooks/@launcher@, which `chat install` copies in.
-    let missing = if cfg!(windows) {
-        install::claude_plugin_dirs()
-            .iter()
-            .filter(|dir| !install::launcher_is_program(dir))
-            .count()
-    } else {
-        0
-    };
-    let launcher = if missing > 0 {
-        t(&format!(
-            "; launcher missing or not a Windows program in {missing} plugin folder(s) (@cli@ chat install --claude-plugin)"
-        ))
-    } else {
-        String::new()
-    };
-    let repaired = match install::last_launcher_repair() {
-        Some((at_ms, folders)) if cfg!(windows) => format!(
-            "; launcher repaired in {folders} folder(s) {} ago",
-            since_text(chat::envelope::now_ms().saturating_sub(at_ms))
-        ),
-        _ => String::new(),
-    };
     // Which profile cannot run the hook, and why (listed, enabled, marketplace present).
     let problems = install::claude_plugin_problems();
     let why = if problems.is_empty() {
         String::new()
     } else {
         t(&format!(
-            "; not ready: {} (@cli@ chat plugins repairs what it can)",
+            "; not ready: {} (@cli@ chat plugins registers it again)",
             problems.join(" | ")
         ))
     };
-    format!("Claude plugin hook: {last}{launcher}{repaired}{why}")
+    format!("Claude plugin hook: {last}{why}")
 }
 
 /// The Codex hook line of `status`.
 fn codex_hook_line() -> String {
-    let present = if install::hooks_present() {
-        "installed".to_string()
-    } else {
-        t("not installed (@cli@ chat install --codex)")
+    let present = match install::codex_hooks() {
+        install::CodexHooks::Approved => "installed".to_string(),
+        install::CodexHooks::AwaitingApproval => {
+            "registered, awaiting approval in Codex /hooks".to_string()
+        }
+        install::CodexHooks::AwaitingWithEarlierWorking => {
+            "the earlier hooks are working; the plugin is awaiting approval in Codex /hooks"
+                .to_string()
+        }
+        install::CodexHooks::EarlierOnly => {
+            t("the earlier hooks are working (@cli@ chat install --codex registers the plugin)")
+        }
+        install::CodexHooks::Absent => t("not installed (@cli@ chat install --codex)"),
     };
     let heartbeat = chat::codex_hook::newest_heartbeat();
     let last = match heartbeat {
@@ -2530,6 +2531,22 @@ fn status(machine: bool) -> Result<(), String> {
                 });
             println!("{}: {seen}; last error: {error}", state.device);
         }
+    }
+    Ok(())
+}
+
+fn inbox_message(id: &str, machine: bool) -> Result<(), String> {
+    let store = Store::open_default().map_err(|e| e.to_string())?;
+    let me = caller(&store, None)?;
+    if me.id == chat::CLI_CALLER_ID {
+        return Err("--id reads the inbox of the chat it runs in; run it inside that chat".into());
+    }
+    let body = chat::codex_hook::kept(&me.id, id)
+        .ok_or_else(|| "no kept message with that id in this chat".to_string())?;
+    if machine {
+        println!("{}", json!({"id": id, "body": body}));
+    } else {
+        println!("{body}");
     }
     Ok(())
 }

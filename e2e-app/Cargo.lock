@@ -6171,7 +6171,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-asr"
-version = "0.5.4"
+version = "0.6.0"
 dependencies = [
  "half",
  "hound",
@@ -6217,7 +6217,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-automation"
-version = "0.7.13"
+version = "0.7.14"
 dependencies = [
  "windows 0.62.2",
 ]
@@ -6359,7 +6359,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-daemon"
-version = "0.9.8"
+version = "0.9.9"
 dependencies = [
  "core-foundation 0.10.1",
  "getrandom 0.4.3",
@@ -6438,7 +6438,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-ffmpeg"
-version = "0.3.5"
+version = "0.3.6"
 dependencies = [
  "rightkit-child-process",
  "rightkit-fs",
@@ -6468,7 +6468,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-fsindex"
-version = "0.6.5"
+version = "0.6.6"
 dependencies = [
  "libc",
  "memchr",
@@ -6486,7 +6486,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-hotkeys"
-version = "0.1.9"
+version = "0.1.10"
 dependencies = [
  "rightkit-automation",
  "windows-sys 0.61.2",
@@ -6576,7 +6576,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-mcp"
-version = "0.10.3"
+version = "0.10.4"
 dependencies = [
  "getrandom 0.4.3",
  "rightkit-fs",
@@ -6889,7 +6889,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-sync"
-version = "0.4.6"
+version = "0.4.7"
 dependencies = [
  "rightkit-child-process",
  "rightkit-fs",
@@ -6917,7 +6917,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-tauri-shell"
-version = "0.8.20"
+version = "0.8.21"
 dependencies = [
  "block2",
  "libc",

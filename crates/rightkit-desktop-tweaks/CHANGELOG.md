@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.2
+
+- Mac-style editing: left Alt+Left and Alt+Right act as Ctrl+Left and Ctrl+Right (move by word; with Shift, select by word). The right Alt keeps Back and Forward. Written, not compiled.
+
 ## 0.3.1
 
 - Logic moved from Pulse into this crate (bogusyogi/pulse#643): see the module docs for what each new module holds.

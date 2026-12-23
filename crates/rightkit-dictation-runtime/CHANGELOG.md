@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.4.0
+
+- Breaking: the re-exported inference modules come from `rightkit-dictation-inference` 0.3.0 and `WorkerEvent` gains `VadStatus`. A host that also depends on the inference crate moves to 0.3.0 with this release.
+- A headless speech service (`--speech-service`) started for an app that configured its own non-HeardRight speech role takes `HostRole::Neutral`, so that app's own engine can take over from it. HeardRight and hosts that configure no role keep `HeardRightHeadless`.
+- A `Neutral` headless service does not exit when idle: no other app can start it again. HeardRight's headless host still exits after 10 idle minutes.
+- A host that finds the model lease held before the holder has published its record waits up to 30 s for the record, then asks for the takeover, instead of failing as busy.
+- Requires `rightkit-dictation-inference` 0.3.0.
+
 ## 0.3.2
 
 - Chained commands in finalize (Prana SPK-2, L-01, V-03; additive). A final transcript that is a chain ("open Claude and go to the first chat", "open Chrome and go to my dashboard", "play X", "open X in Y") runs through `rightkit_voice_commands::destinations::run_chain` before the single-command classification (Pro only; not for a command the worker already auto-fired). Result is `CommandDispatched` (`chain`, step count) or `CommandFailed` with the reason and the step that stopped. A lone "play X" or "open X in Y" needs a saved name, so dictation is not taken for a command. `host::configure_chain_ui(Box<dyn ChainUi>)` (once per process) supplies target resolution, read-back, select and the one-time question for an unknown destination name; with none configured, steps that need the screen stop with a reason and an unknown name stops the chain. A name the user answers is saved in the app data folder (`destinations.json`).

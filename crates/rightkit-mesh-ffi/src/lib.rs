@@ -483,6 +483,7 @@ async fn run_join(
             code_rx,
             uri.secret,
             host_relay.clone(),
+            uri.relay.clone(),
             &mut |state: InFlight| {
                 save_inflight(&state_dir, &state);
                 *lock(&status) = Some(state.clone());
@@ -495,7 +496,7 @@ async fn run_join(
         Ok(joined)
     }
     .await;
-    let (device, host_key, admit_check) = match first {
+    let (device, host_key, admit_check, computer_relay) = match first {
         Ok(joined) => joined,
         Err(e) => {
             // Never confirmed: nothing to repeat. A lost stream after the confirmation is
@@ -522,7 +523,7 @@ async fn run_join(
     let host = host_record(
         &device,
         &host_key,
-        host_relay,
+        pairing::paired_relay(host_relay, computer_relay),
         hex(&uri.pairing_id),
         admit_check,
     );
@@ -543,13 +544,13 @@ fn resume_persisted(ctx: &Arc<Ctx>) {
     ctx.rt.spawn(async move {
         let relay = state.relay.clone();
         let pairing_id = state.pairing_id.clone();
-        if let Ok((device, host_key, admit_check)) =
+        if let Ok((device, host_key, admit_check, computer_relay)) =
             resume_loop(mesh, alpn, state, &dir, &status, &identity).await
         {
             let _ = trust.add(host_record(
                 &device,
                 &host_key,
-                relay,
+                pairing::paired_relay(relay, computer_relay),
                 pairing_id,
                 admit_check,
             ));

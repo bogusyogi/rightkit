@@ -14,7 +14,7 @@ use rightkit_db::rusqlite::{self, Connection, OptionalExtension};
 use rightkit_db::{DbError, MigrateOptions, Migration, VersionStorage};
 use thiserror::Error;
 
-pub const SCHEMA_VERSION: u32 = 3;
+pub const SCHEMA_VERSION: u32 = 4;
 
 #[derive(Debug, Error)]
 pub enum MigrationError {
@@ -132,6 +132,8 @@ CREATE INDEX idx_edges_call_name ON edges(call_name) WHERE call_name IS NOT NULL
 ALTER TABLE files ADD COLUMN base_name TEXT GENERATED ALWAYS AS (replace(path, rtrim(path, replace(path, '/', '')), '')) VIRTUAL;
 CREATE INDEX idx_files_base_name ON files(base_name);"#;
 
+const SCHEMA_V4_SQL: &str = "ALTER TABLE files ADD COLUMN surface_symbols TEXT;";
+
 /// The call-edge lookup the refresh runs: the evidence of every call edge naming one of `count`
 /// bound call names. The `call_name IS NOT NULL` term states the partial index's condition, so
 /// the planner uses `idx_edges_call_name` without having to infer it from the `IN` list.
@@ -162,6 +164,7 @@ const MIGRATIONS: &[Migration] = &[
     Migration::sql(1, "schema", SCHEMA_SQL),
     Migration::sql(2, "schema_v2", SCHEMA_V2_SQL),
     Migration::sql(3, "schema_v3", SCHEMA_V3_SQL),
+    Migration::sql(4, "schema_v4", SCHEMA_V4_SQL),
 ];
 
 /// Create the final schema in a fresh store; a store already at the current

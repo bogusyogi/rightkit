@@ -232,6 +232,9 @@ pub struct TokenGrant {
     pub member_class: String,
     #[serde(default)]
     pub lease_expires_at_ms: u64,
+    /// `circle::TokenGrant::relay`: the relay the QR carries; empty when it carries none.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub relay: String,
 }
 
 fn lower_hex(text: &str, len: usize) -> bool {
@@ -244,7 +247,7 @@ fn lower_hex(text: &str, len: usize) -> bool {
 impl TokenGrant {
     /// `circle::TokenGrant::line`.
     fn line(&self) -> String {
-        format!(
+        let mut line = format!(
             "{GRANT_DOMAIN}\nadmitter:{}\npairing:{}\nsecret:{}\nadmit:{}\nissued:{}\nexpires:{}\nclass:{}\nlease:{}\n",
             self.admitter_device_id,
             self.pairing_id,
@@ -254,7 +257,13 @@ impl TokenGrant {
             self.expires_at_ms,
             self.member_class,
             self.lease_expires_at_ms
-        )
+        );
+        if !self.relay.is_empty() {
+            line.push_str("relay:");
+            line.push_str(&self.relay);
+            line.push('\n');
+        }
+        line
     }
 
     /// `circle::TokenGrant::check_shape`.
@@ -267,6 +276,8 @@ impl TokenGrant {
                 .admitter_device_id
                 .bytes()
                 .all(|b| b.is_ascii_alphanumeric() || b == b'_')
+            && self.relay.len() <= 256
+            && self.relay.bytes().all(|b| b.is_ascii_graphic())
             && !self.can_admit
             && match self.member_class.as_str() {
                 MEMBER_CLASS_MEMBER => self.lease_expires_at_ms == 0,
@@ -1073,7 +1084,7 @@ pub fn verify_revokes(
         let window_ok = message.expires_at_ms > now
             && message.issued_at_ms <= now.saturating_add(CLOCK_SKEW_MS)
             && message.expires_at_ms >= message.issued_at_ms
-            && message.expires_at_ms - message.issued_at_ms <= REVOKE_TTL_MS;
+            && message.expires_at_ms <= now.saturating_add(REVOKE_TTL_MS + CLOCK_SKEW_MS);
         if message.schema_version != SCHEMA_VERSION
             || message.recipient_device_id != me
             || message.issuer_device_id != issuer.device_id

@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-asr"
-version = "0.5.4"
+version = "0.6.0"
 edition = "2021"
 rust-version = "1.98.0"
 publish = true
@@ -51,7 +51,7 @@ tokenizers = { version = "0.23.2", default-features = false, features = ["onig"]
 [target.'cfg(not(target_os = "android"))'.dependencies]
 libloading = "0.9"
 # `WhisperCpp::load_verified` checks the library set against the native-library catalog before dlopen.
-rightkit-ffmpeg = { path = "../rightkit-ffmpeg", version = "0.3.0" }
+rightkit-ffmpeg = { path = "../rightkit-ffmpeg", version = "0.3.6" }
 
 [target.'cfg(target_os = "windows")'.dependencies]
 windows-sys = { version = "0.61.2", features = ["Win32_System_SystemInformation"], optional = true }

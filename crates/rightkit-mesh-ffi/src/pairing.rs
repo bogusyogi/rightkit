@@ -482,6 +482,9 @@ pub struct PairEnrol {
     /// token was made, and this is the host's device-key redemption of it by this phone.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub redemption: Option<crate::circle::Redemption>,
+    /// The relay the computer advertises, empty when it has none. Absent from an older computer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub relay: Option<String>,
 }
 
 /// The joiner's confirmation plus the proof that it knows the QR's single-use secret.
@@ -640,6 +643,9 @@ pub struct InFlight {
     /// must name. The secret itself is never kept.
     #[serde(default)]
     pub secret_hash: Option<String>,
+    /// The relay the QR itself carried, which the host's token grant must name.
+    #[serde(default)]
+    pub qr_relay: Option<String>,
 }
 
 /// `check_version`, `link_port` and the placeholder code of the host's enrolment message.
@@ -656,6 +662,7 @@ fn check_enrol(
     host: &DeviceRef,
     host_key: &[u8; 32],
     secret_hash: Option<&str>,
+    qr_relay: Option<&str>,
 ) -> Result<Option<crate::circle::CheckKey>, PmError> {
     check_version(enrol.schema_version)?;
     if unhex::<16>(&enrol.pairing_id)? != *pairing_id {
@@ -672,6 +679,14 @@ fn check_enrol(
     if let (Some(batch), Some(redemption), Some(secret_hash)) =
         (&enrol.admit, &enrol.redemption, secret_hash)
     {
+        if batch.grants.iter().any(|grant| {
+            grant.secret_hash == secret_hash && grant.relay != qr_relay.unwrap_or_default()
+        }) {
+            return Err(PmError::new(
+                "invalid_relay",
+                "the pairing code's relay differs from the one the computer signed",
+            ));
+        }
         return Ok(crate::circle::host_grant_check(
             batch,
             redemption,
@@ -750,7 +765,7 @@ where
         write_frame(w, &Frame::JoinerConfirm(state.confirm.clone())),
     )
     .await?;
-    let admit_check = receive_final(
+    let (admit_check, computer_relay) = receive_final(
         r,
         remaining()?,
         &pairing_id,
@@ -760,14 +775,20 @@ where
         state.link_port,
         me,
         state.secret_hash.as_deref(),
+        state.qr_relay.as_deref(),
     )
     .await?;
-    Ok((state.host.clone(), host_key, admit_check))
+    Ok((state.host.clone(), host_key, admit_check, computer_relay))
 }
 
 /// A finished pairing: the host, its key and its owner-check key when its owner's signature
 /// admitted this phone (`circle::host_admit_check`).
-pub type Joined = (DeviceRef, [u8; 32], Option<crate::circle::CheckKey>);
+pub type Joined = (
+    DeviceRef,
+    [u8; 32],
+    Option<crate::circle::CheckKey>,
+    Option<String>,
+);
 
 /// `finish` and `receive_enrol`: the host's signed confirmation, then its enrolment message.
 async fn receive_final<R: AsyncBufRead + Unpin>(
@@ -780,7 +801,8 @@ async fn receive_final<R: AsyncBufRead + Unpin>(
     link_port: u16,
     me: &Identity,
     secret_hash: Option<&str>,
-) -> Result<Option<crate::circle::CheckKey>, PmError> {
+    qr_relay: Option<&str>,
+) -> Result<(Option<crate::circle::CheckKey>, Option<String>), PmError> {
     let Frame::HostConfirm(host_confirm) = within(wait, read_frame(r)).await? else {
         return Err(PmError::malformed("expected host confirm"));
     };
@@ -795,7 +817,7 @@ async fn receive_final<R: AsyncBufRead + Unpin>(
     let Frame::Enrol(enrol) = within(wait, read_frame(r)).await? else {
         return Err(PmError::malformed("expected enrolment"));
     };
-    check_enrol(
+    let admit_check = check_enrol(
         &enrol,
         pairing_id,
         link_port,
@@ -804,7 +826,9 @@ async fn receive_final<R: AsyncBufRead + Unpin>(
         host,
         host_key,
         secret_hash,
-    )
+        qr_relay,
+    )?;
+    Ok((admit_check, enrol.relay))
 }
 
 /// The Joiner's message flow: `join_session` in pairing_channel.rs with `JoinerPairing`
@@ -822,6 +846,7 @@ pub async fn join<R, W>(
     code_rx: oneshot::Receiver<String>,
     secret: Option<[u8; 32]>,
     relay: Option<String>,
+    qr_relay: Option<String>,
     keep_inflight: &mut (dyn FnMut(InFlight) + Send),
 ) -> Result<Joined, PmError>
 where
@@ -959,6 +984,7 @@ where
         relay,
         resume_until_ms: now_ms().saturating_add(RESUME_WINDOW_MS),
         secret_hash: secret.map(|s| hex(&sha256(&s))),
+        qr_relay: qr_relay.clone(),
     });
     let confirm_frame = match secret {
         Some(secret) => Frame::JoinerJoinConfirm(JoinProofMsg {
@@ -970,7 +996,7 @@ where
     within(live.remaining(), write_frame(w, &confirm_frame)).await?;
 
     // The owner approves in their own time, within the session. `finish`, `receive_enrol`.
-    let admit_check = receive_final(
+    let (admit_check, computer_relay) = receive_final(
         r,
         live.remaining(),
         &pairing_id,
@@ -980,10 +1006,11 @@ where
         offer.host_link_port,
         identity,
         secret.map(|s| hex(&sha256(&s))).as_deref(),
+        qr_relay.as_deref(),
     )
     .await?;
     live.check()?;
-    Ok((offer.host, host_key, admit_check))
+    Ok((offer.host, host_key, admit_check, computer_relay))
 }
 
 // ---- the scanned URI (docs/mesh-phone.md, "Pairing" step 2) -------------------------------------
@@ -1036,15 +1063,22 @@ const MAX_RELAY_CHARS: usize = 256;
 /// Longest scanned pairing text the app accepts (`PairingURI.check` in MeshLink.swift).
 const MAX_PAIR_URI_BYTES: usize = 2048;
 
+/// The relay a finished pairing keeps: the computer's own, sent inside the authenticated pairing,
+/// over the scanned one. An older computer sends none and the scanned one stays.
+pub fn paired_relay(scanned: Option<String>, computers: Option<String>) -> Option<String> {
+    match computers {
+        None => scanned,
+        Some(own) => validate_relay(&own).ok(),
+    }
+}
 /// Checks the QR's relay before anything dials it (docs/contracts/device-link.md L24, review R22):
 /// `https` only, at most 256 characters, a DNS host name (letters, digits and hyphens in dotted
 /// labels, so no IP literal, no `localhost`, no single-label name) with an optional port, no
 /// user info, query, fragment or backslash, and no path beyond `/`. This is the desktop's own
 /// `https` and length bound plus the host shape; it returns the URL unchanged.
 ///
-/// It cannot show that the URL is the one the computer advertises (`deviceLinkRelayUrl`): the
-/// phone has no authenticated copy of that value before the dial (docs/device-link.md,
-/// "Phone QR").
+/// It cannot show before the dial that the URL is the one the computer advertises
+/// (`deviceLinkRelayUrl`); [`paired_relay`] settles that once the pairing is authenticated.
 pub fn validate_relay(url: &str) -> Result<String, PmError> {
     let bad = |why: &str| {
         PmError::new(

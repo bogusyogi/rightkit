@@ -240,11 +240,14 @@ pub struct DecodeQuality {
     /// clean, so state never leaks between recordings. Off by default: windows
     /// are decoded independently.
     pub carry_context: bool,
+    /// Encoder audio context in frames (whisper.cpp `audio_ctx`). `0` keeps the
+    /// full 30 s context; above `0` the encoder shortens it, up to `MAX_AUDIO_CTX`.
+    pub audio_ctx: u32,
 }
 
 impl Default for DecodeQuality {
     fn default() -> Self {
-        Self { beam_size: 1, best_of: 1, carry_context: false }
+        Self { beam_size: 1, best_of: 1, carry_context: false, audio_ctx: 0 }
     }
 }
 
@@ -252,6 +255,8 @@ impl DecodeQuality {
     /// whisper.cpp builds at most this many decoders; larger beam or best-of
     /// values are rejected (`WHISPER_MAX_DECODERS`, src/whisper.cpp:148, :7066).
     pub const MAX_CANDIDATES: u32 = 8;
+    /// Frames in the full 30 s encoder context.
+    pub const MAX_AUDIO_CTX: u32 = 1500;
 
     /// The decode whisper-cli runs when no `-bs`, `-bo` or `-mc` flag is given.
     ///
@@ -274,7 +279,7 @@ impl DecodeQuality {
     /// The CLI's temperature fallback and thresholds (`cli.cpp:49-54`) equal the
     /// `whisper_full_default_params` values this crate starts from.
     pub const fn whisper_cli() -> Self {
-        Self { beam_size: 5, best_of: 5, carry_context: true }
+        Self { beam_size: 5, best_of: 5, carry_context: true, audio_ctx: 0 }
     }
 
     pub(crate) fn validate(&self) -> Result<()> {
@@ -285,6 +290,13 @@ impl DecodeQuality {
                     Self::MAX_CANDIDATES
                 )));
             }
+        }
+        if self.audio_ctx > Self::MAX_AUDIO_CTX {
+            return Err(Error::Config(format!(
+                "audio_ctx must be 0..={} (got {})",
+                Self::MAX_AUDIO_CTX,
+                self.audio_ctx
+            )));
         }
         Ok(())
     }
@@ -388,6 +400,7 @@ pub(crate) struct DecodeOptions {
     pub beam_size: u32,
     pub best_of: u32,
     pub carry_context: bool,
+    pub audio_ctx: u32,
 }
 
 /// One window's decode request. `lang` is the language to force (`None` =
@@ -401,6 +414,7 @@ pub(crate) struct WindowRequest<'a> {
     pub beam_size: u32,
     pub best_of: u32,
     pub carry_context: bool,
+    pub audio_ctx: u32,
     /// First window of the run: never conditioned on earlier text.
     pub first_window: bool,
     /// Caller cancel flag, polled from whisper.cpp's abort callback.
@@ -571,6 +585,11 @@ impl Whisper {
         self.options.quality = quality;
     }
 
+    /// Decode-quality knobs the next call will apply, as last set.
+    pub fn quality(&self) -> DecodeQuality {
+        self.options.quality
+    }
+
     /// Language of a finished transcript: `Forced` when the options fixed a
     /// code, `Detected` when `Auto` identified one.
     pub fn reported_language(&self, t: &WhisperTranscript) -> crate::decoder::ReportedLanguage {
@@ -655,6 +674,7 @@ impl Whisper {
             beam_size: opts.quality.beam_size,
             best_of: opts.quality.best_of,
             carry_context: opts.quality.carry_context,
+            audio_ctx: opts.quality.audio_ctx,
         };
         let total_deadline = deadline_after(run_start, opts.total_deadline);
         // Off macOS `Backend` has only the whisper.cpp variant.
@@ -669,7 +689,7 @@ impl Whisper {
                 }
                 if opts.quality != DecodeQuality::default() {
                     return Err(Error::Config(
-                        "beam size, best-of and context carry are whisper.cpp options; the CoreML backend supports the default decode only".into(),
+                        "beam size, best-of, context carry and audio context are whisper.cpp options; the CoreML backend supports the default decode only".into(),
                     ));
                 }
                 if opts.detect_language {

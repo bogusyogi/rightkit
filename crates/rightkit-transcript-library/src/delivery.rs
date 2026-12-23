@@ -642,8 +642,9 @@ pub fn insertion_attributable(before: &str, after: &str, needle: &str) -> bool {
 /// (Claude Code's prompt) draws a border glyph at the edge of every row, so the transcript never
 /// appears as one contiguous string even when the paste landed. The comparison therefore drops
 /// whitespace and box-drawing glyphs from the before, after and needle, and keeps the same
-/// contract: the grid changed and now holds exactly one more occurrence of the transcript.
-/// Applied only to terminal grids; text controls keep the strict contiguous check.
+/// contract: the grid changed and now holds exactly one more occurrence of the transcript, or one
+/// more `[Pasted text #n ...]` marker, which a composer such as Claude Code's shows in place of a
+/// long paste. Applied only to terminal grids; text controls keep the strict contiguous check.
 pub fn terminal_grid_insertion_attributable(before: &str, after: &str, needle: &str) -> bool {
     fn squash(text: &str) -> String {
         text.chars()
@@ -657,6 +658,10 @@ pub fn terminal_grid_insertion_attributable(before: &str, after: &str, needle: &
     let (before, after) = (squash(before), squash(after));
     if after == before {
         return false;
+    }
+    const COLLAPSED_PASTE: &str = "[Pastedtext#";
+    if after.matches(COLLAPSED_PASTE).count() == before.matches(COLLAPSED_PASTE).count() + 1 {
+        return true;
     }
     after.matches(needle.as_str()).count() == before.matches(needle.as_str()).count() + 1
 }

@@ -8,6 +8,7 @@ use crate::{ProcessIdentity, ProcessInfo, procs};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::time::Duration;
+#[cfg(not(windows))]
 use sysinfo::Networks;
 
 /// Maximum number of samples retained for one process identity by default.
@@ -155,39 +156,6 @@ impl NetworkRateSampler {
 }
 
 /// Loopback and virtual interfaces carry traffic that a physical interface
-/// already counted (tunnels, bridges, virtual switches) or that never leaves the computer.
-#[cfg(windows)]
-fn is_virtual_interface(name: &str) -> bool {
-    // Windows names adapters for people ("Ethernet", "Wi-Fi", "vEthernet (WSL)"), so the
-    // virtual ones are found by word: the loopback, tunnel and pseudo adapters, the virtual
-    // switches of WSL and Hyper-V, VM and VPN adapters, and Wi-Fi Direct's hidden adapters.
-    const WORDS: [&str; 20] = [
-        "loopback",
-        "pseudo",
-        "isatap",
-        "teredo",
-        "6to4",
-        "vethernet",
-        "wsl",
-        "default switch",
-        "hyper-v",
-        "virtualbox",
-        "vmware",
-        "wi-fi direct",
-        "local area connection*",
-        "bluetooth",
-        "wireguard",
-        "tailscale",
-        "tap-windows",
-        "openvpn",
-        "vpn",
-        "npcap",
-    ];
-    let name = name.to_ascii_lowercase();
-    WORDS.iter().any(|word| name.contains(word))
-}
-
-/// Loopback and virtual interfaces carry traffic that a physical interface
 /// already counted (tunnels, AirDrop, bridges) or that never leaves the Mac.
 #[cfg(not(windows))]
 fn is_virtual_interface(name: &str) -> bool {
@@ -198,8 +166,26 @@ fn is_virtual_interface(name: &str) -> bool {
     })
 }
 
-/// Aggregate sysinfo's per-interface counters without allowing integer wrap.
+/// Aggregate the lifetime counters of the adapters Windows flags as hardware, down ones
+/// included so that a sum does not jump when one comes up.
+#[cfg(windows)]
+pub fn read_network_counters() -> Observation<NetworkCounters> {
+    let Some(adapters) = crate::machine_gauges::read_hardware_adapters() else {
+        return Observation::unavailable("OS refused the network interface list");
+    };
+    if adapters.is_empty() {
+        return Observation::unavailable("OS reported no physical network interfaces");
+    }
+    total_counters(
+        adapters
+            .iter()
+            .map(|adapter| (adapter.counters.received, adapter.counters.sent)),
+    )
+}
+
+/// Aggregate sysinfo's per-interface counters.
 /// Loopback and virtual interfaces are left out so traffic is not counted twice.
+#[cfg(not(windows))]
 pub fn read_network_counters() -> Observation<NetworkCounters> {
     let networks = match Networks::new_with_refreshed_list() {
         Ok(networks) => networks,
@@ -215,20 +201,24 @@ pub fn read_network_counters() -> Observation<NetworkCounters> {
     {
         return Observation::unavailable("OS reported no physical network interfaces");
     }
+    // `received`/`transmitted` are refresh deltas. Lifetime totals are
+    // required here because this function creates a fresh Networks view.
+    total_counters(
+        networks
+            .iter()
+            .filter(|(name, _)| !is_virtual_interface(&name.to_string_lossy()))
+            .map(|(_, data)| (data.total_received(), data.total_transmitted())),
+    )
+}
+
+/// Sum received and transmitted byte counts without allowing integer wrap.
+fn total_counters(interfaces: impl Iterator<Item = (u64, u64)>) -> Observation<NetworkCounters> {
     let mut counters = NetworkCounters::default();
-    for (name, data) in &networks {
-        if is_virtual_interface(&name.to_string_lossy()) {
-            continue;
-        }
-        // `received`/`transmitted` are refresh deltas. Lifetime totals are
-        // required here because this function creates a fresh Networks view.
-        let Some(received) = counters.received_bytes.checked_add(data.total_received()) else {
+    for (received, transmitted) in interfaces {
+        let Some(received) = counters.received_bytes.checked_add(received) else {
             return Observation::unknown("received network counter overflow");
         };
-        let Some(transmitted) = counters
-            .transmitted_bytes
-            .checked_add(data.total_transmitted())
-        else {
+        let Some(transmitted) = counters.transmitted_bytes.checked_add(transmitted) else {
             return Observation::unknown("transmitted network counter overflow");
         };
         counters.received_bytes = received;
@@ -1019,8 +1009,56 @@ pub fn read_listening_ports(processes: &[ProcessIdentity]) -> Observation<Vec<Li
     }
 }
 
-/// macOS has no owner-table API in this build; the socket walk through libproc is not wired.
-#[cfg(not(windows))]
+/// Listening TCP sockets from `/usr/sbin/lsof`, which without elevation sees only the current
+/// user's processes; the label says so. Start times come from `processes`, as on Windows.
+#[cfg(target_os = "macos")]
+pub fn read_listening_ports(processes: &[ProcessIdentity]) -> Observation<Vec<ListeningPort>> {
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    let (mut found, cut) = match crate::process_inspect::darwin::listeners(deadline) {
+        Ok(listed) => listed,
+        Err(error) => {
+            return Observation::unavailable(format!("listening sockets unavailable: {error}"));
+        }
+    };
+    // One socket held on several descriptors is one listener.
+    found.sort();
+    found.dedup();
+    let natives: Vec<NativeListener> = found
+        .into_iter()
+        .filter_map(|(pid, family, name)| {
+            let (address, port) = name.rsplit_once(':')?;
+            let address = match address {
+                "*" if family == "IPv6" => "::",
+                "*" => "0.0.0.0",
+                other => other.trim_start_matches('[').trim_end_matches(']'),
+            };
+            let mut matches = processes.iter().filter(|identity| identity.pid == pid);
+            let first = matches.next();
+            Some(NativeListener {
+                protocol: "tcp".into(),
+                local_address: address.to_string(),
+                port: port.parse().ok()?,
+                pid: Some(pid),
+                start_time: match matches.next() {
+                    Some(_) => None,
+                    None => first.map(|identity| identity.start_time),
+                },
+            })
+        })
+        .collect();
+    Observation {
+        value: Some(normalize_listeners(&natives, processes)),
+        capability: ObservationCapability::Available,
+        label: if cut {
+            "TCP listeners of this user's processes; lsof was cut short, so some may be missing"
+        } else {
+            "TCP listeners of this user's processes; other users' sockets need elevation"
+        }
+        .into(),
+    }
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
 pub fn read_listening_ports(_processes: &[ProcessIdentity]) -> Observation<Vec<ListeningPort>> {
     Observation::unsupported("listening socket provider is not wired on this target")
 }
@@ -1100,7 +1138,7 @@ pub struct ExtendedStatus {
 
 /// Perform bounded real OS reads currently available through shared core APIs.
 /// Battery reads are target-native; the socket provider is native on Windows and an explicit
-/// unsupported adapter on macOS until its libproc walk can prove process identity.
+/// lsof on macOS, limited to the current user's processes.
 pub fn sample_extended() -> ExtendedStatus {
     sample_extended_with(procs())
 }

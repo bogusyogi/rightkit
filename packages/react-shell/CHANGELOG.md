@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.9.3
+
+Additive.
+- `shell.css`: `data-theme="light"` or `data-theme="dark"` on any element now applies that theme's colour tokens to its subtree, not only on `:root`. An app can keep one screen light without forcing the document theme. Brand, radius, font and motion tokens are not reset on the subtree.
+
 ## 0.9.2
 
 - `useHubSettings`, `useHubNavigation`, `playStateCue`, `createThemeAliases`, `markThemeMode`, `applyFontChoice` and headless `useTabList`. Moved from HeardRight; additive. (bogusyogi/heardright#349)

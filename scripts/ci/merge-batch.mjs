@@ -44,7 +44,7 @@ const isCi = (r) => String(r.path ?? "").replace(/@.*$/, "") === ".github/workfl
 const refuse = (check, why) => { throw new Refusal(`(${check}) ${why}`); };
 const short = (sha) => String(sha).slice(0, 9);
 
-// (a) A verdict line starts "Reviewer" and carries "approved" or "rejected". It counts only when it names this pull
+// (a) A verdict line starts "Reviewer" and carries "approved", "rejected", "HOLD", "held" or "BLOCK". It counts only when it names this pull
 // request and, within the same clause, "at `<sha>`" where <sha> is at least nine hex digits of the head. The latest
 // counting verdict decides.
 export function checkApproval(comments, head, pr) {
@@ -53,7 +53,8 @@ export function checkApproval(comments, head, pr) {
   let verdict = null;
   for (const c of comments) {
     for (const line of String(c.body ?? "").split(/\r?\n/)) {
-      const m = /^Reviewer[^:]*:\s*(approved|rejected)\b/i.exec(line.trim());
+      const m = /^Reviewer[^:]*:\s*(approved|rejected)\b/i.exec(line.trim())
+        ?? /^Reviewer(?:[^:]*:|\s*\([^)]*\))?\s*(?:[\u2014-]\s*)?(?:#\d+\s+)?(?:[0-9a-f]{9,40}\s+)?(hold|held|block)\b/i.exec(line.trim());
       if (!m) continue;
       const kind = m[1].toLowerCase();
       // An approval counts only in the strict form. A rejection counts in any words that name this pull request or

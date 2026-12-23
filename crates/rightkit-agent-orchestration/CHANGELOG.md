@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.11
+
+- Dependency requirements raised to the versions published with this release.
+
 ## 0.1.10
 
 - Requires `rightkit-llm` 0.8.0 (dependency requirement raised for the breaking `codex_originator` return; no API change here).

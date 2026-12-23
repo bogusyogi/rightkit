@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.5.0
+
+- Per-symbol surface digests (02.1): `files.surface_symbols` holds one digest per symbol, and a refresh of a file whose surface changed re-resolves by name only the symbols whose digest changed, appeared or went. A change to a re-export or macro, and a file with no stored digests, still names the whole file.
+- Breaking: store schema version 4; an older store is set aside and rebuilt on first use. `surface_hash::diff` takes the stored symbol digests as a new second argument, `SurfaceSnapshot` has the field `symbols`, and `FileDelta` has the field `surface_symbols`.
+- A batched first build that reaches its deadline now keeps its completed batches in `refresh-progress/` and the next build applies them again, as a large refresh already did (Prana #635). Before, every build of a large tree started from nothing. The saved progress is capped as before, and each batched build adds a line to `refresh-attempts.jsonl`.
+
+## 0.4.5
+
+- The full scan and the single-file refresh carry the text of `.tf`, `.tfvars` and Dockerfile files, so the Terraform and Dockerfile extractors see the same text on both paths (Prana #827). Not compiled.
+- Set-aside stores are deleted. After a build publishes a complete generation and `graph.db` is fully checkpointed, the `graph.db.replaced-<ms>` stores beside it and their `-wal`, `-shm` and `-journal` files are removed. `graph_dir::prune_orphaned_graphs` removes the same leftovers of a crashed swap from every graph that stays, the kept one included, under the construction lease and on the same conditions; a busy checkpoint keeps the stores for a later prune. A set-aside store that cannot be read, has a newer schema, or holds a named snapshot `graph.db` lacks, stays. The prune's lease does not count as a build for `status` or a refresh.
+- A deleted tree's graph is pruned. A full build records the repository's volume in `volume.id` beside `graph.db` (Windows volume serial; macOS volume UUID, from `stat` and `diskutil`). A root that is not found while its nearest existing ancestor is on the recorded volume is pruned even when its parent is gone; a different volume keeps it. Graphs without a record, so every graph built before this version until its next full build, and other systems keep the old rule that the parent must exist. A stored root holding U+FFFD is kept. The seven-day wait is unchanged. An empty `-wal` file, which a read-only open creates, no longer counts as a write.
+- A prune that cannot rename or delete a directory logs `blueprint store.prune_failed`; a later prune retries the `.pruning-*` directory.
+
 ## 0.4.4
 
 - First builds now charge each new file the intended estimate of 100 rows. Previously an empty store counted one row per file, allowing up to 12,288 files into a batch. The existing budget now admits at most 122 new files per batch. Stored files keep their existing counts.

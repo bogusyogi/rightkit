@@ -38,16 +38,15 @@
 //!   coordinates only, so the holder cannot deliver it. This differs from Windows: a click held
 //!   before the feature is disabled is dropped and reported here, and is DELIVERED there
 //!   (`mouse_hook::MiddleClickState::settle_job`). It is the only macOS loss that is reported; a
-//!   lookup error that answers "not a link" toggles and swallows a possible link click without a
-//!   report (owner defect 1);
+//!   failed accessibility lookup is replayed as a link, never toggled;
 //! - at most one host toggle callback runs at a time per tap;
 //! - a later `start`/`spawn` after `stop` builds a new tap with fresh state; settings the host set
 //!   (enabled, push-to-talk key) are reapplied, callbacks are kept.
 //!
 //! NOT FIXED here (the published crate's own files; HANDOFF.md "Defects in rightkit-hotkeys 0.1.4
-//! (owner's)"): a lookup error toggles, the replay is by coordinates with no target check, the tap
-//! starts enabled, one thread is spawned per toggle, and `EventTap::drop` is unbounded. The macOS
-//! middle-click path is NOT claimed fixed by this hand-off.
+//! (owner's)"): the replay is by coordinates with no target check, the tap starts enabled, one
+//! thread is spawned per toggle, and `EventTap::drop` is unbounded. The macOS middle-click path is
+//! NOT claimed fixed by this hand-off.
 
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
@@ -56,7 +55,7 @@ use std::thread;
 use std::time::Duration;
 
 use super::fn_hotkey::{Action, Diag, FnAction};
-use super::{ax_link_at, FnHotkeyCallbacks, FnHotkeyTap, MiddleMouseTap, PttKey, TapLocation};
+use super::{ax_link_lookup, FnHotkeyCallbacks, FnHotkeyTap, MiddleMouseTap, PttKey, TapLocation};
 use crate::lifecycle::{lock, report_detached, Lane, Liveness, ResolverCap};
 
 /// Host event sink: `(event, message)`.
@@ -451,9 +450,9 @@ impl MiddleMouseHolder {
                 running_toggle.store(false, Ordering::SeqCst);
             },
             // `true` = "a link": the click is delivered and no toggle runs. Used while disabled, at
-            // the cap and for an answer that arrives after `stop`; only a live, completed lookup
-            // of an enabled holder can say "not a link". (A lookup that FAILED still says "not a
-            // link": `ax_link_at` returns `false` on every AX error. Owner-side defect.)
+            // the cap, for an answer that arrives after `stop`, and when the accessibility call
+            // fails (unknown); only a live, completed lookup of an enabled holder can say
+            // "not a link".
             move |x, y| {
                 if !lookup_gate.load(Ordering::SeqCst) {
                     return true;
@@ -461,7 +460,7 @@ impl MiddleMouseHolder {
                 let Some(_slot) = AX_LOOKUPS.try_acquire() else {
                     return true;
                 };
-                let is_link = ax_link_at(x, y);
+                let is_link = ax_link_lookup(x, y).unwrap_or(true);
                 !lookup_live.is_live() || !lookup_gate.load(Ordering::SeqCst) || is_link
             },
         );

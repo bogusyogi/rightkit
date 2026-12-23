@@ -519,7 +519,8 @@ impl DeviceLink {
     /// holds: the grant names this host and this pairing and the hash of the secret this device
     /// holds (`secret_hash`), the redemption names this device and is signed by the host's device
     /// key inside the grant's window, and the host is a computer. Otherwise the pairing is still
-    /// recorded, without `admit`. `relay` is the token's relay (`https`, at most 256 characters,
+    /// recorded, without `admit`. A grant for this secret that names another relay than `relay`
+    /// refuses the pairing. `relay` is the token's relay (`https`, at most 256 characters,
     /// else dropped): kept on the host's record in the same write, so a joiner that loses
     /// `relay-learned.json` can still dial it after a restart. A dial hint, never trusted.
     pub fn complete_pairing_with_grant(
@@ -537,6 +538,15 @@ impl DeviceLink {
             return Err(LinkError::Malformed("pairing outcome"));
         }
         unhex::<16>(&outcome.pairing_id)?;
+        if batch.is_some_and(|batch| {
+            batch.grants.iter().any(|grant| {
+                grant.secret_hash == secret_hash && grant.relay != relay.unwrap_or_default()
+            })
+        }) {
+            return Err(LinkError::Malformed(
+                "token relay differs from the signed grant",
+            ));
+        }
         let host_check = match (batch, redemption) {
             (Some(batch), Some(redemption)) if can_admit(outcome.peer.platform) => {
                 super::circle::host_grant_check(

@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.1.12
+
+- `safetyRecheck` and `workLinks` are owner-only settings (`PROTECTED_KEYS`).
+- The `admit.grants` entries of a device owner challenge carry `relay`, so a Touch ID signer can rebuild the signed grant line (prana#457). Needs `rightkit-device-link-types` 0.1.5.
+- Added: `approvals::decide_wide`, `act_granted` and `revoke_act_grants`. The owner's answer for a conversation or always is kept in engine memory and approves later acts of the same tool, door and client as they are filed. A process asking through the socket cannot file an `act:` session.
+- Added `screen::spot_frame` and `screen::spot_input` (bogusyogi/pulse#355): while a spot takeover waits, the owner app can give the paired phone a picture of the handed region only and deliver its taps and typing into that window. Requires `rightkit-automation` 0.7.12. Input raises the handed window itself, refuses a tap that another window covers and refuses typing unless the focused element is inside the handed region.
+- Added (bogusyogi/prana#339): the Mac owner app command `restorePrevious` (put back the app the last update replaced) is in `OWNER_COMMANDS`, so it is only taken from the owner app's hub.
+
 ## 0.1.11
 
 - Requires `rightkit-agent-gateway` 0.4.0 (bogusyogi/rightkit#2126). This crate uses the gateway without its `sql` registry, so nothing changes for it or for Pulse.

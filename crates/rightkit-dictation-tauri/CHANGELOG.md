@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.5.0
+
+- Breaking: `shell_events::ShellEventNames` gains `vad_status`, the event name `emit_shell_event` sends `ShellEvent::VadStatus` under. A host that matches `ShellEvent` itself adds the `VadStatus` arm.
+
+- `runtime::sidecar_running_lock_free`: whether the engine process is alive and handshaken, read without the runtime lock.
+- Requires `rightkit-dictation-app-runtime` 0.4.0.
+
 ## 0.4.4
 
 - `focus_diagnostics`, `pill_looks`, `shell_events`, `onboarding_hotkeys`. Moved from HeardRight. (bogusyogi/heardright#349)

@@ -144,9 +144,9 @@ const HELP: &str = "{prog} task submit --kind <kind> [--params <json-object>] --
 {prog} task act <text…> [--wait] [--key <idempotency-key>]  (the same, as an acting agent.act)\n\
 {prog} task status <task-id> | result <task-id> | cancel <task-id>\n\
 {prog} task events <task-id> [--after N]\n\
-{prog} task list  (unsupported: use task.journal)\n\
+{prog} task list [--after N] [--limit N]  (tasks by last change; pass `next` back as --after for more)\n\
 Each command forwards to the engine method of the same name (task.submit, task.status, task.result,\n\
-task.cancel, task.events) over the local engine connection. submit validates a task envelope or a\n\
+task.cancel, task.events, task.list) over the local engine connection. submit validates a task envelope or a\n\
 voice hand-off first. --kind names a job kind the engine runs; a voice hand-off with no\n\
 --kind runs agent.request (agent.act while agentActions is on). The engine runs only the kinds it lists in the engine's job-kind list.\n\
 act sends one request to the acting agent on this computer as agent.act, with only the {product}\n\
@@ -194,7 +194,7 @@ pub fn run(host: &dyn TaskHost, arguments: Vec<String>) -> Result<(), CliError> 
         "act" => send_request(host, arguments, AGENT_ACT_KIND),
         "status" | "result" | "cancel" => task_call(host, &command, arguments),
         "events" => events(host, arguments),
-        "list" => list(),
+        "list" => list(host, arguments),
         other => {
             let cmd = host.texts().command;
             Err(format!("unknown task command: {other} ({cmd} --help)").into())
@@ -623,17 +623,28 @@ fn events(host: &dyn TaskHost, arguments: Vec<String>) -> Result<(), CliError> {
     }
 }
 
-/// `list` has no engine method. The journal's own summary is `task.journal`.
-fn list() -> Result<(), CliError> {
-    let reason = "the engine has no task.list; task.journal reports the journal's schema, owner epoch, admission and counts, and task.status or task.events read one task";
-    println!(
-        "{}",
-        receipt("task.list", "unsupported", reason, Value::Null)
-    );
-    Err(CliError {
-        body: None,
-        exit: 2,
-    })
+fn list(host: &dyn TaskHost, arguments: Vec<String>) -> Result<(), CliError> {
+    let mut arguments = arguments;
+    let cmd = host.texts().command;
+    let mut params = Map::new();
+    for (flag, key) in [("--after", "after"), ("--limit", "limit")] {
+        if let Some(text) = take_option(&mut arguments, flag, &cmd)? {
+            let number = text
+                .parse::<u64>()
+                .map_err(|_| format!("{flag} takes a whole number ({cmd} --help)"))?;
+            params.insert(key.to_string(), json!(number));
+        }
+    }
+    if !arguments.is_empty() {
+        return Err(format!("usage: {cmd} list [--after N] [--limit N] ({cmd} --help)").into());
+    }
+    match host.call("task.list", Value::Object(params)) {
+        Ok(answer) => {
+            println!("{answer}");
+            Ok(())
+        }
+        Err(failure) => Err(failed("task.list", failure, Value::Null)),
+    }
 }
 
 fn single_task_id(program: &str, command: &str, arguments: &[String]) -> Result<String, CliError> {

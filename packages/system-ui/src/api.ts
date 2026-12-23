@@ -709,7 +709,7 @@ export interface AppUpdate {
   bundle_id: string | null;
   installed_version: string | null;
   source: "app_store" | "homebrew" | "sparkle" | "winget" | "none";
-  state: "available" | "current" | "app_store" | "unknown" | "unavailable";
+  state: "available" | "current" | "app_store" | "unknown" | "unavailable" | "undo";
   latest_version: string | null;
   cask: string | null;
   store_url: string | null;

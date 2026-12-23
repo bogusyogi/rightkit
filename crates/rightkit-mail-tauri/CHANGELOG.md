@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.2
+
+- Dependency requirements raised to the versions published with this release.
+
 ## 0.2.1
 
 - Uses rightkit-tauri-shell 0.8.20, whose Windows builds `right-release` accepts again. (rightkit#2472)

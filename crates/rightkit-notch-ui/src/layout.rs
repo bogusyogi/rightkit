@@ -446,6 +446,11 @@ pub struct CellView {
     /// The cell's subject is working: a short arc spins round the ring (the Mac's activity
     /// arc).
     pub working: bool,
+    /// How far the progress arcs are turned from 12 o'clock, in thousandths of a turn. The
+    /// host moves it through one whole turn when the cell's source refreshes (the Mac's spin).
+    pub turn: u16,
+    /// The cell's source is refreshing: the ring sits a little smaller (the Mac's press in).
+    pub pressed_in: bool,
 }
 
 static HEADLINE_OUTSIDE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);

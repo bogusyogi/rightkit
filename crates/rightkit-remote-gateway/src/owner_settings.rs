@@ -42,8 +42,8 @@ const MAX_COMMAND_BYTES: usize = 4096;
 /// `seed_queue`: a command runs once, on the take that delivers it, or not at all.
 pub const HUB_COMMAND_PREFIX: &str = "hubCommand.";
 
-/// The owner app commands that delete data, change an account, the privileged helper, install an
-/// update or quit the host app (#190). The notches refuse them from a `hub-commands` file, which any
+/// The owner app commands that delete data, change an account, the privileged helper, install or
+/// undo an update or quit the host app (#190). The notches refuse them from a `hub-commands` file, which any
 /// process of the user can write; they arrive only as `hubCommand.<id>` through this queue, after
 /// the resident engine checked that the caller is the host app hub's executable. The Mac owner app keeps
 /// the same list (`HubBridge.ownerCommands`), as does the Windows owner app (`bridge::OWNER_COMMANDS`).
@@ -56,6 +56,7 @@ pub const OWNER_COMMANDS: &[&str] = &[
     "helperEnable",
     "helperDisable",
     "installUpdate",
+    "restorePrevious",
     "quit",
     // The Mac owner app signs the engine's owner challenge with Touch ID (`device.owner.challenge`).
     "signOwnerChallenge",
@@ -260,6 +261,13 @@ pub(super) fn check_shape(key: &str, value: &Value) -> Result<Value> {
         }
         return Ok(Value::from(path));
     }
+    if key == settings::KEY_AGENT_ROUTE || key == settings::KEY_AGENT_FALLBACK_ROUTE {
+        let route = value
+            .as_str()
+            .filter(|route| matches!(*route, "" | "claude-code" | "codex-exec"))
+            .ok_or_else(|| invalid("a model route is claude-code, codex-exec or empty"))?;
+        return Ok(Value::from(route));
+    }
     // The lease mode is one of the three words, and the two lease times are whole seconds inside
     // their bounds (clamped to the hard ones).
     if key == settings::KEY_AGENT_FOREGROUND_MODE {
@@ -312,6 +320,10 @@ pub(super) fn loosens(key: &str, new: &Value, current: Option<&Value>) -> bool {
             let text = |v: &Value| v.as_str().map(|s| s.trim().to_string());
             let new = text(new).unwrap_or_default();
             !new.is_empty() && current.and_then(text).as_deref() != Some(new.as_str())
+        }
+        settings::KEY_AGENT_ROUTE | settings::KEY_AGENT_FALLBACK_ROUTE => {
+            let new = new.as_str().unwrap_or_default();
+            !matches!(new, "" | "claude-code") && current.and_then(Value::as_str) != Some(new)
         }
         settings::KEY_CHAT_UNLOCK => {
             new == &Value::Bool(false) && current != Some(&Value::Bool(false))

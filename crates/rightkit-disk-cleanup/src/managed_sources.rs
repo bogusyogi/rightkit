@@ -20,6 +20,7 @@ use serde_json::Value;
 
 /// Rule-id prefix of host-sourced items: `src:<path>`.
 pub const PREFIX: &str = "src:";
+const BUILD_TARGET: &str = "RustRight build target";
 /// Categories the "developer items" setting controls.
 const DEVELOPER_CATEGORIES: &[&str] = &[
     "Developer",
@@ -238,6 +239,13 @@ fn generations_of(state: &Value, field: &str) -> Vec<u64> {
         .unwrap_or_default()
 }
 
+fn source_root_absent(root: &str) -> bool {
+    let root = Path::new(root);
+    root.is_absolute()
+        && root.parent().is_some_and(Path::is_dir)
+        && matches!(root.symlink_metadata(), Err(error) if error.kind() == std::io::ErrorKind::NotFound)
+}
+
 /// RustRight build-control targets, one per workspace generation.
 fn judge_builds(
     now: u64,
@@ -261,12 +269,12 @@ fn judge_builds(
             (config.on_state_unrecognised)();
             continue;
         }
-        let owner = read_json(&ws_dir.join("identity.json"))
-            .and_then(|identity| {
-                identity["canonicalRoot"]
-                    .as_str()
-                    .map(|root| last_path_part(root).to_string())
-            })
+        let source = read_json(&ws_dir.join("identity.json"))
+            .and_then(|identity| identity["canonicalRoot"].as_str().map(str::to_owned));
+        let orphaned = source.as_deref().is_some_and(source_root_absent);
+        let owner = source
+            .as_deref()
+            .map(|root| last_path_part(root).to_string())
             .unwrap_or_else(|| key.clone());
         let current = state["currentGeneration"].as_u64();
         let active = state["active"]["generation"].as_u64();
@@ -301,7 +309,7 @@ fn judge_builds(
                 name: format!("{owner} · build {}", entry.file_name().to_string_lossy()),
                 path,
                 category: "Build targets",
-                kind: "RustRight build target",
+                kind: BUILD_TARGET,
                 safety: "rebuildable cache",
                 owner: owner.clone(),
                 risk: RuleRisk::Review,
@@ -317,6 +325,10 @@ fn judge_builds(
             } else if pins.contains(&number) {
                 item.safety = "live build target, never removed";
                 item.reason = "Pinned: a running tool still uses this target.".into();
+            } else if orphaned && now.saturating_sub(mtime) >= GRACE_SECS {
+                item.eligible = true;
+                item.walk = true;
+                item.reason = "Its source folder no longer exists.".into();
             } else if is_current {
                 if last_used == 0 {
                     item.reason = "Last use unknown; kept.".into();
@@ -564,6 +576,7 @@ fn finding(item: Judged, bytes: u64) -> Finding {
         safety: item.safety.into(),
         owner: item.owner,
         last_used: item.last_used,
+        needs_admin: false,
     }
 }
 
@@ -584,6 +597,10 @@ pub fn scan(config: &SourceConfig<'_>) -> Vec<Finding> {
         findings.push(finding(item, bytes));
     }
     findings
+}
+
+pub(crate) fn host_proves_idle(rule: &CleanupRule) -> bool {
+    rule.id.starts_with(PREFIX) && rule.name == BUILD_TARGET
 }
 
 /// The rule that lets core move one host-sourced path, built only for that path.
@@ -607,6 +624,8 @@ fn rule_for(item: &Judged) -> CleanupRule {
         discover: None,
         platforms: vec![platform().into()],
         label_parent: false,
+        needs_admin: false,
+        needs_newer_app: false,
     }
 }
 

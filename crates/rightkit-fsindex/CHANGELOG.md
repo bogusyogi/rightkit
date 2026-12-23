@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.6.6
+
+Additive. `search_contents(text, opts)` asks Windows Search for the files below `opts.scope` whose indexed contents hold every word of `text` (`CONTAINS`), so a launcher can list content matches beside name matches. Written, not compiled.
+
 ## 0.6.5
 
 Four gaps a host worked around (Pulse issue #681), fixed here. Additive: every existing signature is unchanged. Written, not compiled.

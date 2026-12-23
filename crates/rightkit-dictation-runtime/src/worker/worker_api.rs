@@ -624,6 +624,9 @@ pub enum WorkerEvent {
     },
     /// Real-time recording amplitude for the pill glow.
     RecordingLevel { session_id: String, level: f32 },
+    VadStatus {
+        state: rightkit_dictation_core::engine::VadState,
+    },
     /// Developer-mode streaming insertion: the full committed (stable) text
     /// so far. Append-only; each event extends the previous one.
     StreamCommitted {

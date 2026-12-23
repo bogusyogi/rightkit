@@ -51,7 +51,8 @@ public enum RightKitProcessEvent: Equatable, Sendable {
 }
 
 /// Process enumeration, observation, liveness and stopping. Everything here is read-only except
-/// `stop(_:grace:)` and `terminate(pid:)`, which signal only the pids they are given.
+/// `stop(_:grace:)` and `terminate(pid:)`, which signal only the pids they are given, and
+/// `retireOlderInstances(bundleIdentifier:)`, which quits older copies of one app.
 public enum RightKitProcesses {
     // MARK: Applications
 
@@ -111,6 +112,23 @@ public enum RightKitProcesses {
             lock.lock(); let taken = tokens; tokens = []; lock.unlock()
             for token in taken { center.removeObserver(token) }
         }
+    }
+
+    // MARK: Single instance
+
+    /// Newest wins: asks every copy of `bundleIdentifier` launched before this one to quit, forces one
+    /// that refuses, and answers their pids. For an app whose update or relaunch must replace the
+    /// running copy.
+    public static func retireOlderInstances(bundleIdentifier: String) -> [pid_t] {
+        let mine = ProcessInfo.processInfo.processIdentifier
+        let launched = NSRunningApplication.current.launchDate ?? Date()
+        var retired: [pid_t] = []
+        for other in NSRunningApplication.runningApplications(withBundleIdentifier: bundleIdentifier)
+        where other.processIdentifier != mine && (other.launchDate ?? .distantPast) < launched {
+            retired.append(other.processIdentifier)
+            if !other.terminate() { other.forceTerminate() }
+        }
+        return retired
     }
 
     // MARK: Kernel process table

@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-tauri-shell"
-version = "0.8.20"
+version = "0.8.21"
 edition = "2021"
 rust-version = "1.98.0"
 description = "Shared Tauri desktop shell for Right Suite apps: webview hardening, window state, native menu, tray, single instance, deep links, autostart, rich clipboard, watchdog and engine wiring."
@@ -62,7 +62,7 @@ image-pixels = ["dep:image"]
 
 [dependencies]
 tauri = { version = "2", features = ["tray-icon", "image-png", "image-ico"] }
-rightkit-daemon = { version = "0.9.1", path = "../rightkit-daemon" }
+rightkit-daemon = { version = "0.9.9", path = "../rightkit-daemon" }
 rightkit-job-queue = { version = "0.6.0", path = "../rightkit-job-queue", default-features = false, features = ["supervisor"], optional = true }
 rightkit-child-process = { version = "0.5.14", path = "../rightkit-child-process" }
 rightkit-app-settings = { version = "0.4.0", path = "../rightkit-app-settings", default-features = false, optional = true }
@@ -114,6 +114,7 @@ windows_061 = { package = "windows", version = "0.61", optional = true, features
   "Win32_System_Ole",
   "Win32_UI_Controls",
   "Win32_UI_Shell",
+  "Win32_UI_Shell_Common",
   "Win32_UI_WindowsAndMessaging",
 ] }
 webview2_com_038 = { package = "webview2-com", version = "0.38", optional = true }
@@ -126,6 +127,7 @@ windows_062 = { package = "windows", version = "0.62", optional = true, features
   "Win32_System_Ole",
   "Win32_UI_Controls",
   "Win32_UI_Shell",
+  "Win32_UI_Shell_Common",
   "Win32_UI_WindowsAndMessaging",
 ] }
 webview2_com_039 = { package = "webview2-com", version = "0.39", optional = true }

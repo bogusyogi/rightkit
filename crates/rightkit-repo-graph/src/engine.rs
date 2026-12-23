@@ -1114,6 +1114,11 @@ fn clear_abandoned_staged_label(db_path: &Path) -> Result<(), BlueprintError> {
     let lease = db_path.with_file_name(CONSTRUCTION_LEASE_FILE);
     match rightkit_fs::Lease::try_acquire(&lease, &construction_lease_options()) {
         Ok(rightkit_fs::Acquire::Acquired(_held)) => clear_staged_label(db_path),
+        Ok(rightkit_fs::Acquire::Held(holder))
+            if holder.label == crate::graph_dir::PRUNE_LEASE_LABEL =>
+        {
+            clear_staged_label(db_path)
+        }
         Ok(rightkit_fs::Acquire::Held(holder)) => Err(construction_in_progress(&holder)),
         Err(error) => Err(lease_failed(error)),
     }
@@ -1210,7 +1215,7 @@ impl Drop for BatchedBuildBudget {
 /// What the completed batches wrote is kept privately in `refresh-progress/` (see
 /// `refresh_progress`), so the next attempt over the same generation applies that prefix again
 /// instead of extracting it. The run holds the construction lease throughout and records one line
-/// in `refresh-attempts.jsonl`.
+/// in `refresh-attempts.jsonl`. A batched first build keeps and resumes its progress the same way.
 /// Deleted files go first so referrers of a deleted file are reset before later batches read them.
 /// A batch whose own rows and referrers still exceed the budget fails with the typed error.
 fn incremental_batches(
@@ -1244,10 +1249,10 @@ fn incremental_batches(
                 changed,
                 repair,
             },
-            Some(RefreshRun {
+            RefreshRun {
                 trace: &trace,
                 attempt: &attempt,
-            }),
+            },
         )
     });
     attempt.finish(outcome)
@@ -1259,8 +1264,7 @@ struct RefreshRun<'a> {
     attempt: &'a crate::refresh_progress::Attempt,
 }
 
-/// The batches of one large delta, with `run` set for a refresh (leased, resumable, recorded) and
-/// unset for a batched build, which holds its own lease and starts from nothing.
+/// The batches of one large delta of a leased, resumable and recorded run.
 struct RefreshDelta {
     files: Vec<graph::FileRecord>,
     changed: Vec<String>,
@@ -1273,7 +1277,7 @@ fn run_batches(
     root: &Path,
     db_path: &Path,
     delta: RefreshDelta,
-    run: Option<RefreshRun<'_>>,
+    run: RefreshRun<'_>,
 ) -> Result<Value, BlueprintError> {
     let RefreshDelta {
         files,
@@ -1281,16 +1285,12 @@ fn run_batches(
         repair,
     } = delta;
     let batch_bytes = refresh_budget_bytes();
-    let fingerprint = run.as_ref().map(|run| {
-        run.attempt.reach("scan");
-        (
-            crate::git_source_observation::git_source_observation(&root.to_string_lossy()),
-            refresh_plan_digest(request, &files, &changed, &repair),
-        )
-    });
-    if let Some(run) = &run {
-        run.attempt.reach("plan");
-    }
+    run.attempt.reach("scan");
+    let fingerprint = (
+        crate::git_source_observation::git_source_observation(&root.to_string_lossy()),
+        refresh_plan_digest(request, &files, &changed, &repair),
+    );
+    run.attempt.reach("plan");
     let after: HashSet<&str> = files.iter().map(|file| file.path.as_str()).collect();
     // The change set arrives in no fixed order (the re-derived paths come from a hash set), and a
     // saved batch is only reusable when the next attempt cuts the same batches, so the order is
@@ -1329,16 +1329,12 @@ fn run_batches(
     }
     let total = batches.len();
     let staged_paths: Vec<String> = batches.iter().flatten().cloned().collect();
-    if let Some(run) = &run {
-        run.attempt.planned(total, staged_paths.len());
-    }
+    run.attempt.planned(total, staged_paths.len());
     if total == 0 {
         return Ok(Value::Null);
     }
     let log = PhaseLog::new(request);
-    if let Some(run) = &run {
-        run.attempt.reach("stage");
-    }
+    run.attempt.reach("stage");
     {
         let connection = open_store(db_path)?;
         crate::store_delta::write_staged_refresh(&connection, &staged_paths)
@@ -1355,7 +1351,7 @@ fn run_batches(
             batch_rows: &batch_rows,
             repair: &repair,
             log: &log,
-            run: run.as_ref(),
+            run: &run,
             fingerprint,
         },
     );
@@ -1367,9 +1363,7 @@ fn run_batches(
             return Err(error);
         }
     };
-    if let Some(run) = &run {
-        run.attempt.reach("repair");
-    }
+    run.attempt.reach("repair");
     let mut response = finish_incremental(request, context, root, db_path, &log, published)?;
     if let Some(object) = response.as_object_mut() {
         object.insert("batches".into(), json!(total));
@@ -1452,9 +1446,9 @@ fn open_resume(
     root: &Path,
     stage: &Stage,
     attempt: &crate::refresh_progress::Attempt,
-    fingerprint: Option<RefreshFingerprint>,
+    fingerprint: RefreshFingerprint,
 ) -> Option<Resume> {
-    let (observation, plan_digest) = fingerprint?;
+    let (observation, plan_digest) = fingerprint;
     let stored = match stage.view().envelope() {
         Ok(stored) => stored,
         Err(error) => {
@@ -1462,16 +1456,22 @@ fn open_resume(
             return None;
         }
     };
+    let (generation_id, sealed_at_unix_ms) = if is_build_seed(stored.observation.as_ref()) {
+        (BATCHED_BUILD_SEED_DIGEST.to_owned(), None)
+    } else {
+        let sealed_at = stored
+            .observation
+            .as_ref()
+            .and_then(|sealed| sealed.get("sealedAtUnixMs"))
+            .and_then(Value::as_u64);
+        (stored.generation_id, sealed_at)
+    };
     let header = crate::refresh_progress::Header {
         format_version: crate::refresh_progress::FORMAT_VERSION,
         base_generation: crate::refresh_progress::BaseGeneration {
-            generation_id: stored.generation_id,
+            generation_id,
             source_hash: stored.source_hash,
-            sealed_at_unix_ms: stored
-                .observation
-                .as_ref()
-                .and_then(|sealed| sealed.get("sealedAtUnixMs"))
-                .and_then(Value::as_u64),
+            sealed_at_unix_ms,
         },
         source_observation: observation.as_ref().map_or(Value::Null, |observed| {
             json!({"head": observed.head, "dirty": observed.dirty, "statusDigest": observed.status_digest})
@@ -1548,8 +1548,8 @@ struct StagePlan<'a, 'l, 'r> {
     batch_rows: &'a [u64],
     repair: &'a HashSet<String>,
     log: &'a PhaseLog<'l>,
-    run: Option<&'a RefreshRun<'r>>,
-    fingerprint: Option<RefreshFingerprint>,
+    run: &'a RefreshRun<'r>,
+    fingerprint: RefreshFingerprint,
 }
 
 fn stage_batches(
@@ -1570,7 +1570,7 @@ fn stage_batches(
     } = plan;
     let total = batches.len();
     let stage = Stage::begin(db_path)?;
-    let mut resume = run.and_then(|run| open_resume(root, &stage, run.attempt, fingerprint));
+    let mut resume = open_resume(root, &stage, run.attempt, fingerprint);
     stage.capture.set(resume.is_some());
     let hashes: HashMap<&str, &str> = if resume.is_some() {
         files
@@ -1586,10 +1586,8 @@ fn stage_batches(
     };
     for (index, batch) in batches.into_iter().enumerate() {
         context.check()?;
-        if let Some(run) = run {
-            run.attempt.reach("batch");
-            run.trace.heartbeat()?;
-        }
+        run.attempt.reach("batch");
+        run.trace.heartbeat()?;
         let identity: Option<Vec<crate::refresh_progress::PathHash>> = resume.as_ref().map(|_| {
             batch
                 .iter()
@@ -1639,15 +1637,13 @@ fn stage_batches(
                 }
             }
         }
-        if let Some(run) = run {
-            run.attempt.batch_done(
-                batch_files,
-                batch_rows.get(index).copied().unwrap_or(0),
-                reused,
-            );
-            if let Some(resume) = &resume {
-                run.attempt.set_saved(resume.progress.saved());
-            }
+        run.attempt.batch_done(
+            batch_files,
+            batch_rows.get(index).copied().unwrap_or(0),
+            reused,
+        );
+        if let Some(resume) = &resume {
+            run.attempt.set_saved(resume.progress.saved());
         }
         log.mark(
             if reused { "batch_reused" } else { "batch" },
@@ -1655,18 +1651,14 @@ fn stage_batches(
         );
     }
     context.check()?;
-    if let Some(run) = run {
-        run.attempt.reach("publish");
-    }
+    run.attempt.reach("publish");
     stage.publish()?;
-    if let Some(run) = run {
-        run.attempt.mark_published();
-        if resume.take().is_some() {
-            match crate::refresh_progress::clear(root) {
-                Ok(()) => run.attempt.set_saved(0),
-                Err(message) => {
-                    stderr_line!("blueprint refresh progress: not deleted after publish: {message}")
-                }
+    run.attempt.mark_published();
+    if resume.take().is_some() {
+        match crate::refresh_progress::clear(root) {
+            Ok(()) => run.attempt.set_saved(0),
+            Err(message) => {
+                stderr_line!("blueprint refresh progress: not deleted after publish: {message}")
             }
         }
     }
@@ -2790,6 +2782,7 @@ fn incremental_partial(
             let stored_names = view.symbol_names(path)?;
             let diff = crate::surface_hash::diff(
                 view.surface_hash(path)?.as_deref(),
+                view.surface_symbols(path)?.as_ref(),
                 &stored_names,
                 &snapshot,
             );
@@ -3222,6 +3215,9 @@ fn incremental_partial(
         delta.surface_hash = surface_snapshots
             .get(target)
             .map(|snapshot| snapshot.hash.clone());
+        delta.surface_symbols = surface_snapshots
+            .get(target)
+            .and_then(|snapshot| snapshot.stored_symbols());
         delta.refs = refs;
         deltas.push(delta);
     }
@@ -3485,11 +3481,11 @@ pub(crate) enum VerifiedConstructionReason {
     GraphMissing,
     UnrecoverableCorruption,
     /// The store was written by a newer schema than this build supports. It is
-    /// set aside (never deleted) and rebuilt fresh (#482).
+    /// set aside and rebuilt fresh (#482).
     NewerSchema,
     /// The persisted graph was built by an older graph schema or a different
     /// provider than this build supports. The graph is a rebuildable index, so
-    /// it is set aside (never deleted) and rebuilt fresh (#482).
+    /// it is set aside and rebuilt fresh (#482).
     IncompatibleGeneration,
 }
 
@@ -3785,8 +3781,15 @@ fn batched_full_build(
     let graph::ScanReport {
         files, scope_skips, ..
     } = scan;
-    let state = match apply_seeded_build(request, context, root, db_path, files, &carried_snapshots)
-    {
+    let state = match apply_seeded_build(
+        request,
+        context,
+        root,
+        db_path,
+        files,
+        &carried_snapshots,
+        trace,
+    ) {
         Ok(state) => state,
         Err(error) => {
             if let Some(quarantined) = quarantined_to.as_deref() {
@@ -3845,6 +3848,7 @@ fn apply_seeded_build(
     db_path: &Path,
     files: Vec<graph::FileRecord>,
     carried_snapshots: &[store::NamedSnapshotRow],
+    trace: &ConstructionTrace,
 ) -> Result<&'static str, BlueprintError> {
     let seed = GraphGeneration {
         schema_version: graph::GRAPH_SCHEMA_VERSION,
@@ -3882,7 +3886,8 @@ fn apply_seeded_build(
     let changed: Vec<String> = files.iter().map(|file| file.path.clone()).collect();
     let _refresh = crate::memory::refresh_guard();
     let _budget = BatchedBuildBudget::set();
-    let response = run_batches(
+    let attempt = crate::refresh_progress::Attempt::begin(root, request);
+    let outcome = run_batches(
         request,
         context,
         root,
@@ -3892,8 +3897,12 @@ fn apply_seeded_build(
             changed,
             repair: HashSet::new(),
         },
-        None,
-    )?;
+        RefreshRun {
+            trace,
+            attempt: &attempt,
+        },
+    );
+    let response = attempt.finish(outcome)?;
     Ok(
         if response.get("state").and_then(Value::as_str) == Some("fresh") {
             "fresh"
@@ -4313,6 +4322,10 @@ fn finish_build(
             error: None,
         },
     )?;
+    if let Some(graph) = db_path.parent() {
+        crate::graph_dir::record_volume(root, graph);
+        crate::graph_dir::remove_replaced_stores(graph, &mut Default::default());
+    }
     context.check()?;
     // Generated human docs (`docs/` + README pointer) mutate the user's working
     // tree, so they are opt-in (`generateDocs: true`); a default build only
@@ -4394,7 +4407,7 @@ fn finish_build(
     )
 }
 
-/// Fill `files.surface_hash` (02.1) and the raw reference rows (`refs`, 02.6) for every code file
+/// Fill `files.surface_hash` and `files.surface_symbols` (02.1) and the raw reference rows (`refs`, 02.6) for every code file
 /// of a complete build, inside the transaction that publishes the graph. Each file is read once
 /// and only when its bytes still match the digest the graph was built from, so a file edited since
 /// the scan keeps a NULL hash (a changed surface) and no rows. Memory holds one file's nodes at a
@@ -4482,8 +4495,8 @@ fn write_surface_and_refs(
             .unwrap_or_default();
         let snapshot = crate::surface_hash::compute(path, &nodes, Some(text.as_ref()));
         connection.execute(
-            "UPDATE files SET surface_hash = ?1 WHERE path = ?2",
-            rightkit_db::rusqlite::params![snapshot.hash, path],
+            "UPDATE files SET surface_hash = ?1, surface_symbols = ?2 WHERE path = ?3",
+            rightkit_db::rusqlite::params![snapshot.hash, snapshot.stored_symbols(), path],
         )?;
         crate::ref_rows::apply_ref_update(
             connection,
@@ -4499,8 +4512,10 @@ fn write_surface_and_refs(
 
 /// Sets an unusable store aside as `<db>.corrupt-<unix-ms>` (unreadable store) or
 /// `<db>.replaced-<unix-ms>` (newer or incompatible schema, which is never labelled corrupt,
-/// MDP-011/MDP-047) (main file and sidecars; nothing is deleted) and returns where it went. The caller's request
-/// id and the verified reason are recorded in `full-constructions.jsonl`.
+/// MDP-011/MDP-047) (main file and sidecars; nothing is deleted here) and returns where it went. A
+/// `.replaced-*` store is deleted once a later build has published (`finish_build`) unless it cannot
+/// be read or holds a named snapshot the new store lacks. The caller's request id and the verified
+/// reason are recorded in `full-constructions.jsonl`.
 fn quarantine_unusable_store(
     db_path: &Path,
     reason: VerifiedConstructionReason,
@@ -4580,7 +4595,12 @@ fn live_construction_holder(
     db_path: &Path,
 ) -> Result<Option<rightkit_fs::LeaseInfo>, BlueprintError> {
     rightkit_fs::Lease::peek(&db_path.with_file_name(CONSTRUCTION_LEASE_FILE))
-        .map(|record| record.filter(|holder| !holder.staleness().is_stale()))
+        .map(|record| {
+            record.filter(|holder| {
+                holder.label != crate::graph_dir::PRUNE_LEASE_LABEL
+                    && !holder.staleness().is_stale()
+            })
+        })
         .map_err(lease_failed)
 }
 

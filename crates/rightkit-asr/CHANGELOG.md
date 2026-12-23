@@ -3,7 +3,9 @@
 All notable changes to `rightkit-asr`. Versions follow Cargo semver; while the
 version is `0.x`, a minor bump may carry breaking changes.
 
-## Unreleased
+## 0.6.0
+
+- Encoder audio context: `DecodeQuality::audio_ctx` (`0` keeps the full 30 s context).
 
 - BREAKING, NOT BUILT OR RUN: remove the `sortformer` and `multitalker` features and their modules (`sortformer`, `multitalker`, `model_multitalker`; `Sortformer`, `MultitalkerASR`, `MultitalkerConfig`, `LatencyMode`, `SpeakerTranscript`, `WordTimestamp`). Adrian, 4 Dec 2026: the 492 MB Sortformer model is too big to ship unless under 100 MB, and the port was added without his approval. No crate in this repo enabled either feature.
 

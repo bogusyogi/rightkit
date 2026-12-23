@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.7.14
+
+- Added `Platform::activate_window`: brings an app forward with one named window of it on top (bogusyogi/pulse#355).
+- Added `window_at` to `WinPlatform` and `MacPlatform`: the window that would receive a click at a screen point, tool and untitled windows included (bogusyogi/pulse#355).
+- Windows `win::chat_send::send_message` (#2463): type one message into a desktop chat app's composer and press Send through `Automation::act` at the semantic tier, without raising the app. It refuses on an ambiguous composer or an existing draft, and reports a send it cannot confirm as unknown.
+- A Windows snapshot node whose `ValuePattern` value cannot be read now carries the `value_unreadable` capability, so it is not taken for empty.
+- Added `png::crop_packed`: cuts a part out of a PNG, scales it down to a longest edge and writes it compressed, so a region picture is small enough to send to a phone (bogusyogi/pulse#355).
+
 ## 0.7.13
 
 - `log_window_queries_to`: a host-given sink for window query logs. Moved from HeardRight. (bogusyogi/heardright#349)

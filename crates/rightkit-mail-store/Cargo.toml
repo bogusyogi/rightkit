@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-mail-store"
-version = "0.3.3"
+version = "0.4.0"
 edition = "2021"
 rust-version = "1.98.0"
 description = "Mail store over SQLCipher: encrypted open with key candidates and lifetime lock, versioned schema and migration gate with backup, accounts, labels, threads, search adapter, outbox and pending queues, sync apply and the local semantic index."
@@ -26,7 +26,7 @@ rightkit-db = { version = "0.5.13", default-features = false, features = ["bundl
 rightkit-search = { version = "0.4.1", default-features = false, path = "../rightkit-search" }
 rightkit-mail = { version = "0.1.3", path = "../rightkit-mail" }
 mail-parser = "1.0.6"
-rightkit-google-apis = { version = "0.2.0", path = "../rightkit-google-apis" }
+rightkit-google-apis = { version = "0.3.0", path = "../rightkit-google-apis" }
 rightkit-cache = { version = "0.2.3", path = "../rightkit-cache" }
 rightkit-crypto = { version = "0.1.4", path = "../rightkit-crypto" }
 rightkit-embed = { version = "0.7.0", path = "../rightkit-embed" }

@@ -511,7 +511,35 @@ impl Client {
         deadline: Option<Instant>,
         on_event: &mut dyn FnMut(&Value),
     ) -> Result<Value, ServiceError> {
-        let mut frame = self.call_frame_until(method, params, false, deadline, on_event)?;
+        let mut frame = self.call_frame_until(method, params, false, None, deadline, on_event)?;
+        Ok(frame["result"].take())
+    }
+
+    /// Call `method` with `secret` as its payload, for [`crate::Handler::call_secret`]. The bytes
+    /// follow the request line only once the host asks for them, and neither side holds them in a
+    /// JSON value. A host that refuses the call, or predates this, is never sent them.
+    pub fn call_secret(&self, method: &str, secret: &[u8]) -> Result<Value, ServiceError> {
+        let deadline = match self.deadline_ms.load(Ordering::SeqCst) {
+            0 => None,
+            ms => Some(Instant::now() + Duration::from_millis(ms)),
+        };
+        self.call_secret_until(method, secret, deadline)
+    }
+
+    fn call_secret_until(
+        &self,
+        method: &str,
+        secret: &[u8],
+        deadline: Option<Instant>,
+    ) -> Result<Value, ServiceError> {
+        let mut frame = self.call_frame_until(
+            method,
+            Value::Null,
+            false,
+            Some(secret),
+            deadline,
+            &mut |_| {},
+        )?;
         Ok(frame["result"].take())
     }
 
@@ -522,6 +550,7 @@ impl Client {
         method: &str,
         params: Value,
         chunked_ok: bool,
+        mut secret_bytes: Option<&[u8]>,
         deadline: Option<Instant>,
         on_event: &mut dyn FnMut(&Value),
     ) -> Result<Value, ServiceError> {
@@ -550,6 +579,9 @@ impl Client {
             if chunked_ok {
                 frame["chunked_ok"] = Value::Bool(true);
             }
+            if let Some(bytes) = secret_bytes {
+                frame["secret_bytes"] = Value::from(bytes.len());
+            }
             write_json_line(
                 &mut io.writer,
                 &with_secret(frame, self.secret.as_ref()),
@@ -567,7 +599,12 @@ impl Client {
                 let Io { reader, buf, .. } = &mut *io;
                 match read_json_line::<_, Value>(reader, buf, LIMIT) {
                     Ok(Some(v)) if v["id"].as_u64() == Some(id) => {
-                        if v["type"] == "event" {
+                        if v["type"] == "ready" {
+                            if let Some(bytes) = secret_bytes.take() {
+                                io.writer.write_all(bytes).map_err(|_| closed())?;
+                                io.writer.flush().map_err(|_| closed())?;
+                            }
+                        } else if v["type"] == "event" {
                             on_event(&v["event"]);
                         } else if v["type"] == "response" {
                             return if v["ok"] == true {
@@ -616,7 +653,7 @@ impl Client {
             0 => None,
             ms => Some(Instant::now() + Duration::from_millis(ms)),
         };
-        self.call_frame_until(method, params, chunked_ok, deadline, on_event)
+        self.call_frame_until(method, params, chunked_ok, None, deadline, on_event)
     }
 
     /// Like [`Client::call_events`] for a request or a result that may be larger than one frame
@@ -663,7 +700,7 @@ impl Client {
                     if limit.is_some_and(|d| Instant::now() >= d) {
                         return Err(timed_out("pool request", Some(Duration::ZERO)));
                     }
-                    self.call_frame_until(method, params, chunked, limit, sink)
+                    self.call_frame_until(method, params, chunked, None, limit, sink)
                 }
                 None => self.call_step(method, params, chunked, sink),
             };
@@ -1049,6 +1086,31 @@ impl ClientPool {
             std::thread::sleep(wait);
             pause = (pause * 2).min(Duration::from_millis(5));
         }
+    }
+
+    /// [`Client::call_secret`] on a pooled connection: one attempt, never resent.
+    pub fn call_secret(
+        &self,
+        method: &str,
+        secret: &[u8],
+        request_deadline: Option<Duration>,
+    ) -> Result<Value, ServiceError> {
+        let deadline = request_deadline.and_then(|d| Instant::now().checked_add(d));
+        let Some(mut slot) = self.pick(deadline) else {
+            return Err(timed_out("pool slot wait", request_deadline));
+        };
+        let client = match slot.take().filter(|client| !client.is_closed()) {
+            Some(client) => client,
+            None => (self.connect)(request_deadline).map_err(ConnectError::into_service_error)?,
+        };
+        let result = client.call_secret_until(method, secret, deadline);
+        if !matches!(&result, Err(e) if e.code == ERROR_CONNECTION_CLOSED
+            || e.code == ERROR_TIMEOUT
+            || e.code == ERROR_HOST_HANDOFF)
+        {
+            *slot = Some(client);
+        }
+        result
     }
 
     /// Call `method` on a pooled connection under the default [`RetryPolicy`] (not

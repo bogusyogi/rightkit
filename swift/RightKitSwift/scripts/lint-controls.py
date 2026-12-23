@@ -40,6 +40,8 @@ ALLOWLIST_VIEWS = {
     "HStack", "VStack", "Spacer", "Divider", "Color",
     # The brief requires these: HubSection.makeView returns AnyView, HubScene returns a WindowGroup.
     "AnyView", "WindowGroup",
+    # SwiftRight block 37 (swiftui.slider) is delivered with caveats; they are listed in its proven-controls.json entry.
+    "Slider",
 }
 ALLOWLIST_MODIFIERS = {
     # The brief's ALLOWED list, spelled as modifiers.
@@ -55,7 +57,7 @@ ALLOWLIST_MODIFIERS = {
     "layoutPriority", "lineLimit",
     # SwiftRight block 38 (on-hover) is delivered with caveats (independently reviewed 2026-10-16, CI run
     # 38916701641 at N=20): real-cursor enter, move and leave, adjacent views and list rows. Its
-    # `proven-controls.json` entry still reads not-delivered, so the allowlist carries it, not the manifest.
+    # `proven-controls.json` entry now reads delivered-with-caveats (block 38), and it stays in the allowlist.
     "onHover", "onTapGesture",
 }
 
@@ -72,7 +74,6 @@ FORBIDDEN_TYPES = {
     "Form": "Form is not covered; use HubCard and HubRow",
     "Section": "Section is not covered; use HubSettingsGroup and plain Text headings",
     "Picker": "Picker is not covered; use HubChoiceList",
-    "Slider": "Slider is not covered",
     "Grid": "Grid is not covered",
     "GridRow": "Grid is not covered",
     "LinearGradient": "gradients are not covered",

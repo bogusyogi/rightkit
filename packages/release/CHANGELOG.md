@@ -1,4 +1,10 @@
 # Changelog
+## 0.6.120-rc.35
+
+- `install-channels --approve <sha256 of install-channels.json>` uploads the generated `install.sh`, `install.ps1` and `install-channels.json` to the public bucket under `<app>/install/` (Prana issue #493). Not run.
+- The gate runs a repository's declared checks: a root `package.json` with a `repo-checks` script gets one `repo-checks` step (Prana issue #646). Not run.
+- `install-channels` accepts `linux.installer`: for an archive of several programs the generated `install.sh` checks the pinned sha256 and then hands the archive to the installer script inside it (Prana issue #493). Not run.
+
 ## 0.6.120-rc.34
 
 - Fixed: the fake-data and judge-file rules (EN1-EN7) no longer read the skill documents Prana ships to its users (`membrane/skill-library`, documents and data only). Nine documents about testing were refused as Prana's own test data and acceptance files. Code in that folder, and every other path, is judged as before.

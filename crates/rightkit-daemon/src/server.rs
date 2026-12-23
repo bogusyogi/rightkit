@@ -14,10 +14,14 @@ use rightkit_sidecar::wire::{Frame, ServiceHello, WireError};
 use rightkit_sidecar::{read_json_line, write_json_line, FrameError};
 use serde_json::{json, Value};
 use std::collections::HashMap;
-use std::io::{BufReader, Write};
+use std::io::{BufReader, Read, Write};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant, SystemTime};
+use zeroize::Zeroizing;
+
+/// The most secret bytes one `Client::call_secret` request may carry.
+pub(crate) const MAX_SECRET_BYTES: usize = 64 * 1024;
 
 /// The longest service name `host` accepts, in bytes.
 pub const MAX_SERVICE_NAME_LEN: usize = 48;
@@ -1456,6 +1460,32 @@ fn serve_conn(s: Arc<Shared>, conn: Conn, mut pre: PreHandshake) {
             send(&ok_frame(rid, json!({"pong": true, "rank": s.cfg.rank})));
             continue;
         }
+        let secret = match req["secret_bytes"].as_u64() {
+            None => None,
+            Some(len) => {
+                let Some(len) = usize::try_from(len)
+                    .ok()
+                    .filter(|len| *len <= MAX_SECRET_BYTES)
+                else {
+                    respond_err(ServiceError::new(
+                        crate::error::ERROR_REQUEST_TOO_LARGE,
+                        "the secret is too large",
+                    ));
+                    continue;
+                };
+                // The client sends nothing until asked, so no byte of the secret may already sit
+                // in the line buffer, which is never wiped.
+                if !reader.buffer().is_empty() {
+                    break;
+                }
+                send(&json!({"type": "ready", "id": rid}));
+                let mut bytes = Zeroizing::new(vec![0u8; len]);
+                if reader.get_mut().read_exact(&mut bytes).is_err() {
+                    break;
+                }
+                Some(bytes)
+            }
+        };
         let params =
             assembled.unwrap_or_else(|| req.get("params").cloned().unwrap_or_else(|| json!({})));
         let cx = new_context(
@@ -1494,8 +1524,9 @@ fn serve_conn(s: Arc<Shared>, conn: Conn, mut pre: PreHandshake) {
                     std::thread::park_timeout(Duration::from_millis(40));
                 }
             });
-            let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                s.handler.call(&cx, &method, &params, &emit)
+            let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| match secret {
+                Some(secret) => s.handler.call_secret(&cx, &method, secret),
+                None => s.handler.call(&cx, &method, &params, &emit),
             }))
             .unwrap_or_else(|_| Err(ServiceError::new("panic", "handler panicked")));
             done.store(true, Ordering::SeqCst);

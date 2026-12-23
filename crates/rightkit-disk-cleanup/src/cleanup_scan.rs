@@ -14,6 +14,7 @@ use std::collections::HashSet;
 use std::ffi::OsString;
 use std::fs;
 use std::hash::{Hash, Hasher};
+use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -106,6 +107,10 @@ pub struct CleanupRule {
     /// many browser profiles hold a folder with the same name.
     #[serde(default)]
     pub label_parent: bool,
+    #[serde(default)]
+    pub needs_admin: bool,
+    #[serde(default)]
+    pub needs_newer_app: bool,
 }
 
 fn current_platform() -> &'static str {
@@ -306,6 +311,8 @@ pub struct Finding {
     /// Unix seconds the item was last written, or 0 when unknown.
     #[serde(default)]
     pub last_used: u64,
+    #[serde(default)]
+    pub needs_admin: bool,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
@@ -753,6 +760,46 @@ fn held_open(_path: &Path) -> Option<String> {
     None
 }
 
+/// Visits `root` and everything inside it without following symlinks; an entry or folder that
+/// cannot be read is visited as its error. Only folders wait to be read, so memory does not grow
+/// with the number of files.
+fn walk_tree(
+    root: &Path,
+    mut visit: impl FnMut(std::io::Result<&fs::Metadata>, &Path) -> ControlFlow<()>,
+) -> ControlFlow<()> {
+    let mut folders: Vec<PathBuf> = Vec::new();
+    let mut next = Some(Ok(root.to_path_buf()));
+    let mut listing: Option<fs::ReadDir> = None;
+    loop {
+        match next.take() {
+            Some(Ok(path)) => match path.symlink_metadata() {
+                Ok(md) => {
+                    visit(Ok(&md), &path)?;
+                    if md.is_dir() {
+                        folders.push(path);
+                    }
+                }
+                Err(error) => visit(Err(error), &path)?,
+            },
+            Some(Err(error)) => visit(Err(error), root)?,
+            None => {
+                listing = None;
+                let Some(folder) = folders.pop() else {
+                    return ControlFlow::Continue(());
+                };
+                match fs::read_dir(&folder) {
+                    Ok(entries) => listing = Some(entries),
+                    Err(error) => visit(Err(error), &folder)?,
+                }
+            }
+        }
+        next = listing
+            .as_mut()
+            .and_then(Iterator::next)
+            .map(|entry| entry.map(|entry| entry.path()));
+    }
+}
+
 /// Newest modified time (Unix seconds) of `path` and everything inside it,
 /// without following links. A folder's own time moves only when a direct child
 /// changes, so a deep write is invisible to it. `None` when the walk could not
@@ -760,31 +807,26 @@ fn held_open(_path: &Path) -> Option<String> {
 /// With `stop_after`, returns as soon as anything newer than it is seen.
 pub fn newest_modified(path: &Path, cap: usize, stop_after: Option<u64>) -> Option<u64> {
     let mut newest = 0u64;
-    let mut stack = vec![path.to_path_buf()];
     let mut seen = 0usize;
-    while let Some(current) = stack.pop() {
+    let mut unknown = false;
+    let _ = walk_tree(path, |md, _| {
         seen += 1;
-        if seen > cap {
-            return None;
-        }
-        let md = current.symlink_metadata().ok()?;
         let modified = md
-            .modified()
-            .ok()?
-            .duration_since(UNIX_EPOCH)
-            .ok()?
-            .as_secs();
-        newest = newest.max(modified);
+            .ok()
+            .filter(|_| seen <= cap)
+            .and_then(|md| md.modified().ok())
+            .and_then(|at| at.duration_since(UNIX_EPOCH).ok());
+        let Some(modified) = modified else {
+            unknown = true;
+            return ControlFlow::Break(());
+        };
+        newest = newest.max(modified.as_secs());
         if stop_after.is_some_and(|limit| newest > limit) {
-            return Some(newest);
+            return ControlFlow::Break(());
         }
-        if md.is_dir() && !md.file_type().is_symlink() {
-            for entry in fs::read_dir(&current).ok()? {
-                stack.push(entry.ok()?.path());
-            }
-        }
-    }
-    Some(newest)
+        ControlFlow::Continue(())
+    });
+    (!unknown).then_some(newest)
 }
 
 /// Whole days since anything in the item was written. A file is its own modified
@@ -799,9 +841,26 @@ fn deep_age_days(path: &Path, md: &fs::Metadata, at_least: u64) -> Option<u64> {
     Some(now.saturating_sub(newest) / 86_400)
 }
 
+fn newer_app_beside(path: &Path, md: &fs::Metadata) -> bool {
+    let name = display_name(path);
+    let Some((stem, _)) = name.split_once(".app.") else {
+        return false;
+    };
+    let Ok(current) = path
+        .with_file_name(format!("{stem}.app"))
+        .symlink_metadata()
+    else {
+        return false;
+    };
+    current.is_dir()
+        && matches!((current.modified(), md.modified()), (Ok(new), Ok(old)) if new > old)
+}
 /// Beyond the process check: a `name` rule's item must also be quiet, because
 /// no matching process is not proof that nothing owns it.
 fn proven_idle(rule: &CleanupRule, path: &Path, md: &fs::Metadata) -> Result<(), String> {
+    if rule.needs_newer_app && !newer_app_beside(path, md) {
+        return Err("No newer copy of this app is installed".into());
+    }
     if rule.liveness != LivenessCheck::Name {
         return Ok(());
     }
@@ -819,25 +878,18 @@ fn proven_idle(rule: &CleanupRule, path: &Path, md: &fs::Metadata) -> Result<(),
 fn measure(path: &Path) -> (u64, bool) {
     let mut total = 0u64;
     let mut seen = 0usize;
-    let mut stack = vec![path.to_path_buf()];
-    while let Some(current) = stack.pop() {
-        let Ok(md) = current.symlink_metadata() else {
-            continue;
+    let walked = walk_tree(path, |md, _| {
+        let Ok(md) = md else {
+            return ControlFlow::Continue(());
         };
-        total = total.saturating_add(allocated(&md));
+        total = total.saturating_add(allocated(md));
         seen += 1;
         if seen >= MAX_ENTRIES_PER_ITEM {
-            return (total, true);
+            return ControlFlow::Break(());
         }
-        if md.is_dir()
-            && let Ok(entries) = fs::read_dir(&current)
-        {
-            for entry in entries.flatten() {
-                stack.push(entry.path());
-            }
-        }
-    }
-    (total, false)
+        ControlFlow::Continue(())
+    });
+    (total, walked.is_break())
 }
 
 /// Apparent (allocated) bytes under `path` and, when the file system can say,
@@ -851,36 +903,30 @@ fn measure_clone_aware(path: &Path, budget: &mut usize) -> (u64, Option<u64>, bo
     let mut linked = false;
     let mut unique = Some(0u64);
     let mut seen = 0usize;
-    let mut stack = vec![path.to_path_buf()];
-    while let Some(current) = stack.pop() {
-        let Ok(md) = current.symlink_metadata() else {
-            continue;
+    let _ = walk_tree(path, |md, current| {
+        let Ok(md) = md else {
+            return ControlFlow::Continue(());
         };
-        apparent = apparent.saturating_add(allocated(&md));
+        apparent = apparent.saturating_add(allocated(md));
         seen += 1;
         if seen >= MAX_ENTRIES_PER_ITEM {
             unique = None;
-            break;
+            return ControlFlow::Break(());
         }
         if md.is_file() {
-            linked |= link_count(&md) > 1;
+            linked |= link_count(md) > 1;
             if *budget == 0 {
                 unique = None;
             } else {
                 *budget -= 1;
-                match (unique, crate::platform::private_size(&current)) {
+                match (unique, crate::platform::private_size(current)) {
                     (Some(total), Some(bytes)) => unique = Some(total.saturating_add(bytes)),
                     _ => unique = None,
                 }
             }
-        } else if md.is_dir()
-            && let Ok(entries) = fs::read_dir(&current)
-        {
-            for entry in entries.flatten() {
-                stack.push(entry.path());
-            }
         }
-    }
+        ControlFlow::Continue(())
+    });
     (apparent, unique, linked)
 }
 
@@ -907,7 +953,10 @@ fn in_use(rule: &CleanupRule, name: &str, running: &[String]) -> Result<Option<S
             // Windows age rules name no owner and the held-open probe cannot say
             // which program will use a file next: old is not proof of idle, so
             // an ownerless Windows age item is reported and never offered.
-            if owners.is_empty() && rule.platforms.iter().any(|p| p == "windows") {
+            if owners.is_empty()
+                && rule.platforms.iter().any(|p| p == "windows")
+                && !crate::managed_sources::host_proves_idle(rule)
+            {
                 return Err("Can't tell which app owns this".into());
             }
         }
@@ -1081,6 +1130,7 @@ pub fn scan(home: &Path, running: &[String]) -> Result<Report, String> {
                         .ok()
                         .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
                         .map_or(0, |d| d.as_secs()),
+                    needs_admin: rule.needs_admin,
                 });
             }
         }

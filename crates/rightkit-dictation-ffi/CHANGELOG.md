@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.3
+
+- `rightkit-asr` requirement raised to 0.6.0.
+
 ## 0.2.2
 
 - `polish_with_brand` and `strip_kws_onset_cut_residue`: Rust entry points for hosts that export their own C symbols. (bogusyogi/heardright#349)

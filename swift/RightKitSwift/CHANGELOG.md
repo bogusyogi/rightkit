@@ -1,5 +1,15 @@
 # RightKitSwift changelog
 
+## 0.13.0 - 2026-12-22
+
+- RightKitSystem: `RightKitProcesses.retireOlderInstances(bundleIdentifier:)` quits every copy of an app launched before this one and answers their pids (#414).
+- RightKitHub: `HubPlatformServices.chooseApp(prompt:)` answers the picked app's id and name (`HubChosenApp`), with the macOS open panel, an `unsupported` default and a `RecordingPlatformServices` answer (#414).
+- RightKitOverlay: `RightKitOverlayPanelConfiguration.excludesFromCapture` and a settable `RightKitOverlayPanel.excludesFromCapture` keep a panel out of screen captures (#413).
+- RightKitAudio: `RightKitOneShotSoundPlayer.play(fileAt:)` plays one sound file and answers whether it started; hold the player while it plays (#413).
+- RightKitLLM: `BYOKPolishKeyStore` takes an optional `consentKeyPrefix` and gains `hasCloudConsent(for:)`, `grantCloudConsent(for:)` and `revokeCloudConsent(for:)`. `deleteKey(for:)` also withdraws the provider's permission, so a key added later asks again before any text is sent. Additive; a host without a prefix is unchanged. Written, not compiled.
+`AttachedEngine.eventsPollMethod` is optional (nil by default): without it `subscribe(_:)` holds one `events.subscribe` call open, resumes from the last cursor and yields `resync` on a new subscription or a gap. Written, not compiled.
+Additive. `RightKitSend` gains `PeerIdentity` (a keychain certificate and key), `PeerBrowser.startNearby` (peers with their endpoints), `PeerSender` (files and text over LocalSend v2) and `PeerReceiver`; `PeerAdvertiser` also publishes `alias`, `v`, `type` and `px`. Written, not compiled.
+
 ## 0.12.0 - 2026-12-22
 
 Additive: logic moved from HeardRight's iPhone, Watch and Mac apps (bogusyogi/heardright#349).

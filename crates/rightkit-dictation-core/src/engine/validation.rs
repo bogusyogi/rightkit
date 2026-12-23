@@ -176,6 +176,12 @@ pub fn validate_frame(frame: &EngineFrame) -> Result<(), EngineContractError> {
                 matches!(payload, EnginePayload::RecordingLevel { .. })
             })?;
         }
+        EngineSchemaName::VadStatus => {
+            reject_error(frame)?;
+            require_payload(frame, |payload| {
+                matches!(payload, EnginePayload::VadStatus { .. })
+            })?;
+        }
         EngineSchemaName::TranscribingStarted => {
             reject_error(frame)?;
             require_session(frame)?;

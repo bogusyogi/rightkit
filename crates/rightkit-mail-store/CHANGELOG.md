@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.0
+
+- Dependency requirements raised to the versions published with this release.
+
 ## 0.3.3
 
 - Fix: previews no longer show codes such as `&#39;`. Gmail's preview text is decoded when a list, an open message or the search index reads it, so mail already stored is fixed too. (bogusyogi/mailright#70)

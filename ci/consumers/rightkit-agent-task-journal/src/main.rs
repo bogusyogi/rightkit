@@ -1,6 +1,6 @@
 //! Registry consumer for rightkit-agent-task-journal 0.1.2: builds against the published API only.
 use rightkit_agent_task_journal::{
-    Lane, DEFAULT_LINK_PRUNE_MARGIN_MS, JOURNAL_SCHEMA_VERSION, MAX_ATTEMPTS, TOPICS,
+    DEFAULT_LINK_PRUNE_MARGIN_MS, JOURNAL_SCHEMA_VERSION, Lane, MAX_ATTEMPTS, TOPICS,
     UNAVAILABLE_CODE,
 };
 
@@ -19,7 +19,7 @@ fn main() {
     );
     check(MAX_ATTEMPTS == 3, "a task gets a bounded number of runs");
     check(
-        TOPICS.len() == 10 && TOPICS.iter().all(|t| t.starts_with("task.")),
+        TOPICS.len() == 11 && TOPICS.iter().all(|t| t.starts_with("task.")),
         "every lifecycle topic is a task topic",
     );
     check(

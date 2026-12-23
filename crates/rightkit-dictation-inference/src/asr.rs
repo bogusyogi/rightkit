@@ -8,6 +8,8 @@ mod models;
 mod runtime;
 mod windowing;
 
+#[cfg(not(target_os = "macos"))]
+pub use models::onnx_model_dir;
 pub use models::{apply_probe_context_bias, apply_utterance_bias, models_base};
 pub use runtime::{
     append_scheduled_static15_text, backend_supports_scheduled_static15, route_ep_mismatch,

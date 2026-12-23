@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.10.4
+
+- A stdio frame that is not valid UTF-8 is answered with `-32700` and serving goes on; under `StdioInputMode::FailFast` it still ends serving with `InvalidData`. Not compiled here.
+
 ## 0.10.3
 
 - Requires `rightkit-llm` 0.8.0 (dependency requirement raised for the breaking `codex_originator` return; no API change here).

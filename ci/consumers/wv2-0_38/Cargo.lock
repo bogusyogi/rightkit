@@ -3018,7 +3018,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-daemon"
-version = "0.9.8"
+version = "0.9.9"
 dependencies = [
  "core-foundation",
  "getrandom 0.4.3",
@@ -3032,6 +3032,7 @@ dependencies = [
  "subtle",
  "windows 0.62.2",
  "windows-sys 0.61.2",
+ "zeroize",
 ]
 
 [[package]]
@@ -3124,7 +3125,7 @@ version = "0.1.0"
 
 [[package]]
 name = "rightkit-tauri-shell"
-version = "0.8.20"
+version = "0.8.21"
 dependencies = [
  "block2",
  "libc",

@@ -12,6 +12,6 @@
 pub mod pairing_channel;
 
 pub use pairing_channel::{
-    ChannelError, Decision, HostHooks, JoinPrompt, MeshJoinResult, PairControl, StreamHost,
-    join_over, join_over_token, open_stream_host, open_stream_host_join,
+    ChannelError, Decision, HostHooks, JoinPrompt, MeshJoinResult, PairControl, PairStream,
+    StreamHost, join_over, join_over_token, open_stream_host, open_stream_host_join,
 };

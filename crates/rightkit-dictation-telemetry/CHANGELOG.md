@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.7
+
+- Content already written to the diagnostics log is stripped once.
+
 ## 0.2.6
 
 - New module `diagnostics` (moved from HeardRight, heardright#349): `Diagnostics` collects, exports, reveals, sends and reads the dictation logs and crash reports as one redacted archive; `TelemetrySink` writes the renderer's records through the telemetry writer. The app gives its name, settings, allow list and wording in `DiagnosticsSpec`. Additive.

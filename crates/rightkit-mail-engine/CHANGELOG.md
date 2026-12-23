@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.2
+
+- Dependency requirements raised to the versions published with this release.
+
 ## 0.1.1
 - Fix: `accounts.sync_all` stores a new account's 50 newest inbox messages and returns; the background loop runs the full sync. It used to wait for several hundred messages.
 - Fix: the archive download starts after an account's first full sync, and starts again after a later full sync to fetch the bodies that sync leaves out.

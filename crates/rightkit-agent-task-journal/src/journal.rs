@@ -83,8 +83,8 @@ use serde_json::{json, Value};
 use crate::host::{JournalHost, KindFacts, Lane, LogLevel};
 use crate::link::{self, LinkEntry, LinkOutcome, LinkRecord, LinkSubmit};
 use crate::schema::{
-    self, ext_i64, meta_get, meta_set, now_ms, parse_status, pulse_name, store_name,
-    JOURNAL_SCHEMA_VERSION, META_ADMISSION, META_PUBLISHED,
+    self, ext_i64, insert_event, meta_get, meta_set, now_ms, parse_status, pulse_name, store_name,
+    AutomationStop, JOURNAL_SCHEMA_VERSION, META_ADMISSION, META_PUBLISHED,
 };
 
 mod shared;
@@ -135,12 +135,19 @@ pub const TOPICS: &[&str] = &[
     "task.failed",
     "task.cancelled",
     "task.uncertain",
+    "task.tool",
 ];
 
 /// Most runs a task gets, counting the first. A read-only task that keeps ending `uncertain`
 /// (the engine dies while it runs) stops being retried after this many and stays `uncertain`
 /// for a person to cancel, so a task that crashes the engine cannot loop across restarts.
 pub const MAX_ATTEMPTS: i64 = 3;
+
+/// The note of a `waiting-user` task whose run ended to wait for the owner: it holds no worker,
+/// survives a restart, and `unpark` hands it back to one.
+const PARKED: &str = "parked: waiting for the owner";
+/// The note of a parked task whose answer arrived; its lane runs it again as the same task.
+const ANSWERED: &str = "parked: the owner answered";
 
 /// How long a finished task (and its lifecycle events) stays in the journal.
 const FINISHED_RETENTION: std::time::Duration = std::time::Duration::from_secs(30 * 24 * 3600);
@@ -248,6 +255,24 @@ impl RunCtl<'_> {
     /// the engine stopping), and the executor must stop.
     pub fn beat(&self) -> bool {
         self.journal.ctl_beat(self.id, self.generation)
+    }
+
+    /// Records one tool call of this run as a `task.tool` event; `detail` holds codes and counts
+    /// only. Moves no status. `false`: nothing was recorded (the task is no longer this run's,
+    /// the engine is stopping, or the store refused the write).
+    pub fn tool_event(&self, detail: &Value) -> bool {
+        self.journal
+            .ctl_tool_event(self.id, self.generation, detail)
+    }
+
+    /// Ends this run's claim on a `waiting-user` task and leaves it waiting: what the executor
+    /// returns afterwards is ignored, and `Journal::unpark` runs the same task again. `false` as
+    /// for `wait_for_user`.
+    pub fn park(&self) -> bool {
+        self.state() == RunState::Waiting
+            && self
+                .journal
+                .ctl_move(self.id, self.generation, TaskStatus::WaitingUser, PARKED)
     }
 
     /// `waiting-user` back to `running`. `false` as for `wait_for_user`.
@@ -426,6 +451,47 @@ impl Journal {
             self.publish_pending();
         }
         moved
+    }
+
+    fn ctl_tool_event(&self, id: &str, generation: i64, detail: &Value) -> bool {
+        let recorded = {
+            let _gate = lock(&self.gate);
+            if self.closing.load(Ordering::SeqCst)
+                || !matches!(self.store.generation(id), Ok(held) if held == generation)
+            {
+                false
+            } else {
+                match self.load(id).and_then(|rec| {
+                    let status = Self::status_of(&rec)?;
+                    Ok((rec, status))
+                }) {
+                    Ok((
+                        rec,
+                        status @ (TaskStatus::Running
+                        | TaskStatus::WaitingUser
+                        | TaskStatus::WaitingDevice),
+                    )) => self
+                        .store
+                        .write(|conn| {
+                            insert_event(
+                                conn,
+                                id,
+                                "task.tool",
+                                store_name(status),
+                                ext_i64(&rec, "owner_epoch"),
+                                rec.job.attempts,
+                                detail,
+                            )
+                        })
+                        .is_ok(),
+                    _ => false,
+                }
+            }
+        };
+        if recorded {
+            self.publish_pending();
+        }
+        recorded
     }
 
     fn ctl_move(&self, id: &str, generation: i64, to: TaskStatus, note: &str) -> bool {
@@ -677,6 +743,12 @@ impl Journal {
                 "admission is closed (drain); the task was not accepted",
             ));
         }
+        if self.lane_of(&kind) != Lane::General && self.automation_stop()?.stopped {
+            return Err(JobError::new(
+                "automation_stopped",
+                "agent work is stopped until the owner resumes it; the task was not accepted",
+            ));
+        }
         if deadline.is_some_and(|d| d <= now_ms()) {
             return Err(JobError::new(
                 "deadline_passed",
@@ -825,6 +897,29 @@ impl Journal {
     fn admission_open(&self) -> JobResult<bool> {
         self.store
             .read(|conn| Ok(meta_get(conn, META_ADMISSION)?.as_deref() != Some("closed")))
+    }
+
+    pub fn automation_stop(&self) -> JobResult<AutomationStop> {
+        self.store.read(schema::automation_stop)
+    }
+
+    /// Stops or resumes all automation. The record is written before this returns, survives a
+    /// restart, and while stopped no lane but `General` accepts or claims a task.
+    pub fn set_automation_stopped(&self, stopped: bool) -> JobResult<AutomationStop> {
+        let gate = lock(&self.gate);
+        let next = self
+            .store
+            .write(|conn| schema::write_automation_stop(conn, stopped))?;
+        drop(gate);
+        self.log(
+            LogLevel::Info,
+            "task.automation_stop",
+            json!({ "stopped": next.stopped, "generation": next.generation }),
+        );
+        if !stopped {
+            self.wake();
+        }
+        Ok(next)
     }
 
     /// `task.admission`: opens or closes admission (the drain switch a cutover uses before it
@@ -1031,6 +1126,25 @@ impl Journal {
         self.status(id)
     }
 
+    /// Hands a parked task back to its lane, which runs it again under a new generation. `false`:
+    /// the task is not parked (still in its run, cancelled, or finished).
+    pub fn unpark(&self, id: &str) -> JobResult<bool> {
+        let moved = {
+            let _gate = lock(&self.gate);
+            let rec = self.load(id)?;
+            Self::status_of(&rec)? == TaskStatus::WaitingUser
+                && note_of(&rec) == Some(PARKED)
+                && self
+                    .store
+                    .transition(id, &tr(TaskStatus::WaitingUser, Some(ANSWERED)))
+                    .map(|_| true)?
+        };
+        if moved {
+            self.wake();
+        }
+        Ok(moved)
+    }
+
     // ---- restart ---------------------------------------------------------------------------
 
     fn recover(&self) -> JobResult<()> {
@@ -1047,7 +1161,9 @@ impl Journal {
                     }
                     // An audited kind that was waiting for the owner lost its run the same way: its
                     // executor and its approval record (engine memory) are gone.
-                    TaskStatus::WaitingUser if self.is_audited(&rec.job.kind) => {
+                    TaskStatus::WaitingUser
+                        if self.is_audited(&rec.job.kind) && !is_parked(&rec) =>
+                    {
                         self.lose_run(
                             &id,
                             &rec.job.kind,
@@ -1243,6 +1359,14 @@ fn event_row(
         "attempt": r.get::<_, i64>(5)?,
         "detail": detail.and_then(|d| serde_json::from_str::<Value>(&d).ok()).unwrap_or(Value::Null),
     }))
+}
+
+fn note_of(rec: &JobRecord) -> Option<&str> {
+    rec.ext.get("note").and_then(Value::as_str)
+}
+
+fn is_parked(rec: &JobRecord) -> bool {
+    matches!(note_of(rec), Some(PARKED | ANSWERED))
 }
 
 /// Whether a stored task is the same request as `request` (kind, params and envelope, with the

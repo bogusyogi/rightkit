@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-daemon"
-version = "0.9.8"
+version = "0.9.9"
 edition = "2021"
 rust-version = "1.98.0"
 description = "One discovery/auth convention for Right Suite local services: service.json, ranking and takeover, current-user-only Unix socket / named pipe, per-app request allowlist."
@@ -20,6 +20,7 @@ rightkit-child-process = { version = "0.5.7", path = "../rightkit-child-process"
 rightkit-roots = { version = "0.3.0", path = "../rightkit-roots" }
 # Private per-run child service (`private`): constant-time secret check and the secret itself.
 subtle = "2.6"
+zeroize = "1.9"
 getrandom = "0.4"
 # LAN service discovery (`lan-discovery`): multicast DNS announce and browse.
 mdns-sd = { version = "0.13", optional = true }

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.13
+
+- Engine protocol: `EngineSchemaName::VadStatus` and `EnginePayload::VadStatus` with `VadState`.
+
 ## 0.3.12
 
 - Requires `rightkit-speech-client` =0.5.3 (was =0.5.2), the release that adds `HostRole::Neutral` (finding F07, bogusyogi/rightkit#2099). No source change in this crate; an exhaustive `match` over `HostRole` in a host needs the new arm.

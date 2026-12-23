@@ -1,4 +1,13 @@
 # Changelog
+## 0.2.7
+- A scan holds 16 bytes per file and per folder to recognise ones already counted, not a digest with an empty path (lean scans) or the folder's identity strings. Results are unchanged. Not compiled.
+- The cleanup scan walks (size, clone-aware size, newest write) keep only the folders still to read, not every file path, so a wide tree no longer costs memory per file. Results of complete walks are unchanged; a walk stopped by its entry cap may visit a different part of the tree. Not compiled.
+- Pack 3: rules for agent model caches, agent temp folders, stale `.graph` indexes and old app backups; `CleanupRule` gains `needs_newer_app`. A RustRight target whose source folder is gone is offered after the grace period, and on Windows a RustRight target can now be moved: its build state, not its age, says it is idle (Prana issue #324). Not compiled.
+- `cleanup_scan::CleanupRule` and `cleanup_scan::Finding` gain `needs_admin` (additive, false when absent): a rule declares that moving its items needs administrator rights, and each finding carries it (Pulse issue #325). No rule in the bundled pack sets it. Not compiled.
+
+## 0.2.7
+
+- Windows scans take a plain local file's size, allocated size, times and file id from the directory record that lists it, instead of opening each file. Directories, reparse points and files whose content is not local are inspected as before, as is a volume without `FileIdExtdDirectoryInfo`. NTFS can leave the record of a hard-linked file behind a change made through another of its names, so totals are to be compared on a real volume.
 
 ## 0.2.6
 

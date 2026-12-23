@@ -80,6 +80,8 @@ pub mod overlay_host;
 pub mod patch_keys;
 #[cfg(feature = "pdf-host")]
 pub mod pdf_host;
+#[cfg(all(windows, feature = "dialog"))]
+mod pick_shortcut;
 pub mod platform_init;
 #[cfg(feature = "viewer")]
 pub mod preview;

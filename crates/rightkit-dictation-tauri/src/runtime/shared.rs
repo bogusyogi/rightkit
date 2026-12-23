@@ -1016,6 +1016,11 @@ pub fn prewarm_handshake_lock_free() -> Option<Result<(), String>> {
     engine_sidecar().map(|sidecar| sidecar.warm_handshake())
 }
 
+/// Whether the registered sidecar is alive and handshaken (`None` before `APP` init).
+pub fn sidecar_running_lock_free() -> Option<bool> {
+    engine_sidecar().map(|sidecar| sidecar.supervisor.is_running())
+}
+
 /// Generation of the current Error for the pill's expiry timer (`None` before `APP` init).
 pub fn terminal_error_generation_lock_free() -> Option<u64> {
     engine_sidecar().map(|sidecar| sidecar.state.error_generation())

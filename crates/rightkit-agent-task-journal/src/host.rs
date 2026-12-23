@@ -132,6 +132,13 @@ pub trait JournalHost: Send + Sync {
         None
     }
 
+    /// Whether a queued task waits behind every task of its lane that does not: background work
+    /// yields to what a person is waiting for. `created_at` is the job's UTC creation time, so a
+    /// host can stop yielding once a task has waited long enough.
+    fn yields(&self, _kind: &str, _created_at: &str) -> bool {
+        false
+    }
+
     /// A running task of a kind that `beats` whose last heartbeat is older than this is ended by the reaper.
     fn stall_after_ms(&self) -> i64 {
         150_000
