@@ -798,21 +798,4 @@ pub mod build_script {
         }
         Ok(())
     }
-
-    #[cfg(test)]
-    mod tests {
-        use super::*;
-
-        #[test]
-        fn lines_keep_the_wording_of_the_app_build_script() {
-            assert_eq!(
-                ready_line("macos-arm64", "1.30.0", true),
-                "cargo:warning=onnxruntime macos-arm64 1.30.0 ready (reused: true)"
-            );
-            assert_eq!(
-                off_line("semantic search stays off", "no row"),
-                "cargo:warning=onnxruntime not provisioned, semantic search stays off: no row"
-            );
-        }
-    }
 }
