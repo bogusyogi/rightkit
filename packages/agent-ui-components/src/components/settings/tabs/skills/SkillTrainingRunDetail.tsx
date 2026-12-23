@@ -1,3 +1,4 @@
+import { trainingRunFacts } from "@rightkit/agent-ui-settings/components/settings/tabs/skills/skillViews";
 import { Select } from "@rightkit/react-shell/react";
 import Icon from "@rightkit/agent-ui-core/components/Icon";
 import type { BenchmarkGateKind, SkillOptimizationRun } from "@rightkit/agent-ui-core/lib/types";
@@ -32,9 +33,7 @@ export default function SkillTrainingRunDetail({
       </div>
     );
   }
-  const latestCandidate = selectedRun.candidates.at(-1) ?? null;
-  const latestProposal = selectedRun.pendingCandidateProposals.at(-1) ?? null;
-  const acceptedCount = selectedRun.candidates.filter((c) => c.accepted).length;
+  const { latestCandidate, latestProposal, acceptedCount } = trainingRunFacts(selectedRun);
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-line">
       <div className="border-b border-line bg-panel px-4 py-3">

@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.4.0
+- Additive. `WEB_CLIENT_CORE_JS`: the headless half of a browser client (sign-in token, requests, session event stream, replay, rewind and listing rules). The host page renders and supplies the storage key.
 - Adapt observations are sent with the field names the intake accepts; it refused every analyze request before (bogusyogi/coderight#121).
 - Resumable attachment uploads (bogusyogi/coderight#850): `POST /attachment-uploads`, `PUT /attachment-uploads/{id}?offset=`, `GET` and `DELETE` on the id, and `POST .../commit`, which checks the SHA-256. `POST /sessions/{id}/messages` takes committed uploads as `uploadIds`. Images only, under 20 MiB, at most 32 held (a new one then replaces the oldest committed); an upload untouched for a day is deleted when the next one starts. Not compiled.
 - New routes for the file tree: `POST /workspace/entries` (create a file or folder), `/workspace/entries/rename`, `/workspace/trash` and `/workspace/trash/restore`. Deleted items go to the `trash` folder of the workspace's state directory, one folder per item, and restore moves them back. Nothing is overwritten (409), links, `.git`, secret files and paths outside the workspace are refused, and a restore batch comes back whole or not at all (bogusyogi/coderight#661).

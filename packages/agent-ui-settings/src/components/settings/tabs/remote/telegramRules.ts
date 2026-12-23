@@ -24,3 +24,17 @@ export function appendTelegramUserId(allowedUsersText: string, userId: number): 
   if (!values.includes(next)) values.push(next);
   return values.join(", ");
 }
+
+/** Choosing to clear the saved token also drops a token typed but not yet saved. */
+export function setClearTelegramToken<
+  Draft extends { remote: { telegramToken: string; clearTelegramToken: boolean } },
+>(draft: Draft, clear: boolean): Draft {
+  return {
+    ...draft,
+    remote: {
+      ...draft.remote,
+      clearTelegramToken: clear,
+      telegramToken: clear ? "" : draft.remote.telegramToken,
+    },
+  };
+}

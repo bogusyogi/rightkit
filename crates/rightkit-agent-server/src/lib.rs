@@ -437,3 +437,7 @@ mod tests {
         assert_eq!(words(&["--caller"]), None);
     }
 }
+
+/// The headless half of a browser client: serve it before the page's own script, which calls
+/// `createAgentWebClient({ tokenKey, token, placeholderTitles })`.
+pub const WEB_CLIENT_CORE_JS: &str = include_str!("web/client_core.js");

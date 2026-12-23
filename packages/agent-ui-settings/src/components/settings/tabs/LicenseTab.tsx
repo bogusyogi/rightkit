@@ -1,10 +1,7 @@
-import { useReducer, useState } from "react";
-import { deriveUpdateOverlay, createUpdateConsent } from "@rightkit/app-update";
-import { UpdateConsentCard, updateOverlayText } from "@rightkit/app-update/react";
+import { licenseBridgeOptions, useLicenseUpdates } from "../../../hooks/useLicenseUpdates.js";
+import { UpdateConsentCard } from "@rightkit/app-update/react";
 import { licenseSection } from "@rightkit/settings-ui/standard";
-import { useUpdateStatus } from "@rightkit/agent-ui-hooks/hooks/useUpdateStatus";
-import { isLicensed, licenseClient, type LicenseView } from "@rightkit/agent-ui-core/state/license";
-import { notifyProBridgeAfterActivation, suppressProBridgeConsumption } from "@rightkit/agent-ui-core/state/proBridge";
+import type { LicenseView } from "@rightkit/agent-ui-core/state/license";
 import type { UpdateState } from "@rightkit/agent-ui-core/state/updates";
 import AppleSyncPanel from "./AppleSyncPanel.js";
 import LinkComputerPanel from "./LinkComputerPanel.js";
@@ -17,15 +14,7 @@ import LinkComputerPanel from "./LinkComputerPanel.js";
  * app through the owner's change event (`useLicenseState` restarts the daemon for it).
  */
 export const licenseTabSection: ReturnType<typeof licenseSection> = licenseSection({
-  client: licenseClient,
-  // Suppress bridge consumption BEFORE the seat is freed, so a launch cannot instantly
-  // re-activate this device from the shared bridge.
-  beforeDeactivate: () => suppressProBridgeConsumption(true),
-  // An explicit activation clears bridge suppression and, if the user opted in, publishes this
-  // device's activation for their other Apple devices. Best effort: never affects the licence.
-  onChange: (view) => {
-    if (isLicensed(view)) void notifyProBridgeAfterActivation().catch(() => undefined);
-  },
+  ...licenseBridgeOptions(),
   labels: {
     sectionLabel: "License",
     statusLabel: "License",
@@ -57,26 +46,9 @@ export default function LicenseTab({
   onCheckForUpdate: () => void;
   onInstallUpdate: () => void | Promise<void>;
 }) {
-  const active = isLicensed(license);
-  const updateModel = deriveUpdateOverlay(useUpdateStatus());
-  const updateLabel = updateOverlayText(updateModel).title || "Idle";
-  // Install needs its own approval through the published consent controller; the card shows only while pending or failed.
-  const [consent] = useState(() => createUpdateConsent());
-  const [, rerender] = useReducer((n: number) => n + 1, 0);
-  const requestInstall = () => {
-    consent.request("install");
-    rerender();
-  };
-  const allowInstall = async () => {
-    await consent.allowOnce(() => onInstallUpdate());
-    rerender();
-  };
-  const denyInstall = () => {
-    consent.deny();
-    rerender();
-  };
-  const features = license?.features ?? [];
-  const busy = actionPending !== null;
+  const { active, updateTitle, consentState, requestInstall, allowInstall, denyInstall, features, busy, canInstall } =
+    useLicenseUpdates({ license, actionPending, updateState, onInstallUpdate });
+  const updateLabel = updateTitle || "Idle";
   return (
     <div className="flex flex-col gap-4 p-6 max-w-5xl">
       <LinkComputerPanel active={active} />
@@ -105,9 +77,7 @@ export default function LicenseTab({
             <button
               type="button"
               className="inline-flex items-center h-8 px-3 rounded-lg border-0 bg-accent text-on-accent font-semibold text-[13px] cursor-pointer disabled:border disabled:border-line disabled:bg-panel-2 disabled:text-text-3 hover:opacity-90"
-              disabled={
-                busy || (updateState !== "patch-available" && updateState !== "update-available")
-              }
+              disabled={!canInstall}
               onClick={requestInstall}
             >
               {actionPending === "install" ? "Installing" : "Install"}
@@ -116,7 +86,7 @@ export default function LicenseTab({
         </div>
         {error ? <div className="mt-3 text-[12px] text-danger">{error}</div> : null}
         <UpdateConsentCard
-          state={consent.state()}
+          state={consentState}
           version={latestVersion || undefined}
           onAllow={() => void allowInstall()}
           onDeny={denyInstall}

@@ -1,3 +1,4 @@
+import { proposalFacts } from "@rightkit/agent-ui-settings/components/settings/tabs/skills/skillViews";
 import Icon from "@rightkit/agent-ui-core/components/Icon";
 import type {
   SkillBenchmarkVerdict,
@@ -21,17 +22,12 @@ export function SkillGovernancePanel({
   onQuarantineProposal,
   onMarkBenchmark,
 }: SkillGovernancePanelProps) {
-  const proposalVerdicts = selectedProposal
-    ? verdicts.filter((v) => v.proposalId === selectedProposal.id)
-    : [];
-  const latestVerdict = proposalVerdicts.at(-1) ?? null;
-  const proposalVersions = selectedProposal
-    ? versions.filter((v) => v.proposalId === selectedProposal.id)
-    : [];
-  const pendingProposal = selectedProposal
-    ? pendingId === `proposal:quarantine:${selectedProposal.id}` ||
-      pendingId === `proposal:benchmark:${selectedProposal.id}`
-    : false;
+  const { proposalVerdicts, latestVerdict, proposalVersions, pendingProposal } = proposalFacts(
+    selectedProposal,
+    verdicts,
+    versions,
+    pendingId,
+  );
   return (
     <div className="grid min-h-[520px] grid-cols-[minmax(280px,0.85fr)_minmax(0,1.15fr)] gap-4">
       <SkillGovernanceList

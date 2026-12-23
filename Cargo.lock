@@ -13840,6 +13840,7 @@ dependencies = [
  "rightkit-overlay",
  "rightkit-pdf",
  "rightkit-presence",
+ "rightkit-sidecar",
  "rightkit-signal",
  "rustls",
  "serde",

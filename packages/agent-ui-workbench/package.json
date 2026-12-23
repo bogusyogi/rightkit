@@ -288,6 +288,54 @@
       "types": "./dist/components/workbench/useApprovalCardFocus.d.ts",
       "import": "./dist/components/workbench/useApprovalCardFocus.js"
     },
+    "./components/workbench/useCopyState": {
+      "types": "./dist/components/workbench/useCopyState.d.ts",
+      "import": "./dist/components/workbench/useCopyState.js"
+    },
+    "./components/workbench/useToolApproval": {
+      "types": "./dist/components/workbench/useToolApproval.d.ts",
+      "import": "./dist/components/workbench/useToolApproval.js"
+    },
+    "./components/workbench/useQuestionCardKeys": {
+      "types": "./dist/components/workbench/useQuestionCardKeys.d.ts",
+      "import": "./dist/components/workbench/useQuestionCardKeys.js"
+    },
+    "./components/runtime/specs/derivations": {
+      "types": "./dist/components/runtime/specs/derivations.d.ts",
+      "import": "./dist/components/runtime/specs/derivations.js"
+    },
+    "./components/runtime/useBenchmarkForm": {
+      "types": "./dist/components/runtime/useBenchmarkForm.d.ts",
+      "import": "./dist/components/runtime/useBenchmarkForm.js"
+    },
+    "./components/runtime/finetuningFraction": {
+      "types": "./dist/components/runtime/finetuningFraction.d.ts",
+      "import": "./dist/components/runtime/finetuningFraction.js"
+    },
+    "./components/runtime/harnessRadar": {
+      "types": "./dist/components/runtime/harnessRadar.d.ts",
+      "import": "./dist/components/runtime/harnessRadar.js"
+    },
+    "./components/runtime/observationCounts": {
+      "types": "./dist/components/runtime/observationCounts.d.ts",
+      "import": "./dist/components/runtime/observationCounts.js"
+    },
+    "./components/runtime/useTeamActions": {
+      "types": "./dist/components/runtime/useTeamActions.d.ts",
+      "import": "./dist/components/runtime/useTeamActions.js"
+    },
+    "./components/runtime/useLabViewPicker": {
+      "types": "./dist/components/runtime/useLabViewPicker.d.ts",
+      "import": "./dist/components/runtime/useLabViewPicker.js"
+    },
+    "./components/workbench/references/useReferenceChip": {
+      "types": "./dist/components/workbench/references/useReferenceChip.d.ts",
+      "import": "./dist/components/workbench/references/useReferenceChip.js"
+    },
+    "./components/workbench/calendarDay": {
+      "types": "./dist/components/workbench/calendarDay.d.ts",
+      "import": "./dist/components/workbench/calendarDay.js"
+    },
     "./components/workbench/transcriptParsing": {
       "types": "./dist/components/workbench/transcriptParsing.d.ts",
       "import": "./dist/components/workbench/transcriptParsing.js"

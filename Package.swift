@@ -211,7 +211,7 @@ let package = Package(
         .target(name: "RightKitURLPolicy", path: "swift/RightKitSwift/Sources/RightKitURLPolicy"),
         .target(name: "CRightKitDarwinNotify", path: "swift/RightKitSwift/Sources/CRightKitDarwinNotify"),
         .target(name: "RightKitDaemonClient", dependencies: ["CRightKitDarwinNotify"], path: "swift/RightKitSwift/Sources/RightKitDaemonClient"),
-        .target(name: "RightKitAgentClient", path: "swift/RightKitSwift/Sources/RightKitAgentClient"),
+        .target(name: "RightKitAgentClient", dependencies: ["RightKitApprovals", "RightKitDaemonClient"], path: "swift/RightKitSwift/Sources/RightKitAgentClient"),
         .testTarget(name: "RightKitAgentClientTests", dependencies: ["RightKitAgentClient"], path: "swift/RightKitSwift/Tests/RightKitAgentClientTests"),
         .target(name: "RightKitManagedConfig", path: "swift/RightKitSwift/Sources/RightKitManagedConfig"),
         .target(name: "RightKitToolHosts", path: "swift/RightKitSwift/Sources/RightKitToolHosts"),

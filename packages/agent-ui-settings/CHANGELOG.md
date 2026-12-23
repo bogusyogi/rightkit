@@ -1,6 +1,11 @@
 # Changelog
 
 ## 0.1.2
+- New entry point `hooks/useDirectConnections`, used by the package providers pane too.
+- Changed: the shortcut override storage key and change event are neutral by default. A host passes its own with `configureShortcutOverrides`.
+- New entry point `hooks/useLicenseUpdates`, and `telegramRules.setClearTelegramToken`.
+- New entry point `components/settings/tabs/skills/skillViews`: skill, proposal and training run derivations.
+- New entry point `hooks/useReadinessSnapshot`, used by the package diagnostics pane too.
 - Added: `hooks/useAnalyticsConsent`, used by the package consent card too.
 - Added: `tabs/models/orderModels`, `tabs/plugins/pluginFacts` and `helpers.mcpApprovalTarget`.
 - Added: `hooks/useApiKeyAccounts`, `hooks/useAppleSync`, `hooks/useLinkComputer`, `hooks/useMemoryEditor`, `tabs/childProviderPolicy` and `tabs/remote/telegramRules`, used by the package panes too.

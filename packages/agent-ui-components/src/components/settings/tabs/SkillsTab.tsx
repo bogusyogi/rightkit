@@ -1,3 +1,4 @@
+import { selectSkillGovernance } from "@rightkit/agent-ui-settings/components/settings/tabs/skills/skillViews";
 import { useState } from "react";
 import type {
   SkillGovernanceResponse,
@@ -86,17 +87,8 @@ export default function SkillsTab({
   onTransitionSkill: (action: SkillLifecycleAction, operatorOverride?: boolean) => void;
 }) {
   const [view, setView] = useState<SkillsView>("installed");
-  const selected = skills.find((skill) => skill.slug === selectedSlug) ?? null;
-  const proposals = governance?.proposals ?? [];
-  const versions = governance?.versions ?? [];
-  const verdicts = governance?.benchmarkVerdicts ?? [];
-  const selectedProposal =
-    proposals.find((proposal) => proposal.id === selectedProposalId) ?? proposals[0] ?? null;
-  const installedSkill = selectedProposal
-    ? (skills.find((skill) => skill.slug === selectedProposal.slug) ?? null)
-    : null;
-  const installedContent =
-    selectedProposal && selected?.slug === selectedProposal.slug ? selectedContent : "";
+  const { selected, proposals, versions, verdicts, selectedProposal, installedSkill, installedContent } =
+    selectSkillGovernance({ skills, selectedSlug, selectedContent, governance, selectedProposalId });
 
   return (
     <section className="flex flex-col gap-5 p-6">
