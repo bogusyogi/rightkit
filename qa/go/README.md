@@ -30,6 +30,8 @@ Its value helpers (Rust-style renderings, JSON comparison, file digests and need
 
 `owner.UIDom` is the `ui_dom` step over an `*OwnerApp` or another `PageReader`; `Pick`, `NativeHits` and `NativeTarget` point other steps at the same elements.
 
+`installed` checks an installed app's engine from outside: its signature and delivery receipt, a staged copy, the engine's requests over its pipes, and a stop that proves nothing is left running.
+
 `legalgate` passes an app's first-run agreement in a `rightctl` session: it checks the boxes the caller names, agrees, sees the gate close, and can go on to the main view.
 
 `synthetic` makes the logins of import, speed and memory journeys at run time and writes them as a Chrome password export. Remove that file in a defer: it holds the made-up passwords in plain text.
