@@ -277,9 +277,12 @@ pub struct PickOptions {
 
 impl PickOptions {
     /// Drop a network starting folder that holds nothing opened: the dialog would contact its server.
+    /// Only an absolute path is a folder here: Windows also takes `file://server/share`.
     fn without_unopened_directory(mut self, broker: &crate::broker::PathBroker) -> Self {
         self.directory = self.directory.filter(|dir| {
-            broker.refuse_unopened_network(dir).is_ok() || broker.granted_at_or_above_by_text(dir)
+            std::path::Path::new(dir).is_absolute()
+                && (broker.refuse_unopened_network(dir).is_ok()
+                    || broker.granted_at_or_above_by_text(dir))
         });
         self
     }
@@ -1184,8 +1187,9 @@ mod tests {
         };
         assert_eq!(kept(r"\\server\share"), None);
         assert_eq!(kept("//server/share"), None);
-        assert_eq!(kept("/Users/ann").as_deref(), Some("/Users/ann"));
-        assert_eq!(kept(r"C:\Users\ann").as_deref(), Some(r"C:\Users\ann"));
+        assert_eq!(kept("file://server/share"), None);
+        let local = std::env::temp_dir().to_string_lossy().into_owned();
+        assert_eq!(kept(&local), Some(local));
     }
 
     #[test]
