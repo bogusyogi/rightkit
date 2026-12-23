@@ -324,6 +324,10 @@
       "types": "./dist/components/runtime/useTeamActions.d.ts",
       "import": "./dist/components/runtime/useTeamActions.js"
     },
+    "./components/runtime/useLabViewPicker": {
+      "types": "./dist/components/runtime/useLabViewPicker.d.ts",
+      "import": "./dist/components/runtime/useLabViewPicker.js"
+    },
     "./components/workbench/transcriptParsing": {
       "types": "./dist/components/workbench/transcriptParsing.d.ts",
       "import": "./dist/components/workbench/transcriptParsing.js"

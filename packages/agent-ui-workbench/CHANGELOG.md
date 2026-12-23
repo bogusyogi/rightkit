@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.1.2
+- Add `components/runtime/useLabViewPicker`: lab view visibility for a host tab picker.
 - Add `components/runtime/useTeamActions`: team run drafts and delete confirmation.
 - Add `components/runtime/observationCounts`: observations counted per span.
 - Add `components/runtime/harnessRadar`: capability, change and validation derivations.
