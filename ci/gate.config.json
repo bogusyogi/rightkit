@@ -74,7 +74,7 @@
         [],
         [
           "--features",
-          "remote-images,docs-backend"
+          "remote-images,docs-backend,tauri-host"
         ]
       ]
     },
@@ -862,6 +862,31 @@
       "file": "scripts/ci/source-gate.test.mjs",
       "issue": "bogusyogi/rightkit#1221",
       "reason": "Test of the exports-import-effects export: it reproduces the export with the same index checkout into a scratch fixture directory."
+    },
+    {
+      "file": "packages/release/snapshot.test.mjs",
+      "issue": "bogusyogi/rightkit#1221",
+      "reason": "Adds a worktree to a throwaway repository the test makes in its own temporary folder and removes, to prove that a snapshot sync leaves the checkout alone and that its change detector sees a new worktree. It builds, installs and tests nothing there and never points at a real checkout."
+    },
+    {
+      "file": "packages/release/release-source-identity.test.mjs",
+      "issue": "bogusyogi/rightkit#1221",
+      "reason": "Adds a worktree to a throwaway repository the test makes in its own temporary folder and removes, to prove that a release still refuses a linked worktree in split mode. It builds, installs and tests nothing there and never points at a real checkout."
+    },
+    {
+      "file": "packages/release/release-cli-contract.test.mjs",
+      "issue": "bogusyogi/rightkit#1221",
+      "reason": "Adds a worktree to a throwaway repository the test makes in its own temporary folder and removes, to prove that an upload refuses a linked worktree. It builds, installs and tests nothing there and never points at a real checkout."
+    },
+    {
+      "file": "packages/release/deps-cargo-lock.test.mjs",
+      "issue": "bogusyogi/rightkit#1221",
+      "reason": "Adds a worktree to a throwaway repository the test makes in its own temporary folder and removes, to prove that a lock update refuses a linked worktree. It builds, installs and tests nothing there and never points at a real checkout."
+    },
+    {
+      "file": "packages/release/build-invocation-contract.test.mjs",
+      "issue": "bogusyogi/rightkit#1221",
+      "reason": "Adds a worktree to a throwaway repository the test makes in its own temporary folder and removes, to prove that a release invocation refuses a linked worktree. It builds, installs and tests nothing there and never points at a real checkout."
     }
   ],
   "fixtures": [

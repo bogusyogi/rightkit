@@ -6,6 +6,7 @@ import type { ReactNode } from "react";
 import type { LegalStepConfig } from "@rightkit/onboarding";
 import type { SettingsSection } from "@rightkit/settings-ui";
 import { configureDocumentHost } from "@rightkit/document-core/host";
+import type { WorkspaceNotices } from "./notices.js";
 
 /** The first-run legal gate, shown in place of the workspace until the acceptance receipt in
  *  settings is current. The documents, acceptance version and material hash come from
@@ -30,6 +31,8 @@ export interface WorkspaceBackgroundUpdate {
 export interface DocumentWorkspaceConfig {
   /** Product name in user-facing copy. Sets the one name store of every document package. */
   appName: string;
+  /** The host's words for every sentence the workspace logic shows. */
+  notices: WorkspaceNotices;
   /** The host's native identifier (event, scheme, header, storage and QA-global prefix); see
    *  `DocumentHostConfig.id` in `@rightkit/document-core/host`. Default `"rk-document"`. */
   id?: string;
@@ -55,7 +58,10 @@ export interface DocumentWorkspaceConfig {
   backgroundUpdateCheck?: () => Promise<WorkspaceBackgroundUpdate | null>;
 }
 
-let current: DocumentWorkspaceConfig = { appName: "App", appVersion: "0.0.0" };
+// Until the host configures, there are no notices and `notices()` says so.
+type CurrentConfig = Omit<DocumentWorkspaceConfig, "notices"> & Partial<Pick<DocumentWorkspaceConfig, "notices">>;
+
+let current: CurrentConfig = { appName: "App", appVersion: "0.0.0" };
 
 /** Configure the workspace once at startup, before the first render. */
 export function configureDocumentWorkspace(config: DocumentWorkspaceConfig): void {
@@ -65,6 +71,6 @@ export function configureDocumentWorkspace(config: DocumentWorkspaceConfig): voi
 }
 
 /** The configuration the host passed (defaults until it does). */
-export function workspaceConfig(): Readonly<DocumentWorkspaceConfig> {
+export function workspaceConfig(): Readonly<CurrentConfig> {
   return current;
 }

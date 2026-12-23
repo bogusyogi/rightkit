@@ -10,6 +10,7 @@ import { errorMessage } from "@rightkit/document-core/state/errors";
 import { toast } from "@rightkit/platform-ui/headless";
 import { logError, logEvent } from "@rightkit/document-core/state/diagnostics";
 import { documentEvent } from "@rightkit/document-core/host";
+import { notices } from "../notices.js";
 
 /** Lazy PDF print path: the pdf.js rasterizer stays out of the shell's entry chunk and resolves the
  *  same module the on-screen PDF viewer already loaded (see documents/pdf/pdfPrinting.ts). */
@@ -29,7 +30,7 @@ export function useDocumentOutputActions(setError: (message: string | null) => v
   /** `mode` sizes an image on the page: "fit" (the default) or "actual" (its pixel size). */
   const onPrint = useCallback((doc: LoadedDocument | null, mode: "fit" | "actual" = "fit") => {
     if (doc?.format === "web") {
-      toast("Printing web tabs isn't supported yet", "info");
+      toast(notices().webPrintUnsupported, "info");
       return;
     }
     if (doc?.format === "pdf" && doc.assetUrl) {
@@ -37,11 +38,11 @@ export function useDocumentOutputActions(setError: (message: string | null) => v
         .then((printed) => {
           if (printed) return;
           logError("print:failed:pdf");
-          toast("Couldn't open print dialog", "error");
+          toast(notices().printDialogFailed, "error");
         })
         .catch(() => {
           logError("print:failed:pdf");
-          toast("Couldn't open print dialog", "error");
+          toast(notices().printDialogFailed, "error");
         });
       return;
     }
@@ -51,7 +52,7 @@ export function useDocumentOutputActions(setError: (message: string | null) => v
     void printCurrentWebview().then((printed) => {
       if (printed) return;
       logError("print:failed");
-      toast("Couldn't open print dialog", "error");
+      toast(notices().printDialogFailed, "error");
     });
   }, []);
 
@@ -59,17 +60,17 @@ export function useDocumentOutputActions(setError: (message: string | null) => v
   const onSaveAsPdf = useCallback((doc: LoadedDocument | null) => {
     if (!doc || doc.format === "pdf" || doc.format === "web") return;
     void (async () => {
-      const name = doc.displayName.replace(/\.[^.]+$/, "") || "Document";
+      const name = doc.displayName.replace(/\.[^.]+$/, "") || notices().pdfFallbackName;
       const path = await saveFileDialog(`${name}.pdf`, "pdf");
       if (!path) return;
       await printToPdfFile(() => {
         if (!window.dispatchEvent(new Event(documentEvent("print"), { cancelable: true }))) return;
         return finishPdfRequest();
       }, path);
-      toast("Saved as PDF", "success");
+      toast(notices().savedAsPdf, "success");
     })().catch((error: unknown) => {
       logError("save-as-pdf:failed");
-      toast(`Couldn't save as PDF. ${errorMessage(error)}`, "error");
+      toast(notices().saveAsPdfFailed(errorMessage(error)), "error");
     });
   }, []);
 

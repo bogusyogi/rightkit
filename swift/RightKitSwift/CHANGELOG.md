@@ -1,6 +1,8 @@
 # RightKitSwift changelog
 
 ## 0.13.1 - 2026-12-23
+- Fixed, not compiled: the root manifest builds RightKitAgentSessions in Swift 5 mode, as the package manifest does.
+- Fixed, not compiled: RightKitSettingsModel `SettingsLauncherConfig` keeps `shortcutHotkeys`; saving any launcher list used to delete the stored shortcut hotkeys. New `SettingsRules.shortcutDisplay` (the host passes the key names).
 - Moved from a host app (iOS), additive, written, not compiled: new product RightKitHealth (`HealthReader`, `HealthMeasure`, `HealthObservation`, `HealthReadError`); RightKitMeshClient `ReplyNotifier`, `ReplyNotificationKeys`, `PushRoute`, `ChatOpenRequest` and `ComputerFeed.follow` (the host passes its defaults key, notification ids and `userInfo` keys); RightKitNotifications `PushRegistrar`; RightKitDiagnostics `SizeCappedLog`.
 - Moved from a host app (macOS), additive, written, not compiled: RightKitAppsClient `AppsTextFormat` and `AppsAgoWording` (the host passes wording); RightKitMonitorClient `MonLineGeometry`; RightKitClipboardStore `ClipHistoryEngine.paste`, the write, mark used and restore rule.
 - Moved from a host app (iOS), additive, written, not compiled: RightKitUI `NavigationEdgeGesture`, `SandboxedHTMLView`, `ActivityShareSheet` and the attachment presenters; RightKitStore `ActivityFace`, `ChartScale` and `DeepLinkComponent`; RightKitManagedConfig `InfoPlistFlag`; RightKitLicense `ProResolutionNote`; RightKitAgentMobile provider checks of `DeviceDiagnosticsModel`. The host passes ids, paths and wording.

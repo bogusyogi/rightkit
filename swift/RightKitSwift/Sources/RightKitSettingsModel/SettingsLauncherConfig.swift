@@ -81,6 +81,19 @@ public struct SettingsLauncherConfig: Codable, Equatable, Sendable {
         }
     }
 
+    public struct ShortcutHotkey: Codable, Equatable, Sendable {
+        public var shortcut = ""
+        public var hotkey = ""
+
+        public init() {}
+
+        public init(from decoder: any Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            shortcut = (try? container.decodeIfPresent(String.self, forKey: .shortcut)) ?? ""
+            hotkey = (try? container.decodeIfPresent(String.self, forKey: .hotkey)) ?? ""
+        }
+    }
+
     public var pinnedApps: [String] = []
     public var fileFolders: [String] = []
     public var appHotkeys: [AppHotkey] = []
@@ -89,6 +102,7 @@ public struct SettingsLauncherConfig: Codable, Equatable, Sendable {
     public var commands: [Command] = []
     public var notesEnabled = true
     public var shortcutAliases: [Alias] = []
+    public var shortcutHotkeys: [ShortcutHotkey] = []
 
     public init() {}
 
@@ -102,6 +116,7 @@ public struct SettingsLauncherConfig: Codable, Equatable, Sendable {
         commands = (try? container.decodeIfPresent([Command].self, forKey: .commands)) ?? []
         notesEnabled = (try? container.decodeIfPresent(Bool.self, forKey: .notesEnabled)) ?? true
         shortcutAliases = (try? container.decodeIfPresent([Alias].self, forKey: .shortcutAliases)) ?? []
+        shortcutHotkeys = (try? container.decodeIfPresent([ShortcutHotkey].self, forKey: .shortcutHotkeys)) ?? []
     }
 
     public static func parse(_ raw: String) -> SettingsLauncherConfig {

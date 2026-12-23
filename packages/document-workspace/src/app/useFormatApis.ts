@@ -9,6 +9,7 @@ import type { MarkdownExportApi } from "@rightkit/markdown-editor/documents/mark
 import { captureDisplayedMarkdownImages } from "@rightkit/markdown-editor/documents/markdown/remoteImages";
 import { logError } from "@rightkit/document-core/state/diagnostics";
 import { printHtmlMarkup } from "@rightkit/document-core/app/documentPrinting";
+import { notices } from "../notices.js";
 
 /** Single-active-slot APIs the mounted format panes register (DOCX menu, PDF print, Markdown export)
  * plus the print router that prefers them. Extracted verbatim from App.tsx. */
@@ -44,11 +45,11 @@ export function useFormatApis(
           .then((printed) => {
             if (printed) return;
             logError("print:failed:pdf");
-            toast("Couldn't open print dialog", "error");
+            toast(notices().printDialogFailed, "error");
           })
           .catch(() => {
             logError("print:failed:pdf");
-            toast("Couldn't open print dialog", "error");
+            toast(notices().printDialogFailed, "error");
           });
         return;
       }
@@ -61,19 +62,19 @@ export function useFormatApis(
             if (!printed) throw new Error("Print dialog did not open");
             if (snapshot.warnings.length) {
               toast(
-                `Printed with ${snapshot.warnings.length} warning${snapshot.warnings.length === 1 ? "" : "s"}`,
+                notices().printedWithWarnings(snapshot.warnings.length),
                 "info",
               );
             }
           })
           .catch(() => {
             logError("print:failed:md");
-            toast("Couldn't open print dialog", "error");
+            toast(notices().printDialogFailed, "error");
           });
         return;
       }
       if (doc?.format === "md") {
-        toast("Markdown renderer is still loading", "info");
+        toast(notices().markdownRendererLoading, "info");
         return;
       }
       onPrint(doc);
@@ -88,11 +89,11 @@ export function useFormatApis(
         return;
       }
       if (markdownExport?.documentPath !== doc.path) {
-        toast("Markdown renderer is still loading", "info");
+        toast(notices().markdownRendererLoading, "info");
         return;
       }
       void (async () => {
-        const name = doc.displayName.replace(/\.[^.]+$/, "") || "Document";
+        const name = doc.displayName.replace(/\.[^.]+$/, "") || notices().pdfFallbackName;
         const path = await saveFileDialog(`${name}.pdf`, "pdf");
         if (!path) return;
         const images = captureDisplayedMarkdownImages(doc.path);
@@ -103,10 +104,10 @@ export function useFormatApis(
           });
           return printHtmlMarkup(snapshot.htmlFragment, images?.isCurrent);
         }, path);
-        toast("Saved as PDF", "success");
+        toast(notices().savedAsPdf, "success");
       })().catch((error: unknown) => {
         logError("save-as-pdf:failed:md");
-        toast(`Couldn't save as PDF. ${errorMessage(error)}`, "error");
+        toast(notices().saveAsPdfFailed(errorMessage(error)), "error");
       });
     },
     [markdownExport, onSaveAsPdf],

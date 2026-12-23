@@ -6,6 +6,7 @@ import type { Unlisten } from "@rightkit/document-core/state/bridgeEvents";
 import { hostAppName } from "../appName.js";
 import { workspaceConfig } from "../config.js";
 import { documentEvent } from "@rightkit/document-core/host";
+import { notices } from "../notices.js";
 
 /** Tauri's unlisten callback is asynchronous. During window teardown its backend listener may
  * already be gone, so contain either sync or async cleanup failures instead of leaking an
@@ -54,9 +55,9 @@ export function useAppLifecycle({
       .then((update) => {
         if (!update || cancelled) return;
         // The host's check announces only updates the user can install; the rest stay in Settings.
-        const tier = update.tier === "patch" ? "patch" : "update";
+        const patch = update.tier === "patch";
         toast(
-          `${hostAppName()} ${update.version} ${tier} is ready. Open Settings > Updates to install.`,
+          notices().updateReady(hostAppName(), update.version, patch),
           "info",
         );
       })

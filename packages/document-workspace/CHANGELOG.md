@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.4.0
+
+- **Breaking**: the package no longer brings an app's screens or look. The frame, title bar, tab strip, sidebar, start page, menus, find bar, dialogs, command palette, settings screens and every stylesheet of its own are the host's. Their state, rules, timing, storage and native calls stay here as hooks and functions (`use…Model`), which return data and handlers.
+  - `AppRoot` takes the workspace as `children`; it still shows them only behind a current legal receipt and stays closed when the configuration is missing.
+  - `useAppContext()` answers `menuProps`, `modeProps` and `findBarProps` instead of finished elements.
+  - `configureDocumentWorkspace` requires `notices`, the words of every message the hooks show; `settings` is gone, the host composes its own settings screen.
+  - `./theme.css` is gone. `./styles.css` holds only the sheets of the packages the viewers use; the host styles the viewers' own class names.
+- The document viewers and editors stay components of this package.
+
 ## 0.3.27
 
 - Keyboard navigation is marked with `data-keyboard-nav`, replacing a product-named attribute.
