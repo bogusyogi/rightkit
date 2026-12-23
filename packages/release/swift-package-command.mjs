@@ -52,8 +52,12 @@ export async function main(argv, deps = {}) {
   const flag = (name) => { const i = rest.indexOf(name); return i >= 0 ? rest[i + 1] : undefined; };
   const has = (name) => rest.includes(name);
   const log = deps.log ?? ((v) => console.log(JSON.stringify(v, null, 2)));
-  if (!["windows-stage", "msix", "mac-app"].includes(command)) {
-    throw fail("SWIFT_PACKAGE_USAGE", "usage: swift-package <windows-stage|msix|mac-app> --config <file> [--dry-run] [--no-sign] [--notarize]");
+  const usage = "usage: swift-package <windows-stage|msix|mac-app> --config <file> [--dry-run] [--no-sign] [--sign] [--notarize] [--profile <name>]";
+  if (argv.includes("-h") || argv.includes("--help")) return (deps.log ?? console.log)(usage);
+  if (!["windows-stage", "msix", "mac-app"].includes(command)) throw fail("SWIFT_PACKAGE_USAGE", usage);
+  for (let i = 0; i < rest.length; i += 1) {
+    if (rest[i] === "--config" || rest[i] === "--profile") i += 1;
+    else if (!["--dry-run", "--no-sign", "--sign", "--notarize"].includes(rest[i])) throw fail("SWIFT_PACKAGE_USAGE", `unknown argument: ${rest[i]}; ${usage}`);
   }
   const loaded = loadSwiftPackageConfig(flag("--config"));
   if (command === "windows-stage") return log(stageSwiftWindows(windowsStageOptions(loaded)));

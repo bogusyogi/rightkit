@@ -133,8 +133,8 @@ is the offline app check, the same as `rightkit-gate check`: it reads files only
 is the git top-level of `--config`'s folder, else of `--app-root` (`recipe-build`), else of the working directory.
 
 The commands that compile, package, sign, ship or inspect a release run it first, in the same process, and start nothing when it is
-red or cannot run (outside a git repository it is red). There is no flag that skips it: `--help`, `--dry-run`, `--check` and `--list`
-only change what a command does after the check.
+red or cannot run (outside a git repository it is red). There is no flag that skips it: `--dry-run`, `--check` and `--list`
+only change what a command does after the check. A request for help starts nothing and needs no check.
 
 | Mode | Commands |
 |---|---|

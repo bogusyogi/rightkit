@@ -8,19 +8,23 @@ const REDIRECTED_PROFILE = /[\\/]ClaudeProfiles(?:[\\/]|$)/i;
 // An agent session runs with HOME, USERPROFILE, LOCALAPPDATA, APPDATA and TEMP redirected under ClaudeProfiles\<profile>. Machine-level host
 // paths (managed roots, the gate, protected credentials, runner approvals, installed-QA scratch) belong to the real account, so when any of
 // those values sits in a ClaudeProfiles tree they come from the account itself. An ordinary custom HOME or LOCALAPPDATA is left as given.
+// A home passed on purpose (not the process's own HOME, USERPROFILE or homedir() handed through) always wins.
+// Limit: on Windows an ordinary (non-redirected) LOCALAPPDATA still decides controlRoot and runtimeRoot, even with a passed home.
 export function realHostPaths({ env = process.env, platform = process.platform, home, tmp = osTmpdir(), userInfoFn = userInfo, exists = existsSync } = {}) {
   const win = platform === 'win32';
   const paths = win ? win32 : posix;
   const given = home ?? (env.HOME || env.USERPROFILE || homedir());
   const observed = [given, env.HOME, env.USERPROFILE, env.LOCALAPPDATA, env.APPDATA, env.TEMP, env.TMP, env.TMPDIR, tmp];
+  const chosen = home !== undefined && ![env.HOME, env.USERPROFILE, homedir()].includes(home);
+  const own = (value) => (chosen && REDIRECTED_PROFILE.test(value ?? '') ? undefined : value);
   const asGiven = () => ({
     redirected: false,
     home: given,
-    localAppData: env.LOCALAPPDATA || paths.join(given, 'AppData', 'Local'),
-    appData: env.APPDATA || paths.join(given, 'AppData', 'Roaming'),
+    localAppData: own(env.LOCALAPPDATA) || paths.join(given, 'AppData', 'Local'),
+    appData: own(env.APPDATA) || paths.join(given, 'AppData', 'Roaming'),
     tmpdir: tmp,
   });
-  if (!observed.some((value) => typeof value === 'string' && REDIRECTED_PROFILE.test(value))) return asGiven();
+  if (chosen || !observed.some((value) => typeof value === 'string' && REDIRECTED_PROFILE.test(value))) return asGiven();
   let real;
   try {
     if (platform === 'darwin') real = userInfoFn().homedir;
