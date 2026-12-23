@@ -1,12 +1,31 @@
 // Needs the macOS backend; other platforms use the Unsupported stub.
 #![cfg(target_os = "macos")]
 
-mod common;
-use common::*;
+#[path = "common/assert_fresh.rs"]
+mod assert_fresh;
+#[path = "common/config.rs"]
+mod config;
+#[path = "common/dirs_under.rs"]
+mod dirs_under;
+#[path = "common/settled.rs"]
+mod settled;
+#[path = "common/static_config.rs"]
+mod static_config;
+#[path = "common/tree.rs"]
+mod tree;
+#[path = "common/wait_settled.rs"]
+mod wait_settled;
+#[path = "common/write.rs"]
+mod write;
+
+use assert_fresh::assert_matches_fresh_crawl;
+use config::config;
 use rightkit_fsindex::Index;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
+use tree::tree;
+use write::write;
 
 /// ~10k changes in a burst: batches are coalesced and bounded, rollups for
 /// affected ancestors arrive with them, and nothing re-walks the tree.

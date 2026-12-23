@@ -73,11 +73,6 @@ fn hash(b: &[u8]) -> u64 {
 }
 
 impl NameStore {
-    #[cfg(test)]
-    pub fn create(dir: Option<&Path>) -> io::Result<NameStore> {
-        Self::create_sized(dir, 0, 0)
-    }
-
     /// As `create`, with the per-name columns and the hash heads sized for `names` names (and
     /// `_name_bytes` bytes of text, which the segments grow into on demand).
     pub fn create_sized(
@@ -369,23 +364,6 @@ impl NameStore {
         Ok(())
     }
 
-    /// The id of `name` if it is already interned. Read-only twin of the lookup in `intern`.
-    #[cfg(test)]
-    pub fn find(&self, name: &[u8]) -> Option<u32> {
-        let name = &name[..name.len().min(u16::MAX as usize)];
-        let h = hash(name);
-        let mask = self.heads.cap() as u64 - 1;
-        let mut cur = self.heads.get((h & mask) as usize);
-        while cur != 0 {
-            let id = cur - 1;
-            if self.get(id) == name {
-                return Some(id);
-            }
-            cur = self.next.get(id as usize);
-        }
-        None
-    }
-
     pub fn intern(&mut self, name: &[u8]) -> io::Result<u32> {
         let name = &name[..name.len().min(u16::MAX as usize)];
         let h = hash(name);
@@ -433,6 +411,29 @@ impl NameStore {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    impl NameStore {
+        /// As `create_sized(dir, 0, 0)`: the fixed-size constructor the tests below use.
+        pub fn create(dir: Option<&Path>) -> io::Result<NameStore> {
+            Self::create_sized(dir, 0, 0)
+        }
+
+        /// The id of `name` if it is already interned. Read-only twin of the lookup in `intern`.
+        pub fn find(&self, name: &[u8]) -> Option<u32> {
+            let name = &name[..name.len().min(u16::MAX as usize)];
+            let h = hash(name);
+            let mask = self.heads.cap() as u64 - 1;
+            let mut cur = self.heads.get((h & mask) as usize);
+            while cur != 0 {
+                let id = cur - 1;
+                if self.get(id) == name {
+                    return Some(id);
+                }
+                cur = self.next.get(id as usize);
+            }
+            None
+        }
+    }
 
     #[test]
     fn segment_capacity_follows_need_and_never_exceeds_a_segment() {

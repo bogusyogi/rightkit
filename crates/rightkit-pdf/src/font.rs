@@ -599,12 +599,10 @@ mod tests {
         let subset = subset_for_pdf(&bytes, 0, "ABA").expect("A and B are covered");
         // "ABA" uses 2 distinct glyphs (A, B); each gets exactly one /W entry.
         assert_eq!(subset.widths.len(), 2);
-        assert!(
-            subset
-                .widths
-                .iter()
-                .all(|w| (w.width_1000 - 600.0).abs() < 1e-6)
-        );
+        assert!(subset
+            .widths
+            .iter()
+            .all(|w| (w.width_1000 - 600.0).abs() < 1e-6));
         // ToUnicode has exactly one entry per distinct CID, not per character occurrence.
         assert_eq!(subset.to_unicode.len(), 2);
         let mut chars: Vec<&str> = subset
@@ -791,5 +789,35 @@ mod tests {
         assert_eq!(system_font_id("Arial"), "system-arial");
         assert_eq!(system_font_id("Source Serif 4"), "system-source-serif-4");
         assert_eq!(system_font_id("Arial"), system_font_id("Arial"));
+    }
+}
+
+#[cfg(test)]
+mod system_family_tests {
+    use super::*;
+
+    fn entry(family: &str, source: PdfFontSource) -> PdfFontCatalogEntry {
+        PdfFontCatalogEntry {
+            id: family.to_string(),
+            family: family.to_string(),
+            postscript_name: None,
+            styles: Vec::new(),
+            embeddable: true,
+            subsettable: true,
+            source,
+        }
+    }
+
+    #[test]
+    fn families_are_deduplicated_sorted_and_system_only() {
+        let entries = [
+            entry("zeta", PdfFontSource::System),
+            entry("  Alpha  ", PdfFontSource::System),
+            entry("ALPHA", PdfFontSource::System),
+            entry("Beta", PdfFontSource::System),
+            entry("   ", PdfFontSource::System),
+            entry("Bundled Only", PdfFontSource::Bundled),
+        ];
+        assert_eq!(system_font_families(&entries), ["Alpha", "Beta", "zeta"]);
     }
 }

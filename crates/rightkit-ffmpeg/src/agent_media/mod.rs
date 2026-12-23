@@ -851,7 +851,6 @@ fn display_command(program: &str, args: &[String]) -> String {
 mod tests {
     use super::*;
     use std::time::Duration;
-    use tokio::process::Command;
 
     /// Test-only launch adapter (the product has none): runs the spec as a child process with
     /// a timeout and cancellation, like the production launcher.
@@ -866,8 +865,7 @@ mod tests {
         ) -> Pin<Box<dyn Future<Output = Result<ManagedProcessOutput, String>> + Send + 'a>>
         {
             Box::pin(async move {
-                #[allow(clippy::disallowed_methods)]
-                let mut command = Command::new(&spec.program);
+                let mut command = rightkit_child_process::tokio_support::command(&spec.program);
                 command
                     .args(&spec.args)
                     .current_dir(workspace_root)

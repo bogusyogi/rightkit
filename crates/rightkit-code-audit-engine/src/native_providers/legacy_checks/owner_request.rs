@@ -191,8 +191,9 @@ impl rightkit_code_audit_provider_sdk::ExternalProjectTool for OwnerPinnedTool<'
     }
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod tests {
+    #![cfg(unix)]
     use super::*;
     use rightkit_code_audit_provider_sdk::{ExecutionReceipt, ExternalProjectTool};
     use sha2::{Digest, Sha256};

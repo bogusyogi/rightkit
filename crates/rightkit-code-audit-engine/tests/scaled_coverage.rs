@@ -30,8 +30,13 @@ use rightkit_evidence_contracts::{
 };
 use serde_json::{json, Value};
 
-mod common;
-use common::{authenticate, FindingDisposition};
+#[path = "common/budget.rs"]
+mod budget;
+#[path = "common/negative.rs"]
+mod negative;
+#[path = "common/receipts.rs"]
+mod receipts;
+use receipts::authenticate;
 
 fn temp_dir(name: &str) -> PathBuf {
     static NEXT: AtomicU64 = AtomicU64::new(0);
@@ -282,7 +287,7 @@ fn ingest_fixture(
     item: &PendingLensWork,
 ) -> rightkit_code_audit_engine::native_providers::reasoning::ingest::IngestedLens {
     let mut result = lens_result(item);
-    authenticate(run, &item.request, &mut result, FindingDisposition::Upheld);
+    authenticate(run, &item.request, &mut result, "upheld");
     ingest_lens_result(run, item.provider_id.as_str(), &result).unwrap()
 }
 

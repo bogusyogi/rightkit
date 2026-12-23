@@ -1,21 +1,30 @@
 //! `ProxyMode::Environment` reads the process environment, so this binary holds one test:
 //! nothing else here can race the variables it sets.
 
-mod common;
+#[path = "common/proxy.rs"]
+mod proxy;
+#[path = "common/raw.rs"]
+mod raw;
 #[path = "common/refused.rs"]
 mod refused;
 
+use std::io::Write;
 use std::net::IpAddr;
 use std::time::Duration;
 
-use crate::common::testing::{MockResponse, MockServer};
-use common::TestProxy;
+use crate::proxy::TestProxy;
+use crate::raw::RawServer;
 use rightkit_http::*;
 
 #[test]
 fn environment_proxy_is_used_trusted_and_honours_no_proxy() {
-    let target = MockServer::start(|_, _| MockResponse::text(200, "at-target"));
-    let addr = format!("127.0.0.1:{}", target.port()).parse().unwrap();
+    let target = RawServer::start(|stream, _, _| {
+        let _ = stream.write_all(
+            b"HTTP/1.1 200 OK\r\nContent-Length: 9\r\nConnection: close\r\n\r\nat-target",
+        );
+    });
+    let target_port: u16 = target.url("").rsplit(':').next().unwrap().parse().unwrap();
+    let addr = format!("127.0.0.1:{}", target_port).parse().unwrap();
     // A proxy on a private (loopback) address.
     let proxy = TestProxy::start_to(Some(addr));
     for name in [
@@ -53,13 +62,13 @@ fn environment_proxy_is_used_trusted_and_honours_no_proxy() {
     let resp = c
         .send(&Request::get(format!(
             "http://app.example.com:{}/",
-            target.port()
+            target_port
         )))
         .unwrap();
     assert_eq!(resp.text(), "at-target");
     assert_eq!(
         proxy.connects(),
-        vec![format!("app.example.com:{}", target.port())]
+        vec![format!("app.example.com:{}", target_port)]
     );
 
     // A literal metadata address is denied through the proxy.
@@ -67,13 +76,13 @@ fn environment_proxy_is_used_trusted_and_honours_no_proxy() {
         .send(&Request::get("http://169.254.169.254/"))
         .unwrap_err();
     assert!(matches!(err, HttpError::AddressDenied { .. }), "{err:?}");
-    assert_eq!(proxy.connects().len(), 1);
+    assert_eq!(proxy.total(), 1);
 
     // A NO_PROXY host connects directly (resolved and vetted here), not through the proxy.
     let resp = c
         .send(&Request::get(format!(
             "http://direct.test:{}/",
-            target.port()
+            target_port
         )))
         .unwrap();
     assert_eq!(resp.text(), "at-target");

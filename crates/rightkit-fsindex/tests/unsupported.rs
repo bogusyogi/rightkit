@@ -1,8 +1,15 @@
-mod common;
-use common::*;
+#[path = "common/config.rs"]
+mod config;
+#[path = "common/static_config.rs"]
+mod static_config;
+#[path = "common/tree.rs"]
+mod tree;
+
 use rightkit_fsindex::backend::windows_stub::UnsupportedBackend;
 use rightkit_fsindex::{Error, Index};
+use static_config::static_config;
 use std::sync::Arc;
+use tree::tree;
 
 #[test]
 fn unsupported_backend_returns_unsupported() {

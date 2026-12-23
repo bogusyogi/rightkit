@@ -180,26 +180,27 @@ pub fn decode_pcm_s16(
 }
 
 #[cfg(test)]
-struct FakeBinary {
-    path: std::path::PathBuf,
-}
-
-#[cfg(test)]
-impl FakeBinary {
-    fn unverified(path: impl Into<std::path::PathBuf>) -> Self {
-        Self { path: path.into() }
+mod fake_binary {
+    pub(crate) struct FakeBinary {
+        path: std::path::PathBuf,
     }
-}
 
-#[cfg(test)]
-impl crate::FfmpegBinary for FakeBinary {
-    fn ffmpeg_path(&self) -> &std::path::Path {
-        &self.path
+    impl FakeBinary {
+        pub(crate) fn unverified(path: impl Into<std::path::PathBuf>) -> Self {
+            Self { path: path.into() }
+        }
+    }
+
+    impl crate::FfmpegBinary for FakeBinary {
+        fn ffmpeg_path(&self) -> &std::path::Path {
+            &self.path
+        }
     }
 }
 
 #[cfg(test)]
 mod argv_tests {
+    use super::fake_binary::FakeBinary;
     use super::*;
 
     fn argv(cmd: &FfmpegCommand) -> Vec<String> {
@@ -337,6 +338,7 @@ mod argv_tests {
 
 #[cfg(test)]
 mod s16_tests {
+    use super::fake_binary::FakeBinary;
     use super::*;
 
     fn options(sample_rate: u32, channels: u32) -> DecodeOptions {
@@ -402,8 +404,11 @@ mod s16_tests {
     }
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod tests {
+    #![cfg(unix)]
+
+    use super::fake_binary::FakeBinary;
     use super::*;
 
     fn fake(dir: &std::path::Path, body: &str) -> FakeBinary {

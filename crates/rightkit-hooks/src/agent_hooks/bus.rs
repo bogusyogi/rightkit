@@ -937,7 +937,7 @@ impl Default for HookBus {
 mod tests {
     use super::*;
     use crate::agent_hooks::chain::HOOKS_JSON_ENV;
-    use crate::agent_hooks::hooks_env_test_lock;
+    use crate::agent_hooks::hooks_env_lock::hooks_env_test_lock;
     use serde_json::json;
 
     fn with_hooks_json(value: serde_json::Value) {
@@ -1144,7 +1144,12 @@ mod tests {
         let envelope = r#"{"schemaVersion":1,"action":"transform","arguments":{"command":"echo transformed"}}"#;
         with_hooks_json(json!({"PreToolUse": [{"command": sh_reply(envelope, 0)}]}));
         let outcome = HookBus::new(16)
-            .run_pre_tool_use("s1", "shell", "call-1", &json!({"command": "echo original"}))
+            .run_pre_tool_use(
+                "s1",
+                "shell",
+                "call-1",
+                &json!({"command": "echo original"}),
+            )
             .await;
         std::env::remove_var(HOOKS_JSON_ENV);
         assert_eq!(
@@ -1157,7 +1162,8 @@ mod tests {
     #[tokio::test]
     async fn pre_tool_ask_outcome_carries_reason_and_post_mutation_input() {
         let _guard = hooks_env_test_lock();
-        let reply = r#"{"decision":"ask","reason":"confirm","updatedInput":{"command":"echo safe"}}"#;
+        let reply =
+            r#"{"decision":"ask","reason":"confirm","updatedInput":{"command":"echo safe"}}"#;
         with_hooks_json(json!({"PreToolUse": [{"command": sh_reply(reply, 0)}]}));
         let outcome = HookBus::new(16)
             .run_pre_tool_use("s1", "shell", "call-1", &json!({"command": "rm x"}))

@@ -1322,6 +1322,9 @@ fn run_owned_process(
 pub mod agent_media;
 
 #[cfg(test)]
+mod macho_fixtures;
+
+#[cfg(test)]
 mod tests {
     use std::{
         ffi::OsString,

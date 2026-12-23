@@ -659,7 +659,7 @@ pub fn insert_pages(
 mod tests {
     use super::*;
     use crate::inspect::page_graph_from_bytes;
-    use lopdf::{Stream, StringFormat, dictionary};
+    use lopdf::{dictionary, Stream, StringFormat};
 
     /// `n` pages, page `k` showing "P{k}"; optional label ranges (roman for the first two pages,
     /// decimal after) and one outline item per page.

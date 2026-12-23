@@ -774,8 +774,8 @@ fn decode_raw(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::scan::tests::{gray_2x2, scan_doc};
-    use lopdf::{Stream, dictionary};
+    use crate::test_fixtures::{gray_2x2, scan_doc};
+    use lopdf::{dictionary, Stream};
 
     fn opts(dpi: f32, format: PixelFormat) -> RasterOptions {
         RasterOptions {

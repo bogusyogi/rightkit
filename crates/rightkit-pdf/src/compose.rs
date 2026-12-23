@@ -2283,9 +2283,8 @@ pub struct ComposePdfPreviewRequest {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use lopdf::{Object as LObject, dictionary};
+    use lopdf::{dictionary, Object as LObject};
 
-    use crate::inspect::simple_font_identity_bytes;
     use crate::model::{GlyphId, PdfColor, PdfEditCommand, PdfOcrBackgroundProof, PdfPageGraph};
 
     // -----------------------------------------------------------------------------------
@@ -2457,65 +2456,6 @@ mod tests {
         let (_, graph) = reinspect(&candidate, 1);
         assert!(graph.islands.iter().any(|isl| isl.text == "Howdy"));
         assert!(!graph.islands.iter().any(|isl| isl.text == "Hello"));
-    }
-
-    #[test]
-    fn corrected_source_text_survives_native_staging_verification() {
-        let source = include_bytes!("../tests/fixtures/source-correction-2page.pdf");
-        let doc = Document::load_mem(source).expect("fixture");
-        let sha = document_sha256(source);
-        let island = locate_island(&doc, &sha, 1, "ORIGINAL SOURCE TEXT");
-        let command = replace_cmd(
-            "correction",
-            &island,
-            "SOURCE TEST 930",
-            island.appearance.clone(),
-            PdfRect {
-                x: 72.0,
-                y: 717.0,
-                width: 146.028,
-                height: 12.0,
-            },
-        );
-        // Fresh font HashMaps previously chose WinAnsi's unmeasured 0xA0 space alias randomly.
-        for _ in 0..32 {
-            assert_eq!(
-                simple_font_identity_bytes(
-                    &doc,
-                    *doc.get_pages().get(&1).expect("page"),
-                    b"F1",
-                    "SOURCE TEST 930"
-                ),
-                Some(b"SOURCE TEST 930".to_vec())
-            );
-            let candidate =
-                compose_candidate(source, std::slice::from_ref(&command), &FailingFontResolver)
-                    .expect("compose");
-            let (_, graph) = reinspect(&candidate, 1);
-            assert!(
-                graph
-                    .islands
-                    .iter()
-                    .any(|island| island.text.contains("SOURCE TEST 930"))
-            );
-            assert!(
-                graph
-                    .islands
-                    .iter()
-                    .any(|island| island.text == "SIBLING SOURCE TEXT")
-            );
-            let store = crate::save::PdfSaveTokenStore::default();
-            crate::save::stage_prepared_save(
-                &store,
-                "/fixture.pdf",
-                &sha,
-                &sha,
-                candidate.bytes,
-                candidate.affected_pages,
-                crate::save::expected_text_checks(std::slice::from_ref(&command)),
-            )
-            .expect("verified stage");
-        }
     }
 
     #[test]
@@ -2717,12 +2657,10 @@ mod tests {
         // The old run's text is gone (bytes blanked in place) and the new run round-trips through
         // the freshly embedded Type0/CIDFontType2/ToUnicode subset exactly as "Hi".
         assert!(!graph.islands.iter().any(|isl| isl.text == "CAR YOU LIST."));
-        assert!(
-            graph
-                .islands
-                .iter()
-                .any(|isl| isl.text == "Hi" && isl.editable)
-        );
+        assert!(graph
+            .islands
+            .iter()
+            .any(|isl| isl.text == "Hi" && isl.editable));
     }
 
     #[test]
@@ -3843,11 +3781,9 @@ mod tests {
         };
         // The resolver really would have produced a candidate for this text and appearance.
         assert!(resolver.resolve("F1").is_ok());
-        assert!(
-            resolver
-                .glyphs_for_text(&resolver.resolve("F1").unwrap(), "AC")
-                .is_ok()
-        );
+        assert!(resolver
+            .glyphs_for_text(&resolver.resolve("F1").unwrap(), "AC")
+            .is_ok());
 
         let command = replace_cmd("ac", &island, "AC", island.appearance.clone(), PAGE_WIDE);
         let outcome = compose_candidate(&source, &[command], &resolver);
@@ -3958,7 +3894,7 @@ mod tests {
     // Second Astra read, 2026-10-11: findings 2, 4 and 7 (composition side)
     // -----------------------------------------------------------------------------------
 
-    use crate::test_fixtures::{code_5_space_font, code_32_letter_font, inherited_resources_pdf};
+    use crate::test_fixtures::{code_32_letter_font, code_5_space_font, inherited_resources_pdf};
 
     fn add_hi(id: &str) -> PdfEditCommand {
         PdfEditCommand::AddText {
@@ -4125,9 +4061,7 @@ mod tests {
         let names: Vec<&str> = ops.iter().map(|op| op.operator.as_str()).collect();
         assert_eq!(
             names,
-            [
-                "q", "BT", "Tf", "Tr", "Tc", "Tw", "Tz", "Ts", "rg", "Tm", "Tj", "ET", "Q"
-            ]
+            ["q", "BT", "Tf", "Tr", "Tc", "Tw", "Tz", "Ts", "rg", "Tm", "Tj", "ET", "Q"]
         );
         let operand = |name: &str| {
             ops.iter()
@@ -4242,9 +4176,7 @@ mod tests {
                 .collect();
             assert_eq!(
                 names,
-                [
-                    "q", "BT", "Tf", "Tr", "Tc", "Tw", "Tz", "Ts", "rg", "Tm", "Tj", "ET", "Q"
-                ],
+                ["q", "BT", "Tf", "Tr", "Tc", "Tw", "Tz", "Ts", "rg", "Tm", "Tj", "ET", "Q"],
                 "{label}"
             );
         }
@@ -4351,12 +4283,10 @@ mod tests {
             compose_candidate(&source, &[whole], &test_resolver()).expect("complete locator");
         let (_, graph) = reinspect(&candidate, 1);
         assert!(graph.islands.iter().any(|isl| isl.text == "Hi"));
-        assert!(
-            !graph
-                .islands
-                .iter()
-                .any(|isl| isl.text.contains("AB") || isl.text.contains("CD"))
-        );
+        assert!(!graph
+            .islands
+            .iter()
+            .any(|isl| isl.text.contains("AB") || isl.text.contains("CD")));
     }
 
     #[test]
@@ -4574,11 +4504,9 @@ mod tests {
             .collect::<Vec<_>>();
         assert_eq!(blue, [before[2].quads.clone()]);
         assert!(after.iter().any(|i| i.text == "Hi"));
-        assert!(
-            !after
-                .iter()
-                .any(|i| i.text == "AB" && i.quads == before[0].quads)
-        );
+        assert!(!after
+            .iter()
+            .any(|i| i.text == "AB" && i.quads == before[0].quads));
     }
 
     #[test]

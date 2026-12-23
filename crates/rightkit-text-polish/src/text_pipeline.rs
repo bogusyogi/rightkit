@@ -33,3 +33,50 @@ pub use polish::{
 };
 
 pub use capitalize::capitalize_first_alpha;
+
+#[cfg(test)]
+mod test_brand {
+    use super::polish::{BrandHomophones, HomophoneGuard};
+
+    pub(crate) const TEST_BRAND: BrandHomophones<'static> = BrandHomophones {
+        brand: "HeardRight",
+        phrases: &[
+            ("her drive", HomophoneGuard::NeedsBrandContext),
+            (
+                "herd right",
+                HomophoneGuard::LiteralBefore(&["there", "here", "now", "along", "away"]),
+            ),
+            (
+                "heard right",
+                HomophoneGuard::LiteralAfter(&["i", "you", "we", "they", "he", "she", "who"]),
+            ),
+            (
+                "heard write",
+                HomophoneGuard::LiteralBefore(&["it", "that", "this", "down"]),
+            ),
+            ("hurt right", HomophoneGuard::NeedsBrandContext),
+            ("her right", HomophoneGuard::NeedsBrandContext),
+            ("heard rite", HomophoneGuard::Always),
+        ],
+        context_terms: &[
+            "app",
+            "apps",
+            "launch",
+            "launching",
+            "startup",
+            "start-up",
+            "install",
+            "installed",
+            "update",
+            "dictation",
+            "dictate",
+            "transcription",
+            "transcribe",
+            "pill",
+            "hub",
+            "wake",
+            "recording",
+            "zephyr",
+        ],
+    };
+}

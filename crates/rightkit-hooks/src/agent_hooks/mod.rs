@@ -171,12 +171,14 @@ pub async fn wait_session_ends(limit: std::time::Duration) {
     }
 }
 
-/// Serializes the cases that set or clear `RIGHTKIT_HOOKS_JSON`: the process environment is
-/// shared by every thread of the crate's test binary, so all of them take this one lock.
 #[cfg(test)]
-pub(crate) fn hooks_env_test_lock() -> std::sync::MutexGuard<'static, ()> {
-    static LOCK: std::sync::OnceLock<std::sync::Mutex<()>> = std::sync::OnceLock::new();
-    LOCK.get_or_init(|| std::sync::Mutex::new(()))
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
+mod hooks_env_lock {
+    /// Serializes the cases that set or clear `RIGHTKIT_HOOKS_JSON`: the process environment is
+    /// shared by every thread of the crate's test binary, so all of them take this one lock.
+    pub(crate) fn hooks_env_test_lock() -> std::sync::MutexGuard<'static, ()> {
+        static LOCK: std::sync::OnceLock<std::sync::Mutex<()>> = std::sync::OnceLock::new();
+        LOCK.get_or_init(|| std::sync::Mutex::new(()))
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
 }

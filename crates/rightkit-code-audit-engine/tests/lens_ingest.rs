@@ -26,8 +26,13 @@ use rightkit_evidence_contracts::{
 };
 use serde_json::{json, Value};
 
-mod common;
-use common::{authenticate, FindingDisposition};
+#[path = "common/budget.rs"]
+mod budget;
+#[path = "common/negative.rs"]
+mod negative;
+#[path = "common/receipts.rs"]
+mod receipts;
+use receipts::authenticate;
 
 const KEY: &[u8] = b"lens-ingest-fixture-signing-key";
 const PROVIDER: &str = "reasoning.naming";
@@ -50,13 +55,10 @@ fn isolate_state_root() {
     ONCE.call_once(|| {
         let dir = std::env::temp_dir().join(format!("legion-ingest-state-{}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
-        #[allow(unused_unsafe)]
-        unsafe {
-            std::env::set_var(
-                rightkit_evidence_contracts::state_root::state_root_env(),
-                &dir,
-            )
-        };
+        std::env::set_var(
+            rightkit_evidence_contracts::state_root::state_root_env(),
+            &dir,
+        );
     });
 }
 
@@ -271,7 +273,7 @@ fn lens_result(run: &Run, findings: Value, withdrawn: Value) -> Value {
 fn ingest_fixture(
     run: &Run,
     mut result: Value,
-    disposition: FindingDisposition,
+    disposition: &str,
 ) -> rightkit_code_audit_engine::native_providers::reasoning::ingest::IngestedLens {
     authenticate(&run.run, &run.work.request, &mut result, disposition);
     ingest_lens_result(&run.run, PROVIDER, &result).unwrap()
@@ -343,11 +345,7 @@ fn invalid_retained_output_proof_blocks_ingest_before_any_receipt_write() {
 #[test]
 fn ingest_round_trip_counts_the_lens_as_ran_and_clean_is_reachable() {
     let run = setup("roundtrip");
-    let ingested = ingest_fixture(
-        &run,
-        lens_result(&run, json!([]), json!([])),
-        FindingDisposition::Upheld,
-    );
+    let ingested = ingest_fixture(&run, lens_result(&run, json!([]), json!([])), "upheld");
     assert_eq!(ingested.provider, PROVIDER);
     assert!(run
         .run
@@ -399,7 +397,7 @@ fn a_materialized_packet_without_host_receipts_is_not_completion() {
 fn ingested_findings_with_valid_anchors_become_report_findings() {
     let run = setup("findings");
     let result = lens_result(&run, json!([finding("a - b", 2)]), json!([]));
-    let ingested = ingest_fixture(&run, result, FindingDisposition::Upheld);
+    let ingested = ingest_fixture(&run, result, "upheld");
     assert_eq!(ingested.findings, 1);
     assert_eq!(ingested.anchors_verified, 1);
     let recomputed = recompute_run(&run.run).unwrap();
@@ -458,7 +456,7 @@ fn ingest_rejects_withdrawals_without_a_disproving_line() {
         json!([]),
         json!([{"id": "naming-9", "reason": "not a bug", "disproof": {"path": "src/lib.rs", "line": 2, "text": "a - b"}}]),
     );
-    let ingested = ingest_fixture(&run, proven, FindingDisposition::Upheld);
+    let ingested = ingest_fixture(&run, proven, "upheld");
     assert_eq!(ingested.withdrawn, 1);
 }
 
@@ -500,11 +498,7 @@ fn ingest_rejects_a_working_tree_that_drifted_from_the_frozen_revision() {
 #[test]
 fn a_tampered_or_foreign_receipt_is_not_counted() {
     let run = setup("tamper");
-    ingest_fixture(
-        &run,
-        lens_result(&run, json!([]), json!([])),
-        FindingDisposition::Upheld,
-    );
+    ingest_fixture(&run, lens_result(&run, json!([]), json!([])), "upheld");
     let receipt_path = run
         .run
         .join("lens-receipts")
@@ -633,11 +627,7 @@ fn oversized_file_is_chunked_not_truncated_and_stays_covered() {
         run.work.request.packet["excerptCoverage"]["truncatedPaths"],
         json!([])
     );
-    let ingested = ingest_fixture(
-        &run,
-        lens_result(&run, json!([]), json!([])),
-        FindingDisposition::Upheld,
-    );
+    let ingested = ingest_fixture(&run, lens_result(&run, json!([]), json!([])), "upheld");
     assert!(ingested.complete, "{:?}", ingested.coverage_gaps);
     assert_eq!((ingested.examined, ingested.expected), (1, 1));
     let recomputed = recompute_run(&run.run).unwrap();
@@ -661,11 +651,7 @@ fn an_unreadable_denominator_file_leaves_a_named_coverage_gap() {
     let omitted = &run.work.request.packet["excerptCoverage"]["omittedPaths"];
     assert_eq!(omitted[0]["path"], json!("src/blob.rs"));
     assert_eq!(omitted[0]["reason"], json!("binary"));
-    let ingested = ingest_fixture(
-        &run,
-        lens_result(&run, json!([]), json!([])),
-        FindingDisposition::Upheld,
-    );
+    let ingested = ingest_fixture(&run, lens_result(&run, json!([]), json!([])), "upheld");
     assert!(!ingested.complete);
     assert_eq!((ingested.examined, ingested.expected), (1, 2));
     assert_eq!(ingested.coverage_gaps.len(), 2);
@@ -686,7 +672,7 @@ fn an_unreadable_denominator_file_leaves_a_named_coverage_gap() {
 fn finding_summary_carries_confidence_and_verify_status() {
     let run = setup("triage-fields");
     let result = lens_result(&run, json!([finding("a - b", 2)]), json!([]));
-    let ingested = ingest_fixture(&run, result, FindingDisposition::Unresolved);
+    let ingested = ingest_fixture(&run, result, "unresolved");
     let recomputed = recompute_run(&run.run).unwrap();
     let evidence = &recomputed.report.findings[0].evidence;
     assert_eq!(evidence["confidence"], json!("likely"));

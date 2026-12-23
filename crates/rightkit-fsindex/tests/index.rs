@@ -1,9 +1,35 @@
 // Crawl/query behaviour needs the macOS backend (other platforms use the stub); Unix symlinks and modes.
 #![cfg(target_os = "macos")]
 
-mod common;
-use common::*;
+#[path = "common/assert_fresh.rs"]
+mod assert_fresh;
+#[path = "common/config.rs"]
+mod config;
+#[path = "common/dirs_under.rs"]
+mod dirs_under;
+#[path = "common/file_hits.rs"]
+mod file_hits;
+#[path = "common/settled.rs"]
+mod settled;
+#[path = "common/static_config.rs"]
+mod static_config;
+#[path = "common/tree.rs"]
+mod tree;
+#[path = "common/wait_for.rs"]
+mod wait_for;
+#[path = "common/wait_settled.rs"]
+mod wait_settled;
+#[path = "common/write.rs"]
+mod write;
+
+use assert_fresh::assert_matches_fresh_crawl;
+use config::config;
+use file_hits::file_hits;
 use rightkit_fsindex::{EntryKind, Index, SearchOptions, WriteBudgetConfig};
+use static_config::static_config;
+use tree::tree;
+use wait_for::wait_for;
+use write::write;
 
 #[test]
 fn crawl_sizes_and_children_sorted() {

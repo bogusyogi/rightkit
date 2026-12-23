@@ -1827,15 +1827,6 @@ fn is_slide_image_path(path: &Path) -> bool {
 }
 
 #[cfg(test)]
-pub(crate) fn attach_transcript_to_media(
-    out_dir: &Path,
-    target_id: &str,
-    attach: &AttachTranscript,
-) -> Result<AttachOutcome, String> {
-    attach_transcript_to_media_staged(out_dir, target_id, attach, &[], &|| false)
-}
-
-#[cfg(test)]
 mod slide_path_prefix_tests {
     use super::*;
 
@@ -1866,6 +1857,14 @@ mod slide_path_prefix_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn attach_transcript_to_media(
+        out_dir: &Path,
+        target_id: &str,
+        attach: &AttachTranscript,
+    ) -> Result<AttachOutcome, String> {
+        attach_transcript_to_media_staged(out_dir, target_id, attach, &[], &|| false)
+    }
 
     fn temp_root(name: &str) -> PathBuf {
         let root = std::env::temp_dir().join(format!(

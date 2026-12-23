@@ -1111,11 +1111,8 @@ fn ffmpeg_record(a: &Artifact) -> NativeRecord {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::content_digest::{
-        content_identity,
-        tests::{fat, macho},
-        CPU_TYPE_ARM64, CPU_TYPE_X86_64,
-    };
+    use crate::content_digest::{content_identity, CPU_TYPE_ARM64, CPU_TYPE_X86_64};
+    use crate::macho_fixtures::{fat, macho};
     use serde_json::{json, Value};
 
     const BYTES: &[u8] = b"fixture library bytes";

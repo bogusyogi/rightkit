@@ -1,7 +1,6 @@
 //! Device sign-in, presets, and credential resolution against a local mock authorization
 //! server. No network, no OS credential store, no real waiting.
 
-
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -198,4 +197,130 @@ fn presets_carry_endpoints_and_the_apps_own_client_id() {
         OAuthClient::new(bad, http()),
         Err(OAuthError::InvalidConfig(_))
     ));
+}
+
+#[cfg(feature = "secrets")]
+mod resolver {
+    use super::*;
+    use rightkit_http::Secret;
+    use rightkit_oauth::credentials::{Resolution, Resolver, Source};
+    use rightkit_oauth::{MemoryTokenStore, TokenSet, TokenStore};
+    use std::time::SystemTime;
+
+    fn tokens(
+        access: &str,
+        renew: Option<&str>,
+        expires_in: Option<u64>,
+        age: Duration,
+    ) -> TokenSet {
+        TokenSet {
+            access_token: Secret::new(access),
+            token_type: "bearer".into(),
+            expires_in: expires_in.map(Duration::from_secs),
+            refresh_token: renew.map(Secret::new),
+            scope: None,
+            id_token: None,
+            obtained_at: SystemTime::now() - age,
+        }
+    }
+
+    fn resolver(
+        server: &MockServer,
+        store: Arc<dyn TokenStore>,
+        lock_dir: &std::path::Path,
+    ) -> Resolver {
+        Resolver::new(device_client(server), store, "github").lock_dir(lock_dir)
+    }
+
+    #[test]
+    fn a_dead_grant_clears_the_sign_in_and_asks_for_a_new_one() {
+        let lock_dir = tempfile::tempdir().unwrap();
+        // GitHub reports a dead refresh grant with HTTP 200.
+        let server = MockServer::start(|_, _| {
+            MockResponse::json(200, &json!({"error": "bad_refresh_token"}))
+        });
+        let store: Arc<dyn TokenStore> = Arc::new(MemoryTokenStore::new());
+        store
+            .save(
+                "github",
+                &tokens("stale", Some("dead"), Some(60), Duration::from_secs(3600)),
+            )
+            .unwrap();
+        let r = resolver(&server, store.clone(), lock_dir.path());
+        assert!(matches!(
+            r.resolve().unwrap(),
+            Resolution::NeedsSignIn { device: true }
+        ));
+        assert!(
+            store.load("github").unwrap().is_none(),
+            "dead sign-in removed"
+        );
+    }
+
+    #[test]
+    fn device_sign_in_through_the_resolver_is_stored_for_next_time() {
+        let lock_dir = tempfile::tempdir().unwrap();
+        let server = device_server(vec![MockResponse::json(
+            200,
+            &json!({
+                "access_token": "signed-in", "expires_in": 28800, "refresh_token": "r1"
+            }),
+        )]);
+        let store: Arc<dyn TokenStore> = Arc::new(MemoryTokenStore::new());
+        let r = resolver(&server, store.clone(), lock_dir.path());
+        assert!(matches!(
+            r.resolve().unwrap(),
+            Resolution::NeedsSignIn { device: true }
+        ));
+        let mut shown = None;
+        let token = r
+            .sign_in_device(|a| shown = Some(a.user_code.clone()), &virtual_wait().0)
+            .unwrap();
+        assert_eq!(token.expose(), "signed-in");
+        assert_eq!(shown.as_deref(), Some("WDJB-MJHT"));
+        assert!(matches!(
+            r.resolve().unwrap(),
+            Resolution::Token {
+                source: Source::Stored,
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn concurrent_refreshes_spend_the_grant_once() {
+        let lock_dir = tempfile::tempdir().unwrap();
+        let server = MockServer::start(|_, _| {
+            std::thread::sleep(Duration::from_millis(150));
+            MockResponse::json(
+                200,
+                &json!({"access_token": "once", "expires_in": 28800, "refresh_token": "next"}),
+            )
+        });
+        let store: Arc<dyn TokenStore> = Arc::new(MemoryTokenStore::new());
+        store
+            .save(
+                "github",
+                &tokens("stale", Some("r0"), Some(60), Duration::from_secs(3600)),
+            )
+            .unwrap();
+        let r = Arc::new(resolver(&server, store, lock_dir.path()));
+        let handles: Vec<_> = (0..4)
+            .map(|_| {
+                let r = r.clone();
+                std::thread::spawn(move || match r.resolve().unwrap() {
+                    Resolution::Token { token, .. } => token.expose().to_string(),
+                    other => panic!("{other:?}"),
+                })
+            })
+            .collect();
+        for h in handles {
+            assert_eq!(h.join().unwrap(), "once");
+        }
+        assert_eq!(
+            server.request_count(),
+            1,
+            "one refresh, the rest read the stored result"
+        );
+    }
 }

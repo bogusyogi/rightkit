@@ -349,27 +349,6 @@ pub fn counted_length(text: &str) -> usize {
     text.encode_utf16().count()
 }
 
-/// Validate a payload and build the post. Refused before any request: an account that is not a plain id (it
-/// becomes a path segment), media that is not images or videos with public https URLs, any setting (none but
-/// `wait_for_container` is used, and ignoring one silently would post the wrong thing), an empty text and a
-/// text over [`TEXT_LIMIT`]. A carousel is built by [`prepare_any`]; this one refuses it, so a caller that
-/// sends one request per create can never post a carousel as its first item alone.
-#[cfg(test)]
-pub fn prepare(
-    payload: &crate::wire::PublishPayload,
-    remote_account: &str,
-) -> Result<Prepared, Fail> {
-    let prepared = prepare_any(payload, remote_account)?;
-    if prepared.is_carousel() {
-        return Err((
-            "media_unsupported",
-            "a threads carousel needs one container per item and is made by the create_container step; this path posts one item"
-                .to_string(),
-        ));
-    }
-    Ok(prepared)
-}
-
 /// `prepare` that also accepts a carousel (two to twenty media items).
 pub fn prepare_any(
     payload: &crate::wire::PublishPayload,
@@ -497,6 +476,26 @@ pub fn normalize(reply: Reply) -> Reply {
 mod tests {
     use super::*;
     use crate::wire::PublishPayload;
+
+    /// Validate a payload and build the post. Refused before any request: an account that is not a plain id (it
+    /// becomes a path segment), media that is not images or videos with public https URLs, any setting (none but
+    /// `wait_for_container` is used, and ignoring one silently would post the wrong thing), an empty text and a
+    /// text over [`TEXT_LIMIT`]. A carousel is built by [`prepare_any`]; this one refuses it, so a caller that
+    /// sends one request per create can never post a carousel as its first item alone.
+    fn prepare(
+        payload: &crate::wire::PublishPayload,
+        remote_account: &str,
+    ) -> Result<Prepared, Fail> {
+        let prepared = prepare_any(payload, remote_account)?;
+        if prepared.is_carousel() {
+            return Err((
+                "media_unsupported",
+                "a threads carousel needs one container per item and is made by the create_container step; this path posts one item"
+                    .to_string(),
+            ));
+        }
+        Ok(prepared)
+    }
 
     fn payload(caption: &str, settings: Value) -> PublishPayload {
         PublishPayload {

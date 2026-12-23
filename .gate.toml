@@ -189,7 +189,7 @@ features = "page"
 features = "provision"
 
 [workspace.rightkit-pdf]
-features = "host"
+features = "extract,forms,host,optimize,raster,redact"
 
 [workspace.rightkit-vault-engine]
 features = "assembly"
@@ -229,7 +229,7 @@ features = "store"
 features = "tauri"
 
 [workspace.rightkit-fsindex]
-features = "supervisor"
+features = "content,supervisor"
 
 [workspace.rightkit-mesh]
 features = "circle-keys,devicelink"
@@ -802,7 +802,7 @@ setup = [
   { cmd = "pnpm --filter \"@rightkit/mail-ui^...\" run build", reads = ["packages"] },
 ]
 build = ["pnpm run build"]
-tests = ["pnpm run typecheck"]
+tests = ["pnpm run typecheck", "pnpm run test"]
 package = [
   { systems = ["windows"], cmd = "pnpm pack --out \"%GATE_TARGET_DIR%\\rightkit-mail-ui.tgz\"", outputs = ["rightkit-mail-ui.tgz"] },
   { systems = ["macos", "linux"], cmd = "pnpm pack --out \"$GATE_TARGET_DIR/rightkit-mail-ui.tgz\"", outputs = ["rightkit-mail-ui.tgz"] },
@@ -849,3 +849,24 @@ package = [
   { systems = ["windows"], cmd = "pnpm pack --out \"%GATE_TARGET_DIR%\\rightkit-release.tgz\" && pnpm --dir ../ci pack --out \"%GATE_TARGET_DIR%\\rightkit-ci.tgz\"", outputs = ["rightkit-release.tgz", "rightkit-ci.tgz"] },
   { systems = ["macos", "linux"], cmd = "pnpm pack --out \"$GATE_TARGET_DIR/rightkit-release.tgz\" && pnpm --dir ../ci pack --out \"$GATE_TARGET_DIR/rightkit-ci.tgz\"", outputs = ["rightkit-release.tgz", "rightkit-ci.tgz"] },
 ]
+
+[workspace.rightkit-db]
+features = "encrypted-lifecycle,hooks,sqlcipher-libtomcrypt"
+
+[workspace.rightkit-motion]
+features = "assemble,browser-source,encode,engine-commands,server"
+
+[workspace.rightkit-http]
+features = "async,gzip,untrusted"
+
+[workspace.rightkit-oauth]
+features = "gateway-async,google,server"
+
+[workspace.rightkit-ffmpeg]
+features = "agent_media"
+
+[workspace.rightkit-memory-client]
+features = "agent_host"
+
+[workspace.rightkit-tts]
+features = "engine"

@@ -97,11 +97,6 @@ impl Limiter {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    #[cfg(test)]
-    pub(crate) fn active(&self) -> usize {
-        self.lock().active
-    }
-
     /// Wait up to the acquire timeout for a slot under both caps.
     pub(crate) fn acquire(&self, repository: &str, kind: Kind) -> Result<Permit<'_>, String> {
         let deadline = Instant::now() + self.limits.acquire_timeout;
@@ -171,6 +166,13 @@ impl Drop for Permit<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Permits held right now, read through the same lock the limiter uses.
+    impl Limiter {
+        fn active(&self) -> usize {
+            self.lock().active
+        }
+    }
 
     #[test]
     fn rejects_zero_and_inverted_limits() {

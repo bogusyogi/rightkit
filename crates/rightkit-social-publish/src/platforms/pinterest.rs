@@ -266,30 +266,28 @@ pub fn permalink_from(pin_id: Option<&str>, body: &Value) -> Option<String> {
     Some(format!("{PERMALINK_PREFIX}{id}/"))
 }
 
-/// The destination link the read-back reports for the confirmed pin (the page the pin points to), None when
-/// the pin has none or the answer is not the stored pin.
-#[cfg(test)]
-pub fn destination_link(pin_id: &str, body: &Value) -> Option<String> {
-    if body.get("id").and_then(Value::as_str) != Some(pin_id) {
-        return None;
-    }
-    let link = body.get("link")?.as_str()?;
-    (link.len() <= LINK_LIMIT && link.starts_with("https://")).then(|| link.to_string())
-}
-
-/// The board the read-back reports for the confirmed pin.
-#[cfg(test)]
-pub fn confirmed_board<'a>(pin_id: &str, body: &'a Value) -> Option<&'a str> {
-    if body.get("id").and_then(Value::as_str) != Some(pin_id) {
-        return None;
-    }
-    body.get("board_id").and_then(Value::as_str)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::wire::{PublishMedia, PublishPayload};
+
+    /// The destination link the read-back reports for the confirmed pin (the page the pin points to), None when
+    /// the pin has none or the answer is not the stored pin.
+    fn destination_link(pin_id: &str, body: &Value) -> Option<String> {
+        if body.get("id").and_then(Value::as_str) != Some(pin_id) {
+            return None;
+        }
+        let link = body.get("link")?.as_str()?;
+        (link.len() <= LINK_LIMIT && link.starts_with("https://")).then(|| link.to_string())
+    }
+
+    /// The board the read-back reports for the confirmed pin.
+    fn confirmed_board<'a>(pin_id: &str, body: &'a Value) -> Option<&'a str> {
+        if body.get("id").and_then(Value::as_str) != Some(pin_id) {
+            return None;
+        }
+        body.get("board_id").and_then(Value::as_str)
+    }
 
     fn image(url: Option<&str>) -> PublishMedia {
         PublishMedia {

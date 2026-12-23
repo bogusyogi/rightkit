@@ -1750,14 +1750,12 @@ mod tests {
             drop_xfa: true,
             ..FormOptions::default()
         };
-        assert!(
-            set_values(
-                &real_xfa,
-                &[("name".into(), FieldValue::Text("x".into()))],
-                &allowed
-            )
-            .is_ok()
-        );
+        assert!(set_values(
+            &real_xfa,
+            &[("name".into(), FieldValue::Text("x".into()))],
+            &allowed
+        )
+        .is_ok());
         assert!(set(&xfa, "name", FieldValue::Text("x".into())).is_ok());
         let signed = form_pdf(Some(("SigFlags", Object::Integer(3))));
         assert!(matches!(

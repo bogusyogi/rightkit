@@ -1,11 +1,24 @@
 //! Pattern excludes, the build-output switch, and exact-path excludes against a real index.
 #![cfg(target_os = "macos")]
 
-mod common;
-use common::*;
+#[path = "common/config.rs"]
+mod config;
+#[path = "common/file_hits.rs"]
+mod file_hits;
+#[path = "common/static_config.rs"]
+mod static_config;
+#[path = "common/tree.rs"]
+mod tree;
+#[path = "common/write.rs"]
+mod write;
+
+use file_hits::file_hits;
 use rightkit_fsindex::{Index, Item, SortKey};
+use static_config::static_config;
 use std::collections::HashMap;
 use std::path::Path;
+use tree::tree;
+use write::write;
 
 fn build_tree(root: &Path) {
     write(&root.join("target/debug/huge.bin"), 10);

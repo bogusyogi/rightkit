@@ -982,12 +982,10 @@ mod tests {
             fs::metadata(&real).expect("meta").permissions().mode() & 0o7777,
             0o600
         );
-        assert!(
-            fs::symlink_metadata(&link)
-                .expect("link")
-                .file_type()
-                .is_symlink()
-        );
+        assert!(fs::symlink_metadata(&link)
+            .expect("link")
+            .file_type()
+            .is_symlink());
 
         // A direct write_atomic through the link is resolved too.
         write_atomic(&link, b"direct").expect("direct");
@@ -1080,12 +1078,12 @@ mod tests {
 
     #[test]
     #[cfg(windows)]
-    #[allow(clippy::permissions_set_readonly_false)]
     fn finding7_a_read_only_file_is_refused_and_left_alone() {
         let dir = scratch("readonly");
         let target = dir.join("locked.pdf");
         fs::write(&target, b"old").expect("old");
         let mut permissions = fs::metadata(&target).expect("meta").permissions();
+        let writable = permissions.clone();
         permissions.set_readonly(true);
         fs::set_permissions(&target, permissions).expect("read-only");
 
@@ -1100,9 +1098,7 @@ mod tests {
         assert_eq!(fs::read(&target).expect("read"), b"old");
         assert_eq!(temps_in(&dir), Vec::<String>::new());
 
-        let mut permissions = fs::metadata(&target).expect("meta").permissions();
-        permissions.set_readonly(false);
-        fs::set_permissions(&target, permissions).expect("writable again");
+        fs::set_permissions(&target, writable).expect("writable again");
         let _ = fs::remove_dir_all(&dir);
     }
 }

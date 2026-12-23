@@ -30,8 +30,13 @@ use rightkit_evidence_contracts::{
 };
 use serde_json::{json, Value};
 
-mod common;
-use common::{authenticate, FindingDisposition};
+#[path = "common/budget.rs"]
+mod budget;
+#[path = "common/negative.rs"]
+mod negative;
+#[path = "common/receipts.rs"]
+mod receipts;
+use receipts::authenticate;
 
 const KEY: &[u8] = b"reasoning-packets-fixture-signing-key";
 const RAW_PROVIDER: &str = "reasoning.performance";
@@ -261,7 +266,7 @@ fn ingest_fixture(
     env: &Env,
     item: &PendingLensWork,
     mut result: Value,
-    disposition: FindingDisposition,
+    disposition: &str,
 ) -> rightkit_code_audit_engine::native_providers::reasoning::ingest::IngestedLens {
     authenticate(&env.run, &item.request, &mut result, disposition);
     ingest_lens_result(&env.run, env.provider, &result).unwrap()
@@ -457,12 +462,7 @@ fn a_hundred_kib_file_is_chunked_on_line_boundaries_with_full_line_coverage() {
 
     // Ingesting every part of a split file covers it.
     for item in &env.work {
-        ingest_fixture(
-            &env,
-            item,
-            part_result(item, json!([])),
-            FindingDisposition::Upheld,
-        );
+        ingest_fixture(&env, item, part_result(item, json!([])), "upheld");
     }
     let recomputed = recompute_run(&env.run).unwrap();
     assert_eq!(recomputed.report.status, ReportStatus::Clean);
@@ -475,12 +475,7 @@ fn all_parts_ingested_is_complete_and_all_but_one_names_the_outstanding_part() {
     assert!(total > 2);
 
     for item in env.work.iter().take(total - 1) {
-        ingest_fixture(
-            &env,
-            item,
-            part_result(item, json!([])),
-            FindingDisposition::Upheld,
-        );
+        ingest_fixture(&env, item, part_result(item, json!([])), "upheld");
     }
     let pending = recompute_run(&env.run).unwrap();
     assert_eq!(pending.report.status, ReportStatus::Incomplete);
@@ -499,12 +494,7 @@ fn all_parts_ingested_is_complete_and_all_but_one_names_the_outstanding_part() {
 
     // The last ingest reports the provider-level state.
     let last = &env.work[total - 1];
-    let ingested = ingest_fixture(
-        &env,
-        last,
-        part_result(last, json!([])),
-        FindingDisposition::Upheld,
-    );
+    let ingested = ingest_fixture(&env, last, part_result(last, json!([])), "upheld");
     assert!(ingested.complete, "{:?}", ingested.coverage_gaps);
     assert_eq!(ingested.part, Some(total as u32));
     assert_eq!(ingested.parts_ingested, Some(total as u32));
@@ -533,7 +523,7 @@ fn ingesting_a_single_part_reports_the_provider_level_outstanding_work() {
         &env,
         &env.work[0],
         part_result(&env.work[0], json!([])),
-        FindingDisposition::Upheld,
+        "upheld",
     );
     assert!(!ingested.complete);
     assert_eq!(ingested.parts_total, Some(total as u32));
@@ -622,7 +612,7 @@ fn a_file_split_across_parts_is_covered_only_when_every_chunk_is_ingested() {
             &env,
             item,
             part_result(item, json!([])),
-            FindingDisposition::Upheld,
+            "upheld",
         ));
     }
     let before = latest.unwrap();
@@ -633,7 +623,7 @@ fn a_file_split_across_parts_is_covered_only_when_every_chunk_is_ingested() {
         &env,
         &env.work[last],
         part_result(&env.work[last], json!([])),
-        FindingDisposition::Upheld,
+        "upheld",
     );
     assert_eq!((after.examined, after.expected), (20, 20));
     assert!(after.complete, "{:?}", after.coverage_gaps);
@@ -644,7 +634,7 @@ fn a_file_split_across_parts_is_covered_only_when_every_chunk_is_ingested() {
         &alone,
         &alone.work[last],
         part_result(&alone.work[last], json!([])),
-        FindingDisposition::Upheld,
+        "upheld",
     );
     assert_eq!((only_last.examined, only_last.expected), (0, 20));
     assert!(!only_last.complete);
@@ -691,7 +681,7 @@ fn finding_ids_must_be_unique_across_parts() {
             &env.work[0],
             json!([finding("p0001-a", &first_path, &text_for(&first_path))]),
         ),
-        FindingDisposition::Unresolved,
+        "unresolved",
     );
     let mut duplicate_result = part_result(
         &env.work[1],
@@ -701,7 +691,7 @@ fn finding_ids_must_be_unique_across_parts() {
         &env.run,
         &env.work[1].request,
         &mut duplicate_result,
-        FindingDisposition::Unresolved,
+        "unresolved",
     );
     let duplicate = ingest_lens_result(&env.run, env.provider, &duplicate_result)
         .unwrap_err()
@@ -714,7 +704,7 @@ fn finding_ids_must_be_unique_across_parts() {
             &env.work[1],
             json!([finding("p0002-a", &other_path, &text_for(&other_path))]),
         ),
-        FindingDisposition::Unresolved,
+        "unresolved",
     );
     let recomputed = recompute_run(&env.run).unwrap();
     let ids: Vec<&str> = recomputed

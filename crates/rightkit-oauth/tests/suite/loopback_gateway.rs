@@ -1,7 +1,6 @@
 //! Public PKCE helpers, the tolerant loopback listener and the gateway JSON exchange, run
 //! against an in-process fake gateway (`crate::testing::MockServer`).
 
-
 use std::io::{Read, Write};
 use std::net::{Ipv4Addr, TcpStream};
 use std::thread;

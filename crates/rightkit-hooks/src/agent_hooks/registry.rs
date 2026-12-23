@@ -595,10 +595,7 @@ mod tests {
         reg.revoke("Notification#0");
         assert_eq!(
             reg.snapshot(),
-            vec![
-                "Notification#0".to_string(),
-                "PreToolUse#0".to_string(),
-            ]
+            vec!["Notification#0".to_string(), "PreToolUse#0".to_string(),]
         );
     }
 

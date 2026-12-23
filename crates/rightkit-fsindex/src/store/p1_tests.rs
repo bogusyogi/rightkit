@@ -4,6 +4,32 @@
 use super::*;
 use std::collections::BTreeMap;
 
+impl Store {
+    /// Fresh store. `dir` must exist for a file-backed store; `None` is anonymous (no persistence).
+    pub fn create(
+        dir: Option<&Path>,
+        package_exts: Vec<Vec<u8>>,
+        fingerprint: u64,
+    ) -> io::Result<Store> {
+        Self::create_sized(dir, package_exts, fingerprint, SizeHint::default())
+    }
+
+    /// Clone groups that were promoted to a full `Group` (two or more members).
+    pub fn multi_clone_groups(&self) -> usize {
+        self.clone_multi.len()
+    }
+
+    /// Parent slot of `s` (`NONE` for a root).
+    pub fn parent_slot(&self, s: u32) -> u32 {
+        self.c_parent.get(s as usize)
+    }
+}
+
+/// Test-only read of the index's own state file (store.rs is the sanctioned opener).
+fn read_state_file(path: &std::path::Path) -> Vec<u8> {
+    std::fs::read(path).unwrap()
+}
+
 fn fd(dev: u32, fileid: u64, cloneid: u64, alloc: u64, private: u64) -> EntryData {
     EntryData {
         kind: KIND_FILE,
@@ -483,4 +509,32 @@ fn unique_name_churn_is_garbage_and_rewrite_stops_compaction() {
     assert_eq!(fresh.live_bytes(), expected);
     assert!(!fresh.wants_compaction(0));
     assert_eq!(fresh.rollup(fresh.roots[0]), s.rollup(s.roots[0]));
+}
+
+fn big_store(dir: &Path) -> (Store, u32) {
+    let mut s = Store::create(Some(dir), Vec::new(), 7).unwrap();
+    let root = s.add_root(b"/r", dir_d(1)).unwrap();
+    for i in 0..50_000 {
+        s.add_child(
+            root,
+            format!("f{i}").as_bytes(),
+            fd(1, i + 2, 0, 4096, 4096),
+        )
+        .unwrap();
+    }
+    (s, root)
+}
+
+#[test]
+fn a_clean_commit_still_refreshes_a_stale_header_stamp() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut s, _) = big_store(dir.path());
+    s.commit(1).unwrap();
+    s.take_flushed_bytes();
+    s.committed_at -= HEADER_REFRESH_SECS + 1;
+    s.commit(1).unwrap();
+    assert!(
+        s.take_flushed_bytes() > 0,
+        "an hour-old confirmation is renewed even with nothing to write"
+    );
 }

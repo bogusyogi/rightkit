@@ -2506,8 +2506,10 @@ impl Shared {
     }
 }
 
-#[cfg(all(test, target_os = "macos"))]
+#[cfg(test)]
 mod tests {
+    #![cfg(target_os = "macos")]
+
     use super::*;
 
     #[test]

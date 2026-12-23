@@ -1,10 +1,23 @@
 //! Per-folder re-list gate under a sustained burst. macOS only (FSEvents).
 #![cfg(target_os = "macos")]
 
-mod common;
-use common::*;
+#[path = "common/config.rs"]
+mod config;
+#[path = "common/settled.rs"]
+mod settled;
+#[path = "common/tree.rs"]
+mod tree;
+#[path = "common/wait_for.rs"]
+mod wait_for;
+#[path = "common/write.rs"]
+mod write;
+
+use config::config;
 use rightkit_fsindex::Index;
 use std::time::{Duration, Instant};
+use tree::tree;
+use wait_for::wait_for;
+use write::write;
 
 #[test]
 fn a_burst_on_one_folder_is_relisted_a_bounded_number_of_times() {

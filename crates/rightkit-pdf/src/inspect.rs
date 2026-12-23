@@ -3421,9 +3421,29 @@ fn build_island(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use lopdf::{Stream, StringFormat, dictionary};
 
-    use crate::test_fixtures::{PageFixture, build_one_page_pdf as build_pdf, one_page_pdf};
+    /// Encodes `text` through the page font resource `font_id` using the same [`ReverseTable`] that
+    /// decided the page graph's `editable` flag. The tests below encode through it.
+    #[cfg(feature = "edit")]
+    fn encode_for_font(
+        doc: &Document,
+        page_id: ObjectId,
+        font_id: &str,
+        text: &str,
+    ) -> Result<EncodedRun, ReencodeFailure> {
+        let fonts = resolve_page_fonts(doc, page_id);
+        let font = fonts
+            .get(font_id.as_bytes())
+            .ok_or(ReencodeFailure::Blocked)?;
+        let table = font
+            .reverse
+            .as_ref()
+            .map_err(|_| ReencodeFailure::Blocked)?;
+        table.encode(text).map_err(ReencodeFailure::MissingGlyphs)
+    }
+    use lopdf::{dictionary, Stream, StringFormat};
+
+    use crate::test_fixtures::{build_one_page_pdf as build_pdf, one_page_pdf, PageFixture};
 
     /// Reads `/DW` and `/W` of the first descendant font. The third value is `false` when the width
     /// table is not exact: the work budget ran out, so CIDs that the file gives a width may be missing
@@ -4728,12 +4748,10 @@ mod tests {
         );
         let graph = inspect(&doc);
         assert!(graph.islands.iter().any(|island| island.text.contains('C')));
-        assert!(
-            graph
-                .islands
-                .iter()
-                .all(|island| !island.text.contains('Z'))
-        );
+        assert!(graph
+            .islands
+            .iter()
+            .all(|island| !island.text.contains('Z')));
     }
 
     #[test]
@@ -5159,39 +5177,4 @@ mod tests {
             Err(PdfEditError::MalformedContent)
         ));
     }
-}
-
-/// Encodes `text` through the page font resource `font_id` using the same [`ReverseTable`] that
-/// decided the page graph's `editable` flag. The composer's `ExactOperandPatch` calls this.
-#[cfg(all(feature = "edit", test))]
-fn encode_for_font(
-    doc: &Document,
-    page_id: ObjectId,
-    font_id: &str,
-    text: &str,
-) -> Result<EncodedRun, ReencodeFailure> {
-    let fonts = resolve_page_fonts(doc, page_id);
-    let font = fonts
-        .get(font_id.as_bytes())
-        .ok_or(ReencodeFailure::Blocked)?;
-    let table = font
-        .reverse
-        .as_ref()
-        .map_err(|_| ReencodeFailure::Blocked)?;
-    table.encode(text).map_err(ReencodeFailure::MissingGlyphs)
-}
-
-/// Bytes that write `text` verbatim into page font resource `resource_name`, or `None` when the
-/// font cannot encode every character. Thin test-facing view over [`encode_for_font`].
-#[cfg(all(feature = "edit", test))]
-pub(crate) fn simple_font_identity_bytes(
-    doc: &Document,
-    page_id: ObjectId,
-    resource_name: &[u8],
-    text: &str,
-) -> Option<Vec<u8>> {
-    let font_id = String::from_utf8_lossy(resource_name).into_owned();
-    encode_for_font(doc, page_id, &font_id, text)
-        .ok()
-        .map(|run| run.bytes)
 }

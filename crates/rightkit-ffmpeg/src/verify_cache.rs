@@ -108,8 +108,10 @@ pub(crate) fn remember(key: VerifyKey, update: impl FnOnce(&mut VerifyEntry)) {
     update(lock().entry(key).or_default());
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod tests {
+    #![cfg(unix)]
+
     use std::{
         fs,
         io::Write,

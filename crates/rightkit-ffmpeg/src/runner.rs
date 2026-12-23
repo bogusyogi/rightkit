@@ -987,8 +987,10 @@ pub fn spawn_streaming_with_priority(
     command.spawn().map_err(RunError::Spawn)
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod tests {
+    #![cfg(unix)]
+
     use std::{io::Write, path::PathBuf};
 
     use super::*;

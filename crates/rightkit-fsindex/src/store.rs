@@ -1688,34 +1688,6 @@ impl Store {
 }
 
 #[cfg(test)]
-impl Store {
-    /// Fresh store. `dir` must exist for a file-backed store; `None` is anonymous (no persistence).
-    pub fn create(
-        dir: Option<&Path>,
-        package_exts: Vec<Vec<u8>>,
-        fingerprint: u64,
-    ) -> io::Result<Store> {
-        Self::create_sized(dir, package_exts, fingerprint, SizeHint::default())
-    }
-
-    /// Clone groups that were promoted to a full `Group` (two or more members).
-    pub fn multi_clone_groups(&self) -> usize {
-        self.clone_multi.len()
-    }
-
-    /// Parent slot of `s` (`NONE` for a root).
-    pub fn parent_slot(&self, s: u32) -> u32 {
-        self.c_parent.get(s as usize)
-    }
-}
-
-/// Test-only read of the index's own state file (store.rs is the sanctioned opener).
-#[cfg(test)]
-fn read_state_file(path: &std::path::Path) -> Vec<u8> {
-    std::fs::read(path).unwrap()
-}
-
-#[cfg(test)]
 mod tests {
     use super::*;
 

@@ -1,6 +1,9 @@
 //! Decode distinct audio streams from real media & verify output duration in samples.
 
-mod common;
+#[path = "common/binary.rs"]
+mod binary;
+#[path = "common/skip.rs"]
+mod skip;
 
 use std::{path::Path, time::Duration};
 
@@ -11,14 +14,19 @@ use rightkit_ffmpeg::{
 
 const T: Duration = Duration::from_secs(30);
 
+/// Where the FFmpeg lookup looked, for the SKIP line: the `RIGHTKIT_FFMPEG` override and PATH.
+fn ffmpeg_looked_at() -> String {
+    "RIGHTKIT_FFMPEG or PATH (ffmpeg)".to_owned()
+}
+
 /// The `ffmpeg` on PATH, when it runs. The development resolver that used to look elsewhere is
 /// gone, so this is the one place a test finds FFmpeg.
-fn ffmpeg_on_path() -> Option<common::TestBinary> {
+fn ffmpeg_on_path() -> Option<binary::TestBinary> {
     let present = std::process::Command::new("ffmpeg")
         .arg("-version")
         .output()
         .is_ok_and(|output| output.status.success());
-    present.then(|| common::TestBinary::new("ffmpeg"))
+    present.then(|| binary::TestBinary::new("ffmpeg"))
 }
 
 fn two_audio_streams(binary: &dyn FfmpegBinary, output: &Path) {
@@ -46,7 +54,7 @@ fn two_audio_streams(binary: &dyn FfmpegBinary, output: &Path) {
 #[test]
 fn public_decoders_select_audio_streams_and_limit_output_duration() {
     let Some(binary) = ffmpeg_on_path() else {
-        common::skip_missing("FFmpeg", &common::ffmpeg_looked_at());
+        skip::skip_missing("FFmpeg", &ffmpeg_looked_at());
         return;
     };
     let dir = tempfile::tempdir().unwrap();

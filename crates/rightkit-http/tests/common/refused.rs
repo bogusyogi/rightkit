@@ -12,7 +12,6 @@
 //!   the port is taken from below every system's dynamic range (Linux starts at 32768, macOS
 //!   at 49152), where a port-0 bind never lands, and it is checked before use: it can be bound
 //!   here, so nothing has it, and a connect to it is refused.
-#![allow(dead_code)]
 
 pub struct RefusedPort {
     held: sys::Held,
@@ -30,10 +29,6 @@ impl RefusedPort {
 
     pub fn port(&self) -> u16 {
         self.port
-    }
-
-    pub fn url(&self, path: &str) -> String {
-        format!("http://127.0.0.1:{}{path}", self.port)
     }
 }
 

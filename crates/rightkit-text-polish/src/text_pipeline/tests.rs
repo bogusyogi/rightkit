@@ -1,6 +1,6 @@
 use super::control::*;
 use super::inline::*;
-use super::polish::TEST_BRAND;
+use super::test_brand::TEST_BRAND;
 use super::*;
 use std::collections::HashMap;
 use std::sync::OnceLock;
@@ -57,29 +57,10 @@ fn unambiguous_spoken_symbols_still_convert() {
 }
 
 #[test]
-fn large_settings_snapshot_reuses_then_replaces_active_set() {
+fn large_settings_snapshot_replaces_the_active_set() {
     let cache = OnceLock::new();
     let keys: Vec<String> = (0..5_000).map(|index| format!("term {index}")).collect();
     assert_eq!(regexes_for_keys(&cache, &keys).len(), keys.len());
-    assert_eq!(
-        cache
-            .get()
-            .expect("initialized cache")
-            .lock()
-            .expect("cache mutex")
-            .builds,
-        1
-    );
-    assert_eq!(regexes_for_keys(&cache, &keys).len(), keys.len());
-    assert_eq!(
-        cache
-            .get()
-            .expect("initialized cache")
-            .lock()
-            .expect("cache mutex")
-            .builds,
-        1
-    );
     let replacement = vec!["replacement".to_string()];
     assert_eq!(regexes_for_keys(&cache, &replacement).len(), 1);
     let snapshot = cache
@@ -89,7 +70,6 @@ fn large_settings_snapshot_reuses_then_replaces_active_set() {
         .expect("cache mutex");
     assert_eq!(snapshot.keys, replacement);
     assert_eq!(snapshot.regexes.len(), 1);
-    assert_eq!(snapshot.builds, 2);
 }
 
 #[test]

@@ -446,58 +446,10 @@ pub fn scanned_pages(bytes: &[u8]) -> Result<Vec<u32>, RasterError> {
 }
 
 #[cfg(test)]
-pub(crate) mod tests {
+mod tests {
     use super::*;
-    use crate::test_fixtures::{PageFixture, one_page_pdf};
-    use lopdf::{Stream, dictionary};
-
-    /// One 72x72 pt page painting one image XObject over the whole page.
-    pub(crate) fn scan_doc(
-        content: &[u8],
-        image: Stream,
-        extras: Vec<(&'static str, Object)>,
-    ) -> Document {
-        let mut doc = Document::with_version("1.7");
-        let pages_id = doc.new_object_id();
-        let image_id = doc.add_object(image);
-        let content_id = doc.add_object(Stream::new(dictionary! {}, content.to_vec()));
-        let mut page = dictionary! {
-            "Type" => "Page",
-            "Parent" => pages_id,
-            "Contents" => content_id,
-            "MediaBox" => vec![0.into(), 0.into(), 72.into(), 72.into()],
-            "Resources" => dictionary! { "XObject" => dictionary! { "Im0" => image_id } },
-        };
-        for (k, v) in extras {
-            page.set(k, v);
-        }
-        let page_id = doc.add_object(page);
-        doc.objects.insert(
-            pages_id,
-            Object::Dictionary(dictionary! {
-                "Type" => "Pages",
-                "Kids" => vec![page_id.into()],
-                "Count" => 1,
-            }),
-        );
-        let catalog = doc.add_object(dictionary! { "Type" => "Catalog", "Pages" => pages_id });
-        doc.trailer.set("Root", catalog);
-        doc
-    }
-
-    pub(crate) fn gray_2x2() -> Stream {
-        Stream::new(
-            dictionary! {
-                "Type" => "XObject",
-                "Subtype" => "Image",
-                "Width" => 2,
-                "Height" => 2,
-                "ColorSpace" => "DeviceGray",
-                "BitsPerComponent" => 8,
-            },
-            vec![0, 255, 255, 0],
-        )
-    }
+    use crate::test_fixtures::{gray_2x2, one_page_pdf, scan_doc, PageFixture};
+    use lopdf::{dictionary, Stream};
 
     #[test]
     fn an_image_only_page_is_scanned() {

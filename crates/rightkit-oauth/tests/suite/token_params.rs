@@ -1,7 +1,6 @@
 //! Extra token-endpoint parameters (RFC 8707 `resource`, `scope`), `wait_code`, RFC 7009
 //! revocation and the in-memory `TokenStore`, against an in-process mock authorization server.
 
-
 use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::sync::{Arc, Mutex};

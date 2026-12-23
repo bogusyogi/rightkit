@@ -108,12 +108,6 @@ impl Prepared {
             "status": status
         })
     }
-
-    /// The privacy the video is created with.
-    #[cfg(test)]
-    fn privacy(&self) -> &'static str {
-        self.privacy
-    }
 }
 
 /// True for a plain video id: 1 to `MAX_ID` characters of `A-Z a-z 0-9 - _`.
@@ -811,6 +805,13 @@ fn read(job: &Job<'_>, client: &Client, base: &str, token: &str) -> Step {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The privacy the video is created with.
+    impl Prepared {
+        fn privacy(&self) -> &'static str {
+            self.privacy
+        }
+    }
     use crate::wire::{PublishMedia, PublishPayload};
 
     const URL: &str = "http://127.0.0.1:4010/media/video-small.mp4";

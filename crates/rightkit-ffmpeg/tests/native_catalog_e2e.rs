@@ -2,7 +2,8 @@
 //! (binaries and lock files) wherever they exist on this machine, and checks
 //! suite invariants of the embedded catalog.
 
-mod common;
+#[path = "common/skip.rs"]
+mod skip;
 
 use std::{
     collections::BTreeSet,
@@ -526,7 +527,7 @@ fn real_local_artifacts_and_locks_match_their_catalog_records() {
     for (lib, os, arch, rel) in files {
         let path = root.join(rel);
         if !path.is_file() {
-            common::skip_missing(&format!("{lib:?} artifact"), rel);
+            skip::skip_missing(&format!("{lib:?} artifact"), rel);
             continue;
         }
         catalog
@@ -548,7 +549,7 @@ fn real_local_artifacts_and_locks_match_their_catalog_records() {
         old_ort.verify_file(&root.join(dylib)).unwrap();
         verified.push("Onnxruntime".into());
     } else {
-        common::skip_missing("Onnxruntime artifact", dylib);
+        skip::skip_missing("Onnxruntime artifact", dylib);
     }
     // Upstream archive digest for ONNX Runtime 1.24.4.
     let tgz = root.join("genright/.cache/devin-completion-20261006/batch5/voice/dl/onnxruntime-osx-arm64-1.24.4.tgz");
@@ -563,7 +564,7 @@ fn real_local_artifacts_and_locks_match_their_catalog_records() {
     ] {
         let path = root.join(lock);
         if !path.is_file() {
-            common::skip_missing(&format!("{lib:?} lock file"), lock);
+            skip::skip_missing(&format!("{lib:?} lock file"), lock);
             continue;
         }
         let text = std::fs::read_to_string(path).unwrap();
@@ -627,7 +628,7 @@ fn whisper_and_ggml_dylibs_are_catalogued_by_file_and_verify_by_content() {
         );
         let path = dir.join(file);
         if !path.is_file() {
-            common::skip_missing(&format!("retained {file}"), &path.display().to_string());
+            skip::skip_missing(&format!("retained {file}"), &path.display().to_string());
             continue;
         }
         record.verify_file(&path).unwrap();

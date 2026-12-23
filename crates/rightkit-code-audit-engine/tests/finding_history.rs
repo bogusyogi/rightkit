@@ -268,10 +268,7 @@ fn init_state_root() {
         let dir = std::env::temp_dir().join(format!("legion-fh-state-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let dir = dir.canonicalize().unwrap();
-        #[allow(unused_unsafe)]
-        unsafe {
-            std::env::set_var("RIGHTKIT_STATE_ROOT", dir);
-        }
+        std::env::set_var("RIGHTKIT_STATE_ROOT", dir);
     });
 }
 

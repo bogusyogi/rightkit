@@ -30,8 +30,14 @@ use rightkit_evidence_contracts::{
 };
 use serde_json::{json, Value};
 
-mod common;
-use common::{authenticate, record_budget_usage, verify, FindingDisposition};
+#[path = "common/budget.rs"]
+mod budget;
+#[path = "common/negative.rs"]
+mod negative;
+#[path = "common/receipts.rs"]
+mod receipts;
+use budget::record_budget_usage;
+use receipts::{authenticate, verify};
 
 const SCANNER_PROVIDER_ID: &str = "fixture.scanner";
 const DB_SOURCE: &str = "fn run(q: &str) {\n    db.execute(&format!(\"select {q}\"));\n}\n";
@@ -539,12 +545,7 @@ fn mint_stage_receipts(run: &Run, verdicts: &[Value]) {
 fn authenticated_adjudication_result(run: &Run, confirm_sql: bool) -> Value {
     let mut result = adjudication_result(run, confirm_sql);
     mint_stage_receipts(run, result["verdicts"].as_array().unwrap());
-    verify(
-        &run.run,
-        &run.adjudication.request,
-        &mut result,
-        FindingDisposition::Upheld,
-    );
+    verify(&run.run, &run.adjudication.request, &mut result, "upheld");
     result
 }
 
@@ -680,7 +681,7 @@ fn ingest_fixture(
     run_dir: &Path,
     work: &PendingLensWork,
     mut result: Value,
-    disposition: FindingDisposition,
+    disposition: &str,
 ) -> rightkit_code_audit_engine::native_providers::reasoning::ingest::IngestedLens {
     authenticate(run_dir, &work.request, &mut result, disposition);
     ingest_lens_result(run_dir, work.provider_id.as_str(), &result).unwrap()
@@ -761,12 +762,7 @@ fn adjudication_under_derived_context_policy_records_a_gap_not_an_attestation() 
     let run = setup("derived-context");
     let result = adjudication_result(&run, true);
     let mut result = result;
-    authenticate(
-        &run.run,
-        &run.adjudication.request,
-        &mut result,
-        FindingDisposition::Upheld,
-    );
+    authenticate(&run.run, &run.adjudication.request, &mut result, "upheld");
     ingest_lens_result(&run.run, ADJUDICATOR_PROVIDER_ID, &result).unwrap();
     let recomputed = recompute_run(&run.run).unwrap();
     assert!(
@@ -813,12 +809,7 @@ fn historical_batch_packet_without_child_items_remains_ingestable_as_derived() {
         &serde_json::to_value(&run.adjudication).unwrap(),
     );
 
-    authenticate(
-        &run.run,
-        &run.adjudication.request,
-        &mut result,
-        FindingDisposition::Upheld,
-    );
+    authenticate(&run.run, &run.adjudication.request, &mut result, "upheld");
     ingest_lens_result(&run.run, ADJUDICATOR_PROVIDER_ID, &result).unwrap();
     let recomputed = recompute_run(&run.run).unwrap();
     assert!(recomputed.report.gaps.iter().any(|gap| {
@@ -960,7 +951,7 @@ fn ingesting_the_variant_result_clears_the_parent_gap() {
         &run.run.join(FOLLOWUP_DIR),
         &variant_packet(&run),
         variant_result(&run, json!([sibling_finding])),
-        FindingDisposition::Upheld,
+        "upheld",
     );
     assert!(ingested.complete);
     assert_eq!((ingested.examined, ingested.expected), (4, 4));
@@ -1005,7 +996,7 @@ fn variant_findings_cannot_anchor_outside_the_frozen_analysis_scope() {
         &run.run.join(FOLLOWUP_DIR),
         &variant_packet(&run).request,
         &mut result,
-        FindingDisposition::Upheld,
+        "upheld",
     );
 
     let error = match ingest_lens_result(&run.run.join(FOLLOWUP_DIR), VARIANT_PROVIDER_ID, &result)
@@ -1028,7 +1019,7 @@ fn a_variant_result_with_no_variants_also_clears_the_gap() {
         &run.run.join(FOLLOWUP_DIR),
         &variant_packet(&run),
         variant_result(&run, json!([])),
-        FindingDisposition::Upheld,
+        "upheld",
     );
     let after = recompute_run(&run.run).unwrap();
     assert!(
@@ -1053,7 +1044,7 @@ fn omitting_the_variant_result_keeps_the_gap() {
         &run.run.join(FOLLOWUP_DIR),
         &variant_packet(&run),
         variant_result(&run, json!([])),
-        FindingDisposition::Upheld,
+        "upheld",
     );
     assert!(!has_pending_gap(
         &recompute_run(&run.run).unwrap().report.gaps
@@ -1075,7 +1066,7 @@ fn tampering_with_the_parent_digest_keeps_the_gap() {
         &run.run.join(FOLLOWUP_DIR),
         &variant_packet(&run),
         variant_result(&run, json!([])),
-        FindingDisposition::Upheld,
+        "upheld",
     );
     assert!(!has_pending_gap(
         &recompute_run(&run.run).unwrap().report.gaps
@@ -1100,7 +1091,7 @@ fn tampering_with_the_parent_digest_keeps_the_gap() {
         &run.run.join(FOLLOWUP_DIR),
         &variant_packet(&run),
         variant_result(&run, json!([])),
-        FindingDisposition::Upheld,
+        "upheld",
     );
     let frozen_path = run.run.join(FOLLOWUP_DIR).join(FROZEN_PLAN_FILE);
     let mut frozen = read_json(&frozen_path);
@@ -1124,7 +1115,7 @@ fn a_follow_up_scoped_to_other_paths_does_not_clear_the_gap() {
         &run.run.join(FOLLOWUP_DIR),
         &variant_packet(&run),
         variant_result(&run, json!([])),
-        FindingDisposition::Upheld,
+        "upheld",
     );
     let frozen_path = run.run.join(FOLLOWUP_DIR).join(FROZEN_PLAN_FILE);
     let mut frozen = read_json(&frozen_path);
@@ -1270,7 +1261,7 @@ fn a_partitioned_variant_denominator_binds_every_part_and_needs_all_of_them() {
             &dir,
             part,
             variant_numbered_part_result(&run, part, number, json!([])),
-            FindingDisposition::Upheld,
+            "upheld",
         );
     }
     let partial = recompute_run(&run.run).unwrap();
@@ -1292,7 +1283,7 @@ fn a_partitioned_variant_denominator_binds_every_part_and_needs_all_of_them() {
         &dir,
         &parts[total - 1],
         variant_numbered_part_result(&run, &parts[total - 1], total - 1, json!([])),
-        FindingDisposition::Upheld,
+        "upheld",
     );
     let after = recompute_run(&run.run).unwrap();
     assert!(

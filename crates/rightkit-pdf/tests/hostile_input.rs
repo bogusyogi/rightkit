@@ -13,7 +13,7 @@
 use std::sync::mpsc;
 use std::time::Duration;
 
-use lopdf::{Dictionary, Document, Object, ObjectId, Stream, dictionary};
+use lopdf::{dictionary, Dictionary, Document, Object, ObjectId, Stream};
 use rightkit_pdf::inspect::page_graph_from_bytes;
 use rightkit_pdf::model::PdfEditBlocker;
 

@@ -1,13 +1,20 @@
 //! One routing decision per hop (finding 3). `ProxyMode::Environment` reads the process
 //! environment, so this binary holds one test function and sets the variables once.
 
-mod common;
+#[path = "common/policy.rs"]
+mod policy;
+#[path = "common/proxy.rs"]
+mod proxy;
+#[path = "common/raw.rs"]
+mod raw;
 
+use std::io::Write;
 use std::net::IpAddr;
 use std::time::Duration;
 
-use crate::common::testing::{loopback_policy, MockResponse, MockServer};
-use common::TestProxy;
+use crate::policy::loopback_policy;
+use crate::proxy::TestProxy;
+use crate::raw::RawServer;
 use rightkit_http::*;
 
 fn policy() -> AddressPolicy {
@@ -41,7 +48,7 @@ fn is_denied(e: &HttpError) -> bool {
 
 #[test]
 fn wildcard_no_proxy_hosts_go_direct_and_are_vetted_in_both_clients_and_after_redirects() {
-    let proxy = TestProxy::start();
+    let proxy = TestProxy::start_to(None);
     for name in [
         "ALL_PROXY",
         "all_proxy",
@@ -64,8 +71,10 @@ fn wildcard_no_proxy_hosts_go_direct_and_are_vetted_in_both_clients_and_after_re
     assert_eq!(proxy.total(), 0, "blocking client reached the proxy");
 
     // A redirect hop to a wildcard-listed host.
-    let redirector = MockServer::start(|_, _| {
-        MockResponse::new(302).header("Location", "http://api.example.com:8080/")
+    let redirector = RawServer::start(|stream, _, _| {
+        let _ = stream.write_all(
+            b"HTTP/1.1 302 Found\r\nLocation: http://api.example.com:8080/\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+        );
     });
     let err = blocking
         .send(&Request::get(redirector.url("/")))

@@ -339,8 +339,9 @@ pub(crate) fn run_stdout(
     Some(stdout)
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod tool_tests {
+    #![cfg(unix)]
     use super::*;
     use std::os::unix::fs::PermissionsExt;
 
@@ -379,8 +380,9 @@ mod tool_tests {
     }
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod exploit_tests {
+    #![cfg(unix)]
     //! Regression tests for repository-configured execution reproduced by the
     //! adversarial review: submodule filter drivers and signature programs.
     use super::*;

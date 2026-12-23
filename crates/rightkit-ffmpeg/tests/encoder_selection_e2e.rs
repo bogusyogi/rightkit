@@ -1,9 +1,10 @@
 //! Public inventory/qualification APIs through real owned child processes.
 #![cfg(unix)]
 
-mod common;
+#[path = "common/binary.rs"]
+mod binary;
 
-use common::TestBinary;
+use binary::TestBinary;
 use rightkit_ffmpeg::encoders::{
     qualify_encoder, select_qualified_delivery, Encoder, EncoderError, EncoderInventory,
 };

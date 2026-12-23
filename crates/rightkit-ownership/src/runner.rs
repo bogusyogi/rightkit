@@ -296,8 +296,10 @@ pub fn resolve_lexical(path: &Path) -> PathBuf {
     out
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod tests {
+    #![cfg(unix)]
+
     use std::fs;
 
     use super::*;

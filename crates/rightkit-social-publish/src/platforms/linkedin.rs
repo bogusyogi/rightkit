@@ -125,12 +125,6 @@ pub struct Prepared {
 }
 
 impl Prepared {
-    /// The author URN: the member, or the organisation named by `settings.author_organization`.
-    #[cfg(test)]
-    pub fn author(&self) -> &str {
-        &self.author
-    }
-
     /// The create request body. `content` is present only when the post has images.
     pub fn body(&self) -> Value {
         let mut body = json!({
@@ -233,9 +227,6 @@ pub fn counted_length(text: &str) -> usize {
 
 /// How `build` treats the payload's media.
 enum Mode<'a> {
-    /// The text-only builder: any media is refused (the job has no upload step on this path).
-    #[cfg(test)]
-    NoMedia,
     /// The enqueue check: the media must be postable, but nothing is uploaded yet.
     Check,
     /// The create step: the media has been uploaded and these are its URNs, one per item.
@@ -425,16 +416,6 @@ fn build(
     let author = author_of(remote_account, &payload.settings)?;
     let mut images: Vec<String> = Vec::new();
     match mode {
-        #[cfg(test)]
-        Mode::NoMedia => {
-            if !payload.media.is_empty() {
-                return Err((
-                    "media_unsupported",
-                    "a linkedin post with media needs the image upload step; remove the media from the entry"
-                        .to_string(),
-                ));
-            }
-        }
         Mode::Check => check_media(payload)?,
         Mode::Images(urns) => {
             check_media(payload)?;
@@ -496,18 +477,6 @@ fn build(
         images,
         title,
     })
-}
-
-/// Validate a text-only payload and build the post. Refused before any request: media (use [`prepare_with`]
-/// once the images are uploaded), a `settings.visibility` other than `PUBLIC` (the only visibility sent), a bad
-/// `settings.author_organization`, an empty text, a text holding a markup character (see `RESERVED`), a text
-/// over [`COMMENTARY_LIMIT`], and an account that is not a member id.
-#[cfg(test)]
-pub fn prepare(
-    payload: &crate::wire::PublishPayload,
-    remote_account: &str,
-) -> Result<Prepared, Fail> {
-    build(payload, remote_account, Mode::NoMedia)
 }
 
 /// `prepare` for a payload whose images are uploaded: `images` holds one image URN per media item, in entry
@@ -575,12 +544,6 @@ fn parse_init_field(body: &Value, field: &str, prefix: &str) -> Option<(String, 
     let urn = value.get(field)?.as_str()?;
     (crate::media::plain_url(url) && valid_urn_with(prefix, urn))
         .then(|| (url.to_string(), urn.to_string()))
-}
-
-/// `(uploadUrl, image URN)` of an initialise answer, or None when either is missing or odd.
-#[cfg(test)]
-pub fn parse_init(body: &Value) -> Option<(String, String)> {
-    parse_init_field(body, "image", "urn:li:image:")
 }
 
 /// The image URN of an [`upload_image`] answer (`{"image": urn}`).
@@ -1036,6 +999,23 @@ mod tests {
     use super::*;
     use crate::wire::PublishPayload;
 
+    /// The text-only builder of these tests: any media is refused, as the job has no upload step
+    /// on this path. Media-free payloads go through the same checks as `build` with `Mode::Check`.
+    fn prepare(payload: &PublishPayload, remote_account: &str) -> Result<Prepared, Fail> {
+        if !payload.media.is_empty() {
+            return Err((
+                "media_unsupported",
+                "a linkedin post with media needs the image upload step; remove the media from the entry"
+                    .to_string(),
+            ));
+        }
+        build(payload, remote_account, Mode::Check)
+    }
+
+    fn parse_init(body: &Value) -> Option<(String, String)> {
+        parse_init_field(body, "image", "urn:li:image:")
+    }
+
     fn payload(caption: &str, settings: Value) -> PublishPayload {
         PublishPayload {
             caption: caption.to_string(),
@@ -1282,7 +1262,7 @@ mod tests {
             ACCOUNT,
         )
         .expect("prepared");
-        assert_eq!(org.author(), "urn:li:organization:1000001");
+        assert_eq!(org.author, "urn:li:organization:1000001");
         assert_eq!(org.body()["author"], "urn:li:organization:1000001");
         // The member account is still validated, and the setting never reaches the URN as text.
         assert!(matches!(

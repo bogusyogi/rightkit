@@ -1179,19 +1179,17 @@ mod tests {
     #[test]
     fn marks_validate_and_clear() {
         let mut marks = RedactMarks::new();
-        assert!(
-            marks
-                .add(
-                    1,
-                    PdfRect {
-                        x: 0.0,
-                        y: 0.0,
-                        width: 0.0,
-                        height: 5.0
-                    }
-                )
-                .is_err()
-        );
+        assert!(marks
+            .add(
+                1,
+                PdfRect {
+                    x: 0.0,
+                    y: 0.0,
+                    width: 0.0,
+                    height: 5.0
+                }
+            )
+            .is_err());
         let rect = PdfRect {
             x: 1.0,
             y: 2.0,

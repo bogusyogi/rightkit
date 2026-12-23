@@ -22,7 +22,8 @@ use rightkit_evidence_contracts::{
 use serde_json::{json, Value};
 use sha2::Sha256;
 
-mod common;
+#[path = "common/negative.rs"]
+mod negative;
 
 fn fixture_root() -> &'static std::path::Path {
     static ROOT: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
@@ -138,7 +139,7 @@ fn result(request: &ReasoningInvocation) -> ProviderResult {
     let author_result = json!({"schemaVersion":1,"kind":"legion-lens-result","provider":request.provider_id,
         "packetDigest":canonical_digest(&request.packet).unwrap(),"planDigest":request.plan_digest,
         "complete":true,"findings":[],"withdrawn":[],"details":{"fixtureSimulation":true}});
-    let negative_review = common::negative_review(request, &author_result, fixture_root());
+    let negative_review = negative::negative_review(request, &author_result, fixture_root());
     let verification_gap = (negative_review["verdict"] == "unresolved").then(|| {
         format!(
             "verification-negative-unresolved:{}:{}",

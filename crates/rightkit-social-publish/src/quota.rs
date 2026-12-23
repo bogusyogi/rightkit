@@ -44,38 +44,6 @@ pub const DEFAULT_MIN_GAP_SECS: i64 = 900;
 /// account. NOT a platform limit and not sourced from any platform; the single place the number lives.
 pub const DEFAULT_MAX_PER_DAY: i64 = 10;
 
-/// A platform's own published creates-per-day ceiling, with its official source. Recorded ONLY where a
-/// fetched official page states a number (access date 2026-10-17); every other platform has no entry and
-/// keeps the caution default. The per-day figure is the platform's, not the host's.
-#[cfg(test)]
-pub struct PlatformCeiling {
-    pub platform: &'static str,
-    pub per_day: i64,
-    pub source: &'static str,
-}
-
-#[cfg(test)]
-pub const PLATFORM_CEILINGS: &[PlatformCeiling] = &[
-    // The page states 100 (overview) and 50 (carousel section) without saying which is current: the lower is kept.
-    PlatformCeiling {
-        platform: "instagram",
-        per_day: 50,
-        source: "https://developers.facebook.com/docs/instagram-platform/content-publishing (accessed 2026-10-17; page also says 100 per 24 h moving period)",
-    },
-    // videos.insert has its own default of 100 calls per day, 1 unit each.
-    PlatformCeiling {
-        platform: "youtube",
-        per_day: 100,
-        source: "https://developers.google.com/youtube/v3/determine_quota_cost (accessed 2026-10-17)",
-    },
-];
-
-/// The sourced ceiling of a platform, if an official source states one.
-#[cfg(test)]
-pub fn platform_ceiling(platform: &str) -> Option<&'static PlatformCeiling> {
-    PLATFORM_CEILINGS.iter().find(|c| c.platform == platform)
-}
-
 /// Bounds `publish.quota_put` accepts (the store's CHECK constraints repeat them).
 const MIN_GAP_LOWEST: i64 = 60;
 const MIN_GAP_HIGHEST: i64 = 86_400;
@@ -1135,6 +1103,36 @@ pub fn next(store: &dyn PublishQuotaStore, input: Value) -> Result<Value, Fail> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A platform's own published creates-per-day ceiling, with its official source. Recorded ONLY where a
+    /// fetched official page states a number (access date 2026-10-17); every other platform has no entry and
+    /// keeps the caution default. The per-day figure is the platform's, not the host's.
+    struct PlatformCeiling {
+        pub platform: &'static str,
+        pub per_day: i64,
+        pub source: &'static str,
+    }
+
+    const PLATFORM_CEILINGS: &[PlatformCeiling] = &[
+        // The page states 100 (overview) and 50 (carousel section) without saying which is current: the lower is kept.
+        PlatformCeiling {
+            platform: "instagram",
+            per_day: 50,
+            source: "https://developers.facebook.com/docs/instagram-platform/content-publishing (accessed 2026-10-17; page also says 100 per 24 h moving period)",
+        },
+        // videos.insert has its own default of 100 calls per day, 1 unit each.
+        PlatformCeiling {
+            platform: "youtube",
+            per_day: 100,
+            source: "https://developers.google.com/youtube/v3/determine_quota_cost (accessed 2026-10-17)",
+        },
+    ];
+
+    /// The sourced ceiling of a platform, if an official source states one.
+    fn platform_ceiling(platform: &str) -> Option<&'static PlatformCeiling> {
+        PLATFORM_CEILINGS.iter().find(|c| c.platform == platform)
+    }
+
     use crate::protocol::PUBLISH_NEXT_REASONS;
 
     const T0: i64 = 1_790_000_000; // 2026-09-21T14:13:20Z, UTC day 20717

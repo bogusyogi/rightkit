@@ -230,3 +230,21 @@ pub mod build_script {
         }
     }
 }
+
+#[cfg(test)]
+mod env_file_tests {
+    use super::build_script::set_env_from_file;
+
+    #[test]
+    fn a_file_becomes_a_one_line_variable_and_a_missing_one_changes_nothing() {
+        let var = "RIGHTKIT_TEST_ENV_FROM_FILE";
+        let path = std::env::temp_dir().join(format!("rk-env-file-{}", std::process::id()));
+        assert!(!set_env_from_file(var, &path));
+        assert!(std::env::var_os(var).is_none());
+
+        std::fs::write(&path, "{\r\n \"a\": 1\n}\n").expect("write");
+        assert!(set_env_from_file(var, &path));
+        assert_eq!(std::env::var(var).expect("set"), "{ \"a\": 1}");
+        std::fs::remove_file(&path).expect("clean up");
+    }
+}

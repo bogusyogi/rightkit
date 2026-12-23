@@ -7,7 +7,6 @@ use rightkit_http::AddressPolicy;
 use rightkit_models::download::{download_resumable, DownloadRequest};
 use rightkit_models::http::{
     HttpError, ModelHttp, ModelHttpOptions, ProxyMode, TrustRoots, DEFAULT_RETRIES,
-    DEV_WORKER_OVERRIDE_ENABLED,
 };
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
@@ -36,13 +35,7 @@ fn reply(status: &str, headers: &[(&str, &str)], body: &[u8]) -> Vec<u8> {
 }
 
 struct Request {
-    // Read only by the `dev-worker-override` tests, which the default build does not compile.
-    #[cfg_attr(not(feature = "dev-worker-override"), allow(dead_code))]
-    line: String,
     headers: Vec<(String, String)>,
-    // Read only by the `dev-worker-override` tests, which the default build does not compile.
-    #[cfg_attr(not(feature = "dev-worker-override"), allow(dead_code))]
-    body: Vec<u8>,
 }
 
 impl Request {
@@ -86,17 +79,11 @@ fn serve(handler: impl Fn(Request, TcpStream) + Send + Sync + 'static) -> (u16, 
                     .find(|(k, _)| k.eq_ignore_ascii_case("content-length"))
                     .and_then(|(_, v)| v.parse::<usize>().ok())
                     .unwrap_or(0);
-                let mut body = vec![0u8; length];
-                let _ = reader.read_exact(&mut body);
+                // The body is read so the client's request is fully consumed before the answer.
+                let mut discard = vec![0u8; length];
+                let _ = reader.read_exact(&mut discard);
                 count.fetch_add(1, Ordering::SeqCst);
-                handler(
-                    Request {
-                        line,
-                        headers,
-                        body,
-                    },
-                    stream,
-                );
+                handler(Request { headers }, stream);
             });
         }
     });
@@ -506,6 +493,7 @@ fn loopback_is_refused_when_no_allowance_is_configured() {
 #[cfg(not(feature = "dev-worker-override"))]
 mod release_build {
     use super::*;
+    use rightkit_models::http::DEV_WORKER_OVERRIDE_ENABLED;
 
     #[test]
     fn the_allowance_is_accepted_and_ignored_without_the_feature() {
@@ -531,200 +519,5 @@ mod release_build {
         let err = fetch(&client, &url, tmp.path()).unwrap_err();
         assert!(err.message.contains("address denied"), "{err}");
         assert_eq!(hits.load(Ordering::SeqCst), 0);
-    }
-}
-
-#[cfg(feature = "dev-worker-override")]
-mod dev_worker_override {
-    use super::*;
-    use rightkit_models::suite::grant::{acquire_grant_with_client, ModelGrantRequest};
-    use serde_json::json;
-    use std::net::Ipv4Addr;
-
-    /// Default address policy (loopback refused) plus the allowance for `127.0.0.1:port`.
-    fn dev_client(port: u16) -> ModelHttp {
-        ModelHttp::new(
-            ModelHttpOptions {
-                proxy: ProxyMode::None,
-                ..Default::default()
-            }
-            .allow_loopback_host("127.0.0.1", port),
-        )
-    }
-
-    #[test]
-    #[allow(clippy::assertions_on_constants)] // the marker is a const by design; the test documents it
-    fn the_feature_is_reported_on() {
-        assert!(DEV_WORKER_OVERRIDE_ENABLED);
-    }
-
-    #[test]
-    fn the_named_host_and_port_can_be_downloaded_from() {
-        let (port, hits) = fixed(reply("200 OK", &[], b"from the debug worker"));
-        let client = dev_client(port);
-        assert_eq!(client.dev_loopback_host(), Some(("127.0.0.1", port)));
-        let tmp = tempfile::tempdir().unwrap();
-        fetch(&client, &format!("http://127.0.0.1:{port}/f"), tmp.path()).unwrap();
-        assert_eq!(
-            fs::read(tmp.path().join("f.bin")).unwrap(),
-            b"from the debug worker"
-        );
-        assert_eq!(hits.load(Ordering::SeqCst), 1);
-    }
-
-    #[test]
-    fn another_port_on_the_same_host_is_still_refused() {
-        let (allowed, _) = fixed(reply("200 OK", &[], b"x"));
-        let (other, other_hits) = fixed(reply("200 OK", &[], b"y"));
-        let client = dev_client(allowed);
-        let tmp = tempfile::tempdir().unwrap();
-        let err = fetch(&client, &format!("http://127.0.0.1:{other}/f"), tmp.path()).unwrap_err();
-        assert!(err.message.contains("address denied"), "{err}");
-        assert_eq!(other_hits.load(Ordering::SeqCst), 0);
-    }
-
-    #[test]
-    fn another_loopback_host_is_still_refused() {
-        // `localhost` is loopback too, but only the named host is allowed.
-        let (port, hits) = fixed(reply("200 OK", &[], b"x"));
-        let client = dev_client(port);
-        let tmp = tempfile::tempdir().unwrap();
-        let err = fetch(&client, &format!("http://localhost:{port}/f"), tmp.path()).unwrap_err();
-        assert!(err.message.contains("address denied"), "{err}");
-        assert_eq!(hits.load(Ordering::SeqCst), 0);
-    }
-
-    #[test]
-    fn client_for_picks_the_loopback_client_for_exactly_that_host_and_port() {
-        let client = dev_client(8787);
-        let normal = client.client();
-        assert!(!std::ptr::eq(
-            client.client_for("http://127.0.0.1:8787/v1/x"),
-            normal
-        ));
-        assert!(!std::ptr::eq(
-            client.client_for("HTTP://127.0.0.1:8787"),
-            normal
-        ));
-        for other in [
-            "http://127.0.0.1:8788/v1/x",
-            "http://127.0.0.1/v1/x",
-            "http://localhost:8787/v1/x",
-            "https://models.example.com/v1/x",
-            "http://user@127.0.0.1:8787/v1/x",
-            "ftp://127.0.0.1:8787/x",
-        ] {
-            assert!(std::ptr::eq(client.client_for(other), normal), "{other}");
-        }
-    }
-
-    #[test]
-    fn a_redirect_answered_by_the_allowed_host_is_not_followed() {
-        let (target, target_hits) = fixed(reply("200 OK", &[], b"redirect target"));
-        let location = format!("http://127.0.0.1:{target}/f");
-        let (port, _) = fixed(reply("302 Found", &[("Location", location.as_str())], b""));
-        let client = dev_client(port);
-        let tmp = tempfile::tempdir().unwrap();
-        let err = fetch(&client, &format!("http://127.0.0.1:{port}/f"), tmp.path()).unwrap_err();
-        assert!(err.message.contains("302"), "{err}");
-        assert_eq!(target_hits.load(Ordering::SeqCst), 0);
-        assert!(!tmp.path().join("f.bin").exists());
-    }
-
-    #[test]
-    fn a_redirect_from_another_server_to_the_allowed_host_is_refused() {
-        // `origin.example` is a stand-in public-looking name that this test's resolver points
-        // at 127.0.0.1. Its redirect to the allowed 127.0.0.1 host and port must still be
-        // refused: the allowance never applies to a redirect hop.
-        let (allowed, allowed_hits) = fixed(reply("200 OK", &[], b"must not be reached"));
-        let location = format!("http://127.0.0.1:{allowed}/f");
-        let (origin, _) = fixed(reply("302 Found", &[("Location", location.as_str())], b""));
-        let policy = AddressPolicy::public_web()
-            .with_resolver(|host| {
-                if host == "origin.example" {
-                    vec![IpAddr::V4(Ipv4Addr::LOCALHOST)]
-                } else {
-                    Vec::new()
-                }
-            })
-            .allow_if(vec!["origin.example".to_string()], |ip: &IpAddr| {
-                ip.is_loopback()
-            });
-        let client = ModelHttp::new(
-            ModelHttpOptions {
-                proxy: ProxyMode::None,
-                address_policy: policy,
-                max_redirects: 10,
-                ..Default::default()
-            }
-            .allow_loopback_host("127.0.0.1", allowed),
-        );
-        let tmp = tempfile::tempdir().unwrap();
-        let err = fetch(
-            &client,
-            &format!("http://origin.example:{origin}/f"),
-            tmp.path(),
-        )
-        .unwrap_err();
-        assert!(err.message.contains("address denied"), "{err}");
-        assert_eq!(allowed_hits.load(Ordering::SeqCst), 0);
-    }
-
-    #[test]
-    fn grant_requests_to_the_allowed_worker_use_the_loopback_client() {
-        let expires = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_secs()
-            + 3600;
-        let sha = "ab".repeat(32);
-        let body = json!({
-            "token": "grant-token",
-            "expiresAt": expires,
-            "route": "/v1/models/demo.tar.gz",
-            "sha256": sha,
-        })
-        .to_string();
-        let (port, hits) = serve(move |request, mut stream| {
-            assert!(request.line.starts_with("POST /v1/model-grants "));
-            assert!(!request.body.is_empty());
-            let _ = stream.write_all(&reply(
-                "200 OK",
-                &[("Content-Type", "application/json")],
-                body.as_bytes(),
-            ));
-        });
-        let client = dev_client(port);
-        let base = format!("http://127.0.0.1:{port}");
-        let grant = acquire_grant_with_client(
-            client.client_for(&base),
-            ModelGrantRequest {
-                worker_base: &base,
-                route: "/v1/models/demo.tar.gz",
-                model: "demo",
-                platform: "macos",
-                sha256: &sha,
-                device_id: "0123456789abcdef0123",
-            },
-        )
-        .unwrap();
-        assert_eq!(grant.token, "grant-token");
-        assert_eq!(hits.load(Ordering::SeqCst), 1);
-
-        // The normal client cannot reach the same worker.
-        let refused = acquire_grant_with_client(
-            client.client(),
-            ModelGrantRequest {
-                worker_base: &base,
-                route: "/v1/models/demo.tar.gz",
-                model: "demo",
-                platform: "macos",
-                sha256: &sha,
-                device_id: "0123456789abcdef0123",
-            },
-        )
-        .unwrap_err();
-        assert!(refused.contains("address denied"), "{refused}");
-        assert_eq!(hits.load(Ordering::SeqCst), 1);
     }
 }

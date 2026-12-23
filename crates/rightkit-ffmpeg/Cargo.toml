@@ -27,6 +27,7 @@ rightkit-agent-policy = {version = "0.2.0", path = "../rightkit-agent-policy", o
 tokio = {version = "1", features = ["io-util", "macros", "process", "rt", "sync", "time"], optional = true}
 
 [dev-dependencies]
+rightkit-child-process = { path = "../rightkit-child-process", version = "0.5.7", features = ["tokio"] }
 tempfile = "3"
 
 [package.metadata.rightkit]

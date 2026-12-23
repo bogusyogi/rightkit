@@ -6,16 +6,16 @@
 
 use std::path::{Path, PathBuf};
 
-use lopdf::{Document, Object, Stream, dictionary};
-use rightkit_pdf::commit::{CommitError, commit_pdf_save};
+use lopdf::{dictionary, Document, Object, Stream};
+use rightkit_pdf::commit::{commit_pdf_save, CommitError};
 use rightkit_pdf::compose::compose_candidate;
 use rightkit_pdf::font::FontCatalog;
 use rightkit_pdf::inspect::walk_page_graph;
 use rightkit_pdf::model::{
-    PdfColor, PdfEditCommand, PdfEditError, PdfPoint, PdfRect, PdfTextAppearance, PdfTextEditState,
-    document_sha256,
+    document_sha256, PdfColor, PdfEditCommand, PdfEditError, PdfPoint, PdfRect, PdfTextAppearance,
+    PdfTextEditState,
 };
-use rightkit_pdf::save::{PdfSaveTokenStore, expected_text_checks, stage_prepared_save};
+use rightkit_pdf::save::{expected_text_checks, stage_prepared_save, PdfSaveTokenStore};
 
 fn fixture(name: &str) -> Vec<u8> {
     std::fs::read(
@@ -488,7 +488,7 @@ fn staging_rejects_candidate_missing_expected_text() {
 #[cfg(feature = "merge")]
 #[test]
 fn merge_and_select_preserve_page_content_and_order() {
-    use rightkit_pdf::merge::{MergeError, merge_pdfs, select_pages};
+    use rightkit_pdf::merge::{merge_pdfs, select_pages, MergeError};
     let (report, memo) = (fixture("report.pdf"), fixture("memo.pdf"));
     let merged = merge_pdfs(&[&report, &memo]).unwrap();
     assert_eq!(page_count(&merged), 4);
@@ -558,18 +558,14 @@ fn extract_reads_real_chrome_pdf_per_page() {
         "{:?}",
         pages[0]
     );
-    assert!(
-        pages[1]
-            .split_whitespace()
-            .collect::<String>()
-            .contains("Bravosection")
-    );
-    assert!(
-        pages[2]
-            .split_whitespace()
-            .collect::<String>()
-            .contains("Charliesection")
-    );
+    assert!(pages[1]
+        .split_whitespace()
+        .collect::<String>()
+        .contains("Bravosection"));
+    assert!(pages[2]
+        .split_whitespace()
+        .collect::<String>()
+        .contains("Charliesection"));
     let all = rightkit_pdf::extract::extract_text(&fixture("report.pdf")).unwrap();
     assert!(all.contains("Operations") && all.contains("Outlook"));
     assert!(rightkit_pdf::extract::extract_text(b"%PDF-1.4 not really").is_err());
