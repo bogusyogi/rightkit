@@ -17,7 +17,7 @@ public enum RightKitPasteKeystroke {
 
     private static let activationSeconds: Double = 1.5
 
-    private final class ActivationWait {
+    @MainActor private final class ActivationWait {
         var observer: NSObjectProtocol?
         var deadline: DispatchWorkItem?
         var settled = false
