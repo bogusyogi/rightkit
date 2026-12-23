@@ -186,7 +186,7 @@ export const useProjectRecentsStore = create<ProjectRecentsState>((set, get) => 
     const current = normalizeProjectPath(currentPath);
     const kept = local.filter(
       (project) =>
-        (project.pinned || project.path === current || project.path === activePath) &&
+        (project.pinned || project.group || project.iconUrl || project.path === current || project.path === activePath) &&
         !merged.some((entry) => entry.path === project.path),
     );
     const projects = orderProjectRecents([...kept, ...merged]).slice(0, MAX_PROJECT_RECENTS);

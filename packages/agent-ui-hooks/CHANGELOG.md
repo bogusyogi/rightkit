@@ -1,7 +1,11 @@
 # Changelog
 
-## Unreleased
+## 0.1.2
 - Hooks and helpers follow CodeRight's current desktop; adds `useClaudeSessionUsage`, `useDictation`, `usePersistentTerminal` and `useTranscriptSteps`.
+- `DiffView` shows one unified row list instead of Before and After columns.
+- `useWorkspaceStartupProjection` no longer listens for startup events; `view.output` is always empty.
+- `useSessionList` skips a search hit with neither title nor known session, and shows readable snippets.
+
 ## 0.1.1
 
 - The history poll of the event stream and the driver status poll use `setVisibleInterval`: no tick while the window is hidden. Its `@tauri-apps/api` `invoke` and `listen` calls go through `@rightkit/agent-ui-core/host/tauriHost`.

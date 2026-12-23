@@ -332,6 +332,9 @@ importers:
       '@rightkit/react-shell':
         specifier: workspace:^
         version: link:../react-shell
+      '@rightkit/tauri':
+        specifier: workspace:^
+        version: link:../tauri
       '@rightkit/tauri-shell':
         specifier: workspace:^
         version: link:../tauri-shell
@@ -384,6 +387,9 @@ importers:
       '@rightkit/react-shell':
         specifier: workspace:^
         version: link:../react-shell
+      '@rightkit/tauri':
+        specifier: workspace:^
+        version: link:../tauri
       '@tauri-apps/api':
         specifier: ^2.12.4
         version: 2.12.4

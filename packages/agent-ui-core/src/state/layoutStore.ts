@@ -84,14 +84,14 @@ const DEFAULT_DOCK: DockGroupState = {
   visible: [],
   rightTab: "files",
   sizes: {
-    sidebar: 280,
+    sidebar: 306,
     chat: 0,
-    right: 380,
+    right: 348,
     files: 320,
     review: 0,
     agents: 320,
     artifacts: 320,
-    terminal: 240,
+    terminal: 252,
     diagnostics: 220,
     browser: 0,
   },
@@ -121,6 +121,19 @@ export function readPersistedLayout(): Record<string, DockGroupState> {
   return {};
 }
 
+const PREVIOUS_DEFAULTS: Partial<Record<LayoutPane, number>> = {
+  sidebar: 280,
+  right: 380,
+  terminal: 240,
+};
+
+function currentSizes(saved: Partial<Record<LayoutPane, number>> = {}): Record<LayoutPane, number> {
+  const chosen = Object.entries(saved).filter(
+    ([pane, size]) => PREVIOUS_DEFAULTS[pane as LayoutPane] !== size,
+  );
+  return { ...DEFAULT_DOCK.sizes, ...Object.fromEntries(chosen) };
+}
+
 function migrate(raw: Record<string, Partial<DockGroupState>>): Record<string, DockGroupState> {
   const out: Record<string, DockGroupState> = {};
   for (const [projectId, partial] of Object.entries(raw)) {
@@ -141,7 +154,7 @@ function migrate(raw: Record<string, Partial<DockGroupState>>): Record<string, D
         partial.rightTab === "attention"
           ? partial.rightTab
           : DEFAULT_DOCK.rightTab,
-      sizes: { ...DEFAULT_DOCK.sizes, ...(partial.sizes ?? {}) },
+      sizes: currentSizes(partial.sizes),
       lastPaletteQuery: partial.lastPaletteQuery ?? "",
       maximized:
         typeof partial.maximized === "string" &&

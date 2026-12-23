@@ -1,71 +1,65 @@
-import Icon from "../Icon.js";
+import { displayPath } from "../../lib/utils.js";
 import type { WorkspaceTrustLevel, WorkspaceTrustStatus } from "../../lib/types.js";
-import { hostAppName } from "../../appName.js";
+
+export interface WorkspaceTrustGateLabels {
+  region: string;
+  question: string;
+  saving: string;
+  choices: Record<WorkspaceTrustLevel, { label: string; title: string }>;
+}
+
+const DEFAULT_LABELS: WorkspaceTrustGateLabels = {
+  region: "Folder trust",
+  question: "Trust",
+  saving: "Saving…",
+  choices: {
+    trusted: { label: "Trust", title: "Edit files and run commands, within your permission mode" },
+    sandboxed: { label: "Sandbox", title: "Run commands in a sandbox" },
+    locked: { label: "Lock", title: "Block edits and commands" },
+  },
+};
+
+const LEVELS: ReadonlyArray<WorkspaceTrustLevel> = ["trusted", "sandboxed", "locked"];
+
 export default function WorkspaceTrustGate({
   workspaceRoot,
-  trust,
   pending,
   onSetWorkspaceTrust,
+  labels = DEFAULT_LABELS,
 }: {
   workspaceRoot: string;
   trust: WorkspaceTrustStatus;
   pending: WorkspaceTrustLevel | null;
   onSetWorkspaceTrust: (trust: WorkspaceTrustLevel) => void;
+  labels?: WorkspaceTrustGateLabels;
 }) {
-  const actionClass = (level: WorkspaceTrustLevel) => {
-    const selected = !trust.requiresTrust && trust.trust === level;
-    return selected
-      ? "inline-flex h-8 items-center gap-1 rounded-[10px] border border-accent bg-tint/40 px-3 text-[13px] font-medium text-text disabled:opacity-40"
-      : "inline-flex h-8 items-center gap-1 rounded-[10px] border border-line-2 bg-panel px-3 text-[13px] text-text shadow-[0_1px_2px_#17211e06] hover:bg-bg disabled:opacity-40";
-  };
-  const label = (level: WorkspaceTrustLevel, idle: string) =>
-    pending === level ? "Saving…" : idle;
-
+  const folder = displayPath(workspaceRoot);
   return (
     <section
       data-testid="workspace-trust-gate"
-      className="grid gap-3 border-b border-line bg-panel px-6 py-4 md:grid-cols-[1fr_auto] md:items-center"
+      aria-label={labels.region}
+      className="mx-auto w-full max-w-[var(--cr-column)] shrink-0 px-[42px] pb-2"
     >
-      <div className="min-w-0">
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="inline-flex items-center gap-1 rounded-[7px] bg-cream px-2 py-[3px] text-[11.5px] font-medium text-warning">
-            <Icon name="key" /> Workspace trust
-          </span>
-          <span className="text-[12px] text-text-3 truncate">{workspaceRoot}</span>
-        </div>
-        <p className="mt-2 text-[13px] leading-relaxed text-text-2">
-          This project is currently {trust.trust}. Choose how {hostAppName()} should treat file edits,
-          shell commands, and unattended work in this workspace.
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-2xl border border-line px-4 py-2.5">
+        <p className="m-0 min-w-0 flex-1 truncate text-[13px] text-text-2" title={folder}>
+          {labels.question} <span className="font-medium text-text">{folder}</span>?
         </p>
-      </div>
-      <div className="flex flex-wrap items-center gap-2">
-        <button
-          type="button"
-          className={actionClass("trusted")}
-          aria-pressed={!trust.requiresTrust && trust.trust === "trusted"}
-          disabled={pending !== null}
-          onClick={() => onSetWorkspaceTrust("trusted")}
-        >
-          <Icon name="check" /> {label("trusted", "Trust")}
-        </button>
-        <button
-          type="button"
-          className={actionClass("sandboxed")}
-          aria-pressed={!trust.requiresTrust && trust.trust === "sandboxed"}
-          disabled={pending !== null}
-          onClick={() => onSetWorkspaceTrust("sandboxed")}
-        >
-          <Icon name="panel" /> {label("sandboxed", "Sandbox")}
-        </button>
-        <button
-          type="button"
-          className={actionClass("locked")}
-          aria-pressed={!trust.requiresTrust && trust.trust === "locked"}
-          disabled={pending !== null}
-          onClick={() => onSetWorkspaceTrust("locked")}
-        >
-          <Icon name="lock" /> {label("locked", "Lock")}
-        </button>
+        <div className="flex shrink-0 items-center gap-1">
+          {LEVELS.map((level) => (
+            <button
+              key={level}
+              type="button"
+              title={labels.choices[level].title}
+              disabled={pending !== null}
+              onClick={() => onSetWorkspaceTrust(level)}
+              className={`h-8 cursor-pointer rounded-[10px] border-0 px-3 text-[13px] font-medium disabled:opacity-40 ${
+                level === "trusted" ? "bg-mist text-text hover:opacity-80" : "bg-transparent text-text-2 hover:bg-mist hover:text-text"
+              }`}
+            >
+              {pending === level ? labels.saving : labels.choices[level].label}
+            </button>
+          ))}
+        </div>
       </div>
     </section>
   );

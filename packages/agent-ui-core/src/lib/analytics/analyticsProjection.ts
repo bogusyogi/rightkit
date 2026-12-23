@@ -67,10 +67,10 @@ export interface AnalyticsSink {
 export function readAnalyticsConsent(storage: Storage | undefined = globalThis.localStorage): boolean {
   try {
     const value = storage?.getItem(ANALYTICS_STORAGE_KEY);
-    if (value === null || value === undefined) return true;
+    if (value === null || value === undefined) return false;
     return !["0", "false", "off", "no"].includes(value.trim().toLowerCase());
   } catch {
-    return true;
+    return false;
   }
 }
 

@@ -149,6 +149,7 @@ export function sessionRowsForSearch(
 
   for (const hit of hits) {
     const existing = byId.get(hit.sessionId);
+    if (!existing && !hit.title.trim()) continue;
     const row =
       existing ??
       ({
@@ -182,10 +183,27 @@ export function sessionRowsForSearch(
   return rows;
 }
 
+function readableSnippet(raw: string) {
+  const plain = (text: string) =>
+    text
+      .replaceAll("\u0001", "")
+      .replaceAll("\u0002", "")
+      .replace(/\\[nrt]/g, " ")
+      .replace(/\\(["\\/])/g, "$1")
+      .replace(/\s+/g, " ")
+      .trim();
+  if (!/"[A-Za-z_]+"\s*:/.test(raw)) return plain(raw);
+  const strings = raw.match(/(?:[^"\\]|\\.)+/g) ?? [];
+  const marks = (part: string) => part.split("\u0001").length;
+  const best = strings.reduce((top, part) => (marks(part) > marks(top) ? part : top), "");
+  const text = /"text"\s*:\s*"((?:[^"\\]|\\.)*)/.exec(raw)?.[1];
+  return plain(best || text || "");
+}
+
 export function sessionSearchSnippetsBySession(hits: SessionSearchHit[]) {
   const snippets = new Map<string, string[]>();
   for (const hit of hits) {
-    const snippet = hit.snippet.replaceAll("\u0001", "").replaceAll("\u0002", "").trim();
+    const snippet = readableSnippet(hit.snippet);
     if (!snippet) continue;
     const existing = snippets.get(hit.sessionId) ?? [];
     existing.push(snippet);

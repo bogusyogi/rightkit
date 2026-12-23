@@ -169,75 +169,28 @@ export function buildStageDiffHunkPayload(
   };
 }
 
-function rowTone(row: DiffRow, side: "before" | "after"): string {
-  if (row.kind === "del" && side === "before") {
-    return "bg-rose text-danger";
-  }
-  if (row.kind === "add" && side === "after") {
-    return "bg-tint text-accent";
-  }
-  if (row.kind === "ctx") return "text-text-2";
-  return "text-text-3";
-}
-
-function renderSplitCell(row: DiffRow, side: "before" | "after") {
-  if (row.kind === "hunk" || row.kind === "file") return null;
-  const hidden =
-    (row.kind === "add" && side === "before") || (row.kind === "del" && side === "after");
-  const lineNumber = side === "before" ? row.oldN : row.newN;
-  const sign =
-    hidden || row.kind === "ctx" ? " " : side === "before" && row.kind === "del" ? "-" : "+";
-  const signCls = sign === "-" ? "text-danger" : sign === "+" ? "text-accent" : "text-text-3";
-
-  return (
-    <div className={`grid min-h-6 grid-cols-[44px_18px_minmax(0,1fr)] ${rowTone(row, side)}`}>
-      <span className="select-none px-1 text-right text-text-3 tabular-nums">
-        {hidden ? "" : lineNumber}
-      </span>
-      <span className={`select-none text-center ${signCls}`}>{sign}</span>
-      <span className="whitespace-pre-wrap break-words pr-3">{hidden ? " " : row.text || " "}</span>
-    </div>
-  );
-}
-
-function renderFlatRows(rows: DiffRow[]) {
+function renderRows(rows: DiffRow[]) {
   return positional(rows).map(({ position, value: r }) => {
-    if (r.kind === "hunk") {
+    if (r.kind === "hunk" || r.kind === "file") {
       return (
-        <div
-          key={position}
-          className="select-none bg-bg px-3 py-[1px] text-text-3"
-        >
-          {r.text}
-        </div>
-      );
-    }
-    if (r.kind === "file") {
-      return (
-        <div key={position} className="select-none px-3 py-[1px] text-text-3">
+        <div key={position} className="select-none bg-bg px-2.5 text-text-3">
           {r.text || " "}
         </div>
       );
     }
-    const rowBg =
-      r.kind === "add"
-        ? "bg-tint"
-        : r.kind === "del"
-          ? "bg-rose"
-          : "";
-    const sign = r.kind === "add" ? "+" : r.kind === "del" ? "-" : " ";
-    const signCls =
-      r.kind === "add" ? "text-accent" : r.kind === "del" ? "text-danger" : "text-text-3";
+    const add = r.kind === "add";
+    const del = r.kind === "del";
     return (
-      <div key={position} className={`flex ${rowBg}`}>
-        <span className="w-9 flex-none select-none px-1 text-right text-text-3 tabular-nums">
-          {r.oldN ?? ""}
+      <div key={position} className={`flex gap-2.5 px-2.5 ${add ? "bg-tint" : del ? "bg-rose" : ""}`}>
+        <span className="w-8 flex-none select-none text-right text-text-3 tabular-nums">
+          {r.newN ?? r.oldN ?? ""}
         </span>
-        <span className="w-9 flex-none select-none px-1 text-right text-text-3 tabular-nums">
-          {r.newN ?? ""}
+        <span className={`w-2 flex-none select-none ${add ? "text-accent" : del ? "text-danger" : ""}`}>
+          {add ? "+" : del ? "−" : ""}
         </span>
-        <span className={`w-4 flex-none select-none text-center ${signCls}`}>{sign}</span>
-        <span className={`whitespace-pre-wrap break-words pr-3 ${r.kind === "add" ? "text-accent" : r.kind === "del" ? "text-danger" : "text-text-2"}`}>{r.text || " "}</span>
+        <span className="min-w-0 flex-1 whitespace-pre-wrap text-text [overflow-wrap:anywhere]">
+          {r.text || " "}
+        </span>
       </div>
     );
   });
@@ -263,7 +216,7 @@ function DiffHeader({ text, right }: { text: string; right?: React.ReactNode }) 
   }
 
   return (
-    <div className="flex items-center gap-2 border-y border-line bg-bg px-[19px] py-1 text-[12px] font-medium text-text-3">
+    <div className="flex items-center gap-2 border-b border-line bg-bg px-2.5 py-1 text-[12px] font-medium text-text-3">
       <span className="min-w-0 flex-1 truncate">Diff</span>
       {right}
       <button
@@ -307,15 +260,15 @@ export default function DiffView({
 
   if (hunks.length === 0) {
     return (
-      <div className="m-0 overflow-hidden rounded-xl border border-line-2 bg-bg font-mono text-[12.5px] leading-[1.9]">
+      <div className="m-0 overflow-hidden rounded-xl border border-line bg-panel font-mono text-[12px] leading-[1.7]">
         <DiffHeader text={text} right={null} />
-        <div className="max-h-[360px] overflow-auto">{renderFlatRows(rows)}</div>
+        <div className="max-h-[360px] overflow-auto">{renderRows(rows)}</div>
       </div>
     );
   }
 
   return (
-    <div className="m-0 flex max-h-[460px] flex-col overflow-hidden rounded-xl border border-line-2 bg-bg font-mono text-[12.5px] leading-[1.9]">
+    <div className="m-0 flex max-h-[460px] flex-col overflow-hidden rounded-xl border border-line bg-panel font-mono text-[12px] leading-[1.7]">
       <DiffHeader text={text} />
       <div className="min-h-0 flex-1 overflow-auto">
         {hunks.map((hunk) => {
@@ -323,7 +276,7 @@ export default function DiffView({
           const actionDisabled = state === "pending";
           return (
             <div key={hunk.id} className="border-b border-line last:border-b-0">
-              <div className="flex min-h-9 items-center gap-2 bg-bg px-[19px] py-1 text-[12px] text-text-3">
+              <div className="flex min-h-9 items-center gap-2 bg-bg px-2.5 py-1 text-[12px] text-text-3">
                 <span className="min-w-0 flex-1 truncate">
                   {hunk.filePath ? `${hunk.filePath}  ${hunk.header}` : hunk.header}
                 </span>
@@ -359,22 +312,8 @@ export default function DiffView({
                   </div>
                 ) : null}
               </div>
-              <div className="grid min-w-[620px] grid-cols-2 border-b border-line bg-panel text-[11px] font-medium text-text-3">
-                <div className="border-r border-line px-3 py-1">Before</div>
-                <div className="px-3 py-1">After</div>
-              </div>
               <div>
-                {positional(
-                  hunk.rows.filter((row) => row.kind !== "hunk" && row.kind !== "file"),
-                ).map(({ position, value: row }) => (
-                    <div
-                      key={position}
-                      className="grid min-w-[620px] grid-cols-2"
-                    >
-                      <div className="border-r border-line">{renderSplitCell(row, "before")}</div>
-                      <div>{renderSplitCell(row, "after")}</div>
-                    </div>
-                  ))}
+                {renderRows(hunk.rows.filter((row) => row.kind !== "hunk" && row.kind !== "file"))}
               </div>
             </div>
           );

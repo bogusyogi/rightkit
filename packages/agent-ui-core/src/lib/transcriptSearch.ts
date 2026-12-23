@@ -147,11 +147,7 @@ export function searchTranscript(
   }
 
   const firstAtOrAfterOrigin = matches.findIndex((match) => match.rowIndex >= originRow);
-  const current = matches.length
-    ? firstAtOrAfterOrigin >= 0
-      ? firstAtOrAfterOrigin
-      : 0
-    : null;
+  const current = matches.length ? Math.max(firstAtOrAfterOrigin, 0) : null;
   return { matches, matchesByMessage, current, limited };
 }
 

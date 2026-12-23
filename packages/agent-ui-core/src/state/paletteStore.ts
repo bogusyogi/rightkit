@@ -50,11 +50,12 @@ export type PaletteItem = {
   sub?: string;
   icon: IconName;
   aliases?: string[];
+  keywords?: string[];
   run: () => void;
 };
 
 export const SCOPE_LABELS: Record<PaletteScope, string> = {
-  global: "Skills · Plugins · MCP · Tools · Settings · Recents",
+  global: "",
   slash: "Skills · Plugins · MCP · Tools · Commands",
   mention: "Files · Branches · Todos",
 };
@@ -97,6 +98,11 @@ function buildItems(scope: PaletteScope, sources: PaletteSource): PaletteItem[] 
   if (scope === "global") {
     if (sources.recents?.length) {
       for (const r of sources.recents) items.push(r);
+    }
+    if (sources.sessions?.length) {
+      for (const session of sources.sessions) {
+        items.push({ ...session, scope: "global", type: "Session" });
+      }
     }
     if (sources.skills.length) {
       for (const skill of sources.skills) {

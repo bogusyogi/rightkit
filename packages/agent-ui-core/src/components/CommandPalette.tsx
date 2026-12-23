@@ -4,6 +4,8 @@ import { CommandPalette as ShellCommandPalette } from "@rightkit/react-shell/rea
 
 import Icon from "./Icon.js";
 import type { IconName } from "./Icon.js";
+import { sessionDisplayTitle } from "../lib/sessionTitle.js";
+import { displayPath, projectName } from "../lib/utils.js";
 import type { CommandInfo } from "../lib/daemon.js";
 import type { RightPanelTab } from "../state/layoutStore.js";
 import {
@@ -21,17 +23,23 @@ export type UtilityTarget =
   | "maximize-utilities"
   | "maximize-terminal"
   | "reset-layout";
-type SessionItem = { id: string; title: string; model?: string };
+type SessionItem = {
+  id: string;
+  title: string;
+  preview?: string | null;
+  model?: string;
+  workspaceRoot?: string;
+};
 
 const GROUP_ORDER: PaletteGroup[] = [
   "Recents",
+  "Sessions",
   "Skills",
   "Plugins",
   "MCP",
   "Tools",
   "Commands",
   "Settings",
-  "Sessions",
   "Files",
   "Branches",
   "Todos",
@@ -207,6 +215,8 @@ function buildPaneItems(
   ];
 }
 
+const RECENT_SESSIONS = 8;
+
 const PALETTE_LABELS = {
   placeholder: "Run a command or jump…",
   title: "Command palette",
@@ -227,6 +237,10 @@ export default function CommandPalette({
   onSelectSession,
   onOpenSettings,
   onOpenUtility = () => {},
+  onSearchSessions,
+  sessionSnippets,
+  labels,
+  paletteWidth = 560,
 }: {
   open: boolean;
   onClose: () => void;
@@ -237,6 +251,10 @@ export default function CommandPalette({
   onSelectSession: (id: string) => void;
   onOpenSettings: () => void;
   onOpenUtility?: (tab: UtilityTarget) => void;
+  onSearchSessions?: (query: string) => void;
+  sessionSnippets?: ReadonlyMap<string, string[]>;
+  labels?: Partial<typeof PALETTE_LABELS>;
+  paletteWidth?: number;
 }) {
   const scope = usePaletteStore((state) => state.scope);
   const query = usePaletteStore((state) => state.query);
@@ -252,14 +270,16 @@ export default function CommandPalette({
   const renderedItems = currentStore.items.length > 0 ? currentStore.items : items;
   const renderedActive = currentStore.active ?? active;
 
+  const searching = renderedQuery.trim() !== "";
   const sessionItems: PaletteItem[] = useMemo(
     () =>
-      sessions.map((s) => ({
+      (searching ? sessions : sessions.slice(0, RECENT_SESSIONS)).map((s) => ({
         key: `session:${s.id}`,
-        label: s.title || "Untitled session",
-        sub: s.model,
-        icon: "branch" as IconName,
-        scope: "mention" as PaletteScope,
+        label: sessionDisplayTitle(s),
+        sub: sessionSnippets?.get(s.id)?.[0] ?? projectName(displayPath(s.workspaceRoot ?? "")),
+        keywords: sessionSnippets?.has(s.id) ? [usePaletteStore.getState().query] : undefined,
+        icon: "code" as IconName,
+        scope: "global" as PaletteScope,
         group: "Sessions" as PaletteGroup,
         kind: "session" as const,
         type: "Session" as const,
@@ -268,7 +288,7 @@ export default function CommandPalette({
           onPane("session");
         },
       })),
-    [sessions, onSelectSession, onPane],
+    [searching, sessions, sessionSnippets, onSelectSession, onPane],
   );
 
   const paneItems = useMemo(
@@ -292,6 +312,16 @@ export default function CommandPalette({
     if (open) usePaletteStore.setState({ query: "", active: 0 });
   }, [open]);
 
+  useEffect(() => {
+    onSearchSessions?.(open ? query : "");
+  }, [open, query, onSearchSessions]);
+
+  const groupOrder = useMemo(
+    () =>
+      renderedQuery.trim() ? [...new Set(renderedItems.map((item) => item.group))] : GROUP_ORDER,
+    [renderedItems, renderedQuery],
+  );
+
   const visibleItems = useMemo(() => {
     const byGroup = new Map<PaletteGroup, PaletteItem[]>();
     for (const item of renderedItems) {
@@ -300,9 +330,9 @@ export default function CommandPalette({
       else byGroup.set(item.group, [item]);
     }
     return [...byGroup.entries()]
-      .sort((a, b) => GROUP_ORDER.indexOf(a[0]) - GROUP_ORDER.indexOf(b[0]))
+      .sort((a, b) => groupOrder.indexOf(a[0]) - groupOrder.indexOf(b[0]))
       .flatMap(([, rows]) => rows);
-  }, [renderedItems]);
+  }, [groupOrder, renderedItems]);
 
   const shellCommands = useMemo<ShellCommand[]>(
     () =>
@@ -329,10 +359,10 @@ export default function CommandPalette({
       onClose={onClose}
       rank={keepStoreOrder}
       limit={Number.MAX_SAFE_INTEGER}
-      labels={PALETTE_LABELS}
-      paletteWidth={560}
+      labels={{ ...PALETTE_LABELS, ...labels }}
+      paletteWidth={paletteWidth}
       scopeLabel={SCOPE_LABELS[renderedScope]}
-      groupOrder={GROUP_ORDER}
+      groupOrder={groupOrder}
       query={renderedQuery}
       onQueryChange={setQuery}
       activeIndex={activeVisible}

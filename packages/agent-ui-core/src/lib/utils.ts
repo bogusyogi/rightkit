@@ -6,6 +6,11 @@ export function projectName(path: string) {
   return path.split(/[\\/]/).filter(Boolean).at(-1) ?? path;
 }
 
+export function displayPath(path: string) {
+  const plain = path.replace(/^[\\/]{2}\?[\\/]/, "").replace(/^UNC[\\/]/i, "\\\\");
+  return /^[a-z]:/i.test(plain) || plain.startsWith("\\\\") ? plain.replaceAll("/", "\\") : plain;
+}
+
 export function workspaceMenuLabel(path: string) {
   const parts = path.split(/[\\/]/).filter(Boolean);
   const name = parts.at(-1) ?? path;
