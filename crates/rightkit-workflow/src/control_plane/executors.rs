@@ -506,6 +506,17 @@ mod tests {
     }
 
     #[test]
+    fn only_a_failure_marked_retryable_is_retryable() {
+        let failure = |retryable| NodeOutput::Failure {
+            class: FailureClass::PolicyDenied,
+            message: "denied".into(),
+            retryable,
+        };
+        assert!(failure(true).is_retryable_failure());
+        assert!(!failure(false).is_retryable_failure());
+    }
+
+    #[test]
     fn timeout_with_partial_output_round_trips() {
         let t = NodeOutput::Timeout {
             elapsed_ms: 5000,

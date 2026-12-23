@@ -1978,12 +1978,12 @@ fn candidate_partition_fixture() -> (
                 severity: "medium".into(),
                 path: if index < 167 {
                     Some(paths[index].clone())
-                } else if index % 2 == 0 {
+                } else if index.is_multiple_of(2) {
                     Some(format!("outside/record-{index}.sql"))
                 } else {
                     None
                 },
-                line: (index % 2 == 0).then_some(1),
+                line: index.is_multiple_of(2).then_some(1),
                 end_line: None,
                 location_status: if index < 167 { "known" } else { "unknown" }.into(),
                 message: format!("scanner record {index} requires data lens review"),

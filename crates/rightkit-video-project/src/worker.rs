@@ -188,70 +188,50 @@ pub fn run_ffmpeg(
 
 #[cfg(test)]
 mod tests {
-    // Every worker test drives a shell-script stand-in for ffmpeg.
     #[cfg(unix)]
     mod unix {
         use super::super::*;
         use std::os::unix::fs::PermissionsExt;
-        use std::path::PathBuf;
-
-        /// A shell-script stand-in for ffmpeg so the worker is testable without ffmpeg.
-        fn fake(body: &str) -> (tempfile::TempDir, PathBuf) {
-            let d = tempfile::tempdir().unwrap();
-            let p = d.path().join("fake-ffmpeg");
-            std::fs::write(&p, format!("#!/bin/sh\n{body}\n")).unwrap();
-            std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
-            (d, p)
-        }
-
-        fn run(
-            p: &Path,
-            timeout: Duration,
-            cancel: Arc<AtomicBool>,
-            seen: &mut Vec<ProgressEvent>,
-        ) -> Result<RunReport, ProjectError> {
-            let mut cmd = FfmpegCommand::new();
-            cmd.text("-x");
-            run_ffmpeg(
-                p,
-                &cmd,
-                RunOptions {
-                    timeout,
-                    cancel,
-                    on_progress: &mut |e| seen.push(e.clone()),
-                },
-            )
-        }
+        use std::os::unix::process::ExitStatusExt;
 
         #[test]
-        fn success_reports_progress() {
-            let (_d, p) = fake(
-                "echo frame=5; echo out_time_us=500000; echo progress=continue; echo frame=9; echo out_time_us=900000; echo progress=end",
-            );
-            let mut seen = Vec::new();
-            let r = run(
-                &p,
-                Duration::from_secs(10),
-                Arc::new(AtomicBool::new(false)),
-                &mut seen,
+        fn an_unapproved_program_is_refused_and_never_started() {
+            let d = tempfile::tempdir().unwrap();
+            let program = d.path().join("fake-ffmpeg");
+            let started = d.path().join("started");
+            std::fs::write(
+                &program,
+                format!("#!/bin/sh\ntouch '{}'\n", started.display()),
             )
             .unwrap();
-            assert_eq!(seen.len(), 2);
-            assert!(seen[1].end);
-            assert_eq!((r.frames, r.out_time_ms), (9, 900));
+            std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+            let mut cmd = FfmpegCommand::new();
+            cmd.text("-x");
+            let e = run_ffmpeg(
+                &program,
+                &cmd,
+                RunOptions {
+                    timeout: Duration::from_secs(10),
+                    cancel: Arc::new(AtomicBool::new(false)),
+                    on_progress: &mut |_| {},
+                },
+            )
+            .unwrap_err();
+            assert_eq!(e.code(), "media_tool_missing");
+            assert!(!started.exists(), "the unapproved program ran");
         }
 
         #[test]
         fn failure_carries_stderr_tail() {
-            let (_d, p) = fake("echo 'boom: bad filter' >&2; exit 3");
-            let mut seen = Vec::new();
-            let e = run(
-                &p,
+            let e = map_run_error(
+                Path::new("ffmpeg"),
+                "ffmpeg",
                 Duration::from_secs(10),
-                Arc::new(AtomicBool::new(false)),
-                &mut seen,
-            )
-            .unwrap_err();
+                rk::RunError::Failed {
+                    status: std::process::ExitStatus::from_raw(3 << 8),
+                    stderr_tail: "boom: bad filter".into(),
+                },
+            );
             assert_eq!(e.code(), "render_failed");
             assert!(e.to_string().contains("boom: bad filter"));
         }
