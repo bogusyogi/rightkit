@@ -7,7 +7,7 @@
 
 use crate::context::ToolContext;
 use crate::tool_trait::{Tool, ToolResult};
-use rightkit_mcp::agent_mcp::{LspPosition, LspServerConfig};
+use rightkit_mcp::agent_mcp::{LspPosition, LspServerConfig, StdioConfig, TrustDecision};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
@@ -75,6 +75,8 @@ pub struct LspServerStatus {
     pub discovered_path: Option<String>,
     pub effective_path: Option<String>,
     pub server_args: Vec<String>,
+    /// `path`, `workspace-config`, `fallback`, or `approval-needed`: the workspace's `lsp.json` names
+    /// a server the user has not approved, so `configured_path` and `server_args` are not used.
     pub source: String,
     pub available: bool,
 }
@@ -120,9 +122,7 @@ impl Tool for LspTool {
                 "query": { "type": "string", "description": "Workspace symbol search query" },
                 "path": { "type": "string", "description": "Workspace-relative or absolute file path" },
                 "line": { "type": "integer", "description": "1-based line number" },
-                "character": { "type": "integer", "description": "0-based character offset on the line" },
-                "server_path": { "type": "string", "description": "Optional explicit language-server executable path" },
-                "server_args": { "type": "array", "items": { "type": "string" } }
+                "character": { "type": "integer", "description": "0-based character offset on the line" }
             }
         })
     }
@@ -153,7 +153,7 @@ async fn workspace_symbols(args: Value, ctx: &ToolContext) -> ToolResult {
     } else {
         ctx.workspace_root.clone()
     };
-    let Some(server) = server_config_from_args_or_path(&args, &path, ctx) else {
+    let Some(server) = server_config_for_path(&path, ctx) else {
         return ToolResult::error(
             "Workspace symbols require a configured or discovered language server.",
         );
@@ -185,7 +185,7 @@ async fn goto_definition(args: Value, ctx: &ToolContext) -> ToolResult {
         Ok(target) => target,
         Err(e) => return ToolResult::error(e),
     };
-    if let Some(server) = server_config_from_args_or_path(&args, &target.path, ctx) {
+    if let Some(server) = server_config_for_path(&target.path, ctx) {
         match bridge_goto_definition(server, &target, ctx).await {
             Ok(result) if !result.trim().is_empty() => return ToolResult::ok(result),
             Ok(_) => {}
@@ -213,7 +213,7 @@ async fn references(args: Value, ctx: &ToolContext) -> ToolResult {
         Ok(target) => target,
         Err(e) => return ToolResult::error(e),
     };
-    let Some(server) = server_config_from_args_or_path(&args, &target.path, ctx) else {
+    let Some(server) = server_config_for_path(&target.path, ctx) else {
         return ToolResult::error("References require a configured or discovered language server.");
     };
     match bridge_references(server, &target, ctx).await {
@@ -228,7 +228,7 @@ async fn hover(args: Value, ctx: &ToolContext) -> ToolResult {
         Ok(target) => target,
         Err(e) => return ToolResult::error(e),
     };
-    if let Some(server) = server_config_from_args_or_path(&args, &target.path, ctx) {
+    if let Some(server) = server_config_for_path(&target.path, ctx) {
         match bridge_hover(server, &target, ctx).await {
             Ok(content) if !content.trim().is_empty() => return ToolResult::ok(content),
             Ok(_) => {}
@@ -248,7 +248,7 @@ async fn diagnostics(args: Value, ctx: &ToolContext) -> ToolResult {
         Ok(path) => path,
         Err(e) => return ToolResult::error(e),
     };
-    if let Some(server) = server_config_from_args_or_path(&args, &path, ctx) {
+    if let Some(server) = server_config_for_path(&path, ctx) {
         let uri = file_uri(&path);
         let bridge = match live_bridge(&server, ctx).await {
             Ok(bridge) => bridge,

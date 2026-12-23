@@ -7,46 +7,36 @@
 use crate::context::ToolContext;
 use crate::tool_trait::{Tool, ToolResult};
 use rightkit_agent_policy::{CapabilityClass, PermissionDecision, PermissionEngine};
+use rightkit_fs::{canonicalize_plain, contain};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 
-/// Resolve a file path relative to the workspace root, rejecting escapes and
-/// absolute paths outside the workspace.
+/// The image a path names, relative to the workspace root or absolute inside it. The path is checked
+/// as text first: asking the disk about a network path already connects Windows to that server.
 fn resolve_in_workspace(raw: &str, workspace_root: &Path) -> Result<PathBuf, String> {
-    let candidate = PathBuf::from(raw);
-    let absolute = if candidate.is_absolute() {
-        candidate
+    let given = Path::new(raw);
+    let below = if given.is_absolute() {
+        let real_root = canonicalize_plain(workspace_root).ok();
+        given
+            .strip_prefix(workspace_root)
+            .ok()
+            .or_else(|| given.strip_prefix(real_root?).ok())
+            .map(Path::to_path_buf)
+            .ok_or_else(|| {
+                format!(
+                    "Path '{raw}' escapes the workspace root '{}'",
+                    workspace_root.display()
+                )
+            })?
     } else {
-        workspace_root.join(&candidate)
+        given.to_path_buf()
     };
-    // Canonicalize to resolve `..` and symlinks, then verify it's still under the workspace.
-    let canonical = absolute
-        .canonicalize()
-        .map_err(|e| format!("Cannot resolve path '{}': {e}", raw))?;
-    let canonical_root = workspace_root
-        .canonicalize()
-        .unwrap_or_else(|_| workspace_root.to_path_buf());
-    // Normalize Windows `\\?\` prefixes for comparison.
-    let canon_str = canonical.to_string_lossy();
-    let root_str = canonical_root.to_string_lossy();
-    let canon_norm = canon_str.strip_prefix(r"\\?\").unwrap_or(&canon_str);
-    let root_norm = root_str.strip_prefix(r"\\?\").unwrap_or(&root_str);
-    if !canon_norm.starts_with(root_norm) {
-        return Err(format!(
-            "Path '{}' escapes the workspace root '{}'",
-            raw,
+    contain(workspace_root, below).map_err(|e| {
+        format!(
+            "Cannot use path '{raw}' in the workspace root '{}': {e}",
             workspace_root.display()
-        ));
-    }
-    Ok(canonical)
-}
-
-/// Derive a policy target path (workspace-relative) for permission checks.
-fn policy_target_path(absolute: &Path, workspace_root: &Path) -> String {
-    absolute
-        .strip_prefix(workspace_root)
-        .map(|p| p.to_string_lossy().to_string())
-        .unwrap_or_else(|_| absolute.to_string_lossy().to_string())
+        )
+    })
 }
 
 /// Supported image extensions and their MIME types.
@@ -127,7 +117,7 @@ impl Tool for ViewImageTool {
         {
             return ToolResult::error(error);
         }
-        let policy_path = policy_target_path(&path, &ctx.workspace_root);
+        let policy_path = crate::read_file::policy_target_path(&path, &ctx.workspace_root);
 
         // Permission check — reuses the same ReadFile gate as read_file.
         let engine = PermissionEngine::new();
@@ -447,5 +437,42 @@ mod tests {
             "unexpected error: {}",
             result.content
         );
+    }
+}
+
+#[cfg(test)]
+mod containment_tests {
+    use super::*;
+
+    #[test]
+    fn only_a_path_inside_the_workspace_is_resolved() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let root = dir.path().join("app");
+        let sibling = dir.path().join("app-secret");
+        for folder in [&root, &sibling] {
+            std::fs::create_dir(folder).expect("folder");
+            std::fs::write(folder.join("a.png"), b"x").expect("image");
+        }
+        let real = canonicalize_plain(root.join("a.png")).expect("real path");
+        let resolve = |path: &Path| resolve_in_workspace(path.to_str().expect("utf-8"), &root);
+        assert_eq!(resolve(Path::new("a.png")), Ok(real.clone()));
+        assert_eq!(resolve(&root.join("a.png")), Ok(real.clone()));
+        assert_eq!(resolve(&real), Ok(real));
+
+        assert!(resolve(&sibling.join("a.png")).is_err());
+        assert!(resolve(Path::new("../app-secret/a.png")).is_err());
+        assert!(resolve(&root.join("../app-secret/a.png")).is_err());
+        assert!(resolve(Path::new("//server/share/a.png")).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_out_of_the_workspace_is_refused() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let root = dir.path().join("app");
+        std::fs::create_dir(&root).expect("folder");
+        std::fs::write(dir.path().join("a.png"), b"x").expect("image");
+        std::os::unix::fs::symlink(dir.path().join("a.png"), root.join("b.png")).expect("link");
+        assert!(resolve_in_workspace("b.png", &root).is_err());
     }
 }
