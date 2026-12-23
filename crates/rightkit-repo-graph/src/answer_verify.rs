@@ -174,8 +174,11 @@ pub fn refine(base: Value, check: &Value) -> Value {
                 paths.push(path);
             }
         }
+        // The receipt's list may have been cut to fit a page; its count was not.
+        let counted = base.get("stalePathCount").and_then(Value::as_u64);
+        let count = counted.unwrap_or(0).max(paths.len() as u64);
         return json!({
-            "state": "stale", "stalePathCount": paths.len(), "stalePaths": paths,
+            "state": "stale", "stalePathCount": count, "stalePaths": paths,
             "unverified": unverified, "verifiedBy": "answer_time_hash",
         });
     }
