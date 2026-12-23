@@ -11,7 +11,7 @@ import {
   type HeldKind,
   type HeldWork,
 } from "../lib/ipc/held.js";
-import { appLockStatus, listLabels, type AppLockStatus, type LabelRow } from "../lib/ipc.js";
+import { appLockStatus, listLabels, type LabelRow } from "../lib/ipc.js";
 import { labelChip } from "../lib/mail.js";
 import { mailLabels } from "../lib/host.js";
 import { isUnlocked } from "../lib/lockState.js";
