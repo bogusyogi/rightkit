@@ -358,6 +358,22 @@ fn on_disk(checkout: &Path) -> Result<bool, String> {
         .map_err(|error| format!("cannot look at {}: {error}", checkout.display()))
 }
 
+/// The git folder that all checkouts of the repository share, as the disk spells it: one name for one
+/// repository, whichever folder of it `repo_root` is.
+pub fn common_git_dir(
+    executor: &dyn GitWorktreeExecutor,
+    repo_root: &Path,
+) -> Result<PathBuf, String> {
+    let common = git_stdout(
+        executor,
+        repo_root,
+        &argv(&["rev-parse", "--git-common-dir"]),
+    )?;
+    Ok(resolved(
+        &repo_root.join(common.trim_end_matches(['\r', '\n'])),
+    ))
+}
+
 /// Git's own folder for a checkout whose folder is gone: `worktrees/<name>` in the repository's git
 /// folder.
 fn gone_git_dir(
@@ -365,14 +381,7 @@ fn gone_git_dir(
     repo_root: &Path,
     checkout: &Path,
 ) -> Result<PathBuf, String> {
-    let common = git_stdout(
-        executor,
-        repo_root,
-        &argv(&["rev-parse", "--git-common-dir"]),
-    )?;
-    let all = repo_root
-        .join(common.trim_end_matches(['\r', '\n']))
-        .join("worktrees");
+    let all = common_git_dir(executor, repo_root)?.join("worktrees");
     std::fs::read_dir(&all)
         .map_err(|error| format!("cannot read {}: {error}", all.display()))?
         .flatten()

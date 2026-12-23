@@ -24,14 +24,15 @@
 //! [`CliDelegationPolicy`]: rightkit_agents::driver_host::cli_runtime::CliDelegationPolicy
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use rightkit_agent_coding_tools::{SpawnRuntimeKind, SubagentSpawnOptions};
 use rightkit_agent_engine_protocol::ProtocolEvent;
 use rightkit_agent_engine_storage::{DriverBindingRow, SessionCapabilityLeaseRow};
 use rightkit_agent_orchestration::coding::supervision::{
-    enter_worktree, exit_worktree, SystemGitWorktreeExecutor, WorktreeEnterRequest, WorktreeExit,
+    common_git_dir, enter_worktree, exit_worktree, SystemGitWorktreeExecutor, WorktreeEnterRequest,
+    WorktreeExit,
 };
 use rightkit_agents::driver_host::cli_runtime::{
     resolve_child_runtime, AgentKind, AgentResult, AgentResultStatus, AgentRuntimeBackend,
@@ -318,34 +319,24 @@ pub async fn dispatch_cli_spawn(
 struct EnteredChildWorktree {
     repo_root: PathBuf,
     path: PathBuf,
-    /// `path` as the disk spells it: its key in [`CHILD_CHECKOUTS`].
+    /// `path` as the disk spells it: its key in `turns`.
     key: PathBuf,
+    turns: Arc<tokio::sync::Mutex<ChildCheckouts>>,
 }
 
 /// The checkouts CLI children work in now, by repository. Children that name one branch share its
 /// checkout, so the last to leave removes it, and only when a child whose spawn made it asked for
 /// that. A child that is dropped without leaving keeps its checkout on disk.
+///
+/// The inner lock is held while git runs, so a checkout is not removed as another child enters it. A
+/// git that hangs costs the children of its own repository their turn and nobody else's.
 static CHILD_CHECKOUTS: Mutex<BTreeMap<PathBuf, Arc<tokio::sync::Mutex<ChildCheckouts>>>> =
     Mutex::new(BTreeMap::new());
 
 type ChildCheckouts = BTreeMap<PathBuf, ChildCheckout>;
 
-/// The turn to change the checkouts of one repository. Held while git runs, so a checkout is not
-/// removed as another child enters it; a git that hangs costs the children of its own repository
-/// their turn and nobody else's.
-async fn child_checkouts(
-    repo_root: &Path,
-) -> Result<tokio::sync::OwnedMutexGuard<ChildCheckouts>, String> {
-    let of_repository = Arc::clone(
-        crate::api::lock_recover(&CHILD_CHECKOUTS, "child checkouts")
-            .entry(repo_root.to_path_buf())
-            .or_default(),
-    );
-    let turn = std::time::Duration::from_secs(60);
-    tokio::time::timeout(turn, of_repository.lock_owned())
-        .await
-        .map_err(|_| "git is still busy with another sub-agent's worktree".to_string())
-}
+/// The longest a child waits for its turn, and its parent for what became of the checkout.
+const GIT_TURN: std::time::Duration = std::time::Duration::from_secs(60);
 
 #[derive(Default)]
 struct ChildCheckout {
@@ -376,12 +367,23 @@ async fn enter_child_worktree(
         path: requested.path.as_deref().map(PathBuf::from),
     };
     let cleanup = requested.cleanup;
-    let mut checkouts = child_checkouts(&repo_root)
+    let refused = |error: String| format!("worktree enter rejected: {error}");
+    let root = repo_root.clone();
+    let repository =
+        tokio::task::spawn_blocking(move || common_git_dir(&SystemGitWorktreeExecutor, &root))
+            .await
+            .unwrap_or_else(|error| Err(error.to_string()))
+            .map_err(refused)?;
+    let turns = Arc::clone(
+        crate::api::lock_recover(&CHILD_CHECKOUTS, "child checkouts")
+            .entry(repository)
+            .or_default(),
+    );
+    let mut checkouts = tokio::time::timeout(GIT_TURN, Arc::clone(&turns).lock_owned())
         .await
-        .map_err(|error| format!("worktree enter rejected: {error}"))?;
+        .map_err(|_| refused("git is still busy with another sub-agent's worktree".into()))?;
     tokio::task::spawn_blocking(move || {
-        let entered = enter_worktree(&request, &SystemGitWorktreeExecutor)
-            .map_err(|error| format!("worktree enter rejected: {error}"))?;
+        let entered = enter_worktree(&request, &SystemGitWorktreeExecutor)?;
         let path = repo_root.join(entered.worktree_path);
         let key = path.canonicalize().unwrap_or_else(|_| path.clone());
         let checkout = checkouts.entry(key.clone()).or_default();
@@ -392,35 +394,41 @@ async fn enter_child_worktree(
             repo_root,
             path,
             key,
+            turns,
         }))
     })
     .await
-    .map_err(|error| format!("worktree enter failed: {error}"))?
+    .unwrap_or_else(|error| Err(error.to_string()))
+    .map_err(refused)
 }
 
 /// Ends a child's use of its checkout. Returns the note for the parent when the checkout was to be
-/// removed and was not.
+/// removed and was not. A child whose turn does not come in time leaves later, with no note: the
+/// checkout is then removed or kept by the same check.
 async fn leave_child_worktree(worktree: Option<EnteredChildWorktree>) -> Option<String> {
     let worktree = worktree?;
-    let path = worktree.path.clone();
-    let left = match child_checkouts(&worktree.repo_root).await {
-        Ok(mut checkouts) => {
-            tokio::task::spawn_blocking(move || leave_checkout(&mut checkouts, &worktree))
-                .await
-                .unwrap_or_else(|error| Err(error.to_string()))
-        }
-        Err(error) => Err(error),
-    };
-    let reason = match left {
-        Ok(None) => return None,
-        Ok(Some(reason)) => reason,
-        Err(error) => format!("git could not check or remove it ({error})"),
-    };
-    tracing::warn!(path = %path.display(), %reason, "worktree kept after CLI child");
-    Some(crate::api::worktree_kept_note(
-        &path.to_string_lossy(),
-        &reason,
-    ))
+    let leaving = tokio::spawn(async move {
+        let mut checkouts = Arc::clone(&worktree.turns).lock_owned().await;
+        tokio::task::spawn_blocking(move || {
+            let reason = match leave_checkout(&mut checkouts, &worktree) {
+                Ok(reason) => reason?,
+                Err(error) => format!("git could not check or remove it ({error})"),
+            };
+            tracing::warn!(path = %worktree.path.display(), %reason, "worktree kept after CLI child");
+            Some(crate::api::worktree_kept_note(
+                &worktree.path.to_string_lossy(),
+                &reason,
+            ))
+        })
+        .await
+        .ok()
+        .flatten()
+    });
+    tokio::time::timeout(GIT_TURN, leaving)
+        .await
+        .ok()
+        .and_then(Result::ok)
+        .flatten()
 }
 
 /// Counts one child out of its checkout and lets the last one remove it. Returns why a checkout
