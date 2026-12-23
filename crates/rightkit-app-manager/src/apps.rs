@@ -17,6 +17,8 @@ pub mod jobs;
 pub mod registry;
 /// The update feed of the host app itself (GitHub release JSON, https only, checksum required).
 pub mod release_feed;
+/// The host app's own updater: checks, offers, install phases and the restart offer.
+pub mod self_update;
 /// What starts by itself: launch agents and daemons, Run keys and Startup folders.
 pub mod startup_items;
 

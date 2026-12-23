@@ -13,6 +13,8 @@
 use std::collections::HashMap;
 use std::fmt;
 
+pub mod positional;
+
 use serde_json::{Map, Value};
 
 /// A catalog: a JSON object of messages, nested objects allowed.

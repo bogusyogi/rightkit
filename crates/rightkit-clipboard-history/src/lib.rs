@@ -3,10 +3,18 @@
 //! The default `history` feature exposes the store and host integration. Disable default features
 //! for portable text detection without history or platform dependencies.
 
+#[cfg(feature = "history")]
+pub mod app_colours;
+#[cfg(feature = "history")]
+pub mod browse;
 #[cfg(all(feature = "history", windows))]
 pub mod burst;
 #[cfg(all(feature = "history", windows))]
 pub mod capture;
+#[cfg(all(feature = "history", windows))]
+pub mod card_cache;
+#[cfg(all(feature = "history", windows))]
+pub mod control;
 pub mod detect;
 #[cfg(feature = "history")]
 pub mod host;

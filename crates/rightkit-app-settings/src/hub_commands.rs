@@ -544,4 +544,21 @@ mod tests {
         assert!(command_stamp_is_fresh(&now.to_string(), minute));
         assert!(!command_stamp_is_fresh("1", minute));
     }
+
+    #[test]
+    fn a_command_that_repeats_a_field_is_refused() {
+        let limits = CommandLimits {
+            max_bytes: 1024,
+            max_elements: 8,
+            max_depth: 4,
+            max_list_items: 4,
+            max_item_bytes: 64,
+        };
+        let parse = |text: &str| parse_hub_command(text.as_bytes(), &limits);
+        assert!(parse(r#"{"command":"set","key":"a","value":1}"#).is_some());
+        assert!(parse(r#"{"command":"set","command":"quit"}"#).is_none());
+        assert!(parse(r#"{"command":"set","key":"a","key":"b"}"#).is_none());
+        assert!(parse(r#"{"command":"set","value":{"x":1,"x":2}}"#).is_none());
+        assert!(parse(r#"{"command":"set","comm\u0061nd":"quit"}"#).is_none());
+    }
 }

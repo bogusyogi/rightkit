@@ -19,6 +19,7 @@ rightkit-child-process = { version = "0.5.7", path = "../rightkit-child-process"
 # Run mode, the suite root, app roots and root cutover (here until 0.8.0), re-exported under their
 # old paths for one release; and the exclusive lock file the host election and spawn claim use.
 rightkit-roots = { version = "0.3.0", path = "../rightkit-roots" }
+rightkit-crypto = { version = "0.1.4", path = "../rightkit-crypto" }
 # Private per-run child service (`private`): constant-time secret check and the secret itself.
 subtle = "2.6"
 zeroize = "1.9"
@@ -51,6 +52,7 @@ windows = { version = "0.62", features = [
   "Win32_System_Pipes",
   "Win32_System_SystemServices",
   "Win32_System_Threading",
+  "Win32_UI_WindowsAndMessaging",
 ] }
 
 [features]

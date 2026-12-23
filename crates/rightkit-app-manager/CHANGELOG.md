@@ -2,6 +2,8 @@
 
 ## 0.3.0
 
+- Additive, moved from a host. `apps_windows::installer_flow::InstallerFlow` (Windows): from a package arriving in a watched folder to its install, replacement, undo or recycle; the host implements `InstallerHost` and words each `Prompt`. Not compiled or run.
+- New module `apps::self_update`, from Prana: `SelfUpdater`, the host app's own update checks, offers, install phases, persisted state and restart offer behind the `UpdateHost` trait. Same state file names. Not compiled.
 - Additive, moved from a host: `cli::uninstall::now` (uninstall without a saved plan) and `cli::uninstall_windows`. Not
   compiled.
 - `apps_windows::find_installed` and `app_manager::path_of_bundle_id` (naming one installed app), taken over from the app. Not compiled.
