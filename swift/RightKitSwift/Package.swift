@@ -192,7 +192,7 @@ let package = Package(
         .target(name: "RightKitEngineClient"),
         .target(name: "RightKitEngine", dependencies: ["CRightKitEngine", "RightKitEngineClient"]),
         .target(name: "RightKitHub", dependencies: ["RightKitEngineClient"]),
-        .target(name: "RightKitAgentSessions"),
+        .target(name: "RightKitAgentSessions", dependencies: ["RightKitWatch"]),
         .target(name: "RightKitHubQA", dependencies: ["RightKitHub"]),
         .testTarget(name: "RightKitEngineClientTests", dependencies: ["RightKitEngineClient"]),
         .testTarget(name: "RightKitHubTests", dependencies: ["RightKitHub", "RightKitHubQA"]),
