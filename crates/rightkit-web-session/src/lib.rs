@@ -20,6 +20,7 @@
 //!
 //! Written, not compiled, not run (added 2026-10-23, #460).
 
+pub mod agent_tools;
 mod driver;
 mod watchdog;
 
