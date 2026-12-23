@@ -1,6 +1,7 @@
 package appdriver
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"runtime"
@@ -65,8 +66,8 @@ func failed(wait func(owner.TB)) bool {
 }
 
 func TestBodyWaitsEndAsThePageSays(t *testing.T) {
-	read := func(*owner.App) (string, error) { return "Ready To Go", nil }
-	unreadable := func(*owner.App) (string, error) { return "", errors.New("no page") }
+	read := func(Doer) (string, error) { return "Ready To Go", nil }
+	unreadable := func(Doer) (string, error) { return "", errors.New("no page") }
 	const short = 200 * time.Millisecond
 	if failed(func(r owner.TB) { WaitBodyHas(r, nil, read, "ready to go", short) }) ||
 		failed(func(r owner.TB) { WaitBodyLacks(r, nil, read, "gone", short) }) {
@@ -81,5 +82,25 @@ func TestBodyWaitsEndAsThePageSays(t *testing.T) {
 		if !failed(wait) {
 			t.Fatalf("%s: the wait passed", name)
 		}
+	}
+}
+
+// answer is a dev entry whose wait orders end as matched says.
+type answer struct{ matched bool }
+
+func (a answer) Do(method string, _ map[string]any) (json.RawMessage, error) {
+	if method != "wait" {
+		return nil, errors.New("unexpected order " + method)
+	}
+	return json.Marshal(map[string]bool{"matched": a.matched})
+}
+
+func TestAWaitThatNeverMatchesIsAnError(t *testing.T) {
+	const short = 100 * time.Millisecond
+	if err := waitPresent(answer{true}, "body", short); err != nil {
+		t.Fatalf("a matched wait: %v", err)
+	}
+	if waitPresent(answer{false}, "body", short) == nil || waitAbsent(answer{false}, "body", short) == nil {
+		t.Fatal("a wait that never matched passed")
 	}
 }

@@ -1,16 +1,17 @@
-package desktopcapture
+package capturejourney
 
 import (
 	"bytes"
 	"errors"
 	"fmt"
+	"hash/fnv"
 	"image"
 	"image/color"
 	"image/png"
 )
 
-// PngStats are colour statistics of a decoded PNG.
-type PngStats struct {
+// pngStats are colour statistics of a decoded PNG.
+type pngStats struct {
 	Width, Height int
 	// VisibleFraction is the fraction of pixels with alpha above zero.
 	VisibleFraction float64
@@ -18,13 +19,13 @@ type PngStats struct {
 	Distinct int
 }
 
-// IsBlank: almost nothing visible, or fewer than minDistinct colours.
-func (s PngStats) IsBlank(minDistinct int) bool {
+// isBlank: almost nothing visible, or fewer than minDistinct colours.
+func (s pngStats) isBlank(minDistinct int) bool {
 	return s.VisibleFraction < 0.02 || s.Distinct < minDistinct
 }
 
-// ToJSON is {width, height, visible_fraction, distinct_colours}.
-func (s PngStats) ToJSON() map[string]any {
+// toJSON is {width, height, visible_fraction, distinct_colours}.
+func (s pngStats) toJSON() map[string]any {
 	return map[string]any{
 		"width": s.Width, "height": s.Height,
 		"visible_fraction": s.VisibleFraction, "distinct_colours": s.Distinct,
@@ -43,16 +44,16 @@ func pixel(c color.Color) color.NRGBA {
 	return color.NRGBAModel.Convert(c).(color.NRGBA)
 }
 
-// AnalysePng decodes a PNG and measures it. A PNG that does not decode is an error, never a pass.
-func AnalysePng(data []byte) (PngStats, error) {
+// analysePng decodes a PNG and measures it. A PNG that does not decode is an error, never a pass.
+func analysePng(data []byte) (pngStats, error) {
 	img, err := png.Decode(bytes.NewReader(data))
 	if err != nil {
-		return PngStats{}, fmt.Errorf("PNG decode: %w", err)
+		return pngStats{}, fmt.Errorf("PNG decode: %w", err)
 	}
 	b := img.Bounds()
 	total := b.Dx() * b.Dy()
 	if total == 0 {
-		return PngStats{}, errors.New("PNG has no pixels")
+		return pngStats{}, errors.New("PNG has no pixels")
 	}
 	at := func(x, y int) color.NRGBA { return pixel(img.At(x, y)) }
 	if direct, ok := img.(*image.NRGBA); ok {
@@ -71,9 +72,16 @@ func AnalysePng(data []byte) (PngStats, error) {
 			}
 		}
 	}
-	return PngStats{
+	return pngStats{
 		Width: b.Dx(), Height: b.Dy(),
 		VisibleFraction: float64(visible) / float64(total),
 		Distinct:        len(seen),
 	}, nil
+}
+
+// fnv64 is FNV-1a 64, to tell whether two captures are byte-identical.
+func fnv64(data []byte) uint64 {
+	h := fnv.New64a()
+	h.Write(data) // hash.Hash: Write never returns an error
+	return h.Sum64()
 }

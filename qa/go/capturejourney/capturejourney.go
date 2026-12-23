@@ -1,6 +1,6 @@
-// Package capturejourney is the Go form of capture_journey.rs: settle polling, stills with PNG
-// checks, frame sequences with manifest and validity checks, a duplicate-capture check and the
-// index file. Problems are recorded rather than stopping at the first one.
+// Package capturejourney is the Go form of capture_journey.rs on a right-ctl session: settle polling,
+// stills with PNG checks, a duplicate-capture check and the index file. Problems are recorded rather
+// than stopping at the first one. Frame sequences are missing: right-ctl has no order to record one.
 package capturejourney
 
 import (
@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/bogusyogi/rightkit/qa/go/appdriver"
 	capture "github.com/bogusyogi/rightkit/qa/go/desktopcapture"
 	"github.com/bogusyogi/rightkit/qa/go/liveapp"
 	"github.com/bogusyogi/rightkit/qa/go/owner"
@@ -71,20 +72,16 @@ func ParkPoint(pill capture.Rect) (float64, float64) {
 
 // CaptureJourney is a native-overlay capture journey in progress.
 type CaptureJourney struct {
-	// Sc is the scenario whose evidence folder receives the captures.
-	Sc   *owner.Scenario
+	Session appdriver.Doer
+	// Root is the evidence folder that receives the captures.
 	Root string
-	// Fixed is the Windows capture region and the app's scale (capture.FixedRegion).
-	Fixed *capture.Region
 	// Obs are the overlay windows as last observed.
-	Obs       []capture.Obs
-	Stills    []map[string]any
-	Sequences []map[string]any
-	Hashes    []CaptureHash
-	Problems  []string
+	Obs      []capture.Obs
+	Stills   []map[string]any
+	Hashes   []CaptureHash
+	Problems []string
 	// LastDims is the previous still's pixel size (macOS: two states must not share it).
 	LastDims *[2]int
-	Fps      uint32
 }
 
 // CaptureHash is the file hash of one first-window still.
@@ -93,12 +90,9 @@ type CaptureHash struct {
 	Hash uint64
 }
 
-// NewCaptureJourney writes into sc's evidence folder, capturing sequences at fps.
-func NewCaptureJourney(sc *owner.Scenario, fps uint32) *CaptureJourney {
-	return &CaptureJourney{
-		Sc: sc, Root: sc.Dir(), Fps: fps,
-		Stills: []map[string]any{}, Sequences: []map[string]any{}, Problems: []string{},
-	}
+// NewCaptureJourney captures through s into the evidence folder root.
+func NewCaptureJourney(s appdriver.Doer, root string) *CaptureJourney {
+	return &CaptureJourney{Session: s, Root: root, Stills: []map[string]any{}, Problems: []string{}}
 }
 
 // Problem records and prints a problem.
@@ -114,37 +108,32 @@ func finite(v float64) any {
 	return v
 }
 
-// Still takes one still of obs. expected is the size in points the source gives for the state
-// (recorded, never asserted). A capture that fails, does not decode, is blank, or (macOS) has the
-// same pixel size as the previous state's capture is a problem.
+// Still takes one still of each window of obs, through the session's screenshot order. expected is
+// the size in points the source gives for the state (recorded, never asserted). A capture that fails,
+// does not decode, is blank, or (macOS) has the same pixel size as the previous state's capture is a
+// problem.
 func (j *CaptureJourney) Still(caseName, state string, obs []capture.Obs, expected *[2]float64, minDistinct int) {
 	osName := pageaudit.OsName()
 	name := osName + "-" + caseName + "-" + state
-	path := filepath.Join(j.Root, name+".png")
-	grabber := capture.NewGrabber(obs, j.Fixed)
-	at := capture.NowUnixMs()
-	files, err := grabber.Still(path)
-	if err != nil {
-		j.Problem(fmt.Sprintf("%s %s: %v", caseName, state, err))
+	if len(obs) == 0 {
+		j.Problem(fmt.Sprintf("%s %s: no overlay window to capture", caseName, state))
 		return
 	}
-	windows := runtime.GOOS == "windows"
-	for k, file := range files {
-		data, err := os.ReadFile(file)
-		if err != nil {
-			j.Problem(fmt.Sprintf("%s %s: %v", caseName, state, err))
-		}
-		hash := capture.Fnv64(data)
+	at := time.Now().UnixMilli()
+	for k, window := range obs {
 		label := name
 		if k > 0 {
 			label = fmt.Sprintf("%s-w%d", name, k)
 		}
-		rect := grabber.Region
-		var scale, expectedPoints any
-		if k < len(obs) {
-			rect = obs[k].Rect
-			scale = finite(obs[k].Scale)
+		file := filepath.Join(j.Root, label+".png")
+		data, err := j.picture(window.Label, file)
+		if err != nil {
+			j.Problem(fmt.Sprintf("%s %s %s: %v", caseName, state, label, err))
+			continue
 		}
+		hash := fnv64(data)
+		rect := window.Rect
+		var expectedPoints any
 		if expected != nil {
 			expectedPoints = []float64{expected[0], expected[1]}
 		}
@@ -154,29 +143,24 @@ func (j *CaptureJourney) Still(caseName, state string, obs []capture.Obs, expect
 			"file":                  filepath.Base(file),
 			"timestamp_unix_ms":     at,
 			"rect_points":           rect.ToJSON(),
-			"scale_reported_by_app": scale,
+			"scale_reported_by_app": finite(window.Scale),
 			"hash":                  fmt.Sprintf("%016x", hash),
 			"expected_size_points":  expectedPoints,
 		}
-		if stats, err := capture.AnalysePng(data); err != nil {
+		if stats, err := analysePng(data); err != nil {
 			j.Problem(fmt.Sprintf("%s %s %s: PNG unreadable: %v", caseName, state, label, err))
 		} else {
 			measured := 0.0
-			if windows {
-				measured = grabber.Scale
-			} else if rect.W > 0 {
+			if rect.W > 0 {
 				measured = float64(stats.Width) / rect.W
 			}
 			row["scale_factor"] = finite(measured)
-			row["png"] = stats.ToJSON()
-			if windows {
-				row["region_points"] = grabber.Region.ToJSON()
-			}
+			row["png"] = stats.toJSON()
 			if expected != nil && measured > 0 {
 				row["matches_expected_size"] = math.Abs(float64(stats.Width)/measured-expected[0]) <= 4 &&
 					math.Abs(float64(stats.Height)/measured-expected[1]) <= 4
 			}
-			if stats.IsBlank(minDistinct) {
+			if stats.isBlank(minDistinct) {
 				j.Problem(fmt.Sprintf("%s %s %s: blank capture (%d colours, %.1f%% visible)",
 					caseName, state, label, stats.Distinct, stats.VisibleFraction*100))
 			}
@@ -192,69 +176,27 @@ func (j *CaptureJourney) Still(caseName, state string, obs []capture.Obs, expect
 		if k == 0 {
 			j.Hashes = append(j.Hashes, CaptureHash{Name: caseName + "-" + state, Hash: hash})
 		}
-		j.Sc.Keep(label, file)
 		j.Stills = append(j.Stills, row)
 	}
 }
 
-// Transition takes a frame sequence from preMs before trigger to postMs after it, writes a
-// manifest beside the frames, and checks that frames were taken, decode, are not blank and show a
-// change.
-func (j *CaptureJourney) Transition(id, title string, preMs, postMs uint64, trigger func() error) {
-	osName := pageaudit.OsName()
-	fps := j.Fps
-	name := id + "-" + title
-	dir := filepath.Join(j.Root, osName+"-"+name)
-	grabber := capture.NewGrabber(j.Obs, j.Fixed)
-	result, err := capture.Sequence(grabber, dir, preMs, postMs, fps, trigger)
+// picture takes the native window label's picture and keeps a copy of it at file.
+func (j *CaptureJourney) picture(label, file string) ([]byte, error) {
+	raw, err := j.Session.Do("screenshot", map[string]any{"target": label})
 	if err != nil {
-		j.Problem(fmt.Sprintf("%s: sequence failed: %v", name, err))
-		return
+		return nil, err
 	}
-	summary := capture.Summarise(name, dir, result, fps, preMs, postMs)
-	manifest := summary.Manifest
-	rects := []any{}
-	for _, o := range j.Obs {
-		rects = append(rects, o.Rect.ToJSON())
+	var reply struct {
+		Path string `json:"path"`
 	}
-	manifest["os"] = osName
-	manifest["grabber"] = map[string]any{
-		"windows":       grabber.Windows,
-		"region_points": grabber.Region.ToJSON(),
-		"scale":         finite(grabber.Scale),
+	if err := json.Unmarshal(raw, &reply); err != nil {
+		return nil, fmt.Errorf("screenshot: its result has another form: %w", err)
 	}
-	manifest["window_rects_before_trigger_points"] = rects
-	manifestPath := filepath.Join(dir, "manifest.json")
-	if err := writeJSON(manifestPath, manifest); err != nil {
-		j.Problem(fmt.Sprintf("%s: write sequence manifest: %v", name, err))
-	} else {
-		j.Sc.Keep(osName+"-"+name+"-manifest", manifestPath)
+	data, err := os.ReadFile(reply.Path)
+	if err != nil {
+		return nil, err
 	}
-	for _, file := range summary.Files {
-		j.Sc.Keep(osName+"-"+name+"-"+filepath.Base(file), file)
-	}
-	expected := int((preMs + postMs) * uint64(fps) / 1000)
-	brief := map[string]any{}
-	for k, v := range manifest {
-		if k != "frames" {
-			brief[k] = v
-		}
-	}
-	j.Sequences = append(j.Sequences, brief)
-	j.Sc.Note(fmt.Sprintf("%s: %d/%d frames valid, %d distinct, %.1f fps achieved (target %d), trigger returned after %d ms",
-		name, summary.ValidFrames, expected, summary.DistinctFrames, summary.AchievedFps, fps, result.TriggerReturnedMs))
-	if result.TriggerError != nil {
-		j.Problem(fmt.Sprintf("%s: trigger failed: %s", name, *result.TriggerError))
-	}
-	if summary.ValidFrames == 0 || summary.ValidFrames*10 < expected*4 {
-		j.Problem(fmt.Sprintf("%s: only %d of %d expected frames captured", name, summary.ValidFrames, expected))
-	}
-	if summary.BlankFrames*5 > summary.ValidFrames+summary.BlankFrames {
-		j.Problem(fmt.Sprintf("%s: %d blank frames of %d", name, summary.BlankFrames, summary.ValidFrames+summary.BlankFrames))
-	}
-	if summary.DistinctFrames < 2 {
-		j.Problem(name + ": every frame is identical, nothing animated or changed")
-	}
+	return data, os.WriteFile(file, data, 0o644)
 }
 
 // CheckDistinctHashes records a problem for each byte-identical pair of stills on Windows, where
@@ -272,19 +214,17 @@ func (j *CaptureJourney) CheckDistinctHashes() {
 	}
 }
 
-// Finish writes <os>-<stem>-index.json (os, target_fps, stills, sequences, problems, plus every
-// key of extra), keeps it in the evidence, and fails the test listing the problems when there are
+// Finish writes <os>-<stem>-index.json (os, stills, problems, plus every
+// key of extra), and fails the test listing the problems when there are
 // any. Returns the index path.
 func (j *CaptureJourney) Finish(t owner.TB, stem, scenario string, extra map[string]any) string {
 	t.Helper()
 	osName := pageaudit.OsName()
 	index := map[string]any{
-		"os":         osName,
-		"scenario":   scenario,
-		"target_fps": j.Fps,
-		"stills":     j.Stills,
-		"sequences":  j.Sequences,
-		"problems":   j.Problems,
+		"os":       osName,
+		"scenario": scenario,
+		"stills":   j.Stills,
+		"problems": j.Problems,
 	}
 	for k, v := range extra {
 		index[k] = v
@@ -293,7 +233,6 @@ func (j *CaptureJourney) Finish(t owner.TB, stem, scenario string, extra map[str
 	if err := writeJSON(path, index); err != nil {
 		t.Fatalf("write capture index: %v", err)
 	}
-	j.Sc.Keep(osName+"-"+stem+"-index", path)
 	if len(j.Problems) > 0 {
 		t.Fatalf("capture problems:\n%s", strings.Join(j.Problems, "\n"))
 	}

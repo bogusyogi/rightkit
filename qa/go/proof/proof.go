@@ -12,22 +12,22 @@ import (
 	"github.com/bogusyogi/rightkit/qa/go/owner"
 )
 
-// Proof is an assertion log bound to one scenario's evidence notes.
+// Proof is an assertion log bound to one journey's evidence notes.
 type Proof struct {
 	t      owner.TB
-	sc     *owner.Scenario
+	note   func(string)
 	checks int
 }
 
-// New is a log that writes its notes into sc.
-func New(t owner.TB, sc *owner.Scenario) *Proof { return &Proof{t: t, sc: sc} }
+// New is a log that hands each of its evidence lines to note.
+func New(t owner.TB, note func(string)) *Proof { return &Proof{t: t, note: note} }
 
 // Checks is the number of assertions that held so far.
 func (p *Proof) Checks() int { return p.checks }
 
 func (p *Proof) ok(what, detail, src string) {
 	p.checks++
-	p.sc.Note(fmt.Sprintf("PROVEN %s = %s [%s]", what, detail, src))
+	p.note(fmt.Sprintf("PROVEN %s = %s [%s]", what, detail, src))
 }
 
 // Eq checks got == want.
@@ -70,4 +70,4 @@ func (p *Proof) Yes(what string, state bool, shown, src string) {
 
 // NotProven records something this journey did not prove. It is never an assertion: it is written to
 // the evidence so the receipt cannot be read as covering it.
-func (p *Proof) NotProven(what string) { p.sc.Note("NOT PROVEN " + what) }
+func (p *Proof) NotProven(what string) { p.note("NOT PROVEN " + what) }

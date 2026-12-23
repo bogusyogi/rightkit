@@ -1,6 +1,5 @@
-// Package liveapp holds what a journey session against the owner's real installed app needs on top
-// of package owner: the harness with kept evidence, the installed app's folders, recordings, and the
-// text and wait helpers. The snapshot, the run lock and the launch are owner's.
+// Package liveapp holds the recordings, text and wait helpers of a journey on the owner's real
+// installed app.
 package liveapp
 
 import (
@@ -15,34 +14,8 @@ import (
 	"github.com/bogusyogi/rightkit/qa/go/owner"
 )
 
-// LiveHarness is owner.TestHarness under the app's key. When config.KeepEvidenceEnv is set to 1 the
-// evidence goes to a folder of its own, which the end of a passing test does not remove.
-func LiveHarness(t owner.TestTB, config owner.LiveAppConfig) owner.Harness {
-	t.Helper()
-	h := owner.TestHarness(t, config, config.App+"-qa-")
-	if config.KeepEvidenceEnv != "" && os.Getenv(config.KeepEvidenceEnv) == "1" {
-		dir, err := os.MkdirTemp("", config.App+"-qa-evidence-")
-		if err != nil {
-			t.Fatalf("mark release evidence to keep: %v", err)
-		}
-		h.EvidenceRoot = dir
-		t.Logf("evidence kept in %s", dir)
-	}
-	return h
-}
-
-// LiveDataRoot is the installed app's flat, machine-local data folder, from the account and never
-// from the environment.
-func LiveDataRoot(dataAppName string) string {
-	base, err := localDataBase()
-	if err != nil {
-		panic("resolve the installed app-data root: " + err.Error())
-	}
-	return filepath.Join(base, dataAppName)
-}
-
-// RealSuiteRoot is the per-user suite root the installed app really uses.
-func RealSuiteRoot() string {
+// realSuiteRoot is the per-user suite root the installed app really uses.
+func realSuiteRoot() string {
 	suite, err := daemon.PerUserDefault()
 	if err != nil {
 		panic("resolve the installed suite's shared-data root: " + err.Error())
@@ -56,7 +29,7 @@ func OwnerRecording(localDir, app, file string) string {
 	if info, err := os.Stat(local); err == nil && info.Mode().IsRegular() {
 		return local
 	}
-	return filepath.Join(RealSuiteRoot(), "qa", app, "voice", file)
+	return filepath.Join(realSuiteRoot(), "qa", app, "voice", file)
 }
 
 // Occurrences counts needle in haystack, ignoring case, with whitespace collapsed in both.
