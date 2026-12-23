@@ -197,4 +197,23 @@ mod tests {
                 .is_empty()
         );
     }
+
+    #[test]
+    fn plan_steps_render_with_progress_header() {
+        let call = json!({"todos": [
+            {"content": "Read", "status": "completed"},
+            {"content": "Edit", "status": "in_progress", "activeForm": "Editing"},
+            {"content": "Test", "status": "pending"}
+        ]});
+        let overlay = TodoOverlay::rebuild_from_durable([&call]);
+        let text: Vec<String> = overlay
+            .lines()
+            .iter()
+            .map(|line| line.spans.iter().map(|s| s.content.as_ref()).collect())
+            .collect();
+        assert_eq!(
+            text,
+            ["Plan 1/3 done", "[x] Read", "[~] Editing", "[ ] Test"]
+        );
+    }
 }

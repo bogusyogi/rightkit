@@ -1018,4 +1018,93 @@ mod tests {
         assert_eq!(value["messages"][0]["content"], "recover this exactly");
         assert_eq!(value["sha256"].as_str().unwrap().len(), 64);
     }
+
+    #[tokio::test]
+    async fn a_fork_reads_the_source_archives_through_its_single_predecessor_link() {
+        use http_body_util::BodyExt;
+        const TOKEN: &str = "archive-lineage-token";
+        crate::scratch_state::use_scratch_state();
+        let storage =
+            SharedStorage::new(rightkit_agent_engine_storage::Storage::open_in_memory().unwrap());
+        let session = |id: &str, config: &str| rightkit_agent_engine_storage::SessionRow {
+            id: id.into(),
+            title: id.into(),
+            workspace_root: "/ws".into(),
+            created_at: "2026-07-17T00:00:00Z".into(),
+            updated_at: "2026-07-17T00:00:00Z".into(),
+            parent_session_id: None,
+            role: None,
+            status: "dormant".into(),
+            config_json: config.into(),
+            tags: String::new(),
+            recovery_marker: None,
+        };
+        let messages = vec![rightkit_agent_engine_protocol::TranscriptMessage::User {
+            id: "user-1".into(),
+            created_at: "2026-07-17T00:00:00Z".into(),
+            content: "source turn".into(),
+            trust: None,
+            pinned: false,
+            attachments: Vec::new(),
+        }];
+        let bytes = serde_json::to_vec(&messages).unwrap();
+        {
+            let mut store = storage.lock().await;
+            store.create_session(&session("source", "{}")).unwrap();
+            store
+                .create_session(&session("fork", r#"{"forkedFromSessionId":"source"}"#))
+                .unwrap();
+            store
+                .insert_compaction_archive("a-source", "source", "2026-07-17T00:00:00Z", &bytes, 1)
+                .unwrap();
+            store
+                .insert_compaction_archive("a-fork", "fork", "2026-07-17T00:00:01Z", &bytes, 1)
+                .unwrap();
+        }
+        let app = crate::api::build_router(DaemonState::new(TOKEN).with_storage(storage));
+        let get = |uri: &str| {
+            let app = app.clone();
+            let uri = uri.to_string();
+            async move {
+                let response = app
+                    .oneshot(
+                        Request::builder()
+                            .uri(uri)
+                            .header("authorization", format!("Bearer {TOKEN}"))
+                            .body(Body::empty())
+                            .unwrap(),
+                    )
+                    .await
+                    .unwrap();
+                let status = response.status();
+                let body = response.into_body().collect().await.unwrap().to_bytes();
+                (
+                    status,
+                    serde_json::from_slice::<Value>(&body).unwrap_or(Value::Null),
+                )
+            }
+        };
+
+        let (status, list) = get("/sessions/fork/compaction-archives").await;
+        assert_eq!(status, axum::http::StatusCode::OK);
+        assert_eq!(list["predecessorSessionId"], "source");
+        let ids: Vec<&str> = list["archives"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|a| a["id"].as_str().unwrap())
+            .collect();
+        assert_eq!(ids, ["a-fork", "a-source"]);
+
+        let (status, archive) = get("/sessions/fork/compaction-archives/a-source").await;
+        assert_eq!(status, axum::http::StatusCode::OK);
+        assert_eq!(archive["sessionId"], "source");
+        assert_eq!(archive["messages"][0]["content"], "source turn");
+
+        let (_, source_list) = get("/sessions/source/compaction-archives").await;
+        assert_eq!(source_list["predecessorSessionId"], Value::Null);
+        assert_eq!(source_list["archives"].as_array().unwrap().len(), 1);
+        let (status, _) = get("/sessions/source/compaction-archives/a-fork").await;
+        assert_eq!(status, axum::http::StatusCode::NOT_FOUND);
+    }
 }

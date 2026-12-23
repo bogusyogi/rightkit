@@ -193,4 +193,31 @@ mod tests {
         assert_eq!(body["user"].as_array().unwrap().len(), 0);
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    #[tokio::test]
+    async fn in_process_mode_switch_refuses_bypass_in_an_untrusted_workspace() {
+        use rightkit_agent_policy::PermissionMode;
+        let root = tempfile::tempdir().unwrap();
+        let state = crate::scratch_state::scratch_daemon();
+        let live = state.create_session_with_options(
+            "rule62-live",
+            None,
+            &root.path().to_string_lossy(),
+            "live",
+            None,
+            crate::api::SessionRuntimeOptions {
+                permission_mode: Some(PermissionMode::Ask),
+                ..crate::api::SessionRuntimeOptions::default()
+            },
+        );
+        let refused = apply_live_permission_mode(&state, &live, PermissionMode::Bypass);
+        let message = refused.expect_err("Bypass must be refused in an untrusted workspace");
+        assert!(message.contains("untrusted"), "{message}");
+        assert_eq!(
+            live.permission_mode_tx.as_ref().map(|tx| *tx.borrow()),
+            Some(PermissionMode::Ask),
+            "a refused switch leaves the live mode alone"
+        );
+        assert!(apply_live_permission_mode(&state, &live, PermissionMode::AcceptEdits).is_ok());
+    }
 }

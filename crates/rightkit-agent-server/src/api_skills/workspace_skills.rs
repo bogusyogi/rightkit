@@ -163,3 +163,150 @@ async fn deactivate_workspace_skill_handler(
 ) -> Result<Json<Value>, StatusCode> {
     set_workspace_skill_activation(state, headers, body, false).await
 }
+
+#[cfg(test)]
+mod activation_tests {
+    use super::*;
+
+    fn workspace_with_skill() -> tempfile::TempDir {
+        let ws = tempfile::tempdir().unwrap();
+        let dir = ws.path().join(".agents/skills/reviewer");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("SKILL.md"),
+            "---\nname: reviewer\ndescription: reviews\n---\nReview carefully.",
+        )
+        .unwrap();
+        ws
+    }
+
+    fn trust(state: &DaemonState, root: &FsPath) {
+        let key = rightkit_agent_config::workspace_trust_key(&root.to_string_lossy());
+        state.workspace_trust_store.lock().unwrap().projects.insert(
+            key,
+            crate::api_stores::WorkspaceTrustRecord {
+                trust: "trusted".into(),
+                approved_by: None,
+                updated_at: "2026-01-01T00:00:00Z".into(),
+            },
+        );
+    }
+
+    async fn listed(state: &DaemonState, root: &FsPath) -> Value {
+        list_workspace_skills_handler(
+            State(state.clone()),
+            axum::extract::Query(WorkspaceSkillQuery {
+                workspace_root: root.to_string_lossy().into_owned(),
+            }),
+        )
+        .await
+        .unwrap()
+        .0
+    }
+
+    fn action(root: &FsPath, slug: &str) -> WorkspaceSkillAction {
+        WorkspaceSkillAction {
+            workspace_root: root.to_string_lossy().into_owned(),
+            slug: slug.into(),
+        }
+    }
+
+    #[tokio::test]
+    async fn activation_flow_in_a_trusted_workspace() {
+        let ws = workspace_with_skill();
+        let state = crate::scratch_state::scratch_daemon();
+        trust(&state, ws.path());
+
+        let json = listed(&state, ws.path()).await;
+        assert_eq!(json["trusted"], true);
+        assert_eq!(json["candidates"][0]["slug"], "reviewer");
+        assert_eq!(json["candidates"][0]["activated"], false);
+        assert!(
+            stage_activated_project_skills(ws.path(), true).is_none(),
+            "not activated yet"
+        );
+        let missing = set_workspace_skill_activation(
+            state.clone(),
+            HeaderMap::new(),
+            action(ws.path(), "no-such-skill"),
+            true,
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(missing, StatusCode::NOT_FOUND);
+
+        let done = set_workspace_skill_activation(
+            state.clone(),
+            HeaderMap::new(),
+            action(ws.path(), "reviewer"),
+            true,
+        )
+        .await
+        .unwrap()
+        .0;
+        assert_eq!(done["activated"], true);
+        assert_eq!(
+            listed(&state, ws.path()).await["candidates"][0]["activated"],
+            true
+        );
+        let staged = stage_activated_project_skills(ws.path(), true).expect("a staging folder");
+        assert!(
+            std::fs::read_to_string(staged.join("reviewer").join("SKILL.md"))
+                .unwrap()
+                .contains("Review carefully.")
+        );
+        let dirs = state.session_skill_dirs(
+            &ws.path().to_string_lossy(),
+            rightkit_agent_policy::WorkspaceTrust::Trusted,
+        );
+        assert_eq!(dirs.last(), Some(&staged));
+        let untrusted_dirs = state.session_skill_dirs(
+            &ws.path().to_string_lossy(),
+            rightkit_agent_policy::WorkspaceTrust::Untrusted,
+        );
+        assert!(!untrusted_dirs.contains(&staged));
+
+        // An edit after activation needs re-activation.
+        let file = ws.path().join(".agents/skills/reviewer/SKILL.md");
+        std::fs::write(
+            &file,
+            "---\nname: reviewer\ndescription: reviews\n---\nCHANGED",
+        )
+        .unwrap();
+        assert_eq!(
+            listed(&state, ws.path()).await["candidates"][0]["activated"],
+            false
+        );
+        assert!(stage_activated_project_skills(ws.path(), true).is_none());
+
+        let off = set_workspace_skill_activation(
+            state.clone(),
+            HeaderMap::new(),
+            action(ws.path(), "reviewer"),
+            false,
+        )
+        .await
+        .unwrap()
+        .0;
+        assert_eq!(off["activated"], false);
+    }
+
+    #[tokio::test]
+    async fn untrusted_workspace_lists_no_candidates_and_refuses_activation() {
+        let ws = workspace_with_skill();
+        let state = crate::scratch_state::scratch_daemon();
+        let json = listed(&state, ws.path()).await;
+        assert_eq!(json["trusted"], false);
+        assert_eq!(json["candidates"].as_array().unwrap().len(), 0);
+        let refused = set_workspace_skill_activation(
+            state.clone(),
+            HeaderMap::new(),
+            action(ws.path(), "reviewer"),
+            true,
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(refused, StatusCode::FORBIDDEN);
+        assert!(stage_activated_project_skills(ws.path(), false).is_none());
+    }
+}

@@ -229,6 +229,7 @@ async fn away_summary_returns_visible_recent_activity_digest() {
             reasoning_content: None,
             tool_calls: Vec::new(),
             pinned: false,
+            origin: None,
         });
         transcript.push(TranscriptMessage::Tool {
             id: "t-1".into(),

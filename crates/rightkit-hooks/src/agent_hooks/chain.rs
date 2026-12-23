@@ -1480,3 +1480,48 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+mod configured_hooks_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn configured_hooks_run_config_then_project_in_order() {
+        let hooks = ConfiguredHooks::new(
+            Some(json!({"PreToolUse": [{"command": "from-config"}]})),
+            Some(json!({"PreToolUse": [{"command": "from-project"}], "Stop": [{"command": "s"}]})),
+        );
+        let specs = hooks.specs("PreToolUse").unwrap();
+        let commands: Vec<_> = specs.iter().map(|s| s.command.as_str()).collect();
+        assert_eq!(commands, ["from-config", "from-project"]);
+        assert_eq!(hooks.specs("Stop").unwrap().len(), 1);
+        assert!(hooks.specs("SessionEnd").unwrap().is_empty());
+    }
+
+    #[test]
+    fn configured_hooks_with_a_bad_entry_report_an_error_for_every_event() {
+        let hooks = ConfiguredHooks::new(Some(json!({"PreToolUse": [{"matcher": "x"}]})), None);
+        assert!(hooks.error().is_some());
+        assert!(hooks.specs("PreToolUse").is_err());
+        assert!(hooks.specs("Stop").is_err());
+    }
+
+    #[test]
+    fn project_hook_file_is_read_only_in_a_trusted_workspace() {
+        let dir = std::env::temp_dir().join(format!("rk-hooks-project-{}", std::process::id()));
+        let empty = dir.join("empty");
+        let file = dir.join(project_hook_file());
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::create_dir_all(&empty).unwrap();
+        std::fs::write(&file, r#"{"PreToolUse":[{"command":"audit.sh"}]}"#).unwrap();
+        assert_eq!(load_project_hook_file(&dir, false).unwrap(), None);
+        let loaded = load_project_hook_file(&dir, true).unwrap().unwrap();
+        let hooks = ConfiguredHooks::new(None, Some(loaded));
+        assert_eq!(hooks.specs("PreToolUse").unwrap().len(), 1);
+        assert_eq!(load_project_hook_file(&empty, true).unwrap(), None);
+        std::fs::write(&file, "{not json").unwrap();
+        assert!(load_project_hook_file(&dir, true).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

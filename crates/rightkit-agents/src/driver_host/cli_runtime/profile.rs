@@ -443,10 +443,10 @@ pub fn credential_deny_list() -> &'static BTreeSet<&'static str> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
-    fn use_scratch_state() {
+    pub(crate) fn use_scratch_state() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
             let parent =

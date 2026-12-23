@@ -2857,3 +2857,6 @@ mod tests {
 mod blockquote_paste_tests;
 #[cfg(test)]
 mod journey_tests;
+
+#[cfg(test)]
+mod paste_burst_tests;

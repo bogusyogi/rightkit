@@ -397,4 +397,10 @@ mod tests {
         producer.push("from the clone".into(), Kind::Steer);
         assert_eq!(buf.len(), 1);
     }
+
+    #[test]
+    fn draining_an_empty_buffer_yields_nothing() {
+        let buf = InterjectionBuffer::new();
+        assert!(buf.drain().is_empty());
+    }
 }

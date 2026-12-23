@@ -971,5 +971,490 @@ mod tests {
         }
     }
 
-    // ── viewport-growth scroll (donor grow_viewport) ──────────────────
+    fn text_of(mode: InsertMode, lines: &[&str]) -> (u16, String) {
+        let mut out = Vec::new();
+        let lines: Vec<HyperlinkLine> = lines.iter().map(|line| hl(line)).collect();
+        let vp = Viewport { top: 5, height: 2 };
+        let slide = insert_lines(&mut out, mode, vp, 24, &lines, (0, 5));
+        (slide, rendered(&out))
+    }
+
+    /// True when the stream holds a DECSTBM control (`CSI … r`); a cursor move
+    /// such as `CSI 1;1 H` is not one.
+    fn sets_scroll_region(text: &str) -> bool {
+        text.split("\x1b[").skip(1).any(|sequence| {
+            sequence.bytes().find(|byte| !(0x20..=0x3f).contains(byte)) == Some(b'r')
+        })
+    }
+
+    fn screen(rows: u16, cols: u16) -> vt100::Parser {
+        vt100::Parser::new(
+            std::num::NonZeroU16::new(rows).unwrap(),
+            std::num::NonZeroU16::new(cols).unwrap(),
+            0,
+        )
+    }
+
+    fn inserted_on_screen(rows: u16, cols: u16, line: Line<'static>) -> vt100::Parser {
+        let mut out = Vec::new();
+        let vp = Viewport {
+            top: rows - 1,
+            height: 1,
+        };
+        insert(
+            &mut out,
+            InsertMode::ScrollRegion,
+            vp,
+            cols,
+            rows,
+            &[HyperlinkLine::from(line)],
+            HistoryLineWrapPolicy::PreWrap,
+            (0, rows - 1),
+        )
+        .unwrap();
+        let mut parser = screen(rows, cols);
+        parser.process(&out);
+        parser
+    }
+
+    #[test]
+    fn floating_viewports_and_growth_are_not_slid() {
+        let mut wire = Vec::new();
+        close_released_band(&mut wire, 20, 5, 6, 14, 6).unwrap();
+        assert!(wire.is_empty(), "a floating viewport is left alone");
+        close_released_band(&mut wire, 20, 12, 8, 8, 12).unwrap();
+        assert!(wire.is_empty(), "growth is not slid");
+    }
+
+    #[test]
+    fn nothing_is_written_for_an_empty_batch() {
+        let mut out = Vec::new();
+        let vp = Viewport { top: 20, height: 4 };
+        insert_lines(&mut out, InsertMode::ScrollRegion, vp, 24, &[], (3, 21));
+        assert!(out.is_empty());
+    }
+
+    #[test]
+    fn the_region_covers_exactly_the_rows_above_the_viewport() {
+        let mut out = Vec::new();
+        let vp = Viewport { top: 20, height: 4 };
+        insert_lines(
+            &mut out,
+            InsertMode::ScrollRegion,
+            vp,
+            24,
+            &[hl("hello")],
+            (0, 20),
+        );
+        assert!(
+            rendered(&out).contains("\x1b[1;20r"),
+            "{:?}",
+            rendered(&out)
+        );
+    }
+
+    #[test]
+    fn newline_precedes_content_so_the_vacated_row_is_filled() {
+        let mut out = Vec::new();
+        let vp = Viewport { top: 5, height: 2 };
+        insert_lines(
+            &mut out,
+            InsertMode::ScrollRegion,
+            vp,
+            7,
+            &[hl("first")],
+            (0, 5),
+        );
+        let text = rendered(&out);
+        let newline = text.find("\r\n").expect("newline emitted");
+        let content = text.find("first").expect("content emitted");
+        assert!(newline < content, "{text:?}");
+    }
+
+    #[test]
+    fn free_rows_below_the_viewport_are_scrolled_away_before_inserting() {
+        let (slide, text) = text_of(InsertMode::ScrollRegion, &["a", "b", "c"]);
+        assert_eq!(slide, 3);
+        let region = text.find("\x1b[6;24r").expect("slide region set");
+        let reverse = text.find("\x1bM").expect("reverse scroll emitted");
+        assert!(region < reverse);
+        assert_eq!(text.matches("\x1bM").count(), 3);
+        assert!(text.contains("\x1b[1;8r"), "{text:?}");
+    }
+
+    #[test]
+    fn slide_down_is_bounded_by_the_free_rows_not_the_batch() {
+        let mut out = Vec::new();
+        let vp = Viewport { top: 5, height: 2 };
+        let lines = [hl("a"), hl("b"), hl("c")];
+        let slide = insert_lines(&mut out, InsertMode::ScrollRegion, vp, 9, &lines, (0, 8));
+        assert_eq!(slide, 2);
+        let text = rendered(&out);
+        assert_eq!(text.matches("\x1bM").count(), 2);
+        assert!(text.contains("\x1b[1;7r"), "{text:?}");
+    }
+
+    #[test]
+    fn a_full_screen_viewport_has_nowhere_to_insert_and_writes_nothing() {
+        let mut out = Vec::new();
+        let vp = Viewport { top: 0, height: 5 };
+        insert_lines(
+            &mut out,
+            InsertMode::ScrollRegion,
+            vp,
+            5,
+            &[hl("a")],
+            (0, 0),
+        );
+        // Only the synchronized-output frame: no region, text or cursor move.
+        assert_eq!(rendered(&out), "\x1b[?2026h\x1b[?2026l");
+    }
+
+    #[test]
+    fn a_top_row_viewport_slides_down_to_accept_history() {
+        let mut out = Vec::new();
+        let vp = Viewport { top: 0, height: 5 };
+        let slide = insert_lines(
+            &mut out,
+            InsertMode::ScrollRegion,
+            vp,
+            24,
+            &[hl("a")],
+            (0, 5),
+        );
+        assert_eq!(slide, 1);
+        let text = rendered(&out);
+        assert!(text.contains("\x1b[1;24r"), "{text:?}");
+        assert!(text.contains("\x1bM"), "{text:?}");
+        assert!(text.contains("\x1b[1;1r"), "{text:?}");
+    }
+
+    #[test]
+    fn insertion_delivers_every_line_even_when_taller_than_the_band() {
+        let mut out = Vec::new();
+        let vp = Viewport { top: 3, height: 2 };
+        let lines: Vec<HyperlinkLine> = (0..5).map(|i| hl(&format!("line{i}"))).collect();
+        insert_lines(&mut out, InsertMode::ScrollRegion, vp, 5, &lines, (0, 3));
+        let text = rendered(&out);
+        let mut from = 0;
+        for i in 0..5 {
+            let tag = format!("line{i}");
+            let at = text[from..]
+                .find(&tag)
+                .unwrap_or_else(|| panic!("expected {tag} in order in {text:?}"));
+            from += at + tag.len();
+        }
+    }
+
+    #[test]
+    fn multiplexer_mode_clears_the_viewport_and_never_sets_a_region() {
+        let mut out = Vec::new();
+        let vp = Viewport { top: 8, height: 2 };
+        insert_lines(
+            &mut out,
+            InsertMode::MultiplexerSafe,
+            vp,
+            10,
+            &[hl("x")],
+            (0, 8),
+        );
+        let text = rendered(&out);
+        assert!(!sets_scroll_region(&text), "{text:?}");
+        assert!(text.contains("\x1b[K"), "{text:?}");
+    }
+
+    #[test]
+    fn detail_rows_survive_multiplexer_safe_insertion() {
+        let (_, text) = text_of(InsertMode::MultiplexerSafe, &["▸ thinking detail"]);
+        assert!(text.contains("thinking detail"), "{text:?}");
+    }
+
+    #[test]
+    fn every_multiplexer_selects_the_safe_mode() {
+        use super::super::capability::Multiplexer;
+        let bare = if cfg!(windows) {
+            InsertMode::FullScreen
+        } else {
+            InsertMode::ScrollRegion
+        };
+        assert_eq!(mode_for(None, false), bare);
+        for mux in [Multiplexer::Tmux, Multiplexer::Screen, Multiplexer::Zellij] {
+            assert_eq!(mode_for(Some(mux), false), InsertMode::MultiplexerSafe);
+        }
+    }
+
+    #[test]
+    fn windows_terminal_selects_full_screen_but_a_mux_still_wins() {
+        use super::super::capability::Multiplexer;
+        assert_eq!(mode_for(None, true), InsertMode::FullScreen);
+        assert_eq!(
+            mode_for(Some(Multiplexer::Tmux), true),
+            InsertMode::MultiplexerSafe
+        );
+    }
+
+    #[test]
+    fn full_screen_insertion_clears_then_newline_scrolls() {
+        let mut out = Vec::new();
+        let vp = Viewport { top: 5, height: 3 };
+        let lines = [hl("alpha"), hl("beta")];
+        let slide = insert_lines(&mut out, InsertMode::FullScreen, vp, 24, &lines, (0, 8));
+        assert_eq!(slide, 2);
+        let text = rendered(&out);
+        assert!(text.starts_with("\x1b[?2026h\x1b[6;1H\x1b[J"), "{text:?}");
+        let alpha = text.find("alpha").expect("first line written");
+        let separator = alpha + text[alpha..].find("\r\n").expect("separator newline");
+        assert!(text[separator..].contains("beta"), "{text:?}");
+        assert_eq!(text.matches("\r\n\x1b[K").count(), 3);
+        assert!(!sets_scroll_region(&text), "{text:?}");
+        assert!(!text.contains("\x1bM"), "{text:?}");
+        assert!(text.ends_with("\x1b[9;1H\x1b[?2026l"), "{text:?}");
+    }
+
+    #[test]
+    fn full_screen_insertion_bottom_anchors_when_lines_overflow() {
+        let mut out = Vec::new();
+        let vp = Viewport { top: 18, height: 3 };
+        let lines = [hl("a"), hl("b"), hl("c"), hl("d")];
+        let slide = insert_lines(&mut out, InsertMode::FullScreen, vp, 24, &lines, (0, 20));
+        assert_eq!(slide, 3);
+    }
+
+    #[test]
+    fn writes_bold_then_regular_spans() {
+        use ratatui::style::Stylize;
+
+        let spans = ["A".bold(), "B".into()];
+        let mut actual: Vec<u8> = Vec::new();
+        write_spans(&mut actual, spans.iter()).unwrap();
+
+        let mut expected: Vec<u8> = Vec::new();
+        queue!(
+            expected,
+            SetAttribute(crossterm::style::Attribute::Bold),
+            Print("A"),
+            SetAttribute(crossterm::style::Attribute::NormalIntensity),
+            Print("B"),
+            SetForegroundColor(CColor::Reset),
+            SetBackgroundColor(CColor::Reset),
+            SetAttribute(crossterm::style::Attribute::Reset),
+        )
+        .unwrap();
+        assert_eq!(rendered(&actual), rendered(&expected));
+    }
+
+    #[test]
+    fn vt100_blockquote_line_emits_green_fg() {
+        use ratatui::style::Stylize;
+
+        crossterm::style::force_color_output(true);
+        // The change of background between the two spans resets colors unless
+        // the line style is merged into each span.
+        let line = Line::from(vec!["> ".on_blue(), "Hello world".into()]).style(Color::Green);
+        let parser = inserted_on_screen(10, 40, line);
+        let screen = parser.screen();
+        let text_cell = (0..10)
+            .flat_map(|row| (0..40).map(move |col| (row, col)))
+            .filter_map(|(row, col)| screen.cell(row, col))
+            .find(|cell| cell.contents() == "H")
+            .expect("quoted text on screen");
+        assert_eq!(text_cell.fgcolor(), vt100::Color::Idx(2));
+    }
+
+    #[test]
+    fn vt100_blockquote_wrap_preserves_color_on_all_wrapped_lines() {
+        crossterm::style::force_color_output(true);
+        let line = Line::from(vec![
+            "> ".into(),
+            "This is a long quoted line that should wrap".into(),
+        ])
+        .style(Color::Green);
+        let parser = inserted_on_screen(8, 20, line);
+        let screen = parser.screen();
+        let mut rows = std::collections::BTreeSet::new();
+        for row in 0..8 {
+            for col in 0..20 {
+                if let Some(cell) = screen.cell(row, col)
+                    && !cell.contents().trim().is_empty()
+                {
+                    rows.insert(row);
+                    assert_eq!(cell.fgcolor(), vt100::Color::Idx(2), "row {row} col {col}");
+                }
+            }
+        }
+        assert!(rows.len() >= 2, "{rows:?}");
+    }
+
+    #[test]
+    fn vt100_prefixed_url_keeps_prefix_and_url_on_same_row() {
+        let url = "http://a-long-url.com/this/that/blablablab/new.aspx/many_people_like_how";
+        let parser = inserted_on_screen(8, 48, Line::from(vec!["  │ ".into(), url.into()]));
+        let rows: Vec<String> = parser.screen().rows(0, 48).collect();
+        assert!(
+            rows.iter()
+                .any(|row| row.contains("│ http://a-long-url.com")),
+            "{rows:?}"
+        );
+        assert!(!rows.iter().any(|row| row.trim_end() == "  │"), "{rows:?}");
+    }
+
+    #[test]
+    fn vt100_prefixed_non_url_line_preserves_prefix_on_wrapped_rows() {
+        let line = Line::from(
+            "      dog while this deliberately long string tests code block scrolling versus soft wrapping",
+        );
+        let parser = inserted_on_screen(10, 32, line);
+        let rows: Vec<String> = parser.screen().rows(0, 32).collect();
+        let continuation = rows
+            .iter()
+            .find(|row| row.contains("scrolling"))
+            .unwrap_or_else(|| panic!("expected continuation row: {rows:?}"));
+        assert!(continuation.starts_with("      "), "{rows:?}");
+    }
+
+    #[test]
+    fn growth_scrolls_the_region_above_the_old_top() {
+        let mut out = Vec::new();
+        grow_viewport(&mut out, InsertMode::ScrollRegion, 20, 24, 3, (0, 17)).unwrap();
+        let text = rendered(&out);
+        let set = text.find("\x1b[1;20r").expect("region set to old top");
+        let reset = text.find("\x1b[r").expect("region reset");
+        assert!(set < reset);
+        assert_eq!(text.matches('\n').count(), 3);
+        assert!(text.ends_with("\x1b[18;1H"), "{text:?}");
+    }
+
+    #[test]
+    fn growth_without_rows_writes_nothing() {
+        let mut out = Vec::new();
+        grow_viewport(&mut out, InsertMode::ScrollRegion, 20, 24, 0, (0, 0)).unwrap();
+        assert!(out.is_empty());
+    }
+
+    #[test]
+    fn growth_at_the_first_rows_falls_back_to_full_screen() {
+        let mut out = Vec::new();
+        grow_viewport(&mut out, InsertMode::ScrollRegion, 0, 24, 2, (0, 0)).unwrap();
+        assert!(out.is_empty(), "row 0 has no band above it");
+
+        grow_viewport(&mut out, InsertMode::ScrollRegion, 1, 24, 2, (0, 0)).unwrap();
+        let text = rendered(&out);
+        assert!(!sets_scroll_region(&text), "{text:?}");
+        assert!(text.contains("\x1b[J"), "{text:?}");
+        assert_eq!(text.matches("\r\n").count(), 2);
+    }
+
+    #[test]
+    fn full_screen_growth_clears_viewport_then_scrolls_from_the_bottom() {
+        let mut out = Vec::new();
+        grow_viewport(&mut out, InsertMode::FullScreen, 5, 24, 3, (0, 2)).unwrap();
+        let text = rendered(&out);
+        assert!(text.starts_with("\x1b[6;1H\x1b[J"), "{text:?}");
+        assert!(text.contains("\x1b[24;1H"), "{text:?}");
+        assert_eq!(text.matches("\r\n").count(), 3);
+        assert!(text.ends_with("\x1b[3;1H"), "{text:?}");
+        assert!(!sets_scroll_region(&text), "{text:?}");
+    }
+
+    #[test]
+    fn growth_writes_nothing_in_multiplexer_safe_mode() {
+        let mut out = Vec::new();
+        grow_viewport(&mut out, InsertMode::MultiplexerSafe, 20, 24, 4, (0, 16)).unwrap();
+        assert!(out.is_empty());
+    }
+
+    const FULL_SCREEN_SEED: &[u8] = b"\x1b[1;1Holdest-history-row\x1b[2;1Hhistory-row-2\
+\x1b[3;1Hhistory-row-3\x1b[4;1Hhistory-row-4\x1b[5;1Hstale-composer-1\x1b[6;1Hstale-composer-2";
+
+    /// The visible rows, then the rows a fully scrolled-up window shows.
+    fn visible_and_scrolled_up(parser: &mut vt100::Parser) -> (Vec<String>, Vec<String>) {
+        let visible = parser.screen().rows(0, 24).collect();
+        parser.screen_mut().set_scrollback(usize::MAX);
+        let scrolled = parser.screen().rows(0, 24).collect();
+        (visible, scrolled)
+    }
+
+    fn scrollback_screen(rows: u16) -> vt100::Parser {
+        vt100::Parser::new(
+            std::num::NonZeroU16::new(rows).unwrap(),
+            std::num::NonZeroU16::new(24).unwrap(),
+            32,
+        )
+    }
+
+    #[test]
+    fn full_screen_history_insertion_preserves_terminal_scrollback() {
+        let mut parser = scrollback_screen(6);
+        parser.process(FULL_SCREEN_SEED);
+        let mut out = Vec::new();
+        insert(
+            &mut out,
+            InsertMode::FullScreen,
+            Viewport { top: 4, height: 2 },
+            24,
+            6,
+            &[hl("new-history-row")],
+            HistoryLineWrapPolicy::PreWrap,
+            (0, 5),
+        )
+        .unwrap();
+        parser.process(&out);
+        let (visible, scrolled) = visible_and_scrolled_up(&mut parser);
+        assert_eq!(
+            scrolled,
+            [
+                "oldest-history-row",
+                "history-row-2",
+                "history-row-3",
+                "history-row-4",
+                "new-history-row",
+                "",
+            ]
+        );
+        assert_eq!(
+            visible,
+            [
+                "history-row-2",
+                "history-row-3",
+                "history-row-4",
+                "new-history-row",
+                "",
+                "",
+            ]
+        );
+    }
+
+    #[test]
+    fn full_screen_viewport_growth_preserves_terminal_scrollback() {
+        let mut parser = scrollback_screen(6);
+        parser.process(FULL_SCREEN_SEED);
+        let mut out = Vec::new();
+        grow_viewport(&mut out, InsertMode::FullScreen, 4, 6, 2, (0, 5)).unwrap();
+        parser.process(&out);
+        let (visible, scrolled) = visible_and_scrolled_up(&mut parser);
+        assert_eq!(
+            scrolled,
+            [
+                "oldest-history-row",
+                "history-row-2",
+                "history-row-3",
+                "history-row-4",
+                "",
+                "",
+            ]
+        );
+        assert_eq!(visible, ["history-row-3", "history-row-4", "", "", "", ""]);
+    }
+
+    #[test]
+    fn standard_viewport_growth_with_one_history_row_preserves_scrollback() {
+        let mut parser = scrollback_screen(3);
+        parser.process(b"history\r\nstale-composer\r\nstale-footer");
+        let mut out = Vec::new();
+        grow_viewport(&mut out, InsertMode::ScrollRegion, 1, 3, 1, (0, 2)).unwrap();
+        parser.process(&out);
+        assert_eq!(parser.screen().contents().trim_end(), "");
+        parser.screen_mut().set_scrollback(usize::MAX);
+        assert_eq!(parser.screen().contents().trim_end(), "history");
+    }
 }

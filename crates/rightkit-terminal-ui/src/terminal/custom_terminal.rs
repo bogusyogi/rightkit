@@ -916,3 +916,303 @@ impl ModifierDiff {
 }
 
 // Keep nested #[path] modules discoverable by cargo-shear as well as rustc.
+
+#[cfg(test)]
+mod tests {
+    use std::io;
+    use std::io::Write;
+    use std::num::NonZeroU16;
+
+    use crossterm::cursor::SetCursorStyle;
+    use ratatui::backend::Backend;
+    use ratatui::backend::ClearType;
+    use ratatui::backend::WindowSize;
+    use ratatui::buffer::Cell;
+    use ratatui::buffer::CellDiffOption;
+    use ratatui::layout::Position;
+    use ratatui::layout::Rect;
+    use ratatui::layout::Size;
+    use ratatui::style::Color;
+    use ratatui::style::Style;
+    use ratatui::style::Stylize;
+    use ratatui::widgets::Widget;
+
+    use super::Terminal;
+
+    /// Keeps the bytes a terminal would receive; never touches a real console.
+    struct CaptureBackend {
+        output: Vec<u8>,
+        size: Size,
+    }
+
+    impl Write for CaptureBackend {
+        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+            self.output.extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    impl Backend for CaptureBackend {
+        type Error = io::Error;
+
+        fn draw<'a, I>(&mut self, _content: I) -> io::Result<()>
+        where
+            I: Iterator<Item = (u16, u16, &'a Cell)>,
+        {
+            Ok(())
+        }
+
+        fn hide_cursor(&mut self) -> io::Result<()> {
+            self.write_all(b"\x1b[?25l")
+        }
+
+        fn show_cursor(&mut self) -> io::Result<()> {
+            self.write_all(b"\x1b[?25h")
+        }
+
+        fn get_cursor_position(&mut self) -> io::Result<Position> {
+            Ok(Position { x: 0, y: 0 })
+        }
+
+        fn set_cursor_position<P: Into<Position>>(&mut self, position: P) -> io::Result<()> {
+            let position = position.into();
+            write!(self, "\x1b[{};{}H", position.y + 1, position.x + 1)
+        }
+
+        fn clear(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+
+        fn clear_region(&mut self, _clear_type: ClearType) -> io::Result<()> {
+            Ok(())
+        }
+
+        fn size(&self) -> io::Result<Size> {
+            Ok(self.size)
+        }
+
+        fn window_size(&mut self) -> io::Result<WindowSize> {
+            Ok(WindowSize {
+                columns_rows: self.size,
+                pixels: Size::default(),
+            })
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+
+        fn scroll_region_up(
+            &mut self,
+            _region: std::ops::Range<u16>,
+            _line_count: u16,
+        ) -> io::Result<()> {
+            Ok(())
+        }
+
+        fn scroll_region_down(
+            &mut self,
+            _region: std::ops::Range<u16>,
+            _line_count: u16,
+        ) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    fn terminal(width: u16, height: u16) -> Terminal<CaptureBackend> {
+        let backend = CaptureBackend {
+            output: Vec::new(),
+            size: Size::new(width, height),
+        };
+        Terminal::with_options(backend).expect("terminal")
+    }
+
+    fn frame(
+        terminal: &mut Terminal<CaptureBackend>,
+        render: impl FnOnce(&mut super::Frame),
+    ) -> String {
+        terminal.backend_mut().output.clear();
+        terminal.draw(render).expect("draw");
+        String::from_utf8(terminal.backend().output.clone()).expect("utf-8 output")
+    }
+
+    fn screen(rows: u16, cols: u16, scrollback: usize) -> vt100::Parser {
+        vt100::Parser::new(
+            NonZeroU16::new(rows).unwrap(),
+            NonZeroU16::new(cols).unwrap(),
+            scrollback,
+        )
+    }
+
+    #[test]
+    fn terminal_draw_keeps_intermediate_cursor_positions_hidden() {
+        let mut terminal = terminal(12, 2);
+        terminal.set_viewport_area(Rect::new(0, 0, 12, 2));
+        let mut parser = screen(2, 12, 0);
+        let cursor = (1, 4);
+
+        for (index, (marker, show_cursor)) in [
+            ("x", true),
+            ("y", true),
+            ("y", true),
+            ("", false),
+            ("z", true),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let output = frame(&mut terminal, |frame| {
+                let buffer = frame.buffer_mut();
+                buffer.set_string(0, 0, "anchor", Style::default());
+                if !marker.is_empty() {
+                    buffer.set_string(10, 1, marker, Style::default());
+                }
+                if show_cursor {
+                    frame.set_cursor_position((cursor.1, cursor.0));
+                }
+            });
+            // Byte by byte: a terminal may show a frame before all of it arrives.
+            for byte in output.bytes() {
+                parser.process(&[byte]);
+                if index > 0 && !parser.screen().hide_cursor() {
+                    assert_eq!(parser.screen().cursor_position(), cursor, "frame {index}");
+                }
+            }
+            assert_eq!(parser.screen().hide_cursor(), !show_cursor, "frame {index}");
+        }
+    }
+
+    #[test]
+    fn terminal_draw_repaints_the_cursor_anchor_only_when_its_style_needs_restoring() {
+        let mut terminal = terminal(12, 2);
+        terminal.set_viewport_area(Rect::new(0, 0, 12, 2));
+        let render = |terminal: &mut Terminal<CaptureBackend>, marker: &str| {
+            frame(terminal, |frame| {
+                let buffer = frame.buffer_mut();
+                buffer.set_string(0, 0, "transcript", Style::default());
+                buffer.set_string(10, 1, marker, Style::default());
+                frame.set_cursor_position((4, 1));
+            })
+        };
+
+        render(&mut terminal, "x");
+        let next = render(&mut terminal, "y");
+        assert!(next.contains("\x1b[2;11H"), "{next:?}");
+        assert!(!next.contains("\x1b[1;1H"), "{next:?}");
+
+        terminal.invalidate_cursor_state();
+        let restored = render(&mut terminal, "y");
+        assert!(restored.contains("\x1b[1;1H"), "{restored:?}");
+        let unchanged = render(&mut terminal, "y");
+        assert!(!unchanged.contains("\x1b[1;1H"), "{unchanged:?}");
+    }
+
+    #[test]
+    fn terminal_draw_repairs_styled_anchor_on_cursor_only_frames() {
+        crossterm::style::force_color_output(true);
+        let mut terminal = terminal(12, 2);
+        let area = Rect::new(0, 1, 12, 1);
+        terminal.set_viewport_area(area);
+        let mut parser = screen(2, 12, 0);
+
+        for (x, style, command) in [
+            (1, SetCursorStyle::DefaultUserShape, Some("\x1b[0 q")),
+            (4, SetCursorStyle::DefaultUserShape, None),
+            (3, SetCursorStyle::SteadyBar, Some("\x1b[6 q")),
+            (1, SetCursorStyle::SteadyBlock, Some("\x1b[2 q")),
+        ] {
+            let output = frame(&mut terminal, |frame| {
+                ratatui::widgets::Paragraph::new("ab  cd  ef")
+                    .style(Style::default().bg(Color::Rgb(80, 80, 80)).bold())
+                    .render(area, frame.buffer_mut());
+                frame.set_cursor_style(style);
+                frame.set_cursor_position((x, 1));
+            });
+            if let Some(command) = command {
+                let (_, after) = output.split_once(command).expect("style command");
+                assert!(after.contains('a'), "anchor not redrawn: {output:?}");
+            }
+            parser.process(output.as_bytes());
+            assert_eq!(parser.screen().cursor_position(), (1, x));
+            let anchor = parser.screen().cell(1, 0).expect("anchor cell");
+            assert_eq!(anchor.contents(), "a");
+            assert_eq!(anchor.bgcolor(), vt100::Color::Rgb(80, 80, 80));
+            assert!(anchor.bold());
+        }
+    }
+
+    #[test]
+    fn terminal_draw_repairs_owned_wide_hyperlink_after_skipped_glyphs() {
+        let mut terminal = terminal(8, 1);
+        terminal.set_viewport_area(Rect::new(0, 0, 8, 1));
+        let output = frame(&mut terminal, |frame| {
+            let buffer = frame.buffer_mut();
+            buffer.set_string(0, 0, "中x界", Style::default().bg(Color::Blue));
+            buffer[(0, 0)].diff_option = CellDiffOption::Skip;
+            buffer[(2, 0)].diff_option = CellDiffOption::Skip;
+            buffer[(3, 0)].set_symbol("\x1b]8;;https://example.com\x07界\x1b]8;;\x07");
+            buffer[(3, 0)].diff_option =
+                CellDiffOption::ForcedWidth(NonZeroU16::new(2).expect("wide glyph"));
+            frame.set_cursor_position((5, 0));
+        });
+        let (_, after) = output.split_once("\x1b[0 q").expect("style command");
+        assert!(after.starts_with("\x1b[1;4H"), "{output:?}");
+        let link = after
+            .find("\x1b]8;;https://example.com\x07")
+            .expect("link opened");
+        let glyph = after.find('界').expect("glyph redrawn");
+        assert!(link < glyph, "{output:?}");
+        assert!(after[glyph..].contains("\x1b]8;;\x07"), "{output:?}");
+    }
+
+    #[test]
+    fn terminal_draw_repairs_single_column_without_scrolling() {
+        let mut terminal = terminal(1, 1);
+        let area = Rect::new(0, 0, 1, 1);
+        terminal.set_viewport_area(area);
+        let mut parser = screen(1, 1, 1);
+        for index in 0..3 {
+            let output = frame(&mut terminal, |frame| {
+                ratatui::widgets::Paragraph::new("x")
+                    .style(Style::default().bg(Color::Blue))
+                    .render(area, frame.buffer_mut());
+                frame.set_cursor_position((0, 0));
+            });
+            if index == 0 {
+                let (_, after) = output.split_once("\x1b[0 q").expect("style command");
+                assert!(after.contains('x'), "anchor not redrawn: {output:?}");
+            }
+            parser.process(output.as_bytes());
+            assert_eq!(parser.screen().contents(), "x");
+            assert_eq!(parser.screen().cursor_position(), (0, 0));
+        }
+        parser.screen_mut().set_scrollback(1);
+        assert_eq!(parser.screen().scrollback(), 0);
+    }
+
+    #[test]
+    fn terminal_draw_omits_cursor_style_without_an_owned_glyph() {
+        let mut terminal = terminal(2, 1);
+        for width in [0, 2] {
+            terminal.set_viewport_area(Rect::new(0, 0, width, 1));
+            for buffer in &mut terminal.buffers {
+                for cell in &mut buffer.content {
+                    cell.diff_option = CellDiffOption::Skip;
+                }
+            }
+            let output = frame(&mut terminal, |frame| {
+                for cell in &mut frame.buffer_mut().content {
+                    cell.diff_option = CellDiffOption::Skip;
+                }
+                frame.set_cursor_style(SetCursorStyle::SteadyBar);
+                frame.set_cursor_position((1, 0));
+            });
+            assert!(!output.contains(" q"), "{output:?}");
+            assert!(output.ends_with("\x1b[1;2H\x1b[?25h"), "{output:?}");
+        }
+    }
+}

@@ -541,4 +541,37 @@ mod tests {
         assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
         assert!(out.is_empty());
     }
+
+    #[test]
+    #[ignore = "queries and reads the real console"]
+    fn a_silent_terminal_yields_none_rather_than_hanging() {
+        let mut out = Vec::new();
+        let query = query_background(&mut out, Duration::from_millis(5)).unwrap();
+        assert_eq!(query.background, None);
+        assert_eq!(out, OSC11_QUERY, "the query should still have been sent");
+    }
+
+    #[test]
+    fn a_replying_terminal_is_classified() {
+        use crossterm::event::KeyEvent;
+
+        let key = |code, modifiers| Event::Key(KeyEvent::new(code, modifiers));
+        let mut events = vec![key(KeyCode::Char(']'), KeyModifiers::ALT)];
+        events.extend(
+            "11;rgb:ffff/ffff/ffff"
+                .chars()
+                .map(|c| key(KeyCode::Char(c), KeyModifiers::NONE)),
+        );
+        events.push(key(KeyCode::Char('\\'), KeyModifiers::ALT));
+
+        let mut filter = Osc11ReplyFilter::armed();
+        let mut typed = Vec::new();
+        let body = events
+            .into_iter()
+            .find_map(|event| filter.feed(event, &mut typed))
+            .expect("complete reply");
+        let background = parse_osc11(&format!("\x1b]11;{body}\x07")).map(classify);
+        assert_eq!(background, Some(Background::Light));
+        assert!(typed.is_empty(), "reply text must not be typed");
+    }
 }

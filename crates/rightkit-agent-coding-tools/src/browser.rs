@@ -4088,4 +4088,87 @@ mod tests {
             assert!(sanitize_download_name(bad).is_err(), "{bad:?} must fail");
         }
     }
+
+/// `secret_ref` had no trusted writer, so it could never resolve and is not offered.
+#[test]
+fn the_act_schema_does_not_advertise_a_secret_ref_nobody_can_fill() {
+    let schema = BrowserActTool.input_schema();
+    assert!(schema["properties"].get("secret_ref").is_none());
+}
+
+/// Open a page, read it, click, see the change, read the console, take a picture, close.
+#[tokio::test]
+#[ignore = "launches a real local Chrome; run explicitly with --ignored"]
+async fn drives_a_real_page_end_to_end() {
+    use std::io::{Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/", listener.local_addr().unwrap());
+    std::thread::spawn(move || {
+        let page = "<title>T</title><h1>Hello</h1>\
+                    <button id=go onclick=\"document.querySelector('h1').innerText='Clicked'\">Go</button>\
+                    <script>console.error('boom')</script>";
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { break };
+            std::thread::spawn(move || {
+                let mut request = [0u8; 4096];
+                let _ = stream.read(&mut request);
+                let _ = write!(
+                    stream,
+                    "HTTP/1.1 200 OK\r\ncontent-type: text/html\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{page}",
+                    page.len()
+                );
+            });
+        }
+    });
+
+    let (ctx, _store) = ctx_with_store();
+    let opened = BrowserOpenTool.execute(json!({ "url": url }), &ctx).await;
+    assert!(!opened.is_error, "open failed: {}", opened.content);
+    let id = opened
+        .content
+        .lines()
+        .find_map(|l| l.strip_prefix("session: "))
+        .expect("open must return a session id")
+        .to_string();
+
+    let read = BrowserReadTool
+        .execute(json!({ "session": id }), &ctx)
+        .await;
+    assert!(read.content.contains("Hello"));
+    assert!(read.content.contains("#go"), "must expose a usable selector");
+
+    let clicked = BrowserActTool
+        .execute(
+            json!({ "session": id, "action": "click", "selector": "#go" }),
+            &ctx,
+        )
+        .await;
+    assert!(!clicked.is_error, "click failed: {}", clicked.content);
+
+    let after = BrowserReadTool
+        .execute(json!({ "session": id }), &ctx)
+        .await;
+    assert!(after.content.contains("Clicked"), "{}", after.content);
+
+    let console = BrowserConsoleTool
+        .execute(json!({ "session": id, "errors_only": true }), &ctx)
+        .await;
+    assert!(console.content.contains("boom"), "{}", console.content);
+
+    let shot = BrowserScreenshotTool
+        .execute(json!({ "session": id }), &ctx)
+        .await;
+    assert!(!shot.is_error, "screenshot failed: {}", shot.content);
+    assert!(shot.content.starts_with("[image-block]"));
+    assert!(shot.content.contains("data:image/png;base64,"));
+
+    let closed = BrowserCloseTool
+        .execute(json!({ "session": id }), &ctx)
+        .await;
+    assert!(!closed.is_error);
+    let gone = BrowserReadTool
+        .execute(json!({ "session": id }), &ctx)
+        .await;
+    assert!(gone.is_error, "a closed session must not still be readable");
+}
 }

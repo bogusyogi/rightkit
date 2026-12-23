@@ -765,7 +765,7 @@ async fn an_acp_prompt_for_an_unknown_session_errors_without_reaching_the_model(
     crate::acp::run_reader(
         std::io::Cursor::new(format!("{prompt}\n")),
         writer.clone(),
-        crate::acp::AcpServerOptions { port, token: None },
+        crate::acp::config::AcpServerOptions { port, token: None },
     )
     .await;
     let output = String::from_utf8(writer.0.lock().unwrap().clone()).unwrap();

@@ -709,7 +709,9 @@ async fn deleting_parent_cancels_and_purges_entire_session_tree() {
                 tool_calls: Vec::new(),
                 reasoning_content: None,
                 pinned: false,
+                origin: None,
             },
+            phase: rightkit_agent_engine_protocol::AssistantMessagePhase::legacy_default(),
         });
     tokio::time::sleep(std::time::Duration::from_millis(25)).await;
     let store = storage.lock().await;

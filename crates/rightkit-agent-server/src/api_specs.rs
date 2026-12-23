@@ -153,3 +153,34 @@ include!("api_specs/utilities.rs");
 include!("api_specs/error.rs");
 
 include!("api_specs/tests.rs");
+
+#[cfg(test)]
+mod damaged_store_tests {
+    use super::{load_spec_store, write_spec_store};
+
+    #[test]
+    fn a_damaged_spec_store_is_set_aside_once_and_never_silently_empty() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("feature-specs.json");
+        std::fs::write(&path, b"{ this is not json").unwrap();
+        let store = load_spec_store(&path);
+        assert_eq!(
+            serde_json::to_value(&store).unwrap(),
+            serde_json::to_value(rightkit_evidence::SpecStore::default()).unwrap()
+        );
+        let aside: Vec<_> = std::fs::read_dir(dir.path())
+            .unwrap()
+            .filter_map(|entry| entry.ok())
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .filter(|name| name.starts_with("feature-specs.json.damaged-"))
+            .collect();
+        assert_eq!(aside.len(), 1, "{aside:?}");
+        assert_eq!(
+            std::fs::read(dir.path().join(&aside[0])).unwrap(),
+            b"{ this is not json"
+        );
+        // A good store round-trips through the atomic writer.
+        write_spec_store(&path, &rightkit_evidence::SpecStore::default()).unwrap();
+        assert!(path.exists());
+    }
+}

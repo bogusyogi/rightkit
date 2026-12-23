@@ -564,3 +564,300 @@ fn decode_process_input(args: &Value) -> Result<Vec<u8>, String> {
     }
     Ok(bytes)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rightkit_agent_policy::{PermissionMode, WorkspaceTrust};
+    use std::path::Path;
+
+    /// A shell with no process behind it: a write that reaches the process errors, a lease or
+    /// queue change does not need one.
+    fn shell_with(
+        lease: ProcessLease,
+        launch_proof: Option<rightkit_sandbox::execution::SandboxProcessProof>,
+        persistence: ProcessPersistence,
+    ) -> Arc<BgShell> {
+        Arc::new(BgShell {
+            command: "true".to_string(),
+            process_kind: "test".to_string(),
+            execution_target: BgExecutionTarget::default(),
+            launch_proof,
+            pid: Mutex::new(None),
+            started_at_ns: 0,
+            clock: Mutex::new(ShellClock::default()),
+            output: Mutex::new(BoundedOutput::default()),
+            cursor: Mutex::new(0),
+            status: Mutex::new(BgStatus::Exited(0)),
+            kill_tx: Mutex::new(None),
+            stdin: tokio::sync::Mutex::new(None),
+            channel: Mutex::new(rightkit_sandbox::execution::ExecutionChannel::Pipe),
+            control_tx: None,
+            persistence,
+            lease: tokio::sync::Mutex::new(lease),
+            human: Default::default(),
+        })
+    }
+
+    fn lease(epoch: u64, next: u64, acked: u64, attached: bool) -> ProcessLease {
+        ProcessLease {
+            epoch,
+            next_input_sequence: next,
+            last_acked_input_sequence: acked,
+            attached,
+        }
+    }
+
+    fn leased_shell(lease: ProcessLease) -> Arc<BgShell> {
+        shell_with(lease, None, ProcessPersistence::Service)
+    }
+
+    #[test]
+    fn clean_lease_reports_no_unacknowledged_input() {
+        let l = lease(1, 3, 3, false);
+        assert_eq!(l.unacknowledged_input_range(), None);
+        assert_eq!(l.snapshot().unacknowledged_input, None);
+    }
+
+    #[test]
+    fn dirty_lease_reports_unacknowledged_range() {
+        let l = lease(1, 5, 2, false);
+        assert_eq!(l.unacknowledged_input_range(), Some((2, 5)));
+        assert_eq!(l.snapshot().unacknowledged_input, Some((2, 5)));
+    }
+
+    #[test]
+    fn unacknowledged_input_error_match_is_narrow() {
+        assert!(is_unacknowledged_input_error(
+            "process lease has unacknowledged input in sequence range [2, 5); reattach must explicitly reconcile or reject it via reattach_after_reconciling_input rather than resume ambiguously"
+        ));
+        assert!(!is_unacknowledged_input_error("stale process lease epoch"));
+        assert!(!is_unacknowledged_input_error(
+            "process lease has unacknowledged input in sequence range [2, 5); unrelated failure"
+        ));
+    }
+
+    /// Reattaching while input is unacknowledged fails; nothing is replayed or discarded.
+    #[tokio::test]
+    async fn reattach_with_unacknowledged_input_is_rejected_not_replayed() {
+        let shell = leased_shell(lease(1, 5, 2, false));
+
+        assert!(shell.attach().await.is_err());
+
+        let snap = shell.lease_snapshot().await;
+        assert_eq!(snap.epoch, 1);
+        assert!(!snap.attached);
+        assert_eq!(snap.unacknowledged_input, Some((2, 5)));
+        assert_eq!(snap.last_acked_input_sequence, 2);
+        assert_eq!(snap.next_input_sequence, 5);
+    }
+
+    #[tokio::test]
+    async fn bg_shell_attach_rejects_dirty_lease_and_reconciliation_clears_it() {
+        let shell = leased_shell(lease(3, 5, 2, false));
+        assert!(shell.attach().await.is_err());
+
+        let reconciled = shell
+            .reattach_after_reconciling_input(UnacknowledgedInputDecision::ReconcileAsDelivered)
+            .await;
+        assert!(reconciled.attached);
+        assert_eq!(reconciled.unacknowledged_input, None);
+        assert_eq!(reconciled.last_acked_input_sequence, 5);
+
+        assert!(shell.attach().await.is_ok());
+    }
+
+    #[tokio::test]
+    async fn status_change_wakes_a_subscriber_without_polling() {
+        let shell = leased_shell(lease(1, 5, 2, false));
+        let mut events = subscribe_shell_events();
+        events.borrow_and_update();
+
+        shell.set_status(BgStatus::Killed);
+
+        tokio::time::timeout(std::time::Duration::from_secs(1), events.changed())
+            .await
+            .expect("status change must notify subscribers")
+            .expect("event channel stays open");
+    }
+
+    fn proof(enforced: bool) -> rightkit_sandbox::execution::SandboxProcessProof {
+        rightkit_sandbox::execution::SandboxProcessProof {
+            backend: if enforced { "landlock-seccomp" } else { "none" }.into(),
+            profile: "test".into(),
+            enforced,
+            network_enforced: enforced,
+        }
+    }
+
+    fn shared_pty_shell(
+        launch_proof: Option<rightkit_sandbox::execution::SandboxProcessProof>,
+    ) -> Arc<BgShell> {
+        shell_with(lease(1, 0, 0, true), launch_proof, ProcessPersistence::Inline)
+    }
+
+    fn ctx_with_store(root: &Path, store: BgStore) -> ToolContext {
+        ToolContext::new("s1", root, PermissionMode::Bypass, WorkspaceTrust::Trusted)
+            .with_background_shells(store)
+    }
+
+    async fn process_tool(
+        dir: &Path,
+        shell: Arc<BgShell>,
+        operation: &str,
+    ) -> crate::tool_trait::ToolResult {
+        let store: BgStore = Arc::new(Mutex::new(HashMap::new()));
+        store.lock().unwrap().insert("bg-t".into(), shell);
+        let ctx = ctx_with_store(dir, store);
+        ProcessTool
+            .execute(
+                serde_json::json!({"operation": operation, "process_id": "bg-t", "input": "ls\r", "lease_epoch": 1, "input_sequence": 0}),
+                &ctx,
+            )
+            .await
+    }
+
+    #[tokio::test]
+    async fn agent_input_to_a_confined_process_is_not_refused_for_confinement() {
+        let dir = tempfile::tempdir().unwrap();
+        for launch_proof in [Some(proof(true)), None] {
+            let shell = shared_pty_shell(launch_proof);
+            assert!(!shell.launched_unconfined());
+            let result = process_tool(dir.path(), shell, "input").await;
+            assert!(
+                !result.content.contains("outside the sandbox"),
+                "{}",
+                result.content
+            );
+        }
+    }
+
+    /// Agent input or EOF aimed at a process whose launch proof says `enforced:false` is refused
+    /// with a text naming the reason, before any byte reaches the process.
+    #[tokio::test]
+    async fn agent_input_to_an_unconfined_process_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        for operation in ["input", "eof"] {
+            let shell = shared_pty_shell(Some(proof(false)));
+            assert!(shell.launched_unconfined());
+            let result = process_tool(dir.path(), shell.clone(), operation).await;
+            assert!(result.is_error, "{operation}: {}", result.content);
+            assert!(
+                result.content.contains("outside the sandbox")
+                    && result.content.contains("enforced:false"),
+                "{operation}: {}",
+                result.content
+            );
+            assert_eq!(shell.queued_agent_bytes(), 0);
+        }
+    }
+
+    /// A held write whose lease epoch went stale before it could be flushed is reported.
+    #[tokio::test]
+    async fn held_write_with_a_stale_epoch_is_reported_not_dropped() {
+        let shell = shared_pty_shell(None);
+        shell.set_human_attached(true);
+        shell.note_human_input();
+        shell
+            .write_agent_input_with_lease(b"stale\r", 1, 0)
+            .await
+            .expect("queued");
+        shell.lease.lock().await.epoch = 2;
+        tokio::time::sleep(HUMAN_IDLE + std::time::Duration::from_millis(400)).await;
+        let failures = shell.take_input_failures();
+        assert_eq!(failures.len(), 1, "{failures:?}");
+        assert!(failures[0].contains("stale epoch"), "{failures:?}");
+    }
+
+    /// The launch proof the real adapter reports decides whether the agent's `process` input
+    /// reaches the process: an unconfined launch is refused, a confined one takes the bytes.
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn real_adapter_launch_proof_gates_agent_input() {
+        use crate::process_launch::LocalProcessLaunchAdapter;
+        use rightkit_sandbox::execution::{
+            CommandLaunchSpec, ExecutionChannel, ProcessLaunchContext,
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let store: BgStore = Arc::new(Mutex::new(HashMap::new()));
+        let ctx = ctx_with_store(dir.path(), store.clone());
+        for (sandbox_required, refused) in [(false, true), (true, false)] {
+            if sandbox_required && !rightkit_sandbox::is_landlock_available() {
+                continue;
+            }
+            let spec = CommandLaunchSpec {
+                program: "/bin/sh".into(),
+                argv: vec!["-c".into(), "cat".into()],
+                cwd: dir.path().display().to_string(),
+                context: ProcessLaunchContext {
+                    workspace_root: dir.path().display().to_string(),
+                    sandbox_profile: Some("terminalSession".into()),
+                    sandbox_required,
+                    network_required: false,
+                },
+                env: Vec::new(),
+            };
+            let id = spawn_managed_channel_with_kind(
+                Arc::new(LocalProcessLaunchAdapter),
+                spec,
+                ExecutionChannel::Pipe,
+                "cat".into(),
+                &store,
+                None,
+                BgExecutionTarget::default(),
+                ProcessPersistence::Inline,
+                "terminalSession".into(),
+            )
+            .await
+            .expect("launch");
+            let shell = store.lock().unwrap().get(&id).cloned().unwrap();
+            assert_eq!(
+                shell.launched_unconfined(),
+                refused,
+                "required={sandbox_required}"
+            );
+            let lease = shell.lease_snapshot_now();
+            let result = ProcessTool
+                .execute(
+                    serde_json::json!({
+                        "operation": "input",
+                        "process_id": id,
+                        "input": "hello\n",
+                        "lease_epoch": lease.epoch,
+                        "input_sequence": lease.next_input_sequence,
+                    }),
+                    &ctx,
+                )
+                .await;
+            if refused {
+                assert!(result.is_error, "{}", result.content);
+                assert!(
+                    result.content.contains("enforced:false"),
+                    "{}",
+                    result.content
+                );
+            } else {
+                assert!(!result.is_error, "{}", result.content);
+                assert!(
+                    result.content.contains("bytesWritten"),
+                    "{}",
+                    result.content
+                );
+            }
+            let listed = ProcessTool
+                .execute(
+                    serde_json::json!({"operation": "get", "process_id": id}),
+                    &ctx,
+                )
+                .await;
+            assert!(
+                listed
+                    .content
+                    .contains(&format!("\"unconfined\":{refused}")),
+                "{}",
+                listed.content
+            );
+            shell.kill();
+        }
+    }
+}

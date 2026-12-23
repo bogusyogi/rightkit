@@ -1026,3 +1026,203 @@ fn parse_bool(value: &str) -> Option<bool> {
         _ => None,
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_dir::{user_state, TestDir};
+
+    fn read_workspace(workspace: &std::path::Path) -> Result<HostConfig, ConfigError> {
+        let path = workspace.join(crate::state_dir_name()).join("config.toml");
+        match std::fs::read_to_string(path) {
+            Ok(text) => ConfigLoader::new().load_str(&text),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(HostConfig::default()),
+            Err(e) => Err(ConfigError::Io(e.to_string())),
+        }
+    }
+
+    #[test]
+    fn apply_env_ignores_empty_and_invalid_values() {
+        let loader = ConfigLoader::new();
+        let mut config = HostConfig::default();
+        config.model.default_model = "kept-model".to_string();
+        config.features.cli_acquisition_v1 = Some(false);
+        let mut env = HashMap::new();
+        env.insert(crate::env_name("MODEL"), String::new());
+        env.insert(crate::env_name("CLI_ACQUISITION_V1"), "maybe".to_string());
+
+        let out = loader.apply_env(config, &env);
+
+        assert_eq!(out.model.default_model, "kept-model");
+        assert_eq!(out.features.cli_acquisition_v1, Some(false));
+    }
+
+    #[test]
+    fn hooks_table_parses_and_layers_extend_in_order() {
+        let loader = ConfigLoader::new();
+        let user = loader
+            .load_str("[hooks]\nPreToolUse = [{ command = \"user.sh\" }]\n")
+            .unwrap();
+        let project = loader
+            .load_str("[hooks]\nPreToolUse = [{ command = \"project.sh\" }]\nStop = [{ command = \"s.sh\" }]\n")
+            .unwrap();
+        let merged = loader.load_layered(vec![user, project]);
+        let doc = merged.hooks.as_document().unwrap();
+        let pre = doc["PreToolUse"].as_array().unwrap();
+        assert_eq!(pre.len(), 2);
+        assert_eq!(pre[0]["command"], "user.sh");
+        assert_eq!(pre[1]["command"], "project.sh");
+        assert_eq!(doc["Stop"].as_array().unwrap().len(), 1);
+        assert!(HostConfig::default().hooks.as_document().is_none());
+    }
+
+    #[test]
+    fn load_files_for_workspace_moves_invalid_config_aside_keeping_bytes() {
+        let (_guard, _root) = user_state();
+        let loader = ConfigLoader::new();
+        let dir = TestDir::new();
+        let config_dir = dir.path().join(crate::state_dir_name());
+        std::fs::create_dir_all(&config_dir).unwrap();
+        let original = "not = = toml";
+        std::fs::write(config_dir.join("config.toml"), original).unwrap();
+
+        let _ = loader.load_files_for_workspace(dir.path());
+
+        assert!(!config_dir.join("config.toml").exists());
+        let aside: Vec<_> = std::fs::read_dir(&config_dir)
+            .unwrap()
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| {
+                p.file_name()
+                    .map(|n| n.to_string_lossy().starts_with("config.toml.corrupt-"))
+                    .unwrap_or(false)
+            })
+            .collect();
+        assert_eq!(aside.len(), 1);
+        assert_eq!(std::fs::read_to_string(&aside[0]).unwrap(), original);
+    }
+
+    #[test]
+    fn load_files_for_workspace_skips_invalid_workspace_config() {
+        let (_guard, _root) = user_state();
+        let loader = ConfigLoader::new();
+        let dir = TestDir::new();
+        let config_dir = dir.path().join(crate::state_dir_name());
+        std::fs::create_dir_all(&config_dir).unwrap();
+        std::fs::write(config_dir.join("config.toml"), "not = = toml").unwrap();
+        let baseline_dir = TestDir::new();
+
+        let out = loader.load_files_for_workspace_granted(dir.path(), false);
+        let baseline = loader.load_files_for_workspace_granted(baseline_dir.path(), false);
+
+        assert_eq!(out, baseline);
+        assert_eq!(
+            std::fs::read_to_string(config_dir.join("config.toml")).unwrap(),
+            "not = = toml",
+            "a workspace file is left in place"
+        );
+    }
+
+    #[test]
+    fn parse_bool_accepts_common_spellings() {
+        for value in ["1", "true", "TRUE", "yes", "on"] {
+            assert_eq!(parse_bool(value), Some(true));
+        }
+        for value in ["0", "false", "FALSE", "no", "off"] {
+            assert_eq!(parse_bool(value), Some(false));
+        }
+        assert_eq!(parse_bool("maybe"), None);
+    }
+
+    #[test]
+    fn update_workspace_refuses_while_the_lock_is_held() {
+        let dir = TestDir::new();
+        let workspace = dir.path().to_path_buf();
+        let config_dir = workspace.join(crate::state_dir_name());
+        std::fs::create_dir_all(&config_dir).unwrap();
+        let _held = lock_config(&config_dir, std::time::Duration::from_millis(200)).unwrap();
+        let err = ConfigLoader::new()
+            .update_workspace_from_waiting(
+                &workspace,
+                std::time::Duration::from_millis(150),
+                || Ok(HostConfig::default()),
+                |config| {
+                    config
+                        .toolsets
+                        .insert("late".into(), crate::ToolsetConfig::default());
+                },
+            )
+            .unwrap_err();
+        assert!(err.to_string().contains("locked"), "{err}");
+        assert!(
+            !config_dir.join("config.toml").exists(),
+            "a refused writer wrote nothing"
+        );
+    }
+
+    #[test]
+    fn update_workspace_serialises_concurrent_writers() {
+        let dir = TestDir::new();
+        let workspace = dir.path().to_path_buf();
+        let handles: Vec<_> = (0..8)
+            .map(|n| {
+                let workspace = workspace.clone();
+                std::thread::spawn(move || {
+                    ConfigLoader::new()
+                        .update_workspace_from(
+                            &workspace,
+                            || read_workspace(&workspace),
+                            |config| {
+                                std::thread::sleep(std::time::Duration::from_millis(20));
+                                config
+                                    .toolsets
+                                    .insert(format!("t{n}"), crate::ToolsetConfig::default());
+                            },
+                        )
+                        .expect("every writer gets the lock in turn")
+                })
+            })
+            .collect();
+        for handle in handles {
+            handle.join().unwrap();
+        }
+        let saved = read_workspace(&workspace).unwrap();
+        for n in 0..8 {
+            assert!(
+                saved.toolsets.contains_key(&format!("t{n}")),
+                "t{n} was lost: {:?}",
+                saved.toolsets.keys()
+            );
+        }
+    }
+
+    #[test]
+    fn workspace_hooks_table_takes_effect_only_in_a_trusted_workspace() {
+        let (_guard, root) = user_state();
+        let loader = ConfigLoader::new();
+        let ws = TestDir::new();
+        std::fs::create_dir_all(ws.path().join(crate::state_dir_name())).unwrap();
+        std::fs::write(
+            ws.path().join(crate::state_dir_name()).join("config.toml"),
+            "[hooks]\nPreToolUse = [{ command = \"repo.sh\" }]\n",
+        )
+        .unwrap();
+        let store = root.join("workspace-trust.json");
+        let untrusted = loader.load_files_for_workspace_granted(ws.path(), false);
+        std::fs::write(
+            &store,
+            serde_json::json!({"projects": {
+                crate::workspace_trust_key(&ws.path().to_string_lossy()): {"trust": "trusted"}
+            }})
+            .to_string(),
+        )
+        .unwrap();
+        let trusted = loader.load_files_for_workspace_granted(ws.path(), false);
+        assert!(untrusted.hooks.as_document().is_none());
+        assert_eq!(
+            trusted.hooks.as_document().unwrap()["PreToolUse"][0]["command"],
+            "repo.sh"
+        );
+    }
+}

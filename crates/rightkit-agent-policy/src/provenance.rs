@@ -260,3 +260,26 @@ mod tests {
         assert!(durable_write_requires_approval(&provenance));
     }
 }
+
+#[cfg(test)]
+mod memory_origin_tests {
+    use super::*;
+
+    #[test]
+    fn memory_writes_from_tool_output_ask_and_session_writes_do_not() {
+        let allowed = PermissionVerdict::new(PermissionDecision::Allow, "allowed", "mode:bypass");
+        let session = ContentProvenance::session();
+        assert_eq!(
+            enforce_durable_write_provenance(allowed.clone(), DurableWriteKind::Memory, &session),
+            allowed
+        );
+        assert!(memory_write_is_authorized(&session, false));
+
+        let local = ContentProvenance::new(ContentOrigin::ToolDerived, "read_file");
+        let verdict = enforce_durable_write_provenance(allowed, DurableWriteKind::Memory, &local);
+        assert_eq!(verdict.decision, PermissionDecision::Ask);
+        assert_eq!(verdict.policy_source, "provenance:non-session-memory-write");
+        assert!(!memory_write_is_authorized(&local, false));
+        assert!(memory_write_is_authorized(&local, true));
+    }
+}

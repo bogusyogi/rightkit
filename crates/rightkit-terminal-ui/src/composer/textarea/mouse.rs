@@ -121,3 +121,6 @@ impl TextArea {
         true
     }
 }
+
+#[cfg(test)]
+mod tests;

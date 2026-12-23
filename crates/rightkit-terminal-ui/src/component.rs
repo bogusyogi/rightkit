@@ -407,4 +407,20 @@ mod tests {
         assert!(Outcome::Redraw.is_terminal());
         assert!(!Outcome::Ignored.is_terminal());
     }
+
+    #[test]
+    fn ordinary_text_defers_to_the_terminal_foreground() {
+        for bg in [Background::Dark, Background::Light] {
+            let theme = Theme::new(bg, ColorDepth::TrueColor);
+            assert_eq!(theme.color(Role::Text), Color::Reset);
+        }
+    }
+
+    #[test]
+    fn the_same_role_differs_between_light_and_dark() {
+        let dark = Theme::new(Background::Dark, ColorDepth::TrueColor);
+        let light = Theme::new(Background::Light, ColorDepth::TrueColor);
+        assert_ne!(dark.color(Role::Success), light.color(Role::Success));
+        assert_ne!(dark.color(Role::Failure), light.color(Role::Failure));
+    }
 }

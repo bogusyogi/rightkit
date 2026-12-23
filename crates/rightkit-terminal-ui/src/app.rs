@@ -697,4 +697,35 @@ mod tests {
         );
         assert_eq!(lane_for(&Event::Resume), Lane::Coalesced);
     }
+
+    #[test]
+    fn a_launch_near_the_bottom_scrolls_the_overflow() {
+        let mut s = Surface::new(80, 24, 22, 5, InsertMode::ScrollRegion);
+        // 22 + 5 overflows 24 by 3: the top settles at 19 and three rows are
+        // owed to scrollback against the launch-row boundary.
+        assert_eq!(s.viewport(), Viewport { top: 19, height: 5 });
+        assert_eq!(s.pending_scroll, Some((22, 3)));
+
+        let mut out = Vec::new();
+        assert!(s.emit_pending_scroll(&mut out, (0, 19)).unwrap());
+        let bytes = String::from_utf8(out).expect("escapes are utf-8");
+        assert!(
+            bytes.contains("\x1b[1;22r"),
+            "scroll the region above the launch row: {bytes:?}"
+        );
+        assert_eq!(bytes.matches("\r\n").count(), 3);
+        assert!(bytes.contains("\x1b[r"), "region restored");
+
+        // Owed scrolls are consumed once emitted.
+        assert!(!s.emit_pending_scroll(&mut Vec::new(), (0, 0)).unwrap());
+    }
+
+    #[test]
+    fn leaving_without_entering_is_harmless() {
+        let mut s = surface();
+        let before = s.viewport();
+        s.leave_modal();
+        assert_eq!(s.viewport(), before);
+        assert_eq!(s.mode(), ScreenMode::Inline);
+    }
 }

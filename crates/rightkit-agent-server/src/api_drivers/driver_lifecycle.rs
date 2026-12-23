@@ -1742,3 +1742,25 @@ mod credential_tests {
         assert!(credential_mismatch(AccountKind::ApiKey, "apiKeyHelper").is_some());
     }
 }
+
+#[cfg(all(test, unix))]
+mod probe_tests {
+    use super::managed_driver_probe_within;
+
+    #[tokio::test]
+    async fn a_probe_that_never_answers_times_out_and_is_reaped() {
+        let started = std::time::Instant::now();
+        let error = managed_driver_probe_within(
+            "/bin/sleep",
+            &["30"],
+            std::time::Duration::from_millis(800),
+        )
+        .await
+        .expect_err("a hung probe must time out");
+        assert!(error.contains("timed out"), "{error}");
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(5),
+            "the probe is bounded by its timeout, not by the child"
+        );
+    }
+}

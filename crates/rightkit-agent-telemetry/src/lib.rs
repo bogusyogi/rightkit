@@ -4,6 +4,12 @@
 
 #![deny(unsafe_code)]
 
+#[cfg(test)]
+pub(crate) fn telemetry_test_lock() -> std::sync::MutexGuard<'static, ()> {
+    static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
 pub mod agent_observability;
 pub mod layer;
 pub mod measurement;
@@ -256,3 +262,71 @@ pub use resource::{
     wakeup_summary, EventLoopDelaySummary, RoundTripEvent, SqliteLatencySummary, SqliteOpKind,
     TurnLatencyEvent, TurnLatencyPercentiles, WakeupSummary,
 };
+
+#[cfg(test)]
+mod baseline_tests {
+    use super::baseline::*;
+
+    #[test]
+    fn empty_table_has_four_scenarios_and_no_numbers() {
+        let rows = empty_table();
+        assert_eq!(
+            rows.iter().map(|r| r.scenario).collect::<Vec<_>>(),
+            vec!["S0", "S1", "S10", "S50"]
+        );
+        assert!(rows.iter().all(|r| !r.any_cell_measured()));
+    }
+
+    #[test]
+    fn prompt_overhead_mean_reaches_the_baseline_row() {
+        let _guard = crate::telemetry_test_lock();
+        use crate::prompt_overhead::{
+            record_prompt_overhead, reset_prompt_overhead_telemetry, PromptOverheadAggregate,
+            PromptOverheadEvent,
+        };
+        assert_eq!(mean_overhead_tokens(&[]), None);
+        let agg = PromptOverheadAggregate {
+            observations: 2,
+            total_system_prompt_est_tokens: 100,
+            total_tool_prelude_est_tokens: 300,
+            ..Default::default()
+        };
+        assert_eq!(
+            mean_overhead_tokens(&[((Some("p".into()), None), agg)]),
+            Some(200)
+        );
+        reset_prompt_overhead_telemetry();
+        record_prompt_overhead(PromptOverheadEvent {
+            provider: Some("baseline-mean-probe".into()),
+            model: None,
+            system_prompt_bytes: 400,
+            tool_prelude_bytes: 400,
+        });
+        let row = snapshot_row("S0");
+        assert!(row.prompt_overhead_est_tokens.unwrap_or(0) >= 200);
+        reset_prompt_overhead_telemetry();
+    }
+
+    #[test]
+    fn synthetic_reference_load_is_visible_through_snapshot() {
+        let _guard = crate::telemetry_test_lock();
+        crate::resource::reset_resource_telemetry();
+        record_synthetic_reference_load(100, 3, 5);
+        let row = snapshot_row("S1");
+        assert!(row.p50_ms.is_some());
+        assert!(row.p95_ms.is_some());
+        assert!(row.round_trips.unwrap_or(0) >= 3);
+        assert!(crate::resource::wakeup_summary().total >= 5);
+        assert_eq!(row.rss_bytes, None);
+        assert_eq!(row.open_sse_streams, None);
+        crate::resource::reset_resource_telemetry();
+    }
+
+    #[test]
+    fn unobserved_table_renders_not_measured_and_never_zero() {
+        let md = render_markdown(&empty_table());
+        assert_eq!(md.matches("not measured").count(), 28); // 7 cells x 4 rows
+        assert!(!md.contains("| 0 |"));
+        assert!(md.contains("| S50 |"));
+    }
+}

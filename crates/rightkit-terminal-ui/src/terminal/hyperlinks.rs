@@ -848,4 +848,116 @@ mod tests {
             ))]
         );
     }
+
+    fn strip_osc8(symbol: &str) -> String {
+        match symbol.strip_prefix("\x1b]8;;") {
+            Some(rest) => {
+                let (_, visible) = rest.split_once('\x07').expect("destination terminator");
+                visible.trim_end_matches("\x1b]8;;\x07").to_string()
+            }
+            None => symbol.to_string(),
+        }
+    }
+
+    /// The visible text of every cell linked to `destination`, in reading order.
+    fn linked_text(buf: &Buffer, destination: &str) -> String {
+        let opening = format!("\x1b]8;;{destination}\x07");
+        buf.area
+            .positions()
+            .filter_map(|position| {
+                let symbol = buf[position].symbol();
+                symbol.contains(&opening).then(|| strip_osc8(symbol))
+            })
+            .collect()
+    }
+
+    fn wrapped_and_marked(lines: &[HyperlinkLine], width: u16, height: u16, scroll: u16) -> Buffer {
+        let area = Rect::new(0, 0, width, height);
+        let mut buf = Buffer::empty(area);
+        let text: Vec<Line<'static>> = lines.iter().map(|line| line.line.clone()).collect();
+        Paragraph::new(Text::from(text))
+            .wrap(Wrap { trim: false })
+            .scroll((scroll, 0))
+            .render(area, &mut buf);
+        mark_buffer_hyperlinks(&mut buf, area, lines, usize::from(scroll));
+        buf
+    }
+
+    #[test]
+    fn buffer_hyperlinks_follow_word_wrapping() {
+        let destination = "https://example.com/path";
+        let mut line = HyperlinkLine::new(Line::from(format!("See {destination} now")));
+        line.hyperlinks.push(TerminalHyperlink::web(
+            4..4 + destination.len(),
+            destination.to_string(),
+        ));
+        let buf = wrapped_and_marked(&[line], 18, 4, 0);
+        assert_eq!(linked_text(&buf, destination), destination);
+    }
+
+    #[test]
+    fn buffer_hyperlinks_follow_scrolled_wrapped_rows() {
+        let hidden_destination = "https://example.com/hidden";
+        let visible_destination = "https://example.com/visible";
+        let mut hidden = HyperlinkLine::new(Line::default());
+        hidden.push_span("hidden".into(), Some(hidden_destination));
+        let mut visible = HyperlinkLine::new(Line::from("prefix "));
+        visible.push_span("visible-link".into(), Some(visible_destination));
+
+        let buf = wrapped_and_marked(&[hidden, visible], 8, 2, 2);
+        assert_eq!(linked_text(&buf, visible_destination), "visible-link");
+        assert_eq!(linked_text(&buf, hidden_destination), "");
+    }
+
+    #[test]
+    fn buffer_hyperlinks_follow_wrapped_wide_glyphs() {
+        let destination = "https://example.com/wide";
+        let mut line = HyperlinkLine::new(Line::from("前文 "));
+        line.push_span("漢字漢字".into(), Some(destination));
+        line.push_span(" 後文".into(), None);
+        let buf = wrapped_and_marked(&[line], 6, 4, 0);
+        assert_eq!(linked_text(&buf, destination), "漢字漢字");
+    }
+
+    #[test]
+    fn buffer_hyperlinks_follow_wrapped_halfwidth_dakuten() {
+        let destination = "https://example.com/dakuten";
+        let mut line = HyperlinkLine::new(Line::from("ｶﾞ "));
+        line.push_span("ﾊﾟlink".into(), Some(destination));
+        line.push_span(" tail".into(), None);
+        let buf = wrapped_and_marked(&[line], 5, 4, 0);
+        assert_eq!(linked_text(&buf, destination), "ﾊﾟlink");
+    }
+
+    #[test]
+    fn buffer_hyperlinks_preserve_visible_cell_width_for_ratatui_diff() {
+        let destination = "https://example.com/dakuten";
+        let mut line = HyperlinkLine::new(Line::from("ｶﾞ tail"));
+        line.hyperlinks
+            .push(TerminalHyperlink::web(0..2, destination.to_string()));
+        let area = Rect::new(0, 0, 7, 1);
+        let previous = Buffer::with_lines(["       "]);
+        let mut next = Buffer::empty(area);
+        Paragraph::new(Text::from(line.line.clone())).render(area, &mut next);
+        mark_buffer_hyperlinks(&mut next, area, &[line], 0);
+
+        assert_eq!(next[(0, 0)].cell_width(), 2);
+        assert!(matches!(
+            next[(0, 0)].diff_option,
+            CellDiffOption::ForcedWidth(width) if width.get() == 2
+        ));
+        assert_eq!(
+            previous
+                .diff_iter(&next)
+                .map(|(x, _, cell)| (x, strip_osc8(cell.symbol())))
+                .collect::<Vec<_>>(),
+            vec![
+                (0, "ｶﾞ".to_string()),
+                (3, "t".to_string()),
+                (4, "a".to_string()),
+                (5, "i".to_string()),
+                (6, "l".to_string()),
+            ]
+        );
+    }
 }

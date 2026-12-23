@@ -557,4 +557,151 @@ mod tests {
             Some("csi-u")
         ));
     }
+
+    #[test]
+    fn keyboard_enhancement_suppresses_release_reporting_for_ghostty() {
+        assert_eq!(
+            ansi_for(PushKeyboardEnhancementFlags(keyboard_enhancement_flags(
+                TerminalName::Ghostty,
+                false,
+                None
+            ))),
+            "\x1b[>5u"
+        );
+    }
+
+    #[test]
+    fn reset_keyboard_enhancement_flags_clears_all_pushed_levels() {
+        assert_eq!(ansi_for(super::ResetKeyboardEnhancementFlags), "\x1b[<u");
+    }
+
+    #[test]
+    fn enable_modify_other_keys_requests_xterm_keyboard_reporting() {
+        assert_eq!(ansi_for(super::EnableModifyOtherKeys), "\x1b[>4;2m");
+    }
+
+    #[test]
+    fn disable_modify_other_keys_resets_xterm_keyboard_reporting() {
+        assert_eq!(ansi_for(super::DisableModifyOtherKeys), "\x1b[>4;0m");
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod windows_probe_tests {
+    use super::VscodeDetection;
+    use super::keyboard_enhancement_disabled_for;
+    use super::read_windows_vscode_detection_with_timeout;
+    use super::run_bounded;
+    use std::path::Path;
+    use std::process::ExitStatus;
+    use std::sync::mpsc;
+    use std::time::Duration;
+    use std::time::Instant;
+
+    fn probe_sh(script: &str, timeout: Duration) -> Option<(ExitStatus, Vec<u8>)> {
+        let mut owned = rightkit_child_process::OwnedCommand::new("/bin/sh");
+        owned.command_mut().args(["-c", script]);
+        run_bounded(owned, timeout)
+    }
+
+    /// A probe that records its own pid, then outlives the deadline.
+    fn pid_script(file: &Path) -> String {
+        format!("echo $$ > '{}'; exec sleep 30", file.display())
+    }
+
+    fn assert_recorded_child_reaped(file: &Path) {
+        let started = Instant::now();
+        let pid: u32 = loop {
+            if let Some(pid) = std::fs::read_to_string(file)
+                .ok()
+                .and_then(|text| text.trim().parse().ok())
+            {
+                break pid;
+            }
+            assert!(
+                started.elapsed() < Duration::from_secs(5),
+                "probe never recorded its pid"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        };
+        // SAFETY: signal 0 only checks whether this process still exists.
+        while unsafe { libc::kill(pid as libc::pid_t, 0) } != -1 {
+            assert!(
+                started.elapsed() < Duration::from_secs(10),
+                "timed-out probe was not reaped"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    #[test]
+    fn reads_term_program_only_from_successful_probe() {
+        for (script, expected) in [
+            ("printf 'TERM_PROGRAM=vscode\r\n'", VscodeDetection::VsCode),
+            (
+                "printf 'TERM_PROGRAM=vscode\r\n'; exit 1",
+                VscodeDetection::Other,
+            ),
+            (
+                "printf 'TERM_PROGRAM=WindowsTerminal'",
+                VscodeDetection::Other,
+            ),
+            ("exit 1", VscodeDetection::Other),
+            ("exit 2", VscodeDetection::Unknown),
+        ] {
+            assert_eq!(
+                read_windows_vscode_detection_with_timeout(
+                    move |timeout| probe_sh(script, timeout),
+                    Duration::from_secs(5),
+                ),
+                expected,
+                "{script}"
+            );
+        }
+    }
+
+    #[test]
+    fn failed_launch_is_unknown() {
+        assert_eq!(
+            read_windows_vscode_detection_with_timeout(|_| None, Duration::from_secs(5)),
+            VscodeDetection::Unknown,
+        );
+    }
+
+    #[test]
+    fn times_out_and_reaps_running_probe() {
+        let folder = tempfile::tempdir().unwrap();
+        let pid_file = folder.path().join("pid");
+        let script = pid_script(&pid_file);
+        let started = Instant::now();
+        let result = read_windows_vscode_detection_with_timeout(
+            move |timeout| probe_sh(&script, timeout),
+            Duration::from_millis(100),
+        );
+        assert_eq!(result, VscodeDetection::Unknown);
+        assert!(keyboard_enhancement_disabled_for(None, true, result));
+        assert!(started.elapsed() < Duration::from_secs(2));
+        assert_recorded_child_reaped(&pid_file);
+    }
+
+    #[test]
+    fn times_out_during_launch_and_reaps_child_when_launch_finishes() {
+        let (release, blocked) = mpsc::channel();
+        let folder = tempfile::tempdir().unwrap();
+        let pid_file = folder.path().join("pid");
+        let script = pid_script(&pid_file);
+        let started = Instant::now();
+        let result = read_windows_vscode_detection_with_timeout(
+            move |timeout| {
+                // A launch that cannot return until the caller has given up.
+                blocked.recv_timeout(Duration::from_secs(5)).unwrap();
+                probe_sh(&script, timeout)
+            },
+            Duration::from_millis(100),
+        );
+        assert!(started.elapsed() < Duration::from_secs(2));
+        release.send(()).unwrap();
+        assert_eq!(result, VscodeDetection::Unknown);
+        assert_recorded_child_reaped(&pid_file);
+    }
 }

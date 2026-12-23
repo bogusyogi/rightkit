@@ -333,3 +333,23 @@ fn live_failed_route_is_excluded_from_expected_value_set() {
     assert!(!failed.qualified);
     assert_eq!(failed.exclusion_reason.as_deref(), Some("route_failed"));
 }
+
+#[test]
+fn is_stalled_above_threshold_is_true() {
+    assert!(is_stalled(MAX_NO_PROGRESS_STREAK + 1));
+}
+
+#[test]
+fn schema_version_present() {
+    let decision = decide(
+        &narrow_signal(),
+        &roster(),
+        &RoutingPolicy::conservative(),
+        &BudgetCeiling::default(),
+    )
+    .unwrap();
+    assert_eq!(
+        decision.schema_version,
+        crate::agent_router::decision::ROUTE_DECISION_SCHEMA_VERSION
+    );
+}

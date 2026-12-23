@@ -340,4 +340,17 @@ mod tests {
         assert_eq!((s.calls, s.avg_ms(), s.max_ms), (2, 200, 300));
         assert!(p.tool_stat("nope").is_none());
     }
+
+    #[test]
+    fn lines_show_cost_tokens_and_tools() {
+        let mut p = ObservabilityPane::default();
+        p.set_usage(usage());
+        p.record_tool("read_file", 10);
+        let t = text(&p.lines());
+        assert_eq!(t[0], "Observability");
+        assert_eq!(t[1], "context: 25% (50000/200000 tokens)");
+        assert_eq!(t[2], "tokens: 1000 in, 200 out, cache hit 75%");
+        assert_eq!(t[3], "cost: $0.0123");
+        assert_eq!(t[5], "  read_file: 1 calls, 10 / 10");
+    }
 }

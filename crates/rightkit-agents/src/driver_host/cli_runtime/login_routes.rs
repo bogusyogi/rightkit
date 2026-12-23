@@ -565,4 +565,97 @@ mod tests {
         assert!(out.ends_with('\u{2026}'));
         assert!(out.chars().count() <= 11);
     }
+
+    #[cfg(unix)]
+    fn fake_login(
+        label: &str,
+        script: &str,
+        limit: std::time::Duration,
+    ) -> Result<LoginReceipt, LoginError> {
+        crate::driver_host::cli_runtime::profile::tests::use_scratch_state();
+        let provider = CliProviderId::new("codex");
+        login_with(&provider, label, "sh", &["-c", script], limit, None)
+    }
+
+    #[cfg(unix)]
+    const ROOMY: std::time::Duration = std::time::Duration::from_secs(60);
+
+    #[cfg(unix)]
+    fn signed_in(label: &str) -> bool {
+        status(&CliProviderId::new("codex"), label)
+            .unwrap()
+            .signed_in
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_failed_login_carries_the_vendor_stderr_summary() {
+        match fake_login("fail", "echo browser-closed >&2; exit 3", ROOMY) {
+            Err(LoginError::NonZeroExit {
+                code,
+                stderr_summary,
+                ..
+            }) => {
+                assert_eq!(code, Some(3));
+                assert!(
+                    stderr_summary.contains("browser-closed"),
+                    "{stderr_summary}"
+                );
+            }
+            other => panic!("expected NonZeroExit, got {other:?}"),
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_login_that_never_exits_times_out_with_the_vendor_stderr() {
+        let started = std::time::Instant::now();
+        let result = fake_login(
+            "slow",
+            "echo waiting-for-browser >&2; exec sleep 600",
+            std::time::Duration::from_secs(2),
+        );
+        assert!(started.elapsed() < std::time::Duration::from_secs(30));
+        match result {
+            Err(LoginError::TimedOut {
+                seconds,
+                stderr_summary,
+                ..
+            }) => {
+                assert_eq!(seconds, 2);
+                assert!(
+                    stderr_summary.contains("waiting-for-browser"),
+                    "{stderr_summary}"
+                );
+            }
+            other => panic!("expected TimedOut, got {other:?}"),
+        }
+        assert!(!signed_in("slow"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn login_output_that_looks_like_a_credential_aborts_without_saving() {
+        let result = fake_login("leak-test", "echo OPENAI_API_KEY=sk-fake-test-body", ROOMY);
+        assert!(
+            matches!(result, Err(LoginError::CredentialLeakSuspected { .. })),
+            "{result:?}"
+        );
+        assert!(!signed_in("leak-test"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn login_puts_the_credential_where_the_launch_reads_it() {
+        let receipt = fake_login("managed", "printf '{}' > \"$CODEX_HOME/auth.json\"", ROOMY)
+            .expect("fake vendor login succeeds");
+        assert_eq!(receipt.status, LoginStatusKind::SignedIn);
+        let home = managed_home(&CliProviderId::new("codex"), "managed");
+        assert!(
+            home.join("auth.json").is_file(),
+            "auth.json must be at {}",
+            home.display()
+        );
+        assert!(signed_in("managed"));
+    }
 }

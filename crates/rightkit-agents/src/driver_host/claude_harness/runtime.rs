@@ -2025,4 +2025,143 @@ mod harness_tests {
             );
         }
     }
+
+    #[cfg(unix)]
+    fn started(lines: Vec<String>) -> HarnessFixture {
+        let mut all = vec![init_event()];
+        all.extend(lines);
+        let fixture = open_fixture(all);
+        let launch = claude_launch_for_workspace(&fixture.workspace);
+        fixture.runtime.start(&launch).unwrap();
+        fixture.runtime.next_event().unwrap().unwrap();
+        fixture
+    }
+
+    #[cfg(unix)]
+    fn answer(fixture: &HarnessFixture, response: Value) {
+        fixture.runtime.handle_control_response(&serde_json::json!({
+                "type": "control_response", "response": response}));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn bypass_permissions_and_hostile_model_ids_never_reach_the_wire() {
+        let fixture = started(vec![]);
+        assert!(fixture
+            .runtime
+            .set_permission_mode("bypassPermissions")
+            .is_err());
+        assert!(fixture.runtime.set_model(Some("opus; echo x")).is_err());
+        // A later accepted request is the first line the vendor receives.
+        fixture.runtime.set_model(Some("opus")).unwrap();
+        let written = fixture.vendor.written(1);
+        assert_eq!(written.len(), 1, "{written:?}");
+        let frame: Value = serde_json::from_str(&written[0]).unwrap();
+        assert_eq!(frame["request"]["model"], "opus");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn control_requests_need_a_started_session() {
+        let fixture = open_fixture(vec![]);
+        for refused in [
+            fixture.runtime.request_initialize(),
+            fixture.runtime.set_model(Some("opus")),
+            fixture.runtime.set_permission_mode("plan"),
+        ] {
+            let message = refused.unwrap_err().to_string();
+            assert!(message.contains("requires a started session"), "{message}");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn control_response_for_an_unknown_request_is_ignored() {
+        let unknown = r#"{"type":"control_response","response":{"subtype":"error","request_id":"never-asked","error":"x"}}"#;
+        let text = r#"{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"still fine"}]}}"#;
+        let fixture = started(vec![unknown.to_string(), text.to_string()]);
+        fixture.runtime.next_event().unwrap().unwrap();
+        assert!(fixture.runtime.control_state().rejected.is_empty());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn initialize_answer_is_matched_by_request_id_and_kept_typed() {
+        let fixture = started(vec![]);
+        let id = fixture.runtime.request_initialize().unwrap();
+        answer(
+            &fixture,
+            serde_json::json!({"subtype": "success", "request_id": id, "response": {
+                "accountInfo": {"email": "dev@example.com", "organization": "Acme", "plan": "max"},
+                "models": [{"value": "sonnet"}, "opus"]
+            }}),
+        );
+        let init = fixture
+            .runtime
+            .control_state()
+            .initialize
+            .expect("initialize answer kept");
+        let account = init.account.expect("account info kept");
+        assert_eq!(account.email.as_deref(), Some("dev@example.com"));
+        assert_eq!(account.organization.as_deref(), Some("Acme"));
+        assert_eq!(account.plan.as_deref(), Some("max"));
+        assert_eq!(init.models, ["sonnet", "opus"]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn interrupt_receipt_is_typed_only_with_the_advertised_capability() {
+        for (capabilities, expected) in
+            [(r#"["interrupt_receipt_v1"]"#, Some(2u64)), (r#"[]"#, None)]
+        {
+            let init = format!(
+                r#"{{"type":"system","subtype":"init","session_id":"{VENDOR_SESSION_ID}","capabilities":{capabilities}}}"#
+            );
+            let fixture = open_fixture(vec![init]);
+            let launch = claude_launch_for_workspace(&fixture.workspace);
+            fixture.runtime.start(&launch).unwrap();
+            fixture.runtime.next_event().unwrap().unwrap();
+            fixture.runtime.interrupt().unwrap();
+            let written = fixture.vendor.written(1);
+            let frame: Value = serde_json::from_str(&written[0]).unwrap();
+            answer(
+                &fixture,
+                serde_json::json!({"subtype": "success", "request_id": frame["request_id"],
+                    "response": {"queuedUserMessages": [{"uuid": "q1"}, {"uuid": "q2"}]}}),
+            );
+            let receipt = fixture.runtime.control_state().interrupt_receipt;
+            assert_eq!(receipt.map(|r| r.queued_user_messages), expected);
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn set_model_and_permission_mode_frames_are_acknowledged_or_refused() {
+        let fixture = started(vec![]);
+        let model_id = fixture.runtime.set_model(Some("opus")).unwrap();
+        let mode_id = fixture.runtime.set_permission_mode("acceptEdits").unwrap();
+        let written = fixture.vendor.written(2);
+        let model_frame: Value = serde_json::from_str(&written[0]).unwrap();
+        assert_eq!(model_frame["request"]["subtype"], "set_model");
+        assert_eq!(model_frame["request"]["model"], "opus");
+        let mode_frame: Value = serde_json::from_str(&written[1]).unwrap();
+        assert_eq!(mode_frame["request"]["subtype"], "set_permission_mode");
+        assert_eq!(mode_frame["request"]["mode"], "acceptEdits");
+
+        answer(
+            &fixture,
+            serde_json::json!({"subtype": "success", "request_id": model_id, "response": {}}),
+        );
+        answer(
+            &fixture,
+            serde_json::json!({"subtype": "error", "request_id": mode_id,
+                "error": "mode not allowed"}),
+        );
+        let state = fixture.runtime.control_state();
+        assert_eq!(state.acknowledged, [(model_id, ControlKind::SetModel)]);
+        assert_eq!(state.rejected.len(), 1);
+        assert_eq!(state.rejected[0].request_id, mode_id);
+        assert_eq!(state.rejected[0].kind, ControlKind::SetPermissionMode);
+        assert_eq!(state.rejected[0].message, "mode not allowed");
+    }
 }

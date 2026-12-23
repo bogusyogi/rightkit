@@ -289,6 +289,7 @@ async fn session_control_routes_reject_lower_trust_sources() {
         tool_calls: Vec::new(),
         reasoning_content: None,
         pinned: false,
+        origin: None,
     });
     let app = build_router(state.clone());
 

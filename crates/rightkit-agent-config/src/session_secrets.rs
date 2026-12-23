@@ -156,3 +156,86 @@ fn is_valid_key(key: &str) -> bool {
     }
     chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn debug_format_never_contains_secret_values() {
+        let mut secrets = SessionSecrets::new();
+        secrets
+            .set("SUPER_SECRET_TOKEN", "do-not-leak-this-value")
+            .unwrap();
+
+        let debug_output = format!("{secrets:?}");
+        assert!(!debug_output.contains("do-not-leak-this-value"));
+        assert!(debug_output.contains("SUPER_SECRET_TOKEN"));
+    }
+
+    #[test]
+    fn inject_overwrites_existing_env_entries() {
+        let mut secrets = SessionSecrets::new();
+        secrets.set("TOKEN", "session-value").unwrap();
+
+        let mut env = HashMap::new();
+        env.insert("TOKEN".to_string(), "ambient-value".to_string());
+        secrets.inject_into(&mut env);
+
+        assert_eq!(env.get("TOKEN"), Some(&"session-value".to_string()));
+    }
+
+    #[test]
+    fn key_names_are_sorted_and_values_free() {
+        let mut secrets = SessionSecrets::new();
+        secrets.set("ZETA", "z").unwrap();
+        secrets.set("ALPHA", "a").unwrap();
+
+        assert_eq!(
+            secrets.key_names(),
+            vec!["ALPHA".to_string(), "ZETA".to_string()]
+        );
+    }
+
+    #[test]
+    fn rejects_invalid_keys() {
+        let mut secrets = SessionSecrets::new();
+        assert_eq!(
+            secrets.set("1BAD", "value"),
+            Err(SessionSecretError::InvalidKey("1BAD".to_string()))
+        );
+        assert_eq!(
+            secrets.set("", "value"),
+            Err(SessionSecretError::InvalidKey(String::new()))
+        );
+        assert_eq!(
+            secrets.set("bad-key", "value"),
+            Err(SessionSecretError::InvalidKey("bad-key".to_string()))
+        );
+    }
+
+    #[test]
+    fn remove_clears_a_secret() {
+        let mut secrets = SessionSecrets::new();
+        secrets.set("KEY", "value").unwrap();
+        assert!(secrets.contains("KEY"));
+
+        secrets.remove("KEY");
+        assert!(!secrets.contains("KEY"));
+
+        let mut env = HashMap::new();
+        secrets.inject_into(&mut env);
+        assert!(env.is_empty());
+    }
+
+    #[test]
+    fn set_and_inject_round_trips_value() {
+        let mut secrets = SessionSecrets::new();
+        secrets.set("MY_API_KEY", "sk-secret-value").unwrap();
+
+        let mut env = HashMap::new();
+        secrets.inject_into(&mut env);
+
+        assert_eq!(env.get("MY_API_KEY"), Some(&"sk-secret-value".to_string()));
+    }
+}

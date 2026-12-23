@@ -458,4 +458,75 @@ mod tests {
         // (the OAuth loopback listener blocks on accept() until a callback arrives).
         std::mem::forget(rt);
     }
+
+    #[tokio::test]
+    async fn mcp_login_from_an_untrusted_source_is_refused() {
+        let config_path = temp_mcp_config_path("login-untrusted");
+        write_mcp_config_json(
+            &config_path,
+            &serde_json::json!({
+                "mcpServers": {"s": {"type": "http", "url": "https://mcp.example.com/mcp"}}
+            }),
+        );
+        let app = crate::api::build_router(state_with_mcp_config(&config_path));
+        let response = app
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/mcp/servers/s/login")
+                    .header("content-type", "application/json")
+                    .header(
+                        rightkit_agent_daemon::authority::source_trust_header(),
+                        "untrusted",
+                    )
+                    .body(Body::from("{}"))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), 403);
+        if let Some(root) = config_path.parent() {
+            let _ = std::fs::remove_dir_all(root);
+        }
+    }
+
+    #[tokio::test]
+    async fn mcp_login_refuses_an_oauth_resource_on_another_origin() {
+        let config_path = temp_mcp_config_path("login-resource");
+        write_mcp_config_json(
+            &config_path,
+            &serde_json::json!({
+                "mcpServers": {"s": {"type": "http", "url": "https://mcp.example.com/mcp"}},
+                "mcpOAuth": {"s": {
+                    "authorizationUrl": "https://auth.example.com/authorize",
+                    "tokenUrl": "https://auth.example.com/token",
+                    "resource": "https://other.example.net/mcp"
+                }}
+            }),
+        );
+        let app = crate::api::build_router(state_with_mcp_config(&config_path));
+        let response = app
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/mcp/servers/s/login")
+                    .header("content-type", "application/json")
+                    .body(Body::from("{}"))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), 200);
+        let body: serde_json::Value = serde_json::from_slice(
+            &axum::body::to_bytes(response.into_body(), 8192)
+                .await
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(body["ok"], false);
+        assert!(body["error"].as_str().unwrap().contains("same origin"));
+        if let Some(root) = config_path.parent() {
+            let _ = std::fs::remove_dir_all(root);
+        }
+    }
 }

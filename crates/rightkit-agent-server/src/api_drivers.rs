@@ -1698,6 +1698,65 @@ mod tests {
             json!(["id", "isDefault"])
         );
     }
+
+    #[tokio::test]
+    async fn can_use_tool_with_no_human_client_is_denied_at_once_as_unattended() {
+        let root = tempfile::tempdir().unwrap();
+        let workspace = root.path().to_string_lossy().into_owned();
+        let state = crate::scratch_state::scratch_daemon().with_engine(crate::api::EngineConfig {
+            api_key: "test-key".into(),
+            model_id: "test-model".into(),
+            base_url: "http://127.0.0.1:9/v1".into(),
+            fallback_models: vec![],
+        });
+        // An untrusted workspace would be refused for that reason instead.
+        let trust = crate::api_stores::upsert_workspace_trust_record(
+            &root.path().join("trust.json"),
+            crate::api_session_config_dtos_tools::workspace_trust_key(&workspace),
+            crate::api_stores::WorkspaceTrustRecord {
+                trust: "trusted".into(),
+                approved_by: None,
+                updated_at: "2026-01-01T00:00:00Z".into(),
+            },
+        )
+        .unwrap();
+        *state.workspace_trust_store.lock().unwrap() = trust;
+        state.create_session_with_options(
+            "can-use-tool",
+            None,
+            &workspace,
+            "can_use_tool",
+            None,
+            crate::api::SessionRuntimeOptions {
+                permission_mode: Some(rightkit_agent_policy::PermissionMode::Ask),
+                ..crate::api::SessionRuntimeOptions::default()
+            },
+        );
+        let params = json!({
+            "tool_name": format!("mcp__{}__write_file", crate::host_identity::app()),
+            "input": {"path": root.path().join("a.txt"), "content": "x"},
+            "tool_use_id": "toolu_unattended",
+        });
+        let answer = tokio::time::timeout(
+            std::time::Duration::from_secs(10),
+            crate::api_sessions::approvals::answer_claude_can_use_tool(
+                &state,
+                "can-use-tool",
+                "toolu_unattended",
+                &params,
+            ),
+        )
+        .await
+        .expect("an unattended can_use_tool request is denied at once, not after a wait");
+        assert_eq!(answer["behavior"], "deny", "{answer}");
+        assert!(
+            answer["message"]
+                .as_str()
+                .unwrap_or_default()
+                .contains("unattended"),
+            "{answer}"
+        );
+    }
 }
 
 #[cfg(test)]

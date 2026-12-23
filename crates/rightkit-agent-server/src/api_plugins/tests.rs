@@ -488,4 +488,121 @@ mod tests {
         assert!(decode_base64_field("aGk==", "signature").is_err());
         assert!(decode_base64_field("a", "signature").is_err());
     }
+
+    async fn plugin_request(
+        app: axum::Router,
+        uri: &str,
+        body: serde_json::Value,
+    ) -> (StatusCode, serde_json::Value) {
+        let response = app
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri(uri)
+                    .header("content-type", "application/json")
+                    .body(Body::from(body.to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let status = response.status();
+        let bytes = response.into_body().collect().await.unwrap().to_bytes();
+        (status, serde_json::from_slice(&bytes).unwrap_or_default())
+    }
+
+    fn write_plugin_source(root: &FsPath, folder: &str, version: &str) -> PathBuf {
+        let source = root.join(folder);
+        std::fs::create_dir_all(&source).unwrap();
+        let manifest = serde_json::json!({
+            "id": "alpha",
+            "name": "Alpha",
+            "version": version,
+            "description": "Fixture plugin",
+            "entry": "plugin.js",
+            "enabled": true
+        });
+        std::fs::write(source.join("plugin.json"), manifest.to_string()).unwrap();
+        std::fs::write(source.join("plugin.js"), "").unwrap();
+        std::fs::write(source.join("marker.txt"), version).unwrap();
+        source
+    }
+
+    #[tokio::test]
+    async fn enable_of_an_unknown_plugin_says_it_is_not_installed() {
+        let root = tempfile::tempdir().unwrap();
+        let state = state_with_plugins(root.path(), root.path().join("marketplace.json"));
+        let app = crate::api::build_router(state);
+        let (status, body) =
+            plugin_request(app, "/plugins/ghost/enable", serde_json::json!({})).await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        assert_eq!(body["code"], "plugin_not_found");
+    }
+
+    #[tokio::test]
+    async fn install_refusals_say_why_in_plain_words() {
+        let root = tempfile::tempdir().unwrap();
+        let plugin_dir = root.path().join("installed");
+        let state = state_with_plugins(&plugin_dir, root.path().join("marketplace.json"));
+        let app = crate::api::build_router(state);
+        let install = |source: &FsPath, trust: bool, overwrite: bool| {
+            plugin_request(
+                app.clone(),
+                "/plugins/install",
+                serde_json::json!({
+                    "sourcePath": source,
+                    "trustAccepted": trust,
+                    "overwrite": overwrite,
+                }),
+            )
+        };
+        let message = |body: &serde_json::Value| body["message"].as_str().unwrap().to_string();
+
+        let good = write_plugin_source(root.path(), "good", "1.0.0");
+        let (status, body) = install(&good, false, false).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert!(message(&body).contains("confirm you trust it"), "{body}");
+
+        let (status, body) = install(&root.path().join("missing"), true, false).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert!(message(&body).contains("not a folder"), "{body}");
+
+        let empty = root.path().join("empty");
+        std::fs::create_dir_all(&empty).unwrap();
+        let (status, body) = install(&empty, true, false).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert!(
+            message(&body).contains("plugin.json is missing or unreadable"),
+            "{body}"
+        );
+
+        let broken = write_plugin_source(root.path(), "broken", "1.0.0");
+        std::fs::write(broken.join("plugin.json"), "{nope").unwrap();
+        let (status, body) = install(&broken, true, false).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert!(
+            message(&body).contains("not a valid plugin manifest"),
+            "{body}"
+        );
+
+        let (status, body) = install(&good, true, false).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let newer = write_plugin_source(root.path(), "newer", "2.0.0");
+        let (status, body) = install(&newer, true, false).await;
+        assert_eq!(status, StatusCode::CONFLICT);
+        assert!(message(&body).contains("overwrite"), "{body}");
+
+        let (status, body) = install(&newer, true, true).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body["overwritten"], true);
+        assert_eq!(
+            std::fs::read_to_string(plugin_dir.join("alpha/marker.txt")).unwrap(),
+            "2.0.0"
+        );
+        let names: Vec<_> = std::fs::read_dir(&plugin_dir)
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().to_string())
+            .collect();
+        assert_eq!(names, vec!["alpha".to_string()]);
+    }
 }

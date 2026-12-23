@@ -734,4 +734,54 @@ mod tests {
         .unwrap();
         assert_eq!(payload["paused"], false);
     }
+
+    #[tokio::test]
+    async fn stop_controls_stay_reachable_when_the_mode_refuses_other_pane_routes() {
+        let services = Arc::new(StubServices {
+            capability_allowed: false,
+            ..StubServices::new()
+        });
+        let router = browser_workspace_routes(services, BrowserWorkspaceState::new());
+        for (method, uri) in [
+            ("POST", "/sessions/s1/browser/workspace/pause"),
+            ("POST", "/sessions/s1/browser/workspace/resume"),
+            ("GET", "/sessions/s1/browser/workspace/host-policy"),
+        ] {
+            let request = axum::http::Request::builder()
+                .method(method)
+                .uri(uri)
+                .header("content-type", "application/json")
+                .body(axum::body::Body::from("{}"))
+                .unwrap();
+            let response = router.clone().oneshot(request).await.unwrap();
+            assert_eq!(response.status(), StatusCode::OK, "{method} {uri}");
+        }
+    }
+
+    #[test]
+    fn the_pane_can_tell_deny_from_ask_from_a_missing_session() {
+        use super::routes::capability_denied_response;
+        let trusted = rightkit_agent_policy::WorkspaceTrust::Trusted;
+        let ask = browser_capability_verdict(PermissionMode::Ask, trusted);
+        assert_eq!(ask.kind, CapabilityKind::NeedsApproval);
+        let (status, body) = capability_denied_response(&ask);
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        assert_eq!(body.0["code"], "capability_requires_approval");
+
+        let plan = browser_capability_verdict(PermissionMode::Plan, trusted);
+        assert_eq!(plan.kind, CapabilityKind::Denied);
+        assert_eq!(
+            capability_denied_response(&plan).1 .0["code"],
+            "capability_denied"
+        );
+
+        let missing = CapabilityVerdict {
+            allowed: false,
+            reason: "session not found".into(),
+            kind: CapabilityKind::SessionMissing,
+        };
+        let (status, body) = capability_denied_response(&missing);
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        assert_eq!(body.0["code"], "session_not_found");
+    }
 }

@@ -73,3 +73,37 @@ fn blockquote_paste_large_expands_quoted_text_on_submit() {
         vec![Intent::Submit(format!("> {quoted}\n\nNext block"))]
     );
 }
+
+#[test]
+fn blockquote_paste_replacing_selected_prefix_stays_literal() {
+    use crate::component::{Component, Theme};
+    use crate::terminal::{Background, ColorDepth};
+    use crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
+
+    let (mut composer, _rx) = new_test_composer();
+    composer.insert_str("> selected");
+    let area = ratatui::layout::Rect::new(0, 0, 80, 10);
+    let theme = Theme::new(Background::Dark, ColorDepth::TrueColor);
+    let mut terminal = ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 10))
+        .expect("test terminal");
+    terminal
+        .draw(|frame| composer.render(frame, area, &theme))
+        .expect("draw");
+    let cursor = terminal.get_cursor_position().expect("cursor");
+    for (kind, column) in [
+        (MouseEventKind::Down(MouseButton::Left), cursor.x - 10),
+        (MouseEventKind::Drag(MouseButton::Left), cursor.x),
+    ] {
+        composer.handle_mouse(MouseEvent {
+            kind,
+            column,
+            row: cursor.y,
+            modifiers: KeyModifiers::NONE,
+        });
+        terminal
+            .draw(|frame| composer.render(frame, area, &theme))
+            .expect("draw");
+    }
+    composer.handle_paste("first\nsecond".to_string());
+    assert_eq!(composer.current_text(), "first\nsecond");
+}

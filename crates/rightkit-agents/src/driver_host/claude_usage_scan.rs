@@ -147,3 +147,156 @@ fn add_line(
     row.cache_read_input_tokens += count("cache_read_input_tokens");
     row.cache_creation_input_tokens += count("cache_creation_input_tokens");
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn assistant(id: &str, request: &str, input: u64, output: u64) -> String {
+        serde_json::json!({
+            "type": "assistant",
+            "requestId": request,
+            "message": {"id": id, "role": "assistant", "usage": {
+                "input_tokens": input, "output_tokens": output,
+                "cache_read_input_tokens": 100, "cache_creation_input_tokens": 10}}
+        })
+        .to_string()
+    }
+
+    fn write_transcript(home: &Path, project: &str, session: &str, lines: &[String]) {
+        let dir = home.join("projects").join(project);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join(format!("{session}.jsonl")), lines.join("\n")).unwrap();
+    }
+
+    fn account(id: &str, home: &Path) -> ClaudeAccountHome {
+        ClaudeAccountHome {
+            account_id: id.into(),
+            home: home.into(),
+        }
+    }
+
+    #[test]
+    fn sums_assistant_usage_per_account() {
+        let dir = tempfile::tempdir().unwrap();
+        let (a, b) = (dir.path().join("a"), dir.path().join("b"));
+        write_transcript(
+            &a,
+            "-work-x",
+            "s1",
+            &[
+                assistant("m1", "r1", 5, 7),
+                r#"{"type":"user","message":{"role":"user","content":"hi"}}"#.into(),
+                assistant("m2", "r2", 1, 2),
+            ],
+        );
+        write_transcript(&b, "-work-y", "s2", &[assistant("m9", "r9", 40, 50)]);
+        let rows = scan_claude_account_usage(&[
+            account("subscription/claude/a", &a),
+            account("subscription/claude/b", &b),
+        ]);
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].messages, 2);
+        assert_eq!(rows[0].input_tokens, 6);
+        assert_eq!(rows[0].output_tokens, 9);
+        assert_eq!(rows[0].cache_read_input_tokens, 200);
+        assert_eq!(rows[0].cache_creation_input_tokens, 20);
+        assert_eq!(rows[1].input_tokens, 40);
+        assert_eq!(rows[1].transcript_files, 1);
+    }
+
+    #[test]
+    fn a_message_repeated_by_a_resumed_session_counts_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let a = dir.path().join("a");
+        let line = assistant("m1", "r1", 5, 7);
+        write_transcript(&a, "p", "first", std::slice::from_ref(&line));
+        write_transcript(&a, "p", "resumed", &[line, assistant("m2", "r2", 1, 1)]);
+        let rows = scan_claude_account_usage(&[account("a", &a)]);
+        assert_eq!(rows[0].messages, 2);
+        assert_eq!(rows[0].input_tokens, 6);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_symlinked_alias_shows_one_bar_per_account() {
+        // A symlinked alias does not double the totals: a project directory alias inside one
+        // home, or a second account pointing at the same home.
+        let dir = tempfile::tempdir().unwrap();
+        let real = dir.path().join("real");
+        write_transcript(&real, "-work-x", "s1", &[assistant("m1", "r1", 5, 7)]);
+        std::os::unix::fs::symlink(
+            real.join("projects").join("-work-x"),
+            real.join("projects").join("-work-x-alias"),
+        )
+        .unwrap();
+        let alias_home = dir.path().join("alias-home");
+        std::os::unix::fs::symlink(&real, &alias_home).unwrap();
+
+        let rows = scan_claude_account_usage(&[
+            account("subscription/claude/real", &real),
+            account("subscription/claude/alias", &alias_home),
+        ]);
+        assert_eq!(rows[0].messages, 1, "project alias read once");
+        assert_eq!(rows[0].transcript_files, 1);
+        assert_eq!(rows[0].alias_of, None);
+        assert_eq!(
+            rows[1].alias_of.as_deref(),
+            Some("subscription/claude/real")
+        );
+        assert_eq!(rows[1].messages, 0);
+        assert_eq!(rows[1].input_tokens, 0);
+    }
+
+    #[test]
+    fn only_transcript_files_under_projects_are_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let a = dir.path().join("a");
+        write_transcript(&a, "p", "s1", &[assistant("m1", "r1", 3, 4)]);
+        // Files that must never be opened or counted: credentials, settings, other extensions,
+        // and a transcript-looking file outside `projects`.
+        std::fs::write(a.join(".credentials.json"), r#"{"claudeAiOauth":"secret"}"#).unwrap();
+        std::fs::write(a.join("settings.json"), "{}").unwrap();
+        std::fs::write(a.join("stray.jsonl"), assistant("x", "x", 999, 999)).unwrap();
+        std::fs::write(
+            a.join("projects").join("p").join("notes.txt"),
+            assistant("y", "y", 999, 999),
+        )
+        .unwrap();
+        let rows = scan_claude_account_usage(&[account("a", &a)]);
+        assert_eq!(rows[0].transcript_files, 1);
+        assert_eq!(rows[0].messages, 1);
+        assert_eq!(rows[0].input_tokens, 3);
+    }
+
+    #[test]
+    fn a_truncated_tail_is_skipped_not_fatal() {
+        let dir = tempfile::tempdir().unwrap();
+        let a = dir.path().join("a");
+        write_transcript(
+            &a,
+            "p",
+            "s1",
+            &[
+                assistant("m1", "r1", 3, 4),
+                r#"{"type":"assistant","mess"#.into(),
+            ],
+        );
+        let rows = scan_claude_account_usage(&[account("a", &a)]);
+        assert_eq!(rows[0].messages, 1);
+        assert_eq!(rows[0].skipped_lines, 1);
+    }
+
+    #[test]
+    fn a_missing_home_scans_to_zero() {
+        let dir = tempfile::tempdir().unwrap();
+        let rows = scan_claude_account_usage(&[account("gone", &dir.path().join("gone"))]);
+        assert_eq!(
+            rows[0],
+            ClaudeAccountUsage {
+                account_id: "gone".into(),
+                ..ClaudeAccountUsage::default()
+            }
+        );
+    }
+}

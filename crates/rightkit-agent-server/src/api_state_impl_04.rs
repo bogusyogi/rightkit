@@ -3524,3 +3524,79 @@ mod compaction_idle_retry_tests {
         ));
     }
 }
+
+#[cfg(test)]
+mod resume_and_ceiling_tests {
+    use super::{effective_session_budget_ceiling as ceiling, turn_wall_clock_limit};
+    use crate::api::resumed_permission_mode as mode_of;
+    use rightkit_agent_policy::PermissionMode;
+
+    #[test]
+    fn a_child_has_no_default_ceiling() {
+        let default = crate::api::DaemonSettingsStore::default();
+        assert_eq!(default.per_agent_call_max_usd, 0.0);
+        assert_eq!(ceiling(None, default.per_agent_call_max_usd), 0.0);
+    }
+
+    #[test]
+    fn a_session_with_no_stored_mode_resumes_in_ask_never_bypass() {
+        assert_eq!(mode_of("{}"), (PermissionMode::Ask, None));
+        assert_eq!(mode_of("not json"), (PermissionMode::Ask, None));
+    }
+
+    #[test]
+    fn a_turn_has_no_wall_clock_unless_the_user_sets_one() {
+        let store = crate::api::DaemonSettingsStore::default();
+        assert_eq!(
+            turn_wall_clock_limit(store.turn_max_wall_clock_minutes),
+            None
+        );
+        let config = rightkit_agent_config::HostConfig::default();
+        assert_eq!(config.turn.max_wall_clock_minutes, None);
+    }
+
+    #[test]
+    fn a_user_set_child_cap_still_applies() {
+        assert_eq!(ceiling(None, 0.5), 0.5);
+    }
+
+    #[test]
+    fn an_explicit_ceiling_is_not_clamped_down_by_the_configured_one() {
+        assert_eq!(ceiling(Some(50.0), 10.0), 50.0);
+        assert_eq!(ceiling(Some(2.0), 0.0), 2.0);
+        assert_eq!(ceiling(Some(f64::NAN), 0.0), 0.0);
+        assert_eq!(ceiling(Some(-1.0), 10.0), 10.0);
+    }
+
+    #[test]
+    fn ask_and_plan_are_restored_as_stored() {
+        assert_eq!(
+            mode_of(r#"{"permissionMode":"ask"}"#),
+            (PermissionMode::Ask, None)
+        );
+        assert_eq!(
+            mode_of(r#"{"permissionMode":"plan"}"#),
+            (PermissionMode::Plan, None)
+        );
+    }
+
+    #[test]
+    fn bypass_is_never_restored_and_the_lowering_is_reported() {
+        assert_eq!(
+            mode_of(r#"{"permissionMode":"bypass"}"#),
+            (PermissionMode::Ask, Some(PermissionMode::Bypass))
+        );
+        assert_eq!(
+            mode_of(r#"{"permissionMode":"accept-edits"}"#),
+            (PermissionMode::Ask, Some(PermissionMode::AcceptEdits))
+        );
+    }
+
+    #[test]
+    fn the_configured_minutes_are_the_limit() {
+        assert_eq!(
+            turn_wall_clock_limit(60),
+            Some(std::time::Duration::from_secs(3600))
+        );
+    }
+}

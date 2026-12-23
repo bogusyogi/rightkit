@@ -473,4 +473,15 @@ mod tests {
         run(&mut off, true, false);
         assert_eq!(run(&mut off, false, false), "");
     }
+
+    #[test]
+    fn short_turn_without_focus_reports_stays_quiet_and_title_tracks_state() {
+        let mut n = TerminalNotifier::new(NotifyMethod::Bel, true, Path::new("/w/repo"));
+        assert_eq!(run(&mut n, true, false), title_sequence("repo", true));
+        // Focus never reported and the turn was shorter than the blind minimum.
+        assert_eq!(run(&mut n, false, false), title_sequence("repo", false));
+        let mut cleared = Vec::new();
+        n.clear_title(&mut cleared).unwrap();
+        assert_eq!(cleared, b"\x1b]0;\x07");
+    }
 }

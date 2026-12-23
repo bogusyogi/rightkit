@@ -317,3 +317,89 @@ fn record_schedule_admin_audit(
     save_schedule_admin_audit(root, &state)?;
     Ok(event)
 }
+
+#[cfg(test)]
+mod action_refusal_tests {
+    use super::*;
+
+    fn schedules_state() -> DaemonState {
+        crate::scratch_state::scratch_daemon().with_license_features(["schedules"])
+    }
+
+    fn workspace(root: &std::path::Path) -> Query<ScheduleWorkspaceQuery> {
+        Query(ScheduleWorkspaceQuery {
+            workspace_root: root.display().to_string(),
+        })
+    }
+
+    fn create_request(overlap: &str, misfire: &str, id: &str) -> Json<CreateScheduleRequest> {
+        Json(
+            serde_json::from_value(json!({
+                "id": id, "cronExpr": "0 9 * * *", "prompt": "p",
+                "lifecycle": { "paused": false, "overlap": overlap, "misfire": misfire,
+                               "idempotencyKey": null, "retryLimit": 0 }
+            }))
+            .unwrap(),
+        )
+    }
+
+    #[tokio::test]
+    async fn create_refuses_an_unknown_overlap_or_misfire_with_a_message() {
+        let root = tempfile::tempdir().unwrap();
+        let state = schedules_state();
+        let create = |overlap: &str, misfire: &str, id: &str| {
+            create_schedule_handler(
+                State(state.clone()),
+                HeaderMap::new(),
+                workspace(root.path()),
+                create_request(overlap, misfire, id),
+            )
+        };
+        let (status, Json(body)) = create("sideways", "skip", "bad-overlap").await.unwrap_err();
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert!(body["error"].as_str().unwrap().contains("overlap"), "{body}");
+        let (status, Json(body)) = create("skip", "whenever", "bad-misfire").await.unwrap_err();
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert!(body["error"].as_str().unwrap().contains("misfire"), "{body}");
+        let (status, _) = create("queue-one", "catch_up", "good").await.unwrap();
+        assert_eq!(status, StatusCode::CREATED);
+    }
+
+    #[tokio::test]
+    async fn run_now_answers_404_for_an_unknown_schedule_and_409_for_a_paused_one() {
+        let root = tempfile::tempdir().unwrap();
+        let state = schedules_state();
+        create_schedule_handler(
+            State(state.clone()),
+            HeaderMap::new(),
+            workspace(root.path()),
+            create_request("skip", "skip", "paused-one"),
+        )
+        .await
+        .unwrap();
+        pause_schedule_handler(
+            State(state.clone()),
+            HeaderMap::new(),
+            Path("paused-one".to_string()),
+            workspace(root.path()),
+        )
+        .await
+        .unwrap();
+        let run_now = |id: &str| {
+            run_schedule_now_handler(
+                State(state.clone()),
+                HeaderMap::new(),
+                Path(id.to_string()),
+                workspace(root.path()),
+            )
+        };
+
+        let (status, Json(body)) = run_now("no-such").await.unwrap_err();
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        assert!(body["error"].as_str().unwrap().contains("not found"), "{body}");
+
+        let (status, Json(body)) = run_now("paused-one").await.unwrap_err();
+        assert_eq!(status, StatusCode::CONFLICT);
+        assert!(body["error"].as_str().unwrap().contains("paused"), "{body}");
+    }
+}

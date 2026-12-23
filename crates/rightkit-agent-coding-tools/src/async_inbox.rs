@@ -434,4 +434,22 @@ mod tests {
         assert_eq!(messages.len(), 1);
         assert_eq!(messages[0].body, "fresh");
     }
+
+#[test]
+fn drain_on_unknown_session_returns_empty_not_panicking() {
+    let (messages, dropped) = drain("session-that-never-pushed-anything", 10);
+    assert!(messages.is_empty());
+    assert_eq!(dropped, 0);
+}
+
+#[tokio::test]
+async fn tool_execute_drains_and_reports_empty_state() {
+    let session = "test-session-tool-empty";
+    let _producer = activate_session(session);
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = test_ctx(session, dir.path());
+    let result = AsyncInboxTool.execute(json!({}), &ctx).await;
+    assert!(!result.is_error);
+    assert!(result.content.contains("empty"), "{}", result.content);
+}
 }

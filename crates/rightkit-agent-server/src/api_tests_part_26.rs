@@ -215,12 +215,19 @@ async fn create_session_returns_session_row() {
 async fn session_spec_binding_roundtrips_through_sessions_api() {
     crate::scratch_state::use_scratch_state();
     let app = build_router(DaemonState::new(""));
+    let workspace = tempfile::tempdir().expect("temp workspace");
+    let workspace_root = workspace.path().to_string_lossy().into_owned();
     let create_spec = Request::builder()
         .method("POST")
         .uri("/specs")
         .header("content-type", "application/json")
         .body(Body::from(
-            r#"{"workspaceRoot":"D:/work","title":"Auth","description":"Add login support"}"#,
+            serde_json::json!({
+                "workspaceRoot": workspace_root,
+                "title": "Auth",
+                "description": "Add login support"
+            })
+            .to_string(),
         ))
         .unwrap();
     let spec_resp = app.clone().oneshot(create_spec).await.unwrap();
@@ -234,7 +241,8 @@ async fn session_spec_binding_roundtrips_through_sessions_api() {
         .uri("/sessions")
         .header("content-type", "application/json")
         .body(Body::from(
-            r#"{"workspaceRoot":"D:/work","title":"spec session"}"#,
+            serde_json::json!({ "workspaceRoot": workspace_root, "title": "spec session" })
+                .to_string(),
         ))
         .unwrap();
     let session_resp = app.clone().oneshot(create_session).await.unwrap();
@@ -286,12 +294,19 @@ async fn session_spec_binding_roundtrips_through_sessions_api() {
 async fn bound_spec_blocks_session_done_until_completion_gate_passes() {
     crate::scratch_state::use_scratch_state();
     let app = build_router(DaemonState::new(""));
+    let workspace = tempfile::tempdir().expect("temp workspace");
+    let workspace_root = workspace.path().to_string_lossy().into_owned();
     let create_spec = Request::builder()
         .method("POST")
         .uri("/specs")
         .header("content-type", "application/json")
         .body(Body::from(
-            r#"{"workspaceRoot":"D:/work","title":"Auth","description":"Add login support"}"#,
+            serde_json::json!({
+                "workspaceRoot": workspace_root,
+                "title": "Auth",
+                "description": "Add login support"
+            })
+            .to_string(),
         ))
         .unwrap();
     let spec_resp = app.clone().oneshot(create_spec).await.unwrap();
@@ -305,7 +320,8 @@ async fn bound_spec_blocks_session_done_until_completion_gate_passes() {
         .uri("/sessions")
         .header("content-type", "application/json")
         .body(Body::from(
-            r#"{"workspaceRoot":"D:/work","title":"spec session"}"#,
+            serde_json::json!({ "workspaceRoot": workspace_root, "title": "spec session" })
+                .to_string(),
         ))
         .unwrap();
     let session_resp = app.clone().oneshot(create_session).await.unwrap();

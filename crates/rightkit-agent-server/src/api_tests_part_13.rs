@@ -355,3 +355,72 @@ async fn subagent_spawn_records_parent_sidechain_transcript_artifact() {
 
     let _ = std::fs::remove_dir_all(root);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn session_fork_route_creates_a_top_level_session_with_one_predecessor_link() {
+    crate::scratch_state::use_scratch_state();
+    let root = unique_temp_dir("session-fork-top-level");
+    let storage = Arc::new(tokio::sync::Mutex::new(
+        rightkit_agent_engine_storage::Storage::open_in_memory().unwrap(),
+    ));
+    let state = DaemonState::new("").with_storage(storage.clone());
+    state.create_session_with_options(
+        "parent",
+        None,
+        &root.to_string_lossy(),
+        "Parent",
+        None,
+        SessionRuntimeOptions {
+            allowed_tools: vec!["read_file".to_string()],
+            execution_backend: Some("local".to_string()),
+            mcp_channel: "desktop".to_string(),
+            ..SessionRuntimeOptions::default()
+        },
+    );
+    wait_for_session(&storage, "parent").await;
+    let app = build_router(state);
+
+    let response = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/sessions/parent/fork")
+                .header("content-type", "application/json")
+                .body(Body::from(r#"{"id":"child","title":"Try B"}"#))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = response.into_body().collect().await.unwrap().to_bytes();
+    let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(json["id"], "child");
+    assert_eq!(json["forkedFromSessionId"], "parent");
+    assert_eq!(json["status"], "dormant");
+    assert!(json["session"]["parentSessionId"].is_null());
+
+    let sessions = app
+        .oneshot(
+            Request::builder()
+                .uri("/sessions")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(sessions.status(), StatusCode::OK);
+    let body = sessions.into_body().collect().await.unwrap().to_bytes();
+    let rows: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    let child = rows
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["id"] == "child")
+        .expect("a fork is listed without includeSubagents: it is top-level");
+    assert!(child["parentSessionId"].is_null());
+    assert_eq!(child["forkedFromSessionId"], "parent");
+
+    let _ = std::fs::remove_dir_all(root);
+}

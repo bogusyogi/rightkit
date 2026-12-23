@@ -101,3 +101,116 @@ pub fn find_agents_dir(workspace: &Path) -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("/tmp").join(crate::state_dir_name()))
         .join("agents")
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_dir::{user_state, TestDir};
+
+    fn write_toml(dir: &Path, name: &str, content: &str) {
+        std::fs::write(dir.join(name), content).unwrap();
+    }
+
+    #[test]
+    fn find_agents_dir_falls_back_to_home() {
+        let (_guard, root) = user_state();
+        let dir = TestDir::new();
+        assert_eq!(find_agents_dir(dir.path()), root.join("agents"));
+    }
+
+    #[test]
+    fn find_agents_dir_local_workspace() {
+        let dir = TestDir::new();
+        let agents = dir.path().join(crate::state_dir_name()).join("agents");
+        std::fs::create_dir_all(&agents).unwrap();
+        assert_eq!(find_agents_dir(dir.path()), agents);
+    }
+
+    #[test]
+    fn load_full_config() {
+        let dir = TestDir::new();
+        write_toml(
+            dir.path(),
+            "coder.toml",
+            r#"
+[agent]
+role = "coder"
+model = "deepseek/deepseek-v4-pro"
+
+[[mcp_server]]
+name = "filesystem"
+transport = "stdio"
+command = ["npx", "-y", "@modelcontextprotocol/server-filesystem", "/workspace"]
+
+[[mcp_server]]
+name = "github"
+transport = "sse"
+url = "https://api.example.com/mcp"
+"#,
+        );
+
+        let cfg = AgentMcpConfig::load(dir.path(), "coder").unwrap();
+        assert_eq!(cfg.role, "coder");
+        assert_eq!(cfg.model.as_deref(), Some("deepseek/deepseek-v4-pro"));
+        assert_eq!(cfg.mcp_servers.len(), 2);
+
+        let fs = &cfg.mcp_servers[0];
+        assert_eq!(fs.name, "filesystem");
+        assert_eq!(fs.transport, "stdio");
+        assert_eq!(
+            fs.command.as_ref().unwrap(),
+            &[
+                "npx",
+                "-y",
+                "@modelcontextprotocol/server-filesystem",
+                "/workspace"
+            ]
+        );
+        assert!(fs.url.is_none());
+
+        let gh = &cfg.mcp_servers[1];
+        assert_eq!(gh.name, "github");
+        assert_eq!(gh.transport, "sse");
+        assert_eq!(gh.url.as_deref(), Some("https://api.example.com/mcp"));
+        assert!(gh.command.is_none());
+    }
+
+    #[test]
+    fn load_missing_file_returns_none() {
+        let dir = TestDir::new();
+        assert!(AgentMcpConfig::load(dir.path(), "nonexistent").is_none());
+    }
+
+    #[test]
+    fn load_no_model_no_servers() {
+        let dir = TestDir::new();
+        write_toml(
+            dir.path(),
+            "planner.toml",
+            r#"
+[agent]
+role = "planner"
+"#,
+        );
+        let cfg = AgentMcpConfig::load(dir.path(), "planner").unwrap();
+        assert_eq!(cfg.role, "planner");
+        assert!(cfg.model.is_none());
+        assert!(cfg.mcp_servers.is_empty());
+    }
+
+    #[test]
+    fn load_or_err_bad_toml_returns_err() {
+        let dir = TestDir::new();
+        write_toml(dir.path(), "bad.toml", "this = = bad");
+        let err = AgentMcpConfig::load_or_err(dir.path(), "bad");
+        assert!(err.is_err());
+    }
+
+    #[test]
+    fn load_or_err_missing_file_returns_ok_none() {
+        let dir = TestDir::new();
+        assert!(AgentMcpConfig::load_or_err(dir.path(), "nope")
+            .unwrap()
+            .is_none());
+    }
+}

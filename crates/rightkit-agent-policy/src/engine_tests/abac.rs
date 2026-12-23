@@ -225,3 +225,51 @@ fn abac_policy_source_format() {
     );
     assert_eq!(v.policy_source, "abac:my-rule-123");
 }
+
+#[test]
+fn abac_allow_cannot_relax_the_untrusted_clamp() {
+    let yaml = r#"
+rules:
+  - id: allow-write
+    effect: allow
+    tool: write_file
+"#;
+    let e = abac_engine_from_yaml(yaml);
+    let req = PolicyRequest::new("write_file");
+    for trust in [WorkspaceTrust::Untrusted, WorkspaceTrust::Sandboxed] {
+        for mode in [
+            PermissionMode::Ask,
+            PermissionMode::AcceptEdits,
+            PermissionMode::AutoSafe,
+        ] {
+            let v = e.evaluate_with_request(
+                Some(&req),
+                CapabilityClass::WriteFile,
+                mode,
+                trust,
+                Some("src/a.rs"),
+                false,
+            );
+            assert_eq!(v.decision, PermissionDecision::Ask, "{trust:?} {mode:?}");
+            assert_eq!(v.policy_source, "abac:allow-write");
+        }
+    }
+    let trusted = e.evaluate_with_request(
+        Some(&req),
+        CapabilityClass::WriteFile,
+        PermissionMode::Ask,
+        WorkspaceTrust::Trusted,
+        Some("src/a.rs"),
+        false,
+    );
+    assert_eq!(trusted.decision, PermissionDecision::Allow);
+    let bypass = e.evaluate_with_request(
+        Some(&req),
+        CapabilityClass::WriteFile,
+        PermissionMode::Bypass,
+        WorkspaceTrust::Untrusted,
+        Some("src/a.rs"),
+        false,
+    );
+    assert_eq!(bypass.decision, PermissionDecision::Allow);
+}

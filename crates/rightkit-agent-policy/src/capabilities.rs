@@ -287,3 +287,40 @@ mod tests {
         assert!(!is_file_write(CapabilityClass::Shell));
     }
 }
+
+#[cfg(test)]
+mod effect_class_tests {
+    use super::*;
+
+    #[test]
+    fn effect_and_approval_classes_cover_every_capability_class() {
+        use CapabilityClass::*;
+        for (class, effect, approval) in [
+            (ReadFile, EffectClass::Read, ApprovalClass::None),
+            (WriteFile, EffectClass::Write, ApprovalClass::Yes),
+            (Shell, EffectClass::Write, ApprovalClass::Yes),
+            (GitWrite, EffectClass::Write, ApprovalClass::Yes),
+            (ProcessControl, EffectClass::Write, ApprovalClass::Yes),
+            (Network, EffectClass::External, ApprovalClass::Yes),
+            (Browser, EffectClass::External, ApprovalClass::Yes),
+            (Mcp, EffectClass::External, ApprovalClass::Yes),
+            (Media, EffectClass::External, ApprovalClass::Yes),
+            (Destructive, EffectClass::Destroy, ApprovalClass::InApp),
+            (Unknown, EffectClass::Write, ApprovalClass::Yes),
+        ] {
+            let got = effect_class_for_tool("t", Some(class), false);
+            assert_eq!(got, effect, "{class:?}");
+            assert_eq!(got.approval_class(), approval, "{class:?}");
+        }
+        assert_eq!(
+            effect_class_for_tool("mystery", None, true),
+            EffectClass::Read
+        );
+        assert_eq!(
+            effect_class_for_tool("image_generate", None, false),
+            EffectClass::Spend
+        );
+        assert_eq!(EffectClass::Spend.as_str(), "spend");
+        assert_eq!(ApprovalClass::InApp.as_str(), "in_app");
+    }
+}

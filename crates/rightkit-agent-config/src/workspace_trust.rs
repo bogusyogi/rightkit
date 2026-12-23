@@ -276,3 +276,123 @@ pub fn is_workspace_registered(workspace_root: &Path) -> bool {
     workspace_trust_store_file()
         .is_some_and(|store| nearest_record_trusted(&store, &text).is_some())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_dir::TestDir;
+
+    fn store_with(dir: &Path, body: &str) -> PathBuf {
+        let path = dir.join("workspace-trust.json");
+        std::fs::write(&path, body).unwrap();
+        path
+    }
+
+    fn nearest_trusted(store: &Path, workspace_root: &str) -> bool {
+        nearest_record_trusted(store, workspace_root) == Some(true)
+    }
+
+    #[test]
+    fn key_ignores_trailing_separators_and_folds_case_only_when_asked() {
+        assert_eq!(normalize_trust_key("D:\\Claude\\x\\", true), "d:/claude/x");
+        assert_eq!(normalize_trust_key("d:/claude/x", true), "d:/claude/x");
+        assert_eq!(normalize_trust_key("D:/Claude/x/", false), "D:/Claude/x");
+        assert_ne!(
+            normalize_trust_key("/Home/User/Repo", false),
+            normalize_trust_key("/home/user/repo", false),
+            "POSIX paths are case-sensitive"
+        );
+        assert_eq!(normalize_trust_key("/home/user//", false), "/home/user");
+        assert_eq!(normalize_trust_key("/", false), "/");
+        assert_eq!(normalize_trust_key("C:\\", false), "C:/");
+        assert_eq!(normalize_trust_key("  ", false), "");
+    }
+
+    #[test]
+    fn lookup_keys_walk_up_to_the_root_nearest_first() {
+        assert_eq!(
+            trust_lookup_keys_with("/home/u/repo/", false),
+            vec!["/home/u/repo", "/home/u", "/home", "/"]
+        );
+        assert_eq!(
+            trust_lookup_keys_with("D:\\Claude\\x", true),
+            vec!["d:/claude/x", "d:/claude", "d:/"]
+        );
+        assert!(trust_lookup_keys_with("  ", false).is_empty());
+    }
+
+    #[test]
+    fn malformed_store_is_untrusted() {
+        let dir = TestDir::new();
+        let path = store_with(dir.path(), "{not json");
+        assert!(!is_workspace_trusted_in(&path, "C:/work/repo"));
+    }
+
+    #[test]
+    fn missing_store_is_untrusted() {
+        let dir = TestDir::new();
+        assert!(!is_workspace_trusted_in(
+            &dir.path().join("absent.json"),
+            "C:/work/repo"
+        ));
+    }
+
+    #[test]
+    fn only_trusted_label_for_the_recorded_key_is_trusted() {
+        let dir = TestDir::new();
+        let path = store_with(
+            dir.path(),
+            r#"{"projects":{
+                "C:/work/repo":{"trust":"trusted","approvedBy":"user","updatedAt":"x"},
+                "C:/work/sandboxed":{"trust":"sandboxed","approvedBy":null,"updatedAt":"x"},
+                "C:/work/locked":{"trust":"locked","approvedBy":null,"updatedAt":"x"},
+                "C:/work/untrusted":{"trust":"untrusted","approvedBy":null,"updatedAt":"x"}
+            }}"#,
+        );
+        assert!(is_workspace_trusted_in(&path, "C:\\work\\repo"));
+        assert!(is_workspace_trusted_in(&path, "  C:/work/repo  "));
+        assert!(!is_workspace_trusted_in(&path, "C:/work/sandboxed"));
+        assert!(!is_workspace_trusted_in(&path, "C:/work/locked"));
+        assert!(!is_workspace_trusted_in(&path, "C:/work/untrusted"));
+        assert!(!is_workspace_trusted_in(&path, "C:/work/other"));
+        assert!(!is_workspace_trusted_in(&path, ""));
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn posix_keys_stay_case_sensitive_in_the_reader() {
+        let dir = TestDir::new();
+        let path = store_with(
+            dir.path(),
+            r#"{"projects":{"/home/u/Repo":{"trust":"trusted","approvedBy":"user","updatedAt":"x"}}}"#,
+        );
+        assert!(nearest_trusted(&path, "/home/u/Repo/"));
+        assert!(!nearest_trusted(&path, "/home/u/repo"));
+    }
+
+    #[test]
+    fn trusting_a_folder_trusts_its_subfolders_and_the_nearest_record_wins() {
+        let dir = TestDir::new();
+        let path = store_with(
+            dir.path(),
+            r#"{"projects":{
+                "C:/Claude":{"trust":"trusted","approvedBy":"user","updatedAt":"x"},
+                "C:/Claude/secret":{"trust":"untrusted","approvedBy":"user","updatedAt":"x"},
+                "C:/Other/deep":{"trust":"trusted","approvedBy":"user","updatedAt":"x"}
+            }}"#,
+        );
+        assert!(nearest_trusted(&path, "C:/Claude"));
+        assert!(nearest_trusted(&path, "C:/Claude/"));
+        assert!(nearest_trusted(&path, "C:/Claude/coderight"));
+        assert!(nearest_trusted(&path, "C:\\Claude\\coderight\\engine"));
+        assert!(!nearest_trusted(&path, "C:/Claude/secret"));
+        assert!(!nearest_trusted(&path, "C:/Claude/secret/inner"));
+        assert!(!nearest_trusted(&path, "C:/"));
+        assert!(!nearest_trusted(&path, "C:/Other"));
+        assert!(nearest_trusted(&path, "C:/Other/deep/x"));
+        assert!(
+            !nearest_trusted(&path, "C:/Claudex"),
+            "a sibling prefix is not a child"
+        );
+    }
+}

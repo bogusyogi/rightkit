@@ -694,4 +694,22 @@ mod tests {
         assert!(!item.name.contains('\u{1b}'));
         assert!(!item.description.unwrap().contains('\u{7}'));
     }
+
+    #[test]
+    fn rendered_rows_respect_the_width() {
+        let mut list = items();
+        list[0].name = "a very long item name that will overflow a narrow modal".into();
+        let picker = ListPicker::new(PickerParams::picker(1, "pick", list));
+        let theme = Theme::new(
+            crate::terminal::Background::Dark,
+            crate::terminal::ColorDepth::TrueColor,
+        );
+        for line in picker.rows(20, &theme) {
+            let text: String = line.spans.iter().map(|s| s.content.as_ref()).collect();
+            assert!(
+                crate::composer::width::display_width(&text) <= 20,
+                "row exceeded width: {text:?}"
+            );
+        }
+    }
 }

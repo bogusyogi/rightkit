@@ -1591,6 +1591,23 @@ mod machine_contract_tests {
             machine_message_digest(&with_empty)
         );
     }
+
+    #[tokio::test]
+    async fn a_daemon_whose_database_did_not_open_refuses_a_turn() {
+        let state = crate::scratch_state::scratch_daemon().with_storage_open_failure("disk full");
+        let result = post_message(
+            State(state),
+            Path("s-1".to_string()),
+            HeaderMap::new(),
+            Json(message("hello", "n-1")),
+        )
+        .await;
+        let (status, Json(body)) = result.expect_err("a turn must be refused");
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+        let text = body.to_string();
+        assert!(text.contains("History is not being saved"), "{text}");
+        assert!(text.contains("disk full"), "{text}");
+    }
 }
 
 #[cfg(test)]

@@ -581,3 +581,50 @@ async fn settings_put_persists_and_reflects_routing_toggle() {
     assert_eq!(json["routing"]["capabilityRouter"], true);
     assert_eq!(json["routing"]["aggressiveness"], "aggressive");
 }
+
+#[cfg(unix)]
+#[test]
+fn a_no_store_host_reports_dotenv_and_environment_sources() {
+    use rightkit_llm::agent_providers::{
+        status_source, CredentialStoreState, HostCredentials, HostKeyStore, KeySource,
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let none = CredentialStoreState::None {
+        reason: "no credential store".into(),
+    };
+    let host = std::sync::Arc::new(HostCredentials::load(none.clone(), Some(dir.path()), &[]));
+    let store = HostKeyStore::new(host.clone());
+    assert_eq!(status_source(&store, "openrouter"), KeySource::Missing);
+    host.save_provider_key("openrouter", "sk-dotenv-fake").unwrap();
+    assert_eq!(status_source(&store, "openrouter"), KeySource::DotEnv);
+    assert_eq!(
+        resolve_provider_credential_with(&store, "openrouter").unwrap(),
+        ResolvedProviderCredential::Present {
+            secret: "sk-dotenv-fake".to_string(),
+            source: "dotenv",
+        }
+    );
+    let env_host = std::sync::Arc::new(HostCredentials::load(
+        none,
+        None,
+        &[("OPENROUTER_API_KEY".to_string(), "sk-env-fake".to_string())],
+    ));
+    let env_store = HostKeyStore::new(env_host);
+    assert_eq!(
+        status_source(&env_store, "openrouter"),
+        KeySource::Environment
+    );
+}
+
+#[test]
+fn provider_credential_resolution_never_reads_the_environment() {
+    let _guard = crate::test_support::process_env_lock();
+    let prior = std::env::var_os("OPENROUTER_API_KEY");
+    std::env::set_var("OPENROUTER_API_KEY", "sk-env-fake");
+    let resolved = resolve_provider_credential_with(&MemoryKeys::default(), "openrouter");
+    match prior {
+        Some(value) => std::env::set_var("OPENROUTER_API_KEY", value),
+        None => std::env::remove_var("OPENROUTER_API_KEY"),
+    }
+    assert_eq!(resolved.unwrap(), ResolvedProviderCredential::Missing);
+}

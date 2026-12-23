@@ -1,6 +1,7 @@
 #[tokio::test]
 async fn bound_session_orchestration_observations_are_spec_trace_evidence() {
     crate::scratch_state::use_scratch_state();
+    let workspace_root = scratch_workspace();
     let state = DaemonState::new("");
     let app = crate::api::build_router(state.clone());
     let create_resp = app
@@ -11,7 +12,7 @@ async fn bound_session_orchestration_observations_are_spec_trace_evidence() {
                     .uri("/specs")
                     .header("content-type", "application/json")
                     .body(Body::from(
-                        r#"{"workspaceRoot":"D:/work","title":"Auth","description":"Add login support","functionalRequirements":[{"id":"FR-001","text":"Users can log in"}],"successCriteria":[{"id":"SC-001","text":"Login test passes"}]}"#,
+                        r#"{"workspaceRoot":"D:/work","title":"Auth","description":"Add login support","functionalRequirements":[{"id":"FR-001","text":"Users can log in"}],"successCriteria":[{"id":"SC-001","text":"Login test passes"}]}"#.replace("D:/work", &workspace_root),
                     ))
                     .unwrap(),
             )
@@ -40,7 +41,7 @@ async fn bound_session_orchestration_observations_are_spec_trace_evidence() {
     let live = state.create_session(
         "sess-spec-orchestration-evidence",
         None,
-        "D:/work",
+        &workspace_root,
         "Spec orchestration evidence session",
         None,
     );
@@ -99,6 +100,7 @@ async fn bound_session_orchestration_observations_are_spec_trace_evidence() {
 #[tokio::test]
 async fn bound_session_protocol_provenance_events_are_spec_trace_evidence() {
     crate::scratch_state::use_scratch_state();
+    let workspace_root = scratch_workspace();
     let state = DaemonState::new("");
     let app = crate::api::build_router(state.clone());
     let create_resp = app
@@ -109,7 +111,7 @@ async fn bound_session_protocol_provenance_events_are_spec_trace_evidence() {
                     .uri("/specs")
                     .header("content-type", "application/json")
                     .body(Body::from(
-                        r#"{"workspaceRoot":"D:/work","title":"Runtime provenance","description":"Track runtime provenance","functionalRequirements":[{"id":"FR-001","text":"Runtime events are traceable"}],"successCriteria":[{"id":"SC-001","text":"Trace shows runtime provenance"}]}"#,
+                        r#"{"workspaceRoot":"D:/work","title":"Runtime provenance","description":"Track runtime provenance","functionalRequirements":[{"id":"FR-001","text":"Runtime events are traceable"}],"successCriteria":[{"id":"SC-001","text":"Trace shows runtime provenance"}]}"#.replace("D:/work", &workspace_root),
                     ))
                     .unwrap(),
             )
@@ -122,7 +124,7 @@ async fn bound_session_protocol_provenance_events_are_spec_trace_evidence() {
     let live = state.create_session(
         "sess-spec-protocol-evidence",
         None,
-        "D:/work",
+        &workspace_root,
         "Spec protocol evidence session",
         None,
     );

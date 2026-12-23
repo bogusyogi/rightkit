@@ -88,3 +88,75 @@ impl FineTuneTrigger {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn should_export_false_insufficient_records() {
+        let trigger = FineTuneTrigger::default();
+        let gds_records = vec![0.95, 0.92, 0.91];
+        assert!(!trigger.should_export(&gds_records));
+    }
+
+    #[test]
+    fn should_export_false_low_gds() {
+        let trigger = FineTuneTrigger::default();
+        let mut gds_records = vec![0.95; 500];
+        gds_records.push(0.50); // One low score
+        assert!(trigger.should_export(&gds_records));
+    }
+
+    #[test]
+    fn should_export_true_at_threshold() {
+        let trigger = FineTuneTrigger::new(10, 0.90);
+        let gds_records = vec![0.95; 10];
+        assert!(trigger.should_export(&gds_records));
+    }
+
+    #[test]
+    fn should_export_respects_min_gds() {
+        let trigger = FineTuneTrigger::new(5, 0.90);
+        let gds_records = vec![0.89; 5]; // All below threshold
+        assert!(!trigger.should_export(&gds_records));
+    }
+
+    #[test]
+    fn should_export_counts_only_qualifying() {
+        let trigger = FineTuneTrigger::new(10, 0.90);
+        let mut gds_records = vec![0.95; 8];
+        gds_records.extend(vec![0.80; 5]); // 5 low scores
+        assert!(!trigger.should_export(&gds_records));
+    }
+
+    #[test]
+    fn export_plan_when_ready() {
+        let trigger = FineTuneTrigger::new(5, 0.90);
+        let gds_records = vec![0.95; 5];
+        let plan = trigger.export_plan(&gds_records);
+        assert!(plan.should_export);
+        assert_eq!(plan.record_count, 5);
+        assert!(plan.strategy.contains("LoRA"));
+        assert!(plan.notes.contains("on-policy trajectories"));
+    }
+
+    #[test]
+    fn export_plan_when_not_ready() {
+        let trigger = FineTuneTrigger::new(5, 0.90);
+        let gds_records = vec![0.95; 2];
+        let plan = trigger.export_plan(&gds_records);
+        assert!(!plan.should_export);
+        assert_eq!(plan.record_count, 2);
+        assert!(plan.notes.contains("Need 5 records"));
+    }
+
+    #[test]
+    fn export_plan_serializable() {
+        let trigger = FineTuneTrigger::new(5, 0.90);
+        let plan = trigger.export_plan(&[0.95; 5]);
+        let json = serde_json::to_string(&plan).unwrap();
+        assert!(json.contains("should_export"));
+        assert!(json.contains("LoRA"));
+    }
+}

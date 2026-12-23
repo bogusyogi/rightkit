@@ -332,3 +332,148 @@ fn validate_receipt_id(id: &str) -> Result<(), String> {
         Err("a browser consent id is letters, digits, '-' and '_' only".to_string())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn store() -> (tempfile::TempDir, ConsentStore) {
+        let dir = tempfile::tempdir().unwrap();
+        let store = ConsentStore::at(dir.path().join(CONSENT_DIR));
+        (dir, store)
+    }
+
+    fn grant(store: &ConsentStore, expires_at_ms: Option<u64>) -> UserConsentReceipt {
+        store
+            .grant(
+                BrowserKind::Chrome,
+                "Default",
+                vec!["github.com".into()],
+                expires_at_ms,
+            )
+            .unwrap()
+    }
+
+    fn runtime() -> tokio::runtime::Runtime {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+    }
+
+    #[test]
+    fn grant_is_per_domain_and_persists_a_parseable_receipt() {
+        let (_dir, store) = store();
+        assert!(store
+            .grant(BrowserKind::Chrome, "Default", vec![], None)
+            .is_err());
+        let receipt = store
+            .grant(
+                BrowserKind::Chrome,
+                "Default",
+                vec!["GitHub.com".into()],
+                None,
+            )
+            .unwrap();
+        assert_eq!(
+            receipt.domains.as_deref(),
+            Some(&["github.com".to_string()][..])
+        );
+        let path = store.receipt_path(&receipt.id).unwrap();
+        let parsed =
+            UserConsentReceipt::from_json(&std::fs::read_to_string(path).unwrap()).unwrap();
+        assert_eq!(parsed, receipt);
+        assert!(parsed.permits_url("https://gist.github.com/x"));
+        assert!(!parsed.permits_url("https://example.com/"));
+        let (listed, broken) = store.list().unwrap();
+        assert_eq!(listed, vec![receipt]);
+        assert!(broken.is_empty());
+    }
+
+    #[test]
+    fn a_broken_receipt_is_listed_without_hiding_the_others() {
+        let (_dir, store) = store();
+        let good = grant(&store, None);
+        std::fs::write(store.receipts_dir().join("bad.json"), "{not json").unwrap();
+        let (listed, broken) = store.list().unwrap();
+        assert_eq!(listed, vec![good]);
+        assert_eq!(broken.len(), 1);
+        assert!(broken[0].0.ends_with("bad.json"));
+    }
+
+    #[test]
+    fn launch_refuses_revoked_and_expired_receipts() {
+        let (_dir, store) = store();
+        let expired = grant(&store, Some(1));
+        assert!(store
+            .launch_for(&expired.id, ConsentedMode::Import)
+            .is_err());
+        let live = grant(&store, None);
+        assert!(store.launch_for(&live.id, ConsentedMode::Import).is_ok());
+        let rt = runtime();
+        let revoked = rt.block_on(store.revoke(&live.id)).unwrap();
+        assert!(revoked.revoked_at_ms.is_some());
+        assert!(store.launch_for(&live.id, ConsentedMode::Attach).is_err());
+        // Revoking twice is idempotent.
+        assert!(rt.block_on(store.revoke(&live.id)).is_ok());
+    }
+
+    #[test]
+    fn non_chromium_browsers_and_bad_ids_are_refused() {
+        let (_dir, store) = store();
+        assert!(store
+            .grant(
+                BrowserKind::Safari,
+                "Default",
+                vec!["github.com".into()],
+                None
+            )
+            .is_err());
+        // A readable receipt one folder up must not be reachable through the id.
+        let good = grant(&store, None);
+        std::fs::copy(
+            store.receipt_path(&good.id).unwrap(),
+            store.root().join("escape.json"),
+        )
+        .unwrap();
+        assert!(store.get("../escape").is_err());
+        assert!(store.get("missing").is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn receipts_are_owner_only() {
+        use std::os::unix::fs::PermissionsExt;
+        let (_dir, store) = store();
+        let receipt = grant(&store, None);
+        for path in [
+            store.root().to_path_buf(),
+            store.receipt_path(&receipt.id).unwrap(),
+        ] {
+            let mode = std::fs::metadata(&path).unwrap().permissions().mode();
+            assert_eq!(mode & 0o077, 0, "{} must be owner-only", path.display());
+        }
+    }
+
+    #[test]
+    fn revoke_flips_the_live_switch_and_purges_the_imported_copy() {
+        let (_dir, store) = store();
+        let receipt = grant(&store, None);
+        let launch = store
+            .launch_for(&receipt.id, ConsentedMode::Import)
+            .unwrap();
+        assert!(!launch.revocation.is_revoked());
+        // Stand in for an imported copy: RightKit marks its own imports with a marker file.
+        let copy = store
+            .profiles_dir()
+            .join(rightkit_browser::imported_profile_name(
+                &store.profiles_dir(),
+                &receipt,
+            ));
+        std::fs::create_dir_all(&copy).unwrap();
+        std::fs::write(copy.join(".rightkit-import.json"), "{}").unwrap();
+        runtime().block_on(store.revoke(&receipt.id)).unwrap();
+        assert!(launch.revocation.is_revoked());
+        assert!(!copy.exists(), "the imported copy is purged on revoke");
+    }
+}

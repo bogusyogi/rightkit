@@ -175,4 +175,26 @@ mod tests {
         let result = tool.execute(json!({}), &ctx).await;
         assert!(result.is_error);
     }
+
+/// Only the first sentence of each paragraph is kept.
+#[tokio::test]
+async fn test_brief_simple() {
+    let text = "This is a test. Trailing detail.\n\nSecond paragraph here. More detail.";
+    let result = BriefTool
+        .execute(json!({"context": text}), &plan_context())
+        .await;
+    assert!(!result.is_error);
+    assert_eq!(result.content, "This is a test.\nSecond paragraph here.");
+}
+
+/// A header line is kept whole, not cut at its first sentence.
+#[tokio::test]
+async fn test_brief_with_headers() {
+    let text = "# Header. Second half\nSome text.";
+    let result = BriefTool
+        .execute(json!({"context": text}), &plan_context())
+        .await;
+    assert!(!result.is_error);
+    assert!(result.content.contains("# Header. Second half"), "{}", result.content);
+}
 }

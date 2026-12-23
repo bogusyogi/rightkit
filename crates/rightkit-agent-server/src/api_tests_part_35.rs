@@ -100,7 +100,9 @@ async fn live_transcript_route_mirrors_conduit_completion_and_tool_results() {
                 reasoning_content: Some("safe literal reasoning".to_string()),
                 tool_calls: vec![],
                 pinned: false,
+                origin: None,
             },
+            phase: rightkit_agent_engine_protocol::AssistantMessagePhase::legacy_default(),
         });
     live.conduit.publish(ProtocolEvent::ToolResultAdded {
         session_id: "s1".to_string(),
@@ -443,7 +445,9 @@ async fn events_history_returns_json_for_remote_clients() {
                 reasoning_content: None,
                 tool_calls: vec![],
                 pinned: false,
+                origin: None,
             },
+            phase: rightkit_agent_engine_protocol::AssistantMessagePhase::legacy_default(),
         });
     drop(live);
 
@@ -527,7 +531,9 @@ fn lagged_projection_rebuilds_transcript_from_durable_log() {
                     reasoning_content: None,
                     tool_calls: vec![],
                     pinned: false,
+                    origin: None,
                 },
+                phase: rightkit_agent_engine_protocol::AssistantMessagePhase::legacy_default(),
             });
     }
     runtime
@@ -594,7 +600,9 @@ fn lagged_projection_rebuilds_transcript_from_durable_log() {
                     reasoning_content: None,
                     tool_calls: vec![],
                     pinned: false,
+                    origin: None,
                 },
+                phase: rightkit_agent_engine_protocol::AssistantMessagePhase::legacy_default(),
             });
         // This delta broadcasts before the queued durable tail commits. Its
         // anchor must not advance the durable replay cursor past that fact.

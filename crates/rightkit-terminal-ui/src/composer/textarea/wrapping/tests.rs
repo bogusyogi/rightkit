@@ -79,3 +79,249 @@ fn nonbreaking_spaces_never_hang() {
         assert_eq!(wrapped_rows(&text, /*width*/ 4), ["abcd", last.as_str()]);
     }
 }
+
+use super::super::TextAreaState;
+use crate::composer::width::display_width;
+use ratatui::buffer::Buffer;
+use ratatui::widgets::StatefulWidgetRef;
+
+#[test]
+fn ascii_wrapped_rows_fit_and_preserve_cursor_positions() {
+    for len in 0_u32..=7 {
+        for mut encoded in 0..4_usize.pow(len) {
+            let mut text = String::with_capacity(len as usize);
+            for _ in 0..len {
+                text.push([' ', 'a', 'b', '-'][encoded % 4]);
+                encoded /= 4;
+            }
+
+            for width in 1_u16..=5 {
+                let mut t = TextArea::new();
+                t.insert_str(&text);
+                let ranges = t.wrapped_lines(width).to_vec();
+                let mut end = 0;
+                for range in &ranges {
+                    assert_eq!(range.start, end, "text={text:?}, width={width}");
+                    end = range.end - 1;
+                    let row = &text[range.start..end];
+                    assert!(
+                        display_width(row.trim_end_matches(' ')) <= usize::from(width),
+                        "text={text:?}, width={width}, row={row:?}"
+                    );
+                }
+                assert_eq!(end, text.len(), "text={text:?}, width={width}");
+
+                let area = Rect::new(0, 0, width, text.len() as u16 + 1);
+                let mut previous: Option<(u16, u16)> = None;
+                for cursor in 0..=text.len() {
+                    t.set_cursor(cursor);
+                    let position = t.cursor_pos(area).unwrap();
+                    if let Some(previous) = previous {
+                        assert!(
+                            position.1 > previous.1
+                                || (position.1 == previous.1 && position.0 > previous.0)
+                                || (position == previous && text.as_bytes()[cursor - 1] == b' '),
+                            "text={text:?}, width={width}, ranges={ranges:?}, cursor={cursor}, previous={previous:?}, position={position:?}"
+                        );
+                    }
+                    previous = Some(position);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn breakable_unicode_spaces_hang_before_following_words() {
+    for (text, expected_rows) in [
+        ("abad abcde", ["abad ", "abcd", "e"]),
+        ("abad\u{2003}abcde", ["abad\u{2003}", "abcd", "e"]),
+        (
+            "abad\u{2003}\u{2003}abcde",
+            ["abad\u{2003}\u{2003}", "abcd", "e"],
+        ),
+        ("abad\u{3000}abcde", ["abad\u{3000}", "abcd", "e"]),
+        (
+            "abad\u{3000} \u{2003}abcde",
+            ["abad\u{3000} \u{2003}", "abcd", "e"],
+        ),
+    ] {
+        assert_eq!(
+            wrapped_rows(text, 4),
+            expected_rows,
+            "text={text:?}"
+        );
+    }
+}
+
+#[test]
+fn explicit_indentation_and_trailing_spaces_do_not_hang() {
+    for (text, expected_rows) in [
+        ("abad\n a", vec!["abad", "", " a"]),
+        ("abad \n a", vec!["abad", " ", " a"]),
+        ("    a", vec!["    ", "a"]),
+        ("abad  ", vec!["abad", "  "]),
+        ("abad\u{2003}", vec!["abad", "\u{2003}"]),
+        ("abad\u{3000}\n a", vec!["abad", "\u{3000}", " a"]),
+    ] {
+        assert_eq!(
+            wrapped_rows(text, 4),
+            expected_rows,
+            "text={text:?}"
+        );
+    }
+}
+
+#[test]
+fn hanging_spaces_preserve_source_editing_and_visual_navigation() {
+    let text = "abad  next";
+    let area = Rect::new(0, 0, 4, 3);
+    let mut t = TextArea::new();
+    t.insert_str(text);
+    assert_eq!(t.desired_height(area.width), 3);
+    assert_eq!(t.text(), text);
+
+    for cursor in 4..=6 {
+        t.set_cursor(cursor);
+        assert_eq!(t.cursor_pos(area), Some((0, 1)));
+    }
+    t.move_cursor_left();
+    assert_eq!(t.cursor(), 5);
+    t.move_cursor_up();
+    assert_eq!(t.cursor(), 0);
+    t.move_cursor_down();
+    assert_eq!(t.cursor(), 6);
+    t.delete_backward(1);
+    assert_eq!(t.text(), "abad next");
+    assert_eq!(t.cursor_pos(area), Some((0, 1)));
+    t.delete_backward(1);
+    assert_eq!(t.text(), "abadnext");
+    assert_eq!(t.cursor_pos(area), Some((0, 1)));
+}
+
+#[test]
+fn vertical_navigation_clamps_saved_column_after_resize() {
+    let text = "abcdefghij\nabcd  xyz";
+    let mut t = TextArea::new();
+    t.insert_str(text);
+    let record = |t: &TextArea, label: &str, width: u16, expected| {
+        let area = Rect::new(0, 0, width, t.desired_height(width));
+        let cursor = (t.cursor(), t.cursor_pos(area));
+        assert_eq!(cursor, expected, "{label}");
+    };
+
+    let _ = t.desired_height(10);
+    t.move_cursor_up();
+    record(&t, "up at width 10", 10, (10, Some((0, 1))));
+    record(
+        &t,
+        "resize to width 4",
+        4,
+        (10, Some((2, 2))),
+    );
+    t.move_cursor_down();
+    record(&t, "down to abcd", 4, (14, Some((3, 3))));
+    t.move_cursor_down();
+    record(&t, "down to xyz", 4, (20, Some((3, 4))));
+    t.move_cursor_up();
+    record(&t, "up to abcd", 4, (14, Some((3, 3))));
+    t.move_cursor_up();
+    record(&t, "up to ij", 4, (10, Some((2, 2))));
+    let _ = t.desired_height(10);
+    t.move_cursor_down();
+    record(
+        &t,
+        "restore width 10",
+        10,
+        (20, Some((9, 2))),
+    );
+
+    assert_eq!(t.text(), text);
+}
+
+#[test]
+fn hanging_tabs_keep_cursor_scrolling_and_navigation_aligned() {
+    let text = "abc\t a";
+    let area = Rect::new(0, 0, 4, 2);
+    let mut t = TextArea::new();
+    t.insert_str(text);
+    let cursors = (0..=text.len())
+        .map(|pos| {
+            t.set_cursor(pos);
+            t.cursor_pos(area)
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        cursors,
+        [(0, 0), (1, 0), (2, 0), (3, 0), (0, 1), (0, 1), (1, 1)].map(Some)
+    );
+
+    t.set_cursor(4);
+    let mut state = TextAreaState::default();
+    let viewport = Rect::new(0, 0, area.width, 1);
+    StatefulWidgetRef::render_ref(&(&t), viewport, &mut Buffer::empty(viewport), &mut state);
+    let scrolled_cursor = t.cursor_pos_with_state(viewport, state);
+    assert_eq!((state.scroll, scrolled_cursor), (1, Some((0, 0))));
+
+    t.move_cursor_up();
+    assert_eq!((t.cursor(), t.cursor_pos(area)), (0, Some((0, 0))));
+    t.move_cursor_down();
+    assert_eq!((t.cursor(), t.cursor_pos(area)), (5, Some((0, 1))));
+    assert_eq!(t.text(), text);
+}
+
+#[test]
+fn mandatory_breaks_keep_distinct_cursor_positions() {
+    let area = Rect::new(0, 0, 4, 3);
+    for separator in ["\u{b}", "\u{c}", "\u{85}", "\u{2028}", "\u{2029}", "\r"] {
+        let text = format!("abad{separator}next");
+        let rows = wrapped_rows(&text, area.width);
+        assert_eq!(rows, ["abad", &format!("{separator}nex"), "t"]);
+
+        let mut t = TextArea::new();
+        t.insert_str(&text);
+        t.set_cursor(4);
+        let before = t.cursor_pos(area);
+        t.move_cursor_right();
+        let after = (t.cursor(), t.cursor_pos(area));
+        assert_eq!(
+            (before, after),
+            (Some((0, 1)), (4 + separator.len(), Some((1, 1))))
+        );
+        t.move_cursor_left();
+        assert_eq!((t.cursor(), t.cursor_pos(area)), (4, before));
+        assert_eq!(t.text(), text);
+    }
+}
+
+#[test]
+fn typing_after_eol_spaces_reflows_without_changing_text() {
+    let area = Rect::new(0, 0, 4, 2);
+    let mut t = TextArea::new();
+    for (input, expected_cursor) in [("abad", (0, 1)), ("   ", (3, 1)), ("x", (1, 1)), ("", (3, 1))] {
+        if input.is_empty() {
+            t.delete_backward(1);
+        } else {
+            t.insert_str(input);
+        }
+        assert_eq!(t.cursor_pos(area), Some(expected_cursor), "after {input:?}");
+    }
+    assert_eq!(t.text(), "abad   ");
+}
+
+#[test]
+fn wraps_maximum_length_unbroken_word_in_one_pass() {
+    let text = "x".repeat(LONG_INPUT_CHARS);
+    let width = 80;
+    let ranges = wrapped_lines(&text, width);
+
+    assert_eq!(
+        ranges.len(),
+        LONG_INPUT_CHARS.div_ceil(usize::from(width))
+    );
+    assert_eq!(ranges.first(), Some(&(0..usize::from(width) + 1)));
+    assert_eq!(
+        ranges.last().map(|range| range.end),
+        Some(LONG_INPUT_CHARS + 1)
+    );
+}

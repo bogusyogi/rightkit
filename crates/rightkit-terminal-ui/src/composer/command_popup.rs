@@ -875,4 +875,26 @@ mod tests {
             Some("help")
         );
     }
+
+    #[test]
+    fn rows_show_name_and_description_and_selection_marker() {
+        let p = popup("he");
+        let area = Rect::new(0, 0, 60, 4);
+        let mut buf = Buffer::empty(area);
+        p.render_ref(area, &mut buf);
+        let row = |y: u16| {
+            (0..area.width)
+                .map(|x| buf[(x, y)].symbol().to_string())
+                .collect::<String>()
+        };
+        let y = (0..area.height)
+            .find(|&y| row(y).contains("/help"))
+            .expect("help row");
+        assert!(
+            row(y).contains("Show available commands"),
+            "{:?}",
+            row(y)
+        );
+        assert!(buf[(1, y)].modifier.contains(Modifier::REVERSED));
+    }
 }

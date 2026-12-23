@@ -135,3 +135,94 @@ pub fn agent_observations_for_session(session_id: &str) -> Vec<AgentObservationV
 pub fn reset_agent_observability() {
     with_sink(|sink| sink.observations.clear());
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bounded_sink_evicts_oldest_beyond_max_rows() {
+        let _registry = crate::telemetry_test_lock();
+        reset_agent_observability();
+        for i in 0..(MAX_ROWS + 5) {
+            record_agent_observation(AgentObservationV1::ended(
+                format!("a{i}"),
+                "s1",
+                0,
+                1,
+                AgentOutcome::Completed,
+            ));
+        }
+        let all = agent_observations();
+        assert_eq!(all.len(), MAX_ROWS);
+        assert_eq!(all[0].agent_id, "a5");
+        reset_agent_observability();
+    }
+
+    #[test]
+    fn duration_ms_is_none_when_ended_precedes_spawned() {
+        let inconsistent = AgentObservationV1::ended("a1", "s1", 100, 50, AgentOutcome::Completed);
+        assert_eq!(inconsistent.duration_ms(), None);
+
+        let normal = AgentObservationV1::ended("a1", "s1", 100, 150, AgentOutcome::Completed);
+        assert_eq!(normal.duration_ms(), Some(50));
+    }
+
+    #[test]
+    fn failed_carries_a_reason_completed_and_cancelled_do_not() {
+        let failed = AgentObservationV1::failed("a1", "s1", 0, 5, "panicked");
+        assert_eq!(failed.outcome, AgentOutcome::Failed);
+        assert_eq!(failed.failure_reason.as_deref(), Some("panicked"));
+
+        let cancelled = AgentObservationV1::ended("a1", "s1", 0, 5, AgentOutcome::Cancelled);
+        assert_eq!(cancelled.failure_reason, None);
+    }
+
+    #[test]
+    fn filters_by_session() {
+        let _registry = crate::telemetry_test_lock();
+        reset_agent_observability();
+        record_agent_observation(AgentObservationV1::ended(
+            "a1",
+            "s1",
+            0,
+            10,
+            AgentOutcome::Completed,
+        ));
+        record_agent_observation(AgentObservationV1::ended(
+            "a2",
+            "s2",
+            0,
+            10,
+            AgentOutcome::Completed,
+        ));
+
+        let s1_only = agent_observations_for_session("s1");
+        assert_eq!(s1_only.len(), 1);
+        assert_eq!(s1_only[0].agent_id, "a1");
+        assert!(agent_observations_for_session("unknown-session").is_empty());
+
+        reset_agent_observability();
+    }
+
+    #[test]
+    fn record_and_read_round_trips() {
+        let _registry = crate::telemetry_test_lock();
+        reset_agent_observability();
+        assert!(agent_observations().is_empty());
+
+        record_agent_observation(AgentObservationV1::ended(
+            "a1",
+            "s1",
+            0,
+            10,
+            AgentOutcome::Completed,
+        ));
+        let all = agent_observations();
+        assert_eq!(all.len(), 1);
+        assert_eq!(all[0].agent_id, "a1");
+
+        reset_agent_observability();
+        assert!(agent_observations().is_empty());
+    }
+}

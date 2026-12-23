@@ -325,4 +325,18 @@ diff --git a/a.rs b/a.rs\nindex 1..2 100644\n--- a/a.rs\n+++ b/a.rs\n@@ -1,2 +1,
             "a.rs @@ -1,2 +1,2 @@ fn line 2: why remove?\n"
         );
     }
+
+    #[test]
+    fn lines_mark_cursor_and_decision() {
+        let mut r = DiffReview::from_diff(DIFF);
+        r.accept();
+        let t: Vec<String> = r
+            .lines()
+            .iter()
+            .map(|l| l.spans.iter().map(|s| s.content.as_ref()).collect())
+            .collect();
+        assert_eq!(t[0], "a.rs");
+        assert_eq!(t[1], "> @@ -1,2 +1,2 @@ fn [accepted]");
+        assert_eq!(t[3], "  -old");
+    }
 }

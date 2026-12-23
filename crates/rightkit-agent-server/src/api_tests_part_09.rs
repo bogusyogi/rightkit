@@ -108,8 +108,8 @@ async fn mcp_save_and_remove_persist_workspace_server() {
 
 #[tokio::test]
 async fn mcp_probe_http_server_reports_tool_count() {
+    crate::scratch_state::use_scratch_state();
     async fn mcp_handler(Json(body): Json<serde_json::Value>) -> Json<serde_json::Value> {
-        crate::scratch_state::use_scratch_state();
         let method = body["method"].as_str().unwrap_or("");
         if method == "initialize" {
             return Json(serde_json::json!({
@@ -213,8 +213,8 @@ async fn mcp_probe_unknown_server_returns_not_found() {
 
 #[tokio::test]
 async fn mcp_slash_commands_list_tools_resources_and_read_resource() {
+    crate::scratch_state::use_scratch_state();
     async fn mcp_handler(Json(body): Json<serde_json::Value>) -> Json<serde_json::Value> {
-        crate::scratch_state::use_scratch_state();
         let result = match body["method"].as_str().unwrap_or_default() {
             "tools/list" => serde_json::json!({
                 "tools": [

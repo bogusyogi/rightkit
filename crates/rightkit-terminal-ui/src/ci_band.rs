@@ -147,4 +147,18 @@ mod tests {
         };
         assert!(flat(&band.line().unwrap()).starts_with("dev  no PR  checks passing"));
     }
+
+    #[test]
+    fn band_line_shows_pr_and_checks() {
+        let band = CiBand {
+            branch: "main".into(),
+            pr_number: Some(7),
+            pr_title: Some("Fix".into()),
+            checks: parse_check_runs(BODY),
+        };
+        assert_eq!(
+            flat(&band.line().unwrap()),
+            "main  PR #7 Fix  checks running (2 ok, 0 failed, 1 pending)"
+        );
+    }
 }

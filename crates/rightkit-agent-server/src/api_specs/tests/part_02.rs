@@ -180,6 +180,7 @@ async fn constitution_decision_blocks_implement_until_evidence_backed_override()
 #[tokio::test]
 async fn analyzer_route_flags_requirement_without_task() {
     crate::scratch_state::use_scratch_state();
+    let workspace_root = scratch_workspace();
     let state = DaemonState::new("");
     let app = crate::api::build_router(state);
     let create_resp = app
@@ -190,7 +191,7 @@ async fn analyzer_route_flags_requirement_without_task() {
                     .uri("/specs")
                     .header("content-type", "application/json")
                     .body(Body::from(
-                        r#"{"workspaceRoot":"D:/work","title":"Auth","description":"Add login support","functionalRequirements":[{"id":"FR-001","text":"Users can log in"}],"successCriteria":[{"id":"SC-001","text":"Login test passes"}]}"#,
+                        r#"{"workspaceRoot":"D:/work","title":"Auth","description":"Add login support","functionalRequirements":[{"id":"FR-001","text":"Users can log in"}],"successCriteria":[{"id":"SC-001","text":"Login test passes"}]}"#.replace("D:/work", &workspace_root),
                     ))
                     .unwrap(),
             )
@@ -224,6 +225,7 @@ async fn analyzer_route_flags_requirement_without_task() {
 #[tokio::test]
 async fn specs_route_persists_specs_tasks_and_analysis() {
     crate::scratch_state::use_scratch_state();
+    let workspace_root = scratch_workspace();
     let root = std::env::temp_dir().join(format!(
         "agent-server-spec-store-{}-{}",
         std::process::id(),
@@ -240,7 +242,7 @@ async fn specs_route_persists_specs_tasks_and_analysis() {
                     .uri("/specs")
                     .header("content-type", "application/json")
                     .body(Body::from(
-                        r#"{"workspaceRoot":"D:/work","title":"Auth","description":"Add login support","functionalRequirements":[{"id":"FR-001","text":"Users can log in"}],"successCriteria":[{"id":"SC-001","text":"Login test passes"}]}"#,
+                        r#"{"workspaceRoot":"D:/work","title":"Auth","description":"Add login support","functionalRequirements":[{"id":"FR-001","text":"Users can log in"}],"successCriteria":[{"id":"SC-001","text":"Login test passes"}]}"#.replace("D:/work", &workspace_root),
                     ))
                     .unwrap(),
             )
@@ -321,6 +323,7 @@ async fn specs_route_persists_specs_tasks_and_analysis() {
 #[tokio::test]
 async fn patch_spec_rejects_done_when_analysis_blocks_completion() {
     crate::scratch_state::use_scratch_state();
+    let workspace_root = scratch_workspace();
     let app = crate::api::build_router(DaemonState::new(""));
     let create_resp = app
             .clone()
@@ -330,7 +333,7 @@ async fn patch_spec_rejects_done_when_analysis_blocks_completion() {
                     .uri("/specs")
                     .header("content-type", "application/json")
                     .body(Body::from(
-                        r#"{"workspaceRoot":"D:/work","title":"Auth","description":"Add login support","functionalRequirements":[{"id":"FR-001","text":"Users can log in"}],"successCriteria":[{"id":"SC-001","text":"Login test passes"}]}"#,
+                        r#"{"workspaceRoot":"D:/work","title":"Auth","description":"Add login support","functionalRequirements":[{"id":"FR-001","text":"Users can log in"}],"successCriteria":[{"id":"SC-001","text":"Login test passes"}]}"#.replace("D:/work", &workspace_root),
                     ))
                     .unwrap(),
             )

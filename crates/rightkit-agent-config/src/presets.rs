@@ -194,3 +194,64 @@ pub fn model_profile_for(workspace_root: &Path, model_id: &str) -> ModelProfile 
         model_id,
     )
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_dir::TestDir;
+
+    const SAMPLE: &str = r#"
+[preset.review]
+model = "anthropic/claude-x"
+effort = "high"
+permission_mode = "bypass"
+tools = ["read_file"]
+system_prompt = "Review only."
+"#;
+
+    #[test]
+    fn parses_and_resolves() {
+        let dir = TestDir::new();
+        let f = dir.path().join("p.toml");
+        std::fs::write(&f, SAMPLE).unwrap();
+        let all = load_presets_from(Some(&f), None, false).unwrap();
+        let p = resolve_preset(&all, "review").unwrap();
+        assert_eq!(p.model.as_deref(), Some("anthropic/claude-x"));
+        assert_eq!(p.permission_mode.as_deref(), Some("bypass"));
+        assert_eq!(p.tools, vec!["read_file"]);
+        assert!(resolve_preset(&all, "nope")
+            .unwrap_err()
+            .contains("known: review"));
+    }
+
+    #[test]
+    fn project_overrides_user_and_unknown_keys_error() {
+        let dir = TestDir::new();
+        let u = dir.path().join("u.toml");
+        let p = dir.path().join("p.toml");
+        std::fs::write(&u, "[preset.a]\nmodel = \"u\"\n").unwrap();
+        std::fs::write(&p, "[preset.a]\nmodel = \"p\"\n").unwrap();
+        let all = load_presets_from(Some(&u), Some(&p), true).unwrap();
+        assert_eq!(all["a"].model.as_deref(), Some("p"));
+        std::fs::write(&p, "[preset.a]\nbogus = 1\n").unwrap();
+        assert!(load_presets_from(None, Some(&p), true).is_err());
+    }
+
+    #[test]
+    fn trusted_project_preset_cannot_select_bypass() {
+        let dir = TestDir::new();
+        let f = dir.path().join("p.toml");
+        std::fs::write(&f, SAMPLE).unwrap();
+        let all = load_presets_from(None, Some(&f), true).unwrap();
+        assert_eq!(all["review"].permission_mode, None);
+        assert_eq!(all["review"].effort.as_deref(), Some("high"));
+    }
+
+    #[test]
+    fn untrusted_project_presets_are_ignored() {
+        let dir = TestDir::new();
+        let f = dir.path().join("p.toml");
+        std::fs::write(&f, SAMPLE).unwrap();
+        assert!(load_presets_from(None, Some(&f), false).unwrap().is_empty());
+    }
+}

@@ -884,3 +884,150 @@ mod permission_rule_fail_closed_tests {
         assert!(permission_rule_store_load_error(&path).is_none());
     }
 }
+
+#[cfg(test)]
+mod store_file_tests {
+    use super::*;
+
+    fn record(trust: &str) -> WorkspaceTrustRecord {
+        WorkspaceTrustRecord {
+            trust: trust.to_string(),
+            approved_by: Some("test".to_string()),
+            updated_at: "2026-01-01T00:00:00Z".to_string(),
+        }
+    }
+
+    fn denial(id: &str) -> PermissionDenialRow {
+        PermissionDenialRow {
+            id: id.to_string(),
+            created_at: "2026-01-01T00:00:00Z".to_string(),
+            session_id: "s1".to_string(),
+            tool_call_id: "t1".to_string(),
+            correlation: String::new(),
+            reason: "denied by user".to_string(),
+        }
+    }
+
+    fn squad() -> HashMap<String, rightkit_agent_coding_tools::TeamDefinition> {
+        HashMap::from([(
+            "squad".to_string(),
+            rightkit_agent_coding_tools::TeamDefinition {
+                name: "squad".into(),
+                description: None,
+                members: vec!["coder".into()],
+                max_workers: Some(2),
+                budget_usd: None,
+            },
+        )])
+    }
+
+    fn set_aside_copies(dir: &std::path::Path, store: &str) -> Vec<std::path::PathBuf> {
+        let prefix = format!("{store}.damaged");
+        std::fs::read_dir(dir)
+            .unwrap()
+            .filter_map(|entry| entry.ok())
+            .filter(|entry| entry.file_name().to_string_lossy().starts_with(&prefix))
+            .map(|entry| entry.path())
+            .collect()
+    }
+
+    #[test]
+    fn a_corrupt_message_history_is_set_aside_and_a_good_one_loads() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("messages.json");
+        std::fs::write(&path, "[{\"id\": ").unwrap();
+        assert!(load_message_history_store(&path).is_empty());
+        assert!(!path.exists(), "the damaged history was moved aside");
+        assert_eq!(set_aside_copies(dir.path(), "messages.json").len(), 1);
+        let row = MessageHistoryRow {
+            id: "m1".into(),
+            created_at: "t".into(),
+            from_session_id: "s1".into(),
+            target_session_id: None,
+            channel: "schedule".into(),
+            message: "hi".into(),
+            delivery_status: "delivered".into(),
+            delivered_session_ids: vec![],
+            error: None,
+        };
+        write_message_history_store(&path, &[row]).unwrap();
+        assert_eq!(load_message_history_store(&path).len(), 1);
+    }
+
+    #[test]
+    fn a_corrupt_team_store_is_set_aside_and_never_overwritten_from_empty() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("teams.json");
+        std::fs::write(&path, "{ not json").unwrap();
+        assert!(load_team_store(&path).is_empty());
+        assert!(!path.exists(), "the damaged file was moved aside");
+        let aside = set_aside_copies(dir.path(), "teams.json");
+        assert_eq!(aside.len(), 1, "{aside:?}");
+        assert_eq!(std::fs::read_to_string(&aside[0]).unwrap(), "{ not json");
+    }
+
+    #[test]
+    fn a_missing_or_valid_team_store_loads_without_set_aside() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("teams.json");
+        assert!(load_team_store(&path).is_empty());
+        write_team_store(&path, &squad()).unwrap();
+        assert_eq!(load_team_store(&path).len(), 1);
+        assert!(set_aside_copies(dir.path(), "teams.json").is_empty());
+    }
+
+    #[test]
+    fn concurrent_trust_writers_keep_every_decision() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("workspace-trust.json");
+        upsert_workspace_trust_record(&path, "/first".into(), record("trusted")).unwrap();
+        std::thread::scope(|scope| {
+            for index in 0..8 {
+                let path = path.clone();
+                scope.spawn(move || {
+                    upsert_workspace_trust_record(
+                        &path,
+                        format!("/writer-{index}"),
+                        record("trusted"),
+                    )
+                    .expect("locked update");
+                });
+            }
+        });
+        let store = load_workspace_trust_store(&path);
+        assert!(store.projects.contains_key("/first"));
+        for index in 0..8 {
+            assert!(
+                store.projects.contains_key(&format!("/writer-{index}")),
+                "{index}"
+            );
+        }
+        assert_eq!(store.projects.len(), 9);
+    }
+
+    #[test]
+    fn corrupt_trust_file_is_refused_not_replaced() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("workspace-trust.json");
+        std::fs::write(&path, "{ not json").unwrap();
+        assert!(load_workspace_trust_store(&path).projects.is_empty());
+        let error = upsert_workspace_trust_record(&path, "/w".into(), record("trusted"))
+            .expect_err("a corrupt store must not be updated");
+        assert!(error.contains("corrupt"), "{error}");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "{ not json");
+    }
+
+    #[test]
+    fn corrupt_denial_file_is_refused_not_replaced() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("permission-denials.json");
+        let held = std::sync::Mutex::new(Vec::new());
+        append_permission_denial_row(&path, &held, denial("d1")).expect("a missing file is empty");
+        assert_eq!(load_permission_denial_store(&path).len(), 1);
+        std::fs::write(&path, "[{ broken").unwrap();
+        let error = append_permission_denial_row(&path, &held, denial("d2"))
+            .expect_err("a corrupt store must not be replaced");
+        assert!(error.contains("refusing to overwrite"), "{error}");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "[{ broken");
+    }
+}

@@ -896,4 +896,29 @@ mod tests {
         ]);
         assert_eq!(clipboard_strategy(&e), ClipboardStrategy::Osc52Tmux);
     }
+
+    #[test]
+    fn ansi16_separates_hue_and_brightness() {
+        assert_eq!(rgb_to_ansi16(0, 0, 0), 0);
+        assert_eq!(rgb_to_ansi16(255, 0, 0), 9);
+        assert_eq!(rgb_to_ansi16(128, 0, 0), 1);
+    }
+
+    #[test]
+    fn cube_endpoints_map_to_their_exact_codes() {
+        assert_eq!(rgb_to_xterm256(0, 0, 0), 16);
+        assert_eq!(rgb_to_xterm256(255, 255, 255), 231);
+        assert_eq!(rgb_to_xterm256(255, 0, 0), 196);
+    }
+
+    #[test]
+    fn near_greys_prefer_the_grey_ramp_over_the_cube_diagonal() {
+        // The cube's nearest diagonal entry to 0x77 is 0x87 (level 135), a
+        // 16-step error; the grey ramp has an entry within 2.
+        let code = rgb_to_xterm256(0x77, 0x77, 0x77);
+        assert!(
+            (232..=255).contains(&code),
+            "expected a grey-ramp code, got {code}"
+        );
+    }
 }

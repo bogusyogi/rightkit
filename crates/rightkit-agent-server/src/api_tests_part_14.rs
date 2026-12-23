@@ -299,6 +299,7 @@ async fn slash_caps_reports_real_tool_capabilities() {
 }
 
 #[tokio::test]
+#[ignore = "reads the OS credential store and may probe the provider over the network"]
 async fn slash_doctor_reports_runtime_diagnostics() {
     crate::scratch_state::use_scratch_state();
     let app = build_router(DaemonState::new(""));

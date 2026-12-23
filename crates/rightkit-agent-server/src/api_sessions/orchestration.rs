@@ -338,3 +338,42 @@ pub(crate) async fn get_session_agents_route(
     }
     get_session_agents(State(state), Path(id)).await
 }
+
+#[cfg(test)]
+mod failure_class_tests {
+    use super::conductor_failure_class as class;
+
+    #[test]
+    fn a_wall_clock_stop_names_the_wall_clock_not_the_provider_key() {
+        let (kind, hint) = class("conductor run exceeded wall-clock limit of 60 minutes");
+        assert_eq!(kind, "timeout");
+        assert!(hint.contains("wall-clock"));
+        assert!(!hint.contains("provider"));
+    }
+
+    #[test]
+    fn each_cause_class_gets_its_own_hint() {
+        assert_eq!(
+            class("projected cost $1.2 exceeds per-goal ceiling $0.5").0,
+            "budget"
+        );
+        assert_eq!(
+            class("planner JSON parse error: expected value").0,
+            "planner"
+        );
+        assert_eq!(class("invalid plan: cycle").0, "planner");
+        assert_eq!(class("no provider configured (set an API key)").0, "provider");
+        assert_eq!(class("HTTP error 401: missing key").0, "provider");
+        assert_eq!(class("session not found: s1").0, "orchestration");
+        let hints: std::collections::HashSet<_> = [
+            class("wall-clock limit").1,
+            class("ceiling").1,
+            class("planner x").1,
+            class("provider x").1,
+            class("other").1,
+        ]
+        .into_iter()
+        .collect();
+        assert_eq!(hints.len(), 5);
+    }
+}

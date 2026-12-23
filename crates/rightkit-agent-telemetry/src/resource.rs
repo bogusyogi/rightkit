@@ -373,3 +373,110 @@ pub fn reset_resource_telemetry() {
         sink.event_loop_delay_samples.clear();
     });
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn latency_window_is_bounded_and_evicts_oldest() {
+        let _guard = crate::telemetry_test_lock();
+        reset_resource_telemetry();
+        for _ in 0..10 {
+            record_turn_latency(TurnLatencyEvent { latency_ms: 900 });
+        }
+        for _ in 0..MAX_LATENCY_SAMPLES {
+            record_turn_latency(TurnLatencyEvent { latency_ms: 7 });
+        }
+        let summary = turn_latency_percentiles().expect("samples recorded");
+        assert_eq!(summary.samples, MAX_LATENCY_SAMPLES);
+        assert_eq!(summary.p50_ms, 7);
+        assert!(latency_raw_samples().iter().all(|ms| *ms == 7));
+        reset_resource_telemetry();
+    }
+
+    #[test]
+    fn percentiles_use_nearest_rank_over_the_window() {
+        let _guard = crate::telemetry_test_lock();
+        reset_resource_telemetry();
+        for ms in 1..=100 {
+            record_turn_latency(TurnLatencyEvent { latency_ms: ms });
+        }
+        let summary = turn_latency_percentiles().expect("samples recorded");
+        assert_eq!(summary.samples, 100);
+        assert_eq!(summary.p50_ms, 50);
+        assert_eq!(summary.p95_ms, 95);
+        reset_resource_telemetry();
+    }
+
+    #[test]
+    fn round_trips_accumulate_per_task() {
+        let _guard = crate::telemetry_test_lock();
+        reset_resource_telemetry();
+        record_round_trip(RoundTripEvent { task: "t1".into() });
+        record_round_trip(RoundTripEvent { task: "t1".into() });
+        record_round_trip(RoundTripEvent { task: "t2".into() });
+        let rows = round_trip_aggregates();
+        assert_eq!(rows, vec![("t1".to_string(), 2), ("t2".to_string(), 1)]);
+        reset_resource_telemetry();
+    }
+
+    #[test]
+    fn sink_caps_distinct_task_rows() {
+        let _guard = crate::telemetry_test_lock();
+        reset_resource_telemetry();
+        for index in 0..(MAX_DISTINCT_ROWS + 3) {
+            record_round_trip(RoundTripEvent {
+                task: format!("task-{index}"),
+            });
+        }
+        assert_eq!(round_trip_aggregates().len(), MAX_DISTINCT_ROWS);
+        assert_eq!(resource_dropped_rows(), 3);
+        reset_resource_telemetry();
+    }
+
+    #[test]
+    fn snapshot_is_consistent_and_reset_clears_it() {
+        let _guard = crate::telemetry_test_lock();
+        reset_resource_telemetry();
+        for ms in 1..=5 {
+            record_turn_latency(TurnLatencyEvent { latency_ms: ms });
+        }
+        record_round_trip(RoundTripEvent {
+            task: "snap-a".into(),
+        });
+        record_wakeup();
+        let snap = snapshot_resource_telemetry();
+        assert_eq!(snap.latency_samples.len(), 5);
+        assert_eq!(snap.round_trips, vec![("snap-a".to_string(), 1)]);
+        assert_eq!(snap.dropped_rows, 0);
+        assert_eq!(snap.wakeups_total, 1);
+        assert_eq!(latency_raw_samples(), snap.latency_samples);
+        reset_resource_telemetry();
+        let cleared = snapshot_resource_telemetry();
+        assert!(cleared.latency_samples.is_empty());
+        assert!(cleared.round_trips.is_empty());
+        assert_eq!(cleared.dropped_rows, 0);
+        assert_eq!(cleared.wakeups_total, 0);
+        assert_eq!(cleared.wakeups_per_second, None);
+        reset_resource_telemetry();
+    }
+
+    #[test]
+    fn wakeup_rate_spans_the_observation_window() {
+        let _guard = crate::telemetry_test_lock();
+        reset_resource_telemetry();
+        assert_eq!(wakeup_summary(), WakeupSummary::default());
+        record_wakeup();
+        std::thread::sleep(std::time::Duration::from_millis(15));
+        record_wakeup();
+        record_wakeup();
+        let summary = wakeup_summary();
+        assert_eq!(summary.total, 3);
+        let rate = summary
+            .per_second
+            .expect("window bracketed by observations");
+        assert!(rate > 0.0, "rate must be positive over a real window");
+        reset_resource_telemetry();
+    }
+}

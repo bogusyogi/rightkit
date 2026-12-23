@@ -220,4 +220,73 @@ mod tests {
         );
         assert_eq!(popup.calculate_required_height(), MAX_POPUP_ROWS as u16 + 2);
     }
+
+    #[test]
+    fn long_paths_keep_distinguishing_filenames_and_original_selection() {
+        for components in [
+            vec!["src", "shared", "long_directory"],
+            vec!["long_directory_name_that_fills_row"],
+            vec!["長いディレクトリ名", "e\u{301}tudes"],
+        ] {
+            let parent: PathBuf = components.iter().collect();
+            let paths: Vec<PathBuf> = ["parser_alpha.rs", "parser_beta.rs"]
+                .into_iter()
+                .map(|name| parent.join(name))
+                .collect();
+            let mut popup = FileSearchPopup::new();
+            popup.set_query("parser");
+            popup.set_matches(
+                "parser",
+                paths
+                    .iter()
+                    .enumerate()
+                    .map(|(index, path)| {
+                        let mut matched = file_match(index);
+                        matched.path = path.clone();
+                        matched.indices =
+                            fuzzy_match(&path.to_string_lossy(), "parser").map(|(indices, _)| {
+                                indices.into_iter().map(|index| index as u32).collect()
+                            });
+                        matched
+                    })
+                    .collect(),
+            );
+            for (selected, path) in paths.iter().enumerate() {
+                for width in [28, 40, 80] {
+                    let area = Rect::new(0, 0, width, popup.calculate_required_height());
+                    let mut buf = Buffer::empty(area);
+                    (&popup).render_ref(area, &mut buf);
+                    let text = buf
+                        .content
+                        .chunks(usize::from(width))
+                        .map(|row| {
+                            row.iter()
+                                .map(ratatui::buffer::Cell::symbol)
+                                .collect::<String>()
+                        })
+                        .collect::<Vec<_>>()
+                        .join("\n");
+                    assert!(
+                        text.contains("parser_alpha.rs") && text.contains("parser_beta.rs"),
+                        "{text}"
+                    );
+                    assert_eq!(popup.selected_match(), Some(path));
+                    let unselected_y = if selected == 0 { 2 } else { 1 };
+                    let parser_x = (0..width.saturating_sub(5))
+                        .find(|&x| {
+                            (x..x + 6)
+                                .map(|column| buf[(column, unselected_y)].symbol())
+                                .eq(["p", "a", "r", "s", "e", "r"])
+                        })
+                        .expect("visible filename match");
+                    assert!(
+                        buf[(parser_x, unselected_y)]
+                            .modifier
+                            .contains(ratatui::style::Modifier::BOLD)
+                    );
+                }
+                popup.move_down();
+            }
+        }
+    }
 }

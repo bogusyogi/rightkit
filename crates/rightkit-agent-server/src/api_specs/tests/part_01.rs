@@ -5,6 +5,12 @@ use http_body_util::BodyExt;
 use std::collections::BTreeSet;
 use tower::ServiceExt;
 
+/// A fresh folder for one test's specs, with `/` separators so it can stand in a JSON literal.
+fn scratch_workspace() -> String {
+    let dir = tempfile::tempdir().expect("temp workspace").keep();
+    dir.to_string_lossy().replace('\\', "/")
+}
+
 #[test]
 fn spec_openapi_components_include_helper_ref_targets() {
     let components = specs_openapi_components();
@@ -148,6 +154,7 @@ fn collect_schema_refs(schema: &Value, refs: &mut BTreeSet<String>) {
 #[tokio::test]
 async fn specs_route_creates_and_lists_spec() {
     crate::scratch_state::use_scratch_state();
+    let workspace_root = scratch_workspace();
     let app = crate::api::build_router(DaemonState::new(""));
     let resp = app
             .oneshot(
@@ -156,7 +163,7 @@ async fn specs_route_creates_and_lists_spec() {
                     .uri("/specs")
                     .header("content-type", "application/json")
                     .body(Body::from(
-                        r#"{"workspaceRoot":"D:/work","title":"Auth","description":"Add login support","functionalRequirements":[{"text":"Users can log in"}],"successCriteria":[{"text":"Login test passes"}]}"#,
+                        r#"{"workspaceRoot":"D:/work","title":"Auth","description":"Add login support","functionalRequirements":[{"text":"Users can log in"}],"successCriteria":[{"text":"Login test passes"}]}"#.replace("D:/work", &workspace_root),
                     ))
                     .unwrap(),
             )
@@ -166,13 +173,14 @@ async fn specs_route_creates_and_lists_spec() {
     assert_eq!(resp.status(), StatusCode::CREATED);
     let body = resp.into_body().collect().await.unwrap().to_bytes();
     let created: serde_json::Value = serde_json::from_slice(&body).unwrap();
-    assert_eq!(created["workspaceRoot"], "D:/work");
+    assert_eq!(created["workspaceRoot"], workspace_root);
     assert_eq!(created["functionalRequirements"][0]["id"], "FR-001");
 }
 
 #[tokio::test]
 async fn specs_route_rejects_placeholder_heavy_specs() {
     crate::scratch_state::use_scratch_state();
+    let workspace_root = scratch_workspace();
     let app = crate::api::build_router(DaemonState::new(""));
     let resp = app
             .oneshot(
@@ -181,7 +189,7 @@ async fn specs_route_rejects_placeholder_heavy_specs() {
                     .uri("/specs")
                     .header("content-type", "application/json")
                     .body(Body::from(
-                        r#"{"workspaceRoot":"D:/work","title":"TBD","description":"TODO","functionalRequirements":[{"text":"TODO"}],"successCriteria":[{"text":"placeholder"}]}"#,
+                        r#"{"workspaceRoot":"D:/work","title":"TBD","description":"TODO","functionalRequirements":[{"text":"TODO"}],"successCriteria":[{"text":"placeholder"}]}"#.replace("D:/work", &workspace_root),
                     ))
                     .unwrap(),
             )
@@ -194,6 +202,7 @@ async fn specs_route_rejects_placeholder_heavy_specs() {
 #[tokio::test]
 async fn spec_workflow_routes_plan_checklist_and_start_implementation() {
     crate::scratch_state::use_scratch_state();
+    let workspace_root = scratch_workspace();
     let app = crate::api::build_router(DaemonState::new(""));
     let create_resp = app
             .clone()
@@ -203,7 +212,7 @@ async fn spec_workflow_routes_plan_checklist_and_start_implementation() {
                     .uri("/specs")
                     .header("content-type", "application/json")
                     .body(Body::from(
-                        r#"{"workspaceRoot":"D:/work","title":"Auth","description":"Add login support"}"#,
+                        r#"{"workspaceRoot":"D:/work","title":"Auth","description":"Add login support"}"#.replace("D:/work", &workspace_root),
                     ))
                     .unwrap(),
             )

@@ -367,3 +367,131 @@ pub mod platform_topology {
         Some(super::procfs::children_of(pid))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample(rss: Option<u64>, threads: Option<u32>, fds: Option<u32>) -> ProcessResourceSample {
+        ProcessResourceSample {
+            pid: Some(1),
+            rss_bytes: rss,
+            pss_bytes: None,
+            commit_bytes: None,
+            threads,
+            open_descriptors: fds,
+        }
+    }
+
+    fn process(ownership: ProcessOwnership, name: &str, rss: Option<u64>) -> LabelledProcess {
+        LabelledProcess {
+            ownership,
+            name: name.into(),
+            sample: sample(rss, Some(4), Some(16)),
+        }
+    }
+
+    #[test]
+    fn host_only_measurement_cannot_be_advertised_as_whole_system() {
+        let mut report = ResourceReport::new(ReclamationPoint::DuringTask);
+        report.observe(process(
+            ProcessOwnership::HostPrimary,
+            "host",
+            Some(120 * 1024 * 1024),
+        ));
+
+        let incremental = report.incremental_host();
+        assert_eq!(incremental.process_count, 1);
+        assert_eq!(incremental.rss_bytes, Some(120 * 1024 * 1024));
+
+        assert_eq!(
+            report.combined_with_membrane(),
+            Err(CombinedClaimRefusal::NoMembraneProcessObserved),
+            "a host-only sample must never render as a whole-system result"
+        );
+    }
+
+    #[test]
+    fn membrane_is_accounted_separately_and_included_only_in_the_combined_claim() {
+        let mut report = ResourceReport::new(ReclamationPoint::DuringTask);
+        report.observe(process(ProcessOwnership::HostPrimary, "host", Some(100)));
+        report.observe(process(ProcessOwnership::Membrane, "membrane", Some(300)));
+        assert_eq!(report.incremental_host().rss_bytes, Some(100));
+        assert_eq!(report.incremental_host().process_count, 1);
+        assert_eq!(report.membrane().rss_bytes, Some(300));
+        let combined = report.combined_with_membrane().expect("membrane observed");
+        assert_eq!(combined.rss_bytes, Some(400));
+        assert_eq!(combined.process_count, 2);
+
+        let breakdown = report.by_ownership();
+        assert_eq!(
+            breakdown[&ProcessOwnership::HostPrimary].rss_bytes,
+            Some(100)
+        );
+        assert_eq!(breakdown[&ProcessOwnership::Membrane].rss_bytes, Some(300));
+        assert_eq!(breakdown[&ProcessOwnership::HostHelper].process_count, 0);
+    }
+
+    #[test]
+    fn membrane_observed_but_unmeasured_still_refuses_a_combined_claim() {
+        let mut report = ResourceReport::new(ReclamationPoint::DuringTask);
+        report.observe(process(ProcessOwnership::HostPrimary, "host", Some(100)));
+        report.observe(LabelledProcess {
+            ownership: ProcessOwnership::Membrane,
+            name: "membrane".into(),
+            sample: ProcessResourceSample {
+                pid: Some(2),
+                ..Default::default()
+            },
+        });
+        assert_eq!(
+            report.combined_with_membrane(),
+            Err(CombinedClaimRefusal::MembraneProcessesUnmeasured)
+        );
+    }
+
+    #[test]
+    fn post_task_reclamation_point_observes_helper_teardown() {
+        let mut during = ResourceReport::new(ReclamationPoint::DuringTask);
+        during.observe(process(ProcessOwnership::HostPrimary, "host", Some(200)));
+        during.observe(process(ProcessOwnership::HostHelper, "lsp", Some(50)));
+        during.observe(process(ProcessOwnership::HostHelper, "browser", Some(80)));
+        assert_eq!(during.host_helper_count(), 2);
+        assert_eq!(during.incremental_host().rss_bytes, Some(330));
+
+        let mut after = ResourceReport::new(ReclamationPoint::PostTask);
+        after.observe(process(ProcessOwnership::HostPrimary, "host", Some(210)));
+
+        let outcome = ReclamationOutcome::evaluate(&during, &after);
+        assert_eq!(outcome.helpers_during, 2);
+        assert_eq!(outcome.helpers_after, 0);
+        assert!(outcome.helpers_fully_reclaimed());
+        assert_eq!(outcome.host_rss_delta_bytes, Some(210 - 330));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn procfs_sampling_reads_this_real_process() {
+        let sample = super::procfs::sample_self();
+        assert_eq!(sample.pid, Some(std::process::id()));
+        if std::path::Path::new("/proc/self/status").exists() {
+            assert!(sample.rss_bytes.unwrap_or(0) > 0, "expected a real RSS");
+            assert!(
+                sample.threads.unwrap_or(0) > 0,
+                "expected a real thread count"
+            );
+        }
+    }
+
+    #[test]
+    fn unmeasured_counters_report_none_rather_than_zero() {
+        let mut report = ResourceReport::new(ReclamationPoint::PreTask);
+        report.observe(process(ProcessOwnership::HostPrimary, "host", None));
+        let totals = report.incremental_host();
+        assert_eq!(totals.process_count, 1, "process is still counted");
+        assert_eq!(totals.rss_bytes, None, "not measured, not zero");
+        assert_eq!(totals.commit_bytes, None);
+        assert_eq!(totals.threads, Some(4));
+        assert_eq!(totals.open_descriptors, Some(16));
+    }
+}

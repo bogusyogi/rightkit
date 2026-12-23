@@ -407,4 +407,66 @@ mod tests {
             "the output is sent once"
         );
     }
+
+    fn wait_for<T>(mut ready: impl FnMut() -> Option<T>) -> T {
+        let end = Instant::now() + Duration::from_secs(20);
+        loop {
+            if let Some(value) = ready() {
+                return value;
+            }
+            assert!(Instant::now() < end, "timed out waiting for the command");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    #[test]
+    fn spawn_does_not_block_and_streams_output() {
+        let workspace = tempfile::tempdir().unwrap();
+        let command = if cfg!(windows) {
+            "echo hello& ping -n 60 127.0.0.1 >nul"
+        } else {
+            "echo hello; sleep 60"
+        };
+        let job = spawn(command, workspace.path());
+        let mut seen = String::new();
+        wait_for(|| {
+            seen.push_str(&job.take_new_output());
+            seen.contains("hello").then_some(())
+        });
+        assert!(job.try_finish().is_none(), "output arrives while running");
+        assert!(!job.take_new_output().contains("hello"), "delivered once");
+        job.cancel();
+        wait_for(|| job.try_finish());
+    }
+
+    #[test]
+    fn cancel_kills_a_long_command_promptly() {
+        let workspace = tempfile::tempdir().unwrap();
+        let command = if cfg!(windows) {
+            "ping -n 60 127.0.0.1"
+        } else {
+            "sleep 60"
+        };
+        let job = spawn(command, workspace.path());
+        std::thread::sleep(Duration::from_millis(200));
+        assert!(job.try_finish().is_none(), "still running");
+        job.cancel();
+        let run = wait_for(|| job.try_finish());
+        assert!(run.cancelled);
+        assert_eq!(run.status_line(), "[cancelled]");
+    }
+
+    #[test]
+    fn active_slot_polls_to_completion_and_clears() {
+        let workspace = tempfile::tempdir().unwrap();
+        let shell = parse("!echo slot").unwrap();
+        let job = spawn(&shell.command, workspace.path());
+        assert!(set_active(job, shell, workspace.path().to_path_buf()));
+        let (command, _, excluded, run) =
+            wait_for(|| poll_active().expect("job stays active").finished);
+        assert_eq!(command, "echo slot");
+        assert!(!excluded);
+        assert!(run.output.contains("slot"));
+        assert!(!is_active());
+    }
 }

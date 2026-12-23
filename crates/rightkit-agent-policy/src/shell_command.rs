@@ -1392,3 +1392,59 @@ mod tests {
         assert_eq!(verdict.decision, PermissionDecision::Allow);
     }
 }
+
+#[cfg(test)]
+mod daemon_protection_tests {
+    use super::*;
+
+    #[test]
+    fn daemon_lifecycle_and_signals_are_denied_in_every_mode() {
+        let pid = std::process::id();
+        let commands = [
+            "agenthost stop".to_string(),
+            "agenthost serve --force".to_string(),
+            "agenthost restart".to_string(),
+            "agenthost service stop".to_string(),
+            "systemctl --user stop agenthost".to_string(),
+            "systemctl kill agenthost.service".to_string(),
+            "launchctl bootout gui/501/com.agenthost.daemon".to_string(),
+            "pkill -9 -f agenthost".to_string(),
+            "killall agenthost".to_string(),
+            "kill -9 -1".to_string(),
+            format!("kill {pid}"),
+            format!("sh -c 'kill -TERM {pid}'"),
+            "kill $(pgrep -f agenthost)".to_string(),
+            "pgrep agenthost | xargs kill -9".to_string(),
+            "sc stop agenthost".to_string(),
+            "Stop-Process -Name agenthost -Force".to_string(),
+            format!("taskkill /F /PID {pid}"),
+        ];
+        for command in &commands {
+            for mode in [
+                PermissionMode::Plan,
+                PermissionMode::Ask,
+                PermissionMode::AcceptEdits,
+                PermissionMode::AutoSafe,
+                PermissionMode::Bypass,
+            ] {
+                for dialect in [ShellDialect::Posix, ShellDialect::PowerShell] {
+                    let verdict = PermissionEngine::new().evaluate_shell_command(
+                        mode,
+                        WorkspaceTrust::Trusted,
+                        command,
+                        dialect,
+                    );
+                    assert_eq!(
+                        verdict.decision,
+                        PermissionDecision::Deny,
+                        "{command} / {mode:?} / {dialect:?}"
+                    );
+                    assert_eq!(
+                        verdict.policy_source,
+                        "shell-command:owning-process-protection"
+                    );
+                }
+            }
+        }
+    }
+}

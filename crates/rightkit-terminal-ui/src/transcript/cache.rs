@@ -115,4 +115,10 @@ mod tests {
         assert_eq!(cache.misses(), 2);
         assert_eq!(cache.hits(), 0);
     }
+
+    #[test]
+    fn identical_content_hashes_to_the_same_value() {
+        assert_eq!(hash_content(&"hello"), hash_content(&"hello"));
+        assert_ne!(hash_content(&"hello"), hash_content(&"world"));
+    }
 }

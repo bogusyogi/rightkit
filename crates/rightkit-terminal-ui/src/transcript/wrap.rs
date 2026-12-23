@@ -189,4 +189,9 @@ mod tests {
             "a narrow rewrap must not drop characters"
         );
     }
+
+    #[test]
+    fn short_text_fits_on_one_line() {
+        assert_eq!(wrap("hello world", 40), vec!["hello world".to_string()]);
+    }
 }

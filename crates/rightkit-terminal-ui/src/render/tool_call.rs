@@ -453,4 +453,16 @@ mod tests {
                 .contains(&truncation.original_len.to_string())
         );
     }
+
+    #[test]
+    fn known_tools_resolve_to_their_specific_class_not_generic() {
+        let block = ToolCallBlock::new(CallHint::new("bash", "ls"));
+        assert_eq!(block.class(), RenderClass::Shell);
+    }
+
+    #[test]
+    fn success_and_failure_map_to_distinct_theme_roles() {
+        assert_eq!(ToolState::Success.role(), Role::Success);
+        assert_eq!(ToolState::Failure.role(), Role::Failure);
+    }
 }

@@ -2134,4 +2134,46 @@ mod stream_tests {
         let none = failure_message_of(r#"{"type":"result","is_error":true}"#);
         assert_eq!(none, "Claude turn failed");
     }
+
+    #[test]
+    fn rate_limit_and_cache_usage_are_typed() {
+        let limit = r#"{"type":"rate_limit_event","rate_limit_info":{"status":"allowed_warning","rateLimitType":"five_hour","resetsAt":1788000000,"utilization":0.82},"session_id":"s1","uuid":"r1"}"#;
+        let event = parse_claude_stream_line(limit, 0).unwrap().unwrap();
+        let NormalizedEventKind::RateLimit {
+            status,
+            rate_limit_type,
+            resets_at,
+            utilization,
+            ..
+        } = event.kind
+        else {
+            panic!("expected a rate limit");
+        };
+        assert_eq!(status, "allowed_warning");
+        assert_eq!(rate_limit_type.as_deref(), Some("five_hour"));
+        assert_eq!(resets_at, Some(1_788_000_000));
+        assert_eq!(utilization, Some(0.82));
+
+        let result = r#"{"type":"result","subtype":"success","is_error":false,"usage":{"input_tokens":120,"output_tokens":48,"cache_read_input_tokens":900,"cache_creation_input_tokens":30},"session_id":"s1","uuid":"o1"}"#;
+        let event = parse_claude_stream_line(result, 1).unwrap().unwrap();
+        let NormalizedEventKind::TurnCompletedWithUsage {
+            prompt_tokens,
+            completion_tokens,
+            cache_read_tokens,
+            cache_creation_tokens,
+            ..
+        } = event.kind
+        else {
+            panic!("expected a completed turn");
+        };
+        assert_eq!(
+            (
+                prompt_tokens,
+                completion_tokens,
+                cache_read_tokens,
+                cache_creation_tokens
+            ),
+            (120, 48, 900, 30)
+        );
+    }
 }

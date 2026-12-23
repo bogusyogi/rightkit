@@ -408,17 +408,10 @@ async fn list_sessions_hides_child_workers_unless_explicitly_requested() {
     assert_eq!(rows.as_array().unwrap().len(), 2);
 }
 
-/// EXT-001 call-site regression.
+/// Real session creation must unload the plugins disabled for that session.
 ///
-/// An earlier version of this test only composed the same two calls session
-/// creation makes; the third adversarial pass showed it still passed with the
-/// production call site deleted, so it proved the functions worked rather
-/// than that anything invoked them. This drives REAL session creation and
-/// asserts the recorded unload, so removing the call site fails here.
-///
-/// Note the unload lives inside the engine-spawn block, so the state must
-/// carry an engine config or the code under test is never reached at all.
-#[cfg(test)]
+/// The unload lives inside the engine-spawn block, so the state must carry an engine config or the
+/// code under test is never reached.
 mod ext001_session_plugin_unload_wiring {
     use crate::api::DaemonState;
     use crate::api::EngineConfig;
@@ -506,15 +499,7 @@ mod ext001_session_plugin_unload_wiring {
     }
 }
 
-/// EFF-006 call-site regression: the mutation-journal sweep must actually run
-/// when a session opens a workspace.
-///
-/// The third adversarial pass showed a "wiring test" that composed the same
-/// calls the production path makes still passed with the production call site
-/// removed — it proved the functions worked, not that anything invoked them.
-/// This drives real session creation and asserts the recorded outcome, so
-/// deleting the call site fails here.
-#[cfg(test)]
+/// Opening a session on a workspace must run the mutation-journal sweep there.
 mod eff006_journal_recovery_call_site {
     use crate::api::DaemonState;
 

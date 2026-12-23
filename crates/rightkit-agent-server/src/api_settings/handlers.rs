@@ -1262,4 +1262,19 @@ mod budget_patch_tests {
         assert_eq!(budget.per_task_max_usd, before.per_task_max_usd);
         assert_eq!(budget.max_workers, before.max_workers);
     }
+
+    #[test]
+    fn a_turn_patch_sets_and_clears_the_root_turn_wall_clock() {
+        let mut turn = rightkit_agent_config::TurnConfig::default();
+        super::apply_turn_patch(
+            &serde_json::json!({"turnMaxWallClockMinutes": 90}),
+            &mut turn,
+        );
+        assert_eq!(turn.max_wall_clock_minutes, Some(90));
+        super::apply_turn_patch(
+            &serde_json::json!({"turnMaxWallClockMinutes": 0}),
+            &mut turn,
+        );
+        assert_eq!(turn.max_wall_clock_minutes, None);
+    }
 }

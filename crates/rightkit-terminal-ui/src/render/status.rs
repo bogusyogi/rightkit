@@ -733,4 +733,13 @@ mod tests {
         let text = text_of(&line);
         assert!(!text.contains('—'));
     }
+
+    #[test]
+    fn compacting_signal_reads_as_in_progress() {
+        let v = signal_view(&RunSignal::Compacting);
+        assert_eq!(
+            (v.state, v.operation.as_str()),
+            (WorkState::Working, "Compacting context\u{2026}")
+        );
+    }
 }

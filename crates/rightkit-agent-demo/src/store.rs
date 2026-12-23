@@ -135,6 +135,27 @@ fn make_writable(path: &Path) {
 mod tests {
     use super::*;
 
+    struct TestFolder(PathBuf);
+
+    impl TestFolder {
+        fn new(name: &str) -> Self {
+            let path = std::env::temp_dir().join(format!("rk-demo-{name}-{}", std::process::id()));
+            let _ = fs::remove_dir_all(&path);
+            fs::create_dir_all(&path).unwrap();
+            Self(path)
+        }
+
+        fn path(&self) -> &Path {
+            &self.0
+        }
+    }
+
+    impl Drop for TestFolder {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
     // Unit test on purpose: the name check is the guard in front of a recursive delete, and no
     // end-to-end run should try a hostile name against a real folder.
     #[test]
@@ -147,7 +168,7 @@ mod tests {
 
     #[test]
     fn discard_sealed_read_only_bundle_stays_inside_store() {
-        let temp = tempfile::tempdir().unwrap();
+        let temp = TestFolder::new("sealed");
         let app_root = rightkit_daemon::Suite::at(temp.path().join("shared"))
             .unwrap()
             .app_root("TestApp")
@@ -177,7 +198,7 @@ mod tests {
     #[cfg(any(unix, windows))]
     #[test]
     fn discard_refuses_bundle_symlink_outside_store() {
-        let temp = tempfile::tempdir().unwrap();
+        let temp = TestFolder::new("links");
         let app_root = rightkit_daemon::Suite::at(temp.path().join("shared"))
             .unwrap()
             .app_root("TestApp")

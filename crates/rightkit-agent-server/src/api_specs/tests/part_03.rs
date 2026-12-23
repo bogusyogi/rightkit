@@ -1,6 +1,7 @@
 #[tokio::test]
 async fn trace_route_links_requirement_task_and_evidence() {
     crate::scratch_state::use_scratch_state();
+    let workspace_root = scratch_workspace();
     let state = DaemonState::new("");
     let app = crate::api::build_router(state.clone());
     let create_resp = app
@@ -11,7 +12,7 @@ async fn trace_route_links_requirement_task_and_evidence() {
                     .uri("/specs")
                     .header("content-type", "application/json")
                     .body(Body::from(
-                        r#"{"workspaceRoot":"D:/work","title":"Auth","description":"Add login support","functionalRequirements":[{"id":"FR-001","text":"Users can log in"}],"successCriteria":[{"id":"SC-001","text":"Login test passes"}]}"#,
+                        r#"{"workspaceRoot":"D:/work","title":"Auth","description":"Add login support","functionalRequirements":[{"id":"FR-001","text":"Users can log in"}],"successCriteria":[{"id":"SC-001","text":"Login test passes"}]}"#.replace("D:/work", &workspace_root),
                     ))
                     .unwrap(),
             )
@@ -41,7 +42,7 @@ async fn trace_route_links_requirement_task_and_evidence() {
     let live = state.create_session(
         "sess-spec-evidence",
         None,
-        "D:/work",
+        &workspace_root,
         "Spec evidence session",
         None,
     );
@@ -117,6 +118,7 @@ async fn trace_route_links_requirement_task_and_evidence() {
 #[tokio::test]
 async fn bound_session_artifacts_are_auto_stamped_as_spec_evidence() {
     crate::scratch_state::use_scratch_state();
+    let workspace_root = scratch_workspace();
     let state = DaemonState::new("");
     let app = crate::api::build_router(state.clone());
     let create_resp = app
@@ -127,7 +129,7 @@ async fn bound_session_artifacts_are_auto_stamped_as_spec_evidence() {
                     .uri("/specs")
                     .header("content-type", "application/json")
                     .body(Body::from(
-                        r#"{"workspaceRoot":"D:/work","title":"Auth","description":"Add login support","functionalRequirements":[{"id":"FR-001","text":"Users can log in"}],"successCriteria":[{"id":"SC-001","text":"Login test passes"}]}"#,
+                        r#"{"workspaceRoot":"D:/work","title":"Auth","description":"Add login support","functionalRequirements":[{"id":"FR-001","text":"Users can log in"}],"successCriteria":[{"id":"SC-001","text":"Login test passes"}]}"#.replace("D:/work", &workspace_root),
                     ))
                     .unwrap(),
             )
@@ -140,7 +142,7 @@ async fn bound_session_artifacts_are_auto_stamped_as_spec_evidence() {
     let live = state.create_session(
         "sess-auto-spec-evidence",
         None,
-        "D:/work",
+        &workspace_root,
         "Spec evidence session",
         None,
     );
@@ -191,6 +193,7 @@ async fn bound_session_artifacts_are_auto_stamped_as_spec_evidence() {
 #[tokio::test]
 async fn bound_session_tool_results_are_spec_trace_evidence() {
     crate::scratch_state::use_scratch_state();
+    let workspace_root = scratch_workspace();
     let state = DaemonState::new("");
     let app = crate::api::build_router(state.clone());
     let create_resp = app
@@ -201,7 +204,7 @@ async fn bound_session_tool_results_are_spec_trace_evidence() {
                     .uri("/specs")
                     .header("content-type", "application/json")
                     .body(Body::from(
-                        r#"{"workspaceRoot":"D:/work","title":"Auth","description":"Add login support","functionalRequirements":[{"id":"FR-001","text":"Users can log in"}],"successCriteria":[{"id":"SC-001","text":"Login test passes"}]}"#,
+                        r#"{"workspaceRoot":"D:/work","title":"Auth","description":"Add login support","functionalRequirements":[{"id":"FR-001","text":"Users can log in"}],"successCriteria":[{"id":"SC-001","text":"Login test passes"}]}"#.replace("D:/work", &workspace_root),
                     ))
                     .unwrap(),
             )
@@ -230,7 +233,7 @@ async fn bound_session_tool_results_are_spec_trace_evidence() {
     let live = state.create_session(
         "sess-spec-tool-evidence",
         None,
-        "D:/work",
+        &workspace_root,
         "Spec tool evidence session",
         None,
     );

@@ -813,4 +813,105 @@ mod tests {
         assert!(report.no_match);
         assert!(!report.ran);
     }
+
+    #[tokio::test]
+    async fn dry_run_ignores_url_and_mcp_hooks() {
+        let mut url = notification_hook("https://example.test/hook");
+        url.spec = url.spec.with_kind(crate::agent_hooks::chain::HookKind::Url);
+        let report = dry_run_hook_with_adapter(
+            "Notification",
+            None,
+            None,
+            &[url],
+            &ShellAdapter,
+            &context(),
+        )
+        .await;
+        assert!(report.no_match);
+        assert!(!report.ran);
+    }
+}
+
+#[cfg(test)]
+mod inventory_tests {
+    use super::*;
+    use crate::agent_hooks::chain::HookKind;
+    use crate::agent_hooks::hooks_env_lock::HOOKS_ENV_TEST_LOCK;
+
+    #[test]
+    fn deleted_single_command_variables_configure_nothing() {
+        let _guard = HOOKS_ENV_TEST_LOCK.blocking_lock();
+        std::env::remove_var(crate::agent_hooks::chain::HOOKS_JSON_ENV);
+        for name in [
+            "RIGHTKIT_HOOK_PRE_TOOL_USE",
+            "RIGHTKIT_HOOK_POST_TOOL_USE",
+            "RIGHTKIT_HOOK_USER_PROMPT_SUBMIT",
+            "RIGHTKIT_HOOK_NOTIFICATION",
+            "RIGHTKIT_HOOK_SUBAGENT_STOP",
+            "RIGHTKIT_HOOK_STOP_BLOCKING",
+            "RIGHTKIT_HOOK_PRE_COMMIT",
+            "RIGHTKIT_HOOK_PRE_TOOL_USE_URL",
+            "RIGHTKIT_HOOK_POST_TOOL_USE_MCP",
+        ] {
+            std::env::set_var(name, "echo should-never-run");
+        }
+        let bus = HookBus::new(4);
+        let inventory = bus.inventory().unwrap();
+        for name in [
+            "RIGHTKIT_HOOK_PRE_TOOL_USE",
+            "RIGHTKIT_HOOK_POST_TOOL_USE",
+            "RIGHTKIT_HOOK_USER_PROMPT_SUBMIT",
+            "RIGHTKIT_HOOK_NOTIFICATION",
+            "RIGHTKIT_HOOK_SUBAGENT_STOP",
+            "RIGHTKIT_HOOK_STOP_BLOCKING",
+            "RIGHTKIT_HOOK_PRE_COMMIT",
+            "RIGHTKIT_HOOK_PRE_TOOL_USE_URL",
+            "RIGHTKIT_HOOK_POST_TOOL_USE_MCP",
+        ] {
+            std::env::remove_var(name);
+        }
+        assert!(inventory.is_empty(), "{inventory:?}");
+        assert!(!bus.has_pre_tool_use_hooks());
+    }
+
+    #[test]
+    fn inventory_identifies_hooks_by_event_and_position_with_their_origin() {
+        let _guard = HOOKS_ENV_TEST_LOCK.blocking_lock();
+        std::env::set_var(
+            crate::agent_hooks::chain::HOOKS_JSON_ENV,
+            r#"{"PreToolUse":[{"command":"env.sh"}],"Stop":[{"command":"s.sh"}]}"#,
+        );
+        let bus = HookBus::new(4);
+        bus.set_configured_hooks(crate::agent_hooks::chain::ConfiguredHooks::new(
+            Some(serde_json::json!({"PreToolUse":[{"command":"cfg.sh"}]})),
+            Some(serde_json::json!({
+                "PreToolUse":[{"command":"proj.sh"},{"type":"url","command":"https://x.test"}]
+            })),
+        ));
+        let inventory = bus.inventory();
+        std::env::remove_var(crate::agent_hooks::chain::HOOKS_JSON_ENV);
+        let inventory = inventory.unwrap();
+        let pre: Vec<_> = inventory
+            .iter()
+            .filter(|h| h.event == "PreToolUse")
+            .map(|h| {
+                (
+                    h.id.as_str(),
+                    h.origin,
+                    h.spec.command.as_str(),
+                    h.spec.kind,
+                )
+            })
+            .collect();
+        assert_eq!(
+            pre,
+            vec![
+                ("PreToolUse#0", "config", "cfg.sh", HookKind::Command),
+                ("PreToolUse#1", "project", "proj.sh", HookKind::Command),
+                ("PreToolUse#2", "project", "https://x.test", HookKind::Url),
+                ("PreToolUse#3", "env-json", "env.sh", HookKind::Command),
+            ]
+        );
+        assert!(inventory.iter().any(|h| h.id == "Stop#0"));
+    }
 }

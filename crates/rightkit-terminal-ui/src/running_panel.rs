@@ -209,4 +209,13 @@ mod tests {
         assert!(r.finish(WorkKind::Tool, "t"));
         assert!(!r.finish(WorkKind::Tool, "t"));
     }
+
+    #[test]
+    fn rows_show_elapsed() {
+        let t = Instant::now();
+        let mut r = RunningRegistry::default();
+        r.start(WorkKind::Shell, "s", "sleep 90", t);
+        let rows = r.rows(t + Duration::from_secs(61));
+        assert_eq!(rows, vec!["\u{2301} sleep 90 \u{b7} 1m01s".to_string()]);
+    }
 }

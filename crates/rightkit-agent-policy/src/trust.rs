@@ -73,3 +73,31 @@ mod tests {
         ));
     }
 }
+
+#[cfg(test)]
+mod bypass_tests {
+    use super::*;
+
+    #[test]
+    fn bypass_is_refused_only_in_an_untrusted_workspace() {
+        let refusal =
+            TrustPolicy::bypass_refusal(PermissionMode::Bypass, WorkspaceTrust::Untrusted)
+                .expect("refused");
+        assert!(refusal.contains("untrusted"), "{refusal}");
+        for trust in [
+            WorkspaceTrust::Trusted,
+            WorkspaceTrust::Sandboxed,
+            WorkspaceTrust::Locked,
+        ] {
+            assert!(TrustPolicy::bypass_refusal(PermissionMode::Bypass, trust).is_none());
+        }
+        for mode in [
+            PermissionMode::Plan,
+            PermissionMode::Ask,
+            PermissionMode::AcceptEdits,
+            PermissionMode::AutoSafe,
+        ] {
+            assert!(TrustPolicy::bypass_refusal(mode, WorkspaceTrust::Untrusted).is_none());
+        }
+    }
+}

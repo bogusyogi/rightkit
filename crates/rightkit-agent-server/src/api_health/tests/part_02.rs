@@ -239,3 +239,69 @@ fn keyed_engine() -> crate::api::EngineConfig {
         fallback_models: Vec::new(),
     }
 }
+
+#[tokio::test]
+async fn health_body_is_exactly_the_five_contract_fields() {
+    crate::scratch_state::use_scratch_state();
+    let app = crate::api::build_router(
+        DaemonState::new("").with_runtime_info(54321, "/tmp/secret-location/state.db"),
+    );
+    let resp = app
+        .oneshot(
+            Request::builder()
+                .uri("/health")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body = resp.into_body().collect().await.unwrap().to_bytes();
+    let value: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    let mut keys: Vec<&str> = value
+        .as_object()
+        .unwrap()
+        .keys()
+        .map(String::as_str)
+        .collect();
+    keys.sort_unstable();
+    assert_eq!(
+        keys,
+        [
+            "contractVersion",
+            "ok",
+            "protocolVersion",
+            "service",
+            "version"
+        ]
+    );
+    let text = String::from_utf8(body.to_vec()).unwrap();
+    assert!(!text.contains("secret-location"), "{text}");
+}
+
+#[tokio::test]
+async fn machine_info_reports_storage_read_pool_when_available() {
+    crate::scratch_state::use_scratch_state();
+    let dir = tempfile::tempdir().unwrap();
+    let storage = Arc::new(tokio::sync::Mutex::new(
+        rightkit_agent_engine_storage::Storage::open(&dir.path().join("db.sqlite")).unwrap(),
+    ));
+    let app = crate::api::build_router(
+        DaemonState::new("")
+            .with_runtime_info(4128, "pool.sqlite")
+            .with_storage(storage),
+    );
+    let resp = app
+        .oneshot(
+            Request::builder()
+                .uri("/machine/info")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body = resp.into_body().collect().await.unwrap().to_bytes();
+    let payload: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert!(payload["storageReadPoolIdle"].as_u64().unwrap_or_default() > 0);
+}

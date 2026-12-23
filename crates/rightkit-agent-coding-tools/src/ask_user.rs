@@ -324,4 +324,59 @@ mod tests {
             .await;
         assert!(r.is_error);
     }
+
+fn two_questions_one_header() -> Value {
+    json!({"questions": [
+        {"question": "Which store?", "header": "Pick",
+         "options": [{"label": "Postgres"}, {"label": "SQLite"}]},
+        {"question": "Which cache?", "header": "Pick",
+         "options": [{"label": "Redis"}, {"label": "None"}]}
+    ]})
+}
+
+/// Answers are keyed by question index, so two questions that share a header each get
+/// their own answer.
+#[tokio::test]
+async fn answers_match_their_question_when_headers_are_shared() {
+    let dir = tempdir().unwrap();
+    let c = ctx(dir.path()).with_questioner(Arc::new(StubQuestioner(
+        json!({"0": "SQLite", "1": ["Redis"]}),
+    )));
+    let r = AskUserTool.execute(two_questions_one_header(), &c).await;
+    assert!(!r.is_error, "{}", r.content);
+    assert_eq!(r.content, "Pick: SQLite\nPick: Redis");
+}
+
+/// The API form `{"declined": true}` declines one question or the whole call.
+#[tokio::test]
+async fn api_decline_form_prints_declined_and_whole_call_text_is_reworded() {
+    let dir = tempdir().unwrap();
+    let c = ctx(dir.path()).with_questioner(Arc::new(StubQuestioner(
+        json!({"0": {"declined": true}, "1": ["Redis"]}),
+    )));
+    let r = AskUserTool.execute(two_questions_one_header(), &c).await;
+    assert!(!r.is_error, "{}", r.content);
+    assert_eq!(r.content, "Pick: declined\nPick: Redis");
+
+    let whole =
+        ctx(dir.path()).with_questioner(Arc::new(StubQuestioner(json!({"declined": true}))));
+    let r = AskUserTool.execute(one_question(), &whole).await;
+    assert!(!r.is_error, "{}", r.content);
+    assert!(r
+        .content
+        .starts_with("The user declined to answer; no option was chosen."));
+    assert!(r.content.contains("state the assumption"), "{}", r.content);
+}
+
+/// A declined question carries a per-question marker; the other answers are kept.
+#[tokio::test]
+async fn one_declined_question_keeps_the_other_answers() {
+    let dir = tempdir().unwrap();
+    let c = ctx(dir.path()).with_questioner(Arc::new(StubQuestioner(
+        json!({"0": "Postgres", "1": {"__declined": true}}),
+    )));
+    let r = AskUserTool.execute(two_questions_one_header(), &c).await;
+    assert!(!r.is_error, "{}", r.content);
+    assert_eq!(r.content, "Pick: Postgres\nPick: declined");
+}
 }

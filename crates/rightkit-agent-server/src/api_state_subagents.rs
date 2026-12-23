@@ -1808,6 +1808,29 @@ mod run_budget_tests {
             panic!("expected RefuseConcurrent, got {refusal:?}");
         }
     }
+
+    #[test]
+    fn a_new_run_gets_a_fresh_cumulative_count_but_keeps_in_flight_slots() {
+        let mut ledger = RunBudgetLedger::new(
+            RunSubagentBudget::default()
+                .with_concurrent(4)
+                .with_cumulative(3),
+        );
+        for _ in 0..3 {
+            assert_eq!(ledger.try_admit(), BudgetDecision::Admit);
+        }
+        ledger.mark(SubagentLifecycleMark::Completed);
+        assert!(matches!(
+            ledger.try_admit(),
+            BudgetDecision::RefuseCumulative { .. }
+        ));
+
+        ledger.reset_cumulative();
+
+        assert_eq!(ledger.cumulative_used(), 0);
+        assert_eq!(ledger.concurrent_in_flight(), 2);
+        assert_eq!(ledger.try_admit(), BudgetDecision::Admit);
+    }
 }
 
 #[cfg(test)]

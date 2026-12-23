@@ -282,4 +282,26 @@ mod tests {
         assert_eq!(strip_blockquote_prefix("> > nested"), "nested");
         assert_eq!(strip_blockquote_prefix("no prefix"), "no prefix");
     }
+
+    #[test]
+    fn parse_table_segments_no_leading_pipe() {
+        assert_eq!(
+            parse_table_segments("A | B | C |"),
+            Some(vec!["A", "B", "C"])
+        );
+    }
+
+    #[test]
+    fn parse_table_segments_no_trailing_pipe() {
+        assert_eq!(
+            parse_table_segments("| A | B | C"),
+            Some(vec!["A", "B", "C"])
+        );
+    }
+
+    #[test]
+    fn parse_fence_marker_not_fence() {
+        assert_eq!(parse_fence_marker("---"), None);
+        assert_eq!(parse_fence_marker(""), None);
+    }
 }

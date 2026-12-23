@@ -890,4 +890,35 @@ mod tests {
         assert!(!result.is_error, "error: {}", result.content);
         assert_eq!(std::fs::read_to_string(&file).unwrap(), "goodbye\nkeep\n");
     }
+
+#[test]
+fn apply_patch_declares_every_file_it_writes_once() {
+    let dir = tempdir().unwrap();
+    let args = json!({"patch": "*** a.txt\n--- x\n+++ y\n*** sub/b.txt\n+++ z\n*** a.txt\n+++ w"});
+    let targets = ApplyPatchTool.write_targets(&args, &ctx(dir.path()));
+    assert_eq!(targets.len(), 2, "{targets:?}");
+    assert!(targets[0].ends_with("a.txt") && targets[1].ends_with("b.txt"));
+    assert!(ApplyPatchTool
+        .write_targets(&json!({}), &ctx(dir.path()))
+        .is_empty());
+}
+
+/// Restore points are the engine's write path; the tool only edits.
+#[tokio::test]
+async fn apply_patch_never_writes_its_own_snapshot() {
+    let dir = tempdir().unwrap();
+    std::fs::write(dir.path().join("f.txt"), "before\n").unwrap();
+    let result = ApplyPatchTool
+        .execute(
+            json!({"patch": "*** f.txt\n--- before\n+++ after"}),
+            &ctx(dir.path()),
+        )
+        .await;
+    assert!(!result.is_error, "{}", result.content);
+    assert!(!dir
+        .path()
+        .join(rightkit_agent_config::state_dir_name())
+        .join("history")
+        .exists());
+}
 }

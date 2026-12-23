@@ -186,11 +186,13 @@ async fn slash_commands_report_real_runtime_records() {
 #[tokio::test]
 async fn spec_slash_command_creates_analyzes_and_traces_specs() {
     crate::scratch_state::use_scratch_state();
+    let workspace = unique_temp_dir("spec-slash");
+    let workspace_root = workspace.to_string_lossy().into_owned();
     let state = DaemonState::new("");
     state.create_session(
         "spec-slash-session",
         None,
-        "D:/work",
+        &workspace_root,
         "Spec slash session",
         None,
     );
@@ -204,7 +206,7 @@ async fn spec_slash_command_creates_analyzes_and_traces_specs() {
     assert_eq!(created["success"], true);
     let output = created["output"].as_str().unwrap();
     assert!(output.contains("Spec created"), "{output}");
-    assert!(output.contains("D:/work"), "{output}");
+    assert!(output.contains(&workspace_root), "{output}");
     let spec_id = output
         .split('`')
         .nth(1)
@@ -285,6 +287,8 @@ async fn spec_slash_command_creates_analyzes_and_traces_specs() {
     .await;
     assert_eq!(trace["success"], true);
     assert!(trace["output"].as_str().unwrap().contains("Spec trace"));
+
+    let _ = std::fs::remove_dir_all(workspace);
 }
 
 #[tokio::test]

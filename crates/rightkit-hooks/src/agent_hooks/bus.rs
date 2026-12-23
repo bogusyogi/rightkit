@@ -1317,3 +1317,249 @@ mod tests {
         std::env::remove_var(HOOKS_JSON_ENV);
     }
 }
+
+#[cfg(test)]
+mod configured_hook_tests {
+    use super::*;
+    use crate::agent_hooks::hooks_env_lock::HOOKS_ENV_TEST_LOCK;
+
+    fn scripted_bus(stdout: &str, code: i32) -> HookBus {
+        struct Fixed(String, i32);
+        #[async_trait::async_trait]
+        impl ProcessLaunchAdapter for Fixed {
+            async fn run(
+                &self,
+                _command: String,
+                _envs: Vec<(&'static str, String)>,
+                _context: rightkit_sandbox::execution::ProcessLaunchContext,
+            ) -> Result<std::process::Output, String> {
+                #[cfg(unix)]
+                let status = {
+                    use std::os::unix::process::ExitStatusExt;
+                    std::process::ExitStatus::from_raw(self.1 << 8)
+                };
+                #[cfg(windows)]
+                let status = {
+                    use std::os::windows::process::ExitStatusExt;
+                    std::process::ExitStatus::from_raw(self.1 as u32)
+                };
+                Ok(std::process::Output {
+                    status,
+                    stdout: self.0.clone().into_bytes(),
+                    stderr: Vec::new(),
+                })
+            }
+        }
+        HookBus::with_process_launcher(
+            16,
+            std::sync::Arc::new(Fixed(stdout.to_string(), code)),
+            rightkit_sandbox::execution::ProcessLaunchContext {
+                workspace_root: "fixture".into(),
+                sandbox_profile: None,
+                sandbox_required: false,
+                network_required: false,
+            },
+        )
+    }
+
+    struct CannotStart;
+
+    #[async_trait::async_trait]
+    impl ProcessLaunchAdapter for CannotStart {
+        async fn run(
+            &self,
+            _command: String,
+            _envs: Vec<(&'static str, String)>,
+            _context: rightkit_sandbox::execution::ProcessLaunchContext,
+        ) -> Result<std::process::Output, String> {
+            Err("No such file or directory (os error 2)".into())
+        }
+    }
+
+    fn cannot_start_bus() -> HookBus {
+        HookBus::with_process_launcher(
+            16,
+            std::sync::Arc::new(CannotStart),
+            rightkit_sandbox::execution::ProcessLaunchContext {
+                workspace_root: "fixture".into(),
+                sandbox_profile: None,
+                sandbox_required: false,
+                network_required: false,
+            },
+        )
+    }
+
+    #[tokio::test]
+    async fn blocking_stop_runs_hooks_from_the_config_key() {
+        let _guard = HOOKS_ENV_TEST_LOCK.lock().await;
+        std::env::remove_var(crate::agent_hooks::chain::HOOKS_JSON_ENV);
+        let bus = scripted_bus(r#"{"decision":"block","reason":"config says no"}"#, 0);
+        bus.set_configured_hooks(crate::agent_hooks::chain::ConfiguredHooks::new(
+            Some(serde_json::json!({"Stop": [{"command": "gate"}]})),
+            None,
+        ));
+        let outcome = bus.run_blocking_stop("s1", "r", 0).await;
+        assert_eq!(outcome, HookOutcome::Deny("config says no".into()));
+    }
+
+    #[tokio::test]
+    async fn events_arrive_in_order() {
+        let bus = HookBus::new(16);
+        let mut sub = bus.subscribe();
+        bus.publish(HookEvent::SessionStart {
+            session_id: "s".into(),
+        });
+        bus.publish(HookEvent::PreToolUse {
+            session_id: "s".into(),
+            tool: "read_file".into(),
+        });
+        bus.publish(HookEvent::PostToolUse {
+            session_id: "s".into(),
+            tool: "read_file".into(),
+            is_error: false,
+        });
+
+        assert_eq!(sub.recv().await.unwrap().name(), "SessionStart");
+        assert_eq!(sub.recv().await.unwrap().name(), "PreToolUse");
+        assert_eq!(sub.recv().await.unwrap().name(), "PostToolUse");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn hook_process_does_not_inherit_credentials() {
+        let _guard = HOOKS_ENV_TEST_LOCK.lock().await;
+        std::env::set_var("GH_TOKEN", "must-not-leak");
+        std::env::set_var("KEEP_VISIBLE_FOR_TEST", "1");
+        let bus = HookBus::new(4);
+        bus.set_configured_hooks(crate::agent_hooks::chain::ConfiguredHooks::new(
+            Some(serde_json::json!({"PreToolUse": [{
+                "command": "if [ -n \"$GH_TOKEN\" ] || [ -z \"$KEEP_VISIBLE_FOR_TEST\" ]; then echo leaked; exit 2; fi"
+            }]})),
+            None,
+        ));
+        std::env::remove_var(crate::agent_hooks::chain::HOOKS_JSON_ENV);
+        let outcome = bus
+            .run_pre_tool_use("s1", "shell", &serde_json::json!({}))
+            .await;
+        std::env::remove_var("GH_TOKEN");
+        std::env::remove_var("KEEP_VISIBLE_FOR_TEST");
+        assert_eq!(outcome, PreToolUseOutcome::Proceed);
+    }
+
+    #[tokio::test]
+    async fn invalid_configured_hooks_fail_pre_tool_use_closed() {
+        let _guard = HOOKS_ENV_TEST_LOCK.lock().await;
+        std::env::remove_var(crate::agent_hooks::chain::HOOKS_JSON_ENV);
+        let bus = HookBus::new(4);
+        bus.set_configured_hooks(crate::agent_hooks::chain::ConfiguredHooks::new(
+            Some(serde_json::json!({"PreToolUze": [{"command": "x"}]})),
+            None,
+        ));
+        assert!(bus.has_pre_tool_use_hooks());
+        let outcome = bus
+            .run_pre_tool_use("s1", "shell", &serde_json::json!({}))
+            .await;
+        assert!(matches!(outcome, PreToolUseOutcome::Deny(m) if m.contains("fail closed")));
+    }
+
+    #[tokio::test]
+    async fn multiple_subscribers_all_receive() {
+        let bus = HookBus::new(16);
+        let mut a = bus.subscribe();
+        let mut b = bus.subscribe();
+        assert_eq!(bus.subscriber_count(), 2);
+        bus.publish(HookEvent::Stop {
+            session_id: "s".into(),
+        });
+        assert_eq!(a.recv().await.unwrap().name(), "Stop");
+        assert_eq!(b.recv().await.unwrap().name(), "Stop");
+    }
+
+    #[test]
+    fn no_subscribers_publish_returns_zero() {
+        let bus = HookBus::new(16);
+        let count = bus.publish(HookEvent::Stop {
+            session_id: "s".into(),
+        });
+        assert_eq!(count, 0);
+    }
+
+    #[tokio::test]
+    async fn pre_commit_runs_hooks_from_the_project_file_on_every_clone() {
+        let _guard = HOOKS_ENV_TEST_LOCK.lock().await;
+        std::env::remove_var(crate::agent_hooks::chain::HOOKS_JSON_ENV);
+        let bus = scripted_bus(r#"{"decision":"deny","reason":"secret in diff"}"#, 0);
+        let clone = bus.clone();
+        bus.set_configured_hooks(crate::agent_hooks::chain::ConfiguredHooks::new(
+            None,
+            Some(serde_json::json!({"PreCommit": [{"command": "audit"}]})),
+        ));
+        let denied = clone.run_pre_commit("s1", "+key").await;
+        assert_eq!(denied, HookOutcome::Deny("secret in diff".into()));
+    }
+
+    #[tokio::test]
+    async fn pre_commit_that_cannot_run_blocks_and_stop_that_cannot_run_proceeds() {
+        let _guard = HOOKS_ENV_TEST_LOCK.lock().await;
+        std::env::remove_var(crate::agent_hooks::chain::HOOKS_JSON_ENV);
+        std::env::set_var(
+            crate::agent_hooks::chain::HOOKS_JSON_ENV,
+            r#"{"PreCommit":[{"command":"audit"}],"Stop":[{"command":"gate"}]}"#,
+        );
+        let commit = cannot_start_bus().run_pre_commit("s1", "diff").await;
+        let exit_one = scripted_bus("auditor error", 1)
+            .run_pre_commit("s1", "diff")
+            .await;
+        let stop = cannot_start_bus()
+            .run_blocking_stop("s1", "assistant_message_completed", 0)
+            .await;
+        std::env::remove_var(crate::agent_hooks::chain::HOOKS_JSON_ENV);
+        match commit {
+            HookOutcome::Deny(message) => {
+                assert!(message.contains("could not run"), "{message}");
+                assert!(message.contains("failed to start"), "{message}");
+            }
+            other => panic!("PreCommit that cannot start must block, got {other:?}"),
+        }
+        assert!(matches!(exit_one, HookOutcome::Error(_)), "{exit_one:?}");
+        assert!(matches!(stop, HookOutcome::Error(_)), "{stop:?}");
+    }
+
+    #[tokio::test]
+    async fn pre_tool_hook_that_cannot_start_denies_and_names_hook_and_cause() {
+        let _guard = HOOKS_ENV_TEST_LOCK.lock().await;
+        std::env::remove_var(crate::agent_hooks::chain::HOOKS_JSON_ENV);
+        std::env::set_var(
+            crate::agent_hooks::chain::HOOKS_JSON_ENV,
+            r#"{"PreToolUse":[{"command":"/missing/audit-hook --strict"}]}"#,
+        );
+        let outcome = cannot_start_bus()
+            .run_pre_tool_use("s1", "shell", &serde_json::json!({}))
+            .await;
+        std::env::remove_var(crate::agent_hooks::chain::HOOKS_JSON_ENV);
+        match outcome {
+            PreToolUseOutcome::Deny(message) => {
+                assert!(
+                    message.contains("/missing/audit-hook --strict"),
+                    "{message}"
+                );
+                assert!(message.contains("failed to start"), "{message}");
+                assert!(message.contains("No such file"), "{message}");
+                assert!(message.contains("fail closed"), "{message}");
+            }
+            other => panic!("expected Deny, got {other:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn run_blocking_stop_is_noop_without_env() {
+        let _guard = HOOKS_ENV_TEST_LOCK.lock().await;
+        std::env::remove_var(crate::agent_hooks::chain::HOOKS_JSON_ENV);
+        let bus = HookBus::new(16);
+
+        assert_eq!(
+            bus.run_blocking_stop("s1", "complete", 0).await,
+            HookOutcome::Proceed
+        );
+    }
+}

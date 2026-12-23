@@ -149,4 +149,23 @@ mod tests {
         assert_eq!(classify("LANE_B_CASE_PROBE"), RenderClass::Search);
         assert_eq!(classify(probe), RenderClass::Search);
     }
+
+    #[test]
+    fn bulk_registration_registers_every_entry_and_last_write_wins() {
+        let first = "bulk_first_probe";
+        let twice = "bulk_twice_probe";
+        assert_eq!(classify(first), RenderClass::Generic);
+        assert_eq!(classify(twice), RenderClass::Generic);
+        crate::register_render_classes([
+            (first, RenderClass::Search),
+            (twice, RenderClass::Network),
+            (twice, RenderClass::Shell),
+        ]);
+        assert_eq!(classify(first), RenderClass::Search);
+        assert_eq!(
+            classify(twice),
+            RenderClass::Shell,
+            "last registration wins"
+        );
+    }
 }

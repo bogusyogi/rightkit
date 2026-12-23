@@ -839,6 +839,28 @@ mod tests {
         assert_eq!(value["sessionId"], "s1");
         assert_eq!(value["detail"], "disk read failed");
     }
+
+    #[test]
+    fn a_frame_that_cannot_serialize_is_none_not_an_empty_string() {
+        struct Unserializable;
+        impl serde::Serialize for Unserializable {
+            fn serialize<S: serde::Serializer>(&self, _: S) -> Result<S::Ok, S::Error> {
+                Err(serde::ser::Error::custom("refused"))
+            }
+        }
+        assert_eq!(frame_data(&Unserializable), None);
+        assert_eq!(
+            frame_data(&serde_json::json!({"seq": 1})).as_deref(),
+            Some("{\"seq\":1}")
+        );
+    }
+
+    #[test]
+    fn a_negative_cursor_reads_as_zero_and_a_real_one_is_kept() {
+        assert_eq!(clamp_cursor(-7), 0);
+        assert_eq!(clamp_cursor(0), 0);
+        assert_eq!(clamp_cursor(41), 41);
+    }
 }
 
 #[cfg(test)]

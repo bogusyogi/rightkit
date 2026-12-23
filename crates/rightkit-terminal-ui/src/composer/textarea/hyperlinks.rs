@@ -92,3 +92,6 @@ impl HyperlinkCache {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;
