@@ -636,18 +636,6 @@ impl TokenTable {
     }
 }
 
-/// `inputs_embeds` (`bucket * HIDDEN` values) and the int64 mask for `ids` padded to `bucket`
-/// with `pad_id` rows and a zero mask.
-#[cfg(test)]
-pub(crate) fn build_inputs(
-    table: &TokenTable,
-    ids: &[i64],
-    bucket: usize,
-    pad_id: i64,
-) -> Result<(Vec<f16>, Vec<i64>), EmbedError> {
-    build_batch_inputs(table, &[ids], 1, bucket, pad_id)
-}
-
 /// `inputs_embeds` (`batch * bucket * HIDDEN` values) and the int64 mask (`batch * bucket`) of a
 /// static batch-`batch` graph. Each of `rows` is padded to `bucket` with `pad_id` rows and a zero
 /// mask; rows `rows.len()..batch` are all padding (every position `pad_id`, mask 0), so they
@@ -1179,6 +1167,17 @@ impl E40Engine {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `inputs_embeds` (`bucket * HIDDEN` values) and the int64 mask for `ids` padded to `bucket`
+    /// with `pad_id` rows and a zero mask.
+    fn build_inputs(
+        table: &TokenTable,
+        ids: &[i64],
+        bucket: usize,
+        pad_id: i64,
+    ) -> Result<(Vec<f16>, Vec<i64>), EmbedError> {
+        build_batch_inputs(table, &[ids], 1, bucket, pad_id)
+    }
 
     /// A `.npy` v1.0 image with the given shape string and `data_bytes` of zero payload.
     fn npy(descr: &str, order: &str, shape: &str, data_bytes: usize) -> Vec<u8> {

@@ -316,8 +316,10 @@ impl Drop for GradleBindOnlySandbox {
     }
 }
 
-#[cfg(all(test, target_os = "macos"))]
+#[cfg(test)]
 mod tests {
+    #![cfg(target_os = "macos")]
+
     use super::*;
     use crate::{
         ArtifactWriter, EffectExecutor, ExternalToolRequest, PolicyAuthorizer, PolicyDecision,
@@ -457,8 +459,7 @@ mod tests {
         if mode == "hang" || mode == "orphan" || mode == "grandchild" {
             if mode != "grandchild" {
                 // The worker is left running on purpose: this test checks that the sandbox reaps it.
-                #[allow(clippy::zombie_processes)]
-                let _child = std::process::Command::new(std::env::current_exe().unwrap())
+                let child = std::process::Command::new(std::env::current_exe().unwrap())
                     .args([
                         "--exact",
                         "gradle_sandbox::tests::gradle_bind_only_worker",
@@ -468,6 +469,8 @@ mod tests {
                     .env("RIGHTKIT_GRADLE_NATIVE_MODE", "grandchild")
                     .spawn()
                     .unwrap();
+                // Handed on rather than dropped: the handle is never waited, as the test requires.
+                std::mem::forget(child);
                 for _ in 0..100 {
                     if state.join("grandchild.pid").is_file() {
                         break;

@@ -118,9 +118,6 @@ const INPUT_FIELDS: &[&str] = &[
     "profileDigest",
 ];
 
-#[cfg(test)]
-const DEFAULT_FRESHNESS_MS: i64 = 86_400_000;
-
 /// Port of `isDigest`: `typeof value === "string" && DIGEST_PATTERN.test(value)`.
 fn is_digest(value: Option<&Value>) -> bool {
     match value.and_then(Value::as_str) {
@@ -973,6 +970,8 @@ mod tests {
     use super::*;
     use std::cell::RefCell;
     use std::collections::HashMap;
+
+    const DEFAULT_FRESHNESS_MS: i64 = 86_400_000;
 
     struct FakeBindingStore {
         bindings: RefCell<HashMap<(String, String, String), Value>>,

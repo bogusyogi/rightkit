@@ -40,15 +40,14 @@ fn install_ctrl_handler(handler: PHANDLER_ROUTINE) {
     assert_ne!(unsafe { SetConsoleCtrlHandler(handler, 1) }, 0);
 }
 
-#[allow(clippy::zombie_processes)]
-fn spawn_live_descendant() {
-    // Deliberately do not wait: this child inherits the tested KILL_ON_CLOSE
-    // job, so leader exit must leave it live for process-tree cleanup.
+// Deliberately not waited: this child inherits the tested KILL_ON_CLOSE job, so leader exit
+// must leave it live for process-tree cleanup. The handle is handed back to the caller.
+fn spawn_live_descendant() -> std::process::Child {
     Command::new(std::env::current_exe().unwrap())
         .args(["--exact", "fixture_child", "--nocapture"])
         .env("RIGHTKIT_WINDOWS_FIXTURE", "grandchild-sleep")
         .spawn()
-        .unwrap();
+        .unwrap()
 }
 
 fn launch(mode: &str, timeout_ms: u64, stdout_limit: usize) -> ProcessLaunch {
@@ -267,7 +266,9 @@ fn fixture_child() {
             std::thread::sleep(Duration::from_secs(2));
         }
         Ok("burst") => print!("{}", "x".repeat(16 * 1024)),
-        Ok("leader-exits-with-descendant") => spawn_live_descendant(),
+        Ok("leader-exits-with-descendant") => {
+            let _descendant = spawn_live_descendant();
+        }
         Ok("grandchild-sleep") => std::thread::sleep(Duration::from_millis(500)),
         _ => {}
     }

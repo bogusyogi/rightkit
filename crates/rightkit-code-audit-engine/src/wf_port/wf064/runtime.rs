@@ -735,3 +735,230 @@ fn finding_from_raw(name: &str, raw: &SurfaceRaw, keys: i64, t: &Thresholds) -> 
         "interactive": raw.interactive,
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_surfaces_rejects_non_array() {
+        let err = parse_surfaces_input(r#"{"label":"x"}"#).unwrap_err();
+        assert!(err.contains("must contain a JSON array"));
+    }
+
+    #[test]
+    fn parse_surfaces_rejects_invalid_json() {
+        let err = parse_surfaces_input("not json").unwrap_err();
+        assert!(err.contains("--surfaces parse failed"));
+    }
+
+    #[test]
+    fn parse_surfaces_drops_non_object_entries() {
+        let parsed =
+            parse_surfaces_input(r#"[{"label":"a"}, "skip-me", 42, {"label":"b"}]"#).unwrap();
+        assert_eq!(parsed.targets.len(), 2);
+    }
+
+    #[test]
+    fn classify_runtime_failure_precedence() {
+        assert_eq!(
+            classify_runtime_failure("No Chrome/Edge found for the runtime pass."),
+            "browser-unavailable"
+        );
+        assert_eq!(
+            classify_runtime_failure("timed out waiting for app load"),
+            "app-load-timeout"
+        );
+        assert_eq!(
+            classify_runtime_failure("CDP handshake failed"),
+            "cdp-unavailable"
+        );
+        assert_eq!(
+            classify_runtime_failure("something else entirely"),
+            "runtime-execution"
+        );
+    }
+
+    #[test]
+    fn build_degraded_report_shape() {
+        let gaps = vec![json!({"kind": "browser-unavailable"})];
+        let denominator = json!({"kind": "runtime-surfaces", "expected": 1, "examined": 0});
+        let report = build_degraded_report(&gaps, &denominator, Some("http://localhost:1422"), 12);
+        assert_eq!(report["status"], json!("unproven"));
+        assert_eq!(report["incomplete"], json!(true));
+        assert_eq!(report["complete"], json!(false));
+        assert_eq!(report["surfaces_found"], json!(1));
+        assert_eq!(report["url"], json!("http://localhost:1422"));
+    }
+}
+
+#[cfg(test)]
+mod pure_logic_tests {
+    use super::*;
+
+    #[test]
+    fn typed_flags_expensive_typing_threshold() {
+        let t = Thresholds::default();
+        let typed = TypedMetrics {
+            per_key_ms: 9.0,
+            ..Default::default()
+        };
+        let flags = typed_flags(&typed, 12, &t);
+        assert!(flags.iter().any(|f| f.starts_with("expensive-typing:")));
+    }
+
+    #[test]
+    fn typed_flags_under_threshold_is_clean() {
+        let t = Thresholds::default();
+        let typed = TypedMetrics {
+            per_key_ms: 2.0,
+            ..Default::default()
+        };
+        assert!(typed_flags(&typed, 12, &t).is_empty());
+    }
+
+    #[test]
+    fn typed_flags_long_tasks() {
+        let t = Thresholds::default();
+        let typed = TypedMetrics {
+            long_tasks_ms: vec![60.0, 75.0],
+            ..Default::default()
+        };
+        let flags = typed_flags(&typed, 12, &t);
+        assert!(flags
+            .iter()
+            .any(|f| f == "long-tasks-while-typing: 60,75ms"));
+    }
+
+    #[test]
+    fn typed_flags_wide_rerender_needs_more_than_three_heavy() {
+        let t = Thresholds::default();
+        let keys = 10;
+        // 4 components each re-rendering on >=80% of keystrokes trips it.
+        let typed = TypedMetrics {
+            top_renderers: vec![
+                ("A".into(), 9),
+                ("B".into(), 9),
+                ("C".into(), 8),
+                ("D".into(), 8),
+                ("E".into(), 1),
+            ],
+            ..Default::default()
+        };
+        let flags = typed_flags(&typed, keys, &t);
+        assert!(flags
+            .iter()
+            .any(|f| f.starts_with("wide-rerender: 4 components")));
+    }
+
+    #[test]
+    fn clicked_flags_expensive_click_and_burst() {
+        let t = Thresholds::default();
+        let clicked = ClickedMetrics {
+            avg_script_ms_per_click: 150.0,
+            per_click: vec![("Tab A".into(), 12)],
+            ..Default::default()
+        };
+        let flags = clicked_flags(&clicked, &t);
+        assert!(flags.iter().any(|f| f.starts_with("expensive-click:")));
+        assert!(flags
+            .iter()
+            .any(|f| f.starts_with("heavy-click-rerender:") && f.contains("Tab A:12 commits")));
+    }
+
+    #[test]
+    fn a11y_flag_counts_serious() {
+        let violations = vec![
+            AxeViolation {
+                id: "x".into(),
+                impact: Some("serious".into()),
+                help: "h".into(),
+                count: 1,
+                target: "t".into(),
+                help_url: "u".into(),
+            },
+            AxeViolation {
+                id: "y".into(),
+                impact: Some("minor".into()),
+                help: "h".into(),
+                count: 1,
+                target: "t".into(),
+                help_url: "u".into(),
+            },
+        ];
+        let flag = a11y_flag(&violations).unwrap();
+        assert_eq!(flag, "a11y: 2 axe violation(s), 1 serious+ (wcag2a/aa)");
+    }
+
+    #[test]
+    fn a11y_flag_none_when_empty() {
+        assert_eq!(a11y_flag(&[]), None);
+    }
+
+    #[test]
+    fn console_errors_flag_pluralizes_count() {
+        assert_eq!(
+            console_errors_flag(&["e1".to_string(), "e2".to_string()]),
+            Some("2 console error/exception(s)".to_string())
+        );
+        assert_eq!(console_errors_flag(&[]), None);
+    }
+
+    #[test]
+    fn testing_honesty_incomplete_when_nothing_reachable_and_few_interactive() {
+        let (incomplete, shallow) = testing_honesty(false, 0, 1);
+        assert!(incomplete);
+        assert!(!shallow);
+    }
+
+    #[test]
+    fn testing_honesty_shallow_when_rendered_but_nothing_reachable() {
+        let (incomplete, shallow) = testing_honesty(false, 0, 5);
+        assert!(!incomplete);
+        assert!(shallow);
+    }
+
+    #[test]
+    fn testing_honesty_clean_when_tested() {
+        let (incomplete, shallow) = testing_honesty(true, 0, 5);
+        assert!(!incomplete);
+        assert!(!shallow);
+    }
+
+    #[test]
+    fn assemble_report_status_pass_vs_candidates() {
+        let denom = json!({"kind": "runtime-surfaces", "expected": 1, "examined": 1});
+        let clean = assemble_report(
+            Some("http://x"),
+            &[json!({"surface": "default", "flags": []})],
+            &[],
+            &denom,
+            1,
+            1,
+            12,
+            0,
+            false,
+            false,
+            true,
+            0,
+        );
+        assert_eq!(clean["status"], json!("pass"));
+        assert_eq!(clean["complete"], json!(true));
+
+        let flagged = assemble_report(
+            Some("http://x"),
+            &[json!({"surface": "default", "flags": ["x"]})],
+            &[],
+            &denom,
+            1,
+            1,
+            12,
+            0,
+            false,
+            false,
+            true,
+            0,
+        );
+        assert_eq!(flagged["status"], json!("candidates"));
+    }
+}

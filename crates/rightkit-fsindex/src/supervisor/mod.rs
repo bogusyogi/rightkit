@@ -247,3 +247,38 @@ pub trait Host: Send + Sync {
     fn empty_scope_note(&self) -> String;
     fn off_note(&self, trips: u32, reason: &str) -> String;
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn name_hits_are_kept_inside_the_folders() {
+        let found = |path: &str| Found {
+            path: path.into(),
+            name: String::new(),
+            is_dir: false,
+            bytes: 0,
+        };
+        let hits = names_within(Some(vec![found("/a/x"), found("/b/y")]), 5, &["/b".into()]);
+        assert!(hits.ready);
+        assert_eq!(hits.rows.len(), 1);
+        assert_eq!(hits.rows[0].path, "/b/y");
+        assert!(!names_within(None, 5, &[]).ready);
+        assert_eq!(
+            (name_fetch(10, &[]), name_fetch(500, &["/b".into()])),
+            (10, 8000)
+        );
+    }
+
+    #[test]
+    fn health_settles_from_healthy_and_back() {
+        let mut health = healthy_since(10);
+        assert!(!settle(&mut health, Vec::new(), 20));
+        assert_eq!(health.since, 10);
+        assert!(settle(&mut health, vec!["slow".into()], 30));
+        assert_eq!((health.state.as_str(), health.since), ("unhealthy", 30));
+        assert!(settle(&mut health, Vec::new(), 40));
+        assert_eq!((health.state.as_str(), health.since), ("healthy", 40));
+    }
+}

@@ -492,8 +492,10 @@ fn derive_key(root: &[u8], mac_domain: &str) -> Vec<u8> {
     mac.finalize().into_bytes().to_vec()
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod tests {
+    #![cfg(unix)]
+
     use super::*;
     use std::os::unix::fs::{symlink, PermissionsExt};
     use std::sync::atomic::{AtomicU64, Ordering};

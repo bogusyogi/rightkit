@@ -198,45 +198,46 @@ pub(super) fn canonical_owned_path(path: &Path) -> Result<PathBuf, SandboxGap> {
     Ok(canonical)
 }
 
-/// CI provisions one exclusive private directory; environment alone never
-/// exempts its path, ownership, mode or ancestors from native validation.
-#[cfg(all(test, target_os = "macos"))]
-fn ci_ipc_run_storage(path: &Path) -> Result<PathBuf, SandboxGap> {
-    use std::os::unix::fs::MetadataExt;
-    let name = path
-        .file_name()
-        .and_then(|name| name.to_str())
-        .unwrap_or_default();
-    if path.parent() != Some(Path::new("/private/tmp"))
-        || !name.starts_with("li-ci.")
-        || name.len() != 14
-        || !name[6..].bytes().all(|byte| byte.is_ascii_alphanumeric())
-    {
-        return Err(ipc_error(
-            "CI IPC storage must be /private/tmp/li-ci.<8 alphanumeric characters>",
-        ));
-    }
-    let canonical = canonical_owned_path(path)?;
-    let meta = std::fs::symlink_metadata(&canonical).map_err(ipc_error)?;
-    if meta.uid() != unsafe { libc::geteuid() } || meta.mode() & 0o7777 != 0o700 {
-        return Err(ipc_error(
-            "CI IPC storage must be effective-owner mode 0700",
-        ));
-    }
-    Ok(canonical)
-}
-
-/// No arbitrary temporary fallback. CI explicitly provisions private IPC
-/// storage through `RIGHTKIT_CI_IPC_STORAGE`; without it the storage tests skip.
-#[cfg(all(test, target_os = "macos"))]
-fn ipc_run_storage() -> Option<PathBuf> {
-    let path = PathBuf::from(std::env::var_os("RIGHTKIT_CI_IPC_STORAGE")?);
-    ci_ipc_run_storage(&path).ok()
-}
-
-#[cfg(all(test, target_os = "macos"))]
+#[cfg(test)]
 mod storage_tests {
+    #![cfg(target_os = "macos")]
+
     use super::*;
+
+    /// CI provisions one exclusive private directory; environment alone never
+    /// exempts its path, ownership, mode or ancestors from native validation.
+    fn ci_ipc_run_storage(path: &Path) -> Result<PathBuf, SandboxGap> {
+        use std::os::unix::fs::MetadataExt;
+        let name = path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or_default();
+        if path.parent() != Some(Path::new("/private/tmp"))
+            || !name.starts_with("li-ci.")
+            || name.len() != 14
+            || !name[6..].bytes().all(|byte| byte.is_ascii_alphanumeric())
+        {
+            return Err(ipc_error(
+                "CI IPC storage must be /private/tmp/li-ci.<8 alphanumeric characters>",
+            ));
+        }
+        let canonical = canonical_owned_path(path)?;
+        let meta = std::fs::symlink_metadata(&canonical).map_err(ipc_error)?;
+        if meta.uid() != unsafe { libc::geteuid() } || meta.mode() & 0o7777 != 0o700 {
+            return Err(ipc_error(
+                "CI IPC storage must be effective-owner mode 0700",
+            ));
+        }
+        Ok(canonical)
+    }
+
+    /// No arbitrary temporary fallback. CI explicitly provisions private IPC
+    /// storage through `RIGHTKIT_CI_IPC_STORAGE`; without it the storage tests skip.
+    fn ipc_run_storage() -> Option<PathBuf> {
+        let path = PathBuf::from(std::env::var_os("RIGHTKIT_CI_IPC_STORAGE")?);
+        ci_ipc_run_storage(&path).ok()
+    }
+
     use sha2::{Digest, Sha256};
     use std::{fs, os::unix::fs::DirBuilderExt};
 
@@ -489,8 +490,10 @@ pub fn authenticate(
     Err(SandboxGap::UnsupportedPlatform)
 }
 
-#[cfg(all(test, target_os = "macos"))]
+#[cfg(test)]
 mod tests {
+    #![cfg(target_os = "macos")]
+
     use super::*;
 
     #[test]

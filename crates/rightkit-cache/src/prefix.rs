@@ -184,10 +184,9 @@ mod fnv_tests {
     }
 
     #[test]
-    #[allow(deprecated)]
     fn the_legacy_variant_is_unchanged_and_differs_from_the_standard() {
         // Pinned so existing persisted keys keep their values.
-        let legacy = fnv1a("");
+        let legacy = legacy_fnv1a("");
         assert_eq!(legacy, 1469598103934665603);
         assert_ne!(legacy, fnv1a_64(""));
     }

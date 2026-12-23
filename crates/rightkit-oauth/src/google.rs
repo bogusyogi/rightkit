@@ -652,10 +652,10 @@ impl GoogleSession {
 
 #[cfg(test)]
 mod tests {
+    #![cfg(feature = "server")]
     use super::*;
-    use crate::credentials::SecretTokenStore;
-    use crate::OAuthConfig;
-    use rightkit_http::testing::{loopback_config, MockResponse, MockServer};
+    use crate::testing::{loopback_config, MockResponse, MockServer};
+    use crate::{MemoryTokenStore, OAuthConfig};
     use rightkit_http::{percent_decode, ClientConfig, RetryPolicy};
     use serde_json::json;
 
@@ -944,13 +944,7 @@ mod tests {
     // ---- session ----
 
     fn memory_store() -> Arc<dyn TokenStore> {
-        let store = rightkit_credentials::Store::open(
-            rightkit_credentials::Config::new(
-                rightkit_credentials::Namespace::new("dev.rightkit.oauth.google.test").unwrap(),
-            )
-            .backend(Arc::new(rightkit_credentials::MemoryBackend::new())),
-        );
-        Arc::new(SecretTokenStore::new(store))
+        Arc::new(MemoryTokenStore::new())
     }
 
     fn id_token_for(nonce: Option<&str>) -> String {

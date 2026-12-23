@@ -673,3 +673,129 @@ pub(super) fn parse(
     }
     Ok(diagnostics)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn parser_fixture() -> (PathBuf, Planned) {
+        // Parser tests use disposable metadata, never claim an Apple SDK execution.
+        let base = std::env::temp_dir().join(format!(
+            "mobile-parser-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        // Match production's canonical root binding before deriving child paths.
+        // Windows canonicalize adds its native extended-length prefix.
+        std::fs::create_dir_all(&base).unwrap();
+        let base = base.canonicalize().unwrap();
+        let root = base.join("root");
+        let stage = base.join("stage");
+        for path in [&root, &stage] {
+            std::fs::create_dir_all(path).unwrap();
+        }
+        let source = "let value: Int = 1\n";
+        for path in [&root, &stage] {
+            std::fs::write(path.join("App.swift"), source).unwrap();
+        }
+        let settings = base.join("SDKSettings.json");
+        std::fs::write(&settings, b"parser test metadata").unwrap();
+        std::fs::write(stage.join(".legion-swiftlint.yml"), LINT_CONFIG).unwrap();
+        let binding = json!({"schema":"legion-mobile-inputs/1", "root":root,"stage":stage,
+            "sources":{"App.swift":sha256_text(source.as_bytes())},"selected":["App.swift"],
+            "platform":{"sdkSettings":settings,"sdkSettingsDigest":sha256_text(b"parser test metadata")}});
+        std::fs::write(stage.join(BINDING), serde_json::to_vec(&binding).unwrap()).unwrap();
+        let mut item = command(
+            "analyzer",
+            &["swiftlint"],
+            &stage,
+            vec![],
+            Parser::MobileLint,
+            &[0, 2],
+        );
+        item.source_path = Some("App.swift".into());
+        item.env.push((
+            BINDING_DIGEST_ENV,
+            sha256_text(&std::fs::read(stage.join(BINDING)).unwrap()),
+        ));
+        (base, item)
+    }
+
+    #[test]
+    fn mobile_json_clean_planted_malformed_and_source_binding_controls() {
+        let (base, mut item) = parser_fixture();
+        assert!(parse(b"[]", Some(b""), Some(0), &item).unwrap().is_empty());
+        let planted = json!([{"file":Path::new(&item.cwd_rel).join("App.swift"), "line":1,
+            "rule_id":"force_cast","severity":"Warning","reason":"Force casts should be avoided"}]);
+        let diagnostics = parse(
+            &serde_json::to_vec(&planted).unwrap(),
+            Some(b""),
+            Some(2),
+            &item,
+        )
+        .unwrap();
+        assert_eq!(diagnostics[0].path, "App.swift");
+        assert_eq!(diagnostics[0].rule, "swiftlint:force_cast");
+        for bytes in [b"".as_slice(), b"{}", b"[", b"null"] {
+            assert!(parse(bytes, Some(b""), Some(0), &item).is_err());
+        }
+        assert!(parse(b"[]", Some(b""), Some(2), &item).is_err());
+        for (key, value) in [
+            ("file", json!("../../App.swift")),
+            ("line", json!(100)),
+            ("severity", json!("unknown")),
+            ("rule_id", json!("")),
+        ] {
+            let mut malformed = planted.clone();
+            malformed[0][key] = value;
+            assert!(parse(
+                &serde_json::to_vec(&malformed).unwrap(),
+                Some(b""),
+                Some(2),
+                &item
+            )
+            .is_err());
+        }
+        item.parser = Parser::MobileCompiler;
+        item.programs = &["swiftc"];
+        let diagnostic = format!(
+            "{}:1:1: error: cannot convert value\n",
+            Path::new(&item.cwd_rel).join("App.swift").display()
+        );
+        assert_eq!(
+            parse(b"", Some(diagnostic.as_bytes()), Some(1), &item)
+                .unwrap()
+                .len(),
+            1
+        );
+        assert!(parse(b"", Some(b"unexpected garbage"), Some(0), &item).is_err());
+        assert!(parse(b"", Some(b"swiftc: error: missing SDK"), Some(1), &item).is_err());
+        assert!(parse(b"", None, Some(0), &item).is_err());
+        let source_path = base.join("root").join("App.swift");
+        let staged_path = base.join("stage").join("App.swift");
+        let original = std::fs::read(&source_path).unwrap();
+        std::fs::write(&source_path, "changed\n").unwrap();
+        assert_eq!(snapshot(&item).unwrap_err(), "mobile-source-changed");
+        std::fs::write(&source_path, original).unwrap();
+        assert!(snapshot(&item).is_ok());
+        std::fs::write(&staged_path, "changed staged bytes\n").unwrap();
+        assert_eq!(snapshot(&item).unwrap_err(), "mobile-source-changed");
+        std::fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    fn mobile_sdk_metadata_drift_and_nonzero_test_exit_are_not_passes() {
+        let (base, mut item) = parser_fixture();
+        item.parser = Parser::MobileProcess;
+        assert!(parse(b"tests passed", Some(b""), Some(0), &item)
+            .unwrap()
+            .is_empty());
+        assert!(parse(b"tests failed", Some(b""), Some(1), &item).is_err());
+        std::fs::write(base.join("SDKSettings.json"), "drift").unwrap();
+        assert!(snapshot(&item).is_err());
+        std::fs::remove_dir_all(base).unwrap();
+    }
+}

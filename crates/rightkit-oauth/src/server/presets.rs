@@ -217,8 +217,9 @@ fn register_at(
 
 #[cfg(test)]
 mod tests {
+    #![cfg(feature = "google")]
     use super::*;
-    use rightkit_http::testing::{loopback_config, MockResponse, MockServer};
+    use crate::testing::{loopback_config, MockResponse, MockServer};
     use serde_json::json;
 
     #[test]
@@ -233,7 +234,7 @@ mod tests {
         let http = Client::new(loopback_config());
         let app = register_at(
             &http,
-            &server.base_url(),
+            &server.url(""),
             "PostRight",
             &["https://app.example/cb"],
             &["write:statuses", "read:accounts"],
@@ -251,6 +252,7 @@ mod tests {
         assert_eq!(requests.len(), 1);
         assert_eq!(requests[0].method, "POST");
         assert_eq!(requests[0].path(), "/api/v1/apps");
+        assert_eq!(requests[0].header("accept"), Some("application/json"));
         let body = requests[0].body_json();
         assert_eq!(body["client_name"], "PostRight");
         assert_eq!(body["redirect_uris"], json!(["https://app.example/cb"]));
@@ -269,7 +271,7 @@ mod tests {
             let http = Client::new(loopback_config());
             let err = register_at(
                 &http,
-                &server.base_url(),
+                &server.url(""),
                 "App",
                 &["https://a.example/cb"],
                 &[],

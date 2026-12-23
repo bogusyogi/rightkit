@@ -229,3 +229,22 @@ pub(super) fn verify(audited_root: &Path, sdk: &Path) -> Result<Option<Value>, S
     }
     Ok(Some(descriptor))
 }
+
+#[cfg(test)]
+mod canonical_digest_tests {
+    use super::*;
+
+    #[test]
+    fn canonical_digest_ignores_nested_object_insertion_order() {
+        let first: Value = serde_json::from_str(r#"{"outer":{"b":2,"a":1}}"#).unwrap();
+        let reordered: Value = serde_json::from_str(r#"{"outer":{"a":1,"b":2}}"#).unwrap();
+        assert_ne!(
+            sha256_text(&serde_json::to_vec(&first).unwrap()),
+            sha256_text(&serde_json::to_vec(&reordered).unwrap())
+        );
+        assert_eq!(
+            canonical_digest(&first, "test-canonicalization").unwrap(),
+            canonical_digest(&reordered, "test-canonicalization").unwrap()
+        );
+    }
+}

@@ -385,3 +385,23 @@ pub fn production_authority_env() -> AuthorityEnv {
         audit: Box::new(|path| protected_location(path, true)),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn windows_acl_accepts_trusted_owner_and_read_only_users() {
+        let info = json!({"ownerSID": "S-1-5-18", "attributes": "Directory", "elevated": false, "directory": true, "nonempty": true,
+            "access": [{"identitySID": "S-1-5-32-545", "type": "Allow", "mask": 0x0012_00a9u32, "propagationFlags": 0}]});
+        assert!(evaluate_windows_acl(&info, r"C:\ProgramData\Orthic Labs", true).is_empty());
+    }
+
+    #[test]
+    fn windows_acl_refuses_user_owner_write_and_elevation() {
+        let info = json!({"ownerSID": "S-1-5-21-1-2-3-1001", "attributes": "Directory", "elevated": true,
+            "access": [{"identitySID": "S-1-5-32-545", "type": "Allow", "mask": 0x4000_0000u32, "propagationFlags": 0}]});
+        let problems = evaluate_windows_acl(&info, r"C:\x", true);
+        assert_eq!(problems.len(), 3, "{problems:?}");
+    }
+}
