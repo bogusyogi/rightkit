@@ -20,7 +20,7 @@ export function useQueueController(args: {
   fallbackWithoutSnapshot?: boolean;
 }) {
   const { client, visible, reportError, notify, onDetailRerun, labels } = args;
-  const store = useQueueStore();
+  const store = useQueueStore(labels);
   const { insertJobs, beginSnapshot, applySnapshot } = store;
   const clientRef = useRef(client);
   clientRef.current = client;
@@ -63,6 +63,7 @@ export function useQueueController(args: {
     touched: store.touchedRef,
     beginSnapshot,
     applySnapshot,
+    jobReady: labels.jobReady,
     fallbackWithoutSnapshot: args.fallbackWithoutSnapshot,
   });
 

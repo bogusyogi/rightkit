@@ -2,17 +2,20 @@ import { useCallback, useRef } from "react";
 import type { DisplayJob, MediaSpec } from "../contract.js";
 import { alreadyQueuedNotice, duplicatesOf, type AlreadyQueuedText } from "../lib/alreadyQueued.js";
 import { addJobsFailure, formatInvokeError } from "../lib/errorMessage.js";
+import type { JobAnnouncementLabels } from "../lib/jobAnnouncement.js";
 import { insertAccepted, isTerminalStage } from "../lib/jobState.js";
 import { isMac } from "../lib/platform.js";
 import type { QueueClient } from "./queueClient.js";
 import type { QueueStore } from "./useQueueStore.js";
 
 /** The app's words. */
-export interface QueueActionLabels {
+export interface QueueActionLabels extends JobAnnouncementLabels {
   /** Summary after a bulk clear that could not remove every job. */
   notRemoved: (count: number) => string;
   /** Notice for links that are already queued or running. */
   alreadyQueued: AlreadyQueuedText;
+  /** Body of the system notification for a finished job; `null` when the job is no longer listed. */
+  jobReady: (name: string | null) => string;
 }
 
 export interface RetryGroup {

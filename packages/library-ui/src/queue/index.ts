@@ -1,17 +1,9 @@
-// The queue's logic (./controllers, ./hooks, ./lib), and the screens ScrapeRight still has here:
-// paste bar, job card, file actions, drop overlay, icons and its Detail screen over the library
-// reader. Those call ScrapeRight's Tauri commands by name.
+// The logic of a download and transcription queue: controllers, hooks and rules, with no screens,
+// styles or copy. The host draws its own and supplies the words.
 
 export * from "./contract.js";
-export * from "./components/CategoryIcon.js";
-export * from "./components/DropOverlay.js";
-export * from "./components/JobCard.js";
-export * from "./components/PasteBar.js";
-export * from "./components/SourcePlatformIcon.js";
-export * from "./components/TranscriptFileActions.js";
 export * from "./hooks/useEngineEvents.js";
 export * from "./lib/alreadyQueued.js";
-export * from "./lib/categoryDisplay.js";
 export * from "./lib/dropOverlay.js";
 export * from "./lib/errorMessage.js";
 export * from "./lib/fileFilters.js";
@@ -30,11 +22,11 @@ export * from "./lib/platform.js";
 export * from "./lib/playlistUrl.js";
 export * from "./lib/queueView.js";
 export * from "./lib/requestGate.js";
+export * from "./lib/sourcePlatform.js";
 export * from "./lib/transcriptActions.js";
 export * from "./lib/transcriptHooks.js";
 export * from "./lib/transcriptLoad.js";
 export * from "./lib/workbench.js";
-export * from "./views/Detail.js";
 export * from "./hooks/useHistoryLibrary.js";
 export * from "./lib/desktopSources.js";
 export * from "./lib/historyPage.js";
@@ -50,5 +42,4 @@ export * from "./controllers/useTranscriptDetailController.js";
 export * from "./controllers/useWorkbenchPreview.js";
 export * from "./controllers/useWorkbenchSelection.js";
 export * from "./controllers/useWorkspaceController.js";
-export * from "./lib/badgeTone.js";
 export * from "./lib/workspaceSources.js";

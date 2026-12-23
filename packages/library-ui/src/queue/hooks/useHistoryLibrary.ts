@@ -20,19 +20,14 @@ export interface HistoryLibraryLabels {
   untitledFileName: string;
 }
 
-export const DEFAULT_HISTORY_LIBRARY_LABELS: HistoryLibraryLabels = {
-  deleteFailed: (count) => `${count} item(s) could not be deleted and were kept selected.`,
-  deleteSelected: "Delete selected",
-  untitledFileName: "transcript",
-};
-
 export interface HistoryLibraryOptions {
   invoke: InvokeFn;
   /** The host's folder dialog for bulk export. */
   pickFolder: () => Promise<string | null | undefined>;
   /** Rows per page requested from the shell. */
   pageSize: number;
-  labels?: Partial<HistoryLibraryLabels>;
+  /** The app's words. */
+  labels: HistoryLibraryLabels;
 }
 
 /**
@@ -46,8 +41,8 @@ export function useHistoryLibrary({ invoke, pickFolder, pageSize, labels }: Hist
   pickFolderRef.current = pickFolder;
   const pageSizeRef = useRef(pageSize);
   pageSizeRef.current = pageSize;
-  const labelsRef = useRef(DEFAULT_HISTORY_LIBRARY_LABELS);
-  labelsRef.current = { ...DEFAULT_HISTORY_LIBRARY_LABELS, ...labels };
+  const labelsRef = useRef(labels);
+  labelsRef.current = labels;
 
   const [query, setQuery] = useState("");
   const [rows, setRows] = useState<HistoryRow[]>([]);
