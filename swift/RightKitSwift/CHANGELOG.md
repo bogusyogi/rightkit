@@ -30,6 +30,7 @@ Password-vault copies (#2521), capture exclusion and one-shot sound (#413), devi
 - New product `RightKitPrivilegedTrash` (macOS): `RightKitTrashPolicy` and `RightKitTrashMover` for a root move-to-Trash helper. The host keeps its XPC listener, caller requirement and wording. Additive.
 - New product `RightKitFinderMenu` (macOS): `RightKitFinderMenuActions` for a Finder Sync extension. Additive.
 - RightKitSystem (macOS): `RightKitRegionCapture.interactive(to:)`. Additive.
+- New product `RightKitDiskImage` (macOS): `DiskImageEngine` and `DiskImageArbiter` with their value types. The host keeps the prompts and all wording. Additive.
 
 ## 0.12.0 - 2026-12-22
 

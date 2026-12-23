@@ -41,6 +41,7 @@ let package = Package(
         .library(name: "RightKitTextExpansion", targets: ["RightKitTextExpansion"]),
         .library(name: "RightKitPrivilegedTrash", targets: ["RightKitPrivilegedTrash"]),
         .library(name: "RightKitFinderMenu", targets: ["RightKitFinderMenu"]),
+        .library(name: "RightKitDiskImage", targets: ["RightKitDiskImage"]),
         .library(name: "RightKitHotkeys", targets: ["RightKitHotkeys"]),
         .library(name: "RightKitAudio", targets: ["RightKitAudio"]),
         .library(name: "RightKitTTS", targets: ["RightKitTTS"]),
@@ -158,6 +159,9 @@ let package = Package(
         .testTarget(name: "RightKitPrivilegedTrashTests", dependencies: ["RightKitPrivilegedTrash"]),
         // Finder Sync menu actions, extension-safe (macOS only; empty elsewhere).
         .target(name: "RightKitFinderMenu", swiftSettings: [.swiftLanguageMode(.v5)]),
+        // Mounted disk image inspection, app install and eject (macOS only; empty elsewhere).
+        .target(name: "RightKitDiskImage", swiftSettings: [.swiftLanguageMode(.v5)]),
+        .testTarget(name: "RightKitDiskImageTests", dependencies: ["RightKitDiskImage"], swiftSettings: [.swiftLanguageMode(.v5)]),
         .target(name: "RightKitAudio"),
         .testTarget(name: "RightKitAudioTests", dependencies: ["RightKitAudio"]),
         .target(name: "RightKitTTS", dependencies: ["RightKitAudio"]),
