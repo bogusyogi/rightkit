@@ -2892,7 +2892,7 @@
       "pkId": "PK34",
       "id": "ci/consumers/rightkit-hooks/src/main.rs",
       "files": {
-        "Cargo.toml": "cf7d67b61c1f2bceafbcf9d2a2b76d8597da7a0912791dc95af9dc174b9e92bf",
+        "Cargo.toml": "4d8218e0f6f98b4a1b864afbc7167daa8fe60cccc19c5337ac80bc8693402052",
         "README.md": "7b92ba222bcda5c0a6a37ab7de9c0433cdaa220a0c21ba576b81945ec9b0e8b9",
         "src/main.rs": "81b3c522d503e3cd84fc0be1efef048e20a4c99ab09f663df910f03b042d1e5b"
       }
