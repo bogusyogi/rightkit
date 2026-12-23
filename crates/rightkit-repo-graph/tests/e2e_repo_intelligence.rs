@@ -35,7 +35,12 @@ fn serial() -> std::sync::MutexGuard<'static, ()> {
 
 /// Git with an empty global and system configuration (`config`), no signing and no hooks.
 fn isolated_git(config: &Path) -> std::process::Command {
-    let mut command = crate::hidden_command("git");
+    let mut command = std::process::Command::new("git");
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt as _;
+        command.creation_flags(0x0800_0000);
+    }
     command
         .env("GIT_CONFIG_GLOBAL", config)
         .env("GIT_CONFIG_SYSTEM", config)
@@ -594,17 +599,4 @@ fn bug_build_leaves_user_working_tree_unchanged() {
         added.is_empty() && modified.is_empty(),
         "build changed the repo: added={added:?} modified={modified:?}"
     );
-}
-
-/// Spawn a test child without a visible Windows console (CREATE_NO_WINDOW).
-#[allow(clippy::disallowed_methods)]
-fn hidden_command(program: impl AsRef<std::ffi::OsStr>) -> std::process::Command {
-    #[cfg_attr(not(windows), allow(unused_mut))]
-    let mut command = std::process::Command::new(program);
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt as _;
-        command.creation_flags(0x0800_0000);
-    }
-    command
 }

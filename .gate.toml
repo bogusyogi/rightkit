@@ -310,9 +310,6 @@ features = "cipher,encrypted-lifecycle,hooks,sqlcipher-libtomcrypt"
 # A build without a cipher must refuse a key.
 extra_tests = ["cargo test -p rightkit-db --locked --release --features bundled --test contract"]
 
-[workspace.rightkit-asr]
-features = "onnx-tdt"
-
 [workspace.rightkit-device]
 features = "license-client"
 
