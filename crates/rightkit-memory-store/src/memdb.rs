@@ -900,8 +900,9 @@ fn stored_schema_version(path: &Path) -> Option<i64> {
     found
 }
 
+/// 0 is a new file, and every version from 1 is upgraded in place.
 fn is_mismatch(found: i64) -> bool {
-    found != 0 && found != LATEST_SCHEMA_VERSION
+    !(0..=LATEST_SCHEMA_VERSION).contains(&found)
 }
 
 fn record_replacement(
@@ -2515,5 +2516,78 @@ mod tests {
         };
         assert_eq!(negative.chars_saved(), -40);
         assert_eq!(negative.tokens_saved(), -10);
+
+    /// A store file as the first migration alone writes it, holding one memory.
+    fn schema_1_store(name: &str) -> PathBuf {
+        let dir =
+            std::env::temp_dir().join(format!("rk-store-upgrade-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("create the store folder");
+        let path = dir.join("cortex.db");
+        let mut conn = open_store(&path).expect("open a new store");
+        let options = MigrateOptions {
+            backup: false,
+            ..MigrateOptions::default()
+        };
+        rightkit_db::migrate(&mut conn, Some(&path), &MIGRATIONS[..1], &options)
+            .map(|_| ())
+            .expect("write schema 1");
+        conn.execute(
+            "INSERT INTO memories (id, tier, content, keywords, score, created_at, access_count)
+             VALUES ('kept', 'semantic', 'the kettle is blue', '', 1.0, '2026-01-01T00:00:00Z', 0)",
+            [],
+        )
+        .expect("insert a memory");
+        drop(conn);
+        assert_eq!(stored_schema_version(&path), Some(1));
+        path
+    }
+
+    fn kept_memory(db: &MemDb) -> String {
+        db.lock()
+            .query_row(
+                "SELECT content FROM memories WHERE id = 'kept'",
+                [],
+                |row| row.get(0),
+            )
+            .expect("the memory from before the upgrade")
+    }
+
+    #[test]
+    fn opening_a_schema_1_store_upgrades_it_and_keeps_its_memories() {
+        let path = schema_1_store("write");
+        let db = MemDb::open(&path).expect("open an older store");
+        assert_eq!(kept_memory(&db), "the kettle is blue");
+        assert_eq!(stored_schema_version(&path), Some(LATEST_SCHEMA_VERSION));
+        drop(db);
+        let db = MemDb::open_read_only(&path).expect("open the upgraded store read-only");
+        assert_eq!(kept_memory(&db), "the kettle is blue");
+    }
+
+    #[test]
+    fn the_step_before_a_read_only_open_upgrades_a_schema_1_store() {
+        let path = schema_1_store("read");
+        upgrade_older_store(&path).expect("upgrade an older store");
+        assert_eq!(stored_schema_version(&path), Some(LATEST_SCHEMA_VERSION));
+        let db = MemDb::open(&path).expect("open the upgraded store");
+        assert_eq!(kept_memory(&db), "the kettle is blue");
+    }
+
+    #[test]
+    fn a_newer_store_is_refused_and_left_untouched() {
+        let path = schema_1_store("newer");
+        let newer = LATEST_SCHEMA_VERSION + 1;
+        open_store(&path)
+            .expect("open the store file")
+            .pragma_update(None, "user_version", newer)
+            .expect("mark the store newer");
+        let error = MemDb::open(&path)
+            .err()
+            .expect("a newer store must be refused");
+        assert_eq!(
+            store_newer_error(&error).map(|refused| refused.found),
+            Some(newer)
+        );
+        assert_eq!(stored_schema_version(&path), Some(newer));
     }
 }

@@ -1,5 +1,5 @@
-// Agent daemon client, transcript reducer, session loading, offline cache, pairing store and
-// on-device runtime handle for Android hosts. Kotlin over the platform: no third-party runtime
+// Agent daemon client, transcript reducer, session loading, offline cache, pairing store,
+// on-device runtime handle and library load, and Compose-free screen state holders for Android hosts. Kotlin over the platform: no third-party runtime
 // dependency and no native library of its own. The host supplies storage names and wording.
 
 plugins {

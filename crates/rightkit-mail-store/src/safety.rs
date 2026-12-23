@@ -29,7 +29,8 @@ impl MutationClass {
     }
 }
 
-/// Permit `action` of the given class. Records an `audit_log` row (`mutation`).
+/// Permit `action` of the given class. Records an `audit_log` row (`mutation`); an action that
+/// cannot be recorded is refused.
 pub fn guard(
     conn: &Connection,
     class: MutationClass,
@@ -41,8 +42,7 @@ pub fn guard(
         "mutation",
         account_id,
         &format!("{} action: {action}", class.label()),
-    );
-    Ok(())
+    )
 }
 
 #[cfg(test)]

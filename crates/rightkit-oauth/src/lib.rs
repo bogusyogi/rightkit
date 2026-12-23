@@ -1070,7 +1070,7 @@ pub(crate) fn parse_tokens(
     let refresh = v
         .get("refresh_token")
         .and_then(|x| x.as_str())
-        .filter(|s| !s.is_empty())
+        .filter(|s| !s.trim().is_empty())
         .map(Secret::new)
         .or_else(|| old_refresh.cloned());
     Ok(TokenSet {

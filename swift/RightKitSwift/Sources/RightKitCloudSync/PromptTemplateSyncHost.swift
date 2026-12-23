@@ -48,6 +48,11 @@ public final class PromptTemplateSyncHost {
         self.log = log
     }
 
+    /// The toggle reads on only while iCloud is usable.
+    public nonisolated static func isOn(persisted: Bool) -> Bool {
+        persisted && isICloudAvailable
+    }
+
     public nonisolated static var isICloudAvailable: Bool {
         FileManager.default.ubiquityIdentityToken != nil
     }
