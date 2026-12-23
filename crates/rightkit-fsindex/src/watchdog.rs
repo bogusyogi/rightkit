@@ -50,8 +50,7 @@ impl RescanWindow {
         while self.0.len() > 1 && now.duration_since(self.0[1].0) >= span {
             self.0.pop_front();
         }
-        let (_, begun_before, done_before) =
-            self.0.front().copied().unwrap_or((now, begun, done));
+        let (_, begun_before, done_before) = self.0.front().copied().unwrap_or((now, begun, done));
         begun.saturating_sub(begun_before) >= limit || done.saturating_sub(done_before) >= limit
     }
 }
@@ -167,7 +166,10 @@ mod tests {
     #[test]
     fn no_volumes_and_no_failure_is_starting() {
         assert_eq!(running_state(0, 0, None, None, None).0, "starting");
-        assert_eq!(running_state(2, 0, None, Some("x"), None).1.as_deref(), Some("x"));
+        assert_eq!(
+            running_state(2, 0, None, Some("x"), None).1.as_deref(),
+            Some("x")
+        );
         assert_eq!(running_state(2, 1, None, None, None), ("running", None));
     }
 }

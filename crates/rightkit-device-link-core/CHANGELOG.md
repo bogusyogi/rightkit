@@ -1,6 +1,8 @@
 # Changelog
 
 ## 0.1.6
+
+- `relay_admit`: `EnrolSlot`, `slot_for`, `bind_guest`, `register`, `prune_admitted` and `admit_entries`, the deciding computer's rules for guest registrations and the admit list, taken over from the app. Who may register, the lock and the storage stay with the host. Written, not compiled.
 - Additive. `phone_attachment::HeldAttachment`: the JPEG held beside a pending approval, checked against the operation's size and sha256 and read in chunks. Not compiled here.
 - Additive. `linux_install`: parses a Linux release digest manifest and writes the guest install command; the host passes the bundle file names and the heredoc marker. Not compiled here.
 - Additive. `phone_typing` (`Typing`, `Job`, `Outcome`): the queue through which a local helper claims a phone's message and types it into a chat. `Typing::new` takes the helper's name for the fallback reasons. Not compiled here.

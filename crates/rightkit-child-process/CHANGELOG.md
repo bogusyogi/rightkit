@@ -2,6 +2,8 @@
 
 ## 0.5.20
 
+- Additive, moved from a host: `adopted_stop::stop_adopted` asks an adopted process to close, then forces it, and says what happened. Not compiled or run.
+
 - New `command_terminal` (and `tokio_support::command_terminal`): a command for a child that writes to the user's terminal. No Windows creation flag, so the console stays attached; on Unix only descriptors 0 to 2 stay open (rightkit#1849).
 - New `pid_liveness(pid) -> PidLiveness` (`Alive`, `Dead`, `Unknown`), so callers need not run `kill -0` or `tasklist` (rightkit#1849).
 - New on Unix: `jobserver_descriptors()` and `SanitizeDescriptors::keep_jobserver`, which keep the jobserver pair open in a sanitized child (rightkit#1849).

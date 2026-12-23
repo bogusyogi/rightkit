@@ -1,6 +1,6 @@
 //! Registry consumer for rightkit-agent-task-journal 0.1.2: builds against the published API only.
 use rightkit_agent_task_journal::{
-    DEFAULT_LINK_PRUNE_MARGIN_MS, JOURNAL_SCHEMA_VERSION, Lane, MAX_ATTEMPTS, TOPICS,
+    Lane, DEFAULT_LINK_PRUNE_MARGIN_MS, JOURNAL_SCHEMA_VERSION, MAX_ATTEMPTS, TOPICS,
     UNAVAILABLE_CODE,
 };
 

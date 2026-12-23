@@ -42,7 +42,7 @@ pub struct ResetOutcome {
 #[cfg(target_os = "macos")]
 mod mac {
     use super::{OwnGrants, ResetItem, ResetOutcome, StaleApp, StaleService};
-    use rightkit_db::{rusqlite, DbOptions};
+    use rightkit_db::{DbOptions, rusqlite};
     use std::collections::BTreeMap;
     use std::io::{ErrorKind, Read};
     use std::path::{Path, PathBuf};
@@ -60,9 +60,7 @@ mod mac {
                     let mut byte = [0u8; 1];
                     match file.read(&mut byte) {
                         Ok(_) => return "granted",
-                        Err(e) if e.kind() == ErrorKind::PermissionDenied => {
-                            return "needsApproval"
-                        }
+                        Err(e) if e.kind() == ErrorKind::PermissionDenied => return "needsApproval",
                         Err(_) => continue,
                     }
                 }

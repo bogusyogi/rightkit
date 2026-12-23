@@ -135,13 +135,21 @@ mod tests {
 
     #[test]
     fn a_missing_route_falls_back() {
-        let ran = over_routes(&ROUTES, "one", "two", None, |_| true, || {}, |route| {
-            if route == "one" {
-                Err(missing())
-            } else {
-                Ok(route.to_string())
-            }
-        });
+        let ran = over_routes(
+            &ROUTES,
+            "one",
+            "two",
+            None,
+            |_| true,
+            || {},
+            |route| {
+                if route == "one" {
+                    Err(missing())
+                } else {
+                    Ok(route.to_string())
+                }
+            },
+        );
         assert!(matches!(ran, Ok((answer, routing))
             if answer == "two" && routing["states"]["one"] == "not_installed"));
     }
@@ -149,10 +157,18 @@ mod tests {
     #[test]
     fn another_failure_does_not_fall_back() {
         let mut calls = 0;
-        let ran = over_routes(&ROUTES, "one", "two", None, |_| true, || {}, |_| {
-            calls += 1;
-            Err::<(), _>(TaskError::new("agent_failed", "no"))
-        });
+        let ran = over_routes(
+            &ROUTES,
+            "one",
+            "two",
+            None,
+            |_| true,
+            || {},
+            |_| {
+                calls += 1;
+                Err::<(), _>(TaskError::new("agent_failed", "no"))
+            },
+        );
         assert!(ran.is_err());
         assert_eq!(calls, 1);
     }

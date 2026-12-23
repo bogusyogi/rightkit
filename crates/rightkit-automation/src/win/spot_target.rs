@@ -65,9 +65,7 @@ fn version_strings(path: &str, keys: &[&str]) -> Vec<String> {
         (ok && !found.is_null()).then_some((found, length))
     };
     let mut tables = vec!["040904b0".to_string()];
-    if let Some((pair, bytes)) = query("\\VarFileInfo\\Translation")
-        && bytes >= 4
-    {
+    if let Some((pair, _)) = query("\\VarFileInfo\\Translation").filter(|(_, bytes)| *bytes >= 4) {
         // SAFETY: one (language, code page) pair of u16s lies at `pair`.
         let (language, code_page) = unsafe {
             let at = pair.cast::<u16>();
@@ -186,10 +184,7 @@ unsafe extern "system" fn front_window(hwnd: HWND, data: LPARAM) -> WinBool {
 /// The visible frame and handle of the frontmost window of `app` (an exe name, file description
 /// or product name, else a prefix of one; any app when empty), skipping this process's windows,
 /// tool windows and cloaked windows. `image_path` answers a process id's executable path.
-pub fn front_window_rect(
-    app: &str,
-    image_path: fn(u32) -> Option<String>,
-) -> Option<(RECT, HWND)> {
+pub fn front_window_rect(app: &str, image_path: fn(u32) -> Option<String>) -> Option<(RECT, HWND)> {
     let wanted = app.trim().to_lowercase();
     let mut state = Front {
         app: wanted.strip_suffix(".exe").unwrap_or(&wanted),
@@ -214,7 +209,7 @@ pub fn front_window_rect(
 /// is at least 8 pixels each way and covers at most nine tenths of the window.
 pub fn focused_control_rect(top: HWND, window: RECT) -> Option<RECT> {
     use windows::Win32::UI::WindowsAndMessaging::{
-        GA_ROOT, GUITHREADINFO, GetAncestor, GetGUIThreadInfo, GetWindowRect,
+        GetAncestor, GetGUIThreadInfo, GetWindowRect, GA_ROOT, GUITHREADINFO,
     };
     let mut pid = 0u32;
     // SAFETY: `pid` is a live, writable u32.

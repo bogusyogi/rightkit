@@ -78,10 +78,16 @@ fn property(element: &Element, id: UIA_PROPERTY_ID) -> VARIANT {
         UIA_AUTOMATION_ID_PROPERTY_ID => VARIANT::from(BSTR::from(element.id.as_str())),
         UIA_CONTROL_TYPE_PROPERTY_ID => VARIANT::from(control_type(element.kind).0),
         UIA_HELP_TEXT_PROPERTY_ID => VARIANT::from(BSTR::from(element.help().as_str())),
-        UIA_CLASS_NAME_PROPERTY_ID => VARIANT::from(BSTR::from(HOST.get().map_or("", |host| host.class_name))),
-        UIA_FRAMEWORK_ID_PROPERTY_ID => VARIANT::from(BSTR::from(HOST.get().map_or("", |host| host.framework_id))),
+        UIA_CLASS_NAME_PROPERTY_ID => {
+            VARIANT::from(BSTR::from(HOST.get().map_or("", |host| host.class_name)))
+        }
+        UIA_FRAMEWORK_ID_PROPERTY_ID => {
+            VARIANT::from(BSTR::from(HOST.get().map_or("", |host| host.framework_id)))
+        }
         UIA_IS_ENABLED_PROPERTY_ID => VARIANT::from(element.enabled),
-        UIA_IS_OFFSCREEN_PROPERTY_ID => VARIANT::from(HOST.get().is_some_and(|host| (host.offscreen)())),
+        UIA_IS_OFFSCREEN_PROPERTY_ID => {
+            VARIANT::from(HOST.get().is_some_and(|host| (host.offscreen)()))
+        }
         UIA_IS_PASSWORD_PROPERTY_ID
         | UIA_IS_KEYBOARD_FOCUSABLE_PROPERTY_ID
         | UIA_HAS_KEYBOARD_FOCUS_PROPERTY_ID => VARIANT::from(false),

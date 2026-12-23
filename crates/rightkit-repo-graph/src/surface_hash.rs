@@ -391,9 +391,8 @@ fn changed_digest_names(
     }
     let mut names = new.names.clone();
     names.extend(stored_names.iter().cloned());
-    names.retain(|name| {
-        !old.names.contains_key(name) || old.names.get(name) != now.names.get(name)
-    });
+    names
+        .retain(|name| !old.names.contains_key(name) || old.names.get(name) != now.names.get(name));
     Some(names)
 }
 

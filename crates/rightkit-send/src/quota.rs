@@ -57,9 +57,8 @@ pub enum FolderProblem {
 
 /// Make `folder` (its parent must exist) or accept the one there, never a symlink.
 pub fn real_folder(folder: &Path) -> Result<(), FolderProblem> {
-    let real = |f: &Path| {
-        std::fs::symlink_metadata(f).map(|m| m.is_dir() && !m.file_type().is_symlink())
-    };
+    let real =
+        |f: &Path| std::fs::symlink_metadata(f).map(|m| m.is_dir() && !m.file_type().is_symlink());
     match real(folder) {
         Ok(true) => return Ok(()),
         Ok(false) => return Err(FolderProblem::NotAFolder),

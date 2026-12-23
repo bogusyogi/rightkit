@@ -122,7 +122,11 @@ pub fn wedge(mid: f32, half: f32, inner: f32, outer: f32) -> Vec<(f32, f32)> {
     points
 }
 
-pub fn strand(a: (f32, f32), b: (f32, f32), (base, pinch, top): (f32, f32, f32)) -> Vec<(f32, f32)> {
+pub fn strand(
+    a: (f32, f32),
+    b: (f32, f32),
+    (base, pinch, top): (f32, f32, f32),
+) -> Vec<(f32, f32)> {
     let (dx, dy) = (b.0 - a.0, b.1 - a.1);
     let length = dx.hypot(dy).max(0.001);
     let (px, py) = (-dy / length, dx / length);

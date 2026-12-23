@@ -596,3 +596,43 @@ pub fn pick_changes(mut rows: Vec<Change>, up: bool, take: usize) -> Vec<Change>
         .take(take)
         .collect()
 }
+
+/// History saves running off the caller's thread. A read waits for them, up to a minute.
+pub struct BackgroundSaves(std::sync::atomic::AtomicUsize);
+
+impl BackgroundSaves {
+    pub const fn new() -> Self {
+        BackgroundSaves(std::sync::atomic::AtomicUsize::new(0))
+    }
+
+    pub fn wait(&self) {
+        for _ in 0..300 {
+            if self.0.load(std::sync::atomic::Ordering::SeqCst) == 0 {
+                break;
+            }
+            rightkit_wait::named("growth wait_for_saves pause")
+                .settle(std::time::Duration::from_millis(200));
+        }
+    }
+
+    /// Runs `save` on its own thread and passes a failure to `failed`.
+    pub fn spawn(
+        &'static self,
+        save: impl FnOnce() -> Result<(), String> + Send + 'static,
+        failed: fn(&str),
+    ) {
+        self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        std::thread::spawn(move || {
+            if let Err(error) = save() {
+                failed(&error);
+            }
+            self.0.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+        });
+    }
+}
+
+impl Default for BackgroundSaves {
+    fn default() -> Self {
+        Self::new()
+    }
+}

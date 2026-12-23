@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.1.4
+- `process::process_alive`: whether a process id still runs, with a start-time check against id reuse. Moved from Pulse's `windows/src/alerts.rs`. Not compiled.
 
 - Added `surface::TextPainter::held_bytes`, for a host's memory diagnostics.
 

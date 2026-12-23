@@ -1,0 +1,14 @@
+{
+  "package": "rightkit-agent-alerts",
+  "capabilities": [
+    {
+      "capability": "usage-limit-alerts",
+      "summary": "Threshold, reset and limit detection over usage meters",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
+      ]
+    }
+  ]
+}

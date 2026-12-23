@@ -3291,6 +3291,8 @@ impl MemoryStore {
         let tx = conn
             .transaction()
             .map_err(|e| self.persist_error(format!("memory delete transaction failed: {e}")))?;
+        crate::cortex_lifecycle::migrate_agent_sources(&tx)
+            .map_err(|e| self.persist_error(format!("memory delete schema upgrade failed: {e}")))?;
         let snapshot = tx
             .query_row(
                 "SELECT scope_id, artifact_family, producer, record_type
@@ -3512,6 +3514,11 @@ impl MemoryStore {
         // entries. Neither list is ever hard-deleted here: quarantine-before-
         // destructive is a locked invariant — no automated curation permanently
         // destroys a row in the same pass that judges it.
+        if !plan.duplicate_quarantine_ids.is_empty() || !plan.quarantined_ids.is_empty() {
+            crate::cortex_lifecycle::migrate_agent_sources(&tx).map_err(|e| {
+                self.persist_error(format!("quarantine schema upgrade failed: {e}"))
+            })?;
+        }
         for (id, reason, event_kind, fail_prefix) in plan
             .duplicate_quarantine_ids
             .iter()
@@ -8186,6 +8193,7 @@ impl MemoryStore {
             MemoryLifecycleOperation::Quarantine => {
                 let mut conn = self.db.lock();
                 let tx = conn.transaction().map_err(|e| e.to_string())?;
+                crate::cortex_lifecycle::migrate_agent_sources(&tx).map_err(|e| e.to_string())?;
                 let exists: Option<String> = tx
                     .query_row(
                         "SELECT id FROM memories WHERE id=?1",

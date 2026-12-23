@@ -309,7 +309,8 @@
         "./chrome",
         "./journeys",
         "./ts-hooks",
-        "./ts-register"
+        "./ts-register",
+        "./ui-checks"
       ],
       "closure": {
         "install": {
@@ -1858,6 +1859,7 @@
         ".",
         "./components/PersistentTerminal",
         "./components/TerminalPane",
+        "./components/terminalSlot",
         "./package.json"
       ],
       "closure": {
@@ -1872,7 +1874,7 @@
       },
       "files": {
         "ci/consumers/npm/terminal-ui/README.md": "4ef817c49a481fe0dfe2be0e7d30184f48a2fded5769b9a277f5a0123a47e2dd",
-        "ci/consumers/npm/terminal-ui/consumer.mjs": "66c85b9791f65c35a51edba07842f8edb7a630253683ab635f04977cbcfe0a37",
+        "ci/consumers/npm/terminal-ui/consumer.mjs": "d60563d7f673931aa8e049d04d642f0147f80ad33a0d4213e918f9b16abeb865",
         "ci/consumers/npm/terminal-ui/package.json": "b930c3ef463849b145f1845fbe23dae19d242b3f8cc0e4d04a3a5e006da96d05",
         "ci/consumers/npm/terminal-ui/provenance.mjs": "914e28c39f87c94fb8cc8fbcaf4d975791ec968efa065ac221621f5d2427516d",
         "scripts/ci/npm-recipe-consumer.mjs": "a0e235cbb1540000a57f1af3b603e5f81c6c14322ad481bf189c497d8358e98f"
@@ -2053,6 +2055,7 @@
         "./comments",
         "./deadcode",
         "./docs",
+        "./duplicate-sweep",
         "./rules/rust.toml",
         "./waivers"
       ],
@@ -3882,7 +3885,7 @@
       "pkId": "PK148",
       "id": "ci/consumers/rightkit-engine-host/src/main.rs",
       "files": {
-        "Cargo.toml": "e1b1ebe96191091b8240f6ccf152b2e470cfc5f48fa77ad78a977b9e2fdb44c5",
+        "Cargo.toml": "b4db535a62feb5ad8b6ced371b7ce19442f893ac278a6b2f9801ea3a6ec9ab68",
         "README.md": "f8255e97d172cd4e23f97375e817d0c9a657f71f4b80651d66e8fe0fac2059e8",
         "src/main.rs": "87d38aefe248d234238f8d02d7d0d307eb3766e45c0e03e34e2358d84d176844"
       }
@@ -4623,7 +4626,7 @@
       "files": {
         "Cargo.toml": "7a4b2da96a71460181f82978a64b292086d55685161ba228e10e04750cee02f0",
         "README.md": "3cf287d5c6f0dd3bc5176df3c39913bd1a7a0f4ec7f8855be606a4135ddc4962",
-        "src/main.rs": "2e9a8d1ecfe6fcbba49fb9e23098a2f145c1966a23123b733dc24fbbd8613a7e"
+        "src/main.rs": "0e8181a45b526eeed70f82cdf522667762a526cfb5569cc4bb4412bbf18f9d35"
       }
     },
     "rightkit-assist": {
@@ -4786,6 +4789,42 @@
         "Cargo.toml": "5b3ec4a9d0c18cf8e364534c70bb90bd56631786b623cacd93ce2d1c5aa943a8",
         "README.md": "13f6b8c6e41577fd7ce6e52720bebbcc7555398a73d87d6a83986ecc182e9d46",
         "src/main.rs": "239a8d102d4c80f466016c71a2525b99c7f62e5adde30efcfdcdd5e05711eba3"
+      }
+    },
+    "rightkit-a11y-win": {
+      "pkId": "PK292",
+      "id": "ci/consumers/rightkit-a11y-win/src/main.rs",
+      "files": {
+        "Cargo.toml": "96b8f0c44fbdf608c060201a23d1987e0bb377bfe7fbf26208e491638e01c9a9",
+        "README.md": "bc21ae9dd3ee52e300a0c6fd5719884aa8e38925eebd611eaf33c7516d9e9c42",
+        "src/main.rs": "563a7194730dd022076d3a75bb14fbc01cde60d9ead661c62d619607b808db49"
+      }
+    },
+    "rightkit-agent-alerts": {
+      "pkId": "PK293",
+      "id": "ci/consumers/rightkit-agent-alerts/src/main.rs",
+      "files": {
+        "Cargo.toml": "d670df7992b9ba7114ddee3629989babf053d3b6fd3106ecaa3a748fce5632b8",
+        "README.md": "aab81471cba6eacfda0a5b7faf44adf35525f2e2dce598e05d883930c995c686",
+        "src/main.rs": "f048f87d15c4cd5e5972bbfc2e6e4c329a6fc3f16f4c318da4b9061d0d5cd213"
+      }
+    },
+    "rightkit-app-cli": {
+      "pkId": "PK294",
+      "id": "ci/consumers/rightkit-app-cli/src/main.rs",
+      "files": {
+        "Cargo.toml": "4b5b0d73caae3dafb54dccb410bd47a4339eac3573e0a2b15b67c6fca86254b3",
+        "README.md": "11bd5d00a40b8d8b88a9ce2619f98c4077d4c589bbd043fa3e7e024eb4229ac7",
+        "src/main.rs": "9bc3ea2d666aa4e818a96b170c8e34b01546b13b7ffed82c0f426f9453910b9d"
+      }
+    },
+    "rightkit-remote-run": {
+      "pkId": "PK295",
+      "id": "ci/consumers/rightkit-remote-run/src/main.rs",
+      "files": {
+        "Cargo.toml": "140d9205f604f3be85b85dce68f7661784ca00bc612947b55bfcddd6b4fa219e",
+        "README.md": "6d4523c845818e68730b804e5834d792afa158ad68cfd03568b703cd99f89f46",
+        "src/main.rs": "05d2368f59e75c6c88ec44d4163c69434a61439e156ba169e481e920362c3da2"
       }
     }
   }

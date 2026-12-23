@@ -1,0 +1,10 @@
+[package]
+name = "rightkit-a11y-win-registry-consumer"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[workspace]
+
+[dependencies]
+rightkit-a11y-win = { version = "=0.1.0" }

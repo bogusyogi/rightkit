@@ -49,7 +49,11 @@ pub fn choose_copy(
     let own = beside.map(|path| (version_of(&path).unwrap_or_default(), true, path));
     let mut copies: Vec<(Vec<u64>, bool, PathBuf)> = own
         .into_iter()
-        .chain(shared.into_iter().map(|(version, path)| (version, false, path)))
+        .chain(
+            shared
+                .into_iter()
+                .map(|(version, path)| (version, false, path)),
+        )
         .collect();
     copies.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| b.1.cmp(&a.1)));
     for (_, _, path) in copies {

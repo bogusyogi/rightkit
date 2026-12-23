@@ -21,9 +21,11 @@
 //! its key and refuses an unpaired or unapproved one on everything but its open pairing ALPN.
 
 use rightkit_crypto::Ed25519Signer;
+use rightkit_device_link_types::registry::PairedDevice;
 use rightkit_fs::digest::hex;
 
 use super::LinkError;
+use super::host_support::AdmitPairing;
 use super::identity::{DeviceIdentity, verify};
 use super::wire::{Enc, random, unhex};
 
@@ -163,4 +165,258 @@ pub fn render_admit_file(entries: &[(String, Option<u64>)]) -> String {
         }
     }
     out
+}
+
+/// A guest link the minting computer holds open for enrolment.
+pub struct EnrolSlot {
+    pub pairing_id: String,
+    pub bootstrap: [u8; 32],
+    pub expires_ms: u64,
+    pub lease_until_ms: u64,
+    pub guest: Option<String>,
+}
+
+/// The open link whose registered bootstrap key is `peer`, after ended ones are dropped.
+pub fn slot_for<'a>(
+    slots: &'a mut Vec<EnrolSlot>,
+    peer: &[u8; 32],
+    now: u64,
+) -> Option<&'a EnrolSlot> {
+    slots.retain(|s| s.expires_ms > now);
+    slots.iter().find(|s| s.bootstrap == *peer)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BindRefusal {
+    Ended,
+    OtherKey,
+}
+
+/// Bind the proven guest key to its link. A link takes one key.
+pub fn bind_guest(
+    slots: &mut [EnrolSlot],
+    pairing_id: &str,
+    guest: &str,
+) -> Result<(), BindRefusal> {
+    let slot = slots
+        .iter_mut()
+        .find(|s| s.pairing_id == pairing_id)
+        .ok_or(BindRefusal::Ended)?;
+    if slot.guest.as_deref().is_some_and(|bound| bound != guest) {
+        return Err(BindRefusal::OtherKey);
+    }
+    slot.guest = Some(guest.to_string());
+    Ok(())
+}
+
+/// How far into the future and how many registrations the deciding computer accepts.
+pub struct AdmitBounds {
+    pub link_ttl_ms: u64,
+    pub skew_ms: u64,
+    pub lease_max_ms: u64,
+    pub guest_pending_ms: u64,
+    pub per_minter: usize,
+    pub total: usize,
+}
+
+/// One member's registration of a guest link, as received.
+pub struct AdmitClaim<'a> {
+    pub minted_by: &'a str,
+    /// The minting computer's public key, which the guest's proof names.
+    pub minter_key: &'a str,
+    pub pairing_id: &'a str,
+    pub bootstrap_key: &'a str,
+    pub bootstrap_until_ms: u64,
+    pub lease_expires_at_ms: u64,
+    pub guest: Option<GuestClaim<'a>>,
+}
+
+pub struct GuestClaim<'a> {
+    pub key: &'a str,
+    pub until_ms: u64,
+    pub nonce: &'a str,
+    pub signature: &'a str,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AdmitRefusal {
+    OutOfRange,
+    OtherBootstrapKey,
+    BadProof,
+    GuestWindow,
+    OtherGuestKey,
+    Revoked,
+    Busy,
+}
+
+/// Keep a registration. A second one for the same link only narrows its windows. The caller has
+/// checked who is asking and `pairing_id`, holds the lock, and saves `state` only on `Ok`.
+pub fn register(
+    state: &mut Vec<AdmitPairing>,
+    claim: &AdmitClaim<'_>,
+    now: u64,
+    bounds: &AdmitBounds,
+    revoked: impl Fn(&str) -> bool,
+) -> Result<(), AdmitRefusal> {
+    let (ttl, skew) = (bounds.link_ttl_ms, bounds.skew_ms);
+    let bootstrap = claim.bootstrap_key;
+    let lease = claim.lease_expires_at_ms;
+    if !is_key_hex(bootstrap)
+        || claim.bootstrap_until_ms > now.saturating_add(ttl + skew)
+        || (claim.guest.is_none() && claim.bootstrap_until_ms <= now)
+        || lease <= now
+        || lease > now.saturating_add(ttl + bounds.lease_max_ms + skew)
+    {
+        return Err(AdmitRefusal::OutOfRange);
+    }
+    let at = state
+        .iter()
+        .position(|p| p.minted_by == claim.minted_by && p.pairing_id == claim.pairing_id);
+    let mut entry = match at {
+        Some(at) => state.remove(at),
+        None => AdmitPairing {
+            minted_by: claim.minted_by.to_string(),
+            pairing_id: claim.pairing_id.to_string(),
+            bootstrap_key: bootstrap.to_string(),
+            bootstrap_until_ms: claim.bootstrap_until_ms,
+            lease_expires_at_ms: lease,
+            guest_key: None,
+            guest_until_ms: 0,
+        },
+    };
+    if entry.bootstrap_key != bootstrap {
+        return Err(AdmitRefusal::OtherBootstrapKey);
+    }
+    entry.bootstrap_until_ms = entry.bootstrap_until_ms.min(claim.bootstrap_until_ms);
+    entry.lease_expires_at_ms = entry.lease_expires_at_ms.min(lease);
+    if let Some(guest) = &claim.guest {
+        verify_enrol(
+            guest.key,
+            claim.pairing_id,
+            guest.nonce,
+            bootstrap,
+            claim.minter_key,
+            guest.signature,
+        )
+        .map_err(|_| AdmitRefusal::BadProof)?;
+        if guest.until_ms <= now
+            || guest.until_ms > now.saturating_add(ttl + bounds.guest_pending_ms + skew)
+            || guest.until_ms > entry.lease_expires_at_ms
+        {
+            return Err(AdmitRefusal::GuestWindow);
+        }
+        if entry.guest_key.as_deref().is_some_and(|k| k != guest.key) {
+            return Err(AdmitRefusal::OtherGuestKey);
+        }
+        if revoked(guest.key) {
+            return Err(AdmitRefusal::Revoked);
+        }
+        entry.guest_key = Some(guest.key.to_string());
+        entry.guest_until_ms = guest.until_ms;
+    }
+    let mine = state
+        .iter()
+        .filter(|p| p.minted_by == claim.minted_by)
+        .count();
+    if mine >= bounds.per_minter || state.len() >= bounds.total {
+        return Err(AdmitRefusal::Busy);
+    }
+    state.push(entry);
+    Ok(())
+}
+
+/// Drop registrations that ended or whose minter may no longer admit. `true` when any went.
+pub fn prune_admitted(state: &mut Vec<AdmitPairing>, devices: &[PairedDevice], now: u64) -> bool {
+    let before = state.len();
+    state.retain(|p| {
+        p.live(now)
+            && devices.iter().any(|d| {
+                d.device.device_id == p.minted_by && d.is_active() && !d.is_guest() && d.admit
+            })
+    });
+    state.len() != before
+}
+
+/// The keys the relay admits, with when each ends: the host, its active devices and the open
+/// registrations of keys that are not revoked.
+pub fn admit_entries(
+    own_key: String,
+    devices: &[PairedDevice],
+    state: &[AdmitPairing],
+    now: u64,
+) -> Vec<(String, Option<u64>)> {
+    let mut entries: Vec<(String, Option<u64>)> = vec![(own_key, None)];
+    for record in devices.iter().filter(|d| d.is_active()) {
+        let until = record.guest.as_ref().map(|g| g.lease_expires_ms);
+        entries.push((record.public_key.clone(), until));
+    }
+    let revoked = |key: &str| {
+        devices
+            .iter()
+            .any(|d| d.public_key == key && !d.is_unrevoked())
+    };
+    for pairing in state {
+        if now < pairing.bootstrap_until_ms && !revoked(&pairing.bootstrap_key) {
+            entries.push((
+                pairing.bootstrap_key.clone(),
+                Some(pairing.bootstrap_until_ms),
+            ));
+        }
+        if let Some(guest) = &pairing.guest_key {
+            if now < pairing.guest_until_ms && !revoked(guest) {
+                entries.push((guest.clone(), Some(pairing.guest_until_ms)));
+            }
+        }
+    }
+    entries
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_second_registration_narrows_and_keeps_the_bootstrap_key() {
+        let bounds = AdmitBounds {
+            link_ttl_ms: 100,
+            skew_ms: 10,
+            lease_max_ms: 1_000,
+            guest_pending_ms: 100,
+            per_minter: 1,
+            total: 2,
+        };
+        let key = "ab".repeat(32);
+        let other = "cd".repeat(32);
+        let mut claim = AdmitClaim {
+            minted_by: "m",
+            minter_key: &key,
+            pairing_id: "p",
+            bootstrap_key: &key,
+            bootstrap_until_ms: 90,
+            lease_expires_at_ms: 500,
+            guest: None,
+        };
+        let mut state = Vec::new();
+        assert_eq!(register(&mut state, &claim, 0, &bounds, |_| false), Ok(()));
+        claim.bootstrap_until_ms = 50;
+        assert_eq!(register(&mut state, &claim, 0, &bounds, |_| false), Ok(()));
+        assert_eq!(state[0].bootstrap_until_ms, 50);
+        claim.bootstrap_until_ms = 111;
+        assert_eq!(
+            register(&mut state, &claim, 0, &bounds, |_| false),
+            Err(AdmitRefusal::OutOfRange)
+        );
+        claim.bootstrap_until_ms = 90;
+        claim.pairing_id = "q";
+        assert_eq!(
+            register(&mut state, &claim, 0, &bounds, |_| false),
+            Err(AdmitRefusal::Busy)
+        );
+        claim.pairing_id = "p";
+        claim.bootstrap_key = &other;
+        assert_eq!(
+            register(&mut state, &claim, 0, &bounds, |_| false),
+            Err(AdmitRefusal::OtherBootstrapKey)
+        );
+    }
 }

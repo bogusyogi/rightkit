@@ -82,12 +82,12 @@ pub mod display_color;
 pub mod icons;
 pub mod layer_cache;
 pub mod lease_banner;
-pub mod takeover_layout;
 pub mod raster;
 pub mod response_layout;
 pub mod splash;
 pub mod splash_card;
 pub mod splash_progress;
+pub mod takeover_layout;
 
 pub use anim::{Animation, Easing, FrameInfo};
 pub use color::Rgba;

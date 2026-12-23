@@ -167,7 +167,9 @@ fn identify(path: &str, host: &str) -> Result<AppIdentity, String> {
     let owned = rightkit_child_process::OwnedCommand::from_command(command);
     let output = match rightkit_child_process::run_command_capture(owned, None, &options) {
         Ok(done) if done.timed_out => {
-            return Err(format!("{host} could not tell which app that shortcut opens."));
+            return Err(format!(
+                "{host} could not tell which app that shortcut opens."
+            ));
         }
         Ok(done) => done,
         Err(e) => return Err(format!("Could not read the shortcut: {e}")),
@@ -176,7 +178,9 @@ fn identify(path: &str, host: &str) -> Result<AppIdentity, String> {
         .trim()
         .to_string();
     if !output.status.success() || id.is_empty() {
-        return Err(format!("{host} could not tell which app that shortcut opens."));
+        return Err(format!(
+            "{host} could not tell which app that shortcut opens."
+        ));
     }
     Ok(AppIdentity { id, name })
 }

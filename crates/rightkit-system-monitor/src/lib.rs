@@ -9,6 +9,7 @@
 pub mod drive_health;
 #[cfg(windows)]
 pub mod drive_health_windows;
+pub mod drive_watch;
 pub mod gpu_temp;
 pub mod machine_gauges;
 pub mod memory_guard;
@@ -19,7 +20,6 @@ pub mod process_inspect;
 pub mod process_sampler;
 pub mod process_window;
 pub mod processes;
-pub mod drive_watch;
 pub mod smartctl;
 mod snapshot;
 pub mod system_history;

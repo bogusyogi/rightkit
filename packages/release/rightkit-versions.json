@@ -760,8 +760,10 @@
     "rightkit-tauri": "0.1.0"
   },
   "stagedCargo": {
+    "rightkit-a11y-win": "0.1.0",
     "rightkit-adapt": "0.2.1",
     "rightkit-adapt-taste": "0.1.3",
+    "rightkit-agent-alerts": "0.1.0",
     "rightkit-agent-coding-tools": "0.3.0",
     "rightkit-agent-config": "0.2.0",
     "rightkit-agent-daemon": "0.3.0",
@@ -801,6 +803,7 @@
     "rightkit-ai-accounts": "0.1.7",
     "rightkit-ai-keys": "0.1.1",
     "rightkit-android": "0.3.9",
+    "rightkit-app-cli": "0.1.0",
     "rightkit-app-host": "0.1.3",
     "rightkit-app-icon": "0.1.2",
     "rightkit-app-lock": "0.1.3",
@@ -879,7 +882,7 @@
     "rightkit-elevated-service": "0.1.0",
     "rightkit-email-alias": "0.1.0",
     "rightkit-embed": "0.7.2",
-    "rightkit-engine-host": "0.2.2",
+    "rightkit-engine-host": "0.2.3",
     "rightkit-env": "0.1.0",
     "rightkit-evidence": "0.1.1",
     "rightkit-evidence-application": "0.3.0",
@@ -967,6 +970,7 @@
     "rightkit-reframe": "0.2.1",
     "rightkit-remote-compute": "0.2.2",
     "rightkit-remote-gateway": "0.1.12",
+    "rightkit-remote-run": "0.1.0",
     "rightkit-repo-graph": "0.5.0",
     "rightkit-repo-graph-grammars": "0.1.1",
     "rightkit-research": "0.1.2",
@@ -2057,7 +2061,8 @@
     ],
     "rightkit-engine-host": [
       "0.2.0",
-      "0.2.1"
+      "0.2.1",
+      "0.2.2"
     ],
     "rightkit-evidence-application": [
       "0.2.0"

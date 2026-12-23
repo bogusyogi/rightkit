@@ -103,7 +103,10 @@ pub fn deltas(first: &[Value], second: &[Value]) -> Vec<Value> {
 }
 
 /// The knobs whose value differs, as `{knob, a, b}`.
-pub fn knob_changes(before: &BTreeMap<String, Value>, after: &BTreeMap<String, Value>) -> Vec<Value> {
+pub fn knob_changes(
+    before: &BTreeMap<String, Value>,
+    after: &BTreeMap<String, Value>,
+) -> Vec<Value> {
     let mut keys: Vec<&String> = before.keys().chain(after.keys()).collect();
     keys.sort();
     keys.dedup();

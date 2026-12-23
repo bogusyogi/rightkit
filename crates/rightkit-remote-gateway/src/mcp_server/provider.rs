@@ -1,6 +1,6 @@
+use super::Server;
 use super::args::{self, Args};
 use super::tools::{self, Spec, Words};
-use super::Server;
 use crate::bounded::{Bounded, Bounds, Runner, reply_value, stopped};
 use crate::{Call, GATEWAY_CLIENT, Origin, Refusal, audit, manifest};
 use rightkit_mcp::Result as McpResult;

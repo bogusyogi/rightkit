@@ -122,13 +122,11 @@ fn write_spill(
         .duration_since(UNIX_EPOCH)
         .map_err(|error| error.to_string())?
         .as_nanos();
-    let path = dirs
-        .cache
-        .join(format!(
-            "{}-{}-{stamp}.txt",
-            spec.spill_prefix,
-            std::process::id()
-        ));
+    let path = dirs.cache.join(format!(
+        "{}-{}-{stamp}.txt",
+        spec.spill_prefix,
+        std::process::id()
+    ));
     let mut file = rightkit_fs::create_private_new(&path).map_err(|error| error.to_string())?;
     let written = file
         .write_all(&stdout.bytes)

@@ -4,9 +4,7 @@
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
-use crate::transport::{
-    split_name, ManifestEntry, FILES_MAX, MANIFEST_PART_ENTRIES, NAME_MAX,
-};
+use crate::transport::{FILES_MAX, MANIFEST_PART_ENTRIES, ManifestEntry, NAME_MAX, split_name};
 
 /// A manifest waits this long for its announce.
 const MANIFEST_LIFE: Duration = Duration::from_secs(10 * 60);
@@ -171,7 +169,10 @@ mod tests {
         assert!(store.complete(&1, BATCH, 2, 3, 6).is_none());
         assert!(store.complete(&1, BATCH, 2, 2, 7).is_none());
         assert!(store.complete(&2, BATCH, 2, 2, 6).is_none());
-        assert_eq!(store.complete(&1, BATCH, 2, 2, 6).map(|all| all.len()), Some(2));
+        assert_eq!(
+            store.complete(&1, BATCH, 2, 2, 6).map(|all| all.len()),
+            Some(2)
+        );
         store.forget(&1, BATCH);
         assert!(store.is_empty());
     }

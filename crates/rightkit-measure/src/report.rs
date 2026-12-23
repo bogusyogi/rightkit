@@ -201,12 +201,7 @@ pub fn table(windows: &[Window], subsystems: &Subsystems) -> Vec<Value> {
         .collect()
 }
 
-fn row(
-    windows: &[Window],
-    all: &Window,
-    subsystems: &Subsystems,
-    name: &str,
-) -> Option<Value> {
+fn row(windows: &[Window], all: &Window, subsystems: &Subsystems, name: &str) -> Option<Value> {
     let process = all.p.get(name);
     let heap = all.q.get(&format!("heap.{name}"));
     let operations: Vec<(&String, &Operation)> = all

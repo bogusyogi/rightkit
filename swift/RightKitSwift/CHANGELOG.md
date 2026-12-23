@@ -23,6 +23,11 @@ Password-vault copies (#2521), capture exclusion and one-shot sound (#413), devi
 - RightKitSystem (macOS): `RightKitPermissionProbes.notifications()`, the silent notification grant status. Additive.
 - macOS: `RightKitClaudeAccountWatcher` (RightKitAgentSessions, now depends on RightKitWatch) and `RightKitAccountHome` (RightKitSystem; the host names its profiles folder and the variables to drop). Additive.
 - New target and product `RightKitLauncher`: `RightKitAppIndex` and `RightKitLauncherApp` (application scan and fuzzy ranking; the host passes the folders). RightKitSystem: `RightKitProcesses.firstArgument(of:)`. Additive.
+- macOS: `RightKitFinderWindowCloser` (RightKitAccessibility) closes Finder windows showing a volume; the host is told when it gives up. Additive.
+- `RightKitSessionCompletionWatcher` (RightKitAgentSessions), generic over `RightKitWatchedSession`. Additive.
+- `RightKitFileSearch` (RightKitLauncher): debounced name search over a host-supplied engine call, with a bounded folder walk when it has no answer. Additive.
+- macOS: `RightKitDockClickMinimize` and `RightKitAutoQuit` (RightKitWindowControl). The host supplies the queue label and the applications never to quit. Additive.
+- macOS: `RightKitFinderCutPaste` (RightKitWindowControl): Command X then Command V moves files in Finder. Additive.
 - RightKitCredentials: `AppLockCoordinator.approve(reason:)` passes only for an owner verified now, through `OwnerAuthenticating.authenticateFresh` (biometric reuse zero; an authenticator without it approves nothing). `SystemOwnerAuthentication(passesWhenPasscodeVanishes:)`.
 - RightKitHotkeys: `RightKitWatchedEventTap` (the tap is created again after wake, session return and unlock; handler latency is reported) and `RightKitSystemReturn`.
 - RightKitSystem: `RightKitProcesses.isVerifiedAlive`, which trusts no pid it cannot match by start time or working directory. `startTime` falls back to the kernel process table when `proc_pidinfo` is refused.

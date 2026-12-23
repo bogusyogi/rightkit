@@ -7,7 +7,7 @@
 //! Pulse's `scanner.rs`; what to call the summary row, the file magic and where to save are the
 //! host's.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
@@ -622,4 +622,134 @@ pub fn folder_view(index: &Index, path: &Path) -> Result<Folder, String> {
         volume_total: None,
         volume_free: None,
     })
+}
+
+/// Takes the item `name` (at `target`) out of `parent`'s rows and its bytes out of every folder
+/// above. Only the index changes. `false` when `parent` shows no such row.
+pub fn remove_row(
+    index: &mut Index,
+    parent: &Path,
+    target: &Path,
+    name: &str,
+    smaller_files: &str,
+) -> bool {
+    let Some(row) = index
+        .nodes
+        .get(parent)
+        .and_then(|node| node.items.iter().find(|i| !i.summary && &*i.name == name))
+    else {
+        return false;
+    };
+    let (bytes, is_dir) = (row.bytes, row.is_dir);
+    if is_dir && index.nodes.contains_key(target) {
+        apply_nodes(index, target, HashMap::new(), false, smaller_files);
+        return true;
+    }
+    let mut child = parent.to_path_buf();
+    let mut first = true;
+    loop {
+        let up = if first {
+            Some(child.clone())
+        } else {
+            child.parent().map(Path::to_path_buf)
+        };
+        let Some(up) = up else {
+            break;
+        };
+        let Some(node) = index.nodes.get_mut(&up) else {
+            break;
+        };
+        node.total = node.total.saturating_sub(bytes);
+        if first {
+            node.items.retain(|i| i.summary || &*i.name != name);
+            node.children = node.children.saturating_sub(1);
+            if is_dir {
+                node.dirs = node.dirs.saturating_sub(bytes);
+            } else {
+                node.kept = node.kept.saturating_sub(bytes);
+            }
+        } else {
+            node.dirs = node.dirs.saturating_sub(bytes);
+            let below = child.file_name().map(|n| n.to_string_lossy().into_owned());
+            let shown =
+                |i: &&mut Item| !i.summary && i.is_dir && below.as_deref() == Some(&*i.name);
+            if let Some(item) = node.items.iter_mut().find(shown) {
+                item.bytes = item.bytes.saturating_sub(bytes);
+            }
+            node.items.sort_by_key(|i| std::cmp::Reverse(i.bytes));
+        }
+        child = up;
+        first = false;
+    }
+    true
+}
+
+/// `path` or the closest folder above it that the index holds.
+pub fn nearest_indexed(index: &Index, path: &Path) -> Option<PathBuf> {
+    let mut at = Some(path);
+    while let Some(folder) = at {
+        if index.nodes.contains_key(folder) {
+            return Some(folder.to_path_buf());
+        }
+        at = folder.parent();
+    }
+    None
+}
+
+/// The child of `ancestor` on the way to `path`.
+pub fn first_below(ancestor: &Path, path: &Path) -> Option<PathBuf> {
+    let rest = path.strip_prefix(ancestor).ok()?;
+    let first = rest.components().next()?;
+    Some(ancestor.join(first.as_os_str()))
+}
+
+#[cfg(unix)]
+/// Whether both are on one device; unreadable counts as not. Always true off Unix.
+pub fn same_device(a: &Path, b: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    match (std::fs::symlink_metadata(a), std::fs::symlink_metadata(b)) {
+        (Ok(x), Ok(y)) => x.dev() == y.dev(),
+        _ => false,
+    }
+}
+
+#[cfg(not(unix))]
+pub fn same_device(_a: &Path, _b: &Path) -> bool {
+    true
+}
+
+/// The folders on disk under `parent` that the index lacks, and those it holds that are gone.
+/// `None` when `parent` cannot be read or is not indexed.
+pub fn child_differences(index: &Index, parent: &Path) -> Option<(Vec<PathBuf>, Vec<PathBuf>)> {
+    let mut on_disk: BTreeSet<PathBuf> = BTreeSet::new();
+    for entry in std::fs::read_dir(parent).ok()?.flatten() {
+        if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+            on_disk.insert(entry.path());
+        }
+    }
+    let node = index.nodes.get(parent)?;
+    let indexed: Vec<PathBuf> = if node.children < TOP {
+        node.items
+            .iter()
+            .filter(|item| item.is_dir && !item.summary)
+            .map(|item| parent.join(&*item.name))
+            .collect()
+    } else {
+        index
+            .nodes
+            .keys()
+            .filter(|path| path.parent() == Some(parent))
+            .cloned()
+            .collect()
+    };
+    let added = on_disk
+        .iter()
+        .filter(|path| !index.nodes.contains_key(*path))
+        .cloned()
+        .collect();
+    let gone = indexed
+        .into_iter()
+        .filter(|path| !on_disk.contains(path))
+        .collect();
+    Some((added, gone))
 }
