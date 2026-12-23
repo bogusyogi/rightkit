@@ -172,8 +172,23 @@ pub(crate) fn save_download(
     bytes: &[u8],
     context: &str,
 ) -> Result<String, String> {
+    save_into(
+        &crate::downloads::downloads_dir()?,
+        filename,
+        fallback,
+        bytes,
+        context,
+    )
+}
+
+fn save_into(
+    dir: &std::path::Path,
+    filename: &str,
+    fallback: &'static str,
+    bytes: &[u8],
+    context: &str,
+) -> Result<String, String> {
     use rightkit_fs::{AtomicOptions, AtomicWriteOptions, AtomicWriter, FsError, ReplaceMode};
-    let dir = crate::downloads::downloads_dir()?;
     let safe = rightkit_fs::sanitize_file_name_with(
         filename,
         &rightkit_fs::NameOptions {
@@ -513,5 +528,30 @@ mod tests {
         let cids: Vec<&str> = kept.iter().map(|i| i.cid.as_str()).collect();
         // `a` fits; `b` would cross the budget and is left out; the small `c` still fits.
         assert_eq!(cids, ["a", "c"]);
+    }
+
+    #[test]
+    #[cfg_attr(windows, ignore = "starts the system's Defender scan")]
+    fn a_download_keeps_the_file_already_there_and_stays_in_its_folder() {
+        crate::test_support::install_host();
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("Downloads");
+        std::fs::create_dir(&folder).unwrap();
+        let save = |name: &str, bytes: &[u8]| {
+            save_into(&folder, name, "attachment", bytes, "download").unwrap()
+        };
+        let first = save("report.pdf", b"one");
+        let second = save("report.pdf", b"two");
+        assert_eq!(std::fs::read(folder.join("report.pdf")).unwrap(), b"one");
+        assert_ne!(first, second);
+        assert_eq!(std::fs::read(&second).unwrap(), b"two");
+        // A name from a mail cannot climb out of the folder.
+        for name in ["../../escape.txt", "/etc/escape.txt", "..", ""] {
+            let saved = std::path::PathBuf::from(save(name, b"x"));
+            assert_eq!(saved.parent(), Some(folder.as_path()), "{name:?}");
+        }
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+        // Two reports and four odd names, and no temp file left behind.
+        assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 6);
     }
 }

@@ -11,6 +11,7 @@
 
 use super::approval::MailFailure;
 use super::approval_trash::{ApprovedTrash, ThreadTrasher};
+use super::gmail_accounts::GmailAccounts;
 use super::mutate::BATCH;
 use crate::google::Google;
 use std::time::Duration;
@@ -19,24 +20,20 @@ use tokio::time::timeout;
 const DEADLINE: Duration = Duration::from_secs(15);
 
 pub(crate) struct GmailTrasher {
-    app: crate::engine_api::StateRef,
+    pub(super) accounts: GmailAccounts,
 }
 
 impl GmailTrasher {
     pub(crate) fn new(app: crate::engine_api::StateRef) -> Self {
-        GmailTrasher { app }
+        GmailTrasher {
+            accounts: GmailAccounts::new(app),
+        }
     }
 
     fn client(&self, account: &str) -> Result<Google, MailFailure> {
-        let state = self.app.app_state();
-        // Check the lock again right before using credentials.
-        if crate::db_gate::is_locked(state) {
-            return Err(MailFailure::NoCredentials);
-        }
-        let (cid, secret, refresh) =
-            crate::engine_api::creds::workspace_creds_for_state(state, account)
-                .map_err(|_| MailFailure::NoCredentials)?;
-        Ok(Google::new(cid, secret, refresh))
+        self.accounts
+            .client(account)
+            .ok_or(MailFailure::NoCredentials)
     }
 }
 
