@@ -240,6 +240,12 @@ fn an_id_cannot_lead_out_of_the_runs_folder() {
             json!({ "workflow": workflow, "inputs": {} }),
         );
         not_plain(created, "steps.id");
+        let finished = call(
+            &ctx,
+            "studio.pipelines.cutright_finish",
+            json!({ "out_name": id }),
+        );
+        not_plain(finished, "out_name");
     }
 }
 
