@@ -3753,22 +3753,18 @@ mod tests {
         }
     }
 
+    /// Typed text may be a password: the loop watchdog tells two texts apart without keeping either.
     #[test]
-    fn action_signatures_bind_secret_ids_without_exposing_secret_values() {
-        let signature = action_signature(&json!({
-            "action": "type",
-            "ref": "br:session:tab:frame:1:e0",
-            "secret_ref": "login-password"
-        }));
-        assert!(!signature.contains("login-password"));
-        assert_ne!(
-            signature,
+    fn action_signatures_tell_typed_texts_apart_without_exposing_them() {
+        let typed = |text: &str| {
             action_signature(&json!({
                 "action": "type",
                 "ref": "br:session:tab:frame:1:e0",
-                "secret_ref": "other-password"
+                "text": text
             }))
-        );
+        };
+        assert!(!typed("login-password").contains("login-password"));
+        assert_ne!(typed("login-password"), typed("other-password"));
     }
 
     #[test]

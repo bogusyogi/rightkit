@@ -596,7 +596,6 @@ mod registry_tests {
         for name in [
             "ocr",
             "ocr_onnx",
-            "transcribe",
             "web_extract",
             "media_fetch",
             "ffmpeg_extract",

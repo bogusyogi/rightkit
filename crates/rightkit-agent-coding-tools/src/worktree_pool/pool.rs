@@ -706,8 +706,14 @@ mod async_pool_tests {
         );
     }
 
+    /// The pool lives in the repository's own state folder, as in the app: git runs in a sandbox
+    /// that may write only inside the repository.
+    const STATE: &str = ".state";
+
     fn init_repo(path: &Path) {
         git_in(path, &["init", "-q"]);
+        std::fs::create_dir_all(path.join(".git/info")).unwrap();
+        std::fs::write(path.join(".git/info/exclude"), format!("/{STATE}/\n")).unwrap();
     }
 
     fn commit_all(path: &Path, message: &str) {
@@ -724,8 +730,8 @@ mod async_pool_tests {
         std::fs::write(source.join("file.txt"), "v1").unwrap();
         commit_all(&source, "initial");
 
-        let pool_root = temp.path().join("pool");
-        let state_dir = temp.path().join("state");
+        let pool_root = source.join(STATE).join("pool");
+        let state_dir = source.join(STATE).join("pool-state");
         let pool = WorktreePool::open(&source, &pool_root, &state_dir).expect("open pool");
 
         let created = pool.fill_async(2).await.expect("fill");
@@ -747,8 +753,8 @@ mod async_pool_tests {
         std::fs::write(source.join("file.txt"), "v1").unwrap();
         commit_all(&source, "initial");
 
-        let pool_root = temp.path().join("pool");
-        let state_dir = temp.path().join("state");
+        let pool_root = source.join(STATE).join("pool");
+        let state_dir = source.join(STATE).join("pool-state");
         let pool = WorktreePool::open(&source, &pool_root, &state_dir).expect("open pool");
         pool.fill_async(1).await.expect("fill");
         assert_eq!(pool.warm_count().unwrap(), 1);
