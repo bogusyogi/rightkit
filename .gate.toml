@@ -189,7 +189,8 @@ features = "agent_providers"
 features = "rightapps"
 
 [workspace.rightkit-sync]
-features = "transcripts,history-recovery,transcript-host"
+# history-recovery leaves the SQLCipher provider to the host; the build here picks the one the tests link.
+features = "transcripts,history-recovery,transcript-host,rightkit-db/sqlcipher-libtomcrypt"
 
 [workspace.rightkit-transcript-library]
 features = "store"

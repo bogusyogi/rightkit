@@ -444,10 +444,10 @@ pub fn read_clip(open: &Open, max: usize, image_dir: &std::path::Path, stem: &st
     if !files.is_empty() {
         return Clip::Files(files);
     }
-    if let Some((bytes, extension)) = read_image(open, max) {
-        if let Some(path) = save_image(image_dir, stem, &bytes, extension) {
-            return Clip::Image(path);
-        }
+    if let Some((bytes, extension)) = read_image(open, max)
+        && let Some(path) = save_image(image_dir, stem, &bytes, extension)
+    {
+        return Clip::Image(path);
     }
     match read_text(open, max) {
         Some(text) if !text.is_empty() => Clip::Text(text),

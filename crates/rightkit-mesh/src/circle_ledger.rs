@@ -246,10 +246,10 @@ impl LedgerFile {
                     continue;
                 }
             }
-            if let Some(ack) = send(&found, &notice) {
-                if let Err(error) = self.keep_ack(&row.record.target_device_id, ack) {
-                    failed(error);
-                }
+            if let Some(ack) = send(&found, &notice)
+                && let Err(error) = self.keep_ack(&row.record.target_device_id, ack)
+            {
+                failed(error);
             }
         }
     }

@@ -519,10 +519,8 @@ impl<H: InstallerHost + 'static> InstallerFlow<H> {
         };
         match choice {
             Choice::Dismiss => {
-                if was_working {
-                    if let Some(flag) = &cancel {
-                        flag.store(true, Ordering::SeqCst);
-                    }
+                if was_working && let Some(flag) = &cancel {
+                    flag.store(true, Ordering::SeqCst);
                 }
             }
             Choice::Cancel => {
@@ -1036,16 +1034,14 @@ impl<H: InstallerHost + 'static> InstallerFlow<H> {
             return;
         }
         if is_setup_program(path) {
-            if let Some(parent) = path.parent() {
-                if let Ok(scope) = PathScope::new([parent]) {
-                    if let Err(error) = rightkit_child_process::reveal::open_installer(path, &scope)
-                    {
-                        self.host.log(
-                            "installer_open",
-                            &[("result", "failed"), ("reason", &error.to_string())],
-                        );
-                    }
-                }
+            if let Some(parent) = path.parent()
+                && let Ok(scope) = PathScope::new([parent])
+                && let Err(error) = rightkit_child_process::reveal::open_installer(path, &scope)
+            {
+                self.host.log(
+                    "installer_open",
+                    &[("result", "failed"), ("reason", &error.to_string())],
+                );
             }
             return;
         }
@@ -1118,12 +1114,12 @@ fn analyze(path: &Path, staged: Option<Staged>) -> Option<Item> {
         item.location = facts.location;
         item.same_signer = facts.same_signer;
     }
-    if let Some(location) = item.location.clone() {
-        if item.installed.is_some() {
-            match pkg::running_count(&location, false) {
-                Some(count) => item.running = count > 0,
-                None => item.uncertain = true,
-            }
+    if let Some(location) = item.location.clone()
+        && item.installed.is_some()
+    {
+        match pkg::running_count(&location, false) {
+            Some(count) => item.running = count > 0,
+            None => item.uncertain = true,
         }
     }
     Some(item)
