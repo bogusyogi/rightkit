@@ -239,3 +239,20 @@ fn read_response(
             .unwrap_or(serde_json::Value::Null));
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// An unknown notification fails closed through the transport with a stable code.
+    #[test]
+    fn parse_line_fails_closed_on_unknown_event() {
+        let error = CodexAppServerTransport::parse_line(
+            r#"{"method":"item/newMutationKind","params":{}}"#,
+            4,
+        )
+        .map(|_| ())
+        .unwrap_err();
+        assert_eq!(error.code, "codex_parse_unknown_event");
+    }
+}

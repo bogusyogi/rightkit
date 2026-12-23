@@ -191,3 +191,134 @@ impl PostTurnGateState {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rightkit_agent_coding_tools::WorkspaceMutation;
+    use rightkit_agent_engine_protocol::ToolCall;
+    use std::collections::HashMap;
+    use std::path::PathBuf;
+
+    #[test]
+    fn stop_deny_reenters_until_cap_then_force_finishes() {
+        let mut gate = PostTurnGateState::default();
+        let mut last = PostTurnGateDecision::Proceed;
+
+        for _ in 0..PostTurnGateState::MAX_CONSECUTIVE_STOP_BLOCKS {
+            last = gate.after_blocking_stop(HookOutcome::Deny("still unsafe".into()));
+        }
+
+        assert_eq!(
+            last,
+            PostTurnGateDecision::ForceFinish {
+                warning: "[Loop-safety gate override: blocking Stop hook denied completion 8 consecutive times. Proceeding with a graceful stop so the agent cannot loop forever. Last denial: still unsafe]".into()
+            }
+        );
+    }
+
+    #[test]
+    fn stop_proceed_resets_consecutive_blocks() {
+        let mut gate = PostTurnGateState::default();
+        assert!(matches!(
+            gate.after_blocking_stop(HookOutcome::Deny("blocked".into())),
+            PostTurnGateDecision::Reenter { .. }
+        ));
+        assert_eq!(gate.consecutive_stop_blocks(), 1);
+
+        assert_eq!(
+            gate.after_blocking_stop(HookOutcome::Proceed),
+            PostTurnGateDecision::Proceed
+        );
+        assert_eq!(gate.consecutive_stop_blocks(), 0);
+    }
+
+    fn call(id: &str, name: &str) -> ToolCall {
+        ToolCall {
+            id: id.into(),
+            name: name.into(),
+            arguments_json: "{}".into(),
+        }
+    }
+
+    fn result_with_mutations(path: &str) -> rightkit_agent_coding_tools::ToolResult {
+        rightkit_agent_coding_tools::ToolResult::ok("ok").with_mutations(vec![WorkspaceMutation {
+            path: PathBuf::from(path),
+            kind: rightkit_agent_coding_tools::WorkspaceMutationKind::Modified,
+            previous_content: Some("before".to_string()),
+        }])
+    }
+
+    /// The core unbacked-mutation test: a WriteFile-class success with an
+    /// empty `mutations` list is the contract violation that blocks completion.
+    /// The detector is the single source of truth for the rule.
+    #[test]
+    fn detect_unbacked_mutations_flags_success_without_mutations() {
+        let calls = vec![call("a", "write_file"), call("b", "edit_file")];
+        let mut results: HashMap<String, rightkit_agent_coding_tools::ToolResult> = HashMap::new();
+        // 'a' is a violation: success but no mutations.
+        results.insert(
+            "a".to_string(),
+            rightkit_agent_coding_tools::ToolResult::ok("ok"),
+        );
+        // 'b' is fine.
+        results.insert("b".to_string(), result_with_mutations("b.txt"));
+
+        let offenders = detect_unbacked_mutations(&calls, &results);
+        assert_eq!(offenders, vec!["a".to_string()]);
+    }
+
+    #[test]
+    fn detect_unbacked_mutations_ignores_read_only_and_failed_calls() {
+        let calls = vec![call("a", "read_file"), call("b", "edit_file")];
+        let mut results: HashMap<String, rightkit_agent_coding_tools::ToolResult> = HashMap::new();
+        results.insert(
+            "a".to_string(),
+            rightkit_agent_coding_tools::ToolResult::ok("ok"),
+        );
+        // 'b' failed — it is not "unbacked", it is just an error.
+        results.insert(
+            "b".to_string(),
+            rightkit_agent_coding_tools::ToolResult::error("boom"),
+        );
+        let offenders = detect_unbacked_mutations(&calls, &results);
+        assert!(offenders.is_empty(), "{:?}", offenders);
+    }
+
+    #[test]
+    fn gate_blocks_on_unbacked_mutations_with_concrete_paths() {
+        let mut gate = PostTurnGateState::default();
+        let decision = gate.after_unbacked_mutations(
+            &["a".to_string()],
+            &[PathBuf::from("foo.txt"), PathBuf::from("bar.txt")],
+        );
+        match decision {
+            PostTurnGateDecision::Reenter {
+                instruction,
+                reason,
+            } => {
+                assert_eq!(reason, "unbacked_mutation");
+                assert!(instruction.contains("a"));
+                assert!(instruction.contains("foo.txt"));
+                assert!(instruction.contains("bar.txt"));
+            }
+            other => panic!("expected Reenter, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn gate_proceeds_when_no_unbacked_mutations() {
+        let mut gate = PostTurnGateState::default();
+        let decision = gate.after_unbacked_mutations(&[], &[]);
+        assert_eq!(decision, PostTurnGateDecision::Proceed);
+    }
+
+    #[test]
+    fn is_legacy_edit_tool_name_recognizes_known_names() {
+        assert!(is_legacy_edit_tool_name("write_file"));
+        assert!(is_legacy_edit_tool_name("edit_file"));
+        assert!(is_legacy_edit_tool_name("multi_edit"));
+        assert!(is_legacy_edit_tool_name("apply_patch"));
+        assert!(!is_legacy_edit_tool_name("read_file"));
+    }
+}

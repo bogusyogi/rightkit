@@ -2270,9 +2270,8 @@ mod cloudflare_credential_wiring_tests {
     fn session_controls_update_reaches_tool_context_registry() {
         let session_id = "engine-session-controls-wiring-test";
         SessionEngine::update_cloudflare_credential(session_id, config("refreshed-token"));
-        let observed =
-            rightkit_agent_coding_tools::context::cloudflare_credential(session_id)
-                .expect("tool context registry should observe the refreshed credential");
+        let observed = rightkit_agent_coding_tools::context::cloudflare_credential(session_id)
+            .expect("tool context registry should observe the refreshed credential");
         assert_eq!(observed.api_token, "refreshed-token");
         rightkit_agent_coding_tools::context::retire_cloudflare_credential(session_id);
     }
@@ -2284,15 +2283,9 @@ mod cloudflare_credential_wiring_tests {
     fn retiring_session_state_also_clears_cloudflare_credential() {
         let session_id = "engine-session-controls-wiring-retire-test";
         SessionEngine::update_cloudflare_credential(session_id, config("some-token"));
-        assert!(
-            rightkit_agent_coding_tools::context::cloudflare_credential(session_id)
-                .is_some()
-        );
+        assert!(rightkit_agent_coding_tools::context::cloudflare_credential(session_id).is_some());
         retire_session_compaction_state(session_id);
-        assert!(
-            rightkit_agent_coding_tools::context::cloudflare_credential(session_id)
-                .is_none()
-        );
+        assert!(rightkit_agent_coding_tools::context::cloudflare_credential(session_id).is_none());
     }
 }
 
@@ -2436,6 +2429,7 @@ mod compaction_control_tests {
                 .execute_compaction_command(crate::compactor::CompactionCommandV1 {
                     id: (index + 1) as u64,
                     kind,
+                    instructions: None,
                     response: None,
                 })
                 .await;
@@ -2464,6 +2458,7 @@ mod compaction_control_tests {
         let mut command = crate::compactor::CompactionCommandV1 {
             id: 4,
             kind: crate::compactor::CompactionCommandKindV1::Manual,
+            instructions: None,
             response: Some(response_tx),
         };
         let response_sender = command.response.take();
@@ -2471,6 +2466,7 @@ mod compaction_control_tests {
             .execute_compaction_command(crate::compactor::CompactionCommandV1 {
                 id: command.id,
                 kind: command.kind,
+                instructions: None,
                 response: None,
             })
             .await;
@@ -2535,6 +2531,7 @@ mod compaction_control_tests {
             .execute_compaction_command(crate::compactor::CompactionCommandV1 {
                 id: crate::compactor::next_compaction_command_id(),
                 kind: crate::compactor::CompactionCommandKindV1::Manual,
+                instructions: None,
                 response: None,
             })
             .await
@@ -2578,6 +2575,7 @@ mod compaction_control_tests {
             .execute_compaction_command(crate::compactor::CompactionCommandV1 {
                 id: crate::compactor::next_compaction_command_id(),
                 kind: crate::compactor::CompactionCommandKindV1::Manual,
+                instructions: None,
                 response: None,
             })
             .await
@@ -3321,6 +3319,7 @@ mod compaction_control_tests {
             .execute_compaction_command(crate::compactor::CompactionCommandV1 {
                 id: crate::compactor::next_compaction_command_id(),
                 kind: crate::compactor::CompactionCommandKindV1::Automatic,
+                instructions: None,
                 response: None,
             })
             .await
@@ -3445,6 +3444,7 @@ mod compaction_control_tests {
             .execute_compaction_command(crate::compactor::CompactionCommandV1 {
                 id: crate::compactor::next_compaction_command_id(),
                 kind: crate::compactor::CompactionCommandKindV1::Overflow,
+                instructions: None,
                 response: None,
             })
             .await
@@ -3491,6 +3491,7 @@ mod compaction_control_tests {
             .execute_compaction_command(crate::compactor::CompactionCommandV1 {
                 id: crate::compactor::next_compaction_command_id(),
                 kind: crate::compactor::CompactionCommandKindV1::Manual,
+                instructions: None,
                 response: None,
             })
             .await

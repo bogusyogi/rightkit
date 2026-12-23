@@ -148,6 +148,8 @@ include!("api_permissions/serialization.rs");
 
 include!("api_permissions/command_renderer.rs");
 
+include!("api_permissions/tests.rs");
+
 #[cfg(test)]
 mod session_row_permission_mode_tests {
     use super::*;

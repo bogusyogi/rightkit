@@ -281,3 +281,303 @@ fn call_only_inserts(call: &ToolCall) -> bool {
         _ => false,
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rightkit_agent_engine_protocol::ToolCall;
+    use std::sync::{Arc, Mutex};
+
+    #[test]
+    fn session_allow_rule_cannot_override_a_mode_deny() {
+        let mut rules = rightkit_agent_policy::RuleStore::new();
+        rules.add(rightkit_agent_policy::Rule::new(
+            "write_file",
+            rightkit_agent_policy::PermissionDecision::Allow,
+            rightkit_agent_policy::RuleSource::Session,
+        ));
+        let cfg = SessionEngineConfig {
+            session_id: "sess-deny-wins".into(),
+            permission_mode: rightkit_agent_policy::PermissionMode::Plan,
+            workspace_trust: rightkit_agent_policy::WorkspaceTrust::Trusted,
+            workspace_root: std::env::temp_dir(),
+            permission_rules: Some(Arc::new(Mutex::new(rules))),
+            ..Default::default()
+        };
+        let engine = SessionEngine::new(
+            Arc::new(crate::llm::ScriptedLlm::new(vec![])),
+            Arc::new(rightkit_agent_coding_tools::ToolRegistry::new()),
+            Arc::new(Conduit::new(16)),
+            cfg,
+        );
+        let call = ToolCall {
+            id: "tc-dw".into(),
+            name: "write_file".into(),
+            arguments_json: serde_json::json!({"path": "src/main.rs", "content": "x"}).to_string(),
+        };
+        let verdict = engine.permission_verdict_for(&call);
+        assert_eq!(
+            verdict.decision,
+            rightkit_agent_policy::PermissionDecision::Deny
+        );
+        assert!(!verdict.policy_source.starts_with("rule:session"));
+    }
+
+    #[test]
+    fn deny_records_to_denial_tracker() {
+        let tracker = Arc::new(Mutex::new(rightkit_agent_policy::DenialTracker::new()));
+        let tools = Arc::new(rightkit_agent_coding_tools::ToolRegistry::new());
+        let conduit = Arc::new(Conduit::new(16));
+        let cfg = SessionEngineConfig {
+            session_id: "sess-123".into(),
+            permission_mode: rightkit_agent_policy::PermissionMode::Plan,
+            workspace_trust: rightkit_agent_policy::WorkspaceTrust::Trusted,
+            workspace_root: std::env::temp_dir(),
+            denial_tracker: Some(tracker.clone()),
+            ..Default::default()
+        };
+        // Plan mode denies writes (already set)
+        let engine = SessionEngine::new(
+            Arc::new(crate::llm::ScriptedLlm::new(vec![])),
+            tools,
+            conduit,
+            cfg,
+        );
+        let call = ToolCall {
+            id: "tc1".into(),
+            name: "write_file".into(),
+            arguments_json: serde_json::json!({"path": "src/main.rs", "content": "hi"}).to_string(),
+        };
+        let verdict = engine.permission_verdict_for(&call);
+        assert_eq!(
+            verdict.decision,
+            rightkit_agent_policy::PermissionDecision::Deny
+        );
+        let guard = tracker.lock().unwrap();
+        let (slice, total) = guard.query(Some("sess-123"), Some("write_file"), 0, 10);
+        assert_eq!(total, 1);
+        assert_eq!(slice[0].tool, "write_file");
+        assert_eq!(
+            slice[0].correlation,
+            rightkit_agent_policy::denial_tracking::correlation_token("sess-123", "tc1")
+        );
+        assert!(slice[0].reason.contains("mode:plan") || slice[0].reason.contains("denied"));
+    }
+
+    #[test]
+    fn rule_revision_is_unambiguous_for_delimiter_bearing_rules() {
+        let mut first = rightkit_agent_policy::RuleStore::new();
+        first.add(rightkit_agent_policy::Rule::new(
+            "tool|one",
+            rightkit_agent_policy::PermissionDecision::Allow,
+            rightkit_agent_policy::RuleSource::Project,
+        ));
+        first.add(rightkit_agent_policy::Rule::new(
+            "tool-two",
+            rightkit_agent_policy::PermissionDecision::Deny,
+            rightkit_agent_policy::RuleSource::User,
+        ));
+
+        let mut second = rightkit_agent_policy::RuleStore::new();
+        second.add(rightkit_agent_policy::Rule::new(
+            "tool",
+            rightkit_agent_policy::PermissionDecision::Allow,
+            rightkit_agent_policy::RuleSource::Project,
+        ));
+        second.add(rightkit_agent_policy::Rule::new(
+            "one|tool-two",
+            rightkit_agent_policy::PermissionDecision::Deny,
+            rightkit_agent_policy::RuleSource::User,
+        ));
+
+        assert_ne!(
+            canonical_rule_revision(&first),
+            canonical_rule_revision(&second)
+        );
+    }
+
+    // ----- FM-026 ABAC dispatch tests -----
+
+    fn abac_pdp_from_yaml(yaml: &str) -> Arc<rightkit_agent_policy::PolicyDecisionPoint> {
+        Arc::new(
+            rightkit_agent_policy::PolicyDecisionPoint::from_yaml_like(yaml).expect("yaml parse"),
+        )
+    }
+
+    #[test]
+    fn abac_precedes_rule_store() {
+        // RuleStore says deny shell, but ABAC allow should win (ABAC first, glob second)
+        let yaml = r#"
+rules:
+  - id: allow-shell-abac
+    effect: allow
+    tool: shell
+"#;
+        let pdp = abac_pdp_from_yaml(yaml);
+        let mut rules = rightkit_agent_policy::RuleStore::new();
+        rules.add(rightkit_agent_policy::Rule::new(
+            "shell",
+            rightkit_agent_policy::PermissionDecision::Deny,
+            rightkit_agent_policy::RuleSource::Session,
+        ));
+        let rules_arc = Arc::new(Mutex::new(rules));
+        let tools = Arc::new(rightkit_agent_coding_tools::ToolRegistry::new());
+        let conduit = Arc::new(crate::conduit::Conduit::new(16));
+        let cfg = crate::engine::SessionEngineConfig {
+            session_id: "sess-abac-1".into(),
+            permission_mode: rightkit_agent_policy::PermissionMode::Ask,
+            workspace_trust: rightkit_agent_policy::WorkspaceTrust::Trusted,
+            workspace_root: std::env::temp_dir(),
+            permission_rules: Some(rules_arc),
+            abac_pdp: Some(pdp),
+            ..Default::default()
+        };
+        let engine = crate::engine::SessionEngine::new(
+            Arc::new(crate::llm::ScriptedLlm::new(vec![])),
+            tools,
+            conduit,
+            cfg,
+        );
+        let call = ToolCall {
+            id: "tc-abac-1".into(),
+            name: "shell".into(),
+            arguments_json: serde_json::json!({"command": "echo hi"}).to_string(),
+        };
+        let verdict = engine.permission_verdict_for(&call);
+        assert_eq!(
+            verdict.decision,
+            rightkit_agent_policy::PermissionDecision::Allow
+        );
+        assert_eq!(verdict.policy_source, "abac:allow-shell-abac");
+    }
+
+    #[test]
+    fn abac_fallback_to_rule_store_when_no_match() {
+        let yaml = r#"
+rules:
+  - id: allow-read-only
+    effect: allow
+    tool: read_file
+"#;
+        let pdp = abac_pdp_from_yaml(yaml);
+        let mut rules = rightkit_agent_policy::RuleStore::new();
+        rules.add(rightkit_agent_policy::Rule::new(
+            "shell",
+            rightkit_agent_policy::PermissionDecision::Deny,
+            rightkit_agent_policy::RuleSource::Session,
+        ));
+        let rules_arc = Arc::new(Mutex::new(rules));
+        let tools = Arc::new(rightkit_agent_coding_tools::ToolRegistry::new());
+        let conduit = Arc::new(crate::conduit::Conduit::new(16));
+        let cfg = crate::engine::SessionEngineConfig {
+            session_id: "sess-abac-2".into(),
+            permission_mode: rightkit_agent_policy::PermissionMode::Ask,
+            workspace_trust: rightkit_agent_policy::WorkspaceTrust::Trusted,
+            workspace_root: std::env::temp_dir(),
+            permission_rules: Some(rules_arc),
+            abac_pdp: Some(pdp),
+            ..Default::default()
+        };
+        let engine = crate::engine::SessionEngine::new(
+            Arc::new(crate::llm::ScriptedLlm::new(vec![])),
+            tools,
+            conduit,
+            cfg,
+        );
+        // shell does not match ABAC (only read_file), so falls through to RuleStore deny
+        let call = ToolCall {
+            id: "tc-abac-2".into(),
+            name: "shell".into(),
+            arguments_json: serde_json::json!({"command": "echo hi"}).to_string(),
+        };
+        let verdict = engine.permission_verdict_for(&call);
+        assert_eq!(
+            verdict.decision,
+            rightkit_agent_policy::PermissionDecision::Deny
+        );
+        assert!(
+            verdict.policy_source.starts_with("rule:"),
+            "expected RuleStore source, got {}",
+            verdict.policy_source
+        );
+    }
+
+    #[test]
+    fn abac_first_match_wins_via_dispatch() {
+        let yaml = r#"
+rules:
+  - id: deny-first
+    effect: deny
+    tool: shell
+  - id: allow-second
+    effect: allow
+    tool: shell
+"#;
+        let pdp = abac_pdp_from_yaml(yaml);
+        let tools = Arc::new(rightkit_agent_coding_tools::ToolRegistry::new());
+        let conduit = Arc::new(crate::conduit::Conduit::new(16));
+        let cfg = crate::engine::SessionEngineConfig {
+            session_id: "sess-abac-3".into(),
+            permission_mode: rightkit_agent_policy::PermissionMode::Bypass,
+            workspace_trust: rightkit_agent_policy::WorkspaceTrust::Trusted,
+            workspace_root: std::env::temp_dir(),
+            abac_pdp: Some(pdp),
+            ..Default::default()
+        };
+        let engine = crate::engine::SessionEngine::new(
+            Arc::new(crate::llm::ScriptedLlm::new(vec![])),
+            tools,
+            conduit,
+            cfg,
+        );
+        let call = ToolCall {
+            id: "tc-abac-3".into(),
+            name: "shell".into(),
+            arguments_json: serde_json::json!({"command": "echo hi"}).to_string(),
+        };
+        let verdict = engine.permission_verdict_for(&call);
+        assert_eq!(
+            verdict.decision,
+            rightkit_agent_policy::PermissionDecision::Deny
+        );
+        assert_eq!(verdict.policy_source, "abac:deny-first");
+    }
+
+    #[test]
+    fn abac_hard_denial_not_overridden() {
+        let yaml = r#"
+rules:
+  - id: allow-all
+    effect: allow
+    tool: "*"
+"#;
+        let pdp = abac_pdp_from_yaml(yaml);
+        let tools = Arc::new(rightkit_agent_coding_tools::ToolRegistry::new());
+        let conduit = Arc::new(crate::conduit::Conduit::new(16));
+        let cfg = crate::engine::SessionEngineConfig {
+            session_id: "sess-abac-hard".into(),
+            permission_mode: rightkit_agent_policy::PermissionMode::Bypass,
+            workspace_trust: rightkit_agent_policy::WorkspaceTrust::Locked,
+            workspace_root: std::env::temp_dir(),
+            abac_pdp: Some(pdp),
+            ..Default::default()
+        };
+        let engine = crate::engine::SessionEngine::new(
+            Arc::new(crate::llm::ScriptedLlm::new(vec![])),
+            tools,
+            conduit,
+            cfg,
+        );
+        let call = ToolCall {
+            id: "tc-abac-hard".into(),
+            name: "read_file".into(),
+            arguments_json: serde_json::json!({"path": "src/main.rs"}).to_string(),
+        };
+        let verdict = engine.permission_verdict_for(&call);
+        assert_eq!(
+            verdict.decision,
+            rightkit_agent_policy::PermissionDecision::Deny
+        );
+        assert_eq!(verdict.policy_source, "trust:locked");
+    }
+}

@@ -84,3 +84,26 @@ pub fn recover_orphans(path: &Path) -> Vec<AdoptedIdentity> {
     }
     adopted
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tempfile::TempDir;
+
+    #[test]
+    fn missing_journal_returns_empty() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("missing.rkj");
+        assert!(recover_orphans(&path).is_empty());
+    }
+
+    #[test]
+    fn clear_journal_removes_file() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("journal.rkj");
+        record_worker_state(&path, std::process::id(), true);
+        assert!(path.exists());
+        clear_journal(&path);
+        assert!(!path.exists());
+    }
+}

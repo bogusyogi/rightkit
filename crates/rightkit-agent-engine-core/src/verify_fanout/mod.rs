@@ -311,3 +311,90 @@ pub async fn run_verify_fanout(request: FanoutRequest<'_>) -> FanoutReport {
         budget_exhausted,
     }
 }
+
+#[cfg(test)]
+mod tests;
+
+#[cfg(test)]
+mod tests_mod {
+    use super::*;
+
+    fn text_finding(
+        path: &str,
+        message: &str,
+        severity: FindingSeverity,
+        source: &str,
+    ) -> VerifiedFinding {
+        VerifiedFinding {
+            source: source.into(),
+            range: Some(FindingRange::point(0, 0)),
+            severity,
+            category: FindingCategory::Lsp,
+            message: message.into(),
+            content_hash: None,
+            fixability: FindingFixability::Manual,
+            path: PathBuf::from(path),
+        }
+    }
+
+    #[test]
+    fn dedupe_collapses_identical_problems_across_sources_keeping_most_severe() {
+        let deduped = dedupe_findings(vec![
+            text_finding(
+                "a.rs",
+                "cannot find value x",
+                FindingSeverity::Warning,
+                "lsp",
+            ),
+            text_finding(
+                "a.rs",
+                "cannot\nfind value x",
+                FindingSeverity::Error,
+                "clippy",
+            ),
+            text_finding("a.rs", "a different problem", FindingSeverity::Error, "lsp"),
+        ]);
+        assert_eq!(deduped.len(), 2);
+        let collapsed = deduped
+            .iter()
+            .find(|f| f.message == "cannot find value x")
+            .unwrap();
+        assert_eq!(collapsed.severity, FindingSeverity::Error);
+    }
+
+    #[test]
+    fn dedupe_keeps_findings_in_different_files_and_ranges() {
+        let deduped = dedupe_findings(vec![
+            text_finding("a.rs", "boom", FindingSeverity::Error, "lsp"),
+            text_finding("b.rs", "boom", FindingSeverity::Error, "lsp"),
+        ]);
+        assert_eq!(deduped.len(), 2);
+    }
+
+    #[test]
+    fn normalize_mutations_resolves_and_dedupes() {
+        use rightkit_agent_coding_tools::WorkspaceMutationKind;
+
+        let root = PathBuf::from("/work");
+        let a = WorkspaceMutation {
+            path: PathBuf::from("a.json"),
+            kind: WorkspaceMutationKind::Modified,
+            previous_content: Some("a".to_string()),
+        };
+        let b = WorkspaceMutation {
+            path: PathBuf::from("/work/a.json"),
+            kind: WorkspaceMutationKind::Modified,
+            previous_content: Some("a".to_string()),
+        };
+        let c = WorkspaceMutation {
+            path: PathBuf::from("b.json"),
+            kind: WorkspaceMutationKind::Created,
+            previous_content: None,
+        };
+        let normalized = normalize_workspace_mutations(&root, vec![a, b, c]);
+        assert_eq!(normalized.len(), 2, "{:?}", normalized);
+        // Output is sorted: a before b.
+        assert_eq!(normalized[0].path, PathBuf::from("/work/a.json"));
+        assert_eq!(normalized[1].path, PathBuf::from("/work/b.json"));
+    }
+}

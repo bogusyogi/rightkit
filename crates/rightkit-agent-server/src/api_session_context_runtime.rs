@@ -1147,3 +1147,238 @@ pub(crate) fn resolved_shell() -> Option<String> {
         .or_else(|| std::env::var_os("COMSPEC"))
         .map(|value| value.to_string_lossy().to_string())
 }
+
+#[cfg(test)]
+mod environment_context_tests {
+    use super::*;
+
+    fn environment(id: &str, cwd: &str, shell: impl Into<String>) -> (String, EnvironmentState) {
+        (
+            id.to_string(),
+            EnvironmentState {
+                cwd: cwd.to_string(),
+                status: EnvironmentStatus::Available,
+                shell: Some(shell.into()),
+                is_primary: false,
+            },
+        )
+    }
+
+    fn environment_state(
+        environments: impl IntoIterator<Item = (String, EnvironmentState)>,
+        current_date: Option<String>,
+        timezone: Option<String>,
+        network: Option<String>,
+        subagents: Option<String>,
+    ) -> EnvironmentContextState {
+        let environments = environments
+            .into_iter()
+            .enumerate()
+            .map(|(index, (id, mut environment))| {
+                environment.is_primary = index == 0;
+                (id, environment)
+            })
+            .collect();
+        EnvironmentContextState {
+            environments,
+            current_date,
+            timezone,
+            network,
+            filesystem: None,
+            subagents,
+        }
+    }
+
+    #[test]
+    fn serialize_workspace_environment_context() {
+        let context = environment_state(
+            [environment("local", "/repo", "bash")],
+            Some("2026-02-26".to_string()),
+            Some("America/Los_Angeles".to_string()),
+            None,
+            None,
+        );
+
+        let expected = "<environment_context>
+  <cwd>/repo</cwd>
+  <shell>bash</shell>
+  <current_date>2026-02-26</current_date>
+  <timezone>America/Los_Angeles</timezone>
+</environment_context>";
+
+        assert_eq!(context.render(), expected);
+    }
+
+    #[test]
+    fn serialize_read_only_environment_context() {
+        let context = environment_state(
+            Vec::<(String, EnvironmentState)>::new(),
+            Some("2026-02-26".to_string()),
+            Some("America/Los_Angeles".to_string()),
+            None,
+            None,
+        );
+
+        let expected = "<environment_context>
+  <current_date>2026-02-26</current_date>
+  <timezone>America/Los_Angeles</timezone>
+</environment_context>";
+
+        assert_eq!(context.render(), expected);
+    }
+
+    #[test]
+    fn serialize_environment_context_with_multiple_selected_environments() {
+        let context = environment_state(
+            [
+                environment("local", "/repo/local", "bash"),
+                environment("remote", "/repo/remote", "bash"),
+            ],
+            Some("2026-02-26".to_string()),
+            Some("America/Los_Angeles".to_string()),
+            None,
+            None,
+        );
+
+        let expected = "<environment_context>
+  <environments>
+    <environment id=\"local\" primary=\"true\">
+      <cwd>/repo/local</cwd>
+      <shell>bash</shell>
+    </environment>
+    <environment id=\"remote\" primary=\"false\">
+      <cwd>/repo/remote</cwd>
+      <shell>bash</shell>
+    </environment>
+  </environments>
+  <current_date>2026-02-26</current_date>
+  <timezone>America/Los_Angeles</timezone>
+</environment_context>";
+
+        assert_eq!(context.render(), expected);
+    }
+
+    #[test]
+    fn serialize_environment_context_with_subagents() {
+        let context = environment_state(
+            [environment("local", "/repo", "bash")],
+            Some("2026-02-26".to_string()),
+            Some("America/Los_Angeles".to_string()),
+            None,
+            Some("- agent-1: atlas\n- agent-2".to_string()),
+        );
+
+        let expected = "<environment_context>
+  <cwd>/repo</cwd>
+  <shell>bash</shell>
+  <current_date>2026-02-26</current_date>
+  <timezone>America/Los_Angeles</timezone>
+  <subagents>
+    - agent-1: atlas
+    - agent-2
+  </subagents>
+</environment_context>";
+
+        assert_eq!(context.render(), expected);
+    }
+
+    #[test]
+    fn changing_cwd_refreshes_environment_context() {
+        let before = EnvironmentContextState::turn_zero(
+            std::path::Path::new("/repo/a"),
+            Some("bash".to_string()),
+        );
+        let after = EnvironmentContextState::turn_zero(
+            std::path::Path::new("/repo/b"),
+            Some("bash".to_string()),
+        );
+        let previous = before.snapshot();
+        let rendered = after
+            .render_diff(Some(&previous))
+            .expect("cwd change must refresh the environment context");
+
+        assert_eq!(
+            rendered,
+            "<environment_context>
+  <cwd>/repo/b</cwd>
+  <shell>bash</shell>
+  <current_date>"
+                .to_string()
+                + &after.current_date.clone().unwrap()
+                + "</current_date>
+</environment_context>"
+        );
+    }
+
+    #[test]
+    fn unchanged_cwd_no_refresh() {
+        let before = EnvironmentContextState::turn_zero(
+            std::path::Path::new("/repo/a"),
+            Some("bash".to_string()),
+        );
+        let after = EnvironmentContextState::turn_zero(
+            std::path::Path::new("/repo/a"),
+            Some("bash".to_string()),
+        );
+        let previous = before.snapshot();
+        assert!(after.render_diff(Some(&previous)).is_none());
+    }
+
+    #[test]
+    fn crossing_single_environment_boundary_restates_current_environments() {
+        let single = EnvironmentContextState::turn_zero(
+            std::path::Path::new("/local"),
+            Some("bash".to_string()),
+        );
+        let multiple = environment_state(
+            [
+                environment("local", "/local", "bash"),
+                environment("remote", "/remote", "zsh"),
+            ],
+            None,
+            None,
+            None,
+            None,
+        );
+
+        let expanded = multiple
+            .render_diff(Some(&single.snapshot()))
+            .expect("adding an environment should refresh the model");
+        assert_eq!(
+            expanded,
+            "<environment_context>
+  <environments>
+    <environment id=\"local\" primary=\"true\">
+      <cwd>/local</cwd>
+      <shell>bash</shell>
+    </environment>
+    <environment id=\"remote\" primary=\"false\">
+      <cwd>/remote</cwd>
+      <shell>zsh</shell>
+    </environment>
+  </environments>
+</environment_context>"
+        );
+
+        let reduced = single
+            .render_diff(Some(&multiple.snapshot()))
+            .expect("removing an environment should refresh the model");
+        assert_eq!(
+            reduced,
+            "<environment_context>
+  <environments>
+    <environment id=\"local\" primary=\"true\">
+      <cwd>/local</cwd>
+      <shell>bash</shell>
+    </environment>
+    <environment id=\"remote\" status=\"unavailable\" />
+  </environments>
+  <current_date>"
+                .to_string()
+                + &single.current_date.clone().unwrap()
+                + "</current_date>
+</environment_context>"
+        );
+    }
+
+}

@@ -3334,3 +3334,190 @@ mod hook_launch_tests {
         assert!(String::from_utf8_lossy(&output.stdout).contains("quoted-ran"));
     }
 }
+
+#[cfg(test)]
+#[path = "api_state_impl_04_fresh_db_boot_tests.rs"]
+mod api_state_impl_04_fresh_db_boot_tests;
+
+#[cfg(test)]
+#[path = "api_state_route_update_tests.rs"]
+mod api_state_route_update_tests;
+
+#[cfg(test)]
+mod native_provider_route_tests {
+    use super::*;
+
+    #[test]
+    fn unknown_explicit_provider_never_inherits_global_endpoint_or_secret() {
+        let route = native_provider_fallback_route(
+            "unconfigured-provider",
+            "private-model",
+            None,
+            None,
+            false,
+            vec!["global-fallback".into()],
+        );
+        assert!(route.api_key.is_empty());
+        assert!(route.base_url.is_empty());
+        assert_eq!(route.fallback_models, vec!["global-fallback"]);
+    }
+
+    #[test]
+    fn explicit_model_overrides_configured_provider_default() {
+        let state = DaemonState::new("").with_engine(EngineConfig {
+            api_key: "global-key".into(),
+            model_id: "global-model".into(),
+            base_url: "https://global.invalid/v1".into(),
+            fallback_models: vec!["another-provider/another-model".into()],
+        });
+        let mut config = rightkit_agent_config::HostConfig::default();
+        config.provider_routes.insert(
+            "requested-provider".into(),
+            rightkit_agent_config::ProviderRouteConfig {
+                display_name: "Requested provider".into(),
+                base_url: "https://requested.invalid/v1".into(),
+                model: "configured-default".into(),
+                api_key_env: None,
+                api_key_required: false,
+                approved_private: false,
+                ..Default::default()
+            },
+        );
+
+        let route = state
+            .configured_provider_route_exact(
+                &config,
+                "requested-provider",
+                "explicit-model",
+                RouteOverrides {
+                    effort: None,
+                    thinking_budget_tokens: None,
+                    disable_thinking: false,
+                },
+            )
+            .expect("configured route");
+
+        assert_eq!(route.model_id, "explicit-model");
+        assert_eq!(route.base_url, "https://requested.invalid/v1");
+        assert!(route.api_key.is_empty());
+        assert!(
+            route.fallback_models.is_empty(),
+            "explicit selection retains its provider/model"
+        );
+    }
+
+    #[test]
+    fn conductor_run_completion_evicts_only_matching_routing_cache_entries() {
+        let state = DaemonState::new("");
+        {
+            let cache = crate::router_seam::routing_cache(&state);
+            let mut cache = cache.lock().expect("routing cache lock");
+            cache.insert(
+                ("run-complete".to_string(), "coder|edit".to_string()),
+                "model-a".to_string(),
+            );
+            cache.insert(
+                ("run-other".to_string(), "coder|edit".to_string()),
+                "model-b".to_string(),
+            );
+        }
+
+        assert_eq!(
+            crate::router_seam::evict_routing_cache_for_run(&state, "run-complete"),
+            1
+        );
+        let cache = crate::router_seam::routing_cache(&state);
+        let cache = cache.lock().expect("routing cache lock");
+        assert!(!cache.keys().any(|(run_id, _)| run_id == "run-complete"));
+        assert!(cache.keys().any(|(run_id, _)| run_id == "run-other"));
+    }
+}
+
+#[cfg(test)]
+mod compaction_idle_retry_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn wake_admits_one_retry_then_ledger_blocks_duplicate() {
+        let (enqueue, mut commands) = tokio::sync::mpsc::channel(2);
+        let mut wake_pending = true;
+        let failed = rightkit_agent_engine_core::CompactionSnapshotV1 {
+            request_generation: 0,
+            transcript_high_water: 1,
+            transcript_digest: "fixture".into(),
+            pin_revision: None,
+            model_route_revision: None,
+            tool_catalog_revision: None,
+            promotion_revision: None,
+            capacity_revision: None,
+            reserve_revision: None,
+            accounting_revision: None,
+            federation_revision: None,
+            binding_revision: None,
+            h9_revision: None,
+            policy_revision: None,
+            repository_scope_revision: None,
+            decision_expires_at_unix_ms: 1,
+        };
+        let mut current = failed.clone();
+        current.request_generation = current.request_generation.saturating_add(1);
+        let mut decision = rightkit_agent_engine_core::compactor::PendingCompactionDecisionV1 {
+            failure_class: rightkit_agent_engine_core::CompactionFailureClassV1::StorageUnavailable,
+            snapshot: failed,
+            automatic_attempt_consumed: false,
+        };
+        let admitted =
+            process_idle_compaction_retry(enqueue.reserve().await, &mut wake_pending, || {
+                decision.wake_once(&current)
+            })
+            .expect("queue reserve");
+        assert!(admitted);
+        assert!(!wake_pending);
+        assert!(matches!(
+            commands.recv().await.unwrap().kind,
+            rightkit_agent_engine_core::CompactionCommandKindV1::AutomaticRetry
+        ));
+
+        wake_pending = true;
+        let admitted =
+            process_idle_compaction_retry(enqueue.reserve().await, &mut wake_pending, || {
+                decision.wake_once(&current)
+            })
+            .expect("queue reserve");
+        assert!(!admitted);
+        assert!(!wake_pending);
+        assert!(commands.try_recv().is_err());
+    }
+
+    #[tokio::test]
+    async fn full_queue_does_not_deadlock_retry_wake() {
+        let (enqueue, mut commands) = tokio::sync::mpsc::channel(1);
+        enqueue
+            .send(rightkit_agent_engine_core::CompactionCommandV1 {
+                id: rightkit_agent_engine_core::compactor::next_compaction_command_id(),
+                kind: rightkit_agent_engine_core::CompactionCommandKindV1::Manual,
+                response: None,
+                instructions: None,
+            })
+            .await
+            .unwrap();
+        let mut wake_pending = true;
+        let worker = tokio::spawn(async move {
+            let permit = enqueue.reserve().await;
+            process_idle_compaction_retry(permit, &mut wake_pending, || true)
+        });
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        assert!(!worker.is_finished(), "retry must wait for queue capacity");
+        let _ = commands.recv().await.expect("prefilled command");
+        let admitted = tokio::time::timeout(std::time::Duration::from_secs(2), worker)
+            .await
+            .expect("retry must resume after capacity becomes available")
+            .unwrap()
+            .expect("queue reserve");
+        assert!(admitted);
+        assert!(matches!(
+            commands.recv().await.unwrap().kind,
+            rightkit_agent_engine_core::CompactionCommandKindV1::AutomaticRetry
+        ));
+    }
+}

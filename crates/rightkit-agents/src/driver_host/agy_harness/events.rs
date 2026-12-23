@@ -283,7 +283,7 @@ mod tests {
         let failed = r#"{"event":"result","result":{"conversation_id":"c","status":"ERROR","error":"vendor exploded"}}"#;
         assert!(matches!(
             parse_agy_stream_line(failed, 1).unwrap().unwrap().kind,
-            NormalizedEventKind::TurnFailed { ref message } if message.contains("vendor exploded")
+            NormalizedEventKind::TurnFailed { ref message, .. } if message.contains("vendor exploded")
         ));
         let cancelled =
             r#"{"event":"result","result":{"conversation_id":"c","status":"CANCELLED"}}"#;

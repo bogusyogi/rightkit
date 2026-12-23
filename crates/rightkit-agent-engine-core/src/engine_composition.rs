@@ -908,10 +908,10 @@ mod tests {
         let _ = rightkit_agent_coding_tools::process_resource_authority::install_process_resource_profile(
             rightkit_agent_coding_tools::process_resource_authority::ResourceProfile::Expanded,
         );
-        let tools =
-            Arc::new(ToolRegistry::build_default().with_model_interface(
-                rightkit_agent_coding_tools::ModelToolInterface::FixedV1,
-            ));
+        let tools = Arc::new(
+            ToolRegistry::build_default()
+                .with_model_interface(rightkit_agent_coding_tools::ModelToolInterface::FixedV1),
+        );
         let conduit = Arc::new(Conduit::new(256));
         let cfg = SessionEngineConfig {
             workspace_root: workspace.to_path_buf(),

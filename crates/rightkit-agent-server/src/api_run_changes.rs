@@ -3564,3 +3564,7 @@ impl SnakeCaseExt for String {
 }
 
 // ── Tests (executed by the final integration lane) ───────────────────────────
+
+#[cfg(test)]
+#[path = "api_run_changes/tests/mod.rs"]
+mod tests;

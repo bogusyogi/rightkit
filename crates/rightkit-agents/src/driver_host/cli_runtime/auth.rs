@@ -249,12 +249,4 @@ mod tests {
             classify_auth_mode(Some(CliAuthMode::ByokOrExternalApi), false, false).unwrap_err();
         assert!(matches!(direct, CliAuthError::ByokOrExternalApiRejected));
     }
-
-    #[test]
-    fn assert_no_forbidden_env_does_not_panic_and_returns_result() {
-        // The harness may or may not have a forbidden env var set;
-        // the contract is that the function returns a typed Result
-        // either way without panicking.
-        let _ = assert_no_forbidden_env();
-    }
 }

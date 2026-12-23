@@ -363,3 +363,55 @@ mod adapt_route_tests {
         assert_eq!(error["error"], "invalid_adapt_request");
     }
 }
+
+#[cfg(test)]
+mod adapt_contract_tests {
+    use super::*;
+    use axum::{body::Body, http::Request};
+    use tower::ServiceExt;
+
+    #[test]
+    fn manifest_input_requires_exactly_one_source() {
+        assert!(manifest_input(None, None).is_err());
+        assert!(manifest_input(Some("manifest.json".into()), Some(Value::Null)).is_err());
+        assert!(matches!(
+            manifest_input(None, Some(serde_json::json!({"manifest": true}))),
+            Ok(ManifestInput::Inline(_))
+        ));
+    }
+
+    #[tokio::test]
+    async fn adapt_status_requires_daemon_authentication() {
+        let app = crate::api::build_router(DaemonState::new("adapt-token"));
+        let response = app
+            .oneshot(
+                Request::builder()
+                    .uri("/runtime/context/adapt/status")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), axum::http::StatusCode::UNAUTHORIZED);
+    }
+
+    #[tokio::test]
+    async fn adapt_status_reports_unavailable_without_membrane() {
+        let app = crate::api::build_router(DaemonState::new("adapt-token"));
+        let response = app
+            .oneshot(
+                Request::builder()
+                    .method("GET")
+                    .uri("/runtime/context/adapt/status")
+                    .header("authorization", "Bearer adapt-token")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            response.status(),
+            axum::http::StatusCode::SERVICE_UNAVAILABLE
+        );
+    }
+}

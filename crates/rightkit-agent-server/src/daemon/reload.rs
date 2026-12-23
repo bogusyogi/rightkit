@@ -160,3 +160,69 @@ pub fn publish_socket_ready_if_replacement(endpoint: &str) -> bool {
     }
     false
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rightkit_daemon::reload::{ENV_RELOAD_HASH, ENV_RELOAD_REQUEST};
+
+    fn spec(socket: &std::path::Path) -> DaemonLaunchSpec {
+        DaemonLaunchSpec {
+            executable: "/usr/bin/app".into(),
+            args: vec!["serve".into(), "--port".into(), "5057".into()],
+            cwd: Some("/work".into()),
+            socket_path: socket.display().to_string(),
+        }
+    }
+
+    /// Regression: readiness has to survive the coordinator -> child hop, and
+    /// that hop is the environment stamped onto the replacement command.
+    #[test]
+    fn replacement_command_carries_reload_identity_to_child() {
+        let dir = tempfile::tempdir().unwrap();
+        let launch = spec(&dir.path().join("daemon.sock"));
+
+        let command = replacement_command_for_request(&launch, Some(("reload-1", "sha256:abc")));
+        let envs: std::collections::HashMap<_, _> = command
+            .get_envs()
+            .filter_map(|(k, v)| Some((k.to_owned(), v?.to_owned())))
+            .collect();
+        assert_eq!(
+            envs.get(std::ffi::OsStr::new(ENV_RELOAD_REQUEST))
+                .map(|v| v.to_string_lossy().into_owned()),
+            Some("reload-1".to_string()),
+            "replacement must learn which reload request it is fulfilling"
+        );
+        assert_eq!(
+            envs.get(std::ffi::OsStr::new(ENV_RELOAD_HASH))
+                .map(|v| v.to_string_lossy().into_owned()),
+            Some("sha256:abc".to_string()),
+            "replacement must learn the hash it is expected to match"
+        );
+
+        // An ordinary (non-reload) launch must stay unstamped, so a plain
+        // daemon start never publishes readiness against a stale record.
+        let plain = replacement_command_for_request(&launch, None);
+        assert!(
+            plain
+                .get_envs()
+                .all(|(k, _)| k != std::ffi::OsStr::new(ENV_RELOAD_REQUEST)),
+            "non-reload launch must not claim a reload identity"
+        );
+    }
+
+    #[test]
+    fn replacement_command_preserves_daemon_launch_shape() {
+        let dir = tempfile::tempdir().unwrap();
+        let command =
+            replacement_command_for_request(&spec(&dir.path().join("daemon.sock")), None);
+        assert_eq!(command.get_program().to_string_lossy(), "/usr/bin/app");
+        assert_eq!(
+            command
+                .get_args()
+                .map(|arg| arg.to_string_lossy().into_owned())
+                .collect::<Vec<_>>(),
+            vec!["serve", "--port", "5057"]
+        );
+    }
+}

@@ -1612,3 +1612,203 @@ impl RunBudgetLedger {
         self.cumulative_used = self.cumulative_used.saturating_sub(1);
     }
 }
+
+#[cfg(test)]
+mod run_budget_tests {
+    use super::*;
+
+    #[test]
+    fn unlimited_budget_admits_every_spawn() {
+        let mut ledger = RunBudgetLedger::new(RunSubagentBudget {
+            concurrent_max: u32::MAX,
+            cumulative_max: u32::MAX,
+        });
+        for _ in 0..1024 {
+            assert_eq!(ledger.try_admit(), BudgetDecision::Admit);
+        }
+        assert_eq!(ledger.cumulative_used(), 1024);
+    }
+
+    #[test]
+    fn concurrent_cap_refuses_when_in_flight_exhausted() {
+        let mut ledger = RunBudgetLedger::new(
+            RunSubagentBudget::default()
+                .with_concurrent(2)
+                .with_cumulative(4),
+        );
+        assert_eq!(ledger.try_admit(), BudgetDecision::Admit);
+        assert_eq!(ledger.try_admit(), BudgetDecision::Admit);
+        let refusal = ledger.try_admit();
+        assert!(matches!(refusal, BudgetDecision::RefuseConcurrent { .. }));
+    }
+
+    #[test]
+    fn cumulative_cap_refuses_after_total_count_reached() {
+        let mut ledger = RunBudgetLedger::new(
+            RunSubagentBudget::default()
+                .with_concurrent(1)
+                .with_cumulative(2),
+        );
+        ledger.try_admit();
+        ledger.mark(SubagentLifecycleMark::Completed);
+        ledger.try_admit();
+        ledger.mark(SubagentLifecycleMark::Completed);
+        let refusal = ledger.try_admit();
+        assert!(matches!(refusal, BudgetDecision::RefuseCumulative { .. }));
+    }
+
+    #[test]
+    fn retry_lifecycle_uses_concurrent_slot_when_in_flight_cleared() {
+        let mut ledger = RunBudgetLedger::new(
+            RunSubagentBudget::default()
+                .with_concurrent(1)
+                .with_cumulative(2),
+        );
+        ledger.try_admit();
+        assert!(matches!(
+            ledger.try_admit(),
+            BudgetDecision::RefuseConcurrent { .. }
+        ));
+        ledger.mark(SubagentLifecycleMark::Completed);
+        assert_eq!(ledger.try_admit(), BudgetDecision::Admit);
+    }
+
+    #[test]
+    fn cancel_releases_concurrent_slot_but_keeps_cumulative_count() {
+        let mut ledger = RunBudgetLedger::new(
+            RunSubagentBudget::default()
+                .with_concurrent(1)
+                .with_cumulative(2),
+        );
+        ledger.try_admit();
+        ledger.mark(SubagentLifecycleMark::Completed);
+        assert_eq!(ledger.cumulative_used(), 1);
+        assert_eq!(ledger.concurrent_in_flight(), 0);
+        assert_eq!(ledger.try_admit(), BudgetDecision::Admit);
+    }
+
+    #[test]
+    fn rollback_after_admit_restores_ledger_state() {
+        let mut ledger = RunBudgetLedger::new(
+            RunSubagentBudget::default()
+                .with_concurrent(2)
+                .with_cumulative(8),
+        );
+        let baseline_used = ledger.cumulative_used();
+        let baseline_in_flight = ledger.concurrent_in_flight();
+        ledger.try_admit();
+        ledger.rollback_after_admit();
+        assert_eq!(ledger.cumulative_used(), baseline_used);
+        assert_eq!(ledger.concurrent_in_flight(), baseline_in_flight);
+    }
+
+    #[test]
+    fn restart_via_restore_preserves_cumulative_but_resets_in_flight() {
+        let mut ledger = RunBudgetLedger::new(
+            RunSubagentBudget::default()
+                .with_concurrent(2)
+                .with_cumulative(4),
+        );
+        ledger.try_admit();
+        ledger.try_admit();
+        let snapshot = (ledger.cumulative_used(), ledger.concurrent_in_flight());
+        // Daemon restart: a new ledger takes the persisted count and has no live
+        // in-flight; cumulative must persist.
+        let mut restored = RunBudgetLedger::new(ledger.budget);
+        restored.configure(ledger.budget, Some(snapshot.0));
+        assert_eq!(restored.cumulative_used(), 2);
+        assert_eq!(restored.concurrent_in_flight(), 0);
+        // Restored ledger accepts two more — they exhaust the cumulative cap.
+        restored.try_admit();
+        restored.mark(SubagentLifecycleMark::Completed);
+        restored.try_admit();
+        restored.mark(SubagentLifecycleMark::Completed);
+        assert!(matches!(
+            restored.try_admit(),
+            BudgetDecision::RefuseCumulative { .. }
+        ));
+    }
+
+    #[test]
+    fn refusal_payload_carries_correct_counters() {
+        let mut ledger = RunBudgetLedger::new(
+            RunSubagentBudget::default()
+                .with_concurrent(2)
+                .with_cumulative(3),
+        );
+        ledger.try_admit();
+        ledger.try_admit();
+        let refusal = ledger.try_admit();
+        if let BudgetDecision::RefuseConcurrent {
+            concurrent_limit,
+            concurrent_in_flight,
+            cumulative_limit,
+            cumulative_used,
+        } = refusal
+        {
+            assert_eq!(concurrent_limit, 2);
+            assert_eq!(concurrent_in_flight, 2);
+            assert_eq!(cumulative_limit, 3);
+            assert_eq!(cumulative_used, 2);
+        } else {
+            panic!("expected RefuseConcurrent, got {refusal:?}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod native_route_tests {
+    use super::native_spawn_route;
+
+    #[test]
+    fn explicit_native_route_reaches_child_descriptor_inputs() {
+        let options = rightkit_agent_coding_tools::SubagentSpawnOptions {
+            runtime: Some(rightkit_agent_coding_tools::SpawnRuntimeKind::HostNative {
+                provider_id: Some("anthropic".into()),
+                model_id: "claude-haiku".into(),
+            }),
+            ..Default::default()
+        };
+        assert_eq!(
+            native_spawn_route(&options),
+            Some(("anthropic".into(), "claude-haiku".into()))
+        );
+        let fork = super::build_subagent_fork(
+            super::SubagentIdentity {
+                sub_session_id: "child".into(),
+                parent_session_id: "parent".into(),
+                role: "worker".into(),
+                task: "task".into(),
+                workspace_root: "/tmp".into(),
+            },
+            None,
+            &options,
+            true,
+            Some("parent-model".into()),
+        );
+        let runtime = fork.runtime_options();
+        assert_eq!(runtime.provider_id.as_deref(), Some("anthropic"));
+        assert_eq!(runtime.model.as_deref(), Some("claude-haiku"));
+    }
+
+    #[test]
+    fn absent_native_route_preserves_inherited_fallback() {
+        let options = rightkit_agent_coding_tools::SubagentSpawnOptions::default();
+        assert_eq!(native_spawn_route(&options), None);
+        let fork = super::build_subagent_fork(
+            super::SubagentIdentity {
+                sub_session_id: "child".into(),
+                parent_session_id: "parent".into(),
+                role: "worker".into(),
+                task: "task".into(),
+                workspace_root: "/tmp".into(),
+            },
+            None,
+            &options,
+            true,
+            Some("minimax/minimax-m3".into()),
+        );
+        let runtime = fork.runtime_options();
+        assert_eq!(runtime.model.as_deref(), Some("minimax/minimax-m3"));
+    }
+}

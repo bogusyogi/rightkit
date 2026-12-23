@@ -17,3 +17,13 @@ pub const STRATEGY_RESET_DIRECTIVE: &str =
 pub fn stalled_reason(detail: &str) -> String {
     format!("agent stalled (loop detector hard-stop): {detail}")
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stalled_reason_includes_detail() {
+        assert!(stalled_reason("read_file x5").contains("read_file x5"));
+    }
+}

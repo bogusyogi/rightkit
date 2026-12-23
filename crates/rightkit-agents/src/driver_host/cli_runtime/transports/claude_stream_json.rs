@@ -202,3 +202,17 @@ fn handle_for(
         },
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// An unknown required event fails closed through the transport with a stable code.
+    #[test]
+    fn parse_line_fails_closed_on_unknown_event() {
+        let error = ClaudeStreamJsonTransport::parse_line(r#"{"type":"filesystem_mutated"}"#, 4)
+            .map(|_| ())
+            .unwrap_err();
+        assert_eq!(error.code, "claude_parse_unknown_event");
+    }
+}

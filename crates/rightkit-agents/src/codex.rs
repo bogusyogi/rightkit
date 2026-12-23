@@ -801,14 +801,19 @@ mod tests {
             "codexErrorInfo": "usageLimitExceeded",
             "resetsAt": 1700000000u64
         })));
-        assert_eq!(events.len(), 2);
+        assert_eq!(events.len(), 3);
         assert!(matches!(
             &events[0],
+            AgentEvent::ResultDetail(summary) if summary.is_error
+                && summary.failure_message.as_deref() == Some("You hit your usage limit")
+        ));
+        assert!(matches!(
+            &events[1],
             AgentEvent::Result { is_error: true, subtype, duration_ms: Some(900), .. }
                 if subtype == "failed"
         ));
         assert!(matches!(
-            &events[1],
+            &events[2],
             AgentEvent::RateLimit(info) if info.status == "rejected" && info.resets_at == Some(1700000000)
         ));
     }
@@ -816,9 +821,13 @@ mod tests {
     #[test]
     fn plain_turn_failure_is_a_terminal_failure_without_rate_limit() {
         let events = notification_events(&turn_failed(json!({"message": "model overloaded"})));
-        assert_eq!(events.len(), 1);
+        assert_eq!(events.len(), 2);
         assert!(matches!(
             &events[0],
+            AgentEvent::ResultDetail(summary) if summary.failure_message.as_deref() == Some("model overloaded")
+        ));
+        assert!(matches!(
+            &events[1],
             AgentEvent::Result { is_error: true, subtype, .. } if subtype == "failed"
         ));
     }

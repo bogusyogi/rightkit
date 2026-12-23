@@ -923,3 +923,66 @@ fn append_interrupted_partial_reply(
         .map_err(|error| error.to_string())?;
     Ok(1)
 }
+
+#[cfg(test)]
+mod hctx002_turn_input_delivery_tests {
+    use super::*;
+
+    /// A session with no engine, given a turn queue the test owns.
+    fn session_with_turn_queue(
+        capacity: usize,
+    ) -> (DaemonState, tokio::sync::mpsc::Receiver<String>) {
+        let state = DaemonState::new("");
+        state.create_session("s1", None, "/tmp", "Test", None);
+        let live = lock_recover(&state.sessions, "sessions")
+            .remove("s1")
+            .expect("session");
+        let mut live = Arc::try_unwrap(live)
+            .ok()
+            .expect("the registry holds the only handle");
+        let (tx, rx) = tokio::sync::mpsc::channel(capacity);
+        live.msg_tx = Some(tx);
+        lock_recover(&state.sessions, "sessions").insert("s1".to_string(), Arc::new(live));
+        (state, rx)
+    }
+
+    #[tokio::test]
+    async fn full_turn_queue_is_refused_rather_than_dropped() {
+        let (state, _rx) = session_with_turn_queue(1);
+        state
+            .submit_text_with_trust("s1", "first", ContentTrust::User, "test")
+            .await
+            .expect("first text is admitted");
+        // Second send has nowhere to go; it must be reported, not swallowed.
+        let error = state
+            .submit_text_with_trust("s1", "second", ContentTrust::User, "test")
+            .await
+            .expect_err("a full queue refuses");
+        assert!(error.contains("was not admitted"), "{error}");
+    }
+
+    #[tokio::test]
+    async fn closed_turn_queue_is_refused_rather_than_dropped() {
+        let (state, rx) = session_with_turn_queue(4);
+        drop(rx);
+        let error = state
+            .submit_text_with_trust("s1", "orphan", ContentTrust::User, "test")
+            .await
+            .expect_err("a closed queue refuses");
+        assert!(error.contains("was not admitted"), "{error}");
+    }
+
+    #[tokio::test]
+    async fn delivery_succeeds_while_capacity_remains() {
+        let (state, mut rx) = session_with_turn_queue(2);
+        for text in ["turn-alpha", "turn-beta"] {
+            let (_, delivered) = state
+                .submit_text_with_trust_delivery("s1", text, ContentTrust::User, "test")
+                .await
+                .expect("admitted");
+            assert!(delivered);
+        }
+        assert!(rx.recv().await.expect("first turn").contains("turn-alpha"));
+        assert!(rx.recv().await.expect("second turn").contains("turn-beta"));
+    }
+}

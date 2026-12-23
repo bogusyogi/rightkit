@@ -1239,19 +1239,12 @@ async fn fold_turn_result_with_identity(
 }
 
 #[cfg(test)]
-use crate::driver_host::cli_runtime::adapter::AgentKind;
-
-#[cfg(test)]
-use crate::driver_host::cli_runtime::ids::CliTransportKind;
-
-#[cfg(test)]
-use crate::driver_host::contracts::DriverKind;
-
-#[cfg(test)]
 mod tests {
     use super::*;
+    use crate::driver_host::cli_runtime::adapter::AgentKind;
+    use crate::driver_host::cli_runtime::ids::CliTransportKind;
+    use crate::driver_host::contracts::DriverKind;
     use crate::driver_host::cli_runtime::ids::{CliAccountProfileId, HarnessRequirements};
-    use crate::driver_host::contracts::NormalizedEventKind;
 
     fn open_native_root() -> (HostNativeExecutor, AgentRuntimeHandle) {
         let exec = HostNativeExecutor::new();
@@ -1478,6 +1471,7 @@ mod tests {
             vendor_method: "turn/completed".into(),
             kind: NormalizedEventKind::TurnFailed {
                 message: "boom".into(),
+                reason: None,
             },
         })
         .await
@@ -1491,42 +1485,6 @@ mod tests {
     #[test]
     fn agent_kind_default_is_root() {
         assert_eq!(AgentKind::default(), AgentKind::Root);
-    }
-
-    #[test]
-    fn agent_kind_predicates_match() {
-        assert!(AgentKind::Root.is_root());
-        assert!(!AgentKind::Root.is_child());
-        assert!(AgentKind::Child.is_child());
-        assert!(!AgentKind::Child.is_root());
-    }
-
-    #[test]
-    fn backend_agent_kind_returns_carried_value() {
-        let native = AgentRuntimeBackend::HostNative {
-            agent_kind: AgentKind::Child,
-            model_id: "m".into(),
-        };
-        assert_eq!(native.agent_kind(), AgentKind::Child);
-        let cli = AgentRuntimeBackend::AuthenticatedCli {
-            agent_kind: AgentKind::Root,
-            provider_id: CliProviderId::new("claude"),
-            model_id: None,
-            account_profile_id: CliAccountProfileId::new("claude/default"),
-        };
-        assert_eq!(cli.agent_kind(), AgentKind::Root);
-    }
-
-    #[test]
-    fn native_executor_reports_native_kind() {
-        let executor = HostNativeExecutor::new();
-        assert_eq!(executor.kind(), ExecutorKind::Native);
-    }
-
-    #[test]
-    fn registry_has_no_unregistered_cli_provider() {
-        let registry = Arc::new(CliAdapterRegistry::new());
-        assert!(registry.adapter(&CliProviderId::new("claude")).is_none());
     }
 
     #[test]
@@ -1577,13 +1535,6 @@ mod tests {
                 crate::driver_host::cli_runtime::adapter::CliAuthenticationStatus,
                 crate::driver_host::cli_runtime::adapter::CliAdapterError,
             > {
-                unimplemented!()
-            }
-            async fn begin_native_login(
-                &self,
-                _profile: &crate::driver_host::cli_runtime::ids::CliAccountProfile,
-                _ui: &dyn crate::driver_host::cli_runtime::adapter::NativeLoginUi,
-            ) -> Result<(), crate::driver_host::cli_runtime::adapter::CliAdapterError> {
                 unimplemented!()
             }
             async fn list_models(

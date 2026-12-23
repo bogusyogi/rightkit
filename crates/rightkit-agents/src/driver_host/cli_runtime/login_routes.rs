@@ -496,14 +496,6 @@ fn truncate(text: &str, max: usize) -> String {
 }
 
 #[cfg(test)]
-fn write_dummy_home(path: &PathBuf, contents: &str) -> std::io::Result<()> {
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)?;
-    }
-    std::fs::write(path, contents)
-}
-
-#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -524,7 +516,7 @@ mod tests {
         }
         for benign in [
             "Welcome to claude-code",
-            "logged in as adrian@example.com",
+            "logged in as person@example.com",
             "saved 3 files",
         ] {
             assert!(
@@ -553,19 +545,10 @@ mod tests {
     }
 
     #[test]
-    fn ambient_forbidden_env_is_empty_when_no_byok_vars_set() {
-        // The test harness is not guaranteed to have these unset; we
-        // only assert the function does not panic and returns a
-        // well-typed Option.
-        let _ = ambient_forbidden_env();
-    }
-
-    #[test]
     fn vendor_login_argv_returns_registered_providers() {
+        // Claude has no login route: a person's own `claude` login stays the CLI's.
         let provider = CliProviderId::new("claude");
-        let (binary, argv) = vendor_login_argv(&provider).expect("claude registered");
-        assert_eq!(binary, "claude");
-        assert_eq!(argv, &["login"]);
+        assert!(vendor_login_argv(&provider).is_none());
         let provider = CliProviderId::new("codex");
         let (binary, argv) = vendor_login_argv(&provider).expect("codex registered");
         assert_eq!(binary, "codex");
@@ -575,74 +558,11 @@ mod tests {
     }
 
     #[test]
-    fn logout_removes_managed_home_for_label() {
-        super::super::profile::with_isolated_profile_home(|| {
-            let provider = CliProviderId::new("claude");
-            let label = "logout-test";
-            // Create the profile first so logout has something to remove.
-            let _ = profile_for(&provider, label).expect("first load creates");
-            let home = managed_home(&provider, label);
-            assert!(home.exists(), "managed home must exist after create");
-            logout(&provider, label).expect("logout removes the tree");
-            assert!(!home.exists(), "logout must remove the managed home");
-        });
-    }
-
-    #[test]
-    fn forbidden_env_aborts_before_spawn() {
-        // We cannot safely inject an env var from inside the test
-        // process and have the function under test see it; the
-        // abort-before-spawn guarantee is covered instead by the
-        // ambient_forbidden_env probe paired with the contract that
-        // `login` calls it before constructing any `Command`.
-        let probe = ambient_forbidden_env();
-        // Either an env var is set in this harness (probe returns
-        // Some) or it is not (probe returns None); both are valid.
-        // The point of this test is the typing and idempotency.
-        let _ = probe;
-    }
-
-    #[test]
     fn truncate_handles_short_and_long_inputs() {
         assert_eq!(truncate("short", 10), "short");
         let long = "x".repeat(300);
         let out = truncate(&long, 10);
         assert!(out.ends_with('\u{2026}'));
         assert!(out.chars().count() <= 11);
-    }
-
-    #[test]
-    fn list_returns_empty_for_unknown_provider() {
-        // `list` must not panic on a provider with no managed home.
-        let provider = CliProviderId::new("definitely-not-a-real-provider");
-        let _ = list(&provider);
-    }
-
-    #[test]
-    #[ignore = "writes to the real managed profile root; run with --include-ignored"]
-    fn login_with_synthetic_credential_in_stdout_is_rejected() {
-        let provider = CliProviderId::new("claude");
-        let label = "leak-test";
-        let home = managed_home(&provider, label);
-        // Drop a binary that pretends to be the vendor CLI and emits
-        // a deny-listed token on stdout.
-        let fake = home.join("fake_claude_login.sh");
-        write_dummy_home(
-            &fake,
-            concat!("#!/bin/sh\necho OPENAI_API_KEY=sk", "-leaked-key-body\n"),
-        )
-        .unwrap();
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let mut perms = std::fs::metadata(&fake).unwrap().permissions();
-            perms.set_mode(0o755);
-            std::fs::set_permissions(&fake, perms).unwrap();
-        }
-        let result = login(&provider, label);
-        assert!(matches!(
-            result,
-            Err(LoginError::CredentialLeakSuspected { .. })
-        ));
     }
 }

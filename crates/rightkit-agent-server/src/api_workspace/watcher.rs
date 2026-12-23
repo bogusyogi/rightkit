@@ -463,3 +463,65 @@ pub(crate) async fn get_workspace_watch_handler(
     let sse = Sse::new(stream).keep_alive(KeepAlive::new());
     Ok(sse.into_response())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+    use tokio_stream::StreamExt;
+
+    #[tokio::test]
+    async fn watcher_registry_subscribers_share_one_poller() {
+        let registry = WatcherRegistry::new();
+        let sub_a = registry
+            .subscribe("/workspace/watcher-test-a".into())
+            .unwrap();
+        let sub_b = registry
+            .subscribe("/workspace/watcher-test-a".into())
+            .unwrap();
+        assert_eq!(
+            registry.inner.lock().unwrap().len(),
+            1,
+            "same workspace must coalesce to one entry"
+        );
+        drop(sub_a);
+        drop(sub_b);
+    }
+
+    #[tokio::test]
+    async fn watcher_registry_caps_subscribers() {
+        let registry = WatcherRegistry::new();
+        let key = "/workspace/watcher-test-cap".to_string();
+        let mut subs = Vec::new();
+        for _ in 0..WATCH_MAX_SUBSCRIBERS {
+            subs.push(registry.subscribe(key.clone()).unwrap());
+        }
+        let over = registry.subscribe(key);
+        assert!(matches!(over, Err(WatcherError::Full)));
+        drop(subs);
+    }
+
+    #[tokio::test]
+    async fn watcher_emits_modified_after_real_change() {
+        let root_dir = tempfile::tempdir().unwrap();
+        let root = root_dir.path().to_path_buf();
+        let target = root.join("note.txt");
+        std::fs::write(&target, "v1").unwrap();
+        let registry = WatcherRegistry::new();
+        let key = root.to_string_lossy().replace('\\', "/");
+        let subscriber = registry.subscribe(key.clone()).unwrap();
+        let mut stream = subscriber.into_stream();
+        // Drain initial rescan.
+        let _ = tokio::time::timeout(Duration::from_millis(50), stream.next()).await;
+        std::fs::write(&target, "v2-modified").unwrap();
+        let event = tokio::time::timeout(Duration::from_secs(3), stream.next())
+            .await
+            .expect("watch event within 3s")
+            .expect("event present");
+        assert!(
+            event.kind == "modified" || event.kind == "created" || event.kind == "rescan",
+            "got event kind: {}",
+            event.kind
+        );
+    }
+}

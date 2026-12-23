@@ -362,3 +362,190 @@ pub fn is_silent_usage_overflow(
             >= window
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn million_token_policy_uses_model_ratio() {
+        let policy = CompactionModelPolicy::known("model", 1_000_000, 70, 65_536, 32_768);
+        assert_eq!(policy.auto_trigger_tokens(), Some(700_000));
+        assert!(!policy.automatic_due(699_999));
+        assert!(policy.automatic_due(700_000));
+    }
+
+    #[test]
+    fn reserved_headroom_can_trigger_before_ratio() {
+        let policy = CompactionModelPolicy::known("model", 100_000, 90, 30_000, 10_000);
+        // window - reserve = 70_000, minus the 6_250 send-gate safety margin.
+        assert_eq!(policy.auto_trigger_tokens(), Some(63_750));
+    }
+
+    #[test]
+    fn trigger_leaves_a_gap_below_the_send_gate_on_128k_models() {
+        // Audit C9: trigger must sit well below `window - reserve`.
+        let policy = CompactionModelPolicy::known("model", 128_000, 95, 16_000, 8_192);
+        let gate = 128_000 - 16_000;
+        let trigger = policy.auto_trigger_tokens().unwrap();
+        assert!(gate - trigger >= 8_000, "gap was only {}", gate - trigger);
+    }
+
+    #[test]
+    fn unknown_capacity_is_visible_and_never_auto_compacts() {
+        let policy = CompactionModelPolicy::unknown("acme/mystery");
+        assert!(!policy.capacity_known);
+        assert_eq!(policy.context_window_tokens, None);
+        assert_eq!(policy.auto_trigger_tokens(), None);
+        assert!(!policy.automatic_due(u64::MAX));
+    }
+
+    #[test]
+    fn post_call_envelope_sums_all_token_kinds() {
+        let envelope = PostCallEnvelope {
+            prompt_tokens: 100,
+            completion_tokens: 20,
+            cache_read_tokens: 5,
+            cache_creation_tokens: 3,
+        };
+        assert_eq!(envelope.context_tokens(), 128);
+    }
+
+    #[test]
+    fn automatic_due_from_envelope_matches_automatic_due_on_context_tokens() {
+        let policy = CompactionModelPolicy::known("model", 1_000_000, 70, 65_536, 32_768);
+        let under = PostCallEnvelope {
+            prompt_tokens: 699_999,
+            ..Default::default()
+        };
+        let over = PostCallEnvelope {
+            prompt_tokens: 700_000,
+            ..Default::default()
+        };
+        assert!(!policy.automatic_due_from_envelope(&under));
+        assert!(policy.automatic_due_from_envelope(&over));
+    }
+
+    #[test]
+    fn prefire_trigger_is_lead_percent_points_below_real_trigger() {
+        let policy = CompactionModelPolicy::known("model", 1_000_000, 70, 65_536, 32_768);
+        // trigger_percent=70, lead=10 -> prefire at 60% = 600_000.
+        assert_eq!(
+            policy.prefire_trigger_tokens(DEFAULT_PREFIRE_LEAD_PERCENT),
+            Some(600_000)
+        );
+    }
+
+    #[test]
+    fn prefire_due_only_between_prefire_and_real_boundary() {
+        let policy = CompactionModelPolicy::known("model", 1_000_000, 70, 65_536, 32_768);
+        assert!(!policy.prefire_due(599_999, DEFAULT_PREFIRE_LEAD_PERCENT));
+        assert!(policy.prefire_due(600_000, DEFAULT_PREFIRE_LEAD_PERCENT));
+        assert!(policy.prefire_due(699_999, DEFAULT_PREFIRE_LEAD_PERCENT));
+        // At and past the real trigger, prefire_due is false -- the real
+        // automatic boundary takes over.
+        assert!(!policy.prefire_due(700_000, DEFAULT_PREFIRE_LEAD_PERCENT));
+    }
+
+    /// 1M window, trigger 70%, prefire lead 10pts, critical lead 5pts (see
+    /// [`DEFAULT_CRITICAL_LEAD_PERCENT`]): prefire at 600k, auto at 700k,
+    /// critical at 750k.
+    fn four_tier_policy() -> CompactionModelPolicy {
+        CompactionModelPolicy::known("model", 1_000_000, 70, 65_536, 32_768)
+    }
+
+    fn action_at(tokens: u64, images: u64) -> CompactionAction {
+        ensure_context_fits(
+            &four_tier_policy(),
+            tokens,
+            images,
+            DEFAULT_PREFIRE_LEAD_PERCENT,
+            DEFAULT_CRITICAL_LEAD_PERCENT,
+        )
+    }
+
+    #[test]
+    fn critical_trigger_never_exceeds_the_window() {
+        // trigger 95% + 15pt lead would be 110%; clamps to the window.
+        let policy = CompactionModelPolicy::known("model", 100_000, 95, 1_000, 4_096);
+        assert_eq!(policy.critical_trigger_tokens(15), Some(100_000));
+    }
+
+    #[test]
+    fn each_tier_owns_its_band() {
+        assert_eq!(action_at(599_999, 0), CompactionAction::None);
+        assert_eq!(action_at(600_000, 0), CompactionAction::Prefire);
+        assert_eq!(action_at(699_999, 0), CompactionAction::Prefire);
+        assert_eq!(action_at(700_000, 0), CompactionAction::AutoCompact);
+        assert_eq!(action_at(749_999, 0), CompactionAction::AutoCompact);
+        assert_eq!(action_at(750_000, 0), CompactionAction::CriticalSync);
+    }
+
+    #[test]
+    fn inline_images_project_into_the_decision() {
+        // 599_000 text tokens is below the 600k prefire line on its own, but
+        // 10 resident images project it over. This is the whole reason
+        // `ensure_context_fits` exists rather than a bare `automatic_due`.
+        assert_eq!(action_at(599_000, 0), CompactionAction::None);
+        assert_eq!(action_at(599_000, 10), CompactionAction::Prefire);
+        // At IMAGE_TOKEN_COST (765/image), 132 images project to 699_980 —
+        // still short of the 700_000 auto trigger; 133 crosses it. The
+        // boundary is exact, not approximate.
+        assert_eq!(action_at(599_000, 132), CompactionAction::Prefire);
+        assert_eq!(action_at(599_000, 133), CompactionAction::AutoCompact);
+    }
+
+    #[test]
+    fn unknown_capacity_never_dispatches_any_tier() {
+        let policy = CompactionModelPolicy::unknown("acme/mystery");
+        assert_eq!(
+            policy.critical_trigger_tokens(DEFAULT_CRITICAL_LEAD_PERCENT),
+            None
+        );
+        assert_eq!(
+            ensure_context_fits(
+                &policy,
+                u64::MAX,
+                u64::MAX,
+                DEFAULT_PREFIRE_LEAD_PERCENT,
+                DEFAULT_CRITICAL_LEAD_PERCENT,
+            ),
+            CompactionAction::None
+        );
+    }
+
+    #[test]
+    fn prefire_trigger_unknown_when_capacity_unknown() {
+        let policy = CompactionModelPolicy::unknown("acme/mystery");
+        assert_eq!(
+            policy.prefire_trigger_tokens(DEFAULT_PREFIRE_LEAD_PERCENT),
+            None
+        );
+        assert!(!policy.prefire_due(u64::MAX, DEFAULT_PREFIRE_LEAD_PERCENT));
+    }
+
+    #[test]
+    fn critical_due_flips_above_auto_trigger_plus_lead() {
+        // trigger=70%, critical_lead=5 -> critical at 75% = 750_000.
+        let policy = CompactionModelPolicy::known("model", 1_000_000, 70, 65_536, 32_768);
+        assert_eq!(
+            policy.critical_trigger_tokens(DEFAULT_CRITICAL_LEAD_PERCENT),
+            Some(750_000)
+        );
+        assert!(!policy.critical_due(749_999, DEFAULT_CRITICAL_LEAD_PERCENT));
+        assert!(policy.critical_due(750_000, DEFAULT_CRITICAL_LEAD_PERCENT));
+        // Past the published window still trips critical: the engine cannot
+        // pretend the model has room it does not.
+        assert!(policy.critical_due(u64::MAX, DEFAULT_CRITICAL_LEAD_PERCENT));
+    }
+
+    #[test]
+    fn critical_due_unknown_when_capacity_unknown() {
+        let policy = CompactionModelPolicy::unknown("acme/mystery");
+        assert_eq!(
+            policy.critical_trigger_tokens(DEFAULT_CRITICAL_LEAD_PERCENT),
+            None
+        );
+        assert!(!policy.critical_due(u64::MAX, DEFAULT_CRITICAL_LEAD_PERCENT));
+    }
+}

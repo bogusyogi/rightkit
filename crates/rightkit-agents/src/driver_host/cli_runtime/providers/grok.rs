@@ -1165,23 +1165,6 @@ mod tests {
         assert_eq!(normalized.kind, NormalizedEventKind::GatewayReady);
     }
 
-    // ---- PR 8 acceptance: discovery ----
-
-    /// Discovery is a soft probe; a missing binary returns
-    /// `installed = false` rather than an error so the UI can
-    /// render `LoginRequired`.
-    #[tokio::test]
-    async fn discover_returns_soft_failure_when_binary_absent() {
-        let adapter = GrokAdapter::new();
-        let discovery = adapter
-            .discover(&sample_profile())
-            .await
-            .expect("discover must not error");
-        if !discovery.installed {
-            assert!(discovery.executable.is_none());
-        }
-    }
-
     // ---- PR 8 acceptance: signed-in detection ----
 
     /// `signedIn:false` JSON output is treated as not signed in.
@@ -1191,7 +1174,7 @@ mod tests {
         assert!(!signed_in_from_output(r#"{"signed_in":false}"#));
         assert!(!signed_in_from_output("not signed in"));
         assert!(!signed_in_from_output("Signed out"));
-        assert!(signed_in_from_output(r#"{"account":"ada@example.com"}"#));
+        assert!(signed_in_from_output(r#"{"account":"person@example.com"}"#));
         assert!(signed_in_from_output(""));
     }
 

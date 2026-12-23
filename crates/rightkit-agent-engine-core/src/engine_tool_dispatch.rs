@@ -1674,7 +1674,6 @@ mod concurrency_safe_batching_tests {
         assert_eq!(turn_results.len(), 4);
     }
 
-
     /// Regression test for the reorder defect found by cross-check against
     /// claude-code's partitionToolCalls (toolOrchestration.ts:91-116): a turn
     /// issuing [write A, read B, write C] must execute and record results in
@@ -1841,7 +1840,6 @@ mod lane_5b_stream_dispatch_tests {
         }
     }
 
-
     #[test]
     fn mutation_unknown_and_unparseable_calls_are_serial_barriers() {
         let engine = engine();
@@ -1860,7 +1858,6 @@ mod lane_5b_stream_dispatch_tests {
         assert!(!engine.streaming_tool_is_concurrent_safe(&unknown));
         assert!(!engine.streaming_tool_is_concurrent_safe(&malformed));
     }
-
 
     #[tokio::test]
     async fn approval_gated_call_waits_before_serial_execution() {
@@ -2532,7 +2529,11 @@ mod cr28_externalization_policy_tests {
         // `<state-dir>` as a regular FILE makes every store write fail
         // (`create_dir_all` on `<file>/tool-results` errors), exercising the
         // fallback path deterministically on every platform.
-        std::fs::write(tmp.path().join(rightkit_agent_config::state_dir_name()), "not a directory").unwrap();
+        std::fs::write(
+            tmp.path().join(rightkit_agent_config::state_dir_name()),
+            "not a directory",
+        )
+        .unwrap();
         let big = oversized();
         let head: String = big.chars().take(64).collect();
         let tail: String = big.chars().skip(big.len() - 64).collect();

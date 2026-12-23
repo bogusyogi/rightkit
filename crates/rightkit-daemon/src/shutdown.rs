@@ -224,3 +224,88 @@ impl OrderedShutdown {
         report
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const DEADLINE: Duration = Duration::from_secs(5);
+
+    #[test]
+    fn runs_steps_in_order() {
+        let order = Arc::new(Mutex::new(Vec::new()));
+        let mut shutdown = OrderedShutdown::new()
+            .watchdog(Duration::from_secs(60), 1)
+            .on_watchdog(|_| panic!("watchdog must not fire when steps complete promptly"));
+        for name in ["runtime", "api", "persistence"] {
+            let order = order.clone();
+            shutdown = shutdown.phase(name, DEADLINE, move || {
+                order.lock().unwrap().push(name);
+                Ok(())
+            });
+        }
+        assert!(shutdown.run().ok());
+        assert_eq!(
+            *order.lock().unwrap(),
+            vec!["runtime", "api", "persistence"]
+        );
+    }
+
+    #[test]
+    fn accumulates_failures_without_stopping_later_steps() {
+        let (ran_tx, ran_rx) = mpsc::channel();
+        let report = OrderedShutdown::new()
+            .phase("runtime", DEADLINE, || Err("runtime drain failed".to_string()))
+            .phase("lock_release", DEADLINE, move || {
+                ran_tx.send(()).map_err(|e| e.to_string())
+            })
+            .run();
+        assert!(ran_rx.try_recv().is_ok(), "the later step must run");
+        assert!(!report.ok());
+        assert_eq!(report.phases[0].name, "runtime");
+        assert_eq!(
+            report.phases[0].outcome,
+            PhaseOutcome::Failed("runtime drain failed".into())
+        );
+        assert_eq!(report.phases[1].outcome, PhaseOutcome::Completed);
+    }
+
+    #[test]
+    fn single_flight_second_call_reuses_first_result() {
+        let (ran_tx, ran_rx) = mpsc::channel();
+        let shutdown = OrderedShutdown::new().phase("only", DEADLINE, move || {
+            ran_tx.send(()).map_err(|e| e.to_string())
+        });
+        let first = shutdown.run();
+        // A phase added after the run started is ignored, and nothing runs again.
+        let again = shutdown.clone().phase("must_not_run", DEADLINE, || {
+            Err("should never execute".to_string())
+        });
+        let second = again.run();
+        assert_eq!(first, second);
+        assert_eq!(ran_rx.try_iter().count(), 1);
+    }
+
+    #[test]
+    fn watchdog_fires_when_a_step_hangs_past_deadline() {
+        let (fired_tx, fired_rx) = mpsc::channel();
+        let fired_rx = Arc::new(Mutex::new(fired_rx));
+        let step_rx = fired_rx.clone();
+        let report = OrderedShutdown::new()
+            .watchdog(Duration::from_millis(20), 7)
+            .on_watchdog(move |code| {
+                let _ = fired_tx.send(code);
+            })
+            // The step hangs until the watchdog has fired.
+            .phase("slow", DEADLINE, move || {
+                let code = step_rx
+                    .lock()
+                    .unwrap()
+                    .recv_timeout(DEADLINE)
+                    .map_err(|_| "watchdog never fired".to_string())?;
+                (code == 7).then_some(()).ok_or_else(|| "wrong code".to_string())
+            })
+            .run();
+        assert_eq!(report.phases[0].outcome, PhaseOutcome::Completed);
+    }
+}

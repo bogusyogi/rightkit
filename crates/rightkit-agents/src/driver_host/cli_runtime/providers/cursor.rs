@@ -935,7 +935,8 @@ mod tests {
         assert_eq!(
             normalized.kind,
             NormalizedEventKind::TurnFailed {
-                message: "session expired".into()
+                message: "session expired".into(),
+                reason: None,
             }
         );
     }

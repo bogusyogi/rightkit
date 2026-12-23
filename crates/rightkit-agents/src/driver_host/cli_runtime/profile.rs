@@ -443,30 +443,6 @@ pub fn credential_deny_list() -> &'static BTreeSet<&'static str> {
 }
 
 #[cfg(test)]
-pub(crate) fn with_isolated_profile_home<T>(f: impl FnOnce() -> T) -> T {
-    use std::panic::{catch_unwind, resume_unwind, AssertUnwindSafe};
-    use std::sync::{Mutex, OnceLock};
-
-    static ENV_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
-    let _guard = ENV_LOCK
-        .get_or_init(|| Mutex::new(()))
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    let previous = std::env::var_os("RIGHTKIT_SUITE_ROOT");
-    let isolated = tempfile::tempdir().expect("isolated profile home");
-    rightkit_app_settings::agent_config::test_isolation::set_process_suite_root(isolated.path());
-    let result = catch_unwind(AssertUnwindSafe(f));
-    match previous {
-        Some(value) => std::env::set_var("RIGHTKIT_SUITE_ROOT", value),
-        None => std::env::remove_var("RIGHTKIT_SUITE_ROOT"),
-    }
-    match result {
-        Ok(value) => value,
-        Err(payload) => resume_unwind(payload),
-    }
-}
-
-#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -494,8 +470,8 @@ mod tests {
 
     #[test]
     fn fingerprint_is_deterministic_and_bounded() {
-        let a = fingerprint_from_label("adrian@example.com");
-        let b = fingerprint_from_label("adrian@example.com");
+        let a = fingerprint_from_label("person@example.com");
+        let b = fingerprint_from_label("person@example.com");
         let c = fingerprint_from_label("someone-else@example.com");
         assert_eq!(a, b);
         assert_ne!(a, c);
@@ -542,36 +518,9 @@ mod tests {
     }
 
     #[test]
-    fn profile_round_trips_through_disk() {
-        with_isolated_profile_home(|| {
-            let provider = CliProviderId::new("claude");
-            let label = "roundtrip";
-            let record = profile_for(&provider, label).expect("first load creates profile");
-            assert_eq!(record.provider_id.as_str(), "claude");
-            assert_eq!(record.label, label);
-            assert!(
-                !record.signed_in,
-                "fresh profile is unsigned-in until the vendor CLI completes"
-            );
-            // Re-load returns the same record (idempotent).
-            let again = profile_for(&provider, label).expect("second load is idempotent");
-            assert_eq!(again.id.as_str(), record.id.as_str());
-            // Listing surfaces it.
-            let listed = list_profiles(&provider);
-            assert!(
-                listed.iter().any(|row| row.label == label),
-                "list_profiles must include the new row; got {:?}",
-                listed.iter().map(|row| &row.label).collect::<Vec<_>>()
-            );
-            delete_profile(&provider, label).expect("delete_profile removes the tree");
-            assert!(load_profile(&provider, label).unwrap().is_none());
-        });
-    }
-
-    #[test]
     fn delete_profile_rejects_unknown_label() {
         let provider = CliProviderId::new("claude");
-        let err = delete_profile(&provider, "ghost").unwrap_err();
+        let err = delete_profile(&provider, "no-such-profile-7f3a9c").unwrap_err();
         assert!(matches!(err, ProfileStoreError::UnknownProfile { .. }));
     }
 

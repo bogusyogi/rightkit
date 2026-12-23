@@ -674,3 +674,13 @@ mod hosting_client_tests {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    include!("api_clients_tests.rs");
+}
+
+#[cfg(test)]
+mod idle_eviction_producer_tests {
+    include!("api_clients_idle_eviction_tests.rs");
+}

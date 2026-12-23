@@ -756,9 +756,9 @@ mod effect_binding_tests {
     use crate::conduit::Conduit;
     use crate::engine::{SessionEngine, SessionEngineConfig};
     use crate::llm::{LlmResponse, ScriptedLlm};
+    use rightkit_agent_coding_tools::ToolRegistry;
     use rightkit_agent_engine_protocol::ToolCall;
     use rightkit_agent_policy::PermissionMode;
-    use rightkit_agent_coding_tools::ToolRegistry;
     use std::sync::Arc;
 
     /// ENG-28: the approval-requested runtime span must carry a concrete
@@ -835,5 +835,4 @@ mod effect_binding_tests {
         assert_eq!(seen_target.as_deref(), Some("src/secrets.rs"));
         let _ = engine_task.await;
     }
-
 }

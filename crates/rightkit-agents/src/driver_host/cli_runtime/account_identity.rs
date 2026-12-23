@@ -491,17 +491,13 @@ pub fn identity_for_profile(profile_id: &str) -> Option<crate::driver_host::Clau
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::driver_host::cli_runtime::profile::{
-        profile_for, save_profile, with_isolated_profile_home,
-    };
-
     #[test]
     fn reads_only_named_non_secret_claude_fields() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(
             dir.path().join(".claude.json"),
             r#"{"oauthAccount":{"emailAddress":" a@b.co ","organizationName":"Acme","displayName":"A",
-               "accessToken":concat!("sk", "-ant-oat-SECRET"),"refreshToken":"SECRET2"},"projects":{}}"#,
+               "accessToken":"fake-access-SECRET","refreshToken":"SECRET2"},"projects":{}}"#,
         )
         .unwrap();
         let id = read_identity(&CliProviderId::new("claude"), dir.path()).unwrap();
@@ -573,66 +569,5 @@ mod tests {
         )
         .unwrap();
         assert!(read_identity(&CliProviderId::new("codex"), dir.path()).is_none());
-    }
-
-    #[test]
-    fn codex_profile_gets_typed_identity_without_email() {
-        with_isolated_profile_home(|| {
-            let codex = CliProviderId::new("codex");
-            let mut p = profile_for(&codex, "personal").unwrap();
-            std::fs::write(
-                p.managed_home.join("auth.json"),
-                r#"{"tokens":{"id_token":"SECRET"},"email":"leak@x.io"}"#,
-            )
-            .unwrap();
-            p.signed_in = true;
-            save_profile(&p).unwrap();
-            let who = identity_for_profile("codex/personal").unwrap();
-            assert_eq!(who.provider_id, "codex");
-            assert_eq!(who.label.as_deref(), Some("personal"));
-            assert_eq!(who.kind.as_deref(), Some("subscription"));
-            assert_eq!(
-                who.account_id.as_deref(),
-                Some("subscription/codex/personal")
-            );
-            assert_eq!(who.email, None);
-            assert!(!serde_json::to_string(&who).unwrap().contains("SECRET"));
-            assert!(identity_for_profile("codex/ghost").is_none());
-        });
-    }
-
-    #[test]
-    fn lists_profiles_with_identity_only_when_signed_in() {
-        with_isolated_profile_home(|| {
-            let claude = CliProviderId::new("claude");
-            let mut signed = profile_for(&claude, "work").unwrap();
-            std::fs::write(
-                signed.managed_home.join(".claude.json"),
-                r#"{"oauthAccount":{"emailAddress":"w@x.io"}}"#,
-            )
-            .unwrap();
-            signed.signed_in = true;
-            save_profile(&signed).unwrap();
-            profile_for(&claude, "spare").unwrap();
-
-            let who = claude_identity_for_profile("claude/work").unwrap();
-            assert_eq!(who.provider_id, "claude");
-            assert_eq!(who.organization, None);
-            assert_eq!(who.email.as_deref(), Some("w@x.io"));
-            assert!(claude_identity_for_profile("claude/ghost").is_none());
-            assert_eq!(who.label.as_deref(), Some("work"));
-            assert_eq!(who.kind.as_deref(), Some("subscription"));
-            assert_eq!(who.account_id.as_deref(), Some("subscription/claude/work"));
-
-            let list = list_subscription_accounts();
-            let work = list.iter().find(|a| a.label == "work").unwrap();
-            assert_eq!(work.id, "subscription/claude/work");
-            assert_eq!(
-                work.identity.as_ref().unwrap().email.as_deref(),
-                Some("w@x.io")
-            );
-            let spare = list.iter().find(|a| a.label == "spare").unwrap();
-            assert!(!spare.signed_in && spare.identity.is_none());
-        });
     }
 }

@@ -333,3 +333,97 @@ fn unhex(text: &str) -> Option<String> {
         .collect();
     String::from_utf8(bytes?).ok()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A journal holding this process as an active worker, owned by itself.
+    fn journal_with_self(path: &Path) -> AdoptedIdentity {
+        let own = own_identity().unwrap();
+        WorkerJournal::open(path).unwrap().record(&own).unwrap();
+        own
+    }
+
+    /// Rewrite whitespace-separated fields of the journal's only line.
+    fn rewrite(path: &Path, fields: &[(usize, &str)]) {
+        let text = std::fs::read_to_string(path).unwrap();
+        let mut parts: Vec<&str> = text.trim_end().split(' ').collect();
+        for (index, value) in fields {
+            parts[*index] = value;
+        }
+        std::fs::write(path, format!("{}\n", parts.join(" "))).unwrap();
+    }
+
+    #[test]
+    fn record_and_recover_round_trips_an_active_worker() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("journal.rkj");
+        let own = journal_with_self(&path);
+
+        let recovery = recover(&path).unwrap();
+        assert_eq!(recovery.held.len(), 1);
+        assert_eq!(recovery.held[0].pid(), own.pid());
+        assert!(
+            recovery.orphans.is_empty(),
+            "a worker whose owner is running is not an orphan"
+        );
+    }
+
+    #[test]
+    fn a_finished_worker_is_not_returned() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("journal.rkj");
+        let own = journal_with_self(&path);
+        WorkerJournal::open(&path).unwrap().finish(&own).unwrap();
+
+        let recovery = recover(&path).unwrap();
+        assert!(recovery.held.is_empty() && recovery.orphans.is_empty());
+    }
+
+    #[test]
+    fn truncated_final_line_is_skipped_not_fatal() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("journal.rkj");
+        journal_with_self(&path);
+        // A crash in the middle of an append.
+        let mut file = OpenOptions::new().append(true).open(&path).unwrap();
+        write!(file, "{MAGIC} S 42 1").unwrap();
+        drop(file);
+
+        let recovery = recover(&path).unwrap();
+        assert!(recovery.torn_tail);
+        assert_eq!(recovery.held.len(), 1, "the valid prior line is still read");
+    }
+
+    #[test]
+    fn a_recycled_pid_is_never_returned() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("journal.rkj");
+        journal_with_self(&path);
+        // Same pid, another start time.
+        rewrite(&path, &[(3, "1"), (4, "1")]);
+
+        let recovery = recover(&path).unwrap();
+        assert!(recovery.held.is_empty() && recovery.orphans.is_empty());
+        assert_eq!(recovery.gone, 1);
+    }
+
+    #[test]
+    fn recovery_returns_a_live_orphan_and_skips_a_stale_worker() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("journal.rkj");
+        let own = journal_with_self(&path);
+        // The owner is gone.
+        rewrite(&path, &[(5, "4000000"), (6, "1"), (7, "1")]);
+        // A worker that does not exist.
+        let mut file = OpenOptions::new().append(true).open(&path).unwrap();
+        writeln!(file, "{MAGIC} S 4000001 1 1 4000000 1 1 -").unwrap();
+        drop(file);
+
+        let recovery = recover(&path).unwrap();
+        assert_eq!(recovery.orphans.len(), 1);
+        assert_eq!(recovery.orphans[0].pid(), own.pid());
+        assert_eq!(recovery.gone, 1);
+    }
+}

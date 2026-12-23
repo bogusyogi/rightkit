@@ -142,3 +142,52 @@ pub(crate) fn config_error_predates_edit(path: &Path, previous: &str, current_er
     };
     config_text_error(path, previous).is_some_and(|before| key(&before) == key(current_error))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+    use tempfile::tempdir;
+
+    #[test]
+    fn broken_json_after_an_edit_is_reported() {
+        let dir = tempdir().unwrap();
+        std::fs::write(
+            dir.path().join("package.json"),
+            "{\n  \"scripts\": {\n    \"audit\": \"jscpd --ignore \\\"x\\\"\n  }\n}",
+        )
+        .unwrap();
+        let p = PathBuf::from("package.json");
+        assert!(
+            config_parse_error(dir.path(), &p).is_some(),
+            "must report broken JSON"
+        );
+    }
+
+    #[test]
+    fn broken_toml_after_an_edit_is_reported() {
+        let dir = tempdir().unwrap();
+        std::fs::write(dir.path().join("Cargo.toml"), "[package\nname = \"x\"\n").unwrap();
+        let p = PathBuf::from("Cargo.toml");
+        assert!(
+            config_parse_error(dir.path(), &p).is_some(),
+            "must report broken TOML"
+        );
+    }
+
+    #[test]
+    fn valid_toml_is_not_reported() {
+        let dir = tempdir().unwrap();
+        std::fs::write(dir.path().join("Cargo.toml"), "[package]\nname = \"x\"\n").unwrap();
+        let p = PathBuf::from("Cargo.toml");
+        assert!(config_parse_error(dir.path(), &p).is_none());
+    }
+
+    #[test]
+    fn valid_json_is_not_reported() {
+        let dir = tempdir().unwrap();
+        std::fs::write(dir.path().join("tsconfig.json"), "{\"compilerOptions\":{}}").unwrap();
+        let p = PathBuf::from("tsconfig.json");
+        assert!(config_parse_error(dir.path(), &p).is_none());
+    }
+}

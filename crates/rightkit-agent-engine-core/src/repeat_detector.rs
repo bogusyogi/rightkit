@@ -130,3 +130,116 @@ fn canonicalize_json(value: &serde_json::Value, out: &mut String) {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn flags_identical_tool_and_args_repeated_within_one_turn() {
+        let turn_key = 0xAAAA_usize;
+        let sid = "session-repeat-same-turn";
+        RepeatDetector::clear_session(sid);
+
+        let first = RepeatDetector::observe(turn_key, sid, "shell", &json!({"command": "ls"}));
+        assert!(!first.repeated, "first occurrence must not be flagged");
+        assert_eq!(first.occurrence, 1);
+
+        let second = RepeatDetector::observe(turn_key, sid, "shell", &json!({"command": "ls"}));
+        assert!(second.repeated, "identical call repeated in the same turn");
+        assert_eq!(second.occurrence, 2);
+
+        let third = RepeatDetector::observe(turn_key, sid, "shell", &json!({"command": "ls"}));
+        assert!(third.repeated);
+        assert_eq!(third.occurrence, 3);
+    }
+
+    #[test]
+    fn key_order_does_not_defeat_repeat_detection() {
+        let turn_key = 0xBBBB_usize;
+        let sid = "session-key-order";
+        RepeatDetector::clear_session(sid);
+
+        RepeatDetector::observe(
+            turn_key,
+            sid,
+            "write_file",
+            &json!({"path": "a.txt", "content": "hi"}),
+        );
+        let second = RepeatDetector::observe(
+            turn_key,
+            sid,
+            "write_file",
+            &json!({"content": "hi", "path": "a.txt"}),
+        );
+        assert!(
+            second.repeated,
+            "reordered object keys must normalize to the same signature"
+        );
+    }
+
+    #[test]
+    fn different_args_are_not_flagged_as_repeated() {
+        let turn_key = 0xCCCC_usize;
+        let sid = "session-different-args";
+        RepeatDetector::clear_session(sid);
+
+        RepeatDetector::observe(turn_key, sid, "shell", &json!({"command": "ls"}));
+        let second = RepeatDetector::observe(turn_key, sid, "shell", &json!({"command": "pwd"}));
+        assert!(!second.repeated, "different arguments are a different call");
+        assert_eq!(second.occurrence, 1);
+    }
+
+    #[test]
+    fn different_tool_name_same_args_are_not_flagged() {
+        let turn_key = 0xDDDD_usize;
+        let sid = "session-different-tool";
+        RepeatDetector::clear_session(sid);
+
+        RepeatDetector::observe(turn_key, sid, "shell", &json!({"command": "ls"}));
+        let second =
+            RepeatDetector::observe(turn_key, sid, "powershell", &json!({"command": "ls"}));
+        assert!(!second.repeated);
+    }
+
+    #[test]
+    fn repeat_across_two_different_turns_is_not_flagged() {
+        let sid = "session-repeat-across-turns";
+        RepeatDetector::clear_session(sid);
+
+        let turn_one = 0x1111_usize;
+        let first = RepeatDetector::observe(turn_one, sid, "shell", &json!({"command": "ls"}));
+        assert!(!first.repeated);
+
+        // A new turn begins (new turn_key). Even though the tool + args are
+        // byte-for-byte identical, it must not be reported as repeated
+        // because the earlier call was in a different turn.
+        let turn_two = 0x2222_usize;
+        let second = RepeatDetector::observe(turn_two, sid, "shell", &json!({"command": "ls"}));
+        assert!(
+            !second.repeated,
+            "identical call in a NEW turn must not be flagged as repeated"
+        );
+        assert_eq!(
+            second.occurrence, 1,
+            "turn boundary resets the occurrence count"
+        );
+    }
+
+    #[test]
+    fn clear_session_drops_prior_state() {
+        let turn_key = 0xFFFF_usize;
+        let sid = "session-clear";
+        RepeatDetector::clear_session(sid);
+        RepeatDetector::observe(turn_key, sid, "shell", &json!({"command": "ls"}));
+        RepeatDetector::clear_session(sid);
+        let after_clear =
+            RepeatDetector::observe(turn_key, sid, "shell", &json!({"command": "ls"}));
+        assert!(
+            !after_clear.repeated,
+            "clearing a session's state must forget its prior calls"
+        );
+        assert_eq!(after_clear.occurrence, 1);
+    }
+}

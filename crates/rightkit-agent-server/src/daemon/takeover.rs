@@ -224,3 +224,61 @@ mod published_holder_tests {
         assert!(holder_is_published_daemon(&lock, std::process::id()));
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+
+    use tempfile::TempDir;
+
+    use super::*;
+
+    #[test]
+    fn take_over_uncontended_acquires_normally() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("daemon.lock");
+
+        let guard = acquire_or_take_over(&path, Duration::from_millis(100)).unwrap();
+        assert!(guard.is_some());
+        assert_eq!(read_lockfile_pid(&path), Some(std::process::id()));
+    }
+
+    #[test]
+    fn take_over_declines_unreadable_lockfile() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("daemon.lock");
+
+        let _holder = OwnershipLock::acquire(&path).unwrap().unwrap();
+        fs::write(rightkit_fs::lock::owner_path_for(&path), "not a pid").unwrap();
+
+        let taken = acquire_or_take_over(&path, Duration::from_millis(100)).unwrap();
+        assert!(taken.is_none(), "an unidentifiable holder must be declined");
+    }
+
+    #[test]
+    fn take_over_declines_own_pid() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("daemon.lock");
+
+        let _holder = OwnershipLock::acquire(&path).unwrap().unwrap();
+        let taken = acquire_or_take_over(&path, Duration::from_millis(100)).unwrap();
+        assert!(taken.is_none());
+    }
+
+    #[test]
+    fn take_over_declines_dead_pid() {
+        // A pid unlikely to be a currently-running process on the test host;
+        // no process identity resolves and the takeover must
+        // decline rather than signal a possibly-reused pid blind.
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("daemon.lock");
+        let _holder = OwnershipLock::acquire(&path).unwrap().unwrap();
+        fs::write(rightkit_fs::lock::owner_path_for(&path), "999999").unwrap();
+
+        let taken = acquire_or_take_over(&path, Duration::from_millis(50)).unwrap();
+        assert!(
+            taken.is_none(),
+            "a pid with no resolvable start time must not be taken over"
+        );
+    }
+}

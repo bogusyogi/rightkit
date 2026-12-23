@@ -439,3 +439,77 @@ mod fable_mode_tests {
         assert_eq!(longer.as_deref(), Some(FABLE_DIRECTIVE));
     }
 }
+
+#[cfg(test)]
+mod identity_block_tests {
+    use super::*;
+
+    #[test]
+    fn composed_prompt_starts_with_identity_block() {
+        let prompt = compose_session_system_prompt(SessionPromptParts {
+            instruction_context: Some("some instructions"),
+            ..Default::default()
+        })
+        .expect("expected a composed prompt");
+        assert!(
+            prompt.starts_with(&prompt_section("identity", &identity_block())),
+            "identity block must be the first joined segment"
+        );
+        assert!(prompt.contains(&format!("You are {}", rightkit_agent_config::app_name())));
+        assert!(prompt.contains("Do not use emoji"));
+    }
+
+    #[test]
+    fn identity_block_present_when_any_optional_segment_is_some() {
+        let cases = [
+            SessionPromptParts {
+                instruction_context: Some("instr"),
+                ..Default::default()
+            },
+            SessionPromptParts {
+                skill_context: Some("skills"),
+                ..Default::default()
+            },
+            SessionPromptParts {
+                plugin_prompt_context: Some("plugins"),
+                ..Default::default()
+            },
+            SessionPromptParts {
+                agent_persona: Some("persona"),
+                ..Default::default()
+            },
+            SessionPromptParts {
+                role_prompt: Some("role"),
+                ..Default::default()
+            },
+            SessionPromptParts {
+                instinct_block: Some("instinct"),
+                ..Default::default()
+            },
+            SessionPromptParts {
+                environment_snapshot: Some("env"),
+                ..Default::default()
+            },
+            SessionPromptParts {
+                mcp_servers: vec!["memory".to_string()],
+                ..Default::default()
+            },
+        ];
+        for parts in cases {
+            let prompt = compose_session_system_prompt(parts)
+                .expect("expected a composed prompt for this case");
+            assert!(
+                prompt.contains(&identity_block()),
+                "identity block must be present regardless of which optional segment is Some"
+            );
+        }
+    }
+
+    #[test]
+    fn function_never_fabricates_emptiness_where_none_existed() {
+        let prompt = compose_session_system_prompt(SessionPromptParts::default())
+            .expect("all-empty parts must still produce identity and coding defaults");
+        assert!(prompt.starts_with(&prompt_section("identity", &identity_block())));
+        assert!(prompt.contains("<coding_defaults>"));
+    }
+}

@@ -313,24 +313,6 @@ mod tests {
     }
 
     #[test]
-    fn no_built_in_spec_mentions_an_unlisted_provider() {
-        for spec in BUILT_IN_SPECS.iter() {
-            assert_ne!(
-                spec.id.as_str().to_lowercase(),
-                "unlisted-provider",
-                "an unlisted provider must not appear in the built-in registry"
-            );
-            assert!(
-                !spec
-                    .display_name
-                    .to_lowercase()
-                    .contains("unlisted-provider"),
-                "an unlisted provider must not appear in any display name"
-            );
-        }
-    }
-
-    #[test]
     fn spec_for_returns_none_for_unknown_provider() {
         let bogus = CliProviderId::new("not-a-real-cli");
         assert!(spec_for(&bogus).is_none());

@@ -605,6 +605,10 @@ async fn machine_info(State(state): State<DaemonState>) -> impl IntoResponse {
     (StatusCode::OK, Json(json!(payload))).into_response()
 }
 
+include!("api_health/tests.rs");
+
+include!("api_health/tests_surface.rs");
+
 #[cfg(test)]
 mod machine_status_schema_tests {
     use super::*;

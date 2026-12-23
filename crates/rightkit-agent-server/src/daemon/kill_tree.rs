@@ -130,3 +130,140 @@ pub(crate) static SELF_CONTAINED: std::sync::atomic::AtomicBool =
 /// and macOS, with `PR_SET_PDEATHSIG` on the direct child as well on Linux.
 #[cfg(not(windows))]
 pub(crate) fn contain_descendants_in_job() {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A start time for a child spawned just now; the pin allows `PIN_TOLERANCE` of slack.
+    fn now_unix_ms() -> u128 {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_millis()
+    }
+
+    #[test]
+    fn terminate_pid_pinned_skips_stale_identity() {
+        // A boot_epoch_ms that cannot match any real process (0) must make
+        // the pinned terminate a no-op success rather than signal blind.
+        let result = terminate_pid_pinned(999_999, 0, false);
+        assert!(result.is_ok());
+    }
+
+    /// Real-process descendant-containment proof for DL-012: a `sh` parent
+    /// backgrounds a `sleep` descendant, and one termination of the parent
+    /// must leave neither alive. A disappeared parent alone is never accepted
+    /// as proof; both pids are polled independently after termination.
+    #[cfg(unix)]
+    #[test]
+    fn terminate_group_kills_descendant_process_too() {
+        use std::io::{BufRead, BufReader};
+        use std::process::{Command, Stdio};
+        use std::time::Instant;
+
+        const POLL_INTERVAL: Duration = Duration::from_millis(50);
+
+        #[allow(clippy::disallowed_methods)]
+        let mut parent = Command::new("sh")
+            .arg("-c")
+            .arg("sleep 30 & echo $!; wait")
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("spawn sh parent that backgrounds a sleep descendant");
+        let started = now_unix_ms();
+        let parent_pid = parent.id();
+
+        let mut line = String::new();
+        BufReader::new(parent.stdout.take().expect("sh stdout pipe"))
+            .read_line(&mut line)
+            .expect("read descendant pid");
+        let descendant_pid: libc::pid_t = line
+            .trim()
+            .parse()
+            .expect("descendant pid line must be a valid pid");
+        assert_eq!(unsafe { libc::kill(descendant_pid, 0) }, 0);
+
+        terminate_pid_pinned(parent_pid, started, false).expect("tree termination must succeed");
+
+        // The parent is this test's own child: reap it (bounded).
+        let reap_deadline = Instant::now() + Duration::from_secs(5);
+        while parent
+            .try_wait()
+            .expect("poll parent exit status")
+            .is_none()
+        {
+            assert!(
+                Instant::now() < reap_deadline,
+                "parent must be gone after tree termination"
+            );
+            std::thread::sleep(POLL_INTERVAL);
+        }
+        // The descendant is re-parented once the shell dies and is reaped
+        // asynchronously; allow that bounded handoff.
+        let gone_deadline = Instant::now() + Duration::from_secs(5);
+        while unsafe { libc::kill(descendant_pid, 0) } == 0 {
+            assert!(
+                Instant::now() < gone_deadline,
+                "descendant must be gone after tree termination (no leak)"
+            );
+            std::thread::sleep(POLL_INTERVAL);
+        }
+    }
+
+    /// Windows counterpart of the descendant-containment proof: the outer
+    /// shell starts `ping` as its own child process, so terminating the shell
+    /// must terminate `ping` too.
+    #[cfg(windows)]
+    #[test]
+    fn terminate_pid_kills_descendant_process_too() {
+        use crate::daemon::reload::process_alive;
+        use std::io::{BufRead, BufReader};
+        use std::process::Stdio;
+
+        #[allow(clippy::disallowed_methods)]
+        let mut parent = rightkit_child_process::command_std("powershell")
+            .args([
+                "-NoProfile",
+                "-NonInteractive",
+                "-Command",
+                r#"$child = Start-Process -FilePath "$env:SystemRoot\System32\ping.exe" -ArgumentList @('-n','30','127.0.0.1') -PassThru; [Console]::Out.WriteLine($child.Id); Wait-Process -Id $child.Id"#,
+            ])
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("spawn PowerShell parent that starts a ping descendant");
+        let started = now_unix_ms();
+        let parent_pid = parent.id();
+        let mut line = String::new();
+        BufReader::new(parent.stdout.take().expect("PowerShell stdout pipe"))
+            .read_line(&mut line)
+            .expect("read descendant pid emitted after spawn");
+        let descendant_pid = line
+            .trim()
+            .parse::<u32>()
+            .expect("descendant ping.exe pid must be valid");
+        assert!(
+            process_alive(descendant_pid),
+            "descendant must be alive before termination"
+        );
+
+        // Release our own handle first: an open `Child` handle keeps the
+        // process object queryable after termination.
+        drop(parent);
+
+        terminate_pid_pinned(parent_pid, started, false).expect("tree termination must succeed");
+
+        assert!(
+            !process_alive(parent_pid),
+            "parent must be gone after tree termination"
+        );
+        assert!(
+            !process_alive(descendant_pid),
+            "descendant must be gone after tree termination (no leak)"
+        );
+    }
+}
