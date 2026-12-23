@@ -96,9 +96,13 @@ pub(crate) fn walk_streaming(
             if name.starts_with('.') && path.is_dir() {
                 continue;
             }
-            if path.is_dir() {
+            // A folder that can be listed but not entered fails here, per entry.
+            let Some(kind) = read_or_note(std::fs::metadata(&path), &mut unread) else {
+                continue;
+            };
+            if kind.is_dir() {
                 stack.push(path);
-            } else if path.is_file() {
+            } else if kind.is_file() {
                 *scanned = scanned.saturating_add(1);
                 match visit(&path, scanned) {
                     Step::Continue => {}
@@ -109,6 +113,14 @@ pub(crate) fn walk_streaming(
         }
     }
     unread
+}
+
+/// The value of a read, or `None` with `unread` set when it failed on something
+/// that exists.
+fn read_or_note<T>(result: std::io::Result<T>, unread: &mut bool) -> Option<T> {
+    result
+        .map_err(|error| *unread |= error.kind() != std::io::ErrorKind::NotFound)
+        .ok()
 }
 
 /// The match at byte `col` (`len` bytes long) with 20 bytes either side, widened
@@ -179,6 +191,7 @@ pub(crate) async fn post_workspace_search_handler(
     let mut scanned: u64 = 0;
     let mut truncated = false;
     let mut cancelled = false;
+    let mut unread_file = false;
 
     let unread = walk_streaming(
         &trust_root,
@@ -200,12 +213,8 @@ pub(crate) async fn post_workspace_search_handler(
             if is_secret_leaf(&name) {
                 return Step::Continue;
             }
-            if !path.exists() {
+            let Some(metadata) = read_or_note(path.metadata(), &mut unread_file) else {
                 return Step::Continue;
-            }
-            let metadata = match path.metadata() {
-                Ok(m) => m,
-                Err(_) => return Step::Continue,
             };
             if metadata.is_dir() {
                 return Step::Continue;
@@ -236,9 +245,8 @@ pub(crate) async fn post_workspace_search_handler(
                 }
                 return Step::Continue;
             }
-            let bytes = match std::fs::read(path) {
-                Ok(b) => b,
-                Err(_) => return Step::Continue,
+            let Some(bytes) = read_or_note(std::fs::read(path), &mut unread_file) else {
+                return Step::Continue;
             };
             if looks_binary(&bytes) && !include_binary {
                 return Step::Continue;
@@ -289,7 +297,7 @@ pub(crate) async fn post_workspace_search_handler(
         hits,
         cancelled: was_cancelled_during,
         scanned_bytes: scanned,
-        truncated: truncated || unread,
+        truncated: truncated || unread || unread_file,
     }))
 }
 
@@ -312,6 +320,34 @@ mod tests {
             snippet_around(&ascii, 30, 6),
             format!("{}needle{}", "a".repeat(20), "b".repeat(20))
         );
+    }
+
+    #[test]
+    fn a_failed_read_is_noted_unless_the_file_is_gone() {
+        use std::io::{Error, ErrorKind};
+        let mut unread = false;
+        let gone: std::io::Result<()> = Err(Error::from(ErrorKind::NotFound));
+        assert!(read_or_note(gone, &mut unread).is_none() && !unread);
+        let denied: std::io::Result<()> = Err(Error::from(ErrorKind::PermissionDenied));
+        assert!(read_or_note(denied, &mut unread).is_none() && unread);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_folder_that_cannot_be_entered_marks_the_walk_incomplete() {
+        use std::os::unix::fs::PermissionsExt;
+        let temp = tempfile::TempDir::new().unwrap();
+        let locked = temp.path().join("locked");
+        std::fs::create_dir(&locked).unwrap();
+        std::fs::write(locked.join("file.txt"), "x").unwrap();
+        // Listable, not enterable.
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o600)).unwrap();
+        // Permissions do not bind a superuser.
+        let binds = std::fs::metadata(locked.join("file.txt")).is_err();
+        let cancel = Arc::new(AtomicBool::new(false));
+        let unread = walk_streaming(temp.path(), &cancel, &mut 0, &mut |_, _| Step::Continue);
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o700)).unwrap();
+        assert_eq!(unread, binds);
     }
 
     #[test]

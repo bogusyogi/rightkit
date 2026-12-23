@@ -229,6 +229,18 @@ fn install_crash_capture() {
     rightkit_crash::prune(&crash_dir, cli_log::crash_retention());
 }
 
+/// Runs `work` on its own thread and waits for it. A panic hook that panics
+/// aborts the process, and the exit clean-up prints when it fails, which panics
+/// when stderr is closed too; on another thread that panic ends only that thread.
+fn run_apart(work: impl FnOnce() + Send) {
+    std::thread::scope(|scope| {
+        // No thread, no clean-up: the exit still happens.
+        if let Ok(thread) = std::thread::Builder::new().spawn_scoped(scope, work) {
+            let _ = thread.join();
+        }
+    });
+}
+
 /// A reader that closes the pipe early (`{app} contract | head`) makes the next print fail with
 /// "Broken pipe". That is normal Unix behaviour, not a crash: exit quietly with 128 + SIGPIPE and
 /// write no crash report. Every other panic goes to the crash reporter as before.
@@ -242,7 +254,7 @@ fn exit_quietly_on_broken_pipe() {
             .or_else(|| payload.downcast_ref::<&str>().copied())
             .unwrap_or("");
         if message.contains("failed printing to std") && message.contains("Broken pipe") {
-            cli_log::clean_up_before_exit(141);
+            run_apart(|| cli_log::clean_up_before_exit(141));
             std::process::exit(141);
         }
         previous(info);
@@ -452,6 +464,28 @@ mod tests {
 #[cfg(test)]
 mod broken_pipe_tests {
     const CHILD: &str = "RK_TEST_BROKEN_PIPE_CHILD";
+
+    #[test]
+    fn a_panic_in_the_exit_clean_up_does_not_abort_the_hook() {
+        let name = "broken_pipe_tests::a_panic_in_the_exit_clean_up_does_not_abort_the_hook";
+        if std::env::var_os(CHILD).is_some() {
+            std::panic::set_hook(Box::new(|info| {
+                if info.payload().downcast_ref::<&str>() == Some(&"first") {
+                    super::run_apart(|| panic!("second"));
+                    std::process::exit(141);
+                }
+            }));
+            panic!("first");
+        }
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([name, "--exact", "--test-threads=1"])
+            .env(CHILD, "1")
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .unwrap();
+        assert_eq!(status.code(), Some(141));
+    }
 
     #[test]
     fn a_broken_pipe_exit_writes_the_call_journal() {

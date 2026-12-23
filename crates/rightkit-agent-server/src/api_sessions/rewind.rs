@@ -239,10 +239,25 @@ fn history_revision(messages: &[TranscriptMessage]) -> String {
     rightkit_fs::digest::sha256_bytes(rows.as_bytes())
 }
 
-/// The `nth_from_end` (as [`locate`] counts) of the one prompt `point` names in
-/// `messages`. The point's own count is not used: a newer identical prompt
-/// shifts it.
-fn select_point(messages: &[TranscriptMessage], point: &RewindPoint) -> Result<usize, String> {
+/// The one prompt `point` names in `messages`, with `nth_from_end` (as
+/// [`locate`] counts) and `created_at` taken from that message: a newer identical
+/// prompt shifts the point's own count, and its time is the client's. A
+/// files-only point whose prompt is no longer held stands as sent, since only its
+/// time is used.
+fn select_point(
+    messages: &[TranscriptMessage],
+    point: &RewindPoint,
+    mode: RewindMode,
+) -> Result<RewindPoint, String> {
+    let is_named = |message: &TranscriptMessage| {
+        rewindable(message).is_some_and(|(id, text, created_at)| match &point.message_id {
+            Some(wanted) => wanted == id,
+            None => point.text == text && point.created_at == created_at,
+        })
+    };
+    if mode == RewindMode::Files && !messages.iter().any(is_named) {
+        return Ok(point.clone());
+    }
     if let Some(revision) = &point.history_revision {
         if *revision != history_revision(messages) {
             return Err(
@@ -250,26 +265,29 @@ fn select_point(messages: &[TranscriptMessage], point: &RewindPoint) -> Result<u
             );
         }
     }
-    let mut named = messages.iter().enumerate().filter(|(_, message)| {
-        rewindable(message).is_some_and(|(id, text, created_at)| {
-            text == point.text
-                && match &point.message_id {
-                    Some(wanted) => wanted == id,
-                    None => point.created_at == created_at,
-                }
-        })
-    });
-    let (Some((position, _)), None) = (named.next(), named.next()) else {
-        return Err(
-            "The history does not hold exactly one such prompt. Nothing was changed.".to_string(),
-        );
-    };
-    Ok(messages[position + 1..]
+    let mut named = messages
         .iter()
-        .filter(|message| {
-            matches!(message, TranscriptMessage::User { content, .. } if clean(content) == point.text)
+        .enumerate()
+        .filter(|(_, message)| is_named(message));
+    let refused = || "The history does not hold exactly one such prompt. Nothing was changed.";
+    let (Some((position, message)), None) = (named.next(), named.next()) else {
+        return Err(refused().to_string());
+    };
+    let Some((_, text, created_at)) = rewindable(message).filter(|(_, t, _)| *t == point.text)
+    else {
+        return Err(refused().to_string());
+    };
+    let nth_from_end = messages[position + 1..]
+        .iter()
+        .filter(|later| {
+            matches!(later, TranscriptMessage::User { content, .. } if clean(content) == text)
         })
-        .count())
+        .count();
+    Ok(RewindPoint {
+        nth_from_end,
+        created_at: created_at.to_string(),
+        ..point.clone()
+    })
 }
 
 /// A forked or otherwise dormant session is saved but not live; bring it back before rewinding it
@@ -443,14 +461,12 @@ pub(crate) async fn rewind_to_message(
             return Err(refusal.message());
         }
     }
-    // The named prompt, with its count taken from the history as it is now.
-    let point = {
-        let transcript = lock_recover(&live.transcript, "session.transcript");
-        RewindPoint {
-            nth_from_end: select_point(&transcript, point)?,
-            ..point.clone()
-        }
-    };
+    // The named prompt, as the history holds it now.
+    let point = select_point(
+        &lock_recover(&live.transcript, "session.transcript"),
+        point,
+        mode,
+    )?;
     touch_session(&live);
     let mut report = RewindReport {
         text: point.text.clone(),
@@ -740,24 +756,55 @@ mod selection_tests {
         }
     }
 
+    fn point(message_id: Option<&str>, created_at: &str) -> RewindPoint {
+        RewindPoint {
+            text: "again".to_string(),
+            nth_from_end: 0,
+            created_at: created_at.to_string(),
+            message_id: message_id.map(str::to_string),
+            history_revision: None,
+        }
+    }
+
+    fn selected(history: &[TranscriptMessage], point: &RewindPoint) -> Option<(usize, String)> {
+        select_point(history, point, RewindMode::Both)
+            .ok()
+            .map(|found| (found.nth_from_end, found.created_at))
+    }
+
     #[test]
     fn a_newer_identical_prompt_does_not_move_the_chosen_one() {
         // Picked when `user-1` was the only prompt: it was the newest then.
-        let mut point = RewindPoint {
-            text: "again".to_string(),
-            nth_from_end: 0,
-            created_at: "t1".to_string(),
-            message_id: Some("user-1".to_string()),
-            history_revision: None,
-        };
         let history = [prompt("user-1", "t1"), prompt("user-2", "t2")];
-        assert_eq!(select_point(&history, &point), Ok(1));
+        let first = Some((1, "t1".to_string()));
+        assert_eq!(selected(&history, &point(Some("user-1"), "t1")), first);
         // A client that sends no id is matched by time, and refused on a tie.
-        point.message_id = None;
-        assert_eq!(select_point(&history, &point), Ok(1));
+        assert_eq!(selected(&history, &point(None, "t1")), first);
         let tied = [prompt("user-1", "t1"), prompt("user-2", "t1")];
-        assert!(select_point(&tied, &point).is_err());
-        point.history_revision = Some(history_revision(&history[..1]));
-        assert!(select_point(&history, &point).is_err());
+        assert_eq!(selected(&tied, &point(None, "t1")), None);
+        let mut stale = point(Some("user-1"), "t1");
+        stale.history_revision = Some(history_revision(&history[..1]));
+        assert_eq!(selected(&history, &stale), None);
+    }
+
+    #[test]
+    fn the_restore_time_is_the_selected_message_s() {
+        let history = [prompt("user-1", "t1")];
+        assert_eq!(
+            selected(&history, &point(Some("user-1"), "t0")),
+            Some((0, "t1".to_string()))
+        );
+    }
+
+    #[test]
+    fn only_a_files_rewind_goes_on_when_the_prompt_is_gone() {
+        let history = [prompt("user-2", "t2")];
+        let gone = point(Some("user-1"), "t1");
+        assert_eq!(
+            select_point(&history, &gone, RewindMode::Files),
+            Ok(gone.clone())
+        );
+        assert!(select_point(&history, &gone, RewindMode::Both).is_err());
+        assert!(select_point(&history, &gone, RewindMode::Conversation).is_err());
     }
 }

@@ -150,7 +150,7 @@ pub async fn dispatch_cli_spawn(
     // Step 2: build the child session + agent ids. PR 5 uses the
     // session id as the agent id; a stable mapping lands with the
     // parent-id-column migration follow-up in PR 6.
-    let child_agent_id = format!("cli-agent-{}", crate::startup::generate_token());
+    let child_agent_id = format!("cli-agent-{}", crate::startup::request_token()?);
     let child_session_id = format!("cli-child-{parent_id}-{child_agent_id}");
     let parent_agent_id = parent_id.clone();
 
@@ -560,17 +560,17 @@ async fn prepare_child_runtime(
     let workspace = std::fs::canonicalize(&parent.workspace_root)
         .map_err(|error| format!("child workspace: {error}"))?;
     let now = crate::api::now_iso();
-    let lease_id = format!("lease-{}", crate::startup::generate_token());
-    let nonce = crate::startup::generate_token();
+    let lease_id = format!("lease-{}", crate::startup::request_token()?);
+    let nonce = crate::startup::request_token()?;
     let capability_token = format!(
         "{lease_id}.{nonce}.{}{}",
-        crate::startup::generate_token(),
-        crate::startup::generate_token()
+        crate::startup::request_token()?,
+        crate::startup::request_token()?
     );
     let process_secret = format!(
         "{}{}",
-        crate::startup::generate_token(),
-        crate::startup::generate_token()
+        crate::startup::request_token()?,
+        crate::startup::request_token()?
     );
     let binding = DriverBindingRow {
         id: binding_id.into(),

@@ -712,21 +712,15 @@ async fn cli_provider_verify_harness(
         .await
         .map_err(|_| StatusCode::BAD_GATEWAY)?;
     let executable = discovery.executable.clone().ok_or(StatusCode::CONFLICT)?;
-    let token = || {
-        crate::startup::token_from(getrandom::fill).map_err(|error| {
-            tracing::error!(%error, "OS RNG unavailable");
-            StatusCode::INTERNAL_SERVER_ERROR
-        })
-    };
     let workspace = std::env::temp_dir().join(format!(
         "{app}-qualification-{}",
-        token()?,
+        crate::startup::request_token()?,
         app = crate::host_identity::app()
     ));
     tokio::fs::create_dir(&workspace)
         .await
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-    let session_id = format!("qualification-{}", token()?);
+    let session_id = format!("qualification-{}", crate::startup::request_token()?);
     let binding_id = format!("binding-{session_id}");
     let agent_id = format!("agent-{session_id}");
     // The check's folder is the engine's own: made a moment ago, empty, removed afterwards. The
@@ -750,10 +744,18 @@ async fn cli_provider_verify_harness(
         },
     );
     *lock_recover(&live.driver_kind, "session.driver_kind") = provider_id.as_str().to_string();
-    let lease_id = format!("lease-{}", token()?);
-    let nonce = token()?;
-    let capability_token = format!("{lease_id}.{nonce}.{}{}", token()?, token()?);
-    let process_instance_secret = format!("{}{}", token()?, token()?);
+    let lease_id = format!("lease-{}", crate::startup::request_token()?);
+    let nonce = crate::startup::request_token()?;
+    let capability_token = format!(
+        "{lease_id}.{nonce}.{}{}",
+        crate::startup::request_token()?,
+        crate::startup::request_token()?
+    );
+    let process_instance_secret = format!(
+        "{}{}",
+        crate::startup::request_token()?,
+        crate::startup::request_token()?
+    );
     let current_exe = std::env::current_exe().map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     let mcp_server = rightkit_agents::driver_host::cli_runtime::CliMcpServerSpec {
         name: rightkit_agents::driver_host::host_names::mcp_server_name(),

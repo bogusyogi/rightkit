@@ -108,18 +108,18 @@ pub(crate) async fn open_agent_runtime(
     if runtime_contains_binding(&state, &binding_id).await {
         return Err(StatusCode::CONFLICT);
     }
-    let lease_id = format!("lease-{}", crate::startup::generate_token());
-    let nonce = crate::startup::generate_token();
+    let lease_id = format!("lease-{}", crate::startup::request_token()?);
+    let nonce = crate::startup::request_token()?;
     let secret = format!(
         "{}{}",
-        crate::startup::generate_token(),
-        crate::startup::generate_token()
+        crate::startup::request_token()?,
+        crate::startup::request_token()?
     );
     let capability_token = format!("{lease_id}.{nonce}.{secret}");
     let process_instance_secret = format!(
         "{}{}",
-        crate::startup::generate_token(),
-        crate::startup::generate_token()
+        crate::startup::request_token()?,
+        crate::startup::request_token()?
     );
     let created_at = unix_key(0);
     let workspace = canonical_workspace(&live.workspace_root)?;
@@ -605,18 +605,18 @@ pub(crate) async fn recover_missing_agent_runtime(
     let stored_tools: Vec<String> = serde_json::from_str(&previous_lease.tool_ceiling_json)
         .map_err(|_| StatusCode::CONFLICT)?;
     let tools = effective_ceiling(&live, &stored_tools)?;
-    let lease_id = format!("lease-{}", crate::startup::generate_token());
-    let nonce = crate::startup::generate_token();
+    let lease_id = format!("lease-{}", crate::startup::request_token()?);
+    let nonce = crate::startup::request_token()?;
     let secret = format!(
         "{}{}",
-        crate::startup::generate_token(),
-        crate::startup::generate_token()
+        crate::startup::request_token()?,
+        crate::startup::request_token()?
     );
     let capability_token = format!("{lease_id}.{nonce}.{secret}");
     let process_instance_secret = format!(
         "{}{}",
-        crate::startup::generate_token(),
-        crate::startup::generate_token()
+        crate::startup::request_token()?,
+        crate::startup::request_token()?
     );
     let created_at = unix_key(0);
     let lease = rightkit_agent_engine_storage::SessionCapabilityLeaseRow {

@@ -87,6 +87,31 @@ pub fn generate_token() -> String {
     }
 }
 
+/// The OS random source failed while a running daemon needed a token.
+#[derive(Debug)]
+pub(crate) struct NoToken;
+
+impl From<NoToken> for axum::http::StatusCode {
+    fn from(_: NoToken) -> Self {
+        Self::INTERNAL_SERVER_ERROR
+    }
+}
+
+impl From<NoToken> for String {
+    fn from(_: NoToken) -> Self {
+        "OS random source unavailable; no token was made".to_string()
+    }
+}
+
+/// The token for work inside a running daemon: a failure is logged and is that
+/// request's error.
+pub(crate) fn request_token() -> Result<String, NoToken> {
+    token_from(getrandom::fill).map_err(|error| {
+        tracing::error!(%error, "OS random source unavailable");
+        NoToken
+    })
+}
+
 /// [`generate_token`] for a request: a failing RNG is that request's error, and
 /// the daemon keeps running.
 pub(crate) fn token_from<E>(fill: impl FnOnce(&mut [u8]) -> Result<(), E>) -> Result<String, E> {
