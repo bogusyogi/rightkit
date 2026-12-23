@@ -2,6 +2,8 @@
 // answers from a handler closure. Never contacts the network. The one copy in this crate:
 // `src/lib.rs` includes it for the unit tests, `tests/suite/main.rs` for the integration tests.
 
+#![cfg(all(feature = "server", feature = "google"))]
+
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, Ordering};

@@ -1327,10 +1327,7 @@ fn base64_encode(bytes: &[u8], table: &[u8; 64], pad: bool) -> String {
 
 // The mock server of the unit tests in `google` and `server::presets`, which need both features.
 #[cfg(test)]
-mod testing {
-    #![cfg(all(feature = "server", feature = "google"))]
-    include!("testing.rs");
-}
+mod testing;
 
 #[cfg(test)]
 mod base64_tests {
