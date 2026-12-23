@@ -164,24 +164,13 @@ fn sorted_writes_new_keys_and_rewritten_values_alphabetically_as_before() {
 fn a_new_flat_file_is_in_the_types_field_order_or_sorted() {
     let dir = tempfile::tempdir().unwrap();
     let preserved = dir.path().join("preserve.json");
-    Store::<Cfg>::open_path(&preserved, flat().persist_defaults_on_first_save(true))
-        .unwrap()
-        .update(|_| Ok(()))
-        .unwrap();
+    Store::<Cfg>::open_path(&preserved, flat()).unwrap();
     assert_eq!(
         read(&preserved),
         "{\n  \"zeta\": \"\",\n  \"alpha\": 0,\n  \"omega\": false,\n  \"beta\": 0,\n  \"nested\": {\n    \"yy\": 0,\n    \"xx\": 0\n  }\n}"
     );
     let sorted = dir.path().join("sorted.json");
-    Store::<Cfg>::open_path(
-        &sorted,
-        flat()
-            .key_order(KeyOrder::Sorted)
-            .persist_defaults_on_first_save(true),
-    )
-    .unwrap()
-    .update(|_| Ok(()))
-    .unwrap();
+    Store::<Cfg>::open_path(&sorted, flat().key_order(KeyOrder::Sorted)).unwrap();
     assert_eq!(
         read(&sorted),
         "{\n  \"alpha\": 0,\n  \"beta\": 0,\n  \"nested\": {\n    \"xx\": 0,\n    \"yy\": 0\n  },\n  \"omega\": false,\n  \"zeta\": \"\"\n}"
@@ -261,25 +250,14 @@ fn sorted_rewrites_an_envelope_alphabetically_at_every_level() {
 fn a_new_envelope_is_in_the_types_field_order_or_sorted() {
     let dir = tempfile::tempdir().unwrap();
     let preserved = dir.path().join("preserve.json");
-    Store::<Cfg>::open_path(
-        &preserved,
-        StoreOptions::new(schema()).persist_defaults_on_first_save(true),
-    )
-    .unwrap()
-    .update(|_| Ok(()))
-    .unwrap();
+    Store::<Cfg>::open_path(&preserved, StoreOptions::new(schema())).unwrap();
     assert_eq!(
         read(&preserved),
         "{\n  \"schemaVersion\": 1,\n  \"namespace\": \"ko\",\n  \"values\": {\n    \"zeta\": \"\",\n    \"alpha\": 0,\n    \"omega\": false,\n    \"beta\": 0,\n    \"nested\": {\n      \"yy\": 0,\n      \"xx\": 0\n    }\n  },\n  \"revision\": 1\n}"
     );
     let sorted = dir.path().join("sorted.json");
-    let opts = StoreOptions::new(schema())
-        .key_order(KeyOrder::Sorted)
-        .persist_defaults_on_first_save(true);
-    Store::<Cfg>::open_path(&sorted, opts)
-        .unwrap()
-        .update(|_| Ok(()))
-        .unwrap();
+    let opts = StoreOptions::new(schema()).key_order(KeyOrder::Sorted);
+    Store::<Cfg>::open_path(&sorted, opts).unwrap();
     assert_eq!(
         read(&sorted),
         "{\n  \"namespace\": \"ko\",\n  \"revision\": 1,\n  \"schemaVersion\": 1,\n  \"values\": {\n    \"alpha\": 0,\n    \"beta\": 0,\n    \"nested\": {\n      \"xx\": 0,\n      \"yy\": 0\n    },\n    \"omega\": false,\n    \"zeta\": \"\"\n  }\n}"
@@ -326,7 +304,7 @@ fn open_keys_added_by_separate_patches_are_appended_in_call_order() {
         store.patch(&json!({"sig:a": "2"}), None).unwrap();
         read(path)
     };
-    let kept = patch_both(&dir.path().join("kept.json"), KeyOrder::Preserve);
+    let kept = patch_both(dir.path().join("kept.json").as_path(), KeyOrder::Preserve);
     let at = |text: &str, key: &str| text.find(key).unwrap();
     assert!(
         at(&kept, "\"nested\"") < at(&kept, "sig:b"),
@@ -336,7 +314,7 @@ fn open_keys_added_by_separate_patches_are_appended_in_call_order() {
         at(&kept, "sig:b") < at(&kept, "sig:a"),
         "call order, not alphabetical"
     );
-    let sorted = patch_both(&dir.path().join("sorted.json"), KeyOrder::Sorted);
+    let sorted = patch_both(dir.path().join("sorted.json").as_path(), KeyOrder::Sorted);
     assert!(at(&sorted, "sig:a") < at(&sorted, "sig:b"), "alphabetical");
     assert!(at(&sorted, "omega") < at(&sorted, "sig:a"));
     assert!(at(&sorted, "sig:b") < at(&sorted, "zeta"));
@@ -348,12 +326,8 @@ fn pretty_sorted_newline_sorts_whatever_key_order_says() {
     let path = dir.path().join("s.json");
     let opts = StoreOptions::new(schema())
         .pretty_sorted_newline(true)
-        .key_order(KeyOrder::Preserve)
-        .persist_defaults_on_first_save(true);
-    Store::<Cfg>::open_path(&path, opts)
-        .unwrap()
-        .update(|_| Ok(()))
-        .unwrap();
+        .key_order(KeyOrder::Preserve);
+    Store::<Cfg>::open_path(&path, opts).unwrap();
     let text = read(&path);
     assert!(text.find("\"alpha\"").unwrap() < text.find("\"zeta\"").unwrap());
     assert!(text.ends_with("}\n"));

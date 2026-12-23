@@ -910,8 +910,10 @@ fn is_revocation(error: &AuthError) -> bool {
         || message.contains("revoked")
 }
 
-#[cfg(all(test, feature = "agent_providers-os-keyring"))]
+#[cfg(test)]
 mod tests {
+    #![cfg(feature = "agent_providers-os-keyring")]
+
     use super::*;
     use crate::agent_providers::subscription_auth::types::EnvMapAuthContext;
     use rightkit_http::Secret;

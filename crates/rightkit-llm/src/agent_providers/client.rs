@@ -2053,7 +2053,12 @@ mod tests {
         wire_messages: Vec<serde_json::Value>,
         tools: Vec<serde_json::Value>,
     ) -> serde_json::Value {
-        chat_body_with(client, wire_messages, tools, &ProviderRequestMetadata::default())
+        chat_body_with(
+            client,
+            wire_messages,
+            tools,
+            &ProviderRequestMetadata::default(),
+        )
     }
 
     fn chat_body_with(
@@ -2191,7 +2196,9 @@ mod tests {
                 serde_json::json!({"role":"system","content":"Be concise."}),
                 serde_json::json!({"role":"user","content":"hello"}),
             ],
-            vec![serde_json::json!({"type":"function","function":{"name":"read_file","description":"Read","parameters":{"type":"object"}}})],
+            vec![
+                serde_json::json!({"type":"function","function":{"name":"read_file","description":"Read","parameters":{"type":"object"}}}),
+            ],
         );
         assert_eq!(body["store"], false);
         assert_eq!(body["stream"], true);

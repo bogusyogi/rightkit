@@ -1366,8 +1366,10 @@ mod roots_tests {
     }
 }
 
-#[cfg(all(test, feature = "fs"))]
+#[cfg(test)]
 mod confined_tests {
+    #![cfg(feature = "fs")]
+
     use super::*;
     use std::fs;
     use std::io::{Read, Write};

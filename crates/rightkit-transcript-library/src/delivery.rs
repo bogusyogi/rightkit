@@ -992,3 +992,11 @@ pub fn terminal_paste_has_no_confirm_channel(
 ) -> bool {
     terminal_target && !readback_baseline_available
 }
+
+#[cfg(test)]
+#[path = "delivery_tests.rs"]
+mod tests;
+
+#[cfg(test)]
+#[path = "delivery_replacement_editor_tests.rs"]
+mod replacement_editor_tests;

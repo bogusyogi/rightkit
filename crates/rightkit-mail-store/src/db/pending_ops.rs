@@ -265,4 +265,23 @@ mod tests {
             .unwrap();
         assert_eq!(count, 0, "row must be deleted after remove");
     }
+
+    #[test]
+    fn pending_ops_bump_attempt_increments() {
+        let conn = test_conn();
+        upsert_account(&conn, "a@x.com").unwrap();
+
+        pending_ops_enqueue(&conn, "op-bump", "a@x.com", "read", "t5", &[], &[]).unwrap();
+        pending_ops_bump_attempt(&conn, "op-bump").unwrap();
+        pending_ops_bump_attempt(&conn, "op-bump").unwrap();
+
+        let attempts: i64 = conn
+            .query_row(
+                "SELECT attempts FROM pending_ops WHERE request_id = 'op-bump'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(attempts, 2);
+    }
 }

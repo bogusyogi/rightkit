@@ -83,38 +83,3 @@ mod tests {
         std::fs::remove_file(&path).unwrap();
     }
 }
-
-/// A service the resident at `record` says it runs: its state and its process when that is still
-/// alive. `None` when the resident that wrote the record is gone.
-pub fn resident_service(
-    record: &Path,
-    service: &str,
-    alive: impl Fn(u32) -> bool,
-) -> Option<Value> {
-    let saved = saved(record)?;
-    if !alive(u32::try_from(saved["pid"].as_u64()?).ok()?) {
-        return None;
-    }
-    let state = saved["state"][service].as_str()?;
-    let pid = saved["state"][format!("{service}Pid")]
-        .as_u64()
-        .and_then(|pid| u32::try_from(pid).ok())
-        .filter(|pid| *pid != 0 && alive(*pid));
-    Some(serde_json::json!({"state": state, "pid": pid}))
-}
-
-/// The fields of a saved health record a caller reports: its state, reasons, details and start,
-/// with the fields named in `more`.
-pub fn health_summary(saved: &Value, more: &[&str]) -> Value {
-    let list = |key: &str| saved[key].as_array().cloned().unwrap_or_default();
-    let mut out = serde_json::json!({
-        "state": saved["state"],
-        "reasons": list("reasons"),
-        "details": list("details"),
-        "since": saved["since"].as_i64(),
-    });
-    for key in more {
-        out[*key] = saved[*key].clone();
-    }
-    out
-}

@@ -928,8 +928,10 @@ pub fn hostname() -> String {
     "unknown".into()
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod lock_type_tests {
+    #![cfg(unix)]
+
     use super::{posix::lock_type, Mode};
 
     #[test]
@@ -945,8 +947,10 @@ mod lock_type_tests {
     }
 }
 
-#[cfg(all(test, feature = "json"))]
+#[cfg(test)]
 mod time_tests {
+    #![cfg(feature = "json")]
+
     use super::{days_from_civil, format_rfc3339_secs, parse_rfc3339_ms};
 
     #[test]

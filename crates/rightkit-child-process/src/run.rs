@@ -754,8 +754,10 @@ fn write_input(stdin: &mut ChildStdin, bytes: &[u8], state: &WriterState) -> io:
     }
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod tests {
+    #![cfg(unix)]
+
     use super::{run, run_with_stdin, RunOptions};
     use std::time::Duration;
 

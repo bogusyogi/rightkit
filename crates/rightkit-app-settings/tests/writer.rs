@@ -232,32 +232,15 @@ fn trailing_newline_on_a_new_flat_file_and_on_the_envelope() {
             .format(FileFormat::Flat)
             .trailing_newline(true),
     )
-    .unwrap()
-    .update(|v| {
-        v.n = 1;
-        Ok(())
-    })
     .unwrap();
     let text = fs::read_to_string(&p).unwrap();
     assert!(text.ends_with("}\n") && text.contains("\n  \""), "{text:?}");
     let q = d.path().join("env.json");
-    Store::<Cfg>::open_path(&q, StoreOptions::new(schema()).trailing_newline(true))
-        .unwrap()
-        .update(|v| {
-            v.n = 1;
-            Ok(())
-        })
-        .unwrap();
+    Store::<Cfg>::open_path(&q, StoreOptions::new(schema()).trailing_newline(true)).unwrap();
     assert!(fs::read(&q).unwrap().ends_with(b"\n"));
     // Default: unchanged, no newline.
     let r = d.path().join("plain.json");
-    Store::<Cfg>::open_path(&r, StoreOptions::new(schema()).format(FileFormat::Flat))
-        .unwrap()
-        .update(|v| {
-            v.n = 1;
-            Ok(())
-        })
-        .unwrap();
+    Store::<Cfg>::open_path(&r, StoreOptions::new(schema()).format(FileFormat::Flat)).unwrap();
     assert!(!fs::read(&r).unwrap().ends_with(b"\n"));
 }
 

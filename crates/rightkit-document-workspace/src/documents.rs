@@ -64,8 +64,10 @@ pub trait DocumentBackend {
     fn fingerprint(&self, path: &str) -> Result<FileFingerprint, String>;
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 pub(crate) mod testing {
+    #![cfg(unix)]
+
     use super::*;
 
     /// A backend that classifies by extension only; reads and writes are not exercised.

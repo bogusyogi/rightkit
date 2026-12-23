@@ -505,6 +505,6 @@ pub fn explorer_reveal(app_name: &str, path: &str) -> Result<(), WorkspaceError>
         .map_err(|e| WorkspaceError::Other(e.to_string()))
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 #[path = "explorer_tests.rs"]
 mod explorer_tests;

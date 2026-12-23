@@ -1,5 +1,6 @@
 //! Tests for the explorer backend. The scan runs on real temporary folders, so the symlink-escape
 //! guard is exercised against real links.
+#![cfg(unix)]
 
 use super::{finish_listing, scan_dir_keeping, LIST_DIR_CAP};
 use crate::documents::testing::StubDocs;

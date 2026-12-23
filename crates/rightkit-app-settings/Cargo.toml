@@ -30,6 +30,8 @@ rightkit-fs = { version = "0.5.0", path = "../rightkit-fs", default-features = f
 
 [dev-dependencies]
 tempfile = "3"
+# The `sql` tests link a bundled SQLite through the rightkit-db re-export of rusqlite.
+rightkit-db = { version = "0.5.13", path = "../rightkit-db", default-features = false, features = ["bundled"] }
 
 [package.metadata.rightkit]
 continuous = false

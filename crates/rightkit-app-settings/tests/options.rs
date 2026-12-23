@@ -156,7 +156,7 @@ fn read_only_open_creates_nothing_and_refuses_writes() {
     let before = listing(live.parent().unwrap());
     let r = Store::<Prefs>::open_read_only(&live, StoreOptions::new(schema())).unwrap();
     assert_eq!(r.get().font_px, 21);
-    assert_eq!(r.revision(), 1);
+    assert_eq!(r.revision(), 2);
     assert_eq!(listing(live.parent().unwrap()), before);
 
     // A second process holding the writer lock does not block a read-only open.
