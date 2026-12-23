@@ -29,6 +29,10 @@ type Product struct {
 
 var product Product
 
+func Current() Product {
+	return product
+}
+
 func Configure(value Product) {
 	product = value
 }
