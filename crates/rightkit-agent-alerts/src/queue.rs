@@ -132,7 +132,7 @@ impl<T: Timed> CardQueue<T> {
         }
         let held = self.held;
         self.current.as_ref().map(|(card, until)| {
-            let left = held.unwrap_or_else(|| *until - now);
+            let left = held.unwrap_or(*until - now);
             let total = card.seconds() as f64;
             let share = (total > 0.0).then(|| (left / total).clamp(0.0, 1.0) as f32);
             (card, share)
