@@ -4,6 +4,11 @@
 
 - Additive: `RunCtl::tool_event` records one tool call of a run as a `task.tool` event (new entry in `TOPICS`). It moves no status. Not compiled here.
 - Additive: a persisted stop of all automation (`Journal::set_automation_stopped`, `automation_stop`, `AutomationStop`). While stopped, lanes other than `General` accept (`automation_stopped`) and claim nothing, across restarts, until resumed. Schema version unchanged.
+- Additive: `breaker::RunBreaker`, the circuit breaker over run starts; the state file keeps its `starts` / `tripped` shape.
+- Additive: `routes::over_routes`, one request over the primary and fallback model routes.
+- Additive: `owner_thread::OwnerThread`, posting, reading and linking the owner's thread, and the paged task list.
+- New dependency `rightkit-crypto`; `rightkit-fs` with `fs`.
+- Written, not compiled.
 
 ## 0.1.3
 
