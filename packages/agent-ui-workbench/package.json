@@ -207,6 +207,10 @@
     "./components/workbench/turnDerivations": {
       "types": "./dist/components/workbench/turnDerivations.d.ts",
       "import": "./dist/components/workbench/turnDerivations.js"
+    },
+    "./components/workbench/planEditing": {
+      "types": "./dist/components/workbench/planEditing.d.ts",
+      "import": "./dist/components/workbench/planEditing.js"
     }
   },
   "files": [
