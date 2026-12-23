@@ -33,9 +33,8 @@ Resolve workspace paths from `/Volumes/D/claude` or `D:\claude`. Read matching r
 - Sign every locally installed binary with a stable identity (`6KLGD3LLKF` on Mac, `right-release sign-windows` on Windows) & verify its signature; the Windows `<app>-dev` QA executable runs in place unsigned.
 - Build shared capabilities in `rightkit/` while keeping app-specific copy, theme, screens & composition in the app.
 - Execute needed `rightkit/` edits, tool enrollments, PRs & publishes directly by default unless an assigned RightKit coordinator on Pulse serializes concurrent `main` work.
-- Build, test & publish apps locally on the Mac or Dell; run CI for an app only when Adrian requests it.
+- Build, test & publish apps locally on the Mac or Dell; run CI for an app only when Adrian requests it, after a local compile unless the machine is busy with other builds.
 - Never build, test or publish RightKit through the local Gate queue: use RightKit CI, or a cloud chat that compiles on Linux & publishes via CI (OD-35).
-- Compile an app locally before its CI run; dispatch CI directly without a local compile only in exceptional cases when the machine is busy with other builds.
 - Build, test & publish only the packages named; nothing is built or published unless listed.
 - Publish a named RightKit package under Adrian's standing approval (K1, O23); release an app only when Adrian asks for that release.
 - Test what changed once, then run the full gate once before delivery; never re-run a passing check on unchanged code or benchmark outside performance work.
