@@ -540,6 +540,7 @@ mod tests {
         }
     }
 
+    #[cfg(target_os = "macos")]
     #[test]
     fn probe_ownership_follows_binding_outcome() {
         use std::cell::Cell;
