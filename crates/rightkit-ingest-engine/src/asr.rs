@@ -6,7 +6,7 @@ use std::sync::atomic::AtomicBool;
 pub use crate::speech::AsrOutput;
 
 /// Transcribe a 16 kHz mono WAV through HeardRight. With no speech service the error is
-/// `crate::speech::HEARDRIGHT_REQUIRED`. A test process gets the isolated suite root injected, so
+/// `crate::speech::HEARDRIGHT_REQUIRED`. An isolated process gets its own suite root injected, so
 /// it never reaches the real per-user suite folder or a real HeardRight; an installed run uses the
 /// machine-wide suite root.
 pub fn transcribe(

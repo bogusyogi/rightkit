@@ -26,6 +26,8 @@ pub use rightkit_ingest_protocol::{
 // history). Re-exported here so existing `crate::contract::app_data_root()`
 // call sites throughout the shell keep compiling unchanged.
 pub use rightkit_ingest_protocol::app_data_root;
+// For a program that needs the data root before `startup::start`, which calls this itself.
+pub use rightkit_ingest_protocol::use_real_user_folders;
 
 // AuthStatus is the React-facing shape from the shell. The engine has its own
 // `AuthStateSnapshot` (in rightkit_ingest_protocol) which is the gate-side mirror.

@@ -146,6 +146,7 @@ pub fn start(
         eprintln!("{error}");
         std::process::exit(2);
     }
+    rightkit_ingest_protocol::use_real_user_folders();
     // RightKit decides release vs test mode and refuses partial test setups before any store opens.
     rightkit_roots::mode::init_or_exit(&shell_config::config().app_id);
     rightkit_onnx::clear_inherited_runtime_for_release();

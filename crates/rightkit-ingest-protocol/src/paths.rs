@@ -2,89 +2,87 @@
 //! the engine's runtime lookup. [`app_data_root`] touches OS state (via `dirs`/`current_dir`),
 //! because that is the single canonical data-root chain every process must agree on — see its
 //! doc comment for why this used to be five drifting copies. It reads no environment variable;
-//! a test injects its root through [`pin_app_data_root`] or [`app_data_root_for`].
+//! a test injects its root through [`isolate_user_folders`], [`pin_app_data_root`] or
+//! [`app_data_root_for`], and a process that chose no folder is refused.
 
 use crate::host::host;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
-/// True when this process must never touch a real per-user folder: the
-/// executable sits directly in a build `deps/` or `examples/` directory (test
-/// binaries, integration tests, examples) whose parent has a `.fingerprint`
-/// sibling. No environment variable is read. A plain `debug/` or `release/`
-/// binary (dev builds) and any installed app are not classified as tests.
-pub fn is_test_process() -> bool {
-    static CARGO_TEST_EXE: OnceLock<bool> = OnceLock::new();
-    *CARGO_TEST_EXE.get_or_init(|| {
-        std::env::current_exe()
-            .ok()
-            .and_then(|exe| cargo_test_profile_dir(&exe).map(|dir| dir.join(".fingerprint")))
-            .is_some_and(|fingerprint| fingerprint.is_dir())
-    })
+/// Whose folders this process works in. Unset until the process says so.
+#[derive(Debug)]
+enum UserFolders {
+    Real,
+    Isolated(PathBuf),
 }
 
-/// The Cargo profile directory when `exe` lies directly in its `deps/` or
-/// `examples/` directory; pure path logic, no filesystem access.
-fn cargo_test_profile_dir(exe: &Path) -> Option<&Path> {
-    let dir = exe.parent()?;
-    match dir.file_name().and_then(|name| name.to_str()) {
-        Some("deps" | "examples") => dir.parent(),
-        _ => None,
+static USER_FOLDERS: OnceLock<UserFolders> = OnceLock::new();
+
+/// Allow the signed-in user's real folders and credentials. The app's own start calls this
+/// (`engine_main`, the shell's `start`); a test never does. After [`isolate_user_folders`] it changes
+/// nothing, so a test may run the app's start on its own folder.
+pub fn use_real_user_folders() {
+    let _ = USER_FOLDERS.set(UserFolders::Real);
+}
+
+/// Keep every folder this module resolves under `root`, for the whole process: the private data, the
+/// downloads, the shared suite and its models. The OS credential store is closed. A test or a test
+/// program calls this first.
+///
+/// # Panics
+/// When `root` is relative, or the process already works in other folders.
+pub fn isolate_user_folders(root: &Path) {
+    assert!(root.is_absolute(), "the isolated folder is not absolute");
+    match USER_FOLDERS.get_or_init(|| UserFolders::Isolated(root.to_path_buf())) {
+        UserFolders::Isolated(kept) if kept == root => {}
+        _ => panic!("this process already works in other user folders"),
     }
 }
 
-/// Per-process temp root every real-folder default resolves into under test.
-/// Created on first use. RightKit's own shared-store defaults are never consulted
-/// under test: every caller resolves its models root through this root (see
-/// `rightkit_ingest_engine::model_report::models_root`), so no suite-root environment
-/// variable is read or set.
-pub fn test_root() -> PathBuf {
-    static ROOT: OnceLock<PathBuf> = OnceLock::new();
-    ROOT.get_or_init(|| {
-        let root = std::env::temp_dir().join(format!("ingest-test-{}", std::process::id()));
-        let _ = std::fs::create_dir_all(&root);
-        root
-    })
-    .clone()
+/// The isolated root, or `None` for the real folders. A process that chose neither ends here: nothing
+/// about it (its path, its environment) is taken as a sign that it may touch a user's data.
+fn isolated_in(folders: Option<&UserFolders>) -> Option<&Path> {
+    match folders {
+        Some(UserFolders::Real) => None,
+        Some(UserFolders::Isolated(root)) => Some(root),
+        None => panic!(
+            "no user folders were chosen: a test calls isolate_user_folders with its own folder, an app calls use_real_user_folders at its start"
+        ),
+    }
 }
 
-/// The shared models directory under test: `<test root>/shared/models`.
-pub fn test_models_root() -> PathBuf {
-    test_root().join("shared").join("models")
+pub(crate) fn isolated_root() -> Option<&'static Path> {
+    isolated_in(USER_FOLDERS.get())
 }
 
-/// The RightKit suite root a test process must use instead of the machine-wide one:
-/// `<test root>/shared`. `None` outside a test process. Callers pass it to the RightKit and
-/// speech/OCR APIs that take a suite root (injection), never through an environment variable.
+/// The RightKit suite root an isolated process must use instead of the machine-wide one:
+/// `<root>/shared`. `None` with the real folders. Callers pass it to the RightKit and speech/OCR
+/// APIs that take a suite root (injection), never through an environment variable.
 pub fn suite_root_override() -> Option<PathBuf> {
-    is_test_process().then(|| test_root().join("shared"))
+    isolated_root().map(|root| root.join("shared"))
 }
 
-/// The models directory a test process must use instead of the real shared store:
-/// [`test_models_root`]. `None` outside a test process.
+/// The models directory an isolated process must use instead of the real shared store:
+/// `<root>/shared/models`. `None` with the real folders.
 pub fn models_root_override() -> Option<PathBuf> {
-    is_test_process().then(test_models_root)
+    suite_root_override().map(|suite| suite.join("models"))
 }
 
-fn guarded(sub: &str, real: fn() -> Option<PathBuf>) -> Option<PathBuf> {
-    if is_test_process() {
-        Some(test_root().join(sub))
-    } else {
-        real()
-    }
-}
-
-/// The user's Downloads folder (`rightkit_fs::app_dirs::user_dirs::downloads`), or the temp root under test.
+/// The user's Downloads folder (`rightkit_fs::app_dirs::user_dirs::downloads`), or `<root>/downloads`
+/// in an isolated process.
 pub fn download_dir() -> Option<PathBuf> {
-    guarded("downloads", rightkit_fs::app_dirs::user_dirs::downloads)
+    match isolated_root() {
+        Some(root) => Some(root.join("downloads")),
+        None => rightkit_fs::app_dirs::user_dirs::downloads(),
+    }
 }
 
 /// Canonical private settings/history root. Model fallback paths are owned by
 /// `rightkit-models::paths` under `Orthic Labs/shared`; they no longer
 /// use this private root. Existing settings/history remain readable in place.
-/// Order: the root a process pinned with [`pin_app_data_root`], then the OS data
-/// folder. If OS data discovery fails, use an absolute temporary location,
-/// independent of the caller's cwd. No environment variable is read.
+/// Order: the root a process pinned with [`pin_app_data_root`], then the isolated root
+/// ([`isolate_user_folders`]), then the OS data folder ([`use_real_user_folders`]).
+/// If OS data discovery fails, use an absolute temporary location, independent of the caller's cwd. No environment variable is read.
 pub fn app_data_root() -> PathBuf {
     app_data_root_for(pinned_root())
 }
@@ -122,8 +120,8 @@ pub fn app_data_root_for(pinned: Option<PathBuf>) -> PathBuf {
     if let Some(path) = pinned {
         return path;
     }
-    if is_test_process() {
-        return test_root().join("data").join(host().data_folder);
+    if let Some(root) = isolated_root() {
+        return root.join("data").join(host().data_folder);
     }
     // The owner's per-user data folder, flat (`<base>/<data folder>`, no org folder) and without the
     // dev namespace, so installed and dev builds keep sharing the existing private root.
@@ -142,32 +140,6 @@ pub fn app_data_root_for(pinned: Option<PathBuf>) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::path::{Path, PathBuf};
-
-    #[test]
-    fn cargo_test_profile_dir_finds_the_profile_of_test_and_example_binaries() {
-        assert_eq!(
-            cargo_test_profile_dir(Path::new("/w/target/debug/deps/app-1a2b")),
-            Some(Path::new("/w/target/debug"))
-        );
-        assert_eq!(
-            cargo_test_profile_dir(Path::new("/w/built/release/examples/demo")),
-            Some(Path::new("/w/built/release"))
-        );
-    }
-
-    #[test]
-    fn cargo_test_profile_dir_ignores_binaries_outside_deps_and_examples() {
-        assert_eq!(
-            cargo_test_profile_dir(Path::new("/w/target/debug/app")),
-            None
-        );
-        assert_eq!(
-            cargo_test_profile_dir(Path::new("/Applications/App.app/Contents/MacOS/app")),
-            None
-        );
-        assert_eq!(cargo_test_profile_dir(Path::new("/app")), None);
-    }
 
     #[test]
     fn app_data_root_for_returns_an_injected_root_unchanged() {

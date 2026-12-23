@@ -36,6 +36,18 @@ const HOST: IngestHostConfig = IngestHostConfig {
     },
 };
 
+/// Runs only in a folder of its caller's: without `--data-dir <absolute folder>` it ends before it
+/// resolves any folder of the user.
 fn main() {
+    let args: Vec<_> = std::env::args_os().skip(1).collect();
+    match args.as_slice() {
+        [flag, root] if flag == "--data-dir" => {
+            rightkit_ingest_protocol::isolate_user_folders(std::path::Path::new(root));
+        }
+        _ => {
+            eprintln!("this test program needs --data-dir <absolute folder>");
+            std::process::exit(2);
+        }
+    }
     engine_main(HOST, HostRole::Neutral);
 }

@@ -76,9 +76,10 @@ fn engine_binary() -> PathBuf {
         .parent()
         .and_then(Path::parent)
         .expect("the target profile folder");
-    let binary = profile
-        .join("examples")
-        .join(format!("recovery_engine_host{}", std::env::consts::EXE_SUFFIX));
+    let binary = profile.join("examples").join(format!(
+        "recovery_engine_host{}",
+        std::env::consts::EXE_SUFFIX
+    ));
     assert!(
         binary.is_file(),
         "no engine example at {}; cargo test builds it",

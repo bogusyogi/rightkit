@@ -83,7 +83,9 @@ mod tests {
 
     /// A fresh folder under the process test root, named per test so parallel tests never share one.
     fn dir_for(name: &str) -> PathBuf {
-        let dir = crate::test_root().join("persisted").join(name);
+        let dir = crate::test_support::test_root()
+            .join("persisted")
+            .join(name);
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir

@@ -21,8 +21,8 @@ mod types;
 pub use engine::*;
 pub use model_store::*;
 pub use paths::{
-    app_data_root, app_data_root_for, download_dir, is_test_process, models_root_override,
-    pin_app_data_root, release_app_data_root, suite_root_override, test_models_root, test_root,
+    app_data_root, app_data_root_for, download_dir, isolate_user_folders, models_root_override,
+    pin_app_data_root, release_app_data_root, suite_root_override, use_real_user_folders,
 };
 pub use persisted::{read_persisted_settings, settings_from_values};
 pub use runtime_paths::{

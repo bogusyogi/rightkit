@@ -2,6 +2,8 @@
 //! process-wide host (the first install wins) is the same in every test of the binary.
 
 use crate::host::{CloudNames, IngestHostConfig, LicenceNames};
+use std::path::PathBuf;
+use std::sync::OnceLock;
 
 pub(crate) fn host_config() -> IngestHostConfig {
     IngestHostConfig {
@@ -32,7 +34,20 @@ pub(crate) fn host_config() -> IngestHostConfig {
     }
 }
 
-/// Install the fixture config, as every process does first.
+/// This test process's own folder. Every folder the crate resolves stays under it.
+pub(crate) fn test_root() -> PathBuf {
+    static ROOT: OnceLock<PathBuf> = OnceLock::new();
+    ROOT.get_or_init(|| {
+        let root = std::env::temp_dir().join(format!("ingest-test-{}", std::process::id()));
+        std::fs::create_dir_all(&root).expect("the test folder is made");
+        crate::isolate_user_folders(&root);
+        root
+    })
+    .clone()
+}
+
+/// Install the fixture config, as every process does first, in the test's own folder.
 pub(crate) fn install_host() {
+    test_root();
     crate::host::install(host_config()).expect("the fixture host config is valid");
 }
