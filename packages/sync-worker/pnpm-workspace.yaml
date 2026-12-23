@@ -1,3 +1,8 @@
 overrides:
   # GHSA-37g9-w4hg-h9qr (ws >=8.0.0 <8.23.0), reached through wrangler.
   ws: ^8.23.0
+
+# Neither package needs its install script here: both ship their program in a per-platform package.
+allowBuilds:
+  esbuild: false
+  workerd: false
