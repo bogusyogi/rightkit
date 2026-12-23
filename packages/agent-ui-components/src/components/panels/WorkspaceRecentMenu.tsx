@@ -8,11 +8,8 @@
 // Dialog semantics, Escape, backdrop and focus restore are RightKit's ModalShell; the
 // row cursor is RightKit's useListNavigation.
 
-import { useListNavigation } from "@rightkit/platform-ui/headless";
 import { ModalShell } from "@rightkit/react-shell/react";
-import { useMemo } from "react";
-import { useWorkspaceStore } from "@rightkit/agent-ui-core/state/workspaceStore";
-import type { WorkspaceRecentEntry } from "@rightkit/agent-ui-core/lib/types/workspace-files";
+import { useRecentFiles } from "./useFilePalettes";
 
 export interface WorkspaceRecentMenuProps {
   workspaceRoot: string;
@@ -25,22 +22,7 @@ export default function WorkspaceRecentMenu({
   onClose,
   onPick,
 }: WorkspaceRecentMenuProps) {
-  const recents = useWorkspaceStore((state) => state.recents);
-
-  const list: WorkspaceRecentEntry[] = useMemo(() => recents ?? [], [recents]);
-
-  const nav = useListNavigation({
-    count: list.length,
-    focusOwner: "list",
-    role: "menu",
-    activateKeys: ["Enter"],
-    idPrefix: "recent-files",
-    scrollIntoView: true,
-    onActivate: (index) => {
-      const pick = list[index];
-      if (pick) onPick(pick.path);
-    },
-  });
+  const { list, nav } = useRecentFiles(onPick);
 
   return (
     <ModalShell

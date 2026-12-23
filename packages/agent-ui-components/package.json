@@ -124,6 +124,10 @@
       "types": "./dist/components/bots/useBotsPane.d.ts",
       "import": "./dist/components/bots/useBotsPane.js"
     },
+    "./components/panels/useFilePalettes": {
+      "types": "./dist/components/panels/useFilePalettes.d.ts",
+      "import": "./dist/components/panels/useFilePalettes.js"
+    },
     "./components/panels/useSearchPanel": {
       "types": "./dist/components/panels/useSearchPanel.d.ts",
       "import": "./dist/components/panels/useSearchPanel.js"
