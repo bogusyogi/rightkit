@@ -12,7 +12,7 @@ private struct RecoveryFixture {
 
     init() throws {
         defaults = UserDefaults(suiteName: suite)!
-        root = FileManager.default.temporaryDirectory.appendingPathComponent(suite)
+        root = URL(fileURLWithPath: suite)
         source = root.appendingPathComponent("source")
         storage = WatchRecordingStorage(root: root, defaults: defaults, keys: Self.keys)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)

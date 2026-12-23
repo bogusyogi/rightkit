@@ -114,7 +114,7 @@ private func recordingKeys() -> WatchRecordingStorageKeys {
 @Test func recordingAssignmentIsOptInAndAcknowledgesOnlyDurableReturnedIdentity() throws {
     let suite = NSTemporaryDirectory() + "rk-receive-\(UUID().uuidString)"
     let defaults = UserDefaults(suiteName: suite)!
-    let root = FileManager.default.temporaryDirectory.appendingPathComponent(suite)
+    let root = URL(fileURLWithPath: suite)
     defer {
         defaults.removePersistentDomain(forName: suite)
         try? FileManager.default.removeItem(at: root)
@@ -185,7 +185,7 @@ private func recordingKeys() -> WatchRecordingStorageKeys {
 @Test func recordingManifestSoftCapPreservesPendingAndEvictsOnlyOldFinishedRows() throws {
     let suite = NSTemporaryDirectory() + "rk-manifest-\(UUID().uuidString)"
     let defaults = UserDefaults(suiteName: suite)!
-    let root = FileManager.default.temporaryDirectory.appendingPathComponent(suite)
+    let root = URL(fileURLWithPath: suite)
     defer {
         defaults.removePersistentDomain(forName: suite)
         try? FileManager.default.removeItem(at: root)
@@ -261,7 +261,7 @@ private final class ReceiptTransport: WatchMessageTransport {
 @Test func receiptObservationsFollowDurableIngestAndPreserveRollbackPolicy() throws {
     let suite = NSTemporaryDirectory() + "rk-receipt-events-\(UUID().uuidString)"
     let defaults = UserDefaults(suiteName: suite)!
-    let root = FileManager.default.temporaryDirectory.appendingPathComponent(suite)
+    let root = URL(fileURLWithPath: suite)
     defer {
         defaults.removePersistentDomain(forName: suite)
         try? FileManager.default.removeItem(at: root)
@@ -304,7 +304,7 @@ private final class ReceiptTransport: WatchMessageTransport {
 @Test func activationReplayUsesNewestDurableRowsWithoutLimitingReceiptQueries() throws {
     let suite = NSTemporaryDirectory() + "rk-receipt-replay-\(UUID().uuidString)"
     let defaults = UserDefaults(suiteName: suite)!
-    let root = FileManager.default.temporaryDirectory.appendingPathComponent(suite)
+    let root = URL(fileURLWithPath: suite)
     defer {
         defaults.removePersistentDomain(forName: suite)
         try? FileManager.default.removeItem(at: root)
