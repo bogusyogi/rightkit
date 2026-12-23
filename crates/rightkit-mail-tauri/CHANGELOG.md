@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.3
+
+- Uses rightkit-tauri-shell 0.8.22 (title bar double-click on macOS). (bogusyogi/mailright#59)
+
 ## 0.2.1
 
 - Uses rightkit-tauri-shell 0.8.20, whose Windows builds `right-release` accepts again. (rightkit#2472)
