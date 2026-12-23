@@ -266,7 +266,7 @@ fn inline_requested(params: &Value) -> bool {
 }
 
 /// The order without its token. No order is routed before this, `health` included.
-fn admitted(expected: &str, params: &Value) -> Result<Value, ServiceError> {
+fn admitted(expected: &str, params: &Value) -> Result<Value, Box<ServiceError>> {
     token::authorize(expected, params)
         .map_err(|r| ServiceError::new(token::REFUSED_CODE, r.message()))?;
     Ok(token::without_token(params))
@@ -288,7 +288,7 @@ impl<R: Runtime> Handler for OwnerService<R> {
         }
         session::verify_caller(self.app, self.owner.tester, cx)
             .map_err(|reason| ServiceError::new(token::REFUSED_CODE, reason))?;
-        let params = admitted(&self.owner.token, params)?;
+        let params = admitted(&self.owner.token, params).map_err(|e| *e)?;
         if method == "health" {
             return Ok(self.health());
         }
