@@ -7206,6 +7206,17 @@
         "Package contract retained; dependency declarations do not verify integration.",
         "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
       ]
+    },
+    {
+      "package": "rightkit-measure",
+      "capability": "measure",
+      "summary": "An application's own performance record: tiered JSONL windows of process, operation and gauge figures, and the reports over them.",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Package contract retained; dependency declarations do not verify integration.",
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
+      ]
     }
   ],
   "internalOwners": [

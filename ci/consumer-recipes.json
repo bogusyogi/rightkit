@@ -4687,6 +4687,15 @@
         "README.md": "e2db27b36f7db50d83b90aa47b00df47cfe275bb1f5b5430114fe01113109547",
         "src/main.rs": "dabc5981ee1ce2e1c67ce75106e1a3aec0054640c70cb35992d05fe2fe8feb91"
       }
+    },
+    "rightkit-measure": {
+      "pkId": "PK285",
+      "id": "ci/consumers/rightkit-measure/src/main.rs",
+      "files": {
+        "Cargo.toml": "1f5ff3b814681d909e1f824bc64a91285834124d4c01a747f894e1431afccf41",
+        "README.md": "82784ade70e74c82c13972347ed3ecc71cddef2a7ca2f7202facea86246bd7cf",
+        "src/main.rs": "e9dd40192670f842e90d4a119770dd79e979c761f4875555b702ed65d9f683fb"
+      }
     }
   }
 }
