@@ -1,12 +1,29 @@
 import type { RuntimeTab } from "../RuntimePane.js";
 
-export function renderRows<T>(rows: T[], pick: (row: T) => [string, string, string]) {
+export type RuntimeRowsLook = {
+  empty?: string;
+  emptyTag?: string;
+  emptyTitle?: string;
+  emptyBody?: string;
+  chip?: string;
+};
+
+const presentRowsLook = {
+  empty: "flex flex-col gap-2 m-auto text-center max-w-[400px] py-10",
+  emptyTag: "text-[11px] uppercase tracking-widest text-text-3 font-semibold",
+  emptyTitle: "text-[20px] font-bold text-text",
+  emptyBody: "text-[13px] text-text-2 leading-relaxed",
+  chip: "text-[11px] font-mono text-accent-2",
+};
+
+export function renderRows<T>(rows: T[], pick: (row: T) => [string, string, string], look?: RuntimeRowsLook) {
+  const l = { ...presentRowsLook, ...look };
   if (rows.length === 0)
     return (
-      <div className="flex flex-col gap-2 m-auto text-center max-w-[400px] py-10">
-        <p className="text-[11px] uppercase tracking-widest text-text-3 font-semibold">Empty</p>
-        <h2 className="text-[20px] font-bold text-text">No runtime data yet</h2>
-        <p className="text-[13px] text-text-2 leading-relaxed">
+      <div className={l.empty}>
+        <p className={l.emptyTag}>Empty</p>
+        <h2 className={l.emptyTitle}>No runtime data yet</h2>
+        <p className={l.emptyBody}>
           Artifacts, learnings, benchmark results, and task graph nodes appear after a run.
         </p>
       </div>
@@ -21,7 +38,7 @@ export function renderRows<T>(rows: T[], pick: (row: T) => [string, string, stri
       >
         <strong className="text-[13px] font-semibold text-text truncate">{title}</strong>
         <span className="text-[12px] text-text-3">{detail}</span>
-        <code className="text-[11px] font-mono text-accent-2">{chip}</code>
+        <code className={l.chip}>{chip}</code>
       </div>
     );
   });

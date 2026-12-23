@@ -11,6 +11,7 @@ import type {
   SkillTrainingEpochDraft,
   SkillTrainingRunDraft,
 } from "../../types.js";
+import type { SkillsTabLook } from "./skillsTabLook.js";
 
 export type SkillLifecycleAction = "quarantine" | "activate" | "retire";
 
@@ -44,6 +45,7 @@ export interface SkillDetailPanelProps {
 }
 
 export interface SkillInstallFormPanelProps {
+  look?: SkillsTabLook;
   draft: SkillInstallDraft;
   pendingId: string | null;
   draftProvenanceReview: SkillProvenanceReviewResponse | null;
@@ -53,15 +55,17 @@ export interface SkillInstallFormPanelProps {
 }
 
 export interface SkillProposalActionsProps {
+  look?: SkillsTabLook;
   selectedProposal: SkillProposalRecord | null;
   installedSkill: SkillItem | null;
   pendingId: string | null;
   onSelectInstalledSkill: (slug: string) => void;
   onQuarantineProposal: () => void;
-  onMarkBenchmark: (passed: boolean) => void;
+  onRunBenchmark: () => void;
 }
 
 export interface SkillGovernancePanelProps {
+  look?: SkillsTabLook;
   proposals: SkillProposalRecord[];
   versions: SkillGovernanceResponse["versions"];
   verdicts: SkillGovernanceResponse["benchmarkVerdicts"];
@@ -72,7 +76,7 @@ export interface SkillGovernancePanelProps {
   onSelectProposal: (id: string) => void;
   onSelectInstalledSkill: (slug: string) => void;
   onQuarantineProposal: () => void;
-  onMarkBenchmark: (passed: boolean) => void;
+  onRunBenchmark: () => void;
 }
 
 export interface SkillProvenanceReviewPanelProps {
@@ -80,6 +84,7 @@ export interface SkillProvenanceReviewPanelProps {
 }
 
 export interface SkillTrainingPanelProps {
+  look?: SkillsTabLook;
   runs: SkillOptimizationRun[];
   selectedRunId: string | null;
   runDraft: SkillTrainingRunDraft;
@@ -101,13 +106,3 @@ export interface SkillTrainingRunStats {
 }
 
 export type SkillTrainingGateKind = BenchmarkGateKind;
-
-export interface SkillProposalRunActionsProps
-  extends Omit<SkillProposalActionsProps, "onMarkBenchmark"> {
-  onRunBenchmark: () => void;
-}
-
-export interface SkillGovernanceRunPanelProps
-  extends Omit<SkillGovernancePanelProps, "onMarkBenchmark"> {
-  onRunBenchmark: () => void;
-}

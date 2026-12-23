@@ -6,14 +6,49 @@
 // inside the right-side pane rail, no central/AppBody/TitleBar edits.
 
 import { ActionDialog, Select } from "@rightkit/react-shell/react";
+import Icon from "@rightkit/agent-ui-core/components/Icon";
 import { type UseBrowserWorkspaceOptions } from "@rightkit/agent-ui-hooks/hooks/browser/useBrowserWorkspace";
 import { screenshotPointLocator, useBrowserPane } from "./useBrowserPane.js";
 
+export interface BrowserPaneLook {
+  root?: string;
+  header?: string;
+  navButton?: string;
+  goButton?: string;
+  emptyMark?: string;
+  emptyTitle?: string;
+  emptyHint?: string;
+  emptyTitleText?: string;
+  emptyHintText?: string;
+  consoleList?: string;
+  annotationTarget?: string;
+  annotationSubmit?: string;
+  annotationChip?: string;
+}
+
+const defaultLook = {
+  root: "flex min-h-0 flex-col overflow-hidden rounded-xl border border-token-border bg-token-bg",
+  header: "flex flex-none items-center gap-1.5 border-b border-token-border p-2",
+  navButton: "rounded-md px-2 py-1 text-token-muted hover:bg-token-hover disabled:opacity-40",
+  goButton: "rounded-md bg-token-accent px-3 py-1.5 text-sm font-semibold text-token-bg disabled:opacity-50",
+  emptyMark: "",
+  emptyTitle: "text-sm font-semibold",
+  emptyHint: "mt-1 text-xs text-token-muted",
+  emptyTitleText: "Start browsing",
+  emptyHintText: "Enter a URL to open a page.",
+  consoleList: "max-h-32 space-y-1 overflow-auto font-mono text-[11px]",
+  annotationTarget: "font-mono text-[10px] text-token-muted",
+  annotationSubmit: "rounded-md bg-token-accent px-3 py-1 text-token-bg disabled:opacity-50",
+  annotationChip: "rounded border border-token-border px-2 py-0.5",
+};
+
 export interface BrowserPaneProps extends UseBrowserWorkspaceOptions {
   className?: string;
+  look?: BrowserPaneLook;
 }
 
 export function BrowserPane(props: BrowserPaneProps) {
+  const look = { ...defaultLook, ...props.look };
   const {
     loading,
     summary,
@@ -69,14 +104,14 @@ export function BrowserPane(props: BrowserPaneProps) {
 
   return (
     <div
-      className={`flex min-h-0 flex-col overflow-hidden rounded-xl border border-token-border bg-token-bg ${props.className ?? ""}`}
+      className={`${look.root} ${props.className ?? ""}`}
       data-testid="browser-pane"
     >
-      <header className="flex flex-none items-center gap-1.5 border-b border-token-border p-2">
+      <header className={look.header}>
         <button
           type="button"
           aria-label="Back"
-          className="rounded-md px-2 py-1 text-token-muted hover:bg-token-hover disabled:opacity-40"
+          className={look.navButton}
           disabled={!selectedSession || loading}
           onClick={() => void moveHistory("back")}
         >
@@ -85,7 +120,7 @@ export function BrowserPane(props: BrowserPaneProps) {
         <button
           type="button"
           aria-label="Forward"
-          className="rounded-md px-2 py-1 text-token-muted hover:bg-token-hover disabled:opacity-40"
+          className={look.navButton}
           disabled={!selectedSession || loading}
           onClick={() => void moveHistory("forward")}
         >
@@ -94,7 +129,7 @@ export function BrowserPane(props: BrowserPaneProps) {
         <button
           type="button"
           aria-label="Reload"
-          className="rounded-md px-2 py-1 text-token-muted hover:bg-token-hover disabled:opacity-40"
+          className={look.navButton}
           disabled={!selectedSession || loading}
           onClick={() => void onReload()}
         >
@@ -114,7 +149,7 @@ export function BrowserPane(props: BrowserPaneProps) {
         </div>
         <button
           type="button"
-          className="rounded-md bg-token-accent px-3 py-1.5 text-sm font-semibold text-token-bg disabled:opacity-50"
+          className={look.goButton}
           disabled={loading || !url.trim()}
           onClick={() => void onOpen()}
         >
@@ -194,8 +229,13 @@ export function BrowserPane(props: BrowserPaneProps) {
         ) : (
           <div className="grid h-full min-h-56 place-items-center p-6 text-center">
             <div>
-              <p className="text-sm font-semibold">Start browsing</p>
-              <p className="mt-1 text-xs text-token-muted">Enter a URL to open a page.</p>
+              {look.emptyMark ? (
+                <span className={look.emptyMark}>
+                  <Icon name="browser" size={30} />
+                </span>
+              ) : null}
+              <p className={look.emptyTitle}>{look.emptyTitleText}</p>
+              <p className={look.emptyHint}>{look.emptyHintText}</p>
               {devServers.length > 0 ? (
                 <div className="mt-3 flex flex-wrap justify-center gap-2">
                   {devServers.map((server) => (
@@ -377,7 +417,7 @@ export function BrowserPane(props: BrowserPaneProps) {
                 Refresh
               </button>
             </div>
-            <ul className="max-h-32 space-y-1 overflow-auto font-mono text-[11px]">
+            <ul className={look.consoleList}>
               {consoleRows.map(({ line, key }) => (
                 <li key={key}>
                   <span className="text-token-muted">[{line.level}]</span> {line.text}
@@ -412,12 +452,12 @@ export function BrowserPane(props: BrowserPaneProps) {
               onChange={(e) => setNote(e.target.value)}
             />
             {annotationLocator ? (
-              <p className="font-mono text-[10px] text-token-muted">target {annotationLocator}</p>
+              <p className={look.annotationTarget}>target {annotationLocator}</p>
             ) : null}
             <div className="flex items-center gap-2">
               <button
                 type="button"
-                className="rounded-md bg-token-accent px-3 py-1 text-token-bg disabled:opacity-50"
+                className={look.annotationSubmit}
                 disabled={!selectedSession || !note.trim()}
                 onClick={() => void onAnnotate()}
               >
@@ -433,7 +473,7 @@ export function BrowserPane(props: BrowserPaneProps) {
                   <span className="truncate flex-1">{a.note}</span>
                   <button
                     type="button"
-                    className="rounded border border-token-border px-2 py-0.5"
+                    className={look.annotationChip}
                     onClick={() => ws.sendAnnotation(a.id)}
                   >
                     Send

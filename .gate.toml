@@ -61,8 +61,27 @@ reads = ["package.json", "packages/release/gate/go-door.mjs", "packages/build-co
 [[check]]
 id = "ci-workflow-contracts"
 kind = "node"
-cmd = "node --test scripts/ci/gate-preflight.test.mjs scripts/ci/ci-plan-command-coverage.test.mjs scripts/ci/ci-plan-selection.test.mjs scripts/ci/select.test.mjs scripts/ci/rightkit-dispatch.test.mjs scripts/ci/push-range.test.mjs scripts/ci/main-green.test.mjs scripts/ci/merge-batch.test.mjs scripts/ci/publish-admission-verdict.test.mjs scripts/ci/publish-admission-ci-evidence.test.mjs scripts/ci/publish-direct-no-receipts.test.mjs scripts/ci/publish-npm-owner-contract.test.mjs scripts/ci/publish-crate-owner-contract.test.mjs scripts/ci/workflow-job-limits.test.mjs"
+cmd = "node --test scripts/ci/gate-preflight.test.mjs"
 reads = ["scripts", ".github/workflows", "packages/release", "packages/ci", "docs", ".gate.toml", "ci", "e2e-app", "desktop-app-template"]
+
+# The tests of the CI scripts run on what they read (traced): a '!' entry leaves one file out of a folder above it,
+# so a version raise, which changes the feed, the package's version and its changelog, does not run them.
+[[check]]
+id = "ci-script-contracts"
+kind = "node"
+cmd = "node --test scripts/ci/ci-plan-selection.test.mjs scripts/ci/select.test.mjs scripts/ci/rightkit-dispatch.test.mjs scripts/ci/merge-batch.test.mjs scripts/ci/publish-npm-owner-contract.test.mjs scripts/ci/publish-crate-owner-contract.test.mjs scripts/ci/workflow-job-limits.test.mjs"
+reads = ["scripts/ci", ".github/workflows", "packages/release/workflow-yaml.mjs"]
+
+[[check]]
+id = "ci-release-route-contracts"
+kind = "node"
+cmd = "node --test scripts/ci/ci-plan-command-coverage.test.mjs scripts/ci/push-range.test.mjs scripts/ci/publish-admission-verdict.test.mjs scripts/ci/publish-admission-ci-evidence.test.mjs scripts/ci/publish-direct-no-receipts.test.mjs"
+reads = [
+  "scripts", ".github/workflows", "packages/release", "packages/ci",
+  "crates/rightkit-chat-bridge/Cargo.toml", "crates/rightkit-hooks/Cargo.toml",
+  "crates/rightkit-mesh-ffi/Cargo.toml", "crates/rightkit-web-session/Cargo.toml",
+  "!packages/release/rightkit-versions.json", "!packages/release/package.json", "!packages/release/CHANGELOG.md",
+]
 
 # The planted-key case runs the whole preflight step twice on a scratch copy, so it has its own check: a crate's version,
 # changelog or docs line never runs it, and a change to the step or the secret scan always does.
@@ -79,13 +98,13 @@ reads = [
 id = "ci-gate-start"
 kind = "node"
 cmd = "node --test scripts/ci/ci-gate-start.test.mjs"
-reads = ["scripts/ci", ".github/workflows", "packages"]
+reads = ["scripts/ci", ".github/workflows", "packages", "ci/gate.config.json", "ci/shards.json", "!packages/release/rightkit-versions.json", "!packages/release/CHANGELOG.md"]
 
 [[check]]
 id = "gate-admission-stored"
 kind = "node"
 cmd = "node --test packages/release/gate-admission-stored.test.mjs packages/release/gate-admission-fill.test.mjs packages/release/door-admission.test.mjs"
-reads = ["packages/release", "scripts/ci", ".gate.toml"]
+reads = ["packages/release", "scripts", ".gate.toml", "!packages/release/rightkit-versions.json", "!packages/release/CHANGELOG.md"]
 
 [[check]]
 id = "mesh-ffi-header"
@@ -257,7 +276,7 @@ dir = "qa/go"
 kind = "go"
 toolchain = "go1.27.5"
 build = ["go build ./..."]
-tests = ["go vet ./..."]
+tests = ["go vet ./...", "go test ./..."]
 
 [workspace.vault-extension-core]
 dir = "packages/vault-extension-core"

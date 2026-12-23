@@ -169,6 +169,7 @@ export function InputBar({ onClear }: InputBarProps) {
                   style={{ width: '64px', height: '64px', objectFit: 'cover', borderRadius: '6px', border: '1px solid var(--border)' }}
                 />
                 <button
+                  aria-label="Remove attachment"
                   onClick={() => removeAttachment(i)}
                   style={{ position: 'absolute', top: '-6px', right: '-6px', width: '18px', height: '18px', borderRadius: '50%', border: 'none', backgroundColor: '#ef4444', color: '#fff', fontSize: '11px', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', lineHeight: 1 }}
                 >
@@ -180,6 +181,7 @@ export function InputBar({ onClear }: InputBarProps) {
         )}
         <div style={{ position: 'relative' }}>
           <textarea
+            aria-label={`Message ${hostAppName()}`}
             value={input}
             onChange={handleInputChange}
             onKeyDown={onKey}
@@ -212,6 +214,7 @@ export function InputBar({ onClear }: InputBarProps) {
         <button
           type="button"
           title="Attach image"
+          aria-label="Attach image"
           onClick={() => fileInputRef.current?.click()}
           style={{ height: '38px', width: '38px', padding: 0, background: 'transparent', border: '1px solid var(--border)', borderRadius: '8px', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--muted)', flexShrink: 0 }}
         >

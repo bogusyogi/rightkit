@@ -3,7 +3,7 @@
 //! than the 16 KiB default: before this, it failed with `blueprint_oversized` however large a budget
 //! the caller named, because the answer was checked against the default inside the operation.
 //!
-//! The corpus is this repository's own `packages/agent-ui-approvals/src`, real TypeScript with
+//! The corpus is this repository's own `packages/agent-ui-settings/src`, real TypeScript with
 //! package imports, built in a child process with the store outside the copy, as Membrane does.
 
 use std::fs;
@@ -18,7 +18,7 @@ const STATE: &str = "RK_FINDINGS_STATE";
 const BUDGET: &str = "RK_FINDINGS_BUDGET";
 
 fn corpus() -> PathBuf {
-    package_sources("agent-ui-approvals")
+    package_sources("agent-ui-settings")
 }
 
 fn package_sources(package: &str) -> PathBuf {
