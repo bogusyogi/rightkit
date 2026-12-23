@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.5.18
+- macOS: `set_isolated` and `access_admits_only_self` no longer reject the encrypt-only "any application" entry of Apple's standard access, which by reading of the code refused and deleted every new isolated slot (bogusyogi/rightkit#884). Decrypt, export, any, change-access and unknown authorizations are checked as before. Untested: not compiled, and no run against a real keychain. A test on a temporary keychain file is not written, because `SecKeychainCreate` saves the new keychain into the user's search list.
+
 ## 0.5.17
 - Windows: a second Windows Hello question or prompt (`protected_key`, `os_auth`) no longer ends the process with an access violation. The multithreaded apartment now stays open once used, so the cached class factories stay valid.
 
