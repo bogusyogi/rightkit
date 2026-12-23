@@ -171,6 +171,11 @@ harness = false
 name = "close_approval"
 harness = false
 
+# A real app that restarts itself: also a real event loop.
+[[test]]
+name = "relaunch"
+harness = false
+
 # The child process of the engine tests in src/engine.rs. A test target, so that `--tests` builds it; run by itself it
 # greets, reads an empty input and ends.
 [[test]]

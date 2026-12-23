@@ -2,7 +2,6 @@
 //! [`crate::handler!`]. They are application commands, so they need no ACL capability entry.
 
 use std::collections::BTreeMap;
-use std::sync::atomic::Ordering;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -74,7 +73,8 @@ pub fn rk_shell_open_external(
     crate::opener::open_checked(state.opener.as_ref(), &url)
 }
 
-/// The frontend is listening: deliver queued deep links. Returns launch facts.
+/// The frontend is listening: deliver queued deep links. Returns launch facts. Any app webview gets
+/// the facts; only the main webview's call makes links ready.
 #[tauri::command]
 pub fn rk_shell_ready(
     webview: Webview<Wry>,
@@ -82,7 +82,7 @@ pub fn rk_shell_ready(
     state: State<'_, ShellState>,
 ) -> Result<Value, ShellError> {
     guard_command(&webview, "rk_shell_ready")?;
-    state.frontend_ready.store(true, Ordering::SeqCst);
+    crate::lifecycle::mark_links_ready(webview.label(), &state.main_label, &state.frontend_ready);
     crate::lifecycle::flush_links(&app);
     #[cfg(feature = "engine")]
     let engine = state.engine.as_ref().map(|e| e.lifecycle());

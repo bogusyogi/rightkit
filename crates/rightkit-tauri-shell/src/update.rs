@@ -381,9 +381,10 @@ pub fn rightkit_update_set_busy(webview: Webview<Wry>, busy: bool) -> Result<(),
     Ok(())
 }
 
-/// Request a relaunch after a completed install (#1132). Run the registered release hooks and
-/// free the single-instance claims before the new process starts. Requesting restart preserves
-/// the normal Tauri exit lifecycle when the command runs on the main thread.
+/// Request a relaunch after a completed install (#1132). A host with a quit drain is drained first,
+/// so this can answer before the restart. Then the registered release hooks run and the
+/// single-instance claims are freed before the new process starts. Requesting restart preserves
+/// the normal Tauri exit lifecycle.
 #[tauri::command]
 pub fn rightkit_update_relaunch(webview: Webview<Wry>) -> Result<(), UpdateHostError> {
     let host = update_host(&webview, "relaunch")?;
@@ -393,8 +394,7 @@ pub fn rightkit_update_relaunch(webview: Webview<Wry>) -> Result<(), UpdateHostE
             UpdateMessage::UpdateFailed,
         ));
     }
-    crate::single_instance::SingleInstance::destroy();
-    webview.app_handle().request_restart();
+    crate::lifecycle::request_restart(webview.app_handle());
     Ok(())
 }
 

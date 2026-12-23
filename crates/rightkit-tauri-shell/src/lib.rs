@@ -1175,6 +1175,9 @@ pub(crate) fn install(cfg: ShellBuilder) -> TauriPlugin<Wry> {
     // The browser process may write its port file after the webview is ready: look once more
     // when the first page has loaded.
     plugin = plugin.on_page_load(|webview, payload| {
+        if matches!(payload.event(), tauri::webview::PageLoadEvent::Started) {
+            lifecycle::renderer_gone(webview.app_handle(), webview.label());
+        }
         #[cfg(feature = "app-lock")]
         if matches!(payload.event(), tauri::webview::PageLoadEvent::Started)
             && !host::app_lock::invalidate(
