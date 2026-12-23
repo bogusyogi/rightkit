@@ -30,7 +30,7 @@ use serde::{Deserialize, Serialize};
 use walkdir::WalkDir;
 
 use crate::error::WorkspaceError;
-use crate::explorer::{entry_path, require_opened_folder};
+use crate::explorer::{entry_path, require_open_links, require_opened_folder};
 use crate::grants::PathGrants;
 use crate::store::Db;
 
@@ -219,6 +219,7 @@ pub fn run_folder_search(
 
     // A network root is judged by its text, as listing a folder is, before anything looks at it.
     require_opened_folder(db, grants, &req.root)?;
+    require_open_links(db, grants, &req.root)?;
     // Canonicalize only; this is not a grant check. Not through the grants: a host's
     // `normalize_existing_file` refuses a folder.
     let root = std::fs::canonicalize(&req.root).map_err(|e| match e.kind() {
