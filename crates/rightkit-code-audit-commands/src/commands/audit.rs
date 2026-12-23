@@ -6182,7 +6182,7 @@ mod closure_tests {
             vec!["runtime-inputs-not-consumed:provider-not-selected".to_owned()]
         );
         let (gaps, injected) =
-            apply_runtime_inputs(&args, &args.root, &mut vec![runtime_spec()], true).unwrap();
+            apply_runtime_inputs(&args, &args.root, &mut [runtime_spec()], true).unwrap();
         assert!(!injected);
         assert_eq!(
             gaps,
@@ -6195,7 +6195,7 @@ mod closure_tests {
         let mut args = minimal_audit_args();
         args.url = Some("file:///etc/hosts".into());
         let error =
-            apply_runtime_inputs(&args, &args.root, &mut vec![runtime_spec()], false).unwrap_err();
+            apply_runtime_inputs(&args, &args.root, &mut [runtime_spec()], false).unwrap_err();
         assert!(
             error.message.contains("invalid runtime inputs"),
             "{}",
@@ -6280,8 +6280,7 @@ mod closure_tests {
         let mut args = minimal_audit_args();
         args.visual_spec = Some(spec_path);
 
-        let (gaps, injected) =
-            apply_visual_inputs(&args, &mut vec![runtime_spec()], false).unwrap();
+        let (gaps, injected) = apply_visual_inputs(&args, &mut [runtime_spec()], false).unwrap();
         assert_eq!(
             gaps,
             vec!["visual-inputs-not-consumed:provider-not-selected".to_owned()]
@@ -6289,7 +6288,7 @@ mod closure_tests {
         assert!(!injected);
 
         let (gaps, injected) =
-            apply_visual_inputs(&args, &mut vec![visual_spec_provider()], true).unwrap();
+            apply_visual_inputs(&args, &mut [visual_spec_provider()], true).unwrap();
         assert_eq!(
             gaps,
             vec!["visual-inputs-not-consumed:provider-plan-supplied".to_owned()]
@@ -6315,8 +6314,7 @@ mod closure_tests {
         args.visual_spec = Some(spec_path.clone());
 
         std::fs::write(&spec_path, b"[1,2]").unwrap();
-        let error =
-            apply_visual_inputs(&args, &mut vec![visual_spec_provider()], false).unwrap_err();
+        let error = apply_visual_inputs(&args, &mut [visual_spec_provider()], false).unwrap_err();
         assert!(
             error.message.contains("invalid --visual-spec"),
             "{}",
@@ -6329,8 +6327,7 @@ mod closure_tests {
             br#"{"captures":[{"id":"a","path":"../escape.png"}]}"#,
         )
         .unwrap();
-        let error =
-            apply_visual_inputs(&args, &mut vec![visual_spec_provider()], false).unwrap_err();
+        let error = apply_visual_inputs(&args, &mut [visual_spec_provider()], false).unwrap_err();
         assert!(error.message.contains("relative path"), "{}", error.message);
     }
 
@@ -6339,8 +6336,7 @@ mod closure_tests {
         let (_, baselines) = visual_fixture("not-a-dir");
         let mut args = minimal_audit_args();
         args.visual_baselines = Some(baselines.join("home.png"));
-        let error =
-            apply_visual_inputs(&args, &mut vec![visual_spec_provider()], false).unwrap_err();
+        let error = apply_visual_inputs(&args, &mut [visual_spec_provider()], false).unwrap_err();
         assert!(
             error.message.contains("invalid --visual-baselines"),
             "{}",
@@ -6348,8 +6344,7 @@ mod closure_tests {
         );
 
         args.visual_baselines = Some(baselines.join("missing"));
-        let error =
-            apply_visual_inputs(&args, &mut vec![visual_spec_provider()], false).unwrap_err();
+        let error = apply_visual_inputs(&args, &mut [visual_spec_provider()], false).unwrap_err();
         assert!(
             error.message.contains("invalid --visual-baselines"),
             "{}",
@@ -6470,7 +6465,6 @@ mod closure_tests {
 #[cfg(test)]
 mod sealed_plan_tests {
     use super::*;
-    use rightkit_code_audit_engine::InventorySource as _;
 
     const KEY: &[u8] = b"sealed-plan-test-key";
 
@@ -6613,7 +6607,7 @@ mod sealed_plan_tests {
         let frozen = rightkit_code_audit_engine::AuditPlan::compile_with_root(
             Some(&root),
             &inventory,
-            &[provider.clone()],
+            std::slice::from_ref(&provider),
         )
         .unwrap()
         .freeze(Some(KEY))
@@ -7183,7 +7177,7 @@ mod effect_artifact_retention_tests {
         let out = base.join("run");
         let outside = base.join("outside");
         std::fs::create_dir_all(&repository).unwrap();
-        std::fs::create_dir_all(&out.join("artifacts")).unwrap();
+        std::fs::create_dir_all(out.join("artifacts")).unwrap();
         std::fs::create_dir_all(&outside).unwrap();
         symlink(&outside, out.join("artifacts/fixture")).unwrap();
         let scratch = scratch(&repository);

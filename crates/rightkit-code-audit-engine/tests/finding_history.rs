@@ -288,7 +288,7 @@ fn scratch(tag: &str) -> PathBuf {
     root.canonicalize().unwrap()
 }
 
-fn put_report(root: &PathBuf, body: &str) -> String {
+fn put_report(root: &std::path::Path, body: &str) -> String {
     use sha2::{Digest, Sha256};
     let name = format!("{}.json", hex::encode(Sha256::digest(body.as_bytes())));
     std::fs::write(root.join(".audit/state/reports").join(&name), body).unwrap();

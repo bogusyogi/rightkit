@@ -106,34 +106,35 @@ mod tests {
     }
 
     #[test]
-    fn resolves_from_bundle_runtime_dir() {
+    fn a_tool_is_picked_from_the_bundle_runtime_folder() {
         let d = tempfile::tempdir().unwrap();
-        let sfx = std::env::consts::EXE_SUFFIX;
-        touch(&d.path().join(format!("runtime/ffmpeg{sfx}")));
-        touch(&d.path().join(format!("runtime/ffprobe{sfx}")));
-        let t = MediaTools::resolve_with(Some(d.path()), None, None).unwrap();
-        assert!(t.ffmpeg.starts_with(d.path().join("runtime")));
-        assert!(t.ffprobe.starts_with(d.path().join("runtime")));
+        let bundled = d
+            .path()
+            .join(format!("runtime/ffmpeg{}", std::env::consts::EXE_SUFFIX));
+        touch(&bundled);
+        assert_eq!(pick("ffmpeg", Some(d.path())).unwrap(), bundled);
+    }
+
+    #[test]
+    fn a_bundled_file_that_is_not_the_approved_build_is_refused() {
+        let d = tempfile::tempdir().unwrap();
+        for name in ["ffmpeg", "ffprobe"] {
+            touch(
+                &d.path()
+                    .join(format!("runtime/{name}{}", std::env::consts::EXE_SUFFIX)),
+            );
+        }
+        let e = MediaTools::resolve(Some(d.path())).unwrap_err();
+        assert_eq!(e.code(), "media_tool_missing");
+        assert!(e.to_string().contains("is not an approved build"), "{e}");
     }
 
     #[test]
     fn missing_tool_is_typed() {
         let d = tempfile::tempdir().unwrap();
-        let e = MediaTools::resolve_with(Some(d.path()), None, None).unwrap_err();
-        assert_eq!(e.code(), "media_tool_missing");
-        let e = MediaTools::resolve_with(None, None, None).unwrap_err();
-        assert_eq!(e.code(), "media_tool_missing");
-    }
-
-    #[test]
-    fn override_must_exist_and_wins_over_bundle() {
-        let d = tempfile::tempdir().unwrap();
-        let fake = d.path().join("x");
-        touch(&fake);
-        let t = MediaTools::resolve_with(None, Some(fake.clone()), Some(fake.clone())).unwrap();
-        assert_eq!(t.ffmpeg, fake);
-        let e =
-            MediaTools::resolve_with(None, Some(d.path().join("nope")), Some(fake)).unwrap_err();
-        assert_eq!(e.code(), "media_tool_missing");
+        for bundle in [Some(d.path()), None] {
+            let e = MediaTools::resolve(bundle).unwrap_err();
+            assert_eq!(e.code(), "media_tool_missing");
+        }
     }
 }

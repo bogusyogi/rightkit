@@ -35,16 +35,22 @@ struct Fixture {
     io: Mutex<()>,
     minter: PairedDevice,
     other: PairedDevice,
+    removed: DeviceIdentity,
 }
 
 fn fixture() -> Fixture {
     let dir = temp_dir();
+    let removed = identity(4);
     let minter = record(&identity(2), json!({ "admit": true }));
     let other = record(&identity(3), json!({ "admit": true }));
+    let gone = record(
+        &removed,
+        json!({ "state": { "state": "revoked", "at_ms": 2, "by": "local" } }),
+    );
     let link = link(
         &dir,
         identity(1),
-        &[minter.clone(), other.clone()],
+        &[minter.clone(), other.clone(), gone],
         Arc::new(NoReplay),
     );
     Fixture {
@@ -53,6 +59,7 @@ fn fixture() -> Fixture {
         io: Mutex::new(()),
         minter: parsed(&minter),
         other: parsed(&other),
+        removed,
     }
 }
 

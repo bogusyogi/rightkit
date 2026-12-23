@@ -959,6 +959,7 @@ fn full_run_carries_every_pack_candidate_into_the_adjudication_packet() {
 fn pack_providers_without_a_frozen_selector_or_root_are_unavailable_not_clean() {
     crate::isolated_path::set();
     use rightkit_code_audit_engine::native_providers::security::adapter::SecurityProviderExecutor;
+    use rightkit_code_audit_engine::ProviderExecutor;
     let root = fixture("unavailable");
     write(&root, "src/a.js", "const a = 1;\n");
     let (plan, inventory) = plan_for(&root, &["security.credentials"]);

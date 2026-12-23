@@ -49,6 +49,9 @@ rightkit-http = { version = "0.4.0", path = "../rightkit-http", default-features
 rightkit-browser = { version = "0.3.9", path = "../rightkit-browser", optional = true }
 tokio = { version = "1", default-features = false, features = ["rt", "time"], optional = true }
 
+[dev-dependencies]
+tempfile = "3"
+
 [package.metadata.rightkit]
 continuous = false
 continuous_reason = "pure script parsing, beat snapping and sheet layout over caller-provided data, and (feature encode) a bounded per-call render that pipes frames to one ffmpeg child through rightkit-ffmpeg run_with_stdin, which owns the only writer thread and joins it before returning; no thread-spawn, task-spawn, sleep, timer, listener or watcher in non-test src (checked by runtime-budgets.mjs)"

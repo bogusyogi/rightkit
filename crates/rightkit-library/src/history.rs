@@ -2043,7 +2043,8 @@ mod tests {
             .unwrap();
         drop(store);
         let detail = get_transcript(&settings, "big1").unwrap();
-        let encoded = serde_json::to_vec(&detail).unwrap();
+        // The whole detail, not only its text, stays small: every field is in the debug text.
+        let encoded = format!("{detail:?}");
         assert!(
             encoded.len() < 1024 * 1024,
             "slim detail was {}",
