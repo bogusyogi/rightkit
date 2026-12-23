@@ -15,7 +15,8 @@ pub fn resolve_path(value: &str) -> Result<PathBuf, String> {
             .join(path))
     }
 }
-fn canonical_nearest_existing(path: &Path) -> Result<PathBuf, String> {
+/// `path`, canonical up to its nearest existing ancestor, with the missing components appended.
+pub fn canonical_nearest_existing(path: &Path) -> Result<PathBuf, String> {
     let absolute = if path.is_absolute() {
         path.to_path_buf()
     } else {
