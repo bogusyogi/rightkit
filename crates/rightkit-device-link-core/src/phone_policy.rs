@@ -1212,7 +1212,7 @@ mod skill_install_tests {
         };
 
         let declined = std::thread::scope(|scope| {
-            let waiting = scope.spawn(&call);
+            let waiting = scope.spawn(call);
             answered(&asks, false);
             waiting.join().expect("thread")
         });
@@ -1220,7 +1220,7 @@ mod skill_install_tests {
         assert!(lock(&installed.0).is_empty());
 
         let allowed = std::thread::scope(|scope| {
-            let waiting = scope.spawn(&call);
+            let waiting = scope.spawn(call);
             answered(&asks, true);
             waiting.join().expect("thread")
         });
