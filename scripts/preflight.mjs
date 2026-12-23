@@ -108,7 +108,7 @@ function workspaceCrates(root) {
 }
 
 /** packages/<dir>/package.json manifests by package name. */
-function workspacePackages(root) {
+export function workspacePackages(root) {
   const packages = new Map();
   for (const dir of listDirs(root, "packages")) {
     const manifest = readJson(root, `packages/${dir}/package.json`);
@@ -229,7 +229,7 @@ export function closurePinsOutsideRanges(manifest, entry, packages, pending = ne
     let range = String(spec);
     const workspace = /^workspace:(.*)$/.exec(range);
     // waiting: the range starts at the sibling's own version in this tree, and that version is not published yet, so no
-    // published version is inside it. The pin cannot be fixed until the sibling goes out; it is no fault of this commit's build.
+    // published version is inside it. It stops no build; the pin may name the tree's version already (scripts/ci/recipe-pins.mjs).
     const waiting = Boolean(workspace) && ["^", "~", "*", ""].includes(workspace[1]) && pending.has(dep);
     if (workspace) {
       const local = packages.get(dep)?.manifest?.version;
@@ -274,7 +274,7 @@ export function closurePinProblems(unit, pkg, entry, packages, pending = new Set
   return closurePinsOutsideRanges(pkg.manifest, entry, packages, pending).map(({ dep, pin, range, waiting }) => ({
     problem: `${unit}: reviewed closure pins ${dep} ${pin}, outside the ${range} that ${pkg.file} declares`,
     fix: waiting
-      ? `publish ${dep} ${packages.get(dep).manifest.version} first, then pin it in ci/consumer-recipes.json npm["${unit}"].closure.install and ci/consumers/npm/*/package.json`
+      ? `pin ${dep} ${packages.get(dep).manifest.version}, the version in this tree (node scripts/ci/recipe-pins.mjs raises every such pin; ${dep} must still be on npm before ${unit} is published)`
       : `pin ${dep} in ci/consumer-recipes.json npm["${unit}"].closure.install and ci/consumers/npm/*/package.json to a published version inside ${range}`,
     waiting,
   }));
