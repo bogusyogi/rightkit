@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.2
+
+- Requires rightkit-qa 0.11.0, which drops modules this crate never used; no source change.
+
 ## 0.2.1
 
 - Manifest only: dependency requirements and workspace metadata changed since 0.2.0 was published; no source change.
