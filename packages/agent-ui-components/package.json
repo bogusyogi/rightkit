@@ -108,6 +108,10 @@
       "types": "./dist/hooks/useBackgroundTasks.d.ts",
       "import": "./dist/hooks/useBackgroundTasks.js"
     },
+    "./hooks/useBlindCompare": {
+      "types": "./dist/hooks/useBlindCompare.d.ts",
+      "import": "./dist/hooks/useBlindCompare.js"
+    },
     "./hooks/useConnectionSwitcher": {
       "types": "./dist/hooks/useConnectionSwitcher.d.ts",
       "import": "./dist/hooks/useConnectionSwitcher.js"

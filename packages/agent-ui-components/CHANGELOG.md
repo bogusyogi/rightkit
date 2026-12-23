@@ -6,6 +6,7 @@
 - New: `components/review/useReviewDiff` (hunks, comment placement, search filter, comment editor state).
 - New: `hooks/useProjectPicker` and `hooks/useConnectionSwitcher` (state and actions; the folder dialog and wording are passed in).
 - New: `hooks/useRecoveryScreen` (retry, local restart and remote-form behaviour; the restart command is passed in).
+- New: `hooks/useBlindCompare` (blind model comparison state; the run and judge calls are passed in).
 - New: `hooks/useTemplatePicker` (prompt-template picker state, filtering, grouping, dismissal and group editing).
 - New entry points: `components/app/composerBarHelpers`, `components/app/composerIsland/format`, `hooks/app/useAppAdminActions`, `hooks/app/useAppEffects`, `hooks/useComposerCompletions`.
 - `useAppEffects` loads tasks when the engine becomes healthy, owns Escape through `useEscapeOwner` at the lowest priority, takes an optional `permissions` store, and no longer requires `loadPluginMarketplace` or `clearQueuedMessages`.
