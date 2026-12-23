@@ -1,6 +1,7 @@
 import type { ResourceLimitsDraft, ResourceLimitsChange, ExecutionBackendConfig } from "./types.js";
 import { ResourceLimitInput } from "./TextSettingInput.js";
 import Icon from "@rightkit/agent-ui-core/components/Icon";
+import { resourceLimitsDraft, resourceDraftValid, parseResourceLimitsDraft } from "./drafts.js";
 
 interface ExecutionBackendLimitsFormProps {
   backend: ExecutionBackendConfig;
@@ -82,39 +83,6 @@ function CapabilitiesList({ backend }: { backend: ExecutionBackendConfig }) {
 
 function capabilityLabel(value: string) {
   return value.replace(/([A-Z])/g, " $1").replace(/^./, (match) => match.toUpperCase());
-}
-
-function resourceLimitsDraft(backend: ExecutionBackendConfig): ResourceLimitsDraft {
-  return {
-    cpu: formatLimitInput(backend.resourceLimits.cpu),
-    memoryMb: formatLimitInput(backend.resourceLimits.memoryMb),
-    diskMb: formatLimitInput(backend.resourceLimits.diskMb),
-  };
-}
-
-function formatLimitInput(value?: number | null) {
-  return value ? String(value) : "";
-}
-
-function resourceDraftValid(draft: ResourceLimitsDraft) {
-  return [draft.cpu, draft.memoryMb, draft.diskMb].every((value) => {
-    if (!value.trim()) return true;
-    const parsed = Number(value);
-    return Number.isInteger(parsed) && parsed > 0;
-  });
-}
-
-function parseResourceLimitsDraft(draft: ResourceLimitsDraft) {
-  return {
-    cpu: parseOptionalPositiveInt(draft.cpu),
-    memoryMb: parseOptionalPositiveInt(draft.memoryMb),
-    diskMb: parseOptionalPositiveInt(draft.diskMb),
-  };
-}
-
-function parseOptionalPositiveInt(value: string) {
-  const trimmed = value.trim();
-  return trimmed ? Number(trimmed) : null;
 }
 
 function formatResourceLimits(backend: ExecutionBackendConfig) {

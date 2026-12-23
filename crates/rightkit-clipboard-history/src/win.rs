@@ -310,13 +310,13 @@ pub fn set_dword(open: &Open, format: u32, value: u32) -> bool {
 /// A file list as the bytes of `CF_HDROP`: a `DROPFILES` header (the offset of the list, a
 /// point, two flags, the last for wide characters) and the paths, each ended by a NUL, the list
 /// by another.
-pub fn hdrop_bytes(paths: &[String]) -> Vec<u8> {
+pub fn hdrop_bytes<P: AsRef<std::ffi::OsStr>>(paths: &[P]) -> Vec<u8> {
     const HEADER: usize = 20;
     let mut bytes = vec![0u8; HEADER];
     bytes[0..4].copy_from_slice(&(HEADER as u32).to_le_bytes());
     bytes[16..20].copy_from_slice(&1u32.to_le_bytes());
     for path in paths {
-        for unit in std::ffi::OsStr::new(path).encode_wide() {
+        for unit in path.as_ref().encode_wide() {
             bytes.extend_from_slice(&unit.to_le_bytes());
         }
         bytes.extend_from_slice(&[0, 0]);
@@ -326,7 +326,7 @@ pub fn hdrop_bytes(paths: &[String]) -> Vec<u8> {
 }
 
 /// A file list as `CF_HDROP`.
-pub fn set_paths(open: &Open, paths: &[String]) -> bool {
+pub fn set_paths<P: AsRef<std::ffi::OsStr>>(open: &Open, paths: &[P]) -> bool {
     set_bytes(open, CF_HDROP, &hdrop_bytes(paths))
 }
 

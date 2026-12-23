@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.7
+
+- Additive: `inbox::synced_version` and `inbox::merge_synced_items`, the merge of items replicated from another device.
+Written, not compiled.
+
+- `model_request::model_request_params`: the closed set of human requests a model may make, with their bounds. Additive.
+
 ## 0.2.6
 
 Written, not compiled, not installed, no journey run. Additive; no existing signature or wire shape changes.

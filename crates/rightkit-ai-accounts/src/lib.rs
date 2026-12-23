@@ -10,6 +10,9 @@
 //! - [`desktop_roots`]: every Claude Desktop data folder on this computer.
 //! - [`desktop_usage_cache`]: the usage responses Claude Desktop cached on Windows (Chromium
 //!   block-file cache), dated and decoded.
+//! - [`published_usage`]: the readings a local process publishes to a snapshot file, per provider
+//!   and account.
+//! - [`publisher_process`]: finding the running process that publishes that file.
 //! - [`usage_windows`]: provider usage responses (Claude and Codex) read into limit windows,
 //!   with ISO-8601 times and sign-in token claims; pure, labels as [`usage_windows::WindowLabel`].
 //!
@@ -17,12 +20,15 @@
 //! the account features answer "unsupported". The app installs its host with
 //! [`rightkit_app_host::install`].
 
+pub mod account_match;
 pub mod book;
 pub mod cli_accounts;
 pub mod desktop;
 pub mod desktop_roots;
 pub mod desktop_usage_cache;
 pub mod names;
+pub mod published_usage;
+pub mod publisher_process;
 pub mod switcher;
 pub mod sync;
 pub mod usage_windows;

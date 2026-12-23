@@ -9,9 +9,9 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
 /// Longest a healthy loop sleeps with nothing to do (the backstop behind every event wake).
-pub(crate) const BACKSTOP: Duration = Duration::from_secs(30);
+pub const BACKSTOP: Duration = Duration::from_secs(30);
 /// Cadence of a loop whose file watch could not start: it falls back to bounded polling.
-pub(crate) const DEGRADED_POLL: Duration = Duration::from_secs(1);
+pub const DEGRADED_POLL: Duration = Duration::from_secs(1);
 
 #[derive(Default)]
 struct WakeState {
@@ -22,10 +22,10 @@ struct WakeState {
 /// A level-triggered wake: `notify` makes the next `wait` return at once, `close` makes every
 /// `wait` return at once from then on.
 #[derive(Clone, Default)]
-pub(crate) struct Wake(Arc<(Mutex<WakeState>, Condvar)>);
+pub struct Wake(Arc<(Mutex<WakeState>, Condvar)>);
 
 impl Wake {
-    pub(crate) fn new() -> Self {
+    pub fn new() -> Self {
         Self::default()
     }
 
@@ -36,28 +36,28 @@ impl Wake {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
-    pub(crate) fn notify(&self) {
+    pub fn notify(&self) {
         self.lock().pending = true;
         self.0 .1.notify_all();
     }
 
-    pub(crate) fn close(&self) {
+    pub fn close(&self) {
         self.lock().closed = true;
         self.0 .1.notify_all();
     }
 
     /// False once every holder but the caller's list entry has dropped it.
-    pub(crate) fn is_shared(&self) -> bool {
+    pub fn is_shared(&self) -> bool {
         Arc::strong_count(&self.0) > 1
     }
 
-    pub(crate) fn is_closed(&self) -> bool {
+    pub fn is_closed(&self) -> bool {
         self.lock().closed
     }
 
     /// Blocks until notified, closed, or `timeout`; returns false only on timeout. A notify that
     /// arrived before the call is not lost.
-    pub(crate) fn wait(&self, timeout: Duration) -> bool {
+    pub fn wait(&self, timeout: Duration) -> bool {
         let guard = self.lock();
         let (mut state, result) = self
             .0
@@ -72,12 +72,12 @@ impl Wake {
 
 /// A started directory watch. `is_live` turns false once its backend ends or its forwarder exits;
 /// the owning loop then polls at the degraded cadence and starts a new watch on its next pass.
-pub(crate) struct DirWatch {
+pub struct DirWatch {
     live: Arc<AtomicBool>,
 }
 
 impl DirWatch {
-    pub(crate) fn is_live(&self) -> bool {
+    pub fn is_live(&self) -> bool {
         self.live.load(Ordering::Acquire)
     }
 }
@@ -85,14 +85,14 @@ impl DirWatch {
 /// Watches `dir` and signals `wake` for every event on a file whose name `keep` accepts. The
 /// forwarder thread exits within one backstop after `wake` is closed. Returns None when the
 /// watch could not start (missing directory, backend failure); callers then poll.
-pub(crate) fn watch_dir_into(
+pub fn watch_dir_into(
     dir: &Path,
     keep: impl Fn(&str) -> bool + Send + Sync + 'static,
     wake: &Wake,
 ) -> Option<DirWatch> {
     use rightkit_file_watch::{TypedOptions, TypedWatcher};
     let options = TypedOptions::new()
-        .queue_capacity(NonZeroUsize::new(64).expect("non-zero"))
+        .queue_capacity(NonZeroUsize::new(64).unwrap_or(NonZeroUsize::MIN))
         .exclude_with(move |path: &Path| {
             !path
                 .file_name()

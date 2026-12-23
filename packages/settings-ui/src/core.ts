@@ -116,6 +116,7 @@ export { createProviderKeysPort, createVocabularyPort } from "./command-ports.js
 export type { ProviderKeysCommands, VocabularyCommandNames } from "./command-ports.js";
 export { useTypedSettings } from "./typed-settings.js";
 export type { TypedSettings } from "./typed-settings.js";
+export { errText } from "./errors.js";
 export { useProviderKeyPresence } from "./provider-key-presence.js";
 export { createPairValidator } from "./pair-validator.js";
 export type { PairValidatorOptions } from "./pair-validator.js";

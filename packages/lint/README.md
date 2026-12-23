@@ -32,7 +32,7 @@ Every Cargo workspace an app builds carries every entry. An app may be stricter,
 | `@rightkit/lint/waivers` | `lib/waivers.mjs`: `waiverKindOf(file)`, `waiversIn(text, kind)` |
 | `@rightkit/lint/comments` | `lib/comments.mjs`: `commentsOf`, `analyse`, `stripText`, `codeOnly`, `check`, `list`, `strip`, `verify`, `count`, `runComments` |
 | `@rightkit/lint/docs` | `lib/docs.mjs`: `proseFiles`, `deadRefs`, `duplicateBullets`, `check`, `report`, `runDocs` |
-| `rightkit-lint` (bin) | `check [--root <dir>] [--tier compile\|release] [--json]`, `apply [--root <dir>]`, `rules`, `comments <check\|list\|strip\|verify\|count>`, `docs <check\|report>`, `admission [--root <dir>] [--json]` |
+| `rightkit-lint` (bin) | `check [--root <dir>] [--tier compile\|release] [--json]`, `apply [--root <dir>]`, `rules`, `comments <check\|list\|strip\|verify\|count>`, `docs <check\|report>`, `admission [--root <dir>] [--json]`, `duplicates [--root <dir>] [--workspace <dir>] [--crate-prefix <p>] [--transitive]` |
 
 `admission` checks every crate (`crates/*`) and npm package (`packages/*`) against its `rightkit-ownership.json`, the one admission source (Adrian, 7 December 2026): the file must exist, name the manifest's package and list at least one capability with a summary. Manifest `rightkit` metadata is optional; where present it may not carry an admission or ownership key, and it never admits a unit on its own. Files only; it exits 1 on any finding. `packages/release` declares itself in `ownership-declaration.json`, because its `rightkit-ownership.json` is the generated catalog.
 
@@ -79,7 +79,7 @@ pnpm exec rightkit-lint comments verify [<path>...]
 pnpm exec rightkit-lint comments count
 ```
 
-Code carries no comments. The ratchet counts comment lines in tracked Rust, Swift, Kotlin, JS and TS, C and Objective-C, shell, PowerShell and Python files, and fails when a file has more than `ci/comment-baseline.json` allows.
+Code carries no comments. The ratchet counts comment lines in tracked Rust, Swift, Kotlin, JS and TS, C and Objective-C, shell, PowerShell and Python files, and fails when a file has more than `ci/comment-baseline.json` allows. Go, TOML, YAML and CSS are counted when the baseline lists their extensions, for example `"extensions": ["go", "toml", "yml", "yaml", "css"]`. After `strip` on Rust files, `python node_modules/@rightkit/lint/tools/lintscan.py <commit before the strip> <files>` lists the clippy findings the removal can newly trigger.
 
 | Command | Does |
 |---|---|

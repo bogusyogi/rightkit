@@ -224,8 +224,9 @@ fn schema_present(conn: &Connection) -> bool {
 }
 
 /// Remove deleted pages as well as rows: erased history must not linger in the file or its WAL.
-fn scrub(conn: &Connection) {
-    let _ = conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);");
+fn scrub(conn: &Connection) -> Result<(), String> {
+    conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);")
+        .map_err(|_| "ledger_transcript_wal_scrub_failed".to_owned())
 }
 
 /// Manual transaction guard so helpers can take a plain `&Connection` and a batch can span
@@ -248,7 +249,9 @@ impl<'a> Tx<'a> {
 impl Drop for Tx<'_> {
     fn drop(&mut self) {
         if !self.done {
-            let _ = self.conn.execute_batch("ROLLBACK");
+            if let Err(error) = self.conn.execute_batch("ROLLBACK") {
+                stderr_line!("ledger transcript rollback failed: {error}");
+            }
         }
     }
 }
@@ -294,7 +297,7 @@ fn load_denials(catalog: &ContextCatalog) -> Result<Denials, String> {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum FileKind {
     Ingest,
-    Unsupported,
+    Zstd,
 }
 
 struct Listed {
@@ -310,9 +313,8 @@ fn classify(provider: &str, name: &str) -> Option<FileKind> {
         "codex" if name.starts_with("rollout-") && name.ends_with(".jsonl") => {
             Some(FileKind::Ingest)
         }
-        // Archived rollouts are zstd; there is no decoder in this build. Recorded, not guessed.
         "codex" if name.starts_with("rollout-") && name.ends_with(".jsonl.zst") => {
-            Some(FileKind::Unsupported)
+            Some(FileKind::Zstd)
         }
         "claude" if name.ends_with(".jsonl") => Some(FileKind::Ingest),
         "chatgpt" if name.starts_with("conversations") && name.ends_with(".json") => {
@@ -591,6 +593,18 @@ fn upsert_message(
         .map_err(|e| e.to_string())?;
     let outcome = match existing.as_deref() {
         Some("current") => {
+            if searchable(m) {
+                let chunked: bool = conn
+                    .query_row(
+                        "SELECT EXISTS(SELECT 1 FROM ledger_tx_chunks WHERE msg_key=?1 AND revision=?2)",
+                        params![key, revision],
+                        |r| r.get(0),
+                    )
+                    .map_err(|e| e.to_string())?;
+                if !chunked {
+                    add_chunks(conn, &key, &revision, m)?;
+                }
+            }
             if at.newer {
                 conn.execute(
                     "UPDATE ledger_tx_messages SET on_current_path=?3 WHERE msg_key=?1 AND revision=?2",
@@ -757,6 +771,22 @@ fn save_file(
     Ok(())
 }
 
+/// A whole archived rollout, decompressed and bounded like one pass over a live one.
+fn read_zstd(file: &mut File) -> Result<Vec<u8>, String> {
+    let mut decoder = ruzstd::decoding::StreamingDecoder::new(BufReader::new(file))
+        .map_err(|_| "ledger_transcript_file_unreadable")?;
+    let mut out = Vec::new();
+    decoder
+        .by_ref()
+        .take(MAX_TAIL_BYTES + 1)
+        .read_to_end(&mut out)
+        .map_err(|_| "ledger_transcript_file_unreadable")?;
+    if out.len() as u64 > MAX_TAIL_BYTES {
+        return Err("ledger_transcript_archive_too_large".into());
+    }
+    Ok(out)
+}
+
 fn hash_prefix(file: &mut File, hasher: &mut Sha256Hasher, mut remaining: u64) -> bool {
     let mut buffer = vec![0u8; 1 << 20];
     while remaining > 0 {
@@ -803,10 +833,12 @@ fn ingest_codex(
             return Ok(false);
         }
     }
+    let zstd = file.kind == FileKind::Zstd;
     let mut handle = File::open(&file.abs).map_err(|_| "ledger_transcript_file_unreadable")?;
     let mut hasher = Sha256Hasher::new();
     let (mut start, mut lines, mut conv_id) = (0u64, 0i64, None::<String>);
-    if let Some(p) = prior {
+    // Offsets into an archive are decompressed offsets, so it is always reparsed whole.
+    if let Some(p) = prior.filter(|_| !zstd) {
         if p.parser == parse::PARSER_VERSION && p.consumed > 0 && p.consumed as u64 <= file.size {
             let mut candidate = Sha256Hasher::new();
             if hash_prefix(&mut handle, &mut candidate, p.consumed as u64)
@@ -825,14 +857,18 @@ fn ingest_codex(
             }
         }
     }
-    let want = file.size.saturating_sub(start).min(MAX_TAIL_BYTES);
-    let capped = file.size.saturating_sub(start) > MAX_TAIL_BYTES;
-    let mut tail = Vec::with_capacity(want as usize);
-    handle
-        .by_ref()
-        .take(want)
-        .read_to_end(&mut tail)
-        .map_err(|_| "ledger_transcript_file_unreadable")?;
+    let (tail, capped) = if zstd {
+        (read_zstd(&mut handle)?, false)
+    } else {
+        let want = file.size.saturating_sub(start).min(MAX_TAIL_BYTES);
+        let mut tail = Vec::with_capacity(want as usize);
+        handle
+            .by_ref()
+            .take(want)
+            .read_to_end(&mut tail)
+            .map_err(|_| "ledger_transcript_file_unreadable")?;
+        (tail, file.size.saturating_sub(start) > MAX_TAIL_BYTES)
+    };
     let used = tail.iter().rposition(|b| *b == b'\n').map_or(0, |i| i + 1);
     if used == 0 && capped {
         // One line longer than a whole pass: refuse the file rather than loop on it.
@@ -1272,27 +1308,6 @@ fn sync_source(
     for file in &files {
         budget.check()?;
         report.files_scanned += 1;
-        if file.kind == FileKind::Unsupported {
-            report.files_unsupported += 1;
-            save_file(
-                conn,
-                &source.id,
-                &file.rel,
-                &FileRow {
-                    size: file.size as i64,
-                    mtime_ms: file.mtime_ms,
-                    consumed: 0,
-                    lines: 0,
-                    prefix: String::new(),
-                    parser: parse::PARSER_VERSION.into(),
-                    conv_id: None,
-                    state: "unsupported".into(),
-                },
-                "compressed_unsupported",
-                now,
-            )?;
-            continue;
-        }
         let before = prior.get(&file.rel);
         let result = match source.provider.as_str() {
             "codex" | "claude" => {
@@ -1367,7 +1382,8 @@ fn sync_source(
 // ---- erasure ----
 
 fn remove_source_rows(conn: &Connection, source_id: &str) -> Result<(), String> {
-    let _ = conn.execute_batch("PRAGMA secure_delete=ON;");
+    conn.execute_batch("PRAGMA secure_delete=ON;")
+        .map_err(|e| e.to_string())?;
     let tx = Tx::begin(conn)?;
     for sql in [
         "DELETE FROM ledger_tx_seen WHERE source_id=?1",
@@ -1391,7 +1407,7 @@ fn remove_source_rows(conn: &Connection, source_id: &str) -> Result<(), String> 
         result.map_err(|e| e.to_string())?;
     }
     tx.commit()?;
-    scrub(conn);
+    scrub(conn)?;
     Ok(())
 }
 
@@ -1434,7 +1450,8 @@ pub fn erase_conversation(
     if !schema_present(&conn) {
         return Ok(0);
     }
-    let _ = conn.execute_batch("PRAGMA secure_delete=ON;");
+    conn.execute_batch("PRAGMA secure_delete=ON;")
+        .map_err(|e| e.to_string())?;
     let tx = Tx::begin(&conn)?;
     let mut removed = 0usize;
     for sql in [
@@ -1448,7 +1465,7 @@ pub fn erase_conversation(
         removed += conn.execute(sql, [conv_key]).map_err(|e| e.to_string())?;
     }
     tx.commit()?;
-    scrub(&conn);
+    scrub(&conn)?;
     Ok(removed)
 }
 
@@ -1908,6 +1925,13 @@ pub fn verify_citation(manifest: &Manifest, source_id: &str, c: &Citation) -> Re
         if c.byte_end <= c.byte_start || c.byte_end - c.byte_start > 64 * 1024 * 1024 {
             return Ok(false);
         }
+        if path.extension().is_some_and(|extension| extension == "zst") {
+            let mut file = File::open(&path).map_err(|_| "ledger_transcript_source_unavailable")?;
+            let text = read_zstd(&mut file)?;
+            return Ok(text
+                .get(c.byte_start as usize..c.byte_end as usize)
+                .is_some_and(|bytes| sha256_bytes(bytes) == c.raw_sha256));
+        }
         let mut file = File::open(&path).map_err(|_| "ledger_transcript_source_unavailable")?;
         file.seek(SeekFrom::Start(c.byte_start as u64))
             .map_err(|_| "ledger_transcript_source_unavailable")?;
@@ -1974,4 +1998,61 @@ pub fn erase_source_default(source_id: &str) -> Result<(), String> {
 pub fn status_default() -> Result<serde_json::Value, String> {
     let db = LedgerDb::open_default()?;
     status(&db, &manifest_path())
+}
+
+#[cfg(test)]
+mod archive_tests {
+    use super::*;
+    use std::time::Duration;
+
+    #[test]
+    fn archived_codex_rollout_is_searchable_and_its_citation_verifies() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("sessions");
+        std::fs::create_dir_all(&root).unwrap();
+        let rollout = concat!(
+            r#"{"type":"session_meta","payload":{"id":"conv-zstd"}}"#,
+            "\n",
+            r#"{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"where is the marmalade ledger"}]}}"#,
+            "\n",
+        );
+        std::fs::write(
+            root.join("rollout-conv-zstd.jsonl.zst"),
+            ruzstd::encoding::compress_to_vec(
+                rollout.as_bytes(),
+                ruzstd::encoding::CompressionLevel::Fastest,
+            ),
+        )
+        .unwrap();
+        let manifest_path = dir.path().join(MANIFEST_FILE);
+        std::fs::write(
+            &manifest_path,
+            serde_json::to_vec(&serde_json::json!({
+                "schema": MANIFEST_SCHEMA,
+                "enabled": true,
+                "sources": [{"id":"codex-a","device":"desk","provider":"codex",
+                    "root": root, "scope":"home"}],
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        let db = LedgerDb::open_in_memory();
+        let catalog = ContextCatalog::open(dir.path().join("catalog.db")).unwrap();
+        let budget = WorkBudget::bounded(Duration::from_secs(30));
+
+        let report = maintain(&db, &catalog, &manifest_path, &budget).unwrap();
+        assert_eq!(report.files_ingested, 1);
+        assert_eq!(report.files_unsupported, 0);
+
+        let query = TxQuery {
+            scopes: vec!["home".into()],
+            text: "marmalade".into(),
+            limit: 5,
+            ..Default::default()
+        };
+        let result = search(&db, &manifest_path, &query, &budget).unwrap();
+        let citation = &result.hits[0].citations[0];
+        let manifest = load_manifest(&manifest_path).unwrap().unwrap();
+        assert!(verify_citation(&manifest, "codex-a", citation).unwrap());
+    }
 }

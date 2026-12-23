@@ -433,3 +433,73 @@ pub fn trash_item(
     same_item(&path, dev, ino)?;
     trash(&path)
 }
+
+/// The system folder chooser. `None` when the person cancels.
+pub fn choose_folder(prompt: &str) -> Result<Option<String>, String> {
+    pick_folder(prompt)
+}
+
+fn picker_output(command: std::process::Command) -> std::io::Result<std::process::Output> {
+    let done = rightkit_child_process::run_command_capture(
+        rightkit_child_process::OwnedCommand::from_command(command),
+        None,
+        &rightkit_child_process::CaptureOptions::new(),
+    )?;
+    Ok(std::process::Output {
+        status: done.status,
+        stdout: done.stdout.bytes,
+        stderr: done.stderr.bytes,
+    })
+}
+
+#[cfg(windows)]
+fn pick_folder(prompt: &str) -> Result<Option<String>, String> {
+    let prompt = prompt.replace('\'', "''");
+    let script = format!(
+        "Add-Type -AssemblyName System.Windows.Forms; \
+        $d = New-Object System.Windows.Forms.FolderBrowserDialog; \
+        $d.Description = '{prompt}'; \
+        if ($d.ShowDialog() -eq 'OK') {{ [Console]::Out.Write($d.SelectedPath) }}"
+    );
+    let mut command = rightkit_child_process::command_std("powershell.exe");
+    command.args(["-NoProfile", "-NonInteractive", "-STA", "-Command", &script]);
+    let output =
+        picker_output(command).map_err(|e| format!("Could not open the folder picker: {e}"))?;
+    if !output.status.success() {
+        return Err(format!(
+            "Could not open the folder picker: {}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        ));
+    }
+    let text = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    Ok((!text.is_empty()).then_some(text))
+}
+
+#[cfg(not(windows))]
+fn pick_folder(prompt: &str) -> Result<Option<String>, String> {
+    {
+        let prompt = prompt.replace('\\', "\\\\").replace('"', "\\\"");
+        let script = format!("POSIX path of (choose folder with prompt \"{prompt}\")");
+        let mut command = rightkit_child_process::command_std("/usr/bin/osascript");
+        command.args(["-e", &script]);
+        let output = picker_output(command).map_err(|e| e.to_string())?;
+        if output.status.success() {
+            let text = String::from_utf8_lossy(&output.stdout).trim().to_string();
+            let trimmed = text.trim_end_matches('/');
+            return Ok(Some(if trimmed.is_empty() {
+                "/".into()
+            } else {
+                trimmed.to_string()
+            }));
+        }
+        let error = String::from_utf8_lossy(&output.stderr);
+        if error.contains("-128") {
+            Ok(None)
+        } else {
+            Err(format!(
+                "Could not open the folder picker: {}",
+                error.trim()
+            ))
+        }
+    }
+}

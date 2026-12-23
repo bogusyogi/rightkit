@@ -39,9 +39,10 @@ contract = ["serve", "store"]
 supervisor = ["protocol", "doctor", "dep:zeroize"]
 # Client-side bounded doctor probes with capability caching; no store or wire dependency.
 doctor = ["dep:rightkit-child-process"]
-# `DispatcherHandler`: serve a `Dispatcher` over `rightkit-daemon` (gates `rightkit-daemon`).
+# `DispatcherHandler`: serve a `Dispatcher` over `rightkit-daemon` (gates `rightkit-daemon`), and
+# `read_worker`, the read-only worker served that way (gates `rightkit-child-process`).
 # Implies `contract`.
-service = ["contract", "dep:rightkit-daemon"]
+service = ["contract", "dep:rightkit-daemon", "dep:rightkit-child-process"]
 # Off by default. `CrashExitObserver`: record abnormal engine exits through
 # `rightkit_crash::record_helper_exit` (gates `rightkit-crash`, without its support bundle).
 # Implies `supervisor`.

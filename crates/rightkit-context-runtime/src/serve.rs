@@ -508,6 +508,16 @@ fn route_path(url: &str) -> &str {
     url.split('?').next().unwrap_or(url)
 }
 
+fn remember_failure(error: String) -> (u16, String) {
+    if error.starts_with("memory_secret_refused") {
+        return (
+            400,
+            serde_json::json!({"code": "memory_secret_refused", "error": error}).to_string(),
+        );
+    }
+    (500, serde_json::json!({ "error": error }).to_string())
+}
+
 fn json_body(body: &str) -> Result<serde_json::Value, (u16, String)> {
     if body.trim().is_empty() {
         return Err((400, "{\"error\":\"empty json body\"}".to_string()));
@@ -1563,14 +1573,16 @@ fn route_with_context_ingest_lease(
                     200,
                     serde_json::to_string(&entry).unwrap_or_else(|_| "{}".into()),
                 ),
-                Err(error) => (500, serde_json::json!({ "error": error }).to_string()),
+                Err(error) => remember_failure(error),
             };
         }
-        let entry = store.remember(content, keywords);
-        return (
-            200,
-            serde_json::to_string(&entry).unwrap_or_else(|_| "{}".into()),
-        );
+        return match store.remember_with(content, keywords, None, None, None) {
+            Ok(entry) => (
+                200,
+                serde_json::to_string(&entry).unwrap_or_else(|_| "{}".into()),
+            ),
+            Err(error) => remember_failure(error),
+        };
     }
     if method == "POST" && path == "/remember_consolidated" {
         let v = match json_body(body) {
@@ -2810,7 +2822,7 @@ fn remove_resident_json() {
         .and_then(|value| value.get("pid").and_then(Value::as_u64))
         == Some(u64::from(std::process::id()));
     if ours {
-        let _ = std::fs::remove_file(path);
+        crate::paths::remove_file_reporting(path, "resident.json");
     }
 }
 

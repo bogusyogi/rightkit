@@ -37,6 +37,7 @@ pub mod transcripts;
 #[cfg(feature = "vault")]
 pub mod vault;
 pub mod wire;
+mod zone_copy;
 
 pub use backoff::BackoffPolicy;
 pub use engine::{
@@ -54,3 +55,4 @@ pub use schedule::{
 };
 pub use storage::{FileStorage, LedgerStorage};
 pub use traits::*;
+pub use zone_copy::{copy_zone, ZoneCopy};

@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.4.0
+
+- Breaking: the re-exported inference modules come from `rightkit-dictation-inference` 0.3.0 and `WorkerEvent` gains `VadStatus`. A host that also depends on the inference crate moves to 0.3.0 with this release.
+- A headless speech service (`--speech-service`) started for an app that configured its own non-HeardRight speech role takes `HostRole::Neutral`, so that app's own engine can take over from it. HeardRight and hosts that configure no role keep `HeardRightHeadless`.
+- A `Neutral` headless service does not exit when idle: no other app can start it again. HeardRight's headless host still exits after 10 idle minutes.
+- A host that finds the model lease held before the holder has published its record waits up to 30 s for the record, then asks for the takeover, instead of failing as busy.
+- Requires `rightkit-dictation-inference` 0.3.0.
+
 ## 0.3.3
 
 - The stdio file transcription request honours `verbatim`; add `WorkerHandle::transcribe_file_own_options`.

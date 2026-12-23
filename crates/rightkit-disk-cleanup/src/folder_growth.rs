@@ -405,7 +405,7 @@ pub fn compare_folders(
 // ---- home-scan history and the "what grew" summary (moved out of Pulse's `growth.rs`) -----------
 
 /// Folders smaller than this are not kept in a saved home snapshot. A home scan has ~250k folders,
-/// which pushed the snapshot past the store's 64 MiB cap, so nothing was saved and a previous home
+/// which pushed the snapshot past the store's size cap, so nothing was saved and a previous home
 /// scan could never be shown. The scan roots always stay.
 pub const MIN_FOLDER_BYTES: u64 = 1024 * 1024;
 /// Grown folders in a [`Growth`] summary.
@@ -492,6 +492,8 @@ pub fn save_and_prune(
         let old = mine.remove(0);
         let _ = std::fs::remove_file(dir.join(format!("{}.json", old.id)));
     }
+    // `history` stops at its read budget, so the older files it left out are removed here.
+    let _ = crate::store::prune(dir, crate::store::MAX_SNAPSHOTS);
     Ok(())
 }
 
@@ -593,4 +595,44 @@ pub fn pick_changes(mut rows: Vec<Change>, up: bool, take: usize) -> Vec<Change>
         .filter_map(|(r, k)| k.then_some(r))
         .take(take)
         .collect()
+}
+
+/// History saves running off the caller's thread. A read waits for them, up to a minute.
+pub struct BackgroundSaves(std::sync::atomic::AtomicUsize);
+
+impl BackgroundSaves {
+    pub const fn new() -> Self {
+        BackgroundSaves(std::sync::atomic::AtomicUsize::new(0))
+    }
+
+    pub fn wait(&self) {
+        for _ in 0..300 {
+            if self.0.load(std::sync::atomic::Ordering::SeqCst) == 0 {
+                break;
+            }
+            rightkit_wait::named("growth wait_for_saves pause")
+                .settle(std::time::Duration::from_millis(200));
+        }
+    }
+
+    /// Runs `save` on its own thread and passes a failure to `failed`.
+    pub fn spawn(
+        &'static self,
+        save: impl FnOnce() -> Result<(), String> + Send + 'static,
+        failed: fn(&str),
+    ) {
+        self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        std::thread::spawn(move || {
+            if let Err(error) = save() {
+                failed(&error);
+            }
+            self.0.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+        });
+    }
+}
+
+impl Default for BackgroundSaves {
+    fn default() -> Self {
+        Self::new()
+    }
 }

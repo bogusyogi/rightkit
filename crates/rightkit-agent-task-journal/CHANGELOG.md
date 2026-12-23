@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.1.4
+
+- Additive, feature `drive-sync`: `Carrier` and `CarrierReport`, the journal records over a `rightkit_sync::Backend` change feed with persisted cursors. Adds optional dependencies `rightkit-sync` and `rightkit-time`. Not compiled here.
+- Additive: `parse_request_params`, `check_request`, `request_result` for the tools-off question task. Not compiled here.
+- Additive: `claude_cli::codex_candidates`, where the Codex CLI is usually installed. Not compiled here.
+- Additive: `run_relay`, forwarding a verified relay task to its target and following it to the end. Adds `rightkit-wait`. Not compiled here.
+- Additive: `WorkStore` (`WorkJournal`, `WaitRecord`), work links and durable waits in one private file, with their decisions. Not compiled here.
+- Additive: `RunCtl::tool_event` records one tool call of a run as a `task.tool` event (new entry in `TOPICS`). It moves no status. Not compiled here.
+- Additive: a persisted stop of all automation (`Journal::set_automation_stopped`, `automation_stop`, `AutomationStop`). While stopped, lanes other than `General` accept (`automation_stopped`) and claim nothing, across restarts, until resumed. Schema version unchanged.
+- Additive: `breaker::RunBreaker`, the circuit breaker over run starts; the state file keeps its `starts` / `tripped` shape.
+- Additive: `routes::over_routes`, one request over the primary and fallback model routes.
+- Additive: `owner_thread::OwnerThread`, posting, reading and linking the owner's thread, and the paged task list.
+- New dependency `rightkit-crypto`; `rightkit-fs` with `fs`.
+- Written, not compiled.
+
 ## 0.1.3
 
 - Prana JRN-2 (additive). Claims (`grant_claim`, confirm by acknowledgements or after a sync round, `permit_effect`), effects written `intended` first and settled by the contract's `Reconciler` (`begin_effect`, `finish_effect`, `hold_lost_effects` on open, `reconcile_effect`, `reconcile_held`), the owner computer and its acknowledged handoff (`effect_owner_elsewhere` for an unattended irreversible effect elsewhere), mandate reservations and tool-pick rows (`JournalHost::tool_choice`, defaulted). New feature `mesh-sync`: `JournalRecordStore` implements `rightkit_mesh::RecordStore` for trusted, non-guest peers over `SYNC_COLLECTIONS`, bodies sealed by a host `RecordSeal`. Schema version unchanged (3). Not compiled here.

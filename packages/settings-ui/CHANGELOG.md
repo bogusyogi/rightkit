@@ -1,6 +1,9 @@
 # Changelog
 
 ## 0.8.3
+- `./headless`: `useDraftCommit`, a field draft that is saved on the host's commit. Additive.
+- `errText` is exported from `./core`: the text of a rejection (`Error`, host error envelope or any value). Additive.
+- `./headless`: `useHostSnapshot`, `createGuardedSend` (protected keys go through the host's owner check) and `useOwnerKey` (an owner-gated key upload with a PIN fallback). The host supplies the client. Additive.
 
 - `useSettingsController` and `createRevisionedSettings`: the headless logic of a settings page (revisioned save queue and conflict reload, account, runtime, sync and bridge actions); command names and wording are options. Additive.
 - `startLicenseBootstrap` and `useLicenseBootstrap`: the licence start-up sequence.

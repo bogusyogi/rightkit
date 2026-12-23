@@ -2981,6 +2981,7 @@ impl MemoryStore {
         metadata: &MemoryRecordMetadata,
         lifecycle: &MemoryLifecycleInputV1,
     ) -> Result<(), String> {
+        refuse_secret_material(&entry.content, &entry.keywords)?;
         lifecycle.validate()?;
         let authority = lifecycle.authority.as_deref().unwrap_or("A2");
         let influence_class = lifecycle.influence_class.as_deref().unwrap_or("reference");
@@ -3290,6 +3291,8 @@ impl MemoryStore {
         let tx = conn
             .transaction()
             .map_err(|e| self.persist_error(format!("memory delete transaction failed: {e}")))?;
+        crate::cortex_lifecycle::migrate_agent_sources(&tx)
+            .map_err(|e| self.persist_error(format!("memory delete schema upgrade failed: {e}")))?;
         let snapshot = tx
             .query_row(
                 "SELECT scope_id, artifact_family, producer, record_type
@@ -3511,6 +3514,11 @@ impl MemoryStore {
         // entries. Neither list is ever hard-deleted here: quarantine-before-
         // destructive is a locked invariant — no automated curation permanently
         // destroys a row in the same pass that judges it.
+        if !plan.duplicate_quarantine_ids.is_empty() || !plan.quarantined_ids.is_empty() {
+            crate::cortex_lifecycle::migrate_agent_sources(&tx).map_err(|e| {
+                self.persist_error(format!("quarantine schema upgrade failed: {e}"))
+            })?;
+        }
         for (id, reason, event_kind, fail_prefix) in plan
             .duplicate_quarantine_ids
             .iter()
@@ -5304,6 +5312,7 @@ impl MemoryStore {
         tier: Option<MemoryTier>,
     ) -> Result<MemoryEntry, String> {
         let trimmed = content.trim();
+        refuse_secret_material(trimmed, &keywords)?;
         let keywords = if keywords.is_empty() {
             keywords_of(trimmed)
         } else {
@@ -8184,6 +8193,7 @@ impl MemoryStore {
             MemoryLifecycleOperation::Quarantine => {
                 let mut conn = self.db.lock();
                 let tx = conn.transaction().map_err(|e| e.to_string())?;
+                crate::cortex_lifecycle::migrate_agent_sources(&tx).map_err(|e| e.to_string())?;
                 let exists: Option<String> = tx
                     .query_row(
                         "SELECT id FROM memories WHERE id=?1",
@@ -11864,9 +11874,24 @@ fn atomic_review_write(path: &Path, bytes: &[u8]) -> Result<(), String> {
         std::fs::rename(&temp, path).map_err(|e| format!("vault export atomic replace failed: {e}"))
     })();
     if result.is_err() {
-        let _ = std::fs::remove_file(&temp);
+        crate::paths::remove_file_reporting(&temp, "vault export temp file");
     }
     result
+}
+
+pub(crate) fn refuse_secret_material(content: &str, keywords: &[String]) -> Result<(), String> {
+    let found = crate::pull::secret_check::detect(content).or_else(|| {
+        keywords.iter().find_map(|keyword| {
+            crate::pull::secret_check::detect(keyword)
+                .or_else(|| crate::pull::secret_check::detect(&keyword.to_uppercase()))
+        })
+    });
+    match found {
+        Some(class) => Err(format!(
+            "memory_secret_refused: the text carries secret material ({class}); nothing was stored"
+        )),
+        None => Ok(()),
+    }
 }
 
 /// Extract distinctive keywords from a goal: lowercased words ≥ 4 chars,

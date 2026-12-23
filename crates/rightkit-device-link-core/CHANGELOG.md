@@ -1,8 +1,26 @@
 # Changelog
 
-## 0.1.5
+## 0.1.6
+
+- `relay_admit`: `EnrolSlot`, `slot_for`, `bind_guest`, `register`, `prune_admitted` and `admit_entries`, the deciding computer's rules for guest registrations and the admit list, taken over from the app. Who may register, the lock and the storage stay with the host. Written, not compiled.
+- Additive. `phone_attachment::HeldAttachment`: the JPEG held beside a pending approval, checked against the operation's size and sha256 and read in chunks. Not compiled here.
+- Additive. `linux_install`: parses a Linux release digest manifest and writes the guest install command; the host passes the bundle file names and the heredoc marker. Not compiled here.
+- Additive. `phone_typing` (`Typing`, `Job`, `Outcome`): the queue through which a local helper claims a phone's message and types it into a chat. `Typing::new` takes the helper's name for the fallback reasons. Not compiled here.
+
+- `join_request`: the queue of requests to be let in (id rule, replace-the-older rule, cap, one-time answer, retry back-off and lock), taken over from the app. Whether the host may be joined, the lock and the wording stay with it. Written, not compiled.
+
+- `tunnel`: the status bytes, the loopback connect and the token-proven local accept of a byte tunnel over a paired stream, taken over from the app. Who may open a tunnel stays the host's check. Written, not compiled.
 
 - Additive (bogusyogi/coderight#784). `phone_policy` gains `skills.install` (`SkillInstalls`, `SkillOffer`, `SkillInstaller`): a skill a paired phone offers is held on `Asks` until the owner at the computer allows it, and only then handed to the host's own install pipeline. Declined, unanswered or malformed offers install nothing; a retry with the same `clientMsgId` installs once. Not compiled; no host calls it yet.
+
+- The pairing derivations move to `rightkit_device_link_types::pairing`; `join_verifier`, `key_fingerprint`,
+  `device_id_for_key` and `PAIRING_CODE_DIGITS` keep their paths here. No behaviour change.
+
+- `DeviceLink::complete_pairing_with_grant` refuses a join token whose relay differs from the one in the owner-signed grant, and a grant with a malformed relay fails verification (prana#457). Needs `rightkit-device-link-types` 0.1.5.
+- The final pairing message carries the Host's advertised relay (`PairEnrol::relay`, from `HostHooks::relay_url`, default none). Additive. Not compiled here.
+
+- A removal no longer lapses 30 days after the revocation: once the original window has nearly passed it is signed valid from the send time and keeps the revocation as its issue time, `make_circle_revokes_for` includes older removals (members before guests), and a receiver accepts one that expires within 30 days of its own clock.
+- A Joiner whose stream is cut after its confirmation was sent dials again through the new `PairControl::redial` (default: no new stream) and repeats the same confirmation to the Host's resume path. A repeat that arrives before the owner has decided is held until the Host's first session ends. `PairStream` is public. Additive. Not compiled here.
 
 ## 0.1.4
 

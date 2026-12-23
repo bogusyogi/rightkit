@@ -103,6 +103,8 @@ mod approved;
 mod audit;
 mod budget;
 mod group;
+#[cfg(feature = "project-budgets")]
+pub mod project_budgets;
 mod reconcile;
 mod scope;
 mod store_check;

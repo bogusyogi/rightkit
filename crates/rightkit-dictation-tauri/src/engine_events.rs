@@ -7,8 +7,8 @@
 //! the order of runtime calls, state emission and notices is here.
 
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Mutex, OnceLock};
-use std::time::Instant;
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::Duration;
 
 use rightkit_transcript_library::delivery::{DeliveryRecord, TargetSnapshot};
 
@@ -20,8 +20,10 @@ use crate::lifecycle::{
     emit_delivery_recorded, emit_observed_states, emit_pill_state, emit_sidecar_observed_states,
     emit_state, observe_state,
 };
+use crate::runtime::wait_for_state_lock_free;
 use crate::runtime_lock::{
-    runtime_lock, watchdog_progress_event, watchdog_tick, ENGINE_EVENT_WATCHDOG_TICK,
+    runtime_lock, watchdog_progress_event, watchdog_tick, TranscribeWatchdogSince,
+    ENGINE_EVENT_WATCHDOG_TICK,
 };
 use crate::shell::{PillCue, Shell, ShellEvent};
 use crate::start_sequence::{note_capture_failed, note_capture_live};
@@ -501,6 +503,35 @@ fn handle_session_reset(
     crate::wake_lab::start_configured(shell.clone());
 }
 
+const TRANSCRIBE_IDLE_WAIT: Duration = Duration::from_secs(3600);
+
+fn run_transcribe_watchdog(shell: Shell, since: Arc<Mutex<TranscribeWatchdogSince>>) {
+    let transcribing = |state: &AppState| matches!(state, AppState::Transcribing { .. });
+    loop {
+        match wait_for_state_lock_free(transcribing, TRANSCRIBE_IDLE_WAIT) {
+            Some(true) => {}
+            Some(false) => continue,
+            None => {
+                telemetry::log_message("transcribe_watchdog_unavailable", "no engine sidecar");
+                return;
+            }
+        }
+        while wait_for_state_lock_free(|state| !transcribing(state), ENGINE_EVENT_WATCHDOG_TICK)
+            == Some(false)
+        {
+            let mut since = since
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            watchdog_tick(&mut since, |observed| {
+                emit_observed_states(shell.as_ref(), observed)
+            });
+        }
+        *since
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
+    }
+}
+
 /// Start the engine event consumer once. It owns the receiver for the process; a failed thread
 /// spawn keeps the receiver so a later boot can retry.
 pub fn start_engine_event_consumer(shell: Shell) {
@@ -520,34 +551,26 @@ pub fn start_engine_event_consumer(shell: Shell) {
             // TRANSCRIBE_STUCK_AFTER, a terminal event never arrived (supersession race, dropped
             // event, or a sidecar crash mid-decode): recover the pill. Any real event resets
             // `transcribing_since`, so a normal multi-second decode is never force-reset. Only an
-            // event for the tracked transcribing session counts as progress, and the tick also runs
-            // while other traffic (levels, wake, stale sessions) keeps arriving, so that traffic
-            // cannot postpone recovery indefinitely.
-            let mut transcribing_since: Option<(String, Instant)> = None;
-            let mut last_watchdog_tick = Instant::now();
-            loop {
-                let event = match rx.recv_timeout(ENGINE_EVENT_WATCHDOG_TICK) {
-                    Ok(event) => {
-                        if watchdog_progress_event(&transcribing_since, &event) {
-                            transcribing_since = None;
-                        }
-                        if last_watchdog_tick.elapsed() >= ENGINE_EVENT_WATCHDOG_TICK {
-                            watchdog_tick(&mut transcribing_since, |observed| {
-                                emit_observed_states(shell.as_ref(), observed)
-                            });
-                            last_watchdog_tick = Instant::now();
-                        }
-                        event
+            // event for the tracked transcribing session counts as progress, and the watchdog ticks
+            // on its own thread so other traffic cannot postpone recovery indefinitely.
+            let transcribing_since = Arc::new(Mutex::new(None));
+            let watchdog_since = Arc::clone(&transcribing_since);
+            let watchdog_shell = shell.clone();
+            if let Err(err) = std::thread::Builder::new()
+                .name("engine-transcribe-watchdog".to_string())
+                .spawn(move || run_transcribe_watchdog(watchdog_shell, watchdog_since))
+            {
+                telemetry::log_message("transcribe_watchdog_spawn_error", &err.to_string());
+            }
+            while let Ok(event) = rx.recv() {
+                {
+                    let mut since = transcribing_since
+                        .lock()
+                        .unwrap_or_else(|poisoned| poisoned.into_inner());
+                    if watchdog_progress_event(&since, &event) {
+                        *since = None;
                     }
-                    Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
-                        watchdog_tick(&mut transcribing_since, |observed| {
-                            emit_observed_states(shell.as_ref(), observed)
-                        });
-                        last_watchdog_tick = Instant::now();
-                        continue;
-                    }
-                    Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
-                };
+                }
                 match event {
                     EngineEvent::WakeFired {
                         ts,
@@ -557,6 +580,13 @@ pub fn start_engine_event_consumer(shell: Shell) {
                         score,
                     } => {
                         handle_wake_fired(&shell, ts, fire_count, model, threshold, score);
+                    }
+                    EngineEvent::VadStatus { state } => {
+                        if let Err(err) = shell.emit_event(ShellEvent::VadStatus(
+                            serde_json::json!({ "state": state }),
+                        )) {
+                            telemetry::log_message("vad_status_emit_error", &err);
+                        }
                     }
                     EngineEvent::RecordingLevel { session_id, level } => {
                         handle_recording_level(&shell, session_id, level);

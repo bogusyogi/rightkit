@@ -4,6 +4,7 @@ import Icon from "@rightkit/agent-ui-core/components/Icon";
 import type { ExecutionNetworkDefault, ExecutionNetworkProfile } from "@rightkit/agent-ui-core/lib/types";
 import type { NetworkProfileDraft } from "./types.js";
 import { TextSettingInput } from "./TextSettingInput.js";
+import { emptyNetworkProfileDraft, networkProfileDraftFrom, splitNetworkProfileHosts } from "./drafts.js";
 
 interface ExecutionNetworkProfilesPanelProps {
   profiles: ExecutionNetworkProfile[];
@@ -155,31 +156,3 @@ export function ExecutionNetworkProfilesPanel({
   );
 }
 
-function emptyNetworkProfileDraft(): NetworkProfileDraft {
-  return {
-    id: "workspace-egress",
-    name: "Workspace egress",
-    defaultMode: "deny",
-    allowHosts: "",
-    allowPrivateNetworks: false,
-    denyPrivateNetworks: true,
-  };
-}
-
-function networkProfileDraftFrom(profile: ExecutionNetworkProfile): NetworkProfileDraft {
-  return {
-    id: profile.id,
-    name: profile.name,
-    defaultMode: profile.default,
-    allowHosts: profile.allowHosts.join("\n"),
-    allowPrivateNetworks: profile.allowPrivateNetworks,
-    denyPrivateNetworks: profile.denyPrivateNetworks,
-  };
-}
-
-function splitNetworkProfileHosts(value: string): string[] {
-  return value
-    .split(/[\n,]+/)
-    .map((host) => host.trim())
-    .filter(Boolean);
-}

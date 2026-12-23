@@ -2,12 +2,17 @@
 
 ## 0.1.5
 
+- `lib/bootProbation` and `lib/logs` are exported under their own subpaths.
+- New `lib/runRoles` (run steps, phases and verdict; all wording through `RunWording`) and `lib/sessionGroups` (sessions by folder, forks nested under their parent).
+- Each `lib/types/*` module is exported under its own subpath.
+- New entry points `hooks/useWaitingSessionIds`, `hooks/useSetupPending` and `lib/worktrees/samePath`.
 - Daemon client, types, stores and helpers resynced from the CodeRight desktop app, with new subpaths for the modules it added and a new dependency on `@rightkit/tauri`.
 - The command palette lists sessions first and eight recent ones until a query is typed; it takes `labels` and `paletteWidth`.
 - `WorkspaceTrustGate` is the compact prompt and takes optional `labels`. The host defines `--cr-column`.
 - `Icon` draws suite glyphs, some of them Lucide shapes (ISC licence), and has new `IconName` values.
 - Behaviour: analytics consent is off by default; the default pane sizes changed and old saved defaults are migrated.
 - New exports: `firstRequestText`, `stripInterjectionEnvelope`.
+- `@rightkit/agent-ui-core/daemon-contract`: the Node tools that generate the daemon OpenAPI client from `rightkit-agent-server`, scan its served routes and follow a host's daemon client barrels. The host passes its manifest, lockfile and option table paths.
 - `ProtocolEvent` gains `hookError` (`hookEvent`, optional `hook` and `toolCallId`, `error`): a hook failed without blocking and the turn went on. Matches `rightkit-agent-engine-protocol` 0.4.2.
 
 ## 0.1.4

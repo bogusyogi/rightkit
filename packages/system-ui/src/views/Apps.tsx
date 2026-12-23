@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Button, Checkbox, ConfirmDialog, Notice, SegmentedControl, Input } from "@rightkit/react-shell/react";
-import { appName, systemHost } from "../host.js";
+import { Button, Checkbox, ConfirmDialog, Notice, SegmentedControl, Input, ProgressBar } from "@rightkit/react-shell/react";
+import { systemHost } from "../host.js";
 import { AppWindow, ChevronLeft, Search } from "lucide-react";
 import {
   ago,
@@ -12,29 +12,25 @@ import {
   type AppUpdate,
   type BackgroundEntry,
   type LeftoverPart,
-  type LeftoversEvent,
   type RelatedItem,
   type StartupItem,
   type StartupReport,
   type UninstallResult,
   type UpdateJob,
-  type UpdateReport,
 } from "../api.js";
 import { readKept, writeKept } from "../kept.js";
 import { upTo } from "./storageEstimate.js";
+import { dateLocale, useSystemLabels, type SystemLabels } from "../labels.js";
 
 const DAY = 86_400;
 const UNUSED_DAYS = 90;
-/** The app whose detail was open when the hub closed; the web view is destroyed on window close. */
 const KEPT_APP = "apps.open";
-/** The open app's ticked uninstall items, kept across a hub close (#302): `{ app, picked, touched }`. */
 const KEPT_PICKED = "apps.picked";
 interface KeptPicked {
   app: string;
   picked: string[];
   touched: string[];
 }
-/** Uninstalls that left failed paths, kept after Back and across a hub close until dismissed. */
 const KEPT_PENDING = "apps.pending";
 interface PendingUninstall {
   path: string;
@@ -42,16 +38,15 @@ interface PendingUninstall {
   result: UninstallResult;
 }
 
-/** Which apps the list shows: every app, ones unused for 90+ days, or ones with an update. */
 type AppFilter = "all" | "unused" | "updates";
 
-function lastUsedText(epoch: number | null): string {
-  if (epoch == null) return "Unknown";
+function lastUsedText(t: SystemLabels, epoch: number | null): string {
+  if (epoch == null) return t.apps.unknown;
   const days = Math.floor((Date.now() / 1000 - epoch) / DAY);
-  if (days <= 0) return "Today";
-  if (days === 1) return "Yesterday";
-  if (days < 60) return `${days} days ago`;
-  return `${Math.floor(days / 30)} months ago`;
+  if (days <= 0) return t.apps.today;
+  if (days === 1) return t.apps.yesterday;
+  if (days < 60) return t.apps.daysAgo(days);
+  return t.apps.monthsAgo(Math.floor(days / 30));
 }
 
 function byPath(apps: AppUpdate[]): Record<string, AppUpdate> {
@@ -72,6 +67,7 @@ function upsertApp(list: AppEntry[], row: AppEntry): AppEntry[] {
 }
 
 export function Apps() {
+  const t = useSystemLabels();
   const [apps, setApps] = useState<AppEntry[]>([]);
   const [loaded, setLoaded] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
@@ -84,13 +80,10 @@ export function Apps() {
   const [filter, setFilter] = useState<AppFilter>("all");
   const [open, setOpen] = useState<AppEntry | null>(null);
   const [error, setError] = useState<string | null>(null);
-  // Failed leftovers stay listed here after Back: the app's own detail is gone once it is left.
   const [pending, setPending] = useState<PendingUninstall[]>(() => readKept<PendingUninstall[]>(KEPT_PENDING) ?? []);
   const iconsAsked = useRef(new Set<string>());
-  // Per-app leftover choices survive Back and reopening.
   const retained = useRef(new Map<string, Retained>());
 
-  /** Opening or closing an app is kept, so reopening the hub returns to that app. */
   const openApp = (entry: AppEntry | null) => {
     setOpen(entry);
     writeKept(KEPT_APP, entry?.path ?? null);
@@ -128,7 +121,7 @@ export function Apps() {
   };
 
   const startUpdate = (path: string) => {
-    setJob(path, { path, state: "running", message: "Starting…" });
+    setJob(path, { path, state: "running", message: t.apps.starting });
     appsApi
       .update(path)
       .then((outcome) => {
@@ -136,13 +129,12 @@ export function Apps() {
         setJob(path, {
           path,
           state: "done",
-          message: outcome === "store" ? "Opened in the App Store." : "Opened. Use the app's own updater.",
+          message: outcome === "store" ? t.apps.openedInAppStore : t.apps.openedUseUpdater,
         });
       })
       .catch((e) => setJob(path, { path, state: "failed", message: String(e) }));
   };
 
-  // Listeners first, then the saved data, then the background refreshes.
   useEffect(() => {
     const subs: Promise<() => void>[] = [
       systemHost().subscribe("apps-row", (e) => setApps((prev) => upsertApp(prev, e.payload))),
@@ -164,7 +156,6 @@ export function Apps() {
       ),
       systemHost().subscribe("apps-update-job", (e) => {
         setJob(e.payload.path, e.payload);
-        // Homebrew changed an app: check again so its row reflects the new version.
         if (e.payload.state === "done") checkUpdates(false);
       }),
     ];
@@ -180,13 +171,12 @@ export function Apps() {
         setUpdatesAt(savedUpdates.checked_at);
       }
       if (alive) checkUpdates(false);
-      // `--app <path>` opens straight to that app's detail; otherwise the app that was open last.
-      const first = await appsApi.initialApp().catch(() => null);
+      const first = await appsApi.initialApp();
       const target = first ?? readKept<string>(KEPT_APP);
       if (alive && target) {
         const entry = await appsApi.summary(target).catch((e) => {
           if (first) setError(String(e));
-          else writeKept(KEPT_APP, null); // The kept app is gone (uninstalled or moved): show the list.
+          else writeKept(KEPT_APP, null);
           return null;
         });
         if (alive && entry) openApp(entry);
@@ -198,7 +188,6 @@ export function Apps() {
     };
   }, []);
 
-  // Icons: ask once per app; cached ones come back now, the rest as events.
   useEffect(() => {
     const wanted = apps.map((a) => a.path).filter((p) => !iconsAsked.current.has(p));
     if (wanted.length === 0) return;
@@ -216,7 +205,6 @@ export function Apps() {
       .filter(
         (a) =>
           (!q || a.name.toLowerCase().includes(q) || (a.bundle_id ?? "").toLowerCase().includes(q)) &&
-          // Unknown last-used is never treated as unused.
           (filter !== "unused" || (a.last_used != null && now - a.last_used >= UNUSED_DAYS * DAY)) &&
           (filter !== "updates" || updates[a.path]?.state === "available"),
       )
@@ -256,38 +244,38 @@ export function Apps() {
           <Search size={15} strokeWidth={1.75} aria-hidden="true" />
           <Input
             type="search"
-            aria-label="Search apps"
-            placeholder="Search apps by name or bundle id"
+            aria-label={t.apps.searchAria}
+            placeholder={t.apps.searchPlaceholder}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
           />
         </label>
         <Button size="sm" variant="secondary" disabled={refreshing} onClick={refreshList}>
-          {refreshing ? "Refreshing…" : "Refresh"}
+          {refreshing ? t.apps.refreshing : t.apps.refresh}
         </Button>
         <Button size="sm" variant="secondary" disabled={checking} onClick={() => checkUpdates(true)}>
-          {checking ? "Checking…" : "Check updates"}
+          {checking ? t.apps.checking : t.apps.checkUpdates}
         </Button>
       </div>
       <div className="ck-apps-filters">
         <SegmentedControl
-          label="Show apps"
+          label={t.apps.showApps}
           value={filter}
           options={[
-            { value: "all", label: "All" },
-            { value: "unused", label: `Unused ${UNUSED_DAYS}+ days` },
-            { value: "updates", label: updateCount > 0 ? `Updates (${updateCount})` : "Updates" },
+            { value: "all", label: t.apps.all },
+            { value: "unused", label: t.apps.unusedDays(UNUSED_DAYS) },
+            { value: "updates", label: updateCount > 0 ? t.apps.updatesCount(updateCount) : t.apps.updates },
           ]}
           onChange={(v) => setFilter(v as AppFilter)}
         />
         {apps.length > 0 && (
           <span className="ck-apps-summary" role="status">
-            {shown.length} of {apps.length} apps · {bytes(shown.reduce((n, a) => n + a.size_bytes, 0))} · largest first
-            {refreshing ? " · sizes updating…" : ""}
+            {t.apps.summary(shown.length, apps.length, bytes(shown.reduce((n, a) => n + a.size_bytes, 0)))}
+            {refreshing ? t.apps.sizesUpdating : ""}
             {checking
-              ? " · checking for updates…"
+              ? t.apps.checkingUpdates
               : updatesAt != null
-                ? ` · updates checked ${ago(updatesAt)}`
+                ? t.apps.updatesChecked(ago(updatesAt, t.api, dateLocale()))
                 : ""}
           </span>
         )}
@@ -299,37 +287,37 @@ export function Apps() {
       )}
       {pending.map((p) => (
         <Notice key={p.path} tone="warn">
-          <strong>{p.name}: {p.result.failed.length} failed and still listed</strong>
+          <strong>{p.name}: {t.apps.failedAndListed(p.result.failed.length)}</strong>
           {p.result.failed.map((f) => (
             <div key={f.path} className="ck-apps-failed" title={f.path}>
               {f.path.replace(/^\/Users\/[^/]+/, "~")}: {f.error}{" "}
-              <Button size="sm" variant="secondary" aria-label={`Reveal ${f.path}`} onClick={() => api.reveal(f.path).catch((e) => setError(String(e)))}>
-                Reveal
+              <Button size="sm" variant="secondary" aria-label={t.apps.revealTarget(f.path)} onClick={() => api.reveal(f.path).catch((e) => setError(String(e)))}>
+                {t.apps.reveal}
               </Button>
             </div>
           ))}
           <Button size="sm" variant="secondary" onClick={() => setPending((prev) => prev.filter((x) => x.path !== p.path))}>
-            Dismiss
+            {t.apps.dismiss}
           </Button>
         </Notice>
       ))}
-      <div className="ck-apps-card" tabIndex={0} aria-label="Installed apps">
+      <div className="ck-apps-card" tabIndex={0} aria-label={t.apps.installedAppsAria}>
         {apps.length === 0 && (refreshing || !loaded) && (
           <div className="ck-apps-state" role="status">
-            <strong>Reading your applications…</strong>
-            <span>Checking sizes and last use</span>
+            <strong>{t.apps.readingApps}</strong>
+            <span>{t.apps.checkingSizes}</span>
           </div>
         )}
         {apps.length === 0 && loaded && !refreshing && (
           <div className="ck-apps-state">
-            <strong>No applications found</strong>
-            <span>Refresh to read them again.</span>
+            <strong>{t.apps.noApplications}</strong>
+            <span>{t.apps.refreshToReadAgain}</span>
           </div>
         )}
         {apps.length > 0 && shown.length === 0 && (
           <div className="ck-apps-state">
-            <strong>No matching apps</strong>
-            <span>Clear the search or filter, or refresh the list.</span>
+            <strong>{t.apps.noMatchingApps}</strong>
+            <span>{t.apps.clearOrRefresh}</span>
             {filtered && (
               <Button
                 size="sm"
@@ -339,7 +327,7 @@ export function Apps() {
                   setFilter("all");
                 }}
               >
-                Clear filters
+                {t.apps.clearFilters}
               </Button>
             )}
           </div>
@@ -358,13 +346,10 @@ export function Apps() {
         ))}
       </div>
       <details className="ck-apps-about">
-        <summary>About these numbers</summary>
+        <summary>{t.apps.aboutNumbers}</summary>
         <p>
-          Sizes are measured on disk and keep updating while the list refreshes. Unused means not opened for{" "}
-          {UNUSED_DAYS}+ days; an unknown last use never counts as unused. Updates show what the last check found. Apps
-          that update themselves open their own updater. {isWindows
-            ? "Removing an app runs its own uninstaller; leftover folders you pick go to the Recycle Bin. Last used comes from what Windows recorded when you launched the app from Explorer or Start, so many apps show Unknown."
-            : "Removing an app moves it to the Trash."}
+          {t.apps.aboutSizes(UNUSED_DAYS)}
+          {isWindows ? t.apps.aboutRemoveWindows : t.apps.aboutRemoveMac}
         </p>
       </details>
       <StartsByItself />
@@ -372,13 +357,6 @@ export function Apps() {
   );
 }
 
-const SCOPES: { scope: StartupItem["scope"]; label: string }[] = [
-  { scope: "user", label: "Your account" },
-  { scope: "all users", label: "All users" },
-  { scope: "system", label: "System" },
-];
-
-/** Middle-truncates long text; the full value stays in the title. */
 function middle(text: string, max = 60): string {
   if (text.length <= max) return text;
   const head = Math.ceil((max - 1) / 2);
@@ -387,16 +365,22 @@ function middle(text: string, max = 60): string {
 }
 
 function StateText({ enabled }: { enabled: boolean | null }) {
-  if (enabled === true) return <span className="ck-apps-badge ck-apps-badge--ok">On</span>;
-  if (enabled === false) return <span className="ck-apps-badge">Off</span>;
-  return <span className="ck-apps-badge">Unknown</span>;
+  const t = useSystemLabels();
+  if (enabled === true) return <span className="ck-apps-badge ck-apps-badge--ok">{t.apps.stateOn}</span>;
+  if (enabled === false) return <span className="ck-apps-badge">{t.apps.stateOff}</span>;
+  return <span className="ck-apps-badge">{t.apps.unknown}</span>;
 }
 
-/** Login and background items that start by themselves. Read only; loaded when opened, not on a timer. */
 function StartsByItself() {
+  const t = useSystemLabels();
   const [report, setReport] = useState<StartupReport | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const scopes: { scope: StartupItem["scope"]; label: string }[] = [
+    { scope: "user", label: t.apps.scopeUser },
+    { scope: "all users", label: t.apps.scopeAllUsers },
+    { scope: "system", label: t.apps.scopeSystem },
+  ];
 
   const load = () => {
     setLoading(true);
@@ -415,14 +399,14 @@ function StartsByItself() {
         if (e.currentTarget.open && report === null && !loading) load();
       }}
     >
-      <summary>Starts by itself</summary>
+      <summary>{t.apps.startsByItself}</summary>
       <div className="ck-apps-startup-body">
         <div className="ck-apps-startup-tools">
           <span className="ck-apps-sub" role="status">
-            {loading ? "Reading…" : report ? `${report.rows.length} items` : ""}
+            {loading ? t.apps.reading : report ? t.apps.itemCount(report.rows.length) : ""}
           </span>
           <Button size="sm" variant="secondary" disabled={loading} onClick={load}>
-            {loading ? "Reading…" : "Refresh"}
+            {loading ? t.apps.reading : t.apps.refresh}
           </Button>
         </div>
         {error && (
@@ -432,17 +416,17 @@ function StartsByItself() {
         )}
         {loading && !report && (
           <div className="ck-apps-state" role="status">
-            <strong>Reading startup items…</strong>
+            <strong>{t.apps.readingStartup}</strong>
           </div>
         )}
         {report && report.rows.length === 0 && (
           <div className="ck-apps-state">
-            <strong>Nothing starts by itself</strong>
-            <span>No launch items or Run entries were found.</span>
+            <strong>{t.apps.nothingStarts}</strong>
+            <span>{t.apps.noLaunchItems}</span>
           </div>
         )}
         {report &&
-          SCOPES.map(({ scope, label }) => {
+          scopes.map(({ scope, label }) => {
             const rows = report.rows.filter((r) => r.scope === scope);
             if (rows.length === 0) return null;
             return (
@@ -455,20 +439,20 @@ function StartsByItself() {
                       <span className="ck-apps-sub">{row.kind}</span>
                     </span>
                     <span className="ck-apps-startwhat" title={row.program ?? row.path ?? undefined}>
-                      {row.program ? middle(row.program) : "Not known"}
+                      {row.program ? middle(row.program) : t.apps.notKnown}
                     </span>
                     <StateText enabled={row.enabled} />
                     <Button
                       size="sm"
                       variant="secondary"
                       disabled={!row.path}
-                      title={row.path ? undefined : "No file to reveal for this item"}
-                      aria-label={`Reveal ${row.name}`}
+                      title={row.path ? undefined : t.apps.noFileToReveal}
+                      aria-label={t.apps.revealTarget(row.name)}
                       onClick={() => {
                         if (row.path) api.reveal(row.path).catch((e) => setError(String(e)));
                       }}
                     >
-                      Reveal
+                      {t.apps.reveal}
                     </Button>
                   </div>
                 ))}
@@ -496,7 +480,6 @@ function AppIcon({ src }: { src: string | null | undefined }) {
   );
 }
 
-/** The update badge and action for one app. It sits beside the open button, never inside it. */
 function UpdateControl({
   update,
   job,
@@ -506,6 +489,7 @@ function UpdateControl({
   job: UpdateJob | undefined;
   onUpdate: () => void;
 }) {
+  const t = useSystemLabels();
   if (job?.state === "running") {
     return (
       <span className="ck-apps-update" role="status">
@@ -517,7 +501,7 @@ function UpdateControl({
     return (
       <span className="ck-apps-update" role="alert">
         <span className="ck-apps-status ck-apps-status--bad" title={job.message}>
-          Update failed
+          {t.apps.updateFailed}
         </span>
       </span>
     );
@@ -535,7 +519,7 @@ function UpdateControl({
     return (
       <span className="ck-apps-update">
         <span className="ck-apps-badge ck-apps-badge--accent">
-          Update available{update.latest_version ? ` ${update.latest_version}` : ""}
+          {update.latest_version ? t.apps.updateAvailableVersion(update.latest_version) : t.apps.updateAvailable}
         </span>
         {update.reason ? (
           <span className="ck-apps-status" title={update.reason}>
@@ -543,7 +527,19 @@ function UpdateControl({
           </span>
         ) : null}
         <Button size="sm" variant="secondary" onClick={onUpdate}>
-          Update
+          {t.apps.update}
+        </Button>
+      </span>
+    );
+  }
+  if (update?.state === "undo") {
+    return (
+      <span className="ck-apps-update">
+        <span className="ck-apps-status" title={update.reason ?? undefined}>
+          {t.apps.updatedToVersion(update.installed_version ?? "")}
+        </span>
+        <Button size="sm" variant="secondary" onClick={onUpdate}>
+          {t.apps.undoUpdate}
         </Button>
       </span>
     );
@@ -552,7 +548,7 @@ function UpdateControl({
     return (
       <span className="ck-apps-update">
         <Button size="sm" variant="secondary" onClick={onUpdate}>
-          Open in App Store
+          {t.apps.openInAppStore}
         </Button>
       </span>
     );
@@ -577,6 +573,7 @@ function AppRow({
   onOpen: () => void;
   onUpdate: () => void;
 }) {
+  const t = useSystemLabels();
   return (
     <div className="ck-apps-row">
       <Button variant="ghost" className="ck-apps-open" onClick={onOpen} title={app.path}>
@@ -584,21 +581,21 @@ function AppRow({
         <span className="ck-apps-text">
           <span className="ck-apps-name">
             {app.name}
-            {app.running && <span className="ck-apps-badge ck-apps-badge--ok">Running</span>}
-            {app.protected && <span className="ck-apps-badge">Protected</span>}
+            {app.running && <span className="ck-apps-badge ck-apps-badge--ok">{t.apps.running}</span>}
+            {app.protected && <span className="ck-apps-badge">{t.apps.protected}</span>}
           </span>
           <span className="ck-apps-sub">
-            {app.version ? `${app.version} · ` : ""}Last used: {lastUsedText(app.last_used)}
+            {app.version ? `${app.version} · ` : ""}{t.apps.lastUsedLabel(lastUsedText(t, app.last_used))}
           </span>
         </span>
       </Button>
       <UpdateControl update={update} job={job} onUpdate={onUpdate} />
-      <span className="ck-apps-size">
+      <div className="ck-apps-size">
         {bytes(app.size_bytes)}
-        <span className="ck-apps-bar" aria-hidden="true">
-          <i style={{ width: `${(app.size_bytes / largest) * 100}%` }} />
-        </span>
-      </span>
+        <div className="ck-apps-bar" aria-hidden="true">
+          <ProgressBar value={(app.size_bytes / largest) * 100} label={app.name} />
+        </div>
+      </div>
     </div>
   );
 }
@@ -611,27 +608,15 @@ const LOCATIONS = [
   "Shared app data",
   "Installer receipt",
 ];
-const CONFIDENCE: Record<string, string> = {
-  exact: "Exact id",
-  helper: "Helper id",
-  group: "App group",
-  prefix: "Id prefix",
-  team: "Team id",
-  name: "Name",
-  receipt: "Receipt",
-  install: "Registered app",
-  publisher: "Publisher and product",
-};
 
-/** The bundle row from the list's facts, shown before the bundle part arrives. */
-function bundleRow(app: AppEntry): RelatedItem {
+function bundleRow(app: AppEntry, reason: string): RelatedItem {
   return {
     path: app.path,
     label: "Application",
     location: "Application",
     exact: true,
     confidence: "exact",
-    reason: "The application bundle",
+    reason,
     admin: false,
     size_bytes: app.size_bytes,
     preselected: app.protected == null,
@@ -667,10 +652,29 @@ function Detail({
   onUninstalled: (result: UninstallResult) => void;
   onBack: () => void;
 }) {
-  const [items, setItems] = useState<Map<string, RelatedItem>>(() => new Map([[app.path, bundleRow(app)]]));
+  const t = useSystemLabels();
+  const locationLabels: Record<string, string> = {
+    Application: t.apps.locationApplication,
+    "User Library": t.apps.locationUserLibrary,
+    "System Library": t.apps.locationSystemLibrary,
+    "Your app data": t.apps.locationYourAppData,
+    "Shared app data": t.apps.locationSharedAppData,
+    "Installer receipt": t.apps.locationInstallerReceipt,
+  };
+  const confidenceLabels: Record<string, string> = {
+    exact: t.apps.confidenceExact,
+    helper: t.apps.confidenceHelper,
+    group: t.apps.confidenceGroup,
+    prefix: t.apps.confidencePrefix,
+    team: t.apps.confidenceTeam,
+    name: t.apps.confidenceName,
+    receipt: t.apps.confidenceReceipt,
+    install: t.apps.confidenceInstall,
+    publisher: t.apps.confidencePublisher,
+  };
+  const [items, setItems] = useState<Map<string, RelatedItem>>(() => new Map([[app.path, bundleRow(app, t.apps.bundleReason)]]));
   const [background, setBackground] = useState<BackgroundEntry[]>([]);
   const [receipts, setReceipts] = useState<string[]>([]);
-  // The ticks from before the hub window closed (its web view is destroyed), for this app only.
   const keptPicked = useRef<KeptPicked | null>(
     (() => {
       const k = readKept<KeptPicked>(KEPT_PICKED);
@@ -683,7 +687,6 @@ function Detail({
         retained.get(app.path)?.picked ?? keptPicked.current?.picked ?? (app.protected == null ? [app.path] : []),
       ),
   );
-  // Paths the user has changed: leftovers arriving later never overrule them.
   const touched = useRef(
     new Set<string>(retained.get(app.path)?.touched ?? keptPicked.current?.touched),
   );
@@ -736,13 +739,12 @@ function Detail({
   }, [app.path]);
 
   const all = [...items.values()];
-  // Installer files under the app or a Library item are already listed there.
   const taken = [
     app.path,
     ...all.filter((i) => i.location === "User Library" || i.location === "System Library").map((i) => i.path),
   ];
   const visible = all.filter(
-    (i) => i.location !== "Installer receipt" || !taken.some((t) => i.path === t || i.path.startsWith(`${t}/`)),
+    (i) => i.location !== "Installer receipt" || !taken.some((root) => i.path === root || i.path.startsWith(`${root}/`)),
   );
   const pickedVisible = visible.filter((i) => picked.has(i.path));
   const total = pickedVisible.reduce((n, i) => n + i.size_bytes, 0);
@@ -787,8 +789,6 @@ function Detail({
     writeKept(KEPT_PICKED, { app: app.path, picked: [...picked], touched: [...touched.current] });
   }, [picked]);
 
-  // Once the leftover scan has finished, a kept tick whose item is gone is dropped. Uninstall
-  // still asks for confirmation.
   useEffect(() => {
     if (status !== "done") return;
     setPicked((prev) => {
@@ -808,14 +808,14 @@ function Detail({
     const paths = rows.map((i) => i.path);
     const allOn = paths.every((p) => picked.has(p));
     return (
-      <section key={location} className="ck-apps-group" aria-label={location}>
+      <section key={location} className="ck-apps-group" aria-label={locationLabels[location]}>
         <div className="ck-apps-group-head">
           <span>
-            {location} <span className="muted">· {rows.length} · {bytes(rows.reduce((n, i) => n + i.size_bytes, 0))}</span>
+            {locationLabels[location]} <span className="muted">· {rows.length} · {bytes(rows.reduce((n, i) => n + i.size_bytes, 0))}</span>
           </span>
           {rows.length > 1 && (
             <Button size="sm" variant="secondary" disabled={busy} onClick={() => set(paths, !allOn)}>
-              {allOn ? "Deselect group" : "Select group"}
+              {allOn ? t.apps.deselectGroup : t.apps.selectGroup}
             </Button>
           )}
         </div>
@@ -825,7 +825,6 @@ function Detail({
             className="ck-apps-item"
             title={i.path}
             onClick={(e) => {
-              // The whole row toggles, as the label it replaces did; its own checkbox and Reveal handle their own clicks.
               if (busy || (e.target as HTMLElement).closest("button, .rk-check")) return;
               set([i.path], !picked.has(i.path));
             }}
@@ -834,24 +833,24 @@ function Detail({
               checked={picked.has(i.path)}
               disabled={busy}
               onChange={(on) => set([i.path], on)}
-              label={<span className="ov-vh">Select {i.path.replace(/^\/Users\/[^/]+/, "~")}</span>}
+              label={<span className="ov-vh">{t.apps.selectPath(i.path.replace(/^\/Users\/[^/]+/, "~"))}</span>}
             />
             <span className="ck-apps-item-main">
               <span className="ck-apps-path">{i.path.replace(/^\/Users\/[^/]+/, "~")}</span>
               <span className="ck-apps-sub">{i.reason}</span>
               <span className="ck-apps-tags">
-                <span className="ck-apps-badge">Match: {CONFIDENCE[i.confidence] ?? i.confidence}</span>
-                {i.admin && <span className="ck-apps-badge ck-apps-badge--warn">Admin required</span>}
-                {!i.preselected && <span className="ck-apps-badge ck-apps-badge--warn">Review before moving</span>}
+                <span className="ck-apps-badge">{t.apps.match(confidenceLabels[i.confidence] ?? i.confidence)}</span>
+                {i.admin && <span className="ck-apps-badge ck-apps-badge--warn">{t.apps.adminRequired}</span>}
+                {!i.preselected && <span className="ck-apps-badge ck-apps-badge--warn">{t.apps.reviewBeforeMoving}</span>}
                 <Button
                   size="sm"
                   variant="secondary"
                   disabled={!i.path}
-                  title={i.path ? undefined : "No file to reveal for this item"}
-                  aria-label={`Reveal ${i.path}`}
+                  title={i.path ? undefined : t.apps.noFileToReveal}
+                  aria-label={t.apps.revealTarget(i.path)}
                   onClick={() => reveal(i.path)}
                 >
-                  Reveal
+                  {t.apps.reveal}
                 </Button>
               </span>
             </span>
@@ -868,13 +867,13 @@ function Detail({
         <Button size="sm" variant="secondary" onClick={onBack}>
           <span className="ck-apps-back">
             <ChevronLeft size={14} strokeWidth={1.75} aria-hidden="true" />
-            Back to apps
+            {t.apps.backToApps}
           </span>
         </Button>
         <div className="ck-apps-head-title">
           <h2>{app.name}</h2>
           <div className="ck-apps-sub">
-            {[app.version, app.bundle_id, `Last used: ${lastUsedText(app.last_used)}`].filter(Boolean).join(" · ")}
+            {[app.version, app.bundle_id, t.apps.lastUsedLabel(lastUsedText(t, app.last_used))].filter(Boolean).join(" · ")}
           </div>
         </div>
         <UpdateControl update={update} job={job} onUpdate={onStartUpdate} />
@@ -882,23 +881,19 @@ function Detail({
           size="sm"
           variant="secondary"
           disabled={!app.path}
-          title={app.path ? undefined : "This entry has no file or folder to reveal"}
-          aria-label={`Reveal ${app.name}`}
+          title={app.path ? undefined : t.apps.noEntryToReveal}
+          aria-label={t.apps.revealTarget(app.name)}
           onClick={() => reveal(app.path)}
         >
-          Reveal
+          {t.apps.reveal}
         </Button>
       </div>
-      {app.protected && <Notice tone="warn">{app.protected} Uninstall is not offered.</Notice>}
+      {app.protected && <Notice tone="warn">{t.apps.protectedNotice(app.protected)}</Notice>}
       {app.running && !app.protected && (
-        <Notice tone="warn">
-          Running. {appName()} will ask it to quit first, and will not remove anything if it stays open.
-        </Notice>
+        <Notice tone="warn">{t.apps.runningNotice}</Notice>
       )}
       {status === "loading" && (
-        <Notice>
-          Finding leftovers…
-        </Notice>
+        <Notice>{t.apps.findingLeftovers}</Notice>
       )}
       {leftoverError && (
         <div className="ck-apps-error" role="alert">
@@ -913,9 +908,9 @@ function Detail({
       {result && (
         <Notice tone={result.failed.length > 0 ? "warn" : "ok"}>
           {isWindows
-            ? `Started the uninstaller${result.moved.length > 0 ? ` · moved ${result.moved.length} leftover${result.moved.length === 1 ? "" : "s"} to the Recycle Bin: ${upTo(result.bytes_moved)} on disk · restore from the Recycle Bin · Space is not freed until the Recycle Bin is emptied.` : ""}`
-            : `Moved ${result.moved.length} to the Trash: ${upTo(result.bytes_moved)} on disk · restore with Put Back in Finder · Space is not freed until the Trash is emptied.`}
-          {result.failed.length > 0 && <strong> · {result.failed.length} failed and still listed</strong>}
+            ? `${t.apps.startedUninstaller}${result.moved.length > 0 ? t.apps.recycleBinMoved(t.apps.leftoverCount(result.moved.length), upTo(t, result.bytes_moved)) : ""}`
+            : t.apps.movedToTrash(result.moved.length, upTo(t, result.bytes_moved))}
+          {result.failed.length > 0 && <strong> · {t.apps.failedAndListed(result.failed.length)}</strong>}
           {result.failed.map((f) => (
             <div key={f.path} className="ck-apps-failed" title={f.path}>
               {f.path.replace(/^\/Users\/[^/]+/, "~")}: {f.error}
@@ -923,11 +918,11 @@ function Detail({
           ))}
         </Notice>
       )}
-      <div className="ck-apps-card" tabIndex={0} aria-label="Associated files">
+      <div className="ck-apps-card" tabIndex={0} aria-label={t.apps.associatedFilesAria}>
         {LOCATIONS.map(group)}
         {background.length > 0 && (
           <div className="ck-apps-extra">
-            <h3>Login and background items</h3>
+            <h3>{t.apps.loginBackground}</h3>
             {background.map((b) => (
               <div key={`${b.kind}:${b.label}`} title={b.path ?? ""}>
                 {b.kind} · {b.label}
@@ -935,14 +930,12 @@ function Detail({
             ))}
           </div>
         )}
-        {receipts.length > 0 && <div className="ck-apps-extra">Installer packages: {receipts.join(", ")}</div>}
+        {receipts.length > 0 && <div className="ck-apps-extra">{t.apps.installerPackages(receipts.join(", "))}</div>}
         <details className="ck-apps-about">
-          <summary>About these numbers</summary>
+          <summary>{t.apps.aboutNumbers}</summary>
           <p>
-            Sizes are measured on disk. Match shows how the file was tied to the app; items marked for review are left
-            unchecked. {isWindows
-              ? `Leftover folders go to the Recycle Bin and can be restored. Registry and startup entries are listed only; ${appName()} never removes them.`
-              : "Everything goes to the Trash and can be put back."}
+            {t.apps.aboutMatch}
+            {isWindows ? t.apps.leftoverFoldersWindows : t.apps.everythingTrash}
           </p>
         </details>
       </div>
@@ -950,13 +943,13 @@ function Detail({
         <div className="ck-apps-foot">
           <div className="ck-apps-foot-copy">
             <strong>
-              {pickedVisible.length} selected · {bytes(total)}
+              {t.apps.selectedSummary(pickedVisible.length, bytes(total))}
             </strong>
             <span className="ck-apps-sub">
-              {adminPicked > 0 && `${adminPicked} need an administrator password · `}
-              {app.running ? "Must quit first · " : ""}{isWindows
-                ? "Runs the app's uninstaller; leftovers go to the Recycle Bin"
-                : "Goes to Trash, restore with Put Back"}
+              {adminPicked > 0 && t.apps.needAdmin(adminPicked)}
+              {app.running ? t.apps.mustQuitFirst : ""}{isWindows
+                ? t.apps.footerWindows
+                : t.apps.footerMac}
             </span>
           </div>
           <Button
@@ -965,20 +958,18 @@ function Detail({
             disabled={busy || status === "loading" || pickedVisible.length === 0}
             onClick={() => setConfirm(true)}
           >
-            {busy ? "Working…" : isWindows ? "Uninstall" : "Move to Trash"}
+            {busy ? t.apps.working : isWindows ? t.apps.uninstall : t.apps.moveToTrash}
           </Button>
         </div>
       )}
       {confirm && (
         <ConfirmDialog
           danger
-          title={isWindows ? `Uninstall ${app.name}?` : `Move ${pickedVisible.length} item${pickedVisible.length === 1 ? "" : "s"} to Trash?`}
+          title={isWindows ? t.apps.uninstallTitle(app.name) : t.apps.moveToTrashTitle(pickedVisible.length)}
           description={isWindows
-            ? `${app.name}'s own uninstaller opens and may ask for administrator rights. Once it has finished, any leftover folders you selected go to the Recycle Bin. If the uninstaller is cancelled, none are touched.`
-            : `${app.name} and the selected files, ${bytes(total)} in all. Everything goes to the Trash, so it can be put back.${
-                app.running ? " The app will be asked to quit first." : ""
-              }${adminPicked > 0 ? " Root-owned items make Finder ask for your password." : ""}`}
-          confirmLabel={isWindows ? "Uninstall" : "Move to Trash"}
+            ? t.apps.uninstallDescription(app.name)
+            : `${t.apps.moveDescription(app.name, bytes(total))}${app.running ? t.apps.quitFirstNote : ""}${adminPicked > 0 ? t.apps.rootOwnedNote : ""}`}
+          confirmLabel={isWindows ? t.apps.uninstall : t.apps.moveToTrash}
           onConfirm={run}
           onCancel={() => setConfirm(false)}
         />

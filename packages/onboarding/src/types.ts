@@ -280,9 +280,9 @@ export interface OnboardingProps {
    */
   theme?: "light" | "dark";
   /**
-   * Ref to the setup root element (`main`), for an app that scopes its own tokens or measures the surface. It is set once a
-   * setup step shows and stays null while setup loads, after a load error and behind the legal gate, so read it from a
-   * callback ref or an effect that runs again, not from a mount-only effect.
+   * Ref to the setup root element, for an app that scopes its own tokens or measures the surface. It is set on whichever
+   * root shows: `main` for the setup steps, a `div` while setup loads, after a load error and on the legal gate. The element
+   * changes between these, so read it from a callback ref, not from a mount-only effect.
    */
   rootRef?: Ref<HTMLElement>;
   /** Vertical density of the setup steps. `compact` (rail frame): main padding 18px top, content 8px, rail 188px wide. Default `default`. */

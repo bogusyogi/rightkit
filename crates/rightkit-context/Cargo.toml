@@ -18,7 +18,7 @@ name = "membrane"
 path = "src/main.rs"
 
 [dependencies]
-rightkit-context-runtime = { version = "0.1.9", path = "../rightkit-context-runtime" }
+rightkit-context-runtime = { version = "0.1.12", path = "../rightkit-context-runtime" }
 rightkit-context-protocol = { version = "0.2.0", path = "../rightkit-context-protocol" }
 rightkit-context-client = { version = "0.2.0", path = "../rightkit-context-client" }
 rightkit-fs = { version = "0.5.0", features = ["lock"], path = "../rightkit-fs" }

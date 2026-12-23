@@ -3,15 +3,14 @@
 Parakeet -> CoreML/ANE converter (TDT v3 AND RNN-T).
 
 RUNS ON: a CUDA Linux or WSL2 machine (NOT the Mac, NOT native Windows).
-  env: python3.11 + torch + nemo_toolkit[asr] + coremltools>=8 + huggingface_hub
+  env: python3.11, requirements/coreml.txt (nemo-toolkit and coremltools are pinned)
 PRODUCES: 4 static-shape, FP16+palettized `.mlpackage` stages per model.
 DOES NOT validate (no CoreML runtime off-Mac) -- copy the .mlpackage dir to the
 Mac and run `coreml_bench.py` there to compile on the ANE + measure WER/RTF.
 
 This follows FluidAudio's open (MIT/Apache) Parakeet CoreML recipe (static shapes +
 6-bit palettization + 4-stage split + stateful decoder). Source weights are the open
-NVIDIA checkpoints; we use no third-party proprietary models. Reference FluidAudio /
-macparakeet (both open) if the NeMo-internal `# VERIFY` points below need tightening.
+NVIDIA checkpoints; we use no third-party proprietary models.
 
 Lever knobs for the optimization sweep:
   --window-sec     lever #1 (static window: 3/5/8/15 ...)
@@ -41,21 +40,12 @@ if os.environ.get("RIGHTKIT_ML_COREMLTOOLS_SITE"):
     sys.path.append(os.environ["RIGHTKIT_ML_COREMLTOOLS_SITE"])
 
 # Both TDT and RNN-T load through EncDecRNNTBPEModel (TDT is an RNN-T decoding
-# variant with an extra duration head). Unified ships as a .nemo checkpoint, so
-# it uses the same wrappers after ASRModel.restore_from.
+# variant with an extra duration head).
 MODELS = {
     "tdt":     {"hf": "nvidia/parakeet-tdt-0.6b-v3",      "n_mel": 128, "tdt": True},
     "rnnt":    {"hf": "nvidia/parakeet-rnnt-0.6b",        "n_mel": 80,  "tdt": False},
-    "unified": {
-        "hf": "nvidia/parakeet-unified-en-0.6b",
-        "nemo_filename": "parakeet-unified-en-0.6b.nemo",
-        "n_mel": 128,
-        "tdt": False,
-        "blank_id": 1024,
-        "pred_layers": 2,
-        "pred_hidden": 640,
-    },
 }
+PINNED_PACKAGE_VERSIONS = {"nemo-toolkit": "2.7.3", "coremltools": "9.0"}
 
 # CoreML tensor contract (from FluidAudio's open Parakeet conversion):
 #   AudioEncoder  out: encoder_output_embeds [1,1024,1,188] + joint_projected_encoder_output_embeds [1,640,1,188]
@@ -74,72 +64,23 @@ HOP_S = 0.01
 SUBSAMPLING = 8
 
 
-def _self_test():
-    unified = MODELS["unified"]
-    assert unified["hf"] == "nvidia/parakeet-unified-en-0.6b"
-    assert unified["n_mel"] == 128
-    assert unified["tdt"] is False
-    assert unified["blank_id"] == 1024
-    assert unified["pred_layers"] == 2
-    assert unified["pred_hidden"] == 640
+def require_pinned_versions():
+    from importlib.metadata import version
+
+    for distribution, pinned in PINNED_PACKAGE_VERSIONS.items():
+        installed = version(distribution)
+        if installed != pinned:
+            raise RuntimeError(f"{distribution} {installed} installed, {pinned} pinned")
 
 
 def load_nemo(spec: dict):
+    require_pinned_versions()
     import nemo  # noqa
+    from nemo.collections.asr.models import EncDecRNNTBPEModel
+
     hf_id = spec["hf"]
     print(f"[load] {hf_id}  (nemo {nemo.__version__}, torch {torch.__version__})")
-    if spec.get("nemo_filename"):
-        import tarfile
-        import tempfile
-
-        from huggingface_hub import hf_hub_download
-        import nemo.collections.asr as nemo_asr
-        from omegaconf import OmegaConf, open_dict
-
-        nemo_path = hf_hub_download(repo_id=hf_id, filename=spec["nemo_filename"])
-        with tarfile.open(nemo_path, "r:*") as archive:
-            cfg_name = next(name for name in archive.getnames() if name.endswith("model_config.yaml"))
-            cfg_file = archive.extractfile(cfg_name)
-            if cfg_file is None:
-                raise RuntimeError(f"{nemo_path} does not contain {cfg_name}")
-            cfg = OmegaConf.create(cfg_file.read().decode("utf-8"))
-
-        # Unified's checkpoint config is cache-aware. The current WSL NeMo env can
-        # export the static CoreML graph, but its ConformerEncoder predates these
-        # streaming-only knobs. Keep the weights/config otherwise intact.
-        removed_encoder_keys = []
-        changed_encoder_keys = {}
-        with open_dict(cfg):
-            encoder_cfg = cfg.get("encoder")
-            if encoder_cfg is not None:
-                for key in ("att_chunk_context_size", "conv_context_style"):
-                    if key in encoder_cfg:
-                        encoder_cfg.pop(key)
-                        removed_encoder_keys.append(key)
-                if encoder_cfg.get("att_context_style") == "chunked_limited_with_rc":
-                    encoder_cfg.att_context_style = "regular"
-                    changed_encoder_keys["att_context_style"] = "regular"
-            if cfg.get("validation_ds") is None:
-                cfg.validation_ds = OmegaConf.create({})
-
-        with tempfile.TemporaryDirectory(prefix="hr_unified_coreml_") as tmp:
-            override_path = Path(tmp) / "model_config.static_coreml.yaml"
-            OmegaConf.save(cfg, override_path)
-            if removed_encoder_keys:
-                print(f"[load] static CoreML override removed encoder keys: {removed_encoder_keys}")
-            if changed_encoder_keys:
-                print(f"[load] static CoreML override changed encoder keys: {changed_encoder_keys}")
-            model = nemo_asr.models.ASRModel.restore_from(
-                nemo_path,
-                map_location="cpu",
-                override_config_path=str(override_path),
-            )
-        with open_dict(model.cfg):
-            if model.cfg.get("validation_ds") is None:
-                model.cfg.validation_ds = OmegaConf.create({})
-    else:
-        from nemo.collections.asr.models import EncDecRNNTBPEModel
-        model = EncDecRNNTBPEModel.from_pretrained(model_name=hf_id, map_location="cpu")
+    model = EncDecRNNTBPEModel.from_pretrained(model_name=hf_id, map_location="cpu")
     model.eval()
     return model
 
@@ -157,8 +98,7 @@ def write_vocab(model, out_dir: Path) -> None:
 # ---------------------------------------------------------------------------
 # Thin wrappers give each stage a CLEAN, static forward signature so torch.jit
 # traces predictably and coremltools sees fixed shapes. The bodies call NeMo's
-# real submodules -- those calls are the `# VERIFY` points (signatures vary a bit
-# by NeMo version; tighten against the actual model).
+# real submodules, and check each signature before tracing.
 # ---------------------------------------------------------------------------
 
 from convert_parakeet_coreml_wrappers import DecoderWrap, EncoderWrap, JointWrap, MelWrap
@@ -276,8 +216,7 @@ def convert_stage(name, wrapper, example_inputs, input_specs, out_dir,
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--model", choices=list(MODELS))
-    ap.add_argument("--self-test", action="store_true")
+    ap.add_argument("--model", choices=list(MODELS), required=True)
     ap.add_argument("--window-sec", type=float, default=15.0, help="static encoder window (lever #1)")
     ap.add_argument("--palette-bits", type=int, default=6, choices=[0, 4, 6, 8], help="lever #2 (0=fp16 only)")
     ap.add_argument("--quant-mode", choices=["palette", "linear"], default="palette",
@@ -299,17 +238,9 @@ def main():
     ap.add_argument("--deploy-target", choices=["macOS14", "macOS15"], default="macOS14", help="lever #7")
     ap.add_argument("--skip-mel", action="store_true", help="do mel host-side instead of in CoreML")
     ap.add_argument("--emit-onnx", action="store_true", help="also export fp32 static-shape ONNX next to each .mlpackage (Windows W1/W2 artifacts; unpalettized)")
-    ap.add_argument("--out")
+    ap.add_argument("--out", required=True)
     args = ap.parse_args()
 
-    if args.self_test:
-        _self_test()
-        print("self-test ok")
-        return 0
-    if not args.model:
-        raise SystemExit("--model is required unless --self-test is used")
-    if not args.out:
-        raise SystemExit("--out is required unless --self-test is used")
     if args.mel_encoder_only and (args.encoder_only or args.skip_mel):
         raise SystemExit("--mel-encoder-only requires MelSpectrogram and AudioEncoder")
 
@@ -330,8 +261,8 @@ def main():
 
     # Discover decoder dims for the stateful state tensors. VERIFY against the model.
     pred_cfg = model.cfg.decoder.prednet
-    num_layers = int(pred_cfg.get("pred_rnn_layers", spec.get("pred_layers", 1)))
-    hidden = int(pred_cfg.get("pred_hidden", spec.get("pred_hidden")))
+    num_layers = int(pred_cfg.get("pred_rnn_layers", 1))
+    hidden = int(pred_cfg.get("pred_hidden"))
     enc_dim = int(model.cfg.encoder.d_model)
     print(f"[dims] enc_d_model={enc_dim} pred_layers={num_layers} pred_hidden={hidden}")
 
@@ -398,7 +329,7 @@ def main():
                             ["MelSpectrogram", "AudioEncoder"] if args.mel_encoder_only else
                             ["AudioEncoder", "TextDecoder", "Joint"] if args.skip_mel else
                             ["MelSpectrogram", "AudioEncoder", "TextDecoder", "Joint"]),
-        "blank_id": int(getattr(model.decoder, "blank_idx", spec.get("blank_id", 0))),
+        "blank_id": int(getattr(model.decoder, "blank_idx", 0)),
         # TDT durations live in cfg.model_defaults / cfg.loss.durations -- VERIFY.
         "tdt_durations": list(model.cfg.get("model_defaults", {}).get("tdt_durations", []))
                           if spec["tdt"] else None,

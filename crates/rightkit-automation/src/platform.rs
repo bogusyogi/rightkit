@@ -115,6 +115,8 @@ pub trait Platform: Send + Sync + 'static {
 
     // ---- tier 4: foreground
     fn activate(&self, pid: i32) -> bool;
+    /// Bring the app forward with this one of its windows on top.
+    fn activate_window(&self, pid: i32, window: u64) -> bool;
     fn foreground(&self, pid: i32, ev: &InputEvent) -> Result<()>;
 
     // ---- clipboard transaction (tier 4 paste)

@@ -172,6 +172,21 @@ pub fn extract_sql_facts(text: &str) -> Vec<SqlFact> {
     facts
 }
 
+fn program_name(command: &str) -> String {
+    let command = command.trim();
+    let first = match command.strip_prefix('[') {
+        Some(array) => array.split(['"', '\'']).nth(1).unwrap_or(""),
+        None => command,
+    };
+    let word = first.split_whitespace().next().unwrap_or("");
+    let word = word.trim_matches(['"', '\'']);
+    if word.contains('=') {
+        return String::new();
+    }
+    let base = word.rsplit(['/', '\\']).next().unwrap_or("");
+    base.chars().take(80).collect()
+}
+
 /// Port of `extractDockerfileFacts`: base images, exposed ports and entrypoints, line by line.
 pub fn extract_dockerfile_facts(text: &str) -> Vec<SqlFact> {
     let mut facts = Vec::new();
@@ -195,7 +210,7 @@ pub fn extract_dockerfile_facts(text: &str) -> Vec<SqlFact> {
             });
         }
         if let Some(captures) = entrypoint_re().captures(line) {
-            let name: String = captures[1].trim().chars().take(80).collect();
+            let name = program_name(&captures[1]);
             facts.push(SqlFact {
                 kind: "entrypoint".into(),
                 name,

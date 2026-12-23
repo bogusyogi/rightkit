@@ -40,6 +40,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 
 pub mod inbox;
+pub mod model_request;
 
 pub mod act_plan;
 pub mod duty;

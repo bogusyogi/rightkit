@@ -316,12 +316,70 @@ fn handle_id(handle: &Handle) -> windows::core::Result<FILE_ID_INFO> {
     Ok(info)
 }
 
+/// A regular file's facts as its directory record gave them.
+pub struct ListedFile {
+    pub volume_serial: u64,
+    pub file_id: [u8; 16],
+    pub logical: u64,
+    pub allocation: u64,
+    pub created: Option<u64>,
+    pub modified: Option<u64>,
+}
+
+/// Children with the facts read alongside them, and whether more were left unread.
+pub type ListedChildren = (Vec<(PathBuf, Option<ListedFile>)>, bool);
+
+/// Seconds from 1601-01-01, where `FILETIME` starts, to the Unix epoch.
+const FILETIME_UNIX_EPOCH_SECONDS: u64 = 11_644_473_600;
+
+fn unix_seconds(filetime: u64) -> Option<u64> {
+    (filetime / 10_000_000).checked_sub(FILETIME_UNIX_EPOCH_SECONDS)
+}
+
+/// The facts of the record at the start of `record`, `FILE_ID_EXTD_DIR_INFO`
+/// layout. `None` for directories, reparse points and anything whose content is
+/// not local: those are inspected through their own handle.
+fn record_facts(record: &[u8], volume_serial: u64) -> Option<ListedFile> {
+    let attributes = read_u32(
+        record,
+        std::mem::offset_of!(FILE_ID_EXTD_DIR_INFO, FileAttributes),
+    )?;
+    if attributes & (ATTRIBUTE_DIRECTORY | ATTRIBUTE_REPARSE_POINT | RECALL_ATTRIBUTES) != 0 {
+        return None;
+    }
+    let id_at = std::mem::offset_of!(FILE_ID_EXTD_DIR_INFO, FileId);
+    Some(ListedFile {
+        volume_serial,
+        file_id: record.get(id_at..id_at.checked_add(16)?)?.try_into().ok()?,
+        logical: read_u64(
+            record,
+            std::mem::offset_of!(FILE_ID_EXTD_DIR_INFO, EndOfFile),
+        )?,
+        allocation: read_u64(
+            record,
+            std::mem::offset_of!(FILE_ID_EXTD_DIR_INFO, AllocationSize),
+        )?,
+        created: read_u64(
+            record,
+            std::mem::offset_of!(FILE_ID_EXTD_DIR_INFO, CreationTime),
+        )
+        .and_then(unix_seconds),
+        modified: read_u64(
+            record,
+            std::mem::offset_of!(FILE_ID_EXTD_DIR_INFO, LastWriteTime),
+        )
+        .and_then(unix_seconds),
+    })
+}
+
 /// Layout of one directory-information record class.
 struct DirClass {
     restart: FILE_INFO_BY_HANDLE_CLASS,
     next: FILE_INFO_BY_HANDLE_CLASS,
     name_length_offset: usize,
     name_offset: usize,
+    /// Whether the record carries the 128-bit file id that inspection reports.
+    facts: bool,
 }
 
 const EXTD_CLASS: DirClass = DirClass {
@@ -329,12 +387,14 @@ const EXTD_CLASS: DirClass = DirClass {
     next: FileIdExtdDirectoryInfo,
     name_length_offset: std::mem::offset_of!(FILE_ID_EXTD_DIR_INFO, FileNameLength),
     name_offset: std::mem::offset_of!(FILE_ID_EXTD_DIR_INFO, FileName),
+    facts: true,
 };
 const BOTH_CLASS: DirClass = DirClass {
     restart: FileIdBothDirectoryRestartInfo,
     next: FileIdBothDirectoryInfo,
     name_length_offset: std::mem::offset_of!(FILE_ID_BOTH_DIR_INFO, FileNameLength),
     name_offset: std::mem::offset_of!(FILE_ID_BOTH_DIR_INFO, FileName),
+    facts: false,
 };
 
 const LIST_BUFFER_BYTES: usize = 64 * 1024;
@@ -350,12 +410,18 @@ fn read_u32(buffer: &[u8], offset: usize) -> Option<u32> {
     Some(u32::from_le_bytes(bytes.try_into().ok()?))
 }
 
+fn read_u64(buffer: &[u8], offset: usize) -> Option<u64> {
+    let bytes = buffer.get(offset..offset.checked_add(8)?)?;
+    Some(u64::from_le_bytes(bytes.try_into().ok()?))
+}
+
 fn list_with_class(
     dir: &Handle,
     parent: &Path,
     class: &DirClass,
     wanted: usize,
-) -> Result<Vec<PathBuf>, ListFailure> {
+    volume_serial: u64,
+) -> Result<Vec<(PathBuf, Option<ListedFile>)>, ListFailure> {
     // u64 backing storage gives the 8-byte alignment the records require.
     let mut storage = vec![0u64; LIST_BUFFER_BYTES / 8];
     let mut out = Vec::new();
@@ -411,7 +477,14 @@ fn list_with_class(
                 .collect();
             let is_dot = units == [u16::from(b'.')] || units == [u16::from(b'.'); 2];
             if !is_dot {
-                out.push(parent.join(OsString::from_wide(&units)));
+                let facts = if class.facts {
+                    buffer
+                        .get(offset..)
+                        .and_then(|record| record_facts(record, volume_serial))
+                } else {
+                    None
+                };
+                out.push((parent.join(OsString::from_wide(&units)), facts));
                 if out.len() >= wanted {
                     break;
                 }
@@ -470,6 +543,16 @@ fn ancestor_identity_snapshot(path: &Path) -> Result<Vec<FILE_ID_INFO>, FsError>
 /// (GetFileInformationByHandleEx), so a swapped ancestor cannot redirect the
 /// listing once the handle is pinned.
 pub(super) fn children_bounded(path: &Path, limit: usize) -> Result<(Vec<PathBuf>, bool), FsError> {
+    bulk_children_bounded(path, limit).map(|(listed, truncated)| {
+        (
+            listed.into_iter().map(|(child, _)| child).collect(),
+            truncated,
+        )
+    })
+}
+
+/// The same listing, keeping each regular file's facts.
+pub(super) fn bulk_children_bounded(path: &Path, limit: usize) -> Result<ListedChildren, FsError> {
     let ancestors_before = ancestor_identity_snapshot(path)?;
     let metadata = fs::symlink_metadata(path)
         .map_err(|error| FsError::new(format!("listing refused: metadata failed: {error}")))?;
@@ -521,17 +604,20 @@ pub(super) fn children_bounded(path: &Path, limit: usize) -> Result<(Vec<PathBuf
     }
 
     let wanted = limit.saturating_add(1);
-    let mut children = match list_with_class(&dir, path, &EXTD_CLASS, wanted) {
+    let serial = dir_id.VolumeSerialNumber;
+    let mut children = match list_with_class(&dir, path, &EXTD_CLASS, wanted, serial) {
         Ok(children) => children,
-        Err(ListFailure::Unsupported) => match list_with_class(&dir, path, &BOTH_CLASS, wanted) {
-            Ok(children) => children,
-            Err(ListFailure::Unsupported) => {
-                return Err(FsError::new(
-                    "directory listing classes unsupported on this filesystem",
-                ));
+        Err(ListFailure::Unsupported) => {
+            match list_with_class(&dir, path, &BOTH_CLASS, wanted, serial) {
+                Ok(children) => children,
+                Err(ListFailure::Unsupported) => {
+                    return Err(FsError::new(
+                        "directory listing classes unsupported on this filesystem",
+                    ));
+                }
+                Err(ListFailure::Failed(error)) => return Err(error),
             }
-            Err(ListFailure::Failed(error)) => return Err(error),
-        },
+        }
         Err(ListFailure::Failed(error)) => return Err(error),
     };
     let truncated = children.len() > limit;

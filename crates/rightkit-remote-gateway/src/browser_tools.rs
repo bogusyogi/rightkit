@@ -12,7 +12,8 @@
 //! `unsupported`, `browser_unavailable`, `browser_timeout` and `browser_failed`.
 
 use crate::sensitive;
-use crate::{Origin, Refusal, Requester, Result};
+use crate::settings::Settings;
+use crate::{Call, Origin, Refusal, Requester, Result, app_name};
 use serde_json::Value;
 
 /// How long one call waits for the owner (an approval, a sign-in) before it answers `waiting`;
@@ -64,6 +65,20 @@ pub fn gate(
         return Err(Refusal::new("agent_only", refusal_text));
     }
     switches()
+}
+
+/// [`gate`] for one call, with the owner-only `agentBrowser` switch: what every `browser.*` tool
+/// and `browser.read` pass before anything else.
+pub fn agent_gate(settings: &Settings, call: &Call) -> Result<()> {
+    gate(
+        call.origin,
+        &call.requester,
+        &format!(
+            "the browser tools run only inside the agent {} starts for the owner's own tasks",
+            app_name()
+        ),
+        || settings.require_agent_browser(),
+    )
 }
 
 /// A text argument: trimmed, not empty, at most `max` characters, no control characters.

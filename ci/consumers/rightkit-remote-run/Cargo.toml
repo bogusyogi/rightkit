@@ -1,0 +1,10 @@
+[package]
+name = "rightkit-remote-run-registry-consumer"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[workspace]
+
+[dependencies]
+rightkit-remote-run = { version = "=0.1.0" }

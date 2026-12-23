@@ -304,13 +304,29 @@ fn error_line_count(text: &str) -> usize {
         .count()
 }
 
-/// Stable lexical token estimate used by budget routing and telemetry.
-///
-/// This deliberately counts word-like spans instead of characters, so a
-/// budget cannot be defeated by whitespace. The ONNX path may select content,
-/// but this accounting remains available when its large model assets are not.
-pub fn estimate_tokens(text: &str) -> usize {
+/// Counts the tokens of a text for budget routing and telemetry. A count must not
+/// fall when text is appended.
+pub type TokenCounter = fn(&str) -> usize;
+
+static TOKEN_COUNTER: std::sync::OnceLock<TokenCounter> = std::sync::OnceLock::new();
+
+/// Name the counter every Push budget uses, once at startup. Returns `false` when
+/// one is already installed.
+pub fn install_token_counter(counter: TokenCounter) -> bool {
+    TOKEN_COUNTER.set(counter).is_ok()
+}
+
+/// Counts word-like spans instead of characters, so a budget cannot be defeated
+/// by whitespace.
+fn word_count(text: &str) -> usize {
     text.split_whitespace().count()
+}
+
+/// Token estimate used by budget routing and telemetry: the installed counter, or
+/// the word count. The ONNX path may select content, but this accounting remains
+/// available when its large model assets are not.
+pub fn estimate_tokens(text: &str) -> usize {
+    TOKEN_COUNTER.get().copied().unwrap_or(word_count)(text)
 }
 
 /// Compress prose to a token budget while preserving safety-critical lines.
@@ -423,25 +439,28 @@ pub fn compress_to_budget_with_options(
 }
 
 fn truncate_to_tokens(text: &str, budget: usize) -> String {
+    truncate_with(text, budget, estimate_tokens)
+}
+
+/// The longest prefix ending on a word that `counter` fits into `budget`.
+fn truncate_with(text: &str, budget: usize, counter: impl Fn(&str) -> usize) -> String {
     if budget == 0 {
         return String::new();
     }
-    let mut words = 0usize;
-    let mut in_word = false;
-    for (idx, c) in text.char_indices() {
-        if c.is_whitespace() {
-            in_word = false;
-            continue;
-        }
-        if !in_word {
-            words += 1;
-            if words > budget {
-                return text[..idx].trim_end().to_string();
-            }
-            in_word = true;
-        }
+    if counter(text) <= budget {
+        return text.to_string();
     }
-    text.to_string()
+    let ends = text
+        .char_indices()
+        .filter(|(_, c)| !c.is_whitespace())
+        .map(|(idx, c)| idx + c.len_utf8())
+        .filter(|&end| text[end..].chars().next().is_none_or(char::is_whitespace))
+        .collect::<Vec<_>>();
+    let fitting = ends.partition_point(|&end| counter(&text[..end]) <= budget);
+    match fitting.checked_sub(1) {
+        Some(last) => text[..ends[last]].to_string(),
+        None => String::new(),
+    }
 }
 
 fn protected_line(line: &str) -> bool {
@@ -915,4 +934,23 @@ fn llmlingua_asset_paths() -> Result<(std::path::PathBuf, std::path::PathBuf), S
     }
     let tokenizer = llmlingua_tokenizer_path()?;
     Ok((model, tokenizer))
+}
+
+#[cfg(test)]
+mod token_counter_tests {
+    use super::*;
+
+    #[test]
+    fn default_counter_is_the_word_count() {
+        assert_eq!(estimate_tokens("  one  two\nthree "), 3);
+        assert_eq!(truncate_with("one two three", 2, word_count), "one two");
+        assert_eq!(truncate_with("one two ", 2, word_count), "one two ");
+    }
+
+    #[test]
+    fn truncation_follows_the_counter_it_is_given() {
+        let chars = |text: &str| text.len();
+        assert_eq!(truncate_with("one two three", 8, chars), "one two");
+        assert_eq!(truncate_with("one two three", 2, chars), "");
+    }
 }

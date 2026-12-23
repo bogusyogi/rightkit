@@ -274,8 +274,14 @@ pub(crate) fn ensure_memory_schema(db: &Connection) -> rusqlite::Result<()> {
          CREATE INDEX IF NOT EXISTS cortex_lifecycle_review_signals_v1_memory
            ON cortex_lifecycle_review_signals_v1(memory_id);
          CREATE INDEX IF NOT EXISTS cortex_lifecycle_review_signals_v1_scope
-           ON cortex_lifecycle_review_signals_v1(scope_id);
-         -- CTX-043 (decision 19): the bytes an agent submitted through
+           ON cortex_lifecycle_review_signals_v1(scope_id);",
+    )?;
+    migrate_agent_sources(db)?;
+    db.execute_batch(AGENT_SOURCE_TABLE)?;
+    db.execute_batch(AGENT_SOURCE_GUARDS)
+}
+
+const AGENT_SOURCE_TABLE: &str = "-- CTX-043 (decision 19): the bytes an agent submitted through
          -- `membrane_memory_push` are the immutable admission record. The
          -- canonical `memories` row the admission pipeline derived from them
          -- is only the lifecycle/retrieval projection of these bytes;
@@ -297,9 +303,9 @@ pub(crate) fn ensure_memory_schema(db: &Connection) -> rusqlite::Result<()> {
            raw_sha256 TEXT NOT NULL,
            caller_input_json TEXT NOT NULL DEFAULT '{}',
            recorded_at_ms INTEGER NOT NULL,
-           PRIMARY KEY(scope_id, request_id),
-           FOREIGN KEY(memory_id) REFERENCES memories(id)) STRICT;
-         CREATE INDEX IF NOT EXISTS cortex_agent_memory_source_memory_v1
+           PRIMARY KEY(scope_id, request_id)) STRICT;";
+
+const AGENT_SOURCE_GUARDS: &str = "CREATE INDEX IF NOT EXISTS cortex_agent_memory_source_memory_v1
            ON cortex_agent_memory_source_v1(memory_id);
          -- CTX-025: erasure is the only governed delete from the source
          -- table. `MemoryStore::hard_erase` inserts this row's permit inside
@@ -315,8 +321,36 @@ pub(crate) fn ensure_memory_schema(db: &Connection) -> rusqlite::Result<()> {
            BEFORE DELETE ON cortex_agent_memory_source_v1
            WHEN NOT EXISTS (SELECT 1 FROM cortex_erasure_permit_v1 permit
                             WHERE permit.memory_id = OLD.memory_id)
-           BEGIN SELECT RAISE(ABORT, 'immutable Cortex agent memory source'); END;"
-    )
+           BEGIN SELECT RAISE(ABORT, 'immutable Cortex agent memory source'); END;";
+
+pub(crate) fn migrate_agent_sources(db: &Connection) -> rusqlite::Result<()> {
+    let legacy: bool = db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM pragma_foreign_key_list('cortex_agent_memory_source_v1')
+          WHERE [table]='memories' AND [from]='memory_id' AND [to]='id')",
+        [],
+        |row| row.get(0),
+    )?;
+    if !legacy {
+        return Ok(());
+    }
+    db.execute_batch("SAVEPOINT migrate_agent_sources")?;
+    let result = (|| {
+        db.execute_batch(
+            "ALTER TABLE cortex_agent_memory_source_v1 RENAME TO cortex_agent_memory_source_legacy",
+        )?;
+        db.execute_batch(AGENT_SOURCE_TABLE)?;
+        db.execute_batch(
+            "INSERT INTO cortex_agent_memory_source_v1
+               SELECT * FROM cortex_agent_memory_source_legacy;
+             DROP TABLE cortex_agent_memory_source_legacy;",
+        )?;
+        db.execute_batch(AGENT_SOURCE_GUARDS)?;
+        db.execute_batch("RELEASE migrate_agent_sources")
+    })();
+    if result.is_err() {
+        db.execute_batch("ROLLBACK TO migrate_agent_sources; RELEASE migrate_agent_sources")?;
+    }
+    result
 }
 
 /// One immutable CTX-043 push-source row. Serialized inside the
@@ -2899,5 +2933,57 @@ impl Drop for AdmissionRecoveryWorker {
         if let Some(thread) = self.thread.take() {
             let _ = thread.join();
         }
+    }
+}
+
+#[cfg(test)]
+mod agent_source_migration_tests {
+    use super::*;
+
+    fn foreign_keys(db: &Connection) -> i64 {
+        db.query_row(
+            "SELECT COUNT(*) FROM pragma_foreign_key_list('cortex_agent_memory_source_v1')",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn legacy_source_table_loses_its_memory_key_and_keeps_its_rows() {
+        let db = Connection::open_in_memory().unwrap();
+        db.execute_batch("CREATE TABLE memories(id TEXT PRIMARY KEY);")
+            .unwrap();
+        let legacy = AGENT_SOURCE_TABLE.replace(
+            "PRIMARY KEY(scope_id, request_id)) STRICT;",
+            "PRIMARY KEY(scope_id, request_id), FOREIGN KEY(memory_id) REFERENCES memories(id)) STRICT;",
+        );
+        db.execute_batch(&legacy).unwrap();
+        db.execute_batch(AGENT_SOURCE_GUARDS).unwrap();
+        db.execute_batch(
+            "INSERT INTO memories VALUES('m');
+             INSERT INTO cortex_agent_memory_source_v1
+               VALUES('m','r','repo','scope','caller',x'00','sha','{}',1);",
+        )
+        .unwrap();
+        assert_eq!(foreign_keys(&db), 1);
+
+        ensure_memory_schema(&db).unwrap();
+        ensure_memory_schema(&db).unwrap();
+
+        assert_eq!(foreign_keys(&db), 0);
+        db.execute_batch("DELETE FROM memories WHERE id='m'")
+            .unwrap();
+        let rows: i64 = db
+            .query_row(
+                "SELECT COUNT(*) FROM cortex_agent_memory_source_v1",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(rows, 1);
+        assert!(db
+            .execute_batch("DELETE FROM cortex_agent_memory_source_v1")
+            .is_err());
     }
 }

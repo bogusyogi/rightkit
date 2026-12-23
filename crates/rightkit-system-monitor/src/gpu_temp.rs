@@ -7,7 +7,9 @@
 //! (or `none` when no GPU answered that time), a space, then the fans as comma-separated
 //! tokens, `r1450` for revolutions per minute (`nvmlDeviceGetFanSpeedRPM`, newer drivers) or
 //! `p42` for percent of maximum (`nvmlDeviceGetFanSpeed_v2` / `nvmlDeviceGetFanSpeed`), or
-//! `-` when the driver reports no fan. A fan that does not answer is left out, never 0. It ends when its standard input closes (the
+//! `-` when the driver reports no fan. A fan that does not answer is left out, never 0. A third
+//! field is the board power of every GPU that reports it, added up, as `w28500` in milliwatts
+//! (`nvmlDeviceGetPowerUsage`), or `-` when none does. It ends when its standard input closes (the
 //! parent went away or lost interest). Exit code 2, with no output, when there is no NVIDIA
 //! driver or GPU.
 
@@ -40,6 +42,8 @@ mod imp {
 
     type Device = *mut c_void;
     type GetTemperature = unsafe extern "C" fn(Device, i32, *mut u32) -> i32;
+    /// `nvmlDeviceGetPowerUsage(device, &mut milliwatts)`.
+    type GetPowerUsage = unsafe extern "C" fn(Device, *mut u32) -> i32;
     /// `nvmlDeviceGetNumFans(device, &mut count)`.
     type GetNumFans = unsafe extern "C" fn(Device, *mut u32) -> i32;
     /// `nvmlDeviceGetFanSpeed_v2(device, fan, &mut percent)`.
@@ -71,12 +75,14 @@ mod imp {
     struct Sample {
         celsius: Option<u32>,
         fans: Vec<Fan>,
+        milliwatts: Option<u32>,
     }
 
     struct Nvml {
         devices: Vec<Device>,
         /// `nvmlDeviceGetTemperature(device, NVML_TEMPERATURE_GPU = 0, &mut degrees_celsius)`.
         get_temperature: GetTemperature,
+        power_usage: Option<GetPowerUsage>,
         /// Each of these is absent on drivers that predate it; none is required.
         num_fans: Option<GetNumFans>,
         fan_rpm: Option<GetFanSpeedRpm>,
@@ -143,9 +149,13 @@ mod imp {
                 .map(|f| unsafe { std::mem::transmute::<*mut c_void, GetFanSpeedV2>(f) });
             let fan_percent = export(module, b"nvmlDeviceGetFanSpeed\0")
                 .map(|f| unsafe { std::mem::transmute::<*mut c_void, GetFanSpeed>(f) });
+            // SAFETY: the NVML header's signature; an absent export leaves power unreported.
+            let power_usage = export(module, b"nvmlDeviceGetPowerUsage\0")
+                .map(|f| unsafe { std::mem::transmute::<*mut c_void, GetPowerUsage>(f) });
             (!devices.is_empty()).then_some(Self {
                 devices,
                 get_temperature,
+                power_usage,
                 num_fans,
                 fan_rpm,
                 fan_percent_v2,
@@ -202,7 +212,22 @@ mod imp {
             Sample {
                 celsius: self.hottest(),
                 fans,
+                milliwatts: self.board_power(),
             }
+        }
+
+        /// The power drawn by every GPU that reports it, in milliwatts; `None` when none does.
+        fn board_power(&self) -> Option<u32> {
+            let get = self.power_usage?;
+            self.devices
+                .iter()
+                .filter_map(|device| {
+                    let mut milliwatts = 0u32;
+                    // SAFETY: a handle NVML returned and an out pointer valid for the call.
+                    let status = unsafe { get(*device, &mut milliwatts) };
+                    (status == 0).then_some(milliwatts)
+                })
+                .reduce(u32::saturating_add)
         }
 
         /// The hottest GPU's core temperature in degrees Celsius; `None` when none answers.
@@ -252,7 +277,10 @@ mod imp {
                     .collect();
                 tokens.join(",")
             };
-            let line = format!("{celsius} {fans}");
+            let power = sample
+                .milliwatts
+                .map_or_else(|| "-".to_string(), |mw| format!("w{mw}"));
+            let line = format!("{celsius} {fans} {power}");
             if writeln!(out, "{line}").is_err() || out.flush().is_err() {
                 return 0;
             }

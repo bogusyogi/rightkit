@@ -3,6 +3,7 @@
 ## 0.2.7
 
 - `diagnostics::settings_projection`: the non-secret dictation settings a report carries. Moved from HeardRight. Additive. (bogusyogi/heardright#349)
+- Content already written to the diagnostics log is stripped once.
 
 ## 0.2.6
 

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.0
+
+- Breaking: `EngineEvent` gains a variant, so an exhaustive match adds an arm. `EngineEvent::VadStatus` carries the engine's voice activity state.
+
 ## 0.3.4
 
 - `host_bridges`: the media and telemetry bridges between the shell and the engine. Moved from HeardRight. (bogusyogi/heardright#349)

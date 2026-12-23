@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.5.4
+
+- New opt-in `dictation` feature and module: `Dictation` (push-to-talk session), `CpalRecorder`, `RecordingFolder`, `VoiceCode`, `VoiceEvent`, availability and microphone privacy settings targets. The app supplies the recording folder name, capture thread name and request id prefix. Additive; the default build is unchanged. Not compiled here.
+- Additive, moved from a host. `ensure_host` with `HostLaunch`, `Stance` and `answers_handshake`: yield to the speech host that answers, or start the installed engine for a role that hosts. Not compiled or run.
+
 ## 0.5.3
 
 - F07 (Adrian, 7 December 2026: "add a neutral host role at the lowest rank that never takes over, and move CTL_SPEECH_ROLE to it. Additive."; bogusyogi/rightkit#2099): `HostRole::Neutral`, wire value `neutral`, rank 5, below every other role, also accepted by `from_wire`, `parse_env` and `rank_table`. A caller with this role never gets `HostPlan::TakeOver` (the daemon asks for a takeover only against a higher rank number), so it uses whichever host runs or starts the installed HeardRight. An exhaustive `match` over `HostRole` outside this crate needs an arm.

@@ -139,6 +139,46 @@ impl Drop for Reader {
     }
 }
 
+const ACCESSIBILITY_CHANGED: &str = "com.apple.accessibility.api";
+
+pub struct AccessibilityWatch {
+    observer: Observer,
+}
+
+// SAFETY: the distributed center is thread-safe and the token is an opaque object only ever handed
+// back to `removeObserver:` once, in `drop`; retaining and releasing is atomic.
+unsafe impl Send for AccessibilityWatch {}
+// SAFETY: as above; a shared reference gives no access to the center or token.
+unsafe impl Sync for AccessibilityWatch {}
+
+impl AccessibilityWatch {
+    pub fn start(on_change: impl Fn() + Send + Sync + 'static) -> Self {
+        let center: Retained<NSNotificationCenter> =
+            Retained::into_super(NSDistributedNotificationCenter::defaultCenter());
+        let name = NSString::from_str(ACCESSIBILITY_CHANGED);
+        let block = RcBlock::new(move |_notification: NonNull<NSNotification>| {
+            on_change();
+        });
+        // SAFETY: the name is a plain string, the sender filter and queue are absent, and the block
+        // only calls the `Send + Sync` hook it owns, so running it on the posting thread is sound.
+        let token = unsafe {
+            center.addObserverForName_object_queue_usingBlock(Some(&*name), None, None, &block)
+        };
+        Self {
+            observer: (center, token),
+        }
+    }
+}
+
+impl Drop for AccessibilityWatch {
+    fn drop(&mut self) {
+        let observer: &AnyObject = (*self.observer.1).as_ref();
+        // SAFETY: `token` was returned by `addObserverForName:object:queue:usingBlock:` on `center`
+        // and is removed exactly once, here.
+        unsafe { self.observer.0.removeObserver(observer) };
+    }
+}
+
 /// Reads Low Power Mode. It arrived in macOS 12, where asking an older system would raise an
 /// exception, so the selector is checked first.
 pub(crate) fn read_low_power(shared: &Shared) {

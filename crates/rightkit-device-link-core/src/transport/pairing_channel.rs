@@ -49,6 +49,9 @@ const MAX_RESUMES: u8 = 5;
 /// A join-token session has nobody to wait for: the joiner sends its confirmation and proof
 /// right after the reveal, so a connection that sits silent past this ends the session.
 const JOIN_CONFIRM_WAIT_MS: u64 = 20_000;
+/// New streams a Joiner tries for final messages that were cut off, below [`MAX_RESUMES`].
+const JOIN_REPLAYS: u8 = 3;
+const JOIN_REPLAY_PAUSE: Duration = Duration::from_secs(1);
 
 #[derive(Debug, thiserror::Error)]
 pub enum ChannelError {
@@ -115,8 +118,9 @@ fn remaining(until_ms: u64) -> Result<Duration, ChannelError> {
     Ok(Duration::from_millis(until_ms - now))
 }
 
-trait Stream: Read + Write + Send {}
-impl<T: Read + Write + Send> Stream for T {}
+/// A stream the pairing messages run over.
+pub trait PairStream: Read + Write + Send {}
+impl<T: Read + Write + Send> PairStream for T {}
 
 /// The side of a pairing stream the channel cannot do through `Read` and `Write`: bounding each
 /// wait, and ending the sending direction. The TCP channel uses its socket; the mesh channel
@@ -126,16 +130,21 @@ pub trait PairControl: Send {
     fn set_timeout(&self, wait: Duration) -> io::Result<()>;
     /// Finish the sending direction after the last message.
     fn shutdown_write(&self);
+    /// A new stream to the same Host, for a Joiner whose stream was cut after it sent its
+    /// confirmation. `None`: no new stream can be had.
+    fn redial(&self) -> Option<(Box<dyn PairStream>, Box<dyn PairControl>)> {
+        None
+    }
 }
 
 /// A line-framed stream. `control` bounds the waits and ends the connection.
 struct Wire {
-    reader: BufReader<Box<dyn Stream>>,
+    reader: BufReader<Box<dyn PairStream>>,
     control: Box<dyn PairControl>,
 }
 
 impl Wire {
-    fn new(stream: Box<dyn Stream>, control: Box<dyn PairControl>) -> Self {
+    fn new(stream: Box<dyn PairStream>, control: Box<dyn PairControl>) -> Self {
         Self {
             reader: BufReader::new(stream),
             control,
@@ -219,6 +228,11 @@ pub trait HostHooks: Send + 'static {
     /// After `approved`, for a join token or QR: the Host's device-key redemption of the token
     /// grant that `admit_proof` carries. It travels in the same final message.
     fn admit_redemption(&mut self) -> Option<super::super::circle::Redemption> {
+        None
+    }
+    /// After `approved`: the relay this Host advertises, empty when it has none. It travels in the
+    /// same final message. `None` says nothing about it.
+    fn relay_url(&mut self) -> Option<String> {
         None
     }
     /// The session ended: `Ok` after the enrolment message was sent.
@@ -376,6 +390,7 @@ fn host_session(
             let mut enrol = run.session.enrol(&enrol_code, now_ms())?;
             enrol.admit = run.hooks.admit_proof();
             enrol.redemption = run.hooks.admit_redemption();
+            enrol.relay = run.hooks.relay_url();
             // The record exists. Keep the exact final lines before sending them, so a stream
             // that dies mid-delivery can be served the same bytes again.
             let mut lines = frame_line(&Frame::HostConfirm(host_confirm))?;
@@ -484,19 +499,13 @@ fn join_session(
     })
     .ok_or(ChannelError::NoCode)?;
     let confirm = session.enter_code(identity, &typed, now_ms())?;
+    let confirm = Frame::JoinerConfirm(confirm);
     wire.set_deadline(expires)?;
-    wire.write(&Frame::JoinerConfirm(confirm))?;
+    wire.write(&confirm)?;
 
     // The Host owner approves in their own time, within the session.
-    wire.set_deadline(expires)?;
-    let Frame::HostConfirm(host_confirm) = wire.read()? else {
-        return Err(ChannelError::Protocol("expected host confirm"));
-    };
+    let (host_confirm, enrol) = await_delivery(wire, &offer, &confirm, expires)?;
     let outcome = session.finish(&host_confirm, now_ms())?;
-    wire.set_deadline(expires)?;
-    let Frame::Enrol(enrol) = wire.read()? else {
-        return Err(ChannelError::Protocol("expected enrolment"));
-    };
     let grant = session.receive_enrol(&enrol, now_ms())?;
     Ok((outcome, grant))
 }
@@ -553,23 +562,84 @@ fn join_token_session(
     wire.write(&Frame::Reveal(reveal))?;
 
     let (confirm, proof) = session.enter_join(identity, &token.secret, now_ms())?;
-    wire.set_deadline(expires)?;
-    wire.write(&Frame::JoinerJoinConfirm(JoinProofMsg {
+    let confirm = Frame::JoinerJoinConfirm(JoinProofMsg {
         confirm,
         proof: hex(&proof),
-    }))?;
-
+    });
     wire.set_deadline(expires)?;
+    wire.write(&confirm)?;
+
+    let (host_confirm, enrol) = await_delivery(wire, &offer, &confirm, expires)?;
+    let outcome = session.finish(&host_confirm, now_ms())?;
+    let grant = session.receive_enrol(&enrol, now_ms())?;
+    Ok((outcome, grant))
+}
+
+// ---- the Host's final messages ------------------------------------------------------------------
+
+/// The Host's confirmation and enrolment. Both are read before either is used, so a stream cut
+/// between them or inside one leaves the session able to take the repeat.
+fn read_delivery(
+    wire: &mut Wire,
+    until_ms: u64,
+) -> Result<(PairConfirm, Box<PairEnrol>), ChannelError> {
+    wire.set_deadline(until_ms)?;
     let Frame::HostConfirm(host_confirm) = wire.read()? else {
         return Err(ChannelError::Protocol("expected host confirm"));
     };
-    let outcome = session.finish(&host_confirm, now_ms())?;
-    wire.set_deadline(expires)?;
+    wire.set_deadline(until_ms)?;
     let Frame::Enrol(enrol) = wire.read()? else {
         return Err(ChannelError::Protocol("expected enrolment"));
     };
-    let grant = session.receive_enrol(&enrol, now_ms())?;
-    Ok((outcome, grant))
+    Ok((host_confirm, enrol))
+}
+
+/// [`read_delivery`], and when the stream drops after the confirmation was sent, the same
+/// confirmation again on a new stream (the Host's resume path), within the session. The first
+/// failure is what is reported when no repeat is served.
+fn await_delivery(
+    wire: &mut Wire,
+    offer: &PairOffer,
+    confirm: &Frame,
+    until_ms: u64,
+) -> Result<(PairConfirm, Box<PairEnrol>), ChannelError> {
+    let first = match read_delivery(wire, until_ms) {
+        Ok(delivery) => return Ok(delivery),
+        Err(error) => error,
+    };
+    for _ in 0..JOIN_REPLAYS {
+        if remaining(until_ms).is_err() {
+            break;
+        }
+        thread::sleep(JOIN_REPLAY_PAUSE);
+        let Some((stream, control)) = wire.control.redial() else {
+            continue;
+        };
+        let mut again = Wire::new(stream, control);
+        if let Ok(delivery) = replay(&mut again, offer, confirm, until_ms) {
+            *wire = again;
+            return Ok(delivery);
+        }
+    }
+    Err(first)
+}
+
+fn replay(
+    wire: &mut Wire,
+    offer: &PairOffer,
+    confirm: &Frame,
+    until_ms: u64,
+) -> Result<(PairConfirm, Box<PairEnrol>), ChannelError> {
+    wire.set_timeout(FIRST_MESSAGE_WAIT)?;
+    let Frame::Offer(repeat) = wire.read()? else {
+        return Err(ChannelError::Protocol("expected offer"));
+    };
+    if repeat.pairing_id != offer.pairing_id || repeat.host_key != offer.host_key {
+        return Err(ChannelError::Protocol("the offer is for another pairing"));
+    }
+    wire.set_deadline(until_ms)?;
+    wire.write(confirm)?;
+    read_delivery(wire, until_ms)
 }
 
 // ---- Host over a stream the caller accepted (the mesh) -----------------------------------------
@@ -585,6 +655,8 @@ pub struct StreamHost {
     expires_at_ms: u64,
     run: Arc<std::sync::Mutex<Option<HostRun>>>,
     resume: Arc<std::sync::Mutex<Option<ResumeState>>>,
+    /// The Joiner key whose first connection is still in `host_session`.
+    running: std::sync::Mutex<Option<[u8; 32]>>,
 }
 
 fn lock_run(run: &std::sync::Mutex<Option<HostRun>>) -> std::sync::MutexGuard<'_, Option<HostRun>> {
@@ -661,6 +733,7 @@ fn open_host(
         expires_at_ms,
         run,
         resume: Arc::new(std::sync::Mutex::new(None)),
+        running: std::sync::Mutex::new(None),
     });
     let watcher = Arc::clone(&host);
     thread::Builder::new()
@@ -737,9 +810,11 @@ impl StreamHost {
             return;
         };
         run.peer = peer;
+        *self.lock_running() = Some(peer);
         let result = host_session(wire, &accept, &mut run);
         let Some(cache) = run.cache.take() else {
             run.hooks.finished(&result);
+            *self.lock_running() = None;
             return;
         };
         // The owner approved and the record exists. A failed delivery is not final yet: the
@@ -760,6 +835,7 @@ impl StreamHost {
             hooks,
             ended: delivered,
         });
+        *self.lock_running() = None;
         let state = Arc::clone(&self.resume);
         let _ = thread::Builder::new()
             .name("rightkit-pairing-resume".to_string())
@@ -775,12 +851,22 @@ impl StreamHost {
             });
     }
 
-    /// A Joiner repeated its confirmation on a new stream. Served only for the same pairing id,
+    fn lock_running(&self) -> std::sync::MutexGuard<'_, Option<[u8; 32]>> {
+        self.running
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// A Joiner repeated its confirmation on a new stream. A repeat that arrives while the first
+    /// connection's session still waits for the owner is held until that session ends. Served only for the same pairing id,
     /// the same Joiner key (the transport's and the signed confirmation's) and the same
     /// confirmation, within the window, while the record is still active. Anything else ends the
     /// stream; only an expired window, too many repeats or a revoked record drop the cache. The stream is the only error channel: the Joiner
     /// treats a close here as final.
     fn serve_resume(&self, peer: [u8; 32], mut wire: Wire, confirm: &PairConfirm) {
+        while lock_resume(&self.resume).is_none() && *self.lock_running() == Some(peer) {
+            thread::sleep(DECISION_POLL);
+        }
         let lines = {
             let mut guard = lock_resume(&self.resume);
             let Some(state) = guard.as_mut() else {

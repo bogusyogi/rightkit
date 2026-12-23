@@ -14,7 +14,7 @@
 //! corpus run on 2026-09-04; cap 4 was the then-current comparator. See
 //! docs/experiments/2026-09-04-onnx-beam-qualification.md section 7.
 
-use rightkit_asr::onnx_tdt::OnnxAsr;
+use rightkit_asr::onnx_tdt::{take_batched_run_stats, OnnxAsr};
 use rightkit_asr::parakeet_core::bias::ContextBias;
 use rightkit_asr::parakeet_core::tdt_beam::{force_time_advance, rnnt_step, tdt_step, BeamHyp};
 
@@ -60,6 +60,10 @@ pub(crate) fn decode_segment(
             mel_ms,
             encode_ms,
             0.0,
+            0.0,
+            0,
+            beam_width.max(1),
+            0.0,
             window_started,
             &encoded,
         );
@@ -97,6 +101,7 @@ pub(crate) fn decode_segment(
     };
     let root_state: State = model.initial_state();
 
+    take_batched_run_stats();
     let decoder_search_started = std::time::Instant::now();
     // ORT-16: the duration table depends only on the logit count, which is
     // fixed per model; build it once per window instead of once per expansion.
@@ -257,26 +262,30 @@ pub(crate) fn decode_segment(
         prune(&mut next, width);
         beam = next;
     }
+    let search_ms = decoder_search_started.elapsed().as_secs_f64() * 1_000.0;
+    let (decoder_ort_calls, decoder_ort) = take_batched_run_stats();
+    let finalize_started = std::time::Instant::now();
     prune(&mut beam, width);
     let hits = beam
         .into_iter()
         .next()
         .map(|(h, _)| h.hits)
         .unwrap_or_default();
+    let finalize_ms = finalize_started.elapsed().as_secs_f64() * 1_000.0;
     log_window_timing(
         win_start_sec,
         audio.len(),
         mel_ms,
         encode_ms,
-        decoder_search_started.elapsed().as_secs_f64() * 1_000.0,
+        search_ms,
+        decoder_ort.as_secs_f64() * 1_000.0,
+        decoder_ort_calls,
+        width,
+        finalize_ms,
         window_started,
         &encoded,
     );
-    crate::timeline_recorder::note_stage_detail(
-        mel_ms,
-        encode_ms,
-        decoder_search_started.elapsed().as_secs_f64() * 1_000.0,
-    );
+    crate::timeline_recorder::note_stage_detail(mel_ms, encode_ms, search_ms);
     Ok(hits)
 }
 
@@ -295,6 +304,10 @@ fn log_window_timing(
     mel_ms: f64,
     encode_ms: f64,
     decoder_search_wall_ms: f64,
+    decoder_ort_ms: f64,
+    decoder_ort_calls: usize,
+    beam_width: usize,
+    finalize_ms: f64,
     window_started: std::time::Instant,
     encoded: &rightkit_asr::onnx_tdt::EncoderOutput,
 ) {
@@ -306,6 +319,10 @@ fn log_window_timing(
         mel_ms,
         encode_ms,
         decoder_search_wall_ms,
+        decoder_ort_ms,
+        decoder_ort_calls,
+        beam_width,
+        finalize_ms,
         window_total_ms = window_started.elapsed().as_secs_f64() * 1_000.0,
         encoder_input_frames = encoded.input_frames,
         encoder_length_input = encoded.length_input,

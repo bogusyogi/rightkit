@@ -9,7 +9,7 @@
 // badge in the header (the one accent-family touch per brand.md), primary
 // action first, disclosure content above the action row.
 
-import type { ReactElement } from "react";
+import { useEffect, useRef, type ReactElement } from "react";
 import type { PendingApproval as ApprovalState } from "@rightkit/agent-ui-hooks/hooks/useApprovals";
 import type { SessionRow } from "@rightkit/agent-ui-core/lib/types";
 import type { DiffHunk, DiffHunkDecision } from "@rightkit/agent-ui-hooks/components/workbench/DiffView";
@@ -40,9 +40,21 @@ export default function PermissionCard({
   const title = pendingApproval.name
     ? approvalActionLabel(pendingApproval.name)
     : "Permission needed";
+  const cardRef = useRef<HTMLElement>(null);
+  const approvalId = pendingApproval.id;
+  useEffect(() => {
+    void approvalId;
+    const card = cardRef.current;
+    if (!card) return;
+    const active = document.activeElement;
+    if (active === null || active === document.body) card.focus();
+  }, [approvalId]);
 
   return (
     <section
+      ref={cardRef}
+      tabIndex={-1}
+      data-approval-card="true"
       aria-label="Permission request"
       // A permission request blocks the run until answered, but role="region"
       // is never announced when it appears — a screen-reader user simply sat

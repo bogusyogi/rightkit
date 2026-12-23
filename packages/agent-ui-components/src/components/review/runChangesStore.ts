@@ -11,7 +11,6 @@
 // The integration lane wires this store into the `WorkbenchContent`
 // panes (I2). For now, callers subscribe via `useRunChangesState` and
 // dispatch via the action creators below.
-
 import type {
   ChangeEntry,
   DiffBodyResponse,
@@ -33,6 +32,8 @@ export interface RevisionComment {
   author: string;
   createdAt: string;
   resolvedAt: string | null;
+  rowKey?: string;
+  lineLabel?: string | null;
 }
 
 export interface StaleAnchorAlert {
@@ -60,6 +61,7 @@ export interface RunChangesState {
   loading: boolean;
   lastError: string | null;
   cardExpanded: boolean;
+  viewed: Set<string>;
 }
 
 export type RunChangesAction =
@@ -75,7 +77,8 @@ export type RunChangesAction =
   | { type: "staleAnchor/observe"; anchor: StaleAnchorAlert }
   | { type: "undoConflict/set"; mutationId: string; message: string }
   | { type: "undoConflict/clear"; mutationId: string }
-  | { type: "card/expanded"; expanded: boolean };
+  | { type: "card/expanded"; expanded: boolean }
+  | { type: "viewed/toggle"; key: string };
 
 export const INITIAL_RUN_CHANGES_STATE: RunChangesState = {
   runId: null,
@@ -92,6 +95,7 @@ export const INITIAL_RUN_CHANGES_STATE: RunChangesState = {
   loading: false,
   lastError: null,
   cardExpanded: false,
+  viewed: new Set(),
 };
 
 export function reducer(state: RunChangesState, action: RunChangesAction): RunChangesState {
@@ -146,6 +150,11 @@ export function reducer(state: RunChangesState, action: RunChangesAction): RunCh
       const stages = new Map(state.stages);
       stages.set(action.mutationId, action.stage);
       return { ...state, stages };
+    }
+    case "viewed/toggle": {
+      const viewed = new Set(state.viewed);
+      if (!viewed.delete(action.key)) viewed.add(action.key);
+      return { ...state, viewed };
     }
     case "search/set":
       return { ...state, search: action.query };

@@ -18,7 +18,7 @@ use rightkit_context_protocol::ReadPathV1;
 use rightkit_db::rusqlite::{params, OptionalExtension};
 use serde_json::{json, Value};
 use std::path::Path;
-use std::sync::{Arc, Mutex, OnceLock, TryLockError};
+use std::sync::{Arc, Mutex, OnceLock, RwLock, TryLockError};
 use std::time::Duration;
 
 const TICKET_TTL_MS: i64 = 10 * 60 * 1000;
@@ -46,24 +46,133 @@ CREATE TABLE IF NOT EXISTS ledger_resolution_tickets (
 CREATE INDEX IF NOT EXISTS ledger_tickets_root ON ledger_resolution_tickets(repository_root,expires_at_ms);
 "#;
 
-static DAEMON_OWNER: OnceLock<Result<Arc<LedgerService>, String>> = OnceLock::new();
+#[derive(Default)]
+struct DaemonOwnerState {
+    owner: RwLock<Option<Arc<LedgerService>>>,
+    last_error: RwLock<Option<String>>,
+}
 
-pub(crate) fn active_owner() -> Result<Arc<LedgerService>, String> {
-    DAEMON_OWNER
-        .get()
-        .ok_or("membrane_unavailable:hub_inactive")?
-        .clone()
+static DAEMON_OWNER: OnceLock<DaemonOwnerState> = OnceLock::new();
+
+fn daemon_owner_state() -> &'static DaemonOwnerState {
+    DAEMON_OWNER.get_or_init(DaemonOwnerState::default)
+}
+
+pub fn active_owner() -> Result<Arc<LedgerService>, String> {
+    let state = daemon_owner_state();
+    let owner = state
+        .owner
+        .read()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if let Some(owner) = owner.as_ref() {
+        return Ok(Arc::clone(owner));
+    }
+    drop(owner);
+    let last_error = state
+        .last_error
+        .read()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .clone();
+    Err(match last_error {
+        Some(error) => format!("membrane_unavailable:retrying ({error})"),
+        None => "membrane_unavailable:retrying".to_owned(),
+    })
+}
+
+/// One attempt to open and install the resident owner; the resident retries until it succeeds.
+pub fn install_owner_attempt() -> Result<(), String> {
+    match open_explicit_owner() {
+        Ok(owner) => {
+            *daemon_owner_state()
+                .owner
+                .write()
+                .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(owner);
+            *daemon_owner_state()
+                .last_error
+                .write()
+                .unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
+            Ok(())
+        }
+        Err(error) => {
+            *daemon_owner_state()
+                .last_error
+                .write()
+                .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(error.clone());
+            Err(error)
+        }
+    }
+}
+
+/// `("open", None)` or `("retrying", last_error)`.
+pub fn owner_status() -> (&'static str, Option<String>) {
+    let state = daemon_owner_state();
+    let installed = state
+        .owner
+        .read()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .is_some();
+    if installed {
+        return ("open", None);
+    }
+    let last_error = state
+        .last_error
+        .read()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .clone();
+    ("retrying", last_error)
 }
 
 /// Request-scoped owner; opens canonical storage without installing residency.
-pub(crate) fn open_explicit_owner() -> Result<Arc<LedgerService>, String> {
+pub fn open_explicit_owner() -> Result<Arc<LedgerService>, String> {
     LedgerDb::open_default()
         .and_then(LedgerService::new)
         .map(Arc::new)
 }
 
+const REGISTER_BUSY_WAIT: Duration = Duration::from_secs(5);
+const REGISTER_BUSY_POLL: Duration = Duration::from_millis(100);
+const REGISTER_WORK_BUDGET: Duration = Duration::from_secs(600);
+
+/// Read-only index handle for one-shot command-line reads.
+pub fn open_cli_reader() -> Result<LedgerDb, String> {
+    LedgerDb::open_default_reader()
+}
+
+fn is_busy(error: &str) -> bool {
+    error.to_ascii_lowercase().contains("database is locked")
+}
+
+/// Index one enrolled root now, waiting out a concurrent writer for a bounded time.
+pub fn register_source(root: &Path) -> Result<doc_spine::DocSyncReport, String> {
+    let canonical_id = rightkit_context_federation::root::canonical_repository_id(root);
+    let caller = Caller::enrolled(root, &canonical_id)?;
+    let budget = WorkBudget::new(
+        std::time::Instant::now() + REGISTER_WORK_BUDGET,
+        tokio_util::sync::CancellationToken::new(),
+    );
+    let mut busy_deadline: Option<std::time::Instant> = None;
+    loop {
+        let attempt = open_explicit_owner().and_then(|owner| owner.maintain(&caller, &budget));
+        match attempt {
+            Ok(report) => return Ok(report),
+            Err(error) if is_busy(&error) => {
+                let deadline = *busy_deadline
+                    .get_or_insert_with(|| std::time::Instant::now() + REGISTER_BUSY_WAIT);
+                if std::time::Instant::now() >= deadline {
+                    return Err(format!(
+                        "ledger_busy:waited {}s ({error})",
+                        REGISTER_BUSY_WAIT.as_secs()
+                    ));
+                }
+                std::thread::sleep(REGISTER_BUSY_POLL)
+            }
+            Err(error) => return Err(error),
+        }
+    }
+}
+
 #[derive(Clone)]
-pub(crate) struct Caller {
+pub struct Caller {
     pub root: String,
     registry_root: String,
     pub repository_id: String,
@@ -75,7 +184,7 @@ impl Caller {
     /// Native federation has already canonicalized the root. Its repository
     /// identifier still must match, and the source grant must exist in the
     /// installation registry; a request string is not source enrollment.
-    pub(crate) fn enrolled(root: &Path, repository: &str) -> Result<Self, String> {
+    pub fn enrolled(root: &Path, repository: &str) -> Result<Self, String> {
         let canonical = resolve::normalized_root(root).map_err(|e| e.to_string())?;
         if rightkit_context_federation::root::canonical_repository_id(root) != repository {
             return Err("ledger_repository_binding_denied".into());
@@ -127,7 +236,7 @@ impl Caller {
     }
 }
 
-pub(crate) struct LedgerService {
+pub struct LedgerService {
     db: LedgerDb,
     /// Second WAL connection to the same index file used by every read-only
     /// retrieval op. Published-index reads observe the last committed
@@ -145,7 +254,9 @@ pub(crate) struct LedgerService {
 struct ResetProgress<'a>(&'a LedgerDb);
 impl Drop for ResetProgress<'_> {
     fn drop(&mut self) {
-        let _ = self.0.lock().progress_handler(0, None::<fn() -> bool>);
+        if let Err(error) = self.0.lock().progress_handler(0, None::<fn() -> bool>) {
+            stderr_line!("ledger work budget handler was not cleared: {error}");
+        }
     }
 }
 impl LedgerService {
@@ -215,10 +326,10 @@ impl LedgerService {
             }
         };
         let observed = budget.clone();
-        let _ = self
-            .db
+        self.db
             .lock()
-            .progress_handler(1000, Some(move || observed.interrupted()));
+            .progress_handler(1000, Some(move || observed.interrupted()))
+            .map_err(|error| format!("ledger work budget handler: {error}"))?;
         let _reset = ResetProgress(&self.db);
         super::erasure::synchronize(&self.catalog, &self.db, &caller.root, budget)?;
         let result = work(&self.db);
@@ -255,9 +366,9 @@ impl LedgerService {
         };
         let db = self.read_db();
         let observed = budget.clone();
-        let _ = db
-            .lock()
-            .progress_handler(1000, Some(move || observed.interrupted()));
+        db.lock()
+            .progress_handler(1000, Some(move || observed.interrupted()))
+            .map_err(|error| format!("ledger work budget handler: {error}"))?;
         let _reset = ResetProgress(db);
         super::erasure::synchronize_read(&self.catalog, db, &caller.root, budget)?;
         let result = work(db);
@@ -299,7 +410,7 @@ impl LedgerService {
     /// mechanism the explicit "sync" operation uses — invoked by the resident
     /// engine's reconcile pass under background authority and by direct
     /// maintenance calls, never by retrieval.
-    pub(crate) fn maintain(
+    pub fn maintain(
         &self,
         caller: &Caller,
         budget: &WorkBudget,
@@ -313,7 +424,7 @@ impl LedgerService {
     /// manifest, or purge the lane when it is off. Not tied to a repository root, so it takes no
     /// `Caller`; the manifest is the authorization (see `transcripts`). Shares the writer lock
     /// with `run` and stops on the same budget.
-    pub(crate) fn maintain_transcripts(
+    pub fn maintain_transcripts(
         &self,
         budget: &WorkBudget,
     ) -> Result<super::transcripts::SyncReport, String> {
@@ -326,10 +437,10 @@ impl LedgerService {
             }
         };
         let observed = budget.clone();
-        let _ = self
-            .db
+        self.db
             .lock()
-            .progress_handler(1000, Some(move || observed.interrupted()));
+            .progress_handler(1000, Some(move || observed.interrupted()))
+            .map_err(|error| format!("ledger work budget handler: {error}"))?;
         let _reset = ResetProgress(&self.db);
         super::transcripts::maintain(
             &self.db,
@@ -430,7 +541,7 @@ impl LedgerService {
     /// issue its normal caller-bound Ledger ticket. The ticket binds the
     /// graph's XXH128 identity and the independently computed SHA-256 used by
     /// source recovery; neither graph metadata nor a resolver string is proof.
-    pub(crate) fn bind_blueprint_source(
+    pub fn bind_blueprint_source(
         &self,
         context: &rightkit_context_provider_sdk::ProviderContext,
         relative: &str,
@@ -633,4 +744,24 @@ fn issue_ticket_request(
     )
     .map_err(|e| e.to_string())?;
     Ok(ticket)
+}
+
+#[cfg(test)]
+mod owner_tests {
+    use super::*;
+
+    #[test]
+    fn before_an_owner_is_installed_the_resident_reports_retrying() {
+        assert_eq!(owner_status(), ("retrying", None));
+        assert_eq!(
+            active_owner().map(|_| ()),
+            Err("membrane_unavailable:retrying".to_owned())
+        );
+    }
+
+    #[test]
+    fn only_a_locked_database_counts_as_busy() {
+        assert!(is_busy("Database is locked"));
+        assert!(!is_busy("ledger_root_not_enrolled"));
+    }
 }

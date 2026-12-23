@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.1.2
+
+- `RuntimePaneProps` takes the host's own tab union as an optional type parameter.
+- `useConversationFind` closes on Escape through the shell's escape-owner stack, so only the topmost owner reacts.
+- `renderInlineReference` takes the host's own link component as an optional third argument, and the reference registry, actions, store bootstrap and zoom viewer are exported as subpaths.
+- `ApprovalKeyHandler` answers `y` and `n` only while focus is in an element marked `data-approval-card`, ignores repeat and composing keys, and denies on Escape through the escape-owner stack. `PermissionCard` carries the mark and takes focus when nothing else has it.
+- Add `components/workbench/stepBuckets`: group a turn's tool calls by kind with failures, edited files and duration.
+- Add `useDriverLifecycle`, the polling and state behind the driver lifecycle strip.
+- Add `components/runtime/contextStatus`: the context status reply normaliser and `useContextStatus`.
+- Add `components/workbench/structuredAnswers`: selection state and index-keyed answers for structured questions.
+- Add `components/workbench/turnDerivations`: prompt cache usage and the message behind a transcript group.
+- The runtime pane types and tab labels are exported as subpaths.
+
 ## 0.1.1
 
 - The webhook trigger panel's secret placeholder is the `webhookSecretEnv` host option (default `RIGHTKIT_WEBHOOK_SECRET`). `TranscriptStream` takes an optional `hasHistory` (default false) that hides the empty state when history is shown above. The driver lifecycle strip polls with `setVisibleInterval`.

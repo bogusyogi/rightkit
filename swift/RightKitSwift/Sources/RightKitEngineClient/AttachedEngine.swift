@@ -25,9 +25,10 @@ import Foundation
 /// resent.
 ///
 /// ## Events
-/// `events.subscribe` is not published yet; ``subscribe(_:)`` long-polls the configured `eventsPollMethod`
-/// (the engine's interim event read). A gap in the engine's log yields one `resync` event
-/// (payload `{}`): re-read state, then continue.
+/// ``subscribe(_:)`` holds one `events.subscribe` call open and resumes from the last cursor after a
+/// lost connection; with an `eventsPollMethod` it long-polls that method instead. The first frame of a
+/// new pushed subscription, and a gap in the engine's log, yield one `resync` event (payload `{}`):
+/// re-read state, then continue.
 ///
 /// Peer verification exists on macOS. Other platforms fail closed with `unsupported_platform`
 /// (the Windows named-pipe client, which must check the pipe server's SID, is not written).
@@ -43,9 +44,9 @@ public final class AttachedEngine: EngineClient {
     public let app: String
     /// The product name used in user-facing messages ("<engineName> is starting").
     public let engineName: String
-    /// The engine's interim event-read method, long-polled by ``subscribe(_:)``
-    /// (for example `"<product>.events.poll"`).
-    public let eventsPollMethod: String
+    /// An engine's event-read method, long-polled by ``subscribe(_:)`` (for example
+    /// `"<product>.events.poll"`); nil when the engine publishes `events.subscribe`.
+    public let eventsPollMethod: String?
     /// The wait for a call that passes no `timeout`.
     public let defaultCallTimeout: Duration
 
@@ -66,7 +67,7 @@ public final class AttachedEngine: EngineClient {
         expectedExecutables: [URL],
         app: String,
         engineName: String,
-        eventsPollMethod: String,
+        eventsPollMethod: String? = nil,
         defaultCallTimeout: Duration = .seconds(60),
         bootBudget: Duration = .seconds(60)
     ) {
@@ -89,7 +90,7 @@ public final class AttachedEngine: EngineClient {
         expectedExecutables: [URL],
         app: String,
         engineName: String,
-        eventsPollMethod: String,
+        eventsPollMethod: String? = nil,
         defaultCallTimeout: Duration = .seconds(60),
         bootBudget: Duration = .seconds(60),
         residentRecordPolicy: ResidentRecordPolicy
@@ -199,7 +200,67 @@ public final class AttachedEngine: EngineClient {
 
     // MARK: Events
 
+    private static let subscriptionTimeout: Duration = .seconds(60 * 60 * 24 * 30)
+
     public func subscribe(_ topics: [String]) -> AsyncThrowingStream<EngineEvent, Error> {
+        guard let eventsPollMethod else { return pushed(topics) }
+        return polled(topics, method: eventsPollMethod)
+    }
+
+    private func pushed(_ topics: [String]) -> AsyncThrowingStream<EngineEvent, Error> {
+        AsyncThrowingStream<EngineEvent, Error> { continuation in
+            let task = Task { [weak self] in
+                let cursor = Locked<UInt64?>(nil)
+                while !Task.isCancelled {
+                    guard let engine = self else { break }
+                    do {
+                        var request: [String: Any] = ["topics": topics]
+                        if let after = cursor.withLock({ $0 }) { request["after"] = after }
+                        _ = try await engine.call(
+                            "events.subscribe",
+                            params: try JSONSerialization.data(withJSONObject: request),
+                            timeout: Self.subscriptionTimeout,
+                            onEvent: { frame in Self.deliver(frame, cursor: cursor, to: continuation) }
+                        )
+                        try? await Task.sleep(for: .seconds(1))
+                    } catch is CancellationError {
+                        break
+                    } catch let error as EngineError
+                        where error.retryable || error.code == "delivery_unknown" || error.code == "io" {
+                        try? await Task.sleep(for: .seconds(1))
+                    } catch {
+                        continuation.finish(throwing: error)
+                        return
+                    }
+                }
+                continuation.finish()
+            }
+            continuation.onTermination = { _ in task.cancel() }
+        }
+    }
+
+    private static func deliver(
+        _ frame: Data,
+        cursor: Locked<UInt64?>,
+        to continuation: AsyncThrowingStream<EngineEvent, Error>.Continuation
+    ) {
+        guard let object = (try? JSONSerialization.jsonObject(with: frame)) as? [String: Any] else { return }
+        let next = (object["next"] as? NSNumber)?.uint64Value
+        let first = cursor.withLock { value -> Bool in
+            let first = value == nil
+            if let next { value = next }
+            return first
+        }
+        let topic = object["topic"] as? String
+        if object["dropped"] as? Bool == true || (first && topic == nil) {
+            continuation.yield(EngineEvent(topic: "resync", payload: Data("{}".utf8)))
+        }
+        if let topic, let payload = try? AttachedJSON.value(object["payload"]) {
+            continuation.yield(EngineEvent(topic: topic, payload: payload))
+        }
+    }
+
+    private func polled(_ topics: [String], method: String) -> AsyncThrowingStream<EngineEvent, Error> {
         AsyncThrowingStream<EngineEvent, Error> { continuation in
             let task = Task { [weak self] in
                 var after: UInt64 = 0
@@ -213,13 +274,13 @@ public final class AttachedEngine: EngineClient {
                             withJSONObject: ["after": after, "topics": topics, "waitMs": 20_000] as [String: Any]
                         )
                         let reply = try await engine.call(
-                            engine.eventsPollMethod,
+                            method,
                             params: body,
                             timeout: .seconds(40)
                         )
                         guard let object = try JSONSerialization.jsonObject(with: reply) as? [String: Any]
                         else {
-                            throw AttachedFailure.protocolError("\(engine.eventsPollMethod) answered something else")
+                            throw AttachedFailure.protocolError("\(method) answered something else")
                         }
                         if let next = (object["next"] as? NSNumber)?.uint64Value { after = next }
                         if object["dropped"] as? Bool == true {

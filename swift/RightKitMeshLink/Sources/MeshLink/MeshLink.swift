@@ -16,6 +16,11 @@ public struct Peer: Sendable, Hashable, Codable, Identifiable {
     public let pairedAt: Date
 }
 
+public struct PeerList: Sendable {
+    public let peers: [Peer]
+    public let resumeError: MeshLinkError?
+}
+
 /// What to show the user between scanning a code and typing the number the computer displays.
 public struct PairingPrompt: Sendable, Hashable, Identifiable {
     public let id: String
@@ -139,9 +144,27 @@ public actor MeshLink {
 
     /// The paired computers.
     public func peers() async throws -> [Peer] {
+        try await peerList().peers
+    }
+
+    /// `peers()` plus the error that stopped a pairing resumed after a restart from being saved, reported once.
+    public func peerList() async throws -> PeerList {
         try await start()
         let reply = try await Native.run(PeersReply.self) { rkmesh_peers() }
-        return reply.peers.map(\.value)
+        return PeerList(
+            peers: reply.peers.map(\.value),
+            resumeError: reply.resumeError.map {
+                MeshLinkError(code: $0.code, message: $0.message, retryable: false)
+            }
+        )
+    }
+
+    /// Tell the mesh the direct addresses (comma-separated `ip:port`) a paired computer was last seen at.
+    public func noteAddresses(_ addresses: String, of peer: Peer) async throws {
+        try await start()
+        _ = try await Native.run(Empty.self) {
+            peer.id.withCString { peer in addresses.withCString { rkmesh_note_addrs(peer, $0) } }
+        }
     }
 
     /// Pull `peer`'s signed circle member list and the signed removals it holds for this phone,
@@ -442,7 +465,11 @@ private struct CircleReply: Decodable, Sendable { let added: Int; let removed: I
 private struct EventReply: Decodable, Sendable { let event: String }
 
 private struct PeerReply: Decodable, Sendable { let peer: PeerRecord }
-private struct PeersReply: Decodable, Sendable { let peers: [PeerRecord] }
+private struct ResumeErrorRecord: Decodable, Sendable { let code: String; let message: String }
+private struct PeersReply: Decodable, Sendable {
+    let peers: [PeerRecord]
+    let resumeError: ResumeErrorRecord?
+}
 
 private enum Native {
     /// Run a blocking library call off the cooperative pool, take ownership of its JSON answer

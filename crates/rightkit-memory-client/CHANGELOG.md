@@ -2,6 +2,7 @@
 
 ## 0.3.0
 
+- New `enrolment` module: which repository and clone names each git root is enrolled under, which roots are never enrolled, and the locked mapping file. The host passes the state directory, the lock label and the project-registry path. Not compiled here.
 - `MembraneMemoryBackend::put`/`try_put` keep the memory's name, scope and tier (`memory push --name --scope --tier --json --stdin`, coderight#218), accept the id Membrane assigns, and refuse a tier other than semantic before storing; `memory_save` reports the stored scope and tier, a repeat, or an older memory kept instead (new `MemoryBackend::save`). A `membrane` without those flags refuses the save. Memory text is no longer passed as a push argument. New `MembraneBackend::memory_push_placed`.
 - New `MemoryBackend::recall_for_repository`: `memory search --repo`, scoped by Membrane with no client-side filter (coderight#120).
 - New `MembraneBackend::context_pull_receipted` and `receipts_mark` record a request id and confirm delivery (coderight#265).

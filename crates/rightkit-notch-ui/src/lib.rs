@@ -17,8 +17,10 @@ pub mod layout;
 #[cfg(windows)]
 pub mod liquid;
 pub mod motion;
+pub mod panels;
 #[cfg(windows)]
 pub mod render;
 #[cfg(windows)]
 pub mod swell;
 pub mod text;
+pub mod wheel;

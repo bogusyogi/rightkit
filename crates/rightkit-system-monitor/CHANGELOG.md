@@ -1,4 +1,21 @@
 # Changelog
+## 0.3.5
+- Additive, moved from a host: `memory_guard::CapRestarts`, the restarts a cap has caused within a window. Not compiled or run.
+
+- New `drive_watch` module: a background SMART watch over every drive smartctl lists, merged with the engine's saved readings and persisted to `drive-health.json`. The application supplies a `Policy`. Moved from Pulse's `windows/src/drive_health.rs`. Not compiled.
+- `gpu_temp::watch` adds a third field to each line: GPU board power as `w<milliwatts>`, or `-` when no GPU reports it. A reader that takes the first two fields is unchanged.
+- `machine_gauges::read_hardware_adapters` and `HardwareAdapter` (Windows): the adapters flagged as hardware, loopback and tunnel types left out. `monitor::read_network_counters` on Windows now uses this rule in place of the adapter name list.
+
+## 0.3.5
+
+- macOS `read_listening_ports` lists this user's TCP listeners through `/usr/sbin/lsof`, with owner PID and start time, instead of reporting unsupported. Windows rows and `live_identity` take the start time of a process that cannot be opened from the system-wide process list instead of 0; `process_start_time` is public for that. Source only: not compiled or run here.
+
+## 0.3.5
+
+- `drive_health::sample_disk` passes the pinned `drivedb.h` with `-B`, as `smartctl` already does. Both find it beside the tool or, for a tool in a macOS bundle's `Contents/Helpers`, in that bundle's `Contents/Resources`. Source only: not compiled or run here.
+
+## 0.3.5
+- New module `windows_sensors` (Windows): `Sampler` over processor times, memory, fixed and removable drives with the USB bus check, hardware adapters, the PDH GPU 3D share, the GPU temperature helper and the ACPI thermal zone, with `Machine`, `Fan`, `Temp` and `cpu_fraction`. The application supplies switches, helper process, thread prefix and log through `Host`. Moved from Pulse's `windows/src/sensors.rs`. Adds the `Win32_System_SystemInformation` feature. Not compiled.
 
 ## 0.3.4
 

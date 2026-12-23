@@ -1,11 +1,16 @@
 # Changelog
 
-## 0.5.19
+## 0.5.20
+
+- Additive, moved from a host: `adopted_stop::stop_adopted` asks an adopted process to close, then forces it, and says what happened. Not compiled or run.
+
 - New `command_terminal` (and `tokio_support::command_terminal`): a command for a child that writes to the user's terminal. No Windows creation flag, so the console stays attached; on Unix only descriptors 0 to 2 stay open (rightkit#1849).
 - New `pid_liveness(pid) -> PidLiveness` (`Alive`, `Dead`, `Unknown`), so callers need not run `kill -0` or `tasklist` (rightkit#1849).
 - New on Unix: `jobserver_descriptors()` and `SanitizeDescriptors::keep_jobserver`, which keep the jobserver pair open in a sanitized child (rightkit#1849).
 
 - New (macOS and Linux): `tie_session_to_parent(leader_pid)` ties every process of a terminal session, including jobs in their own process groups, to this process (coderight#448).
+
+- macOS thread samples carry `cpu_seconds`; the kernel already returned it (Prana issue #444). Not compiled.
 
 ## 0.5.18
 
@@ -43,6 +48,7 @@
 - Fixed: `RestartTracker::request_restart` on an `OnDemand` policy no longer clears the pending demand when the budget is spent. It returns `Exhausted` and keeps waiting, so a later demand, once the rolling window has moved on, gets a `Restart` permit (before, the next call answered `AwaitingDemand` for good). `Automatic` and `Disabled` policies behave as before.
 
 ## 0.5.10
+
 - Fixed (Windows): `OwnedChild::tree_members` no longer lists the leader's own console host (`conhost.exe` whose parent is the leader). Windows attaches it to a console leader inside the same job, so a caller recording survivors saw a false "descendant outlived the child" (Pulse membrane g01 on the Dell, 2026-11-05, 3 of 3 runs). A process table that cannot be read excludes nothing. Source only: not compiled or run here; needs a Windows run of Pulse's `e2e_binaries` without its `without_console_host` workaround.
 
 ## 0.5.9 (unpublished)
@@ -69,8 +75,6 @@ Issues #872, #1116, #737, #592, #694, #403, #741, #819, #1115, #1141, #1281, #55
 ## 0.5.8 (unpublished)
 
 - Unit tests and debug-assertion switches removed (Adrian, 2026-11-03: end-to-end tests only; no debug assertions). Release behaviour unchanged.
-
-## 0.5.8 (unpublished)
 
 rightkit#1260 follow-up. Written without compiling or running Cargo; CI builds and runs the Windows tests. 0.5.7 is on crates.io, so this cannot be published under that number: bump `Cargo.toml` to 0.5.8 and re-pin the path consumers' lockfiles in the same push.
 

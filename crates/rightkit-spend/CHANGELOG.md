@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.2.5
+- Feature `project-budgets`: the `project_budgets` module (from Prana). Per-project budgets the owner approves, with expiring allowances, idempotent spend reports, an append-only audit, the budget command (`run`, `Cli`) and the signed-mandate journal (`Mandates`). The app passes its ledger actor and route, seal key names, product name, command name and help text (`ProjectBudgets`), and keeps the database paths, the on/off setting and the owner approval.
 
 - Added an end-to-end test of the caller-connection reads, rollback and paginated open-reservation list (#806).
 

@@ -1,3 +1,4 @@
+import { useEscapeOwner } from "@rightkit/react-shell/react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { RefObject } from "react";
 import type { PendingApproval } from "@rightkit/agent-ui-hooks/hooks/useApprovals";
@@ -44,12 +45,10 @@ export function useConversationFind({
   queuedMessages: QueuedMessage[];
   scrollRef: RefObject<HTMLDivElement | null>;
 }) {
-  // Find-in-conversation (Ctrl/Cmd+F). Uses the CSS Custom Highlight API so we
-  // never mutate the React-owned DOM — matches are painted via ::highlight().
   const [findOpen, setFindOpen] = useState(false);
   const [findQuery, setFindQuery] = useState("");
   const [findCount, setFindCount] = useState(0);
-  const [findActive, setFindActive] = useState(0); // 1-based index of the focused match
+  const [findActive, setFindActive] = useState(0);
   const findInputRef = useRef<HTMLInputElement>(null);
   const findRangesRef = useRef<Range[]>([]);
   const supportsHighlight =
@@ -78,9 +77,6 @@ export function useConversationFind({
     if (pane !== "session") return;
     return registerShortcut({
       id: "conversation.find",
-      // Old matching: Ctrl or Meta (either, or both), no Shift, no Alt; no composing or defaultPrevented
-      // guard. `ignoreExtraModifiers` admits both-held; the run guard restores the Shift/Alt exclusion
-      // and reports the key unhandled (no preventDefault), as before.
       chord: "ctrlormeta+f",
       label: "Find in conversation",
       hidden: true,
@@ -95,20 +91,12 @@ export function useConversationFind({
       },
     });
   }, [pane]);
-  // Escape closes the find bar. It stays a window listener on purpose: Escape has several owners that
-  // all react to the same press, and the shortcut registry runs only the first matching binding.
-  useEffect(() => {
-    if (pane !== "session" || !findOpen) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") closeFind();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [pane, findOpen, closeFind]);
+  useEscapeOwner(pane === "session" && findOpen, () => {
+    closeFind();
+  });
 
-  // Recompute match ranges when the query or transcript changes.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: ranges follow transcript content, not every prop.
   useEffect(() => {
+    void streamingText;
     if (!findOpen || !supportsHighlight) return;
     const root = scrollRef.current;
     const q = findQuery.trim().toLowerCase();
@@ -143,9 +131,8 @@ export function useConversationFind({
     findRangesRef.current = ranges;
     setFindCount(indexed.matches.length);
     setFindActive(indexed.matches.length ? 1 : 0);
-  }, [findOpen, findQuery, messages, streamingText, supportsHighlight]);
+  }, [findOpen, findQuery, messages, scrollRef, streamingText, supportsHighlight]);
 
-  // Paint the highlights and scroll the active match into view.
   useEffect(() => {
     if (!supportsHighlight) return;
     const reg = (CSS as unknown as { highlights: Map<string, unknown> }).highlights;
@@ -174,8 +161,6 @@ export function useConversationFind({
 
   useEffect(() => () => clearFindHighlights(), [clearFindHighlights]);
 
-  // Leaving the session pane (component stays mounted) must not leave stale
-  // highlights registered against a transcript that's no longer painted.
   useEffect(() => {
     if (pane !== "session" && findOpen) closeFind();
   }, [pane, findOpen, closeFind]);

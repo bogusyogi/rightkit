@@ -45,10 +45,13 @@ public enum PeerTransport {
 public final class PeerAdvertiser: @unchecked Sendable {
     private let listener: NWListener
 
-    public init(name: String?, identity: SecIdentity, fingerprint: String, trust: PeerTrustStore) throws {
+    public init(name: String?, identity: SecIdentity, fingerprint: String, trust: PeerTrustStore, deviceType: String? = nil) throws {
         let parameters = PeerTransport.parameters(identity: identity, trust: trust, isServer: true)
         listener = try NWListener(using: parameters)
-        let txt = NWTXTRecord([PeerTransport.fingerprintKey: fingerprint])
+        let txt = NWTXTRecord([
+            PeerTransport.fingerprintKey: fingerprint, "alias": name ?? "", "v": "2.2",
+            "type": deviceType ?? "mobile", "px": "1",
+        ])
         listener.service = NWListener.Service(name: name, type: PeerTransport.serviceType, txtRecord: txt)
     }
 
@@ -64,6 +67,12 @@ public final class PeerAdvertiser: @unchecked Sendable {
     public func stop() {
         listener.cancel()
     }
+}
+
+/// A discovered peer and where to reach it.
+public struct NearbyPeer: Sendable {
+    public let peer: ResolvedPeer
+    public let endpoint: NWEndpoint
 }
 
 /// Browses for advertised peers and reports each with the fingerprint it advertises.
@@ -85,6 +94,22 @@ public final class PeerBrowser: @unchecked Sendable {
                       case let .bonjour(txt) = result.metadata,
                       let fingerprint = txt.dictionary[PeerTransport.fingerprintKey] else { continue }
                 peers.append(ResolvedPeer(serviceName: name, certificateSHA256: fingerprint))
+            }
+            onPeers(peers)
+        }
+        browser.start(queue: queue)
+    }
+
+    /// Like `start`, with the endpoint to hand to `PeerSender`.
+    public func startNearby(queue: DispatchQueue, onPeers: @escaping @Sendable ([NearbyPeer]) -> Void) {
+        browser.browseResultsChangedHandler = { results, _ in
+            var peers: [NearbyPeer] = []
+            for result in results {
+                guard case let .service(name, _, _, _) = result.endpoint,
+                      case let .bonjour(txt) = result.metadata,
+                      let fingerprint = txt.dictionary[PeerTransport.fingerprintKey] else { continue }
+                peers.append(NearbyPeer(
+                    peer: ResolvedPeer(serviceName: name, certificateSHA256: fingerprint), endpoint: result.endpoint))
             }
             onPeers(peers)
         }

@@ -104,7 +104,7 @@ pub fn run_with_policy(
     };
     Ok(DoctorReportV0 {
         schema_version: "CortexDoctorV0",
-        system: "Membrane",
+        system: crate::paths::PRODUCT_DIR_NAME,
         status,
         checks,
     })

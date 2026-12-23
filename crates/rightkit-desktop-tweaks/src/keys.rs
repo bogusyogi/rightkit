@@ -9,6 +9,7 @@
 //!   Alt+S / F / T / W act as Ctrl+S / F / T / W, and with Shift held as Ctrl+Shift+letter
 //!   (Save As, reopen a closed tab), since Shift is left as the user holds it
 //!   ([`Shortcuts::save_find_tab_close`]).
+//!   Alt+Left / Right act as Ctrl+Left / Right (move by word), and with Shift held select by word.
 //!   The physical key is swallowed and one atomic `SendInput` batch is injected: a dummy
 //!   `VK_E8` press (so the Alt release that follows never opens a menu), Alt up (and Shift
 //!   up when held), Ctrl+key, then Shift/Alt back down and another dummy `VK_E8` press, so
@@ -26,6 +27,7 @@
 //! a chord first. Key injection for them is [`send_input`] and [`paste`], tagged so the hub passes
 //! the injected keys.
 
+use crate::screen::{is_borderless_style, is_fullscreen_geometry};
 use crate::services;
 use rightkit_automation::win::input::{RawInput, RawKey, SendOptions, send_input_batch_with};
 use rightkit_hotkeys::KeyEventDetail;
@@ -53,6 +55,8 @@ const VK_W: u32 = 0x57;
 const VK_V: u32 = 0x56;
 const VK_X: u32 = 0x58;
 const VK_INSERT: u32 = 0x2D;
+const VK_LEFT: u32 = 0x25;
+const VK_RIGHT: u32 = 0x27;
 const VK_Y: u32 = 0x59;
 const VK_Z: u32 = 0x5A;
 /// Unassigned virtual key used to break the "Alt pressed and released alone" sequence.
@@ -187,7 +191,7 @@ fn handle(event: &KeyEventDetail, cx: &KeyContext) -> HookDecision {
     if cx.alt_vk != VK_LMENU {
         return HookDecision::Pass;
     }
-    let editing = matches!(vk, VK_A | VK_C | VK_V | VK_X | VK_Z)
+    let editing = matches!(vk, VK_A | VK_C | VK_V | VK_X | VK_Z | VK_LEFT | VK_RIGHT)
         || (matches!(vk, VK_S | VK_F | VK_T | VK_W) && save_find_tab_close_on());
     if !editing {
         return HookDecision::Pass;
@@ -233,7 +237,7 @@ fn handle(event: &KeyEventDetail, cx: &KeyContext) -> HookDecision {
         VK_A | VK_C | VK_V | VK_X if !shift => Some(Plan::CtrlKey(vk)),
         VK_Z if !shift => Some(Plan::CtrlKey(VK_Z)),
         VK_Z => Some(Plan::CtrlKey(VK_Y)),
-        VK_S | VK_F | VK_T | VK_W => Some(Plan::CtrlKeepShift(vk)),
+        VK_S | VK_F | VK_T | VK_W | VK_LEFT | VK_RIGHT => Some(Plan::CtrlKeepShift(vk)),
         _ => None,
     };
     match plan {
@@ -436,20 +440,4 @@ fn send_ctrl_chord(target: u32, shift: bool) {
     events.push(key(VK_DUMMY, false));
     events.push(key(VK_DUMMY, true));
     send(&events);
-}
-
-fn is_fullscreen_geometry(window: RECT, monitor: RECT) -> bool {
-    window.left <= monitor.left
-        && window.top <= monitor.top
-        && window.right >= monitor.right
-        && window.bottom >= monitor.bottom
-}
-
-/// `WS_CAPTION` is `WS_BORDER | WS_DLGFRAME`; only the full combination is a title bar. A resize
-/// frame (`WS_THICKFRAME`) always blocks.
-fn is_borderless_style(style: u32) -> bool {
-    use windows::Win32::UI::WindowsAndMessaging::{WS_CAPTION, WS_THICKFRAME};
-    let has_caption = style & WS_CAPTION.0 == WS_CAPTION.0;
-    let has_resize_frame = style & WS_THICKFRAME.0 != 0;
-    !has_caption && !has_resize_frame
 }

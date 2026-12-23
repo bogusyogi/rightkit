@@ -44,6 +44,7 @@ struct WhisperContext {
 
 type WhisperSamplingStrategy = c_int;
 const WHISPER_SAMPLING_GREEDY: WhisperSamplingStrategy = 0;
+const WHISPER_SAMPLING_BEAM_SEARCH: WhisperSamplingStrategy = 1;
 
 /// Mirrors `whisper_aheads` (v1.9.3 include/whisper.h:111-114).
 #[repr(C)]
@@ -288,6 +289,36 @@ extern "C" fn abort_trampoline(user_data: *mut c_void) -> bool {
     flag.0.load(Ordering::Relaxed)
 }
 
+#[derive(Clone, Copy)]
+pub struct WinDecodeQuality {
+    pub beam_size: c_int,
+    pub audio_ctx: c_int,
+}
+
+impl Default for WinDecodeQuality {
+    fn default() -> Self {
+        Self {
+            beam_size: 1,
+            audio_ctx: 0,
+        }
+    }
+}
+
+impl WinDecodeQuality {
+    pub fn validate(&self) -> Result<(), String> {
+        if !(1..=8).contains(&self.beam_size) {
+            return Err(format!("beam_size must be 1..=8 (got {})", self.beam_size));
+        }
+        if !(0..=1500).contains(&self.audio_ctx) {
+            return Err(format!(
+                "audio_ctx must be 0..=1500 (got {})",
+                self.audio_ctx
+            ));
+        }
+        Ok(())
+    }
+}
+
 /// A loaded whisper.dll plus a resident model context. Lives for the process
 /// lifetime once created; `WhisperWin` owns exactly one behind a `Mutex` and
 /// creates it lazily on first use.
@@ -461,8 +492,10 @@ impl WhisperFfiEngine {
         samples: &[f32],
         lang: &str,
         deadline: std::time::Instant,
+        quality: WinDecodeQuality,
+        cancel: &Arc<AtomicBool>,
     ) -> Result<String, String> {
-        self.transcribe_resolved(samples, lang, deadline)
+        self.transcribe_resolved(samples, lang, deadline, quality, cancel)
             .map(|(text, _)| text)
     }
 
@@ -474,13 +507,21 @@ impl WhisperFfiEngine {
         samples: &[f32],
         lang: &str,
         deadline: std::time::Instant,
+        quality: WinDecodeQuality,
+        cancel: &Arc<AtomicBool>,
     ) -> Result<(String, c_int), String> {
+        quality.validate()?;
         let lang_c = CString::new(lang).map_err(|e| format!("lang has NUL byte: {e}"))?;
 
+        let strategy = if quality.beam_size > 1 {
+            WHISPER_SAMPLING_BEAM_SEARCH
+        } else {
+            WHISPER_SAMPLING_GREEDY
+        };
         // SAFETY: `default_params` is the resolved `whisper_full_default_params`
         // export; the returned struct's layout is trusted to match ours (see
         // module doc comment on ABI risk).
-        let mut params = unsafe { (self.default_params)(WHISPER_SAMPLING_GREEDY) };
+        let mut params = unsafe { (self.default_params)(strategy) };
         params.n_threads = self.threads;
         params.translate = false;
         params.no_context = true;
@@ -496,7 +537,8 @@ impl WhisperFfiEngine {
         // returns before transcription, so it must remain false here.
         params.detect_language = false;
         params.greedy_best_of = 1;
-        params.beam_search_beam_size = 1;
+        params.beam_search_beam_size = quality.beam_size;
+        params.audio_ctx = quality.audio_ctx;
 
         let abort_flag = Arc::new(AbortFlag(AtomicBool::new(false)));
         let flag_ptr = Arc::as_ptr(&abort_flag) as *mut c_void;
@@ -507,6 +549,7 @@ impl WhisperFfiEngine {
         // decode call itself is synchronous and blocks this thread.
         let watchdog_flag = Arc::clone(&abort_flag);
         let (done_tx, done_rx) = std::sync::mpsc::channel::<()>();
+        let cancel = Arc::clone(cancel);
         let watchdog = std::thread::spawn(move || loop {
             if done_rx
                 .recv_timeout(std::time::Duration::from_millis(100))
@@ -514,7 +557,7 @@ impl WhisperFfiEngine {
             {
                 return;
             }
-            if std::time::Instant::now() >= deadline {
+            if cancel.load(Ordering::Acquire) || std::time::Instant::now() >= deadline {
                 watchdog_flag.0.store(true, Ordering::Relaxed);
                 return;
             }
@@ -526,6 +569,9 @@ impl WhisperFfiEngine {
             call_id = timing_call,
             phase = "begin",
             samples = samples.len(),
+            strategy = if quality.beam_size > 1 { "beam" } else { "greedy" },
+            beam_size = params.beam_search_beam_size,
+            audio_ctx = params.audio_ctx,
             native_timings_available = self.timings.is_some(),
             "whisper native timing boundary"
         );
@@ -570,7 +616,7 @@ impl WhisperFfiEngine {
 
         if aborted {
             return Err(format!(
-                "whisper_full aborted after deadline ({} samples)",
+                "whisper_full aborted by deadline or stop ({} samples)",
                 samples.len()
             ));
         }

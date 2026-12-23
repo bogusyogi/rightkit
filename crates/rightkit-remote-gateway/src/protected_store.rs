@@ -555,6 +555,13 @@ fn with_loaded<T>(f: impl FnOnce(&mut Option<Stored>) -> Result<T>) -> Result<T>
     f(&mut cache)
 }
 
+/// One protected switch, on only when the stored value says so.
+pub fn flag(key: &str) -> bool {
+    values()
+        .and_then(|values| values.get(key).and_then(Value::as_bool))
+        .unwrap_or(false)
+}
+
 /// The protected values, as the engine holds them. `None`: they cannot be read (fail closed). In
 /// the engine this is its own copy; in any other process it asks the engine, which must be the
 /// engine's own executable (`approvals::ask_engine_verified`).

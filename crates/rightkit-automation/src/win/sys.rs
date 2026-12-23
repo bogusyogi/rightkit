@@ -107,6 +107,15 @@ pub fn list_windows(on_screen_only: bool) -> Vec<WindowInfo> {
         .collect()
 }
 
+pub fn window_at(x: f64, y: f64) -> Option<u64> {
+    let point = POINT {
+        x: x.floor() as i32,
+        y: y.floor() as i32,
+    };
+    let root = unsafe { GetAncestor(WindowFromPoint(point), GA_ROOT) };
+    (!root.0.is_null()).then_some(root.0 as u64)
+}
+
 /// `(exe file name lowercase, full path, creation time ms)`.
 pub fn process_info(pid: i32) -> Option<(String, Option<String>, Option<u64>)> {
     unsafe {
@@ -533,6 +542,20 @@ pub fn activate(pid: i32) -> bool {
     let Some(h) = main_window(pid, None).map(hwnd) else {
         return false;
     };
+    raise(h);
+    foreground_pid() == Some(pid)
+}
+
+pub fn activate_window(pid: i32, window: u64) -> bool {
+    let h = hwnd(window as isize);
+    if pid_of(h) != Some(pid) {
+        return false;
+    }
+    raise(h);
+    unsafe { GetForegroundWindow() == h }
+}
+
+fn raise(h: HWND) {
     unsafe {
         if IsIconic(h).as_bool() {
             let _ = ShowWindow(h, SW_RESTORE);
@@ -549,7 +572,6 @@ pub fn activate(pid: i32) -> bool {
             }
         }
     }
-    foreground_pid() == Some(pid)
 }
 
 // ------------------------------------------------------------------ capture

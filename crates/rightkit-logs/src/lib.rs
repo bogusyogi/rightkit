@@ -71,8 +71,8 @@ pub use stderr_fmt::stderr_layer;
 #[cfg(feature = "tracing")]
 pub use stderr_tracing::{install_stderr_tracing, install_stderr_tracing_or_noop};
 pub use store::{
-    read_line_tail, tail_bytes, JsonlStore, JsonlStoreConfig, LineCutoff, LineTail, RetainReport,
-    StoreStatus,
+    read_capped_text, read_last_lines, read_line_tail, tail_bytes, JsonlStore, JsonlStoreConfig,
+    LineCutoff, LineTail, RetainReport, StoreStatus,
 };
 pub use textlog::{capture_stderr, RotatingTextWriter, StderrCapture, StderrLine};
 #[cfg(feature = "tracing")]
@@ -95,4 +95,18 @@ pub(crate) fn now_ms() -> i64 {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_millis() as i64)
         .unwrap_or(0)
+}
+
+#[cfg(test)]
+mod last_lines_tests {
+    #[test]
+    fn keeps_the_end_and_says_when_it_cut() {
+        let path = std::env::temp_dir().join(format!("last-lines-{}", std::process::id()));
+        std::fs::write(&path, "one\ntwo\nthree\n").expect("write");
+        let file = std::fs::File::open(&path).expect("open");
+        let (lines, truncated) = super::read_last_lines(file, 1024, 2, 3).expect("read");
+        std::fs::remove_file(&path).expect("remove");
+        assert_eq!(lines, ["two", "thr"]);
+        assert!(truncated);
+    }
 }

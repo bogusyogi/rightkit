@@ -1,0 +1,29 @@
+#if canImport(CryptoKit) && canImport(LocalAuthentication) && !os(watchOS)
+import XCTest
+@testable import RightKitApprovals
+
+final class ApprovalTests: XCTestCase {
+    func testSigningMessageFramesEveryFieldInOrder() {
+        let builder = ApprovalProofBuilder(domain: "d", deviceKey: ApprovalDeviceKey(applicationTag: Data("t".utf8)))
+        let binding = ApprovalBinding(
+            approvalId: "a", sessionId: "s", workspaceId: "w", kind: "k", effectDigest: "e",
+            destination: "x", revision: 2, expiresMs: 9, displayDigest: "h")
+        var expected = Data()
+        for part in ["d", "c", "a", "s", "w", "k", "approve", "e", "h", "x", "2", "n", "5", "9"] {
+            expected.append(contentsOf: [UInt8(part.utf8.count), 0, 0, 0, 0, 0, 0, 0])
+            expected.append(contentsOf: Array(part.utf8))
+        }
+        XCTAssertEqual(
+            builder.signingMessage(binding: binding, computerDevice: "c", nonce: "n", issuedMs: 5), expected)
+    }
+
+    func testByReferenceDisplayIsRefused() throws {
+        let card = try JSONDecoder().decode(
+            PendingApprovalCard.self,
+            from: Data(#"{"approvalId":"a","workspaceId":"w","kind":"k","effectDigest":"e","destination":"x","revision":1,"expiresMs":2,"display":{"digest":"h","byReference":true}}"#.utf8))
+        XCTAssertThrowsError(try card.binding(session: "s")) {
+            XCTAssertEqual($0 as? ApprovalRefusal, .displayTooLarge)
+        }
+    }
+}
+#endif

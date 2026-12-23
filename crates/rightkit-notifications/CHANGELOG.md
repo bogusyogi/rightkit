@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.3
+
+- `push::{ReplyWatch, ReplyWatches}`: bounded, expiring watches for a phone waiting on a chat reply, from Prana. Not compiled.
+
 ## 0.1.2
 
 - Logic moved from Pulse into this crate (bogusyogi/pulse#643): see the module docs for what each new module holds.

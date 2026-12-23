@@ -554,6 +554,7 @@ impl WindowDecoder for WhisperCpp {
         p.detect_language = false;
         p.greedy_best_of = req.best_of.max(1) as c_int;
         p.beam_search_beam_size = req.beam_size.max(1) as c_int;
+        p.audio_ctx = req.audio_ctx as c_int;
         // Copy before `p` moves into `whisper_full` below.
         let token_timestamps = p.token_timestamps;
 

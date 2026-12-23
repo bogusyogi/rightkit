@@ -1,0 +1,41 @@
+[package]
+name = "rightkit-elevated-service"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.98.0"
+description = "Windows elevated runner service: runs one owner-approved, pinned command at a time under the owner's elevated token."
+license = "MIT OR Apache-2.0"
+readme = "README.md"
+repository = "https://github.com/bogusyogi/rightkit"
+include = ["src/**", "README.md", "CHANGELOG.md", "LICENSE-MIT", "LICENSE-APACHE"]
+
+[lib]
+name = "rightkit_elevated_service"
+path = "src/lib.rs"
+
+[target.'cfg(windows)'.dependencies]
+serde_json = "1"
+rightkit-crypto = { version = "0.1.4", path = "../rightkit-crypto" }
+rightkit-daemon = { version = "0.9.10", path = "../rightkit-daemon", default-features = false }
+rightkit-fs = { version = "0.5.6", path = "../rightkit-fs", default-features = false, features = ["fs", "digest"] }
+windows = { version = "0.62.2", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Security_Authorization",
+    "Win32_Storage_FileSystem",
+    "Win32_System_EventLog",
+    "Win32_System_IO",
+    "Win32_System_JobObjects",
+    "Win32_System_Pipes",
+    "Win32_System_Services",
+    "Win32_System_Threading",
+] }
+
+[package.metadata.rightkit]
+continuous = "held-resource"
+[[package.metadata.rightkit.resources]]
+api = "run"
+file = "src/lib.rs"
+holds = ["listener", "thread", "child", "memory"]
+scale = "One service process per installed app: 8 pipe instances, at most 4 connection workers plus short-lived busy replies, and one approved command at a time, ended after 10 minutes."
+release = "Service stop exits the process; the command's job object ends its process tree."

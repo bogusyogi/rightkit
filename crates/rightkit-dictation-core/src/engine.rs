@@ -10,7 +10,7 @@ pub use protocol::{
     CaptureReleaseEdge, DiagnosticsPayload, EngineContractError, EngineErrorPayload, EngineFrame,
     EngineHealthStatus, EnginePass, EnginePayload, EngineSchemaName, EngineTimeline, HostCommand,
     LastPasteCase, RecordingContext, RecordingContextState, RecordingDeliveryPolicy,
-    RecordingStageMetrics, StopKind, VocabTermWire, CAPABILITY_LIVE_L3_RECONFIGURE,
+    RecordingStageMetrics, StopKind, VadState, VocabTermWire, CAPABILITY_LIVE_L3_RECONFIGURE,
     CURRENT_SCHEMA_VERSION, ERROR_DURATION_LIMIT, FREE_TRANSCRIBE_MAX_SECS, PROTOCOL_MAJOR,
     PROTOCOL_MINOR,
 };

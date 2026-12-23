@@ -1,0 +1,35 @@
+{
+  "name": "@rightkit/agent-rpc-client",
+  "version": "0.1.0",
+  "description": "Thin Node and Python clients for an agent binary's JSON-RPC mode over stdio.",
+  "license": "MIT OR Apache-2.0",
+  "packageManager": "pnpm@12.29.0",
+  "type": "module",
+  "main": "src/index.mjs",
+  "types": "src/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./src/index.d.ts",
+      "import": "./src/index.mjs"
+    },
+    "./python": "./python/agent_rpc.py"
+  },
+  "files": [
+    "src",
+    "python/agent_rpc.py",
+    "README.md",
+    "CHANGELOG.md",
+    "LICENSE-MIT",
+    "LICENSE-APACHE"
+  ],
+  "sideEffects": false,
+  "publishConfig": {
+    "registry": "https://registry.npmjs.org",
+    "access": "public"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/bogusyogi/rightkit.git",
+    "directory": "packages/agent-rpc-client"
+  }
+}

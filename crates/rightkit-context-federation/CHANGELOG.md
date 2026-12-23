@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.4
+
+- Requires `rightkit-repo-graph` 0.5.0.
+
 ## 0.2.3
 
 - `egress_redaction` is now a public module; `egress_redaction::redact_for_egress(&str) -> String` is public API.

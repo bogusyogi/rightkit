@@ -87,6 +87,7 @@ pub mod response_layout;
 pub mod splash;
 pub mod splash_card;
 pub mod splash_progress;
+pub mod takeover_layout;
 
 pub use anim::{Animation, Easing, FrameInfo};
 pub use color::Rgba;

@@ -1,5 +1,4 @@
 import { useEffect, useMemo, useState } from "react";
-import { createKeymapStore } from "@rightkit/react-shell";
 import {
   getCustomizableShortcutActions,
   getEffectiveShortcutCombo,
@@ -14,27 +13,10 @@ import {
   type ShortcutCombo,
 } from "@rightkit/agent-ui-core/lib/shortcuts/bindings";
 import ShortcutRecordingDialog from "./ShortcutRecordingDialog.js";
-
-export const SHORTCUT_OVERRIDES_STORAGE_KEY = "coderight.shortcuts.v1";
+import { SHORTCUT_OVERRIDES_STORAGE_KEY, type ShortcutOverrides, readShortcutOverrides, writeShortcutOverrides } from "./shortcutOverrides.js";
+export { SHORTCUT_OVERRIDES_STORAGE_KEY, SHORTCUT_OVERRIDES_CHANGED_EVENT, type ShortcutOverrides, readShortcutOverrides, writeShortcutOverrides } from "./shortcutOverrides.js";
 
 /** Fired on `window` after this window writes overrides, so the live registry re-syncs (other windows get `storage`). */
-export const SHORTCUT_OVERRIDES_CHANGED_EVENT = "coderight:shortcut-overrides-changed";
-
-export type ShortcutOverrides = Record<string, ShortcutCombo>;
-
-const keymapStore = createKeymapStore({ storageKey: SHORTCUT_OVERRIDES_STORAGE_KEY });
-
-export function readShortcutOverrides(fallback: ShortcutOverrides = {}): ShortcutOverrides {
-  const loaded = Object.fromEntries(
-    Object.entries(keymapStore.load()).filter((entry): entry is [string, string] => typeof entry[1] === "string"),
-  );
-  return Object.keys(loaded).length > 0 ? loaded : { ...fallback };
-}
-
-export function writeShortcutOverrides(overrides: ShortcutOverrides): void {
-  keymapStore.save(overrides);
-  if (typeof window !== "undefined") window.dispatchEvent(new Event(SHORTCUT_OVERRIDES_CHANGED_EVENT));
-}
 
 export interface KeyboardShortcutsSettingsProps {
   initialOverrides?: ShortcutOverrides;

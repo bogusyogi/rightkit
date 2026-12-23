@@ -72,6 +72,33 @@ pub fn claude_candidates(
     }
 }
 
+/// The places the Codex command-line executable is usually installed, in lookup order, and the file
+/// name to look for on `PATH`. `appdata` is the `APPDATA` folder (used on Windows only).
+pub fn codex_candidates(home: &Path, appdata: Option<&OsStr>) -> (Vec<PathBuf>, &'static str) {
+    #[cfg(not(windows))]
+    {
+        let _ = appdata;
+        (
+            vec![
+                home.join(".local/bin/codex"),
+                PathBuf::from("/opt/homebrew/bin/codex"),
+                PathBuf::from("/usr/local/bin/codex"),
+                home.join(".npm-global/bin/codex"),
+                home.join(".bun/bin/codex"),
+            ],
+            "codex",
+        )
+    }
+    #[cfg(windows)]
+    {
+        let mut list = vec![home.join(r"AppData\Local\Programs\OpenAI\Codex\bin\codex.exe")];
+        if let Some(appdata) = appdata {
+            list.push(PathBuf::from(appdata).join(r"npm\codex.cmd"));
+        }
+        (list, "codex.exe")
+    }
+}
+
 /// Whether `path` is a regular file (and, on Unix, has an execute bit).
 pub fn is_executable_file(path: &Path) -> bool {
     let Ok(meta) = std::fs::metadata(path) else {

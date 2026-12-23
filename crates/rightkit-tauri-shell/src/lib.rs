@@ -25,6 +25,8 @@ pub use rightkit_presence::presence;
 /// Cross-process wake-up signals (Darwin notifications, Windows named events) for a native companion
 /// (#867): `post`, `Watcher`, `Lease`, `LeaseMonitor`.
 pub use rightkit_signal as signal;
+#[cfg(feature = "agent-room")]
+pub mod agent_room;
 pub mod b64;
 #[cfg(feature = "background-update")]
 pub mod background_update;
@@ -80,8 +82,11 @@ pub mod os_settings;
 #[cfg(feature = "overlay")]
 pub mod overlay_host;
 pub mod patch_keys;
-#[cfg(feature = "pdf-host")]
 pub mod pdf_host;
+#[cfg(feature = "pdf-host")]
+pub mod pending_route;
+#[cfg(all(windows, feature = "dialog"))]
+mod pick_shortcut;
 pub mod platform_init;
 #[cfg(feature = "viewer")]
 pub mod preview;
@@ -118,6 +123,8 @@ pub mod webview2_env;
 pub mod webview2_menu;
 pub mod window_motion;
 pub mod window_state;
+#[cfg(feature = "workspace-tools")]
+pub mod workspace_tools;
 /// The `windows` / `webview2-com` generation selected by `wv2-0_38` / `wv2-0_39`.
 #[cfg(windows)]
 pub(crate) mod winapi {

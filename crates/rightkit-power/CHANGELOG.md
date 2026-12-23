@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.1
+
+- New, macOS only: `AccessibilityWatch::start(on_change)` runs the hook when the system posts `com.apple.accessibility.api`, its notice that the Accessibility list changed. Dropping the watch removes the observer. The hook carries no value: the caller reads the trust state itself.
+
 ## 0.2.0 (unpublished)
 
 - Breaking (0.x minor): `Event` gains two variants, `SessionInactive` and `SessionActive`, and is now `#[non_exhaustive]`. 0.1.0 had no `#[non_exhaustive]`, so an exhaustive `match` on `Event` stops compiling; add a `_ => {}` arm. With the attribute, later variants no longer break callers.

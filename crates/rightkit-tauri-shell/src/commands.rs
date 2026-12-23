@@ -269,6 +269,10 @@ pub struct PickOptions {
     pub directory: Option<String>,
     /// `(name, extensions)` pairs; none means any file. Extensions carry no dot.
     pub filters: Option<Vec<(String, Vec<String>)>>,
+    /// `rk_shell_pick_file` on Windows: answer a picked `.lnk` itself, not what it points at.
+    /// Elsewhere it changes nothing.
+    #[serde(default)]
+    pub keep_shortcuts: bool,
 }
 
 /// The picked path, canonicalised and granted to the path broker; `None` when the person closed the
@@ -280,6 +284,13 @@ fn pick_blocking(
     folder: bool,
 ) -> Result<Option<String>, ShellError> {
     use tauri_plugin_dialog::Dialog;
+    #[cfg(windows)]
+    if options.keep_shortcuts && !folder {
+        return match crate::pick_shortcut::pick_file(options)? {
+            Some(path) => grant_picked(app, &path).map(Some),
+            None => Ok(None),
+        };
+    }
     let dialog = app.try_state::<Dialog<Wry>>().ok_or_else(|| {
         ShellError::Unsupported("the file dialog plugin is not registered by this app".into())
     })?;
@@ -309,9 +320,14 @@ fn pick_blocking(
     let path = picked
         .into_path()
         .map_err(|e| ShellError::Io(format!("picked path: {e}")))?;
-    let canonical = std::fs::canonicalize(&path)?;
+    grant_picked(app, &path).map(Some)
+}
+
+#[cfg(feature = "dialog")]
+fn grant_picked(app: &AppHandle<Wry>, path: &std::path::Path) -> Result<String, ShellError> {
+    let canonical = std::fs::canonicalize(path)?;
     let state = app.state::<ShellState>();
-    state.broker.grant_normalized(canonical).map(Some)
+    state.broker.grant_normalized(canonical)
 }
 
 #[cfg(not(feature = "dialog"))]

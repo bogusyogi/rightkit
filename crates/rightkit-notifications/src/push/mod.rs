@@ -14,6 +14,7 @@ mod file_store;
 #[cfg(feature = "apns-http")]
 mod http;
 mod registry;
+mod reply_watch;
 mod request;
 mod sender;
 mod token;
@@ -25,6 +26,7 @@ pub use file_store::{valid_token, Environment, FileTokenStore, Registration};
 #[cfg(feature = "apns-http")]
 pub use http::HttpPushTransport;
 pub use registry::{DeviceTokenStore, MemoryTokenStore};
+pub use reply_watch::{ReplyWatch, ReplyWatches};
 pub use request::{
     build_request, ApnsEnvironment, DeviceToken, Priority, PushRequest, MAX_DEVICE_TOKEN_BYTES,
     MIN_DEVICE_TOKEN_BYTES,

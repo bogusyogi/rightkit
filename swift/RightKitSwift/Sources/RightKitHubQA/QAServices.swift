@@ -16,6 +16,7 @@ public final class RecordingPlatformServices: HubPlatformServices, @unchecked Se
     private let activationSignal: AsyncStream<Void>.Continuation
 
     private let chosenFolder: String?
+    private let chosenApp: HubChosenApp?
     #if os(macOS)
     /// Decoding an image and registering a font touch neither the desktop, nor the user's files, nor
     /// the clipboard, and a picture needs them to be real, so these two calls go to the Mac services.
@@ -26,9 +27,12 @@ public final class RecordingPlatformServices: HubPlatformServices, @unchecked Se
     ///   - permissions: The status to report per permission id; others report `.unsupported`.
     ///   - chosenFolder: The path `chooseFolder` answers without showing anything; nil answers as if
     ///     the user cancelled.
-    public init(permissions: [String: HubPermissionStatus] = [:], chosenFolder: String? = "/Users/demo/Chosen") {
+    ///   - chosenApp: The app `chooseApp` answers without showing anything; nil answers as if the
+    ///     user cancelled.
+    public init(permissions: [String: HubPermissionStatus] = [:], chosenFolder: String? = "/Users/demo/Chosen", chosenApp: HubChosenApp? = HubChosenApp(id: "com.example.demo", name: "Demo")) {
         self.permissions = permissions
         self.chosenFolder = chosenFolder
+        self.chosenApp = chosenApp
         let pair = AsyncStream<Void>.makeStream()
         activations = pair.stream
         activationSignal = pair.continuation
@@ -97,6 +101,11 @@ public final class RecordingPlatformServices: HubPlatformServices, @unchecked Se
     public func chooseFolder(prompt: String, startingAt: String?) async throws -> String? {
         record("chooseFolder \(prompt) from \(startingAt ?? "default")")
         return chosenFolder
+    }
+
+    public func chooseApp(prompt: String) async throws -> HubChosenApp? {
+        record("chooseApp \(prompt)")
+        return chosenApp
     }
 
     public func decodeImage(_ data: Data, maxPixel: Int) async -> HubImage? {

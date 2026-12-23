@@ -1,9 +1,22 @@
 # Changelog
 
+## 0.7.15
+
+
+- Windows `win::spot_target`: the frontmost window of a named app and its focused control. Moved from Pulse's `windows/src/spot_takeover.rs`. Not compiled.
+- Windows `win::console_tab::focus`: bring forward the console window or terminal tab that runs a process. Moved from Pulse's `windows/src/terminal_focus.rs`. Not compiled.
+- Windows `win::shown_chat::send_into_shown_chat`: show one conversation of a desktop chat app while its owner is idle, run the send step and give the foreground back. Moved from Pulse's `windows/src/phone_typing.rs`. Not compiled.
+
 ## 0.7.14
 
 - Additive. `desktop::quick_fill::{Menu, MenuWords}` turn an `Offer` into picker entries in the app's words and read the choice back as a `Pick`. Moved from an app.
 - Additive. `desktop::quick_fill` makes its own `vault.matches` and `vault.reveal` calls and reads their refusals, over a connection the app supplies.
+
+- Added `Platform::activate_window`: brings an app forward with one named window of it on top (bogusyogi/pulse#355).
+- Added `window_at` to `WinPlatform` and `MacPlatform`: the window that would receive a click at a screen point, tool and untitled windows included (bogusyogi/pulse#355).
+- Windows `win::chat_send::send_message` (#2463): type one message into a desktop chat app's composer and press Send through `Automation::act` at the semantic tier, without raising the app. It refuses on an ambiguous composer or an existing draft, and reports a send it cannot confirm as unknown.
+- A Windows snapshot node whose `ValuePattern` value cannot be read now carries the `value_unreadable` capability, so it is not taken for empty.
+- Added `png::crop_packed`: cuts a part out of a PNG, scales it down to a longest edge and writes it compressed, so a region picture is small enough to send to a phone (bogusyogi/pulse#355).
 
 ## 0.7.13
 
@@ -81,6 +94,7 @@
 - Breaking for dependents: dependency requirements `rightkit-daemon` 0.5 -> 0.8. 0.6.8 was published before these requirements were raised; a semver-breaking dependency is a breaking change, so they ship as 0.7.0 instead of changing 0.6.8 in place (#1572). No source change in this crate since 0.6.8.
 
 ## 0.6.8
+
 - Docs: the `secret` module links `Action::FillSecret` by its crate path; the doc build (`-D warnings`) failed on the unresolved link.
 
 ## 0.6.7 (unpublished)
@@ -147,8 +161,6 @@ Breaking only for code that reached into `win::uia::El`'s public field; otherwis
 - **New (all OSes): `uia_text`.** `TextRead`, `TerminalLimits`, `TerminalRows`, `TerminalRowCollector`, `FocusedFieldText` and the pure limit and label rules behind the Windows reads, unit-tested on every OS.
 - **New (macOS): `macos::ax::El::copy_attribute_raw(name) -> Result<Cf, i32>`** returns the retained CF object and the raw `AXError` code with no grant pre-check and no error mapping. `macos::Cf` is now exported.
 - Already published and unchanged: `El::attribute` (0.4.3) and `send_media_key` (0.4.4).
-
-## 0.4.4
 
 Additive; no existing API changed. Code-only: nothing in this section was compiled or run when written, so the CI run is the verification. Requested in Orthic-Labs/rightkit#290 (HeardRight, heardright#275).
 

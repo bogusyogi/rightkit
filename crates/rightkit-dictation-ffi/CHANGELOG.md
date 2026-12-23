@@ -1,9 +1,11 @@
 # Changelog
 
-## 0.2.3
+## 0.2.4
 
 - New off-by-default feature `session`: a UniFFI `DictationCore` for Kotlin shells (model load, bounded 16 kHz PCM session, conditioning and greedy Parakeet TDT decode, BYOK polish over the `rightkit-llm` preset table; model id, instruction and user agent come from the host). Kotlin package `com.orthiclabs.rightkit.dictation.core`. Not compiled or run yet.
 - The wake-word result call is documented as it behaves: it returns the oldest unreported detection, so call until `keyword` is empty (#1529).
+
+- `rightkit-asr` requirement raised to 0.6.0.
 
 ## 0.2.2
 

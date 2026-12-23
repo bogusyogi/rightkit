@@ -531,8 +531,45 @@ impl FilesystemProvider for CachingStdProvider {
         Ok((children, truncated))
     }
 
+    /// Windows: the directory records give the names and, for plain local
+    /// files, their metadata, so those files are not opened a second time.
+    #[cfg(windows)]
+    fn children_with_files(&self, path: &Path, limit: usize) -> Result<ChildrenWithFiles, FsError> {
+        self.expect_directory(path)?;
+        let (listed, truncated) = platform::bulk_children_bounded(path, limit)?;
+        let children = listed
+            .into_iter()
+            .map(|(child, file)| (child, file.map(listed_metadata)))
+            .collect();
+        Ok((children, truncated))
+    }
+
     fn volume_usage(&self, volume: &VolumeIdentity) -> Result<VolumeUsage, FsError> {
         platform::volume_usage(volume)
+    }
+}
+
+/// The identities are spelled as `platform::inspect` spells them, so a file
+/// reads the same whichever way it was found.
+#[cfg(windows)]
+fn listed_metadata(file: platform::ListedFile) -> FileMetadata {
+    let volume = VolumeIdentity::new(format!("serial:{:016x}", file.volume_serial));
+    let id = file
+        .file_id
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    FileMetadata {
+        kind: EntryKind::File,
+        volume: volume.clone(),
+        logical_size: Some(file.logical),
+        allocation_size: Some(file.allocation),
+        file_id: Some(FileIdentity { volume, id }),
+        clone_id: None,
+        created_at: file.created,
+        modified_at: file.modified,
+        is_placeholder: false,
+        metadata_complete: true,
     }
 }
 
@@ -582,7 +619,8 @@ fn run<P: FilesystemProvider>(
     let mut ctx = Ctx {
         seen_paths: (roots.len() > 1).then(HashSet::new),
         count: 0,
-        seen_files: HashMap::new(),
+        seen_files: HashSet::new(),
+        file_owners: HashMap::new(),
         seen_dirs: HashSet::new(),
         volumes: BTreeSet::new(),
         attributed_by_volume: BTreeMap::new(),
@@ -1450,9 +1488,13 @@ struct Ctx {
     /// visit a subtree twice); a single root is a tree.
     seen_paths: Option<HashSet<PathBuf>>,
     count: usize,
-    /// Hashed (volume, file id) -> first path (empty in lean mode).
-    seen_files: HashMap<u128, PathBuf>,
-    seen_dirs: HashSet<FileIdentity>,
+    /// Hashed (volume, file id) of every file counted so far: one entry per
+    /// file, so it holds the digest alone.
+    seen_files: HashSet<u128>,
+    /// The first path of each, for `accounting_owner`; empty in lean mode.
+    file_owners: HashMap<u128, PathBuf>,
+    /// Hashed (volume, file id) of every folder entered.
+    seen_dirs: HashSet<u128>,
     volumes: BTreeSet<VolumeIdentity>,
     attributed_by_volume: BTreeMap<VolumeIdentity, u64>,
     folders: Vec<FolderAccounting>,
@@ -1830,23 +1872,23 @@ fn visit_file(
         "clone/snapshot sharing is not proven"
     });
     let key = metadata.file_id.as_ref().map(identity_key);
-    let hardlink_owner = key.and_then(|k| ctx.seen_files.get(&k).cloned());
+    let already_counted = key.is_some_and(|k| ctx.seen_files.contains(&k));
     let mut logical = 0;
     let mut attributed = 0;
     let mut owner = None;
-    if let Some(existing) = hardlink_owner {
-        owner = (!lean).then_some(existing);
+    if already_counted {
+        owner = key.and_then(|k| ctx.file_owners.get(&k).cloned());
         candidate_upper = Some(0);
         reasons.push("hard-link identity already attributed");
     } else {
         logical = metadata.logical_size.unwrap_or(0);
         if let Some(k) = key {
             attributed = metadata.allocation_size.unwrap_or(0);
-            let first = if lean { PathBuf::new() } else { path.clone() };
             if !lean {
                 owner = Some(path.clone());
+                ctx.file_owners.insert(k, path.clone());
             }
-            ctx.seen_files.insert(k, first);
+            ctx.seen_files.insert(k);
         } else {
             candidate_upper = None;
             reasons.push("file identity unavailable; unique allocation not attributed");
@@ -1963,8 +2005,8 @@ fn walk_children<P: FilesystemProvider>(
         ));
         return none;
     }
-    if let Some(id) = metadata.file_id.clone()
-        && !ctx.seen_dirs.insert(id)
+    if let Some(id) = metadata.file_id.as_ref()
+        && !ctx.seen_dirs.insert(identity_key(id))
     {
         report.incomplete_reasons.push(format!(
             "directory identity already visited: {}",

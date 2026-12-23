@@ -16,10 +16,10 @@ path = "src/lib.rs"
 [dependencies]
 # SQLCipher on LibTomCrypt. Existing mailboxes are read through this provider; do not drop it.
 rightkit-db = { version = "0.5.13", default-features = false, features = ["sqlcipher-libtomcrypt"], path = "../rightkit-db" }
-rightkit-mail-store = { version = "0.3.4", path = "../rightkit-mail-store" }
+rightkit-mail-store = { version = "0.4.0", path = "../rightkit-mail-store" }
 rightkit-mail-gateway = { version = "0.2.0", path = "../rightkit-mail-gateway" }
 rightkit-mail = { version = "0.1.3", path = "../rightkit-mail" }
-rightkit-google-apis = { version = "0.2.7", path = "../rightkit-google-apis" }
+rightkit-google-apis = { version = "0.3.0", path = "../rightkit-google-apis" }
 rightkit-ai-keys = { version = "0.1.1", path = "../rightkit-ai-keys" }
 rightkit-app-lock = { version = "0.1.2", path = "../rightkit-app-lock" }
 rightkit-cache = { version = "0.2.5", path = "../rightkit-cache" }
@@ -27,7 +27,7 @@ rightkit-child-process = { version = "0.5.18", path = "../rightkit-child-process
 rightkit-crash = { version = "0.4.4", default-features = false, path = "../rightkit-crash" }
 rightkit-credentials = { version = "0.5.16", features = ["db-adapter"], path = "../rightkit-credentials" }
 rightkit-crypto = { version = "0.1.4", path = "../rightkit-crypto" }
-rightkit-daemon = { version = "0.9.8", path = "../rightkit-daemon" }
+rightkit-daemon = { version = "0.9.9", path = "../rightkit-daemon" }
 rightkit-device = { version = "0.5.3", features = ["license-client"], path = "../rightkit-device" }
 rightkit-fs = { version = "0.5.5", default-features = false, features = ["fs", "app-dirs", "digest", "lock"], path = "../rightkit-fs" }
 rightkit-http = { version = "0.4.2", features = ["gzip", "untrusted", "async"], path = "../rightkit-http" }

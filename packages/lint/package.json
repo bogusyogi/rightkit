@@ -9,6 +9,7 @@
     ".": "./lib/rust.mjs",
     "./waivers": "./lib/waivers.mjs",
     "./comments": "./lib/comments.mjs",
+    "./duplicate-sweep": "./lib/duplicate-sweep.py",
     "./docs": "./lib/docs.mjs",
     "./deadcode": "./lib/deadcode.mjs",
     "./rules/rust.toml": "./rules/rust.toml"
@@ -34,6 +35,7 @@
     "bin",
     "lib",
     "rules",
+    "tools",
     "README.md",
     "CHANGELOG.md"
   ],

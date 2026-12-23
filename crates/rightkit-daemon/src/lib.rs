@@ -51,14 +51,19 @@ mod client;
 pub mod contract;
 pub mod crash_latch;
 mod discovery;
+#[cfg(feature = "engine-cli")]
+pub mod engine_cli;
 mod error;
 pub mod event_log;
 mod fail_limit;
 pub mod hang_dump;
+pub mod heartbeat;
 mod host_identity;
 mod incumbent;
 pub mod inflight;
 pub mod install;
+#[cfg(windows)]
+pub mod instance_mutex;
 /// LAN service discovery over multicast DNS: the machine's network address, announcing a service
 /// and browsing for one (`lan-discovery` feature).
 #[cfg(feature = "lan-discovery")]
@@ -81,11 +86,16 @@ pub mod reload;
 mod server;
 mod service;
 mod shutdown;
+pub mod single_instance;
 pub mod stop;
 pub mod subscription;
+pub mod supervised_probe;
 pub mod supervisor;
+pub mod supervisor_record;
 mod takeover_watch;
+pub mod thread_window;
 pub mod ticker;
+pub mod tool_copies;
 mod transport;
 pub mod wake;
 
@@ -178,6 +188,8 @@ pub use transport::{
 /// re-export; implement it from `rightkit_roots`.
 pub use rightkit_roots::CutoverParticipant;
 pub use rightkit_roots::{Suite, SuiteError};
+// The buffer type of `Handler::call_secret`.
+pub use zeroize::Zeroizing;
 
 #[deprecated(since = "0.8.0", note = "use `rightkit_roots::mode`")]
 pub mod mode {

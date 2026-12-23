@@ -1,57 +1,38 @@
 import { Badge, Notice } from "@rightkit/react-shell/react";
-import { bytes, isWindows, type DriveCard, type HealthAlert, type HealthReading } from "../api.js";
-import { appName } from "../host.js";
+import { bytes, type DriveCard, type HealthAlert, type HealthReading } from "../api.js";
+import { healthSeries, isWarning, lacksMetrics } from "../healthReadings.js";
+import { dateLocale, useSystemLabels, type SystemLabels } from "../labels.js";
 
 const day = (secs: number) =>
-  new Date(secs * 1000).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
+  new Date(secs * 1000).toLocaleDateString(dateLocale(), { month: "short", day: "numeric", year: "numeric" });
 const celsius = (value: number | null) => (value == null ? null : `${Math.round(value)} °C`);
 
-/** Warning as the notch counts it: failed self-assessment, a critical warning, or media errors. */
-export function isWarning(reading: HealthReading): boolean {
-  return reading.passed === false || (reading.critical_warning ?? 0) !== 0 || (reading.media_errors ?? 0) > 0;
-}
-
-const needsAdmin = () => `Temperature and wear need ${appName()} to run as administrator on Windows`;
-
-/** Windows only: the drive answered, but not one metric came with it (the unelevated paths gave nothing). */
-function lacksMetrics(reading: HealthReading): boolean {
-  return (
-    isWindows &&
-    reading.temperature_c == null &&
-    reading.wear_percent == null &&
-    reading.written_bytes == null &&
-    reading.power_on_hours == null &&
-    reading.media_errors == null
-  );
-}
-
-/** Temperature, wear and writes, for whichever of them the drive reports. */
-function readingParts(reading: HealthReading): string[] {
+function readingParts(reading: HealthReading, t: SystemLabels): string[] {
   return [
     celsius(reading.temperature_c),
-    reading.wear_percent == null ? null : `${reading.wear_percent}% worn`,
-    reading.written_bytes == null ? null : `${bytes(reading.written_bytes)} written`,
+    reading.wear_percent == null ? null : t.driveHealth.wornPercent(reading.wear_percent),
+    reading.written_bytes == null ? null : t.driveHealth.writtenBytes(bytes(reading.written_bytes)),
   ].filter((part): part is string => part !== null);
 }
 
-/** One drive's health on its volume card. Never blocks the card's scan action. */
 export function DriveHealthLine({ card, toolAvailable }: { card: DriveCard | undefined; toolAvailable: boolean }) {
+  const t = useSystemLabels();
   if (!card) return null;
-  if (!card.disk) return <span className="health-line muted small">Health not read for this volume</span>;
+  if (!card.disk) return <span className="health-line muted small">{t.driveHealth.healthNotRead}</span>;
   if (card.status === "unknown") {
     return (
       <span className="health-line muted small">
-        {toolAvailable ? "Health not read yet" : "Install smartmontools for drive health"}
+        {toolAvailable ? t.driveHealth.notReadYet : t.driveHealth.installSmartmontools}
       </span>
     );
   }
   if (card.status === "unavailable") {
     return (
       <span className="health-line small">
-        <span className="muted">Health unavailable through this connection</span>
+        <span className="muted">{t.driveHealth.unavailableConnection}</span>
         {card.latest && (
           <span className="muted">
-            · last reading {day(card.latest.at)}: {readingParts(card.latest).join(" · ")}
+            {t.driveHealth.lastReading(day(card.latest.at), readingParts(card.latest, t).join(" · "))}
           </span>
         )}
       </span>
@@ -61,13 +42,13 @@ export function DriveHealthLine({ card, toolAvailable }: { card: DriveCard | und
   const warning = card.status === "warning";
   return (
     <span className="health-line small">
-      <Badge tone={warning ? "warn" : "ok"}>{warning ? "Warning" : "OK"}</Badge>
-      {readingParts(card.latest).map((part) => (
+      <Badge tone={warning ? "warn" : "ok"}>{warning ? t.driveHealth.warning : t.driveHealth.ok}</Badge>
+      {readingParts(card.latest, t).map((part) => (
         <span key={part} className="muted">
           {part}
         </span>
       ))}
-      {lacksMetrics(card.latest) && <span className="muted">{needsAdmin()}</span>}
+      {lacksMetrics(card.latest) && <span className="muted">{t.driveHealth.needsAdmin}</span>}
     </span>
   );
 }
@@ -81,8 +62,8 @@ function Metric({ label, value }: { label: string; value: string }) {
   );
 }
 
-/** A line of timestamped values; needs two readings to draw. */
 function Sparkline({ label, unit, points }: { label: string; unit: string; points: { at: number; value: number }[] }) {
+  const t = useSystemLabels();
   if (points.length === 0) return null;
   const last = points[points.length - 1];
   const values = points.map((p) => p.value);
@@ -109,9 +90,9 @@ function Sparkline({ label, unit, points }: { label: string; unit: string; point
         </span>
       </div>
       {points.length < 2 ? (
-        <span className="muted small">One reading so far; the line appears with the next.</span>
+        <span className="muted small">{t.driveHealth.oneReading}</span>
       ) : (
-        <svg viewBox={`0 0 ${width} ${height}`} preserveAspectRatio="none" role="img" aria-label={`${label} over time`}>
+        <svg viewBox={`0 0 ${width} ${height}`} preserveAspectRatio="none" role="img" aria-label={t.driveHealth.overTime(label)}>
           <path d={path} fill="none" stroke="var(--rk-accent)" strokeWidth={1.5} vectorEffect="non-scaling-stroke" />
         </svg>
       )}
@@ -119,14 +100,6 @@ function Sparkline({ label, unit, points }: { label: string; unit: string; point
   );
 }
 
-function series(history: HealthReading[], pick: (r: HealthReading) => number | null) {
-  return history.flatMap((r) => {
-    const value = pick(r);
-    return value == null ? [] : [{ at: r.at, value }];
-  });
-}
-
-/** The detail panel that opens from a drive's card. */
 export function DriveHealthPanel({
   card,
   alerts,
@@ -136,54 +109,55 @@ export function DriveHealthPanel({
   alerts: HealthAlert[];
   toolAvailable: boolean;
 }) {
+  const t = useSystemLabels();
   if (!card) return null;
   const latest = card.latest;
   const ownAlerts = alerts.filter((alert) => alert.disk === card.disk);
   return (
-    <section className="card-block health-panel" aria-label="Drive health">
+    <section className="card-block health-panel" aria-label={t.driveHealth.driveHealthLabel}>
       <div className="block-head">
-        <span className="strong">{card.model ?? card.disk ?? "Drive"}</span>
+        <span className="strong">{card.model ?? card.disk ?? t.driveHealth.driveFallback}</span>
         <span className="muted small">{card.mount}</span>
       </div>
-      {!card.disk && <div className="muted small">{appName()} could not match this volume to a physical drive.</div>}
-      {card.disk && !toolAvailable && <div className="muted small">Install smartmontools for drive health.</div>}
+      {!card.disk && <div className="muted small">{t.driveHealth.couldNotMatch}</div>}
+      {card.disk && !toolAvailable && <div className="muted small">{t.driveHealth.installSmartmontools}.</div>}
       {card.status === "unavailable" && (
-        <Notice className="small" action={latest ? <span className="muted">Last good reading: {day(latest.at)}</span> : undefined}>
-          Health unavailable through this connection.
+        <Notice className="small" action={latest ? <span className="muted">{t.driveHealth.lastGoodReading}: {day(latest.at)}</span> : undefined}>
+          {t.driveHealth.unavailableNotice}
         </Notice>
       )}
-      {latest && lacksMetrics(latest) && <div className="muted small">{needsAdmin()}.</div>}
+      {latest && lacksMetrics(latest) && <div className="muted small">{t.driveHealth.needsAdmin}.</div>}
       {latest && (
         <div className="health-grid">
-          <Metric label="Health" value={isWarning(latest) ? "Warning" : "OK"} />
-          <Metric label="Temperature" value={celsius(latest.temperature_c) ?? "—"} />
-          <Metric label="Wear" value={latest.wear_percent == null ? "—" : `${latest.wear_percent}%`} />
-          <Metric label="Written" value={latest.written_bytes == null ? "—" : bytes(latest.written_bytes)} />
-          <Metric label="Power-on time" value={latest.power_on_hours == null ? "—" : `${latest.power_on_hours.toLocaleString()} h`} />
-          <Metric label="Critical warnings" value={latest.critical_warning == null ? "—" : String(latest.critical_warning)} />
-          <Metric label="Media errors" value={latest.media_errors == null ? "—" : String(latest.media_errors)} />
+          <Metric label={t.driveHealth.health} value={isWarning(latest) ? t.driveHealth.warning : t.driveHealth.ok} />
+          <Metric label={t.driveHealth.temperature} value={celsius(latest.temperature_c) ?? "—"} />
+          <Metric label={t.driveHealth.wear} value={latest.wear_percent == null ? "—" : `${latest.wear_percent}%`} />
+          <Metric label={t.driveHealth.written} value={latest.written_bytes == null ? "—" : bytes(latest.written_bytes)} />
+          <Metric label={t.driveHealth.powerOnTime} value={latest.power_on_hours == null ? "—" : `${latest.power_on_hours.toLocaleString()} h`} />
+          <Metric label={t.driveHealth.criticalWarnings} value={latest.critical_warning == null ? "—" : String(latest.critical_warning)} />
+          <Metric label={t.driveHealth.mediaErrors} value={latest.media_errors == null ? "—" : String(latest.media_errors)} />
         </div>
       )}
       {latest && (
         <div className="health-section">
-          <span className="muted small">Self-tests</span>
-          {latest.self_tests.length === 0 && <span className="muted small">No self-test results reported.</span>}
+          <span className="muted small">{t.driveHealth.selfTests}</span>
+          {latest.self_tests.length === 0 && <span className="muted small">{t.driveHealth.noSelfTests}</span>}
           {latest.self_tests.map((test, index) => (
             <div key={`${test.kind}-${index}`} className="health-test small">
               <span>{test.kind}</span>
               <span className="muted">
                 {test.result}
-                {test.power_on_hours != null ? ` · at ${test.power_on_hours.toLocaleString()} h` : ""}
+                {test.power_on_hours != null ? t.driveHealth.atHours(test.power_on_hours.toLocaleString()) : ""}
               </span>
             </div>
           ))}
         </div>
       )}
-      <Sparkline label="Temperature" unit=" °C" points={series(card.history, (r) => r.temperature_c)} />
-      <Sparkline label="Wear" unit="%" points={series(card.history, (r) => r.wear_percent)} />
+      <Sparkline label={t.driveHealth.temperature} unit=" °C" points={healthSeries(card.history, (r) => r.temperature_c)} />
+      <Sparkline label={t.driveHealth.wear} unit="%" points={healthSeries(card.history, (r) => r.wear_percent)} />
       <div className="health-section">
-        <span className="muted small">Alerts</span>
-        {ownAlerts.length === 0 && <span className="muted small">No alerts.</span>}
+        <span className="muted small">{t.driveHealth.alerts}</span>
+        {ownAlerts.length === 0 && <span className="muted small">{t.driveHealth.noAlerts}</span>}
         {ownAlerts.slice(0, 10).map((alert) => (
           <span key={alert.id} className="small">
             {day(alert.at)} · {alert.message}

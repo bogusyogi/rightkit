@@ -161,3 +161,34 @@ pub fn take_marker(path: &Path) -> Option<Restarted> {
     let _ = std::fs::remove_file(path);
     parse_marker(&bytes, now_ms())
 }
+
+/// The restarts a memory cap has caused, so a host can stop restarting a process that keeps
+/// outgrowing it. The host sets the window and the limit.
+#[derive(Debug, Default)]
+pub struct CapRestarts(Vec<Instant>);
+
+impl CapRestarts {
+    /// How many happened within the last `window`; older ones are forgotten.
+    pub fn recent(&mut self, window: Duration) -> usize {
+        self.0.retain(|at| at.elapsed() < window);
+        self.0.len()
+    }
+
+    pub fn note(&mut self) {
+        self.0.push(Instant::now());
+    }
+}
+
+#[cfg(test)]
+mod cap_restarts_tests {
+    use super::*;
+
+    #[test]
+    fn restarts_count_only_inside_the_window() {
+        let mut restarts = CapRestarts::default();
+        restarts.note();
+        restarts.note();
+        assert_eq!(restarts.recent(Duration::from_secs(60)), 2);
+        assert_eq!(restarts.recent(Duration::ZERO), 0);
+    }
+}

@@ -32,6 +32,15 @@ public enum OwnerAuthenticationResult: Sendable, Equatable {
 /// Asks for the owner check. The system implementation is ``SystemOwnerAuthentication``; tests inject a fake.
 public protocol OwnerAuthenticating: Sendable {
     func authenticate(reason: String) async -> OwnerAuthenticationResult
+    /// An owner check that no earlier unlock satisfies: the person is asked now.
+    func authenticateFresh(reason: String) async -> OwnerAuthenticationResult
+}
+
+extension OwnerAuthenticating {
+    /// An authenticator that cannot promise a new check approves nothing.
+    public func authenticateFresh(reason: String) async -> OwnerAuthenticationResult {
+        .unavailable("a fresh owner check is not available")
+    }
 }
 
 /// The biometry the device offers, for button and setting labels.
@@ -63,7 +72,14 @@ public enum AppLockFailure: Sendable, Equatable {
 /// ``OwnerAuthenticating`` over LocalAuthentication: Face ID, Touch ID or Optic ID with the device
 /// passcode as the fallback (`deviceOwnerAuthentication`).
 public struct SystemOwnerAuthentication: OwnerAuthenticating {
-    public init() {}
+    private let passesWhenPasscodeVanishes: Bool
+
+    /// - Parameter passesWhenPasscodeVanishes: what a prompt that ends with "no passcode set" means
+    ///   although the policy could be evaluated a moment earlier. True (the default) reports
+    ///   ``OwnerAuthenticationResult/noPasscodeSet``; false reports a failure.
+    public init(passesWhenPasscodeVanishes: Bool = true) {
+        self.passesWhenPasscodeVanishes = passesWhenPasscodeVanishes
+    }
 
     /// The biometry this device offers. A status read: it never shows a prompt. watchOS has no readable
     /// biometry type, so it reports ``BiometryKind/none``.
@@ -85,7 +101,19 @@ public struct SystemOwnerAuthentication: OwnerAuthenticating {
     }
 
     public func authenticate(reason: String) async -> OwnerAuthenticationResult {
+        await evaluate(LAContext(), reason: reason)
+    }
+
+    /// A new context with biometric reuse set to zero, so the unlock a moment ago does not count.
+    public func authenticateFresh(reason: String) async -> OwnerAuthenticationResult {
         let context = LAContext()
+        #if !os(watchOS)
+        context.touchIDAuthenticationAllowableReuseDuration = 0
+        #endif
+        return await evaluate(context, reason: reason)
+    }
+
+    private func evaluate(_ context: LAContext, reason: String) async -> OwnerAuthenticationResult {
         var evaluation: NSError?
         guard context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &evaluation) else {
             return Self.result(forUnavailable: evaluation)
@@ -93,7 +121,9 @@ public struct SystemOwnerAuthentication: OwnerAuthenticating {
         do {
             return try await context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason) ? .verified : .failed
         } catch {
-            return Self.result(for: error)
+            let result = Self.result(for: error)
+            if result == .noPasscodeSet, !passesWhenPasscodeVanishes { return .failed }
+            return result
         }
     }
 
@@ -213,6 +243,14 @@ public final class AppLockCoordinator {
         case .verified, .noPasscodeSet: return true
         case .cancelled, .failed, .unavailable: return false
         }
+    }
+
+    /// Asks before a single sensitive action. Passes only for an owner verified now: a device with no
+    /// passcode, a cancelled prompt and every failure refuse. Leaves the lock state as it is.
+    public func approve(reason: String) async -> Bool {
+        isAsking = true
+        defer { isAsking = false }
+        return await authenticator.authenticateFresh(reason: reason) == .verified
     }
 
     /// Records the product's setting. Turning the lock off unlocks.

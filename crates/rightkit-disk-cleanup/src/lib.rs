@@ -9,6 +9,7 @@ pub mod activity;
 pub mod cleanup;
 pub mod cleanup_runs;
 pub mod cleanup_scan;
+pub mod cli;
 #[cfg(feature = "encode")]
 pub mod compress_run;
 pub mod compression;
@@ -19,6 +20,7 @@ pub mod folder_growth;
 pub mod folder_index;
 pub mod history;
 pub mod item_actions;
+pub mod live_refresh;
 pub mod managed_sources;
 pub mod model;
 pub mod platform;

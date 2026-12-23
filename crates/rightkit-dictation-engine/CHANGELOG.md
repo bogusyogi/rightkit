@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.0
+
+- Breaking: the re-exported runtime and inference modules come from `rightkit-dictation-runtime` 0.4.0 and `rightkit-dictation-inference` 0.3.0.
+- Dependency requirements raised to the versions published with this release.
+- Requires `rightkit-dictation-inference` 0.3.0.
+
 ## 0.3.1
 
 - `replay_cli::run`: the guardrail replay command line as a library entry. Moved from HeardRight. (bogusyogi/heardright#349)

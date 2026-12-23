@@ -1767,6 +1767,7 @@ pub fn insert_transcript_tracked(
     } else {
         host.config.readback_poll_ms
     };
+    let mut empty_read_stop: Option<Instant> = None;
     let mut receipt = promised.wait_for_receipt(Duration::from_millis(host.config.receipt_poll_ms));
     let mut readback_confirmed = false;
     let mut readback_polls = 0_u32;
@@ -1774,10 +1775,11 @@ pub fn insert_transcript_tracked(
         if receipt.observed() {
             break;
         }
+        let active_deadline = empty_read_stop.map_or(race_deadline, |stop| race_deadline.min(stop));
         if let Some(before) = readback_before.as_ref() {
             readback_polls = readback_polls.saturating_add(1);
             let poll_deadline =
-                (Instant::now() + Duration::from_millis(poll_budget_ms)).min(race_deadline);
+                (Instant::now() + Duration::from_millis(poll_budget_ms)).min(active_deadline);
             let after = if let Some(stop) = stop_target {
                 windows_stop_text_snapshot_until(stop, poll_deadline)
             } else if let Some(identity) = paste_identity.as_ref() {
@@ -1790,6 +1792,13 @@ pub fn insert_transcript_tracked(
             } else {
                 None
             };
+            empty_read_stop = if after.is_none() {
+                empty_read_stop.or_else(|| {
+                    Some(Instant::now() + Duration::from_millis(EMPTY_READBACK_GRACE_MS))
+                })
+            } else {
+                None
+            };
             if after.is_some_and(|after| {
                 before.confirms(&after, transcript, &windows_uia(host).config().rules)
             }) {
@@ -1797,7 +1806,8 @@ pub fn insert_transcript_tracked(
                 break;
             }
         }
-        if Instant::now() >= race_deadline {
+        let active_deadline = empty_read_stop.map_or(race_deadline, |stop| race_deadline.min(stop));
+        if Instant::now() >= active_deadline {
             break;
         }
         receipt = promised.wait_for_receipt(Duration::from_millis(host.config.receipt_poll_ms));
@@ -1845,7 +1855,9 @@ pub fn insert_transcript_tracked(
     // event evidence, so readback alone may confirm when no receipt came.
     let mut paste_unknown = false;
     if let Err(reason) = paste_outcome(true, receipt.observed(), true, readback_confirmed) {
-        if no_confirm_channel {
+        let channel_lost =
+            terminal_target && empty_read_stop.is_some_and(|stop| Instant::now() >= stop);
+        if no_confirm_channel || channel_lost {
             // Terminal with neither a receipt nor a readback channel: the
             // keystroke went out, consumption is unknowable. Report Pasted at
             // once (no recovery card, no progress hold); Enter and the clipboard
@@ -2205,6 +2217,9 @@ fn windows_secure_state(
         _ => windows_focused_field_is_password(host),
     }
 }
+
+#[cfg(target_os = "windows")]
+const EMPTY_READBACK_GRACE_MS: u64 = 300;
 
 #[cfg(target_os = "windows")]
 fn windows_paste_readback_timeout_ms(

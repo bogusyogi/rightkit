@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.4
+
+- Added `rank`: `score` (ordered-letter match score), `keyword_argument` and `matches_item`.
+
+## 0.2.3
+
+- Added `usage::Usage::held_bytes`, for a host's memory diagnostics.
+
 ## 0.2.2
 
 - Added `files::LiveFileIndex` (Windows): a file index whose roots and switches follow the embedding app's settings, rebuilt after file changes (watched with `rightkit-file-watch`, a four-second quiet window and a 120-second gap between rebuilds), with a revision counter and an `on_revision` callback a host uses to refresh an open query. Explicit roots walk independently, canonical aliases are deduplicated, absolute excludes apply to ordinary, dotted and verbatim paths, drive classification and scan I/O are bounded per drive so an offline volume cannot stall the others. `files::scope`, `signature` and the walk now take the settings as a value; `host::file_index_scope` is still the default source. Moved from Pulse's `windows/src/launcher_files.rs`.

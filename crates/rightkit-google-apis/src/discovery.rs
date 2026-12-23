@@ -35,9 +35,6 @@ pub const EVENT_PAGES: usize = 4;
 pub enum Fault {
     /// A typed library failure.
     Google(GoogleError),
-    /// A library failure that arrived as text. No longer produced: `discover` reads the delta through
-    /// `gmail::run_delta_sync_typed`, so that failure is [`Fault::Google`]. Kept so existing matches compile.
-    Text(String),
     /// Gmail no longer has that message (HTTP 404).
     NotFound,
     /// A time could not be written as RFC 3339.

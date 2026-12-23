@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.2
+- Additive, moved from a host. `tasklist::first_listed`: the first known program in a `tasklist` CSV listing. Not compiled or run.
+- New module `auto_quit`: asks a listed application to close once its last window has gone. The application supplies a `Policy` (list, own-process prefix, logging). Moved from Pulse's `windows/src/auto_quit.rs`. Not compiled.
+- New `screen` module: `windows_overlap`, `is_fullscreen_geometry`, `is_borderless_style`, `is_tool_window_ex_style`, `is_shell_class_name`, `classify_window` and `Occupancy`. `keys` uses it for its full-screen guard.
+- Mac-style editing: left Alt+Left and Alt+Right act as Ctrl+Left and Ctrl+Right (move by word; with Shift, select by word). The right Alt keeps Back and Forward. Written, not compiled.
+- New module `window_layout`: the window snapping actions, their frame arithmetic, moving the foreground window on its monitor or to another display, and restore. The application names the actions, chooses shortcuts and registers them. Moved from Pulse's `windows/src/window_keys.rs`. Not compiled.
+
 ## 0.3.1
 
 - Logic moved from Pulse into this crate (bogusyogi/pulse#643): see the module docs for what each new module holds.

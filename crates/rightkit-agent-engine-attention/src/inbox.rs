@@ -439,6 +439,31 @@ pub fn mark_handled(items: &mut [InboxItem], id: &str, now: i64) -> Transition {
     resolve(items, id, InboxState::Handled, now)
 }
 
+/// The version a replicated item is compared by, in milliseconds.
+pub fn synced_version(item: &InboxItem) -> i64 {
+    item.resolved_at
+        .unwrap_or(item.created_at)
+        .max(item.created_at)
+        .saturating_mul(1000)
+}
+
+/// Takes in items replicated from another device: a new one is added, a newer one moves this
+/// copy's state. Delivery records stay per device.
+pub fn merge_synced_items(items: &mut Vec<InboxItem>, incoming: Vec<InboxItem>) {
+    for mut remote in incoming {
+        remote.deliveries.clear();
+        match items.iter_mut().find(|local| local.id == remote.id) {
+            None => items.push(remote),
+            Some(local) if synced_version(&remote) > synced_version(local) => {
+                local.state = remote.state;
+                local.resolved_at = remote.resolved_at;
+                local.snooze_until = remote.snooze_until;
+            }
+            Some(_) => {}
+        }
+    }
+}
+
 /// Snoozes an open or snoozed item until `until` (must be after `now`). Re-snoozing replaces
 /// the time.
 pub fn snooze(items: &mut [InboxItem], id: &str, until: i64, now: i64) -> Transition {

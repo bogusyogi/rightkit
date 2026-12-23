@@ -65,11 +65,14 @@ pub fn record_selected_packet(selected_content: &Value, publication: PendingPull
             guard.sessions.remove(&first);
         }
     }
+    let Ok(packet) = serde_json::to_value(packet) else {
+        return;
+    };
     guard.sessions.insert(
         key,
         SelectedPublication {
             publication,
-            packet: serde_json::to_value(packet).expect("context packet serializes"),
+            packet,
             acknowledgement_hint: None,
         },
     );
@@ -78,7 +81,7 @@ pub fn record_selected_packet(selected_content: &Value, publication: PendingPull
 /// Mark only an H10/H9-validated pending publication as discoverable. This is
 /// deliberately crate-visible: acknowledgement bridge invokes it only after
 /// `acknowledge_delivery` succeeds. This hint alone grants nothing.
-pub(crate) fn record_acknowledged_publication(publication: PendingPullPublicationV1) {
+pub fn record_acknowledged_publication(publication: PendingPullPublicationV1) {
     let key = (
         publication.repository_id.clone(),
         publication.session_id.clone(),
