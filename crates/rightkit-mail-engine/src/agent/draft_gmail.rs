@@ -8,6 +8,7 @@
 use super::attachment::AttachmentRequest;
 use super::draft::{DraftCreated, DraftCreator, DraftFailure, DraftRequest, LABEL_NAME};
 use super::forward::{safe_filename, safe_mime, ForwardCreated, ForwardRequest};
+use super::gmail_accounts::GmailAccounts;
 use super::mutate::{ModifyFailure, ModifyRequest};
 use crate::gmail::OutgoingAttachment;
 use crate::google::Google;
@@ -18,26 +19,20 @@ const DRAFT_DEADLINE: Duration = Duration::from_secs(10);
 const LABEL_DEADLINE: Duration = Duration::from_secs(5);
 
 pub(crate) struct GmailDrafts {
-    app: crate::engine_api::StateRef,
+    pub(super) accounts: GmailAccounts,
 }
 
 impl GmailDrafts {
     pub(crate) fn new(app: crate::engine_api::StateRef) -> Self {
-        GmailDrafts { app }
-    }
-}
-
-impl GmailDrafts {
-    /// The account's client, checking the lock again right before use.
-    fn client(&self, account: &str) -> Result<Google, DraftFailure> {
-        let state = self.app.app_state();
-        if crate::db_gate::is_locked(state) {
-            return Err(DraftFailure::NoCredentials);
+        GmailDrafts {
+            accounts: GmailAccounts::new(app),
         }
-        let (cid, secret, refresh) =
-            crate::engine_api::creds::workspace_creds_for_state(state, account)
-                .map_err(|_| DraftFailure::NoCredentials)?;
-        Ok(Google::new(cid, secret, refresh))
+    }
+
+    fn client(&self, account: &str) -> Result<Google, DraftFailure> {
+        self.accounts
+            .client(account)
+            .ok_or(DraftFailure::NoCredentials)
     }
 }
 

@@ -18,8 +18,7 @@ use std::time::Duration;
 fn main() {
     let a: Vec<String> = std::env::args().skip(1).collect();
     if a.len() < 2 {
-        eprintln!("usage: svc_verify_client <mode> <service> [<expected-exe>]");
-        std::process::exit(2);
+        return; // Started bare, as every test target is once.
     }
     let (mode, service) = (a[0].as_str(), a[1].as_str());
     let deadline = Some(Duration::from_secs(5));

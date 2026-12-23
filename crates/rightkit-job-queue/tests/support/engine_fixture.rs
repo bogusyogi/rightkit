@@ -29,7 +29,11 @@ use std::io::{BufRead, Write};
 use std::time::{Duration, Instant};
 
 fn main() {
-    let dir = std::path::PathBuf::from(std::env::var("FX_DIR").expect("FX_DIR"));
+    // Run by itself, as a test target is: nothing to play.
+    let Some(dir) = std::env::var_os("FX_DIR") else {
+        return;
+    };
+    let dir = std::path::PathBuf::from(dir);
     let plan = std::env::var("FX_PLAN").unwrap_or_else(|_| "ok".into());
     let gen_path = dir.join("gen");
     let mut f = std::fs::OpenOptions::new()

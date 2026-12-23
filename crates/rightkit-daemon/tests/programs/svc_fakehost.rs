@@ -14,6 +14,9 @@ fn main() {
     use std::time::Duration;
 
     let a: Vec<String> = std::env::args().skip(1).collect();
+    if a.len() < 2 {
+        return; // Started bare, as every test target is once.
+    }
     let suite = Suite::at(&a[0]).expect("suite");
     let dir = suite.service_dir(&a[1]);
     std::fs::create_dir_all(&dir).expect("service dir");

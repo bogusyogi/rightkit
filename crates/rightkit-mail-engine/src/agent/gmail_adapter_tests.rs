@@ -19,14 +19,14 @@ const DRAFT: &str = r#"{"id":"d1","message":{"id":"m1","payload":{"mimeType":"te
     "headers":[{"name":"To","value":"to@example.com"},{"name":"Subject","value":"Report"}],
     "body":{"size":5,"data":"aGVsbG8="}}}}"#;
 
-struct Gmail {
-    client: Google,
+pub(super) struct Gmail {
+    pub(super) client: Google,
     /// `METHOD path` and the JSON body of every request, in order.
     seen: Arc<Mutex<Vec<(String, serde_json::Value)>>>,
 }
 
 impl Gmail {
-    fn start() -> Self {
+    pub(super) fn start() -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let address = format!("http://{}", listener.local_addr().unwrap());
         let seen = Arc::new(Mutex::new(Vec::new()));
@@ -42,12 +42,12 @@ impl Gmail {
         }
     }
 
-    fn calls(&self) -> Vec<String> {
+    pub(super) fn calls(&self) -> Vec<String> {
         let seen = self.seen.lock().unwrap();
         seen.iter().map(|(call, _)| call.replace(ME, "")).collect()
     }
 
-    fn bodies(&self) -> Vec<serde_json::Value> {
+    pub(super) fn bodies(&self) -> Vec<serde_json::Value> {
         let seen = self.seen.lock().unwrap();
         seen.iter().map(|(_, body)| body.clone()).collect()
     }
@@ -76,6 +76,7 @@ fn answer(stream: TcpStream, log: &Mutex<Vec<(String, serde_json::Value)>>) {
         ("POST", "/drafts") | ("GET", "/drafts/d1") => ("200 OK", DRAFT),
         ("GET", "/labels") => ("200 OK", r#"{"labels":[]}"#),
         ("POST", "/labels") => ("200 OK", r#"{"id":"L1","name":"Agent draft"}"#),
+        ("GET", "/messages/m1/attachments/att-1") => ("200 OK", r#"{"data":"aGVsbG8"}"#),
         ("POST", "/messages/batchModify") => ("200 OK", "{}"),
         ("POST", "/drafts/send") => ("200 OK", r#"{"id":"sent1"}"#),
         _ => ("404 Not Found", "{}"),
@@ -92,7 +93,7 @@ fn answer(stream: TcpStream, log: &Mutex<Vec<(String, serde_json::Value)>>) {
     );
 }
 
-fn own(items: &[&str]) -> Vec<String> {
+pub(super) fn own(items: &[&str]) -> Vec<String> {
     items.iter().map(|s| s.to_string()).collect()
 }
 

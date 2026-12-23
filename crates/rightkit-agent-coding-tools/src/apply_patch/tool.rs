@@ -550,11 +550,18 @@ mod tests {
         // session-scoped FileService the writer used; production binds one
         // service per engine, so the two contexts share it here.
         let file_service = crate::file_service::FileService::new();
+        let context = ctx(dir.path()).with_file_service(file_service.clone());
+        // The engine stores the restore point of every write target before the tool runs.
+        let targets = ApplyPatchTool.write_targets(&json!({"patch": patch}), &context);
+        rightkit_agent_engine_history::HistoryStore::new(
+            dir.path(),
+            rightkit_agent_config::state_dir_name(),
+            "sess1",
+        )
+        .snapshot_targets(&targets)
+        .unwrap();
         let result = ApplyPatchTool
-            .execute(
-                json!({"patch": patch}),
-                &ctx(dir.path()).with_file_service(file_service.clone()),
-            )
+            .execute(json!({"patch": patch}), &context)
             .await;
 
         assert!(!result.is_error, "error: {}", result.content);

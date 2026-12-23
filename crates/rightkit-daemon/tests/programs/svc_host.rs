@@ -76,6 +76,9 @@ fn main() {
         }
         return;
     }
+    if a.len() < 5 {
+        return; // Started bare, as every test target is once.
+    }
     let suite = Suite::at(&a[0]).expect("suite");
     let allow = Allowlist::new()
         .allow("alpha", ["echo", "slow", "whoami", "hang"])

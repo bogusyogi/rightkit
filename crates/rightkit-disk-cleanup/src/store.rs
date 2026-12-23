@@ -1244,9 +1244,10 @@ mod tests {
         let size = fs::metadata(d.join("scan-a.json")).unwrap().len();
         let report = history_report_with_budget(&d, size * 2).unwrap();
         let ids: Vec<_> = report.snapshots.iter().map(|s| s.id.as_str()).collect();
-        assert_eq!(ids, ["scan-a", "scan-b"]);
+        // The budget goes to the newest snapshots.
+        assert_eq!(ids, ["scan-b", "scan-c"]);
         assert_eq!(report.skipped.len(), 1);
-        assert_eq!(report.skipped[0].file, "scan-c.json");
+        assert_eq!(report.skipped[0].file, "scan-a.json");
         assert_eq!(report.skipped[0].reason, "aggregate read budget");
         // Zero budget skips everything with the same reason; files are untouched.
         let none = history_report_with_budget(&d, 0).unwrap();
