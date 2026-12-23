@@ -60,7 +60,11 @@ vi.mock("../src/state/library.js", () => ({
 
 function useHarness() {
   const editsRef = useRef<Record<string, string>>({ [FILE]: "hello" });
-  const writeEdits = vi.fn();
+  const writeEdits = vi.fn(
+    (updater: (edits: Record<string, string>) => Record<string, string>) => {
+      editsRef.current = updater(editsRef.current);
+    },
+  );
   const [, setDocxDirtyState] = useState<Set<string>>(new Set());
   const setDocxDirty = vi.fn((updater: unknown) => setDocxDirtyState(updater as never));
   const [, setPdfDirtyState] = useState<Set<string>>(new Set());
