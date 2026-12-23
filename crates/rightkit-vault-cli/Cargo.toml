@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-vault-cli"
-version = "0.2.0"
+version = "0.2.1"
 edition = "2021"
 rust-version = "1.98.0"
 description = "Library for a vault command-line program: secret references, .env profiles, template rendering, owner-approved reads, runs and injection, and shell completions. Every secret use waits for the vault owner to approve it in the app."
@@ -15,8 +15,14 @@ include = ["src/**", "README.md", "CHANGELOG.md", "LICENSE-MIT", "LICENSE-APACHE
 name = "rightkit_vault_cli"
 path = "src/lib.rs"
 
+[features]
+default = []
+# The vault app's own command line: its grammar (`parse`) and `rightkit-password-vault`'s broker client behind `ask`.
+client = ["dep:rightkit-password-vault", "rightkit-password-vault/client"]
+
 [dependencies]
 rightkit-child-process = { version = "0.5.18", path = "../rightkit-child-process" }
+rightkit-password-vault = { version = "0.3.4", path = "../rightkit-password-vault", default-features = false, optional = true }
 serde_json = "1"
 zeroize = "1.9"
 

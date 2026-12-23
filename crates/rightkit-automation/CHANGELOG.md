@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.7.14
+
+- Additive. `desktop::quick_fill` makes its own `vault.matches` and `vault.reveal` calls and reads their refusals, over a connection the app supplies.
+
 ## 0.7.13
 
 - `log_window_queries_to`: a host-given sink for window query logs. Moved from HeardRight. (bogusyogi/heardright#349)

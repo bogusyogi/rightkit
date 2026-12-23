@@ -6,6 +6,7 @@
  */
 import type { EngineCall } from "./engine.js";
 import { classifyPairingError, type PairingFailure } from "./pairing.js";
+import type { ItemSummary } from "./vault.js";
 
 /** A message carried between the machine and the window, kept as the JSON it is: the engine reads it. */
 export type WireMessage = Record<string, unknown>;
@@ -110,6 +111,45 @@ export const newAgentDraft = (connectors: readonly ConnectorInfo[]): AgentDraft 
   user: "",
   services: [newServiceDraft(connectors)],
 });
+
+/** The items a workload can be given: only API credentials. */
+export const shareableItems = (items: readonly ItemSummary[]): ItemSummary[] => items.filter((i) => i.kind === "api_credential");
+
+export type AgentDraftAction =
+  | { type: "patch_agent"; agent: number; patch: Partial<Omit<AgentDraft, "services">> }
+  | { type: "patch_service"; agent: number; service: number; patch: Partial<ServiceDraft> }
+  | { type: "toggle_action"; agent: number; service: number; action: string; on: boolean }
+  | { type: "add_agent" }
+  | { type: "remove_agent"; agent: number }
+  | { type: "add_service"; agent: number }
+  | { type: "remove_service"; agent: number; service: number };
+
+/**
+ * One change to the drafts. Choosing a connector clears the ticked actions, and choosing an item clears the field: each
+ * belongs to the choice it was made under.
+ */
+export function agentDraftReducer(agents: readonly AgentDraft[], action: AgentDraftAction, connectors: readonly ConnectorInfo[]): AgentDraft[] {
+  if (action.type === "add_agent") return [...agents, newAgentDraft(connectors)];
+  if (action.type === "remove_agent") return agents.filter((_, i) => i !== action.agent);
+  const services = (list: readonly ServiceDraft[]): ServiceDraft[] => {
+    if (action.type === "add_service") return [...list, newServiceDraft(connectors)];
+    if (action.type === "remove_service") return list.filter((_, j) => j !== action.service);
+    if (action.type === "patch_agent") return [...list];
+    return list.map((s, j) => {
+      if (j !== action.service) return s;
+      if (action.type === "toggle_action") {
+        return { ...s, actions: action.on ? [...s.actions, action.action] : s.actions.filter((x) => x !== action.action) };
+      }
+      const { patch } = action;
+      return { ...s, ...patch, ...("connector" in patch ? { actions: [] } : {}), ...("itemId" in patch ? { field: "" } : {}) };
+    });
+  };
+  return agents.map((a, i) => {
+    if (i !== action.agent) return a;
+    if (action.type === "patch_agent") return { ...a, ...action.patch };
+    return { ...a, services: services(a.services) };
+  });
+}
 
 /** A service is ready when it has an alias, a connector, an item, a secret field, one action and a positive whole number of uses. */
 export const serviceReady = (s: ServiceDraft): boolean =>

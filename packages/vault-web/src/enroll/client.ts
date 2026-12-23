@@ -30,6 +30,8 @@ interface Waiting {
 export class EnrollClient {
   private worker: Worker | undefined;
   private ready: Promise<Worker> | undefined;
+  /** Rejects the start in progress, so a call awaiting it settles when the worker is stopped before it is ready. */
+  private abortStart: ((error: Error) => void) | undefined;
   private seq = 0;
   private readonly waiting = new Map<number, Waiting>();
 
@@ -37,12 +39,14 @@ export class EnrollClient {
 
   private start(): Promise<Worker> {
     this.ready ??= new Promise<Worker>((resolve, reject) => {
+      this.abortStart = reject;
       const worker = this.options.createWorker();
       this.worker = worker;
       const onFirst = (event: MessageEvent<unknown>) => {
         if ((event.data as Partial<EnrollReady>).enrollReady !== true) return;
         worker.removeEventListener("message", onFirst);
         worker.addEventListener("message", (e: MessageEvent<EnrollReply>) => this.onReply(e.data));
+        this.abortStart = undefined;
         resolve(worker);
       };
       worker.addEventListener("message", onFirst);
@@ -81,6 +85,9 @@ export class EnrollClient {
     this.worker?.terminate();
     this.worker = undefined;
     this.ready = undefined;
+    const abort = this.abortStart;
+    this.abortStart = undefined;
+    abort?.(new EnrollCallError("cancelled", this.options.copy.codes.cancelled));
     const waiters = [...this.waiting.values()];
     this.waiting.clear();
     for (const w of waiters) w.reject(new EnrollCallError("cancelled", this.options.copy.codes.cancelled));

@@ -7,7 +7,7 @@ the item edit builder, the captured-login plan, and typed clients for every vaul
 No markup, no copy and no colours. Labels and wording come in from the app, and the app supplies every host call
 through injected functions:
 
-- `createEngineCall(transport)` turns a host transport (for Tauri, one `engine_call` invoke) into the typed call.
+- `createEngineCall(transport)` turns a host transport (for Tauri, one engine-call invoke) into the typed call.
 - `createSecretClipboard({ text, concealed?, clearMs? })` takes the page clipboard and, when the host has one, a
   concealed clipboard. With `concealed`, a failed copy fails and nothing falls back to the page clipboard.
 - Each client takes that call and returns the typed engine calls for one capability. The app passes its own command
@@ -19,6 +19,10 @@ through injected functions:
 - Words that belong to the app are parameters: `explainRefusal(e, words, fallback)` takes the app's refusal words,
   `runAction(guard, work, setNote, explain)` takes the app's guard and explain, `secretLabel(field, passwordLabel)` and
   `kindLabel(kind, names)` take the app's names.
+
+Controllers hold one flow each and draw nothing; each has a hook of the same purpose: the vault session, the guard,
+unlock and create, one-time codes, the generator, search, pairing, join, workload enrollment, the item form, import and
+the request queues. `reset` does nothing while `issue` or `pairFinish` is running, so disable Cancel during those calls.
 
 Pure decisions are exported as functions: `joinNext`, `pairNext`, `classifyPairingError`,
 `classifyEnrollError`, `syncSeverity`,

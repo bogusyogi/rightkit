@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.1
+
+- Additive. The host flag of an MCP server is read here, so a server program no longer parses it.
+
 ## 0.1.0
 
 - First release (RightPass W4-04). A stdio MCP server (`serve_stdio`, `build_host`) with exactly the eight tools of `schemas/mcp-tools.json`, typed input schemas served verbatim, the tool names pinned, an admission hook that refuses any other name, strict frame validation, batches refused, frames bounded.

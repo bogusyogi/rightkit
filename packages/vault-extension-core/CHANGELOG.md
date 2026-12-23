@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.0
+
+- New `startBackground` (the background controller over the browser's ports), `wire` (host requests and the three fills) and `startPageAgent` in the page module.
+- A restarted worker announces its first lock state, so the toolbar and pages never keep the state of an earlier worker.
+- Page message names no longer carry a product prefix.
+
 ## 0.2.0
 
 - New `fill`: the whole fill transaction over ports the extension supplies. Lockdown, tab and place are checked again after the host answers, and the place once more after the last look at the page.

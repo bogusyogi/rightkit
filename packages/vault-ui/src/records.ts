@@ -141,3 +141,26 @@ export function createRecordClient(call: EngineCall<RecordCommand>) {
 }
 
 export type RecordClient = ReturnType<typeof createRecordClient>;
+
+/** A save that found a file already at the chosen place, waiting for the person to choose to replace it. */
+export interface PendingReplace {
+  attachment: string;
+  path: string;
+}
+
+type AttachmentSaver = Pick<RecordClient["attachments"], "save">;
+
+/** Saves without replacing. Answers what is waiting to be replaced when a file is already there, else undefined. */
+export async function saveAttachment(attachments: AttachmentSaver, id: string, attachment: string, path: string): Promise<PendingReplace | undefined> {
+  try {
+    await attachments.save(id, attachment, path, false);
+  } catch (e) {
+    if (e instanceof EngineError && e.code === "already_exists") return { attachment, path };
+    throw e;
+  }
+  return undefined;
+}
+
+/** Writes over the file the person confirmed. Only ever given what `saveAttachment` answered. */
+export const replaceAttachment = (attachments: AttachmentSaver, id: string, pending: PendingReplace) =>
+  attachments.save(id, pending.attachment, pending.path, true);

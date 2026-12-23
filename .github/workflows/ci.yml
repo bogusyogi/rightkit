@@ -234,9 +234,10 @@ jobs:
             !D:/RustRightGate/cache/active-users
             ~/.cargo/registry/index/
             ~/.cargo/registry/cache/
-          key: rk-gate-${{ runner.os }}-2b27ad5eaf4f-${{ hashFiles('rust-toolchain.toml') }}-${{ matrix.cacheKey }}-${{ github.sha }}
+          key: rk-gate-${{ runner.os }}-2b27ad5eaf4f-${{ hashFiles('rust-toolchain.toml') }}-${{ matrix.cacheKey }}-${{ github.sha }}-${{ github.run_attempt }}
           restore-keys: |
             rk-gate-${{ runner.os }}-2b27ad5eaf4f-${{ hashFiles('rust-toolchain.toml') }}-${{ matrix.cacheKey }}-
+            rk-gate-${{ runner.os }}-2b27ad5eaf4f-${{ hashFiles('rust-toolchain.toml') }}-${{ matrix.rust && 'rk-' || 'no-rust' }}
       - name: Check out the RustRight gate at its pinned commit
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -277,9 +278,9 @@ jobs:
           CARGO_PROFILE_DEV_DEBUG: "0"
           CARGO_PROFILE_TEST_DEBUG: "0"
         run: node scripts/ci/gate.mjs --select "$SHARD_TOKENS" --steps test ${SHARD_BASE:+--base "$SHARD_BASE"}
-      # A failed or stopped job saves nothing, so a half-built store is never the newest entry.
+      # A failed or timed-out job saves too: Cargo rebuilds an unfinished crate, and the retry keeps the finished ones.
       - name: Save the gate and its build store
-        if: ${{ success() }}
+        if: ${{ !cancelled() && env.RK_GATE != '' }}
         uses: actions/cache/save@0400d5f644dc74513175e3cd8d07132dd4860809 # v4.2.4
         with:
           path: |
@@ -300,7 +301,7 @@ jobs:
             !D:/RustRightGate/cache/active-users
             ~/.cargo/registry/index/
             ~/.cargo/registry/cache/
-          key: rk-gate-${{ runner.os }}-2b27ad5eaf4f-${{ hashFiles('rust-toolchain.toml') }}-${{ matrix.cacheKey }}-${{ github.sha }}
+          key: rk-gate-${{ runner.os }}-2b27ad5eaf4f-${{ hashFiles('rust-toolchain.toml') }}-${{ matrix.cacheKey }}-${{ github.sha }}-${{ github.run_attempt }}
       - name: Upload QA evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -391,9 +392,10 @@ jobs:
             !D:/RustRightGate/cache/active-users
             ~/.cargo/registry/index/
             ~/.cargo/registry/cache/
-          key: rk-gate-${{ runner.os }}-2b27ad5eaf4f-${{ hashFiles('rust-toolchain.toml') }}-${{ matrix.cacheKey }}-${{ github.sha }}
+          key: rk-gate-${{ runner.os }}-2b27ad5eaf4f-${{ hashFiles('rust-toolchain.toml') }}-${{ matrix.cacheKey }}-${{ github.sha }}-${{ github.run_attempt }}
           restore-keys: |
             rk-gate-${{ runner.os }}-2b27ad5eaf4f-${{ hashFiles('rust-toolchain.toml') }}-${{ matrix.cacheKey }}-
+            rk-gate-${{ runner.os }}-2b27ad5eaf4f-${{ hashFiles('rust-toolchain.toml') }}-${{ matrix.rust && 'rk-' || 'no-rust' }}
       - name: Check out the RustRight gate at its pinned commit
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -434,9 +436,9 @@ jobs:
           CARGO_PROFILE_DEV_DEBUG: "0"
           CARGO_PROFILE_TEST_DEBUG: "0"
         run: node scripts/ci/gate.mjs --select "$SHARD_TOKENS" --steps test ${SHARD_BASE:+--base "$SHARD_BASE"}
-      # A failed or stopped job saves nothing, so a half-built store is never the newest entry.
+      # A failed or timed-out job saves too: Cargo rebuilds an unfinished crate, and the retry keeps the finished ones.
       - name: Save the gate and its build store
-        if: ${{ success() }}
+        if: ${{ !cancelled() && env.RK_GATE != '' }}
         uses: actions/cache/save@0400d5f644dc74513175e3cd8d07132dd4860809 # v4.2.4
         with:
           path: |
@@ -457,7 +459,7 @@ jobs:
             !D:/RustRightGate/cache/active-users
             ~/.cargo/registry/index/
             ~/.cargo/registry/cache/
-          key: rk-gate-${{ runner.os }}-2b27ad5eaf4f-${{ hashFiles('rust-toolchain.toml') }}-${{ matrix.cacheKey }}-${{ github.sha }}
+          key: rk-gate-${{ runner.os }}-2b27ad5eaf4f-${{ hashFiles('rust-toolchain.toml') }}-${{ matrix.cacheKey }}-${{ github.sha }}-${{ github.run_attempt }}
       - name: Upload QA evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -494,6 +496,7 @@ jobs:
           GATE_TOKENS: ${{ matrix.tokens }}
         run: |
           set -euo pipefail
+          root_workspace=false
           {
             echo 'workspaces<<RK_WORKSPACES'
             for token in $GATE_TOKENS; do
@@ -501,12 +504,15 @@ jobs:
                 rust:*|rust-check:*)
                   crate="${token#*:}"
                   test -f "crates/$crate/Cargo.toml"
-                  # A root-workspace crate is built by the gate into its own store (cached below), never into target/.
+                  # `cargo check` of a root-workspace dependent compiles into the repository's target/, not into the gate's store.
                   if grep -Eq '^[[:space:]]*\[workspace([.][^]]*)?\]' "crates/$crate/Cargo.toml"; then
                     printf 'crates/%s -> target\n' "$crate"
+                  else
+                    root_workspace=true
                   fi ;;
               esac
             done
+            if [[ "$root_workspace" == true ]]; then test -f Cargo.toml; echo '. -> target'; fi
             echo 'RK_WORKSPACES'
           } >> "$GITHUB_OUTPUT"
       - uses: ./.github/actions/rk-setup
@@ -543,7 +549,7 @@ jobs:
             !D:/RustRightGate/cache/active-users
             ~/.cargo/registry/index/
             ~/.cargo/registry/cache/
-          key: rk-gate-${{ runner.os }}-2b27ad5eaf4f-${{ hashFiles('rust-toolchain.toml') }}-${{ matrix.cacheKey }}-${{ github.sha }}
+          key: rk-gate-${{ runner.os }}-2b27ad5eaf4f-${{ hashFiles('rust-toolchain.toml') }}-${{ matrix.cacheKey }}-${{ github.sha }}-${{ github.run_attempt }}
           restore-keys: |
             rk-gate-${{ runner.os }}-2b27ad5eaf4f-${{ hashFiles('rust-toolchain.toml') }}-${{ matrix.cacheKey }}-
       - name: Check out the RustRight gate at its pinned commit
@@ -586,9 +592,9 @@ jobs:
           CARGO_PROFILE_DEV_DEBUG: "0"
           CARGO_PROFILE_TEST_DEBUG: "0"
         run: node scripts/ci/gate.mjs --select "$SHARD_TOKENS" --steps closure ${SHARD_BASE:+--base "$SHARD_BASE"}
-      # A failed or stopped job saves nothing, so a half-built store is never the newest entry.
+      # A failed or timed-out job saves too: Cargo rebuilds an unfinished crate, and the retry keeps the finished ones.
       - name: Save the gate and its build store
-        if: ${{ success() }}
+        if: ${{ !cancelled() && env.RK_GATE != '' }}
         uses: actions/cache/save@0400d5f644dc74513175e3cd8d07132dd4860809 # v4.2.4
         with:
           path: |
@@ -609,7 +615,7 @@ jobs:
             !D:/RustRightGate/cache/active-users
             ~/.cargo/registry/index/
             ~/.cargo/registry/cache/
-          key: rk-gate-${{ runner.os }}-2b27ad5eaf4f-${{ hashFiles('rust-toolchain.toml') }}-${{ matrix.cacheKey }}-${{ github.sha }}
+          key: rk-gate-${{ runner.os }}-2b27ad5eaf4f-${{ hashFiles('rust-toolchain.toml') }}-${{ matrix.cacheKey }}-${{ github.sha }}-${{ github.run_attempt }}
       - name: Upload QA evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -644,6 +650,7 @@ jobs:
           GATE_TOKENS: ${{ matrix.tokens }}
         run: |
           set -euo pipefail
+          root_workspace=false
           {
             echo 'workspaces<<RK_WORKSPACES'
             for token in $GATE_TOKENS; do
@@ -651,12 +658,15 @@ jobs:
                 rust:*|rust-check:*)
                   crate="${token#*:}"
                   test -f "crates/$crate/Cargo.toml"
-                  # A root-workspace crate is built by the gate into its own store (cached below), never into target/.
+                  # `cargo check` of a root-workspace dependent compiles into the repository's target/, not into the gate's store.
                   if grep -Eq '^[[:space:]]*\[workspace([.][^]]*)?\]' "crates/$crate/Cargo.toml"; then
                     printf 'crates/%s -> target\n' "$crate"
+                  else
+                    root_workspace=true
                   fi ;;
               esac
             done
+            if [[ "$root_workspace" == true ]]; then test -f Cargo.toml; echo '. -> target'; fi
             echo 'RK_WORKSPACES'
           } >> "$GITHUB_OUTPUT"
       - uses: ./.github/actions/rk-setup
@@ -693,7 +703,7 @@ jobs:
             !D:/RustRightGate/cache/active-users
             ~/.cargo/registry/index/
             ~/.cargo/registry/cache/
-          key: rk-gate-${{ runner.os }}-2b27ad5eaf4f-${{ hashFiles('rust-toolchain.toml') }}-${{ matrix.cacheKey }}-${{ github.sha }}
+          key: rk-gate-${{ runner.os }}-2b27ad5eaf4f-${{ hashFiles('rust-toolchain.toml') }}-${{ matrix.cacheKey }}-${{ github.sha }}-${{ github.run_attempt }}
           restore-keys: |
             rk-gate-${{ runner.os }}-2b27ad5eaf4f-${{ hashFiles('rust-toolchain.toml') }}-${{ matrix.cacheKey }}-
       - name: Check out the RustRight gate at its pinned commit
@@ -736,9 +746,9 @@ jobs:
           CARGO_PROFILE_DEV_DEBUG: "0"
           CARGO_PROFILE_TEST_DEBUG: "0"
         run: node scripts/ci/gate.mjs --select "$SHARD_TOKENS" --steps closure ${SHARD_BASE:+--base "$SHARD_BASE"}
-      # A failed or stopped job saves nothing, so a half-built store is never the newest entry.
+      # A failed or timed-out job saves too: Cargo rebuilds an unfinished crate, and the retry keeps the finished ones.
       - name: Save the gate and its build store
-        if: ${{ success() }}
+        if: ${{ !cancelled() && env.RK_GATE != '' }}
         uses: actions/cache/save@0400d5f644dc74513175e3cd8d07132dd4860809 # v4.2.4
         with:
           path: |
@@ -759,7 +769,7 @@ jobs:
             !D:/RustRightGate/cache/active-users
             ~/.cargo/registry/index/
             ~/.cargo/registry/cache/
-          key: rk-gate-${{ runner.os }}-2b27ad5eaf4f-${{ hashFiles('rust-toolchain.toml') }}-${{ matrix.cacheKey }}-${{ github.sha }}
+          key: rk-gate-${{ runner.os }}-2b27ad5eaf4f-${{ hashFiles('rust-toolchain.toml') }}-${{ matrix.cacheKey }}-${{ github.sha }}-${{ github.run_attempt }}
       - name: Upload QA evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4

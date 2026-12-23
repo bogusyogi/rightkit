@@ -57,12 +57,16 @@
 //! headers it needs) and its unbounded request line and head (the parser has bounds). A client that
 //! relied on either needs the owner to widen the policy explicitly.
 
+#[cfg(feature = "app-client")]
+pub mod app_client;
 mod auth;
 mod client;
 mod http;
 mod presence;
 mod record;
 mod replay;
+#[cfg(feature = "app-client")]
+pub mod session_stream;
 
 pub use auth::{
     Authenticated, CapabilityGrant, CapabilitySource, CapabilityVerifier, LoopbackToken,

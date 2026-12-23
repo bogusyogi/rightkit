@@ -4,7 +4,8 @@
  * once to the one request that asked for them. `program` and `args` are only what the caller claims: the engine cannot
  * check them, so the window must say so.
  */
-import type { EngineCall } from "./engine.js";
+import { EngineError, type EngineCall } from "./engine.js";
+import { createStore, pageHost, startVisiblePoll, useController, type PollHost } from "./requestQueue.js";
 
 /** The commands of the owner client. */
 export type OwnerCommand = "vault.owner.decide" | "vault.owner.pending";
@@ -59,3 +60,71 @@ export function createOwnerClient(call: EngineCall<OwnerCommand>) {
 }
 
 export type OwnerClient = ReturnType<typeof createOwnerClient>;
+
+/** How often the waiting requests are read while the window is visible. Requests lapse after about two minutes. */
+export const OWNER_POLL_MS = 2_000;
+
+const OWNER_ACTIONS: ReadonlySet<string> = new Set<OwnerAction>(["read", "run", "inject", "fill"]);
+
+/** True for an action this client knows. An unknown one can only be refused: the person cannot be told what it does. */
+export const isKnownOwnerAction = (action: string): action is OwnerAction => OWNER_ACTIONS.has(action);
+
+/** Whole seconds left on a request read at `readAt` (ms), never below zero. */
+export const secondsLeft = (expiresIn: number, readAt: number, now: number): number =>
+  Math.max(0, Math.round(expiresIn - (now - readAt) / 1000));
+
+export interface OwnerQueueOptions {
+  owner: OwnerClient;
+  pollMs?: number;
+  host?: PollHost;
+}
+
+export interface OwnerQueueState {
+  requests: readonly OwnerRequest[];
+  /** When the list was last read (ms). */
+  now: number;
+  /** The id of the request being answered. */
+  busy: string | undefined;
+  /** Why the last answer did not land: the request was gone, or the call failed. */
+  problem: "" | "gone" | "failed";
+}
+
+export function createOwnerQueue({ owner, pollMs = OWNER_POLL_MS, host = pageHost }: OwnerQueueOptions) {
+  const store = createStore<OwnerQueueState>({ requests: [], now: Date.now(), busy: undefined, problem: "" });
+  let stopPoll = () => {};
+  // The engine answers "locked" when the vault is closed; nothing can be waiting then, so a failed read shows nothing.
+  // A problem belongs to the requests on screen: once none wait, it goes too.
+  const load = async () => {
+    try {
+      const next = await owner.pending();
+      store.set({ requests: next, now: Date.now(), ...(next.length === 0 ? { problem: "" } : {}) });
+    } catch {
+      store.set({ requests: [], problem: "" });
+    }
+  };
+  return {
+    get: store.get,
+    subscribe: store.subscribe,
+    start: () => { stopPoll(); stopPoll = startVisiblePoll(() => void load(), pollMs, host); },
+    stop: () => { stopPoll(); stopPoll = () => {}; },
+    load,
+    /** Answers one request, then reads the list again. An unknown action is never allowed. */
+    answer: async (request: OwnerRequest, approve: boolean) => {
+      if (approve && !isKnownOwnerAction(request.action)) return;
+      store.set({ busy: request.request, problem: "" });
+      try {
+        await owner.decide(request.request, approve);
+      } catch (e) {
+        store.set({ problem: e instanceof EngineError && e.code === "not_found" ? "gone" : "failed" });
+      } finally {
+        store.set({ busy: undefined });
+      }
+      await load();
+    },
+  };
+}
+
+export type OwnerQueue = ReturnType<typeof createOwnerQueue>;
+
+/** The requests waiting for the owner, for one view. The options are read when the view mounts. */
+export const useOwnerQueue = (options: OwnerQueueOptions) => useController<OwnerQueueState, OwnerQueue>(() => createOwnerQueue(options));
