@@ -131,17 +131,31 @@ fn page_marker(app_id: &str) -> String {
     format!("com.rightkit.page-written.{app_id}")
 }
 
-/// [`write()`] for a page. Its files, and custom formats, which can name files too, get a mark:
-/// [`take_page_item`] must not take them for files the person copied.
+/// Whether `format` is the mark. Windows keeps the first spelling it saw, in any letter case.
+fn is_page_marker(app_id: &str, format: &str) -> bool {
+    format.eq_ignore_ascii_case(&page_marker(app_id))
+}
+
+/// Mark files a page writes, and custom formats, which can name files too: [`take_page_item`] must
+/// not take them for files the person copied.
+fn mark_page_content(app_id: &str, content: &mut ClipboardContent) {
+    if content.files.is_empty() && content.custom.is_empty() {
+        return;
+    }
+    content
+        .custom
+        .retain(|name, _| !is_page_marker(app_id, name));
+    content.custom.insert(page_marker(app_id), vec![1]);
+}
+
+/// [`write()`] for a page, with the mark on what could name files.
 pub(crate) fn write_from_page(
     app_id: &str,
     board: &Board,
     mut content: ClipboardContent,
 ) -> Result<(), String> {
     let _one = PAGE_CLIPBOARD.lock().unwrap_or_else(|e| e.into_inner());
-    if !content.files.is_empty() || !content.custom.is_empty() {
-        content.custom.insert(page_marker(app_id), vec![1]);
-    }
+    mark_page_content(app_id, &mut content);
     write(board, &content)
 }
 
@@ -156,8 +170,8 @@ pub(crate) fn take_page_item(
 ) -> Result<ClipboardItem, ShellError> {
     let _one = PAGE_CLIPBOARD.lock().unwrap_or_else(|e| e.into_inner());
     // Formats that cannot be read count as marked.
-    let marker = page_marker(app_id);
-    let marked = formats(&Board::General).map_or(true, |all| all.contains(&marker));
+    let marked =
+        formats(&Board::General).map_or(true, |all| all.iter().any(|f| is_page_marker(app_id, f)));
     let mut snapshot =
         platform_snapshot(&Board::General, temp_dir, options).map_err(ShellError::from)?;
     if marked {
@@ -338,6 +352,36 @@ mod restored_tests {
         dib[14..16].copy_from_slice(&24u16.to_le_bytes());
         dib.extend_from_slice(&[0, 0, 255, 0]);
         dib
+    }
+
+    #[test]
+    fn files_a_page_writes_are_marked_whatever_formats_it_adds() {
+        let own = page_marker("app").to_uppercase();
+        assert!(is_page_marker("app", &own));
+        for (files, custom) in [
+            (vec!["/a.md".to_string()], None),
+            (vec!["/a.md".to_string()], Some(own)),
+            (Vec::new(), Some("public.file-url".to_string())),
+        ] {
+            let mut content = ClipboardContent {
+                files,
+                custom: custom.into_iter().map(|name| (name, vec![0])).collect(),
+                ..Default::default()
+            };
+            mark_page_content("app", &mut content);
+            let marks: Vec<&String> = content
+                .custom
+                .keys()
+                .filter(|name| is_page_marker("app", name))
+                .collect();
+            assert_eq!(marks, [&page_marker("app")]);
+        }
+        let mut text = ClipboardContent {
+            text: Some("x".into()),
+            ..Default::default()
+        };
+        mark_page_content("app", &mut text);
+        assert!(text.custom.is_empty());
     }
 
     #[test]

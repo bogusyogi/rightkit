@@ -295,6 +295,27 @@ mod tests {
         assert_eq!(store.load(&reader).unwrap(), None);
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn a_recovered_file_behind_a_new_link_to_another_computer_is_not_opened() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(dir.path()).unwrap();
+        std::fs::write(root.join("doc.txt"), "x").unwrap();
+        // By its text the link names a share; here it leads to the file, so following it would work.
+        let share = format!("/{}", root.join("doc.txt").display());
+        let link = root.join("link.txt");
+        std::os::unix::fs::symlink(share, &link).unwrap();
+        let store = RecoveryStore::new(RecoverySpec::documents(), &root);
+        std::fs::create_dir_all(store.path().parent().unwrap()).unwrap();
+        std::fs::write(store.path(), snapshot_for(&link)).unwrap();
+
+        let broker = PathBroker::default();
+        assert!(store.load(&broker).unwrap().is_some());
+        assert!(broker
+            .require_file(root.join("doc.txt").to_str().unwrap())
+            .is_err());
+    }
+
     #[test]
     fn a_snapshot_naming_an_unopened_network_document_is_refused_by_text() {
         let dir = tempfile::tempdir().unwrap();
