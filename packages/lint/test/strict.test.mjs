@@ -3,7 +3,7 @@ import { readdirSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { analyse, buildRules, check, codeOnly, commentsOf, stripText, tracked } from "../lib/comments.mjs";
+import { analyse, buildRules, check, codeOnly, commentsOf, strip, stripText, tracked } from "../lib/comments.mjs";
 import { makeRepo, read, write } from "./helpers.mjs";
 
 const store = fileURLToPath(new URL("../../../node_modules/.pnpm/", import.meta.url));
@@ -63,6 +63,24 @@ test("check enforces strict from the baseline and --update keeps the key", () =>
   assert.equal(JSON.parse(read(root, "ci/comment-baseline.json")).strict, true);
   write(root, "a.css", "a {} /* new */\n");
   assert.equal(check(root).code, 1);
+});
+
+test("strict keeps the doc comments of a derive behind cfg_attr", () => {
+  assert.equal(counted("a.rs", '#[cfg_attr(feature = "s", derive(JsonSchema))]\n/// text\nstruct A;\n'), 0);
+});
+
+test("strip leaves a space where a comment held two tokens apart, and none for a JSX container", () => {
+  assert.equal(stripText("a.ts", "const a = typeof/* c */b;\n", strict).text, "const a = typeof b;\n");
+  assert.equal(stripText("a.tsx", "const a = <p><b />{/* c */}<i /></p>;\n", strict).text, "const a = <p><b /><i /></p>;\n");
+});
+
+test("strip writes nothing when one file of the run would not survive it", () => {
+  const good = "x = 1  # gone\n";
+  const bad = 'def f():\n    """doc"""; return 1\n';
+  const root = makeRepo({ "ci/comment-baseline.json": JSON.stringify({ files: {}, strict: true }), "a.py": good, "b.py": bad });
+  assert.throws(() => strip(root, ["a.py", "b.py"], buildRules({ strict: true })), /b\.py/);
+  assert.equal(read(root, "a.py"), good);
+  assert.equal(read(root, "b.py"), bad);
 });
 
 test("a wrong typescript folder or strict value is refused", () => {
