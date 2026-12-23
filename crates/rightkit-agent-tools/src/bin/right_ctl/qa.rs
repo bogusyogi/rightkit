@@ -51,6 +51,31 @@ struct Session {
     token: String,
     #[serde(default)]
     visible: bool,
+    /// The processes the app had started when it was last stopped. None may outlive the session.
+    #[serde(default)]
+    helpers: Vec<Helper>,
+}
+
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+struct Helper {
+    pid: NonZeroU32,
+    started: (u64, u64),
+    exe: Option<PathBuf>,
+}
+
+impl Helper {
+    fn is_gone(&self) -> bool {
+        let (major, minor) = self.started;
+        AdoptedIdentity::from_recorded(self.pid, StartToken { major, minor }, None)
+            .confirmed_gone()
+            .unwrap_or(false)
+    }
+
+    fn name(&self) -> String {
+        let file = self.exe.as_deref().and_then(Path::file_name);
+        let file = file.map_or("unnamed".into(), |name| name.to_string_lossy());
+        format!("{file} ({})", self.pid)
+    }
 }
 
 struct Request {
@@ -128,6 +153,52 @@ impl Session {
         read_live_record(suite, &door(app)).is_some_and(|record| record.pid == self.pid.get())
     }
 
+    /// Records the processes the app has now, before it is stopped: afterwards nothing leads to them.
+    fn note_helpers(&mut self, dir: &Path) -> Result<(), ToolError> {
+        let found = self
+            .process()
+            .descendants()
+            .map_err(|e| failed(format!("cannot list the dev app's processes: {e}")))?;
+        for process in found {
+            let (Some(pid), started) = (NonZeroU32::new(process.pid()), process.start_token())
+            else {
+                continue;
+            };
+            let helper = Helper {
+                pid,
+                started: (started.major, started.minor),
+                exe: process.exe().map(Path::to_path_buf),
+            };
+            if !self.helpers.contains(&helper) {
+                self.helpers.push(helper);
+            }
+        }
+        self.record(dir)
+    }
+
+    fn record(&self, dir: &Path) -> Result<(), ToolError> {
+        let text = serde_json::to_string(self).map_err(|e| failed(e.to_string()))?;
+        write_private_text(&dir.join("session.json"), &text)
+            .map_err(|e| failed(format!("cannot record the session: {e}")))
+    }
+
+    /// The helpers still alive after `grace`.
+    fn left_over(&self, grace: Duration) -> Vec<String> {
+        let deadline = Instant::now() + grace;
+        loop {
+            let alive: Vec<String> = self
+                .helpers
+                .iter()
+                .filter(|helper| !helper.is_gone())
+                .map(Helper::name)
+                .collect();
+            if alive.is_empty() || Instant::now() >= deadline {
+                return alive;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    }
+
     /// Stops the dev app whether or not its door ever opened.
     fn stop(&self) -> Result<(), ToolError> {
         let process = self.process();
@@ -187,7 +258,18 @@ fn log_tail(path: &Path) -> String {
     lines.into_iter().rev().collect::<Vec<_>>().join(" | ")
 }
 
-/// Starts the dev app detached and with no handle of ours but its log. On Windows a plain spawn
+/// The log of everything the dev app prints. A restart adds to it, so it covers the whole session.
+fn open_log(path: &Path, flag: &str) -> std::io::Result<std::fs::File> {
+    if flag == AGAIN_FLAG {
+        return std::fs::File::options()
+            .create(true)
+            .append(true)
+            .open(path);
+    }
+    std::fs::File::create(path)
+}
+
+/// Starts the dev app detached and with no handle of ours but its log, which takes both its outputs. On Windows a plain spawn
 /// also hands down this program's own output pipe, so a caller that captures the output of
 /// `qa open` would wait until the dev app ends.
 fn start_app(
@@ -196,15 +278,15 @@ fn start_app(
     token_file: &Path,
     log: std::fs::File,
 ) -> std::io::Result<OwnedChild> {
+    let printed = log.try_clone()?;
     let mut command = Command::new(exe);
     command
         .arg(flag)
         .env(TOKEN_ENV, token_file)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null());
+        .stdin(Stdio::null());
     #[cfg(not(windows))]
     {
-        command.stderr(log);
+        command.stdout(printed).stderr(log);
         OwnedCommand::from_command(command).spawn_uncontained_detached()
     }
     #[cfg(windows)]
@@ -213,7 +295,7 @@ fn start_app(
         owned
             .windows_spawn_config(rightkit_child_process::WindowsSpawnConfig {
                 stdin: rightkit_child_process::WindowsStdio::Null,
-                stdout: rightkit_child_process::WindowsStdio::Null,
+                stdout: rightkit_child_process::WindowsStdio::Handle(printed.into()),
                 stderr: rightkit_child_process::WindowsStdio::Handle(log.into()),
                 ..Default::default()
             })
@@ -241,10 +323,19 @@ fn open(suite: &Suite, req: &Request) -> Result<Value, ToolError> {
             req.app, req.app
         )));
     }
-    launch(suite, &req.app, &dir, exe, req.visible, SESSION_FLAG)
+    launch(
+        suite,
+        &req.app,
+        &dir,
+        exe,
+        req.visible,
+        SESSION_FLAG,
+        Vec::new(),
+    )
 }
 
-/// Starts the dev app with `flag`, records it as the session's app and waits for its door.
+/// Starts the dev app with `flag`, records it as the session's app and waits for its door. `helpers` are those of the
+/// session's earlier app.
 fn launch(
     suite: &Suite,
     app: &str,
@@ -252,6 +343,7 @@ fn launch(
     exe: &Path,
     visible: bool,
     flag: &str,
+    helpers: Vec<Helper>,
 ) -> Result<Value, ToolError> {
     let token = mint()?;
     let token_file = dir.join("launch.token");
@@ -266,8 +358,7 @@ fn launch(
     write_private_text(&token_file, &launch)
         .map_err(|e| failed(format!("cannot write the launch token: {e}")))?;
     let log = dir.join("app.log");
-    let sink =
-        std::fs::File::create(&log).map_err(|e| failed(format!("cannot open the log: {e}")))?;
+    let sink = open_log(&log, flag).map_err(|e| failed(format!("cannot open the log: {e}")))?;
     let mut child = start_app(exe, flag, &token_file, sink)
         .map_err(|e| failed(format!("cannot start {}: {e}", exe.display())))?;
     let started = NonZeroU32::new(child.id())
@@ -283,12 +374,11 @@ fn launch(
         exe: exe.to_path_buf(),
         token,
         visible,
+        helpers,
     };
-    let text = serde_json::to_string(&session).map_err(|e| failed(e.to_string()))?;
-    let recorded = write_private_text(&dir.join("session.json"), &text);
-    if let Err(e) = recorded {
+    if let Err(e) = session.record(dir) {
         let _ = child.terminate_tree();
-        return Err(failed(format!("cannot record the session: {e}")));
+        return Err(e);
     }
     let deadline = Instant::now() + OPEN_WAIT;
     loop {
@@ -305,7 +395,7 @@ fn launch(
                 connect(suite, app).and_then(|c| order(&c, &session.token, "health", Value::Null));
             if let Ok(health) = health {
                 return Ok(
-                    json!({"open": true, "pid": session.pid, "hidden": !visible, "health": health}),
+                    json!({"open": true, "pid": session.pid, "hidden": !visible, "log": log, "health": health}),
                 );
             }
         }
@@ -386,7 +476,7 @@ fn drive(suite: &Suite, req: &Request, steps: &[Value]) -> Result<Value, ToolErr
 fn restart(suite: &Suite, req: &Request) -> Result<Value, ToolError> {
     let dir = session_dir(suite, &req.app)?;
     let _alone = alone(&dir)?;
-    let session = read_session(&dir)?.ok_or_else(|| failed("no session is open"))?;
+    let mut session = read_session(&dir)?.ok_or_else(|| failed("no session is open"))?;
     let answer = rightkit_child_process::run(
         &session.exe,
         [RESTART_FLAG],
@@ -400,6 +490,7 @@ fn restart(suite: &Suite, req: &Request) -> Result<Value, ToolError> {
             "the dev app did not accept a restart, so it was not stopped: {report}"
         )));
     }
+    session.note_helpers(&dir)?;
     session.stop()?;
     launch(
         suite,
@@ -408,6 +499,7 @@ fn restart(suite: &Suite, req: &Request) -> Result<Value, ToolError> {
         &session.exe,
         session.visible,
         AGAIN_FLAG,
+        session.helpers,
     )
 }
 
@@ -420,7 +512,9 @@ fn last_json(text: &str) -> Option<Value> {
 fn close(suite: &Suite, req: &Request) -> Result<Value, ToolError> {
     let dir = session_dir(suite, &req.app)?;
     let _alone = alone(&dir)?;
-    let session = read_session(&dir)?.ok_or_else(|| failed("no session is open"))?;
+    let mut session = read_session(&dir)?.ok_or_else(|| failed("no session is open"))?;
+    // A failure to list them must not keep the app running and its data away; it is reported after the restore.
+    let listed = session.note_helpers(&dir);
     session.stop()?;
     let output = Command::new(&session.exe)
         .arg(RESTORE_FLAG)
@@ -434,6 +528,15 @@ fn close(suite: &Suite, req: &Request) -> Result<Value, ToolError> {
     if !output.status.success() || report["verified"] != json!(true) {
         return Err(failed(format!("the restore is not verified: {report}")));
     }
+    // Asked only now: the app's own restore guard is one of its processes and ends with the restore.
+    listed?;
+    let alive = session.left_over(STOP_GRACE);
+    if !alive.is_empty() {
+        return Err(failed(format!(
+            "the restore is verified, but processes the dev app started are still running: {}; end them, then close again",
+            alive.join(", ")
+        )));
+    }
     for name in ["session.json", "launch.token"] {
         match std::fs::remove_file(dir.join(name)) {
             Ok(()) => {}
@@ -441,7 +544,7 @@ fn close(suite: &Suite, req: &Request) -> Result<Value, ToolError> {
             Err(e) => return Err(failed(format!("cannot clear {name}: {e}"))),
         }
     }
-    Ok(json!({"closed": true, "restore": report}))
+    Ok(json!({"closed": true, "log": dir.join("app.log"), "restore": report}))
 }
 
 pub fn run(
@@ -516,6 +619,7 @@ mod tests {
             exe,
             token: String::new(),
             visible: false,
+            helpers: Vec::new(),
         };
         let reaper = std::thread::spawn(move || child.wait().unwrap());
         session.stop().unwrap();
@@ -552,5 +656,83 @@ mod tests {
         script(r#"{"verified":true}"#);
         assert!(run(&suite, &args("close --app heardright"), || None).is_ok());
         assert!(run(&suite, &args("close --app heardright"), || None).is_err());
+    }
+
+    /// A stand-in dev app: it answers the restart and the restore, and `body` is its life.
+    #[cfg(unix)]
+    fn dev_app(root: &Path, body: &str) -> PathBuf {
+        use std::os::unix::fs::PermissionsExt;
+        let exe = root.join("dev-app");
+        let text = format!(
+            "#!/bin/sh\ncase \"$1\" in\n--qa-restore) echo '{{\"verified\":true}}'; exit 0;;\n--qa-restart) echo '{{\"restart\":true}}'; exit 0;;\nesac\n{body}\n"
+        );
+        std::fs::write(&exe, text).unwrap();
+        std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o700)).unwrap();
+        exe
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_log_keeps_both_outputs_over_a_restart_and_a_new_session_starts_it_again() {
+        let root = tempfile::tempdir().unwrap();
+        let root = root.path().canonicalize().unwrap();
+        let suite = Suite::at(root.clone()).unwrap();
+        let exe = dev_app(&root, "echo \"out $1\"\necho \"err $1\" >&2\nexit 3");
+        let open = args(&format!("open --app heardright --exe {}", exe.display()));
+        let log = session_dir(&suite, "heardright").unwrap().join("app.log");
+        assert!(run(&suite, &open, || None).is_err());
+        assert!(run(&suite, &args("restart --app heardright"), || None).is_err());
+        assert_eq!(
+            std::fs::read_to_string(&log).unwrap(),
+            "out --qa-session\nerr --qa-session\nout --qa-session-again\nerr --qa-session-again\n"
+        );
+        let closed = run(&suite, &args("close --app heardright"), || None).unwrap();
+        assert_eq!(closed["log"], json!(log));
+        assert!(run(&suite, &open, || None).is_err());
+        assert_eq!(
+            std::fs::read_to_string(&log).unwrap(),
+            "out --qa-session\nerr --qa-session\n"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_helper_that_outlives_the_app_is_named_until_it_is_gone() {
+        let root = tempfile::tempdir().unwrap();
+        let root = root.path().canonicalize().unwrap();
+        let exe = dev_app(&root, "/bin/sleep 60 &\necho $!\nwait");
+        let mut child = Command::new(&exe).stdout(Stdio::piped()).spawn().unwrap();
+        let mut line = String::new();
+        let mut printed = std::io::BufReader::new(child.stdout.take().unwrap());
+        std::io::BufRead::read_line(&mut printed, &mut line).unwrap();
+        let helper = line.trim().to_owned();
+        let pid = NonZeroU32::new(child.id()).unwrap();
+        let app = AdoptedIdentity::capture(pid).unwrap().unwrap();
+        let started = app.start_token();
+        let mut session = Session {
+            pid,
+            started: (started.major, started.minor),
+            exe,
+            token: String::new(),
+            visible: false,
+            helpers: Vec::new(),
+        };
+        session.note_helpers(&root).unwrap();
+        child.kill().unwrap();
+        child.wait().unwrap();
+
+        // The app is gone, so only the record still leads to its helper.
+        let mut session = read_session(&root).unwrap().unwrap();
+        session.note_helpers(&root).unwrap();
+        assert_eq!(
+            session.left_over(Duration::ZERO),
+            [format!("sleep ({helper})")]
+        );
+        assert!(Command::new("/bin/kill")
+            .arg(&helper)
+            .status()
+            .unwrap()
+            .success());
+        assert!(session.left_over(STOP_GRACE).is_empty());
     }
 }

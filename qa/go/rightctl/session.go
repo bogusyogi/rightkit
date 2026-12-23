@@ -5,6 +5,9 @@
 //
 // Open launches the app with `right-ctl qa open --exe`. Close, or the end of the test, closes it with
 // `right-ctl qa close`, which puts the owner's data back; a restore that is not verified fails the test.
+//
+// A journey may type a password or read a private page. So an error about an order names the order, its
+// selector and the few values in harmless, never what was typed, compared with or answered.
 // A test binary that is killed, by its own -test.timeout too, closes nothing: run it without a timeout.
 package rightctl
 
@@ -18,6 +21,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -45,6 +50,8 @@ type Session struct {
 	config   Config
 	evidence string
 	open     bool
+	// noPicture: a wait that times out leaves no picture of the page.
+	noPicture bool
 }
 
 // One right-ctl order may take a minute at most, so a longer wait is several.
@@ -70,6 +77,13 @@ func rightCtl(program string, args []string, steps any) (json.RawMessage, error)
 	if err := cmd.Run(); err != nil {
 		var exit *exec.ExitError
 		if errors.As(err, &exit) {
+			if steps != nil {
+				var said struct {
+					Error json.RawMessage `json:"error"`
+				}
+				_ = json.Unmarshal(stderr.Bytes(), &said)
+				return nil, fmt.Errorf("%s: %s", what, code(said.Error))
+			}
 			return nil, fmt.Errorf("%s: %s", what, strings.TrimSpace(stderr.String()))
 		}
 		return nil, fmt.Errorf("%s: %w", what, err)
@@ -125,6 +139,9 @@ func (s *Session) Restart() {
 	}
 }
 
+// leftOver is how right-ctl refuses a close whose restore is verified while the app's helpers still run.
+var leftOver = regexp.MustCompile(`the restore is verified, but .* still running: ([^;"]+)`)
+
 // Close closes the app, puts the owner's data back and returns right-ctl's report, whose restore says
 // "verified": true. Anything else fails the test, which goes on. The test's end calls it if the
 // journey did not.
@@ -133,6 +150,10 @@ func (s *Session) Close() json.RawMessage {
 	s.open = false
 	report, err := qa(s.config, "close", nil, nil)
 	if err != nil {
+		if left := leftOver.FindStringSubmatch(err.Error()); left != nil {
+			s.t.Errorf("restored, but still running: %s; end them, then close the session again", left[1])
+			return nil
+		}
 		s.t.Errorf("NOT RESTORED: %v", err)
 		return nil
 	}
@@ -155,20 +176,74 @@ func (s *Session) Command(args ...string) (json.RawMessage, error) {
 	return rightCtl(s.config.RightCtl, append([]string{s.config.App}, args...), nil)
 }
 
+// harmless are the parameters whose values an error may show.
+var harmless = []string{"selector", "state", "frame", "timeoutMs", "window"}
+
+// describe is params for an error: every name, and the values of the harmless ones only.
+func describe(params any) string {
+	plain, err := json.Marshal(params)
+	if err != nil {
+		return "(unreadable parameters)"
+	}
+	var value any
+	decoder := json.NewDecoder(bytes.NewReader(plain))
+	decoder.UseNumber()
+	if err := decoder.Decode(&value); err != nil {
+		return "(unreadable parameters)"
+	}
+	return shown(value, false)
+}
+
+func shown(value any, open bool) string {
+	switch value := value.(type) {
+	case map[string]any:
+		parts := make([]string, 0, len(value))
+		for _, name := range slices.Sorted(maps.Keys(value)) {
+			parts = append(parts, name+": "+shown(value[name], slices.Contains(harmless, name)))
+		}
+		return "{" + strings.Join(parts, ", ") + "}"
+	case []any:
+		parts := make([]string, 0, len(value))
+		for _, one := range value {
+			parts = append(parts, shown(one, open))
+		}
+		return "[" + strings.Join(parts, ", ") + "]"
+	default:
+		if open {
+			return fmt.Sprint(value)
+		}
+		return "(not shown)"
+	}
+}
+
+var plainCode = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_.-]{0,63}$`)
+
+// code is what an error may say of right-ctl's own error: its code. Its message can quote the page or the
+// order.
+func code(refusal json.RawMessage) string {
+	var said struct {
+		Code string `json:"code"`
+	}
+	if err := json.Unmarshal(refusal, &said); err != nil || !plainCode.MatchString(said.Code) {
+		return "refused, with no code (its message is not shown)"
+	}
+	return "refused: " + said.Code + " (its message is not shown)"
+}
+
 type step struct {
 	Method string         `json:"method"`
 	Params map[string]any `json:"params"`
 }
 
 // Do sends one order of the dev entry (key, drag, wheel, set_viewport, dom with styles, errors and so
-// on) and returns its result. A refusal is an error, not a failed test.
+// on) and returns its result. A refusal is an error, not a failed test; it names no typed text.
 func (s *Session) Do(method string, params map[string]any) (json.RawMessage, error) {
 	if params == nil {
 		params = map[string]any{}
 	}
 	answer, err := qa(s.config, "do", nil, []step{{method, params}})
 	if err != nil {
-		return nil, fmt.Errorf("%s: %w", method, err)
+		return nil, fmt.Errorf("%s %s: %w", method, describe(params), err)
 	}
 	var replies []struct {
 		OK     bool            `json:"ok"`
@@ -176,13 +251,13 @@ func (s *Session) Do(method string, params map[string]any) (json.RawMessage, err
 		Error  json.RawMessage `json:"error"`
 	}
 	if err := json.Unmarshal(answer, &replies); err != nil {
-		return nil, fmt.Errorf("%s %v: %w: %s", method, params, err, answer)
+		return nil, fmt.Errorf("%s %s: its answer is not a list of replies", method, describe(params))
 	}
 	if len(replies) != 1 {
-		return nil, fmt.Errorf("%s %v: %d replies to one order", method, params, len(replies))
+		return nil, fmt.Errorf("%s %s: %d replies to one order", method, describe(params), len(replies))
 	}
 	if !replies[0].OK {
-		return nil, fmt.Errorf("%s %v: %s", method, params, replies[0].Error)
+		return nil, fmt.Errorf("%s %s: %s", method, describe(params), code(replies[0].Error))
 	}
 	return replies[0].Result, nil
 }
@@ -198,7 +273,7 @@ func (s *Session) order(method string, params map[string]any, result any) {
 		return
 	}
 	if err := json.Unmarshal(answer, result); err != nil {
-		s.t.Fatalf("%s %v: %v: %s", method, params, err, answer)
+		s.t.Fatalf("%s %s: its result has another form", method, describe(params))
 	}
 }
 
@@ -229,8 +304,16 @@ func (s *Session) WaitFor(condition map[string]any, limit time.Duration) {
 			return
 		}
 	}
-	s.Screenshot("timed-out")
-	s.t.Fatalf("not true within %v: %v", limit, condition)
+	if !s.noPicture {
+		s.Screenshot("timed-out")
+	}
+	s.t.Fatalf("not true within %v: %s", limit, describe(condition))
+}
+
+// PictureOnTimeout turns the picture of a wait that times out off or on again; it is on at first. Turn it
+// off while the page shows secrets.
+func (s *Session) PictureOnTimeout(on bool) {
+	s.noPicture = !on
 }
 
 // Click waits until selector is visible and clicks it.
