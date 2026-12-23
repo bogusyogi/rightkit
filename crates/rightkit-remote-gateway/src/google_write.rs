@@ -22,7 +22,8 @@
 //! * **No token.** The client reads and refreshes the grant inside the sealed store, and a failure
 //!   is a fixed code and text.
 
-use super::{Refusal, Result};
+use super::settings::Settings;
+use super::{Call, Origin, Refusal, Requester, Result, app_name, approvals, files_write};
 use rightkit_google_apis::calendar::{self, EventInput};
 use rightkit_google_apis::compose::{self, Composed};
 use rightkit_google_apis::drafts;
@@ -55,6 +56,74 @@ pub struct WritePolicy<'a> {
     pub summary_max: usize,
     /// The description a calendar entry carries (names the app).
     pub calendar_description: &'a str,
+}
+
+/// The most messages the agent sends in one hour and in one day.
+pub const SENDS_PER_HOUR: usize = 10;
+pub const SENDS_PER_DAY: usize = 50;
+
+/// What a build with Google support hands [`run_for_agent`].
+pub struct WriteHost<'a> {
+    pub home: &'a Home,
+    /// The send log; `None` when the state folder cannot be resolved (no send goes out).
+    pub send_log: Option<&'a Path>,
+}
+
+/// The Google write tools for one call: only the agent the host started for the owner's own task,
+/// with the owner's Google write switch on; a send and a calendar entry also need the owner's
+/// approval. `host` is `None` in a build without Google support.
+pub fn run_for_agent(
+    settings: &Settings,
+    call: &Call,
+    host: Option<WriteHost<'_>>,
+    args: &Value,
+) -> Result<Value> {
+    if call.origin != Origin::Local || !matches!(call.requester, Requester::Agent) {
+        return Err(Refusal::new(
+            "agent_only",
+            format!(
+                "Gmail drafts, labels and sends are made only by the agent {} starts for the owner's own tasks",
+                app_name()
+            ),
+        ));
+    }
+    settings.require_assistant_google_write()?;
+    let Some(WriteHost { home, send_log }) = host else {
+        return Err(Refusal::new(
+            "google_not_built",
+            format!(
+                "this {} build has no Google support (it is built into the Mac and Linux builds)",
+                app_name()
+            ),
+        ));
+    };
+    let description = format!("Added by {} after you approved this entry.", app_name());
+    let policy = WritePolicy {
+        send_tool: "google.mail_send",
+        calendar_tool: "google.calendar_add",
+        send_log,
+        limits: SendLimits {
+            per_hour: SENDS_PER_HOUR,
+            per_day: SENDS_PER_DAY,
+        },
+        summary_max: approvals::SUMMARY_MAX,
+        calendar_description: &description,
+    };
+    let origin = call.origin;
+    let gate = |tool: &str, bind: &str, summary: &str, approval: Option<&str>| {
+        files_write::act_gate(origin, tool, bind, summary, approval)
+    };
+    match call.tool.as_str() {
+        "google.mail_draft" => draft(home, args),
+        "google.mail_label" => label(home, args),
+        "google.mail_archive" => archive(home, args),
+        "google.mail_send" => send(home, args, &policy, &gate),
+        "google.calendar_add" => calendar_add(home, args, &policy, &gate),
+        other => Err(Refusal::new(
+            "not_built",
+            format!("{other} is not built into this {}", app_name()),
+        )),
+    }
 }
 
 /// The approval gate: `(tool, bind, summary, approval)`. With no approval it files one and answers
