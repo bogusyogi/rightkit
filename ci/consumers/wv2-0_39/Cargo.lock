@@ -3082,7 +3082,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-automation"
-version = "0.7.14"
+version = "0.7.15"
 dependencies = [
  "windows 0.62.2",
 ]
@@ -3098,7 +3098,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-child-process"
-version = "0.5.19"
+version = "0.5.20"
 dependencies = [
  "libc",
  "windows 0.62.2",
@@ -3179,7 +3179,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-ffmpeg"
-version = "0.3.5"
+version = "0.3.6"
 dependencies = [
  "rightkit-child-process",
  "rightkit-fs",
