@@ -12,6 +12,9 @@ export function formatAuditTime(value: string): string {
   return Number.isNaN(date.getTime()) ? value : date.toLocaleString();
 }
 
+export function recentDeliveries<Row>(audit: Row[]): Row[] {
+  return audit.slice(-8).reverse();
+}
 export interface UseWebhookTriggersOptions {
   connected: boolean;
   daemonUrl: string;
@@ -31,6 +34,7 @@ export function useWebhookTriggers({ connected, daemonUrl, pendingId, draft }: U
     (Boolean(draft.editingId) || draft.secretEnv.trim().length > 0) &&
     !saving;
 
+  const deleting = pendingId === `delete:${pendingDelete}`;
   const copyEndpoint = async (trigger: WebhookTrigger) => {
     try {
       await navigator.clipboard.writeText(deliveryEndpoint(daemonUrl, trigger));
@@ -41,5 +45,5 @@ export function useWebhookTriggers({ connected, daemonUrl, pendingId, draft }: U
     }
   };
 
-  return { pendingDelete, setPendingDelete, copiedId, saving, canSave, copyEndpoint };
+  return { pendingDelete, setPendingDelete, deleting, copiedId, saving, canSave, copyEndpoint };
 }

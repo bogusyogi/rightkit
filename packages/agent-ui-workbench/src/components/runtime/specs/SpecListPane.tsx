@@ -1,4 +1,5 @@
 import { EmptyState } from "@rightkit/react-shell/react";
+import { canCreateSpec } from "./derivations.js";
 import type {
   SpecCreateDraftProps,
   SpecListPaneProps,
@@ -41,7 +42,7 @@ function SpecCreateForm({ draft, pending, onDraft, onCreate }: SpecCreateDraftPr
       />
       <button
         className="mt-2 inline-flex h-8 items-center rounded-md border border-line bg-raised px-3 text-[12px] font-semibold text-text disabled:cursor-not-allowed disabled:opacity-50"
-        disabled={pending === "create" || !draft.description.trim()}
+        disabled={!canCreateSpec(draft, pending)}
         type="button"
         onClick={onCreate}
       >

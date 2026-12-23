@@ -1,10 +1,9 @@
 import { EmptyState } from "@rightkit/react-shell/react";
-import { useState } from "react";
 import type { ScheduleAdminAuditEvent, ScheduleRow } from "@rightkit/agent-ui-core/lib/types";
 import { ConfirmDialog, Select } from "@rightkit/react-shell/react";
 import Icon from "@rightkit/agent-ui-core/components/Icon";
 import ScheduleEditor from "./ScheduleEditor.js";
-import { scheduleTimeZoneOptions } from "./scheduleDraft.js";
+import { isScheduleDraftPending, scheduleRowState, useScheduleDelete } from "./scheduleDraft.js";
 import type { ScheduleDraft } from "@rightkit/agent-ui-hooks/hooks/useRuntimeAggregates";
 import {
   formatEpochMinute,
@@ -50,12 +49,12 @@ export default function SchedulesRuntimePanel({
   onRun: (id: string) => void;
   onPaused: (id: string, paused: boolean) => void;
 }) {
-  const [pendingDelete, setPendingDelete] = useState<string | null>(null);
+  const { pendingDelete, setPendingDelete, confirmDelete } = useScheduleDelete(onDelete);
   return (
     <div className="flex-1 min-h-0 overflow-y-auto">
       <ScheduleEditor
         draft={draft}
-        pending={pendingId === "create" || pendingId === `edit:${draft.editingId}`}
+        pending={isScheduleDraftPending(pendingId, draft)}
         onDraft={onDraft}
         onReset={onResetDraft}
         onSave={onSave}
@@ -101,10 +100,8 @@ export default function SchedulesRuntimePanel({
       ) : (
         <div className="flex flex-col divide-y divide-line">
           {schedules.map((schedule) => {
-            const timeZone = schedule.timeZone || "UTC";
-            const timeZoneOptions = scheduleTimeZoneOptions.includes(timeZone)
-              ? scheduleTimeZoneOptions
-              : [timeZone, ...scheduleTimeZoneOptions];
+            const { timeZone, timeZoneOptions, zoneBusy, editBusy, runDisabled, pauseBusy, deleteBusy } =
+              scheduleRowState(pendingId, schedule);
 
             return (
               <div
@@ -158,7 +155,7 @@ export default function SchedulesRuntimePanel({
 
                 <Select
                   value={timeZone}
-                  disabled={pendingId === `tz:${schedule.id}`}
+                  disabled={zoneBusy}
                   onChange={(next) => onTimeZone(schedule.id, next)}
                   label="Schedule timezone"
                   options={timeZoneOptions.map((option) => ({ value: option, label: option }))}
@@ -168,7 +165,7 @@ export default function SchedulesRuntimePanel({
                   <button
                     type="button"
                     className="inline-flex items-center justify-center h-8 w-8 rounded-lg border border-line bg-panel text-text-2 hover:text-accent hover:border-accent cursor-pointer disabled:opacity-50"
-                    disabled={pendingId === `edit:${schedule.id}`}
+                    disabled={editBusy}
                     onClick={() => onEdit(schedule)}
                     title="Edit schedule"
                     aria-label="Edit schedule"
@@ -179,7 +176,7 @@ export default function SchedulesRuntimePanel({
                   <button
                     type="button"
                     className="inline-flex items-center justify-center h-8 w-8 rounded-lg border border-line bg-panel text-text-2 hover:text-accent hover:border-accent cursor-pointer disabled:opacity-50"
-                    disabled={pendingId === `run:${schedule.id}` || schedule.paused}
+                    disabled={runDisabled}
                     onClick={() => onRun(schedule.id)}
                     title="Run schedule now"
                     aria-label="Run schedule now"
@@ -190,9 +187,7 @@ export default function SchedulesRuntimePanel({
                   <button
                     type="button"
                     className="inline-flex items-center justify-center h-8 w-8 rounded-lg border border-line bg-panel text-text-2 hover:text-accent hover:border-accent cursor-pointer disabled:opacity-50"
-                    disabled={
-                      pendingId === `pause:${schedule.id}` || pendingId === `resume:${schedule.id}`
-                    }
+                    disabled={pauseBusy}
                     onClick={() => onPaused(schedule.id, !schedule.paused)}
                     title={schedule.paused ? "Resume schedule" : "Pause schedule"}
                     aria-label={schedule.paused ? "Resume schedule" : "Pause schedule"}
@@ -203,7 +198,7 @@ export default function SchedulesRuntimePanel({
                   <button
                     type="button"
                     className="inline-flex items-center justify-center h-8 w-8 rounded-lg border border-line bg-panel text-text-2 hover:text-danger hover:border-danger cursor-pointer disabled:opacity-50"
-                    disabled={pendingId === schedule.id}
+                    disabled={deleteBusy}
                     onClick={() => setPendingDelete(schedule.id)}
                     title="Cancel schedule"
                     aria-label="Cancel schedule"
@@ -240,10 +235,7 @@ export default function SchedulesRuntimePanel({
           confirmLabel="Cancel schedule"
           danger
           onCancel={() => setPendingDelete(null)}
-          onConfirm={() => {
-            if (pendingDelete) onDelete(pendingDelete);
-            setPendingDelete(null);
-          }}
+          onConfirm={confirmDelete}
         />
       ) : null}
     </div>

@@ -188,6 +188,10 @@
       "types": "./dist/components/runtime/useWebhookTriggers.d.ts",
       "import": "./dist/components/runtime/useWebhookTriggers.js"
     },
+    "./components/runtime/recipeRules": {
+      "types": "./dist/components/runtime/recipeRules.d.ts",
+      "import": "./dist/components/runtime/recipeRules.js"
+    },
     "./components/runtime/scheduleDraft": {
       "types": "./dist/components/runtime/scheduleDraft.d.ts",
       "import": "./dist/components/runtime/scheduleDraft.js"

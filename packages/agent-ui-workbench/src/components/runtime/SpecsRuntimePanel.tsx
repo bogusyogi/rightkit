@@ -3,6 +3,7 @@ import SpecConstitutionPanel from "./specs/SpecConstitutionPanel.js";
 import SpecDetailPane from "./specs/SpecDetailPane.js";
 import SpecListPane from "./specs/SpecListPane.js";
 import SpecTaskEditor from "./specs/SpecTaskEditor.js";
+import { selectSpecBinding, specOpPending } from "./specs/derivations.js";
 import type { SpecConstitutionDraft, SpecDraft, SpecTaskDraft } from "./specs/types.js";
 import type {
   ConstitutionDecision,
@@ -80,9 +81,12 @@ export default function SpecsRuntimePanel({
   onBindSessionSpec: () => void;
   onClearSessionSpec: () => void;
 }) {
-  const selected = envelope?.spec ?? specs.find((spec) => spec.id === selectedSpecId) ?? null;
-  const selectedIsBound = Boolean(selected && activeSessionSpecId === selected.id);
-  const hasSessionBinding = Boolean(activeSessionSpecId);
+  const { selected, selectedIsBound, hasSessionBinding } = selectSpecBinding(
+    specs,
+    envelope?.spec,
+    selectedSpecId,
+    activeSessionSpecId,
+  );
   return (
     <div className="flex-1 min-h-0 overflow-y-auto">
       <SpecArtifactSummary specs={specs} envelope={envelope} analysis={analysis} trace={trace} />
@@ -133,7 +137,7 @@ export default function SpecsRuntimePanel({
                     spec={selected}
                     decisions={constitutionDecisions}
                     draft={constitutionDraft}
-                    pending={pending === `constitution:${selected.id}`}
+                    pending={specOpPending(pending, "constitution", selected.id)}
                     onDraft={onConstitutionDraft}
                     onRecord={onRecordConstitutionDecision}
                   />

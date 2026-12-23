@@ -1,4 +1,12 @@
 import SpecExecutionActions from "./SpecExecutionActions.js";
+import {
+  clarifyRows,
+  implementRow,
+  openChecklistRows,
+  planRows,
+  specCompletionGate,
+  specOpPending,
+} from "./derivations.js";
 import { SpecStatusBadge } from "./SpecListPane.js";
 import SpecConstitutionPanel from "./SpecConstitutionPanel.js";
 import type {
@@ -10,9 +18,6 @@ import type {
   WorkflowSectionProps,
 } from "./types.js";
 import type {
-  FeatureTask,
-  SpecChecklistItem,
-  SpecClarification,
   SpecFinding,
 } from "@rightkit/agent-ui-core/lib/types";
 
@@ -70,11 +75,7 @@ function SpecWorkflowPanel({ clarify, plan, checklist, implement }: SpecWorkflow
         <WorkflowSection
           title="Clarify"
           meta={`${clarify.questions.length} questions · next ${clarify.nextAction}`}
-          rows={clarify.questions.slice(0, 4).map((question: SpecClarification) => ({
-            id: question.id,
-            label: question.sourceId,
-            detail: question.question,
-          }))}
+          rows={clarifyRows(clarify)}
           empty="No clarification questions."
         />
       ) : null}
@@ -82,11 +83,7 @@ function SpecWorkflowPanel({ clarify, plan, checklist, implement }: SpecWorkflow
         <WorkflowSection
           title="Plan"
           meta={`${plan.createdTaskCount} new tasks · ${plan.skippedExistingCount} already covered`}
-          rows={plan.tasks.slice(0, 5).map((task: FeatureTask) => ({
-            id: task.id,
-            label: task.id,
-            detail: task.description,
-          }))}
+          rows={planRows(plan)}
           empty="No generated tasks."
         />
       ) : null}
@@ -94,14 +91,7 @@ function SpecWorkflowPanel({ clarify, plan, checklist, implement }: SpecWorkflow
         <WorkflowSection
           title="Checklist"
           meta={`${checklist.blockerCount} blockers · ${checklist.warningCount} warnings`}
-          rows={checklist.items
-            .filter((item: SpecChecklistItem) => item.status !== "done")
-            .slice(0, 5)
-            .map((item: SpecChecklistItem) => ({
-              id: item.id,
-              label: item.status,
-              detail: item.detail,
-            }))}
+          rows={openChecklistRows(checklist)}
           empty="Checklist has no open blockers."
         />
       ) : null}
@@ -109,13 +99,7 @@ function SpecWorkflowPanel({ clarify, plan, checklist, implement }: SpecWorkflow
         <WorkflowSection
           title="Implement"
           meta={implement.sessionId ? `session ${implement.sessionId}` : "prompt prepared"}
-          rows={[
-            {
-              id: "implement",
-              label: implement.accepted ? "started" : implement.dryRun ? "dry-run" : "prepared",
-              detail: implement.prompt.split("\n").find(Boolean) ?? "Implementation prompt ready.",
-            },
-          ]}
+          rows={[implementRow(implement, "Implementation prompt ready.")]}
           empty="No implementation result."
         />
       ) : null}
@@ -125,17 +109,13 @@ function SpecWorkflowPanel({ clarify, plan, checklist, implement }: SpecWorkflow
 
 function SpecCompletionGate({ completion }: SpecCompletionGateProps) {
   const coverage = completion.coverage;
-  const gateClass = completion.canComplete
-    ? completion.warningCount > 0
-      ? "border-warning text-warning"
-      : "border-accent-2 text-accent-2"
-    : "border-danger text-danger";
-  const gateLabel = completion.canComplete
-    ? completion.warningCount > 0
-      ? "Ready with warnings"
-      : "Ready"
-    : "Blocked";
-  const findings = completion.canComplete ? completion.warnings.slice(0, 3) : completion.blockers;
+  const { tone, findings } = specCompletionGate(completion);
+  const gateClass = {
+    ready: "border-accent-2 text-accent-2",
+    warnings: "border-warning text-warning",
+    blocked: "border-danger text-danger",
+  }[tone];
+  const gateLabel = { ready: "Ready", warnings: "Ready with warnings", blocked: "Blocked" }[tone];
 
   return (
     <div className="mt-3 rounded-md border border-line bg-panel px-3 py-3">
@@ -264,7 +244,7 @@ export default function SpecDetailPane({
         spec={spec}
         decisions={[]}
         draft={constitutionDraft}
-        pending={pending === `constitution:${spec.id}`}
+        pending={specOpPending(pending, "constitution", spec.id)}
         onDraft={() => {}}
         onRecord={() => {}}
       />
