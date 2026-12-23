@@ -2,6 +2,7 @@
 
 ## 0.4.0
 
+- Additive. `WEB_CLIENT_CORE_JS` also holds the browser client's stream event dispatch and live-text rules (`streamChanges` returns the changes, the page applies them), approval and plan outcome rules, and guest sign-in.
 - Additive. `WEB_CLIENT_CORE_JS` also holds the browser client's card actions (approval, question, plan, fork, rewind), session requests, slash command parsing and file browser rules.
 - Additive. `WEB_CLIENT_CORE_JS`: the headless half of a browser client (sign-in token, requests, session event stream, replay, rewind and listing rules). The host page renders and supplies the storage key.
 - Adapt observations are sent with the field names the intake accepts; it refused every analyze request before (bogusyogi/coderight#121).

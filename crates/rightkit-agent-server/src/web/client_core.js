@@ -1,6 +1,6 @@
 // Headless half of a browser client for the daemon: sign-in token, requests, the session event
-// stream, the transcript rules, card actions, slash command parsing and file browser rules. No
-// markup and no wording; the host page renders.
+// stream, event dispatch, the transcript rules, guest sign-in, card actions, slash command parsing
+// and file browser rules. No markup and no wording; the host page renders.
 "use strict";
 
 globalThis.createAgentWebClient = function createAgentWebClient(config) {
@@ -134,6 +134,117 @@ globalThis.createAgentWebClient = function createAgentWebClient(config) {
       history.turns.push(...restored);
       history.turn = history.turns[history.turns.length - 1] || null;
     }
+  }
+
+  // Starts a new turn; a new message ends the chance to redo what was rewound.
+  function openTurn(history, createdAt) {
+    history.rewound = [];
+    history.turn = { createdAt, nodes: [] };
+    history.turns.push(history.turn);
+  }
+
+  // Call once the token is in place. A guest sees only the shared session; anyone else lists
+  // their own sessions and opens the one named in the page address, if any.
+  async function signIn(value, sharedTitle) {
+    const who = await api("GET", "/guest/whoami");
+    keepToken(value);
+    if (who && who.guest) {
+      return { guest: who, sessions: [{ id: who.sessionId, title: sharedTitle }], open: who.sessionId };
+    }
+    return { guest: null, sessions: null, open: new URLSearchParams(location.search).get("session") };
+  }
+
+  const canApprove = (guest) => !guest || Boolean(guest.canApprove);
+  const decisionOutcome = (approved) => (approved ? "approved" : "denied");
+
+  // What one stream event changes, in the order the host applies it. view is the host's page
+  // state: { lastSeq, live, liveReasoning, plan, hasApproval(id), hasQuestion(id),
+  // tool(id) -> { hasOutput } or null }. live, liveReasoning and plan are read as present or not.
+  function streamChanges(view, event) {
+    const changes = [];
+    const push = (type, fields) => changes.push({ type, ...fields });
+    if (event.$kind !== "streamResyncRequired" && typeof event.seq === "number" && event.seq > view.lastSeq) push("seq", { seq: event.seq });
+    switch (event.$kind) {
+      case "userMessageSubmitted":
+        push("endLive", { answer: true, reasoning: true });
+        push("userMessage", { event });
+        push("busy", { busy: true });
+        break;
+      case "assistantDelta": {
+        const reasoning = Boolean(event.isReasoning);
+        if (!(reasoning ? view.liveReasoning : view.live)) push("startLive", { reasoning });
+        push("appendLive", { reasoning, text: event.text || "" });
+        break;
+      }
+      case "assistantMessageCompleted": {
+        const content = event.message && typeof event.message.content === "string" ? event.message.content : null;
+        if (content !== null) push(view.live ? "replaceLive" : "answer", { content });
+        push("endLive", { answer: true, reasoning: true });
+        push("busy", { busy: false });
+        push("sessionsChanged");
+        break;
+      }
+      case "toolCallStarted":
+        if (view.live) push("endLive", { answer: true, reasoning: false });
+        push("tool", { call: event.call || {} });
+        break;
+      case "toolOutputDelta":
+        if (view.tool(event.callId)) push("toolOutput", { id: event.callId, text: event.text || "" });
+        break;
+      case "toolResultAdded": {
+        const result = event.result || {};
+        const card = view.tool(result.toolCallId);
+        if (card) {
+          push("toolDone", { id: result.toolCallId, failed: Boolean(result.isError), output: !card.hasOutput && result.summary ? result.summary : null });
+        } else if (result.summary) {
+          push("toolSummary", { text: result.summary });
+        }
+        push("approvalSettled", { id: result.toolCallId, outcome: result.isError ? "notRun" : "approved" });
+        if (view.plan) push("planSettled", { summary: result.summary ? String(result.summary).split("\n")[0] : null });
+        break;
+      }
+      case "toolApprovalRequested": {
+        const call = event.call || {};
+        if (!view.hasApproval(call.id)) push("approval", { call, proposedChange: event.proposedChange ? String(event.proposedChange) : null, policySource: event.policySource || null });
+        break;
+      }
+      case "userQuestionAsked":
+        if (!view.hasQuestion(event.questionId)) push("question", { questionId: event.questionId, questions: event.questions || [] });
+        break;
+      case "userQuestionAnswered":
+        push("questionSettled", { id: event.questionId });
+        break;
+      case "planPresented":
+        push("plan", { planId: event.planId, plan: event.plan || "" });
+        break;
+      case "toolApprovalResolved":
+        push("approvalSettled", { id: event.toolCallId || (event.call && event.call.id), outcome: decisionOutcome(event.approved) });
+        break;
+      case "usageUpdated":
+        push("usage", {
+          costUsd: typeof event.costUsd === "number" ? event.costUsd : null,
+          contextPercent: typeof event.contextPercent === "number" ? event.contextPercent * 100 : null,
+        });
+        break;
+      case "runFailed":
+        push("runFailed", { reason: event.message || event.error || event.kind || null });
+        push("busy", { busy: false });
+        break;
+      case "runInterrupted":
+        push("interrupted");
+        push("endLive", { answer: true, reasoning: false });
+        push("busy", { busy: false });
+        break;
+      case "humanSteeringInjected":
+        push("marker", { event });
+        break;
+      case "sessionCompacted":
+        push("compacted");
+        break;
+      default:
+        break;
+    }
+    return changes;
   }
 
   function sessionLabel(session) {
@@ -308,5 +419,6 @@ globalThis.createAgentWebClient = function createAgentWebClient(config) {
     newSessionBody, modelRef, createSession, sendMessage, interrupt, compact, redo, setMode,
     decideApproval, answerQuestion, resolvePlan, questionAnswers, prettyArgs, fork, rewindPoints, findRewindPoint, rewind,
     parseSlash, slashMatches, folderName, parentPath, sortEntries, workspaceTree, workspaceFile, appendMention,
+    openTurn, signIn, canApprove, decisionOutcome, streamChanges,
   };
 };
