@@ -1,6 +1,8 @@
 include_go = false
 # Every crate is its own gate workspace (gate 0.6.5); each library crate also runs its doc tests.
 doc_tests = true
+# Crates with only their tests left run them side by side, up to the job budget (gate 0.6.26).
+parallel_tests = true
 exclude = [
   "ci/consumers",
   "crates/rightkit-mesh-ffi",
