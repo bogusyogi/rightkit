@@ -4,6 +4,7 @@
 
 Password-vault copies (#2521), capture exclusion and one-shot sound (#413), device-code sign-in (#1705) and the control lint (#2011).
 
+- RightKitSystem (macOS): `RightKitBattery`, `RightKitNetworkThroughput`, `RightKitSMCFans`, `RightKitSystemSensors` (GPU load, die temperatures) and `RightKitStaleFolderSampler`. The host supplies labels, the fan name, the diagnostic report closure and the sample file. Additive.
 - RightKitCredentials: `AppLockCoordinator.approve(reason:)` passes only for an owner verified now, through `OwnerAuthenticating.authenticateFresh` (biometric reuse zero; an authenticator without it approves nothing). `SystemOwnerAuthentication(passesWhenPasscodeVanishes:)`.
 - RightKitHotkeys: `RightKitWatchedEventTap` (the tap is created again after wake, session return and unlock; handler latency is reported) and `RightKitSystemReturn`.
 - RightKitSystem: `RightKitProcesses.isVerifiedAlive`, which trusts no pid it cannot match by start time or working directory. `startTime` falls back to the kernel process table when `proc_pidinfo` is refused.
