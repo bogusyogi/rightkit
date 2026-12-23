@@ -382,15 +382,6 @@ export function PdfViewer({
   const [writeError, setWriteError] = useState<string | null>(null);
   const [viewerProblem, setViewerProblem] = useState<string | null>(null);
   const [notesRevision, setNotesRevision] = useState(0);
-  // The fields belong to the loaded document they were read from. They stay when Edit is left or they
-  // are read again: they hold up the typed values that are not saved yet.
-  const [formListing, setFormListing] = useState<{ source: unknown; fields: PdfFormField[] }>({
-    source: null,
-    fields: NO_FORM_FIELDS,
-  });
-  const formFields = formListing.source === pdfDoc ? formListing.fields : NO_FORM_FIELDS;
-  const formDrafts = usePdfFormDrafts(formFields, pdfDoc);
-  const formDirty = formDrafts.changed.length > 0;
   // Save (Cmd+S, or on closing the tab) while form values are waiting: saves the form.
   const formSavePlanRef = useRef<(() => Promise<PdfSavePlan>) | null>(null);
   const registerSavePlan = useCallback(
@@ -443,6 +434,16 @@ export function PdfViewer({
     setRotation,
     setFitMode,
   });
+
+  // The fields belong to the loaded document they were read from. They stay when Edit is left or they
+  // are read again: they hold up the typed values that are not saved yet.
+  const [formListing, setFormListing] = useState<{ source: unknown; fields: PdfFormField[] }>({
+    source: null,
+    fields: NO_FORM_FIELDS,
+  });
+  const formFields = formListing.source === pdfDoc ? formListing.fields : NO_FORM_FIELDS;
+  const formDrafts = usePdfFormDrafts(formFields, pdfDoc);
+  const formDirty = formDrafts.changed.length > 0;
   // The panel choice carries over between files. A PDF without an outline shows no empty panel.
   const hasOutline = !!outline && outline.length > 0;
   const shownPanel = panel === "outline" && !hasOutline ? null : panel;
