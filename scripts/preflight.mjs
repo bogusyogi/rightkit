@@ -992,13 +992,18 @@ export function ofAnotherUnit(failure, folders) {
 // out by silence. Push, CI and publish name nothing and run every rule over every file.
 export const RULE_UNITS = Object.freeze({ "consumer-recipe": ["crates"], "npm-recipe": ["packages"], "npm-surface": ["packages"] });
 export const FILE_SCANNERS = Object.freeze(new Set(["retired-alias", "file-url", "suite-updater-key", "engine-record-store", "suite-key-literal", "qa-platform", "scenario-skip", "ffmpeg-release-escape", "doc-comment-bare-cr"]));
+// A rule here judges every unit from the repository's records, so it cannot be narrowed to folders. A build that names its workspaces runs
+// it only when the commit changed a file in a named folder or under one of the rule's own inputs; otherwise nothing it reads for this build
+// moved. Without a list of changed files it runs. Push, CI and publish name nothing and always run it.
+export const RULE_INPUTS = Object.freeze({ "version-pins": ["ci", "packages/release"], "consumer-recipe": ["ci", "packages/release"] });
 const within = (folder, root) => folder === root || folder.startsWith(`${root}/`);
 const unitOf = (file) => /^(?:crates|packages)\/[^/]+(?=\/)/.exec(file)?.[0] ?? null;
 
 /** The rules a build that named `folders` runs, and the ids it skips. No folders: every rule, as given. */
-export function rulesFor(rules, folders) {
+export function rulesFor(rules, folders, changed = null) {
   if (!folders) return { rules, skipped: [], narrowed: [] };
-  const skipped = rules.filter((rule) => RULE_UNITS[rule.id] && !folders.some((folder) => RULE_UNITS[rule.id].some((root) => within(folder, root)))).map((rule) => rule.id);
+  const untouched = (rule) => changed !== null && RULE_INPUTS[rule.id] && !changed.some((file) => [...folders, ...RULE_INPUTS[rule.id]].some((root) => within(file, root)));
+  const skipped = rules.filter((rule) => untouched(rule) || (RULE_UNITS[rule.id] && !folders.some((folder) => RULE_UNITS[rule.id].some((root) => within(folder, root))))).map((rule) => rule.id);
   const mine = (file) => { const unit = unitOf(file); return unit === null || folders.some((folder) => within(unit, folder) || within(folder, unit)); };
   const narrowed = rules.filter((rule) => FILE_SCANNERS.has(rule.id)).map((rule) => rule.id);
   return {
@@ -1011,12 +1016,12 @@ export function rulesFor(rules, folders) {
 export function main(argv, io = {}) {
   // RightKit checks itself with every rule: the compile/release tiers (app-check.mjs TIERS) exist for the apps, not for the owner.
   const args = argv.includes("--rule-tier") ? argv : [...argv, "--rule-tier", "release"];
-  const { folders = null, ...rest } = io;
+  const { folders = null, changed = null, ...rest } = io;
   const options = { defaultRepo: REPO, rules: RULES, label: "preflight", central: REPO, ...rest };
   // A build that names its workspaces is stopped only by what is about them or about no unit at all (OD-31). Publish and push name none.
   let elsewhere = 0;
   if (folders) {
-    const selected = rulesFor(options.rules, folders);
+    const selected = rulesFor(options.rules, folders, changed);
     console.log(`preflight: named build: ${selected.skipped.length} rule(s) not run (${selected.skipped.join(", ") || "none"}); ${selected.narrowed.length} read only the named folders and files of no unit (${selected.narrowed.join(", ") || "none"})`);
     options.rules = selected.rules.map((rule) => ({ ...rule, run: (...values) => rule.run(...values).filter((f) => !(ofAnotherUnit(f, folders) && ++elsewhere)) }));
     process.on("exit", () => { if (elsewhere) console.log(`preflight: ${elsewhere} problem(s) in units this build did not name were left out (${folders.join(", ")} named); they still stop those units' publish`); });
