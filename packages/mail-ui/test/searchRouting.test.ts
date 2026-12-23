@@ -37,13 +37,13 @@ test("searchAccountId searches every linked account only for All inboxes", () =>
 });
 
 test("a clock time and a reply prefix are text, so meaning search may read them", () => {
-  for (const q of ["10:30", "meeting at 10:30", "-10:30", "Re:invoice", "FW:invoice", "fwd:invoice 9:15", "invoice"]) {
+  for (const q of ["10:30", "meeting at 10:30", "-10:30", "Re:invoice", "FW:invoice", "fwd:invoice 9:15", "Re:Fwd:invoice", "re:form:x", 'Re:Fwd:"march invoice"', "invoice"]) {
     assert.equal(hasSearchOperator(q), false, q);
   }
 });
 
 test("an operator, known or misspelled, sends the search to the keyword path", () => {
-  for (const q of ["from:alice", "form:alice", "10:30 from:alice", "-in:trash", "(is:unread)", "{Re:x subject:y}", "re2:x", "10a:30"]) {
+  for (const q of ["from:alice", "form:alice", "10:30 from:alice", "-in:trash", "(is:unread)", "{Re:x subject:y}", "re2:x", "10a:30", 'Re:form:"x"', '10:from:"x"']) {
     assert.equal(hasSearchOperator(q), true, q);
   }
 });

@@ -12,9 +12,12 @@ export const SEARCH_TEXT_PREFIXES: readonly string[] = ["re", "fw", "fwd"];
 
 /** An `in:`, `from:` and the like, known or not: meaning search does not read operators. `10:30` and `Re:invoice` are text. */
 export function hasSearchOperator(query: string): boolean {
-  return [...query.matchAll(/(?:^|\s)[-({]*([a-z0-9_]+):/gi)].some(
-    ([, word]) => !/^\d+$/.test(word) && !SEARCH_TEXT_PREFIXES.includes(word.toLowerCase()),
-  );
+  const isText = (word: string) => /^\d+$/.test(word) || SEARCH_TEXT_PREFIXES.includes(word.toLowerCase());
+  // The first word decides; before a quoted phrase the parser reads every word of the chain (`Re:Fwd:"x"`).
+  return [...query.matchAll(/(?:^|\s)[-({]*((?:[a-z0-9_]+:)+)("?)/gi)].some(([, chain, quote]) => {
+    const words = chain.slice(0, -1).split(":");
+    return !(quote ? words.every(isText) : isText(words[0]));
+  });
 }
 
 export function searchAccountId(
