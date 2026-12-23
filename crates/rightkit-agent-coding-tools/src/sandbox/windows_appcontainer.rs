@@ -1255,11 +1255,15 @@ mod imp {
 
     #[link(name = "kernel32")]
     unsafe extern "system" {
-        fn LoadLibraryW(name: *const u16) -> *mut c_void;
+        fn LoadLibraryExW(name: *const u16, file: *mut c_void, flags: u32) -> *mut c_void;
         fn GetProcAddress(module: *mut c_void, name: *const u8) -> *mut c_void;
         fn GetProcessHeap() -> *mut c_void;
         fn HeapFree(heap: *mut c_void, flags: u32, memory: *mut c_void) -> i32;
     }
+
+    /// `LOAD_LIBRARY_SEARCH_SYSTEM32` (documented value 0x00000800): resolve only from System32,
+    /// never the application directory or the current directory, so a planted DLL cannot be loaded.
+    const LOAD_LIBRARY_SEARCH_SYSTEM32: u32 = 0x0000_0800;
 
     /// `NetworkIsolation*AppContainer*` entry points, resolved at run time so
     /// the crate has no link-time dependency on `FirewallAPI.dll`.
@@ -1274,7 +1278,13 @@ mod imp {
             let name = wide("FirewallAPI.dll");
             // SAFETY: `name` is NUL-terminated; the module stays loaded for
             // the life of the process.
-            let module = unsafe { LoadLibraryW(name.as_ptr()) };
+            let module = unsafe {
+                LoadLibraryExW(
+                    name.as_ptr(),
+                    std::ptr::null_mut(),
+                    LOAD_LIBRARY_SEARCH_SYSTEM32,
+                )
+            };
             if module.is_null() {
                 return Err(format!(
                     "load FirewallAPI.dll: {}",

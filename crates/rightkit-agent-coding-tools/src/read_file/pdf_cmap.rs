@@ -202,7 +202,7 @@ fn extract_cmap_pdf_text(text: &str, map: &PdfToUnicodeMap) -> String {
     while i < bytes.len() {
         if bytes[i] == b'<' && bytes.get(i + 1) != Some(&b'<') {
             if let Some((raw_bytes, next)) = parse_pdf_hex_bytes(bytes, i + 1) {
-                let rest = &text[next..text.len().min(next + 32)];
+                let rest = &text[next..text.floor_char_boundary(next + 32)];
                 if rest_has_text_operator(rest) {
                     let decoded = decode_pdf_bytes_with_cmap(&raw_bytes, map);
                     if !decoded.trim().is_empty() {
@@ -264,4 +264,17 @@ fn extract_pdf_contents_refs(page_body: &str) -> Vec<u32> {
         }
     }
     refs
+}
+
+#[cfg(test)]
+mod pdf_cmap_tests {
+    use super::*;
+
+    #[test]
+    fn mapped_text_window_may_end_inside_a_multi_byte_character() {
+        // 31 bytes after the string, then a two-byte character across byte 32.
+        let text = format!("<41> Tj{}\u{e9}", " ".repeat(28));
+        let map = PdfToUnicodeMap::from([(vec![0x41], "A".to_string())]);
+        assert_eq!(extract_cmap_pdf_text(&text, &map), "A");
+    }
 }
