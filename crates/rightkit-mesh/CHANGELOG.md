@@ -2,6 +2,11 @@
 
 ## 0.2.7
 
+- `mail_route::{MailItem, MailHost, route}`: the mailbox item format (unchanged on the wire) and what a collected item does, from the app.
+- `pump::send_blocking`, `pair_stream::{join_with_code, join_with_token}`, `MeshShape::serves` and `SyncMesh::publish_lan_addrs`, from the app. Not compiled.
+- Additive, feature `devicelink` (new dependency `rightkit-sidecar`): `link_call` (answers, line and frame exchange, a call with a deadline and one redial), `small_item` (one small item and its verdict byte) and `tcp_tunnel` (a loopback port over a paired stream), taken over from the app. Who may call, protocol names and waits come from the host. Written, not compiled.
+- Additive, feature `devicelink`: `pair_stream` (the pairing service over mesh streams and the joiner's redial) and `relay_enrol` (both sides of a guest's relay admission request), taken over from the app.- `circle_household::HouseholdStore`: the household link and capability lease calls over the host's file and lock, with their codes (`household_not_kept`, `lease_not_kept`, `lease_expired`). Written, not compiled.
+
 - Additive, moved from a host (feature `devicelink`): `RegistryTrust`, `PeerTrust` over the paired-device registry. Not compiled.
 
 ## 0.2.6

@@ -12,6 +12,9 @@
   - `peer_gate`: `PeerHello` and `gate`, what a sender does about an older peer.
   - `inbound`: `InboundSession` with `expire` and `claim`, `Receipts` and `LegacySenders`.
   - `headless`: the verdict of a computer with no screen, and `shared_inbox_sound` on Unix.
+  - `batch`: `run` sends one batch over the host's own link (old-peer gate, file list, announce, one watched worker per file) through `BatchHost`, and reports a typed `BatchEnd`. Written, not compiled.
+  - `intake`: `receive_small` (the order in which a text, a file list and an announce are checked and taken) and `begin` with `FileSink` (an accepted file: name rules, repeat, reservation, private write, receipt), through `SmallHost` and `FileHost`. Written, not compiled.
+  - `tagged`: files sent for a tagged destination (tag rule, folder name, batch limits, the record left behind). Written, not compiled.
 - `ManifestStore::announced` checks an announce's file list for `Receiver` and for hosts; `Receiver::announce_only_from` allows list-less announces per peer (phones).
 - New dependency `rightkit-fs` (`fs`, `digest`).
 - `transport::manifest_parts` is public, for a host that sends a manifest itself.

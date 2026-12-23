@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.10.31
+- `step_plugin` `mcp` also takes `line`, sent raw after the handshake and answered with the next message (exactly one of `method` or `line`); `mcp_request` reads the pair. `under` also refuses a leading `\` and a `..` between backslashes on every system.
 - Added `step_plugin`, the plugin side of the step protocol, moved out of an app: `serve` with the `Plugin` trait, spawn requests (`Link`, `run`, `run_ok`), installed-app reads (`os_read`), an MCP request (`mcp`), the clipboard text kind, the scratch files, windows, browser, input and chooser kinds (`objects_step`) and the screen kinds (`screen_step`). The app names itself in a `Product`. New dependency `rightkit-env`.
 - `right_ctl_session::Session`: a tester's session through `right-ctl qa` (open, do, wait, click, type, texts, screenshot, close). The caller passes the app id, the `right-ctl` path, the app executable and the evidence folder; the app keeps its selectors and journeys.
 - Journey pieces moved out of an app, additive (bogusyogi/rightkit#2521). The app passes every selector, word, path and environment key:

@@ -1,4 +1,6 @@
-use rightkit_qa::step_plugin::{os_read, under, Link, Params, Product};
+use rightkit_qa::step_plugin::{
+    mcp, mcp_request, os_read, under, Link, McpRequest, Params, Product,
+};
 use serde_json::{json, Value};
 use std::path::Path;
 
@@ -30,6 +32,8 @@ fn a_relative_path_never_leaves_its_root() {
     assert_eq!(under(base, "a/b"), Ok(base.join("a/b")));
     assert!(under(base, "../a").is_err());
     assert!(under(base, "a/../../b").is_err());
+    assert!(under(base, "\\a").is_err());
+    assert!(under(base, "a\\..\\b").is_err());
 }
 
 #[test]
@@ -59,4 +63,16 @@ fn calc_gives_bounds_bands_and_counts() {
     assert_eq!(counted["count"], json!(1));
     assert!(read(json!({"what": "calc"})).is_err());
     assert!(read(json!({"what": "launch"})).is_err());
+}
+
+#[test]
+fn an_mcp_step_takes_a_method_or_a_raw_line() {
+    let line = params(json!({"line": "42"}));
+    assert_eq!(mcp_request(&line), Ok(McpRequest::Line("42")));
+    let method = params(json!({"method": "tools/list"}));
+    assert_eq!(mcp_request(&method), Ok(McpRequest::Method("tools/list")));
+    for refused in [json!({}), json!({"method": "tools/list", "line": "42"})] {
+        let p = params(refused);
+        assert!(mcp(&APP, &mut Link::stdio(), Path::new("gateway"), &p).is_err());
+    }
 }

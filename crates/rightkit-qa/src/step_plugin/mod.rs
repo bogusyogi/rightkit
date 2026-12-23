@@ -17,7 +17,7 @@ mod sys;
 use serde_json::{json, Map, Value};
 
 pub use link::{invalid, Child, Link, FRAME_LIMIT};
-pub use mcp::mcp;
+pub use mcp::{mcp, mcp_request, McpRequest};
 pub use objects::{step as objects_step, KINDS as OBJECT_KINDS};
 pub use params::{bool_of, budget, req_str, str_list, str_of, u64_of, Params};
 pub use paths::{expand, system32, under, user_home};

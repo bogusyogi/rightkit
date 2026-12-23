@@ -12,6 +12,8 @@
 //! Without the default `transport` feature the crate is only [`hub`]: no TLS and no sockets.
 
 #[cfg(feature = "transport")]
+pub mod batch;
+#[cfg(feature = "transport")]
 #[cfg(all(feature = "bonjour", target_os = "macos"))]
 mod bonjour;
 #[cfg(feature = "transport")]
@@ -29,6 +31,8 @@ pub mod hub;
 pub mod hub_client;
 #[cfg(feature = "transport")]
 pub mod inbound;
+#[cfg(feature = "transport")]
+pub mod intake;
 #[cfg(feature = "transport")]
 pub mod job_queue;
 #[cfg(feature = "transport")]
@@ -51,6 +55,8 @@ mod receive;
 pub mod resend;
 #[cfg(feature = "transport")]
 pub mod send;
+#[cfg(feature = "transport")]
+pub mod tagged;
 #[cfg(feature = "transport")]
 pub mod transport;
 #[cfg(feature = "transport")]

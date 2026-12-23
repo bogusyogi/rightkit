@@ -29,9 +29,12 @@ pub fn expand(text: &str) -> Result<PathBuf, String> {
 
 pub fn under(base: &Path, relative: &str) -> Result<PathBuf, String> {
     let rel = Path::new(relative);
-    let escapes = rel
-        .components()
-        .any(|c| !matches!(c, Component::Normal(_) | Component::CurDir));
+    // `\` is a separator only on Windows; a journey's path is refused alike on every system.
+    let escapes = relative.starts_with('\\')
+        || relative.split(['/', '\\']).any(|part| part == "..")
+        || rel
+            .components()
+            .any(|c| !matches!(c, Component::Normal(_) | Component::CurDir));
     if escapes {
         return Err(format!("`{relative}` must be a relative path with no `..`"));
     }

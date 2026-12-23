@@ -69,6 +69,19 @@ impl rightkit_device_link_core::host_support::PathObservation for PathEvent {
 }
 
 #[cfg(feature = "devicelink")]
+pub mod link_call;
+#[cfg(feature = "devicelink")]
+pub mod mail_route;
+#[cfg(feature = "devicelink")]
+pub mod pair_stream;
+#[cfg(feature = "devicelink")]
+pub mod relay_enrol;
+#[cfg(feature = "devicelink")]
+pub mod small_item;
+#[cfg(feature = "devicelink")]
+pub mod tcp_tunnel;
+
+#[cfg(feature = "devicelink")]
 mod registry_trust;
 #[cfg(feature = "devicelink")]
 pub use registry_trust::RegistryTrust;
@@ -94,6 +107,6 @@ pub use identity::{IntroOutcome, PeerInfo, PeerTrust, public_key_for_seed, secre
 pub use mailbox::{Inbound, Mailbox, MailboxClient, PullReport};
 pub use seal::{KeyStore, MemoryKeyStore, PairKeys};
 pub use sealed_keys::{KeysUnreadable, SealedKeyStore};
-pub use settings::{MailboxTarget, MeshSettings};
+pub use settings::{MailboxTarget, MeshSettings, MeshShape};
 pub use sync::{Change, CollectionGate, PullResult, RecordStore, Stamp, supersedes};
 pub use transfer::{Begin, BulkReceiver, BulkSink, Delivery, Offer, SendOutcome};
