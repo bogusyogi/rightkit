@@ -93,6 +93,10 @@ export function useEditorBuffer({
   const [reason, setReason] = useState<string | null>(null);
   const requestRef = useRef<{ controller: AbortController; serial: number } | null>(null);
   const serialRef = useRef(0);
+  // Which buffer the hook shows now. The outcome of a save of another one is not its status.
+  const shownRef = useRef(stableBufferId);
+  shownRef.current = stableBufferId;
+  const savingRef = useRef<Promise<unknown>>(Promise.resolve());
 
   useEffect(() => {
     if (!stableBufferId) return;
@@ -209,9 +213,13 @@ export function useEditorBuffer({
     [restoreBaseline, stableBufferId],
   );
 
-  const save = useCallback(
-    async (nextContent?: string): Promise<WorkspaceFileSaveOutcome> => {
-      if (nextContent !== undefined) updateContent(stableBufferId, nextContent);
+  const saveNow = useCallback(
+    async (): Promise<WorkspaceFileSaveOutcome> => {
+      const show = (next: EditorBufferStatus, why?: string) => {
+        if (shownRef.current !== stableBufferId) return;
+        setStatus(next);
+        if (why !== undefined) setReason(why);
+      };
       const current = getEditorBuffer(stableBufferId);
       if (!config) return { kind: "unsupported", reason: "daemon offline" };
       if (current?.response?.kind !== "file" || !current.fingerprint) {
@@ -234,32 +242,31 @@ export function useEditorBuffer({
           const refreshed = await getWorkspaceFile(config, workspaceRoot, path);
           if (getEditorBuffer(stableBufferId)?.content === current.content) {
             hydrate(stableBufferId, refreshed);
-            setStatus(mapKind(refreshed.kind));
+            show(mapKind(refreshed.kind));
           } else {
             // Typed while the save ran: the typed text stays a draft on top of what was saved.
             markSaved(stableBufferId, saved, current.content);
             if (refreshed.fingerprint === saved.fingerprint) {
-              setStatus("ready");
+              show("ready");
             } else {
               preserveDirtyRemote(stableBufferId, refreshed);
-              setStatus("stale");
+              show("stale");
             }
           }
         } catch (error) {
           markSaved(stableBufferId, saved, current.content);
-          setStatus("error");
-          setReason(errorMessage(error, "post-save refresh failed"));
+          show("error", errorMessage(error, "post-save refresh failed"));
         }
         return { kind: "saved", response: saved };
       } catch (error) {
         const statusCode = (error as { status?: number }).status ?? 0;
         if (statusCode === 409) {
-          setStatus("stale");
+          show("stale");
           try {
             // The file as it is now: re-reading must not bring back the text that was opened.
             preserveDirtyRemote(stableBufferId, await getWorkspaceFile(config, workspaceRoot, path));
           } catch (readError) {
-            setReason(errorMessage(readError, "file read failed"));
+            show("stale", errorMessage(readError, "file read failed"));
           }
           return { kind: "stale" };
         }
@@ -270,7 +277,18 @@ export function useEditorBuffer({
         return { kind: "unsupported", reason: errorMessage(error, "file save failed") };
       }
     },
-    [config, hydrate, markSaved, path, preserveDirtyRemote, stableBufferId, updateContent, workspaceRoot],
+    [config, hydrate, markSaved, path, preserveDirtyRemote, stableBufferId, workspaceRoot],
+  );
+
+  // One save at a time: a second one sent on the same fingerprint would be refused as a conflict.
+  const save = useCallback(
+    (nextContent?: string): Promise<WorkspaceFileSaveOutcome> => {
+      if (nextContent !== undefined) updateContent(stableBufferId, nextContent);
+      const run = savingRef.current.then(saveNow);
+      savingRef.current = run.catch(() => undefined);
+      return run;
+    },
+    [saveNow, stableBufferId, updateContent],
   );
 
   return {

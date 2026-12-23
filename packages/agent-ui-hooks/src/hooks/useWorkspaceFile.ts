@@ -22,7 +22,10 @@ export interface UseWorkspaceFileResult {
   response: WorkspaceFileResponse | null;
   reason: string | null;
   remoteConflict: WorkspaceFileResponse | null;
+  /** Reads the file again. Text the user is typing (`isDirty`) stays: a changed file is then a conflict. */
   refresh: () => Promise<void>;
+  /** Keeps the user's text over the version in `remoteConflict`, which the next save replaces. */
+  keepLocal: () => Promise<void>;
   save: (
     content: string,
     options?: {
@@ -51,13 +54,25 @@ export function useWorkspaceFile({
   responseRef.current = response;
   remoteConflictRef.current = remoteConflict;
   isDirtyRef.current = isDirty;
+  // Which file the hook shows now. The answer to a save of another one must not land here.
+  const target = `${workspaceRoot}\u0000${path}`;
+  const targetRef = useRef(target);
+  targetRef.current = target;
+  const savingRef = useRef<Promise<unknown>>(Promise.resolve());
+
+  // The next queued save reads the ref before React renders again.
+  const adopt = useCallback((next: WorkspaceFileResponse | null, conflict: WorkspaceFileResponse | null) => {
+    responseRef.current = next;
+    remoteConflictRef.current = conflict;
+    setResponse(next);
+    setRemoteConflict(conflict);
+  }, []);
 
   const load = useCallback(
-    async (preserveDirty: boolean) => {
+    async () => {
       if (!config || !workspaceRoot.trim() || !path.trim()) {
         setStatus("idle");
-        setResponse(null);
-        setRemoteConflict(null);
+        adopt(null, null);
         setReason(null);
         return;
       }
@@ -71,22 +86,14 @@ export function useWorkspaceFile({
           signal: controller.signal,
         });
         if (controller.signal.aborted) return;
-        if (preserveDirty && isDirtyRef.current?.()) {
+        if (isDirtyRef.current?.()) {
           const prev = responseRef.current;
-          const fingerprintChanged =
-            prev?.fingerprint != null &&
-            next.fingerprint != null &&
-            prev.fingerprint !== next.fingerprint;
-          if (fingerprintChanged) {
-            setRemoteConflict(next);
-            setStatus("stale");
-          } else {
-            setStatus(remoteConflictRef.current ? "stale" : mapKind(prev?.kind ?? next.kind));
-          }
+          const changed = next.fingerprint != null && prev?.fingerprint !== next.fingerprint;
+          adopt(prev, changed ? next : null);
+          setStatus(changed ? "stale" : mapKind(prev?.kind ?? next.kind));
           return;
         }
-        setRemoteConflict(null);
-        setResponse(next);
+        adopt(next, null);
         setReason(null);
         setStatus(mapKind(next.kind));
       } catch (error) {
@@ -96,14 +103,22 @@ export function useWorkspaceFile({
         setReason(message);
       }
     },
-    [config, workspaceRoot, path],
+    [adopt, config, workspaceRoot, path],
   );
 
-  const refresh = useCallback(() => load(false), [load]);
+  const refresh = load;
+
+  const keepLocal = useCallback(async () => {
+    const remote = remoteConflictRef.current;
+    if (!remote) return load();
+    // The version the user saw, not whatever is there by now: a newer one is a new conflict.
+    adopt(remote, null);
+    setStatus(mapKind(remote.kind));
+  }, [adopt, load]);
 
   useEffect(() => {
     void reloadToken;
-    void load(true);
+    void load();
   }, [load, reloadToken]);
 
   useEffect(
@@ -113,12 +128,14 @@ export function useWorkspaceFile({
     [],
   );
 
-  const save = useCallback(
+  const saveNow = useCallback(
     async (
       content: string,
       options: { baseRevision?: string | null; typedSince?: () => boolean } = {},
     ): Promise<WorkspaceFileSaveOutcome> => {
       if (!config) return { kind: "unsupported", reason: "daemon offline" };
+      const shown = () => targetRef.current === target;
+      if (!shown()) return { kind: "unsupported", reason: "another file is open" };
       const current = responseRef.current;
       if (current?.kind !== "file" || !current.fingerprint) {
         return { kind: "unsupported", reason: "file not loaded" };
@@ -144,21 +161,20 @@ export function useWorkspaceFile({
         };
         try {
           const refreshed = await getWorkspaceFile(config, workspaceRoot, path);
+          if (!shown()) return { kind: "saved", response: next };
           if (options.typedSince?.() && refreshed.fingerprint !== next.fingerprint) {
             // Someone else wrote in between: the draft stands on what was saved, not on that.
-            setResponse(saved);
-            setRemoteConflict(refreshed);
+            adopt(saved, refreshed);
             setStatus("stale");
             return { kind: "saved", response: next };
           }
-          setRemoteConflict(null);
-          setResponse(refreshed);
+          adopt(refreshed, null);
           setReason(null);
           setStatus(mapKind(refreshed.kind));
         } catch (error) {
+          if (!shown()) return { kind: "saved", response: next };
           const message = (error as Error).message || "post-save refresh failed";
-          setRemoteConflict(null);
-          setResponse(saved);
+          adopt(saved, null);
           setStatus("error");
           setReason(message);
         }
@@ -166,10 +182,10 @@ export function useWorkspaceFile({
       } catch (error) {
         const statusCode = (error as { status?: number }).status ?? 0;
         if (statusCode === 409) {
-          setStatus("stale");
+          if (shown()) setStatus("stale");
           try {
             const remote = await getWorkspaceFile(config, workspaceRoot, path);
-            if (remote.fingerprint !== current.fingerprint) setRemoteConflict(remote);
+            if (shown() && remote.fingerprint !== current.fingerprint) adopt(current, remote);
           } catch {
           }
           return { kind: "stale" };
@@ -186,10 +202,20 @@ export function useWorkspaceFile({
         };
       }
     },
-    [config, workspaceRoot, path],
+    [adopt, config, target, workspaceRoot, path],
   );
 
-  return { status, response, reason, remoteConflict, refresh, save };
+  // One save at a time: a second one sent on the same fingerprint would be refused as a conflict.
+  const save = useCallback<UseWorkspaceFileResult["save"]>(
+    (content, options) => {
+      const run = savingRef.current.then(() => saveNow(content, options));
+      savingRef.current = run.catch(() => undefined);
+      return run;
+    },
+    [saveNow],
+  );
+
+  return { status, response, reason, remoteConflict, refresh, keepLocal, save };
 }
 
 function mapKind(kind: WorkspaceFileKind): WorkspaceFileStatus {

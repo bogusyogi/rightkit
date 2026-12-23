@@ -47,8 +47,8 @@ export function useMemoryFiles(config: DaemonConfig | null, workspaceRoot: strin
     setDraft(draftRef.current);
     dirtyRef.current = true;
     if (workspaceMismatch) return;
-    await file.refresh();
-  }, [file.refresh, file.response?.content, workspaceMismatch]);
+    await file.keepLocal();
+  }, [file.keepLocal, file.response?.content, workspaceMismatch]);
   const save = useCallback(async () => {
     if (workspaceMismatch) {
       return {

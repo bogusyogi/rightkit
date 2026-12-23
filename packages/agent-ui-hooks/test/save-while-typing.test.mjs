@@ -24,7 +24,9 @@ const { getEditorBuffer, __resetEditorBuffers } = await import("@rightkit/agent-
 
 const hash = (text) => createHash("sha256").update(text).digest("hex");
 let disk;
+let otherDisk;
 let holdPut;
+let holdGet;
 let putArrived;
 let afterPut;
 let failReads;
@@ -47,14 +49,19 @@ const server = createServer(async (request, response) => {
     return send(200, saved);
   }
   if (failReads) return send(500, { error: "no" });
+  const other = decodeURIComponent(request.url).includes("/other");
+  const root_ = other ? "/other" : "/repo";
+  const text = other ? otherDisk : disk;
+  await holdGet;
   return send(200, {
-    workspaceRoot: "/repo", path: "CLAUDE.md", kind: "file", sizeBytes: disk.length, modifiedAt: "now",
-    fingerprint: hash(disk), content: disk, permission: "0644", truncated: false, reason: null,
+    workspaceRoot: root_, path: "CLAUDE.md", kind: "file", sizeBytes: text.length, modifiedAt: "now",
+    fingerprint: hash(text), content: text, permission: "0644", truncated: false, reason: null,
   });
 });
 
 let config;
 let root;
+let render;
 let api;
 
 before(async () => {
@@ -69,7 +76,10 @@ after(() => {
 beforeEach(() => {
   __resetEditorBuffers();
   disk = "opened";
+  otherDisk = "other folder";
+  folder = "/repo";
   holdPut = Promise.resolve();
+  holdGet = Promise.resolve();
   putArrived = () => {};
   afterPut = () => {};
   failReads = false;
@@ -86,10 +96,12 @@ async function until(check) {
 
 async function open(useHook) {
   root = createRoot(dom.window.document.getElementById("root"));
-  await act(async () => root.render(createElement(function Probe() {
+  const Probe = () => {
     api = useHook();
     return null;
-  })));
+  };
+  render = () => act(async () => root.render(createElement(Probe)));
+  await render();
   await until(() => api.content === "opened");
 }
 
@@ -113,7 +125,8 @@ async function typeDuringSave(type, typed) {
 }
 
 const editor = () => useEditorBuffer({ config, bufferId: "tab", workspaceRoot: "/repo", path: "CLAUDE.md" });
-const memory = () => useMemoryFiles(config, "/repo");
+let folder;
+const memory = () => useMemoryFiles(config, folder);
 
 test("the editor keeps what is typed while a save runs, and saves it next", async () => {
   await open(editor);
@@ -133,6 +146,7 @@ test("the editor keeps what is typed when the read after the save fails", async 
   await act(async () => api.setContent("first"));
   afterPut = () => { failReads = true; };
   await typeDuringSave((text) => api.setContent(text), "first and more");
+  afterPut = () => {};
   assert.equal(api.content, "first and more");
   assert.equal(api.dirty, true);
   failReads = false;
@@ -174,4 +188,78 @@ test("the memory file keeps what is typed while a save runs, and saves it next",
   await act(async () => { assert.equal((await api.save()).kind, "saved"); });
   assert.equal(disk, "first and more");
   assert.equal(api.dirty, false);
+});
+
+test("a second save sent before the first answers is no conflict", async () => {
+  for (const [hook, type] of [[editor, (text) => api.setContent(text)], [memory, (text) => api.edit(text)]]) {
+    disk = "opened";
+    __resetEditorBuffers();
+    await open(hook);
+    await act(async () => type("one"));
+    let release;
+    holdPut = new Promise((resolve) => { release = resolve; });
+    let first;
+    let second;
+    await act(async () => { first = api.save(); });
+    await act(async () => type("one two"));
+    await act(async () => { second = api.save(); });
+    await act(async () => {
+      release();
+      assert.deepEqual([(await first).kind, (await second).kind], ["saved", "saved"]);
+    });
+    assert.equal(disk, "one two");
+    assert.equal(api.dirty, false);
+    assert.equal(api.remoteConflict, null);
+    if (hook === editor) await act(async () => root.unmount());
+  }
+});
+
+test("the answer to a save does not land in another folder's memory file", async () => {
+  await open(memory);
+  await act(async () => api.edit("first"));
+  let release;
+  holdPut = new Promise((resolve) => { release = resolve; });
+  let saving;
+  await act(async () => { saving = api.save(); });
+  folder = "/other";
+  await render();
+  await act(async () => {
+    release();
+    await saving;
+  });
+  await act(async () => api.reRead());
+  assert.equal(api.content, "other folder");
+  assert.equal(disk, "first");
+});
+
+test("typing while the memory file is read again is a conflict when the file changed", async () => {
+  await open(memory);
+  disk = "someone else";
+  let release;
+  holdGet = new Promise((resolve) => { release = resolve; });
+  let reading;
+  await act(async () => { reading = api.reRead(); });
+  await act(async () => api.edit("opened and more"));
+  await act(async () => {
+    release();
+    await reading;
+  });
+  assert.equal(api.content, "opened and more");
+  assert.equal(api.status, "stale");
+  assert.equal(api.remoteConflict.content, "someone else");
+});
+
+test("keeping the memory draft replaces only the version that was shown", async () => {
+  await open(memory);
+  await act(async () => api.edit("mine"));
+  disk = "someone else";
+  await act(async () => { assert.equal((await api.save()).kind, "stale"); });
+  disk = "a third version";
+  await act(async () => api.keepLocal());
+  await act(async () => { assert.equal((await api.save()).kind, "stale"); });
+  assert.equal(disk, "a third version");
+  assert.equal(api.remoteConflict.content, "a third version");
+  await act(async () => api.keepLocal());
+  await act(async () => { assert.equal((await api.save()).kind, "saved"); });
+  assert.equal(disk, "mine");
 });
