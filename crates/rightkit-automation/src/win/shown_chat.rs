@@ -1,0 +1,191 @@
+//! Type into a desktop chat app's shown conversation without taking the computer from its owner:
+//! wait until they are idle, open the link that shows the conversation, wait for the app's own
+//! record to confirm it is shown, run the caller's send step, and give the foreground back.
+
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use windows::core::BOOL;
+use windows::Win32::Foundation::{HWND, LPARAM, RECT};
+use windows::Win32::System::SystemInformation::GetTickCount;
+use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO};
+use windows::Win32::UI::WindowsAndMessaging::{
+    EnumWindows, GetClassNameW, GetForegroundWindow, GetWindow, GetWindowRect,
+    GetWindowThreadProcessId, IsWindowVisible, SetForegroundWindow, GW_OWNER,
+};
+
+/// The app and conversation to show.
+pub struct ShownChat<'a> {
+    /// Lowercase executable file name of the chat app.
+    pub exe: &'a str,
+    /// The app's name, as the reasons state it.
+    pub label: &'a str,
+    /// The link that makes the app show the conversation.
+    pub url: &'a str,
+    /// The app's JSON record of the conversation; its `lastFocusedAt` (Unix milliseconds) proves
+    /// the conversation is shown.
+    pub record_file: &'a str,
+    /// How long the owner must have been idle before and while typing.
+    pub quiet: Duration,
+}
+
+/// Why nothing was typed.
+pub enum NotShown {
+    /// The owner was using the computer.
+    Busy(String),
+    /// The app cannot be driven; the message says why.
+    Unavailable(String),
+}
+
+/// Shows the conversation and runs `send`, which is given the "the owner is still idle" check.
+pub fn send_into_shown_chat<T>(
+    chat: &ShownChat<'_>,
+    open: impl FnOnce(&str) -> bool,
+    send: impl FnOnce(&dyn Fn() -> bool) -> T,
+) -> Result<T, NotShown> {
+    let unavailable = |why: String| Err(NotShown::Unavailable(why));
+    if app_window(chat.exe).is_none() {
+        return unavailable(format!("{} is not running", chat.label));
+    }
+    let quiet = chat.quiet;
+    if wait_for(Duration::from_secs(4), || idle_for(quiet).then_some(())).is_none() {
+        return Err(NotShown::Busy("you were using this computer".to_string()));
+    }
+    // SAFETY: a plain query.
+    let before = unsafe { GetForegroundWindow() };
+    let opened = now_ms();
+    if !open(chat.url) {
+        return unavailable(format!(
+            "{} did not take the link that shows this chat",
+            chat.label
+        ));
+    }
+    let outcome = if wait_for(Duration::from_secs(5), || {
+        chat_shown(chat.record_file, opened - 1500.0).then_some(())
+    })
+    .is_none()
+    {
+        unavailable(format!(
+            "{} did not confirm that it is showing this chat",
+            chat.label
+        ))
+    } else {
+        Ok(send(&|| idle_for(quiet)))
+    };
+    if let Some(window) = app_window(chat.exe) {
+        // SAFETY: a plain query.
+        let now = unsafe { GetForegroundWindow() };
+        if now == window && !before.0.is_null() && before != window {
+            give_foreground_to(before);
+        }
+    }
+    outcome
+}
+
+fn now_ms() -> f64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0.0, |d| d.as_secs_f64() * 1000.0)
+}
+
+fn chat_shown(record_file: &str, since_ms: f64) -> bool {
+    if record_file.is_empty() {
+        return false;
+    }
+    std::fs::read(record_file)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+        .and_then(|record| record["lastFocusedAt"].as_f64())
+        .is_some_and(|focused| focused >= since_ms)
+}
+
+fn wait_for<T>(within: Duration, mut find: impl FnMut() -> Option<T>) -> Option<T> {
+    let deadline = Instant::now() + within;
+    loop {
+        if let Some(found) = find() {
+            return Some(found);
+        }
+        if Instant::now() >= deadline {
+            return None;
+        }
+        std::thread::sleep(Duration::from_millis(400));
+    }
+}
+
+/// Whether the person has left the keyboard and mouse alone for `quiet`.
+pub fn idle_for(quiet: Duration) -> bool {
+    let mut info = LASTINPUTINFO {
+        cbSize: std::mem::size_of::<LASTINPUTINFO>() as u32,
+        dwTime: 0,
+    };
+    // SAFETY: `info` is sized and outlives the call.
+    if !unsafe { GetLastInputInfo(&mut info) }.as_bool() {
+        return false;
+    }
+    // SAFETY: a plain query.
+    let idle = unsafe { GetTickCount() }.wrapping_sub(info.dwTime);
+    u128::from(idle) >= quiet.as_millis()
+}
+
+fn give_foreground_to(window: HWND) {
+    // SAFETY: plain window calls on a handle that may have gone, which only fail; the thread
+    // attachment made for the call is undone right after.
+    unsafe {
+        let front = GetWindowThreadProcessId(window, None);
+        let own = GetCurrentThreadId();
+        let joined = front != 0 && front != own && AttachThreadInput(own, front, true).as_bool();
+        let _brought_forward = SetForegroundWindow(window);
+        if joined {
+            let _input_attached = AttachThreadInput(own, front, false);
+        }
+    }
+}
+
+struct Candidate {
+    hwnd: HWND,
+    pid: u32,
+    area: i64,
+}
+
+unsafe extern "system" fn collect(hwnd: HWND, lparam: LPARAM) -> BOOL {
+    // SAFETY: `lparam` is the `Vec` that `app_window` passes and keeps alive for the call.
+    let out = unsafe { &mut *(lparam.0 as *mut Vec<Candidate>) };
+    // SAFETY: plain queries about the enumerated window.
+    let (visible, owner) = unsafe { (IsWindowVisible(hwnd).as_bool(), GetWindow(hwnd, GW_OWNER)) };
+    if !visible || owner.is_ok_and(|owner| !owner.0.is_null()) {
+        return BOOL(1);
+    }
+    let mut class = [0u16; 64];
+    // SAFETY: `class` holds the buffer the call is given.
+    let length = unsafe { GetClassNameW(hwnd, &mut class) }.max(0) as usize;
+    if !String::from_utf16_lossy(&class[..length.min(class.len())])
+        .eq_ignore_ascii_case("Chrome_WidgetWin_1")
+    {
+        return BOOL(1);
+    }
+    let mut rect = RECT::default();
+    // SAFETY: `rect` outlives the call.
+    if unsafe { GetWindowRect(hwnd, &mut rect) }.is_err() {
+        return BOOL(1);
+    }
+    let area = i64::from(rect.right - rect.left) * i64::from(rect.bottom - rect.top);
+    let mut pid = 0u32;
+    // SAFETY: `pid` outlives the call.
+    unsafe { GetWindowThreadProcessId(hwnd, Some(&mut pid)) };
+    if pid != 0 && area > 200 * 200 {
+        out.push(Candidate { hwnd, pid, area });
+    }
+    BOOL(1)
+}
+
+/// The largest visible, unowned Chromium window of the app.
+fn app_window(exe: &str) -> Option<HWND> {
+    let mut found: Vec<Candidate> = Vec::new();
+    // SAFETY: `collect` only uses the pointer during this call, and `found` outlives it. A failed
+    // enumeration leaves what was collected.
+    drop(unsafe { EnumWindows(Some(collect), LPARAM(&raw mut found as isize)) });
+    found.sort_by_key(|c| std::cmp::Reverse(c.area));
+    found
+        .into_iter()
+        .find(|c| super::app_id_of(c.pid as i32).is_some_and(|id| id.eq_ignore_ascii_case(exe)))
+        .map(|c| c.hwnd)
+}

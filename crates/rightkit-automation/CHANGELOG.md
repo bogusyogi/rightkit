@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.7.15
+- Windows `win::console_tab::focus`: bring forward the console window or terminal tab that runs a process. Moved from Pulse's `windows/src/terminal_focus.rs`. Not compiled.
+- Windows `win::shown_chat::send_into_shown_chat`: show one conversation of a desktop chat app while its owner is idle, run the send step and give the foreground back. Moved from Pulse's `windows/src/phone_typing.rs`. Not compiled.
+
 ## 0.7.14
 
 - Additive. `desktop::quick_fill::{Menu, MenuWords}` turn an `Offer` into picker entries in the app's words and read the choice back as a `Pick`. Moved from an app.
