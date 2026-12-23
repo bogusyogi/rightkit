@@ -16,7 +16,7 @@ afterEach(() => {
 function upstream(answer) {
   const calls = [];
   globalThis.fetch = async (url, init) => {
-    calls.push({ url: String(url), headers: init.headers });
+    calls.push({ url: String(url), headers: init.headers, redirect: init.redirect });
     return answer();
   };
   return calls;
@@ -74,6 +74,7 @@ test("a token gets the upstream manifest unchanged, not cached", async () => {
     {
       url: `${API}/releases/latest.json`,
       headers: { "X-App": "example", "X-Device": "device-1", Authorization: "Bearer token-1" },
+      redirect: "manual",
     },
   ]);
 });
@@ -99,7 +100,7 @@ test("only the platform is passed on from the query, once, and only when it look
 });
 
 test("the upstream's refusals are passed on and anything else means no update", async () => {
-  for (const [status, expected] of [[401, 401], [403, 403], [404, 204], [500, 204]]) {
+  for (const [status, expected] of [[401, 401], [403, 403], [302, 204], [404, 204], [500, 204]]) {
     upstream(() => new Response("{}", { status }));
     assert.equal((await feed().get(TOKEN)).status, expected, `upstream ${status}`);
   }
@@ -115,6 +116,7 @@ test("a client past the limit gets 429 and the upstream is not asked", async () 
   assert.equal((await limited.get(TOKEN)).status, 200);
   assert.equal((await limited.get(TOKEN)).status, 429);
   assert.equal(calls.length, 1);
+  assert.equal((await limited.get({ ...TOKEN, "CF-Connecting-IP": "198.51.100.7" })).status, 200);
 });
 
 test("a preflight answers 204 with the methods, and a foreign or null origin is not echoed", () => {

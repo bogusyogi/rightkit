@@ -80,7 +80,12 @@ export function createUpdateFeed(config: UpdateFeedConfig): UpdateFeed {
       let status: number;
       let manifest = "";
       try {
-        const upstream = await fetch(manifestUrl(request.url, binding.apiOrigin), { headers, cache: "no-store" });
+        // A redirect is not followed: it could carry the token to another host.
+        const upstream = await fetch(manifestUrl(request.url, binding.apiOrigin), {
+          headers,
+          cache: "no-store",
+          redirect: "manual",
+        });
         status = upstream.status;
         if (status === 200) manifest = await upstream.text();
       } catch {
