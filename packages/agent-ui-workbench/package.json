@@ -212,6 +212,18 @@
       "types": "./dist/components/workbench/planEditing.d.ts",
       "import": "./dist/components/workbench/planEditing.js"
     },
+    "./components/workbench/runPlacement": {
+      "types": "./dist/components/workbench/runPlacement.d.ts",
+      "import": "./dist/components/workbench/runPlacement.js"
+    },
+    "./components/workbench/useResultSummary": {
+      "types": "./dist/components/workbench/useResultSummary.d.ts",
+      "import": "./dist/components/workbench/useResultSummary.js"
+    },
+    "./components/workbench/useCompetingResults": {
+      "types": "./dist/components/workbench/useCompetingResults.d.ts",
+      "import": "./dist/components/workbench/useCompetingResults.js"
+    },
     "./components/workbench/sessionRules": {
       "types": "./dist/components/workbench/sessionRules.d.ts",
       "import": "./dist/components/workbench/sessionRules.js"

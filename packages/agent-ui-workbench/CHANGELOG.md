@@ -1,6 +1,9 @@
 # Changelog
 
 ## 0.1.2
+- Add `components/workbench/runPlacement`.
+- Add `components/workbench/useResultSummary`.
+- Add `components/workbench/useCompetingResults`.
 - Add `components/workbench/sessionRules`.
 - Add `components/workbench/useRunAnnouncement`.
 - Add `components/workbench/taskState`.
