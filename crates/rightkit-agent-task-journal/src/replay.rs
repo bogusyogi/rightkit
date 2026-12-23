@@ -1,0 +1,113 @@
+//! The journal as the device link's replay store (feature `link-replay`).
+
+use std::sync::Arc;
+
+use rightkit_device_link_core::{LinkError, ReplayEntry, ReplayOutcome, ReplayRecord, ReplayStore};
+use rightkit_job_queue::JobResult;
+use serde_json::Value;
+
+use crate::{Journal, LinkEntry, LinkOutcome, LinkRecord, UNAVAILABLE_CODE};
+
+pub fn error_code(error: &LinkError) -> Option<&'static str> {
+    matches!(error, LinkError::ReplayStore(_)).then_some(UNAVAILABLE_CODE)
+}
+
+fn entry_in(entry: &ReplayEntry) -> LinkEntry {
+    LinkEntry {
+        request_id: entry.request_id.clone(),
+        device_id: entry.device_id.clone(),
+        pairing_id: entry.pairing_id.clone(),
+        body_sha256: entry.body_sha256,
+        issued_at_ms: entry.issued_at_ms,
+        expires_at_ms: entry.expires_at_ms,
+    }
+}
+
+fn entry_out(entry: LinkEntry) -> ReplayEntry {
+    ReplayEntry {
+        request_id: entry.request_id,
+        device_id: entry.device_id,
+        pairing_id: entry.pairing_id,
+        body_sha256: entry.body_sha256,
+        issued_at_ms: entry.issued_at_ms,
+        expires_at_ms: entry.expires_at_ms,
+    }
+}
+
+fn outcome_out(outcome: LinkOutcome) -> ReplayOutcome {
+    match outcome {
+        LinkOutcome::Accepted { task_id } => ReplayOutcome::Accepted { task_id },
+        LinkOutcome::Refused { reason } => ReplayOutcome::Refused { reason },
+    }
+}
+
+fn record_out(record: LinkRecord) -> ReplayRecord {
+    ReplayRecord {
+        entry: entry_out(record.entry),
+        outcome: outcome_out(record.outcome),
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum LinkSubmit {
+    Accepted(Value),
+    Duplicate {
+        outcome: ReplayOutcome,
+        receipt: Option<Value>,
+    },
+    Mismatch,
+}
+
+impl From<crate::LinkSubmit> for LinkSubmit {
+    fn from(submit: crate::LinkSubmit) -> LinkSubmit {
+        match submit {
+            crate::LinkSubmit::Accepted(receipt) => LinkSubmit::Accepted(receipt),
+            crate::LinkSubmit::Duplicate { outcome, receipt } => LinkSubmit::Duplicate {
+                outcome: outcome_out(outcome),
+                receipt,
+            },
+            crate::LinkSubmit::Mismatch => LinkSubmit::Mismatch,
+        }
+    }
+}
+
+pub trait JournalLink {
+    fn submit_link(&self, body: &Value, entry: &ReplayEntry) -> JobResult<LinkSubmit>;
+
+    fn record_link_refusal(&self, entry: &ReplayEntry, reason: &str) -> JobResult<LinkSubmit>;
+}
+
+impl JournalLink for Journal {
+    fn submit_link(&self, body: &Value, entry: &ReplayEntry) -> JobResult<LinkSubmit> {
+        Journal::submit_linked(self, body, &entry_in(entry)).map(LinkSubmit::from)
+    }
+
+    fn record_link_refusal(&self, entry: &ReplayEntry, reason: &str) -> JobResult<LinkSubmit> {
+        Journal::record_linked_refusal(self, &entry_in(entry), reason).map(LinkSubmit::from)
+    }
+}
+
+#[derive(Clone)]
+pub struct JournalReplay {
+    journal: Option<Arc<Journal>>,
+}
+
+impl JournalReplay {
+    pub fn new(journal: Option<Arc<Journal>>) -> JournalReplay {
+        JournalReplay { journal }
+    }
+}
+
+impl ReplayStore for JournalReplay {
+    fn lookup(&self, request_id: &str) -> Result<Option<ReplayRecord>, LinkError> {
+        let Some(journal) = &self.journal else {
+            return Err(LinkError::ReplayStore(
+                "the task journal is not open".into(),
+            ));
+        };
+        journal
+            .link_row(request_id)
+            .map(|row| row.map(record_out))
+            .map_err(|e| LinkError::ReplayStore(e.code))
+    }
+}

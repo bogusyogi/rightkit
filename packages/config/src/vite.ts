@@ -1,3 +1,5 @@
+import { rmSync } from "node:fs";
+import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Plugin, PluginOption, UserConfig } from "vite";
 
@@ -94,6 +96,61 @@ export function katexWoff2Only(): Plugin {
         );
       }
       return transformed === code ? null : { code: transformed, map: null };
+    },
+  };
+}
+
+export interface ThemeBootAssetOptions {
+  /** The pre-paint script source, built by the app from its own theme package. */
+  source: string;
+  /** Where the script is served in dev and emitted in a build. Default "/theme-boot.js". */
+  urlPath?: string;
+}
+
+/**
+ * Serves a pre-paint theme script at `urlPath` in dev (from memory) and emits it as a build asset of
+ * the same name. The page loads it as an external script because the CSP forbids inline scripts, so
+ * the app's theme hint is never hand-copied.
+ */
+export function themeBootAsset(options: ThemeBootAssetOptions): Plugin {
+  const urlPath = options.urlPath ?? "/theme-boot.js";
+  const fileName = urlPath.replace(/^\/+/, "");
+  const source = options.source;
+  return {
+    name: "rightkit-theme-boot",
+    configureServer(server) {
+      server.middlewares.use(urlPath, (_request, response) => {
+        response.setHeader("Content-Type", "text/javascript");
+        response.end(source);
+      });
+    },
+    generateBundle() {
+      this.emitFile({ type: "asset", fileName, source });
+    },
+  };
+}
+
+export interface DropBuildFolderOptions {
+  /** A folder under the build output directory, deleted after the bundle is written, e.g. "qa". */
+  folder: string;
+}
+
+/**
+ * Deletes `folder` from the build output after the bundle is written. Vite copies all of `public` into
+ * the build, so a folder that only a QA journey reads is removed here and a release bundle carries no
+ * QA asset. Runs in builds only.
+ */
+export function dropBuildFolder(options: DropBuildFolderOptions): Plugin {
+  let target = "";
+  return {
+    name: "rightkit-drop-build-folder",
+    apply: "build",
+    enforce: "post",
+    configResolved(config) {
+      target = resolve(config.root, config.build.outDir, options.folder);
+    },
+    closeBundle() {
+      rmSync(target, { recursive: true, force: true });
     },
   };
 }

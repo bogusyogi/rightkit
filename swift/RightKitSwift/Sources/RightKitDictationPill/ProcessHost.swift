@@ -25,6 +25,12 @@ public struct RightKitPillWireKinds: Sendable {
         self.error = error
     }
 
+    /// The numbers of `rightkit-dictation-pill`'s wire: hide 0, idle 1, recording 2, level 3,
+    /// processing 4, done 5, status 6, error 7.
+    public static let standard = RightKitPillWireKinds(
+        hide: 0, idle: 1, recording: 2, level: 3, processing: 4, statusDone: 5, status: 6, error: 7
+    )
+
     /// nil for a number that is none of the host's.
     public func event(kind: Int32, level value: Double, label: String?) -> RightKitPillEvent? {
         if kind == hide { return .hide }

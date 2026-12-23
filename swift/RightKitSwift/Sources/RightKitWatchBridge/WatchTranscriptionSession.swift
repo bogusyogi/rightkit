@@ -47,7 +47,7 @@ public final class WatchTranscriptionSession<Prepared> {
     private let maximumTransientRetries: Int
     private let modelRequired: WatchTranscriptionFailure
     private let notSaved: WatchTranscriptionFailure
-    private let isNoSpeech: (Error) -> Bool
+    let isNoSpeech: (Error) -> Bool
     private let prepare: Prepare
     private let commit: Commit
     private let report: Report

@@ -30,7 +30,9 @@ mod traits;
 #[cfg(target_os = "macos")]
 pub mod cloudkit;
 
+mod slot;
 pub use scheduler::SchedulerPolicy;
+pub use slot::{TranscriptSyncSlot, NOT_CONFIGURED};
 pub use sync::{
     DeleteOutcome, DeletionBacklog, StatusReport, TranscriptSync, TranscriptSyncConfig,
 };

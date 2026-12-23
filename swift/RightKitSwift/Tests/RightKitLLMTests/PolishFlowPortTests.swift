@@ -14,8 +14,9 @@ private func labels() -> TranscriptPolishRun.Labels {
 #if !os(watchOS)
 @Test func onDeviceFailuresCarryTheHostsWording() {
     let profile = OnDevicePolishProfile(
-        tokenLimit: 1, newlines: NewlineSentinel(token: "<<N>>"), schema: { $0 },
-        instructions: { $0 }, message: { "\($0)" })
+        tokenLimit: 1, newlines: NewlineSentinel(token: "<<N>>"),
+        schemas: .init(polish: "a", other: "b"), prompts: .init(polish: "p", prompt: "q", summarize: "s"),
+        message: { "\($0)" })
     let mapped = profile.failure(for: OnDeviceModelError.emptyOutput) as? OnDevicePolishFailure
     #expect(mapped == OnDevicePolishFailure(kind: .emptyOutput, message: "emptyOutput"))
     let other = profile.failure(for: CancellationError())
@@ -34,11 +35,66 @@ private func labels() -> TranscriptPolishRun.Labels {
         legacyService: "legacy",
         credentials: .init(
             read: { ["one": "k1", "two": ""][$0] }, write: { _, _ in }, removeEverywhere: { _ in },
-            hasCompletedMigration: { true }, migrateLegacyItem: { _, _ in }, markMigrationComplete: {}))
+            hasCompletedMigration: { true }, migrateLegacyItem: { _, _ in true }, markMigrationComplete: {}))
     #expect(store.selectedProvider(fallback: Provider.local) == .local)
     store.saveSelectedProvider(Provider.two)
     #expect(store.selectedProvider(fallback: Provider.local) == .two)
     #expect(store.credentials(for: Provider.self) { "\($0.rawValue)=\($1)" } == ["one=k1"])
+}
+
+@MainActor
+@Test func anUnreadableKeyIsNotAMissingOne() {
+    struct Locked: Error {}
+    let store = BYOKPolishKeyStore(
+        providerIDs: ["one", "two", "three"],
+        selectedProviderKey: "selected", lastOutcomeKey: "outcome", defaultProvider: "local",
+        legacyService: "legacy",
+        credentials: .init(
+            read: { provider in
+                if provider == "one" { throw Locked() }
+                return provider == "two" ? "k2" : nil
+            },
+            write: { _, _ in }, removeEverywhere: { _ in },
+            hasCompletedMigration: { true }, migrateLegacyItem: { _, _ in true }, markMigrationComplete: {}))
+    #expect(store.keyState(for: "one") == .unreadable)
+    #expect(store.keyState(for: "two") == .saved)
+    #expect(store.keyState(for: "three") == .missing)
+    #expect(store.key(for: "one") == nil)
+    #expect(store.savedProviders() == ["two"])
+}
+
+@MainActor
+@Test func aFailedKeyMoveIsTriedAgainAndADeletedKeyStaysDeleted() {
+    let suite = "polish-migration-\(UUID().uuidString)"
+    let defaults = UserDefaults(suiteName: suite)!
+    defer { defaults.removePersistentDomain(forName: suite) }
+    var complete = false
+    var failing: Set<String> = ["one", "two"]
+    var tried: [String] = []
+    let store = BYOKPolishKeyStore(
+        providerIDs: ["one", "two", "three"], defaults: defaults,
+        selectedProviderKey: "selected", lastOutcomeKey: "outcome", defaultProvider: "local",
+        legacyService: "legacy",
+        credentials: .init(
+            read: { _ in nil }, write: { _, _ in }, removeEverywhere: { _ in },
+            hasCompletedMigration: { complete },
+            migrateLegacyItem: { _, provider in
+                tried.append(provider)
+                return !failing.contains(provider)
+            },
+            markMigrationComplete: { complete = true }))
+    store.migrateLegacyKeysIfNeeded()
+    #expect(tried == ["one", "two", "three"])
+    #expect(!complete)
+    store.deleteKey(for: "one")
+    failing = []
+    tried = []
+    store.migrateLegacyKeysIfNeeded()
+    #expect(tried == ["two"])
+    #expect(complete)
+    tried = []
+    store.migrateLegacyKeysIfNeeded()
+    #expect(tried.isEmpty)
 }
 
 @Test func consentIsAskedOnlyForAnUnapprovedCloudProvider() {
@@ -107,4 +163,48 @@ private func labels() -> TranscriptPolishRun.Labels {
     #expect(saved.prefix(3) == ["no permission Name", "cloud Name", "device"])
     #expect(saved.last?.hasPrefix("failed ") == true)
     #expect(traced == ["polish_cloud_consent_missing", "polish_ai_failed"])
+}
+
+@Test func rewriteModesPickTheirSchemaAndPrompt() {
+    let schemas = TranscriptRewriteSchemas(polish: "a", other: "b")
+    let prompts = TranscriptRewritePrompts(polish: "p", prompt: "q", summarize: "s")
+    let modes: [TranscriptRewriteMode] = [.init(.polish), .init(.prompt), .init(.summarize)]
+    #expect(modes.map(\.rawValue) == ["L1", "L2", "L3"])
+    #expect(modes.map { schemas[$0] } == ["a", "b", "b"])
+    #expect(modes.map { prompts[$0] } == ["p", "q", "s"])
+}
+
+@MainActor
+@Test func cleanupPipelineSkipsAIForRawTextAndChoosesTheRoute() async {
+    let core = CoreTextPolisher(
+        route: { _, mode in
+            mode.pointee = AITransformMode.prompt.rawValue
+            return strdup("routed")
+        },
+        polish: { _, aggressive in aggressive ? strdup("aggressive") : strdup("plain") },
+        free: { Foundation.free($0) })
+    let pipeline = TranscriptCleanupPipeline(core: core, labels: labels())
+    var prepared = 0
+    var asked: [String] = []
+    func run(_ mode: TranscriptPolishMode, onDeviceID: String?, hasCloud: Bool) async -> String {
+        let out = await pipeline.polish("text", mode: mode, prepare: {
+            prepared += 1
+            return .init(
+                advancedCleanup: false, aiEnabled: true, isEntitled: { true },
+                select: { source, rewrite in
+                    asked.append("\(source) \(rewrite.rawValue)")
+                    return .choose(onDeviceID: onDeviceID, onDevice: { "D" }, cloud: {
+                        hasCloud ? .init(providerID: "c", providerName: "C", hasConsent: { true }, send: { "sent" }) : nil
+                    })
+                },
+                saveOutcome: { _ in })
+        }, trace: { _, _ in })
+        return out.text + out.suffix
+    }
+    #expect(await run(.raw, onDeviceID: "d", hasCloud: true) == TranscriptPolisher.apply("text", mode: .raw))
+    #expect(prepared == 0)
+    #expect(await run(.clean, onDeviceID: "d", hasCloud: true) == "D +device")
+    #expect(await run(.clean, onDeviceID: nil, hasCloud: true) == "sent +cloud")
+    #expect(await run(.polish, onDeviceID: nil, hasCloud: false) == "plain +local")
+    #expect(asked == ["routed L2", "routed L2", "routed L2"])
 }

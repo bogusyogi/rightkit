@@ -159,6 +159,9 @@ export interface AppLicenseOptions {
  */
 export const formatLicenseKey = (raw: string): string => raw.toUpperCase().replace(/\s+/g, '');
 
+/** A device link code as it is typed; surrounding space is dropped when it is redeemed, not while typing. */
+export const formatLinkCodeInput = (raw: string): string => raw.toUpperCase();
+
 /** Display Pro flag from a view alone: fails closed while busy or unresolved. */
 export const viewShowsPro = (view: LicenseView | null): boolean => viewIsPro(view);
 
@@ -285,7 +288,7 @@ export function createAppLicense(options: AppLicenseOptions) {
     },
     /** Redeems a link code on this device; rejects (the input stays for a retry) when it is invalid, expired, used, or the pool is full. */
     async redeemWindowsLinkCode(code: string, deviceLabel?: string): Promise<void> {
-      try { await invoke<LicenseView>(commands.windowsLinkRedeem, { code, deviceLabel: deviceLabel ?? null }); }
+      try { await invoke<LicenseView>(commands.windowsLinkRedeem, { code: code.trim(), deviceLabel: deviceLabel ?? null }); }
       catch (cause) { throw linkError(cause, windowsLinkWording.invalidCode); }
       await refreshEntitlements();
       notifyLicenseUpdated();

@@ -10,10 +10,10 @@ final class LegacyCredentialMigrationTests: XCTestCase {
         defer { defaults.removePersistentDomain(forName: suite) }
         let reconciler = SyncedCredentialReconciler(store: store, defaults: defaults, enabledDefaultsKey: "sync")
 
-        reconciler.migrateLegacyValue(into: "api.one", existing: { nil }, legacy: { Data("old".utf8) })
+        reconciler.migrateLegacyValue(into: "api.one", existing: { .success(nil) }, legacy: { .success(Data("old".utf8)) })
         XCTAssertEqual(reconciler.read("api.one"), "old")
 
-        reconciler.migrateLegacyValue(into: "api.one", existing: { Data("old".utf8) }, legacy: { Data("older".utf8) })
+        reconciler.migrateLegacyValue(into: "api.one", existing: { .success(Data("old".utf8)) }, legacy: { .success(Data("older".utf8)) })
         XCTAssertEqual(reconciler.read("api.one"), "old")
     }
 }

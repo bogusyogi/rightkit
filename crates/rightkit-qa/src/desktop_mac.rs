@@ -314,3 +314,10 @@ pub fn read_bundle_id(app_path: &std::path::Path) -> String {
 pub fn is_process_running(pattern: &str) -> bool {
     run("pgrep", &["-f", pattern]).is_ok()
 }
+
+/// Plays `path` on the default output and waits for the player to end.
+pub fn play_audio(path: &std::path::Path) -> std::io::Result<std::process::ExitStatus> {
+    rightkit_child_process::command_std("/usr/bin/afplay")
+        .arg(path)
+        .status()
+}

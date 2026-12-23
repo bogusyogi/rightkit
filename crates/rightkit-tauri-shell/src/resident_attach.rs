@@ -550,6 +550,44 @@ impl<H: ResidentHost> ResidentAttach<H> {
     }
 }
 
+/// An engine topic as a webview event name: what Tauri refuses in a name becomes `:`.
+pub fn webview_event(topic: &str) -> String {
+    topic
+        .chars()
+        .map(|c| {
+            if c.is_alphanumeric() || matches!(c, '-' | '/' | ':' | '_') {
+                c
+            } else {
+                ':'
+            }
+        })
+        .collect()
+}
+
+/// Blocks, looking every `every`, until no window has been visible for `after`; returns how long
+/// they have been hidden.
+pub fn wait_until_hidden<R: Runtime>(
+    app: &AppHandle<R>,
+    every: Duration,
+    after: Duration,
+) -> Duration {
+    let mut hidden_since: Option<Instant> = None;
+    loop {
+        rightkit_wait::named("every window to stay hidden").settle(every);
+        let visible = tauri::Manager::webview_windows(app)
+            .values()
+            .any(|window| window.is_visible().unwrap_or(true));
+        if visible {
+            hidden_since = None;
+            continue;
+        }
+        let hidden = hidden_since.get_or_insert_with(Instant::now).elapsed();
+        if hidden >= after {
+            return hidden;
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

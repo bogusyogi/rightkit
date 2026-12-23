@@ -53,6 +53,54 @@
       "types": "./dist/labels.d.ts",
       "import": "./dist/labels.js"
     },
+    "./views/BrowserLogins": {
+      "types": "./dist/views/BrowserLogins.d.ts",
+      "import": "./dist/views/BrowserLogins.js"
+    },
+    "./views/Guests": {
+      "types": "./dist/views/Guests.d.ts",
+      "import": "./dist/views/Guests.js"
+    },
+    "./views/PhonePairing": {
+      "types": "./dist/views/PhonePairing.d.ts",
+      "import": "./dist/views/PhonePairing.js"
+    },
+    "./views/Inbox": {
+      "types": "./dist/views/Inbox.d.ts",
+      "import": "./dist/views/Inbox.js"
+    },
+    "./views/NeedsYou": {
+      "types": "./dist/views/NeedsYou.d.ts",
+      "import": "./dist/views/NeedsYou.js"
+    },
+    "./views/Standing": {
+      "types": "./dist/views/Standing.d.ts",
+      "import": "./dist/views/Standing.js"
+    },
+    "./views/TaskRecords": {
+      "types": "./dist/views/TaskRecords.d.ts",
+      "import": "./dist/views/TaskRecords.js"
+    },
+    "./views/Chat": {
+      "types": "./dist/views/Chat.d.ts",
+      "import": "./dist/views/Chat.js"
+    },
+    "./views/AlwaysOn": {
+      "types": "./dist/views/AlwaysOn.d.ts",
+      "import": "./dist/views/AlwaysOn.js"
+    },
+    "./views/AskConversation": {
+      "types": "./dist/views/AskConversation.d.ts",
+      "import": "./dist/views/AskConversation.js"
+    },
+    "./views/Send": {
+      "types": "./dist/views/Send.d.ts",
+      "import": "./dist/views/Send.js"
+    },
+    "./views/Devices": {
+      "types": "./dist/views/Devices.d.ts",
+      "import": "./dist/views/Devices.js"
+    },
     "./views/Activity": {
       "types": "./dist/views/Activity.d.ts",
       "import": "./dist/views/Activity.js"
@@ -98,6 +146,10 @@
       "types": "./dist/processHistory.d.ts",
       "import": "./dist/processHistory.js"
     },
+    "./overview": {
+      "types": "./dist/overview.d.ts",
+      "import": "./dist/overview.js"
+    },
     "./levels": {
       "types": "./dist/levels.d.ts",
       "import": "./dist/levels.js"
@@ -139,7 +191,8 @@
   "scripts": {
     "build": "tsc -p tsconfig.json && node scripts/copy-assets.mjs",
     "prepack": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\" && pnpm run build",
-    "typecheck": "tsc -p tsconfig.json --noEmit"
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "tsc -p tsconfig.test.json && node --test dist-test/*.test.js"
   },
   "publishConfig": {
     "registry": "https://registry.npmjs.org",

@@ -2,6 +2,12 @@
 
 ## 0.5.0
 
+- `hub_morph::{animate_hub_from_pill, animate_hub_to_pill}` (feature `tauri`, macOS): the main-thread check and the pill view's hub morph for a Tauri window. Moved from a host app. Additive. Written, not compiled.
+- `settings_effects::DictationSurfaces`: which setting each desktop surface reads, with the same save, restart and sync order as `SettingsEffects`. `model_host::{DownloadPolicy, ModelHost::install, logged_download}`: one model download and its result log. `capture_folder::{open_audio, has_audio}`. Moved from a host app. Additive. Requires `rightkit-dictation-models` 0.3.8. (bogusyogi/heardright#349)
+- `app_host::standard::StandardHost`: a `DictationHost` built from the application's delivery and streaming hosts, stores and values. Moved from a host app. Additive. (bogusyogi/heardright#349)
+- `app_host::pill_actions::PillActions` (feature `tauri`): what the pill's buttons do, shared by the Windows and macOS views. Moved from a host app.
+- `app_host::menubar::DictationMenubar` (feature `tray`, macOS): the menu helper's actions and Shortcuts intents. Moved from a host app. `tray` now enables `rightkit-tauri-shell/menubar-helper`.
+- New dependencies `rightkit-dictation-pill` and `rightkit-media-control`.
 - Breaking: `shell_events::ShellEventNames` gains `vad_status`, the event name `emit_shell_event` sends `ShellEvent::VadStatus` under. A host that matches `ShellEvent` itself adds the `VadStatus` arm.
 
 - `runtime::sidecar_running_lock_free`: whether the engine process is alive and handshaken, read without the runtime lock.

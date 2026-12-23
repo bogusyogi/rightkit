@@ -27,3 +27,26 @@ func MustWaitUntil(t testing.TB, timeout time.Duration, what string, condition f
 		t.Fatalf("timed out after %s waiting for %s", timeout, what)
 	}
 }
+
+func PollUntil[T any](deadline time.Time, step time.Duration, check func() (T, bool)) (T, bool) {
+	for {
+		if found, ok := check(); ok {
+			return found, true
+		}
+		now := time.Now()
+		if !now.Before(deadline) {
+			var zero T
+			return zero, false
+		}
+		left := deadline.Sub(now)
+		if step < left {
+			left = step
+		}
+		time.Sleep(left)
+	}
+}
+
+func PollUntilTrue(deadline time.Time, step time.Duration, check func() bool) bool {
+	_, ok := PollUntil(deadline, step, func() (struct{}, bool) { return struct{}{}, check() })
+	return ok
+}

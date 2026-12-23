@@ -2,6 +2,7 @@
 
 ## 0.1.0 (unpublished)
 
+- `paths::canonical_nearest_existing` is public, for a command line that compares the paths it was given.
 - `request::wait_until` and `request::follow_job`; `health::resident_service` and `health::health_summary`. Not compiled.
 - `report` (values that may be missing, from a JSON report), `health` (fresh state files), `out` (stdout that ends quietly on a closed pipe) and `stamp` (the build stamp), taken over from the app. Not compiled here.
 - New crate: `text`, with terminal-safe escaping and binary byte counts. Not compiled here.

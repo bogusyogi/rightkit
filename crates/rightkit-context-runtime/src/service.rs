@@ -1,13 +1,14 @@
 //! Console-free Windows entrypoint for the installed resident service. No shell wrapper or
 //! visible console host sits between its lifecycle owner and the resident service.
 
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, RwLock};
 use std::time::{Duration, Instant};
 
 use rightkit_repo_graph::{
-    BlueprintRequest, CancellationToken, NativeService, Operation, ServiceStatus,
+    BlueprintRequest, CancellationToken, NativeService, Operation, ServiceConfig, ServiceStatus,
 };
 
 const RESIDENT_SUPERVISOR_STOP_TIMEOUT: Duration = Duration::from_secs(5);
@@ -214,11 +215,26 @@ impl LifecycleControl {
 static LIFECYCLE_CONTROL: OnceLock<RwLock<LifecycleControl>> = OnceLock::new();
 static RESIDENT_ENGINE_ACTIVE: AtomicBool = AtomicBool::new(false);
 
+const RESIDENT_SNAPSHOT_MAX_BYTES: u64 = 512 * 1024 * 1024;
+
+const RESIDENT_SNAPSHOT_INTERVAL_MS: u64 = 5_000;
+
+const RESIDENT_HEALTHY_SNAPSHOT_INTERVAL_MS: u64 = 30_000;
+
+const RESIDENT_REFRESH_DEFERRED: &str = "blueprint_incremental_deferred_memory_budget";
+
 struct ResidentRepo {
     root: String,
     service: Arc<NativeService>,
     generation_id: String,
     generation_complete: bool,
+    rebuild_due: bool,
+}
+
+impl ResidentRepo {
+    fn watched(&self) -> bool {
+        !self.rebuild_due && self.service.status() == ServiceStatus::Running
+    }
 }
 
 struct ResidentBlueprintState {
@@ -226,26 +242,12 @@ struct ResidentBlueprintState {
     enrolled_repo_count: u64,
     registry_error: Option<String>,
     cancellation: CancellationToken,
-    /// Per-root build backoff: consecutive failure count and last attempt.
-    /// Each attempt is deadline-bounded, but a repository that keeps failing
-    /// (e.g. a stale multi-GB enrollment) would otherwise re-burn its whole
-    /// budget every reconcile pass and starve the other enrolled roots.
     build_failures: std::collections::HashMap<String, (u32, Instant)>,
-    /// Roots whose snapshot exceeds the size/entry limit: root -> (limit in
-    /// force when measured, reason). Recorded once, never rebuilt until the
-    /// limit changes (the failed attempt reads and digests the whole tree, so
-    /// retrying it on a timer only burns disk and CPU).
+    build_failure_reasons: std::collections::HashMap<String, String>,
     oversized: std::collections::HashMap<String, (u64, String)>,
-    /// Missing/unavailable enrollment bindings already reported to logs.
-    /// Reconciliation runs frequently; emit only transitions.
     skipped_roots: std::collections::BTreeMap<String, String>,
-    /// Initialization completion is a transition, not a per-pass heartbeat.
     initialization_completed: bool,
-    /// What the supervisor thread is currently doing. Stop timeouts name this
-    /// stage so a drain timeout is attributable without a live debugger.
     supervisor_stage: Arc<Mutex<String>>,
-    /// Panics the watcher thread has caught and restarted from (#555), and the last one's
-    /// message with the stage it died in. Reported by status so `watcher_unavailable` is explained.
     watcher_panics: u64,
     last_watcher_panic: Option<String>,
 }
@@ -263,15 +265,10 @@ fn supervisor_stage(stage: &Arc<Mutex<String>>) -> String {
         .unwrap_or_else(|_| "unknown".to_owned())
 }
 
-/// Bounded exponential cooldown between rebuild attempts for a root that
-/// keeps failing: 15 min, doubling per consecutive failure, capped at 24 h.
-/// A full rebuild of a large enrollment reads and digests the whole tree, so
-/// a failing root must go quiet quickly (#435: 10-minute retries kept the Dell
-/// at sustained disk/CPU load). Success removes the entry and resets it.
 fn retry_cooldown(attempts: u32) -> Duration {
     let policy = rightkit_sync::BackoffPolicy {
         base_secs: 900.0,
-        max_secs: 86_400.0,
+        max_secs: 3_600.0,
         pending_floor_secs: 0.0,
     };
     Duration::from_secs_f64(policy.delay_secs(attempts, None))
@@ -305,6 +302,8 @@ struct BlueprintRetryRecord {
 struct RetryFailureRecord {
     attempts: u32,
     last_failure_unix_ms: u64,
+    #[serde(default, rename = "reasonV1")]
+    reason: String,
 }
 
 #[derive(Debug, serde::Serialize, serde::Deserialize)]
@@ -316,6 +315,7 @@ struct OversizedRecord {
 
 type RetryMaps = (
     std::collections::HashMap<String, (u32, Instant)>,
+    std::collections::HashMap<String, String>,
     std::collections::HashMap<String, (u64, String)>,
 );
 
@@ -332,8 +332,10 @@ fn unix_ms_now() -> u64 {
         .unwrap_or(0)
 }
 
-/// Read the persisted retry memory. A missing or unreadable file starts empty; an unreadable
-/// file is logged once and replaced by the next save.
+fn short_failure_reason(error: &str) -> String {
+    error.chars().take(300).collect()
+}
+
 fn load_blueprint_retry() -> RetryMaps {
     let path = blueprint_retry_path();
     let text = match std::fs::read_to_string(&path) {
@@ -353,14 +355,19 @@ fn load_blueprint_retry() -> RetryMaps {
     };
     let now_ms = unix_ms_now();
     let now = Instant::now();
+    let mut reasons = std::collections::HashMap::new();
     let failures = record
         .build_failures
         .into_iter()
         .map(|(root, failure)| {
-            // A failure stamped in the future (clock change) counts as just now: the wait is
-            // never shortened by a clock step.
             let age = Duration::from_millis(now_ms.saturating_sub(failure.last_failure_unix_ms));
             let last = now.checked_sub(age).unwrap_or(now);
+            let reason = if failure.reason.trim().is_empty() {
+                "Previous failure reason unavailable after restart".to_owned()
+            } else {
+                short_failure_reason(&failure.reason)
+            };
+            reasons.insert(root.clone(), reason);
             (root, (failure.attempts, last))
         })
         .collect();
@@ -369,19 +376,15 @@ fn load_blueprint_retry() -> RetryMaps {
         .into_iter()
         .map(|(root, entry)| (root, (entry.limit, entry.reason)))
         .collect();
-    (failures, oversized)
+    (failures, reasons, oversized)
 }
 
-/// Persist the retry memory after a change. Writes go to a sibling file and are renamed into
-/// place, so a crash leaves either the old record or the new one.
-fn save_blueprint_retry(
-    failures: &std::collections::HashMap<String, (u32, Instant)>,
-    oversized: &std::collections::HashMap<String, (u64, String)>,
-) {
+fn save_blueprint_retry(state: &ResidentBlueprintState) {
     let now_ms = unix_ms_now();
     let now = Instant::now();
     let record = BlueprintRetryRecord {
-        build_failures: failures
+        build_failures: state
+            .build_failures
             .iter()
             .map(|(root, (attempts, last))| {
                 let age_ms = now.saturating_duration_since(*last).as_millis() as u64;
@@ -390,11 +393,17 @@ fn save_blueprint_retry(
                     RetryFailureRecord {
                         attempts: *attempts,
                         last_failure_unix_ms: now_ms.saturating_sub(age_ms),
+                        reason: state
+                            .build_failure_reasons
+                            .get(root)
+                            .cloned()
+                            .unwrap_or_default(),
                     },
                 )
             })
             .collect(),
-        oversized: oversized
+        oversized: state
+            .oversized
             .iter()
             .map(|(root, (limit, reason))| {
                 (
@@ -411,11 +420,11 @@ fn save_blueprint_retry(
     let Ok(bytes) = serde_json::to_vec_pretty(&record) else {
         return;
     };
-    if let Some(parent) = path.parent() {
-        let _ = std::fs::create_dir_all(parent);
-    }
-    let staged = path.with_extension("json.tmp");
-    let written = std::fs::write(&staged, &bytes).and_then(|_| std::fs::rename(&staged, &path));
+    let options = rightkit_fs::AtomicOptions {
+        create_parents: true,
+        ..Default::default()
+    };
+    let written = rightkit_fs::atomic_write_with(&path, options, |file| file.write_all(&bytes));
     if let Err(error) = written {
         crate::lifecycle_log::emit(serde_json::json!({
             "event": "resident_blueprint_retry_state",
@@ -434,11 +443,8 @@ struct ResidentBlueprint {
 
 static RESIDENT_BLUEPRINT: OnceLock<Mutex<Option<ResidentBlueprint>>> = OnceLock::new();
 
-/// Start the one resident native Blueprint watcher for the installed Hub.
-/// Enrollment is read from the canonical installation registry; no watcher
-/// is created for an absent or malformed registry. The returned status is
-/// consumed by health, while this same service owns polling, refresh and drain.
 pub fn start_resident_blueprint() -> Result<(), String> {
+    crate::paths::install_blueprint_state_root();
     let slot = RESIDENT_BLUEPRINT.get_or_init(|| Mutex::new(None));
     let mut current = slot
         .lock()
@@ -459,12 +465,14 @@ pub fn start_resident_blueprint() -> Result<(), String> {
         if running {
             return Ok(());
         }
-        // A failed supervisor leaves a terminal service object behind. Stop it
-        // while the singleton slot is still occupied; never detach a worker
-        // that may still own writable repository services.
         existing.stop_bounded(RESIDENT_SUPERVISOR_STOP_TIMEOUT)?;
     }
     current.take();
+    crate::sensor_hub::start(crate::sensor_hub::SensorHost {
+        build: crate::paths::HOST_BUILD,
+        complete_file: crate::blueprint_wire::complete_file,
+        routed_label: crate::paths::ROUTED_CHECK_LABEL,
+    });
     let registry =
         crate::authorization::load_installation_registry().map_err(|error| error.to_string())?;
     let (roots, skipped_roots) = enrolled_roots(&registry)?;
@@ -472,13 +480,14 @@ pub fn start_resident_blueprint() -> Result<(), String> {
     let cancellation = CancellationToken::new();
     let supervisor_stage = Arc::new(Mutex::new(String::from("startup")));
     let enrolled_repo_count = roots.len() as u64;
-    let (build_failures, oversized) = load_blueprint_retry();
+    let (build_failures, build_failure_reasons, oversized) = load_blueprint_retry();
     let state = Arc::new(Mutex::new(ResidentBlueprintState {
         enrolled_repo_count,
         repos: Vec::new(),
         registry_error: None,
         cancellation,
         build_failures,
+        build_failure_reasons,
         oversized,
         skipped_roots,
         initialization_completed: false,
@@ -494,22 +503,15 @@ pub fn start_resident_blueprint() -> Result<(), String> {
         .spawn(move || {
             crate::lifecycle_log::emit(serde_json::json!({"event":"resident_blueprint_initialization", "stage":"started", "enrolledRepoCount": enrolled_repo_count}));
             let wake = supervisor_lifecycle.new_wake();
-            // A panic in a pass (#555) is caught here, recorded in the resident status and the
-            // lifecycle log, and the pass loop restarts after a bounded, doubling backoff. The
-            // thread therefore never dies silently and leaves `watcher_unavailable` unexplained.
             let mut panics_in_a_row: u32 = 0;
             loop {
                 let started = Instant::now();
                 let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    // Idle backoff: an unchanged pass doubles the wait (250 ms up to 1 s);
-                    // any change in resident state resets it to 250 ms.
                     let mut idle_wait = RESIDENT_SUPERVISE_MIN;
                     let mut last_fingerprint = String::new();
                     let mut last_registry_stat: Option<(std::time::SystemTime, u64)> = None;
                     let mut last_reconcile_at: Option<Instant> = None;
                     let mut authority_was_open = false;
-                    // A registry change wakes the pass at once; without a live watch the bounded backoff
-                    // polling stays in force, and a dead or unstarted watch is retried on the next pass.
                     let registry_path = crate::authorization::default_registry_path();
                     let start_registry_watch = || {
                         let path = registry_path.as_ref()?;
@@ -524,13 +526,13 @@ pub fn start_resident_blueprint() -> Result<(), String> {
                         }
                         if supervisor_lifecycle.background_authority_open() {
                             set_supervisor_stage(&supervisor_stage, "supervise");
-                            if !supervise_resident_repositories(&supervised) {
+                            if !supervise_resident_repositories(
+                                &supervised,
+                                supervisor_lifecycle.background_blueprint_cancellation_token(),
+                            ) {
                                 break;
                             }
-                            // Skip the full registry reload when the registry file is
-                            // unchanged and the resident is settled; reload on a stat
-                            // change, after authority was closed, while any build is
-                            // pending or failed, or at least every 60 s.
+                            crate::sensor_hub::tick();
                             let stat = registry_file_stat();
                             let settled = resident_is_settled(&supervised);
                             let skip = settled
@@ -551,8 +553,6 @@ pub fn start_resident_blueprint() -> Result<(), String> {
                             authority_was_open = true;
                         } else {
                             authority_was_open = false;
-                            // Holder loss drains automatic repository work while the
-                            // engine/listener remains available for explicit calls.
                             set_supervisor_stage(&supervisor_stage, "holder_drain");
                             drain_resident_repositories(&supervised);
                         }
@@ -564,13 +564,11 @@ pub fn start_resident_blueprint() -> Result<(), String> {
                             idle_wait = RESIDENT_SUPERVISE_MIN;
                             last_fingerprint = fingerprint;
                         }
-                        // Settled with a working registry watch: block until a registry event, an
-                        // authority change or a drain, with the 30 s backstop. Pending or failed builds
-                        // (and a missing watch) keep the bounded retry cadence.
                         let registry_watched = registry_watch.as_ref().is_some_and(|watch| watch.is_live());
                         let wait_for = if registry_watched
                             && (!supervisor_lifecycle.background_authority_open()
-                                || resident_is_settled(&supervised))
+                                || resident_is_settled(&supervised)
+                                || resident_is_waiting(&supervised))
                         {
                             crate::wake::BACKSTOP
                         } else {
@@ -582,7 +580,6 @@ pub fn start_resident_blueprint() -> Result<(), String> {
                 let Err(payload) = outcome else {
                     break;
                 };
-                // A pass that ran for a minute before panicking is a new incident, not a streak.
                 if started.elapsed() >= RESIDENT_PANIC_STREAK_RESET {
                     panics_in_a_row = 0;
                 }
@@ -595,18 +592,13 @@ pub fn start_resident_blueprint() -> Result<(), String> {
                 }
             }
             crate::lifecycle_log::emit(serde_json::json!({"event":"resident_blueprint_initialization", "stage":"stopped"}));
+            crate::sensor_hub::shutdown();
             drain_resident_repositories(&supervised);
         })
         .map_err(|error| {
             drain_resident_repositories(&state);
             format!("resident Blueprint supervisor unavailable: {error}")
         })?;
-    // Ledger maintenance runs on its own thread under the same background
-    // authority gate. Sharing the watcher supervisor starved barrier
-    // observation for whole maintenance windows — freshness reads reported
-    // `stale` while a large root synced. Its WorkBudget rides the lifecycle
-    // cancellation token so drain aborts a mid-sync pass instead of waiting
-    // out the per-root bound.
     let ledger_supervised = Arc::clone(&state);
     let ledger_lifecycle = lifecycle.clone();
     let ledger_supervisor = std::thread::Builder::new()
@@ -614,20 +606,39 @@ pub fn start_resident_blueprint() -> Result<(), String> {
         .spawn(move || {
             let wake = ledger_lifecycle.new_wake();
             let mut next_at = Instant::now();
+            let mut owner_retry_at = Instant::now();
             while !ledger_lifecycle.shutdown_requested() {
-                if ledger_lifecycle.background_authority_open() && Instant::now() >= next_at {
-                    reconcile_resident_ledger(&ledger_supervised, &ledger_lifecycle);
-                    reconcile_resident_transcripts(&ledger_lifecycle);
-                    next_at = Instant::now() + LEDGER_MAINTENANCE_INTERVAL;
+                if ledger_lifecycle.background_authority_open() {
+                    if crate::ledger::service::owner_status().0 != "open"
+                        && Instant::now() >= owner_retry_at
+                    {
+                        owner_retry_at = Instant::now() + LEDGER_OWNER_RETRY_INTERVAL;
+                        match crate::ledger::service::install_owner_attempt() {
+                            Ok(()) => {
+                                next_at = Instant::now();
+                                crate::lifecycle_log::emit(serde_json::json!({
+                                    "event": "resident_ledger_owner",
+                                    "stage": "open",
+                                }));
+                            }
+                            Err(error) => crate::lifecycle_log::emit(serde_json::json!({
+                                "event": "resident_ledger_owner",
+                                "stage": "retrying",
+                                "error": error,
+                            })),
+                        }
+                    }
+                    if Instant::now() >= next_at {
+                        reconcile_resident_ledger(&ledger_supervised, &ledger_lifecycle);
+                        reconcile_resident_transcripts(&ledger_lifecycle);
+                        next_at = Instant::now() + LEDGER_MAINTENANCE_INTERVAL;
+                    }
                 }
-                // Next maintenance is minutes away: sleep until it is due. A drain or an
-                // authority change wakes this wait at once; the cap is the backstop.
                 let wait_for = if ledger_lifecycle.background_authority_open() {
                     next_at
                         .saturating_duration_since(Instant::now())
                         .clamp(Duration::from_millis(1), crate::wake::BACKSTOP)
                 } else {
-                    // Gate closed: nothing to do until `grant_background` or a drain wakes us.
                     crate::wake::BACKSTOP
                 };
                 sleep_until_or_shutdown(&wake, wait_for);
@@ -636,13 +647,13 @@ pub fn start_resident_blueprint() -> Result<(), String> {
     let ledger_supervisor = match ledger_supervisor {
         Ok(thread) => thread,
         Err(error) => {
-            // Roll back the already-spawned watcher rather than detach a
-            // writable worker the singleton does not own.
             if let Ok(state) = state.lock() {
                 state.cancellation.cancel();
             }
             lifecycle.request_drain(Some("ledger_supervisor_spawn_failed"));
-            let _ = supervisor.join();
+            if supervisor.join().is_err() {
+                stderr_line!("resident Ledger supervisor panicked");
+            }
             drain_resident_repositories(&state);
             return Err(format!("resident Ledger maintenance unavailable: {error}"));
         }
@@ -659,31 +670,19 @@ pub fn start_resident_blueprint() -> Result<(), String> {
 fn enrolled_roots(
     registry: &crate::authorization::InstallationRegistryV1,
 ) -> Result<(Vec<PathBuf>, std::collections::BTreeMap<String, String>), String> {
-    // A registry binding whose repository has since been deleted, moved, or is
-    // otherwise unreachable must NOT take the whole resident down: the resident
-    // serves every still-enrolled repository and records the unavailable ones as
-    // omissions. Canonicalize-or-skip keeps one stale binding (e.g. a cleaned-up
-    // qualification temp repo) from crash-looping the daemon, honouring the
-    // "record material omissions/degradation" invariant instead of failing closed
-    // on state the operator can no longer influence.
     let mut roots = Vec::new();
     let mut skipped = std::collections::BTreeMap::new();
     for binding in registry.bindings() {
         match PathBuf::from(&binding.root).canonicalize() {
-            // A repository inside another one's ignored paths (test fixtures, build evidence) is
-            // scratch: mapping it costs CPU on every change for nothing (#449).
-            Ok(root) if root.is_dir() && ignored_by_parent_repository(&root) => {
-                skipped.insert(
-                    root.to_string_lossy().into_owned(),
-                    "ignored_by_parent_repository".into(),
-                );
-            }
             Ok(root) if root.is_dir() => roots.push(root),
             Ok(root) => {
                 skipped.insert(
                     root.to_string_lossy().into_owned(),
                     "not_a_directory".into(),
                 );
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                skipped.insert(binding.root.clone(), "missing".into());
             }
             Err(error) => {
                 skipped.insert(binding.root.clone(), format!("unavailable: {error}"));
@@ -693,49 +692,6 @@ fn enrolled_roots(
     roots.sort_by(|left, right| left.to_string_lossy().cmp(&right.to_string_lossy()));
     roots.dedup();
     Ok((roots, skipped))
-}
-
-/// Whether `root` sits inside an enclosing git repository that ignores it. Asked once per root
-/// (`git check-ignore` in the nearest enclosing repository) and remembered for the process.
-#[allow(clippy::disallowed_methods)] // spawned with CREATE_NO_WINDOW below, as the rule asks
-fn ignored_by_parent_repository(root: &Path) -> bool {
-    static SEEN: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<PathBuf, bool>>> =
-        std::sync::OnceLock::new();
-    let seen = SEEN.get_or_init(Default::default);
-    if let Some(known) = seen.lock().ok().and_then(|map| map.get(root).copied()) {
-        return known;
-    }
-    let ignored = root
-        .ancestors()
-        .skip(1)
-        .find(|dir| dir.join(".git").exists())
-        .is_some_and(|parent| {
-            let mut git = std::process::Command::new("git");
-            #[cfg(windows)]
-            {
-                // No console window for a background check.
-                use std::os::windows::process::CommandExt;
-                git.creation_flags(0x0800_0000);
-            }
-            // git does not take Windows verbatim (`\\?\`) paths, which canonicalize returns.
-            let plain = |path: &Path| {
-                let text = path.to_string_lossy();
-                PathBuf::from(text.strip_prefix(r"\\?\").unwrap_or(&text))
-            };
-            git.arg("-C")
-                .arg(plain(parent))
-                .args(["check-ignore", "-q", "--"])
-                .arg(plain(root))
-                .stdin(std::process::Stdio::null())
-                .stdout(std::process::Stdio::null())
-                .stderr(std::process::Stdio::null())
-                .status()
-                .is_ok_and(|status| status.success())
-        });
-    if let Ok(mut map) = seen.lock() {
-        map.insert(root.to_path_buf(), ignored);
-    }
-    ignored
 }
 
 fn emit_skipped_root_events(skipped: &std::collections::BTreeMap<String, String>) {
@@ -807,6 +763,127 @@ fn skipped_root_transitions<'a>(
     (changed, recovered)
 }
 
+fn move_foreign_owned_graph_sidecars_aside(root: &Path) {
+    let db = rightkit_repo_graph::graph_dir::graph_db_path(root);
+    let Some(db_name) = db.file_name().map(std::ffi::OsString::from) else {
+        return;
+    };
+    let stamp = unix_ms_now() / 1000;
+    for suffix in ["-wal", "-shm"] {
+        let mut name = db_name.clone();
+        name.push(suffix);
+        let sidecar = db.with_file_name(&name);
+        if !matches!(
+            rightkit_fs::restrict_owner_only(&sidecar),
+            Err(rightkit_fs::FsError::NotOwned(_))
+        ) {
+            continue;
+        }
+        let mut aside_name = name;
+        aside_name.push(format!(".admin-owned-{stamp}"));
+        let aside = db.with_file_name(aside_name);
+        let outcome = rightkit_fs::publish_file_with(
+            &sidecar,
+            &aside,
+            rightkit_fs::AtomicWriteOptions {
+                durable: false,
+                ..rightkit_fs::AtomicWriteOptions::default()
+            },
+        );
+        crate::lifecycle_log::emit(serde_json::json!({
+            "event": "resident_blueprint_graph_sidecar_repair",
+            "stage": if outcome.is_ok() { "completed" } else { "failed" },
+            "root": root,
+            "path": sidecar,
+            "movedTo": aside,
+            "error": outcome.err().map(|error| error.to_string()),
+        }));
+    }
+}
+
+fn dispatch_resident_build(
+    service: &NativeService,
+    build: BlueprintRequest,
+    parent: &CancellationToken,
+) -> Result<rightkit_repo_graph::BlueprintResponse, String> {
+    use rightkit_repo_graph::memory::MEMBRANE_FOOTPRINT_CAP_BYTES;
+    use std::sync::mpsc::{self, RecvTimeoutError};
+
+    let pid =
+        std::num::NonZeroU32::new(std::process::id()).ok_or("resident process id unavailable")?;
+    let check = || -> Result<(), String> {
+        if parent.is_cancelled() {
+            return Err("resident Blueprint startup cancelled".into());
+        }
+        let bytes = rightkit_child_process::process_usage_of(pid)
+            .map_err(|error| format!("resident Blueprint footprint unavailable: {error}"))?
+            .usage
+            .footprint_bytes;
+        if bytes > MEMBRANE_FOOTPRINT_CAP_BYTES {
+            crate::lifecycle_log::emit(serde_json::json!({
+                "event": "resident_blueprint_build_pressure",
+                "footprintBytes": bytes,
+                "limitBytes": MEMBRANE_FOOTPRINT_CAP_BYTES,
+            }));
+            return Err(format!(
+                "resident Blueprint build stopped at {bytes} bytes (limit {MEMBRANE_FOOTPRINT_CAP_BYTES})"
+            ));
+        }
+        Ok(())
+    };
+
+    check()?;
+    std::thread::scope(|scope| {
+        let local = CancellationToken::new();
+        let token = local.clone();
+        let (finished, signal) = mpsc::channel::<()>();
+        let monitor = std::thread::Builder::new()
+            .name("membrane-build-guard".into())
+            .spawn_scoped(scope, move || {
+                while let Err(RecvTimeoutError::Timeout) =
+                    signal.recv_timeout(Duration::from_millis(100))
+                {
+                    if let Err(error) = check() {
+                        token.cancel();
+                        return Err(error);
+                    }
+                }
+                Ok(())
+            })
+            .map_err(|error| format!("could not monitor resident build: {error}"))?;
+        let result = service
+            .start_with_cancellation(local.clone())
+            .map_err(|error| format!("resident Blueprint startup service start: {error}"))
+            .map(|_| service.dispatch(build, local));
+        drop(finished);
+        monitor
+            .join()
+            .map_err(|_| "resident build guard failed")??;
+        check()?;
+        result
+    })
+}
+
+fn resident_build_request(root: &str) -> BlueprintRequest {
+    let mut build = BlueprintRequest::new(
+        format!("resident-build-{}", std::process::id()),
+        Operation::Build,
+        root,
+    );
+    build.deadline_ms = rightkit_repo_graph::model::MAX_BUILD_DEADLINE_MS;
+    build
+}
+
+fn preserved_deferral(error: &rightkit_repo_graph::BlueprintError) -> Option<&serde_json::Value> {
+    error.details.as_ref().filter(|details| {
+        error.code == RESIDENT_REFRESH_DEFERRED
+            && details
+                .get("preservedGeneration")
+                .and_then(serde_json::Value::as_bool)
+                == Some(true)
+    })
+}
+
 fn build_resident_repo(
     root: &Path,
     cancellation: &CancellationToken,
@@ -815,30 +892,34 @@ fn build_resident_repo(
     crate::lifecycle_log::emit(
         serde_json::json!({"event":"resident_blueprint_repository_build", "stage":"started", "root":root}),
     );
-    let service = Arc::new(NativeService::resident(
+    move_foreign_owned_graph_sidecars_aside(root);
+    let mut watcher = rightkit_repo_graph::watch::SnapshotConfig::new(root.to_path_buf())
+        .snapshot_interval_ms(RESIDENT_SNAPSHOT_INTERVAL_MS)
+        .healthy_snapshot_interval_ms(RESIDENT_HEALTHY_SNAPSHOT_INTERVAL_MS);
+    watcher.max_bytes = RESIDENT_SNAPSHOT_MAX_BYTES;
+    let service = Arc::new(NativeService::from_operation(
         rightkit_repo_graph::NativeBlueprintOperation,
-        root.to_path_buf(),
+        ServiceConfig::new(root.to_path_buf()).with_watcher(watcher),
     ));
-    service
-        .start()
-        .map_err(|error| format!("resident Blueprint startup service start: {error}"))?;
-    let mut build = BlueprintRequest::new(
-        format!("resident-build-{}", std::process::id()),
-        Operation::Build,
-        root.to_string_lossy(),
-    );
-    // Cold first-build of a large enrolled repo can exceed two minutes under
-    // in-resident contention (a second repo's watcher plus daemon overhead push
-    // a repo that builds in ~80s standalone past a 120s ceiling). Give the
-    // initial build room to finish and persist its generation; once cached,
-    // subsequent starts refresh incrementally and are fast. Without this the
-    // build is cancelled at the deadline, never caches, and retries cold
-    // forever — leaving the Hub permanently short of full watcher coverage.
-    build.deadline_ms = rightkit_repo_graph::model::MAX_BUILD_DEADLINE_MS;
-    let response = service.dispatch(build, cancellation.clone());
-    crate::lifecycle_log::emit(
-        serde_json::json!({"event":"resident_blueprint_repository_build", "stage":if response.ok { "completed" } else { "failed" }, "root":root, "elapsedMs":started.elapsed().as_millis()}),
-    );
+    let build = resident_build_request(&root.to_string_lossy());
+    let result = dispatch_resident_build(&service, build, cancellation);
+    crate::lifecycle_log::emit(serde_json::json!({
+        "event": "resident_blueprint_repository_build",
+        "stage": if result.as_ref().is_ok_and(|response| response.ok) { "completed" } else { "failed" },
+        "root": root,
+        "elapsedMs": started.elapsed().as_millis(),
+    }));
+    let response = match result {
+        Ok(response) => response,
+        Err(error) => {
+            if let Err(drain) = service.drain() {
+                stderr_line!("resident Blueprint drain failed: {drain:?}");
+            }
+            drop(service);
+            rightkit_repo_graph::memory::release_unused_memory();
+            return Err(error);
+        }
+    };
     let generation_id = response
         .result
         .as_ref()
@@ -851,6 +932,29 @@ fn build_resident_repo(
         .and_then(|result| result.get("complete"))
         .and_then(serde_json::Value::as_bool)
         == Some(true);
+    if !response.ok {
+        if let Some(error) = response.error.as_ref() {
+            let details = preserved_deferral(error);
+            let stored_id = details
+                .and_then(|value| value.get("generationId"))
+                .and_then(serde_json::Value::as_str);
+            if let (Some(details), Some(stored_id)) = (details, stored_id) {
+                crate::lifecycle_log::emit(
+                    serde_json::json!({"event":"resident_blueprint_refresh_deferred", "root":root, "reason":error.code}),
+                );
+                return Ok(ResidentRepo {
+                    root: root.to_string_lossy().into_owned(),
+                    service,
+                    generation_id: stored_id.to_owned(),
+                    generation_complete: details
+                        .get("complete")
+                        .and_then(serde_json::Value::as_bool)
+                        == Some(true),
+                    rebuild_due: false,
+                });
+            }
+        }
+    }
     if !response.ok || generation_id.is_none() {
         let detail = response
             .error
@@ -861,11 +965,17 @@ fn build_resident_repo(
                 )
             })
             .unwrap_or_else(|| "resident Blueprint startup initial build failed".into());
-        let _ = service.drain();
+        if let Err(error) = service.drain() {
+            stderr_line!("resident Blueprint drain failed: {error:?}");
+        }
+        drop(service);
+        rightkit_repo_graph::memory::release_unused_memory();
         return Err(detail);
     }
     let Some(generation_id) = generation_id else {
-        let _ = service.drain();
+        if let Err(error) = service.drain() {
+            stderr_line!("resident Blueprint drain failed: {error:?}");
+        }
         return Err("resident Blueprint startup initial build returned no generation".into());
     };
     Ok(ResidentRepo {
@@ -873,6 +983,7 @@ fn build_resident_repo(
         service,
         generation_id,
         generation_complete: complete,
+        rebuild_due: false,
     })
 }
 
@@ -987,88 +1098,225 @@ fn resident_state_fingerprint(state: &Arc<Mutex<ResidentBlueprintState>>) -> Str
     out
 }
 
-fn supervise_resident_repositories(state: &Arc<Mutex<ResidentBlueprintState>>) -> bool {
+/// Unsettled, but with nothing to do yet: every enrolled root is either built,
+/// over the snapshot limit, or failed and still inside its retry cooldown. An
+/// oversized root or a persistently failing build never settles, so without this
+/// the supervisor would poll at its short cadence for as long as it runs.
+fn resident_is_waiting(state: &Arc<Mutex<ResidentBlueprintState>>) -> bool {
+    state.lock().is_ok_and(|state| {
+        let skipped = |key: &str| {
+            state
+                .oversized
+                .get(key)
+                .is_some_and(|(limit, _)| *limit == RESIDENT_SNAPSHOT_MAX_BYTES)
+        };
+        let now = Instant::now();
+        let covered = state
+            .repos
+            .iter()
+            .map(|repo| repo.root.as_str())
+            .chain(state.build_failures.keys().map(String::as_str))
+            .chain(
+                state
+                    .oversized
+                    .keys()
+                    .map(String::as_str)
+                    .filter(|key| skipped(key)),
+            )
+            .collect::<std::collections::BTreeSet<_>>();
+        state.enrolled_repo_count > 0
+            && covered.len() as u64 >= state.enrolled_repo_count
+            && state
+                .build_failures
+                .keys()
+                .all(|key| skipped(key) || !retry_due(&state.build_failures, key, now))
+            && state
+                .repos
+                .iter()
+                .all(|repo| !repo.rebuild_due || state.build_failures.contains_key(&repo.root))
+    })
+}
+
+fn supervise_resident_repositories(
+    state: &Arc<Mutex<ResidentBlueprintState>>,
+    background_cancellation: CancellationToken,
+) -> bool {
     let services = {
-        let Ok(mut state) = state.lock() else {
+        let Ok(state) = state.lock() else {
             return false;
         };
         state
             .repos
-            .retain(|repo| repo.service.status() == ServiceStatus::Running);
-        state
-            .repos
             .iter()
-            .map(|repo| (repo.root.clone(), Arc::clone(&repo.service)))
+            .map(|repo| {
+                (
+                    repo.root.clone(),
+                    Arc::clone(&repo.service),
+                    repo.rebuild_due,
+                )
+            })
             .collect::<Vec<_>>()
     };
     let cancellation = state
         .lock()
         .map(|state| state.cancellation.clone())
         .unwrap_or_default();
-    // One degraded watcher retires only that repository — never the whole
-    // resident. A deleted or unwatched enrolled root (e.g. a cleaned-up
-    // qualification temp repo) otherwise took every healthy repo's watcher
-    // down with it and left the Hub reporting watcher_unavailable until the
-    // next engine start. Reconcile owns enrollment truth and drops or
-    // rebuilds the retired root on the next pass.
+    let restart_policy = rightkit_sync::BackoffPolicy {
+        base_secs: 5.0,
+        max_secs: 900.0,
+        pending_floor_secs: 0.0,
+    };
     let mut failed = Vec::new();
-    for (root, service) in &services {
-        if service.supervise_with_cancellation(cancellation.clone()) != ServiceStatus::Running {
+    let mut recovered = Vec::new();
+    for (root, service, rebuild_due) in &services {
+        let restarting = service.status() != ServiceStatus::Running;
+        let status = if restarting {
             let readiness = service.readiness();
-            let detail = format!(
+            let wait = Duration::from_secs_f64(
+                restart_policy.delay_secs(readiness.consecutive_failures, None),
+            );
+            let waiting = readiness.last_error.as_ref().is_some_and(|last| {
+                let waited_ms = unix_ms_now().saturating_sub(last.at_unix_ms);
+                Duration::from_millis(waited_ms) < wait
+            });
+            if waiting {
+                continue;
+            }
+            if let Ok(mut state) = state.lock() {
+                for repo in state.repos.iter_mut().filter(|repo| &repo.root == root) {
+                    repo.rebuild_due = true;
+                }
+            }
+            let started = service.start_with_cancellation(cancellation.clone());
+            if service.readiness().restarts == readiness.restarts {
+                continue;
+            }
+            if let Err(error) = started {
+                stderr_line!("resident Blueprint restart failed: {error:?}");
+            }
+            service.status()
+        } else {
+            service.supervise_with_cancellation(cancellation.clone())
+        };
+        if cancellation.is_cancelled() {
+            break;
+        }
+        if restarting
+            && status != ServiceStatus::Running
+            && service
+                .readiness()
+                .last_error
+                .is_some_and(|last| last.code == RESIDENT_REFRESH_DEFERRED)
+        {
+            if let Err(error) = service.drain() {
+                stderr_line!("resident Blueprint drain failed: {error:?}");
+            }
+            if let Ok(mut state) = state.lock() {
+                state.repos.retain(|repo| &repo.root != root);
+            }
+            crate::lifecycle_log::emit(
+                serde_json::json!({"event":"resident_blueprint_refresh_deferred", "root":root, "reason":RESIDENT_REFRESH_DEFERRED}),
+            );
+            recovered.push(root.clone());
+            continue;
+        }
+        let detail = if status == ServiceStatus::Running {
+            if !restarting {
+                let due = *rebuild_due
+                    && state.lock().is_ok_and(|state| {
+                        !state
+                            .build_failures
+                            .get(root)
+                            .is_some_and(|(attempts, last)| {
+                                let wait = restart_policy.delay_secs(*attempts, None);
+                                last.elapsed() < Duration::from_secs_f64(wait)
+                            })
+                    });
+                if !due {
+                    continue;
+                }
+            }
+            let mut build = resident_build_request(root);
+            build.input["rebuildAtMs"] = serde_json::json!(unix_ms_now());
+            let built = dispatch_resident_build(service, build, &background_cancellation);
+            rightkit_repo_graph::memory::release_unused_memory();
+            if background_cancellation.is_cancelled() {
+                break;
+            }
+            let error = match built {
+                Ok(response) if response.ok => {
+                    recovered.push(root.clone());
+                    continue;
+                }
+                Ok(response)
+                    if response
+                        .error
+                        .as_ref()
+                        .and_then(preserved_deferral)
+                        .is_some() =>
+                {
+                    crate::lifecycle_log::emit(
+                        serde_json::json!({"event":"resident_blueprint_refresh_deferred", "root":root, "reason":RESIDENT_REFRESH_DEFERRED}),
+                    );
+                    recovered.push(root.clone());
+                    continue;
+                }
+                Ok(response) => response.error.map_or_else(
+                    || "build failed without detail".to_owned(),
+                    |error| format!("{}: {}", error.code, error.message),
+                ),
+                Err(error) => error,
+            };
+            format!("resident Blueprint rebuild {root}: {error}")
+        } else {
+            let readiness = service.readiness();
+            format!(
                 "resident Blueprint watcher {root}: {:?}: {}",
                 readiness.status,
                 readiness
                     .detail
                     .as_deref()
                     .unwrap_or("watcher unavailable without detail")
-            );
-            crate::lifecycle_log::emit(
-                serde_json::json!({"event":"resident_blueprint_supervision", "stage":"failed", "root":root, "error":detail}),
-            );
-            failed.push((root.clone(), detail));
-        }
-    }
-    if !failed.is_empty() {
-        let retired = {
-            let Ok(mut state) = state.lock() else {
-                return false;
-            };
-            state.registry_error = failed.first().map(|(_, detail)| detail.clone());
-            // A retired-but-still-enrolled root is rebuilt by reconcile; feed
-            // the same backoff as a failed build so a flapping watcher cannot
-            // churn unbounded rebuild work.
-            for (root, _) in &failed {
-                let entry = state
-                    .build_failures
-                    .entry(root.clone())
-                    .or_insert((0, Instant::now()));
-                entry.0 = entry.0.saturating_add(1);
-                entry.1 = Instant::now();
-            }
-            save_blueprint_retry(&state.build_failures, &state.oversized);
-            let failed_roots = failed
-                .iter()
-                .map(|(root, _)| root.clone())
-                .collect::<std::collections::BTreeSet<_>>();
-            let mut retired = Vec::new();
-            state.repos.retain(|repo| {
-                if failed_roots.contains(&repo.root) {
-                    retired.push(Arc::clone(&repo.service));
-                    false
-                } else {
-                    true
-                }
-            });
-            retired
+            )
         };
-        for service in retired {
-            let _ = service.drain();
+        if detail.contains("snapshot limit exceeded") {
+            if let Err(error) = service.drain() {
+                stderr_line!("resident Blueprint drain failed: {error:?}");
+            }
+            skip_oversized_repository(state, root, &detail);
+            continue;
         }
-        return true;
+        crate::lifecycle_log::emit(
+            serde_json::json!({"event":"resident_blueprint_supervision", "stage":"failed", "root":root, "error":detail}),
+        );
+        failed.push((root.clone(), detail));
     }
     if let Ok(mut state) = state.lock() {
+        if let Some((_, detail)) = failed.first() {
+            state.registry_error = Some(detail.clone());
+        }
+        for (root, detail) in &failed {
+            state
+                .build_failure_reasons
+                .insert(root.clone(), short_failure_reason(detail));
+            let entry = state
+                .build_failures
+                .entry(root.clone())
+                .or_insert((0, Instant::now()));
+            entry.0 = entry.0.saturating_add(1);
+            entry.1 = Instant::now();
+        }
+        for root in &recovered {
+            state.build_failure_reasons.remove(root);
+            state.build_failures.remove(root);
+        }
+        if !failed.is_empty() || !recovered.is_empty() {
+            save_blueprint_retry(&state);
+        }
         for repo in &mut state.repos {
+            if recovered.contains(&repo.root) {
+                repo.rebuild_due = false;
+            }
             if let Some((generation_id, complete)) = repo.service.generation_metadata() {
                 repo.generation_id = generation_id;
                 repo.generation_complete = complete;
@@ -1076,6 +1324,29 @@ fn supervise_resident_repositories(state: &Arc<Mutex<ResidentBlueprintState>>) -
         }
     }
     true
+}
+
+fn skip_oversized_repository(state: &Arc<Mutex<ResidentBlueprintState>>, key: &str, error: &str) {
+    let reason = format!(
+        "over_snapshot_limit: {error} (limit {} bytes); skipped until the limit changes",
+        RESIDENT_SNAPSHOT_MAX_BYTES
+    );
+    if let Ok(mut state) = state.lock() {
+        state.repos.retain(|repo| repo.root != key);
+        state.build_failures.remove(key);
+        state.build_failure_reasons.remove(key);
+        state.oversized.insert(
+            key.to_owned(),
+            (RESIDENT_SNAPSHOT_MAX_BYTES, reason.clone()),
+        );
+        save_blueprint_retry(&state);
+    }
+    crate::lifecycle_log::emit(serde_json::json!({
+        "event": "resident_blueprint_enrollment_skipped",
+        "reason": "over_snapshot_limit",
+        "root": key,
+        "error": reason
+    }));
 }
 
 fn reconcile_resident_repositories(
@@ -1114,14 +1385,16 @@ fn reconcile_resident_repositories(
             keep
         });
         drop(removed);
-        // Retry memory tracks only roots that are still enrolled; a removed root's record is dropped.
         let tracked_before = state.build_failures.len() + state.oversized.len();
         state
             .build_failures
             .retain(|root, _| desired.contains(root));
+        state
+            .build_failure_reasons
+            .retain(|root, _| desired.contains(root));
         state.oversized.retain(|root, _| desired.contains(root));
         if state.build_failures.len() + state.oversized.len() != tracked_before {
-            save_blueprint_retry(&state.build_failures, &state.oversized);
+            save_blueprint_retry(&state);
         }
         (
             state
@@ -1134,8 +1407,6 @@ fn reconcile_resident_repositories(
             state.oversized.clone(),
         )
     };
-    // Roots that have never failed build first; a repository inside its
-    // backoff window is skipped rather than re-burning the sequential budget.
     let mut ordered_roots = roots;
     ordered_roots.sort_by_key(|root| failures.contains_key(&root.to_string_lossy().into_owned()));
     let mut build_errors = Vec::new();
@@ -1147,29 +1418,30 @@ fn reconcile_resident_repositories(
         if existing.contains(&key) {
             continue;
         }
-        // Over-limit roots stay skipped until the limit changes; a changed
-        // limit is the only retry trigger (size is only known by building).
-        if oversized.get(&key).is_some_and(|(limit, _)| {
-            *limit == rightkit_repo_graph::watch::DEFAULT_MAX_SNAPSHOT_BYTES
-        }) {
+        if oversized
+            .get(&key)
+            .is_some_and(|(limit, _)| *limit == RESIDENT_SNAPSHOT_MAX_BYTES)
+        {
             continue;
         }
         if !retry_due(&failures, &key, Instant::now()) {
             continue;
         }
         set_supervisor_stage(supervisor_stage, &format!("build:{key}"));
-        match build_resident_repo(&root, &cancellation) {
+        let built = build_resident_repo(&root, &cancellation);
+        rightkit_repo_graph::memory::release_unused_memory();
+        match built {
             Ok(repo) => {
-                // Publish each completed root immediately. A large enrolled
-                // repository must not hide smaller completed roots from
-                // health or watcher identity until the whole batch finishes.
                 if cancellation.is_cancelled() {
-                    let _ = repo.service.drain();
+                    if let Err(error) = repo.service.drain() {
+                        stderr_line!("resident Blueprint drain failed: {error:?}");
+                    }
                 } else if let Ok(mut state) = state.lock() {
+                    state.build_failure_reasons.remove(&key);
                     let cleared_failure = state.build_failures.remove(&key).is_some();
                     let cleared_oversized = state.oversized.remove(&key).is_some();
                     if cleared_failure || cleared_oversized {
-                        save_blueprint_retry(&state.build_failures, &state.oversized);
+                        save_blueprint_retry(&state);
                     }
                     if desired.contains(&repo.root)
                         && !state.repos.iter().any(|current| current.root == repo.root)
@@ -1183,39 +1455,20 @@ fn reconcile_resident_repositories(
                     break;
                 }
                 if error.contains("snapshot limit exceeded") {
-                    // Record once with a clear reason; health reports it as a
-                    // skipped repository instead of a rebuild failure.
-                    let reason = format!(
-                        "over_snapshot_limit: {error} (limit {} bytes); skipped until the limit changes",
-                        rightkit_repo_graph::watch::DEFAULT_MAX_SNAPSHOT_BYTES
-                    );
-                    if let Ok(mut state) = state.lock() {
-                        state.build_failures.remove(&key);
-                        state.oversized.insert(
-                            key.clone(),
-                            (
-                                rightkit_repo_graph::watch::DEFAULT_MAX_SNAPSHOT_BYTES,
-                                reason.clone(),
-                            ),
-                        );
-                        save_blueprint_retry(&state.build_failures, &state.oversized);
-                    }
-                    crate::lifecycle_log::emit(serde_json::json!({
-                        "event": "resident_blueprint_enrollment_skipped",
-                        "reason": "over_snapshot_limit",
-                        "root": key,
-                        "error": reason
-                    }));
+                    skip_oversized_repository(state, &key, &error);
                     continue;
                 }
                 if let Ok(mut state) = state.lock() {
+                    state
+                        .build_failure_reasons
+                        .insert(key.clone(), short_failure_reason(&error));
                     let entry = state
                         .build_failures
                         .entry(key.clone())
                         .or_insert((0, Instant::now()));
                     entry.0 = entry.0.saturating_add(1);
                     entry.1 = Instant::now();
-                    save_blueprint_retry(&state.build_failures, &state.oversized);
+                    save_blueprint_retry(&state);
                 }
                 build_errors.push(error);
             }
@@ -1228,7 +1481,7 @@ fn reconcile_resident_repositories(
             );
             state.registry_error = Some(error);
             state.initialization_completed = false;
-        } else if state.repos.len()
+        } else if state.repos.iter().filter(|repo| repo.watched()).count()
             + state
                 .oversized
                 .keys()
@@ -1244,8 +1497,6 @@ fn reconcile_resident_repositories(
                 state.initialization_completed = true;
             }
         }
-        // A skipped retry is not recovery. Keep its concrete failure visible
-        // through health until every desired repository has joined.
     }
 }
 
@@ -1256,21 +1507,132 @@ fn reconcile_resident_repositories(
 /// the explicit `ledger sync` operation.
 const LEDGER_MAINTENANCE_INTERVAL: Duration = Duration::from_secs(300);
 
-/// Authorized Ledger maintenance for every enrolled root: reconciles the
-/// persisted document projection through `LedgerService::maintain` — the
-/// same `sync_locked` index/update mechanism the explicit "sync" operation
-/// uses. Runs only when the supervisor holds background authority, bounded
-/// per root, and reports typed failure rather than stopping the loop.
+const LEDGER_OWNER_RETRY_INTERVAL: Duration = Duration::from_secs(30);
+
+#[derive(Default, Clone)]
+struct LedgerPassState {
+    last_attempt_ms: Option<i64>,
+    last_run_ms: Option<i64>,
+    last_error: Option<String>,
+    last_skip: Option<String>,
+    maintained: u32,
+    failed: u32,
+}
+
+#[derive(Default, Clone)]
+struct LedgerPasses {
+    documents: LedgerPassState,
+    history: LedgerPassState,
+}
+
+static LEDGER_PASSES: OnceLock<Mutex<LedgerPasses>> = OnceLock::new();
+
+fn ledger_passes() -> &'static Mutex<LedgerPasses> {
+    LEDGER_PASSES.get_or_init(|| Mutex::new(LedgerPasses::default()))
+}
+
+fn record_ledger_attempt(document: bool) {
+    let mut passes = ledger_passes()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let slot = if document {
+        &mut passes.documents
+    } else {
+        &mut passes.history
+    };
+    slot.last_attempt_ms = Some(crate::time::now_millis() as i64);
+    slot.last_skip = None;
+    slot.last_error = None;
+}
+
+fn record_ledger_maintained(document: bool) {
+    let mut passes = ledger_passes()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let slot = if document {
+        &mut passes.documents
+    } else {
+        &mut passes.history
+    };
+    slot.maintained = slot.maintained.saturating_add(1);
+    slot.last_run_ms = Some(crate::time::now_millis() as i64);
+}
+
+fn record_ledger_failed(document: bool, error: &str) {
+    let mut passes = ledger_passes()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let slot = if document {
+        &mut passes.documents
+    } else {
+        &mut passes.history
+    };
+    slot.failed = slot.failed.saturating_add(1);
+    slot.last_error = Some(error.to_owned());
+}
+
+fn record_ledger_skipped(document: bool, reason: &str) {
+    let mut passes = ledger_passes()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let slot = if document {
+        &mut passes.documents
+    } else {
+        &mut passes.history
+    };
+    slot.last_skip = Some(reason.to_owned());
+}
+
+fn ledger_pass_json(slot: &LedgerPassState) -> serde_json::Value {
+    serde_json::json!({
+        "lastAttemptMs": slot.last_attempt_ms,
+        "lastRunMs": slot.last_run_ms,
+        "lastError": slot.last_error,
+        "lastSkip": slot.last_skip,
+        "maintained": slot.maintained,
+        "failed": slot.failed,
+    })
+}
+
+fn ledger_status_json() -> serde_json::Value {
+    let (owner, last_error) = crate::ledger::service::owner_status();
+    let passes = {
+        let guard = ledger_passes()
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        (*guard).clone()
+    };
+    serde_json::json!({
+        "owner": owner,
+        "lastError": last_error,
+        "passes": {
+            "documents": ledger_pass_json(&passes.documents),
+            "history": ledger_pass_json(&passes.history),
+        },
+    })
+}
+
 fn reconcile_resident_ledger(
     state: &Arc<Mutex<ResidentBlueprintState>>,
     lifecycle: &LifecycleControl,
 ) {
     let Ok(registry) = crate::authorization::load_installation_registry() else {
+        record_ledger_skipped(true, "registry_unavailable");
         return;
     };
-    let Ok(owner) = crate::ledger::service::active_owner() else {
-        return;
+    let owner = match crate::ledger::service::active_owner() {
+        Ok(owner) => owner,
+        Err(error) => {
+            crate::lifecycle_log::emit(serde_json::json!({
+                "event": "resident_ledger_maintenance",
+                "stage": "skipped_no_owner",
+                "error": error,
+            }));
+            record_ledger_skipped(true, &error);
+            return;
+        }
     };
+    record_ledger_attempt(true);
     for binding in registry.bindings() {
         let cancelled = state
             .lock()
@@ -1284,6 +1646,7 @@ fn reconcile_resident_ledger(
         let caller = match crate::ledger::service::Caller::enrolled(root, &canonical_id) {
             Ok(caller) => caller,
             Err(error) => {
+                record_ledger_failed(true, &error);
                 crate::lifecycle_log::emit(
                     serde_json::json!({"event":"resident_ledger_maintenance", "stage":"skipped", "root":binding.root, "error":error}),
                 );
@@ -1291,46 +1654,60 @@ fn reconcile_resident_ledger(
             }
         };
         let started = Instant::now();
-        // Cold publication walks and indexes every enrolled Markdown source in
-        // one transaction; large roots need minutes, not seconds. Bounded at
-        // ten minutes — background maintenance, never retrieval. The lifecycle
-        // cancellation token lets engine drain abort a mid-sync pass.
         let budget = crate::ledger::limits::WorkBudget::new(
             Instant::now() + Duration::from_secs(600),
             lifecycle.background_cancellation_token(),
         );
         match owner.maintain(&caller, &budget) {
-            Ok(report) => crate::lifecycle_log::emit(
-                serde_json::json!({"event":"resident_ledger_maintenance", "stage":"completed", "root":binding.root, "elapsedMs":started.elapsed().as_millis(), "generation":report.index_generation, "registered":report.registered, "manifestOversized":report.manifests_oversized}),
-            ),
-            Err(error) => crate::lifecycle_log::emit(
-                serde_json::json!({"event":"resident_ledger_maintenance", "stage":"failed", "root":binding.root, "elapsedMs":started.elapsed().as_millis(), "error":error}),
-            ),
+            Ok(report) => {
+                record_ledger_maintained(true);
+                crate::lifecycle_log::emit(
+                    serde_json::json!({"event":"resident_ledger_maintenance", "stage":"completed", "root":binding.root, "elapsedMs":started.elapsed().as_millis(), "generation":report.index_generation, "registered":report.registered, "manifestOversized":report.manifests_oversized}),
+                )
+            }
+            Err(error) => {
+                record_ledger_failed(true, &error);
+                crate::lifecycle_log::emit(
+                    serde_json::json!({"event":"resident_ledger_maintenance", "stage":"failed", "root":binding.root, "elapsedMs":started.elapsed().as_millis(), "error":error}),
+                )
+            }
         }
     }
 }
 
-/// Transcript lane maintenance (upstream #431). Independent of repository enrollment: the user-enabled
-/// source manifest is its authorization, and with no manifest (the default) the pass stores
-/// nothing and purges anything the lane held. Same cadence and background-authority gate as the
-/// document pass; the lifecycle token aborts it on drain.
 fn reconcile_resident_transcripts(lifecycle: &LifecycleControl) {
-    let Ok(owner) = crate::ledger::service::active_owner() else {
-        return;
+    let owner = match crate::ledger::service::active_owner() {
+        Ok(owner) => owner,
+        Err(error) => {
+            crate::lifecycle_log::emit(serde_json::json!({
+                "event": "resident_ledger_transcripts",
+                "stage": "skipped_no_owner",
+                "error": error,
+            }));
+            record_ledger_skipped(false, &error);
+            return;
+        }
     };
+    record_ledger_attempt(false);
     let started = Instant::now();
     let budget = crate::ledger::limits::WorkBudget::new(
         Instant::now() + Duration::from_secs(600),
         lifecycle.background_cancellation_token(),
     );
     match owner.maintain_transcripts(&budget) {
-        Ok(report) if !report.enabled && report.purged_rows == 0 => {}
-        Ok(report) => crate::lifecycle_log::emit(
-            serde_json::json!({"event":"resident_ledger_transcripts", "stage":"completed", "elapsedMs":started.elapsed().as_millis(), "report":report}),
-        ),
-        Err(error) => crate::lifecycle_log::emit(
-            serde_json::json!({"event":"resident_ledger_transcripts", "stage":"failed", "elapsedMs":started.elapsed().as_millis(), "error":error}),
-        ),
+        Ok(report) if !report.enabled && report.purged_rows == 0 => record_ledger_maintained(false),
+        Ok(report) => {
+            record_ledger_maintained(false);
+            crate::lifecycle_log::emit(
+                serde_json::json!({"event":"resident_ledger_transcripts", "stage":"completed", "elapsedMs":started.elapsed().as_millis(), "report":report}),
+            )
+        }
+        Err(error) => {
+            record_ledger_failed(false, &error);
+            crate::lifecycle_log::emit(
+                serde_json::json!({"event":"resident_ledger_transcripts", "stage":"failed", "elapsedMs":started.elapsed().as_millis(), "error":error}),
+            )
+        }
     }
 }
 
@@ -1345,7 +1722,9 @@ fn mark_registry_error(state: &Arc<Mutex<ResidentBlueprintState>>, error: String
 fn drain_resident_repositories(state: &Arc<Mutex<ResidentBlueprintState>>) {
     if let Ok(mut state) = state.lock() {
         for repo in state.repos.drain(..) {
-            let _ = repo.service.drain();
+            if let Err(error) = repo.service.drain() {
+                stderr_line!("resident Blueprint drain failed: {error:?}");
+            }
         }
     }
 }
@@ -1369,11 +1748,9 @@ fn stop_resident_blueprint() -> Result<(), String> {
 
 impl Drop for ResidentBlueprint {
     fn drop(&mut self) {
-        // Normal teardown goes through stop_bounded while this value remains
-        // in RESIDENT_BLUEPRINT. Keep Drop defensive and bounded for failed
-        // startup/replacement paths; it must never block process teardown
-        // forever.
-        let _ = self.stop_bounded(RESIDENT_SUPERVISOR_STOP_TIMEOUT);
+        if let Err(error) = self.stop_bounded(RESIDENT_SUPERVISOR_STOP_TIMEOUT) {
+            stderr_line!("resident Blueprint stop failed: {error}");
+        }
     }
 }
 
@@ -1431,16 +1808,11 @@ fn wait_for_thread_exit(thread: &std::thread::JoinHandle<()>, timeout: Duration)
         if std::time::Instant::now() >= deadline {
             return false;
         }
-        std::thread::sleep(Duration::from_millis(5));
+        rightkit_wait::named("resident thread exit").settle(Duration::from_millis(5));
     }
     true
 }
 
-/// The resident Blueprint service enrolled for `repo_root`, if this engine
-/// holds one. Freshness reads use this to consult the resident watcher's
-/// own observation state (`barrier_all`) plus the sealed generation basis
-/// instead of spawning a per-request live worktree fingerprint. `None`
-/// means no resident coverage — caller must fall back or degrade honestly.
 pub(crate) fn resident_blueprint_service(repo_root: &Path) -> Option<Arc<NativeService>> {
     let slot = RESIDENT_BLUEPRINT.get()?;
     let current = slot.lock().ok()?;
@@ -1463,6 +1835,7 @@ pub(crate) fn resident_blueprint_service(repo_root: &Path) -> Option<Arc<NativeS
                 .map(|path| path.to_string_lossy().to_lowercase() == wanted)
                 .unwrap_or(false)
         })
+        .filter(|repo| repo.watched())
         .map(|repo| Arc::clone(&repo.service))
 }
 
@@ -1492,8 +1865,6 @@ pub fn resident_blueprint_status() -> serde_json::Value {
 }
 
 fn resident_status_json(state: &ResidentBlueprintState) -> serde_json::Value {
-    // Over-limit repositories are skipped by design and reported below; they
-    // do not make the rest of the watcher unavailable.
     let skipped = state.oversized.len();
     let required = (state.enrolled_repo_count as usize).saturating_sub(skipped);
     let watcher_running = required > 0
@@ -1502,29 +1873,30 @@ fn resident_status_json(state: &ResidentBlueprintState) -> serde_json::Value {
             .repos
             .iter()
             .all(|repo| repo.service.status() == ServiceStatus::Running);
-    let watcher_ready = watcher_running && state.repos.iter().all(|repo| repo.service.is_ready());
-    let coverage = if state.enrolled_repo_count > 0
-        && skipped == 0
-        && state.repos.len() == state.enrolled_repo_count as usize
-        && state.repos.iter().all(|repo| repo.generation_complete)
-    {
-        "complete"
-    } else {
-        "partial"
-    };
+    let watcher_ready = watcher_running && state.repos.iter().all(ResidentRepo::watched);
+    let running = state.repos.iter().filter(|repo| repo.watched()).count();
+    let coverage =
+        if watcher_ready && skipped == 0 && state.repos.iter().all(|repo| repo.generation_complete)
+        {
+            "complete"
+        } else {
+            "partial"
+        };
     let identities = state
         .repos
         .iter()
         .map(|repo| {
             let events = repo.service.events();
-            // Per-root health (#555): the aggregate `watcherReady` is a conjunction over every
-            // root, so one degraded root hid the healthy ones; each root now states its own.
             let readiness = repo.service.readiness();
             serde_json::json!({
                 "root": repo.root,
                 "state": readiness.status.as_str(),
-                "ready": readiness.ready,
+                "ready": repo.watched(),
+                "stale": !repo.watched(),
                 "detail": readiness.detail,
+                "restarts": readiness.restarts,
+                "consecutiveFailures": readiness.consecutive_failures,
+                "lastError": readiness.last_error,
                 "generationId": repo.generation_id,
                 "complete": repo.generation_complete,
                 "eventSequence": events.last().map(|event| event.sequence).unwrap_or(0),
@@ -1535,15 +1907,18 @@ fn resident_status_json(state: &ResidentBlueprintState) -> serde_json::Value {
     serde_json::json!({
         "watcherRunning": watcher_running,
         "watcherReady": watcher_ready,
-        "watcherState": if watcher_ready { "running" } else if state.enrolled_repo_count == 0 { "not_configured" } else { "watcher_unavailable" },
+        "watcherState": if watcher_ready { "running" } else if state.enrolled_repo_count == 0 { "not_configured" } else if !state.repos.is_empty() { "degraded" } else { "watcher_unavailable" },
         "watcherCoverage": coverage,
+        "stale": state.enrolled_repo_count > 0 && !watcher_ready,
         "watcherRestarts": state.watcher_panics,
         "watcherLastPanic": state.last_watcher_panic,
-        "watcherDetail": state.registry_error.clone().or_else(|| state.last_watcher_panic.clone().filter(|_| !watcher_ready)).or_else(|| (skipped > 0).then_some("repository_over_snapshot_limit".into())).or_else(|| (coverage == "partial").then_some("generation_partial_coverage".into())),
+        "watcherDetail": state.registry_error.clone().or_else(|| state.last_watcher_panic.clone().filter(|_| !watcher_ready)).or_else(|| (skipped > 0 || !state.build_failures.is_empty()).then(|| format!("{} of {} enrolled roots watched; {} over the snapshot limit, {} failing to build or watch", running, state.enrolled_repo_count, skipped, state.build_failures.len()))).or_else(|| (coverage == "partial").then_some("generation_partial_coverage".into())),
         "skippedRepositories": state.oversized.iter().map(|(root, (limit, reason))| serde_json::json!({"root": root, "limit": limit, "reason": reason})).collect::<Vec<_>>(),
         "enrolledRepoCount": state.enrolled_repo_count,
+        "missingRoots": state.skipped_roots.iter().filter(|(_, reason)| reason.as_str() == "missing").map(|(root, _)| root.clone()).collect::<Vec<_>>(),
         "watcherIdentity": identities,
-        "buildFailures": state.build_failures.iter().map(|(root, (count, last))| serde_json::json!({"root": root, "consecutiveFailures": count, "lastAttemptAgeSecs": last.elapsed().as_secs()})).collect::<Vec<_>>(),
+        "buildFailures": state.build_failures.iter().map(|(root, (count, last))| serde_json::json!({"root": root, "consecutiveFailures": count, "lastAttemptAgeSecs": last.elapsed().as_secs(), "nextRetryInSecs": retry_cooldown(*count).saturating_sub(last.elapsed()).as_secs(), "lastError": state.build_failure_reasons.get(root)})).collect::<Vec<_>>(),
+        "coverageReport": coverage_report_json(state),
     })
 }
 
@@ -1625,15 +2000,62 @@ impl Drop for EngineOwner {
     }
 }
 
+fn coverage_report_json(state: &ResidentBlueprintState) -> serde_json::Value {
+    let watched = state.repos.iter().filter(|repo| repo.watched()).count();
+    let bound = state.enrolled_repo_count as usize + state.skipped_roots.len();
+    let mut unwatched = state
+        .skipped_roots
+        .iter()
+        .map(|(root, reason)| serde_json::json!({"root": root, "reason": reason}))
+        .collect::<Vec<_>>();
+    for (root, (limit, reason)) in &state.oversized {
+        unwatched.push(serde_json::json!({"root": root, "reason": format!("over_snapshot_limit: {reason} (limit {limit} bytes)")}));
+    }
+    for (root, (count, _)) in &state.build_failures {
+        if !state
+            .repos
+            .iter()
+            .any(|repo| &repo.root == root && repo.watched())
+        {
+            let why = state
+                .build_failure_reasons
+                .get(root)
+                .map(|error| format!(": {error}"))
+                .unwrap_or_default();
+            unwatched.push(serde_json::json!({"root": root, "reason": format!("build_failed: {count} consecutive failures{why}")}));
+        }
+    }
+    let roots: Vec<serde_json::Value> = state
+        .repos
+        .iter()
+        .map(|repo| {
+            crate::blueprint_wire::root_entry(
+                &repo.root,
+                Some(&serde_json::Value::String(repo.generation_id.clone())),
+                Some(repo.generation_complete),
+                repo.service.readiness().status.as_str(),
+            )
+        })
+        .collect();
+    serde_json::json!({
+        "boundRoots": bound,
+        "watchedRoots": watched,
+        "summary": format!("{watched} of {bound} enrolled roots watched"),
+        "unwatched": unwatched,
+        "roots": roots,
+    })
+}
+
 fn build_info() -> serde_json::Value {
     serde_json::json!({
-        "product_version": env!("CARGO_PKG_VERSION"),
+        "product_version": crate::paths::HOST_BUILD,
         "membrane_source_commit": crate::release_identity::source_commit().unwrap_or("unknown"),
         "source_tree_sha256": crate::release_identity::source_tree_sha256().unwrap_or("unknown"),
         "release_generation": crate::release_identity::release_generation(),
 
         "release_identity_source": crate::release_identity::source_kind(),
         "store_replacement": rightkit_memory_store::store_replacement_status(&crate::cli::cortex_db_path()),
+        "store_schema": rightkit_memory_store::memdb::LATEST_SCHEMA_VERSION,
         "target": crate::release_identity::target_triple(),
     })
 }
@@ -1812,10 +2234,19 @@ pub(crate) fn runtime_from_installed_exe(exe: &Path) -> Result<Runtime, String> 
     let pinned = crate::qa_env::state_root().is_some_and(|value| !value.is_empty());
     if !in_helpers && !in_linux_install && shared.is_none() && !pinned {
         return Err(if cfg!(target_os = "linux") {
-            "executable is not in a host app install: not under Helpers, no engine binary beside it and not a shared runtime copy"
-                .into()
+            concat!(
+                "executable is not in a ",
+                env!("RIGHTKIT_CONTEXT_HOST_TITLE"),
+                " install: not under Helpers, no engine binary beside it and not a shared runtime copy"
+            )
+            .into()
         } else {
-            "executable is not under the host app Helpers and is not a shared runtime copy".into()
+            concat!(
+                "executable is not under ",
+                env!("RIGHTKIT_CONTEXT_HOST_TITLE"),
+                " Helpers and is not a shared runtime copy"
+            )
+            .into()
         });
     }
     let helpers = shared.as_deref().unwrap_or(helpers);
@@ -1895,13 +2326,13 @@ impl ResidentEngine {
 /// exit 0 ("already serving"). Background work is authorized here for the whole life of the
 /// resident; there are no holders to grant or drain it.
 pub fn start_resident_engine(lifecycle: LifecycleControl) -> Result<ResidentEngine, String> {
+    crate::paths::install_blueprint_state_root();
     let startup_started = Instant::now();
     emit_lifecycle("activation_requested", Some("resident_engine"));
     let claim = ResidentEngineClaim::acquire()?;
     install_lifecycle_control(lifecycle.clone())?;
     let exe = std::env::current_exe().map_err(|error| error.to_string())?;
     let runtime = runtime_from_installed_exe(&exe)?;
-    crate::paths::set_resident_workspace(runtime.workspace_root.clone());
     let emit_startup_stage = |stage: &str, stage_started: Instant| {
         crate::lifecycle_log::emit(serde_json::json!({
             "event": "membrane_startup_stage",
@@ -1919,12 +2350,15 @@ pub fn start_resident_engine(lifecycle: LifecycleControl) -> Result<ResidentEngi
     let stage_started = Instant::now();
     // Debug builds publish the resolved bindings through the environment for the debug-only
     // overrides that read them back; a release build reads no such variable, so it sets none.
-    let catalog_path = crate::catalog::default_catalog_path().map_err(|error| error.to_string())?;
-    let _ = catalog_path;
+    crate::paths::set_resident_workspace(runtime.workspace_root.clone());
+    crate::catalog::default_catalog_path().map_err(|error| error.to_string())?;
     emit_startup_stage("environment", stage_started);
     // State the retrieval mode once at startup: with no model, recall is lexical and
     // graph-only, and the resident log is where that is visible before any command is run.
-    stderr_line!("[startup] {}", crate::store::MODEL_READINESS.line());
+    stderr_line!(
+        "[startup] {}",
+        crate::resident_model::status().readiness.line()
+    );
     let stage_started = Instant::now();
     let (identity, startup_claim) = prepare_runtime_identity(&runtime)?;
     emit_startup_stage("identity", stage_started);
@@ -1976,14 +2410,6 @@ use rightkit_context_protocol::{
 };
 const ENDPOINT_RANK: u8 = 10;
 
-/// What the endpoint dispatches into. `push` and `status` use the resident's store; `pull`,
-/// `blueprint` and `hook` run the same code as the in-process path.
-pub struct EndpointContext {
-    /// Root of the endpoint's discovery tree (the Membrane state root).
-    pub state_root: PathBuf,
-    pub store: crate::MemoryStore,
-}
-
 /// A running endpoint. Dropping it releases the socket or pipe and removes
 /// the discovery record.
 pub struct Endpoint {
@@ -2007,9 +2433,7 @@ impl Endpoint {
     }
 }
 
-struct EndpointHandler {
-    store: crate::MemoryStore,
-}
+struct EndpointHandler;
 
 impl rightkit_daemon::Handler for EndpointHandler {
     fn call(
@@ -2052,37 +2476,33 @@ impl EndpointHandler {
         if !lifecycle_control().admission_open() {
             return ResidentAnswerV1::failure("draining", "resident is shutting down", true);
         }
+        let Some(store) = resident_store() else {
+            return ResidentAnswerV1::failure("starting", "the memory store is not open yet", true);
+        };
         let args = request.args;
         match request.op {
             ResidentOp::Pull => Self::fold_pull_answer(crate::cli::op_pull(&args)),
-            ResidentOp::Blueprint => Self::fold(crate::cli::op_blueprint(&args)),
-            ResidentOp::Push => self.push(&args),
-            ResidentOp::Status => ResidentAnswerV1::success(self.status()),
+            ResidentOp::Blueprint => Self::blueprint(&args),
+            ResidentOp::Push => Self::push(&store, &args),
+            ResidentOp::Status => ResidentAnswerV1::success(Self::status(&store)),
             ResidentOp::Hook => ResidentAnswerV1::success(crate::hook::run_hook_payload(args)),
-            ResidentOp::MemorySearch => {
-                Self::fold(crate::cli::op_memory_search(&self.store, &args))
-            }
-            ResidentOp::MemoryDelete => {
-                Self::fold(crate::cli::op_memory_delete(&self.store, &args))
-            }
+            ResidentOp::MemorySearch => Self::fold(crate::cli::op_memory_search(&store, &args)),
+            ResidentOp::MemoryDelete => Self::fold(crate::cli::op_memory_delete(&store, &args)),
             ResidentOp::AdaptOperator => Self::status_envelope(
-                crate::adapt_service::operator_response(&self.store, &args.to_string()),
+                crate::adapt_service::operator_response(&store, &args.to_string()),
             ),
             ResidentOp::AdaptObservation => Self::status_envelope(
-                crate::serve::observation_body_response(&self.store, &args.to_string()),
+                crate::serve::observation_body_response(&store, &args.to_string()),
             ),
             ResidentOp::TranscriptTip => {
                 Self::status_envelope(crate::adapt_observations::session_transcript::tip_response(
-                    &self.store,
+                    &store,
                     &args.to_string(),
                 ))
             }
         }
     }
 
-    /// A `(status, body)` route answer as a resident answer. The status is data here, not a
-    /// failure, so a refusal keeps its typed body (a transcript cursor mismatch carries the
-    /// current cursor) for the caller to map to an exit code.
     fn status_envelope(answer: (u16, String)) -> rightkit_context_protocol::ResidentAnswerV1 {
         let (status, text) = answer;
         let body = match serde_json::from_str::<serde_json::Value>(&text) {
@@ -2094,8 +2514,67 @@ impl EndpointHandler {
         )
     }
 
-    /// An operation's `Result` as a resident answer. A failure is not retryable: the caller
-    /// runs the query in process instead.
+    fn blueprint(args: &serde_json::Value) -> rightkit_context_protocol::ResidentAnswerV1 {
+        use rightkit_context_protocol::ResidentAnswerV1;
+        crate::blueprint_wire::note_change(args);
+        if let Some(checked) = crate::sensor_hub::resident_check(args) {
+            return Self::fold(checked);
+        }
+        let writes = args
+            .get("query")
+            .and_then(serde_json::Value::as_array)
+            .and_then(|query| query.first())
+            .and_then(serde_json::Value::as_str)
+            .is_some_and(|verb| verb == "build" || verb == "refresh");
+        let size_check = args.get("sizeCheck").and_then(serde_json::Value::as_bool) == Some(true);
+        if writes && size_check {
+            if let Some(cwd) = args.get("cwd").and_then(serde_json::Value::as_str) {
+                let mut config = rightkit_repo_graph::watch::SnapshotConfig::new(cwd);
+                config.max_bytes = RESIDENT_SNAPSHOT_MAX_BYTES;
+                match rightkit_repo_graph::watch::check_limits(
+                    &config,
+                    &rightkit_repo_graph::CancellationToken::new(),
+                ) {
+                    Ok(()) => {}
+                    Err(rightkit_repo_graph::watch::SnapshotError::Limit {
+                        kind,
+                        actual,
+                        limit,
+                    }) => {
+                        return ResidentAnswerV1::failure(
+                            "over_snapshot_limit",
+                            format!(
+                                "over_snapshot_limit: {kind} (actual {actual}, limit {limit}); not built"
+                            ),
+                            false,
+                        );
+                    }
+                    Err(error) => {
+                        return ResidentAnswerV1::failure(
+                            "operation_failed",
+                            error.to_string(),
+                            false,
+                        );
+                    }
+                }
+            }
+        }
+        let answer = crate::sensor_hub::observe_blueprint(args, crate::cli::op_blueprint(args));
+        let wants_identity =
+            args.get("servedBy").and_then(serde_json::Value::as_bool) == Some(true);
+        Self::fold(answer.map(|mut data| {
+            if wants_identity {
+                if let serde_json::Value::Object(fields) = &mut data {
+                    fields.insert(
+                        "servedBy".into(),
+                        crate::release_identity::engine_identity("resident"),
+                    );
+                }
+            }
+            data
+        }))
+    }
+
     fn fold(
         result: Result<serde_json::Value, String>,
     ) -> rightkit_context_protocol::ResidentAnswerV1 {
@@ -2106,8 +2585,6 @@ impl EndpointHandler {
         }
     }
 
-    /// A pull's `Result` as a resident answer. An authorization denial is answered under its own
-    /// code, so the caller reports it and never runs the pull again in process.
     fn fold_pull_answer(
         result: Result<serde_json::Value, String>,
     ) -> rightkit_context_protocol::ResidentAnswerV1 {
@@ -2123,15 +2600,16 @@ impl EndpointHandler {
         }
     }
 
-    /// `memory push`: the durable memory write, through the same handler the
-    /// in-process path uses.
-    fn push(&self, args: &serde_json::Value) -> rightkit_context_protocol::ResidentAnswerV1 {
+    fn push(
+        store: &crate::MemoryStore,
+        args: &serde_json::Value,
+    ) -> rightkit_context_protocol::ResidentAnswerV1 {
         use rightkit_context_protocol::ResidentAnswerV1;
         let Some(request) = args.as_object() else {
             return ResidentAnswerV1::failure("bad_request", "push args must be an object", false);
         };
         let (status, body) = crate::serve::explicit_memory_response(
-            &self.store,
+            store,
             rightkit_context_protocol::explicit::ExplicitOperation::Remember,
             request,
         );
@@ -2151,27 +2629,22 @@ impl EndpointHandler {
         }
     }
 
-    fn status(&self) -> serde_json::Value {
+    fn status(store: &crate::MemoryStore) -> serde_json::Value {
         serde_json::json!({
             "running": true,
             "pid": std::process::id(),
             "build": build_info(),
             "blueprint": resident_blueprint_status(),
-            "embedderDim": self.store.embedder_dim(),
-            "model": crate::store::MODEL_READINESS.status_json(),
+            "ledger": ledger_status_json(),
+            "embedderDim": store.embedder_dim(),
+            "model": crate::resident_model::status().to_json(),
             "background": lifecycle_control().background_authority_open(),
         })
     }
 }
 
-/// Bind the owner-only endpoint and publish `<state>/runtime/membrane/service.json`.
-/// `rightkit-daemon` creates the socket in a 0700 folder with mode 0600 and
-/// checks the peer uid on every accept on the Mac; on Windows it creates a
-/// named pipe whose DACL allows only the current user SID and rejects remote
-/// clients. The returned `Endpoint` serves on its own threads until dropped or
-/// shut down; the serve loop owns its lifetime.
-pub fn start_endpoint(context: EndpointContext) -> Result<Endpoint, String> {
-    let suite = rightkit_daemon::Suite::at(&context.state_root)
+pub fn start_endpoint(state_root: &Path) -> Result<Endpoint, String> {
+    let suite = rightkit_daemon::Suite::at(state_root)
         .map_err(|error| format!("resident endpoint root: {error}"))?;
     let allowlist = rightkit_daemon::Allowlist::new().allow(
         ENDPOINT_APP,
@@ -2182,13 +2655,10 @@ pub fn start_endpoint(context: EndpointContext) -> Result<Endpoint, String> {
         ENDPOINT_SERVICE,
         "membrane-resident",
         ENDPOINT_RANK,
-        env!("CARGO_PKG_VERSION"),
+        crate::paths::HOST_BUILD,
         allowlist,
     );
-    let handler = Arc::new(EndpointHandler {
-        store: context.store,
-    });
-    let hosted = rightkit_daemon::host(&suite, config, handler)
+    let hosted = rightkit_daemon::host(&suite, config, Arc::new(EndpointHandler))
         .map_err(|error| format!("start resident endpoint: {error}"))?;
     emit_lifecycle("ready", Some("endpoint"));
     Ok(Endpoint { hosted })

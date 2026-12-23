@@ -29,9 +29,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 
-/// Env override honoured by the daemon reader; mirrored here so producer and
-/// consumer can never resolve different files.
-pub const BACKGROUND_REVIEW_INPUT_ENV: &str = "RIGHTKIT_CONTEXT_BACKGROUND_REVIEW_INPUT";
+/// Env override honoured by the daemon reader, under the host's prefix
+/// (`<PREFIX>_BACKGROUND_REVIEW_INPUT`); mirrored here so producer and consumer
+/// can never resolve different files.
+pub const BACKGROUND_REVIEW_INPUT_SWITCH: &str = "BACKGROUND_REVIEW_INPUT";
 pub const DEFAULT_BACKGROUND_REVIEW_INPUT: &str = ".membrane/background-review-input.json";
 pub const SNAPSHOT_SCHEMA_VERSION: u32 = 1;
 
@@ -87,7 +88,7 @@ pub fn input_path(root: &Path) -> PathBuf {
     {
         return root.join(DEFAULT_BACKGROUND_REVIEW_INPUT);
     }
-    std::env::var_os(BACKGROUND_REVIEW_INPUT_ENV)
+    std::env::var_os(crate::paths::host_env_name(BACKGROUND_REVIEW_INPUT_SWITCH))
         .filter(|value| !value.is_empty())
         .map(PathBuf::from)
         .unwrap_or_else(|| root.join(DEFAULT_BACKGROUND_REVIEW_INPUT))

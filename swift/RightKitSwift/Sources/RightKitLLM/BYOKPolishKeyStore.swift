@@ -5,19 +5,21 @@ import Foundation
 @MainActor
 public struct BYOKPolishKeyStore {
     public struct CredentialHandles {
-        public let read: (String) -> String?
+        /// Nil only when no key is stored; throws when one may be there but cannot be read.
+        public let read: (String) throws -> String?
         public let write: (String, String) throws -> Void
         public let removeEverywhere: (String) -> Void
         public let hasCompletedMigration: () -> Bool
-        public let migrateLegacyItem: (_ service: String, _ provider: String) -> Void
+        /// False when the old key could not be read or moved, so it is tried again at the next launch.
+        public let migrateLegacyItem: (_ service: String, _ provider: String) -> Bool
         public let markMigrationComplete: () -> Void
 
         public init(
-            read: @escaping (String) -> String?,
+            read: @escaping (String) throws -> String?,
             write: @escaping (_ key: String, _ provider: String) throws -> Void,
             removeEverywhere: @escaping (String) -> Void,
             hasCompletedMigration: @escaping () -> Bool,
-            migrateLegacyItem: @escaping (_ service: String, _ provider: String) -> Void,
+            migrateLegacyItem: @escaping (_ service: String, _ provider: String) -> Bool,
             markMigrationComplete: @escaping () -> Void
         ) {
             self.read = read
@@ -28,6 +30,8 @@ public struct BYOKPolishKeyStore {
             self.markMigrationComplete = markMigrationComplete
         }
     }
+
+    public enum KeyState: Equatable, Sendable { case saved, missing, unreadable }
 
     public let providerIDs: [String]
     private let defaults: UserDefaults
@@ -67,7 +71,10 @@ public struct BYOKPolishKeyStore {
     }
     public func saveSelectedProvider(_ provider: String) { defaults.set(provider, forKey: selectedProviderKey) }
     public func hasKey(for provider: String) -> Bool { key(for: provider)?.isEmpty == false }
-    public func key(for provider: String) -> String? { credentials.read(provider) }
+    public func key(for provider: String) -> String? { (try? credentials.read(provider)).flatMap { $0 } }
+    public func keyState(for provider: String) -> KeyState {
+        do { return try credentials.read(provider)?.isEmpty == false ? .saved : .missing } catch { return .unreadable }
+    }
     public func save(_ key: String, for provider: String) throws {
         guard !key.isEmpty else { deleteKey(for: provider); return }
         try credentials.write(key, provider)
@@ -76,6 +83,7 @@ public struct BYOKPolishKeyStore {
     /// It also withdraws the provider's cloud permission, so a key added later asks again.
     public func deleteKey(for provider: String) {
         revokeCloudConsent(for: provider)
+        if !credentials.hasCompletedMigration() { defaults.set(true, forKey: migratedKey(provider)) }
         credentials.removeEverywhere(provider)
     }
 
@@ -101,9 +109,20 @@ public struct BYOKPolishKeyStore {
         return StaticLLMCredentials(values)
     }
 
+    /// Moves each provider's old key once. Until every one is settled the whole is not marked done.
     public func migrateLegacyKeysIfNeeded() {
         guard !credentials.hasCompletedMigration() else { return }
-        for provider in providerIDs { credentials.migrateLegacyItem(legacyService, provider) }
+        for provider in providerIDs where !defaults.bool(forKey: migratedKey(provider)) {
+            if credentials.migrateLegacyItem(legacyService, provider) {
+                defaults.set(true, forKey: migratedKey(provider))
+            }
+        }
+        guard providerIDs.allSatisfy({ defaults.bool(forKey: migratedKey($0)) }) else { return }
         credentials.markMigrationComplete()
+        for provider in providerIDs { defaults.removeObject(forKey: migratedKey(provider)) }
     }
+
+    /// One provider's move is settled: done, or its key was deleted by the user since, so the old
+    /// value must not come back.
+    private func migratedKey(_ provider: String) -> String { "\(legacyService).migrated.\(provider)" }
 }

@@ -1,6 +1,6 @@
 // Playback state of an auto-advancing carousel: auto-advance, hover and focus pauses, reduced motion.
 // Behaviour only: the slides, markup and the control's wording belong to the host.
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState, type FocusEvent } from "react";
 
 export type FeatureReelPlayback = {
   autoAdvanceEnabled: boolean;
@@ -70,6 +70,11 @@ export function featureReelControlState(autoAdvanceEnabled: boolean, labels: Fea
     : { label: labels.resume, paused: true };
 }
 
+/** True when focus moved outside the element; moving between its own controls keeps the pause. */
+export function focusLeftRegion(region: { contains(node: Node | null): boolean }, next: EventTarget | null): boolean {
+  return !region.contains(next as Node | null);
+}
+
 const REDUCED_MOTION_QUERY = "(prefers-reduced-motion: reduce)";
 
 /**
@@ -99,6 +104,17 @@ export function useFeatureReelPlayback(labels: FeatureReelControlLabels) {
     [],
   );
   const toggle = useCallback(() => setPlayback(toggleFeatureReelAutoAdvance), []);
+  const regionProps = useMemo(
+    () => ({
+      onMouseEnter: () => setPaused("hover", true),
+      onMouseLeave: () => setPaused("hover", false),
+      onFocus: () => setPaused("focus", true),
+      onBlur: (event: FocusEvent<HTMLElement>) => {
+        if (focusLeftRegion(event.currentTarget, event.relatedTarget)) setPaused("focus", false);
+      },
+    }),
+    [setPaused],
+  );
 
   return {
     autoAdvanceEnabled,
@@ -108,6 +124,8 @@ export function useFeatureReelPlayback(labels: FeatureReelControlLabels) {
     control: featureReelControlState(autoAdvanceEnabled, labels),
     setPaused,
     toggle,
+    /** Spread on the carousel's element: pauses while hovered or while focus is inside it. */
+    regionProps,
   };
 }
 

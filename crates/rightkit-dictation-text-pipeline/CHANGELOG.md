@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.2.9
+- `host::{configure, HostSetup}`: the app-data root, settings, product terms, wire identity and brand homophone wiring in one call. Moved from a host app. Additive.
 
 - Requires `rightkit-llm` 0.9.0.
 

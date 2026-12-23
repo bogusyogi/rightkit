@@ -107,13 +107,26 @@
       "scenarios": 4,
       "surface": [
         ".",
+        "./account-logins",
         "./appearance",
         "./core",
         "./headless",
+        "./launcher-lists",
+        "./nearby-share",
+        "./order-rows",
+        "./owner-pin",
+        "./path-lists",
+        "./permissions",
+        "./pin-rows",
         "./remote-approvals",
+        "./rows",
+        "./secure-box",
+        "./service-rows",
+        "./service-updates",
         "./settings.css",
         "./shell-adapter",
-        "./standard"
+        "./standard",
+        "./window-shortcuts"
       ],
       "closure": {
         "install": {
@@ -149,6 +162,13 @@
           "react": "19.3.1",
           "react-dom": "19.3.1"
         },
+        "./account-logins": {
+          "@rightkit/platform-ui": "0.4.0",
+          "@rightkit/react-shell": "0.9.4",
+          "@rightkit/theme": "0.3.6",
+          "react": "19.3.1",
+          "react-dom": "19.3.1"
+        },
         "./appearance": {
           "@rightkit/platform-ui": "0.4.0",
           "@rightkit/react-shell": "0.9.4",
@@ -162,7 +182,85 @@
         "./headless": {
           "react": "19.3.1"
         },
+        "./launcher-lists": {
+          "@rightkit/platform-ui": "0.4.0",
+          "@rightkit/react-shell": "0.9.4",
+          "@rightkit/theme": "0.3.6",
+          "react": "19.3.1",
+          "react-dom": "19.3.1"
+        },
+        "./nearby-share": {
+          "@rightkit/platform-ui": "0.4.0",
+          "@rightkit/react-shell": "0.9.4",
+          "@rightkit/theme": "0.3.6",
+          "react": "19.3.1",
+          "react-dom": "19.3.1"
+        },
+        "./order-rows": {
+          "@rightkit/platform-ui": "0.4.0",
+          "@rightkit/react-shell": "0.9.4",
+          "@rightkit/theme": "0.3.6",
+          "react": "19.3.1",
+          "react-dom": "19.3.1"
+        },
+        "./owner-pin": {
+          "@rightkit/platform-ui": "0.4.0",
+          "@rightkit/react-shell": "0.9.4",
+          "@rightkit/theme": "0.3.6",
+          "react": "19.3.1",
+          "react-dom": "19.3.1"
+        },
+        "./path-lists": {
+          "@rightkit/platform-ui": "0.4.0",
+          "@rightkit/react-shell": "0.9.4",
+          "@rightkit/theme": "0.3.6",
+          "react": "19.3.1",
+          "react-dom": "19.3.1"
+        },
+        "./permissions": {
+          "@rightkit/platform-ui": "0.4.0",
+          "@rightkit/react-shell": "0.9.4",
+          "@rightkit/theme": "0.3.6",
+          "react": "19.3.1",
+          "react-dom": "19.3.1"
+        },
+        "./pin-rows": {
+          "@rightkit/platform-ui": "0.4.0",
+          "@rightkit/react-shell": "0.9.4",
+          "@rightkit/theme": "0.3.6",
+          "react": "19.3.1",
+          "react-dom": "19.3.1"
+        },
         "./remote-approvals": {
+          "react": "19.3.1",
+          "react-dom": "19.3.1"
+        },
+        "./rows": {
+          "@rightkit/platform-ui": "0.4.0",
+          "@rightkit/react-shell": "0.9.4",
+          "@rightkit/theme": "0.3.6",
+          "react": "19.3.1",
+          "react-dom": "19.3.1"
+        },
+        "./secure-box": {
+          "@rightkit/platform-ui": "0.4.0",
+          "@rightkit/react-shell": "0.9.4",
+          "@rightkit/theme": "0.3.6",
+          "react": "19.3.1",
+          "react-dom": "19.3.1"
+        },
+        "./service-rows": {
+          "@rightkit/platform-ui": "0.4.0",
+          "@rightkit/react-shell": "0.9.4",
+          "@rightkit/theme": "0.3.6",
+          "react": "19.3.1",
+          "react-dom": "19.3.1"
+        },
+        "./service-updates": {
+          "@rightkit/license": "0.3.7",
+          "@rightkit/platform-ui": "0.4.0",
+          "@rightkit/react-shell": "0.9.4",
+          "@rightkit/theme": "0.3.6",
           "react": "19.3.1",
           "react-dom": "19.3.1"
         },
@@ -172,6 +270,13 @@
         },
         "./standard": {
           "@rightkit/license": "0.3.7",
+          "@rightkit/platform-ui": "0.4.0",
+          "@rightkit/react-shell": "0.9.4",
+          "@rightkit/theme": "0.3.6",
+          "react": "19.3.1",
+          "react-dom": "19.3.1"
+        },
+        "./window-shortcuts": {
           "@rightkit/platform-ui": "0.4.0",
           "@rightkit/react-shell": "0.9.4",
           "@rightkit/theme": "0.3.6",
@@ -312,7 +417,10 @@
       "surface": [
         ".",
         "./chrome",
+        "./installed-harness",
         "./journeys",
+        "./process-tree",
+        "./scenario",
         "./ts-hooks",
         "./ts-register",
         "./ui-checks"
@@ -357,6 +465,7 @@
         "./linux-setup.mjs",
         "./macos-file-evidence.mjs",
         "./macos-notarization.mjs",
+        "./macos-sidecar-identity.mjs",
         "./macos-signing-identity.mjs",
         "./macos-signing-session.mjs",
         "./managed-cargo.mjs",
@@ -368,6 +477,7 @@
         "./publication-gate.mjs",
         "./qa-build-features.mjs",
         "./release-dependencies.mjs",
+        "./required-files.mjs",
         "./sign-windows.mjs",
         "./signing-agent-client.mjs",
         "./stage-binary.mjs",
@@ -1513,6 +1623,7 @@
       "scenarios": 1,
       "surface": [
         ".",
+        "./delivery",
         "./host",
         "./package.json",
         "./queue",
@@ -1539,7 +1650,7 @@
       },
       "files": {
         "ci/consumers/npm/library-ui/README.md": "3ba58ef3d084af9c401a1cf333eaa8cb84bf6fe7bbb672b2dfa4f94c7eaa24f9",
-        "ci/consumers/npm/library-ui/consumer.mjs": "9c3421ad31bf85c65178686b246af182a2b8ae2ed7bbc2f14c20a9bf7d3d0d1f",
+        "ci/consumers/npm/library-ui/consumer.mjs": "1da8d594ef515244433b2ec24ffd70f534e2816544e048a4fe56bedf2021d65f",
         "ci/consumers/npm/library-ui/package.json": "ff3b6abe29db69b4028d4ef4bb527be886a1e910cee490c41606d03c16fdcd7a",
         "ci/consumers/npm/library-ui/provenance.mjs": "914e28c39f87c94fb8cc8fbcaf4d975791ec968efa065ac221621f5d2427516d",
         "scripts/ci/npm-recipe-consumer.mjs": "a0e235cbb1540000a57f1af3b603e5f81c6c14322ad481bf189c497d8358e98f"
@@ -1783,18 +1894,31 @@
         "./labels",
         "./levels",
         "./metrics",
+        "./overview",
         "./package.json",
         "./processHistory",
         "./styles.css",
         "./tauri",
         "./views/Activity",
+        "./views/AlwaysOn",
         "./views/Apps",
+        "./views/AskConversation",
+        "./views/BrowserLogins",
+        "./views/Chat",
         "./views/ChromeSnapshots",
         "./views/Cleanup",
+        "./views/Devices",
         "./views/DriveHealth",
         "./views/Duplicates",
+        "./views/Guests",
+        "./views/Inbox",
         "./views/Monitor",
+        "./views/NeedsYou",
+        "./views/PhonePairing",
+        "./views/Send",
+        "./views/Standing",
         "./views/Storage",
+        "./views/TaskRecords",
         "./views/monitor.css",
         "./visible",
         "./visiblePoll"
@@ -1818,7 +1942,7 @@
       },
       "files": {
         "ci/consumers/npm/system-ui/README.md": "a20081a2b3c56f2875de517424504758f008f9bd4c1b73d4c3afbb558fd84a3b",
-        "ci/consumers/npm/system-ui/consumer.mjs": "f7024e623d3b599db4f581a65788559d7a23f0096f4eb52ce3effe04c1ea3762",
+        "ci/consumers/npm/system-ui/consumer.mjs": "99d47d10c3377d1eab1dd224a74cefac4e4bb6b4ac27b35c15f05949304509e8",
         "ci/consumers/npm/system-ui/package.json": "f8fdf578c0e494b7d474d790a472f02660d2302c69e0485bcd507213b00b3c22",
         "ci/consumers/npm/system-ui/provenance.mjs": "914e28c39f87c94fb8cc8fbcaf4d975791ec968efa065ac221621f5d2427516d",
         "scripts/ci/npm-recipe-consumer.mjs": "a0e235cbb1540000a57f1af3b603e5f81c6c14322ad481bf189c497d8358e98f"
@@ -2113,6 +2237,27 @@
         "ci/consumers/npm/vault-extension-core/consumer.mjs": "fa51bb2dadf6c3016bfdd2a30429c132ff87248cc099c3c2ab728dbdeb0d6c05",
         "ci/consumers/npm/vault-extension-core/package.json": "10cce67e249b45f02e1519d2f71c797233a47bf8795b87cbffe716e775dbc879",
         "ci/consumers/npm/vault-extension-core/provenance.mjs": "914e28c39f87c94fb8cc8fbcaf4d975791ec968efa065ac221621f5d2427516d",
+        "scripts/ci/npm-recipe-consumer.mjs": "a0e235cbb1540000a57f1af3b603e5f81c6c14322ad481bf189c497d8358e98f"
+      }
+    },
+    "@rightkit/agent-rpc-client": {
+      "pkId": "PK92",
+      "id": "ci/consumers/npm/agent-rpc-client/consumer.mjs",
+      "recipeId": "agent-rpc-client-stdio-session-consumer",
+      "scenarios": 7,
+      "surface": [
+        ".",
+        "./python"
+      ],
+      "closure": {
+        "install": {},
+        "declaredOnly": []
+      },
+      "files": {
+        "ci/consumers/npm/agent-rpc-client/README.md": "346b6dfd0fbecade55e649289aa68099e20af33156837506c4daaf2933115dfb",
+        "ci/consumers/npm/agent-rpc-client/consumer.mjs": "291e4140ff16f7d8f285db3e705750ece2a1e1e974039066c0c5201723a47706",
+        "ci/consumers/npm/agent-rpc-client/package.json": "d2e218864d1a410e78102537aba9d1c3f5b3cd320cbc392b78899ddcbd06adb4",
+        "ci/consumers/npm/agent-rpc-client/provenance.mjs": "914e28c39f87c94fb8cc8fbcaf4d975791ec968efa065ac221621f5d2427516d",
         "scripts/ci/npm-recipe-consumer.mjs": "a0e235cbb1540000a57f1af3b603e5f81c6c14322ad481bf189c497d8358e98f"
       }
     }
@@ -3933,7 +4078,7 @@
       "pkId": "PK162",
       "id": "ci/consumers/rightkit-context/src/main.rs",
       "files": {
-        "Cargo.toml": "799cc3ffc297b53ada90a19e44657d05a37f5fc825be95b93f7bfd6f154c6c0f",
+        "Cargo.toml": "3d0732000d7f4b7bc48dd3a6e61a8d700ef7ca5f57b2c2e4a67defe496902bac",
         "README.md": "42f61f38971e8bdf2e717fef6846757537bcc5f0d557f4c649369bf9a84f06a1",
         "src/main.rs": "74dd286928481f41495ac9fddc300227b70fb7430885464079b1fdf2af5ca514"
       }

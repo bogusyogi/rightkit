@@ -29,11 +29,14 @@ public enum RightKitShellCommand {
         return text.isEmpty ? words.noOutput : text
     }
 
-    public static func run(_ command: String, timeout: TimeInterval = 30, words: Words,
+    /// At `timeout` the shell is asked to terminate, and is force-killed only when `killAfter` is set.
+    public static func run(_ command: String, timeout: TimeInterval = 30, killAfter: TimeInterval? = nil,
+                           words: Words,
                            completion: @escaping @MainActor @Sendable (String) -> Void) {
         DispatchQueue.global(qos: .userInitiated).async {
             let result: RightKitProcessResult = RightKitBoundedProcess.run(
-                executable: URL(fileURLWithPath: "/bin/zsh"), arguments: ["-lc", command], timeout: timeout)
+                executable: URL(fileURLWithPath: "/bin/zsh"), arguments: ["-lc", command], timeout: timeout,
+                killAfter: killAfter)
             let text = report(result, words: words)
             DispatchQueue.main.async { MainActor.assumeIsolated { completion(text) } }
         }

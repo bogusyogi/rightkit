@@ -1,7 +1,8 @@
 //! Parse a command line and run the command it names.
 
 use crate::cli::{
-    self, AdaptCommand, Command, ContextCommand, MemoryCommand, ReceiptsCommand, TranscriptCommand,
+    self, AdaptCommand, Command, ContextCommand, MemoryCommand, PushCommand, ReceiptsCommand,
+    TranscriptCommand,
 };
 use crate::modes::{self, DispatchOutcome};
 use crate::{EXIT_INTERNAL_ERROR, EXIT_NOT_AVAILABLE, EXIT_OK, EXIT_USER_ERROR};
@@ -47,7 +48,7 @@ where
             };
         }
     };
-    match execute(parsed.command) {
+    match store_newer_is_not_available(execute(parsed.command)) {
         DispatchOutcome::Ok => EXIT_OK,
         DispatchOutcome::UserError(error) => {
             eprintln!("membrane: {error}");
@@ -65,11 +66,38 @@ where
     }
 }
 
+/// A store written by a newer release is "not available", not a failure of this command.
+pub fn store_newer_is_not_available(outcome: DispatchOutcome) -> DispatchOutcome {
+    let newer = |message: &str| {
+        message.contains(&format!(
+            "{}:",
+            rightkit_context_runtime::memdb::STORE_NEWER
+        ))
+    };
+    match outcome {
+        DispatchOutcome::UserError(message) | DispatchOutcome::InternalError(message)
+            if newer(&message) =>
+        {
+            let start = message
+                .find(rightkit_context_runtime::memdb::STORE_NEWER)
+                .unwrap_or_default();
+            DispatchOutcome::NotAvailable(message[start..].to_string())
+        }
+        other => other,
+    }
+}
+
 fn execute(command: Command) -> DispatchOutcome {
     match command {
         Command::Context {
             command: ContextCommand::Pull(args),
         } => modes::context_pull(&args),
+        Command::Context {
+            command: ContextCommand::Resolve(args),
+        } => modes::context_resolve(&args),
+        Command::Push {
+            command: PushCommand::Compress(args),
+        } => modes::push_compress(&args),
         Command::Memory {
             command: MemoryCommand::Push(args),
         } => modes::memory_push(&args),
@@ -110,6 +138,7 @@ fn execute(command: Command) -> DispatchOutcome {
             command: TranscriptCommand::Tip(args),
         } => modes::transcript_tip(&args),
         Command::History(args) => modes::history(&args.words),
+        Command::Ledger { command } => crate::ledger_commands::run(&command, &enrolled_roots),
         Command::Blueprint(args) => modes::blueprint(&args),
         Command::Status(args) => modes::status(&args),
         Command::Where(args) => modes::where_binary(&args),
@@ -126,4 +155,14 @@ fn execute(command: Command) -> DispatchOutcome {
         Command::Serve => modes::serve(),
         Command::Init(args) => modes::init(&args),
     }
+}
+
+fn enrolled_roots() -> Result<Vec<String>, String> {
+    let registry = rightkit_context_runtime::authorization::load_installation_registry()
+        .map_err(|error| error.to_string())?;
+    Ok(registry
+        .bindings()
+        .iter()
+        .map(|binding| binding.root.clone())
+        .collect())
 }

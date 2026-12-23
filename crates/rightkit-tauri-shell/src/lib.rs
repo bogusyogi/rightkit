@@ -38,6 +38,8 @@ pub mod cli_accounts;
 pub mod clipboard;
 pub mod close_policy;
 pub mod commands;
+#[cfg(feature = "companion")]
+pub mod companion_tie;
 pub mod consent;
 #[cfg(feature = "viewer")]
 pub mod content_webview;
@@ -51,6 +53,8 @@ pub mod daemon_env;
 pub mod daemon_host;
 #[cfg(feature = "daemon-stream")]
 pub mod daemon_stream;
+#[cfg(all(feature = "companion", target_os = "macos"))]
+pub mod darwin_notices;
 pub mod devtools;
 #[cfg(feature = "engine")]
 pub mod engine;
@@ -71,6 +75,8 @@ pub mod key_slot;
 pub mod launch_handoff;
 pub mod launch_origin;
 pub mod lifecycle;
+#[cfg(feature = "companion")]
+pub mod liveness;
 #[cfg(feature = "logs")]
 pub mod logs_commands;
 #[cfg(target_os = "macos")]
@@ -87,6 +93,8 @@ pub mod opener;
 pub mod os_settings;
 #[cfg(feature = "overlay")]
 pub mod overlay_host;
+#[cfg(feature = "companion")]
+pub mod owned_view;
 pub mod patch_keys;
 #[cfg(feature = "pdf-host")]
 pub mod pdf_host;

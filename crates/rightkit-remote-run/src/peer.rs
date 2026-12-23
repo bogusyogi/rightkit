@@ -1,0 +1,1472 @@
+//! Jobs one of the owner's computers runs on another (feature `engine`): a branch at an exact commit from origin, in a clean
+//! checkout, from a job family the host allows, once the owner has granted the caller that repository.
+//!
+//! The host answers every grant question, decides which command lines are jobs ([`PeerHost::plan`]) and keeps the audit. This
+//! module checks the request, holds the grants, checks out, runs or detaches the job, and pages its output.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::io::Read;
+use std::path::{Path, PathBuf};
+use std::process::Stdio;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard};
+use std::time::{Duration, Instant};
+
+use rightkit_fs::digest::sha256_file;
+use serde_json::{json, Value};
+
+use crate::{
+    branch_ok, check_out_exact, chunk, is_commit_sha, plain_arg, read_from, repo_slug, stop_tree,
+    Checkout, Refusal, Via,
+};
+
+const RUN_MAX: Duration = Duration::from_secs(3 * 60 * 60);
+const GIT_MAX: Duration = Duration::from_secs(5 * 60);
+const STOP_WAIT: Duration = Duration::from_secs(30);
+const KEEP: Duration = Duration::from_secs(30 * 60);
+const RUNS_KEPT: Duration = Duration::from_secs(7 * 24 * 60 * 60);
+const STREAM_MAX: usize = 8 * 1024 * 1024;
+const CHUNK_MAX: usize = 256 * 1024;
+const WAIT_MAX_MS: u64 = 15_000;
+const OPEN_PER_DEVICE: usize = 2;
+const ARG_BYTES_MAX: usize = 256;
+
+#[cfg(unix)]
+const KEPT_ENV: [&str; 6] = ["HOME", "USER", "LOGNAME", "TMPDIR", "LANG", "LC_ALL"];
+#[cfg(windows)]
+const KEPT_ENV: [&str; 16] = [
+    "SystemRoot",
+    "SystemDrive",
+    "windir",
+    "ComSpec",
+    "PATHEXT",
+    "USERPROFILE",
+    "USERNAME",
+    "USERDOMAIN",
+    "APPDATA",
+    "LOCALAPPDATA",
+    "TEMP",
+    "TMP",
+    "ProgramData",
+    "ProgramFiles",
+    "ProgramFiles(x86)",
+    "NUMBER_OF_PROCESSORS",
+];
+
+/// The names and wording that are the host's.
+pub struct PeerWords {
+    /// The application's name, as job notes and the runner's log say it.
+    pub app: &'static str,
+    /// The command line that names the job in notes, such as `prana peer run`.
+    pub command: &'static str,
+    /// The tool name and origin name in the audit lines.
+    pub tool: &'static str,
+    pub origin: &'static str,
+    /// The argument this program's copy is started with to run a detached job.
+    pub runner_flag: &'static str,
+    /// The capability a grant names, and the prefix of its approval session family.
+    pub capability: &'static str,
+    pub family_prefix: &'static str,
+    /// The file of `PATH+=folder` and `NAME=value` lines, under the host's state folder.
+    pub env_file: &'static str,
+    /// Said to a caller that did not come over the device link.
+    pub from_peer_only: &'static str,
+    /// The name a hang diagnostic shows for the wait while the application quits before a job.
+    pub quit_wait: &'static str,
+}
+
+/// A program the host's job family runs from an installed Node package of the checkout.
+pub struct NodePackage {
+    pub package: &'static [&'static str],
+    pub bin: &'static str,
+}
+
+/// A command run before the job; the job does not start unless it succeeds.
+pub struct Preparation {
+    pub program: &'static str,
+    pub args: &'static [&'static str],
+    pub env: &'static [(&'static str, &'static str)],
+    pub refused_code: &'static str,
+    pub refused_prefix: &'static str,
+}
+
+/// One allowed job.
+pub struct Plan {
+    /// What a refusal to start calls the job.
+    pub label: &'static str,
+    /// Found in the fixed PATH, or `node` when `package` names the script.
+    pub program: &'static str,
+    pub args: Vec<String>,
+    /// Runs in a copy of this program, outside the application.
+    pub detached: bool,
+    pub package: Option<NodePackage>,
+    pub before: Option<Preparation>,
+}
+
+/// The checkout a job is planned against, once it exists.
+pub struct JobSite<'a> {
+    pub cwd: &'a Path,
+    pub repo: &'a str,
+}
+
+/// What only the application can answer. Every grant decision and the job family are the host's.
+pub trait PeerHost: Send + Sync {
+    fn words(&self) -> PeerWords;
+    /// Whether `argv` is a job, and what runs. Without `site` only the words of `argv` are checked; with it, paths are
+    /// resolved and must stay inside `root`. The error says why it is refused.
+    fn plan(
+        &self,
+        argv: &[String],
+        root: &Path,
+        site: Option<JobSite<'_>>,
+    ) -> Result<Plan, Refusal>;
+    /// The text the owner approves to grant a caller this repository.
+    fn grant_summary(
+        &self,
+        caller: &str,
+        repo: &str,
+        machine: &str,
+        argv: &[String],
+        branch: &str,
+        commit: &str,
+    ) -> String;
+    /// Whether the grant family is live now.
+    fn session_active(&self, family: &str) -> bool;
+    /// Asks the owner for the session family; answers the approval id.
+    fn request_grant(&self, family: &str, summary: &str) -> Result<String, Refusal>;
+    /// `approved`, `denied`, `pending`, or another word once it is gone.
+    fn approval_state(&self, id: &str) -> Result<String, Refusal>;
+    fn decline_grant(&self, family: &str, id: &str, summary: &str) -> Result<(), Refusal>;
+    /// Ends the family's sessions; answers how many there were.
+    fn revoke_sessions(&self, family: &str) -> usize;
+    fn pending_valid(&self) -> Duration;
+    /// The folders registered on this computer as repositories.
+    fn repo_roots(&self) -> Result<Vec<PathBuf>, Refusal>;
+    fn canonical(&self, path: &Path) -> Option<PathBuf>;
+    /// Where detached runs keep their files.
+    fn state_root(&self) -> Option<PathBuf>;
+    /// The folders a job's PATH is built from, before the env file's.
+    fn base_path(&self) -> Vec<PathBuf>;
+    /// The running application's folder and main program, when this job replaces it.
+    fn self_target(&self, argv: &[String], root: &Path) -> Option<(PathBuf, PathBuf)>;
+    fn new_id(&self) -> String;
+    fn record_security(&self, event: &str, detail: Value);
+    fn append_activity(&self, line: &Value);
+    fn warn(&self, event: &str, detail: Value);
+    fn note_io(&self, step: &str, result: std::io::Result<()>);
+}
+
+enum Phase {
+    AwaitingGrant {
+        approval: String,
+        summary: String,
+    },
+    Preparing,
+    Running,
+    Detached,
+    Finished {
+        exit_code: Option<i32>,
+        timed_out: bool,
+    },
+    Failed {
+        code: String,
+        message: String,
+    },
+}
+
+struct Inner {
+    phase: Phase,
+    out: Vec<u8>,
+    err: Vec<u8>,
+    cut: bool,
+}
+
+struct Job {
+    id: String,
+    caller: String,
+    caller_name: String,
+    family: String,
+    slug: String,
+    root: PathBuf,
+    cwd: PathBuf,
+    branch: String,
+    commit: String,
+    argv: Vec<String>,
+    created: Instant,
+    settled: Mutex<Option<Instant>>,
+    withdrawn: AtomicBool,
+    inner: Mutex<Inner>,
+    changed: Condvar,
+}
+
+struct Grant {
+    name: String,
+    target: String,
+    repos: BTreeSet<String>,
+    since: u64,
+}
+
+/// The peer jobs and grants of one application, kept in a `static`. Grants end when the process does.
+pub struct PeerRuns {
+    host: &'static dyn PeerHost,
+    jobs: Mutex<Vec<Arc<Job>>>,
+    grants: Mutex<BTreeMap<String, Grant>>,
+}
+
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn refuse(code: &str, message: impl Into<String>) -> Refusal {
+    (code.to_string(), message.into())
+}
+
+fn now_secs() -> u64 {
+    u64::try_from(rightkit_time::unix_millis_now() / 1000).unwrap_or(0)
+}
+
+fn short(text: &str) -> String {
+    text.chars().take(16).collect()
+}
+
+fn home() -> Option<PathBuf> {
+    let name = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
+    rightkit_env::var_os(name)
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+}
+
+fn find_program(name: &str, path: &[PathBuf]) -> Option<PathBuf> {
+    let file = if cfg!(windows) {
+        format!("{name}.exe")
+    } else {
+        name.to_string()
+    };
+    path.iter()
+        .map(|dir| dir.join(&file))
+        .find(|candidate| candidate.is_file())
+}
+
+fn package_cli(cwd: &Path, root: &Path, wanted: &NodePackage) -> Option<PathBuf> {
+    let mut dir = Some(cwd);
+    while let Some(here) = dir {
+        let mut package = here.join("node_modules");
+        for part in wanted.package {
+            package.push(part);
+        }
+        if let Ok(text) = std::fs::read_to_string(package.join("package.json")) {
+            let bin = serde_json::from_str::<Value>(&text)
+                .ok()
+                .and_then(|v| v["bin"][wanted.bin].as_str().map(str::to_string));
+            if let Some(bin) = bin {
+                let cli = package.join(bin);
+                if cli.is_file() {
+                    return Some(cli);
+                }
+            }
+        }
+        if here == root {
+            break;
+        }
+        dir = here.parent();
+    }
+    None
+}
+
+fn string_param(params: &Value, key: &str) -> Option<String> {
+    params
+        .get(key)
+        .and_then(Value::as_str)
+        .map(str::to_string)
+        .filter(|s| !s.trim().is_empty())
+}
+
+fn failed(code: &str, message: impl Into<String>) -> Phase {
+    Phase::Failed {
+        code: code.into(),
+        message: message.into(),
+    }
+}
+
+fn job_id_ok(id: &str) -> bool {
+    id.starts_with("pr_") && !id.contains(['/', '\\', '.'])
+}
+
+fn pump<R: Read + Send + 'static>(
+    job: Arc<Job>,
+    mut reader: R,
+    stderr: bool,
+) -> std::thread::JoinHandle<()> {
+    std::thread::spawn(move || {
+        let mut buf = [0u8; 16 * 1024];
+        loop {
+            let n = match reader.read(&mut buf) {
+                Ok(0) | Err(_) => break,
+                Ok(n) => n,
+            };
+            let mut inner = lock(&job.inner);
+            let used = inner.out.len() + inner.err.len();
+            let room = (2 * STREAM_MAX).saturating_sub(used).min(n);
+            if room < n {
+                inner.cut = true;
+            }
+            let target = if stderr {
+                &mut inner.err
+            } else {
+                &mut inner.out
+            };
+            target.extend_from_slice(&buf[..room]);
+            drop(inner);
+            job.changed.notify_all();
+        }
+    })
+}
+
+impl PeerRuns {
+    pub const fn new(host: &'static dyn PeerHost) -> Self {
+        PeerRuns {
+            host,
+            jobs: Mutex::new(Vec::new()),
+            grants: Mutex::new(BTreeMap::new()),
+        }
+    }
+
+    fn family(&self, caller: &str, target: &str, slug: &str) -> String {
+        let words = self.host.words();
+        format!(
+            "{}{caller}:{target}:{}:{slug}",
+            words.family_prefix, words.capability
+        )
+    }
+
+    fn runs_dir(&self) -> Option<PathBuf> {
+        self.host.state_root().map(|root| root.join("peer-runs"))
+    }
+
+    pub fn grants(&self) -> Value {
+        let capability = self.host.words().capability;
+        let list: Vec<Value> = lock(&self.grants)
+            .iter()
+            .map(|(caller, g)| {
+                json!({
+                    "callerDeviceId": caller,
+                    "deviceId": caller,
+                    "name": g.name,
+                    "targetDeviceId": g.target,
+                    "capability": capability,
+                    "allowedRepos": g.repos,
+                    "sinceSecs": g.since,
+                })
+            })
+            .collect();
+        json!({ "grants": list })
+    }
+
+    pub fn revoke(&self, caller: &str) -> Value {
+        let grant = lock(&self.grants).remove(caller);
+        let mut removed = 0;
+        if let Some(grant) = grant {
+            for slug in &grant.repos {
+                removed += self
+                    .host
+                    .revoke_sessions(&self.family(caller, &grant.target, slug));
+            }
+        }
+        self.host.record_security(
+            "peer_run.grant_revoked",
+            json!({ "device": short(caller), "removed": removed }),
+        );
+        json!({ "ok": true, "removed": removed })
+    }
+
+    fn environment(&self) -> (Vec<PathBuf>, Vec<(String, String)>) {
+        let mut path = self.host.base_path();
+        let mut vars: Vec<(String, String)> = KEPT_ENV
+            .iter()
+            .filter_map(|name| {
+                rightkit_env::var_os(name)
+                    .map(|v| (name.to_string(), v.to_string_lossy().into_owned()))
+            })
+            .collect();
+        vars.push(("GIT_TERMINAL_PROMPT".into(), "0".into()));
+        vars.push(("CI".into(), "1".into()));
+        let env_file = self.host.words().env_file;
+        let text = self
+            .host
+            .state_root()
+            .and_then(|root| std::fs::read_to_string(root.join(env_file)).ok())
+            .unwrap_or_default();
+        let expand = |value: &str| match (value.strip_prefix("~/"), home()) {
+            (Some(rest), Some(home)) => home.join(rest).to_string_lossy().into_owned(),
+            _ => value.to_string(),
+        };
+        let mut prepend = Vec::new();
+        for line in text.lines().map(str::trim) {
+            if line.is_empty() || line.starts_with('#') {
+                continue;
+            }
+            if let Some(dir) = line.strip_prefix("PATH+=") {
+                prepend.push(PathBuf::from(expand(dir.trim())));
+            } else if let Some((key, value)) = line.split_once('=') {
+                let key = key.trim();
+                if !key.is_empty() && key != "PATH" {
+                    vars.retain(|(k, _)| k != key);
+                    vars.push((key.to_string(), expand(value.trim())));
+                }
+            }
+        }
+        prepend.append(&mut path);
+        (prepend, vars)
+    }
+
+    fn command(&self, program: &Path, args: &[String], cwd: &Path) -> std::process::Command {
+        let (path, vars) = self.environment();
+        let mut command = rightkit_child_process::command_std(program);
+        command
+            .args(args)
+            .env_clear()
+            .current_dir(cwd)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        command.env("PATH", std::env::join_paths(&path).unwrap_or_default());
+        for (key, value) in vars {
+            command.env(key, value);
+        }
+        command
+    }
+
+    fn stop_child(&self, child: &mut std::process::Child) {
+        stop_tree(child, |error| {
+            self.host.warn(
+                "peer_run.kill_failed",
+                json!({ "error": error.to_string() }),
+            )
+        });
+    }
+
+    fn run_git(&self, cwd: &Path, args: &[&str]) -> Result<(bool, String, String), Refusal> {
+        self.run_preparation("git", cwd, args, &[])
+    }
+
+    fn run_preparation(
+        &self,
+        name: &str,
+        cwd: &Path,
+        args: &[&str],
+        env: &[(&str, &str)],
+    ) -> Result<(bool, String, String), Refusal> {
+        let (path, _) = self.environment();
+        let program = find_program(name, &path).ok_or_else(|| {
+            (
+                format!("{name}_missing"),
+                format!("{name} is not in the fixed PATH on this computer"),
+            )
+        })?;
+        let args: Vec<String> = args.iter().map(|a| a.to_string()).collect();
+        let mut cmd = self.command(&program, &args, cwd);
+        for (key, value) in env {
+            cmd.env(key, value);
+        }
+        let mut child = cmd.spawn().map_err(|e| {
+            (
+                "spawn_failed".to_string(),
+                format!("{name} could not start: {e}"),
+            )
+        })?;
+        let out = child
+            .stdout
+            .take()
+            .map(|s| rightkit_child_process::OutputCapture::capture(s, 1024 * 1024));
+        let err = child
+            .stderr
+            .take()
+            .map(|s| rightkit_child_process::OutputCapture::capture(s, 64 * 1024));
+        let status = rightkit_wait::named("preparing a peer job").poll_until(
+            Instant::now() + GIT_MAX,
+            Duration::from_millis(50),
+            || child.try_wait().ok().flatten(),
+        );
+        if status.is_none() {
+            self.stop_child(&mut child);
+            return Err((
+                format!("{name}_timed_out"),
+                format!("{name} {} took too long", args.join(" ")),
+            ));
+        }
+        let text = |c: Option<rightkit_child_process::OutputCapture>| {
+            c.map(|mut c| {
+                String::from_utf8_lossy(&c.finish_within(Duration::from_secs(2)).bytes).into_owned()
+            })
+            .unwrap_or_default()
+        };
+        Ok((status.is_some_and(|s| s.success()), text(out), text(err)))
+    }
+
+    fn resolve_repo(&self, slug: &str) -> Result<(String, PathBuf), Refusal> {
+        let wanted = slug.to_ascii_lowercase();
+        let mut exact = Vec::new();
+        let mut by_name = Vec::new();
+        for root in self.host.repo_roots()? {
+            let Ok((true, url, _)) = self.run_git(&root, &["remote", "get-url", "origin"]) else {
+                continue;
+            };
+            let Some(found) = repo_slug(&url) else {
+                continue;
+            };
+            let folder = root
+                .file_name()
+                .map(|n| n.to_string_lossy().to_ascii_lowercase())
+                .unwrap_or_default();
+            if found == wanted {
+                exact.push((found, root));
+            } else if !wanted.contains('/')
+                && (folder == wanted || found.ends_with(&format!("/{wanted}")))
+            {
+                by_name.push((found, root));
+            }
+        }
+        let pick = if exact.is_empty() { by_name } else { exact };
+        match pick.as_slice() {
+            [(found, root)] => {
+                let root = self
+                    .host
+                    .canonical(root)
+                    .ok_or_else(|| refuse("bad_repo", "the registered folder is gone"))?;
+                Ok((found.clone(), root))
+            }
+            [] => Err(refuse(
+                "unknown_repo",
+                format!("no repository registered on this computer has the slug {slug}"),
+            )),
+            _ => Err(refuse(
+                "ambiguous_repo",
+                format!("more than one registered repository matches {slug}; give owner/name"),
+            )),
+        }
+    }
+
+    /// `op` is `submit`, `wait` or `withdraw`. `via` is the caller the device link authenticated; without one the call is
+    /// refused.
+    pub fn serve(
+        &'static self,
+        params: &Value,
+        machine: &str,
+        own_id: &str,
+        via: Option<Via<'_>>,
+    ) -> Result<Value, Refusal> {
+        let Some(via) = via else {
+            return Err(refuse("bad_request", self.host.words().from_peer_only));
+        };
+        match params.get("op").and_then(Value::as_str) {
+            Some("submit") => self.submit(params, machine, own_id, via),
+            Some("wait") => self.wait(params, via),
+            Some("withdraw") => self.withdraw(params, via),
+            _ => Err(refuse("bad_request", "`op` is submit, wait or withdraw")),
+        }
+    }
+
+    fn submit(
+        &'static self,
+        params: &Value,
+        machine: &str,
+        own_id: &str,
+        via: Via<'_>,
+    ) -> Result<Value, Refusal> {
+        let host = self.host;
+        let argv: Vec<String> = params
+            .get("argv")
+            .and_then(Value::as_array)
+            .and_then(|items| {
+                items
+                    .iter()
+                    .map(|item| item.as_str().map(str::to_string))
+                    .collect::<Option<Vec<String>>>()
+            })
+            .ok_or_else(|| refuse("bad_request", "`argv` is a list of strings"))?;
+        let commit = string_param(params, "commit")
+            .filter(|c| is_commit_sha(c))
+            .ok_or_else(|| {
+                refuse(
+                    "bad_request",
+                    "--commit is the full 40-character lowercase SHA",
+                )
+            })?;
+        let branch = string_param(params, "branch")
+            .filter(|b| branch_ok(b, ARG_BYTES_MAX))
+            .ok_or_else(|| refuse("bad_request", "--branch is the branch name on origin"))?;
+        let slug = string_param(params, "repo")
+            .ok_or_else(|| refuse("bad_request", "--repo is a repository slug (owner/name)"))?;
+        let (slug, root) = self.resolve_repo(&slug)?;
+        host.plan(&argv, &root, None)?;
+        let cwd = match string_param(params, "subdir") {
+            None => root.clone(),
+            Some(sub) => {
+                if !plain_arg(&sub, ARG_BYTES_MAX) {
+                    return Err(refuse(
+                        "bad_repo",
+                        "--subdir is a relative folder inside the repository",
+                    ));
+                }
+                host.canonical(&root.join(&sub))
+                    .filter(|p| p.is_dir() && p.starts_with(&root))
+                    .ok_or_else(|| {
+                        refuse(
+                            "bad_repo",
+                            "--subdir is an existing folder inside the repository (a link that leaves it is refused)",
+                        )
+                    })?
+            }
+        };
+        self.sweep();
+        let open = lock(&self.jobs)
+            .iter()
+            .filter(|j| j.caller == via.device_id && lock(&j.settled).is_none())
+            .count();
+        if open >= OPEN_PER_DEVICE {
+            return Err(refuse(
+                "busy",
+                "two jobs from that computer are already open here",
+            ));
+        }
+        let family = self.family(via.device_id, own_id, &slug);
+        let granted = host.session_active(&family);
+        let phase = if granted {
+            Phase::Preparing
+        } else {
+            let summary = host.grant_summary(via.name, &slug, machine, &argv, &branch, &commit);
+            let approval = host.request_grant(&family, &summary)?;
+            Phase::AwaitingGrant { approval, summary }
+        };
+        let awaiting = matches!(phase, Phase::AwaitingGrant { .. });
+        let id = format!("pr_{}", host.new_id().replace('-', ""));
+        let job = Arc::new(Job {
+            id: id.clone(),
+            caller: via.device_id.to_string(),
+            caller_name: via.name.to_string(),
+            family,
+            slug,
+            root,
+            cwd,
+            branch,
+            commit,
+            argv,
+            created: Instant::now(),
+            settled: Mutex::new(None),
+            withdrawn: AtomicBool::new(false),
+            inner: Mutex::new(Inner {
+                phase,
+                out: Vec::new(),
+                err: Vec::new(),
+                cut: false,
+            }),
+            changed: Condvar::new(),
+        });
+        lock(&self.jobs).push(job.clone());
+        host.record_security(
+            "peer_run.requested",
+            json!({
+                "id": short(&id),
+                "device": short(via.device_id),
+                "repo": job.slug,
+                "job": job.argv[..2].join(" "),
+                "commit": &job.commit[..12],
+                "granted": granted,
+            }),
+        );
+        let worker = job.clone();
+        let target = own_id.to_string();
+        if let Err(error) = std::thread::Builder::new()
+            .name("peer-run".into())
+            .spawn(move || self.work(&worker, &target))
+        {
+            self.settle(&job, failed("spawn_failed", error.to_string()));
+        }
+        Ok(json!({ "id": id, "machine": machine, "awaitingGrant": awaiting }))
+    }
+
+    fn sweep(&self) {
+        lock(&self.jobs).retain(|j| lock(&j.settled).is_none_or(|at| at.elapsed() < KEEP));
+        let Some(dir) = self.runs_dir() else { return };
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let old = entry
+                .metadata()
+                .and_then(|m| m.modified())
+                .ok()
+                .and_then(|t| t.elapsed().ok())
+                .is_some_and(|age| age > RUNS_KEPT);
+            if old && entry.path().is_file() {
+                self.host
+                    .note_io("peer_run.sweep", std::fs::remove_file(entry.path()));
+            }
+        }
+    }
+
+    fn find(&self, id: &str, via: Via<'_>) -> Option<Arc<Job>> {
+        lock(&self.jobs)
+            .iter()
+            .find(|j| j.id == id && j.caller == via.device_id)
+            .cloned()
+    }
+
+    fn settle(&self, job: &Job, phase: Phase) {
+        let (outcome, exit_code) = match &phase {
+            Phase::Finished {
+                timed_out: true,
+                exit_code,
+            } => ("timed_out".to_string(), json!(exit_code)),
+            Phase::Finished { exit_code, .. } => ("ran".to_string(), json!(exit_code)),
+            Phase::Failed { code, .. } => (code.clone(), Value::Null),
+            _ => ("unknown".to_string(), Value::Null),
+        };
+        lock(&job.inner).phase = phase;
+        *lock(&job.settled) = Some(Instant::now());
+        job.changed.notify_all();
+        self.activity(
+            &job.caller_name,
+            &outcome,
+            [&job.argv[..2].join(" "), &job.slug, &job.commit],
+            exit_code,
+            u64::try_from(job.created.elapsed().as_millis()).unwrap_or(u64::MAX),
+        );
+    }
+
+    fn activity(
+        &self,
+        caller: &str,
+        outcome: &str,
+        [job, repo, commit]: [&str; 3],
+        exit_code: Value,
+        waited_ms: u64,
+    ) {
+        let words = self.host.words();
+        self.host.append_activity(&json!({
+            "v": 1,
+            "event_id": self.host.new_id(),
+            "at": now_secs(),
+            "client": format!("{caller} over the device link").chars().take(64).collect::<String>(),
+            "origin": words.origin,
+            "tool": words.tool,
+            "outcome": outcome,
+            "job": job,
+            "repo": repo,
+            "commit": commit.chars().take(12).collect::<String>(),
+            "exitCode": exit_code,
+            "waitedMs": waited_ms,
+        }));
+    }
+
+    fn note(&self, job: &Job, text: &str) {
+        let command = self.host.words().command;
+        lock(&job.inner)
+            .err
+            .extend_from_slice(format!("[{command}] {text}\n").as_bytes());
+        job.changed.notify_all();
+    }
+
+    fn work(&self, job: &Arc<Job>, target: &str) {
+        let host = self.host;
+        let waiting = match &lock(&job.inner).phase {
+            Phase::AwaitingGrant { approval, .. } => Some(approval.clone()),
+            _ => None,
+        };
+        if let Some(approval) = waiting {
+            let deadline = Instant::now() + host.pending_valid() + Duration::from_secs(30);
+            let verdict = rightkit_wait::named("the owner's answer to a peer-run grant")
+                .poll_until(deadline, Duration::from_millis(500), || {
+                    if job.withdrawn.load(Ordering::SeqCst) {
+                        return Some("withdrawn");
+                    }
+                    match host.approval_state(&approval) {
+                        Ok(state) if state == "approved" => Some("approved"),
+                        Ok(state) if state == "pending" => None,
+                        Ok(state) if state == "denied" => Some("denied"),
+                        _ => Some("expired"),
+                    }
+                })
+                .unwrap_or("expired");
+            if verdict != "approved" {
+                let message = match verdict {
+                    "denied" => {
+                        "the owner declined to let that computer run release jobs here; nothing ran"
+                    }
+                    "withdrawn" => "the job was withdrawn; nothing ran",
+                    _ => "nobody approved the grant in time; nothing ran",
+                };
+                self.settle(job, failed(verdict, message));
+                return;
+            }
+            let mut grants = lock(&self.grants);
+            let grant = grants.entry(job.caller.clone()).or_insert_with(|| Grant {
+                name: job.caller_name.clone(),
+                target: target.to_string(),
+                repos: BTreeSet::new(),
+                since: now_secs(),
+            });
+            grant.repos.insert(job.slug.clone());
+            drop(grants);
+            host.record_security(
+                "peer_run.granted",
+                json!({ "device": short(&job.caller), "repo": job.slug, "capability": host.words().capability }),
+            );
+            lock(&job.inner).phase = Phase::Preparing;
+            job.changed.notify_all();
+        } else if !host.session_active(&job.family) {
+            self.settle(
+                job,
+                failed(
+                    "not_granted",
+                    "the grant ended before the job started; nothing ran",
+                ),
+            );
+            return;
+        }
+        if let Err((code, message)) = self.prepare(job) {
+            self.settle(job, failed(&code, message));
+            return;
+        }
+        if job.withdrawn.load(Ordering::SeqCst) {
+            self.settle(
+                job,
+                failed("withdrawn", "the job was withdrawn before it started"),
+            );
+            return;
+        }
+        let phase = self.run(job);
+        if matches!(phase, Phase::Detached) {
+            lock(&job.inner).phase = Phase::Detached;
+            *lock(&job.settled) = Some(Instant::now());
+            job.changed.notify_all();
+            return;
+        }
+        self.settle(job, phase);
+    }
+
+    fn prepare(&self, job: &Job) -> Result<(), Refusal> {
+        check_out_exact(
+            &Checkout {
+                root: &job.root,
+                branch: &job.branch,
+                commit: &job.commit,
+            },
+            |path| self.host.canonical(path),
+            |args| self.run_git(&job.root, args),
+            |text| self.note(job, text),
+        )?;
+        self.note(
+            job,
+            &format!(
+                "HEAD is refs/heads/{} at {}; running {}",
+                job.branch,
+                job.commit,
+                job.argv.join(" ")
+            ),
+        );
+        Ok(())
+    }
+
+    fn program_for(&self, job: &Job, plan: &Plan) -> Result<(PathBuf, Vec<String>), Phase> {
+        let (path, _) = self.environment();
+        let env_file = self.host.words().env_file;
+        let missing = |name: &str| {
+            failed(
+                "program_not_found",
+                format!(
+                    "{name} is not in the fixed PATH here; add its folder with PATH+= in {env_file}"
+                ),
+            )
+        };
+        let program = find_program(plan.program, &path).ok_or_else(|| missing(plan.program))?;
+        let Some(wanted) = &plan.package else {
+            return Ok((program, plan.args.clone()));
+        };
+        let cli = package_cli(&job.cwd, &job.root, wanted).ok_or_else(|| {
+            failed(
+                "program_not_found",
+                format!(
+                    "{} is not installed in this checkout (run pnpm install there)",
+                    wanted.package.join("/")
+                ),
+            )
+        })?;
+        let mut args = vec![cli.to_string_lossy().into_owned()];
+        args.extend(plan.args.iter().cloned());
+        Ok((program, args))
+    }
+
+    fn run(&self, job: &Arc<Job>) -> Phase {
+        let host = self.host;
+        if host.canonical(&job.cwd).as_deref() != Some(job.cwd.as_path())
+            || !job.cwd.starts_with(&job.root)
+            || !job.cwd.is_dir()
+        {
+            return failed("bad_repo", "the selected folder changed during checkout");
+        }
+        let site = JobSite {
+            cwd: &job.cwd,
+            repo: &job.slug,
+        };
+        let plan = match host.plan(&job.argv, &job.root, Some(site)) {
+            Ok(plan) => plan,
+            Err((code, message)) => return failed(&code, message),
+        };
+        let (program, args) = match self.program_for(job, &plan) {
+            Ok(found) => found,
+            Err(phase) => return phase,
+        };
+        if let Some(before) = &plan.before {
+            match self.run_preparation(before.program, &job.root, before.args, before.env) {
+                Ok((true, _, _)) => {}
+                Ok((false, out, err)) => {
+                    return failed(
+                        before.refused_code,
+                        format!("{}{out}{err}", before.refused_prefix),
+                    );
+                }
+                Err((code, message)) => return failed(&code, message),
+            }
+        }
+        if plan.detached {
+            return match self.start_runner(job, &program, &args) {
+                Ok(()) => Phase::Detached,
+                Err((code, message)) => failed(&code, message),
+            };
+        }
+        let mut child = match self.command(&program, &args, &job.cwd).spawn() {
+            Ok(child) => child,
+            Err(e) => {
+                return failed(
+                    "spawn_failed",
+                    format!("{} could not start: {e}", plan.label),
+                )
+            }
+        };
+        lock(&job.inner).phase = Phase::Running;
+        job.changed.notify_all();
+        let readers: Vec<_> = [
+            child.stdout.take().map(|s| pump(job.clone(), s, false)),
+            child.stderr.take().map(|s| pump(job.clone(), s, true)),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
+        let waited = rightkit_wait::named("a peer job to exit").poll_until(
+            Instant::now() + RUN_MAX,
+            Duration::from_millis(100),
+            || {
+                if job.withdrawn.load(Ordering::SeqCst) {
+                    return Some(None);
+                }
+                match child.try_wait() {
+                    Ok(Some(status)) => Some(Some(status)),
+                    Ok(None) => None,
+                    Err(_) => Some(None),
+                }
+            },
+        );
+        let (status, timed_out) = match waited {
+            Some(Some(status)) => (Some(status), false),
+            Some(None) => {
+                self.stop_child(&mut child);
+                (child.wait().ok(), false)
+            }
+            None => {
+                self.stop_child(&mut child);
+                (child.wait().ok(), true)
+            }
+        };
+        for reader in readers {
+            if reader.join().is_err() {
+                host.warn("peer_run.reader_panicked", json!({}));
+            }
+        }
+        if job.withdrawn.load(Ordering::SeqCst) && !timed_out {
+            return failed("withdrawn", "the job was withdrawn and stopped");
+        }
+        Phase::Finished {
+            exit_code: status.and_then(|s| s.code()),
+            timed_out,
+        }
+    }
+
+    fn start_runner(&self, job: &Job, program: &Path, args: &[String]) -> Result<(), Refusal> {
+        let words = self.host.words();
+        let io = |what: &str, e: &dyn std::fmt::Display| {
+            ("runner_failed".to_string(), format!("{what}: {e}"))
+        };
+        let dir = self
+            .runs_dir()
+            .ok_or_else(|| ("runner_failed".to_string(), "no state folder".to_string()))?;
+        std::fs::create_dir_all(&dir).map_err(|e| io("the runs folder", &e))?;
+        let exe = std::env::current_exe().map_err(|e| io("this program", &e))?;
+        let copy = dir.join(if cfg!(windows) {
+            format!("runner-{}.exe", job.id)
+        } else {
+            format!("runner-{}", job.id)
+        });
+        let bytes = std::fs::read(&exe).map_err(|e| io("reading this program", &e))?;
+        rightkit_fs::atomic_write(&copy, &bytes).map_err(|e| io("copying the runner", &e))?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&copy, std::fs::Permissions::from_mode(0o755))
+                .map_err(|e| io("marking the runner executable", &e))?;
+        }
+        let (path, vars) = self.environment();
+        let app = self.host.self_target(&job.argv, &job.root);
+        let spec = json!({
+            "id": job.id,
+            "caller": job.caller,
+            "callerName": job.caller_name,
+            "repo": job.slug,
+            "commit": job.commit,
+            "job": job.argv[..2].join(" "),
+            "program": program,
+            "args": args,
+            "cwd": job.cwd,
+            "path": path,
+            "env": vars,
+            "app": app.as_ref().map(|(root, main)| json!({ "root": root, "main": main })),
+        });
+        let (out, err) = {
+            let inner = lock(&job.inner);
+            (inner.out.clone(), inner.err.clone())
+        };
+        rightkit_fs::atomic_write(&dir.join(format!("{}.out", job.id)), &out)
+            .map_err(|e| io("writing the output", &e))?;
+        rightkit_fs::atomic_write(&dir.join(format!("{}.err", job.id)), &err)
+            .map_err(|e| io("writing the output", &e))?;
+        let spec_path = dir.join(format!("{}.spec.json", job.id));
+        rightkit_fs::atomic_write(&spec_path, spec.to_string().as_bytes())
+            .map_err(|e| io("writing the job", &e))?;
+        let mut command = rightkit_child_process::command_std(&copy);
+        command
+            .arg(words.runner_flag)
+            .arg(&spec_path)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        rightkit_child_process::OwnedCommand::from_command(command)
+            .spawn_uncontained_detached_strict()
+            .map_err(|e| io(&format!("starting the runner outside {}", words.app), &e))?;
+        self.host.record_security(
+            "peer_run.detached",
+            json!({ "id": short(&job.id), "selfTarget": app.is_some() }),
+        );
+        Ok(())
+    }
+
+    fn processes_under(&self, root: &Path) -> Vec<rightkit_child_process::AdoptedIdentity> {
+        let (program, args): (&str, &[&str]) = if cfg!(windows) {
+            ("tasklist", &["/FO", "CSV", "/NH"])
+        } else {
+            ("ps", &["-axo", "pid="])
+        };
+        let (path, _) = self.environment();
+        let Some(program) = find_program(program, &path) else {
+            return Vec::new();
+        };
+        let args: Vec<String> = args.iter().map(|a| a.to_string()).collect();
+        let Ok(output) = self.command(&program, &args, root).output() else {
+            return Vec::new();
+        };
+        let text = String::from_utf8_lossy(&output.stdout).into_owned();
+        let pids = text.lines().filter_map(|line| {
+            let field = if cfg!(windows) {
+                line.split("\",\"").nth(1)?.to_string()
+            } else {
+                line.trim().to_string()
+            };
+            field
+                .parse::<u32>()
+                .ok()
+                .and_then(std::num::NonZeroU32::new)
+        });
+        pids.filter(|pid| pid.get() != std::process::id())
+            .filter_map(|pid| {
+                rightkit_child_process::AdoptedProcess::new(pid)
+                    .identity()
+                    .ok()
+                    .flatten()
+            })
+            .filter(|identity| identity.exe().is_some_and(|exe| exe.starts_with(root)))
+            .collect()
+    }
+
+    fn stop_app(&self, root: &Path, main: &Path, log: &mut std::fs::File) {
+        use std::io::Write;
+        let words = self.host.words();
+        let running = self.processes_under(root);
+        for identity in running.iter().filter(|i| i.exe() == Some(main)) {
+            let quit = identity.quit_gracefully(STOP_WAIT).unwrap_or(false);
+            self.host.note_io(
+                "peer_run.log",
+                writeln!(
+                    log,
+                    "[{}] asked {} ({}) to quit: {}",
+                    words.command,
+                    words.app,
+                    identity.pid(),
+                    if quit { "quit" } else { "still running" }
+                ),
+            );
+        }
+        let deadline = Instant::now() + STOP_WAIT;
+        let left = rightkit_wait::named(words.quit_wait).poll_until(
+            deadline,
+            Duration::from_millis(250),
+            || {
+                let left = self.processes_under(root);
+                left.is_empty().then_some(())
+            },
+        );
+        if left.is_none() {
+            for identity in self.processes_under(root) {
+                self.host.note_io(
+                    "peer_run.log",
+                    writeln!(
+                        log,
+                        "[{}] stopping {} ({})",
+                        words.command,
+                        identity
+                            .exe()
+                            .map(|p| p.display().to_string())
+                            .unwrap_or_default(),
+                        identity.pid()
+                    ),
+                );
+                if identity.terminate_tree(Duration::from_secs(5)).is_err() {
+                    self.host.note_io(
+                        "peer_run.log",
+                        writeln!(log, "[{}] could not stop {}", words.command, identity.pid()),
+                    );
+                }
+            }
+        }
+    }
+
+    fn relaunch_app(&self, root: &Path, main: &Path, log: &mut std::fs::File) {
+        use std::io::Write;
+        if self
+            .processes_under(root)
+            .iter()
+            .any(|i| i.exe() == Some(main))
+        {
+            return;
+        }
+        let words = self.host.words();
+        let mut command = if cfg!(windows) {
+            rightkit_child_process::command_std(main)
+        } else {
+            let mut open = rightkit_child_process::command_std("/usr/bin/open");
+            open.arg(root);
+            open
+        };
+        command
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        let started = rightkit_child_process::OwnedCommand::from_command(command)
+            .spawn_uncontained_detached();
+        self.host.note_io(
+            "peer_run.log",
+            writeln!(
+                log,
+                "[{}] relaunching {}: {}",
+                words.command,
+                words.app,
+                if started.is_ok() { "started" } else { "failed" }
+            ),
+        );
+    }
+
+    /// The detached copy's whole run, from the job file [`PeerRuns`] wrote. Answers the process exit code.
+    pub fn runner_main(&self, spec_path: &Path) -> i32 {
+        let Ok(text) = std::fs::read_to_string(spec_path) else {
+            return 2;
+        };
+        let Ok(spec) = serde_json::from_str::<Value>(&text) else {
+            return 2;
+        };
+        let Some(dir) = spec_path.parent() else {
+            return 2;
+        };
+        let id = spec["id"].as_str().unwrap_or_default().to_string();
+        if !job_id_ok(&id) {
+            return 2;
+        }
+        let open = |name: String| {
+            std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(dir.join(name))
+        };
+        let (Ok(out), Ok(mut err)) = (open(format!("{id}.out")), open(format!("{id}.err"))) else {
+            return 2;
+        };
+        let app = spec["app"]["root"]
+            .as_str()
+            .zip(spec["app"]["main"].as_str())
+            .map(|(r, m)| (PathBuf::from(r), PathBuf::from(m)));
+        if let Some((root, main)) = &app {
+            self.stop_app(root, main, &mut err);
+        }
+        let strings = |v: &Value| -> Vec<String> {
+            v.as_array()
+                .map(|a| {
+                    a.iter()
+                        .filter_map(|s| s.as_str().map(str::to_string))
+                        .collect()
+                })
+                .unwrap_or_default()
+        };
+        let mut command =
+            rightkit_child_process::command_std(spec["program"].as_str().unwrap_or_default());
+        command
+            .args(strings(&spec["args"]))
+            .env_clear()
+            .current_dir(spec["cwd"].as_str().unwrap_or("."))
+            .stdin(Stdio::null());
+        command.env(
+            "PATH",
+            std::env::join_paths(strings(&spec["path"])).unwrap_or_default(),
+        );
+        for pair in spec["env"].as_array().into_iter().flatten() {
+            if let (Some(k), Some(v)) = (pair[0].as_str(), pair[1].as_str()) {
+                command.env(k, v);
+            }
+        }
+        let (exit_code, timed_out, started) = match (out.try_clone(), err.try_clone()) {
+            (Ok(o), Ok(e)) => {
+                command.stdout(o).stderr(e);
+                match command.spawn() {
+                    Ok(mut child) => {
+                        let stop_file = dir.join(format!("{id}.stop"));
+                        let waited = rightkit_wait::named("a detached peer job").poll_until(
+                            Instant::now() + RUN_MAX,
+                            Duration::from_millis(250),
+                            || {
+                                if stop_file.exists() {
+                                    return Some(None);
+                                }
+                                child.try_wait().ok().flatten().map(Some)
+                            },
+                        );
+                        match waited {
+                            Some(Some(status)) => (status.code(), false, true),
+                            Some(None) => {
+                                self.stop_child(&mut child);
+                                (child.wait().ok().and_then(|s| s.code()), false, true)
+                            }
+                            None => {
+                                self.stop_child(&mut child);
+                                (child.wait().ok().and_then(|s| s.code()), true, true)
+                            }
+                        }
+                    }
+                    Err(_) => (None, false, false),
+                }
+            }
+            _ => (None, false, false),
+        };
+        let installed = app.as_ref().and_then(|(root, main)| {
+            self.relaunch_app(root, main, &mut err);
+            sha256_file(main).ok()
+        });
+        let receipt = json!({
+            "id": id,
+            "exitCode": exit_code,
+            "timedOut": timed_out,
+            "started": started,
+            "installedSha256": installed,
+            "finishedSecs": now_secs(),
+        });
+        if rightkit_fs::atomic_write(
+            &dir.join(format!("{id}.json")),
+            receipt.to_string().as_bytes(),
+        )
+        .is_err()
+        {
+            return 1;
+        }
+        0
+    }
+
+    fn read_output(&self, path: &Path, from: u64) -> Vec<u8> {
+        read_from(path, from, CHUNK_MAX, |error| {
+            self.host.note_io("peer_run.read", Err(error))
+        })
+    }
+
+    fn wait_detached(
+        &self,
+        id: &str,
+        via: Via<'_>,
+        out_at: u64,
+        err_at: u64,
+        ms: u64,
+    ) -> Result<Value, Refusal> {
+        let dir = self
+            .runs_dir()
+            .ok_or_else(|| refuse("unknown_request", "no state folder"))?;
+        let spec: Value = std::fs::read_to_string(dir.join(format!("{id}.spec.json")))
+            .ok()
+            .and_then(|t| serde_json::from_str(&t).ok())
+            .filter(|s: &Value| s["caller"] == via.device_id)
+            .ok_or_else(|| refuse("unknown_request", "no such peer job (it may have expired)"))?;
+        let receipt_path = dir.join(format!("{id}.json"));
+        let out_path = dir.join(format!("{id}.out"));
+        let err_path = dir.join(format!("{id}.err"));
+        let size = |p: &Path| std::fs::metadata(p).map(|m| m.len()).unwrap_or(0);
+        rightkit_wait::named("a detached peer job's output").poll_until(
+            Instant::now() + Duration::from_millis(ms),
+            Duration::from_millis(200),
+            || {
+                (receipt_path.exists() || size(&out_path) > out_at || size(&err_path) > err_at)
+                    .then_some(())
+            },
+        );
+        let receipt: Option<Value> = std::fs::read_to_string(&receipt_path)
+            .ok()
+            .and_then(|t| serde_json::from_str(&t).ok());
+        let out = self.read_output(&out_path, out_at);
+        let err = self.read_output(&err_path, err_at);
+        let done = receipt.is_some();
+        let (stdout, out_used) = chunk(&out, 0, done, CHUNK_MAX);
+        let (stderr, err_used) = chunk(&err, 0, done, CHUNK_MAX);
+        let out_next = out_at + out_used as u64;
+        let err_next = err_at + err_used as u64;
+        let drained = out_next >= size(&out_path) && err_next >= size(&err_path);
+        let mut answer = json!({
+            "stdout": stdout,
+            "stderr": stderr,
+            "outOffset": out_next,
+            "errOffset": err_next,
+            "cut": false,
+            "detached": true,
+            "state": "running",
+        });
+        if let (Some(receipt), true) = (receipt, drained) {
+            answer["state"] = json!("finished");
+            answer["exitCode"] = receipt["exitCode"].clone();
+            answer["timedOut"] = receipt["timedOut"].clone();
+            answer["installedSha256"] = receipt["installedSha256"].clone();
+            let audited = dir.join(format!("{id}.audited"));
+            if !audited.exists() && rightkit_fs::atomic_write(&audited, b"1").is_ok() {
+                self.activity(
+                    spec["callerName"].as_str().unwrap_or_default(),
+                    if receipt["timedOut"] == true {
+                        "timed_out"
+                    } else {
+                        "ran"
+                    },
+                    [
+                        spec["job"].as_str().unwrap_or_default(),
+                        spec["repo"].as_str().unwrap_or_default(),
+                        spec["commit"].as_str().unwrap_or_default(),
+                    ],
+                    receipt["exitCode"].clone(),
+                    0,
+                );
+            }
+        }
+        Ok(answer)
+    }
+
+    fn wait(&self, params: &Value, via: Via<'_>) -> Result<Value, Refusal> {
+        let id =
+            string_param(params, "id").ok_or_else(|| refuse("bad_request", "`id` is required"))?;
+        if !job_id_ok(&id) {
+            return Err(refuse("bad_request", "not a peer job id"));
+        }
+        let out_at = params.get("outOffset").and_then(Value::as_u64).unwrap_or(0);
+        let err_at = params.get("errOffset").and_then(Value::as_u64).unwrap_or(0);
+        let ms = params
+            .get("waitMs")
+            .and_then(Value::as_u64)
+            .unwrap_or(WAIT_MAX_MS)
+            .min(WAIT_MAX_MS);
+        let Some(job) = self
+            .find(&id, via)
+            .filter(|j| !matches!(lock(&j.inner).phase, Phase::Detached))
+        else {
+            return self.wait_detached(&id, via, out_at, err_at, ms);
+        };
+        let guard = lock(&job.inner);
+        let (inner, _) = job
+            .changed
+            .wait_timeout_while(guard, Duration::from_millis(ms), |i| {
+                i.out.len() as u64 <= out_at
+                    && i.err.len() as u64 <= err_at
+                    && matches!(
+                        i.phase,
+                        Phase::AwaitingGrant { .. } | Phase::Preparing | Phase::Running
+                    )
+            })
+            .unwrap_or_else(|e| e.into_inner());
+        let done = matches!(inner.phase, Phase::Finished { .. } | Phase::Failed { .. });
+        let (stdout, out_next) = chunk(&inner.out, out_at as usize, done, CHUNK_MAX);
+        let (stderr, err_next) = chunk(&inner.err, err_at as usize, done, CHUNK_MAX);
+        let drained = out_next >= inner.out.len() && err_next >= inner.err.len();
+        let mut answer = json!({
+            "stdout": stdout,
+            "stderr": stderr,
+            "outOffset": out_next,
+            "errOffset": err_next,
+            "cut": inner.cut,
+        });
+        answer["state"] = match &inner.phase {
+            Phase::AwaitingGrant { .. } => json!("awaiting_grant"),
+            Phase::Preparing | Phase::Running | Phase::Detached => json!("running"),
+            _ if !drained => json!("running"),
+            Phase::Finished {
+                exit_code,
+                timed_out,
+            } => {
+                answer["exitCode"] = json!(exit_code);
+                answer["timedOut"] = json!(timed_out);
+                json!("finished")
+            }
+            Phase::Failed { code, message } => {
+                answer["code"] = json!(code);
+                answer["message"] = json!(message);
+                json!("refused")
+            }
+        };
+        Ok(answer)
+    }
+
+    fn withdraw(&self, params: &Value, via: Via<'_>) -> Result<Value, Refusal> {
+        let id =
+            string_param(params, "id").ok_or_else(|| refuse("bad_request", "`id` is required"))?;
+        if !job_id_ok(&id) {
+            return Err(refuse("bad_request", "not a peer job id"));
+        }
+        if let Some(job) = self.find(&id, via) {
+            job.withdrawn.store(true, Ordering::SeqCst);
+            if let Phase::AwaitingGrant { approval, summary } = &lock(&job.inner).phase {
+                if let Err((code, _)) = self.host.decline_grant(&job.family, approval, summary) {
+                    self.host
+                        .warn("peer_run.withdraw_failed", json!({ "code": code }));
+                }
+            }
+        }
+        if let Some(dir) = self.runs_dir() {
+            let owned = std::fs::read_to_string(dir.join(format!("{id}.spec.json")))
+                .ok()
+                .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+                .is_some_and(|s| s["caller"] == via.device_id);
+            if owned {
+                self.host.note_io(
+                    "peer_run.withdraw",
+                    rightkit_fs::atomic_write(&dir.join(format!("{id}.stop")), b"1")
+                        .map_err(|e| std::io::Error::other(e.to_string())),
+                );
+            }
+        }
+        Ok(json!({ "ok": true }))
+    }
+}

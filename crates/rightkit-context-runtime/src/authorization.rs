@@ -222,8 +222,27 @@ fn paths_equal_loose(left: &str, right: &str) -> bool {
     }
 }
 
-const PROFILES_DIR: &str = "ClaudeProfiles";
+pub(crate) const PROFILES_DIR: &str = "ClaudeProfiles";
 
+/// What the host decides about reading its registry. The default is the strict one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RegistryRules {
+    /// Deny a read while a profile's registry holds bindings the account registry lacks.
+    pub refuse_orphaned_profile: bool,
+}
+impl Default for RegistryRules {
+    fn default() -> Self {
+        Self {
+            refuse_orphaned_profile: true,
+        }
+    }
+}
+static REGISTRY_RULES: std::sync::OnceLock<RegistryRules> = std::sync::OnceLock::new();
+/// Set the host's registry rules for this process, before the first read. The first call wins;
+/// `false` means other rules were already in place.
+pub fn install_registry_rules(rules: RegistryRules) -> bool {
+    *REGISTRY_RULES.get_or_init(|| rules) == rules
+}
 /// Registry path resolution mirroring `mcp/project-registry.mjs
 /// defaultRegistryPath`: `RIGHTKIT_CONTEXT_PROJECT_REGISTRY` overrides, else
 /// `APPDATA` (Windows) or `HOME` + `Cortex/project-registry.json`, both read
@@ -260,7 +279,8 @@ fn profile_registry_path() -> Option<PathBuf> {
 /// A missing registry file is the JS `ENOENT → empty bindings` case; a
 /// malformed one fails closed as an installation-grant denial. A profile copy
 /// holding bindings the account registry lacks also fails closed
-/// (`profile_registry_orphaned`), naming both files.
+/// (`profile_registry_orphaned`), naming both files, unless the host's [`RegistryRules`]
+/// say otherwise.
 pub fn load_installation_registry() -> Result<InstallationRegistryV1, AuthorizationDenial> {
     let Some(path) = default_registry_path() else {
         return Err(AuthorizationDenial::new(
@@ -269,7 +289,14 @@ pub fn load_installation_registry() -> Result<InstallationRegistryV1, Authorizat
         ));
     };
     let registry = read_registry_file(&path)?.unwrap_or_default();
-    refuse_orphaned_profile_registry(&path, &registry)?;
+    if REGISTRY_RULES
+        .get()
+        .copied()
+        .unwrap_or_default()
+        .refuse_orphaned_profile
+    {
+        refuse_orphaned_profile_registry(&path, &registry)?;
+    }
     Ok(registry)
 }
 

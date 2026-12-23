@@ -9,5 +9,11 @@ public enum RightKitTextMetrics {
     public static func width(_ text: String, font: NSFont) -> CGFloat {
         ceil((text as NSString).size(withAttributes: [.font: font]).width)
     }
+
+    /// Whether any line, in its own font, is wider than `maxWidth`.
+    @MainActor
+    public static func anyWider(than maxWidth: CGFloat, _ lines: [(text: String, font: NSFont)]) -> Bool {
+        lines.contains { width($0.text, font: $0.font) > maxWidth }
+    }
 }
 #endif

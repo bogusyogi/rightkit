@@ -10659,12 +10659,20 @@ name = "rightkit-agent-task-journal"
 version = "0.1.4"
 dependencies = [
  "rightkit-agent-task-contract",
+ "rightkit-child-process",
  "rightkit-crypto",
+ "rightkit-daemon",
  "rightkit-db",
+ "rightkit-device-link-core",
+ "rightkit-env",
  "rightkit-fs",
  "rightkit-job-queue",
+ "rightkit-llm",
+ "rightkit-logs",
+ "rightkit-mcp",
  "rightkit-mesh",
  "rightkit-sync",
+ "rightkit-sys",
  "rightkit-time",
  "rightkit-wait",
  "serde",
@@ -11332,7 +11340,7 @@ version = "0.1.1"
 
 [[package]]
 name = "rightkit-context"
-version = "0.2.2"
+version = "0.3.0"
 dependencies = [
  "clap",
  "rightkit-child-process",
@@ -11343,6 +11351,7 @@ dependencies = [
  "rightkit-db",
  "rightkit-fs",
  "rightkit-memory-core",
+ "rightkit-repo-graph",
  "serde_json",
  "tempfile",
 ]
@@ -11424,6 +11433,7 @@ dependencies = [
  "rightkit-context-federation",
  "rightkit-context-protocol",
  "rightkit-context-provider-sdk",
+ "rightkit-credentials",
  "rightkit-crypto",
  "rightkit-daemon",
  "rightkit-db",
@@ -11441,6 +11451,7 @@ dependencies = [
  "rightkit-sandbox",
  "rightkit-search",
  "rightkit-sync",
+ "rightkit-sys",
  "rightkit-time",
  "rightkit-wait",
  "ruzstd",
@@ -11899,9 +11910,11 @@ dependencies = [
  "rightkit-dictation-command-host",
  "rightkit-dictation-core",
  "rightkit-dictation-models",
+ "rightkit-dictation-pill",
  "rightkit-dictation-telemetry",
  "rightkit-fs",
  "rightkit-hotkeys",
+ "rightkit-media-control",
  "rightkit-tauri-shell",
  "rightkit-text-polish",
  "rightkit-transcript-library",
@@ -12426,6 +12439,7 @@ dependencies = [
  "scraper",
  "serde",
  "serde_json",
+ "tempfile",
  "tokio",
  "tracing",
  "tracing-subscriber",
@@ -12463,6 +12477,7 @@ dependencies = [
  "rightkit-device",
  "rightkit-fs",
  "rightkit-http",
+ "rightkit-ingest-engine",
  "rightkit-ingest-protocol",
  "rightkit-job-queue",
  "rightkit-license",
@@ -12472,6 +12487,7 @@ dependencies = [
  "rightkit-onnx",
  "rightkit-roots",
  "rightkit-sidecar",
+ "rightkit-speech-client",
  "rightkit-sync",
  "rightkit-tauri-shell",
  "rightkit-time",
@@ -12481,6 +12497,7 @@ dependencies = [
  "tauri-plugin-dialog",
  "tauri-plugin-process",
  "tauri-plugin-updater",
+ "tempfile",
  "tokio",
  "tracing",
  "tracing-subscriber",
@@ -12530,12 +12547,16 @@ dependencies = [
 name = "rightkit-launcher-win"
 version = "0.2.2"
 dependencies = [
+ "rightkit-a11y-win",
  "rightkit-automation",
  "rightkit-child-process",
  "rightkit-clipboard-history",
  "rightkit-fs",
  "rightkit-hotkeys",
  "rightkit-launcher",
+ "rightkit-notch-ui",
+ "rightkit-overlay",
+ "rightkit-overlay-win",
  "rightkit-win-ui",
  "serde_json",
  "windows 0.62.2",
@@ -13005,6 +13026,7 @@ dependencies = [
  "rightkit-device-link-types",
  "rightkit-fs",
  "rightkit-logs",
+ "rightkit-sidecar",
  "rightkit-sync-keys",
  "ring",
  "serde",
@@ -13059,6 +13081,10 @@ dependencies = [
 name = "rightkit-notch-ui"
 version = "0.2.7"
 dependencies = [
+ "rightkit-a11y-win",
+ "rightkit-automation",
+ "rightkit-hotkeys",
+ "rightkit-overlay",
  "rightkit-theme",
  "rightkit-win-ui",
  "windows 0.62.2",
@@ -13387,6 +13413,7 @@ dependencies = [
  "rightkit-control",
  "rightkit-credentials",
  "rightkit-daemon",
+ "rightkit-env",
  "rightkit-ffmpeg",
  "rightkit-fs",
  "rightkit-roots",
@@ -13413,6 +13440,7 @@ dependencies = [
  "blake3",
  "rightkit-child-process",
  "rightkit-control",
+ "rightkit-db",
  "rightkit-fs",
  "serde",
  "serde_json",
@@ -13492,6 +13520,7 @@ dependencies = [
  "rightkit-owner-approvals",
  "rightkit-system-monitor",
  "rightkit-time",
+ "rightkit-wait",
  "serde",
  "serde_json",
  "sysinfo",
@@ -13503,7 +13532,12 @@ dependencies = [
 name = "rightkit-remote-run"
 version = "0.1.0"
 dependencies = [
+ "rightkit-child-process",
+ "rightkit-env",
  "rightkit-fs",
+ "rightkit-time",
+ "rightkit-wait",
+ "serde_json",
 ]
 
 [[package]]
@@ -13812,9 +13846,13 @@ dependencies = [
  "getrandom 0.4.3",
  "hkdf",
  "rightkit-credentials",
+ "rightkit-crypto",
  "rightkit-fs",
+ "rightkit-http",
  "rightkit-identity",
  "rightkit-sync",
+ "rightkit-time",
+ "serde_json",
  "sha2 0.11.1",
  "thiserror 2.0.21",
  "x25519-dalek",
@@ -13872,6 +13910,7 @@ dependencies = [
  "rightkit-daemon",
  "rightkit-deep-link",
  "rightkit-device",
+ "rightkit-env",
  "rightkit-fs",
  "rightkit-hotkeys",
  "rightkit-http",
@@ -13886,6 +13925,7 @@ dependencies = [
  "rightkit-presence",
  "rightkit-sidecar",
  "rightkit-signal",
+ "rightkit-sys",
  "rightkit-wait",
  "rustls",
  "serde",

@@ -1,4 +1,4 @@
-import { type Dispatch, type SetStateAction, useEffect, useState } from "react";
+import { useCallback, type Dispatch, type SetStateAction, useEffect, useState } from "react";
 
 /**
  * Trial request and key activation as one hook: the email shape check, the request/activate calls
@@ -127,7 +127,14 @@ export function useTrialActivation<View, Message>({
     }
   }
 
+  const [hasKey, setHasKey] = useState(false);
+  /** The key field shows once a key was sent, or when the user says they have one. */
+  const keyEntryVisible = trialPhase === "sent" || hasKey;
+  const showKeyEntry = useCallback(() => setHasKey(true), []);
+
   return {
+    keyEntryVisible,
+    showKeyEntry,
     activateTrial,
     requestTrial,
     setTrialEmail,

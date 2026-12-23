@@ -39,6 +39,21 @@ pub fn is_enrolled(cwd: &Path) -> bool {
 }
 
 /// `secs` as a short age: "under a minute", "7 min", "3 h", "2 d".
+pub fn plain_search_fallback(
+    status: Option<&Value>,
+    root: &Path,
+    query: &str,
+) -> Option<crate::pull::plain_search::PlainSearchReceipt> {
+    if !crate::pull::plain_search::graph_status_needs_plain_search(status) {
+        return None;
+    }
+    let reason = status
+        .and_then(|status| status.get("state"))
+        .and_then(Value::as_str)
+        .unwrap_or("not_checked");
+    Some(crate::pull::plain_search::plain_search(root, query, reason))
+}
+
 pub fn age_text(secs: u64) -> String {
     match secs {
         0..=59 => "under a minute".to_owned(),
@@ -109,22 +124,24 @@ pub fn staleness_line(status: Option<&Value>, enrolled: bool) -> Option<String> 
             };
             Some(format!(
                 "Membrane graph: STALE{why}{age}; code-graph facts may be out of date \
-                 (blueprint refresh)."
+                 ({}blueprint refresh).",
+                crate::paths::HOST_COMMAND
             ))
         }
-        Some("missing") if !enrolled => Some(
+        Some("missing") if !enrolled => Some(format!(
             "Membrane graph: NOT ENROLLED for this folder; no code-graph facts \
-             (blueprint enroll)."
-                .to_owned(),
-        ),
-        Some("missing") => Some(
+             ({}blueprint enroll).",
+            crate::paths::HOST_COMMAND
+        )),
+        Some("missing") => Some(format!(
             "Membrane graph: NOT BUILT for this repository; no code-graph facts \
-             (blueprint build)."
-                .to_owned(),
-        ),
-        Some("corrupt") => Some(
-            "Membrane graph: UNREADABLE store; no code-graph facts (blueprint build).".to_owned(),
-        ),
+             ({}blueprint build).",
+            crate::paths::HOST_COMMAND
+        )),
+        Some("corrupt") => Some(format!(
+            "Membrane graph: UNREADABLE store; no code-graph facts ({}blueprint build).",
+            crate::paths::HOST_COMMAND
+        )),
         // "unknown", "unavailable" and anything this build does not know: not verified.
         _ => Some(format!(
             "Membrane graph: freshness UNKNOWN{age}; not verified against HEAD or the working \
@@ -202,8 +219,32 @@ pub fn root_status(root: &str, graph: Option<&Value>, resident: Option<&Value>) 
             }
         }
     };
+    let published = resident
+        .and_then(|resident| resident.pointer("/blueprint/coverageReport/roots"))
+        .and_then(Value::as_array)
+        .and_then(|items| {
+            items.iter().find(|item| {
+                item.get("root")
+                    .and_then(Value::as_str)
+                    .is_some_and(|candidate| same_root(candidate, root))
+            })
+        })
+        .cloned();
+    let entry = published.unwrap_or_else(|| {
+        crate::blueprint_wire::root_entry(
+            root,
+            graph.and_then(|graph| graph.get("generationId")),
+            graph
+                .and_then(|graph| graph.get("complete"))
+                .and_then(Value::as_bool),
+            freshness_state,
+        )
+    });
     json!({
         "root": root,
+        "answerLabel": entry.get("answerLabel"),
+        "sensors": entry.get("sensors"),
+        "conditions": entry.get("conditions"),
         "freshness": freshness_state,
         "staleness": staleness_line(graph, true),
         "generationId": field("generationId"),

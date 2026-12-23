@@ -6,6 +6,8 @@ import Foundation
 @MainActor
 public final class BYOKPolishSettings: ObservableObject {
     @Published public private(set) var savedProviders: Set<String> = []
+    /// A key may be stored for these, but the Keychain could not be read.
+    @Published public private(set) var unreadableProviders: Set<String> = []
     @Published public private(set) var selectedProvider: String
     @Published public var lastMessage = ""
 
@@ -21,7 +23,11 @@ public final class BYOKPolishSettings: ObservableObject {
         reload()
     }
 
-    public func reload() { savedProviders = store.savedProviders() }
+    public func reload() {
+        let states = store.providerIDs.map { ($0, store.keyState(for: $0)) }
+        savedProviders = Set(states.filter { $0.1 == .saved }.map(\.0))
+        unreadableProviders = Set(states.filter { $0.1 == .unreadable }.map(\.0))
+    }
     public func save(_ key: String, for provider: String) {
         do {
             try store.save(key.trimmingCharacters(in: .whitespacesAndNewlines), for: provider)

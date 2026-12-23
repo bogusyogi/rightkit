@@ -136,3 +136,18 @@ export function useProviderKeys<P extends string, S>(port: ProviderKeysPort<P, S
 
   return { status, drafts, setDraft, error, notice, saving, save, clear };
 }
+
+/**
+ * One error line for a screen with a key panel: the screen's own error first, else the panel's. Dismissing clears
+ * both, and `clearSignal` (the panel's `clearErrorSignal`) tells the panel to drop its copy.
+ */
+export function useProviderKeyError(screenError: string, clearScreenError: () => void) {
+  const [keyError, setKeyError] = useState("");
+  const [clearSignal, setClearSignal] = useState(0);
+  const dismiss = useCallback(() => {
+    clearScreenError();
+    setKeyError("");
+    setClearSignal((signal) => signal + 1);
+  }, [clearScreenError]);
+  return { message: screenError || keyError, onKeyErrorChange: setKeyError, clearSignal, dismiss };
+}

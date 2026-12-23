@@ -14,6 +14,7 @@
     unused_imports
 )]
 
+pub mod app_host;
 pub mod asr_compat;
 pub mod asr_compat_report;
 pub mod capture_folder;
@@ -65,6 +66,7 @@ pub mod wake_lab;
 
 pub mod dictation_error;
 pub mod engine_event_consumer;
+pub mod hub_morph;
 pub mod start_sequence;
 
 pub use rightkit_dictation_app_runtime::{engine_process, engine_supervisor, sidecar_log};

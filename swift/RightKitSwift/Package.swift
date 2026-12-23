@@ -32,6 +32,8 @@ let package = Package(
         .library(name: "RightKitPillCABI", targets: ["RightKitPillCABI"]),
         .library(name: "RightKitVoiceCommand", targets: ["RightKitVoiceCommand"]),
         .library(name: "RightKitDictationCapture", targets: ["RightKitDictationCapture"]),
+        .library(name: "RightKitDictationLifecycle", targets: ["RightKitDictationLifecycle"]),
+        .library(name: "RightKitUIKitHost", targets: ["RightKitUIKitHost"]),
         .library(name: "RightKitWatch", targets: ["RightKitWatch"]),
         .library(name: "RightKitUI", targets: ["RightKitUI"]),
         .library(name: "RightKitDesign", targets: ["RightKitDesign"]),
@@ -109,12 +111,13 @@ let package = Package(
         .testTarget(name: "RightKitCloudSyncTests", dependencies: ["RightKitCloudSync"]),
         // Transcript library and phone -> Mac queue sync of a desktop ingestion app, and its synced-credential switch.
         .target(name: "RightKitIngestSync", dependencies: ["RightKitCloudSync", "RightKitAppleCredentials", "RightKitLicense"], swiftSettings: [.swiftLanguageMode(.v5)]),
+        .testTarget(name: "RightKitIngestSyncTests", dependencies: ["RightKitIngestSync", "RightKitIngest", "RightKitCloudSync", "RightKitFS"], swiftSettings: [.swiftLanguageMode(.v5)]),
         // App Group primitives, share-extension intake queue, Live Activity lifecycle, WatchConnectivity
         // delivery ledger. Foundation-only (ActivityKit/WatchConnectivity guarded by canImport).
         .target(name: "RightKitStore", dependencies: ["RightKitFS", "RightKitJobQueue"]),
         .testTarget(name: "RightKitStoreTests", dependencies: ["RightKitStore"]),
         .target(name: "RightKitImportQueue", dependencies: ["RightKitStore"]),
-        .testTarget(name: "RightKitImportQueueTests", dependencies: ["RightKitImportQueue"]),
+        .testTarget(name: "RightKitImportQueueTests", dependencies: ["RightKitImportQueue", "RightKitStore"]),
         // Setup flow of an onboarding screen: step restore, microphone check, model actions.
         .target(name: "RightKitOnboarding", dependencies: ["RightKitAudio", "RightKitSpeech", "RightKitStore"]),
         .testTarget(name: "RightKitOnboardingTests", dependencies: ["RightKitOnboarding", "RightKitSpeech"]),
@@ -141,6 +144,7 @@ let package = Package(
         .testTarget(name: "RightKitAppleCredentialsTests", dependencies: ["RightKitAppleCredentials"]),
         .target(name: "RightKitOverlay"),
         .target(name: "RightKitActionChannel", linkerSettings: [.linkedFramework("Security", .when(platforms: [.macOS]))]),
+        .testTarget(name: "RightKitActionChannelTests", dependencies: ["RightKitActionChannel"]),
         .target(name: "RightKitMenuBarHelper", dependencies: ["RightKitActionChannel"]),
         // C callback table and host-named export macro for a pill hosted from another language.
         .target(name: "RightKitPillCABI"),
@@ -148,6 +152,9 @@ let package = Package(
         .testTarget(name: "RightKitDictationPillTests", dependencies: ["RightKitDictationPill", "RightKitPillCABI"]),
         .target(name: "RightKitVoiceCommand", dependencies: ["RightKitStore"]),
         .target(name: "RightKitDictationCapture", dependencies: ["RightKitVoiceCommand", "RightKitStore", "RightKitAudio", "RightKitSpeech"]),
+        .target(name: "RightKitDictationLifecycle"),
+        .testTarget(name: "RightKitDictationLifecycleTests", dependencies: ["RightKitDictationLifecycle"]),
+        .target(name: "RightKitUIKitHost", dependencies: ["RightKitSpeech"], swiftSettings: [.swiftLanguageMode(.v5)]),
         .testTarget(name: "RightKitVoiceCommandTests", dependencies: ["RightKitVoiceCommand", "RightKitStore", "RightKitAudio"]),
         .testTarget(name: "RightKitDictationCaptureTests", dependencies: ["RightKitDictationCapture", "RightKitVoiceCommand", "RightKitStore", "RightKitAudio", "RightKitSpeech"]),
         .testTarget(name: "RightKitOverlayTests", dependencies: ["RightKitOverlay"]),
@@ -212,7 +219,7 @@ let package = Package(
         // Swift 5 mode: the monitors hand transcript readers and store caches to their own read queues.
         .target(name: "RightKitAgentSessions", dependencies: ["RightKitSystem", "RightKitWatch", "RightKitDB"], swiftSettings: [.swiftLanguageMode(.v5)]),
         .testTarget(name: "RightKitAgentSessionsTests", dependencies: ["RightKitAgentSessions"], swiftSettings: [.swiftLanguageMode(.v5)]),
-        .target(name: "RightKitLauncher", dependencies: ["RightKitAccessibility", "RightKitSystem"]),
+        .target(name: "RightKitLauncher", dependencies: ["RightKitAccessibility", "RightKitHotkeys", "RightKitOverlay", "RightKitPresentation", "RightKitSystem"]),
         .testTarget(name: "RightKitLauncherTests", dependencies: ["RightKitLauncher", "RightKitSystem"]),
         .target(name: "RightKitHubQA", dependencies: ["RightKitHub"]),
         .testTarget(name: "RightKitEngineClientTests", dependencies: ["RightKitEngineClient"]),
@@ -259,5 +266,6 @@ let package = Package(
         .testTarget(name: "RightKitTranscriptContentTests", dependencies: ["RightKitTranscriptContent"]),
         // Display value model for response surfaces: bounded text segmentation, composition, compact excerpts. Foundation only.
         .target(name: "RightKitPresentation"),
+        .testTarget(name: "RightKitPresentationTests", dependencies: ["RightKitPresentation"]),
     ],
 )

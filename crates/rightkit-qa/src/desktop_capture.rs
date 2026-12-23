@@ -61,6 +61,121 @@ impl Rect {
     pub fn to_json(self) -> Value {
         json!({ "x": self.x, "y": self.y, "w": self.w, "h": self.h })
     }
+
+    /// A box from `[x, y, w, h]` or from an object with `x`/`left`, `y`/`top`, `w`/`width` and
+    /// `h`/`height`.
+    pub fn from_bounds(bounds: &Value) -> Option<Rect> {
+        if let Some(items) = bounds.as_array() {
+            let numbers: Vec<f64> = items.iter().filter_map(Value::as_f64).collect();
+            return match numbers.as_slice() {
+                [x, y, w, h, ..] => Some(Rect {
+                    x: *x,
+                    y: *y,
+                    w: *w,
+                    h: *h,
+                }),
+                _ => None,
+            };
+        }
+        let pick = |keys: &[&str]| {
+            keys.iter()
+                .find_map(|key| bounds.get(*key).and_then(Value::as_f64))
+        };
+        Some(Rect {
+            x: pick(&["x", "left"])?,
+            y: pick(&["y", "top"])?,
+            w: pick(&["w", "width"])?,
+            h: pick(&["h", "height"])?,
+        })
+    }
+
+    /// Whether the two boxes cover common ground by more than the rounding slack.
+    pub fn overlaps(&self, other: &Rect) -> bool {
+        self.x + LAYOUT_SLACK < other.x + other.w
+            && other.x + LAYOUT_SLACK < self.x + self.w
+            && self.y + LAYOUT_SLACK < other.y + other.h
+            && other.y + LAYOUT_SLACK < self.y + self.h
+    }
+
+    /// Whether the box lies in a `width` by `height` window, within the rounding slack.
+    pub fn inside(&self, width: u32, height: u32) -> bool {
+        self.within_width(width)
+            && self.y >= -LAYOUT_SLACK
+            && self.y + self.h <= f64::from(height) + LAYOUT_SLACK
+    }
+
+    /// Whether the box lies between the left and right edges of a `width` wide window.
+    pub fn within_width(&self, width: u32) -> bool {
+        self.x >= -LAYOUT_SLACK && self.x + self.w <= f64::from(width) + LAYOUT_SLACK
+    }
+}
+
+/// `{x, y, w, h}`, or null for no box.
+pub fn rect_or_null(rect: Option<Rect>) -> Value {
+    rect.map_or(Value::Null, Rect::to_json)
+}
+
+/// The box of the window `label` among `obs`.
+pub fn window_rect(obs: &[Obs], label: &str) -> Option<Rect> {
+    obs.iter().find(|o| o.label == label).map(|o| o.rect)
+}
+
+/// Whether a window `label` is within `tolerance` of `size` (width, height).
+pub fn has_window_sized(obs: &[Obs], label: &str, size: (f64, f64), tolerance: f64) -> bool {
+    obs.iter().any(|o| {
+        o.label == label
+            && (o.rect.w - size.0).abs() <= tolerance
+            && (o.rect.h - size.1).abs() <= tolerance
+    })
+}
+
+/// Whether `label` is the only window and is at most `max_width` wide.
+pub fn only_window_narrow(obs: &[Obs], label: &str, max_width: f64) -> bool {
+    obs.iter()
+        .any(|o| o.label == label && o.rect.w <= max_width)
+        && obs.iter().all(|o| o.label == label)
+}
+
+/// Layout boxes are fractional; one pixel of difference is not a layout fault.
+const LAYOUT_SLACK: f64 = 1.0;
+
+#[cfg(test)]
+mod rect_tests {
+    use super::*;
+
+    #[test]
+    fn windows_are_found_by_label_and_size() {
+        let obs = [Obs {
+            label: "a".to_string(),
+            id: 0,
+            rect: Rect {
+                x: 0.0,
+                y: 0.0,
+                w: 60.0,
+                h: 30.0,
+            },
+            scale: 1.0,
+        }];
+        assert!(has_window_sized(&obs, "a", (64.0, 32.0), 4.0));
+        assert!(!has_window_sized(&obs, "a", (65.0, 32.0), 4.0));
+        assert!(only_window_narrow(&obs, "a", 60.0));
+        assert!(!only_window_narrow(&obs, "a", 59.0));
+        assert!(window_rect(&obs, "b").is_none());
+        assert_eq!(rect_or_null(None), Value::Null);
+    }
+
+    #[test]
+    fn boxes_parse_from_both_shapes_and_compare_with_slack() {
+        let a = Rect::from_bounds(&json!([0, 0, 10, 10])).unwrap();
+        let b =
+            Rect::from_bounds(&json!({"left": 9, "top": 0, "width": 10, "height": 10})).unwrap();
+        assert!(!a.overlaps(&b));
+        assert!(a.overlaps(&Rect { x: 5.0, ..b }));
+        assert!(a.inside(9, 9));
+        assert!(!a.inside(8, 9));
+        assert!(!b.within_width(17));
+        assert!(Rect::from_bounds(&json!([1, 2])).is_none());
+    }
 }
 
 /// One native window the app shows.

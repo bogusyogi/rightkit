@@ -39,6 +39,49 @@ const CONTENT_KEYS: [&str; 6] = [
     "selected_text",
 ];
 
+/// Threads the dictation runtime and its framework name. Every report allow list trusts them.
+const RUNTIME_THREADS: &[&str] = &[
+    "tokio-runtime-worker",
+    "rightkit-telemetry-writer",
+    "legacy-telemetry-cleanup",
+    "silero_vad_load",
+    "coreml-frontend-lookahead",
+    "engine-prewarm",
+    "engine-event-consumer",
+    "engine-rewarm",
+    "engine-info-restart",
+    "model-update-prompt",
+    "hr-asr-reload-coordinator",
+    "hr-engine-command-probe-log",
+    "dictation-engine-events",
+    "dictation-engine-lifecycle",
+    "hr-engine-worker",
+    "hr-engine-worker-events",
+    "hr-file-transcribe",
+    "hr-kws-worker",
+    "hr-main-asr-worker",
+    "hr-owner-diagnostics",
+    "hr-sidecar-bridge",
+    "hr-speech-accept",
+    "hr-speech-conn",
+    "hr-speech-file",
+    "hr-speech-queue",
+    "hr-speech-send",
+    "hr-speech-yield",
+];
+/// Crates of the dictation runtime and its framework a stack frame may start with.
+const RUNTIME_SYMBOL_ROOTS: &[&str] = &[
+    "rightkit_dictation_command_host",
+    "rightkit_dictation_inference",
+    "rightkit_dictation_runtime",
+    "rightkit_dictation_telemetry",
+    "rightkit_dictation_models",
+    "rightkit_dictation_app_runtime",
+    "rightkit_dictation_engine",
+    "tauri",
+    "tokio",
+];
+
 /// What one application supplies.
 #[derive(Clone, Copy)]
 pub struct DiagnosticsSpec {
@@ -51,7 +94,8 @@ pub struct DiagnosticsSpec {
     pub settings: fn() -> Value,
     /// Log events left out of the archive because they carry content.
     pub content_events: &'static [&'static str],
-    /// The crash report values that are kept as they are.
+    /// The crash report values that are kept as they are. The dictation runtime's own thread names
+    /// and crates are added to `threads` and `symbol_roots`.
     pub report_allow: ReportAllowList<'static>,
     /// What the archive says about its redaction.
     pub redaction_note: &'static str,
@@ -177,6 +221,14 @@ impl Diagnostics {
         fields
     }
 
+    fn threads(&self) -> Vec<&'static str> {
+        [RUNTIME_THREADS, self.0.report_allow.threads].concat()
+    }
+
+    fn symbol_roots(&self) -> Vec<&'static str> {
+        [RUNTIME_SYMBOL_ROOTS, self.0.report_allow.symbol_roots].concat()
+    }
+
     fn archive(&self, mode: ExportMode, native: bool) -> Result<PathBuf, String> {
         telemetry::flush_pending_logs()?;
         let summary = serde_json::to_value(self.bundle())
@@ -194,6 +246,13 @@ impl Diagnostics {
         })
         .collect();
         let crash_dir = (self.0.data_file)("crash");
+        let threads = self.threads();
+        let symbol_roots = self.symbol_roots();
+        let report_allow = ReportAllowList {
+            threads: &threads,
+            symbol_roots: &symbol_roots,
+            ..self.0.report_allow
+        };
         export_archive(&ExportRequest {
             root: &(self.0.data_file)("diagnostics-exports"),
             names: &self.names(),
@@ -208,7 +267,7 @@ impl Diagnostics {
             summary_name: "diagnostics-summary.json",
             summary: &summary,
             crash_dir: Some(crash_dir.as_path()),
-            report_allow: &self.0.report_allow,
+            report_allow: &report_allow,
             include_native_dumps: native,
             manifest_fields: &self.manifest(native),
             exported_at_ms: now_ms(),
@@ -337,6 +396,22 @@ mod tests {
         for key in ["text", "raw_text", "selected_text"] {
             assert!(policy.additional_exact_keys.contains(key), "{key}");
         }
+    }
+
+    #[test]
+    fn the_runtime_names_join_the_application_allow_list() {
+        let mut spec = EXAMPLE.0;
+        spec.report_allow.threads = &["example-thread"];
+        spec.report_allow.symbol_roots = &["example_crate"];
+        let diagnostics = Diagnostics(spec);
+        let threads = diagnostics.threads();
+        assert_eq!(threads.len(), RUNTIME_THREADS.len() + 1);
+        assert!(threads.contains(&"rightkit-telemetry-writer"));
+        assert!(threads.contains(&"example-thread"));
+        let roots = diagnostics.symbol_roots();
+        assert_eq!(roots.len(), RUNTIME_SYMBOL_ROOTS.len() + 1);
+        assert!(roots.contains(&"example_crate"));
+        assert!(threads.len() <= 128 && roots.len() <= 128);
     }
 
     #[test]

@@ -34,6 +34,9 @@ public final class QueueStore: ObservableObject {
     /// pass, and the runner's between-stage checks stop it there.
     private var runningJobID: UUID?
     private var runningTask: Task<JobOutcome, Error>?
+    /// Set when `queue.json` exists but was neither read nor set aside; it is then never
+    /// written over.
+    private var persistBlocked = false
 
     /// Resolved at dispatch so a job records the engine that was selected when
     /// it ran, not whatever the toggle says afterwards.
@@ -325,6 +328,10 @@ public final class QueueStore: ObservableObject {
     // MARK: - Persistence
 
     private func persist() {
+        guard !persistBlocked else {
+            configuration.record("queue_persist_failed", [:])
+            return
+        }
         do {
             let data = try JSONEncoder.ingestStable.encode(jobs)
             try root.atomicWrite(data, to: "queue.json")
@@ -335,7 +342,13 @@ public final class QueueStore: ObservableObject {
 
     private func recover() {
         let url = queueFileURL
-        guard let data = try? Data(contentsOf: url) else { return }
+        guard FileManager.default.fileExists(atPath: url.path) else { return }
+        let data: Data
+        do { data = try Data(contentsOf: url) } catch {
+            persistBlocked = true
+            configuration.record("queue_unreadable", [:])
+            return
+        }
         do {
             var recovered = try JSONDecoder.ingestStable.decode([Job].self, from: data)
             // Anything mid-flight when the app died goes back to queued.
@@ -347,11 +360,13 @@ public final class QueueStore: ObservableObject {
             pump()
         } catch {
             let stamp = Int(Date().timeIntervalSince1970)
-            // RightKitFS has no rename-aside primitive (gap); this stays a plain move.
-            if let aside = try? root.path("queue.json.corrupt-\(stamp)") {
-                try? FileManager.default.moveItem(at: url, to: aside)
+            do {
+                try root.moveAside("queue.json", suffix: ".corrupt-\(stamp)")
+                configuration.record("queue_corrupt_renamed", [:])
+            } catch {
+                persistBlocked = true
+                configuration.record("queue_unreadable", [:])
             }
-            configuration.record("queue_corrupt_renamed", [:])
         }
     }
 }

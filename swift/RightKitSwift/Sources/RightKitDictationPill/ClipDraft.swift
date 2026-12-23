@@ -20,6 +20,11 @@ public struct RightKitPillClipDraft: Equatable, Sendable {
 
     public func showsRaw(of item: RightKitPillClipboardItem) -> Bool { text == item.rawTranscript }
 
+    /// A card width estimated from the text length, held between `minimum` and `maximum`.
+    public func cardWidth(minimum: CGFloat, maximum: CGFloat, perCharacter: CGFloat, padding: CGFloat) -> CGFloat {
+        min(maximum, max(minimum, CGFloat(text.count) * perCharacter + padding))
+    }
+
     /// Raw shows: go back to the polished text. Anything else: show the raw text.
     public mutating func togglePolish(_ item: RightKitPillClipboardItem) {
         guard let raw = item.rawTranscript else { return }

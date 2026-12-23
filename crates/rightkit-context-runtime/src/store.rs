@@ -1241,7 +1241,7 @@ fn lifecycle_event(
         parent_span_id: None,
         artifact_family: registry_token(&metadata.artifact_family, "memory"),
         provider: "cortex".to_string(),
-        provider_version: Some(env!("CARGO_PKG_VERSION").to_string()),
+        provider_version: Some(crate::paths::HOST_BUILD.to_string()),
         release_generation: Some(crate::release_identity::release_generation()),
         phase: phase.to_string(),
         operation: operation.to_string(),
@@ -2419,7 +2419,7 @@ fn put_identified_vector(
             vector,
             &rightkit_embed::ExecutionIdentity {
                 backend: pipeline_id.to_owned(),
-                binary: env!("CARGO_PKG_NAME").to_owned(),
+                binary: crate::paths::HOST_COMPONENT.to_owned(),
                 accelerator: String::new(),
                 parity: None,
             },
@@ -4621,7 +4621,7 @@ impl MemoryStore {
             parent_span_id: None,
             artifact_family: registry_token(&metadata.artifact_family, "memory"),
             provider: "cortex".to_string(),
-            provider_version: Some(env!("CARGO_PKG_VERSION").to_string()),
+            provider_version: Some(crate::paths::HOST_BUILD.to_string()),
             release_generation: Some(crate::release_identity::release_generation()),
             phase: "feedback.recorded".to_string(),
             operation: "evaluate".to_string(),
@@ -4690,7 +4690,7 @@ impl MemoryStore {
                 parent_span_id: Some(opaque_correlation_token(&event_id, "span")),
                 artifact_family: registry_token(&metadata.artifact_family, "memory"),
                 provider: "cortex".to_string(),
-                provider_version: Some(env!("CARGO_PKG_VERSION").to_string()),
+                provider_version: Some(crate::paths::HOST_BUILD.to_string()),
                 release_generation: Some(crate::release_identity::release_generation()),
                 phase: phase.to_string(),
                 operation: "evaluate".to_string(),
@@ -8204,7 +8204,7 @@ impl MemoryStore {
                 client: registry_token(&attribution.client, "unknown"),
                 client_version: None,
                 producer: "adapt_native".into(),
-                producer_version: Some(env!("CARGO_PKG_VERSION").into()),
+                producer_version: Some(crate::paths::HOST_BUILD.into()),
                 session_id: opaque_correlation_token(&session, "session"),
                 turn_id: attribution
                     .turn_id
@@ -8215,7 +8215,7 @@ impl MemoryStore {
                 parent_span_id: None,
                 artifact_family: "adapt".into(),
                 provider: "membrane".into(),
-                provider_version: Some(env!("CARGO_PKG_VERSION").into()),
+                provider_version: Some(crate::paths::HOST_BUILD.into()),
                 release_generation: Some(crate::release_identity::release_generation()),
                 phase: if receipt.selected {
                     "block.delivered".into()

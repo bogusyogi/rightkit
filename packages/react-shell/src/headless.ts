@@ -14,7 +14,8 @@ export type {
   HeadlessSegmentedControl,
 } from "./react/headless.js";
 
-export { playTone, playStateCue, type ToneSpec, type PlayCueOptions } from "./tone.js";
+export { playTone, playStateCue, dictationCueFor, type ToneSpec, type PlayCueOptions, type DictationCue } from "./tone.js";
+export { dictationErrorRules, type DictationErrorSentences } from "./dictation-errors.js";
 export { useTabList } from "./tab-list.js";
 export {
   useHubNavigation,

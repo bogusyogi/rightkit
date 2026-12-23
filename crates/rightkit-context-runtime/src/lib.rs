@@ -18,12 +18,16 @@ pub mod adapt_efficiency;
 pub mod authorization;
 pub mod background_review;
 pub mod background_review_input;
+pub mod blueprint_delivery;
 mod blueprint_one_shot;
+pub mod blueprint_reads;
+pub mod blueprint_wire;
 pub mod cache_prefix;
 pub mod catalog;
 pub mod checkpoint;
 pub mod cli;
 pub mod code_batch;
+pub mod cortex_key;
 pub mod cortex_lifecycle;
 pub mod digest;
 pub mod doctor;
@@ -37,6 +41,7 @@ pub mod lifecycle_log;
 pub mod markdown;
 pub mod memory_provenance;
 pub mod memory_provider;
+pub mod memory_review;
 pub mod paths;
 pub mod provenance;
 pub mod pull;
@@ -79,9 +84,8 @@ pub use background_review::{
     BackgroundReviewLearner, BackgroundReviewLearnerResult, BackgroundReviewObservationSink,
     BackgroundReviewProducer, BackgroundReviewProduction, BackgroundReviewProposalSink,
     BackgroundReviewScheduler, BackgroundReviewSinkError, JsonlBackgroundReviewObservationSink,
-    NoSemanticReviewLearner, CONFIG_PATH_ENV, DEFAULT_CONFIG_RELATIVE_PATH,
-    DEFAULT_OBSERVATIONS_RELATIVE_PATH, MAX_ATTEMPTS, MAX_OBSERVATION_BATCH,
-    MAX_OBSERVATION_FILE_BYTES, MAX_OBSERVATION_RECORD_BYTES, OBSERVATIONS_PATH_ENV,
+    NoSemanticReviewLearner, DEFAULT_CONFIG_RELATIVE_PATH, DEFAULT_OBSERVATIONS_RELATIVE_PATH,
+    MAX_ATTEMPTS, MAX_OBSERVATION_BATCH, MAX_OBSERVATION_FILE_BYTES, MAX_OBSERVATION_RECORD_BYTES,
 };
 
 pub use checkpoint::{

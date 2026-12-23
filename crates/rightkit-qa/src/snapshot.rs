@@ -1238,6 +1238,14 @@ impl Want {
     }
 }
 
+/// Whether any process runs the image `image` (compared without case). An error when the
+/// processes cannot be listed.
+pub fn image_is_running(image: &str) -> Result<bool> {
+    Ok(list_processes(false)?
+        .iter()
+        .any(|process| process.image.eq_ignore_ascii_case(image)))
+}
+
 #[cfg(unix)]
 fn list_processes(with_paths: bool) -> Result<Vec<Proc>> {
     let out = crate::process::output_bounded(
@@ -2467,5 +2475,13 @@ mod exclude_tests {
         prune_store(&store, &std::collections::BTreeSet::new());
         assert_eq!(fs::read_dir(&store).unwrap().count(), 0);
         let _ = fs::remove_dir_all(&tmp);
+    }
+}
+
+#[cfg(all(test, any(unix, windows)))]
+mod image_tests {
+    #[test]
+    fn an_image_nobody_runs_is_not_running() {
+        assert!(!super::image_is_running("rightkit-qa-no-such-image.exe").unwrap());
     }
 }

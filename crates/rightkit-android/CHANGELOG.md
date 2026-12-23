@@ -2,6 +2,8 @@
 
 ## 0.3.9
 
+- Fixed: `DictationController.onStop` while the model loads cancels that recording; the microphone opened once loading ended.
+- `dictation`: `DictationController` now owns the microphone permission gate, launch record requests, resume/stop rules and the self-ended capture stop, and ignores a second tap while the model loads; `ProcessDictationEngine` and `pcmCapture` are new. Not compiled or run yet.
 - New Kotlin: `autofill.LoginAutofillService`, `LoginAutofillAuthActivity` and `ConfirmSaveLoginActivity`; `unlock.VerifiedActivity` and `PromptFailure`; `provider.VaultEngine`, `PasskeyCeremony`, `RevealedLogin`, `CredentialEntryIds` and `PrivilegedAllowlist`; `NativeCall.linked`, `guarded` and `abiMatches`; `CallerPreparation.decideFromAnswers`; `AutofillRules.loginLabel`. `OperationThreads.background` and `foreground` are public.
 - New opt-in `credentials` package (`-Prightkit.credentials=true`, adds `androidx.credentials` 1.5.0): the provider service and its create, get and unlock activities.
 - New `android/release-gates.gradle.kts`: no accessibility service, no placeholder allowlist.

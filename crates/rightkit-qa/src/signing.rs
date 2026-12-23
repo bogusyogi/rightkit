@@ -378,6 +378,16 @@ impl Evidence {
     }
 }
 
+/// [`app_binary`] as a canonical path; an error unless it is an absolute path to a file.
+pub fn selected_app_binary(product: &str) -> crate::Result<PathBuf> {
+    match app_binary() {
+        Some(path) if path.is_absolute() && path.is_file() => Ok(path.canonicalize()?),
+        _ => crate::util::err(format!(
+            "installed {product} QA requires the selected executable"
+        )),
+    }
+}
+
 /// The signed main binary the `sign` step exported as `RIGHTKIT_QA_APP_BINARY`, if any.
 pub fn app_binary() -> Option<PathBuf> {
     app_binary_from(std::env::var_os(APP_BINARY_ENV))

@@ -34,7 +34,7 @@ Resolve workspace paths from `/Volumes/D/claude` or `D:\claude`. Read matching r
 - Build requested shared capabilities in `rightkit/` while keeping app-specific copy, theme, screens & composition in the app; never widen a local task into a shared migration.
 - Execute needed `rightkit/` edits, tool enrollments, PRs & publishes directly by default unless an assigned RightKit coordinator on Pulse serializes concurrent `main` work.
 - Build, test & publish apps locally on the Mac or Dell; run CI for an app only when Adrian requests it, after a local compile unless the machine is busy with other builds.
-- Never build, test or publish RightKit through the local Gate queue: use RightKit CI, or a cloud chat that compiles on Linux & publishes via CI (OD-35).
+- Build & test RightKit locally when the machine is free, where the cache is warm; when it is busy with app builds use RightKit CI or a cloud chat on Linux, whichever is faster, & never wait in line behind apps (OD-35).
 - Build, test & publish only the packages named; nothing is built or published unless listed.
 - Publish a named RightKit package under Adrian's standing approval (K1, O23); release an app only when Adrian asks for that release.
 - Test what changed once, then run the full gate once before delivery; never re-run a passing check on unchanged code, run full builds per edit, or benchmark outside performance work.
@@ -96,7 +96,7 @@ RightKit holds the shared packages, crates, QA, licensing, logging, & release to
 - Read signing, distribution, & licensing runbooks before publication.
 
 ## Commands
-- Compile & test through RightKit CI, or in a cloud chat that compiles on Linux, naming every crate built; never use the local Gate queue on the Mac or Dell, which is for apps (OD-35, `docs/CI.md`).
+- Compile & test here through `gate` when the machine is free, naming every crate built; when it is busy with app builds use RightKit CI or a cloud chat on Linux, whichever is faster, & never wait in line behind apps (OD-35, `docs/CI.md`).
 - Run preflight on the exact commit before every push (`node scripts/preflight.mjs`: seconds, files only).
 - Qualify each named package in CI before merge or publish; never hand-format.
 - Record a red unit in `ci/known-red.json` with its reason; never publish a unit listed there.

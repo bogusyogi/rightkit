@@ -2,6 +2,8 @@
 
 ## 0.8.23
 
+- Additive. Feature `companion` (off by default), moved from an app: `companion_tie` (a window that lives only beside its companion program), `owned_view::OwnedView` (the companion run hidden as a view child), `liveness::watch`, `darwin_notices::watch` and `macos_dock::set_policy_with_icon`. Not compiled.
+- Additive. `resident_attach::{webview_event, wait_until_hidden}` and `PendingRoute::open`, moved from an app.
 - Fix: `pdf_host` is behind `pdf-host` again and `pending_route` is in every build. Before, the gate sat on the wrong module, so a build without `pdf-host` compiled `pdf_host` without `rightkit-pdf`.
 - Additive. Feature `cli-accounts` (off by default): `cli_accounts`, the `list_cli_account_profiles` and `login_cli_provider` Tauri commands, moved from an app.
 - Additive. `script_actions`: the `execute_script_action` command; the host manages `ScriptActionAllowlist` with its action names.

@@ -9,6 +9,11 @@ readme = "README.md"
 repository = "https://github.com/bogusyogi/rightkit"
 include = ["src/**", "Cargo.toml", "README.md", "CHANGELOG.md", "LICENSE-MIT", "LICENSE-APACHE"]
 
+[features]
+default = []
+# `app_data::newest_delivery`; the app picks the SQLCipher provider on rightkit-db.
+history = ["dep:rightkit-db"]
+
 [dependencies]
 blake3 = "1"
 rightkit-child-process = { version = "0.5.18", path = "../rightkit-child-process" }
@@ -16,9 +21,11 @@ rightkit-control = { version = "0.6.11", path = "../rightkit-control" }
 rightkit-fs = { version = "0.5.4", path = "../rightkit-fs", default-features = false, features = ["fs", "digest", "app-dirs"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+rightkit-db = { version = "0.5.13", path = "../rightkit-db", default-features = false, optional = true }
 
 [dev-dependencies]
 tempfile = "3"
+rightkit-db = { version = "0.5.13", path = "../rightkit-db", default-features = false, features = ["sqlcipher-libtomcrypt"] }
 
 [package.metadata.rightkit]
 continuous = false

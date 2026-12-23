@@ -97,12 +97,18 @@ private struct PromptTemplateCloudAdapter: CloudSyncAdapter {
     }
 
     func loadLocal() async throws -> [PromptTemplate] {
-        await MainActor.run { store.templates.filter { store.tombstones[$0.id] == nil } }
+        try await MainActor.run {
+            guard store.isLoaded else { throw CloudSyncError.persistence("prompt templates did not load") }
+            return store.templates.filter { store.tombstones[$0.id] == nil }
+        }
     }
 
     func apply(upserts: [PromptTemplate], deletedIDs: Set<String>) async throws {
         let ids = Set(deletedIDs.compactMap(UUID.init(uuidString:)))
-        await MainActor.run { store.applyRemote(upserts: upserts, deletedIDs: ids) }
+        try await MainActor.run {
+            guard store.isLoaded else { throw CloudSyncError.persistence("prompt templates did not load") }
+            store.applyRemote(upserts: upserts, deletedIDs: ids)
+        }
     }
 }
 
@@ -170,6 +176,9 @@ public actor PromptTemplateCloudSync {
     public func sync() async -> PromptTemplateCloudSyncResult {
         let disabled = PromptTemplateCloudSyncResult(uploaded: 0, downloaded: 0, status: .disabled)
         guard enabledStore.isEnabled else { return disabled }
+        guard await MainActor.run(body: { store.isLoaded }) else {
+            return PromptTemplateCloudSyncResult(uploaded: 0, downloaded: 0, status: .unavailable(messages.libraryUnavailable))
+        }
         let operationGeneration = generation
         let engine = ensureEngine()
         func stale() -> Bool { !enabledStore.isEnabled || generation != operationGeneration }

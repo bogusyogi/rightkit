@@ -31,3 +31,5 @@ pub mod throttle;
 pub mod wheel;
 #[cfg(windows)]
 pub mod wheel_face;
+#[cfg(windows)]
+pub mod wheel_window;

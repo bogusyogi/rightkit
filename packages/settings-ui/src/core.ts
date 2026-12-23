@@ -4,7 +4,7 @@ export * from "./types.js";
 export * from "./backends.js";
 export * from "./useSettings.js";
 export * from "./preferences.js";
-export { SettingsGroup, SettingRow, ProgressBar, formatBytes, SelectControl, PathControl, IndexProgressLine } from "./primitives.js";
+export { SettingsGroup, SettingRow, ProgressBar, formatBytes, formatDownloadSize, SelectControl, PathControl, IndexProgressLine } from "./primitives.js";
 export type { SettingRowProps, SettingsGroupProps, SelectControlProps, PathControlProps, IndexProgressLineProps } from "./primitives.js";
 export { SettingsPanel, SectionFrame, mergeSections, orderSections, searchSections, revealSetting } from "./SettingsPanel.js";
 export type { SettingsPanelProps, NavItemState, SearchMode, SettingsClassNames } from "./SettingsPanel.js";
@@ -36,7 +36,7 @@ export type {
 } from "./search.js";
 export { sectionIcons } from "./icons.js";
 export { prepPercent } from "./model-prep.js";
-export { createModelUpdateStore } from "./model-update-store.js";
+export { createModelUpdateStore, modelUpdatePercent } from "./model-update-store.js";
 export type {
   ModelUpdatePhase,
   ModelUpdateState,
@@ -54,11 +54,12 @@ export { useKeyValueList } from "./key-value-list.js";
 export type { KeyValueList, UseKeyValueListOptions } from "./key-value-list.js";
 export { useVocabulary } from "./vocabulary.js";
 export type { Vocabulary, VocabularyPort, VocabularySuggestionLike, VocabularyTerm, UseVocabularyOptions } from "./vocabulary.js";
-export { useProviderKeys } from "./provider-keys.js";
+export { useProviderKeys, useProviderKeyError } from "./provider-keys.js";
 export type { ProviderKeyCheck, ProviderKeysMessages, ProviderKeysPort, UseProviderKeysOptions } from "./provider-keys.js";
 export { useDeviceSync, syncStatusLabel, summarizeSync } from "./device-sync.js";
 export type { DeviceSyncPort, SyncBridgeStatus, SyncLabels, SyncTone, TranscriptSyncStatus, UseDeviceSyncOptions } from "./device-sync.js";
-export { useSpeechModels } from "./speech-models.js";
+export { useSpeechModels, localModelCard, altModelCardStatus, replacementOffer } from "./speech-models.js";
+export type { AltModelCardStatus, LocalModelCard } from "./speech-models.js";
 export type {
   AltModelDownloadState,
   AltModelEvent,
@@ -122,3 +123,4 @@ export { createPairValidator } from "./pair-validator.js";
 export type { PairValidatorOptions } from "./pair-validator.js";
 export { MicDeviceSelect, micPickerState, unavailableMicName } from "./mic-device-select.js";
 export type { MicDeviceSelectClassNames, MicDeviceSelectLabels, MicDeviceSelectProps, MicPickerState } from "./mic-device-select.js";
+export type { DictationSettingsBlob, SyncProvider } from "./dictation-settings.js";

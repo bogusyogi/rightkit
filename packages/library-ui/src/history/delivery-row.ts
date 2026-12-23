@@ -60,7 +60,7 @@ export function recordDevice(item: DeliveryRecordLike, config: DeliveryRowConfig
  * no delete, no selection and no "Delete all". The store also rejects a foreign-row delete, so the data
  * layer refuses it too.
  */
-export function isLocallyDeletable(item: DeliveryRecordLike, config: DeliveryRowConfig): boolean {
+export function isLocallyDeletable(item: DeliveryRecordLike, config: Pick<DeliveryRowConfig, "localDevice" | "syncedSourceKind">): boolean {
   const device = wireDevice(item);
   if (!device) return item.source?.kind !== config.syncedSourceKind;
   return device === config.localDevice;
@@ -198,4 +198,12 @@ export function recentDeliveryText(item: DeliveryRecordLike, showingRaw: boolean
     hasAiEdit: !!item.raw_transcript && item.raw_transcript !== item.transcript,
     shownText: showingRaw && item.raw_transcript ? item.raw_transcript : item.transcript,
   };
+}
+
+/** The app's process name without `.exe`, capitalised, else the window title; files and synced rows use `targetLabel`. */
+export function plainAppName(item: DeliveryRecordLike, config: DeliveryRowConfig): string {
+  if (item.source?.kind === config.fileSourceKind || item.source?.kind === config.syncedSourceKind) return targetLabel(item, config);
+  const process = item.target?.process_name?.trim().replace(/\.exe$/i, "");
+  if (process) return process.charAt(0).toUpperCase() + process.slice(1);
+  return item.target?.window_title?.trim() || config.labels.unknownApp;
 }

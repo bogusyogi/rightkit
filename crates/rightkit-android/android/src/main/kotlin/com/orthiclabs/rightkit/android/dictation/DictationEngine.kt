@@ -1,5 +1,6 @@
 package com.orthiclabs.rightkit.android.dictation
 
+import android.content.Context
 import java.io.File
 
 /**
@@ -37,4 +38,27 @@ class DictationEngineHolder(
         }
         return e
     }
+}
+
+/**
+ * The one [DictationEngineHolder] of a process, shared by everything that dictates. Keep one
+ * instance in a top-level `object`. The model lives at [modelSubdirectory] under `filesDir`.
+ */
+class ProcessDictationEngine(
+    private val modelSubdirectory: String,
+    private val missingModelMessage: (File) -> String,
+    private val create: (filesDir: String, nativeLibraryDir: String) -> DictationEngine,
+) {
+    private var holder: DictationEngineHolder? = null
+
+    fun holder(context: Context): DictationEngineHolder {
+        val app = context.applicationContext
+        return holder(app.filesDir, app.applicationInfo.nativeLibraryDir)
+    }
+
+    @Synchronized
+    fun holder(filesDir: File, nativeLibraryDir: String): DictationEngineHolder =
+        holder ?: DictationEngineHolder(File(filesDir, modelSubdirectory), missingModelMessage) {
+            create(filesDir.absolutePath, nativeLibraryDir)
+        }.also { holder = it }
 }

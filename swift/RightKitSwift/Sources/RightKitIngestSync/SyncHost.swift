@@ -24,13 +24,20 @@ public struct IngestSyncLibraryItem: Sendable {
 /// The host's library and job queue.
 @MainActor
 public protocol IngestSyncHost: AnyObject {
+    /// False while the library on disk could not be read. A pass then changes nothing.
+    var isSyncLibraryLoaded: Bool { get }
+    /// Ids the user deleted, recorded durably when deleted, sync on or off. A published item
+    /// that is missing and not listed was lost: it is never tombstoned and is fetched again.
+    var syncRecordedDeletions: Set<UUID> { get }
+    /// Forgets recorded deletions whose tombstones sync has stored.
+    func clearSyncRecordedDeletions(_ ids: Set<UUID>) throws
     var syncLibraryItems: [IngestSyncLibraryItem] { get }
     /// Publishes the current value on subscribe, then once per library change.
     var syncLibraryChanges: AnyPublisher<Void, Never> { get }
     func hasSyncLibraryItem(_ id: UUID) -> Bool
     /// Saves a transcript that arrived from another device and returns its local id.
     func saveSynced(_ transcript: TranscriptPayload) throws -> UUID
-    func deleteSyncLibraryItem(_ id: UUID)
+    func deleteSyncLibraryItem(_ id: UUID) throws
     /// The Mac reported progress or failure for a request this device submitted.
     func applyMacStatus(requestID: String, status: QueueRequestStatus, detail: String?)
     /// The transcript of a Mac-run request is saved locally as `itemID`.

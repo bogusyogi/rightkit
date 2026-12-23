@@ -3,7 +3,7 @@ name = "rightkit-remote-run"
 version = "0.1.0"
 edition = "2021"
 rust-version = "1.98.0"
-description = "The pure parts of running a command for another computer or for the owner: argument and branch checks, text that shows as written, the bound digest and output paging."
+description = "Running a command for another computer or for the owner: argument and branch checks, text that shows as written, the bound digest, output paging and the approved-run engines over a host trait."
 license = "MIT OR Apache-2.0"
 readme = "README.md"
 repository = "https://github.com/bogusyogi/rightkit"
@@ -13,5 +13,21 @@ include = ["src/**", "README.md", "CHANGELOG.md", "LICENSE-MIT", "LICENSE-APACHE
 name = "rightkit_remote_run"
 path = "src/lib.rs"
 
+[features]
+# `owner` and `peer`: the engines that run an approved command and a granted job, over a host trait.
+engine = [
+    "rightkit-fs/fs",
+    "dep:rightkit-child-process",
+    "dep:rightkit-env",
+    "dep:rightkit-time",
+    "dep:rightkit-wait",
+    "dep:serde_json",
+]
+
 [dependencies]
 rightkit-fs = { version = "0.5.0", path = "../rightkit-fs", default-features = false, features = ["digest"] }
+rightkit-child-process = { version = "0.5.20", path = "../rightkit-child-process", optional = true }
+rightkit-env = { version = "0.1.0", path = "../rightkit-env", optional = true }
+rightkit-time = { version = "0.1.5", path = "../rightkit-time", optional = true }
+rightkit-wait = { version = "0.1.0", path = "../rightkit-wait", optional = true }
+serde_json = { version = "1.0.154", optional = true }

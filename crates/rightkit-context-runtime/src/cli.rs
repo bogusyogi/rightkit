@@ -6,20 +6,16 @@
 //! durable-memory command set defined here.
 
 use crate::scope::normalize_scope;
+use crate::store::{ExternalOutcome, ExternalRecord};
 use crate::{CheckpointV1, MemDb, MemoryStore};
 use clap::{Parser, Subcommand};
 use rightkit_db::rusqlite;
 use rightkit_fs::digest::{sha256_bytes, Sha256Hasher};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::cell::RefCell;
 use std::fmt;
 use std::io::{BufRead, Read, Write};
 use std::path::{Path, PathBuf};
-
-thread_local! {
-    static CAPTURED_IO: RefCell<Option<(String, String)>> = const { RefCell::new(None) };
-}
 
 pub(crate) fn read_request_stdin() -> Result<Vec<u8>, String> {
     let mut input = Vec::new();
@@ -29,68 +25,20 @@ pub(crate) fn read_request_stdin() -> Result<Vec<u8>, String> {
     Ok(input)
 }
 
-/// Run `f` with this thread's stdout and stderr captured instead of written, so the resident can
-/// return what a one-shot routine prints as the data of an answer.
-pub(crate) fn capture_output<T>(f: impl FnOnce() -> T) -> (T, String, String) {
-    CAPTURED_IO.with(|slot| *slot.borrow_mut() = Some((String::new(), String::new())));
-    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(f));
-    let (stdout, stderr) = CAPTURED_IO.with(|slot| slot.borrow_mut().take().unwrap_or_default());
-    match result {
-        Ok(value) => (value, stdout, stderr),
-        Err(payload) => std::panic::resume_unwind(payload),
-    }
-}
-
 pub(crate) fn emit_stdout(args: fmt::Arguments<'_>) {
     emit_stdout_fragment(args, true);
 }
 
 fn emit_stdout_fragment(args: fmt::Arguments<'_>, newline: bool) {
-    CAPTURED_IO.with(|slot| {
-        if let Some((stdout, _)) = slot.borrow_mut().as_mut() {
-            const MAX_CAPTURE_BYTES: usize = 8 * 1024 * 1024;
-            if stdout.len() < MAX_CAPTURE_BYTES {
-                stdout.push_str(&args.to_string());
-                if newline {
-                    stdout.push('\n');
-                }
-                if stdout.len() > MAX_CAPTURE_BYTES {
-                    let mut end = MAX_CAPTURE_BYTES;
-                    while !stdout.is_char_boundary(end) {
-                        end -= 1;
-                    }
-                    stdout.truncate(end);
-                }
-            }
-        } else {
-            if newline {
-                std::println!("{}", args);
-            } else {
-                std::print!("{}", args);
-            }
-        }
-    });
+    if newline {
+        std::println!("{}", args);
+    } else {
+        std::print!("{}", args);
+    }
 }
 
 pub(crate) fn emit_stderr(args: fmt::Arguments<'_>) {
-    CAPTURED_IO.with(|slot| {
-        if let Some((_, stderr)) = slot.borrow_mut().as_mut() {
-            const MAX_CAPTURE_BYTES: usize = 8 * 1024 * 1024;
-            if stderr.len() < MAX_CAPTURE_BYTES {
-                stderr.push_str(&args.to_string());
-                stderr.push('\n');
-                if stderr.len() > MAX_CAPTURE_BYTES {
-                    let mut end = MAX_CAPTURE_BYTES;
-                    while !stderr.is_char_boundary(end) {
-                        end -= 1;
-                    }
-                    stderr.truncate(end);
-                }
-            }
-        } else {
-            std::eprintln!("{}", args);
-        }
-    });
+    std::eprintln!("{}", args);
 }
 
 macro_rules! println {
@@ -114,6 +62,17 @@ fn insight_admission_requests(
         .iter()
         .map(|issue| issue.cortex_admission_envelope(installation_id))
         .collect()
+}
+
+fn skill_library_source(root_given: bool, library: Option<PathBuf>) -> Option<PathBuf> {
+    if let Some(library) = library {
+        return Some(library);
+    }
+    if root_given {
+        return None;
+    }
+    crate::paths::skill_library_root()
+        .filter(|root| root.join("library").join("manifest.json").is_file())
 }
 
 /// Resolve WORKSPACE root (where `tools/skills` lives) for `skill-read`, independent of current
@@ -141,7 +100,7 @@ fn skill_workspace_root(root: Option<String>) -> PathBuf {
 }
 
 fn skill_event_client() -> &'static str {
-    match std::env::var("RIGHTKIT_CONTEXT_CLIENT")
+    match std::env::var(crate::paths::host_env_name("CLIENT"))
         .unwrap_or_default()
         .trim()
         .to_ascii_lowercase()
@@ -185,18 +144,20 @@ fn emit_skill_resolved(ws: &Path, name: &str, body_hash: &str, source: &str, byt
             return;
         }
     }
-    let _ = rightkit_fs::append_record(
+    if let Err(error) = rightkit_fs::append_record(
         &target,
         format!("{line}\n").as_bytes(),
         rightkit_fs::AppendOptions::default().durable(false),
-    );
+    ) {
+        crate::lifecycle_log::emit(serde_json::json!({
+            "event": "skill_resolved_record_failed",
+            "stage": "failed",
+            "error": error.to_string(),
+        }));
+    }
 }
 
 fn write_skill_body(name: &str, body: &str) -> Result<(), String> {
-    if CAPTURED_IO.with(|slot| slot.borrow().is_some()) {
-        emit_stdout_fragment(format_args!("{}", body), false);
-        return Ok(());
-    }
     let stdout = std::io::stdout();
     let mut handle = stdout.lock();
     handle
@@ -207,11 +168,10 @@ fn write_skill_body(name: &str, body: &str) -> Result<(), String> {
         .map_err(|error| format!("skill-read {name}: flush stdout: {error}"))
 }
 
-/// `skill-read <name>`: resolve and print a workspace skill body. DB-less; runs before DB
-/// resolution. Traversal- and escape-guarded.
 fn run_skill_read(
     name: String,
     root: Option<String>,
+    library: Option<PathBuf>,
     max_chars: usize,
     privacy_values: Option<PathBuf>,
 ) -> Result<(), String> {
@@ -239,24 +199,36 @@ fn run_skill_read(
         .map_err(|error| format!("skill-read privacy values must be a string map: {error}"))?,
         None => std::collections::BTreeMap::new(),
     };
-    // DISK-FIRST, ENGINE-FALLBACK. Disk = the git-tracked authoring source (always current on a
-    // machine that has it). The engine `skills` table is the PORTABILITY store — it travels with
-    // the DB, so a session/machine WITHOUT the skills directory (no checkout, no symlink) still
-    // loads skills. This ordering has no staleness window: authoring edits are picked up
-    // immediately where the files exist; the engine row (refreshed by `cortex reindex`) serves
-    // everywhere else.
+    let library_source = skill_library_source(
+        root.as_deref().is_some_and(|r| !r.trim().is_empty()),
+        library,
+    );
     let ws = skill_workspace_root(root);
     let skills_dir = ws.join("tools/skills");
     let path = skills_dir.join(&name).join("SKILL.md");
-    if let (Ok(resolved), Ok(skills_canon)) = (
+    let from_files = match (
         std::fs::canonicalize(&path),
         std::fs::canonicalize(&skills_dir),
     ) {
-        if !resolved.starts_with(&skills_canon) {
-            return Err(format!("skill-read {name}: path escapes the skills root"));
+        (Ok(resolved), Ok(skills_canon)) => {
+            if !resolved.starts_with(&skills_canon) {
+                return Err(format!("skill-read {name}: path escapes the skills root"));
+            }
+            let body = std::fs::read_to_string(&resolved)
+                .map_err(|e| format!("skill-read {name}: {e}"))?;
+            Some((body, "disk"))
         }
-        let body =
-            std::fs::read_to_string(&resolved).map_err(|e| format!("skill-read {name}: {e}"))?;
+        _ => library_source.as_deref().and_then(|library_root| {
+            crate::store::read_skill_library(library_root)
+                .ok()?
+                .skills
+                .into_iter()
+                .find(|entry| entry.id == name)?
+                .verified_body(library_root)
+                .map(|body| (body, "library"))
+        }),
+    };
+    if let Some((body, source)) = from_files {
         let stored_hash = sha256_bytes(body.as_bytes());
         let (resolved, restored, unresolved) =
             crate::store::restore_skill_privacy_placeholders(&body, &privacy_values);
@@ -275,7 +247,7 @@ fn run_skill_read(
         let receipt = serde_json::json!({
             "schemaVersion": 1,
             "name": name,
-            "source": "disk",
+            "source": source,
             "storedBodyHash": stored_hash,
             "resolvedBodyHash": resolved_hash,
             "restoredPrivacyValues": restored,
@@ -292,10 +264,9 @@ fn run_skill_read(
         });
         write_skill_body(&name, &bounded)?;
         eprintln!("{receipt}");
-        emit_skill_resolved(&ws, &name, &resolved_hash, "disk", bounded.len());
+        emit_skill_resolved(&ws, &name, &resolved_hash, source, bounded.len());
         return Ok(());
     }
-    // No disk copy — serve from the engine store.
     {
         let db = resolve_db(None);
         if let Ok(memdb) = crate::MemDb::open(&db) {
@@ -327,8 +298,9 @@ fn run_skill_read(
         }
     }
     Err(format!(
-        "skill-read {name}: not on disk under {skills_dir:?} and not in the engine store \
-         (run `membrane cli reindex` on the authoring machine to ingest skills)"
+        "skill-read {name}: not on disk under {skills_dir:?}, not in the installed skill library \
+         and not in the engine store (run `membrane memory ingest-skills` once the library is \
+         installed)"
     ))
 }
 
@@ -365,6 +337,12 @@ pub(crate) fn current_deployed_runtime() -> Option<DeployedRuntime> {
     })
 }
 
+pub const SERVING_REFUSAL: &str = concat!(
+    "membrane is serving: this write must go through the resident, or quit ",
+    env!("RIGHTKIT_CONTEXT_HOST_TITLE"),
+    " first"
+);
+
 /// Take the owner lock for the length of one maintenance write. A serving resident holds it for
 /// its whole life, so a one-shot writer gets a plain message instead of writing underneath it.
 fn acquire_owner_lock() -> Result<crate::service::EngineOwner, String> {
@@ -381,10 +359,9 @@ fn acquire_owner_lock() -> Result<crate::service::EngineOwner, String> {
     // it for its whole life: after the wait the write is refused with the plain message.
     match crate::service::EngineOwner::acquire_waiting(&runtime, std::time::Duration::from_secs(5))
     {
-        Err(error) if error.starts_with("membrane_engine_already_owned") => Err(
-            "membrane is serving: this write must go through the resident, or quit the host app first"
-                .to_owned(),
-        ),
+        Err(error) if error.starts_with("membrane_engine_already_owned") => {
+            Err(SERVING_REFUSAL.to_owned())
+        }
         other => other,
     }
 }
@@ -405,7 +382,13 @@ pub fn canonical_write_scope(raw: &str) -> Result<String, String> {
     Ok(scope_slug(raw))
 }
 
-/// A caller's memory name: 1 to 256 characters, no control characters. It becomes the id suffix.
+pub fn write_scope_for(private: bool, raw: &str) -> Result<String, String> {
+    if private && !raw.trim().is_empty() {
+        return Ok(scope_slug(raw));
+    }
+    canonical_write_scope(raw)
+}
+
 pub fn validate_memory_name(name: &str) -> Result<(), String> {
     if name.is_empty() || name.chars().count() > 256 || name.chars().any(char::is_control) {
         return Err("memory name must be 1 to 256 characters without control characters".into());
@@ -413,24 +396,40 @@ pub fn validate_memory_name(name: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// `memory push` in process, with the placement the CLI took: `{content, name?, scope?, tier?,
-/// keywords?}`. The answer is `{id, scope, tier}`.
-pub fn push_memory_request(args: &Value) -> Result<Value, String> {
+fn repository_for_scope(scope: Option<&str>) -> String {
+    let Some(scope) = scope else {
+        return "global".to_owned();
+    };
+    let Ok(registry) = crate::authorization::load_installation_registry() else {
+        return "global".to_owned();
+    };
+    registry
+        .bindings()
+        .iter()
+        .find(|binding| {
+            let root = Path::new(&binding.root);
+            let root = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
+            scope_slug(&binding.root) == scope || scope_slug(&root.to_string_lossy()) == scope
+        })
+        .map(|binding| binding.repository_id.clone())
+        .unwrap_or_else(|| "global".to_owned())
+}
+
+fn push_request_id(scope: &str, name: Option<&str>, body: &str) -> String {
+    sha256_bytes(format!("{scope}\0{}\0{body}", name.unwrap_or_default()).as_bytes())
+}
+
+pub fn push_memory_into(store: &MemoryStore, args: &Value) -> Result<Value, String> {
     let content = args
         .get("content")
         .and_then(Value::as_str)
-        .unwrap_or_default()
-        .trim();
-    if content.is_empty() {
+        .unwrap_or_default();
+    if content.trim().is_empty() {
         return Err("refusing to push empty text".into());
     }
     if let Some(influence_class) = trust_scan_content(content) {
         return Err(format!("memory content quarantined: {influence_class}"));
     }
-    let scope = match args.get("scope").and_then(Value::as_str) {
-        Some(scope) => Some(canonical_write_scope(scope)?),
-        None => None,
-    };
     let tier = match args.get("tier").and_then(Value::as_str) {
         Some(tier) => Some(
             memory_tier_from_name(&tier.to_lowercase())
@@ -453,6 +452,88 @@ pub fn push_memory_request(args: &Value) -> Result<Value, String> {
                 .collect()
         })
         .unwrap_or_default();
+    crate::store::refuse_secret_material(content, &keywords)?;
+    let caller = request_caller(args)?;
+    let non_owner = caller.as_ref().filter(|caller| !caller.owner);
+    let scope = match args.get("scope").and_then(Value::as_str) {
+        Some(scope) => Some(write_scope_for(non_owner.is_some(), scope)?),
+        None => None,
+    };
+    if non_owner.is_some() && args.get("ownerKey").is_some_and(|key| !key.is_null()) {
+        return Err("memory push: only the owner can push with the owner key".into());
+    }
+    let provenance =
+        crate::memory_provenance::from_request(args.get("ownerKey").and_then(Value::as_str))?;
+    let named_scope = scope
+        .clone()
+        .unwrap_or_else(rightkit_memory_core::default_scope);
+    let effective_scope = caller_scope(caller.as_ref(), &named_scope);
+    let repository = repository_for_scope(scope.as_deref());
+    let request_id = push_request_id(&effective_scope, name, content);
+    let tier_name = tier.map(memory_tier_name).unwrap_or("semantic");
+    let caller_input_json = serde_json::json!({
+        "name": name,
+        "tier": tier_name,
+    })
+    .to_string();
+    let input = crate::cortex_lifecycle::AgentPushInputV1 {
+        keywords: keywords.clone(),
+        lifecycle: None,
+        caller_input_json: Some(caller_input_json),
+        row_scope: caller.as_ref().map(|caller| caller.stamp(false)),
+        producer: Some(provenance.producer().to_owned()),
+        name: name.map(str::to_owned),
+    };
+    let answer = crate::cortex_lifecycle::agent_memory_push_with_input(
+        store,
+        &repository,
+        &effective_scope,
+        &request_id,
+        "cli",
+        content,
+        &input,
+    )
+    .map_err(|error| error.to_string())?;
+    let id = answer
+        .get("memoryId")
+        .and_then(Value::as_str)
+        .filter(|id| !id.is_empty())
+        .ok_or("memory push: admission returned no memory id")?
+        .to_owned();
+    if let Some(caller) = caller.as_ref() {
+        if answer.get("status").and_then(Value::as_str) == Some("stored") {
+            let db = store.db().lock();
+            rightkit_memory_store::memdb::stamp_memory_scope_on(&db, &id, &caller.stamp(false), "")
+                .map_err(|error| format!("memory push: stamp scope on {id}: {error}"))?;
+        }
+    }
+    let stored_tier: String = {
+        use rightkit_db::rusqlite::OptionalExtension as _;
+        let db = store.db().lock();
+        db.query_row("SELECT tier FROM memories WHERE id=?1", [&id], |row| {
+            row.get::<_, String>(0)
+        })
+        .optional()
+        .map_err(|error| format!("memory push: read stored tier: {error}"))?
+        .ok_or_else(|| format!("memory push: stored memory {id} is missing"))?
+        .trim_matches('"')
+        .to_lowercase()
+    };
+    Ok(serde_json::json!({
+        "id": id,
+        "scope": named_scope,
+        "caller": non_owner.map(|caller| caller.subject_id.as_str()),
+        "tier": stored_tier,
+        "name": name,
+        "keywords": keywords,
+        "provenance": provenance.label(),
+        "requestId": request_id,
+        "sourceRecordId": format!("{effective_scope}:{request_id}"),
+        "status": answer.get("status").cloned().unwrap_or(Value::Null),
+    }))
+}
+
+pub fn push_memory_request(args: &Value) -> Result<Value, String> {
     let _owner = acquire_owner_lock()?;
     let db = resolve_db(None);
     if let Some(parent) = Path::new(&db).parent() {
@@ -463,13 +544,37 @@ pub fn push_memory_request(args: &Value) -> Result<Value, String> {
         MemDb::open(&db).map_err(|error| error.to_string())?,
         std::sync::Arc::new(rightkit_memory_core::HashEmbedder::new()),
     )?;
-    let entry = store.remember_with(content, keywords, name, scope.as_deref(), tier)?;
-    Ok(serde_json::json!({
-        "id": entry.id,
-        "scope": entry.scope_id,
-        "tier": memory_tier_name(entry.tier),
-        "keywords": entry.keywords,
-    }))
+    push_memory_into(&store, args)
+}
+
+fn request_caller(
+    args: &Value,
+) -> Result<Option<rightkit_memory_store::scope::CallerScopeV1>, String> {
+    let enforce = args
+        .get("memoryScope")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let name = match args.get("memoryCaller") {
+        None | Some(Value::Null) => None,
+        Some(name) => Some(name.as_str().ok_or("memoryCaller must be a string")?),
+    };
+    let root = args.get("callerRoot").and_then(Value::as_str);
+    crate::authorization::session_memory_caller_for(enforce, name, root)
+        .map_err(|denial| denial.to_string())
+}
+
+fn caller_scope_prefix(caller: Option<&rightkit_memory_store::scope::CallerScopeV1>) -> String {
+    caller
+        .filter(|caller| !caller.owner)
+        .map(|caller| format!("virtual:{}:", caller.subject_id))
+        .unwrap_or_default()
+}
+
+fn caller_scope(
+    caller: Option<&rightkit_memory_store::scope::CallerScopeV1>,
+    scope: &str,
+) -> String {
+    format!("{}{scope}", caller_scope_prefix(caller))
 }
 
 /// Resident op `pull`: `{cwd?, prompt?, budget?, client?, session?}`.
@@ -477,9 +582,6 @@ pub fn op_pull(args: &Value) -> Result<Value, String> {
     crate::hook::pull_value(args)
 }
 
-/// The Blueprint verbs `membrane blueprint` forwards as given: the read verbs, plus `build` and
-/// `refresh`, which publish a new generation for an enrolled repository (#552). Any other query
-/// is searched as free text.
 const BLUEPRINT_VERBS: &[&str] = &[
     "status",
     "search",
@@ -489,17 +591,210 @@ const BLUEPRINT_VERBS: &[&str] = &[
     "impact",
     "path",
     "architecture",
+    "export",
     "documentTruth",
     "changes",
     "build",
     "refresh",
+    "federate",
+    "generate-docs",
+    "doctor",
+    "findings",
+    "docs",
+    "languages",
+    "rules",
+    "repair",
+    "neighborhood",
+    "traverse",
+    "candidates",
+    "grep",
+    "read",
+    "outline",
+    "explore",
 ];
 
+const FRESHNESS_SUBVERBS: &[&str] = &["observe", "barrier", "reconcile", "overlay"];
+
+const PHASE2_SUBVERBS: &[&str] = &["plan", "verify", "seal"];
+
+const DB_SUBVERBS: &[&str] = &["open", "migrate", "status"];
+
+const GRANT_SUBVERBS: &[&str] = &["issue", "check"];
+
+const HYGIENE_SUBVERBS: &[&str] = &["status", "refresh"];
+
+const GRAPH_SUBVERBS: &[&str] = &["manifest", "schema", "mermaid", "audit", "audit-projection"];
+
+fn subverb_args(prefix: &str, rest: &[String], allowed: &[&str]) -> Option<Vec<String>> {
+    let sub = rest.first().map(String::as_str)?;
+    if !allowed.contains(&sub) {
+        return None;
+    }
+    let joined = format!("{prefix}_{}", sub.replace('-', "_"));
+    Some(
+        std::iter::once(joined)
+            .chain(rest.iter().skip(1).cloned())
+            .collect(),
+    )
+}
+
+fn grouped_verb_args(query: &[String]) -> Option<Vec<String>> {
+    let rest = &query[1..];
+    match query.first().map(String::as_str)? {
+        "freshness" => subverb_args("freshness", rest, FRESHNESS_SUBVERBS),
+        "phase2" => subverb_args("phase2", rest, PHASE2_SUBVERBS),
+        "db" => subverb_args("db", rest, DB_SUBVERBS),
+        "grant" => subverb_args("grant", rest, GRANT_SUBVERBS),
+        "hygiene" => subverb_args("hygiene", rest, HYGIENE_SUBVERBS),
+        _ => None,
+    }
+}
+
 pub fn blueprint_args(query: &[String]) -> Vec<String> {
-    match query.first() {
-        Some(first) if BLUEPRINT_VERBS.contains(&first.as_str()) => query.to_vec(),
+    match query.first().map(String::as_str) {
+        Some("findings") => findings_args(&query[1..]),
+        Some("snapshot") => snapshot_args(&query[1..]),
+        Some("reconcile") => legacy_alias("documentTruth", &query[1..]),
+        Some("freshness" | "phase2" | "db" | "grant" | "hygiene") => {
+            grouped_verb_args(query).unwrap_or_else(|| vec!["search".into(), query.join(" ")])
+        }
+        Some("graph") => match query.get(1).map(String::as_str) {
+            Some(sub) if GRAPH_SUBVERBS.contains(&sub) => {
+                subverb_args("graph", &query[1..], GRAPH_SUBVERBS).unwrap_or_default()
+            }
+            Some(verb) if BLUEPRINT_VERBS.contains(&verb) => blueprint_args(&query[1..]),
+            _ => query.to_vec(),
+        },
+        Some(first) if BLUEPRINT_VERBS.contains(&first) => query.to_vec(),
         _ => vec!["search".into(), query.join(" ")],
     }
+}
+
+fn legacy_alias(operation: &str, rest: &[String]) -> Vec<String> {
+    let mut args = vec![operation.to_owned()];
+    args.extend(rest.iter().filter(|arg| *arg != "--json").cloned());
+    if !args.iter().any(|arg| arg == "--deadline-ms") {
+        args.push("--deadline-ms".into());
+        args.push("30000".into());
+    }
+    args
+}
+
+fn findings_args(rest: &[String]) -> Vec<String> {
+    let (operation, skip, positional_option) = match rest.first().map(String::as_str) {
+        Some("get") => ("findings.get", 1, None),
+        Some("explain") => ("findings.explain", 1, Some("--fingerprint")),
+        Some("sarif") => ("findings.sarif", 1, None),
+        Some("evidence-pack") => ("findings.evidence_pack", 1, None),
+        Some("baseline") => match rest.get(1).map(String::as_str) {
+            Some("capture") => ("findings.baseline.capture", 2, Some("--name")),
+            Some("list") => ("findings.baseline.list", 2, None),
+            _ => ("findings.get", 0, None),
+        },
+        _ => ("findings.get", 0, None),
+    };
+    let mut args = vec![operation.to_owned()];
+    let mut tail = rest.iter().skip(skip);
+    if let (Some(option), Some(first)) = (positional_option, rest.get(skip)) {
+        if !first.starts_with("--") {
+            args.push(option.into());
+            args.push(first.clone());
+            tail.next();
+        }
+    }
+    args.extend(tail.cloned());
+    args
+}
+
+fn snapshot_args(rest: &[String]) -> Vec<String> {
+    match rest.first().map(String::as_str) {
+        Some("list") => std::iter::once("snapshot_list".to_owned())
+            .chain(rest.iter().skip(1).cloned())
+            .collect(),
+        Some("get") => {
+            let mut args = vec!["snapshot_get".to_owned()];
+            match rest.get(1) {
+                Some(name) if !name.starts_with("--") => {
+                    args.push("--snapshot".into());
+                    args.push(name.clone());
+                    args.extend(rest.iter().skip(2).cloned());
+                }
+                _ => args.extend(rest.iter().skip(1).cloned()),
+            }
+            args
+        }
+        _ => std::iter::once("snapshot".to_owned())
+            .chain(rest.iter().cloned())
+            .collect(),
+    }
+}
+
+const GRAPH_READING_VERBS: &[&str] = &[
+    "search",
+    "resolve",
+    "recall",
+    "expand",
+    "impact",
+    "path",
+    "architecture",
+    "export",
+    "documentTruth",
+    "changes",
+    "docs",
+    "snapshot_list",
+    "snapshot_get",
+    "findings.get",
+    "findings.explain",
+    "findings.sarif",
+    "findings.evidence_pack",
+    "findings.baseline.capture",
+    "findings.baseline.list",
+    "neighborhood",
+    "traverse",
+    "candidates",
+    "outline",
+    "explore",
+    "phase2_plan",
+    "phase2_verify",
+    "phase2_seal",
+    "grant_issue",
+    "grant_check",
+    "graph_manifest",
+    "graph_mermaid",
+    "graph_audit",
+    "graph_audit_projection",
+];
+
+fn blueprint_not_built(args: &[String], root: &Path) -> Option<Value> {
+    let verb = args.first()?.as_str();
+    let rules_baseline = verb == "rules" && args.get(1).map(String::as_str) == Some("baseline");
+    if !GRAPH_READING_VERBS.contains(&verb) && !rules_baseline {
+        return None;
+    }
+    crate::paths::install_blueprint_state_root();
+    if rightkit_repo_graph::graph_dir::graph_db_path(root).exists() {
+        return None;
+    }
+    let enrolled = crate::graph_health::is_enrolled(root);
+    let run = crate::paths::HOST_COMMAND;
+    let next = if enrolled {
+        format!(
+            "the resident builds enrolled repositories itself; `{run}blueprint build` builds now"
+        )
+    } else {
+        format!(
+            "`{run}blueprint enroll <path>` lets the resident build it, or `{run}blueprint build`"
+        )
+    };
+    Some(serde_json::json!({
+        "schema": "membrane.blueprint.not_built.v1",
+        "state": "not_built",
+        "verb": verb,
+        "repoRoot": root,
+        "enrolled": enrolled,
+        "queryBuilds": false,
+        "next": next,
+    }))
 }
 
 /// Run a Blueprint query against `cwd` and return its JSON result. A read verb answers from the
@@ -508,23 +803,43 @@ pub fn blueprint_query_value(query: &[String], cwd: Option<&Path>) -> Result<Val
     if query.is_empty() {
         return Err("blueprint requires a query".into());
     }
+    if let Some(answer) = crate::blueprint_wire::query_verb(query, cwd) {
+        return answer;
+    }
     let mut args = blueprint_args(query);
+    let answered_from = cwd
+        .map(Path::to_path_buf)
+        .or_else(|| std::env::current_dir().ok());
+    if let Some(root) = answered_from {
+        if let Some(answer) = blueprint_not_built(&args, &root) {
+            return Ok(answer);
+        }
+    }
     if let Some(cwd) = cwd {
         args.push("--repo-root".into());
         args.push(cwd.to_string_lossy().into_owned());
     }
-    let (result, stdout, _) = capture_output(|| crate::blueprint_one_shot::run_cli(&args));
-    result?;
-    serde_json::from_str(stdout.trim())
-        .map_err(|error| format!("decode Blueprint response: {error}"))
+    crate::blueprint_one_shot::query_value(&args)
 }
 
-/// True for the verbs that publish a new graph generation.
 pub fn blueprint_verb_writes(query: &[String]) -> bool {
-    matches!(
-        query.first().map(String::as_str),
-        Some("build") | Some("refresh")
-    )
+    let word = |index: usize| query.get(index).map(String::as_str);
+    match word(0) {
+        Some("build") | Some("refresh") => true,
+        Some("generate-docs") => query.iter().any(|word| word == "--write"),
+        Some("snapshot") => word(1) == Some("create"),
+        Some("findings") => word(1) == Some("baseline") && word(2) == Some("capture"),
+        Some("freshness") => word(1) == Some("barrier"),
+        Some("phase2") => {
+            word(1) == Some("seal")
+                || (word(1) == Some("plan") && !query.iter().any(|word| word == "--no-write"))
+        }
+        Some("db") => word(1) == Some("open"),
+        Some("grant") => word(1) == Some("issue"),
+        Some("hygiene") => word(1) == Some("refresh"),
+        Some("rules") => word(1) == Some("baseline"),
+        _ => false,
+    }
 }
 
 /// One-shot `build` or `refresh` with no resident running. Takes the owner lock for the whole
@@ -571,11 +886,21 @@ pub(crate) fn memory_tier_name(tier: rightkit_memory_core::MemoryTier) -> &'stat
     }
 }
 
-/// `memory_search` args `{query, tiers?: [working|episodic|semantic], scope?: string, limit?: n}`
-/// answered from `store`. The resident and the in-process path both run this. It uses the lexical
-/// arm, so it never needs the embedding model. Results come from a candidate pool, and the tier
-/// filter keeps the matching ones from it. A memory that ranks below the pool is not returned.
+/// `memory_search` args `{query, tiers?: [working|episodic|semantic], scope?, scopes?, limit?: n}`
+/// answered from `store` for the caller the args name. The resident and the in-process path both run
+/// this. A store with an embedding model ranks by both arms and keeps what passes the semantic
+/// threshold or a lexical term; without one it is lexical. A memory that ranks below the candidate
+/// pool is not returned.
 pub fn op_memory_search(store: &MemoryStore, args: &Value) -> Result<Value, String> {
+    let caller = request_caller(args)?;
+    memory_search_as(store, args, caller.as_ref())
+}
+
+pub fn memory_search_as(
+    store: &MemoryStore,
+    args: &Value,
+    caller: Option<&rightkit_memory_store::scope::CallerScopeV1>,
+) -> Result<Value, String> {
     let query = args
         .get("query")
         .and_then(Value::as_str)
@@ -608,8 +933,6 @@ pub fn op_memory_search(store: &MemoryStore, args: &Value) -> Result<Value, Stri
         .get("scope")
         .and_then(Value::as_str)
         .filter(|scope| !scope.is_empty());
-    // `scopes` is a caller-supplied chain, searched exactly as given (no ancestors added); it
-    // wins over `scope`, which expands to its own ancestors and `global`.
     let chain: Vec<String> = args
         .get("scopes")
         .and_then(Value::as_array)
@@ -623,27 +946,69 @@ pub fn op_memory_search(store: &MemoryStore, args: &Value) -> Result<Value, Stri
                 .collect()
         })
         .unwrap_or_default();
-    let scopes = if chain.is_empty() {
+    // `scopes` is a caller-supplied chain, searched exactly as given (no ancestors added); it
+    // wins over `scope`, which expands to its own ancestors and `global`.
+    let non_owner = caller.filter(|caller| !caller.owner);
+    let mut scopes = if chain.is_empty() {
         scope
-            .map(|scope| crate::scope_chain(&normalize_scope(scope), &store.scopes()))
+            .map(|scope| {
+                let existing: Vec<String> = store
+                    .scopes()
+                    .iter()
+                    .map(|scope| shown_scope(caller, scope).to_owned())
+                    .collect();
+                crate::scope_chain(&normalize_scope(scope), &existing)
+            })
             .unwrap_or_default()
     } else {
         chain.clone()
     };
+    if let Some(non_owner) = non_owner {
+        scopes = if scopes.is_empty() {
+            readable_scopes(store, non_owner)?
+        } else {
+            scopes
+                .iter()
+                .map(|scope| caller_scope(caller, scope))
+                .collect()
+        };
+    }
     let pool = (limit * 8).clamp(64, 1_000);
-    let hits = store.recall_scored_with_arm_at(
-        query,
-        pool,
-        &scopes,
-        rightkit_memory_core::retriever::RetrievalArm::LexicalOnly,
-        crate::time::now_millis() as i64,
-        false,
-    );
+    let semantic = !store.health().embedder_model.starts_with("hash-");
+    let hits = if non_owner.is_some() && scopes.is_empty() {
+        Vec::new()
+    } else {
+        store.recall_scored_with_arm_at(
+            query,
+            pool,
+            &scopes,
+            if semantic {
+                rightkit_memory_core::retriever::RetrievalArm::Hybrid
+            } else {
+                rightkit_memory_core::retriever::RetrievalArm::LexicalOnly
+            },
+            crate::time::now_millis() as i64,
+            false,
+        )
+    };
+    let hits = visible_hits(store, caller, hits)?;
+    let terms = rightkit_memory_core::MemoryRetriever::query_terms(query);
     let matched: Vec<(rightkit_memory_core::MemoryEntry, f32)> = hits
         .into_iter()
+        .filter(|(entry, cosine)| {
+            !semantic
+                || *cosine >= crate::store::SEMANTIC_THRESHOLD
+                || rightkit_memory_core::MemoryRetriever::score_entry(entry, &terms) > entry.score
+        })
         .filter(|(entry, _)| tiers.is_empty() || tiers.contains(&entry.tier))
         .collect();
     let more = matched.len() > limit;
+    let ids: Vec<&str> = matched
+        .iter()
+        .take(limit)
+        .map(|(entry, _)| entry.id.as_str())
+        .collect();
+    let provenance = store.provenance_labels(&ids);
     let items: Vec<Value> = matched
         .iter()
         .take(limit)
@@ -651,9 +1016,10 @@ pub fn op_memory_search(store: &MemoryStore, args: &Value) -> Result<Value, Stri
             serde_json::json!({
                 "id": entry.id,
                 "tier": memory_tier_name(entry.tier),
-                "scope": entry.scope_id,
+                "scope": shown_scope(caller, &entry.scope_id),
                 "score": score,
                 "chars": entry.content.chars().count(),
+                "provenance": provenance.get(entry.id.as_str()).copied().unwrap_or("unmarked"),
                 "content": entry.content,
             })
         })
@@ -663,11 +1029,79 @@ pub fn op_memory_search(store: &MemoryStore, args: &Value) -> Result<Value, Stri
         "tiers": tier_names,
         "scope": scope,
         "scopes": chain,
+        "caller": non_owner.map(|caller| caller.subject_id.as_str()),
         "limit": limit,
         "pool": pool,
         "more": more,
         "items": items,
     }))
+}
+
+fn session_caller() -> Result<Option<rightkit_memory_store::scope::CallerScopeV1>, String> {
+    crate::authorization::session_memory_caller().map_err(|denial| denial.to_string())
+}
+
+fn shown_scope<'a>(
+    caller: Option<&rightkit_memory_store::scope::CallerScopeV1>,
+    scope: &'a str,
+) -> &'a str {
+    scope
+        .strip_prefix(caller_scope_prefix(caller).as_str())
+        .unwrap_or(scope)
+}
+
+fn readable_scopes(
+    store: &MemoryStore,
+    caller: &rightkit_memory_store::scope::CallerScopeV1,
+) -> Result<Vec<String>, String> {
+    let filter = caller.visibility_filter(1);
+    let conn = store.db().lock();
+    let mut statement = conn
+        .prepare(&format!(
+            "SELECT DISTINCT scope_id FROM memories WHERE {} ORDER BY scope_id",
+            filter.clause
+        ))
+        .map_err(|error| format!("memory scope: {error}"))?;
+    let rows = statement
+        .query_map(rusqlite::params_from_iter(filter.params.iter()), |row| {
+            row.get(0)
+        })
+        .map_err(|error| format!("memory scope: {error}"))?;
+    rows.collect::<rusqlite::Result<Vec<String>>>()
+        .map_err(|error| format!("memory scope: {error}"))
+}
+
+fn visible_ids(
+    conn: &rusqlite::Connection,
+    caller: Option<&rightkit_memory_store::scope::CallerScopeV1>,
+    ids: Vec<String>,
+) -> Result<Vec<String>, String> {
+    match caller {
+        None => Ok(ids),
+        Some(caller) => rightkit_memory_store::memdb::memory_ids_visible(conn, caller, &ids)
+            .map_err(|error| format!("memory scope: {error}")),
+    }
+}
+
+fn visible_hits<T>(
+    store: &MemoryStore,
+    caller: Option<&rightkit_memory_store::scope::CallerScopeV1>,
+    hits: Vec<(rightkit_memory_core::MemoryEntry, T)>,
+) -> Result<Vec<(rightkit_memory_core::MemoryEntry, T)>, String> {
+    let Some(caller) = caller else {
+        return Ok(hits);
+    };
+    let candidates: Vec<String> = hits.iter().map(|(entry, _)| entry.id.clone()).collect();
+    let visible: std::collections::BTreeSet<String> = {
+        let conn = store.db().lock();
+        visible_ids(&conn, Some(caller), candidates)?
+    }
+    .into_iter()
+    .collect();
+    Ok(hits
+        .into_iter()
+        .filter(|(entry, _)| visible.contains(&entry.id))
+        .collect())
 }
 
 /// A scope as the store spells it: a path becomes its slug, anything else is drive-normalized.
@@ -680,9 +1114,102 @@ pub fn scope_slug(raw: &str) -> String {
     }
 }
 
-/// `memory_delete` args `{id}` answered from `store`: `{id, deleted}`. `deleted` is false when no
-/// memory had the id.
+const PROFILE_AREAS: [&str; 10] = [
+    "identity",
+    "work",
+    "jobs",
+    "now",
+    "people",
+    "health",
+    "money",
+    "home_travel",
+    "routines",
+    "writing",
+];
+
+fn specialist_scope(
+    specialist: &str,
+) -> Result<rightkit_memory_store::scope::CallerScopeV1, String> {
+    rightkit_memory_store::scope::CallerScopeV1::mint(
+        crate::authorization::OWNER_SUBJECT_ID,
+        None,
+        specialist,
+        None,
+        crate::authorization::SESSION_PURPOSE,
+        Vec::new(),
+    )
+    .map_err(|error| format!("memory profile: {error}"))
+}
+
+fn specialist_grant_id(specialist: &str) -> String {
+    format!("{}:{specialist}", crate::authorization::OWNER_SUBJECT_ID)
+}
+
+fn grant_profile_areas(
+    store: &MemoryStore,
+    specialist: &str,
+    mut areas: Vec<String>,
+) -> Result<Value, String> {
+    let caller = specialist_scope(specialist)?;
+    if let Some(unknown) = areas
+        .iter()
+        .find(|area| !PROFILE_AREAS.contains(&area.as_str()))
+    {
+        return Err(format!(
+            "memory profile-grant: unknown area `{unknown}`; the areas are {}",
+            PROFILE_AREAS.join(", ")
+        ));
+    }
+    areas.sort();
+    areas.dedup();
+    let grant = rightkit_memory_store::scope::ProfileGrantV1 {
+        grant_id: specialist_grant_id(specialist),
+        subject_id: caller.subject_id,
+        specialist_id: specialist.to_owned(),
+        areas,
+        granted_at: crate::time::now_iso(),
+        revoked_at: None,
+    };
+    rightkit_memory_store::memdb::record_profile_grant_on(&store.db().lock(), &grant)
+        .map_err(|error| format!("memory profile-grant: {error}"))?;
+    Ok(serde_json::json!({"specialist": specialist, "areas": grant.areas}))
+}
+
+fn revoke_profile_areas(store: &MemoryStore, specialist: &str) -> Result<Value, String> {
+    let caller = specialist_scope(specialist)?;
+    let revoked = rightkit_memory_store::memdb::revoke_profile_grant_on(
+        &store.db().lock(),
+        &caller.subject_id,
+        &specialist_grant_id(specialist),
+        &crate::time::now_iso(),
+    )
+    .map_err(|error| format!("memory profile-revoke: {error}"))?;
+    Ok(serde_json::json!({"specialist": specialist, "revoked": revoked}))
+}
+
+fn profile_access(store: &MemoryStore, specialist: &str) -> Result<Value, String> {
+    let caller = specialist_scope(specialist)?;
+    let grants =
+        rightkit_memory_store::memdb::profile_grants_for(&store.db().lock(), &caller.subject_id)
+            .map_err(|error| format!("memory profile-access: {error}"))?;
+    let areas = match rightkit_memory_store::scope::resolve_profile_access(&grants, &caller) {
+        rightkit_memory_store::scope::ProfileAccess::IdentityCardOnly => Vec::new(),
+        rightkit_memory_store::scope::ProfileAccess::Areas(areas) => areas,
+    };
+    Ok(serde_json::json!({"specialist": specialist, "areas": areas}))
+}
+
+/// `memory_delete` args `{id, erase?, purge?}` or `{sourceOf, source}`, answered from `store`:
+/// `{id, deleted}`. `deleted` is false when no memory had the id.
 pub fn op_memory_delete(store: &MemoryStore, args: &Value) -> Result<Value, String> {
+    if let Some(memory) = args.get("sourceOf").and_then(Value::as_str) {
+        let source = args
+            .get("source")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        let deleted = store.erase_source(memory, source)?;
+        return Ok(serde_json::json!({"id": memory, "deleted": deleted}));
+    }
     let id = args
         .get("id")
         .and_then(Value::as_str)
@@ -691,18 +1218,56 @@ pub fn op_memory_delete(store: &MemoryStore, args: &Value) -> Result<Value, Stri
     if id.is_empty() {
         return Err("memory delete requires an id".into());
     }
-    let deleted = store.try_delete_observed(id, &cli_event_context())?;
+    if args.get("purge").and_then(Value::as_bool).unwrap_or(false) {
+        let purged = store.purge(id)?.purged_ids;
+        return Ok(serde_json::json!({
+            "id": id,
+            "deleted": !purged.is_empty(),
+            "purged": purged,
+        }));
+    }
+    let erase = args.get("erase").and_then(Value::as_bool).unwrap_or(false);
+    let deleted = if erase {
+        store.hard_erase(id)?
+    } else {
+        store.try_delete_observed(id, &cli_event_context())?
+    };
     Ok(serde_json::json!({"id": id, "deleted": deleted}))
 }
 
-/// `memory search` in process, for when no resident answers. Opens the store read-only in effect
-/// (the lexical owner) and never loads the model.
+/// `memory search` in process, for when no resident answers. A read never creates or migrates the
+/// store, and never loads the model.
 pub fn search_memory_in_process(db: &Path, args: &Value) -> Result<Value, String> {
-    // A read never creates or migrates the store: open it read-only.
     let store = MemoryStore::try_open_lexical(
         MemDb::open_read_only(db).map_err(|error| error.to_string())?,
     )?;
     op_memory_search(&store, args)
+}
+
+pub fn purge_memory_in_process(db: &Path, confirmation: Option<&str>) -> Result<Value, String> {
+    let confirmed = match confirmation {
+        None => false,
+        Some(text) if text == rightkit_memory_store::PURGE_CONFIRMATION => true,
+        Some(_) => {
+            return Err(format!(
+                "memory purge: the confirmation must be exactly \"{}\"; nothing was removed",
+                rightkit_memory_store::PURGE_CONFIRMATION
+            ))
+        }
+    };
+    let _owner = if confirmed {
+        Some(acquire_owner_lock()?)
+    } else {
+        None
+    };
+    let report = rightkit_memory_store::purge_store(db, confirmed)?;
+    Ok(serde_json::json!({
+        "dryRun": !confirmed,
+        "files": report.files,
+        "bytes": report.bytes,
+        "removed": report.removed,
+        "confirmWith": rightkit_memory_store::PURGE_CONFIRMATION,
+    }))
 }
 
 /// `memory delete` in process, for when no resident answers. Takes the owner lock, so it is
@@ -741,23 +1306,40 @@ const MEMORY_ROW_SQL: &str =
     "SELECT id, tier, content, keywords, scope_id, created_at, access_count FROM memories";
 
 /// One memory by id, with its full content (`memory get --json`). A read: unlike
-/// `memory get` without `--json`, it records no use. `None` when no memory has the id.
+/// `memory get` without `--json`, it records no use. `None` when the caller has no memory by that id.
 pub fn get_memory_in_process(db: &Path, id: &str) -> Result<Option<Value>, String> {
     use rightkit_db::rusqlite::OptionalExtension as _;
     let store = open_memory_lexical(db)?;
+    let caller = session_caller()?;
     let conn = store.db().lock();
-    conn.query_row(
-        &format!("{MEMORY_ROW_SQL} WHERE id = ?1"),
-        rusqlite::params![id],
-        memory_row_json,
-    )
-    .optional()
-    .map_err(|error| format!("read memory {id}: {error}"))
+    if visible_ids(&conn, caller.as_ref(), vec![id.to_owned()])?.is_empty() {
+        return Ok(None);
+    }
+    let row = conn
+        .query_row(
+            &format!("{MEMORY_ROW_SQL} WHERE id = ?1"),
+            rusqlite::params![id],
+            memory_row_json,
+        )
+        .optional()
+        .map_err(|error| format!("read memory {id}: {error}"))?;
+    Ok(row.map(|row| show_row_scope(caller.as_ref(), row)))
+}
+
+fn show_row_scope(
+    caller: Option<&rightkit_memory_store::scope::CallerScopeV1>,
+    mut row: Value,
+) -> Value {
+    if let Some(scope) = row["scope"].as_str() {
+        row["scope"] = serde_json::json!(shown_scope(caller, scope));
+    }
+    row
 }
 
 /// `memory list --json` over a scope chain: the memories of `scopes` in the order given (no
-/// scopes: every memory), each with its content, at most `limit` in all. The answer is
-/// `{scopes, limit, items, completeness}`; `completeness` says whether the cut dropped rows.
+/// scopes: every memory the session caller may see), each with its content, at most `limit` in all.
+/// The answer is `{scopes, limit, items, completeness}`; `completeness` says whether the cut
+/// dropped rows.
 pub fn list_memories_in_process(
     db: &Path,
     scopes: &[String],
@@ -767,25 +1349,33 @@ pub fn list_memories_in_process(
         return Err("memory list limit must be greater than zero".into());
     }
     let store = open_memory_lexical(db)?;
+    let caller = session_caller()?;
     let slugs: Vec<String> = scopes.iter().map(|scope| scope_slug(scope)).collect();
-    let targets: Vec<Option<&str>> = if slugs.is_empty() {
+    let stored: Vec<String> = slugs
+        .iter()
+        .map(|scope| caller_scope(caller.as_ref(), scope))
+        .collect();
+    let targets: Vec<Option<&str>> = if stored.is_empty() {
         vec![None]
     } else {
-        slugs.iter().map(|scope| Some(scope.as_str())).collect()
+        stored.iter().map(|scope| Some(scope.as_str())).collect()
     };
     let mut ids: Vec<String> = Vec::new();
     let mut truncated = false;
     for target in targets {
         let remaining = limit - ids.len();
         if remaining == 0 {
-            // The limit is spent: one probe says whether a later scope held anything more.
-            if !store.try_list_bounded(target, None, 1)?.items.is_empty() {
+            if !store
+                .try_list_bounded(target, caller.as_ref(), 1)?
+                .items
+                .is_empty()
+            {
                 truncated = true;
                 break;
             }
             continue;
         }
-        let page = store.try_list_bounded(target, None, remaining)?;
+        let page = store.try_list_bounded(target, caller.as_ref(), remaining)?;
         if !page.completeness.is_exact() {
             truncated = true;
         }
@@ -813,7 +1403,7 @@ pub fn list_memories_in_process(
                 .optional()
                 .map_err(|error| format!("read memory {id}: {error}"))?;
             if let Some(row) = row {
-                items.push(row);
+                items.push(show_row_scope(caller.as_ref(), row));
             }
         }
     }
@@ -835,17 +1425,36 @@ pub fn list_memories_in_process(
     }))
 }
 
-/// `memory scopes --json`: every scope that holds a memory, with its count, in name order.
+/// `memory scopes --json`: every scope that holds a memory the session caller may see, with its
+/// count, in name order.
 pub fn memory_scopes_in_process(db: &Path) -> Result<Value, String> {
     let store = open_memory_lexical(db)?;
+    let caller = session_caller()?;
     let conn = store.db().lock();
+    let (sql, bound): (String, Vec<String>) = match caller.as_ref() {
+        Some(caller) => {
+            let filter = caller.visibility_filter(1);
+            (
+                format!(
+                    "SELECT scope_id, COUNT(*) FROM memories WHERE {} GROUP BY scope_id ORDER BY scope_id",
+                    filter.clause
+                ),
+                filter.params.to_vec(),
+            )
+        }
+        None => (
+            "SELECT scope_id, COUNT(*) FROM memories GROUP BY scope_id ORDER BY scope_id"
+                .to_owned(),
+            Vec::new(),
+        ),
+    };
     let mut statement = conn
-        .prepare("SELECT scope_id, COUNT(*) FROM memories GROUP BY scope_id ORDER BY scope_id")
+        .prepare(&sql)
         .map_err(|error| format!("list scopes: {error}"))?;
     let rows = statement
-        .query_map([], |row| {
+        .query_map(rusqlite::params_from_iter(bound.iter()), |row| {
             Ok(serde_json::json!({
-                "scope": row.get::<_, String>(0)?,
+                "scope": shown_scope(caller.as_ref(), &row.get::<_, String>(0)?),
                 "count": row.get::<_, i64>(1)?,
             }))
         })
@@ -980,8 +1589,6 @@ fn resident_record() -> Value {
     })
 }
 
-/// `membrane status` for the in-process path. The resident answers `status` with its own richer
-/// object; this one only reports what can be read from disk.
 pub fn status_value() -> Value {
     let db = cortex_db_path();
     let mut status = build_info();
@@ -990,7 +1597,7 @@ pub fn status_value() -> Value {
     status["stateRoot"] = state_root().to_string_lossy().into_owned().into();
     status["db"] = serde_json::json!({"path": db, "present": db.is_file()});
     status["resident"] = resident_record();
-    status["model"] = "off (in-process path)".into();
+    status["model"] = crate::resident_model::status().to_json();
     status
 }
 
@@ -1005,6 +1612,8 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum InstallationCmd {
+    #[command(about = "Print this installation's id without changing it.")]
+    Show,
     /// Rotate a quarantined cloned installation to a fresh UUID while preserving lineage.
     Rotate {
         #[arg(long)]
@@ -1277,6 +1886,9 @@ enum Cmd {
         /// Override the date (YYYY-MM-DD). Defaults to today (UTC).
         #[arg(long)]
         today: Option<String>,
+        /// Clear the dry-run-only hold on this route after reading the proposed changes.
+        #[arg(long)]
+        acknowledge: bool,
     },
     /// List memories held outside active recall by reversible curation.
     QuarantineList,
@@ -1285,6 +1897,16 @@ enum Cmd {
     /// Fetch a memory's FULL content by id and record the fetch as a use — the effectiveness
     /// signal behind the injected previews (`full: cortex get <id>`).
     Get { id: String },
+    /// Let one specialist read the named profile areas, replacing what it was granted before.
+    ProfileGrant {
+        specialist: String,
+        #[arg(long = "area", required = true)]
+        areas: Vec<String>,
+    },
+    /// Take back what one specialist was granted; it keeps the identity card.
+    ProfileRevoke { specialist: String },
+    /// Print the profile areas one specialist was granted beyond the identity card.
+    ProfileAccess { specialist: String },
     /// Record per-candidate recall feedback (the feedback rail). `--outcome`
     /// used|ignored|contradicted; `--source` observed_action|cited_verdict|advisory (default
     /// advisory — only verified sources rank; a cited_verdict needs `--verdict-ref`).
@@ -1326,9 +1948,13 @@ enum Cmd {
     /// that `reindex` does. Cheap (no embedding) — run after `git pull` (daily-sync) so the other
     /// machine's engine store stays current with authored skills.
     IngestSkills {
-        /// Override the workspace root (else derived from the deployed binary location).
+        /// Read `<root>/tools/skills` instead of the installed library (authoring override).
         #[arg(long)]
         root: Option<String>,
+        /// Read this skill library directory (the one holding `library/manifest.json`) instead
+        /// of the installed one at `<suite>/tools/skill-library/current`.
+        #[arg(long, conflicts_with = "root")]
+        library: Option<PathBuf>,
     },
     /// Resolve a WORKSPACE skill body by name (the `resolver` handle the skills provider emits).
     /// Reads `<workspace>/tools/skills/<name>/SKILL.md` regardless of the current repo — this is
@@ -1339,6 +1965,9 @@ enum Cmd {
         /// Override the workspace root (else derived from the deployed binary location).
         #[arg(long)]
         root: Option<String>,
+        /// Read this skill library directory instead of the installed one.
+        #[arg(long, conflicts_with = "root")]
+        library: Option<PathBuf>,
         /// Hard character ceiling for returned body text.
         #[arg(long, default_value_t = 65_536)]
         max_chars: usize,
@@ -1413,6 +2042,63 @@ enum Cmd {
     Import {
         #[arg(default_value = "cortex-export")]
         dir: PathBuf,
+    },
+    /// Write every memory as one neutral JSON line (`rightkit.memory.neutral.v1`) to FILE.
+    /// Read-only: the store is opened read-only and never created, FILE must not exist yet,
+    /// and nothing is deleted.
+    ExportNeutral {
+        #[arg(long)]
+        scope: Option<String>,
+        output: PathBuf,
+    },
+    /// Add the neutral lines in FILE to the store. Additive: nothing is updated or deleted, a
+    /// line that collides or fails its checks is rejected, and the outcome of every line is
+    /// printed. Refuses to run without `--confirm-a1` (C-M2 amendment A1 is unsigned).
+    ImportNeutral {
+        input: PathBuf,
+        #[arg(long)]
+        confirm_a1: bool,
+        #[arg(long)]
+        dry_run: bool,
+    },
+    /// ME-2: the earlier memories of a neutral export, each with its review decision
+    /// (`membrane.memory.review_list.v1`). Read-only. `--input` defaults to the review folder under
+    /// the state root.
+    ReviewList {
+        #[arg(long)]
+        input: Option<PathBuf>,
+        #[arg(long)]
+        sidecar: Option<PathBuf>,
+    },
+    /// ME-2: record one review decision (keep, correct or drop) in the sidecar file beside the
+    /// export. Writes the sidecar only, never the store. `correct` reads the corrected text from
+    /// standard input.
+    ReviewDecide {
+        #[arg(long)]
+        input: Option<PathBuf>,
+        #[arg(long)]
+        sidecar: Option<PathBuf>,
+        #[arg(long)]
+        id: String,
+        /// Digest shown by review-list. Required for additional source bodies.
+        #[arg(long)]
+        reviewed_line_sha256: Option<String>,
+        #[arg(long)]
+        decision: String,
+        #[arg(long)]
+        reason: Option<String>,
+        #[arg(long)]
+        corrected_stdin: bool,
+    },
+    /// ME-2: write the memories decided keep or correct to a new neutral file (`--output` must not
+    /// exist; the default is a time-stamped file in the review folder). Imports nothing.
+    ReviewPrepare {
+        #[arg(long)]
+        input: Option<PathBuf>,
+        #[arg(long)]
+        sidecar: Option<PathBuf>,
+        #[arg(long)]
+        output: Option<PathBuf>,
     },
 }
 
@@ -2101,25 +2787,36 @@ fn quarantine_untrusted_put(db: &str, memory_id: &str, scope: &str, content: &st
         "scope_sha256": put_digest(scope),
         "content_sha256": digest,
     });
-    if std::fs::create_dir_all(&directory).is_ok() {
-        let _ = std::fs::write(path, format!("{}\n", record));
+    let written = std::fs::create_dir_all(&directory)
+        .and_then(|_| std::fs::write(path, format!("{}\n", record)));
+    if let Err(error) = written {
+        crate::lifecycle_log::emit(serde_json::json!({
+            "event": "trust_quarantine_record_failed",
+            "stage": "failed",
+            "error": error.to_string(),
+        }));
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn record_cli_external(
     store: &MemoryStore,
     context: &crate::store::MemoryEventContext,
     operation: &str,
-    stage: crate::store::ExternalLifecycleStage,
-    status: &str,
-    reason_code: &str,
-    memory_id: Option<&str>,
-    scope_id: Option<&str>,
-    artifact_family: &str,
-    producer: &str,
+    outcome: ExternalOutcome<'_>,
+    record: ExternalRecord<'_>,
     quantity: usize,
 ) -> Result<(), String> {
+    let ExternalOutcome {
+        stage,
+        status,
+        reason_code,
+    } = outcome;
+    let ExternalRecord {
+        memory_id,
+        scope_id,
+        artifact_family,
+        producer,
+    } = record;
     store.record_external_lifecycle(
         context,
         operation,
@@ -2176,13 +2873,14 @@ fn get_failure_shape(error: &str) -> (&'static str, &'static str, usize) {
 
 fn build_info() -> serde_json::Value {
     serde_json::json!({
-        "product_version": env!("CARGO_PKG_VERSION"),
+        "product_version": crate::paths::HOST_BUILD,
         "membrane_source_commit": crate::release_identity::source_commit().unwrap_or("unknown"),
         "source_tree_sha256": crate::release_identity::source_tree_sha256().unwrap_or("unknown"),
         "release_generation": crate::release_identity::release_generation(),
 
         "release_identity_source": crate::release_identity::source_kind(),
         "store_replacement": rightkit_memory_store::store_replacement_status(&crate::cli::cortex_db_path()),
+        "store_schema": rightkit_memory_store::memdb::LATEST_SCHEMA_VERSION,
         "target": crate::release_identity::target_triple(),
     })
 }
@@ -2233,10 +2931,12 @@ struct TasteReviewInputV1 {
     candidate_set_sha256: String,
 }
 
-fn taste_candidate_set_sha256(candidates: &[rightkit_adapt::taste::TasteCandidateV1]) -> String {
-    rightkit_adapt::canonical::sha256_canonical(
-        &serde_json::to_value(candidates).expect("Taste candidates serialize"),
-    )
+fn taste_candidate_set_sha256(
+    candidates: &[rightkit_adapt::taste::TasteCandidateV1],
+) -> Result<String, String> {
+    let value = serde_json::to_value(candidates)
+        .map_err(|error| format!("serialize Taste candidate set: {error}"))?;
+    Ok(rightkit_adapt::canonical::sha256_canonical(&value))
 }
 
 fn require_current_taste_canonical_pool(
@@ -2277,8 +2977,6 @@ pub struct NativeAdaptMineRequest {
     pub min_recurrence: u32,
 }
 
-/// Execute deterministic Adapt mining in-process. This is shared by CLI & Hub
-/// so resident scheduling never spawns another Membrane authority process.
 pub fn run_native_adapt_mine(request: NativeAdaptMineRequest) -> Result<serde_json::Value, String> {
     use rightkit_adapt::cli_api;
 
@@ -2356,7 +3054,7 @@ pub fn run_native_adapt_mine(request: NativeAdaptMineRequest) -> Result<serde_js
         contract: TASTE_REVIEW_INPUT_CONTRACT.into(),
         scope: request.scope,
         sources: taste_review_sources,
-        candidate_set_sha256: taste_candidate_set_sha256(&taste_candidates),
+        candidate_set_sha256: taste_candidate_set_sha256(&taste_candidates)?,
     };
     let response = cli_api::handle_mine(&cli_api::MineRequest {
         events,
@@ -2370,13 +3068,6 @@ pub fn run_native_adapt_mine(request: NativeAdaptMineRequest) -> Result<serde_js
     }))
 }
 
-/// The absorbed-stream twin of [`run_native_adapt_mine`]: identical output
-/// shape, identical normalization (`rightkit_agent_transcript::parse_absorbed_rows`
-/// shares `parse_transcript`'s RawEvent loop), identical candidate
-/// extraction. The only difference is the source: committed
-/// `<host>_event_v1` rows from the session's absorbed stream (the host of the
-/// agent server that exported them), bound by the
-/// stream tip's `prefixDigest` instead of a file prefix receipt.
 fn run_native_adapt_mine_stream(
     store: &MemoryStore,
     session_ids: &[String],
@@ -2402,8 +3093,6 @@ fn run_native_adapt_mine_stream(
         return Err("Adapt mine-session requires at least one session id".into());
     }
     for session_id in sessions {
-        // A forgotten session (or one that never exported) has no committed
-        // tip: it is an omission, not a candidate source.
         match stream::session_forgotten(store, &session_id) {
             Ok(true) => {
                 omissions.push(serde_json::json!({
@@ -2450,10 +3139,7 @@ fn run_native_adapt_mine_stream(
         };
         let native_rows: Vec<(u64, serde_json::Value)> =
             rows.into_iter().map(|row| (row.seq, row.payload)).collect();
-        // The rows name the app whose agent server exported them (one host per stream).
-        let host = stream::stream_host(&native_rows);
-        let normalized = rightkit_agent_transcript::parse_absorbed_rows_for_host(
-            &host,
+        let normalized = rightkit_agent_transcript::parse_absorbed_rows(
             &session_id,
             &tip.prefix_digest,
             &native_rows,
@@ -2467,7 +3153,9 @@ fn run_native_adapt_mine_stream(
         }
         taste_review_sources.push(TasteReviewSourceV1 {
             path: PathBuf::new(),
-            host: Some(host),
+            host: Some(
+                rightkit_context_protocol::session_transcript::SESSION_TRANSCRIPT_HOST.to_string(),
+            ),
             prefix_digest: tip.prefix_digest.clone(),
             stream_id: Some(session_id.clone()),
             tip_seq: Some(tip.last_seq),
@@ -2492,7 +3180,7 @@ fn run_native_adapt_mine_stream(
         contract: TASTE_REVIEW_INPUT_CONTRACT.into(),
         scope: scope.to_string(),
         sources: taste_review_sources,
-        candidate_set_sha256: taste_candidate_set_sha256(&taste_candidates),
+        candidate_set_sha256: taste_candidate_set_sha256(&taste_candidates)?,
     };
     let response = cli_api::handle_mine(&cli_api::MineRequest {
         events,
@@ -2591,8 +3279,6 @@ pub(crate) fn execute_adapt_command(
             }
             for source in &review.sources {
                 if let Some(stream_id) = source.stream_id.as_deref() {
-                    // Stream sources carry no filesystem path; the binding is
-                    // the committed stream tip they were mined at.
                     if !source.path.as_os_str().is_empty() || source.tip_seq.is_none() {
                         return Err(format!("invalid Taste stream source binding: {stream_id}"));
                     }
@@ -2615,9 +3301,6 @@ pub(crate) fn execute_adapt_command(
                     let tip_seq = source.tip_seq.ok_or_else(|| {
                         format!("invalid Taste stream source binding: {stream_id}")
                     })?;
-                    // Stream reverification needs the resident store; the
-                    // file path's own check later keeps its behavior for
-                    // pure-file inputs.
                     let store = resident.ok_or("membrane_unavailable { hub_inactive }")?;
                     if stream::session_forgotten(store, stream_id)
                         .map_err(|error| error.detail())?
@@ -2626,10 +3309,6 @@ pub(crate) fn execute_adapt_command(
                     }
                     let db = rightkit_memory_store::AbsorbedStore::new(store.db().clone())
                         .map_err(|error| format!("open absorbed store: {error}"))?;
-                    // Recompute the tip digest at the RECORDED position: the
-                    // append-only stream cannot mutate a committed prefix, so
-                    // a match proves the mined rows are still the committed
-                    // ones even if the stream has since grown.
                     let tip =
                         stream::tip_at(&db, stream_id, tip_seq).map_err(|error| error.detail())?;
                     if tip.prefix_digest != source.prefix_digest {
@@ -2640,13 +3319,7 @@ pub(crate) fn execute_adapt_command(
                         .map_err(|error| format!("re-read Taste stream {stream_id}: {error}"))?;
                     let native_rows: Vec<(u64, serde_json::Value)> =
                         rows.into_iter().map(|row| (row.seq, row.payload)).collect();
-                    // The host the source was mined for; a source recorded before hosts were
-                    // recorded for streams is CodeRight's.
-                    let host = source.host.as_deref().unwrap_or(
-                        rightkit_context_protocol::session_transcript::SESSION_TRANSCRIPT_HOST,
-                    );
-                    let normalized = rightkit_agent_transcript::parse_absorbed_rows_for_host(
-                        host,
+                    let normalized = rightkit_agent_transcript::parse_absorbed_rows(
                         stream_id,
                         &tip.prefix_digest,
                         &native_rows,
@@ -2686,7 +3359,7 @@ pub(crate) fn execute_adapt_command(
             }
             candidates.sort_by(|left, right| left.candidate_id.cmp(&right.candidate_id));
             candidates.dedup_by(|left, right| left.candidate_id == right.candidate_id);
-            if taste_candidate_set_sha256(&candidates) != review.candidate_set_sha256 {
+            if taste_candidate_set_sha256(&candidates)? != review.candidate_set_sha256 {
                 return Err("Taste candidate set does not match reverified native sources".into());
             }
             let store = resident.ok_or("membrane_unavailable { hub_inactive }")?;
@@ -2819,7 +3492,8 @@ pub(crate) fn execute_adapt_command(
             if ids.len() != issues.len() {
                 return Err("duplicate sealed Insight issue id".into());
             }
-            let batch_material = serde_json::to_value(&ids).expect("issue ids serialize");
+            let batch_material = serde_json::to_value(&ids)
+                .map_err(|error| format!("issue ids serialize: {error}"))?;
             let batch_id = format!(
                 "adapt-insights-{}",
                 rightkit_adapt::canonical::sha256_canonical(&batch_material)
@@ -2942,11 +3616,247 @@ pub(crate) fn execute_adapt_command(
     }
 }
 
-fn run_installation(command: &InstallationCmd) -> Result<(), String> {
-    let workspace_root = skill_workspace_root(None);
-    let paths = crate::installation_identity::InstallationPaths::for_workspace(&workspace_root);
+fn run_memory_review(command: &Cmd) -> Result<(), String> {
+    use crate::memory_review as review;
+    let paths = |input: &Option<PathBuf>, sidecar: &Option<PathBuf>| {
+        let input = input.clone().unwrap_or_else(review::default_input);
+        let sidecar = sidecar
+            .clone()
+            .unwrap_or_else(|| review::sidecar_for(&input));
+        (input, sidecar)
+    };
+    let answer = match command {
+        Cmd::ReviewList { input, sidecar } => {
+            let (input, sidecar) = paths(input, sidecar);
+            review::list(&input, &sidecar)?
+        }
+        Cmd::ReviewDecide {
+            input,
+            sidecar,
+            id,
+            reviewed_line_sha256,
+            decision,
+            reason,
+            corrected_stdin,
+        } => {
+            let (input, sidecar) = paths(input, sidecar);
+            let decision = review::Decision::parse(decision).ok_or_else(|| {
+                format!("review-decide: `{decision}` is not keep, correct or drop")
+            })?;
+            let corrected = if *corrected_stdin {
+                Some(
+                    std::io::read_to_string(std::io::stdin())
+                        .map_err(|error| format!("review-decide: read standard input: {error}"))?,
+                )
+            } else {
+                None
+            };
+            review::decide(
+                &input,
+                &sidecar,
+                id,
+                decision,
+                reason.as_deref(),
+                corrected.as_deref(),
+                reviewed_line_sha256.as_deref(),
+            )?
+        }
+        Cmd::ReviewPrepare {
+            input,
+            sidecar,
+            output,
+        } => {
+            let (input, sidecar) = paths(input, sidecar);
+            let output = output.clone().unwrap_or_else(review::default_output);
+            review::prepare(&input, &sidecar, &output)?
+        }
+        _ => unreachable!("only the review commands reach run_memory_review"),
+    };
+    println!("{answer}");
+    Ok(())
+}
+
+fn lines_with_secret_material(bytes: &[u8]) -> Vec<usize> {
+    bytes
+        .split(|byte| *byte == b'\n')
+        .enumerate()
+        .filter_map(|(index, raw)| {
+            let line: Value = serde_json::from_slice(raw).ok()?;
+            let text = |key: &str| {
+                line.get(key)
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_owned()
+            };
+            let keywords: Vec<String> = line
+                .get("keywords")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .map(str::to_owned)
+                .chain([text("name")])
+                .collect();
+            crate::store::refuse_secret_material(&text("content"), &keywords)
+                .is_err()
+                .then_some(index + 1)
+        })
+        .collect()
+}
+
+fn neutral_lines_in_scope(bytes: &[u8], scope: &str) -> (Vec<u8>, usize) {
+    use rightkit_memory_store::neutral::NEUTRAL_FORMAT;
+    const NEUTRAL_TOMBSTONE_FORMAT: &str = "rightkit.memory.neutral-tombstone.v1";
+    let mut kept = Vec::new();
+    let mut count = 0usize;
+    for line in bytes.split_inclusive(|byte| *byte == b'\n') {
+        let Ok(value) = serde_json::from_slice::<Value>(line) else {
+            continue;
+        };
+        let field = |name: &str| value.get(name).and_then(Value::as_str);
+        let keep = match field("format") {
+            Some(NEUTRAL_FORMAT) => field("scope") == Some(scope),
+            Some(NEUTRAL_TOMBSTONE_FORMAT) => field("id")
+                .and_then(|id| id.strip_prefix(scope))
+                .and_then(|rest| rest.strip_prefix('/'))
+                .is_some_and(|name| !name.is_empty()),
+            _ => false,
+        };
+        if keep {
+            kept.extend_from_slice(line);
+            count += 1;
+        }
+    }
+    (kept, count)
+}
+
+fn dry_run_copy(store: &Path) -> Result<tempfile::TempDir, String> {
+    let parent = store
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    let folder = tempfile::Builder::new()
+        .prefix(".import-dry-run-")
+        .tempdir_in(parent)
+        .map_err(|error| {
+            format!("import-neutral --dry-run: make a folder beside the store: {error}")
+        })?;
+    let copy = folder.path().join(store.file_name().unwrap_or_default());
+    let source = rightkit_memory_store::db::open_store_read_only(
+        store,
+        std::time::Duration::from_millis(250),
+    )
+    .map_err(|error| {
+        format!(
+            "import-neutral --dry-run: open {} read-only: {error}",
+            store.display()
+        )
+    })?;
+    source
+        .execute("VACUUM INTO ?1", [copy.to_string_lossy().as_ref()])
+        .map_err(|error| format!("import-neutral --dry-run: copy the store: {error}"))?;
+    drop(source);
+    if rightkit_memory_store::db::store_is_sealed(store)
+        && !rightkit_memory_store::db::store_is_sealed(&copy)
+    {
+        drop(folder);
+        return Err(
+            "import_dry_run_unsealed_copy: the store is encrypted but its copy for the dry run was not; the copy was removed and nothing was imported"
+                .to_owned(),
+        );
+    }
+    Ok(folder)
+}
+
+fn lines_with_reserved_producer(bytes: &[u8]) -> Vec<usize> {
+    bytes
+        .split(|byte| *byte == b'\n')
+        .enumerate()
+        .filter_map(|(index, raw)| {
+            let line: Value = serde_json::from_slice(raw).ok()?;
+            let producer = line.get("provenance")?.get("producer")?.as_str()?;
+            (!crate::memory_provenance::import_may_keep_producer(producer)).then_some(index + 1)
+        })
+        .collect()
+}
+
+fn propose_protected_changes(
+    store: &MemoryStore,
+    refusals: &[crate::background_review::ReviewGuardRefusal],
+) -> Result<Vec<String>, String> {
+    use rightkit_db::rusqlite::OptionalExtension as _;
+    let mut proposals = Vec::new();
+    for refusal in refusals {
+        let crate::background_review::ReviewGuardRefusal::ProtectedTarget { memory_id, .. } =
+            refusal
+        else {
+            continue;
+        };
+        let scope: Option<String> = {
+            let conn = store.db().lock();
+            conn.query_row(
+                "SELECT scope_id FROM memories WHERE id = ?1",
+                rusqlite::params![memory_id],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(|error| {
+                format!("curate review proposal: read the scope of {memory_id}: {error}")
+            })?
+        };
+        let Some(scope) = scope else {
+            continue;
+        };
+        let repository = repository_for_scope(Some(scope.as_str()));
+        let receipt = crate::cortex_lifecycle::propose(
+            store,
+            &repository,
+            &scope,
+            &serde_json::json!({
+                "text": format!(
+                    "A curation pass refused to change memory {memory_id}: it holds the owner's own words or a standing decision. Approve or reject a change to it here."
+                ),
+                "kind": "protected_change",
+                "producer": "dream",
+                "epistemicClass": "inferred",
+                "route": crate::background_review::CURATE_ROUTE,
+                "targetMemoryIds": [memory_id],
+            }),
+        )
+        .map_err(|error| format!("curate review proposal for {memory_id}: {error}"))?;
+        if let Some(id) = receipt.get("proposalId").and_then(Value::as_str) {
+            proposals.push(id.to_owned());
+        }
+    }
+    Ok(proposals)
+}
+
+fn run_installation(command: &InstallationCmd, db: Option<String>) -> Result<(), String> {
     match command {
+        InstallationCmd::Show => {
+            let db = resolve_db(db);
+            let workspace_root = crate::store::workspace_root_for_store(Some(Path::new(&db)))
+                .ok_or_else(|| format!("no installation holds the store {db}"))?;
+            let paths =
+                crate::installation_identity::InstallationPaths::for_workspace(&workspace_root);
+            if !paths.identity.is_file() {
+                return Err(format!(
+                    "no installation id at {} (it is created by the first `memory push`)",
+                    paths.identity.display()
+                ));
+            }
+            let identity =
+                crate::installation_identity::load_or_create_installation(&paths.identity)
+                    .map_err(|error| error.to_string())?;
+            println!(
+                "{}",
+                serde_json::json!({"installation_id": identity.installation_id})
+            );
+        }
         InstallationCmd::Rotate { reason } => {
+            let workspace_root = skill_workspace_root(None);
+            let paths =
+                crate::installation_identity::InstallationPaths::for_workspace(&workspace_root);
             let identity =
                 crate::installation_identity::rotate_installation(&paths.identity, reason)
                     .map_err(|error| error.to_string())?;
@@ -3033,7 +3943,6 @@ impl From<RetrievalArmArg> for rightkit_memory_core::retriever::RetrievalArm {
     }
 }
 
-/// Accept an explicit argv so `membrane memory ...` can forward without re-execing.
 fn run_main_with_argv(argv: Vec<String>) -> Result<(), String> {
     let cli = match Cli::try_parse_from(&argv) {
         Ok(cli) => cli,
@@ -3053,11 +3962,12 @@ fn run_main_with_argv(argv: Vec<String>) -> Result<(), String> {
         }
     };
     if let Cmd::Installation { command } = &cli.cmd {
-        return run_installation(command);
+        return run_installation(command, cli.db);
     }
     if let Cmd::SkillRead {
         name,
         root,
+        library,
         max_chars,
         privacy_values,
     } = &cli.cmd
@@ -3065,13 +3975,26 @@ fn run_main_with_argv(argv: Vec<String>) -> Result<(), String> {
         return run_skill_read(
             name.clone(),
             root.clone(),
+            library.clone(),
             *max_chars,
             privacy_values.clone(),
         );
     }
+    if let Cmd::ReviewList { .. } | Cmd::ReviewDecide { .. } | Cmd::ReviewPrepare { .. } = &cli.cmd
+    {
+        return run_memory_review(&cli.cmd);
+    }
+    if let Cmd::ImportNeutral {
+        confirm_a1: false, ..
+    } = &cli.cmd
+    {
+        return Err(
+            "import-neutral does not run without --confirm-a1: C-M2 amendment A1 \
+             (bringing earlier memories back) is unsigned. Nothing was read or written."
+                .into(),
+        );
+    }
     let db = resolve_db(cli.db);
-    // A resident that is serving holds the owner lock for its whole life; a maintenance write
-    // takes it briefly, or says the resident is serving.
     let _owner = if command_takes_owner_lock(&cli.cmd) {
         Some(acquire_owner_lock()?)
     } else {
@@ -3081,7 +4004,8 @@ fn run_main_with_argv(argv: Vec<String>) -> Result<(), String> {
         Cmd::Installation { .. } => unreachable!("handled before database resolution"),
 
         Cmd::Checkpoint { command } => {
-            let store = MemoryStore::open(MemDb::open(&db).map_err(|error| error.to_string())?);
+            let store =
+                MemoryStore::try_open(MemDb::open(&db).map_err(|error| error.to_string())?)?;
             let now_ms = || crate::time::now_millis() as i64;
             match command {
                 CheckpointCmd::Save { input } => {
@@ -3140,10 +4064,6 @@ fn run_main_with_argv(argv: Vec<String>) -> Result<(), String> {
                     );
                 }
                 CheckpointCmd::Promote { id, as_of_ms } => {
-                    // CTX-019: promotion is proposal-first and governed. The
-                    // checkpoint's own recorded repository/scope binding is the
-                    // caller; the summary enters the durable proposal queue and
-                    // never becomes canonical truth directly.
                     let checkpoint = store
                         .load_checkpoint(&id, as_of_ms.unwrap_or_else(now_ms))
                         .map_err(|error| error.to_string())?;
@@ -3201,8 +4121,7 @@ fn run_main_with_argv(argv: Vec<String>) -> Result<(), String> {
             arm,
         } => {
             let store = open(&db)?;
-            // normalize_scope: CLI parity with serve (a lowercase-drive --scope must not
-            // silently produce an empty chain — the 5th slug call-site, fixed 2026-07-05).
+            let caller = session_caller()?;
             let norm = scope.as_deref().map(normalize_scope);
             let chain = norm
                 .as_deref()
@@ -3231,13 +4150,11 @@ fn run_main_with_argv(argv: Vec<String>) -> Result<(), String> {
                     include_expired,
                 )
             };
+            let hits = visible_hits(&store, caller.as_ref(), hits)?;
             println!("{{\"retrieval_arm\":\"{}\"}}", arm_name);
             if hits.is_empty()
                 && store.last_recall_status().as_deref() == Some("insufficient_confidence")
             {
-                // Say why confidence is low. A bare status made a build with
-                // no real embedder indistinguishable from a corpus that
-                // genuinely had nothing to say.
                 let health = store.health();
                 println!(
                     "{}",
@@ -3262,24 +4179,28 @@ fn run_main_with_argv(argv: Vec<String>) -> Result<(), String> {
                     .count();
                 println!("{:.3}  {}  {}", cos, e.scope_id, e.id);
             }
-            // source='cli' keeps human debugging out of the agent-effectiveness numbers.
-            // NO record_injections: inject_count means "shown to an agent session".
-            store.log_recall(
-                &crate::time::now_iso(),
-                norm.as_deref(),
-                query.chars().count(),
-                hits.len(),
-                full,
-                injected,
-                "cli",
-                Some(&query.chars().take(120).collect::<String>()),
-                Some("cli"),
-                None,
-                norm.as_deref(),
-                Some("cli-recall"),
-                None,
-                Some("all"),
-            );
+            store
+                .log_recall_to(
+                    crate::memdb::RecallLogSink::Production,
+                    &crate::memdb::RecallLog {
+                        ts: &crate::time::now_iso(),
+                        scope: norm.as_deref(),
+                        query_chars: query.chars().count(),
+                        hit_count: hits.len(),
+                        full_chars: full,
+                        injected_chars: injected,
+                        source: "cli",
+                        query_preview: Some(&query.chars().take(120).collect::<String>()),
+                        client: Some("cli"),
+                        session_id: None,
+                        cwd_scope: norm.as_deref(),
+                        hook_event: Some("cli-recall"),
+                        trace_id: None,
+                        client_visibility: Some("all"),
+                        ..Default::default()
+                    },
+                )
+                .unwrap_or_default();
         }
         Cmd::Replay { input, k } => {
             let store = open(&db)?;
@@ -3298,10 +4219,37 @@ fn run_main_with_argv(argv: Vec<String>) -> Result<(), String> {
                 );
             }
         }
-        Cmd::Curate { today } => {
+        Cmd::Curate { today, acknowledge } => {
             let today = today.unwrap_or_else(|| crate::time::now_iso().chars().take(10).collect());
             let store = open(&db)?;
-            let status = store.dream_now(&today)?;
+            let (protected, _) = crate::background_review::protected_memory_ids(store.db())?;
+            let guard =
+                crate::background_review::CurateGuard::for_database(Path::new(&db), protected);
+            if acknowledge {
+                let cleared = guard
+                    .ledger
+                    .acknowledge(crate::background_review::CURATE_ROUTE)?;
+                println!(
+                    "{}",
+                    serde_json::json!({
+                        "route": crate::background_review::CURATE_ROUTE,
+                        "acknowledged": cleared,
+                    })
+                );
+                return Ok(());
+            }
+            let (status, refusals) = store.dream_now_guarded(&today, &guard)?;
+            let dry_run = refusals.iter().any(|refusal| {
+                matches!(
+                    refusal,
+                    crate::background_review::ReviewGuardRefusal::DryRunOnly { .. }
+                )
+            });
+            let review_proposals = if dry_run {
+                Vec::new()
+            } else {
+                propose_protected_changes(&store, &refusals)?
+            };
             println!(
                 "{}",
                 serde_json::json!({
@@ -3314,6 +4262,20 @@ fn run_main_with_argv(argv: Vec<String>) -> Result<(), String> {
                     "pruned_count": status.pruned_count,
                     "quarantined_count": status.quarantined_count,
                     "duplicate_quarantined_count": status.duplicate_quarantined_count,
+                    "guards": refusals
+                        .iter()
+                        .map(|refusal| refusal.code())
+                        .collect::<Vec<_>>(),
+                    "protected_withheld": refusals
+                        .iter()
+                        .filter_map(|refusal| match refusal {
+                            crate::background_review::ReviewGuardRefusal::ProtectedTarget {
+                                memory_id, ..
+                            } => Some(memory_id.clone()),
+                            _ => None,
+                        })
+                        .collect::<Vec<_>>(),
+                    "review_proposals": review_proposals,
                 })
             );
         }
@@ -3328,6 +4290,15 @@ fn run_main_with_argv(argv: Vec<String>) -> Result<(), String> {
         }
         Cmd::Get { id } => {
             let store = open(&db)?;
+            if let Some(caller) = session_caller()? {
+                let hidden = {
+                    let conn = store.db().lock();
+                    visible_ids(&conn, Some(&caller), vec![id.clone()])?.is_empty()
+                };
+                if hidden {
+                    return Err(format!("memory {id} was not found"));
+                }
+            }
             let context = cli_event_context();
             match store.get_full_observed(&id, &context) {
                 Ok((content, access_count)) => {
@@ -3340,13 +4311,17 @@ fn run_main_with_argv(argv: Vec<String>) -> Result<(), String> {
                         &store,
                         &context,
                         "read",
-                        crate::store::ExternalLifecycleStage::Provider,
-                        status,
-                        reason,
-                        Some(&id),
-                        None,
-                        "memory",
-                        "cli",
+                        ExternalOutcome {
+                            stage: crate::store::ExternalLifecycleStage::Provider,
+                            status,
+                            reason_code: reason,
+                        },
+                        ExternalRecord {
+                            memory_id: Some(&id),
+                            scope_id: None,
+                            artifact_family: "memory",
+                            producer: "cli",
+                        },
                         quantity,
                     )?;
                     return Err(error);
@@ -3416,13 +4391,33 @@ fn run_main_with_argv(argv: Vec<String>) -> Result<(), String> {
             );
         }
         Cmd::SkillRead { .. } => unreachable!("handled before database resolution"),
-        Cmd::IngestSkills { root } => {
+        Cmd::ReviewList { .. } | Cmd::ReviewDecide { .. } | Cmd::ReviewPrepare { .. } => {
+            unreachable!("handled before database resolution")
+        }
+        Cmd::IngestSkills { root, library } => {
             let store = open(&db)?;
-            let ws = skill_workspace_root(root);
-            let (ingested, skipped, pruned) = store.ingest_skills(&ws);
-            println!(
-                "{{\"skills_ingested\":{ingested},\"skills_skipped\":{skipped},\"skills_pruned\":{pruned}}}"
-            );
+            let root_given = root.as_deref().is_some_and(|r| !r.trim().is_empty());
+            if let Some(library_root) = skill_library_source(root_given, library) {
+                let report = store.ingest_skill_library(&library_root)?;
+                println!(
+                    "{}",
+                    serde_json::json!({
+                        "source": "library",
+                        "library_version": report.library_version,
+                        "manifest_sha256": report.manifest_sha256,
+                        "skills_ingested": report.ingested,
+                        "skills_skipped": report.refused.len(),
+                        "skills_pruned": report.pruned,
+                        "skills_refused": report.refused,
+                    })
+                );
+            } else {
+                let ws = skill_workspace_root(root);
+                let (ingested, skipped, pruned) = store.ingest_skills(&ws);
+                println!(
+                    "{{\"skills_ingested\":{ingested},\"skills_skipped\":{skipped},\"skills_pruned\":{pruned}}}"
+                );
+            }
         }
         Cmd::Put(args) => {
             let PutArgs {
@@ -3457,13 +4452,17 @@ fn run_main_with_argv(argv: Vec<String>) -> Result<(), String> {
                             &store,
                             &context,
                             "write",
-                            crate::store::ExternalLifecycleStage::Validation,
-                            "unavailable",
-                            "input_unavailable",
-                            Some(&memory_id),
-                            Some(&scope),
-                            "memory",
-                            "cli",
+                            ExternalOutcome {
+                                stage: crate::store::ExternalLifecycleStage::Validation,
+                                status: "unavailable",
+                                reason_code: "input_unavailable",
+                            },
+                            ExternalRecord {
+                                memory_id: Some(&memory_id),
+                                scope_id: Some(&scope),
+                                artifact_family: "memory",
+                                producer: "cli",
+                            },
                             1,
                         )?;
                         return Err(error.to_string());
@@ -3479,13 +4478,17 @@ fn run_main_with_argv(argv: Vec<String>) -> Result<(), String> {
                             &store,
                             &context,
                             "write",
-                            crate::store::ExternalLifecycleStage::Validation,
-                            "unavailable",
-                            "input_unavailable",
-                            Some(&memory_id),
-                            Some(&scope),
-                            "memory",
-                            "cli",
+                            ExternalOutcome {
+                                stage: crate::store::ExternalLifecycleStage::Validation,
+                                status: "unavailable",
+                                reason_code: "input_unavailable",
+                            },
+                            ExternalRecord {
+                                memory_id: Some(&memory_id),
+                                scope_id: Some(&scope),
+                                artifact_family: "memory",
+                                producer: "cli",
+                            },
                             1,
                         )?;
                         return Err(error.to_string());
@@ -3499,13 +4502,17 @@ fn run_main_with_argv(argv: Vec<String>) -> Result<(), String> {
                     &store,
                     &context,
                     "write",
-                    crate::store::ExternalLifecycleStage::Validation,
-                    "failed",
-                    "empty_content",
-                    Some(&memory_id),
-                    Some(&scope),
-                    "memory",
-                    "cli",
+                    ExternalOutcome {
+                        stage: crate::store::ExternalLifecycleStage::Validation,
+                        status: "failed",
+                        reason_code: "empty_content",
+                    },
+                    ExternalRecord {
+                        memory_id: Some(&memory_id),
+                        scope_id: Some(&scope),
+                        artifact_family: "memory",
+                        producer: "cli",
+                    },
                     1,
                 )?;
                 return Err("refusing to put empty content".into());
@@ -3517,20 +4524,21 @@ fn run_main_with_argv(argv: Vec<String>) -> Result<(), String> {
                     &store,
                     &context,
                     "write",
-                    crate::store::ExternalLifecycleStage::Validation,
-                    // "quarantined" is not a lifecycle status; the quarantine is the reason code.
-                    "failed",
-                    influence_class,
-                    Some(&memory_id),
-                    Some(&scope),
-                    &artifact_family,
-                    &producer,
+                    ExternalOutcome {
+                        stage: crate::store::ExternalLifecycleStage::Validation,
+                        status: "failed",
+                        reason_code: influence_class,
+                    },
+                    ExternalRecord {
+                        memory_id: Some(&memory_id),
+                        scope_id: Some(&scope),
+                        artifact_family: &artifact_family,
+                        producer: &producer,
+                    },
                     1,
                 )?;
                 return Err(format!("memory content quarantined: {influence_class}"));
             }
-            // Hand-typed scopes fork the corpus (the 2026-07-05 'heardright' mirror fork).
-            // Refuse clearly invalid single-token scopes; allow proposed/global/cwd-slug/path.
             crate::scope::validate_write_scope(&scope)?;
             if !matches!(authority.as_str(), "A0" | "A1" | "A2" | "A3" | "A4" | "A5") {
                 return Err("authority must be A0..=A5".into());
@@ -3576,20 +4584,26 @@ fn run_main_with_argv(argv: Vec<String>) -> Result<(), String> {
                         &store,
                         &context,
                         "write",
-                        stage,
-                        status,
-                        reason,
-                        Some(&memory_id),
-                        Some(&scope),
-                        if reason == "invalid_attribution" {
-                            "memory"
-                        } else {
-                            &artifact_family
+                        ExternalOutcome {
+                            stage,
+                            status,
+                            reason_code: reason,
                         },
-                        if reason == "invalid_attribution" || producer.trim().is_empty() {
-                            "cli"
-                        } else {
-                            &producer
+                        ExternalRecord {
+                            memory_id: Some(&memory_id),
+                            scope_id: Some(&scope),
+                            artifact_family: if reason == "invalid_attribution" {
+                                "memory"
+                            } else {
+                                &artifact_family
+                            },
+                            producer: if reason == "invalid_attribution"
+                                || producer.trim().is_empty()
+                            {
+                                "cli"
+                            } else {
+                                &producer
+                            },
                         },
                         1,
                     )?;
@@ -3597,6 +4611,18 @@ fn run_main_with_argv(argv: Vec<String>) -> Result<(), String> {
                 }
             };
             println!("{{\"put\":{id:?}}}");
+        }
+        Cmd::ProfileGrant { specialist, areas } => {
+            let answer = grant_profile_areas(&open(&db)?, &specialist, areas)?;
+            println!("{answer}");
+        }
+        Cmd::ProfileRevoke { specialist } => {
+            let answer = revoke_profile_areas(&open(&db)?, &specialist)?;
+            println!("{answer}");
+        }
+        Cmd::ProfileAccess { specialist } => {
+            let answer = profile_access(&open(&db)?, &specialist)?;
+            println!("{answer}");
         }
         Cmd::Delete { id } => {
             let context = cli_event_context();
@@ -3608,13 +4634,17 @@ fn run_main_with_argv(argv: Vec<String>) -> Result<(), String> {
                         &store,
                         &context,
                         "delete",
-                        crate::store::ExternalLifecycleStage::Commit,
-                        "empty",
-                        "target_not_found",
-                        Some(&id),
-                        None,
-                        "memory",
-                        "cli",
+                        ExternalOutcome {
+                            stage: crate::store::ExternalLifecycleStage::Commit,
+                            status: "empty",
+                            reason_code: "target_not_found",
+                        },
+                        ExternalRecord {
+                            memory_id: Some(&id),
+                            scope_id: None,
+                            artifact_family: "memory",
+                            producer: "cli",
+                        },
                         0,
                     )?;
                     false
@@ -3624,13 +4654,17 @@ fn run_main_with_argv(argv: Vec<String>) -> Result<(), String> {
                         &store,
                         &context,
                         "delete",
-                        crate::store::ExternalLifecycleStage::Commit,
-                        "failed",
-                        "commit_failed",
-                        Some(&id),
-                        None,
-                        "memory",
-                        "cli",
+                        ExternalOutcome {
+                            stage: crate::store::ExternalLifecycleStage::Commit,
+                            status: "failed",
+                            reason_code: "commit_failed",
+                        },
+                        ExternalRecord {
+                            memory_id: Some(&id),
+                            scope_id: None,
+                            artifact_family: "memory",
+                            producer: "cli",
+                        },
                         1,
                     )?;
                     return Err(error);
@@ -3641,20 +4675,28 @@ fn run_main_with_argv(argv: Vec<String>) -> Result<(), String> {
         Cmd::List { scope, limit } => {
             let store = open(&db)?;
             let context = cli_event_context();
-            let page = match store.try_list_bounded(scope.as_deref(), None, limit) {
+            let caller = session_caller()?;
+            let stored = scope
+                .as_deref()
+                .map(|scope| caller_scope(caller.as_ref(), scope));
+            let page = match store.try_list_bounded(stored.as_deref(), caller.as_ref(), limit) {
                 Ok(page) => page,
                 Err(error) => {
                     record_cli_external(
                         &store,
                         &context,
                         "read",
-                        crate::store::ExternalLifecycleStage::Provider,
-                        "failed",
-                        "provider_failed",
-                        None,
-                        scope.as_deref(),
-                        "memory",
-                        "cli",
+                        ExternalOutcome {
+                            stage: crate::store::ExternalLifecycleStage::Provider,
+                            status: "failed",
+                            reason_code: "provider_failed",
+                        },
+                        ExternalRecord {
+                            memory_id: None,
+                            scope_id: scope.as_deref(),
+                            artifact_family: "memory",
+                            producer: "cli",
+                        },
                         1,
                     )?;
                     return Err(error);
@@ -3665,17 +4707,21 @@ fn run_main_with_argv(argv: Vec<String>) -> Result<(), String> {
                 &store,
                 &context,
                 "read",
-                crate::store::ExternalLifecycleStage::Provider,
-                if rows.is_empty() { "empty" } else { "success" },
-                if rows.is_empty() {
-                    "no_results"
-                } else {
-                    "results_returned"
+                ExternalOutcome {
+                    stage: crate::store::ExternalLifecycleStage::Provider,
+                    status: if rows.is_empty() { "empty" } else { "success" },
+                    reason_code: if rows.is_empty() {
+                        "no_results"
+                    } else {
+                        "results_returned"
+                    },
                 },
-                None,
-                scope.as_deref(),
-                "memory",
-                "cli",
+                ExternalRecord {
+                    memory_id: None,
+                    scope_id: scope.as_deref(),
+                    artifact_family: "memory",
+                    producer: "cli",
+                },
                 rows.len(),
             )?;
             for (id, tier, chars, access, inject) in rows {
@@ -3730,20 +4776,21 @@ fn run_main_with_argv(argv: Vec<String>) -> Result<(), String> {
         }
         Cmd::Reindex => {
             let store = open(&db)?;
-            // With no model the store embeds with the hash stand-in; re-embedding the corpus
-            // with it would replace real vectors from an earlier model with hash vectors.
             if store.health().embedder_model.starts_with("hash-") {
                 return Err(format!(
                     "reindex needs a semantic model; {}",
-                    crate::store::MODEL_READINESS.line()
+                    crate::resident_model::status().readiness.line()
                 ));
             }
             let (n, skipped) = store.reindex()?;
-            // Rebuild the [[wikilink]] edge table from content while we're re-scanning the corpus.
             let (edges, resolvable) = store.backfill_links();
-            // Reingest git-tracked skill bodies into the engine skills table (portability store).
-            let ws = skill_workspace_root(None);
-            let (skills_in, skills_skip, skills_pruned) = store.ingest_skills(&ws);
+            let (skills_in, skills_skip, skills_pruned) = match skill_library_source(false, None) {
+                Some(library_root) => {
+                    let report = store.ingest_skill_library(&library_root)?;
+                    (report.ingested, report.refused.len(), report.pruned)
+                }
+                None => store.ingest_skills(&skill_workspace_root(None)),
+            };
             println!(
                 "{{\"reindexed\":{n},\"skipped\":{skipped},\"link_edges\":{edges},\"resolvable_links\":{resolvable},\"skills_ingested\":{skills_in},\"skills_skipped\":{skills_skip},\"skills_pruned\":{skills_pruned}}}"
             );
@@ -3801,12 +4848,163 @@ fn run_main_with_argv(argv: Vec<String>) -> Result<(), String> {
             let n = import_markdown_tree(&store, &dir)?;
             println!("{}", serde_json::json!({"imported":n,"dir":dir}));
         }
+        Cmd::ExportNeutral { scope, output } => {
+            use rightkit_memory_store::neutral::{export_neutral, NeutralSource, NEUTRAL_FORMAT};
+            let db_path = Path::new(&db);
+            if !db_path.exists() {
+                return Err(format!("export-neutral: no store at {}", db_path.display()));
+            }
+            let source = NeutralSource {
+                file: Some(db.clone()),
+                ..NeutralSource::default()
+            };
+            let conn = rightkit_memory_store::db::open_store_read_only(
+                db_path,
+                std::time::Duration::from_millis(250),
+            )
+            .map_err(|error| format!("export-neutral: open {}: {error}", db_path.display()))?;
+            let mut buffer = Vec::new();
+            let all = export_neutral(&conn, &mut buffer, &source)
+                .map_err(|error| format!("export-neutral: {error}"))?;
+            drop(conn);
+            let scope = scope.as_deref().map(|raw| scope_slug(raw.trim()));
+            let (bytes, count) = match &scope {
+                Some(scope) => neutral_lines_in_scope(&buffer, scope),
+                None => (buffer, all),
+            };
+            let mut file = std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&output)
+                .map_err(|error| format!("export-neutral: create {}: {error}", output.display()))?;
+            file.write_all(&bytes)
+                .and_then(|()| file.flush())
+                .map_err(|error| {
+                    format!(
+                        "export-neutral: write {}: {error} (a partial file may remain; it is not removed)",
+                        output.display()
+                    )
+                })?;
+            println!(
+                "{}",
+                serde_json::json!({"exported": count, "output": output, "format": NEUTRAL_FORMAT, "scope": scope})
+            );
+        }
+        Cmd::ImportNeutral { input, dry_run, .. } => {
+            use rightkit_memory_store::neutral::{import_neutral, NeutralOutcome};
+            let db_path = Path::new(&db);
+            let probe = rightkit_memory_store::db::open_store_read_only(
+                db_path,
+                std::time::Duration::from_millis(250),
+            )
+            .map_err(|error| {
+                format!(
+                    "import-neutral: open {} read-only: {error}",
+                    db_path.display()
+                )
+            })?;
+            let version: i64 = probe
+                .query_row("PRAGMA user_version", [], |row| row.get(0))
+                .map_err(|error| format!("import-neutral: read schema version: {error}"))?;
+            drop(probe);
+            if version > rightkit_memory_store::memdb::LATEST_SCHEMA_VERSION {
+                return Err(format!(
+                    "import-neutral: {}. Nothing was changed.",
+                    rightkit_memory_store::StoreNewerError {
+                        found: version,
+                        supported: rightkit_memory_store::memdb::LATEST_SCHEMA_VERSION,
+                    }
+                ));
+            }
+            let bytes = std::fs::read(&input)
+                .map_err(|error| format!("import-neutral: read {}: {error}", input.display()))?;
+            let secret = lines_with_secret_material(&bytes);
+            if !secret.is_empty() {
+                let secret: Vec<String> = secret.iter().map(usize::to_string).collect();
+                return Err(format!(
+                    "memory_secret_refused: import-neutral line(s) {} carry secret material in their \
+                     content, name or keywords. Remove them and run again. Nothing was changed.",
+                    secret.join(", ")
+                ));
+            }
+            let refused = lines_with_reserved_producer(&bytes);
+            if !refused.is_empty() {
+                let refused: Vec<String> = refused.iter().map(usize::to_string).collect();
+                return Err(format!(
+                    "import-neutral: line(s) {} name a producer in the reserved `push:` namespace; \
+                     an import can carry only `push:outside`, never `push:owner`. Remove them and \
+                     run again. Nothing was changed.",
+                    refused.join(", ")
+                ));
+            }
+            let mut reader = std::io::Cursor::new(bytes);
+            let outcomes = if dry_run {
+                let copy = dry_run_copy(db_path)?;
+                let memdb = MemDb::open(copy.path().join(db_path.file_name().unwrap_or_default()))
+                    .map_err(|error| format!("import-neutral --dry-run: open the copy: {error}"))?;
+                let mut conn = memdb.lock();
+                import_neutral(&mut conn, &mut reader).map_err(|error| error.to_string())?
+            } else {
+                let memdb = MemDb::open(&db).map_err(|error| error.to_string())?;
+                let mut conn = memdb.lock();
+                let outcomes =
+                    import_neutral(&mut conn, &mut reader).map_err(|error| error.to_string())?;
+                rightkit_memory_store::memdb::stamp_named_scopes_on(&conn)
+                    .map_err(|error| format!("import-neutral: stamp scopes: {error}"))?;
+                outcomes
+            };
+            let (mut inserted, mut present, mut rejected) = (0usize, 0usize, 0usize);
+            for line in &outcomes {
+                let (state, code, detail) = match &line.outcome {
+                    NeutralOutcome::Inserted => {
+                        inserted += 1;
+                        ("inserted", None, None)
+                    }
+                    NeutralOutcome::AlreadyPresent => {
+                        present += 1;
+                        ("already_present", None, None)
+                    }
+                    NeutralOutcome::Rejected(rejection) => {
+                        rejected += 1;
+                        (
+                            "rejected",
+                            Some(rejection.code),
+                            Some(rejection.detail.as_str()),
+                        )
+                    }
+                };
+                println!(
+                    "{}",
+                    serde_json::json!({
+                        "line": line.line,
+                        "id": line.id,
+                        "outcome": state,
+                        "code": code,
+                        "detail": detail,
+                        "notes": line.notes,
+                        "dry_run": dry_run,
+                    })
+                );
+            }
+            let next = if inserted > 0 && !dry_run {
+                "run reindex to embed the imported rows"
+            } else {
+                ""
+            };
+            println!(
+                "{}",
+                serde_json::json!({
+                    "summary": {"inserted": inserted, "already_present": present, "rejected": rejected},
+                    "input": input,
+                    "dry_run": dry_run,
+                    "next": next,
+                })
+            );
+        }
     }
     Ok(())
 }
 
-/// Commands that only read the store run beside a serving resident; every other command takes
-/// the owner lock, so it cannot write underneath one.
 fn command_takes_owner_lock(command: &Cmd) -> bool {
     !matches!(
         command,
@@ -3821,8 +5019,12 @@ fn command_takes_owner_lock(command: &Cmd) -> bool {
             | Cmd::LearningReceipt { .. }
             | Cmd::Export { .. }
             | Cmd::ExportMd { .. }
+            | Cmd::ExportNeutral { .. }
             | Cmd::VaultExport { .. }
             | Cmd::Backup { .. }
+            | Cmd::ProfileGrant { .. }
+            | Cmd::ProfileRevoke { .. }
+            | Cmd::ProfileAccess { .. }
     )
 }
 
@@ -3858,8 +5060,6 @@ pub fn run_cli_from(argv: &[&str]) -> Result<(), String> {
         .and_then(|result| result)
 }
 
-/// Cortex projection of CLI: durable-memory verbs only. Pull, Push, Ledger,
-/// Blueprint, Adapt, & orchestration stay addressable through Membrane.
 pub const CORTEX_DURABLE_COMMANDS: &[&str] = &[
     "backup",
     "checkpoint",
@@ -3871,16 +5071,21 @@ pub const CORTEX_DURABLE_COMMANDS: &[&str] = &[
     "explain",
     "export",
     "export-md",
+    "export-neutral",
     "feedback",
     "get",
     "graph",
     "hygiene",
     "import",
+    "import-neutral",
     "installation",
     "learning-qualify",
     "learning-receipt",
     "learning-register",
     "list",
+    "profile-access",
+    "profile-grant",
+    "profile-revoke",
     "put",
     "quarantine-list",
     "quarantine-restore",
@@ -3889,6 +5094,9 @@ pub const CORTEX_DURABLE_COMMANDS: &[&str] = &[
     "reindex",
     "restore",
     "review-due",
+    "review-decide",
+    "review-list",
+    "review-prepare",
     "ingest-skills",
     "skill-read",
     "vault-export",
@@ -3967,4 +5175,32 @@ fn secret_value_looks_credible(value: &str) -> bool {
         && (compact.chars().any(|character| character.is_ascii_digit())
             || compact.starts_with("sk-")
             || compact.starts_with("ghp_"))
+}
+
+#[cfg(test)]
+mod push_tests {
+    use super::*;
+
+    fn store(dir: &Path) -> MemoryStore {
+        MemoryStore::try_open_with_embedder(
+            MemDb::open(&dir.join("cortex.db")).unwrap(),
+            std::sync::Arc::new(rightkit_memory_core::HashEmbedder::new()),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn push_refuses_secret_material_and_a_wrong_owner_key() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = store(dir.path());
+        let secret = format!("deploy key is AKIA{}", "ABCDEFGHIJKLMNOP");
+        let error = push_memory_into(&store, &serde_json::json!({"content": secret})).unwrap_err();
+        assert!(error.starts_with("memory_secret_refused"), "{error}");
+        let error = push_memory_into(
+            &store,
+            &serde_json::json!({"content": "the build runs on Fridays", "ownerKey": "0".repeat(64)}),
+        )
+        .unwrap_err();
+        assert!(error.starts_with("owner_key_invalid"), "{error}");
+    }
 }

@@ -8,13 +8,13 @@ use rightkit_win_ui::process::{image_path, product_name};
 use std::collections::HashSet;
 use std::ffi::c_void;
 use std::path::{Path, PathBuf};
-use windows::Win32::Foundation::{HWND, LPARAM};
+use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::Graphics::Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute};
 use windows::Win32::System::Threading::GetCurrentProcessId;
 use windows::Win32::UI::WindowsAndMessaging::{
     EnumWindows, GW_OWNER, GWL_EXSTYLE, GetForegroundWindow, GetWindow, GetWindowLongPtrW,
-    GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindowVisible, SW_MINIMIZE, SW_RESTORE,
-    SetForegroundWindow, ShowWindow,
+    GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindowVisible, PostMessageW, SW_MINIMIZE,
+    SW_RESTORE, SetForegroundWindow, ShowWindow, WM_CLOSE,
 };
 use windows::core::BOOL;
 
@@ -317,6 +317,17 @@ pub fn toggle(path: &str) {
     {
         Some(app) => focus(app.window),
         None => open(path),
+    }
+}
+
+/// Asks every running app's window to close.
+pub fn quit_all() {
+    for app in running() {
+        let hwnd = HWND(app.window as *mut c_void);
+        // SAFETY: posting to a window handle that may have gone is harmless.
+        if let Err(error) = unsafe { PostMessageW(Some(hwnd), WM_CLOSE, WPARAM(0), LPARAM(0)) } {
+            log_info("launcher_quit_failed", &[("error", &error.to_string())]);
+        }
     }
 }
 

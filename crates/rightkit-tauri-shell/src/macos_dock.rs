@@ -238,3 +238,42 @@ impl Dock {
         });
     }
 }
+
+/// Sets the activation policy on the GUI thread, unchanged or not, and gives a regular app the
+/// Dock icon from the resource `icon` (an unbundled binary has none of its own).
+#[cfg(feature = "companion")]
+pub fn set_policy_with_icon<R: Runtime>(
+    app: &AppHandle<R>,
+    policy: tauri::ActivationPolicy,
+    icon: &'static str,
+    failed: fn(&str, tauri::Error),
+) {
+    let handle = app.clone();
+    let regular = matches!(policy, tauri::ActivationPolicy::Regular);
+    let scheduled = app.run_on_main_thread(move || {
+        if let Err(error) = handle.set_activation_policy(policy) {
+            failed("activation_policy", error);
+        }
+        if regular {
+            set_icon(&handle, icon);
+        }
+    });
+    if let Err(error) = scheduled {
+        failed("run_on_main_thread", error);
+    }
+}
+
+#[cfg(feature = "companion")]
+fn set_icon<R: Runtime>(app: &AppHandle<R>, icon: &str) {
+    let Ok(dir) = tauri::Manager::path(app).resource_dir() else {
+        return;
+    };
+    let icon = dir.join(icon);
+    if !icon.is_file() {
+        return;
+    }
+    let Ok(path) = std::ffi::CString::new(icon.to_string_lossy().as_bytes()) else {
+        return;
+    };
+    rightkit_sys::darwin::set_application_icon(&path);
+}

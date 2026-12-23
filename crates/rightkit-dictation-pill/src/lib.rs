@@ -110,6 +110,7 @@ pub mod session_host;
 pub mod session_policy;
 pub mod splash_handoff;
 pub mod splash_reveal;
+mod swift_entry;
 pub mod synth;
 pub mod text;
 pub mod tip;

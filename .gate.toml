@@ -22,9 +22,6 @@ env = [
   "RIGHTKIT_BUILD_PROFILE",
   "RIGHTKIT_BUILD_UTC",
   "RIGHTKIT_CHANNEL",
-  "RIGHTKIT_CONTEXT_ENGINE_ROOT",
-  "RIGHTKIT_CONTEXT_SOURCE_COMMIT",
-  "RIGHTKIT_CONTEXT_SOURCE_TREE_SHA256",
   "RIGHTKIT_EMBED_MODEL_URL",
   "RIGHTKIT_GIT_DIRTY",
   "RIGHTKIT_GIT_REV",
@@ -159,7 +156,7 @@ features = "host"
 features = "assembly"
 
 [workspace.rightkit-daemon]
-features = "remote-loopback"
+features = "engine-cli,remote-loopback"
 
 [workspace.rightkit-fs]
 features = "fs,app-dirs"
@@ -191,8 +188,23 @@ features = "store"
 [workspace.rightkit-dictation-tauri]
 features = "tauri"
 
+[workspace.rightkit-fsindex]
+features = "supervisor"
+
+[workspace.rightkit-mesh]
+features = "circle-keys,devicelink"
+
+[workspace.rightkit-remote-gateway]
+features = "mcp-server"
+
+[workspace.rightkit-spend]
+features = "project-budgets"
+
+[workspace.rightkit-agent-task-journal]
+features = "cli-run,tool-broker"
+
 [workspace.rightkit-tauri-shell]
-features = "background-update,crash,daemon-host,host-services,image-pixels,logs,quick-fill,update"
+features = "background-update,companion,crash,daemon-host,host-services,image-pixels,logs,quick-fill,resident-attach,update"
 
 # Its two desktop tests are ignored by default; this keeps them compiling and leaves the program to run by hand.
 [workspace.rightkit-overlay-win]

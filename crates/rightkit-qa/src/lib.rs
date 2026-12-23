@@ -73,6 +73,8 @@ pub mod desktop_win;
 pub mod dialog;
 /// macOS display accessibility preferences and the scroller style, read and required for QA.
 pub mod display_prefs;
+/// A test-created data folder, trusted only after the engine proves its tester identity inside it.
+pub mod disposable;
 /// The legacy in-app QA control server, withdrawn by ADR-0005 revision 6: an app is now driven
 /// through the owner door of `rightkit-control`, which ships, and no QA build exists. This module
 /// stays for an app that has not moved. It is compiled only with the explicit `control` feature,
@@ -81,9 +83,9 @@ pub mod display_prefs;
 /// `QA_CONTROL_MARKER`.
 #[cfg(feature = "control")]
 pub mod embedded;
-/// A test-created data folder, trusted only after the engine proves its tester identity inside it.
-pub mod disposable;
 pub mod engine;
+/// Offset reads and line waits over a running app's event log.
+pub mod event_log;
 pub mod evidence;
 /// Synthetic logins and their browser-export CSV.
 pub mod fixtures;
@@ -136,6 +138,8 @@ pub mod process;
 /// An assertion log for release-claim journeys (`Proof`).
 pub mod proof;
 pub mod retention;
+/// A tester's session through `right-ctl qa` (open, do, wait, click, type, texts, screenshot, close).
+pub mod right_ctl_session;
 /// `rightkit-qa run-tests`: compile test binaries in the broker, run them outside it, write one receipt.
 pub mod run_tests;
 pub mod scenario;
@@ -148,6 +152,7 @@ pub mod snapshot;
 pub(crate) mod snapshot_android;
 /// Memory soak of running processes: idle and active phases, footprint budget, growth check (rightkit#894).
 pub mod soak;
+pub mod step_plugin;
 pub mod steps;
 pub mod storage;
 pub mod suite;

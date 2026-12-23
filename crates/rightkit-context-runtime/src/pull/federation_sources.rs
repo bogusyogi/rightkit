@@ -672,11 +672,11 @@ impl ScopeGrantSource for RuntimeScopeGrantSource {
                     Some(deadline) => {
                         crate::catalog::lookup_grant_until(&catalog_path, &id, deadline)
                     }
-                    None => crate::catalog::lookup_grant(
-                        catalog.as_ref().expect("unbounded catalog owner"),
-                        &id,
-                    )
-                    .map_err(|error| error.to_string()),
+                    None => match catalog.as_ref() {
+                        Some(catalog) => crate::catalog::lookup_grant(catalog, &id)
+                            .map_err(|error| error.to_string()),
+                        None => Err("unbounded catalog owner missing".to_string()),
+                    },
                 }
                 .map_err(|error| {
                     rightkit_context_provider_sdk::ProviderError::Unavailable(error.to_string())

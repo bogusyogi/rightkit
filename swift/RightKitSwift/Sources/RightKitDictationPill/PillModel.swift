@@ -22,6 +22,20 @@ public struct RightKitPillClipboardItem: Identifiable, Decodable, Equatable, Sen
     }
 }
 
+public enum RightKitPillClipboardContent: Equatable, Sendable {
+    case loading, empty, single(RightKitPillClipboardItem), recent
+
+    public init(loaded: Bool, mode: RightKitPillClipboardMode, items: [RightKitPillClipboardItem]) {
+        if !loaded {
+            self = .loading
+        } else if let first = items.first {
+            self = mode == .single ? .single(first) : .recent
+        } else {
+            self = .empty
+        }
+    }
+}
+
 /// What the engine tells the pill. The host decodes its wire into these.
 public enum RightKitPillEvent: Sendable, Equatable {
     case hide
@@ -151,6 +165,76 @@ public final class RightKitPillModel: ObservableObject {
         hideOrderOut?.cancel(); hideOrderOut = nil
         introTimer?.invalidate(); introTimer = nil
         controller = nil
+    }
+
+    // MARK: Idle and card decisions
+
+    static func expands(
+        mode: RightKitPillMode, hovered: Bool, hintShowing: Bool, clipboardVisible: Bool, launchExpanded: Bool
+    ) -> Bool {
+        launchExpanded || clipboardVisible || (!hintShowing && (mode == .idle || mode == .recording) && hovered)
+    }
+
+    static func isCancelled(mode: RightKitPillMode, label: String, cancelledLabel: String) -> Bool {
+        mode == .status && label.caseInsensitiveCompare(cancelledLabel) == .orderedSame
+    }
+
+    /// The idle pill shows its controls: hovered with no hint up, or a clip card or launch holds it open.
+    public var showsIdleControls: Bool {
+        mode == .idle && Self.expands(
+            mode: mode, hovered: isHovered, hintShowing: hint != Self.hiddenHint,
+            clipboardVisible: clipboardVisible, launchExpanded: launchExpanded
+        )
+    }
+
+    /// False under Reduce Motion and during the launch handoff.
+    public var animatesIdleControls: Bool { !(reduceMotion || launchExpanded) }
+
+    /// The status on screen is the cancellation one.
+    public var isCancelledStatus: Bool {
+        Self.isCancelled(mode: mode, label: statusLabel, cancelledLabel: configuration.labels.cancelled)
+    }
+
+    public func openHubFromIdle(tab: Int32) {
+        if clipboardVisible { dismissClipboard() }
+        callbacks.log("pill_native_action", "action=open_hub phase=clicked")
+        callbacks.openHub(tab)
+    }
+
+    public func startDictationFromIdle() {
+        if clipboardVisible { dismissClipboard() }
+        callbacks.log("pill_native_action", "action=start_dictation phase=clicked")
+        callbacks.startDictation()
+    }
+
+    /// The copy button: closes an open clip card, otherwise copies the newest transcript.
+    public func copyLastOrCloseClipboard() {
+        if clipboardVisible {
+            dismissClipboard()
+        } else {
+            copyLastTranscript()
+        }
+    }
+
+    /// The copy button's secondary action.
+    public func toggleRecentClipboard() {
+        if clipboardVisible {
+            dismissClipboard()
+        } else {
+            callbacks.log("pill_native_action", "action=open_clipboard source=secondary_click phase=clicked")
+            setHint(Self.hiddenHint)
+            callbacks.requestClipboardItems()
+        }
+    }
+
+    /// What the clip card shows now.
+    public var clipboardContent: RightKitPillClipboardContent {
+        RightKitPillClipboardContent(loaded: clipboardLoaded, mode: clipboardMode, items: clipboardItems)
+    }
+
+    /// The single card's item; nil on the recent card.
+    public var singleClipboardItem: RightKitPillClipboardItem? {
+        clipboardMode == .single ? clipboardItems.first : nil
     }
 
     // MARK: Engine events

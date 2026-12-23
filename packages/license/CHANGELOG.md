@@ -1,5 +1,6 @@
 ## 0.3.7
 
+- `isDeviceRemoved` (`./react`) and `formatLinkCodeInput`; `redeemWindowsLinkCode` drops surrounding space from the code.
 - `isLicenseConfigured(view)`. Additive.
 - `scripts/mint-license.mjs` takes the product, tiers, server and store as arguments.
 

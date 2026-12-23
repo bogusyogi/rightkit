@@ -95,3 +95,24 @@ export function autoInstallFromSettings<Settings>(
 export function startBackgroundUpdateChecks(session: Pick<UpdateSession, 'startBackground'>, isNative: () => boolean): void {
   if (isNative()) session.startBackground();
 }
+
+/** A `busy.isBusy` for a state command answering `{ state }`; the app names its busy states. */
+export function busyWhenStateIn(states: readonly string[]): (current: { state?: string } | null | undefined) => boolean {
+  return (current) => states.includes(current?.state ?? '');
+}
+
+/** The platform to ask the release status about: desktop only, `null` otherwise. */
+export function desktopUpdatePlatform(platform: string): 'macos' | 'windows' | null {
+  return platform === 'macos' || platform === 'windows' ? platform : null;
+}
+
+/** `onTransition` and `onError` of `createUpdateSession` over one log writer: the status kind, and an error's text. */
+export function updateSessionLog(write: (status: string, message?: string) => void): {
+  onTransition(status: { kind: string; message?: string }): void;
+  onError(error: unknown): void;
+} {
+  return {
+    onTransition: (status) => write(status.kind, status.kind === 'error' ? status.message : undefined),
+    onError: (error) => write('error', String(error)),
+  };
+}

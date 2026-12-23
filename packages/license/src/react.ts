@@ -75,6 +75,9 @@ export function accountDeviceState(state: string, labels: AccountDeviceStateLabe
   }
 }
 
+/** A device that no longer holds a lease has no actions. */
+export const isDeviceRemoved = (state: string): boolean => state === 'removed' || state === 'revoked';
+
 /** A device's last-seen time (Unix milliseconds) in the user's locale; `never` when there is none. */
 export function formatLastSeen(unixMs: number | null, never: string): string {
   if (unixMs == null) return never;

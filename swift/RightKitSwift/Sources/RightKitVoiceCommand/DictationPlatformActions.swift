@@ -23,6 +23,19 @@ public enum DictationPlatformActions {
         return (receipt, fields)
     }
 
+    /// Copies a transcript and records the outcome. Only a readback that matches counts as copied.
+    public static func copyTranscript(
+        _ text: String,
+        sessionID: String,
+        extraFields: [String: Any] = [:],
+        record: (_ event: String, _ fields: [String: Any]) -> Void
+    ) -> Bool {
+        guard !text.isEmpty else { return false }
+        let (receipt, fields) = copyPrivately(text, sessionID: sessionID, extraFields: extraFields)
+        record(receipt.readbackMatches ? "clipboard_copied" : "clipboard_write_unconfirmed", fields)
+        return receipt.readbackMatches
+    }
+
     /// `.settings` opens this app's page in Settings; other targets open their URL.
     public static func open(_ target: IOSOpenTarget, browserURL: URL) {
         let url: URL

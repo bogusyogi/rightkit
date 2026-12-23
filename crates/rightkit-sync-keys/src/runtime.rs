@@ -1,0 +1,823 @@
+//! A desktop sync host over the owner's Drive app folder (feature `runtime`): the pass thread, the sealed engines, the journal
+//! carrier slot, the deadman and revocation wipes, and the owner's and a peer's `sync.*` calls.
+//!
+//! The host implements [`SyncHost`]: its switches, token, stores, local copies, peer link and wording. Pairing, revoke and wipe
+//! checks are made here, in one order, for every host.
+//!
+//! Nothing here logs a record's content, a key, a token or a code.
+
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use rightkit_sync::adapter::Rows;
+use rightkit_sync::cipher::EncryptingBackend;
+use rightkit_sync::drive::{DriveAuth, DriveBackend, DriveConfig, DriveTokenSource};
+use rightkit_sync::families::{sync_config, Family, FamilyItem, FamilyMapper};
+use rightkit_sync::runtime::{
+    family_word, outcome_word, spawn_pass_thread, ConsentError, KeyedAuth, SharedStatus,
+};
+use rightkit_sync::{
+    Backend, ConsentChoice, FileStorage, LocalStore, PassOutcome, SyncConfig, SyncEngine,
+    SyncEngineBuilder, SyncError, SyncResult,
+};
+use serde_json::{json, Value};
+
+use crate::{
+    Deadman, HostKeys, KeyManager, LocalCopy, NoticeOutcome, RevokeWipe, SyncKeys, ZoneKeys,
+    REVOKED_ZONE,
+};
+
+/// A refused call: an error code and its message.
+pub type Failure = (&'static str, String);
+
+const TOKEN_KEEP: Duration = Duration::from_secs(45 * 60);
+const SIGN_IN_AGAIN: &str = "google_sign_in_again";
+const DIRECT_REQUIRED: &str = "direct_required";
+const DIRECT_REQUIRED_TEXT: &str = "the sync key is handed over only while both computers are on the same network; connect them to the same Wi-Fi or wired network and try again";
+
+/// The owner's switches, read together.
+#[derive(Debug, Clone, Copy)]
+pub struct Switches {
+    pub sync: bool,
+    pub deadman: bool,
+}
+
+/// The names and wording that are the host's.
+pub struct HostWords {
+    /// The zone the journal carrier writes to.
+    pub journal_zone: &'static str,
+    /// Days without reaching the account after which the deadman wipes.
+    pub deadman_days: i64,
+    /// Shown when the Google sign-in does not reach the Drive app folder.
+    pub drive_scope_needed: &'static str,
+    /// Shown to a peer when sync is turned off here.
+    pub sync_off: &'static str,
+}
+
+/// What one journal carrier round did.
+#[derive(Debug, Clone, Copy)]
+pub struct JournalRound {
+    pub pushed: u32,
+    pub applied: u32,
+    pub skipped: u32,
+    pub reached: bool,
+}
+
+/// The host's journal carrier, run once after the families of a round.
+pub trait JournalCarrier: Send {
+    fn round(&mut self) -> Result<JournalRound, SyncError>;
+}
+
+/// What only the application can answer.
+pub trait SyncHost: Send + Sync {
+    fn switches(&self) -> Switches;
+    fn words(&self) -> HostWords;
+    fn keys(&self) -> &'static HostKeys;
+    /// A fresh access token and the account it is for. The error code `google_sign_in_again` means signed out.
+    fn access_token(&self) -> Result<(String, String), Failure>;
+    fn device_id(&self) -> Option<String>;
+    /// Where ledgers, cursors and the deadman record live.
+    fn state_dir(&self) -> PathBuf;
+    /// The deadman's durable pending mark, kept outside everything it erases.
+    fn wipe_marker(&self) -> PathBuf;
+    /// Every local copy of synced data, in the order a wipe erases them.
+    fn copies(&self) -> Vec<Box<dyn LocalCopy>>;
+    /// The families that sync, in pass order.
+    fn families(&self) -> &'static [Family];
+    fn store(&self, family: Family, device: &str) -> Arc<dyn LocalStore<FamilyItem>>;
+    /// A family's pass reached `Synced`.
+    fn family_synced(&self, family: Family);
+    /// The journal carrier over `zone`, once the journal is open.
+    fn journal_carrier(
+        &self,
+        zone: Arc<dyn Backend>,
+        device: &str,
+        cursor: PathBuf,
+    ) -> Option<Box<dyn JournalCarrier>>;
+    /// The list of families this build carries, as the status shows it.
+    fn built(&self) -> Value;
+    /// What is kept from travelling, as the status shows it.
+    fn held_back(&self) -> Value;
+    /// Whether `device` is reached over the same local network.
+    fn on_direct_local_path(&self, device: &str) -> bool;
+    fn peer_json(
+        &self,
+        device: &str,
+        method: &str,
+        params: &Value,
+    ) -> Result<Value, (String, String)>;
+    fn step_failed(&self, step: &str, error: &str);
+}
+
+/// A directory or a file that a wipe erases.
+pub struct DirCopy {
+    name: &'static str,
+    path: PathBuf,
+}
+
+impl DirCopy {
+    pub fn new(name: &'static str, path: PathBuf) -> Self {
+        DirCopy { name, path }
+    }
+}
+
+impl LocalCopy for DirCopy {
+    fn name(&self) -> &str {
+        self.name
+    }
+
+    fn erase(&self) -> std::io::Result<()> {
+        match std::fs::metadata(&self.path) {
+            Ok(meta) if meta.is_dir() => remove_whole_tree(&self.path),
+            Ok(_) => std::fs::remove_file(&self.path),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(e) => Err(e),
+        }
+    }
+}
+
+fn remove_whole_tree(path: &std::path::Path) -> std::io::Result<()> {
+    let report = rightkit_fs::remove_tree(path, &rightkit_fs::RemoveOptions::new())
+        .map_err(std::io::Error::from)?;
+    if report.retained > 0 {
+        return Err(std::io::Error::other(format!(
+            "{} entries could not be removed",
+            report.retained
+        )));
+    }
+    Ok(())
+}
+
+/// A store's rows, which a wipe removes one by one. `open` builds the store when the wipe runs.
+pub struct RowsCopy<R: Rows> {
+    name: &'static str,
+    open: fn() -> R,
+}
+
+impl<R: Rows> RowsCopy<R> {
+    pub fn new(name: &'static str, open: fn() -> R) -> Self {
+        RowsCopy { name, open }
+    }
+}
+
+impl<R: Rows> LocalCopy for RowsCopy<R> {
+    fn name(&self) -> &str {
+        self.name
+    }
+
+    fn erase(&self) -> std::io::Result<()> {
+        let store = (self.open)();
+        let rows = store.all().map_err(std::io::Error::other)?;
+        for row in rows {
+            store.remove(&row.id).map_err(std::io::Error::other)?;
+        }
+        Ok(())
+    }
+}
+
+struct CachedTokens {
+    host: &'static dyn SyncHost,
+    cached: Mutex<Option<(String, String, Instant)>>,
+}
+
+impl CachedTokens {
+    fn new(host: &'static dyn SyncHost) -> Self {
+        CachedTokens {
+            host,
+            cached: Mutex::new(None),
+        }
+    }
+
+    fn fresh(&self) -> Result<(String, String), Failure> {
+        let mut cached = self.cached.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((token, account, at)) = cached.as_ref() {
+            if at.elapsed() < TOKEN_KEEP {
+                return Ok((token.clone(), account.clone()));
+            }
+        }
+        let (token, account) = self.host.access_token()?;
+        *cached = Some((token.clone(), account.clone(), Instant::now()));
+        Ok((token, account))
+    }
+
+    fn account(&self) -> Option<String> {
+        self.fresh().ok().map(|(_, account)| account)
+    }
+}
+
+impl DriveTokenSource for CachedTokens {
+    fn access_token(&self) -> SyncResult<Option<String>> {
+        match self.fresh() {
+            Ok((token, _)) => Ok(Some(token)),
+            Err((SIGN_IN_AGAIN, _)) => Ok(None),
+            Err((code, _)) => Err(SyncError::Transient(code.to_string())),
+        }
+    }
+
+    fn rejected(&self, _token: &str) {
+        *self.cached.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    }
+}
+
+struct Running {
+    engines: Vec<(Family, SyncEngine<FamilyMapper>)>,
+    device: String,
+    revoked: Arc<dyn Backend>,
+    journal_zone: Arc<dyn Backend>,
+    carrier: Option<Box<dyn JournalCarrier>>,
+}
+
+/// The sync of one application, kept in a `static`.
+pub struct SyncRuntime {
+    host: &'static dyn SyncHost,
+    running: Mutex<Option<Running>>,
+    status: SharedStatus,
+    stop: AtomicBool,
+    carried: Mutex<Option<JournalRound>>,
+    requested_from: Mutex<Option<String>>,
+}
+
+fn fail(code: &'static str, message: impl Into<String>) -> Failure {
+    (code, message.into())
+}
+
+fn peer_fail((code, message): (String, String)) -> Failure {
+    fail("sync_peer_refused", format!("{code}: {message}"))
+}
+
+fn drive_client() -> rightkit_http::Client {
+    rightkit_http::Client::new(rightkit_http::ClientConfig::first_party(vec![
+        "www.googleapis.com".to_string(),
+    ]))
+}
+
+fn carrier_word(error: &SyncError) -> &'static str {
+    match error {
+        SyncError::Unavailable(_) => "unavailable",
+        SyncError::RetryAfter { .. } | SyncError::Transient(_) => "waiting",
+        SyncError::Cancelled => "cancelled",
+        _ => "failed",
+    }
+}
+
+fn text<'a>(params: &'a Value, key: &str) -> Option<&'a str> {
+    params
+        .get(key)
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+}
+
+fn need<'a>(params: &'a Value, key: &str) -> Result<&'a str, Failure> {
+    text(params, key).ok_or_else(|| fail("invalid_request", format!("{key} is required")))
+}
+
+fn b64(bytes: &[u8]) -> String {
+    rightkit_crypto::base64_encode(bytes)
+}
+
+fn unb64(text: &str) -> Result<Vec<u8>, Failure> {
+    rightkit_crypto::base64_decode(text)
+        .map_err(|_| fail("invalid_request", "a message is not valid base64"))
+}
+
+impl SyncRuntime {
+    pub const fn new(host: &'static dyn SyncHost) -> Self {
+        SyncRuntime {
+            host,
+            running: Mutex::new(None),
+            status: SharedStatus::new(),
+            stop: AtomicBool::new(false),
+            carried: Mutex::new(None),
+            requested_from: Mutex::new(None),
+        }
+    }
+
+    pub fn start(&'static self) {
+        if !spawn_pass_thread(
+            &self.stop,
+            move || self.resume_wipe(),
+            move || self.run_once(),
+            move || self.status.set_error("pass_panicked"),
+        ) {
+            self.status.set_error("thread_not_started");
+        }
+    }
+
+    pub fn stop(&self) {
+        self.stop.store(true, Ordering::Relaxed);
+    }
+
+    fn keys(&self) -> &'static HostKeys {
+        self.host.keys()
+    }
+
+    fn sealed_drive(
+        &self,
+        client: &rightkit_http::Client,
+        tokens: &Arc<CachedTokens>,
+        manager: &KeyManager,
+        zone: &'static str,
+    ) -> Result<(Arc<dyn Backend>, ZoneKeys), String> {
+        let zone_keys =
+            ZoneKeys::new(manager.clone(), self.keys().app(), zone).map_err(|e| e.to_string())?;
+        let provider = Arc::new(SyncKeys::new(Arc::new(zone_keys.clone())));
+        let drive = DriveBackend::new(client.clone(), tokens.clone(), DriveConfig::new(zone));
+        let backend: Arc<dyn Backend> = Arc::new(EncryptingBackend::new_versioned(
+            Arc::new(drive),
+            zone,
+            provider,
+        ));
+        Ok((backend, zone_keys))
+    }
+
+    fn build(&self) -> Result<Running, Failure> {
+        let host = self.host;
+        let device = host
+            .device_id()
+            .ok_or_else(|| fail("sync_no_device", "this computer has no device id yet"))?;
+        let manager = self
+            .keys()
+            .manager()
+            .map_err(|e| fail("sync_key_unavailable", e))?;
+        if !manager.is_enrolled().unwrap_or(false) {
+            return Err(fail("sync_no_key", "this computer does not hold the sync key yet (ask another of your computers to approve it)"));
+        }
+        let client = drive_client();
+        let tokens = Arc::new(CachedTokens::new(host));
+        let config = SyncConfig {
+            infer_local_deletions: true,
+            ..sync_config()
+        };
+        let mut engines = Vec::new();
+        for &family in host.families() {
+            let (backend, zone_keys) = self
+                .sealed_drive(&client, &tokens, &manager, family.zone())
+                .map_err(|e| fail("sync_setup_failed", e))?;
+            let account_tokens = tokens.clone();
+            let auth = Arc::new(KeyedAuth::new(
+                DriveAuth::new(tokens.clone()),
+                move || zone_keys.account_scope().ok(),
+                move || account_tokens.account(),
+                move || host.switches().sync,
+            ));
+            let ledger = FileStorage::new(
+                host.state_dir()
+                    .join(format!("{}.ledger.json", family.zone())),
+            );
+            let engine = SyncEngineBuilder::new(
+                Arc::new(FamilyMapper::new(family)),
+                backend,
+                host.store(family, &device),
+                Box::new(ledger),
+            )
+            .auth(auth)
+            .config(config.clone())
+            .build()
+            .map_err(|e| fail("sync_setup_failed", e.to_string()))?;
+            engines.push((family, engine));
+        }
+        let (journal_zone, _) = self
+            .sealed_drive(&client, &tokens, &manager, host.words().journal_zone)
+            .map_err(|e| fail("sync_setup_failed", e))?;
+        let (revoked, _) = self
+            .sealed_drive(&client, &tokens, &manager, REVOKED_ZONE)
+            .map_err(|e| fail("sync_setup_failed", e))?;
+        Ok(Running {
+            engines,
+            device,
+            revoked,
+            journal_zone,
+            carrier: None,
+        })
+    }
+
+    fn round(&self, run: &mut Running, now_ms: i64) -> bool {
+        let mut families = Vec::new();
+        let mut consent = Vec::new();
+        let mut last_error = None;
+        let mut reached = false;
+        for (family, engine) in run.engines.iter_mut() {
+            let report = engine.run_pass();
+            reached |= matches!(
+                report.outcome,
+                PassOutcome::Synced | PassOutcome::Pending(_)
+            );
+            if let PassOutcome::ConsentRequired(request) = &report.outcome {
+                consent.push((
+                    family_word(*family),
+                    request.from.clone(),
+                    request.to.clone(),
+                ));
+            }
+            if matches!(report.outcome, PassOutcome::Synced) {
+                self.host.family_synced(*family);
+            }
+            if matches!(
+                report.outcome,
+                PassOutcome::Failed(_) | PassOutcome::Unavailable(_)
+            ) {
+                last_error = Some(format!(
+                    "{}_{}",
+                    family_word(*family),
+                    outcome_word(&report.outcome)
+                ));
+            }
+            families.push((family_word(*family), outcome_word(&report.outcome)));
+        }
+        if run.carrier.is_none() {
+            run.carrier = self.host.journal_carrier(
+                run.journal_zone.clone(),
+                &run.device,
+                self.host.state_dir().join("journal.carrier.json"),
+            );
+        }
+        if let Some(carrier) = run.carrier.as_mut() {
+            match carrier.round() {
+                Ok(report) => {
+                    reached |= report.reached;
+                    *self.carried.lock().unwrap_or_else(|e| e.into_inner()) = Some(report);
+                }
+                Err(error) => {
+                    last_error = Some(format!("journal_{}", carrier_word(&error)));
+                }
+            }
+        }
+        let mut status = self.status.lock();
+        status.last_pass_ms = now_ms;
+        status.families = families;
+        status.consent = consent;
+        status.last_error = last_error;
+        reached
+    }
+
+    fn forget_running(&self) {
+        *self.running.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    }
+
+    fn run_once(&self) {
+        let switches = self.host.switches();
+        let mut running = self.running.lock().unwrap_or_else(|e| e.into_inner());
+        if !switches.sync {
+            *running = None;
+            self.status.reset();
+            return;
+        }
+        if running.is_none() {
+            match self.build() {
+                Ok(built) => *running = Some(built),
+                Err((code, _)) => {
+                    self.status.set_error(code);
+                    return;
+                }
+            }
+        }
+        let Some(run) = running.as_mut() else {
+            return;
+        };
+        let now_ms = rightkit_time::unix_millis_now();
+        if self.learned_of_revocation(run) {
+            *running = None;
+            self.status.reset();
+            return;
+        }
+        let reached = self.round(run, now_ms);
+        if reached {
+            self.deadman().record_heard(now_ms);
+        } else if switches.deadman && self.deadman().due(now_ms) && self.self_wipe().is_ok() {
+            *running = None;
+            self.status.reset();
+        }
+    }
+
+    fn deadman(&self) -> Deadman {
+        Deadman::new(
+            self.host.state_dir(),
+            self.host.wipe_marker(),
+            self.host.words().deadman_days,
+        )
+    }
+
+    fn self_wipe(&self) -> Result<(), String> {
+        self.deadman()
+            .self_wipe(&self.host.copies(), || self.keys().manager())
+    }
+
+    fn learned_of_revocation(&self, run: &Running) -> bool {
+        crate::learned_of_revocation(run.revoked.as_ref(), &run.device, || {
+            let manager = self.keys().manager().ok()?;
+            RevokeWipe::new(manager, run.device.clone(), self.host.copies()).ok()
+        })
+    }
+
+    fn publish_revocation(
+        &self,
+        manager: &KeyManager,
+        device: &str,
+        notice: &[u8],
+    ) -> Result<(), String> {
+        let tokens = Arc::new(CachedTokens::new(self.host));
+        let (backend, _) = self.sealed_drive(&drive_client(), &tokens, manager, REVOKED_ZONE)?;
+        crate::publish_revocation(backend.as_ref(), device, notice)
+    }
+
+    fn resume_wipe(&self) {
+        if let (Ok(manager), Some(device)) = (self.keys().manager(), self.host.device_id()) {
+            if let Ok(wipe) = RevokeWipe::new(manager, device, self.host.copies()) {
+                if let Err(error) = wipe.resume() {
+                    self.host
+                        .step_failed("sync.wipe_resume_failed", &error.to_string());
+                }
+            }
+        }
+        self.deadman()
+            .resume(&self.host.copies(), || self.keys().manager());
+    }
+
+    /// The host's UI and command-line calls. Which of them need the owner is the host's to enforce before it calls.
+    pub fn call(&self, method: &str, params: &Value) -> Result<Value, Failure> {
+        match method {
+            "sync.status" => Ok(self.status_json()),
+            "sync.drive.check" => self.drive_check(),
+            _ => self.owner_call(method, params),
+        }
+    }
+
+    fn owner_call(&self, method: &str, params: &Value) -> Result<Value, Failure> {
+        let keys = self.keys();
+        match method {
+            "sync.consent" => self.consent(params),
+            "sync.key.create" => keys
+                .create()
+                .map(|created| json!({ "created": created }))
+                .map_err(|e| fail("sync_key_unavailable", e)),
+            "sync.key.request" => self.key_request(params),
+            "sync.key.accept" => self.key_accept(params),
+            "sync.key.show" => keys
+                .approve_show()
+                .map(|(label, device, code)| json!({ "label": label, "device": device, "code": crate::format_code(&code) }))
+                .map_err(|e| fail("sync_no_request", e)),
+            "sync.key.approve" => keys
+                .approve_commit(need(params, "typedCode")?)
+                .map(|()| json!({ "approved": true }))
+                .map_err(|e| fail("sync_code_refused", e)),
+            "sync.revoke" => self.revoke(params),
+            other => Err(fail("unknown_method", format!("unknown method: {other}"))),
+        }
+    }
+
+    fn status_json(&self) -> Value {
+        let switches = self.host.switches();
+        let status = self.status.lock();
+        let carried = match *self.carried.lock().unwrap_or_else(|e| e.into_inner()) {
+            Some(report) => json!({
+                "pushed": report.pushed,
+                "applied": report.applied,
+                "skipped": report.skipped,
+            }),
+            None => Value::Null,
+        };
+        json!({
+            "enabled": switches.sync,
+            "backend": "drive",
+            "built": self.host.built(),
+            "keyEnrolled": self.keys().enrolled(),
+            "lastPassMs": status.last_pass_ms,
+            "families": status.families.iter().map(|(name, word)| json!({ "family": name, "outcome": word })).collect::<Vec<_>>(),
+            "lease": Value::Null,
+            "journal": carried,
+            "consent": status.consent.iter().map(|(family, from, to)| json!({ "family": family, "from": from, "to": to })).collect::<Vec<_>>(),
+            "lastError": status.last_error,
+            "memoryHeldBack": self.host.held_back(),
+        })
+    }
+
+    fn drive_check(&self) -> Result<Value, Failure> {
+        let (token, _) = self.host.access_token()?;
+        let request = rightkit_http::Request::get("https://www.googleapis.com/drive/v3/files?spaces=appDataFolder&pageSize=1&fields=files(id)")
+            .bearer(&token);
+        let response = drive_client()
+            .send(&request)
+            .map_err(|_| fail("drive_unreachable", "Google Drive could not be reached"))?;
+        match response.status {
+            200 => Ok(json!({ "ok": true })),
+            401 => Err(fail(
+                SIGN_IN_AGAIN,
+                "sign in to Google again: the saved sign-in is no longer accepted",
+            )),
+            403 => Ok(json!({
+                "ok": false,
+                "code": "drive_scope_needed",
+                "message": self.host.words().drive_scope_needed,
+            })),
+            other => Ok(json!({ "ok": false, "code": "drive_refused", "status": other })),
+        }
+    }
+
+    fn consent(&self, params: &Value) -> Result<Value, Failure> {
+        let family = need(params, "family")?;
+        let to = need(params, "to")?;
+        let mut running = self.running.lock().unwrap_or_else(|e| e.into_inner());
+        let run = running
+            .as_mut()
+            .ok_or_else(|| fail("sync_not_running", "sync is not running on this computer"))?;
+        grant_consent(run, family, to)
+            .map(|()| json!({ "granted": true }))
+            .map_err(|e| match e {
+                ConsentError::UnknownFamily => fail("invalid_request", "unknown family"),
+                ConsentError::Refused(message) => fail("sync_consent_refused", message),
+            })
+    }
+
+    fn require_direct_local(&self, device: &str) -> Result<(), Failure> {
+        if self.host.on_direct_local_path(device) {
+            Ok(())
+        } else {
+            Err(fail(DIRECT_REQUIRED, DIRECT_REQUIRED_TEXT))
+        }
+    }
+
+    fn key_request(&self, params: &Value) -> Result<Value, Failure> {
+        let device = need(params, "device")?.to_owned();
+        let label = text(params, "label").unwrap_or("this computer");
+        self.require_direct_local(&device)?;
+        let begin = self
+            .keys()
+            .request_begin(label)
+            .map_err(|e| fail("sync_request_failed", e))?;
+        let offered = self
+            .host
+            .peer_json(&device, "sync.key.begin", &json!({ "begin": b64(&begin) }))
+            .map_err(peer_fail)?;
+        let offer = unb64(offered["offer"].as_str().unwrap_or(""))?;
+        let (reveal, code) = self
+            .keys()
+            .request_offer(&offer)
+            .map_err(|e| fail("sync_request_failed", e))?;
+        self.host
+            .peer_json(
+                &device,
+                "sync.key.reveal",
+                &json!({ "reveal": b64(&reveal) }),
+            )
+            .map_err(peer_fail)?;
+        *self
+            .requested_from
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = Some(device);
+        Ok(
+            json!({ "code": crate::format_code(&code), "next": "type this code on the approving computer, then type the code it shows here" }),
+        )
+    }
+
+    fn key_accept(&self, params: &Value) -> Result<Value, Failure> {
+        let typed = need(params, "typedCode")?;
+        let device = self
+            .requested_from
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+            .ok_or_else(|| {
+                fail(
+                    "sync_no_request",
+                    "no key request is in progress on this computer",
+                )
+            })?;
+        self.require_direct_local(&device)?;
+        let answer = self
+            .host
+            .peer_json(&device, "sync.key.transfer", &json!({}))
+            .map_err(peer_fail)?;
+        if answer["ready"] != true {
+            return Ok(
+                json!({ "pending": true, "next": "the approving computer has not typed this computer's code yet" }),
+            );
+        }
+        let transfer = unb64(answer["transfer"].as_str().unwrap_or(""))?;
+        self.keys()
+            .request_accept(typed, &transfer)
+            .map_err(|e| fail("sync_code_refused", e))?;
+        *self
+            .requested_from
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = None;
+        Ok(json!({ "installed": true }))
+    }
+
+    fn revoke(&self, params: &Value) -> Result<Value, Failure> {
+        let device = need(params, "device")?;
+        let manager = self
+            .keys()
+            .manager()
+            .map_err(|e| fail("sync_key_unavailable", e))?;
+        let issuer = self
+            .host
+            .device_id()
+            .ok_or_else(|| fail("sync_no_device", "this computer has no device id yet"))?;
+        let issued_at = rightkit_time::unix_millis_now() / 1000;
+        let report = crate::revoke_device(
+            &manager,
+            &issuer,
+            device,
+            issued_at,
+            |notice| self.publish_revocation(&manager, device, notice).is_ok(),
+            |notice| {
+                self.host
+                    .peer_json(device, "sync.wipe", &json!({ "notice": b64(notice) }))
+                    .is_ok()
+            },
+        )
+        .map_err(|e| fail("sync_revoke_failed", e.to_string()))?;
+        self.forget_running();
+        Ok(
+            json!({ "notified": report.notified, "published": report.published, "rotated": true, "next": "approve each other computer again for the new key" }),
+        )
+    }
+
+    /// A paired computer's call. `device` is the one the host authenticated on the link.
+    pub fn on_peer(
+        &self,
+        device: &str,
+        method: &str,
+        params: &Value,
+    ) -> Result<Value, (String, String)> {
+        let refuse = |code: &str, message: &str| (code.to_string(), message.to_string());
+        if !self.host.switches().sync {
+            return Err(refuse("sync_off", self.host.words().sync_off));
+        }
+        if method.starts_with("sync.key.") && !self.host.on_direct_local_path(device) {
+            return Err(refuse(DIRECT_REQUIRED, DIRECT_REQUIRED_TEXT));
+        }
+        let keys = self.keys();
+        match method {
+            "sync.key.begin" => {
+                if !keys.enrolled() {
+                    return Err(refuse(
+                        "sync_no_key",
+                        "this computer holds no sync key to give",
+                    ));
+                }
+                let begin = rightkit_crypto::base64_decode(params["begin"].as_str().unwrap_or(""))
+                    .map_err(|_| refuse("invalid_request", "begin is not valid base64"))?;
+                let (offer, label) = keys
+                    .approve_begin(device, &begin)
+                    .map_err(|e| ("sync_request_failed".to_string(), e))?;
+                Ok(json!({ "offer": b64(&offer), "label": label }))
+            }
+            "sync.key.reveal" => {
+                let reveal =
+                    rightkit_crypto::base64_decode(params["reveal"].as_str().unwrap_or(""))
+                        .map_err(|_| refuse("invalid_request", "reveal is not valid base64"))?;
+                keys.approve_reveal(device, &reveal)
+                    .map_err(|e| ("sync_request_failed".to_string(), e))?;
+                Ok(json!({ "ok": true }))
+            }
+            "sync.key.transfer" => Ok(match keys.approve_take_transfer(device) {
+                Some(transfer) => json!({ "ready": true, "transfer": b64(&transfer) }),
+                None => json!({ "ready": false }),
+            }),
+            "sync.wipe" => {
+                let notice =
+                    rightkit_crypto::base64_decode(params["notice"].as_str().unwrap_or(""))
+                        .map_err(|_| refuse("invalid_request", "notice is not valid base64"))?;
+                let manager = keys
+                    .manager()
+                    .map_err(|e| ("sync_key_unavailable".to_string(), e))?;
+                let me = self
+                    .host
+                    .device_id()
+                    .ok_or_else(|| refuse("sync_no_device", "no device id"))?;
+                let wipe = RevokeWipe::new(manager, me, self.host.copies())
+                    .map_err(|e| ("sync_wipe_failed".to_string(), e.to_string()))?;
+                let outcome = wipe
+                    .handle_notice(&notice)
+                    .map_err(|e| ("sync_wipe_failed".to_string(), e.to_string()))?;
+                if outcome == NoticeOutcome::Wiped {
+                    self.forget_running();
+                }
+                Ok(json!({ "outcome": match outcome {
+                    NoticeOutcome::Wiped => "wiped",
+                    NoticeOutcome::NotForThisDevice => "not_for_this_device",
+                    NoticeOutcome::Ignored => "ignored",
+                } }))
+            }
+            other => Err(refuse(
+                "unknown_method",
+                &format!("unknown method: {other}"),
+            )),
+        }
+    }
+}
+
+fn grant_consent(run: &mut Running, family: &str, to: &str) -> Result<(), ConsentError> {
+    let (_, engine) = run
+        .engines
+        .iter_mut()
+        .find(|(f, _)| family_word(*f) == family)
+        .ok_or(ConsentError::UnknownFamily)?;
+    engine
+        .grant_consent(to, ConsentChoice::Merge)
+        .map_err(|e| ConsentError::Refused(e.to_string()))
+}
