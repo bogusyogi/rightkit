@@ -192,7 +192,7 @@ features = "store"
 features = "tauri"
 
 [workspace.rightkit-tauri-shell]
-features = "background-update,crash,host-services,image-pixels,logs,quick-fill,update"
+features = "background-update,crash,daemon-host,host-services,image-pixels,logs,quick-fill,update"
 
 # Its two desktop tests are ignored by default; this keeps them compiling and leaves the program to run by hand.
 [workspace.rightkit-overlay-win]
