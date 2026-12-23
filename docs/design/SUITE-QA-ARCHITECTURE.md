@@ -20,6 +20,7 @@
 4. **Runs as the real production app (same macOS identity, no fake dev-only identity, no "nothing saved" mode):**
    > *"If it's running as the app, it runs with access to my keychain, proposing anything else means it's not my real app running."*
    > *"The app is exactly the same as my production app, there is no dev etc as far as Mac is concerned. It's an internal thing. The safeguard is that r2 release cannot have that crate, that's it."*
+   - **Exception, RightPass only (Adrian, 2026-12-22):** *"for rightpass, we can allow synthetic data since my live passwords shouldn't be exposted. as a very strict exception"*. His words name the data; they are read as covering the tester's own identity (`rightpass-dev`) and data folder too, because a tester with the production identity would open the real vault. Every other app tests with real data.
 5. **No unnecessary signing or notarization on dev builds; hard rejection at production signing, notarization, and release upload:**
    > *"Dev build which is an internal flag only, which has qa, doesn't need notarization. On windows, it may not even need signing. The only reason it might need signing on Mac is to avoid prompts. Please ensure this is the case. I don't need unnecessary steps in the build process."*
    > *"The notarising on mac / signing on win rejects the qa thing as does releases that uploads to r2."*
