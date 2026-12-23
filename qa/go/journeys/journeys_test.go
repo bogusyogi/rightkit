@@ -32,6 +32,12 @@ func TestMadeUpFail(t *testing.T) {
 	}
 }
 
+func TestMadeUpBlocked(t *testing.T) {
+	if os.Getenv(madeUp) != "" {
+		t.Fatal("BLOCKED: made up")
+	}
+}
+
 func TestMadeUpSkip(t *testing.T) {
 	if os.Getenv(madeUp) != "" {
 		t.Skip("made up")
@@ -133,7 +139,7 @@ func (f fixture) result(t *testing.T) Result {
 
 func TestOnlyAPassIsAPass(t *testing.T) {
 	t.Setenv(madeUp, "1")
-	want := map[string]string{"TestMadeUpPass": Passed, "TestMadeUpFail": Failed, "TestMadeUpSkip": Skipped, "TestMadeUpSkippedPart": Skipped,
+	want := map[string]string{"TestMadeUpPass": Passed, "TestMadeUpFail": Failed, "TestMadeUpBlocked": Blocked, "TestMadeUpSkip": Skipped, "TestMadeUpSkippedPart": Skipped,
 		"TestMadeUpCrash": Failed, "TestMadeUpQuietExit": Failed}
 	for test, status := range want {
 		t.Run(test, func(t *testing.T) {
@@ -147,11 +153,30 @@ func TestOnlyAPassIsAPass(t *testing.T) {
 				t.Fatalf("exit %d, verdict %s for a journey that is %s", code, r.Verdict, status)
 			}
 			o := r.Journeys[0]
-			log, err := os.ReadFile(filepath.Join(f.out, o.Log))
-			if err != nil || fmt.Sprintf("%x", sha256.Sum256(log)) != o.LogSHA256 || o.ProgramSHA256 == "" || r.Commit != testCommit {
+			if len(o.Tests) != 1 {
+				t.Fatalf("%+v", o)
+			}
+			log, err := os.ReadFile(filepath.Join(f.out, o.Tests[0].Log))
+			if err != nil || fmt.Sprintf("%x", sha256.Sum256(log)) != o.Tests[0].LogSHA256 || o.ProgramSHA256 == "" || r.Commit != testCommit {
 				t.Fatalf("the result does not name its log, program and commit: %v %+v", err, r)
 			}
 		})
+	}
+}
+
+func TestAJourneyIsAsGoodAsItsWorstTest(t *testing.T) {
+	t.Setenv(madeUp, "1")
+	for names, status := range map[string]string{
+		`["TestMadeUpPass", "TestMadeUpFail", "TestMadeUpBlocked"]`: Failed,
+		`["TestMadeUpBlocked", "TestMadeUpSkip", "TestMadeUpPass"]`: Blocked,
+		`["TestMadeUpPass", "TestMadeUpSkip"]`:                      Skipped,
+	} {
+		f := app(t, head+strings.Replace(goEntry("J-001", "NAMES"), `"NAMES"`, names, 1))
+		code, text := f.run()
+		o := f.result(t).Journeys[0]
+		if code != 1 || o.Status != status || len(o.Tests) != strings.Count(names, "Test") {
+			t.Errorf("%s: exit %d, %+v, want %s\n%s", names, code, o, status, text)
+		}
 	}
 }
 
@@ -253,6 +278,10 @@ func TestCheckRefusesABadManifest(t *testing.T) {
 		"id with a folder": {head + goEntry("../J", "TestMadeUpPass"), "the id must be"},
 		"unknown test":     {head + goEntry("J-001", "TestNotThere"), "no TestNotThere in qa"},
 		"not a test name":  {head + goEntry("J-001", "Test.*"), "not the name of a test"},
+		"no test":          {head + goEntry("J-001", "") + "\n", "not the name of a test"},
+		"a missing second": {head + strings.Replace(good, `"TestMadeUpPass"`, `["TestMadeUpPass", "TestNotThere"]`, 1), "no TestNotThere in qa"},
+		"a test twice":     {head + strings.Replace(good, `"TestMadeUpPass"`, `["TestMadeUpPass", "TestMadeUpPass"]`, 1), "named twice"},
+		"an empty list":    {head + strings.Replace(good, `"TestMadeUpPass"`, `[]`, 1), "test is missing"},
 		"unknown go key":   {head + strings.Replace(good, "dir =", "folder =", 1), `"folder" is unknown`},
 		"dir outside":      {head + strings.Replace(good, `"qa"`, `"../qa"`, 1), "not inside the app"},
 		"bad output":       {head + strings.Replace(good, "qa-go/made-up", "made-up", 1), "no '/'"},

@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -21,26 +22,36 @@ import (
 // Schema names the form of result.json.
 const Schema = "rightkit.journeys.go/1"
 
-// The states of one journey. Only Passed is a pass.
+// The states of a journey and of a test. Only Passed is a pass. A journey has the first state of this list that one of its tests has.
 const (
-	Passed  = "passed"
 	Failed  = "failed"
-	Skipped = "skipped" // the test, or a part of it, skipped itself
+	Blocked = "blocked" // the test ended with a message that says "BLOCKED:": it could not check the app
 	Missing = "missing" // nothing ran: the entry names no Go test, or the program did not report on it
+	Skipped = "skipped" // the test, or a part of it, skipped itself
+	Passed  = "passed"
 )
+
+var worstFirst = []string{Failed, Blocked, Missing, Skipped, Passed}
 
 // Outcome is what one journey did.
 type Outcome struct {
-	ID            string    `json:"id"`
-	Status        string    `json:"status"`
-	Reason        string    `json:"reason,omitempty"`
-	Test          string    `json:"test,omitempty"`
-	Program       string    `json:"program,omitempty"`
-	ProgramSHA256 string    `json:"program_sha256,omitempty"`
-	StartedAt     time.Time `json:"started_at"`
-	DurationMS    int64     `json:"duration_ms"`
-	Log           string    `json:"log,omitempty"`
-	LogSHA256     string    `json:"log_sha256,omitempty"`
+	ID            string        `json:"id"`
+	Status        string        `json:"status"`
+	Reason        string        `json:"reason,omitempty"`
+	Program       string        `json:"program,omitempty"`
+	ProgramSHA256 string        `json:"program_sha256,omitempty"`
+	StartedAt     time.Time     `json:"started_at"`
+	DurationMS    int64         `json:"duration_ms"`
+	Tests         []TestOutcome `json:"tests,omitempty"`
+}
+
+// TestOutcome is what one test of a journey did.
+type TestOutcome struct {
+	Test      string `json:"test"`
+	Status    string `json:"status"`
+	Reason    string `json:"reason,omitempty"`
+	Log       string `json:"log,omitempty"`
+	LogSHA256 string `json:"log_sha256,omitempty"`
 }
 
 // Result is result.json. Commit is the commit the gate built the programs from.
@@ -139,7 +150,7 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	sum := sha256.Sum256(text)
 	r := Result{Schema: Schema, App: m.App, Platform: Platform(), Commit: commit, ManifestSHA256: hex.EncodeToString(sum[:]), StartedAt: time.Now().UTC(), Verdict: Passed}
 	for _, j := range picked {
-		o := runOne(*root, out, j, programs[j.ID])
+		o := runJourney(*root, out, j, programs[j.ID])
 		if o.Status != Passed {
 			r.Verdict = Failed
 		}
@@ -180,27 +191,38 @@ func resolve(record gateoutput.Record, commit, output string) (gateoutput.Resolv
 	return gateoutput.Resolve(record, commit, output, func(p string) (io.ReadCloser, error) { return os.Open(p) })
 }
 
-// runOne runs one journey and waits for it without a limit: a journey stopped from outside could not put the owner's data back.
-func runOne(root, out string, j Journey, program gateoutput.Resolved) Outcome {
+// runJourney runs a journey's tests one after another, each in a program of its own. It waits without a limit: a journey stopped from
+// outside could not put the owner's data back.
+func runJourney(root, out string, j Journey, program gateoutput.Resolved) Outcome {
 	o := Outcome{ID: j.ID, StartedAt: time.Now().UTC()}
 	if j.Go == nil {
 		o.Status, o.Reason = Missing, "the entry names no Go test"
 		return o
 	}
-	o.Test, o.Program, o.ProgramSHA256 = j.Go.Test, program.Workspace+"/"+program.Name, program.SHA256
-	o.Log = j.ID + ".log"
-	file := filepath.Join(out, o.Log)
-	runErr := runProgram(program.Path, filepath.Join(root, filepath.FromSlash(j.Go.Dir)), j.Go.Test, file)
+	o.Program, o.ProgramSHA256 = program.Workspace+"/"+program.Name, program.SHA256
+	worst := len(worstFirst)
+	for i, test := range j.Go.Tests {
+		t := runTest(program.Path, filepath.Join(root, filepath.FromSlash(j.Go.Dir)), test, out, fmt.Sprintf("%s.%d.log", j.ID, i+1))
+		if at := slices.Index(worstFirst, t.Status); at < worst {
+			worst, o.Status, o.Reason = at, t.Status, t.Reason
+		}
+		o.Tests = append(o.Tests, t)
+	}
 	o.DurationMS = time.Since(o.StartedAt).Milliseconds()
+	return o
+}
+
+func runTest(program, dir, test, out, logName string) TestOutcome {
+	file := filepath.Join(out, logName)
+	runErr := runProgram(program, dir, test, file)
 	log, err := os.ReadFile(file)
 	if err != nil {
-		o.Status, o.Reason, o.Log = Failed, errors.Join(runErr, err).Error(), ""
-		return o
+		return TestOutcome{Test: test, Status: Failed, Reason: errors.Join(runErr, err).Error()}
 	}
 	sum := sha256.Sum256(log)
-	o.LogSHA256 = hex.EncodeToString(sum[:])
-	o.Status, o.Reason = judge(log, j.Go.Test, runErr)
-	return o
+	t := TestOutcome{Test: test, Log: logName, LogSHA256: hex.EncodeToString(sum[:])}
+	t.Status, t.Reason = judge(log, test, runErr)
+	return t
 }
 
 func runProgram(program, dir, test, logFile string) error {
@@ -213,6 +235,9 @@ func runProgram(program, dir, test, logFile string) error {
 	cmd.Dir, cmd.Stdout, cmd.Stderr = dir, log, log
 	return errors.Join(cmd.Run(), log.Close())
 }
+
+// blocked finds a message of a test (file, line, text) that says it is blocked.
+var blocked = regexp.MustCompile(`(?im)^ +\S+\.go:\d+: (.*\bblocked:.*)$`)
 
 var report = regexp.MustCompile(`\x16 *--- (PASS|FAIL|SKIP): (\S+) \(`)
 
@@ -236,6 +261,9 @@ func judge(log []byte, test string, runErr error) (status, reason string) {
 				passes++
 			}
 		}
+	}
+	if said := blocked.FindSubmatch(log); said != nil && len(failed)+len(skipped) > 0 {
+		return Blocked, strings.TrimSpace(string(said[1]))
 	}
 	switch {
 	case len(failed) > 0:

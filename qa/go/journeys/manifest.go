@@ -27,9 +27,12 @@ type Journey struct {
 	Go *GoTest
 }
 
-// GoTest is go = { output = "<gate workspace>/<program>", dir = "<package folder>", test = "<TestName>" }. The output is named without
-// ".exe"; the test starts in dir, as `go test` would start it.
-type GoTest struct{ Output, Dir, Test string }
+// GoTest is go = { output = "<gate workspace>/<program>", dir = "<package folder>", test = "<TestName>" }; test may also be a list. The
+// output is named without ".exe"; each test starts in dir, as `go test` would start it.
+type GoTest struct {
+	Output, Dir string
+	Tests       []string
+}
 
 // Manifest is a checked journeys.toml.
 type Manifest struct {
@@ -117,8 +120,25 @@ func readJourney(root string, table map[string]any) (Journey, error) {
 func readGoTest(root string, spec any) (*GoTest, error) {
 	table, _ := spec.(map[string]any)
 	g := &GoTest{}
-	fields := map[string]*string{"output": &g.Output, "dir": &g.Dir, "test": &g.Test}
+	fields := map[string]*string{"output": &g.Output, "dir": &g.Dir}
 	for key, value := range table {
+		if key == "test" {
+			names, isList := value.([]any)
+			if !isList {
+				names = []any{value}
+			}
+			for _, n := range names {
+				name, _ := n.(string)
+				if !testForm.MatchString(name) {
+					return nil, fmt.Errorf("go: test %v is not the name of a test", n)
+				}
+				if slices.Contains(g.Tests, name) {
+					return nil, fmt.Errorf("go: test %s is named twice", name)
+				}
+				g.Tests = append(g.Tests, name)
+			}
+			continue
+		}
 		field, known := fields[key]
 		text, isText := value.(string)
 		if !known || !isText {
@@ -129,8 +149,8 @@ func readGoTest(root string, spec any) (*GoTest, error) {
 	if _, err := gateoutput.ParseRef(g.Output); err != nil {
 		return nil, err
 	}
-	if !testForm.MatchString(g.Test) {
-		return nil, fmt.Errorf("go: test %q is not the name of a test", g.Test)
+	if len(g.Tests) == 0 {
+		return nil, fmt.Errorf("go: test is missing")
 	}
 	if !filepath.IsLocal(filepath.FromSlash(g.Dir)) {
 		return nil, fmt.Errorf("go: dir %q is not inside the app", g.Dir)
@@ -139,17 +159,20 @@ func readGoTest(root string, spec any) (*GoTest, error) {
 	if err != nil {
 		return nil, err
 	}
-	declared := regexp.MustCompile(`(?m)^func ` + g.Test + `\(\w+ \*testing\.T\)`)
+	var source []byte
 	for _, file := range files {
-		source, err := os.ReadFile(file)
+		data, err := os.ReadFile(file)
 		if err != nil {
 			return nil, err
 		}
-		if declared.Match(source) {
-			return g, nil
+		source = append(append(source, data...), '\n')
+	}
+	for _, test := range g.Tests {
+		if !regexp.MustCompile(`(?m)^func ` + test + `\(\w+ \*testing\.T\)`).Match(source) {
+			return nil, fmt.Errorf("go: no %s in %s", test, g.Dir)
 		}
 	}
-	return nil, fmt.Errorf("go: no %s in %s", g.Test, g.Dir)
+	return g, nil
 }
 
 // Platform is this computer's name in journeys.toml.
