@@ -89,14 +89,16 @@ fn text_form(path: &str) -> String {
 }
 
 /// Whether `path`, by its text alone, is `folder` or lies below it. A part that is only dots and
-/// spaces refuses the whole path: Windows reads `.. ` as `..`.
+/// spaces refuses the whole path: Windows reads `.. ` as `..`. Nothing lies below a bare `\\`.
 fn text_at_or_below(folder: &str, path: &str) -> bool {
     let climbs = |part: &str| !part.is_empty() && part.trim_matches(['.', ' ']).is_empty();
     let path = text_form(path);
     let folder = text_form(folder);
-    !path.split('\\').any(climbs)
+    let folder = folder.trim_end_matches('\\');
+    !folder.is_empty()
+        && !path.split('\\').any(climbs)
         && path
-            .strip_prefix(folder.trim_end_matches('\\'))
+            .strip_prefix(folder)
             .is_some_and(|rest| rest.is_empty() || rest.starts_with('\\'))
 }
 
@@ -105,6 +107,17 @@ fn text_at_or_below(folder: &str, path: &str) -> bool {
 pub(crate) fn links_stay_in(root: &Path, path: &Path) -> bool {
     let root = path_to_string(root);
     links_allowed(path, &|target| text_at_or_below(&root, target))
+}
+
+/// For a path stored when it was opened, resolved and so free of links: refuse it when a link on it
+/// now leads to another computer. Following the link would already contact that computer.
+pub fn refuse_new_network_link(path: impl AsRef<Path>) -> Result<(), ShellError> {
+    if links_allowed(path.as_ref(), &|_| false) {
+        return Ok(());
+    }
+    Err(ShellError::BrokerDenied(
+        "a link on the stored path leads to another computer".into(),
+    ))
 }
 
 pub fn normalize_existing_file(path: impl AsRef<Path>) -> Result<PathBuf, ShellError> {
@@ -260,18 +273,23 @@ impl PathBroker {
     /// the network place a link on a local path leads to.
     pub(crate) fn refuse_unopened_network(&self, path: &str) -> Result<(), ShellError> {
         let opened = !is_network_text(&text_form(path)) || self.granted_or_written_by_text(path)?;
-        let link_opened = |target: &str| {
-            self.granted_at_or_above_by_text(target)
-                || self.below_granted_network_folder(target)
-                || self.granted_or_written_by_text(target).unwrap_or(false)
-        };
-        if opened && links_allowed(Path::new(path), &link_opened) {
+        if opened && self.links_opened(path) {
             return Ok(());
         }
         Err(ShellError::BrokerDenied(format!(
             "path is not authorized; open it through {} first",
             self.app()
         )))
+    }
+
+    /// Whether every link on the way to `path` stays on this computer or leads to a network place the
+    /// user opened. It reads the links and follows none.
+    pub(crate) fn links_opened(&self, path: &str) -> bool {
+        links_allowed(Path::new(path), &|target| {
+            self.granted_at_or_above_by_text(target)
+                || self.below_granted_network_folder(target)
+                || self.granted_or_written_by_text(target).unwrap_or(false)
+        })
     }
 
     /// Whether `path`, by its text alone, is a granted or just written file.
@@ -350,7 +368,9 @@ impl PathBroker {
 
     /// Mint a one-shot recent-file id for a stored path (re-canonicalised: older rows or platform
     /// spelling differences must not grant something later checks reject).
+    /// A stored path held no link: one on it now that leads to another computer is refused unread.
     pub fn register_known_path(&self, path: &str) -> Result<String, ShellError> {
+        refuse_new_network_link(path)?;
         let normalized = normalize_existing_file(path)?;
         let mut known = self.known.lock().map_err(poisoned)?;
         let id = mint_unique(&known.map, "known:")?;
@@ -757,6 +777,7 @@ mod network_path_tests {
             broker.require_write_target(path),
             broker.regrant_saved_target(path),
             broker.grant_stream(path),
+            broker.register_known_path(path),
             broker
                 .resolve_in_site_root(&token, "x/a.md")
                 .map(|p| path_to_string(&p)),

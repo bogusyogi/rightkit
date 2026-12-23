@@ -149,7 +149,9 @@ impl RecoveryStore {
         };
         let parsed = self.validate(&raw)?;
         for p in self.file_paths(&parsed) {
-            let _ = broker.grant_file(&p);
+            if crate::broker::refuse_new_network_link(&p).is_ok() {
+                let _ = broker.grant_file(&p);
+            }
         }
         Ok(Some(raw))
     }

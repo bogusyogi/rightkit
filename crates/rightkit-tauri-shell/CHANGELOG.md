@@ -2,6 +2,8 @@
 
 ## 0.8.23
 
+- Security: files a page itself put on the clipboard (`rk_shell_clipboard_write`) come back from `rk_shell_clipboard_item` only when they are open already. Before, a page could open any file, also one on another computer, by copying its name. Files the person copied work as before.
+- Security: a stored path (recent file, recovered file) on which a link now leads to another computer is refused, not followed. Additive: `broker::refuse_new_network_link`.
 - Security: a link in a folder that leads to another computer is read, not followed, unless that place is open. `PathBroker` refuses it for files, write targets, streams and site assets, `site` refuses it for assets, links and index files, and such a link does not mark a site root. On Windows, following it contacts that server and can send it the user's login. Requires `rightkit-fs` 0.5.6.
 - Additive, moved from a host, not compiled: `daemon_rpc` (device registry, device link and competing results over a host's transport), `instance_claim`, and small helpers beside the state they read in `daemon_host`, `host`, `logs_commands`, `main_reveal`, `os_settings`, `platform_init`, `url_queue`, `window_state`, `windows` and `workspace_tools`. (bogusyogi/coderight#567)
 - Additive, moved from a host, not compiled: `command_policy` (default-deny command table checked against the calling window), `daemon_license`, `host::license_client_setup`, `host::setup_flag`, `main_reveal`, `startup_log` and `url_queue`.

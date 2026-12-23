@@ -96,7 +96,8 @@ fn workspace_folder(app: &AppHandle<Wry>, root: &str) -> Result<String, String> 
 
 fn opened_by_user(broker: &PathBroker, root: &str) -> Result<String, String> {
     let root = root.trim();
-    if !broker.below_granted_network_folder(root) {
+    // Below an opened network folder only the links are left to judge.
+    if !(broker.below_granted_network_folder(root) && broker.links_opened(root)) {
         broker
             .refuse_unopened_network(root)
             .map_err(|error| error.to_string())?;

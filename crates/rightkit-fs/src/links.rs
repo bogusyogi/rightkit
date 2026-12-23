@@ -108,7 +108,7 @@ fn unclear_link(target: &Path, behind_link: bool) -> bool {
     let kernel = target.has_root()
         && !target.is_absolute()
         && names.next().is_some_and(|first| {
-            ["device", "??", "global??", "dosdevices"].contains(&first.as_str())
+            ["device", "??", "global??", "dosdevices", "sessions"].contains(&first.as_str())
         });
     let mut after_name = false;
     let climbs = target.components().any(|c| {

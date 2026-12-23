@@ -9,6 +9,7 @@
   - `authorize_existing_for_read` and `remote_images` refuse a network path that is not granted before the disk is asked.
   - `PathGrants` gains `granted_at_or_above_by_text`, without a default. A host on `rightkit-tauri-shell` 0.8.23 returns `PathBroker::granted_at_or_above_by_text(path)`.
 - Security: a link or junction in a local folder that leads to a network place is read, not followed, unless that place is open. The explorer lists it as `other`; opening, revealing, pinning, searching or reading through it is refused, as are linked documents, sibling images and an assets folder behind such a link.
+- Security: a pin on which a link now leads to another computer is left out, not looked at.
 - Security: the same holds for a page's assets, links and site root, for editing a picture outside the app and for showing a file in its folder; the check is `rightkit-tauri-shell`'s. The Markdown index asks the listing, not the disk, whether an entry is a folder.
 - **Breaking**, security: `open_linked_document` without a source document refuses a network path by its text. The user opens such a file with the app's own dialog.
 - Fixed: `run_folder_search` finds its folder itself. It asked the host for a file, and a host on `rightkit-tauri-shell` refuses a folder there, so every search ended in an error.

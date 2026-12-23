@@ -123,6 +123,55 @@ pub fn take_item_from_with(
 #[cfg(feature = "qa-probes")]
 pub mod qa;
 
+/// One clipboard command at a time, so a page cannot replace what is being judged.
+static PAGE_CLIPBOARD: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// The format that marks files a page of this app put on the clipboard.
+fn page_marker(app_id: &str) -> String {
+    format!("com.rightkit.page-written.{app_id}")
+}
+
+/// [`write()`] for a page. Its files, and custom formats, which can name files too, get a mark:
+/// [`take_page_item`] must not take them for files the person copied.
+pub(crate) fn write_from_page(
+    app_id: &str,
+    board: &Board,
+    mut content: ClipboardContent,
+) -> Result<(), String> {
+    let _one = PAGE_CLIPBOARD.lock().unwrap_or_else(|e| e.into_inner());
+    if !content.files.is_empty() || !content.custom.is_empty() {
+        content.custom.insert(page_marker(app_id), vec![1]);
+    }
+    write(board, &content)
+}
+
+/// [`take_item_with`] for a page: files the page itself put on the clipboard are answered only when
+/// they are open already. Otherwise a page could open any file by copying its name.
+pub(crate) fn take_page_item(
+    app_id: &str,
+    broker: &PathBroker,
+    temp_dir: &Path,
+    policy: ClipboardPolicy,
+    options: &ClipboardOptions,
+) -> Result<ClipboardItem, ShellError> {
+    let _one = PAGE_CLIPBOARD.lock().unwrap_or_else(|e| e.into_inner());
+    // Formats that cannot be read count as marked.
+    let marker = page_marker(app_id);
+    let marked = formats(&Board::General).map_or(true, |all| all.contains(&marker));
+    let mut snapshot =
+        platform_snapshot(&Board::General, temp_dir, options).map_err(ShellError::from)?;
+    if marked {
+        keep_open_files(&mut snapshot, broker);
+    }
+    item_from_snapshot(&snapshot, broker, temp_dir, policy)
+}
+
+fn keep_open_files(snapshot: &mut ClipboardSnapshot, broker: &PathBroker) {
+    snapshot
+        .files
+        .retain(|file| broker.require_file(&file.to_string_lossy()).is_ok());
+}
+
 /// Apply the priority policy to a snapshot: grant the files that exist, write a bitmap to a granted
 /// temp file, otherwise return non-empty text. Old temp files are purged first.
 pub fn item_from_snapshot(
@@ -289,6 +338,22 @@ mod restored_tests {
         dib[14..16].copy_from_slice(&24u16.to_le_bytes());
         dib.extend_from_slice(&[0, 0, 255, 0]);
         dib
+    }
+
+    #[test]
+    fn a_page_cannot_open_a_file_by_copying_its_name() {
+        let dir = tempfile::tempdir().unwrap();
+        let (open, closed) = (dir.path().join("open.txt"), dir.path().join("closed.txt"));
+        std::fs::write(&open, "x").unwrap();
+        std::fs::write(&closed, "x").unwrap();
+        let broker = PathBroker::default();
+        broker.grant_file(&open).unwrap();
+        let mut snapshot = ClipboardSnapshot {
+            files: vec![closed, r"\\evil\share\a.md".into(), open.clone()],
+            ..Default::default()
+        };
+        keep_open_files(&mut snapshot, &broker);
+        assert_eq!(snapshot.files, [open]);
     }
 
     #[test]
