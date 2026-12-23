@@ -42,7 +42,7 @@ export function cacheArchives(paths, file) {
   const parts = file.split("/");
   return parts.some((_, i) => rules.findLast((rule) => matches(rule, parts.slice(0, i + 1)))?.keep === true);
 }
-const cachesPassRecords = (s) => (s.uses ?? "").startsWith("actions/cache") && (/rk-gate-class-a-/.test(gateHomeText(s)) || /GATE_HOME/.test(String(s.with?.path))
+const cachesPassRecords = (s) => (s.uses ?? "").startsWith("actions/cache") && (/rk-gate-class-a-/.test(gateHomeText(s)) || /GATE_HOME|[?[]|!!/.test(String(s.with?.path))
   || cacheArchives(String(s.with?.path ?? "").replace(/\$\{\{\s*runner\.temp\s*\}\}/g, "${{ runner.temp }}"), `${PASS_RECORDS}/ab/record.json`));
 export const SCANS_RESULT_ENV = "${{ needs.hygiene.result }}";
 export const CLASS_B_JOBS = ["shards-windows", "shards-macos", "closure-windows", "closure-macos"];
