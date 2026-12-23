@@ -78,7 +78,9 @@ describe("binary saves", () => {
     const { result } = renderHook(useHarness);
     const payload = { buffer: new ArrayBuffer(4), extension: "png" as const, mime: "image/png" };
     await act(async () => {
-      await expect(result.current.formats.writeImagePayload(PATH, payload)).rejects.toMatchObject({
+      await expect(
+        result.current.formats.writeImagePayload(PATH, payload, undefined, "opened"),
+      ).rejects.toMatchObject({
         code: "write_conflict",
       });
     });

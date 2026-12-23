@@ -2,7 +2,7 @@
 
 ## 0.1.9
 
-- Added: `files::write_bytes_checked` and `write_raw_bytes_checked` refuse a binary save with `WRITE_CONFLICT` when the file no longer matches the given SHA-256; `write_bytes` and `write_raw_bytes` are unchanged. A checked binary save hashes an existing file up to the 150 MiB binary limit; a checked text save keeps its 20 MiB limit; neither reads more than one byte past its limit. An additive interface: no app passes a digest yet. A write by another program between the last check and the replace is still possible. Not compiled.
+- Added: `files::write_bytes_checked` and `write_raw_bytes_checked` refuse a binary save with `WRITE_CONFLICT` when the file no longer matches the given SHA-256; `write_bytes` and `write_raw_bytes` are unchanged. A checked binary save hashes an existing file up to 200 MiB, the largest image that opens; a checked text save keeps its 20 MiB limit; neither reads more than one byte past its limit. An additive interface. A write by another program between the last check and the replace is still possible. Not compiled.
 - **Fixed: a document with two entries of exactly one name is refused as malformed.** The check saw only names that differ in case; of equal names the last was read.
 - `format_groups` and `stream_extensions`: the document format families and the extensions read as a stream, moved from an app.
 

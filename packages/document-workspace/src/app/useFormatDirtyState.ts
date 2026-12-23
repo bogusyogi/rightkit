@@ -157,11 +157,16 @@ export function useFormatDirtyState({
   /** `isLatest` tells whether the payload still holds every edit; when it does not, the unsaved mark
    *  stays and the result is false. */
   const writeImagePayload = useCallback(
-    async (path: string, payload: ImageSavePayload, isLatest: () => boolean = () => true) => {
+    async (
+      path: string,
+      payload: ImageSavePayload,
+      isLatest: () => boolean = () => true,
+      expectedSourceSha256?: string,
+    ) => {
       const written = await writeDocumentBytes(
         path,
         payload.buffer,
-        fingerprints.current.get(path)?.sourceSha256,
+        expectedSourceSha256,
       );
       markSelfSaved(path);
       await refreshFingerprint(path, written.sourceSha256);
@@ -169,7 +174,7 @@ export function useFormatDirtyState({
       removeDirtyPath(setImageDirty, path);
       return true;
     },
-    [fingerprints, markSelfSaved, refreshFingerprint, removeDirtyPath, setImageDirty],
+    [markSelfSaved, refreshFingerprint, removeDirtyPath, setImageDirty],
   );
 
   return {

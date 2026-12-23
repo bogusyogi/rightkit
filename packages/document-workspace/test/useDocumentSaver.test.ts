@@ -307,4 +307,21 @@ describe("useDocumentSaver", () => {
     expect(writeDocumentBytes).toHaveBeenLastCalledWith(path, expect.any(ArrayBuffer), undefined);
     expect(result.current.conflict).toBeNull();
   });
+
+  it("keeps checking a Word file whose drive was out of reach during Save As", async () => {
+    const { result } = renderHook(() => useHarness());
+    const path = "D:\\docs\\report.docx";
+    const doc = { path, displayName: "report.docx", format: "docx" as const, content: "" };
+    result.current.fingerprints.current.set(path, { mtimeMs: 2, size: 5, sourceSha256: "opened" });
+    result.current.docxSaversRef.current.set(path, async () => new ArrayBuffer(4));
+    vi.mocked(saveFileDialog).mockResolvedValueOnce(path);
+    vi.mocked(fileFingerprint).mockResolvedValueOnce(null);
+    vi.mocked(writeDocumentBytes).mockRejectedValueOnce(new Error("drive not found"));
+
+    await act(async () => {
+      await result.current.saver.onSaveAs(doc);
+    });
+
+    expect(result.current.fingerprints.current.get(path)?.sourceSha256).toBe("opened");
+  });
 });

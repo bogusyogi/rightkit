@@ -156,7 +156,8 @@ interface DocumentSaverDeps {
   writeImagePayload: (
     path: string,
     payload: ImageSavePayload,
-    isLatest?: () => boolean,
+    isLatest: (() => boolean) | undefined,
+    expectedSourceSha256: string | undefined,
   ) => Promise<boolean>;
   releaseReplacedBackingPath: (oldPath: string, newPath: string) => void;
   withTabKey: <T extends LoadedDocument>(doc: T, existingKey?: string) => T;
@@ -302,12 +303,13 @@ export function useDocumentSaver({
     [fingerprints, waitForFingerprint],
   );
 
-  // Save As over an open file that is gone from disk writes it anew: there is no version to protect,
-  // and the digest of the old one would refuse the save for good.
-  const forgetMissingTarget = useCallback(
-    async (target: string) => {
-      if (fingerprints.current.has(target) && !(await fileFingerprint(target)))
-        fingerprints.current.delete(target);
+  // The digest a Save As sends. Over an open file that is gone from disk it sends none: there is no
+  // version to protect, and the old digest would refuse the save for good. The stored one stays, for
+  // a drive that was only out of reach.
+  const saveAsDigest = useCallback(
+    async (target: string): Promise<string | undefined> => {
+      const digest = fingerprints.current.get(target)?.sourceSha256;
+      return digest && (await fileFingerprint(target)) ? digest : undefined;
     },
     [fingerprints],
   );
@@ -380,8 +382,7 @@ export function useDocumentSaver({
       try {
         const payload = await imageSaver.current?.(output);
         if (!payload) return null;
-        await forgetMissingTarget(target);
-        await writeImagePayload(target, payload);
+        await writeImagePayload(target, payload, undefined, await saveAsDigest(target));
         incDiskWrites(1);
         return await finishSaveAsSwap(doc, target, {
           clearDirty: () => clearImageDirty(doc.path),
@@ -395,7 +396,7 @@ export function useDocumentSaver({
     [
       clearImageDirty,
       finishSaveAsSwap,
-      forgetMissingTarget,
+      saveAsDigest,
       imageSaver,
       setConflict,
       setError,
@@ -508,11 +509,12 @@ export function useDocumentSaver({
           logPerf("save:conflict", startedAt);
           return null;
         }
-        if (target !== undefined) await forgetMissingTarget(target);
         const written = await writeDocumentBytes(
           savedPath,
           bytes.slice().buffer,
-          fingerprints.current.get(savedPath)?.sourceSha256,
+          target === undefined
+            ? fingerprints.current.get(savedPath)?.sourceSha256
+            : await saveAsDigest(target),
         );
         incDiskWrites(1);
         return await succeed(savedPath, undefined, written.sourceSha256);
@@ -530,7 +532,7 @@ export function useDocumentSaver({
       changedOnDisk,
       fingerprints,
       finishSaveAsSwap,
-      forgetMissingTarget,
+      saveAsDigest,
       markSavedInPlace,
       pdfDirtyRef,
       pdfSaversRef,
@@ -578,6 +580,7 @@ export function useDocumentSaver({
             doc.path,
             payload,
             () => getImageEditSnapshot(doc.path)?.edit === exportedEdit,
+            fingerprints.current.get(doc.path)?.sourceSha256,
           );
           incDiskWrites(1);
           if (!complete) {
@@ -657,6 +660,7 @@ export function useDocumentSaver({
       }
     },
     [
+      fingerprints,
       writeEdits,
       editsRef,
       setOpenDocs,
@@ -695,8 +699,7 @@ export function useDocumentSaver({
       );
       if (!target) return null;
       try {
-        await forgetMissingTarget(target);
-        await writeDocumentBytes(target, ab, fingerprints.current.get(target)?.sourceSha256);
+        await writeDocumentBytes(target, ab, await saveAsDigest(target));
         incDiskWrites(1);
         return await finishSaveAsSwap(doc, target, {
           markSaved: true,
@@ -709,9 +712,8 @@ export function useDocumentSaver({
       }
     },
     [
-      fingerprints,
       finishSaveAsSwap,
-      forgetMissingTarget,
+      saveAsDigest,
       setDocxDirty,
       docxSaver,
       docxSaversRef,

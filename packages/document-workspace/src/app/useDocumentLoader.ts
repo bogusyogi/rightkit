@@ -143,6 +143,9 @@ export function useDocumentLoader({
         setOpenDocs((prev) => {
           const existing = prev.find((d) => d.path === path);
           const next = withTabKey(loaded, existing?.tabKey);
+          // A new editor, as in a reload: the old one still holds the bytes loaded before.
+          if (existing && (loaded.format === "docx" || loaded.format === "pdf"))
+            next.reloadSeq = (existing.reloadSeq ?? 0) + 1;
           const docs = existing ? prev.map((d) => (d.path === path ? next : d)) : [...prev, next];
           return opts.arrange ? opts.arrange(docs) : docs;
         });
