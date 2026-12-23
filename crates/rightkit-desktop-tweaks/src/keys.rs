@@ -26,6 +26,7 @@
 //! a chord first. Key injection for them is [`send_input`] and [`paste`], tagged so the hub passes
 //! the injected keys.
 
+use crate::screen::{is_borderless_style, is_fullscreen_geometry};
 use crate::services;
 use rightkit_automation::win::input::{RawInput, RawKey, SendOptions, send_input_batch_with};
 use rightkit_hotkeys::KeyEventDetail;
@@ -436,20 +437,4 @@ fn send_ctrl_chord(target: u32, shift: bool) {
     events.push(key(VK_DUMMY, false));
     events.push(key(VK_DUMMY, true));
     send(&events);
-}
-
-fn is_fullscreen_geometry(window: RECT, monitor: RECT) -> bool {
-    window.left <= monitor.left
-        && window.top <= monitor.top
-        && window.right >= monitor.right
-        && window.bottom >= monitor.bottom
-}
-
-/// `WS_CAPTION` is `WS_BORDER | WS_DLGFRAME`; only the full combination is a title bar. A resize
-/// frame (`WS_THICKFRAME`) always blocks.
-fn is_borderless_style(style: u32) -> bool {
-    use windows::Win32::UI::WindowsAndMessaging::{WS_CAPTION, WS_THICKFRAME};
-    let has_caption = style & WS_CAPTION.0 == WS_CAPTION.0;
-    let has_resize_frame = style & WS_THICKFRAME.0 != 0;
-    !has_caption && !has_resize_frame
 }

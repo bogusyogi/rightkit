@@ -1,0 +1,15 @@
+{
+  "package": "rightkit-env",
+  "capabilities": [
+    {
+      "capability": "env",
+      "summary": "One owner of process environment reads: text, OS-string, non-empty and presence reads, and the full variable list.",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Package contract retained; dependency declarations do not verify integration.",
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
+      ]
+    }
+  ]
+}

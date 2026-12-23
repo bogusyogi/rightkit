@@ -1,0 +1,21 @@
+[package]
+name = "rightkit-measure"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.98.0"
+description = "An application's own performance record: tiered JSONL windows of process, operation and gauge figures, and the reports over them."
+license = "MIT OR Apache-2.0"
+readme = "README.md"
+repository = "https://github.com/bogusyogi/rightkit"
+include = ["src/**", "README.md", "CHANGELOG.md", "LICENSE-MIT", "LICENSE-APACHE"]
+
+[lib]
+name = "rightkit_measure"
+path = "src/lib.rs"
+
+[dependencies]
+rightkit-daemon = { version = "0.9.7", path = "../rightkit-daemon", default-features = false }
+rightkit-logs = { version = "0.4.7", path = "../rightkit-logs", default-features = false }
+rightkit-time = { version = "0.1.5", path = "../rightkit-time" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"

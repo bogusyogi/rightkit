@@ -1,0 +1,20 @@
+[package]
+name = "rightkit-wait"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.98.0"
+description = "Named timer waits: poll a check until a deadline, or settle for a fixed interval, on a thread or on tokio."
+license = "MIT OR Apache-2.0"
+readme = "README.md"
+repository = "https://github.com/bogusyogi/rightkit"
+include = ["src/**", "README.md", "CHANGELOG.md", "LICENSE-MIT", "LICENSE-APACHE"]
+
+[lib]
+name = "rightkit_wait"
+path = "src/lib.rs"
+
+[features]
+tokio = ["dep:tokio"]
+
+[dependencies]
+tokio = { version = "1", default-features = false, features = ["time"], optional = true }

@@ -12,6 +12,8 @@
 pub mod agent_hooks;
 pub mod dispatch;
 pub mod event;
+#[cfg(feature = "forward")]
+pub mod forward;
 pub mod membrane;
 pub mod output;
 pub mod receipt;

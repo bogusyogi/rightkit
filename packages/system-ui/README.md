@@ -21,6 +21,10 @@ helpers. The views hold no IPC and no product: they render over typed clients th
 | `@rightkit/system-ui/tauri` | `tauriSystemHost`, `tauriSystemClient`, `tauriAppsClient`, `tauriSystemSubscribe`: the Tauri implementation (the only entry that imports `@tauri-apps/api`). |
 | `@rightkit/system-ui/styles.css`, `/views/monitor.css` | Stylesheets (Node cannot import CSS from JS; hosts import `styles.css` once). |
 
+## Labels
+
+Every word comes from `@rightkit/system-ui/labels`. Without a provider the neutral English `systemLabels` apply; wrap the views in `<SystemLabelsProvider labels={...} locale={...}>` to pass the host's strings. Overrides merge per group (`storage`, `apps`, `cleanup`, `activity`, `driveHealth`, `duplicates`, `chromeSnapshots`, `systemCharts`, `api`, `storageKinds`).
+
 ## Host contract
 
 Call `configureSystemHost` once per window, before rendering:

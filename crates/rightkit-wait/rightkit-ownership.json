@@ -1,0 +1,15 @@
+{
+  "package": "rightkit-wait",
+  "capabilities": [
+    {
+      "capability": "wait",
+      "summary": "Named timer waits: poll a check until a deadline, or settle for a fixed interval, on a thread or on tokio.",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Package contract retained; dependency declarations do not verify integration.",
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
+      ]
+    }
+  ]
+}

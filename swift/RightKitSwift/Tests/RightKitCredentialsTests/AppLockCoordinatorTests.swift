@@ -39,6 +39,10 @@ private final class ScriptedAuthenticator: OwnerAuthenticating, @unchecked Senda
         return lock.withLock { results.count > 1 ? results.removeFirst() : results[0] }
     }
 
+    func authenticateFresh(reason: String) async -> OwnerAuthenticationResult {
+        await authenticate(reason: "fresh: " + reason)
+    }
+
     func release() {
         let pending = lock.withLock { () -> CheckedContinuation<Void, Never>? in
             holding = false
@@ -194,6 +198,30 @@ private func coordinator(
         #expect(!lock.isAsking)
         #expect(lock.isLocked, "confirming never changes the lock state itself")
     }
+}
+
+@MainActor
+@Test func approvePassesOnlyForAnOwnerVerifiedNow() async {
+    for (result, expected) in [
+        (OwnerAuthenticationResult.verified, true), (.noPasscodeSet, false), (.cancelled, false), (.failed, false), (.unavailable("x"), false),
+    ] {
+        let auth = ScriptedAuthenticator([result])
+        let lock = coordinator(auth: auth)
+        #expect(await lock.approve(reason: "Run it") == expected)
+        #expect(auth.calls == ["fresh: Run it"])
+        #expect(!lock.isAsking)
+        #expect(lock.isLocked, "approving never changes the lock state")
+    }
+}
+
+private struct ReusingAuthenticator: OwnerAuthenticating {
+    func authenticate(reason: String) async -> OwnerAuthenticationResult { .verified }
+}
+
+@MainActor
+@Test func anAuthenticatorWithoutAFreshCheckApprovesNothing() async {
+    let lock = AppLockCoordinator(isEnabled: true, unlockReason: "Unlock Example", authenticator: ReusingAuthenticator())
+    #expect(await lock.approve(reason: "Run it") == false)
 }
 
 @MainActor

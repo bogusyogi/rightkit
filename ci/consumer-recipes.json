@@ -1805,11 +1805,18 @@
         "./duplicateReview",
         "./healthReadings",
         "./host",
+        "./labels",
         "./metrics",
         "./package.json",
         "./processHistory",
         "./styles.css",
         "./tauri",
+        "./views/Activity",
+        "./views/Apps",
+        "./views/ChromeSnapshots",
+        "./views/Cleanup",
+        "./views/DriveHealth",
+        "./views/Duplicates",
         "./views/Storage",
         "./views/monitor.css",
         "./visible",
@@ -1834,7 +1841,7 @@
       },
       "files": {
         "ci/consumers/npm/system-ui/README.md": "a20081a2b3c56f2875de517424504758f008f9bd4c1b73d4c3afbb558fd84a3b",
-        "ci/consumers/npm/system-ui/consumer.mjs": "46c611697739c000d0345fc7b609f5c2d65cf84f67da6d2d6053385f125f4b0a",
+        "ci/consumers/npm/system-ui/consumer.mjs": "90aea227dd9b5f8f9972263357025cf737eb85ca5a367b51811352ad65fede09",
         "ci/consumers/npm/system-ui/package.json": "8fb05485037766b594188b0a9bdcd078cb0e6554bbf1c766be1c7c10f2de9df7",
         "ci/consumers/npm/system-ui/provenance.mjs": "914e28c39f87c94fb8cc8fbcaf4d975791ec968efa065ac221621f5d2427516d",
         "scripts/ci/npm-recipe-consumer.mjs": "a0e235cbb1540000a57f1af3b603e5f81c6c14322ad481bf189c497d8358e98f"
@@ -2915,7 +2922,7 @@
       "pkId": "PK34",
       "id": "ci/consumers/rightkit-hooks/src/main.rs",
       "files": {
-        "Cargo.toml": "cf7d67b61c1f2bceafbcf9d2a2b76d8597da7a0912791dc95af9dc174b9e92bf",
+        "Cargo.toml": "4d8218e0f6f98b4a1b864afbc7167daa8fe60cccc19c5337ac80bc8693402052",
         "README.md": "7b92ba222bcda5c0a6a37ab7de9c0433cdaa220a0c21ba576b81945ec9b0e8b9",
         "src/main.rs": "81b3c522d503e3cd84fc0be1efef048e20a4c99ab09f663df910f03b042d1e5b"
       }
@@ -3572,9 +3579,9 @@
       "pkId": "PK109",
       "id": "ci/consumers/rightkit-memory-store/src/main.rs",
       "files": {
-        "Cargo.toml": "218d40eb30b8e8af2325c576ed35592417756d5a20ca14a773375a81c9e7745b",
+        "Cargo.toml": "3e098b7d2faad41041688ffd41a6b62d426571b286f55a1c4cc33ae1f9bdb0f9",
         "README.md": "38dbf3c25fc1850e20723112de603cb49d53789fcd815ba39a50fb8b4554c37c",
-        "src/main.rs": "d6381a1ac76febd8e1d13ef346b03b671e61cc1ad25fa2bc205fa18b62e10211"
+        "src/main.rs": "6b9e1e3f1b70fe131370db02ddf04b693a9f727e99d65cac361fbb4e0775285c"
       }
     },
     "rightkit-memory": {
@@ -4143,7 +4150,7 @@
       "pkId": "PK175",
       "id": "ci/consumers/rightkit-clipboard-history/src/main.rs",
       "files": {
-        "Cargo.toml": "5fff86d230c7059a4b2fb251fa444be1c2403ba41d54cedffe93e7e306e22138",
+        "Cargo.toml": "e94280cd0f846982502d9e0a4da0286c76e86f84f06d51ea5876cbb4a6a4db13",
         "README.md": "03fc640729ef18cb032a0e1790f1360b99befaec06eb8ce01e1598950d18e3ce",
         "src/main.rs": "da06ffd0a22109dcf4f41e19b7ffb750eda055e2e5766a835fcc8509a8fe22b9"
       }
@@ -4179,7 +4186,7 @@
       "pkId": "PK179",
       "id": "ci/consumers/rightkit-desktop-tweaks/src/main.rs",
       "files": {
-        "Cargo.toml": "f142444fd91a47bfb57c7a207406cdc410d6d805bf1129d4fe24ac0a997be41d",
+        "Cargo.toml": "53ecf4fd77fe278883a2045d8c33b1005b1483bfd4d1686b82da688cdd5e2b33",
         "README.md": "8b41431fd46449c650e05c091b17d2aeef289cd6a297cf190ed50ae1d6a22842",
         "src/main.rs": "6f81171e0ebf42a5ea72d6e2a7e696bed3c9c61f48cf93b147e6594395291a03"
       }
@@ -4732,6 +4739,51 @@
         "Cargo.toml": "e2ce6e6b38f391da15d399ed6a9b3b116be2a6a7ab3153d6966d561fdf1b150f",
         "README.md": "7e93955dc120f736492364b174b116fe4787f3a5f1e24d4af9b6020921c057a2",
         "src/main.rs": "26542bd1ac3171e7863575d548663bdf4aace5e383a788b13f1b3c345048e072"
+      }
+    },
+    "rightkit-env": {
+      "pkId": "PK287",
+      "id": "ci/consumers/rightkit-env/src/main.rs",
+      "files": {
+        "Cargo.toml": "9093bb508953f7d722acbe854a5918aa4a3cce8fb79cfec62ed9e2aec76a0d6d",
+        "README.md": "4682f2bbf1d7117cc934f42dac351da12317708271763c7e511c90da9f2d4209",
+        "src/main.rs": "8ab3ce63e93533716c57409751d5e1f4ff1b8c91b684dbf46f299a41b90ddefb"
+      }
+    },
+    "rightkit-wait": {
+      "pkId": "PK288",
+      "id": "ci/consumers/rightkit-wait/src/main.rs",
+      "files": {
+        "Cargo.toml": "69087dfa7c9922bdb68d046f648d3f9020711212da5c140fef08b3f73b96129f",
+        "README.md": "d1e3405b5a43c00f283c56ad0b734abb0f0cef04a09b487341e8e4581553b32e",
+        "src/main.rs": "d60aa260bf0ef4775da5217f17bab27b96331f245988fb0f0ebfbc35b199dcd2"
+      }
+    },
+    "rightkit-sys": {
+      "pkId": "PK289",
+      "id": "ci/consumers/rightkit-sys/src/main.rs",
+      "files": {
+        "Cargo.toml": "20fde0dc6555bffdba626fba5fc929504f17c3de2b0c0c33b03f779452d1e5d0",
+        "README.md": "e2db27b36f7db50d83b90aa47b00df47cfe275bb1f5b5430114fe01113109547",
+        "src/main.rs": "dabc5981ee1ce2e1c67ce75106e1a3aec0054640c70cb35992d05fe2fe8feb91"
+      }
+    },
+    "rightkit-measure": {
+      "pkId": "PK290",
+      "id": "ci/consumers/rightkit-measure/src/main.rs",
+      "files": {
+        "Cargo.toml": "1f5ff3b814681d909e1f824bc64a91285834124d4c01a747f894e1431afccf41",
+        "README.md": "82784ade70e74c82c13972347ed3ecc71cddef2a7ca2f7202facea86246bd7cf",
+        "src/main.rs": "e9dd40192670f842e90d4a119770dd79e979c761f4875555b702ed65d9f683fb"
+      }
+    },
+    "rightkit-elevated-service": {
+      "pkId": "PK291",
+      "id": "ci/consumers/rightkit-elevated-service/src/main.rs",
+      "files": {
+        "Cargo.toml": "5b3ec4a9d0c18cf8e364534c70bb90bd56631786b623cacd93ce2d1c5aa943a8",
+        "README.md": "13f6b8c6e41577fd7ce6e52720bebbcc7555398a73d87d6a83986ecc182e9d46",
+        "src/main.rs": "239a8d102d4c80f466016c71a2525b99c7f62e5adde30efcfdcdd5e05711eba3"
       }
     }
   }

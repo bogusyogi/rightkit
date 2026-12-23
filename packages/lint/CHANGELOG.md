@@ -2,6 +2,8 @@
 
 ## 0.2.4
 
+- `comments` also counts Go, TOML, YAML and CSS when `ci/comment-baseline.json` lists their extensions in `extensions` (`go`, `toml`, `yml`, `yaml`, `css`); without the list the files counted are unchanged. `check --update` keeps the list. A `// rk-test:` marker and a `# noqa` line are comments a tool reads.
+- `tools/lintscan.py <base-commit> <file>...` lists the clippy findings a removed comment can newly trigger in Rust files after `strip`.
 - `rightkit-lint deadcode check [--root <dir>] [--baseline <file>]`: the knip and jscpd ratchet against `ci/deadcode-baseline.json`. The app keeps its baseline and lists `knip` and `jscpd` in its own devDependencies.
 
 ## 0.2.3

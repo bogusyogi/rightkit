@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.3.2
+- New `screen` module: `windows_overlap`, `is_fullscreen_geometry`, `is_borderless_style`, `is_tool_window_ex_style`, `is_shell_class_name`, `classify_window` and `Occupancy`. `keys` uses it for its full-screen guard.
+
 ## 0.3.1
 
 - Logic moved from Pulse into this crate (bogusyogi/pulse#643): see the module docs for what each new module holds.

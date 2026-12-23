@@ -1,76 +1,61 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Badge, Button, Checkbox, ConfirmDialog, Notice, SegmentedControl } from "@rightkit/react-shell/react";
-import { ChevronRight } from "lucide-react";
 import {
-  ago,
   api,
-  bytes,
-  isStale,
-  isWindows,
-  type ChromeSnapshots,
   type CleanupActivity as Activity,
   type CleanupFinding as Finding,
   type CleanupReport as Report,
   type CleanupVolumeFree as VolumeFree,
 } from "../api.js";
+import { ChevronRight } from "lucide-react";
+import { ago, bytes, isStale, isWindows } from "../api.js";
 import { readKept, writeKept } from "../kept.js";
-import { appName } from "../host.js";
+import { ChromeSnapshotsLine } from "./ChromeSnapshots.js";
+import { dateLocale, useSystemLabels, type SystemLabels } from "../labels.js";
 
-// Windows moves files to the Recycle Bin; the Mac moves them to the Trash.
-const TRASH = isWindows ? "Recycle Bin" : "Trash";
 const KEPT_SELECTED = "cleanup.selected";
-/** How each past move was measured, by activity id: a lower bound (≥) or an upper bound (up to). Absent means exact. */
 const KEPT_BOUNDS = "cleanup.bounds";
 type MoveBound = "lower" | "upper";
-import { ChromeSnapshotsLine } from "./ChromeSnapshots.js";
-
 
 const shortPath = (path: string) => path.replace(/^\/Users\/[^/]+/, "~");
-const items = (n: number) => `${n} item${n === 1 ? "" : "s"}`;
+const trashName = (s: SystemLabels) => (isWindows ? s.cleanup.recycleBin : s.cleanup.trash);
 
-// The plain-words warning for one run, or null when nothing needs saying.
-const runWarning = (a: Activity): string | null => {
+const runWarning = (s: SystemLabels, a: Activity): string | null => {
   const parts: string[] = [];
   const unknown = a.unknown ?? 0;
   const skipped = a.skipped ?? 0;
-  if (unknown > 0) parts.push(`${items(unknown)} could not be confirmed`);
-  if (skipped > 0) parts.push(`${items(skipped)} ${skipped === 1 ? "was" : "were"} skipped`);
-  const detail = parts.join(" and ");
+  if (unknown > 0) parts.push(s.cleanup.couldNotBeConfirmed(s.cleanup.itemCount(unknown)));
+  if (skipped > 0) parts.push(s.cleanup.itemsSkipped(s.cleanup.itemCount(skipped), skipped === 1));
+  const detail = parts.join(s.cleanup.joinAnd);
   if (a.recovered) {
-    const lead = `${appName()} was interrupted during this cleanup`;
+    const lead = s.cleanup.interruptedCleanup;
     return detail ? `${lead}; ${detail}.` : `${lead}.`;
   }
   if (!detail) return null;
   return `${detail.charAt(0).toUpperCase()}${detail.slice(1)}.`;
 };
 
-// One predicate for what can be selected, totalled and submitted. The backend
-// still decides again when the move runs, and unknown liveness never passes.
 const movable = (f: Finding) =>
   f.eligible && f.action === "Move to Trash" && (f.risk === "safe" || f.risk === "review") && !!f.dev && !!f.ino;
 
-const total = (xs: Finding[]) => {
-  const sum = xs.reduce((s, f) => s + f.bytes, 0);
-  const prefix = xs.some((f) => f.partial) ? "≥ " : xs.some((f) => f.upper_bound) ? "up to " : "";
+const total = (s: SystemLabels, xs: Finding[]) => {
+  const sum = xs.reduce((n, f) => n + f.bytes, 0);
+  const prefix = xs.some((f) => f.partial) ? s.cleanup.atLeast : xs.some((f) => f.upper_bound) ? s.cleanup.upTo : "";
   return `${prefix}${bytes(sum)}`;
 };
 
-// The plain facts under an item's name: what it is, how safe it is to move, who made it, when it was last written.
-const facts = (f: Finding) =>
-  [f.kind, f.safety, f.owner ? `from ${f.owner}` : null, f.last_used ? `last used ${ago(f.last_used)}` : "last use unknown"]
+const facts = (s: SystemLabels, f: Finding) =>
+  [f.needs_admin ? s.cleanup.needsAdmin : null, f.kind, f.safety, f.owner ? s.cleanup.fromOwner(f.owner) : null, f.last_used ? s.cleanup.lastUsed(ago(f.last_used, s.api, dateLocale())) : s.cleanup.lastUseUnknown]
     .filter(Boolean)
     .join(" · ");
 
-// Wording for a size the scan could not prove would be freed.
-const ESTIMATE = "An estimate from allocated size on disk, not file size. Hard links and clones can make the real gain smaller.";
-
-// The drive's own free-space reading around a run: observed, and moved by anything else using the drive too.
-const freeSpaceLine = (v: VolumeFree) => {
+const freeSpaceLine = (s: SystemLabels, v: VolumeFree) => {
   const change = v.after_available - v.before_available;
-  const amount = change === 0 ? "none" : `${change > 0 ? "+" : "-"}${bytes(Math.abs(change))}`;
-  return `Free space on ${v.volume} changed by ${amount} (observed).`;
+  const amount = change === 0 ? s.cleanup.noChange : `${change > 0 ? "+" : "-"}${bytes(Math.abs(change))}`;
+  return s.cleanup.freeSpaceChanged(v.volume, amount);
 };
-const FREE_SPACE_CAVEAT = `Items in the ${TRASH} stay on the drive, so space is not freed until the ${TRASH} is emptied. Other activity on the drive also moves this number.`;
+
+const freeSpaceCaveat = (s: SystemLabels) => s.cleanup.freeSpaceCaveat(trashName(s));
 
 type Pane = "findings" | "history";
 type Note = { tone: "ok" | "warn" | "error"; text: string; detail?: string };
@@ -88,6 +73,7 @@ function GroupHead({
   onToggle: (on: boolean) => void;
   disabled: boolean;
 }) {
+  const t = useSystemLabels();
   const count = xs.filter((f) => selected.has(f.id)).length;
   return (
     <div className="ck-group-head">
@@ -96,22 +82,23 @@ function GroupHead({
         indeterminate={count > 0 && count < xs.length}
         onChange={onToggle}
         disabled={disabled}
-        label={<strong aria-label={`Select all ${title.toLowerCase()} items`}>{title}</strong>}
+        label={<strong aria-label={t.cleanup.selectAll(title.toLowerCase())}>{title}</strong>}
       />
-      <span className="muted ck-num">{total(xs)}</span>
+      <span className="muted ck-num">{total(t, xs)}</span>
     </div>
   );
 }
 
-/** `autoScan` is Settings > General > Background > "Scan when Storage or Cleanup opens" (on by default). */
+const ROW_PAGE = 200;
+
 export function Cleanup({ autoScan = true }: { autoScan?: boolean }) {
+  const t = useSystemLabels();
+  const trash = trashName(t);
   const [report, setReport] = useState<Report | null>(null);
   const [history, setHistory] = useState<Activity[]>([]);
   const [historyWarnings, setHistoryWarnings] = useState<string[]>([]);
-  // Kept apart from `error`, so a rescan's clear does not hide a failed history load.
   const [historyError, setHistoryError] = useState<string | null>(null);
   const [selected, setSelected] = useState<Set<string>>(new Set());
-  // The selection from before the window was closed; it replaces the preselection on the first scan.
   const kept = useRef<string[] | null>(readKept<string[]>(KEPT_SELECTED));
   const [pending, setPending] = useState<Finding[] | null>(null);
   const [pane, setPane] = useState<Pane>("findings");
@@ -120,20 +107,31 @@ export function Cleanup({ autoScan = true }: { autoScan?: boolean }) {
   const [error, setError] = useState<string | null>(null);
   const [note, setNote] = useState<Note | null>(null);
   const [restoreIssue, setRestoreIssue] = useState<Record<string, string>>({});
-  // Recorded when each move ran, since the history itself does not carry the scan's bounds.
   const [bounds, setBounds] = useState<Record<string, MoveBound>>(() => readKept<Record<string, MoveBound>>(KEPT_BOUNDS) ?? {});
+  const [shown, setShown] = useState<Record<string, number>>({});
+  const limit = (title: string) => shown[title] ?? ROW_PAGE;
+  const more = (title: string, xs: unknown[]) =>
+    xs.length > limit(title) ? (
+      <p className="muted">
+        <Button size="sm" variant="secondary" onClick={() => setShown((s) => ({ ...s, [title]: limit(title) + ROW_PAGE }))}>
+          {t.cleanup.showMore(Math.min(ROW_PAGE, xs.length - limit(title)))}
+        </Button>{" "}
+        {t.cleanup.shownOf(limit(title), xs.length)}
+      </p>
+    ) : null;
   const seeded = useRef(false);
-  // One findings scan at a time; a request made while one runs asks for another after it.
   const scanning = useRef(false);
   const again = useRef(false);
 
   useEffect(() => {
-    // Until the first scan has replaced the kept selection, the empty set must not overwrite it.
     if (!seeded.current) return;
     writeKept(KEPT_SELECTED, selected.size ? [...selected] : null);
   }, [selected]);
 
+  const mutating = useRef(false);
   const run = async (work: () => Promise<void>) => {
+    if (mutating.current) return;
+    mutating.current = true;
     setBusy(true);
     setError(null);
     try {
@@ -141,12 +139,11 @@ export function Cleanup({ autoScan = true }: { autoScan?: boolean }) {
     } catch (e) {
       setError(String(e));
     } finally {
+      mutating.current = false;
       setBusy(false);
     }
   };
 
-  // Preselected items are chosen once; later scans keep only what is still movable.
-  // A move waiting on confirmation keeps the items that are still offered.
   const show = (next: Report) => {
     const first = !seeded.current;
     seeded.current = true;
@@ -161,15 +158,15 @@ export function Cleanup({ autoScan = true }: { autoScan?: boolean }) {
           : new Set(now.filter((f) => f.preselected).map((f) => f.id))
         : new Set(now.filter((f) => prev.has(f.id)).map((f) => f.id)),
     );
-    setPending((prev) => {
-      const kept = prev ? now.filter((f) => prev.some((p) => p.id === f.id)) : [];
-      return kept.length ? kept : null;
+    setPending((reviewed) => {
+      if (!reviewed) return null;
+      const current = new Map(now.map((finding) => [finding.id, finding]));
+      return reviewed.every((finding) => JSON.stringify(current.get(finding.id)) === JSON.stringify(finding))
+        ? reviewed
+        : null;
     });
   };
 
-  // A rescan runs behind the page, which stays usable while it runs: the saved
-  // findings can be selected and moved meanwhile, since every item is checked
-  // again when it moves.
   const refresh = async () => {
     if (scanning.current) {
       again.current = true;
@@ -191,10 +188,8 @@ export function Cleanup({ autoScan = true }: { autoScan?: boolean }) {
     }
   };
 
-  // A failed history load stays on screen until a later load succeeds.
   const loadHistory = () =>
-    api
-      .cleanupHistory()
+    api.cleanupHistory()
       .then((next) => {
         setHistory(next.actions);
         setHistoryWarnings(next.warnings);
@@ -202,11 +197,9 @@ export function Cleanup({ autoScan = true }: { autoScan?: boolean }) {
       })
       .catch((e) => setHistoryError(String(e)));
 
-  // Saved findings show at once. A rescan follows only when there are none or they are old.
   useEffect(() => {
     void loadHistory();
-    api
-      .cleanupCached()
+    api.cleanupCached()
       .then((saved) => {
         if (saved) show(saved);
         if (autoScan && (!saved || isStale(saved.scanned_at))) void refresh();
@@ -216,11 +209,11 @@ export function Cleanup({ autoScan = true }: { autoScan?: boolean }) {
 
   const all = report?.findings ?? [];
   const eligible = all.filter(movable);
-  const safe = eligible.filter((f) => f.risk === "safe");
-  const review = eligible.filter((f) => f.risk === "review");
-  const held = all.filter((f) => !movable(f));
+  const bySize = (a: Finding, b: Finding) => b.bytes - a.bytes;
+  const safe = eligible.filter((f) => f.risk === "safe").sort(bySize);
+  const review = eligible.filter((f) => f.risk === "review").sort(bySize);
+  const held = all.filter((f) => !movable(f)).sort(bySize);
   const chosen = useMemo(() => eligible.filter((f) => selected.has(f.id)), [report, selected]);
-  // Where the space is: every item the scan found, by category, whether or not it can be moved.
   const byCategory = useMemo(() => {
     const groups = new Map<string, Finding[]>();
     for (const f of all) groups.set(f.category, [...(groups.get(f.category) ?? []), f]);
@@ -242,8 +235,6 @@ export function Cleanup({ autoScan = true }: { autoScan?: boolean }) {
       return next;
     });
 
-  // One button for the common case: select the safe items and Chrome's signing copies for review.
-  // It only selects; nothing moves until the person confirms the move.
   const freeable = eligible.filter((f) => f.risk === "safe" || f.rule_id === "chrome-signing-copies");
   const freeUp = () => setSelected(new Set(freeable.map((f) => f.id)));
 
@@ -273,18 +264,17 @@ export function Cleanup({ autoScan = true }: { autoScan?: boolean }) {
         result.skipped.length
           ? {
               tone: "warn",
-              text: `Partly moved: ${bytes(result.moved_bytes)} (${items(result.moved_items)}) went to the ${TRASH}, ${result.skipped.length} skipped.`,
+              text: t.cleanup.partlyMoved(bytes(result.moved_bytes), t.cleanup.itemCount(result.moved_items), trash, result.skipped.length),
               detail,
             }
           : warnings.length
             ? {
                 tone: "warn",
-                text: `Moved to the ${TRASH}: ${bytes(result.moved_bytes)} (${items(result.moved_items)}), with a warning.`,
+                text: t.cleanup.movedWithWarning(trash, bytes(result.moved_bytes), t.cleanup.itemCount(result.moved_items)),
                 detail,
               }
-            : { tone: "ok", text: `Moved to the ${TRASH}: ${bytes(result.moved_bytes)} (${items(result.moved_items)}).`, detail: (result.free_space ?? []).length ? `${(result.free_space ?? []).map(freeSpaceLine).join(" ")} ${FREE_SPACE_CAVEAT}` : undefined },
+            : { tone: "ok", text: t.cleanup.moved(trash, bytes(result.moved_bytes), t.cleanup.itemCount(result.moved_items)), detail: (result.free_space ?? []).length ? `${(result.free_space ?? []).map((v) => freeSpaceLine(t, v)).join(" ")} ${freeSpaceCaveat(t)}` : undefined },
       );
-      // What moved leaves the list at once; the rescan behind it confirms.
       const left = new Set(result.skipped.map((s) => s.path));
       const gone = new Set(sent.filter((f) => !left.has(f.path)).map((f) => f.id));
       setReport((prev) => (prev ? { ...prev, findings: prev.findings.filter((f) => !gone.has(f.id)) } : prev));
@@ -307,29 +297,27 @@ export function Cleanup({ autoScan = true }: { autoScan?: boolean }) {
       if (result.skipped.length) setRestoreIssue((prev) => ({ ...prev, [id]: detail }));
       setNote(
         result.skipped.length
-          ? { tone: "warn", text: `Partly restored: ${bytes(result.restored_bytes)} (${items(result.restored_items)}), ${result.skipped.length} stayed in the ${TRASH}.`, detail: warnings.join("\n") }
+          ? { tone: "warn", text: t.cleanup.partlyRestored(bytes(result.restored_bytes), t.cleanup.itemCount(result.restored_items), result.skipped.length, trash), detail: warnings.join("\n") }
           : warnings.length
-            ? { tone: "warn", text: `Restored: ${bytes(result.restored_bytes)} (${items(result.restored_items)}), with a warning.`, detail: warnings.join("\n") }
-            : { tone: "ok", text: `Restored: ${bytes(result.restored_bytes)} (${items(result.restored_items)}).` },
+            ? { tone: "warn", text: t.cleanup.restoredWithWarning(bytes(result.restored_bytes), t.cleanup.itemCount(result.restored_items)), detail: warnings.join("\n") }
+            : { tone: "ok", text: t.cleanup.restoredSummary(bytes(result.restored_bytes), t.cleanup.itemCount(result.restored_items)) },
       );
       await loadHistory();
       void refresh();
     });
 
-  // A plain function, not a component: a component declared here is a new type on every
-  // render, which remounts its rows and drops focus and open details on each selection.
   const group = (title: string, xs: Finding[]) =>
     xs.length === 0 ? null : (
       <section key={title} className="ck-group">
         <GroupHead title={title} xs={xs} selected={selected} onToggle={(on) => toggleGroup(xs, on)} disabled={busy} />
-        {xs.map((f) => (
+        {xs.slice(0, limit(title)).map((f) => (
           <div key={f.id} className="ck-row">
             <span className="ck-check">
               <Checkbox
                 checked={selected.has(f.id)}
                 onChange={() => toggle(f.id)}
                 disabled={busy}
-                label={<span className="ov-vh">Select {f.name}</span>}
+                label={<span className="ov-vh">{t.cleanup.selectName(f.name)}</span>}
               />
             </span>
             <details className="ck-detail">
@@ -338,27 +326,28 @@ export function Cleanup({ autoScan = true }: { autoScan?: boolean }) {
                 <span>
                   <span className="ck-title">
                     <strong>{f.name}</strong>
-                    <Badge tone={f.risk === "safe" ? "ok" : "warn"}>{f.risk === "safe" ? "Safe" : "Review"}</Badge>
+                    <Badge tone={f.risk === "safe" ? "ok" : "warn"}>{f.risk === "safe" ? t.cleanup.safe : t.cleanup.review}</Badge>
                   </span>
                   <span className="muted ck-reason">{f.reason}</span>
-                  <span className="muted ck-reason">{facts(f)}</span>
+                  <span className="muted ck-reason">{facts(t, f)}</span>
                 </span>
               </summary>
               <p className="muted ck-path">{shortPath(f.path)}</p>
               <p className="muted ck-path">{f.category}</p>
             </details>
-            <span className="ck-num ck-size" title={f.upper_bound ? ESTIMATE : undefined}>
-              {f.partial ? "≥ " : f.upper_bound ? "up to " : ""}
+            <span className="ck-num ck-size" title={f.upper_bound ? t.cleanup.estimate : undefined}>
+              {f.partial ? t.cleanup.atLeast : f.upper_bound ? t.cleanup.upTo : ""}
               {bytes(f.bytes)}
             </span>
           </div>
         ))}
+        {more(title, xs)}
       </section>
     );
 
   const historyPane = (
     <div className="ck-card">
-      <h2>Moves and restore</h2>
+      <h2>{t.cleanup.movesAndRestore}</h2>
       {historyWarnings.length > 0 && (
         <Notice tone="warn">
           {historyWarnings.map((w, n) => (
@@ -366,22 +355,21 @@ export function Cleanup({ autoScan = true }: { autoScan?: boolean }) {
           ))}
         </Notice>
       )}
-      {history.length === 0 && <p className="muted">Nothing moved yet. Confirmed moves appear here.</p>}
+      {history.length === 0 && <p className="muted">{t.cleanup.nothingMovedYet}</p>}
       {history.map((a) => {
         const left = a.items.filter((i) => !i.restored);
-        // An item whose state is unknown (interrupted) is never offered for Undo.
         const canRestore = left.some((i) => i.trash_path && !i.interrupted);
         const issue = restoreIssue[a.id];
-        const warning = runWarning(a);
+        const warning = runWarning(t, a);
         return (
           <div key={a.id} className="ck-history">
             <div className="ck-history-main">
-              <strong>{new Date(a.at * 1000).toLocaleString()}</strong>
+              <strong>{new Date(a.at * 1000).toLocaleString(dateLocale())}</strong>
               <span className="muted">
                 {a.items.length === 0
-                  ? "Nothing was moved"
-                  : `${items(a.items.length)} moved to the ${TRASH} · ${bounds[a.id] === "lower" ? "≥ " : bounds[a.id] === "upper" ? "up to " : ""}${bytes(a.bytes)}`}
-                {left.length < a.items.length ? ` · ${a.items.length - left.length} restored` : ""}
+                  ? t.cleanup.nothingWasMoved
+                  : `${t.cleanup.movedTo(t.cleanup.itemCount(a.items.length), trash)} · ${bounds[a.id] === "lower" ? t.cleanup.atLeast : bounds[a.id] === "upper" ? t.cleanup.upTo : ""}${bytes(a.bytes)}`}
+                {left.length < a.items.length ? ` · ${t.cleanup.restoredCount(a.items.length - left.length)}` : ""}
               </span>
               {warning && (
                 <Notice tone="warn">
@@ -390,18 +378,18 @@ export function Cleanup({ autoScan = true }: { autoScan?: boolean }) {
               )}
               {(a.free_space ?? []).length > 0 && (
                 <p className="muted ck-path">
-                  {(a.free_space ?? []).map(freeSpaceLine).join(" ")} {FREE_SPACE_CAVEAT}
+                  {(a.free_space ?? []).map((v) => freeSpaceLine(t, v)).join(" ")} {freeSpaceCaveat(t)}
                 </p>
               )}
               {a.items.length > 0 && (
                 <details className="ck-detail ck-paths">
                   <summary>
                     <ChevronRight size={14} strokeWidth={1.75} aria-hidden />
-                    <span>Paths</span>
+                    <span>{t.cleanup.pathsSummary}</span>
                   </summary>
                   {a.items.map((i) => (
                     <p key={i.path} className="muted ck-path">
-                      {shortPath(i.path)} · {i.restored ? "Restored" : i.interrupted ? "State unknown" : i.trash_path ? `In the ${TRASH}` : "Not restorable"}
+                      {shortPath(i.path)} · {i.restored ? t.cleanup.restoredState : i.interrupted ? t.cleanup.stateUnknown : i.trash_path ? t.cleanup.inTrash(trash) : t.cleanup.notRestorable}
                     </p>
                   ))}
                 </details>
@@ -413,14 +401,14 @@ export function Cleanup({ autoScan = true }: { autoScan?: boolean }) {
               ))}
               {issue && (
                 <p className="ck-issue" role="alert">
-                  Some items stayed in the {TRASH}.
+                  {t.cleanup.stayedInTrash(trash)}
                   <span className="ck-lines">{issue}</span>
                 </p>
               )}
             </div>
             {a.items.length > 0 && (
               <Button size="sm" variant="secondary" onClick={() => restore(a.id)} disabled={busy || !canRestore}>
-                {issue ? "Retry restore" : left.length === 0 ? "Restored" : "Restore"}
+                {issue ? t.cleanup.retryRestore : left.length === 0 ? t.cleanup.restoredState : t.cleanup.restore}
               </Button>
             )}
           </div>
@@ -430,10 +418,10 @@ export function Cleanup({ autoScan = true }: { autoScan?: boolean }) {
   );
 
   const heading = !report
-    ? "Looking for what can go…"
+    ? t.cleanup.lookingForWhatCanGo
     : eligible.length === 0
-      ? "Nothing to clean up"
-      : `${total(eligible)} can go`;
+      ? t.cleanup.nothingToCleanUp
+      : t.cleanup.canGo(total(t, eligible));
 
   return (
     <div className="view ck-cleanup">
@@ -442,22 +430,22 @@ export function Cleanup({ autoScan = true }: { autoScan?: boolean }) {
           <h2>{heading}</h2>
           {report && (
             <p className="muted">
-              {eligible.length > 0 ? `${items(eligible.length)} · ` : ""}Updated {ago(report.scanned_at)}
-              {refreshing ? " · Refreshing…" : ""}
+              {eligible.length > 0 ? `${t.cleanup.itemCount(eligible.length)} · ` : ""}{t.cleanup.updated(ago(report.scanned_at, t.api, dateLocale()))}
+              {refreshing ? ` · ${t.cleanup.refreshing}` : ""}
             </p>
           )}
         </div>
         <Button size="sm" variant="secondary" onClick={refresh} disabled={busy || refreshing}>
-          {refreshing ? "Refreshing…" : "Rescan"}
+          {refreshing ? t.cleanup.refreshing : t.cleanup.rescan}
         </Button>
       </div>
 
       <SegmentedControl
-        label="Cleanup workspace"
+        label={t.cleanup.cleanupWorkspace}
         value={pane}
         options={[
-          { value: "findings", label: "Findings" },
-          { value: "history", label: `History · ${history.length}` },
+          { value: "findings", label: t.cleanup.findings },
+          { value: "history", label: t.cleanup.historyCount(history.length) },
         ]}
         onChange={(v) => setPane(v as Pane)}
       />
@@ -467,7 +455,7 @@ export function Cleanup({ autoScan = true }: { autoScan?: boolean }) {
           tone={note.tone === "error" ? "bad" : note.tone}
           action={pane === "findings" && history.length > 0 ? (
             <Button size="sm" variant="secondary" onClick={() => setPane("history")}>
-              History and restore
+              {t.cleanup.historyAndRestore}
             </Button>
           ) : undefined}
         >
@@ -486,24 +474,24 @@ export function Cleanup({ autoScan = true }: { autoScan?: boolean }) {
         </Notice>
       )}
 
-      <div className="ck-scroll" tabIndex={0} aria-label="Cleanup content">
+      <div className="ck-scroll" tabIndex={0} aria-label={t.cleanup.cleanupContent}>
         {pane === "history" ? (
           historyPane
         ) : (
           <>
             {report && report.findings.some((f) => f.partial) && (
-              <Notice tone="warn">Some sizes are partial; ≥ marks a lower bound.</Notice>
+              <Notice tone="warn">{t.cleanup.partialSizes}</Notice>
             )}
             <ChromeSnapshotsLine info={report?.chrome_snapshots} />
             {byCategory.length > 0 && (
-              <div className="ck-card" aria-label="Where the space is">
-                <strong>Where the space is</strong>
+              <div className="ck-card" aria-label={t.cleanup.whereTheSpaceIs}>
+                <strong>{t.cleanup.whereTheSpaceIs}</strong>
                 {byCategory.map((g) => (
                   <div key={g.category} className="ck-held-row">
                     <span>
                       <strong>{g.category}</strong>
                       <span className="muted ck-reason">
-                        {items(g.xs.length)}
+                        {t.cleanup.itemCount(g.xs.length)}
                         {g.safety ? ` · ${g.safety}` : ""}
                       </span>
                     </span>
@@ -512,19 +500,19 @@ export function Cleanup({ autoScan = true }: { autoScan?: boolean }) {
                 ))}
               </div>
             )}
-            {report && eligible.length === 0 && <p className="muted ck-empty">Nothing to clean up right now. Rescan after apps close.</p>}
+            {report && eligible.length === 0 && <p className="muted ck-empty">{t.cleanup.nothingRightNow}</p>}
             {eligible.length > 0 && (
               <p className="muted">
                 <Button size="sm" variant="secondary" onClick={freeUp} disabled={busy || freeable.length === 0}>
-                  Free this up
+                  {t.cleanup.freeThisUp}
                 </Button>{" "}
-                Selects the safe items and Chrome's signing copies for review. Nothing moves until you confirm.
+                {t.cleanup.selectsSafe}
               </p>
             )}
             {eligible.length > 0 && (
               <div className="ck-card">
-                {group("Safe to regenerate", safe)}
-                {group("Review", review)}
+                {group(t.cleanup.safeToRegenerate, safe)}
+                {group(t.cleanup.review, review)}
               </div>
             )}
             {held.length > 0 && (
@@ -532,34 +520,29 @@ export function Cleanup({ autoScan = true }: { autoScan?: boolean }) {
                 <summary>
                   <ChevronRight size={14} strokeWidth={1.75} aria-hidden />
                   <span>
-                    <strong>{held.length} not offered</strong>
-                    <span className="muted"> · informational, running or unverified</span>
+                    <strong>{t.cleanup.notOffered(held.length)}</strong>
+                    <span className="muted"> · {t.cleanup.informational}</span>
                   </span>
                 </summary>
-                {held.map((f) => (
+                {held.slice(0, limit("held")).map((f) => (
                   <div key={f.id} className="ck-held-row">
                     <span>
                       <strong>{f.name}</strong>
                       <span className="muted ck-reason">{f.reason}</span>
-                      {f.kind && <span className="muted ck-reason">{facts(f)}</span>}
+                      {f.kind && <span className="muted ck-reason">{facts(t, f)}</span>}
                     </span>
                     <span className="ck-num ck-size">{bytes(f.bytes)}</span>
                   </div>
                 ))}
+                {more("held", held)}
               </details>
             )}
             <details className="ck-about">
               <summary>
                 <ChevronRight size={14} strokeWidth={1.75} aria-hidden />
-                <span>About these numbers</span>
+                <span>{t.cleanup.aboutNumbers}</span>
               </summary>
-              <p className="muted">
-                Nothing is deleted. Items go to the {TRASH}, where you can put them back or empty it yourself. Sizes are what the
-                scan measured; ≥ marks a lower bound when part of a folder could not be read. Items whose owner could not be
-                verified, or whose app is running, are never offered. RustRight build targets are judged by RustRight's own state:
-                a target a build holds or pins is never offered, and the current target is offered only after 14 days unused.
-                Virtual machines are listed but not moved here; remove them with tart delete.
-              </p>
+              <p className="muted">{t.cleanup.aboutText(trash)}</p>
             </details>
           </>
         )}
@@ -569,21 +552,26 @@ export function Cleanup({ autoScan = true }: { autoScan?: boolean }) {
         <div className="ck-selection">
           <div>
             <strong className="ck-num">
-              {chosen.length} selected · {total(chosen)}
+              {t.cleanup.selectedCount(chosen.length)} · {total(t, chosen)}
             </strong>
-            <span className="muted"> to move to the {TRASH}</span>
+            <span className="muted">{t.cleanup.toMoveTo(trash)}</span>
           </div>
           <Button onClick={() => setPending(chosen)} disabled={busy || chosen.length === 0}>
-            Move {chosen.length} to {TRASH}
+            {t.cleanup.moveCount(chosen.length, trash)}
           </Button>
         </div>
       )}
 
       {pending && (
         <ConfirmDialog
-          title={`Move ${items(pending.length)} to the ${TRASH}?`}
-          description={`${items(pending.length)}, ${total(pending)}, will move to the ${TRASH}${pending.some((f) => f.upper_bound || f.partial) ? ` (size is an estimate from allocated size, an upper bound: hard links and clones can make the real gain smaller)` : ""}. Nothing is deleted, and nothing is freed until the ${TRASH} is emptied: you can put them back from History here or from the ${TRASH}.`}
-          confirmLabel={`Move to ${TRASH}`}
+          title={t.cleanup.confirmMoveTitle(t.cleanup.itemCount(pending.length), trash)}
+          description={t.cleanup.confirmMoveDescription(
+            t.cleanup.itemCount(pending.length),
+            total(t, pending),
+            trash,
+            pending.some((f) => f.upper_bound || f.partial) ? t.cleanup.estimateUpperBound : "",
+          )}
+          confirmLabel={t.cleanup.moveToTrash(trash)}
           onConfirm={() => move(pending)}
           onCancel={() => setPending(null)}
         />

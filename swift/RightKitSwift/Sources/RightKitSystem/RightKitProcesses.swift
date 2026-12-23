@@ -148,7 +148,16 @@ public enum RightKitProcesses {
     }
 
     /// When `pid` started, or nil when it cannot be read.
-    public static func startTime(pid: pid_t) -> Date? { bsdInfo(pid).map(startDate) }
+    public static func startTime(pid: pid_t) -> Date? { bsdInfo(pid).map(startDate) ?? kernelStartTime(pid) }
+
+    private static func kernelStartTime(_ pid: pid_t) -> Date? {
+        var info = kinfo_proc()
+        var size = MemoryLayout<kinfo_proc>.stride
+        var mib: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_PID, pid]
+        guard sysctl(&mib, u_int(mib.count), &info, &size, nil, 0) == 0, size > 0 else { return nil }
+        let started = info.kp_proc.p_starttime
+        return Date(timeIntervalSince1970: TimeInterval(started.tv_sec) + TimeInterval(started.tv_usec) / 1_000_000)
+    }
 
     /// `kill(pid, 0)`: true for a live process, including one owned by someone else (EPERM).
     public static func exists(pid: pid_t) -> Bool {
@@ -169,6 +178,21 @@ public enum RightKitProcesses {
         guard exists(pid: pid) else { return false }
         guard let startedAt, let actual = startTime(pid: pid) else { return true }
         return isSameProcess(actualStart: actual, expectedStart: startedAt, tolerance: tolerance)
+    }
+
+    /// The strict form of ``isAlive(pid:startedAt:tolerance:)``: nothing is trusted unproven. With both
+    /// start times known they must match. Otherwise the live process must be in `workingDirectory`, and
+    /// with no directory to compare the answer is false.
+    public static func isVerifiedAlive(
+        pid: pid_t, startedAt: Date?, workingDirectory: String?, tolerance: TimeInterval = 5 * 60
+    ) -> Bool {
+        guard exists(pid: pid) else { return false }
+        if let startedAt, let actual = startTime(pid: pid) {
+            return isSameProcess(actualStart: actual, expectedStart: startedAt, tolerance: tolerance)
+        }
+        guard let workingDirectory, let live = currentDirectory(of: pid) else { return false }
+        return URL(fileURLWithPath: live).standardizedFileURL.path
+            == URL(fileURLWithPath: workingDirectory).standardizedFileURL.path
     }
 
     /// The working directory of `pid`, or nil when it cannot be read.

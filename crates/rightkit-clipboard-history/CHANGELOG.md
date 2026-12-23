@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.4.3
+- `win::set_paths` and `win::hdrop_bytes` take any `AsRef<OsStr>` paths (`String` as before, or `PathBuf`), so a path that is not valid Unicode is written unchanged.
+
 ## 0.4.2
 
 - The nearby shelf keeps up to 64 KiB of text per message and marks longer copies as truncated (#2467). It accounts for JSON escaping when dropping old entries to keep the file readable within 1 MiB.
