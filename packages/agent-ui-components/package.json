@@ -132,6 +132,10 @@
       "types": "./dist/hooks/useShellUiState.d.ts",
       "import": "./dist/hooks/useShellUiState.js"
     },
+    "./hooks/useTemplateLibrary": {
+      "types": "./dist/hooks/useTemplateLibrary.d.ts",
+      "import": "./dist/hooks/useTemplateLibrary.js"
+    },
     "./hooks/useSessionLifecycle": {
       "types": "./dist/hooks/useSessionLifecycle.d.ts",
       "import": "./dist/hooks/useSessionLifecycle.js"

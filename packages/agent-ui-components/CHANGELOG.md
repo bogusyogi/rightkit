@@ -2,6 +2,7 @@
 
 ## 0.1.3
 
+- New entry point `hooks/useTemplateLibrary`: the prompt template library with pins, groups and bundle import, and `downloadJson`.
 - New entry point `hooks/useShellUiState`; `SettingsTab` gains `shortcuts`.
 - New entry points `hooks/useOrchestrationSettings`, `hooks/usePluginsRuntime` and `hooks/useSkillsRuntime`. Settings save sends only changed model choices and reloads; skills gain `runSelectedSkillProposalBenchmark`; the plugin marketplace is skipped when the host declares no route for it.
 - New app-shell hooks under `hooks/app/`: `useSettingsSurfaceLoaders`, `useToolsetSettingsState`.
