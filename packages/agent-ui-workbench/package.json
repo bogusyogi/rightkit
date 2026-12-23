@@ -15,22 +15,6 @@
       "types": "./dist/components/useBlindCompare.d.ts",
       "import": "./dist/components/useBlindCompare.js"
     },
-    "./components/runtime/ArtifactRowsPanel": {
-      "types": "./dist/components/runtime/ArtifactRowsPanel.d.ts",
-      "import": "./dist/components/runtime/ArtifactRowsPanel.js"
-    },
-    "./components/runtime/MemoryRuntimePanel": {
-      "types": "./dist/components/runtime/MemoryRuntimePanel.d.ts",
-      "import": "./dist/components/runtime/MemoryRuntimePanel.js"
-    },
-    "./components/runtime/SchedulesRuntimePanel": {
-      "types": "./dist/components/runtime/SchedulesRuntimePanel.d.ts",
-      "import": "./dist/components/runtime/SchedulesRuntimePanel.js"
-    },
-    "./components/runtime/TeamsRuntimePanel": {
-      "types": "./dist/components/runtime/TeamsRuntimePanel.d.ts",
-      "import": "./dist/components/runtime/TeamsRuntimePanel.js"
-    },
     "./components/runtime/useWorkspaceFileViewer": {
       "types": "./dist/components/runtime/useWorkspaceFileViewer.d.ts",
       "import": "./dist/components/runtime/useWorkspaceFileViewer.js"
@@ -51,65 +35,13 @@
       "types": "./dist/components/workbench/references/useDocumentPreview.d.ts",
       "import": "./dist/components/workbench/references/useDocumentPreview.js"
     },
-    "./components/workbench/ApprovalDetails": {
-      "types": "./dist/components/workbench/ApprovalDetails.d.ts",
-      "import": "./dist/components/workbench/ApprovalDetails.js"
-    },
     "./components/workbench/ApprovalKeyHandler": {
       "types": "./dist/components/workbench/ApprovalKeyHandler.d.ts",
       "import": "./dist/components/workbench/ApprovalKeyHandler.js"
     },
-    "./components/workbench/AwaySummaryCard": {
-      "types": "./dist/components/workbench/AwaySummaryCard.d.ts",
-      "import": "./dist/components/workbench/AwaySummaryCard.js"
-    },
-    "./components/workbench/ContextBadges": {
-      "types": "./dist/components/workbench/ContextBadges.d.ts",
-      "import": "./dist/components/workbench/ContextBadges.js"
-    },
-    "./components/workbench/ConversationFindBar": {
-      "types": "./dist/components/workbench/ConversationFindBar.d.ts",
-      "import": "./dist/components/workbench/ConversationFindBar.js"
-    },
-    "./components/workbench/DriverLifecycleStrip": {
-      "types": "./dist/components/workbench/DriverLifecycleStrip.d.ts",
-      "import": "./dist/components/workbench/DriverLifecycleStrip.js"
-    },
-    "./components/workbench/PermissionCard": {
-      "types": "./dist/components/workbench/PermissionCard.d.ts",
-      "import": "./dist/components/workbench/PermissionCard.js"
-    },
-    "./components/workbench/PlanPrompt": {
-      "types": "./dist/components/workbench/PlanPrompt.d.ts",
-      "import": "./dist/components/workbench/PlanPrompt.js"
-    },
-    "./components/workbench/QuestionPrompt": {
-      "types": "./dist/components/workbench/QuestionPrompt.d.ts",
-      "import": "./dist/components/workbench/QuestionPrompt.js"
-    },
-    "./components/workbench/RunAnnouncer": {
-      "types": "./dist/components/workbench/RunAnnouncer.d.ts",
-      "import": "./dist/components/workbench/RunAnnouncer.js"
-    },
-    "./components/workbench/SessionEmptyState": {
-      "types": "./dist/components/workbench/SessionEmptyState.d.ts",
-      "import": "./dist/components/workbench/SessionEmptyState.js"
-    },
     "./components/workbench/SessionMinimap": {
       "types": "./dist/components/workbench/SessionMinimap.d.ts",
       "import": "./dist/components/workbench/SessionMinimap.js"
-    },
-    "./components/workbench/StructuredQuestionCard": {
-      "types": "./dist/components/workbench/StructuredQuestionCard.d.ts",
-      "import": "./dist/components/workbench/StructuredQuestionCard.js"
-    },
-    "./components/workbench/TasksPane": {
-      "types": "./dist/components/workbench/TasksPane.d.ts",
-      "import": "./dist/components/workbench/TasksPane.js"
-    },
-    "./components/workbench/TranscriptSearchBar": {
-      "types": "./dist/components/workbench/TranscriptSearchBar.d.ts",
-      "import": "./dist/components/workbench/TranscriptSearchBar.js"
     },
     "./components/workbench/WorkbenchContentProps": {
       "types": "./dist/components/workbench/WorkbenchContentProps.d.ts",

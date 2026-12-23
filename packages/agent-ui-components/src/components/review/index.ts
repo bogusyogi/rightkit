@@ -1,8 +1,5 @@
 // Public surface for the authoritative review module.
 
-export { default as ReviewPane } from "./ReviewPane.js";
-export type { ReviewPaneProps } from "./ReviewPane.js";
-
 export { default as ChangedFilesCard } from "./ChangedFilesCard.js";
 export type { ChangedFilesCardProps } from "./ChangedFilesCard.js";
 

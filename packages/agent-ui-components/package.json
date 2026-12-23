@@ -71,7 +71,6 @@
       "types": "./dist/hooks/app/surfaces/types.d.ts",
       "import": "./dist/hooks/app/surfaces/types.js"
     },
-    "./styles.css": "./dist/styles.css",
     "./components/activityLabelProjection": {
       "types": "./dist/components/activityLabelProjection.d.ts",
       "import": "./dist/components/activityLabelProjection.js"

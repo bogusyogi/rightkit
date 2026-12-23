@@ -1,3 +1,9 @@
+import type { TaskRow } from "@rightkit/agent-ui-core/lib/types";
+
+export interface TasksPaneProps {
+  tasks: TaskRow[];
+}
+
 export type TaskStateKind = "open" | "active" | "blocked" | "done" | "failed" | "unknown";
 
 const KINDS: Record<string, TaskStateKind> = {

@@ -14,7 +14,6 @@ Coding-agent UI core: daemon client, session and transcript types, stores and he
 |---|---|
 | `@rightkit/agent-ui-core` | Every module whose exported names do not collide (generated barrel). |
 | `@rightkit/agent-ui-core/<path>` | Any module under `src/` by path without extension, e.g. `@rightkit/agent-ui-core/appName`. |
-| `@rightkit/agent-ui-core/<path>.css` | Stylesheets shipped next to their components. |
 
 ## Peer dependencies
 

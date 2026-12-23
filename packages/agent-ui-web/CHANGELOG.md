@@ -3,13 +3,14 @@
 ## 0.2.0
 
 - **Breaking:** the screens an app draws itself are gone, with their class, look and label props and their subpaths; the hooks, rules and types behind them stay. Lines below that announce such props no longer apply.
+- `./styles.css` and the unpublished dev host are gone with the client's page.
 - New subpaths for the Markdown parser, diff parser, input helpers, transcript window, link rule and the daemon and session contexts, so a host can render its own screens.
 - Every input and icon button has an accessible name; keyboard focus is visible; motion stops under `prefers-reduced-motion`.
 - `App` takes `daemonUrl` and `token` from the host. The client no longer reads `VITE_RIGHTKIT_DAEMON_*` or `window.__CR_TOKEN`.
 - Daemon calls time out after 30 s (`daemonFetch`); streams are exempt.
 - Sending is held while a turn is running; a stream event that fails to apply is logged by error name.
 - More protocol events are typed and shown; a finished turn no longer adds a transcript line.
-- New entry points: `./App`, `./appName`, `./App.css`, `./Markdown.css`.
+- New entry point: `./appName`.
 
 ## 0.1.0
 
