@@ -46,7 +46,7 @@ struct Pending<K> {
 /// What an announce says of its batch: its id, the chunks of its file list, and the files and bytes
 /// it names.
 #[derive(Clone, Copy, Debug)]
-pub struct Announce<'a> {
+pub struct ListClaim<'a> {
     pub id: &'a str,
     pub parts: u32,
     pub count: usize,
@@ -151,11 +151,11 @@ impl<K: Clone + PartialEq> ManifestStore<K> {
     pub fn announced(
         &mut self,
         from: &K,
-        announce: Announce<'_>,
+        announce: ListClaim<'_>,
         bare_allowed: bool,
         max_file_bytes: u64,
     ) -> Result<Option<Vec<ManifestEntry>>, ListRefusal> {
-        let Announce {
+        let ListClaim {
             id,
             parts,
             count,

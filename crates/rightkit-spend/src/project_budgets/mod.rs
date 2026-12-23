@@ -638,14 +638,13 @@ impl Store {
         let at = now();
         self.settle_expired(at)?;
         let tx = self.ledger.begin()?;
-        let budgets: Vec<Budget> = {
-            let mut statement = tx.prepare(&format!(
-                "SELECT {BUDGET_COLUMNS} FROM budgets WHERE project = ?1 ORDER BY created_at, id"
-            ))?;
-            statement
-                .query_map(params![project], budget_from_row)?
-                .collect::<rusqlite::Result<_>>()?
-        };
+        let mut statement = tx.prepare(&format!(
+            "SELECT {BUDGET_COLUMNS} FROM budgets WHERE project = ?1 ORDER BY created_at, id"
+        ))?;
+        let budgets: Vec<Budget> = statement
+            .query_map(params![project], budget_from_row)?
+            .collect::<rusqlite::Result<_>>()?;
+        drop(statement);
         if budgets.is_empty() {
             return Err(BudgetError::new(
                 "no_budget",
