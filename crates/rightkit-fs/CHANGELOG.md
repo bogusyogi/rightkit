@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Fixed, not compiled: `publish_dir_retaining` and `RetainedPublish::rollback` work on a volume without an exclusive rename (exFAT, some shares), with the same directory fallback as `publish_dir`. They were refused there.
+- Fixed, not compiled: `RetainedPublish::commit` also removes read-only files of the previous tree (Windows), as `publish_dir` does.
 - Windows: a scan that failed is `Unavailable`, not `Threat`. Defender answers exit status 2 for both, so a clean download could be blocked; the failure code in its output tells them apart. It stays `Threat` without a clear failure code, when the output names a path or has more than two lines, and for the virus codes of Windows and all codes of Defender itself (`0x8050....`).
 - `ScanVerdict::Clean` is documented as "the scanner reported nothing": it may answer that for a folder it is told to leave out.
 - Windows: `malware_scan` finds the Defender scanner in `C:\Program Files\Windows Defender` on a PC without the `Platform` folder. It stopped at the missing folder, so every scan there was `Unavailable`.
