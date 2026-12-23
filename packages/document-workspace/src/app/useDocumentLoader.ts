@@ -111,10 +111,26 @@ export function useDocumentLoader({
         logEvent("open:unsupported");
         return;
       }
+      // The unsaved edits of an open Word, image or PDF tab live in its viewer, on the bytes it
+      // loaded. Opening the file again shows that tab; it must not swap the file under the edits.
+      const editedViewer = () => {
+        const doc = openDocsRef.current.find((d) => d.path === path);
+        return !!doc && ["docx", "image", "pdf"].includes(doc.format) && isDirty(doc);
+      };
+      if (editedViewer()) {
+        if (!opts.background) await activate(path);
+        return;
+      }
       setOpeningPath(path);
       try {
         const loaded = await readDocument(path);
         logPerf("open:read", startedAt);
+        if (editedViewer()) {
+          // Edited while the file was read.
+          if (!opts.background) await activate(path);
+          setConflict(path);
+          return;
+        }
         // Notepad-style restore for file-backed text (txt, md, mdx, html — the formats whose edits are
         // drafted in useDocumentCreation). Unsaved edits from the last session come back as edits. If
         // the file changed on disk meanwhile, the user picks a version in the conflict dialog; until
@@ -225,6 +241,7 @@ export function useDocumentLoader({
     },
     [
       activate,
+      isDirty,
       refreshLibrary,
       syncPinned,
       setOpenDocs,
@@ -322,6 +339,7 @@ export function useDocumentLoader({
       }
       try {
         const loaded = await readDocument(targetPath);
+        fingerprints.current.delete(currentPath);
         if (loaded.fingerprint) fingerprints.current.set(targetPath, loaded.fingerprint);
         setOpenDocs((prev) =>
           prev.map((d) => (d.path === currentPath ? withTabKey(loaded, d.tabKey) : d)),

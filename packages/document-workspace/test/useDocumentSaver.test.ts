@@ -282,4 +282,29 @@ describe("useDocumentSaver", () => {
     expect(result.current.error).toBeNull();
     expect(result.current.activePath).toBeNull();
   });
+
+  it("checks the next image save even when the file's time could not be read after the last one", async () => {
+    const { result } = renderHook(() => useHarness());
+    vi.mocked(fileFingerprint).mockResolvedValueOnce(null);
+    await act(() => result.current.saver.refreshFingerprint(FILE, "written"));
+    expect(result.current.fingerprints.current.get(FILE)?.sourceSha256).toBe("written");
+    expect(await result.current.saver.changedOnDisk(FILE)).toBe(false);
+  });
+
+  it("writes a deleted Word file anew when Save As names it again", async () => {
+    const { result } = renderHook(() => useHarness());
+    const path = "D:\\docs\\gone.docx";
+    const doc = { path, displayName: "gone.docx", format: "docx" as const, content: "" };
+    result.current.fingerprints.current.set(path, { mtimeMs: 2, size: 5, sourceSha256: "opened" });
+    result.current.docxSaversRef.current.set(path, async () => new ArrayBuffer(4));
+    vi.mocked(saveFileDialog).mockResolvedValueOnce(path);
+    vi.mocked(fileFingerprint).mockResolvedValueOnce(null);
+
+    await act(async () => {
+      await result.current.saver.onSaveAs(doc);
+    });
+
+    expect(writeDocumentBytes).toHaveBeenLastCalledWith(path, expect.any(ArrayBuffer), undefined);
+    expect(result.current.conflict).toBeNull();
+  });
 });

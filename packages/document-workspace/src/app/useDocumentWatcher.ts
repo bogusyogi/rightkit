@@ -493,7 +493,7 @@ export function useDocumentWatcher({
       // Fingerprint check: if the stored post-save/post-read fingerprint matches the live one,
       // the change was ours — suppress even if the watcher echo arrived after the selfSaved TTL.
       const prev = fingerprints.current.get(path);
-      if (!options.force && prev) {
+      if (!options.force && prev?.mtimeMs) {
         void fileFingerprint(path)
           .then((cur) => {
             if (cur && cur.mtimeMs === prev.mtimeMs && cur.size === prev.size) return;

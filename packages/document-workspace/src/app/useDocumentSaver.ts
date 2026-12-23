@@ -261,15 +261,21 @@ export function useDocumentSaver({
   // disk, so a program that writes right after us is still found by the next save.
   const refreshFingerprint = useCallback(
     (path: string, sourceSha256?: string): Promise<void> => {
+      // Time and size 0 mean "can't tell". The digest of our own write stays, so the next save is
+      // still checked.
+      const forgetStat = () => {
+        if (sourceSha256) fingerprints.current.set(path, { mtimeMs: 0, size: 0, sourceSha256 });
+        else fingerprints.current.delete(path);
+      };
       const refresh = fileFingerprint(path)
         .then((fp) => {
           // A miss must not leave the pre-write fingerprint behind: the watcher would read it as
           // "differs from ours" and treat our own echo as external (or, worse, trust a stale base).
           if (fp) fingerprints.current.set(path, { ...fp, sourceSha256 });
-          else fingerprints.current.delete(path);
+          else forgetStat();
         })
         .catch(() => {
-          fingerprints.current.delete(path);
+          forgetStat();
           logEvent("fingerprint:error");
         });
       pendingFingerprintRefreshes.current.set(path, refresh);
@@ -289,11 +295,21 @@ export function useDocumentSaver({
     async (path: string): Promise<boolean> => {
       await waitForFingerprint(path);
       const known = fingerprints.current.get(path);
-      if (!known) return false;
+      if (!known?.mtimeMs) return false;
       const current = await fileFingerprint(path);
       return !!current && (current.mtimeMs !== known.mtimeMs || current.size !== known.size);
     },
     [fingerprints, waitForFingerprint],
+  );
+
+  // Save As over an open file that is gone from disk writes it anew: there is no version to protect,
+  // and the digest of the old one would refuse the save for good.
+  const forgetMissingTarget = useCallback(
+    async (target: string) => {
+      if (fingerprints.current.has(target) && !(await fileFingerprint(target)))
+        fingerprints.current.delete(target);
+    },
+    [fingerprints],
   );
 
   // Post-write bookkeeping for an in-place save: suppress the watcher echo and refresh the stored
@@ -364,6 +380,7 @@ export function useDocumentSaver({
       try {
         const payload = await imageSaver.current?.(output);
         if (!payload) return null;
+        await forgetMissingTarget(target);
         await writeImagePayload(target, payload);
         incDiskWrites(1);
         return await finishSaveAsSwap(doc, target, {
@@ -375,7 +392,15 @@ export function useDocumentSaver({
         return null;
       }
     },
-    [clearImageDirty, finishSaveAsSwap, imageSaver, setConflict, setError, writeImagePayload],
+    [
+      clearImageDirty,
+      finishSaveAsSwap,
+      forgetMissingTarget,
+      imageSaver,
+      setConflict,
+      setError,
+      writeImagePayload,
+    ],
   );
 
   const onSaveAsRef = useRef<((doc: LoadedDocument) => Promise<string | null>) | null>(null);
@@ -483,6 +508,7 @@ export function useDocumentSaver({
           logPerf("save:conflict", startedAt);
           return null;
         }
+        if (target !== undefined) await forgetMissingTarget(target);
         const written = await writeDocumentBytes(
           savedPath,
           bytes.slice().buffer,
@@ -504,6 +530,7 @@ export function useDocumentSaver({
       changedOnDisk,
       fingerprints,
       finishSaveAsSwap,
+      forgetMissingTarget,
       markSavedInPlace,
       pdfDirtyRef,
       pdfSaversRef,
@@ -668,6 +695,7 @@ export function useDocumentSaver({
       );
       if (!target) return null;
       try {
+        await forgetMissingTarget(target);
         await writeDocumentBytes(target, ab, fingerprints.current.get(target)?.sourceSha256);
         incDiskWrites(1);
         return await finishSaveAsSwap(doc, target, {
@@ -683,6 +711,7 @@ export function useDocumentSaver({
     [
       fingerprints,
       finishSaveAsSwap,
+      forgetMissingTarget,
       setDocxDirty,
       docxSaver,
       docxSaversRef,

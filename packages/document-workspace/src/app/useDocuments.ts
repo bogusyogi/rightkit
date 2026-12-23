@@ -19,7 +19,6 @@ import { isWebTabKey } from "@rightkit/document-core/documents/web/webUrl";
 import {
   readDocument,
   revokePath,
-  fileFingerprint,
   fileFingerprintWithDigest,
 } from "@rightkit/document-core/state/tauriBridge";
 import type { DocumentTabs } from "./useDocumentTabs.js";
@@ -562,12 +561,10 @@ export function useDocuments(deps: {
         try {
           fingerprints.current.set(path, await fileFingerprintWithDigest(path));
         } catch (error) {
-          // Gone from disk: nothing is left to protect, so the next save writes the file anew.
-          if (await fileFingerprint(path)) {
-            setError(errorMessage(error));
-            return;
-          }
-          fingerprints.current.delete(path);
+          // Deleted or out of reach, which look the same: the question stays open, and Save As
+          // writes a deleted file anew.
+          setError(errorMessage(error));
+          return;
         }
         clearConflict(path);
         return;

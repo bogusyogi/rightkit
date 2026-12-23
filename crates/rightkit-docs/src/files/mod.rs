@@ -13,6 +13,8 @@ const MAX_BINARY_BYTES: u64 = 150 * 1024 * 1024;
 /// image decoder refuses more than 200 million pixels), so a file that passes this size but holds
 /// too many pixels is refused with a plain message at that point.
 const MAX_IMAGE_BYTES: u64 = 200 * 1024 * 1024;
+/// Largest file a checked binary save compares: whatever could be opened can be saved again.
+const MAX_CHECKED_SOURCE_BYTES: u64 = MAX_IMAGE_BYTES;
 const MAX_BINARY_BASE64_CHARS: usize = (MAX_BINARY_BYTES as usize).div_ceil(3) * 4;
 const TEXT_BINARY_SNIFF_BYTES: usize = 64 * 1024;
 
@@ -490,7 +492,12 @@ pub fn write_bytes_checked(
     if bytes.len() as u64 > MAX_BINARY_BYTES {
         return Err("binary document is too large to save through this build".into());
     }
-    write_binary(path, &bytes, expected_source_sha256, MAX_BINARY_BYTES)
+    write_binary(
+        path,
+        &bytes,
+        expected_source_sha256,
+        MAX_CHECKED_SOURCE_BYTES,
+    )
 }
 
 /// Write already-decoded binary bytes back to a path with the same MAX_BINARY_BYTES cap and the
@@ -511,7 +518,12 @@ pub fn write_raw_bytes_checked(
     if bytes.len() as u64 > MAX_BINARY_BYTES {
         return Err("binary document is too large to save through this build".into());
     }
-    write_binary(path, bytes, expected_source_sha256, MAX_BINARY_BYTES)
+    write_binary(
+        path,
+        bytes,
+        expected_source_sha256,
+        MAX_CHECKED_SOURCE_BYTES,
+    )
 }
 
 fn write_binary(
