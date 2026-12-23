@@ -4,8 +4,6 @@
 //! click is the app's; this journey stands in for it by calling `Store::approve` with the bind the
 //! owner would be shown.
 #![cfg(feature = "project-budgets")]
-// The test removes only the temporary folder it made.
-#![allow(clippy::disallowed_methods)]
 
 use rightkit_spend::project_budgets::{approval_bind, ProjectBudgets, Store};
 use serde_json::Value;
@@ -29,12 +27,11 @@ fn number(value: &Value, key: &str) -> f64 {
         .unwrap_or_else(|_| panic!("{key} in {value}"))
 }
 
-/// Takes away the seal key and the folder, also when the journey failed.
-struct CleanUp(std::path::PathBuf);
+/// Takes away the seal key, also when the journey failed.
+struct CleanUp;
 
 impl Drop for CleanUp {
     fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
         let deleted = rightkit_credentials::Namespace::new(CONFIG.seal_service.to_string()).map(
             |namespace| {
                 rightkit_credentials::Store::open(rightkit_credentials::Config::new(namespace))
@@ -51,10 +48,9 @@ impl Drop for CleanUp {
 #[test]
 #[ignore = "issue and approve create the seal key in the OS credential store; there is no disposable backend"]
 fn budget_journey() {
-    let dir = std::env::temp_dir().join(format!("rk-project-budget-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    let _clean_up = CleanUp(dir.clone());
-    let mut store = Store::open_at(&dir.join("budgets.sqlite3"), CONFIG).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let _clean_up = CleanUp;
+    let mut store = Store::open_at(&dir.path().join("budgets.sqlite3"), CONFIG).unwrap();
 
     // A budget starts unapproved with nothing spent; bad amounts never create one.
     let alpha = store.create("alpha", "25", "USD").unwrap();

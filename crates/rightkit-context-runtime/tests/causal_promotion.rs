@@ -17,8 +17,7 @@ fn sha(value: &str) -> String {
 }
 
 #[rustfmt::skip]
-#[allow(clippy::too_many_arguments)]
-fn event(trace_hex: char, cohort: &str, suffix: &str, phase: &str, provider: &str,
+fn event(trace_hex: char, cohort: &str, suffix: &str, (phase, provider): (&str, &str),
     reason: Option<&str>, artifact: Option<&str>, links: Vec<ContextEventLink>) -> ContextEvent {
     let digest = trace_hex.to_string().repeat(32);
     ContextEvent {
@@ -43,19 +42,19 @@ fn lifecycle(trace: char, cohort: &str, artifact: &str, success: bool) -> Vec<Co
     let id = |suffix: &str| format!("event-{digest}-{suffix}");
     let link = |relation: &str, target: String| ContextEventLink { relation: relation.into(), target_event_id: target };
     let mut events = vec![
-        event(trace, cohort, "assigned", "policy.assigned", "policy", None, None, vec![]),
-        event(trace, cohort, "exposed", "policy.exposed", "policy", None, None, vec![]),
+        event(trace, cohort, "assigned", ("policy.assigned", "policy"), None, None, vec![]),
+        event(trace, cohort, "exposed", ("policy.exposed", "policy"), None, None, vec![]),
     ];
     if cohort == "candidate" { events.extend([
-        event(trace, cohort, "retrieved", "candidate.retrieved", "live", None, Some(artifact), vec![]),
-        event(trace, cohort, "admitted", "candidate.admitted", "live", None, Some(artifact), vec![link("candidate_of", id("retrieved"))]),
-        event(trace, cohort, "delivered", "block.delivered", "live", None, Some(artifact), vec![link("delivered_as", id("admitted"))]),
-        event(trace, cohort, "used", "candidate.used", "live", None, Some(artifact), vec![link("observed_use_of", id("delivered"))]),
+        event(trace, cohort, "retrieved", ("candidate.retrieved", "live"), None, Some(artifact), vec![]),
+        event(trace, cohort, "admitted", ("candidate.admitted", "live"), None, Some(artifact), vec![link("candidate_of", id("retrieved"))]),
+        event(trace, cohort, "delivered", ("block.delivered", "live"), None, Some(artifact), vec![link("delivered_as", id("admitted"))]),
+        event(trace, cohort, "used", ("candidate.used", "live"), None, Some(artifact), vec![link("observed_use_of", id("delivered"))]),
     ]); }
     let reason = Some(if success { "task_succeeded" } else { "task_failed" });
     let outcome_links = if cohort == "candidate" { vec![link("outcome_for", id("delivered"))] } else { Vec::new() };
-    events.push(event(trace, cohort, "outcome", "turn.outcome", "live", reason, None, outcome_links));
-    events.push(event(trace, cohort, "verdict", "verdict.recorded", "audit", reason, None, vec![link("verdict_for", id("outcome"))]));
+    events.push(event(trace, cohort, "outcome", ("turn.outcome", "live"), reason, None, outcome_links));
+    events.push(event(trace, cohort, "verdict", ("verdict.recorded", "audit"), reason, None, vec![link("verdict_for", id("outcome"))]));
     events
 }
 
@@ -112,7 +111,7 @@ fn missing_control_or_chain_and_postregistration_never_promote() {
 #[rustfmt::skip]
 fn self_reported_verdict_and_hash_drift_fail_closed() {
     let (store, memory_id, _) = setup("experiment-drift", 1);
-    let mut forged = event('6', "control", "verdict", "verdict.recorded", "cortex", Some("task_succeeded"), None,
+    let mut forged = event('6', "control", "verdict", ("verdict.recorded", "cortex"), Some("task_succeeded"), None,
         vec![ContextEventLink { relation: "verdict_for".into(), target_event_id: format!("event-{}-outcome", "6".repeat(32)) }]);
     forged.producer = "codex".into();
     assert!(append_context_events_on(&store.db().lock_events(), &ContextEventBatch { events: vec![forged] }).is_err());
