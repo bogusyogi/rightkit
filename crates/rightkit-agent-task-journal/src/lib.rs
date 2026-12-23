@@ -5,6 +5,7 @@
 //!
 //! Modules
 //! * `breaker`: the circuit breaker over run starts.
+//! * `work_store`: work links and durable waits in one file.
 //! * `owner_thread`: the owner's thread over the journal database, and the paged task list.
 //! * `routes`: one request over the primary and fallback model routes.
 //! * `claude_cli`: where the Claude Code CLI is, whether a preset still turns tools off, the widened
@@ -20,6 +21,8 @@
 
 pub mod breaker;
 pub mod claude_cli;
+#[cfg(feature = "drive-sync")]
+mod carrier;
 mod host;
 mod journal;
 mod link;
@@ -27,9 +30,13 @@ pub mod owner_thread;
 #[cfg(feature = "mesh-sync")]
 mod record_store;
 mod records;
+mod relay;
 pub mod routes;
 mod schema;
+mod work_store;
 
+#[cfg(feature = "drive-sync")]
+pub use carrier::{Carrier, CarrierReport};
 pub use host::{FinishedTask, JournalHost, KindFacts, Lane, LogLevel, ToolChoice};
 pub use journal::{
     Executor, Journal, JournalService, RunCtl, RunState, TaskError, TaskInput, MAX_ATTEMPTS, TOPICS,
@@ -42,6 +49,8 @@ pub use record_store::{JournalRecordStore, RecordSeal};
 pub use records::{
     ClaimGrant, ClaimRequest, ClaimStanding, EffectBegin, EffectBegun, EffectOutcome, OwnerHandoff,
 };
+pub use work_store::{WaitRecord, WorkJournal, WorkStore};
+pub use relay::run_relay;
 pub use schema::{
     apply_remote, automation_stop, begin_task, changes_since, check_effect_retry, claim_key,
     confirm_claim, effects_for_task, get_claim, get_effect, get_record, get_reservation,
