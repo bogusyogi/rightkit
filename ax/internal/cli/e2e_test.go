@@ -1446,7 +1446,9 @@ func TestOwnershipPacketIsByteIdenticalToTheNodeRun(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := fmt.Sprintf("%x", sha256.Sum256(data)); got != "f1fa9fd6a7cd146883a59e9318529e4aba8d66b0511a721d5c8a6fdd3035a50e" {
+	// The catalog limit has been raised since the Node run; nothing else in the file may differ.
+	nodeRun := strings.Replace(string(data), "491520", "98304", 1)
+	if got := fmt.Sprintf("%x", sha256.Sum256([]byte(nodeRun))); got != "f1fa9fd6a7cd146883a59e9318529e4aba8d66b0511a721d5c8a6fdd3035a50e" {
 		t.Errorf("packet file digest %s", got)
 	}
 	expectAt(t, readJSON(t, path), "69e2b8e63baa36ea198d61e20dbecbcf876cd1690f4a77e91c4060fb2b3db14c", "inputHash")
