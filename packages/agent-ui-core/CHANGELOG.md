@@ -6,6 +6,7 @@
 
 ## 0.1.5
 
+- `@rightkit/agent-ui-core/daemon-contract`: the Node tools that generate the daemon OpenAPI client from `rightkit-agent-server`, scan its served routes and follow a host's daemon client barrels. The host passes its manifest, lockfile and option table paths.
 - `ProtocolEvent` gains `hookError` (`hookEvent`, optional `hook` and `toolCallId`, `error`): a hook failed without blocking and the turn went on. Matches `rightkit-agent-engine-protocol` 0.4.2.
 
 ## 0.1.4
