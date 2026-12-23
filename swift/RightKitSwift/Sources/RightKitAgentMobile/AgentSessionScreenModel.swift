@@ -20,7 +20,7 @@ public final class AgentSessionScreenModel {
     public var homeDraft = ""
     public var homeVisible = true
     public var startError: String?
-    public var permissionMode = "acceptEdits"
+    public var permissionMode = AgentPermissionMode.standard.rawValue
     public var reasoningEffort = "auto"
     public var availableModels: [String] = []
     public var selectedModelId: String?
@@ -63,6 +63,25 @@ extension AgentSessionScreenModel {
     }
 
     public var canSendComposer: Bool { model.canSend(composer) }
+
+    public var canFork: Bool { model.state == .ready }
+
+    /// A chat cannot move to another device in the middle of a turn.
+    public var canMove: Bool { !model.isTurnActive }
+
+    public var canLoadDiffWalkthrough: Bool {
+        activeWorkspace != nil && !isLoadingDiffWalkthrough && !model.isTurnActive
+    }
+
+    public func canRetry(_ message: TranscriptMessage) -> Bool {
+        message.role == .assistant && !model.isTurnActive
+    }
+
+    public func canEdit(_ message: TranscriptMessage) -> Bool {
+        message.role == .user && !model.isTurnActive
+    }
+
+    public func canPin(_ message: TranscriptMessage) -> Bool { message.role == .user }
 
     public var latestCompletedAssistantReply: TranscriptMessage? {
         model.messages.last {
@@ -140,6 +159,22 @@ extension AgentSessionScreenModel {
         }
         homeVisible = true
         Task { await model.checkpointNow() }
+    }
+
+    /// Deletes a chat with its draft, closing it first when it is open, and returns it as last saved so the
+    /// deletion can be undone with `AgentSessionStore.restore`. `returnHome` runs only for the open chat.
+    public func deleteChat(
+        _ record: AgentSessionRecord<TranscriptMessage, UsageState>,
+        host: AgentSessionScreenHost, returnHome: () -> Void
+    ) async -> AgentSessionRecord<TranscriptMessage, UsageState> {
+        if model.currentSessionId == record.id {
+            await model.shutDown()
+            returnHome()
+        }
+        host.drafts.remove(scope: host.draftScope(record.id))
+        let deleted = host.sessions.record(id: record.id) ?? record
+        host.sessions.delete(id: record.id)
+        return deleted
     }
 
     private func materialize(

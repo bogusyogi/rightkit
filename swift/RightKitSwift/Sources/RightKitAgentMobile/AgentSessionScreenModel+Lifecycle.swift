@@ -79,7 +79,7 @@ extension AgentSessionScreenModel {
         selectedAccountId = account.id
         selectedWorkspaceId = workspace.id
         selectedModelId = record.model
-        permissionMode = record.permissionMode ?? "acceptEdits"
+        permissionMode = AgentPermissionMode.stored(record.permissionMode).rawValue
         reasoningEffort = record.reasoningEffort ?? "auto"
         activeWorkspace = workspace
         do {

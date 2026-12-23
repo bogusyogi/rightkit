@@ -42,4 +42,15 @@ final class LocalNotificationsTests: XCTestCase {
         let one = await allowed.added
         XCTAssertEqual(one, ["a"])
     }
+
+    func testARepeatedSessionAlertKeepsItsIdentifier() async {
+        let center = RecordingCenter(status: .authorized)
+        let poster = LocalNotificationPoster(center: center)
+        await poster.post(.needsInput, session: "s", title: "t", body: "b")
+        await poster.post(.needsInput, session: "s", title: "t", body: "c")
+        await poster.post(.turnCompleted, session: "s", title: "t", body: "b")
+        let added = await center.added
+        XCTAssertEqual(
+            added, ["local-session-s-needs-input", "local-session-s-needs-input", "local-session-s-completed"])
+    }
 }

@@ -19,6 +19,11 @@ public final class LocalGitBranchModel {
         self.git = git
     }
 
+    public func canSwitch(to branch: String) -> Bool { !isBusy && branch != status?.branch }
+
+    /// The checked-out branch cannot be deleted.
+    public func canDelete(_ branch: String) -> Bool { branch != status?.branch }
+
     public func refresh() async {
         isBusy = true
         defer { isBusy = false }

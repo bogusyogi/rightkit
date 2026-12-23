@@ -18,6 +18,9 @@ public enum ProviderModelList {
         return listed.filter { $0.localizedCaseInsensitiveContains(needle) }
     }
 
+    /// Providers mark a model they do not charge for in its id.
+    public static func isFree(_ modelID: String) -> Bool { modelID.localizedCaseInsensitiveContains("free") }
+
     public static func fetch(
         wireProtocol: ProviderAccount.WireProtocol,
         baseURL: String,

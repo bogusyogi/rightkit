@@ -52,4 +52,21 @@ final class LocalFilePreviewFileSystemTests: XCTestCase {
         let observed = await SaveRevisionCache(storageURL: storage).observedRevision(path: "a")
         XCTAssertEqual(observed, ObservedFileRevision(path: "a", etag: "e", observedAtMs: 7))
     }
+
+    func testCacheFileStaysUnderTheAppFolder() {
+        let url = LocalFilePreviewFileSystem.cacheURL(appFolder: "Host", file: "cache.json")
+        XCTAssertTrue(url.path.hasSuffix("/Host/FilePreview/cache.json"))
+    }
+
+    func testAFileOverTheLimitIsNotWritten() async throws {
+        try Data("one".utf8).write(to: scratch.appendingPathComponent("root/a.txt"))
+        let content = String(repeating: "a", count: FilePreviewLimits.fileBytes + 1)
+        do {
+            _ = try await fileSystem().writeFile(
+                rootPath: root, request: FileWriteRequest(path: "a.txt", content: content, expectedEtag: nil))
+            XCTFail("a file over the limit must be refused")
+        } catch let error as FilePreviewError {
+            XCTAssertEqual(error, .fileTooLarge(limit: FilePreviewLimits.fileBytes))
+        }
+    }
 }

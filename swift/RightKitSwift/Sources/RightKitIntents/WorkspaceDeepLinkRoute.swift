@@ -1,4 +1,5 @@
 import Foundation
+import RightKitStore
 
 public enum WorkspaceDeepLinkRoute: Equatable, Sendable {
     case pairing
@@ -8,6 +9,12 @@ public enum WorkspaceDeepLinkRoute: Equatable, Sendable {
     case localProject(ref: String)
     case localGit(ref: String)
     case localPullRequests(ref: String)
+
+    /// The session this route opens, if it opens one.
+    public var sessionID: String? {
+        guard case .session(let id) = self else { return nil }
+        return id
+    }
 }
 
 public struct WorkspaceDeepLinkRouteParser: Sendable {
@@ -28,6 +35,22 @@ public struct WorkspaceDeepLinkRouteParser: Sendable {
 
         guard let route = Self.route(from: components) else { return nil }
         return route
+    }
+
+    /// The link `parse` reads back as `route`, or the session list's link when the route's id cannot be put in one.
+    public func url(for route: WorkspaceDeepLinkRoute) -> URL {
+        let path: String
+        switch route {
+        case .pairing: path = "pair"
+        case .sessions: path = "sessions"
+        case .newSession: path = "new-session"
+        case .session(let id): path = "session/" + (DeepLinkComponent.encoded(id) ?? id)
+        case .localProject(let ref): path = "project/" + (DeepLinkComponent.encoded(ref) ?? ref)
+        case .localGit(let ref): path = "git/" + (DeepLinkComponent.encoded(ref) ?? ref)
+        case .localPullRequests(let ref): path = "pulls/" + (DeepLinkComponent.encoded(ref) ?? ref)
+        }
+        if let url = URL(string: "\(scheme)://\(path)"), parse(url) == route { return url }
+        return URL(string: "\(scheme)://sessions")!
     }
 
     public static func validatedID(_ raw: String?) -> String? {

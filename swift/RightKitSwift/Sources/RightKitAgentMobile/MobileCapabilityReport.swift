@@ -16,6 +16,20 @@ public struct MobileCapabilityStatus: Codable, Identifiable, Sendable {
     }
 
     public static let wasmComputeID = "wasmCompute"
+    public static let codeEditorID = "codeEditor"
+
+    public enum Check: Equatable, Sendable {
+        case selfTest, probe
+    }
+
+    /// How the capability is checked; nil for the editor, which has nothing to run.
+    public var check: Check? {
+        switch id {
+        case Self.codeEditorID: nil
+        case Self.wasmComputeID: .selfTest
+        default: .probe
+        }
+    }
 }
 
 public struct MobileCapabilityReport: Codable, Sendable {

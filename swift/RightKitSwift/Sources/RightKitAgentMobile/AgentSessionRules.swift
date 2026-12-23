@@ -83,9 +83,14 @@ public enum AgentAttachmentImport {
 }
 
 extension LocalWorkspaceStore {
+    /// Every workspace except the one holding general chats.
+    public func projects(excludingSource source: String) -> [LocalWorkspace] {
+        workspaces.filter { $0.source != source }
+    }
+
     /// The workspace a link names, by id or else by name; the general chat one is never a link target.
     public func workspace(linkedAs ref: String, excludingSource source: String) -> LocalWorkspace? {
-        let candidates = workspaces.filter { $0.source != source }
+        let candidates = projects(excludingSource: source)
         return candidates.first { $0.id == ref }
             ?? candidates.first { $0.name.caseInsensitiveCompare(ref) == .orderedSame }
     }
@@ -101,9 +106,14 @@ extension LocalWorkspaceStore {
 
 /// The per-turn spend ceiling the person types, kept in user defaults; zero means none.
 public enum AgentRunBudget {
-    public static func ceilingText(forKey key: String, defaults: UserDefaults = .standard) -> String {
+    /// The ceiling in dollars, or nil when none is set.
+    public static func ceiling(forKey key: String, defaults: UserDefaults = .standard) -> Double? {
         let stored = defaults.double(forKey: key)
-        return stored > 0 ? String(stored) : ""
+        return stored > 0 ? stored : nil
+    }
+
+    public static func ceilingText(forKey key: String, defaults: UserDefaults = .standard) -> String {
+        ceiling(forKey: key, defaults: defaults).map { String($0) } ?? ""
     }
 
     public static func setCeiling(_ text: String, forKey key: String, defaults: UserDefaults = .standard) {

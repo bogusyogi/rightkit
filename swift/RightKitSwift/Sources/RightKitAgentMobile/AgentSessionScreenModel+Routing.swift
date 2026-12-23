@@ -240,6 +240,16 @@ extension AgentSessionScreenModel {
         }
     }
 
+    /// Whether there is a model to choose from, loading the list first. An open chat always loads, as the
+    /// list may be another account's, and reports a failure; the launcher shows `modelFetchError` itself.
+    public func prepareModelChoice(noModels: String, host: AgentSessionScreenHost) async -> Bool {
+        let inChat = !isLauncherState
+        if inChat || availableModels.isEmpty { await loadModels(host: host) }
+        guard availableModels.isEmpty else { return true }
+        if inChat { startError = modelFetchError ?? noModels }
+        return false
+    }
+
     public func loadModels(host: AgentSessionScreenHost) async {
         let requestID = UUID()
         modelCatalogRequestID = requestID

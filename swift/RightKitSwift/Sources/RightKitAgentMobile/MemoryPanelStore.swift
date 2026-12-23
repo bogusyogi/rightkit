@@ -9,6 +9,9 @@ public struct MemoryItem: Identifiable, Equatable {
     public var accessCount: Int
     public var pinned: Bool
 
+    /// `createdAt` as a date; nil when it is not the ISO 8601 text this store writes.
+    public var createdDate: Date? { ISO8601DateFormatter().date(from: createdAt) }
+
     public init(id: String, scope: String, content: String, createdAt: String, accessCount: Int, pinned: Bool) {
         self.id = id
         self.scope = scope

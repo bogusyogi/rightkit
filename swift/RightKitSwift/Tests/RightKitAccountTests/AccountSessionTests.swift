@@ -112,6 +112,11 @@ private let linkJSON = """
     await #expect(throws: AccountSessionError.network("URLError -1009")) { _ = try await down.renewSession(token: "t") }
 }
 
+@Test func timeoutAndCancellationAreTheirOwnErrors() {
+    #expect(AccountSessionClient.map(.timeout, bearer: false) == .timeout)
+    #expect(AccountSessionClient.map(.cancelled, bearer: false) == .cancelled)
+}
+
 // MARK: Store
 
 @Test func storeSignInPersistsAndReportsStatus() async throws {

@@ -73,7 +73,7 @@ public actor LocalRuntime {
             githubToken: String? = nil,
             cloudflare: LocalRuntimeCloudflareConfiguration? = nil,
             maxIterations: Int? = nil,
-            permissionMode: String = "acceptEdits",
+            permissionMode: String = AgentPermissionMode.standard.rawValue,
             checkpointJson: String? = nil,
             bundledSkillsDir: String? = nil,
             budgetCeilingUsd: Double? = nil,
@@ -420,13 +420,16 @@ public struct LocalDiffWalkthroughHunk: Identifiable, Equatable, Sendable {
     public let id: String
     public let header: String
     public let diff: String
+    /// Nil when the reply left this hunk without text.
     public let narration: String?
 
     public init(id: String, header: String, diff: String, narration: String?) {
         self.id = id
         self.header = header
         self.diff = diff
-        self.narration = narration
+        self.narration = narration.flatMap {
+            $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0
+        }
     }
 }
 

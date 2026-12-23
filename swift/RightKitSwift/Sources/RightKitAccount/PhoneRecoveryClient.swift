@@ -21,6 +21,12 @@ public struct PhoneRecoveryClient: Sendable {
         case rateLimited(retryAfterSeconds: Int?)
         case unavailable
         case server(String)
+
+        /// Whole minutes to wait after a rate limit, rounded up and at least one; nil when the server named no time.
+        public var retryAfterMinutes: Int? {
+            guard case .rateLimited(let seconds?) = self else { return nil }
+            return max(1, seconds / 60 + (seconds % 60 > 0 ? 1 : 0))
+        }
     }
 
     private let requestURL: URL
@@ -38,6 +44,21 @@ public struct PhoneRecoveryClient: Sendable {
         self.confirmURL = confirmURL
         self.transport = transport
         self.sessionToken = sessionToken
+    }
+
+    /// The account server's own endpoints under `baseURL`.
+    public init(
+        baseURL: URL,
+        transport: any ContinuityBridgeTransport = URLSession.shared,
+        sessionToken: @escaping @Sendable () -> String?
+    ) {
+        let phone = baseURL.appendingPathComponent("v1/shop/account/recovery/phone")
+        self.init(
+            requestURL: phone.appendingPathComponent("request"),
+            confirmURL: phone.appendingPathComponent("confirm"),
+            transport: transport,
+            sessionToken: sessionToken
+        )
     }
 
     public func requestVerificationCode(for phoneNumber: String) async throws -> State {

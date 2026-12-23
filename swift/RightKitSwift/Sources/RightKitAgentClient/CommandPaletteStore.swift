@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import RightKitCloudSync
 
 public enum CommandPaletteResultKind: Sendable {
     case insertPrompt(body: String)
@@ -52,6 +53,30 @@ public final class CommandPaletteStore {
     public var results: [CommandPaletteResult] {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         return providers.flatMap { $0.results(for: trimmed) }
+    }
+}
+
+/// Prompt templates that match the query, each inserting its body.
+public struct PromptTemplatePaletteProvider: CommandPaletteProvider {
+    public let id: String
+    private let store: PromptTemplateStore
+
+    public init(id: String = "prompt-templates", store: PromptTemplateStore) {
+        self.id = id
+        self.store = store
+    }
+
+    @MainActor
+    public func results(for query: String) -> [CommandPaletteResult] {
+        store.matching(query).map { template in
+            CommandPaletteResult(
+                id: "prompt-\(template.id.uuidString)",
+                title: "/\(template.command) — \(template.title)",
+                subtitle: template.body,
+                providerID: id,
+                kind: .insertPrompt(body: template.body)
+            )
+        }
     }
 }
 

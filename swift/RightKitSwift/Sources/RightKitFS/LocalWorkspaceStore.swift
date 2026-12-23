@@ -106,8 +106,11 @@ public final class LocalWorkspaceStore {
         return workspace
     }
 
+    /// Copies a folder in as a new workspace, holding the access a file picker granted to it while it copies.
     @discardableResult
     public func importFolder(_ sourceURL: URL) -> LocalWorkspace? {
+        let scoped = sourceURL.startAccessingSecurityScopedResource()
+        defer { if scoped { sourceURL.stopAccessingSecurityScopedResource() } }
         let name = sourceURL.lastPathComponent.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty else {
             lastError = "Selected folder has no usable name."

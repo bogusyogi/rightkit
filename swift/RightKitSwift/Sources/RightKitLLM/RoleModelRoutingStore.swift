@@ -124,10 +124,22 @@ public final class RoleModelRoutingStore<Role: Hashable & Codable & Sendable> {
 
     /// Removes the accounts at `offsets` from both routing and the account store.
     public func removeAccounts(at offsets: IndexSet, from providers: ProviderAccountStore) {
-        offsets.map { providers.accounts[$0] }.forEach { account in
-            removeAccount(account.id)
-            providers.remove(account)
-        }
+        offsets.map { providers.accounts[$0] }.forEach { remove($0, from: providers) }
+    }
+
+    /// Removes one account from both routing and the account store.
+    public func remove(_ account: ProviderAccount, from providers: ProviderAccountStore) {
+        removeAccount(account.id)
+        providers.remove(account)
+    }
+
+    /// Moves an account to another billing route and forgets the models of the route it had.
+    public func setOpenCodeService(
+        _ service: OpenCodeService, for account: ProviderAccount, in providers: ProviderAccountStore
+    ) {
+        guard let current = account.openCodeService, current != service else { return }
+        removeAccount(account.id)
+        providers.setOpenCodeService(service, for: account)
     }
 
     private func validated(_ reference: ModelReference?) -> ModelReference? {

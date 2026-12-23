@@ -44,6 +44,13 @@ public struct MCPConnectorFailure: LocalizedError {
     public var errorDescription: String? { message }
 }
 
+public enum MCPCredentialStatus: Equatable, Sendable {
+    /// The connector refers to a session secret by name.
+    case sessionSecret(name: String, isSaved: Bool)
+    case saved(MCPSecretStore.CredentialKind?)
+    case missing
+}
+
 @MainActor
 @Observable
 public final class LocalMCPConnectorStore {
@@ -95,6 +102,14 @@ public final class LocalMCPConnectorStore {
 
     public func hasSessionSecret(_ name: String) -> Bool {
         sessionSecrets.hasValue(forKey: name)
+    }
+
+    /// A session secret the connector refers to decides its status before a credential of its own.
+    public func credentialStatus(serverId: String) -> MCPCredentialStatus {
+        if let name = requiredSecretName(serverId: serverId) {
+            return .sessionSecret(name: name, isSaved: hasSessionSecret(name))
+        }
+        return hasCredential(serverId: serverId) ? .saved(credentialKind(serverId: serverId)) : .missing
     }
 
     public func addServer(

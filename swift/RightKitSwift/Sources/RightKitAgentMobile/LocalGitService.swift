@@ -1,5 +1,10 @@
 import Foundation
 
+/// A merge or rebase stopped part way, by the engine's name for it.
+public enum LocalGitOperation: String, Sendable {
+    case merge, rebase
+}
+
 public struct LocalGitStatus: Codable, Equatable, Sendable {
     public struct Entry: Codable, Equatable, Identifiable, Sendable {
         public let path: String
@@ -14,6 +19,8 @@ public struct LocalGitStatus: Codable, Equatable, Sendable {
     public let entries: [Entry]
     public let branches: [String]
     public let repoState: String?
+
+    public var operationInProgress: LocalGitOperation? { repoState.flatMap(LocalGitOperation.init(rawValue:)) }
 
     /// Every branch except the checked-out one.
     public var otherBranches: [String] { branches.filter { $0 != branch } }
