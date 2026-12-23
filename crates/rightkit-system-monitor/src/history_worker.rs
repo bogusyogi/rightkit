@@ -98,10 +98,10 @@ impl HistoryWorker {
                 }
             }
         }
-        if self.done.swap(false, Ordering::AcqRel) {
-            if let Some(handle) = worker.handle.take() {
-                self.host.joined("setting", handle.join().is_err());
-            }
+        if self.done.swap(false, Ordering::AcqRel)
+            && let Some(handle) = worker.handle.take()
+        {
+            self.host.joined("setting", handle.join().is_err());
         }
         if worker.pending && worker.handle.is_none() && self.history().resume() {
             worker.pending = false;

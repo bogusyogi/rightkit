@@ -362,10 +362,11 @@ pub fn admit_entries(
                 Some(pairing.bootstrap_until_ms),
             ));
         }
-        if let Some(guest) = &pairing.guest_key {
-            if now < pairing.guest_until_ms && !revoked(guest) {
-                entries.push((guest.clone(), Some(pairing.guest_until_ms)));
-            }
+        if let Some(guest) = &pairing.guest_key
+            && now < pairing.guest_until_ms
+            && !revoked(guest)
+        {
+            entries.push((guest.clone(), Some(pairing.guest_until_ms)));
         }
     }
     entries

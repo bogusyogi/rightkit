@@ -670,13 +670,13 @@ impl<H: WheelHost> Wheel<H> {
         if !self.escape_held {
             return;
         }
-        if let (Some(keys), Ok(escape)) = (&self.escape, rightkit_hotkeys::parse_chord("Escape")) {
-            if let Err(error) = keys.unregister(&escape) {
-                self.host.log(
-                    "wheel_escape_release_failed",
-                    &[("reason", error.to_string().as_str())],
-                );
-            }
+        if let (Some(keys), Ok(escape)) = (&self.escape, rightkit_hotkeys::parse_chord("Escape"))
+            && let Err(error) = keys.unregister(&escape)
+        {
+            self.host.log(
+                "wheel_escape_release_failed",
+                &[("reason", error.to_string().as_str())],
+            );
         }
         self.escape_held = false;
     }
@@ -905,20 +905,20 @@ impl<H: WheelHost> Wheel<H> {
 
     fn draw(&mut self) {
         let lit = self.hovered.filter(|_| self.closing.is_none());
-        if let Some(index) = lit {
-            if self.words.as_ref().is_none_or(|(of, _)| *of != index) {
-                let tool = &self.tools[index];
-                let title = self.host.title(tool.title);
-                let hint = self.host.hint(tool.id);
-                self.words = centre_masks(
-                    &mut self.painter,
-                    self.spec.lettering,
-                    &title,
-                    &hint,
-                    self.scale,
-                )
-                .map(|words| (index, words));
-            }
+        if let Some(index) = lit
+            && self.words.as_ref().is_none_or(|(of, _)| *of != index)
+        {
+            let tool = &self.tools[index];
+            let title = self.host.title(tool.title);
+            let hint = self.host.hint(tool.id);
+            self.words = centre_masks(
+                &mut self.painter,
+                self.spec.lettering,
+                &title,
+                &hint,
+                self.scale,
+            )
+            .map(|words| (index, words));
         }
         let tools: Vec<FaceTool> = self
             .tools
@@ -941,18 +941,18 @@ impl<H: WheelHost> Wheel<H> {
         let slot = self
             .slot_hovered
             .filter(|_| self.closing.is_none() && self.ring_open);
-        if let Some(index) = slot {
-            if self.ring_words.as_ref().is_none_or(|(of, _)| *of != index) {
-                let title = self.host.ring_title();
-                self.ring_words = centre_masks(
-                    &mut self.painter,
-                    self.spec.lettering,
-                    &title,
-                    &self.ring[index].hint,
-                    self.scale,
-                )
-                .map(|words| (index, words));
-            }
+        if let Some(index) = slot
+            && self.ring_words.as_ref().is_none_or(|(of, _)| *of != index)
+        {
+            let title = self.host.ring_title();
+            self.ring_words = centre_masks(
+                &mut self.painter,
+                self.spec.lettering,
+                &title,
+                &self.ring[index].hint,
+                self.scale,
+            )
+            .map(|words| (index, words));
         }
         let ring_centre = slot.and_then(|index| {
             self.ring_words
