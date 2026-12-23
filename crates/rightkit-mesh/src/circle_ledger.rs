@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::circle::{
     MembershipRevision, RevokeRecord, RevokeRecordOutcome, WIPE_TARGETS, WipeAck, WipeLedgerEntry,
-    WipeNotice, WipeOrder, WipeStatus, apply_revoke_record, plan_revoke,
+    WipeNotice, WipeOrder, WipeStatus, WipeTarget, apply_revoke_record, plan_revoke,
 };
 use crate::sync::{collections, supersedes};
 use crate::{Change, MeshError, PeerInfo, PeerTrust, RecordStore, Stamp};
