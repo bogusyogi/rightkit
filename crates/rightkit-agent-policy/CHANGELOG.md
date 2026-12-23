@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.2.6
+- AutoSafe now asks before a shell command that names a credential or key path (`.env`, `.ssh`, `.aws`, `.npmrc`, `.netrc`, `*.pem`, `*.key` and the rest of the read-deny list, less `*secret*` and `*credential*`), including `cat`, `grep`, `ls` and input redirects, sandboxed or not; before, `cat ~/.aws/credentials` ran unasked (bogusyogi/coderight#557, POL-03). Wildcard and recursive reads that never spell the name are not seen.
 
 - Requires `rightkit-agent-engine-protocol` >=0.4.0, <0.6.0.
 
