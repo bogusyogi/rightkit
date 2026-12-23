@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Add `clipboard` (macOS; BLOCKED elsewhere): `Read`, `Write`, `RoundTrip` and `Preserving`, which puts the earlier text back even when the journey panics or fails at once.
+- Add `clipboard` (macOS and Windows; BLOCKED elsewhere): `Read`, `Write`, `RoundTrip`, `Save`, which refuses a clipboard that holds a picture, a file or anything else that is not text, and `Preserving`, which puts the earlier text back even when the journey panics or fails at once.
 - Add `rightctl`: a tester's session on an app through `right-ctl qa` (open, wait, click, type, texts, screenshot, any other order, restart, product commands, close), the Go form of `rightkit-qa`'s `right_ctl_session`. It never closes a session that someone else has open.
 - Add to `e2e`: Rust `{:?}` renderings of JSON values, options, sets and maps (`RustValueDebug`, `RustOptDebug`, `RustSetDebug`, `RustMapDebug`), `JSONEqual`, `FirstJSONLine`, `CollectJSONFields`, `SHA256Hex`, `FileDigests`, `FilesHolding`, `BufferedOutput`, `JoinPathList`, `TailRunes`, `AssertJSONStr` and `CountO200k` (the caller names the tiktoken-rs version that ships the vocabulary).
 - Add `proc`: child processes for journeys (plain and contained commands, process-tree kill, kill on parent exit, capped output capture, bounded `Run`, process table and memory use) on Linux, macOS and Windows. A test binary that imports it serves the macOS process-group guard from its own executable.
