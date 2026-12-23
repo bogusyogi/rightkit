@@ -194,6 +194,7 @@ export function createFields(set: StoreSet): Omit<AppState, StoreActionKey> {
     listMgrOpen: false,
     recipientSug: null,
     contactGroups: [],
+    composeGroups: [],
     contactsQuery: "",
     contactsBusy: false,
     contactDupes: null,

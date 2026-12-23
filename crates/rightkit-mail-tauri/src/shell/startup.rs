@@ -3,7 +3,7 @@
 //!
 //! The data questions read the mail host, so `host::install` comes first.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 
 use rightkit_tauri_shell::instance::{arbitrate, Arbitration};
@@ -151,6 +151,17 @@ pub fn data_key() -> Result<String, String> {
 /// The database's file name inside the data folder.
 pub fn database_file() -> &'static str {
     host().files.database
+}
+
+/// The time of the newest queued message, label change or local draft change in `root`, a copy of a data folder, or
+/// 0 when it holds none; `None` when it cannot be read. Read without the core, so nothing in the copy is sent or synced.
+pub fn newest_work(root: &Path) -> Option<i64> {
+    let database = root.join(database_file());
+    if !database.is_file() {
+        return None;
+    }
+    let conn = rightkit_mail_store::db::open_keyed(&database, &data_key().ok()?).ok()?;
+    rightkit_mail_store::db::newest_user_work_ms(&conn).ok()
 }
 
 /// The folder that holds the database.

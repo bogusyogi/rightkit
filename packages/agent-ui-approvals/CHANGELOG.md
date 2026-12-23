@@ -2,6 +2,8 @@
 
 ## 0.3.1
 
+- Fix: a second click on "Load more" in the agents audit no longer adds the same page twice. (bogusyogi/mailright#81)
+
 - Add `describeApprovalRequest` to `approvals/lib/toolApproval`.
 
 - Add `approvals/lib/toolApproval`: classify a coding tool's approval request (`approvalKind`), pick the text to show (`approvalDisplayDetail`) and list the paths it names (`approvalRequestPaths`).
