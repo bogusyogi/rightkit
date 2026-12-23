@@ -2530,12 +2530,13 @@ fn search(
             ("omissions".into(), json!(omissions)),
         ]),
     );
+    let ceiling = limits.bytes.saturating_sub(envelope_wrapper_bytes(request));
     if let Some(pattern) = request
         .input
         .get("astPattern")
         .filter(|pattern| pattern.is_object())
     {
-        let structural = crate::ast_structural_search::search_ast_structure(
+        let mut structural = crate::ast_structural_search::search_ast_structure(
             generation,
             pattern,
             request
@@ -2544,6 +2545,12 @@ fn search(
                 .or_else(|| request.input.get("maxCandidates"))
                 .and_then(Value::as_u64),
         );
+        // The structural answer is not paged: it is cut to half the bound first, so it can never
+        // leave no room for the matches the cursor pages through.
+        let share = ceiling / 2;
+        if serde_json::to_vec(&structural).map_or(true, |bytes| bytes.len() > share) {
+            fit_to_byte_ceiling(&mut structural, share, request);
+        }
         if let Some(object) = result.as_object_mut() {
             let extra = structural
                 .get("omissions")
@@ -2561,7 +2568,6 @@ fn search(
             object.insert("structural".into(), structural);
         }
     }
-    let ceiling = limits.bytes.saturating_sub(envelope_wrapper_bytes(request));
     loop {
         let size = serde_json::to_vec(&result).map_or(0, |bytes| bytes.len());
         let Some(excess) = size.checked_sub(ceiling).filter(|excess| *excess > 0) else {

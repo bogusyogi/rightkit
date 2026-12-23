@@ -239,6 +239,7 @@ fn stale_overlay_pages_lose_and_repeat_nothing(root: &Path, whole: &[Value]) {
         "the stale pages carry every match once, in ranked order"
     );
 
+    let mut unfit = 0;
     // A bound no candidate fits still ends: each page passes a candidate, or there is no cursor.
     for bound in [
         envelope / 2,
@@ -259,6 +260,15 @@ fn stale_overlay_pages_lose_and_repeat_nothing(root: &Path, whole: &[Value]) {
             }
             let result = response.result.expect("tiny page result");
             pages += 1;
+            unfit += result["omissions"]
+                .as_array()
+                .expect("omissions")
+                .iter()
+                .filter(|omission| {
+                    omission["reason"] == json!("candidate_byte_ceiling")
+                        || omission["reason"] == json!("byte_bound_too_small")
+                })
+                .count();
             let next = result["nextCursor"].as_str().map(str::to_owned);
             assert!(
                 next.is_none() || next != cursor,
@@ -272,4 +282,5 @@ fn stale_overlay_pages_lose_and_repeat_nothing(root: &Path, whole: &[Value]) {
             cursor = Some(next);
         }
     }
+    assert!(unfit > 0, "no bound was too small for a match");
 }
