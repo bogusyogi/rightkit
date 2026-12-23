@@ -10,6 +10,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { FILES_ROWS } from "./admission-files.mjs";
 import { HOST_ROWS } from "./admission-host.mjs";
 import { describeRegistryError } from "./admission.mjs";
+import { COMPILE_TIER_IDS, guardCommand } from "./app-check.mjs";
 import { beforeCompile } from "./before-compile.mjs";
 import { assertCommittedCheckoutClean } from "./committed-source.mjs";
 import { completeProductionGroups, productionClosure } from "./npm-license-notices.mjs";
@@ -389,6 +390,16 @@ test("L309: the check before a compile runs in any checkout, at any commit; the 
   assert.doesNotMatch(before, /primary Git/, before);
   assert.match(before, /preflight found/, "the checks themselves were asked");
   assert.match(ask("--doctor"), /detached HEAD is forbidden/);
+});
+
+test("L311: preflight names whatever `package` refuses in a commit, so nothing is refused after the build", async () => {
+  const root = checkout({ "package.json": "{\"name\":\"demo\",\"version\":\"1.0.0\"}",
+    "right-release.config.json": JSON.stringify({ schema: 1, app: "demo", version: "1.0.0", targets: { mac: {} } }) });
+  const packaged = guardCommand({ args: ["package", "--platform", "mac"], cwd: root, env: {} });
+  const rules = [...new Set(packaged.lines.join("\n").match(new RegExp(`(?<![\\w-])(${[...COMPILE_TIER_IDS].join("|")})(?![\\w-])`, "g")))];
+  assert.ok(rules.includes("lint-waiver-added"), packaged.lines.join("\n"));
+  const { problems } = await beforeCompile({ cwd: root, configName: "right-release.config.json", platform: "mac", worker: () => ({ status: 0, output: "" }) });
+  for (const rule of rules) assert.ok(problems.some((problem) => problem.startsWith(`${rule}: `)), `${rule} is refused by package and not named before it: ${problems.join("\n")}`);
 });
 
 test("L310: the installer of the one app that may inspect its content is built; no other app gets that, nor that app without its marker", { skip: process.platform !== "darwin" }, async () => {
