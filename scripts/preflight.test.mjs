@@ -62,6 +62,33 @@ test("consumer-locks: a sibling version bump that leaves a dependent crate's own
   assert.deepEqual(run("consumer-locks", t, { ...files, "Cargo.lock": lock(["rightkit-a", "0.1.0"]) }).map((f) => f.problem.split(" lists ")[0]).filter((p) => p === "Cargo.lock"), ["Cargo.lock"], "the root lock is checked too");
 });
 
+test("consumer-locks refuses a lock whose path crate lacks a dependency the crate always needs", (t) => {
+  const manifest = `[package]
+name = "rightkit-a"
+version = "0.6.1"
+
+[dependencies]
+serde = "1"
+renamed = { package = "real-name", version = "1" }
+extra = { version = "1", optional = true }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = "0.61"
+
+[target.'cfg(unix)'.build-dependencies]
+cc = "1"
+
+[dev-dependencies]
+tempfile = "3"
+`;
+  const lock = (...deps) => `version = 4\n\n[[package]]\nname = "rightkit-a"\nversion = "0.6.1"\ndependencies = [\n${deps.map((dep) => ` "${dep}",\n`).join("")}]\n`;
+  const check = (...deps) => run("consumer-locks", t, { "crates/rightkit-a/Cargo.toml": manifest, "ci/consumers/wv2/Cargo.lock": lock(...deps) }).map((f) => f.problem);
+  assert.deepEqual(check("cc", "real-name", "serde", "windows-sys 0.61.2"), []);
+  const [problem, ...others] = check("serde");
+  assert.deepEqual(others, []);
+  assert.match(problem, /^ci\/consumers\/wv2\/Cargo\.lock lists rightkit-a without cc, real-name, windows-sys, which crates\/rightkit-a\/Cargo\.toml requires/);
+});
+
 test("version-pins refuses a crate's dispatch exception left at the old version", (t) => {
   const failures = run("version-pins", t, {
     "crates/rightkit-a/Cargo.toml": '[package]\nname = "rightkit-a"\nversion = "0.6.1"\n',

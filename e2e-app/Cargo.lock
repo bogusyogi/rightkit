@@ -6476,10 +6476,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "rightkit-env"
-version = "0.1.0"
-
-[[package]]
 name = "rightkit-ffmpeg"
 version = "0.3.6"
 dependencies = [
@@ -6828,7 +6824,6 @@ dependencies = [
  "rightkit-control",
  "rightkit-credentials",
  "rightkit-daemon",
- "rightkit-env",
  "rightkit-ffmpeg",
  "rightkit-fs",
  "rightkit-roots",
