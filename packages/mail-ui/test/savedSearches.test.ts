@@ -67,3 +67,21 @@ test("toggleSavedSearch no-ops on a blank/whitespace-only query", () => {
   assert.deepEqual(toggleSavedSearch(list, ""), list);
   assert.deepEqual(toggleSavedSearch(list, "   "), list);
 });
+
+test("multiple saved searches persist and remove independently", async () => {
+  await bootPrefs();
+  let list: SavedSearch[] = [];
+  list = toggleSavedSearch(list, "is:starred");
+  list = toggleSavedSearch(list, "has:attachment after:2026/01/01");
+  setPref(SAVED_SEARCHES_KEY, list);
+
+  const reloaded = getPref(SAVED_SEARCHES_KEY);
+  assert.equal(reloaded.length, 2);
+
+  const afterRemoveOne = removeSavedSearch(reloaded, "is:starred");
+  setPref(SAVED_SEARCHES_KEY, afterRemoveOne);
+  const finalList = getPref(SAVED_SEARCHES_KEY);
+  assert.deepEqual(finalList, [
+    { name: "has:attachment after:2026/01/01", query: "has:attachment after:2026/01/01" },
+  ]);
+});

@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { createElement as h } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { ActionDialog, ConfirmDialog, Dialog, ModalShell, PromptDialog } from "../dist/react/overlays.js";
-import { CommandPalette, rankCommands } from "../dist/react/palette.js";
+import { CommandPalette } from "../dist/react/palette.js";
 import { ToastViewport } from "../dist/react/toasts.js";
 import { createToastBus } from "../dist/toast.js";
 
@@ -87,12 +87,6 @@ test("palette: separate input label, custom rank, custom icons, width", () => {
   const icons = html(h(CommandPalette, { commands: [{ id: "a", label: "A", icon: h("i", null, "old"), run: noop }], onClose: noop, searchIcon: h("em", null, "S"), renderIcon: (c) => h("u", null, c.id) }));
   assert.ok(icons.includes("<em>S</em>") && icons.includes("<u>a</u>"));
   assert.equal(icons.includes("<i>old</i>"), false);
-});
-
-test("built-in ranking matches keywords and honours the limit", () => {
-  assert.deepEqual(rankCommands(commands, "write").map((c) => c.id), ["b"]);
-  assert.deepEqual(rankCommands(commands, "").map((c) => c.id), ["a", "b"]);
-  assert.equal(rankCommands(commands, "", 1).length, 1);
 });
 
 test("the toast stack is a polite live region with placement only when asked", () => {

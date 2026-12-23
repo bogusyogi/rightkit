@@ -583,7 +583,7 @@ package = [
 [workspace.platform-ui]
 dir = "packages/platform-ui"
 kind = "node"
-extra_reads = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"]
+extra_reads = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", "packages/release/qa-control-scan.mjs", "packages/release/background-process.mjs", "packages/release/release-switch-registry.json"]
 setup = [{ cmd = "pnpm install --frozen-lockfile --ignore-scripts --offline", reads = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"] }]
 build = ["pnpm run build"]
 tests = ["pnpm run typecheck", "pnpm run test"]
