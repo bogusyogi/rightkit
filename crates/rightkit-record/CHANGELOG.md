@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.2
+
+Additive.
+
+- Added `region`: `RectI` (screen region arithmetic) and `scale_into` (box-sampled downscale of a still), for a capture picker and its thumbnail.
+
 ## 0.4.1
 
 - Logic moved from Pulse into this crate (bogusyogi/pulse#643): see the module docs for what each new module holds.

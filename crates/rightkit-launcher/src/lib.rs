@@ -12,5 +12,6 @@ pub mod files;
 pub mod host;
 pub mod json;
 pub mod notes;
+pub mod rank;
 pub mod rates;
 pub mod usage;

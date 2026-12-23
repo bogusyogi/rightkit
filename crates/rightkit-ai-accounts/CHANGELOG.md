@@ -3,6 +3,7 @@
 ## 0.1.7
 
 - Added: `published_usage`, the projection of a published usage snapshot into one record per provider and account. The host passes the file name, the publisher's name and whether it is running. Not compiled here.
+- Added: `account_match`, whether two readings can belong to one account: `plans_differ` (by plan family) and `weekly_differs` (by weekly reset, ten minutes of tolerance). Reads no credential.
 
 ## 0.1.6
 

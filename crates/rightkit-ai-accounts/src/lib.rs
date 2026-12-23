@@ -19,6 +19,7 @@
 //! the account features answer "unsupported". The app installs its host with
 //! [`rightkit_app_host::install`].
 
+pub mod account_match;
 pub mod book;
 pub mod cli_accounts;
 pub mod desktop;

@@ -5,9 +5,11 @@
 //!
 //! `P` is the host's card content; it is cloned, never read.
 
+use crate::card::{CardContent, Hit};
 use crate::glide::Glide;
-use crate::render::Body;
+use crate::render::{self, Body};
 use crate::swell::SwellPair;
+use rightkit_win_ui::surface::TextPainter;
 
 /// A card going back into the notch: what it showed, and where.
 pub struct Closing<P> {
@@ -198,6 +200,32 @@ impl<P: Clone> CardFlow<P> {
     /// `((open - 0.55) / 0.4)` at 0.5, that is open at 0.75 (the Mac's `allowsHitTesting`).
     pub fn accepts_hits(&self) -> bool {
         self.swell.open.spring.value.min(1.0) > 0.75
+    }
+
+    /// What of `content`, the card on show, is under `(x, y)` in its window, following a glide
+    /// in flight; `None` while the card takes no clicks.
+    pub fn hit_at(
+        &self,
+        content: &CardContent,
+        dpi: u32,
+        text: &mut TextPainter,
+        (x, y): (i32, i32),
+    ) -> Option<Hit> {
+        if !self.accepts_hits() {
+            return None;
+        }
+        let at = match self.glide.as_ref() {
+            Some(glide) => render::gliding_point(
+                content,
+                &glide.pose(),
+                self.swell.slide.spring.value,
+                dpi,
+                text,
+                (x, y),
+            ),
+            None => (x, y),
+        };
+        render::hit_at(content, dpi, text, at)
     }
 
     /// One frame of the card on show: the swell and the glide step to now. A glide that has
