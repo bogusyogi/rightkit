@@ -3,6 +3,7 @@
 ## 0.5.0
 
 - Breaking fix: `splash::retry` returns the error when the relaunch helper cannot start, and the application stays open for the host to tell the user. It used to fall back to `DictationShell::restart_app`, which quits first and could end with no application open. `restart_app` is removed from the trait; a host deletes its implementation.
+- The crate's own Windows test programs carry the Common Controls v6 manifest, so they start; without it every unit test died before it ran.
 - `quit::quit_application` (feature `tauri`): the ordered quit: keys, resident engine, pill, paused media, exit. Moved from a host app. Additive. Written, not compiled.
 - `hub_morph::{animate_hub_from_pill, animate_hub_to_pill}` (feature `tauri`, macOS): the main-thread check and the pill view's hub morph for a Tauri window. Moved from a host app. Additive. Written, not compiled.
 - `settings_effects::DictationSurfaces`: which setting each desktop surface reads, with the same save, restart and sync order as `SettingsEffects`. `model_host::{DownloadPolicy, ModelHost::install, logged_download}`: one model download and its result log. `capture_folder::{open_audio, has_audio}`. Moved from a host app. Additive. Requires `rightkit-dictation-models` 0.4.0. (bogusyogi/heardright#349)
