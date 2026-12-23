@@ -24,6 +24,16 @@ use rightkit_agent_coding_tools::registry::ToolRegistry;
 
 A host that must not let the environment choose a program, an endpoint, a data folder or weaken a control turns the read off once at start-up: `tool_options::{set_node_env_disabled, set_browser_no_sandbox_env_disabled, set_context7_api_base_env_disabled, set_web_search_url_env_disabled, set_skills_dir_env_disabled, set_resource_profile_env_disabled, set_workspace_trust_store_env_disabled, set_send_message_fixed_dir}` and `shell::set_sandbox_tier_env_disabled`. The variable is then not read at all. Each setter returns `false` when a choice was already made. See CHANGELOG 0.2.1 for every environment name the crate can read.
 
+## Language servers
+
+The `lsp` tool starts a language server only after the user allowed it, because such a server runs code: rust-analyzer builds the project's `build.rs`, and an entry in the workspace's `lsp.json` can name any program.
+
+- A server named in `lsp.json` needs the user's approval of exactly its path, arguments and extensions. A changed entry asks again.
+- A server found on `PATH` needs the user's permission for the workspace.
+- Both are stored outside the workspace, through `lsp_tool::save_lsp_settings`. Call it for the user only, never for a tool call.
+- An approval does not cover the content of the files it names: a program or script that lies in the workspace can change after it was approved.
+- Without a server the tool uses its symbol index, and `status` says why.
+
 ## Git discard and undo
 
 `git_write` `discard` overwrites working-tree files with their staged content, so it destroys uncommitted work unless a restore point exists. The rule:

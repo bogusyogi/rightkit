@@ -443,3 +443,18 @@ pub(crate) fn valid_host(host: &str) -> bool {
             .bytes()
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-' || b == b'.')
 }
+
+#[cfg(test)]
+mod trial_email_tests {
+    use super::*;
+
+    #[test]
+    fn trial_typos_are_refused_without_a_request() {
+        for bad in [
+            "", "a", "a@b", "@b.co", "a@@b.co", "a b@c.co", "a@.co", "a@b.", "a@b\n.co",
+        ] {
+            assert!(!TrialEmailRule::DottedDomain.allows(bad), "{bad:?}");
+        }
+        assert!(TrialEmailRule::DottedDomain.allows("you@example.com"));
+    }
+}

@@ -189,3 +189,64 @@ pub fn key_char(name: &str) -> String {
         _ => String::new(),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn key_char_names() {
+        assert_eq!(key_char("Enter"), "\r");
+        assert_eq!(key_char("return"), "\r");
+        assert_eq!(key_char("TAB"), "\t");
+        assert_eq!(key_char("space"), " ");
+        assert_eq!(key_char("esc"), "\u{1b}");
+        assert_eq!(key_char("Backspace"), "\u{7f}");
+        assert_eq!(key_char("F13"), "");
+    }
+
+    #[test]
+    fn type_events_are_a_key_down_up_pair() {
+        let evs = type_events('a');
+        assert_eq!(evs.len(), 2);
+        assert!(matches!(&evs[0], KeyEv::Key { down: true, chars, .. } if chars == "a"));
+        assert!(matches!(&evs[1], KeyEv::Key { down: false, .. }));
+    }
+
+    #[test]
+    fn pace_defaults_to_zero_and_is_bounded() {
+        assert_eq!(pace_ms(&json!({})).unwrap(), 0);
+        assert_eq!(pace_ms(&json!({"paceMs": null})).unwrap(), 0);
+        assert_eq!(pace_ms(&json!({"paceMs": 40})).unwrap(), 40);
+        for bad in [json!(-1), json!(5001), json!("8"), json!(1.5)] {
+            assert!(pace_ms(&json!({"paceMs": bad})).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn pointer_fields_validate_before_dispatch() {
+        for (phase, expected) in [
+            ("down", Mouse::Down),
+            ("drag", Mouse::Drag),
+            ("up", Mouse::Up),
+            ("move", Mouse::Move),
+        ] {
+            assert_eq!(pointer_phase(&json!({"phase": phase})).unwrap(), expected);
+        }
+        assert!(pointer_phase(&json!({"phase": "click"})).is_err());
+        assert_eq!(pointer_button(&json!({})).unwrap(), Button::Left);
+        assert_eq!(
+            pointer_button(&json!({"button": "right"})).unwrap(),
+            Button::Right
+        );
+        assert!(pointer_button(&json!({"button": "middle"})).is_err());
+        assert_eq!(
+            pointer_flags(&json!({"modifiers": ["SHIFT", "meta", "option", "control"]})).unwrap(),
+            keys::FLAG_SHIFT | keys::FLAG_CMD | keys::FLAG_ALT | keys::FLAG_CTRL
+        );
+        assert!(pointer_flags(&json!({"modifiers": "shift"})).is_err());
+        assert!(pointer_flags(&json!({"modifiers": [false]})).is_err());
+        assert!(pointer_flags(&json!({"modifiers": ["unknown"]})).is_err());
+    }
+}

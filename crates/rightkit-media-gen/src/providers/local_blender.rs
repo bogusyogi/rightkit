@@ -8,6 +8,7 @@ use super::{
     Durations, GenRequest, Kind, ModelInfo, Output, PollOutcome, Provider, ProviderError,
     SubmitOutcome,
 };
+use crate::caller_path::{is_network_or_device, REFUSED};
 use crate::host::ffmpeg::FfmpegBinary;
 use rightkit_child_process::{OwnedCommand, RunOptions};
 use serde_json::{json, Map, Value};
@@ -344,6 +345,18 @@ impl LocalBlender {
             .or_else(|| req.params.get("source_path"))
             .and_then(Value::as_str)
             .unwrap_or("");
+        for key in [
+            "source",
+            "source_path",
+            "product_spec",
+            "mechanism_json",
+            "mechanism",
+        ] {
+            let path = req.params.get(key).and_then(Value::as_str);
+            if path.is_some_and(is_network_or_device) {
+                return Err(invalid(format!("params.{key}: {REFUSED}")));
+            }
+        }
         if recipe == "probe" {
             if !source.is_empty() {
                 return Err(invalid("probe does not accept a source"));

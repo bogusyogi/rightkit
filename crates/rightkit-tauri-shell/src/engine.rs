@@ -1222,3 +1222,779 @@ impl Drop for EngineHost {
         self.gate.cv.notify_all();
     }
 }
+
+#[cfg(test)]
+mod policy_tests {
+    use super::*;
+
+    #[test]
+    fn deny_all_default_and_exact_allowlist_with_empty_deny_all() {
+        assert_eq!(
+            EnginePolicy::default()
+                .check_method("anything")
+                .unwrap_err()
+                .code,
+            "method_not_allowed"
+        );
+        let policy = EnginePolicy::default().allow_methods(["project.show"]);
+        assert!(policy.check_method("project.show").is_ok());
+        for method in ["project", "project.show.extra", "PROJECT.SHOW"] {
+            assert_eq!(
+                policy.check_method(method).unwrap_err().code,
+                "method_not_allowed"
+            );
+        }
+        assert!(EnginePolicy::default()
+            .allow_methods(Vec::<String>::new())
+            .check_method("project.show")
+            .is_err());
+    }
+
+    #[test]
+    fn method_deadlines_override_default_only_for_exact_names() {
+        let policy = EnginePolicy::default().method_timeout("render", Duration::from_secs(300));
+        assert_eq!(
+            policy.timeout_for("render", Some(Duration::from_secs(10))),
+            Some(Duration::from_secs(300))
+        );
+        assert_eq!(
+            policy.timeout_for("render.cancel", Some(Duration::from_secs(10))),
+            Some(Duration::from_secs(10))
+        );
+        assert_eq!(policy.timeout_for("other", None), None);
+    }
+
+    #[test]
+    fn denial_precedes_client_acquisition_and_spawn() {
+        let host = EngineHost::with_policy(
+            EngineSpec::new(|| panic!("denied method spawned engine")),
+            EnginePolicy::default().allow_methods(["ok"]),
+        );
+        assert_eq!(
+            host.call_tagged("bad", Value::Null, None, Arc::new(|_| panic!("event")))
+                .unwrap_err()
+                .code,
+            "method_not_allowed"
+        );
+    }
+
+    #[test]
+    fn correlated_event_and_error_wire_shapes() {
+        let event = EngineEvent {
+            call: "render".into(),
+            id: Some(42),
+            tag: Some("ui-2".into()),
+            event: serde_json::json!({"progress": 1}),
+        };
+        assert_eq!(
+            serde_json::to_value(event).unwrap(),
+            serde_json::json!({"call": "render", "id": 42, "tag": "ui-2", "event": {"progress": 1}})
+        );
+        let reply = EngineCallError::from(JobError::new("not_ready", "engine reply"));
+        let readiness = EngineCallError::from(JobError::supervisor("not_ready", "starting"));
+        assert_eq!(reply.origin, "engine");
+        assert_eq!(readiness.origin, "supervisor");
+        let error = EngineCallError::from(JobError::supervisor("method_not_allowed", "denied"));
+        assert_eq!(
+            serde_json::to_value(error).unwrap(),
+            serde_json::json!({"code": "method_not_allowed", "message": "denied", "origin": "supervisor"})
+        );
+        // M4 details pass through untouched; absent details stay off the wire (above).
+        let detailed = EngineCallError::from(
+            JobError::new("needs_auth", "sign in")
+                .with_details(serde_json::json!({"provider": "x", "nested": {"n": 1}})),
+        );
+        assert_eq!(
+            serde_json::to_value(detailed).unwrap(),
+            serde_json::json!({"code": "needs_auth", "message": "sign in", "origin": "engine", "details": {"provider": "x", "nested": {"n": 1}}})
+        );
+    }
+
+    // ---- composition (PK06-3) ----
+
+    fn state(holders: usize, busy: usize, ever: bool, phase: RunPhase) -> GateState {
+        GateState {
+            app_locked: false,
+            holders,
+            busy,
+            ever_used: ever,
+            zero_since: Some(Instant::now()),
+            phase,
+            closed: false,
+        }
+    }
+
+    #[test]
+    fn an_engine_is_due_for_idle_exit_only_after_use_with_nothing_holding_it() {
+        let idle = Duration::from_secs(30);
+        let due = |s: &GateState| s.due_at(idle);
+        // Used, free, running: due one `idle_exit` after it went free.
+        let s = state(0, 0, true, RunPhase::Running);
+        assert_eq!(due(&s), s.zero_since.map(|t| t + idle));
+        // Never used: never idles out.
+        assert_eq!(due(&state(0, 0, false, RunPhase::Running)), None);
+        // A holder or a call in flight keeps it.
+        assert_eq!(due(&state(1, 0, true, RunPhase::Running)), None);
+        assert_eq!(due(&state(0, 1, true, RunPhase::Running)), None);
+        // Not running (starting, stopping, already idle): nothing to stop.
+        for phase in [RunPhase::Starting, RunPhase::Stopping, RunPhase::Idle] {
+            assert_eq!(due(&state(0, 0, true, phase)), None);
+        }
+        // A closed gate is past idling.
+        let mut closed = state(0, 0, true, RunPhase::Running);
+        closed.closed = true;
+        assert_eq!(due(&closed), None);
+    }
+
+    #[test]
+    fn the_idle_wait_ends_when_due_or_closed_and_never_before() {
+        let gate = Arc::new(Gate::new(true));
+        {
+            let mut g = gate.state();
+            g.phase = RunPhase::Running;
+            g.ever_used = true;
+            g.zero_since = Some(Instant::now());
+        }
+        let started = Instant::now();
+        assert!(gate.wait_idle_due(Duration::from_millis(60)));
+        assert!(started.elapsed() >= Duration::from_millis(55));
+        // Held: the wait does not end by itself; closing ends it with `false`.
+        gate.state().holders = 1;
+        let closer = {
+            let gate = Arc::clone(&gate);
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(80));
+                gate.state().closed = true;
+                gate.cv.notify_all();
+            })
+        };
+        assert!(!gate.wait_idle_due(Duration::from_millis(10)));
+        closer.join().unwrap();
+    }
+
+    #[test]
+    fn a_reply_from_a_replaced_engine_is_not_delivered_but_errors_pass() {
+        let latch = GenerationLatch::default();
+        let epoch = latch.observe(1);
+        let ticket = latch.issue(epoch).unwrap();
+        // Same generation: delivered.
+        assert_eq!(
+            latch.admit(&ticket, Ok(serde_json::json!(1))).unwrap(),
+            serde_json::json!(1)
+        );
+        // The engine is replaced: the late reply is refused, as an error that is not retryable.
+        latch.observe(2);
+        let stale = latch
+            .admit(&ticket, Ok(serde_json::json!("old engine answer")))
+            .unwrap_err();
+        assert_eq!(stale.code, ERROR_STALE_GENERATION);
+        assert!(!stale.message.contains("old engine answer"));
+        // An error reply is the call's own error and passes through unchanged.
+        assert_eq!(
+            latch
+                .admit(&ticket, Err(JobError::new("boom", "x")))
+                .unwrap_err()
+                .code,
+            "boom"
+        );
+        // A new request under the new generation is fine, and an old epoch cannot issue.
+        let fresh = latch.issue(latch.observe(2)).unwrap();
+        assert!(latch.admit(&fresh, Ok(Value::Null)).is_ok());
+        assert!(latch.issue(epoch).is_err());
+    }
+
+    #[test]
+    fn a_generation_that_does_not_change_never_advances_the_latch() {
+        let latch = GenerationLatch::default();
+        let a = latch.observe(3);
+        let b = latch.observe(3);
+        assert_eq!(a, b);
+        let ticket = latch.issue(b).unwrap();
+        latch.observe(3);
+        assert!(latch.admit(&ticket, Ok(Value::Null)).is_ok());
+    }
+
+    #[test]
+    #[should_panic(expected = "declared twice")]
+    fn a_snapshot_slot_is_declared_once() {
+        let _ = EnginePolicy::default()
+            .snapshot(SnapshotSlot::new("init", "set_init"))
+            .snapshot(SnapshotSlot::new("init", "set_other"));
+    }
+
+    #[test]
+    fn declaring_snapshots_makes_the_host_supervised_and_undeclared_keys_are_refused() {
+        let host = EngineHost::with_policy(
+            EngineSpec::new(|| panic!("a refused snapshot must not spawn the engine")),
+            EnginePolicy::default().snapshot(SnapshotSlot::new("init", "set_init")),
+        );
+        assert!(
+            host.subscribe_lifecycle().is_some(),
+            "snapshots imply supervision"
+        );
+        assert_eq!(
+            host.set_snapshot("other", Value::Null).unwrap_err().code,
+            ERROR_SNAPSHOT_NOT_DECLARED
+        );
+        let big = Value::String("x".repeat(MAX_SNAPSHOT_BYTES + 1));
+        assert_eq!(
+            host.set_snapshot("init", big).unwrap_err().code,
+            "snapshot_too_large"
+        );
+        // A host without snapshots refuses them as unsupported, not as a panic.
+        let plain = EngineHost::new(EngineSpec::new(|| panic!("no spawn")));
+        assert_eq!(
+            plain.set_snapshot("init", Value::Null).unwrap_err().code,
+            ERROR_SNAPSHOT_NOT_DECLARED
+        );
+    }
+
+    #[test]
+    fn shutdown_refuses_new_use_and_a_second_shutdown_finds_it_done() {
+        let host = Arc::new(EngineHost::with_policy(
+            EngineSpec::new(|| panic!("never started")),
+            EnginePolicy::default()
+                .allow_methods(["echo"])
+                .presence(PresencePolicy::idle_exit(Duration::from_secs(60))),
+        ));
+        let first = host.shutdown_ordered();
+        assert!(first.first && first.drained && first.abandoned_calls == 0);
+        assert_eq!(host.hold("w").unwrap_err().code, "shutting_down");
+        assert_eq!(
+            host.call_tagged("echo", Value::Null, None, Arc::new(|_| {}))
+                .unwrap_err()
+                .code,
+            "shutting_down"
+        );
+        assert_eq!(host.start().unwrap_err().code, "shutting_down");
+        let second = host.shutdown_ordered();
+        assert!(!second.first);
+        assert!(!host.start_idle_monitor() || host.is_shutting_down());
+    }
+}
+
+// Engine host against the real NDJSON fixture child (`examples/shell_engine_fixture`): composition
+// (presence and idle exit, ordered shutdown, snapshot replay and revocation, restart), restart policy,
+// tagged calls, method timeouts and unsolicited events.
+#[cfg(test)]
+mod engine_integration_tests {
+    use super::{
+        EngineHost, EnginePolicy, EngineSpec, PresencePolicy, RestartMode, RestartPolicy,
+        SnapshotSlot, ERROR_REVOCATION_PENDING, ERROR_SNAPSHOT_NOT_DECLARED,
+    };
+    use rightkit_child_process::OwnedCommand;
+    use serde_json::{json, Value};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::{Arc, Mutex};
+    use std::time::{Duration, Instant};
+
+    fn spec() -> EngineSpec {
+        let exe = std::env::current_exe().unwrap();
+        let fixture = exe
+            .parent()
+            .unwrap()
+            .parent()
+            .unwrap()
+            .join("examples")
+            .join(if cfg!(windows) {
+                "shell_engine_fixture.exe"
+            } else {
+                "shell_engine_fixture"
+            });
+        assert!(
+            fixture.is_file(),
+            "build fixture with cargo build --features engine --example shell_engine_fixture"
+        );
+        let mut spec = EngineSpec::new(move || OwnedCommand::new(&fixture));
+        spec.hello_timeout = Duration::from_secs(5);
+        spec.shutdown_grace = Duration::from_millis(500);
+        spec.call_timeout = Some(Duration::from_secs(3));
+        spec
+    }
+
+    fn base_policy() -> EnginePolicy {
+        EnginePolicy::default()
+            .allow_methods(["echo", "slow", "slower", "crash", "seen", "pid"])
+            .restart_policy(
+                RestartPolicy::new(
+                    RestartMode::Automatic,
+                    3,
+                    Duration::from_secs(60),
+                    Duration::from_millis(5),
+                    Duration::from_millis(10),
+                )
+                .unwrap(),
+            )
+    }
+
+    fn call(host: &EngineHost, method: &str) -> Result<Value, rightkit_job_queue::JobError> {
+        host.call_tagged(method, Value::Null, None, Arc::new(|_| {}))
+    }
+
+    fn wait_for(what: &str, mut cond: impl FnMut() -> bool) {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !cond() {
+            assert!(Instant::now() < deadline, "timed out waiting for {what}");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    fn state(host: &EngineHost) -> String {
+        host.lifecycle()["state"].as_str().unwrap_or("").to_owned()
+    }
+
+    fn pid(host: &EngineHost) -> u64 {
+        call(host, "pid").unwrap()["pid"].as_u64().unwrap()
+    }
+
+    /// What the engine process has been sent apart from the probes themselves.
+    fn seen(host: &EngineHost) -> Vec<String> {
+        call(host, "seen")
+            .unwrap()
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|m| m.as_str().unwrap().to_owned())
+            .filter(|m| m != "seen" && m != "pid")
+            .collect()
+    }
+
+    fn presence_host(idle: Duration) -> Arc<EngineHost> {
+        let host = Arc::new(EngineHost::with_policy(
+            spec(),
+            base_policy().presence(PresencePolicy::idle_exit(idle)),
+        ));
+        assert!(host.start_idle_monitor());
+        assert!(!host.start_idle_monitor(), "one monitor per host");
+        host
+    }
+
+    #[test]
+    fn an_engine_nobody_used_is_never_idled_out() {
+        let host = presence_host(Duration::from_millis(100));
+        host.start().unwrap();
+        std::thread::sleep(Duration::from_millis(600));
+        assert_eq!(state(&host), "ready");
+        // Starting again is idempotent: the same process answers.
+        let first = host.hello().unwrap()["pid"].clone();
+        host.start().unwrap();
+        assert_eq!(host.hello().unwrap()["pid"], first);
+        host.shutdown();
+    }
+
+    #[test]
+    fn a_used_engine_idles_out_and_the_next_call_starts_a_new_generation() {
+        let host = presence_host(Duration::from_millis(150));
+        host.start().unwrap();
+        let first_pid = pid(&host);
+        let first_generation = host.generation();
+        wait_for("idle exit", || state(&host) == "idle");
+        assert_eq!(host.lifecycle()["hello"], Value::Null);
+        // The call that finds it idle starts it again.
+        let second_pid = pid(&host);
+        assert_ne!(first_pid, second_pid, "a new engine process");
+        assert!(host.generation() > first_generation);
+        assert_eq!(state(&host), "ready");
+        host.shutdown();
+        assert_eq!(state(&host), "stopped");
+    }
+
+    #[test]
+    fn a_hold_keeps_the_engine_and_releasing_it_lets_it_idle() {
+        let host = presence_host(Duration::from_millis(120));
+        host.start().unwrap();
+        let hold = host.hold("main-window").unwrap();
+        assert_eq!(hold.label(), "main-window");
+        assert_eq!(host.holders(), 1);
+        std::thread::sleep(Duration::from_millis(600));
+        assert_eq!(state(&host), "ready", "a held engine does not idle");
+        drop(hold);
+        assert_eq!(host.holders(), 0);
+        wait_for("idle exit after release", || state(&host) == "idle");
+        // A hold on an idle engine starts it.
+        let again = host.hold("second").unwrap();
+        assert_eq!(state(&host), "ready");
+        drop(again);
+        host.shutdown();
+    }
+
+    #[test]
+    fn a_call_in_flight_keeps_the_engine_even_when_it_outlasts_idle_exit() {
+        let host = presence_host(Duration::from_millis(100));
+        host.start().unwrap();
+        let worker = {
+            let host = Arc::clone(&host);
+            std::thread::spawn(move || call(&host, "slower"))
+        };
+        wait_for("the call to start", || host.in_flight() == 1);
+        std::thread::sleep(Duration::from_millis(400));
+        assert_eq!(state(&host), "ready", "idle exit waited for the call");
+        worker.join().unwrap().unwrap();
+        assert_eq!(host.in_flight(), 0);
+        wait_for("idle exit after the call", || state(&host) == "idle");
+        host.shutdown();
+    }
+
+    #[test]
+    fn ordered_shutdown_drains_a_call_in_flight_and_refuses_new_use() {
+        let host = Arc::new(EngineHost::with_policy(
+            spec(),
+            base_policy().shutdown_drain(Duration::from_secs(3)),
+        ));
+        host.start().unwrap();
+        let worker = {
+            let host = Arc::clone(&host);
+            std::thread::spawn(move || call(&host, "slow"))
+        };
+        wait_for("the call to start", || host.in_flight() == 1);
+        let report = host.shutdown_ordered();
+        assert!(report.first && report.drained);
+        assert_eq!(report.abandoned_calls, 0);
+        assert!(report.engine.is_some());
+        worker
+            .join()
+            .unwrap()
+            .expect("the call finished before the engine stopped");
+        assert_eq!(call(&host, "echo").unwrap_err().code, "shutting_down");
+        assert_eq!(host.hold("late").unwrap_err().code, "shutting_down");
+        let again = host.shutdown_ordered();
+        assert!(!again.first);
+        assert_eq!(state(&host), "stopped");
+    }
+
+    #[test]
+    fn a_call_that_outlasts_the_drain_is_abandoned_and_reported() {
+        let host = Arc::new(EngineHost::with_policy(
+            spec(),
+            base_policy().shutdown_drain(Duration::from_millis(60)),
+        ));
+        host.start().unwrap();
+        let events = Arc::new(AtomicUsize::new(0));
+        let worker = {
+            let host = Arc::clone(&host);
+            let events = Arc::clone(&events);
+            std::thread::spawn(move || {
+                host.call_tagged(
+                    "slower",
+                    Value::Null,
+                    None,
+                    Arc::new(move |_| {
+                        events.fetch_add(1, Ordering::SeqCst);
+                    }),
+                )
+            })
+        };
+        wait_for("the call to start", || host.in_flight() == 1);
+        let report = host.shutdown_ordered();
+        assert!(!report.drained);
+        assert_eq!(report.abandoned_calls, 1);
+        // The engine stop ends the call; it is an error, never a late success.
+        assert!(worker.join().unwrap().is_err());
+        assert_eq!(events.load(Ordering::SeqCst), 0);
+    }
+
+    fn snapshot_host() -> Arc<EngineHost> {
+        Arc::new(EngineHost::with_policy(
+            spec(),
+            base_policy()
+                .snapshot(SnapshotSlot::new("init", "set_init").required())
+                .snapshot(SnapshotSlot::new("settings", "set_settings"))
+                .snapshot(SnapshotSlot::new("auth", "set_auth")),
+        ))
+    }
+
+    #[test]
+    fn snapshots_register_in_declared_order_and_replay_to_the_next_generation() {
+        let host = snapshot_host();
+        let events = host.subscribe_lifecycle().unwrap();
+        assert_eq!(
+            host.set_snapshot("unknown", json!(1)).unwrap_err().code,
+            ERROR_SNAPSHOT_NOT_DECLARED
+        );
+        // `settings` arrives before the required `init`: held back, not sent out of order.
+        host.set_snapshot("settings", json!({"a": 1})).unwrap();
+        host.start().unwrap();
+        assert!(seen(&host).is_empty(), "nothing before `init` has a value");
+        host.set_snapshot("init", json!({"project": "demo"}))
+            .unwrap();
+        assert_eq!(seen(&host), ["set_init", "set_settings"]);
+        host.set_snapshot("auth", json!({"user": "x"})).unwrap();
+        host.set_snapshot("settings", json!({"a": 2})).unwrap();
+        assert_eq!(
+            seen(&host),
+            ["set_init", "set_settings", "set_auth", "set_settings"]
+        );
+        // The engine dies; its replacement boots on the latest values, in registration order, once each.
+        assert!(call(&host, "crash").is_err());
+        loop {
+            let event = events.recv_timeout(Duration::from_secs(10)).unwrap();
+            if event.state == rightkit_job_queue::Lifecycle::Ready && event.generation > 1 {
+                break;
+            }
+        }
+        assert_eq!(seen(&host), ["set_init", "set_settings", "set_auth"]);
+        host.shutdown();
+    }
+
+    #[test]
+    fn a_slot_the_app_did_not_declare_cannot_reach_the_engine() {
+        let host = snapshot_host();
+        host.start().unwrap();
+        assert_eq!(
+            host.revoke_snapshot("entitlements", json!({}))
+                .unwrap_err()
+                .code,
+            ERROR_SNAPSHOT_NOT_DECLARED
+        );
+        assert!(seen(&host).is_empty());
+        host.shutdown();
+    }
+
+    #[test]
+    fn new_calls_are_refused_while_a_revocation_applies_and_work_resumes_after() {
+        // The auth slot's method is slow, so the revocation is observably in progress.
+        let host = Arc::new(EngineHost::with_policy(
+            spec(),
+            base_policy().snapshot(SnapshotSlot::new("auth", "slower")),
+        ));
+        host.start().unwrap();
+        let first_pid = pid(&host);
+        let revoker = {
+            let host = Arc::clone(&host);
+            std::thread::spawn(move || host.revoke_snapshot("auth", json!({"signed_in": false})))
+        };
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            match call(&host, "echo") {
+                Err(e) if e.code == ERROR_REVOCATION_PENDING => break,
+                _ => {
+                    assert!(Instant::now() < deadline, "never saw revocation_pending");
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+            }
+        }
+        revoker.join().unwrap().unwrap();
+        // Acknowledged, so the same engine carries on.
+        assert_eq!(pid(&host), first_pid);
+        assert!(call(&host, "echo").is_ok());
+        host.shutdown();
+    }
+
+    #[test]
+    fn a_restart_replaces_the_engine_and_ends_the_calls_of_the_old_one() {
+        let host = Arc::new(EngineHost::with_policy(spec(), base_policy()));
+        host.start().unwrap();
+        let before = pid(&host);
+        let generation = host.generation();
+        let events = Arc::new(AtomicUsize::new(0));
+        let worker = {
+            let host = Arc::clone(&host);
+            let events = Arc::clone(&events);
+            std::thread::spawn(move || {
+                host.call_tagged(
+                    "slower",
+                    Value::Null,
+                    None,
+                    Arc::new(move |_| {
+                        events.fetch_add(1, Ordering::SeqCst);
+                    }),
+                )
+            })
+        };
+        wait_for("the call to start", || host.in_flight() == 1);
+        host.restart().unwrap();
+        // The old call ends in an error: its reply is never delivered as a success.
+        assert!(worker.join().unwrap().is_err());
+        assert_eq!(events.load(Ordering::SeqCst), 0);
+        assert!(host.generation() > generation);
+        assert_ne!(pid(&host), before);
+        host.shutdown();
+    }
+
+    fn policy_host(mode: RestartMode, max_restarts: u32) -> EngineHost {
+        let exe = std::env::current_exe().unwrap();
+        let fixture = exe
+            .parent()
+            .unwrap()
+            .parent()
+            .unwrap()
+            .join("examples")
+            .join(if cfg!(windows) {
+                "shell_engine_fixture.exe"
+            } else {
+                "shell_engine_fixture"
+            });
+        assert!(
+            fixture.is_file(),
+            "build fixture with cargo build --features engine --example shell_engine_fixture"
+        );
+        let mut spec = EngineSpec::new(move || OwnedCommand::new(&fixture));
+        spec.hello_timeout = Duration::from_secs(5);
+        spec.shutdown_grace = Duration::from_millis(500);
+        spec.call_timeout = Some(Duration::from_secs(2));
+        let mut policy = EnginePolicy::default()
+            .allow_methods(["echo", "slow", "crash", "notify"])
+            .method_timeout("slow", Duration::from_millis(20))
+            .restart_policy(
+                RestartPolicy::new(
+                    mode,
+                    max_restarts,
+                    Duration::from_secs(60),
+                    Duration::from_millis(5),
+                    Duration::from_millis(10),
+                )
+                .unwrap(),
+            );
+        policy.keep_alive_on_timeout = true;
+        EngineHost::with_policy(spec, policy)
+    }
+
+    #[test]
+    fn concurrent_calls_keep_request_ids_tags_and_method_names_separate() {
+        let host = policy_host(RestartMode::Disabled, 0);
+        host.start().unwrap();
+        let events = Arc::new(Mutex::new(Vec::new()));
+        std::thread::scope(|scope| {
+            for i in 0..4 {
+                let (host, events) = (&host, events.clone());
+                scope.spawn(move || {
+                    let value = host
+                        .call_tagged(
+                            "echo",
+                            json!({"i": i}),
+                            Some(format!("tag-{i}")),
+                            Arc::new(move |event| events.lock().unwrap().push(event)),
+                        )
+                        .unwrap();
+                    assert_eq!(value, json!({"i": i}));
+                });
+            }
+        });
+        let events = events.lock().unwrap();
+        assert_eq!(events.len(), 4);
+        let ids: std::collections::HashSet<_> = events.iter().map(|e| e.id.unwrap()).collect();
+        assert_eq!(ids.len(), 4);
+        for i in 0..4 {
+            assert!(
+                events
+                    .iter()
+                    .any(|e| e.call == "echo"
+                        && e.tag.as_deref() == Some(format!("tag-{i}").as_str()))
+            );
+        }
+        drop(events);
+        host.shutdown();
+        assert_eq!(host.lifecycle()["state"], "stopped");
+        assert_eq!(host.start().unwrap_err().code, "shutting_down");
+    }
+
+    #[test]
+    fn method_timeout_can_abandon_wait_without_killing_child() {
+        let host = policy_host(RestartMode::Disabled, 0);
+        let hello = host.start().unwrap();
+        let error = host
+            .call_tagged("slow", Value::Null, None, Arc::new(|_| {}))
+            .unwrap_err();
+        assert_eq!(error.code, "timeout");
+        assert_eq!(
+            host.call_tagged("echo", json!({"ok": true}), None, Arc::new(|_| {}))
+                .unwrap(),
+            json!({"ok": true})
+        );
+        assert_eq!(host.hello().unwrap()["pid"], hello["pid"]);
+        host.shutdown();
+    }
+
+    #[test]
+    fn automatic_restart_spends_budget_and_never_replays_failed_call() {
+        let host = policy_host(RestartMode::Automatic, 1);
+        let events = host.subscribe_lifecycle().unwrap();
+        host.start().unwrap();
+        assert!(host
+            .call_tagged("crash", Value::Null, None, Arc::new(|_| {}))
+            .is_err());
+        loop {
+            let event = events.recv_timeout(Duration::from_secs(5)).unwrap();
+            if event.state == rightkit_job_queue::Lifecycle::Ready && event.generation > 1 {
+                break;
+            }
+        }
+        assert_eq!(host.lifecycle()["restarts"], 1);
+        assert!(host
+            .call_tagged("crash", Value::Null, None, Arc::new(|_| {}))
+            .is_err());
+        loop {
+            let event = events.recv_timeout(Duration::from_secs(5)).unwrap();
+            if event.state == rightkit_job_queue::Lifecycle::Down {
+                break;
+            }
+        }
+        assert_eq!(host.lifecycle()["state"], "failed");
+        assert_eq!(host.lifecycle()["restarts"], 1);
+        host.shutdown();
+    }
+
+    #[test]
+    fn disabled_restart_stays_failed_and_on_demand_waits_for_next_call() {
+        for mode in [RestartMode::Disabled, RestartMode::OnDemand] {
+            let host = policy_host(mode, 1);
+            let events = host.subscribe_lifecycle().unwrap();
+            host.start().unwrap();
+            assert!(host
+                .call_tagged("crash", Value::Null, None, Arc::new(|_| {}))
+                .is_err());
+            loop {
+                let event = events.recv_timeout(Duration::from_secs(5)).unwrap();
+                if event.state == rightkit_job_queue::Lifecycle::Down {
+                    break;
+                }
+            }
+            if mode == RestartMode::Disabled {
+                assert_eq!(host.lifecycle()["state"], "failed");
+                assert!(host
+                    .call_tagged("echo", Value::Null, None, Arc::new(|_| {}))
+                    .is_err());
+                assert_eq!(host.lifecycle()["restarts"], 0);
+            } else {
+                assert_eq!(host.lifecycle()["state"], "restarting");
+                assert_eq!(host.lifecycle()["restarts"], 0);
+                host.call_tagged("echo", Value::Null, None, Arc::new(|_| {}))
+                    .unwrap();
+                assert_eq!(host.lifecycle()["state"], "ready");
+                assert_eq!(host.lifecycle()["restarts"], 1);
+            }
+            host.shutdown();
+        }
+    }
+
+    #[test]
+    fn unsolicited_events_are_available_without_a_request_sink() {
+        let host = policy_host(RestartMode::Disabled, 0);
+        let events = host.subscribe_events().unwrap();
+        host.start().unwrap();
+        host.call_tagged("notify", Value::Null, None, Arc::new(|_| {}))
+            .unwrap();
+        assert_eq!(
+            events.recv_timeout(Duration::from_secs(2)).unwrap()["event"]["notice"],
+            "unsolicited"
+        );
+        host.shutdown();
+    }
+
+    #[test]
+    fn an_explicit_open_policy_is_overridden_by_an_allowlist() {
+        assert!(EnginePolicy::default()
+            .allow_any_method()
+            .check_method("anything")
+            .is_ok());
+        // A list wins over the open opt-in.
+        let both = EnginePolicy::default()
+            .allow_any_method()
+            .allow_methods(["echo"]);
+        assert!(both.check_method("echo").is_ok());
+        assert_eq!(
+            both.check_method("other").unwrap_err().code,
+            "method_not_allowed"
+        );
+    }
+}

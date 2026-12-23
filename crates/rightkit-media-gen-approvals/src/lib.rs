@@ -824,8 +824,16 @@ fn blender_inputs(params: &Value, draft_id: &str) -> GenResult<(PathBuf, Value, 
                 "a Blender approval needs params.path, the product spec file",
             )
         })?;
-    let path = std::fs::canonicalize(raw)
+    let named = rightkit_media_gen::caller_path::caller_path(raw)?;
+    let real = std::fs::canonicalize(&named)
         .map_err(|e| GenError::new("asset_not_found", format!("{raw}: {e}")))?;
+    // A spec on a mapped drive resolves to the share behind it, which the check above would refuse
+    // when the caller sends the answer back: it keeps the name the caller gave.
+    let path = if rightkit_media_gen::caller_path::is_network_or_device(&real.to_string_lossy()) {
+        named
+    } else {
+        real
+    };
     let spec = read_spec(&path)?;
     spec["owner"]
         .as_str()

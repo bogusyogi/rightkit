@@ -167,6 +167,13 @@ fn plan(req: &RenderRequest) -> Result<Plan, String> {
     if width < 16 || height < 16 || width > 7680 || height > 7680 {
         return Err("invalid_input: width and height must be between 16 and 7680".into());
     }
+    // By text, before the folder is looked at or the output folder created.
+    for (key, raw) in [
+        ("project_dir", project_dir.as_str()),
+        ("out_dir", req.out_dir.as_deref().unwrap_or_default()),
+    ] {
+        crate::local(key, raw).map_err(|e| format!("invalid_input: {}", e.message))?;
+    }
     Ok(Plan {
         project_dir,
         entry: entry.replace('\\', "/"),

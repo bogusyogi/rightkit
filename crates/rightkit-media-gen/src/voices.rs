@@ -28,6 +28,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
+use crate::caller_path::caller_path;
 use crate::providers::qts::qts_models as models;
 use crate::providers::{self, qts, GenRequest, Kind, Output, Provider, SubmitOutcome};
 use crate::{api, credentials, jobs, library, store};
@@ -744,7 +745,7 @@ fn import_voiceright(ctx: &Context, input: &Value) -> GenResult<Value> {
 fn import_from(ctx: &Context, input: &Value, defaults: &[PathBuf]) -> GenResult<Value> {
     let (searched, source): (Vec<PathBuf>, Option<PathBuf>) = match str_of(input, "source_dir") {
         Some(d) => {
-            let p = PathBuf::from(d);
+            let p = caller_path(d)?;
             if !p.is_absolute() {
                 return Err(bad("source_dir must be an absolute path"));
             }
@@ -986,7 +987,7 @@ fn clone_with(ctx: &Context, el_base: &str, input: &Value) -> GenResult<Value> {
         return Err(bad("name is longer than 100 characters"));
     }
     let audio =
-        PathBuf::from(str_of(input, "audio_path").ok_or_else(|| bad("missing field: audio_path"))?);
+        caller_path(str_of(input, "audio_path").ok_or_else(|| bad("missing field: audio_path"))?)?;
     let ext = audio
         .extension()
         .and_then(|e| e.to_str())
@@ -1248,7 +1249,7 @@ pub fn batch_with(
     };
     let out_dir = match str_of(input, "output_dir") {
         Some(d) => {
-            let p = PathBuf::from(d);
+            let p = caller_path(d)?;
             if !p.is_absolute()
                 || p.components()
                     .any(|c| matches!(c, std::path::Component::ParentDir))
@@ -1510,7 +1511,7 @@ fn clone_local(ctx: &Context, input: &Value) -> GenResult<Value> {
         return Err(bad("name is longer than 100 characters"));
     }
     let audio =
-        PathBuf::from(str_of(input, "audio_path").ok_or_else(|| bad("missing field: audio_path"))?);
+        caller_path(str_of(input, "audio_path").ok_or_else(|| bad("missing field: audio_path"))?)?;
     let ext = audio
         .extension()
         .and_then(|e| e.to_str())
@@ -1895,7 +1896,7 @@ fn export(ctx: &Context, input: &Value) -> GenResult<Value> {
         }
         batch_manifest = Some(m);
     } else if let Some(src) = str_of(input, "path") {
-        let p = PathBuf::from(src);
+        let p = caller_path(src)?;
         if !p.is_absolute()
             || p.components()
                 .any(|c| matches!(c, std::path::Component::ParentDir))
@@ -1922,7 +1923,7 @@ fn export(ctx: &Context, input: &Value) -> GenResult<Value> {
     };
     let out_dir = match str_of(input, "output_dir") {
         Some(d) => {
-            let p = PathBuf::from(d);
+            let p = caller_path(d)?;
             if !p.is_absolute()
                 || p.components()
                     .any(|c| matches!(c, std::path::Component::ParentDir))

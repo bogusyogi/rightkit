@@ -207,3 +207,166 @@ mod secret_tests {
         assert_eq!(SecretClipboard::default().clear(), Ok(false));
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn named() -> Board {
+        Board::Named("rightkit-shell-test-unit".into())
+    }
+
+    #[test]
+    fn system_pasteboard_names_are_refused() {
+        for name in [
+            "Apple CFPasteboard general",
+            "Apple CFPasteboard find",
+            "Apple CFPasteboard drag",
+            "apple cfpasteboard general",
+            "  Apple CFPasteboard general",
+            "",
+            "   ",
+        ] {
+            assert!(named_board_refusal(name).is_some(), "{name:?}");
+        }
+        assert!(named_board_refusal("rightkit-shell-test-1-0").is_none());
+        assert!(named_board_refusal("viewright-paste-test").is_none());
+    }
+
+    /// The system-board alias is refused by every raw entry point on every platform, before any
+    /// pasteboard is touched (macOS) or because named boards do not exist (elsewhere).
+    #[test]
+    fn the_general_board_alias_is_unreachable_through_a_name() {
+        let alias = Board::Named("Apple CFPasteboard general".into());
+        assert!(read(&alias).is_err());
+        assert!(formats(&alias).is_err());
+        let content = ClipboardContent {
+            text: Some("must never be written".into()),
+            ..ClipboardContent::default()
+        };
+        assert!(write(&alias, &content).is_err());
+        let dir = std::env::temp_dir().join("rightkit-shell-test-alias-unused");
+        assert!(take_item_from_with(
+            &alias,
+            &PathBroker::new(),
+            &dir,
+            ClipboardPolicy::default(),
+            &ClipboardOptions::default(),
+        )
+        .is_err());
+        assert!(!dir.exists());
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    #[test]
+    fn a_named_board_is_rejected_where_there_is_no_private_clipboard() {
+        let dir = std::env::temp_dir().join("rightkit-shell-test-named-unused");
+        let result = take_item_from_with(
+            &named(),
+            &PathBroker::new(),
+            &dir,
+            ClipboardPolicy::default(),
+            &ClipboardOptions::default(),
+        );
+        assert!(result.is_err(), "{result:?}");
+        assert!(!dir.exists());
+    }
+}
+
+#[cfg(test)]
+mod restored_tests {
+    use super::*;
+    use crate::broker::PathBroker;
+
+    /// A 1x1 24-bit DIB: a 40-byte BITMAPINFOHEADER and one padded pixel row.
+    fn one_pixel_dib() -> Vec<u8> {
+        let mut dib = vec![0u8; 40];
+        dib[0..4].copy_from_slice(&40u32.to_le_bytes());
+        dib[4..8].copy_from_slice(&1i32.to_le_bytes());
+        dib[8..12].copy_from_slice(&1i32.to_le_bytes());
+        dib[12..14].copy_from_slice(&1u16.to_le_bytes());
+        dib[14..16].copy_from_slice(&24u16.to_le_bytes());
+        dib.extend_from_slice(&[0, 0, 255, 0]);
+        dib
+    }
+
+    #[test]
+    fn clipboard_priority_is_files_then_image_then_text() {
+        let dir = tempfile::tempdir().unwrap();
+        let temp = dir.path().join("temp");
+        let file = dir.path().join("note.txt");
+        std::fs::write(&file, "hello").unwrap();
+        let broker = PathBroker::default();
+        let policy = ClipboardPolicy::default();
+
+        let files = ClipboardSnapshot {
+            files: vec![file.clone()],
+            image: Some(ClipboardImage {
+                extension: "png".into(),
+                bytes: vec![1, 2, 3],
+            }),
+            text: Some("ignored".into()),
+        };
+        match item_from_snapshot(&files, &broker, &temp, policy).unwrap() {
+            ClipboardItem::Files { paths } => {
+                assert_eq!(paths.len(), 1);
+                assert!(
+                    broker.require_file(&paths[0]).is_ok(),
+                    "file must be granted"
+                );
+            }
+            other => panic!("files must win, got {other:?}"),
+        }
+
+        let image_only = ClipboardSnapshot {
+            image: Some(ClipboardImage {
+                extension: "bmp".into(),
+                bytes: one_pixel_dib(),
+            }),
+            text: Some("ignored".into()),
+            ..Default::default()
+        };
+        let path = match item_from_snapshot(&image_only, &broker, &temp, policy).unwrap() {
+            ClipboardItem::Image { path } => path,
+            other => panic!("image must beat text, got {other:?}"),
+        };
+        assert!(path.ends_with(".bmp"));
+        assert_eq!(std::fs::read(&path).unwrap(), one_pixel_dib());
+        assert!(
+            broker.require_file(&path).is_ok(),
+            "temp image must be granted"
+        );
+
+        let text = ClipboardSnapshot {
+            text: Some("hi".into()),
+            ..Default::default()
+        };
+        assert_eq!(
+            item_from_snapshot(&text, &broker, &temp, policy).unwrap(),
+            ClipboardItem::Text { text: "hi".into() }
+        );
+        let empty_text = ClipboardSnapshot {
+            text: Some(String::new()),
+            ..Default::default()
+        };
+        assert_eq!(
+            item_from_snapshot(&empty_text, &broker, &temp, policy).unwrap(),
+            ClipboardItem::None
+        );
+    }
+
+    #[test]
+    fn clipboard_items_serialise_with_a_kind_tag() {
+        assert_eq!(
+            serde_json::to_value(ClipboardItem::None).unwrap(),
+            serde_json::json!({"kind": "none"})
+        );
+        assert_eq!(
+            serde_json::to_value(ClipboardItem::Image {
+                path: "/tmp/x.png".into()
+            })
+            .unwrap(),
+            serde_json::json!({"kind": "image", "path": "/tmp/x.png"})
+        );
+    }
+}

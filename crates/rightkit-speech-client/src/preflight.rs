@@ -36,3 +36,44 @@ pub fn preflight_file(path: &Path) -> Result<(), ClientError> {
         _ => Ok(()),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::Path;
+
+    #[test]
+    fn preflight_reports_a_missing_absolute_path_with_the_hosts_own_code_and_message() {
+        let dir = tempfile::tempdir().unwrap();
+        let missing = dir.path().join("missing.wav");
+        assert_eq!(
+            preflight_file(&missing),
+            Err(ClientError::Engine {
+                code: "E_ENGINE".into(),
+                message: format!("file not found: {}", missing.display()),
+            })
+        );
+    }
+
+    #[test]
+    fn preflight_passes_an_existing_file_and_leaves_relative_paths_to_the_host() {
+        let dir = tempfile::tempdir().unwrap();
+        let present = dir.path().join("present.wav");
+        std::fs::write(&present, b"RIFF").unwrap();
+        assert_eq!(preflight_file(&present), Ok(()));
+        // A relative path resolves in the host's working directory, which this process cannot see.
+        assert_eq!(preflight_file(Path::new("does-not-exist.wav")), Ok(()));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn preflight_refuses_a_path_the_json_wire_cannot_carry() {
+        use std::ffi::OsStr;
+        use std::os::unix::ffi::OsStrExt;
+        let path = Path::new(OsStr::from_bytes(b"/tmp/caf\xe9.wav"));
+        assert!(matches!(
+            preflight_file(path),
+            Err(ClientError::Unsupported(ref m)) if m.contains("UTF-8")
+        ));
+    }
+}

@@ -423,7 +423,7 @@ fn source_from(v: &Value, keys: [&str; 3], label: &str, want_video: bool) -> Gen
     let (which, value) = given[0];
     match which {
         0 => {
-            let path = std::path::PathBuf::from(value);
+            let path = crate::caller_path::caller_path(value)?;
             let ct = content_type(&path, want_video)?;
             let meta = std::fs::metadata(&path)
                 .map_err(|_| bad(format!("{} does not exist", path.display())))?;
@@ -1204,7 +1204,7 @@ fn prepared(ctx: &Context, input: &Value, kind: GenKind, mode: &str) -> GenResul
         let audio = text(input, "audio_path")
             .ok_or_else(|| bad(format!("{model} needs a local audio_path")))?;
         for (k, v) in [("image_path", image), ("audio_path", audio)] {
-            if !Path::new(v).is_file() {
+            if !crate::caller_path::caller_path(v)?.is_file() {
                 return Err(bad(format!("{k} not found: {v}")));
             }
         }

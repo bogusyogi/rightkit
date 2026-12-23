@@ -65,3 +65,21 @@ impl PendingRoute {
         inner.pending = None;
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_route_waits_until_the_page_is_ready() {
+        let route = PendingRoute::default();
+        route.created(Some("first".into()));
+        route.requested("second".into());
+        assert_eq!(route.ready().as_deref(), Some("second"));
+        route.requested("late".into());
+        assert_eq!(route.ready(), None);
+        route.gone();
+        route.requested("again".into());
+        assert_eq!(route.ready().as_deref(), Some("again"));
+    }
+}

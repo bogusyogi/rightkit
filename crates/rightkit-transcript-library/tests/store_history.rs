@@ -514,3 +514,11 @@ fn history_query_bounded_limit_clamps_out_of_range_input() {
     };
     assert_eq!(zero.bounded_limit(), 1);
 }
+
+#[test]
+fn empty_history_is_verified() {
+    assert!(rightkit_transcript_library::history::migration_verified(
+        &[],
+        0
+    ));
+}

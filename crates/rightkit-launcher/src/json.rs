@@ -164,3 +164,19 @@ impl<'de> serde::Deserialize<'de> for Value {
         deserializer.deserialize_any(Reader)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{Value, parse};
+
+    #[test]
+    fn json_keeps_member_order_and_rejects_garbage() {
+        let value = parse(br#"{"b": 1, "a": [true, "x"]}"#, 1024).expect("parses");
+        let Value::Object(members) = &value else {
+            panic!("not an object");
+        };
+        assert_eq!(members[0].0, "b");
+        assert_eq!(members[1].0, "a");
+        assert!(parse(b"{not json", 1024).is_none());
+    }
+}

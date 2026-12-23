@@ -185,3 +185,30 @@ impl ContextHandle for StaticContext {
         Err(AndroidError::Jni { code: JNI_NO_VM })
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn paths(files: &str) -> AppPaths {
+        AppPaths::new(files, "/c", "/n").unwrap()
+    }
+
+    #[test]
+    fn there_is_no_context_before_init() {
+        assert_eq!(
+            AndroidContext::get().err(),
+            Some(AndroidError::NotInitialised)
+        );
+        assert!(handle().is_err());
+    }
+
+    #[test]
+    fn repeated_init_must_repeat_the_paths() {
+        assert!(paths_match(&paths("/f"), &paths("/f")).is_ok());
+        assert!(matches!(
+            paths_match(&paths("/f"), &paths("/g")),
+            Err(AndroidError::Invalid { .. })
+        ));
+    }
+}

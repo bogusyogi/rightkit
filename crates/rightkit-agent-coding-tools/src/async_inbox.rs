@@ -251,6 +251,96 @@ pub fn pending_count(session_id: &str) -> usize {
         .unwrap_or(0)
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn push_then_drain_returns_fifo_order() {
+        let session = "test-session-fifo";
+        let _producer = activate_session(session);
+        push(session, "notification", "first", None);
+        push(session, "notification", "second", None);
+        push(session, "notification", "third", None);
+
+        let (messages, dropped) = drain(session, 10);
+        assert_eq!(dropped, 0);
+        let bodies: Vec<&str> = messages.iter().map(|m| m.body.as_str()).collect();
+        assert_eq!(bodies, vec!["first", "second", "third"]);
+        assert_eq!(pending_count(session), 0);
+    }
+
+    #[test]
+    fn drain_removes_only_up_to_limit() {
+        let session = "test-session-limit";
+        let _producer = activate_session(session);
+        for i in 0..5 {
+            push(session, "notification", format!("msg-{i}"), None);
+        }
+        let (messages, _) = drain(session, 2);
+        assert_eq!(messages.len(), 2);
+        assert_eq!(pending_count(session), 3);
+    }
+
+    #[test]
+    fn queue_is_bounded_and_reports_drops() {
+        let session = "test-session-bounded";
+        let _producer = activate_session(session);
+        for i in 0..(MAX_QUEUE_LEN + 10) {
+            push(session, "notification", format!("msg-{i}"), None);
+        }
+        assert_eq!(pending_count(session), MAX_QUEUE_LEN);
+
+        let (messages, dropped) = drain(session, MAX_QUEUE_LEN);
+        assert_eq!(messages.len(), MAX_QUEUE_LEN);
+        assert_eq!(dropped, 10);
+        // The oldest surviving message should be msg-10 (0..10 evicted).
+        assert_eq!(messages.first().unwrap().body, "msg-10");
+    }
+
+    fn test_ctx(session: &str, root: &std::path::Path) -> ToolContext {
+        ToolContext::new(
+            session,
+            root,
+            rightkit_agent_policy::PermissionMode::Bypass,
+            rightkit_agent_policy::WorkspaceTrust::Trusted,
+        )
+    }
+
+    #[tokio::test]
+    async fn tool_execute_reads_then_acknowledges_messages() {
+        let session = "test-session-tool-read-ack";
+        let _producer = activate_session(session);
+        push(session, "notification", "hello", Some(json!({"k": "v"})));
+
+        let dir = tempfile::tempdir().unwrap();
+        let ctx = test_ctx(session, dir.path());
+        let result = AsyncInboxTool.execute(json!({"limit": 5}), &ctx).await;
+        assert!(!result.is_error);
+        assert!(result.content.contains("hello"));
+        assert_eq!(pending_count(session), 1);
+        let result = AsyncInboxTool
+            .execute(json!({"action": "acknowledge", "throughId": 1}), &ctx)
+            .await;
+        assert!(!result.is_error);
+        assert_eq!(pending_count(session), 0);
+    }
+
+    #[test]
+    fn retired_producer_cannot_deliver_into_reused_session_id() {
+        let session = "test-session-producer-lifetime";
+        let first = activate_session(session);
+        assert_eq!(first.push("job", "first", None), Some(1));
+        retire_session(session);
+        let second = activate_session(session);
+        assert_eq!(first.push("job", "late", None), None);
+        assert_eq!(second.push("job", "fresh", None), Some(1));
+        let (messages, _) = read(session, 10);
+        assert_eq!(messages.len(), 1);
+        assert_eq!(messages[0].body, "fresh");
+    }
+}
+
 /// `async_inbox` — read or acknowledge this session's asynchronous queue.
 ///
 /// Read-only from the tool-call perspective (it mutates only the inbox's

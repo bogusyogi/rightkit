@@ -30,7 +30,9 @@ use serde::{Deserialize, Serialize};
 use walkdir::WalkDir;
 
 use crate::error::{broker_error, WorkspaceError};
+use crate::explorer::require_opened_folder;
 use crate::grants::PathGrants;
+use crate::store::Db;
 
 /// Longest accepted search text, in characters.
 pub const MAX_QUERY_CHARS: usize = 256;
@@ -198,6 +200,7 @@ impl FolderSearches {
 /// unless `emit` already returned `false`.
 pub fn run_folder_search(
     req: &FolderSearchRequest,
+    db: &Db,
     grants: &dyn PathGrants,
     cancel: &AtomicBool,
     emit: &mut dyn FnMut(FolderSearchBatch) -> bool,
@@ -214,6 +217,8 @@ pub fn run_folder_search(
     }
     let matcher = Matcher::new(req)?;
 
+    // A network root is judged by its text, as listing a folder is, before anything looks at it.
+    require_opened_folder(db, grants, &req.root)?;
     // Canonicalize only; this is not a grant check.
     let root = grants
         .normalize_existing_file(&req.root)

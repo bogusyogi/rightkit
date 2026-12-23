@@ -129,3 +129,30 @@ fn read_exception(env: &mut Env<'_>) -> BridgeError {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn exception_codes_map_to_bridge_errors() {
+        assert_eq!(code_to_bridge_error(1), BridgeError::NoContext);
+        assert_eq!(code_to_bridge_error(2), BridgeError::KeyMissing);
+        assert_eq!(code_to_bridge_error(3), BridgeError::AuthenticationFailed);
+        assert_eq!(code_to_bridge_error(100), BridgeError::Failed(100));
+        assert_eq!(code_to_bridge_error(0), BridgeError::Failed(0));
+    }
+
+    #[test]
+    fn a_call_before_init_is_no_context() {
+        let bridge = JniKeystoreBridge;
+        assert_eq!(
+            bridge.encrypt("alias", b"secret", b"aad"),
+            Err(BridgeError::NoContext)
+        );
+        assert_eq!(
+            bridge.decrypt("alias", b"blob", b"aad"),
+            Err(BridgeError::NoContext)
+        );
+    }
+}

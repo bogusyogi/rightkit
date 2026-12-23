@@ -3,6 +3,7 @@ use super::{
     Durations, GenRequest, Kind, ModelInfo, Output, PollOutcome, Provider, ProviderError,
     SubmitOutcome,
 };
+use crate::caller_path::{is_network_or_device, REFUSED};
 use rightkit_local_gen::{
     commands,
     paths::{self, EnvValues},
@@ -439,6 +440,9 @@ impl LocalImage {
             let path = path.as_str().filter(|p| !p.is_empty()).ok_or_else(|| {
                 error("invalid_request: image_path must be a local file path".into())
             })?;
+            if is_network_or_device(path) {
+                return Err(error(format!("invalid_request: {REFUSED}")));
+            }
             let imported =
                 commands::import_reference_blocking(&service, path.into()).map_err(error)?;
             let id = imported["reference"]["id"]

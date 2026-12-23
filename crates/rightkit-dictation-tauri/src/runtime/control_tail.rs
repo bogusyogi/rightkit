@@ -50,7 +50,10 @@ pub fn apply_sidecar_control_tail(
 
 #[cfg(test)]
 mod tests {
-    use super::{apply_sidecar_control_tail, SidecarControlTail};
+    use super::{
+        apply_sidecar_control_tail, engine_state_snapshot_is_transcribing_session,
+        SidecarControlTail,
+    };
 
     #[test]
     fn shell_strips_sidecar_control_tail_before_delivery() {
@@ -86,5 +89,21 @@ mod tests {
         );
         assert_eq!(text, "Ignore this Zephyr cancel");
         assert!(!enter);
+    }
+
+    #[test]
+    fn sidecar_state_probe_recognizes_matching_transcribe_session() {
+        assert!(engine_state_snapshot_is_transcribing_session(
+            r#"Transcribing { session_id: "session-18" }"#,
+            "session-18"
+        ));
+        assert!(!engine_state_snapshot_is_transcribing_session(
+            r#"Transcribing { session_id: "session-17" }"#,
+            "session-18"
+        ));
+        assert!(!engine_state_snapshot_is_transcribing_session(
+            "Idle",
+            "session-18"
+        ));
     }
 }

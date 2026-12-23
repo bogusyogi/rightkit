@@ -322,3 +322,126 @@ async fn bounded_probe(
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{OcrRect, MACOS_VISION_UNAVAILABLE};
+    use std::cell::RefCell;
+    use std::collections::VecDeque;
+
+    fn line() -> OcrLine {
+        OcrLine {
+            text: "a".to_string(),
+            rect: OcrRect {
+                x: 0.0,
+                y: 0.0,
+                width: 1.0,
+                height: 1.0,
+            },
+            confidence: None,
+        }
+    }
+
+    /// Runs the page policy over scripted child results and returns each child's deadline.
+    fn page(
+        results: Vec<Result<Vec<OcrLine>, String>>,
+    ) -> (Result<Vec<OcrLine>, String>, Vec<Duration>) {
+        let queue = RefCell::new(VecDeque::from(results));
+        let seen = RefCell::new(Vec::new());
+        let out = isolated_page(b"page", |_, deadline| {
+            seen.borrow_mut().push(deadline);
+            queue
+                .borrow_mut()
+                .pop_front()
+                .expect("unexpected extra run")
+        });
+        (out, seen.into_inner())
+    }
+
+    #[test]
+    fn text_needs_no_canary_and_a_blank_page_needs_one() {
+        let (out, runs) = page(vec![Ok(vec![line()])]);
+        assert_eq!(out.map(|l| l.len()), Ok(1));
+        assert_eq!(runs.len(), 1);
+        let (out, runs) = page(vec![Ok(vec![]), Ok(vec![line()])]);
+        assert_eq!(out.map(|l| l.len()), Ok(0));
+        assert_eq!(runs.len(), 2);
+        assert!(runs[1] <= runs[0], "the canary gets what the page left");
+    }
+
+    #[test]
+    fn a_blank_page_is_refused_when_the_canary_fails() {
+        let (out, _) = page(vec![Ok(vec![]), Ok(vec![])]);
+        assert!(out.unwrap_err().contains("canary returned no observations"));
+        let (out, _) = page(vec![Ok(vec![]), Err("boom".to_string())]);
+        assert_eq!(out.unwrap_err(), "Vision canary worker failed: boom");
+        let unavailable = format!("{MACOS_VISION_UNAVAILABLE} no");
+        let (out, _) = page(vec![Ok(vec![]), Err(unavailable.clone())]);
+        assert_eq!(out.unwrap_err(), unavailable);
+    }
+
+    #[test]
+    fn probe_verdicts() {
+        assert_eq!(isolated_probe(|_, _| Ok(vec![line()])), Ok(true));
+        assert!(isolated_probe(|_, _| Ok(vec![])).is_err());
+        assert_eq!(
+            isolated_probe(|_, _| Err(format!("{MACOS_VISION_UNAVAILABLE} no"))),
+            Ok(false)
+        );
+        assert_eq!(
+            isolated_probe(|_, _| Err("boom".to_string())),
+            Err("boom".to_string())
+        );
+    }
+
+    #[test]
+    fn size_limit_and_error_prefixes() {
+        assert!(check_page_size(MAX_PAGE_BYTES).is_ok());
+        assert!(check_page_size(MAX_PAGE_BYTES + 1)
+            .unwrap_err()
+            .contains("32 MiB"));
+        assert_eq!(page_error("bad".to_string()), "OCR recognition failed: bad");
+        let unavailable = format!("{MACOS_VISION_UNAVAILABLE} no");
+        assert_eq!(page_error(unavailable.clone()), unavailable);
+    }
+
+    #[tokio::test]
+    async fn a_taken_slot_reports_busy() {
+        let ocr = PageOcr::build(None, None, Duration::from_millis(20), PROBE_WAIT);
+        let _held = ocr.state.slot.clone().acquire_owned().await.expect("slot");
+        assert_eq!(ocr.recognize(b"page").await.unwrap_err(), PAGE_BUSY_MESSAGE);
+    }
+
+    #[tokio::test]
+    async fn a_failed_probe_is_retried_and_a_verdict_is_kept() {
+        let slot: ProbeSlot = Mutex::new(None);
+        let wait = Duration::from_secs(5);
+        let failed = bounded_probe(&slot, wait, || Err("x".to_string())).await;
+        assert_eq!(failed, Err("OCR availability probe failed: x".to_string()));
+        assert_eq!(bounded_probe(&slot, wait, || Ok(false)).await, Ok(false));
+        assert_eq!(bounded_probe(&slot, wait, || Ok(true)).await, Ok(false));
+    }
+
+    #[tokio::test]
+    async fn a_slow_probe_times_out_and_is_joined_later() {
+        let slot: ProbeSlot = Mutex::new(None);
+        let (release, held) = std::sync::mpsc::channel::<()>();
+        let slow = bounded_probe(&slot, Duration::from_millis(20), move || {
+            let released = held.recv().is_ok();
+            Ok(released)
+        })
+        .await;
+        assert!(slow.unwrap_err().contains("exceeded"));
+        release.send(()).expect("probe still waiting");
+        let joined = bounded_probe(&slot, Duration::from_secs(5), || Ok(false)).await;
+        assert_eq!(joined, Ok(true));
+    }
+
+    #[tokio::test]
+    async fn a_panicking_probe_resolves() {
+        let slot: ProbeSlot = Mutex::new(None);
+        let out = bounded_probe(&slot, Duration::from_secs(5), || panic!("probe")).await;
+        assert!(out.unwrap_err().contains("panicked"));
+    }
+}

@@ -83,3 +83,21 @@ fn variant_i32(v: i32) -> VARIANT {
         },
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_success_codes_take_a_com_reference() {
+        assert!(init_needs_uninit(0)); // S_OK
+        assert!(init_needs_uninit(1)); // S_FALSE
+        assert!(!init_needs_uninit(0x8001_0106_u32 as i32)); // RPC_E_CHANGED_MODE
+        assert!(!init_needs_uninit(0x8007_000E_u32 as i32)); // E_OUTOFMEMORY
+    }
+
+    #[test]
+    fn null_window_is_refused() {
+        assert!(matches!(default_action(0, 0), Err(Error::NotFound(_))));
+    }
+}

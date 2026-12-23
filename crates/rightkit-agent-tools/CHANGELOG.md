@@ -2,6 +2,7 @@
 
 ## 0.4.11
 
+- Security: `file_open::existing_file` and `checked_open_path` refuse a network or device path from its text, before the disk is asked. On Windows, looking at such a path contacts that server. A file on a mapped drive keeps its drive name, so it still opens.
 - `right-ctl qa`: the session's `app.log` holds the dev app's standard output too, not only its errors, and a restart adds to it. `open` and `close` answer its path as `log`.
 - `right-ctl qa close` fails while a process the dev app started is still running, and names it. The restore is done and verified before that check.
 - Added to the `right-ctl` CLI: `qa restart --app <name>` quits the dev app and starts it again on the session's data. It needs `rightkit-qa-host` 0.1.1 in the dev app; an app that does not accept is not stopped. The library is unchanged.

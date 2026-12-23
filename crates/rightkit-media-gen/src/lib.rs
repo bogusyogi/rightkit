@@ -19,6 +19,7 @@
 pub mod api;
 pub mod avatars;
 pub mod balances;
+pub mod caller_path;
 pub mod capabilities;
 pub mod catalogue;
 pub mod credentials;

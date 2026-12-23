@@ -468,3 +468,69 @@ mod hidden_window_tests {
         assert!(returned.is_ok());
     }
 }
+
+#[cfg(test)]
+mod superseded_capture_tests {
+    use super::super::media_guard::MediaLifecycle;
+    use super::*;
+
+    static BEGINS: AtomicBool = AtomicBool::new(false);
+    static RESTORES: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new());
+
+    /// A capture orphaned by a lost session once failed every later Start with "already
+    /// recording" for the life of the process.
+    #[test]
+    fn a_new_start_supersedes_a_capture_left_by_a_lost_session() {
+        static RECORDER: Recorder = Recorder::new(|_, _| {});
+        let stop = Arc::new(AtomicBool::new(false));
+        let exited = Arc::new(AtomicBool::new(false));
+        let samples = Arc::new(Mutex::new(vec![0.25_f32; 1_600]));
+        let worker = {
+            let stop = Arc::clone(&stop);
+            let exited = Arc::clone(&exited);
+            std::thread::spawn(move || {
+                while !stop.load(Ordering::Acquire) {
+                    std::thread::yield_now();
+                }
+                exited.store(true, Ordering::Release);
+            })
+        };
+        let media = MediaPauseGuard::begin(
+            "orphan",
+            MediaLifecycle::new(
+                |_| BEGINS.store(true, Ordering::SeqCst),
+                |session, reason| {
+                    RESTORES
+                        .lock()
+                        .unwrap()
+                        .push((session.to_string(), reason.to_string()));
+                },
+            ),
+        );
+        assert!(BEGINS.load(Ordering::SeqCst));
+        let mut slot = Some(ActiveCapture {
+            setup_id: "orphan".to_string(),
+            stop,
+            samples: Arc::clone(&samples),
+            error: Arc::new(Mutex::new(None)),
+            worker,
+            media,
+        });
+
+        assert!(RECORDER.supersede_active_capture(&mut slot));
+
+        assert!(slot.is_none(), "the slot is free for the new capture");
+        assert!(exited.load(Ordering::Acquire), "the worker was joined");
+        assert!(
+            samples.lock().unwrap().is_empty(),
+            "the samples are dropped"
+        );
+        assert_eq!(
+            *RESTORES.lock().unwrap(),
+            [("orphan".to_string(), "capture_superseded".to_string())],
+            "the paused media is restored exactly once, for that session"
+        );
+        // An empty slot is simply free.
+        assert!(!RECORDER.supersede_active_capture(&mut slot));
+    }
+}

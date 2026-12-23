@@ -1027,3 +1027,628 @@ mod platform {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::HashSet;
+    use std::sync::atomic::AtomicUsize;
+
+    /// Records every call in order; any named call can be made to fail.
+    #[derive(Default)]
+    struct Fake {
+        calls: Vec<&'static str>,
+        failing: HashSet<&'static str>,
+    }
+
+    impl Fake {
+        fn failing(names: &[&'static str]) -> Self {
+            Self {
+                failing: names.iter().copied().collect(),
+                ..Self::default()
+            }
+        }
+        fn call(&mut self, name: &'static str) -> Result<(), String> {
+            self.calls.push(name);
+            if self.failing.contains(name) {
+                Err(format!("{name} failed"))
+            } else {
+                Ok(())
+            }
+        }
+    }
+
+    impl Controller for Fake {
+        fn set_visible(&mut self, visible: bool) -> Result<(), String> {
+            self.call(if visible { "show" } else { "hide" })
+        }
+        fn try_suspend(&mut self) -> Result<(), String> {
+            self.call("suspend")
+        }
+        fn resume(&mut self) -> Result<(), String> {
+            self.call("resume")
+        }
+    }
+
+    #[test]
+    fn suspend_is_hide_then_suspend() {
+        let (mut a, mut c) = (Applied::default(), Fake::default());
+        a.hide_and_suspend(&mut c, Instant::now()).unwrap();
+        assert_eq!(c.calls, ["hide", "suspend"]);
+        assert!(a.hidden && a.suspended);
+    }
+
+    #[test]
+    fn a_failed_hide_means_no_suspend_and_a_running_webview() {
+        let (mut a, mut c) = (Applied::default(), Fake::failing(&["hide"]));
+        let f = a.hide_and_suspend(&mut c, Instant::now()).unwrap_err();
+        assert_eq!(f.phase, IdlePhase::Suspend);
+        assert_eq!(c.calls, ["hide"], "TrySuspend must not run");
+        assert!(!a.hidden && !a.suspended);
+    }
+
+    #[test]
+    fn an_immediate_hide_is_not_repeated_by_the_suspend() {
+        let (mut a, mut c) = (Applied::default(), Fake::default());
+        a.hide(&mut c).unwrap();
+        a.hide_and_suspend(&mut c, Instant::now()).unwrap();
+        assert_eq!(c.calls, ["hide", "suspend"]);
+    }
+
+    #[test]
+    fn a_failed_immediate_hide_is_retried_by_the_suspend() {
+        let (mut a, mut c) = (Applied::default(), Fake::failing(&["hide"]));
+        assert!(a.hide(&mut c).is_err());
+        c.failing.clear();
+        a.hide_and_suspend(&mut c, Instant::now()).unwrap();
+        assert_eq!(c.calls, ["hide", "hide", "suspend"]);
+    }
+
+    #[test]
+    fn a_failed_try_suspend_leaves_the_controller_hidden_not_suspended() {
+        let (mut a, mut c) = (Applied::default(), Fake::failing(&["suspend"]));
+        assert!(a.hide_and_suspend(&mut c, Instant::now()).is_err());
+        assert!(a.hidden && !a.suspended);
+        // Resume then shows only.
+        c.calls.clear();
+        assert_eq!(
+            a.resume_and_show(&mut c, Instant::now()).unwrap(),
+            ResumeStep::Nothing
+        );
+        assert_eq!(c.calls, ["show"]);
+    }
+
+    #[test]
+    fn resume_is_resume_then_show() {
+        let (mut a, mut c) = (Applied::default(), Fake::default());
+        let t0 = Instant::now();
+        a.hide_and_suspend(&mut c, t0).unwrap();
+        c.calls.clear();
+        let step = a
+            .resume_and_show(&mut c, t0 + Duration::from_secs(5))
+            .unwrap();
+        assert_eq!(c.calls, ["resume", "show"]);
+        assert_eq!(step, ResumeStep::Resumed(Duration::from_secs(5)));
+        assert!(!a.hidden && !a.suspended);
+    }
+
+    #[test]
+    fn a_failed_resume_means_no_show_and_an_error_then_retries() {
+        let (mut a, mut c) = (Applied::default(), Fake::default());
+        a.hide_and_suspend(&mut c, Instant::now()).unwrap();
+        c.calls.clear();
+        c.failing.insert("resume");
+        let f = a.resume_and_show(&mut c, Instant::now()).unwrap_err();
+        assert_eq!(f.phase, IdlePhase::Resume);
+        assert_eq!(c.calls, ["resume"], "no show after a failed resume");
+        assert!(a.hidden && a.suspended, "still pending");
+        c.failing.clear();
+        c.calls.clear();
+        assert!(matches!(
+            a.resume_and_show(&mut c, Instant::now()),
+            Ok(ResumeStep::Resumed(_))
+        ));
+        assert_eq!(c.calls, ["resume", "show"]);
+    }
+
+    #[test]
+    fn a_failed_show_is_surfaced_and_retried_on_the_next_request_without_resuming_again() {
+        let (mut a, mut c) = (Applied::default(), Fake::default());
+        a.hide_and_suspend(&mut c, Instant::now()).unwrap();
+        c.calls.clear();
+        c.failing.insert("show");
+        let f = a.resume_and_show(&mut c, Instant::now()).unwrap_err();
+        assert_eq!(f.phase, IdlePhase::Resume);
+        assert_eq!(c.calls, ["resume", "show"]);
+        assert!(a.hidden && !a.suspended);
+        c.failing.clear();
+        c.calls.clear();
+        let step = a.resume_and_show(&mut c, Instant::now()).unwrap();
+        assert_eq!(c.calls, ["show"]);
+        assert!(
+            matches!(step, ResumeStep::Resumed(_)),
+            "resumed hook still fires once"
+        );
+        // And a further request is a no-op.
+        c.calls.clear();
+        assert_eq!(
+            a.resume_and_show(&mut c, Instant::now()).unwrap(),
+            ResumeStep::Nothing
+        );
+        assert!(c.calls.is_empty());
+    }
+
+    #[test]
+    fn resume_with_nothing_suspended_makes_no_call() {
+        let (mut a, mut c) = (Applied::default(), Fake::default());
+        assert_eq!(
+            a.resume_and_show(&mut c, Instant::now()).unwrap(),
+            ResumeStep::Nothing
+        );
+        assert!(c.calls.is_empty());
+    }
+
+    #[test]
+    fn a_hide_alone_is_undone_by_a_show_alone() {
+        let (mut a, mut c) = (Applied::default(), Fake::default());
+        a.hide(&mut c).unwrap();
+        c.calls.clear();
+        let step = a.resume_and_show(&mut c, Instant::now()).unwrap();
+        assert_eq!(c.calls, ["show"]);
+        assert_eq!(a.classify(true, step), ResumeStep::Shown);
+    }
+
+    #[test]
+    fn a_failed_suspend_is_forgotten_by_the_state_machine() {
+        let mut s = IdleState::default();
+        let (g, _) = s.on_hidden();
+        assert_eq!(s.on_timer(g), IdleAction::SuspendNow);
+        s.on_suspend_failed();
+        assert_eq!(s.snapshot(), (true, false));
+        let (_, action) = s.on_hidden();
+        assert_eq!(action, IdleAction::HideControllerAndStartTimer);
+    }
+
+    #[test]
+    fn the_transition_hook_fires_once_per_call_and_is_silent_when_unset() {
+        let count = Arc::new(AtomicUsize::new(0));
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let (c2, s2) = (count.clone(), seen.clone());
+        let host = IdleHost::new(Duration::from_secs(1)).with_on_transition(Some(Arc::new(
+            move |t: &IdleTransition| {
+                c2.fetch_add(1, Ordering::SeqCst);
+                s2.lock().unwrap().push(t.clone());
+            },
+        )));
+        host.transition(
+            IdleTransitionKind::Suspended,
+            "main",
+            Duration::from_secs(30),
+        );
+        host.transition(IdleTransitionKind::Resumed, "main", Duration::from_secs(4));
+        assert_eq!(count.load(Ordering::SeqCst), 2);
+        let seen = seen.lock().unwrap();
+        assert_eq!(seen[0].kind, IdleTransitionKind::Suspended);
+        assert_eq!(seen[0].window, "main");
+        assert_eq!(seen[0].elapsed, Duration::from_secs(30));
+        assert_eq!(seen[1].kind, IdleTransitionKind::Resumed);
+        // Unset: no panic, no effect.
+        IdleHost::new(Duration::from_secs(1)).transition(
+            IdleTransitionKind::Suspended,
+            "main",
+            Duration::ZERO,
+        );
+    }
+
+    /// One minimise-only cycle as the shell drives it: tracker, state machine, then the controller.
+    struct Cycle {
+        tracker: MinimizeTracker,
+        state: IdleState,
+        applied: Applied,
+        c: Fake,
+    }
+
+    impl Cycle {
+        fn new() -> Self {
+            Self {
+                tracker: MinimizeTracker::default(),
+                state: IdleState::default(),
+                applied: Applied::default(),
+                c: Fake::default(),
+            }
+        }
+        /// A minimise (`true`) or restore (`false`); `timer` lets the idle timer fire after a minimise.
+        fn minimised(&mut self, minimised: bool, timer: bool) {
+            match self.tracker.step(minimised) {
+                MinimizeStep::Start => {
+                    let (g, _) = self.state.on_hidden();
+                    self.applied.hide(&mut self.c).unwrap();
+                    if timer && self.state.on_timer(g) == IdleAction::SuspendNow {
+                        self.applied
+                            .hide_and_suspend(&mut self.c, Instant::now())
+                            .unwrap();
+                    }
+                }
+                MinimizeStep::End => {
+                    self.tracker.clear();
+                    self.state.on_visible();
+                    self.applied
+                        .resume_and_show(&mut self.c, Instant::now())
+                        .unwrap();
+                }
+                MinimizeStep::None => {}
+            }
+        }
+    }
+
+    #[test]
+    fn minimise_only_trigger_ignores_hides_and_always_accepts_a_minimise() {
+        for trigger in [IdleTrigger::HiddenOrMinimised, IdleTrigger::Minimised] {
+            assert!(source_starts_idle(trigger, IdleSource::Minimise));
+        }
+        assert!(source_starts_idle(
+            IdleTrigger::HiddenOrMinimised,
+            IdleSource::Hide
+        ));
+        assert!(!source_starts_idle(
+            IdleTrigger::Minimised,
+            IdleSource::Hide
+        ));
+        let o = IdleOptions::default().on_minimise(true);
+        assert_eq!(o.trigger, IdleTrigger::Minimised);
+        assert!(o.minimise_enabled() && !o.start_on_minimize);
+        assert!(!IdleOptions::default().minimise_enabled());
+        assert_eq!(o.on_minimise(false).trigger, IdleTrigger::HiddenOrMinimised);
+    }
+
+    #[test]
+    fn minimise_then_restore_suspends_and_resumes_in_order() {
+        let mut m = Cycle::new();
+        m.minimised(true, true);
+        assert_eq!(m.c.calls, ["hide", "suspend"]);
+        m.c.calls.clear();
+        m.minimised(false, false);
+        assert_eq!(m.c.calls, ["resume", "show"]);
+        assert_eq!(m.state.snapshot(), (false, false));
+    }
+
+    #[test]
+    fn a_double_minimise_changes_nothing_the_second_time() {
+        let mut m = Cycle::new();
+        m.minimised(true, true);
+        m.c.calls.clear();
+        m.minimised(true, true);
+        assert!(m.c.calls.is_empty());
+        m.minimised(false, false);
+        assert_eq!(m.c.calls, ["resume", "show"]);
+    }
+
+    #[test]
+    fn a_restore_before_the_timer_only_shows_and_never_resumes() {
+        let mut m = Cycle::new();
+        m.minimised(true, false);
+        m.minimised(false, false);
+        assert_eq!(m.c.calls, ["hide", "show"]);
+    }
+
+    #[test]
+    fn a_restore_with_no_minimise_makes_no_controller_call() {
+        let mut m = Cycle::new();
+        m.minimised(false, false);
+        assert!(m.c.calls.is_empty());
+    }
+
+    #[test]
+    fn the_minimise_trigger_honours_a_per_hide_delay() {
+        let host = Duration::from_secs(30);
+        assert_eq!(
+            minimize_action(host, MinimizeStep::Start, None),
+            MinimizeAction::Hide { delay: host }
+        );
+        assert_eq!(
+            minimize_action(host, MinimizeStep::Start, Some(Duration::from_secs(2))),
+            MinimizeAction::Hide {
+                delay: Duration::from_secs(2)
+            }
+        );
+        assert_eq!(
+            minimize_action(
+                host,
+                MinimizeStep::Start,
+                Some(Duration::from_secs(10 * 24 * 3600))
+            ),
+            MinimizeAction::Hide {
+                delay: MAX_SUSPEND_AFTER
+            }
+        );
+        assert_eq!(
+            minimize_action(host, MinimizeStep::End, Some(Duration::ZERO)),
+            MinimizeAction::Visible
+        );
+        assert_eq!(
+            minimize_action(host, MinimizeStep::None, None),
+            MinimizeAction::None
+        );
+    }
+}
+
+#[cfg(test)]
+mod idle_option_tests {
+    use super::{
+        effective_delay, hide_plan, source_starts_idle, ControllerHide, HidePlan, IdleAction,
+        IdleEvents, IdleHost, IdleOptions, IdleSource, IdleState, IdleTrigger, MinimizeStep,
+        MinimizeTracker, DEFAULT_SUSPEND_AFTER, MAX_SUSPEND_AFTER,
+    };
+    use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    #[test]
+    fn the_timeout_is_per_host_with_a_per_hide_override_and_a_clamp() {
+        let host = Duration::from_secs(90);
+        assert_eq!(effective_delay(host, None), host);
+        assert_eq!(
+            effective_delay(host, Some(Duration::from_secs(5))),
+            Duration::from_secs(5)
+        );
+        assert_eq!(effective_delay(host, Some(Duration::ZERO)), Duration::ZERO);
+        assert_eq!(
+            effective_delay(host, Some(Duration::from_secs(10 * 24 * 3600))),
+            MAX_SUSPEND_AFTER
+        );
+        let mut options = IdleOptions::default();
+        options.suspend_after = Duration::from_secs(120);
+        let configured = IdleHost::new(DEFAULT_SUSPEND_AFTER).with_options(options);
+        assert_eq!(configured.suspend_after, Duration::from_secs(120));
+        assert_eq!(configured.options.suspend_after, Duration::from_secs(120));
+    }
+
+    #[test]
+    fn the_controller_is_hidden_at_once_by_default_and_on_the_timer_when_asked() {
+        assert_eq!(
+            hide_plan(ControllerHide::Immediate, false),
+            HidePlan {
+                now: true,
+                on_timer: false
+            }
+        );
+        assert_eq!(
+            hide_plan(ControllerHide::OnTimer, false),
+            HidePlan {
+                now: false,
+                on_timer: true
+            }
+        );
+        // The OS already hid the window (close-to-tray): no controller call in either mode.
+        for mode in [ControllerHide::Immediate, ControllerHide::OnTimer] {
+            assert_eq!(
+                hide_plan(mode, true),
+                HidePlan {
+                    now: false,
+                    on_timer: false
+                }
+            );
+        }
+    }
+
+    #[test]
+    fn a_minimise_starts_the_timer_once_and_a_restore_ends_only_that() {
+        let t = MinimizeTracker::default();
+        assert_eq!(
+            t.step(false),
+            MinimizeStep::None,
+            "restore with no minimise"
+        );
+        assert_eq!(t.step(true), MinimizeStep::Start);
+        assert_eq!(
+            t.step(true),
+            MinimizeStep::None,
+            "repeated resize while minimised"
+        );
+        assert_eq!(t.step(false), MinimizeStep::End);
+        assert_eq!(t.step(false), MinimizeStep::None);
+        // Visible by another route (focus) clears it, so the next minimise starts afresh.
+        assert_eq!(t.step(true), MinimizeStep::Start);
+        t.clear();
+        assert_eq!(t.step(false), MinimizeStep::None);
+        assert_eq!(t.step(true), MinimizeStep::Start);
+    }
+
+    #[test]
+    fn a_stale_timer_after_a_restore_never_suspends_and_a_new_hide_does() {
+        let mut s = IdleState::default();
+        let (generation, _) = s.on_hidden();
+        // Restored before the timer: the stale timer must not suspend.
+        s.on_visible();
+        assert_eq!(s.on_timer(generation), IdleAction::None);
+        let (generation, _) = s.on_hidden();
+        assert_eq!(s.on_timer(generation), IdleAction::SuspendNow);
+    }
+
+    #[test]
+    fn idle_events_are_gated_by_whether_the_platform_really_suspends() {
+        for native in [false, true] {
+            assert!(IdleEvents::Always.emits(native));
+        }
+        assert!(!IdleEvents::NativeSuspendOnly.emits(false));
+        assert!(IdleEvents::NativeSuspendOnly.emits(true));
+    }
+
+    #[test]
+    fn the_provider_is_read_at_each_hide_and_again_at_the_next_hide() {
+        let ms = Arc::new(AtomicU64::new(5_000));
+        let calls = Arc::new(AtomicUsize::new(0));
+        let (m, c) = (ms.clone(), calls.clone());
+        let options = IdleOptions::default().suspend_after_with(move || {
+            c.fetch_add(1, Ordering::SeqCst);
+            Some(Duration::from_millis(m.load(Ordering::SeqCst)))
+        });
+        assert_eq!(
+            calls.load(Ordering::SeqCst),
+            0,
+            "not evaluated at build time"
+        );
+        let host = IdleHost::new(DEFAULT_SUSPEND_AFTER).with_options(options);
+        assert_eq!(
+            host.options.hide_delay(host.suspend_after, None),
+            Duration::from_secs(5)
+        );
+        // The value changes between hides; the next hide sees it.
+        ms.store(9_000, Ordering::SeqCst);
+        assert_eq!(
+            host.options.hide_delay(host.suspend_after, None),
+            Duration::from_secs(9)
+        );
+        assert_eq!(calls.load(Ordering::SeqCst), 2, "once per hide");
+    }
+
+    #[test]
+    fn a_provider_returning_none_falls_back_to_the_fixed_suspend_after() {
+        let mut options = IdleOptions::default();
+        options.suspend_after = Duration::from_secs(120);
+        let options = options.suspend_after_with(|| None);
+        assert_eq!(
+            options.hide_delay(Duration::from_secs(120), None),
+            Duration::from_secs(120)
+        );
+        // The fixed value is what the host passes in, so it is used even if it differs from the field.
+        assert_eq!(
+            options.hide_delay(Duration::from_secs(7), None),
+            Duration::from_secs(7)
+        );
+    }
+
+    #[test]
+    fn a_panicking_provider_falls_back_and_the_next_hide_still_works() {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let c = calls.clone();
+        let options = IdleOptions::default().suspend_after_with(move || {
+            c.fetch_add(1, Ordering::SeqCst);
+            panic!("provider failed on purpose (test)");
+        });
+        let fixed = Duration::from_secs(45);
+        assert_eq!(options.hide_delay(fixed, None), fixed);
+        assert_eq!(
+            options.hide_delay(fixed, None),
+            fixed,
+            "later hides still run"
+        );
+        assert_eq!(calls.load(Ordering::SeqCst), 2);
+    }
+
+    #[test]
+    fn an_explicit_per_hide_delay_wins_and_skips_the_provider() {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let c = calls.clone();
+        let options = IdleOptions::default().suspend_after_with(move || {
+            c.fetch_add(1, Ordering::SeqCst);
+            Some(Duration::from_secs(60))
+        });
+        assert_eq!(
+            options.hide_delay(DEFAULT_SUSPEND_AFTER, Some(Duration::from_secs(3))),
+            Duration::from_secs(3)
+        );
+        assert_eq!(calls.load(Ordering::SeqCst), 0);
+    }
+
+    #[test]
+    fn a_provider_value_is_clamped_like_any_other_delay() {
+        let options =
+            IdleOptions::default().suspend_after_with(|| Some(Duration::from_secs(10 * 24 * 3600)));
+        assert_eq!(
+            options.hide_delay(DEFAULT_SUSPEND_AFTER, None),
+            MAX_SUSPEND_AFTER
+        );
+    }
+
+    #[test]
+    fn minimise_only_idle_is_opt_in_and_ignores_hides() {
+        let o = IdleOptions::default();
+        assert_eq!(o.trigger, IdleTrigger::HiddenOrMinimised);
+        assert!(!o.minimise_enabled());
+        let o = IdleOptions::default().on_minimise(true);
+        assert_eq!(o.trigger, IdleTrigger::Minimised);
+        assert!(
+            o.minimise_enabled(),
+            "a minimise feeds idle without start_on_minimize"
+        );
+        assert!(!source_starts_idle(o.trigger, IdleSource::Hide));
+        assert!(source_starts_idle(o.trigger, IdleSource::Minimise));
+        // The default trigger keeps accepting a tray hide.
+        assert!(source_starts_idle(
+            IdleTrigger::HiddenOrMinimised,
+            IdleSource::Hide
+        ));
+        assert!(IdleOptions::default()
+            .start_on_minimize(true)
+            .minimise_enabled());
+        assert_ne!(o, IdleOptions::default());
+        // Host wiring keeps the trigger.
+        let host = IdleHost::new(Duration::from_secs(1)).with_options(o);
+        assert_eq!(host.options.trigger, IdleTrigger::Minimised);
+    }
+}
+
+#[cfg(test)]
+mod restored_tests {
+    use super::*;
+    use std::sync::{Arc, Mutex};
+    use std::time::Duration;
+
+    // ---------------------------------------------------------------------------------------------
+    // Stream observer
+    // ---------------------------------------------------------------------------------------------
+
+    // ---------------------------------------------------------------------------------------------
+    // Setup recovery
+    // ---------------------------------------------------------------------------------------------
+
+    // ---------------------------------------------------------------------------------------------
+    // Modular install
+    // ---------------------------------------------------------------------------------------------
+
+    #[test]
+    fn idle_suspend_and_resume_failures_reach_the_callback() {
+        let seen: Arc<Mutex<Vec<IdleFailure>>> = Arc::new(Mutex::new(Vec::new()));
+        let sink = Arc::clone(&seen);
+        let host = IdleHost::new(Duration::from_secs(30)).with_on_error(Some(Arc::new(
+            move |f: &IdleFailure| {
+                sink.lock().unwrap().push(f.clone());
+            },
+        )));
+
+        host.report_failure(IdlePhase::Suspend, "main", "TrySuspend failed: 0x80004005");
+        host.report_failure(IdlePhase::Resume, "main", "Resume failed");
+
+        let got = seen.lock().unwrap().clone();
+        assert_eq!(
+            got,
+            vec![
+                IdleFailure {
+                    phase: IdlePhase::Suspend,
+                    window: "main".into(),
+                    error: "TrySuspend failed: 0x80004005".into(),
+                },
+                IdleFailure {
+                    phase: IdlePhase::Resume,
+                    window: "main".into(),
+                    error: "Resume failed".into(),
+                },
+            ]
+        );
+        assert_eq!(
+            serde_json::to_value(&got[0]).unwrap(),
+            serde_json::json!({"phase": "suspend", "window": "main", "error": "TrySuspend failed: 0x80004005"})
+        );
+    }
+
+    #[test]
+    fn idle_failures_without_a_callback_are_silent_and_never_panic() {
+        let host = IdleHost::new(Duration::from_secs(30));
+        host.report_failure(IdlePhase::Suspend, "main", "ignored");
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // Watchdog
+    // ---------------------------------------------------------------------------------------------
+}

@@ -718,3 +718,209 @@ pub fn launch_offscreen_gated(
         launch_offscreen(spec).map_err(|e| ExecError::from(e.to_string()))
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn d(x: f64, y: f64, w: f64, h: f64) -> Rect {
+        Rect::new(x, y, w, h)
+    }
+
+    fn clear_of_all(displays: &[Rect], f: &Rect) {
+        for dd in displays {
+            assert!(!dd.intersects(f), "{f:?} intersects {dd:?}");
+        }
+        assert!(!display_union(displays).unwrap().intersects(f));
+    }
+
+    #[test]
+    fn single_display() {
+        let ds = [d(0.0, 0.0, 1920.0, 1080.0)];
+        let f = offscreen_frame(&ds, (800.0, 600.0)).unwrap();
+        assert_eq!(f, d(2920.0, 0.0, 800.0, 600.0));
+        clear_of_all(&ds, &f);
+    }
+
+    #[test]
+    fn negative_origins_left_and_below() {
+        // secondary display left of and below the primary (AppKit bottom-left coords)
+        let ds = [
+            d(0.0, 0.0, 1440.0, 900.0),
+            d(-1920.0, -300.0, 1920.0, 1080.0),
+        ];
+        let f = offscreen_frame(&ds, (1000.0, 700.0)).unwrap();
+        assert_eq!(f.x, 1440.0 + OFFSCREEN_GAP);
+        assert_eq!(f.y, -300.0);
+        clear_of_all(&ds, &f);
+    }
+
+    #[test]
+    fn all_negative_layout_uses_union_right_edge() {
+        let ds = [
+            d(-3000.0, -500.0, 1000.0, 800.0),
+            d(-2000.0, -400.0, 1000.0, 800.0),
+        ];
+        let f = offscreen_frame(&ds, (400.0, 300.0)).unwrap();
+        assert_eq!(f.x, -1000.0 + OFFSCREEN_GAP);
+        assert_eq!(f.y, -500.0);
+        clear_of_all(&ds, &f);
+    }
+
+    #[test]
+    fn rightmost_display_is_not_the_primary() {
+        // primary at origin, a wide display placed to its right: the mover must clear it.
+        let ds = [d(0.0, 0.0, 1000.0, 800.0), d(1000.0, 0.0, 3840.0, 2160.0)];
+        let f = offscreen_frame(&ds, (500.0, 500.0)).unwrap();
+        assert_eq!(f.x, 4840.0 + OFFSCREEN_GAP);
+        clear_of_all(&ds, &f);
+    }
+
+    #[test]
+    fn stacked_and_gapped_displays() {
+        let ds = [
+            d(0.0, 0.0, 1920.0, 1080.0),
+            d(100.0, 1080.0, 1920.0, 1080.0),
+            d(5000.0, -200.0, 800.0, 600.0),
+        ];
+        let f = offscreen_frame(&ds, (640.0, 480.0)).unwrap();
+        assert_eq!(f.x, 5800.0 + OFFSCREEN_GAP);
+        clear_of_all(&ds, &f);
+    }
+
+    #[test]
+    fn rejects_bad_input() {
+        assert_eq!(
+            offscreen_frame(&[], (10.0, 10.0)),
+            Err(OffscreenError::NoDisplays)
+        );
+        let ds = [d(0.0, 0.0, 10.0, 10.0)];
+        assert_eq!(
+            offscreen_frame(&ds, (0.0, 10.0)),
+            Err(OffscreenError::InvalidSize)
+        );
+        assert_eq!(
+            offscreen_frame(&ds, (f64::NAN, 10.0)),
+            Err(OffscreenError::InvalidSize)
+        );
+        assert_eq!(
+            offscreen_frame(&[d(f64::INFINITY, 0.0, 1.0, 1.0)], (10.0, 10.0)),
+            Err(OffscreenError::NoDisplays)
+        );
+    }
+
+    #[test]
+    fn touching_edges_do_not_intersect() {
+        assert!(!d(0.0, 0.0, 10.0, 10.0).intersects(&d(10.0, 0.0, 10.0, 10.0)));
+        assert!(d(0.0, 0.0, 10.0, 10.0).intersects(&d(9.0, 9.0, 10.0, 10.0)));
+    }
+
+    fn good_state() -> WindowState {
+        WindowState {
+            frame: d(3000.0, 0.0, 800.0, 600.0),
+            displays: vec![d(0.0, 0.0, 1920.0, 1080.0)],
+            visible: true,
+            miniaturized: false,
+            backing_scale: 2.0,
+            spi: SpiStatus::Responded,
+        }
+    }
+
+    #[test]
+    fn qualification_passes_and_each_check_fails_typed() {
+        assert!(qualify(&good_state(), Platform::Mac).passed());
+
+        let mut s = good_state();
+        s.frame = d(1900.0, 0.0, 800.0, 600.0);
+        assert!(matches!(
+            qualify(&s, Platform::Mac).into_result(),
+            Err(OffscreenError::WindowOnDisplay { .. })
+        ));
+
+        // in the gap between displays but inside the union bounding box also fails
+        let mut s = good_state();
+        s.displays = vec![d(0.0, 0.0, 1000.0, 1000.0), d(5000.0, 0.0, 1000.0, 1000.0)];
+        s.frame = d(2000.0, 0.0, 800.0, 600.0);
+        assert!(matches!(
+            qualify(&s, Platform::Mac).into_result(),
+            Err(OffscreenError::WindowOnDisplay { .. })
+        ));
+
+        let mut s = good_state();
+        s.visible = false;
+        assert_eq!(
+            qualify(&s, Platform::Windows).into_result(),
+            Err(OffscreenError::WindowHidden)
+        );
+
+        let mut s = good_state();
+        s.miniaturized = true;
+        assert_eq!(
+            qualify(&s, Platform::Windows).into_result(),
+            Err(OffscreenError::WindowMiniaturized)
+        );
+
+        let mut s = good_state();
+        s.backing_scale = 0.0;
+        assert_eq!(
+            qualify(&s, Platform::Mac).into_result(),
+            Err(OffscreenError::InvalidBackingScale)
+        );
+
+        let mut s = good_state();
+        s.displays.clear();
+        assert_eq!(
+            qualify(&s, Platform::Mac).into_result(),
+            Err(OffscreenError::NoDisplays)
+        );
+    }
+
+    #[test]
+    fn qualification_spi_is_macos_only() {
+        let mut s = good_state();
+        for (spi, err) in [
+            (
+                SpiStatus::NotCompiled,
+                OffscreenError::OcclusionSpiNotCompiled,
+            ),
+            (
+                SpiStatus::Unavailable,
+                OffscreenError::OcclusionSpiUnavailable,
+            ),
+        ] {
+            s.spi = spi;
+            assert_eq!(qualify(&s, Platform::Mac).into_result(), Err(err));
+            assert!(qualify(&s, Platform::Windows).passed());
+        }
+        s.spi = SpiStatus::NotApplicable;
+        assert!(qualify(&s, Platform::Windows).passed());
+        assert!(!qualify(&s, Platform::Mac).passed());
+    }
+
+    #[test]
+    fn report_json_round_trip() {
+        let r = SessionReport {
+            pid: 4242,
+            window_id: 987,
+            placed: d(3920.0, -100.5, 800.0, 600.0),
+            original: d(-100.0, 50.0, 800.0, 600.0),
+            backing_scale: 2.0,
+            qualified: true,
+        };
+        assert_eq!(SessionReport::from_json(&r.to_json()).unwrap(), r);
+        assert!(matches!(
+            SessionReport::from_json("{}"),
+            Err(OffscreenError::BadReport(_))
+        ));
+    }
+
+    #[test]
+    fn no_active_session_is_typed() {
+        // Not installed by any unit test.
+        assert_eq!(
+            offscreen_qualification().unwrap_err(),
+            OffscreenError::NoActiveSession
+        );
+        assert_eq!(end_active().unwrap_err(), OffscreenError::NoActiveSession);
+    }
+}

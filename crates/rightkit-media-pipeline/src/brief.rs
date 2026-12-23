@@ -509,8 +509,8 @@ pub fn run_input(ctx: &Context, input: &Value, dry_run: bool) -> GenResult<Value
             .get(key)
             .and_then(Value::as_str)
             .filter(|s| !s.is_empty())
-            .map(PathBuf::from)
             .ok_or_else(|| GenError::new("bad_input", format!("missing field: {key}")))
+            .and_then(|raw| crate::local(key, raw).map(|()| PathBuf::from(raw)))
     };
     let project = text("project")?;
     let brief = text("input")?;

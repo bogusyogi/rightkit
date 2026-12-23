@@ -186,3 +186,158 @@ impl FrameScheduler {
         self.heap.len()
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::native::identity::{FrameDeadline, FrameKey};
+    use crate::native::snapshot::SnapshotIdentity;
+    use std::time::{Duration, Instant};
+
+    fn identity(rev: u64) -> SnapshotIdentity {
+        SnapshotIdentity {
+            project: "proj".into(),
+            revision: rev,
+            timeline_blake3: format!("hash{rev}"),
+        }
+    }
+
+    fn key(rev: u64, frame: i64) -> FrameKey {
+        FrameKey {
+            identity: identity(rev),
+            frame,
+            width: 1920,
+            height: 1080,
+            quality_scale: 1.0,
+        }
+    }
+
+    #[test]
+    fn scheduler_orders_by_deadline_then_priority() {
+        let mut sched = FrameScheduler::new(16, identity(1));
+        let later = FrameRequest {
+            key: key(1, 2),
+            deadline: FrameDeadline {
+                present_by: Instant::now() + Duration::from_millis(50),
+                priority: FramePriority::Realtime,
+            },
+        };
+        let sooner = FrameRequest {
+            key: key(1, 1),
+            deadline: FrameDeadline {
+                present_by: Instant::now() + Duration::from_millis(10),
+                priority: FramePriority::Realtime,
+            },
+        };
+        sched.request(later).unwrap();
+        sched.request(sooner.clone()).unwrap();
+        // Earliest deadline wins even though it was queued second.
+        assert_eq!(sched.next().unwrap().key.frame, 1);
+        assert_eq!(sched.next().unwrap().key.frame, 2);
+        assert!(sched.next().is_none());
+    }
+
+    #[test]
+    fn scheduler_rejects_stale_identity_and_advance_cancels() {
+        let mut sched = FrameScheduler::new(16, identity(1));
+        let stale = FrameRequest {
+            key: key(0, 5),
+            deadline: FrameDeadline::immediate(FramePriority::Interactive),
+        };
+        assert!(matches!(
+            sched.request(stale),
+            Err(SchedulerError::StaleIdentity)
+        ));
+        // Queue work for current identity, then advance (project switch/revision):
+        // everything pending is cancelled and old-identity requests now fail.
+        sched
+            .request(FrameRequest {
+                key: key(1, 1),
+                deadline: FrameDeadline::immediate(FramePriority::Interactive),
+            })
+            .unwrap();
+        sched
+            .request(FrameRequest {
+                key: key(1, 2),
+                deadline: FrameDeadline::immediate(FramePriority::Realtime),
+            })
+            .unwrap();
+        sched.advance(identity(2));
+        assert_eq!(sched.stats().cancelled, 2);
+        assert_eq!(sched.pending(), 0);
+        assert!(sched.next().is_none());
+        assert!(matches!(
+            sched.request(FrameRequest {
+                key: key(1, 3),
+                deadline: FrameDeadline::immediate(FramePriority::Interactive),
+            }),
+            Err(SchedulerError::StaleIdentity)
+        ));
+    }
+
+    #[test]
+    fn scheduler_drops_expired_realtime_but_keeps_interactive() {
+        let mut sched = FrameScheduler::new(16, identity(1));
+        let past = Instant::now() - Duration::from_millis(5);
+        sched
+            .request(FrameRequest {
+                key: key(1, 1),
+                deadline: FrameDeadline {
+                    present_by: past,
+                    priority: FramePriority::Realtime,
+                },
+            })
+            .unwrap();
+        sched
+            .request(FrameRequest {
+                key: key(1, 2),
+                deadline: FrameDeadline {
+                    present_by: past,
+                    priority: FramePriority::Interactive,
+                },
+            })
+            .unwrap();
+        // Expired realtime work is dropped; expired interactive work is still done
+        // (a seek is useless to drop: the user is waiting for exactly that frame).
+        let next = sched.next().unwrap();
+        assert_eq!(next.key.frame, 2);
+        assert_eq!(sched.stats().dropped_expired, 1);
+    }
+
+    #[test]
+    fn scheduler_overflow_drops_lowest_priority() {
+        let mut sched = FrameScheduler::new(2, identity(1));
+        for (frame, priority) in [
+            (1, FramePriority::Background),
+            (2, FramePriority::Interactive),
+        ] {
+            sched
+                .request(FrameRequest {
+                    key: key(1, frame),
+                    deadline: FrameDeadline {
+                        present_by: Instant::now() + Duration::from_secs(60),
+                        priority,
+                    },
+                })
+                .unwrap();
+        }
+        // Third, higher-priority request overflows the queue: Background drops.
+        sched
+            .request(FrameRequest {
+                key: key(1, 3),
+                deadline: FrameDeadline {
+                    present_by: Instant::now() + Duration::from_secs(60),
+                    priority: FramePriority::Realtime,
+                },
+            })
+            .unwrap();
+        assert_eq!(sched.pending(), 2);
+        let mut frames = vec![
+            sched.next().unwrap().key.frame,
+            sched.next().unwrap().key.frame,
+        ];
+        frames.sort();
+        assert_eq!(frames, vec![2, 3]);
+        assert_eq!(sched.stats().dropped_overflow, 1);
+    }
+}
