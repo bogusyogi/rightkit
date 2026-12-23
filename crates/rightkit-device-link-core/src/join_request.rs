@@ -180,13 +180,20 @@ pub fn gate(requests: &[JoinRequest], id: &str, now: u64) -> Result<Arc<ReqBindi
     Ok(r.binding.clone())
 }
 
-/// Count a failed owner check: the wait doubles and [`MAX_FAILS`] denies the request. Returns the
-/// count and whether it is now locked, or `None` for an unknown id.
-pub fn record_failure(requests: &mut [JoinRequest], id: &str, now: u64) -> Option<(u32, bool)> {
+/// Count a failed owner check: the wait doubles and [`MAX_FAILS`] denies the request. `counted`
+/// gets the count and whether this locks the request, before it is locked. Returns the same, or
+/// `None` for an unknown id.
+pub fn record_failure(
+    requests: &mut [JoinRequest],
+    id: &str,
+    now: u64,
+    counted: impl FnOnce(u32, bool),
+) -> Option<(u32, bool)> {
     let r = requests.iter_mut().find(|r| r.id == id)?;
     r.fails += 1;
     r.retry_at_ms = now + (2000u64 << r.fails.min(8));
     let locked = r.fails >= MAX_FAILS;
+    counted(r.fails, locked);
     if locked {
         r.state = ReqState::Denied;
         cancel_binding(&r.binding);
@@ -232,14 +239,16 @@ mod tests {
     fn failed_checks_back_off_then_lock() {
         let mut requests = Vec::new();
         add(&mut requests, id(1), "a", 0, 1_000_000).unwrap();
-        assert_eq!(record_failure(&mut requests, &id(1), 0), Some((1, false)));
+        let mut seen = None;
+        let counted = record_failure(&mut requests, &id(1), 0, |f, l| seen = Some((f, l)));
+        assert_eq!((counted, seen), (Some((1, false)), Some((1, false))));
         assert_eq!(
             gate(&requests, &id(1), 3_999).err(),
             Some(GateRefusal::RetryLater)
         );
         assert!(gate(&requests, &id(1), 4_000).is_ok());
         for _ in 1..MAX_FAILS {
-            record_failure(&mut requests, &id(1), 0);
+            record_failure(&mut requests, &id(1), 0, |_, _| {});
         }
         assert_eq!(
             gate(&requests, &id(1), 500_000).err(),

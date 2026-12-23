@@ -299,6 +299,16 @@ pub fn petal(q: f32, geometry: Geometry, core: f32) -> Option<Petal> {
     })
 }
 
+/// A circle as a polygon.
+pub fn circle(cx: f32, cy: f32, radius: f32) -> Vec<(f32, f32)> {
+    (0..48)
+        .map(|step| {
+            let angle = step as f32 / 48.0 * std::f32::consts::TAU;
+            (cx + radius * angle.cos(), cy + radius * angle.sin())
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

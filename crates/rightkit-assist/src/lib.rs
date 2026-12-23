@@ -20,6 +20,7 @@ pub mod facts;
 pub mod file_store;
 pub mod instruction;
 pub mod markup;
+pub mod noticing;
 pub mod owner_api;
 pub mod pipeline;
 pub mod poll;
@@ -28,6 +29,8 @@ pub mod rule_runner;
 pub mod signal;
 pub mod sort;
 pub mod state;
+#[cfg(feature = "sync")]
+pub mod synced;
 pub mod text;
 pub mod triage;
 

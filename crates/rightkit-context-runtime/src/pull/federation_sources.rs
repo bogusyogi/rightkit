@@ -306,6 +306,38 @@ impl MemoryCandidateSource for RuntimeMemorySource {
                     candidate,
                 });
             }
+            if let Some(caller) = crate::authorization::session_memory_caller_for(
+                false,
+                None,
+                Some(query.repository_root.as_str()),
+            )
+            .map_err(|denial| {
+                rightkit_context_provider_sdk::ProviderError::Unavailable(denial.to_string())
+            })? {
+                let ids: Vec<String> = candidates
+                    .iter()
+                    .filter_map(|candidate| candidate.id.strip_prefix("memory:role:"))
+                    .map(str::to_owned)
+                    .collect();
+                let visible: std::collections::BTreeSet<String> = {
+                    let conn = store.db().lock();
+                    rightkit_memory_store::memdb::memory_ids_visible(&conn, &caller, &ids).map_err(
+                        |error| {
+                            rightkit_context_provider_sdk::ProviderError::Unavailable(format!(
+                                "memory scope: {error}"
+                            ))
+                        },
+                    )?
+                }
+                .into_iter()
+                .collect();
+                candidates.retain(|candidate| {
+                    candidate
+                        .id
+                        .strip_prefix("memory:role:")
+                        .is_none_or(|id| visible.contains(id))
+                });
+            }
             let completeness = payload
                 .get("completeness")
                 .cloned()

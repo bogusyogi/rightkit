@@ -22,6 +22,7 @@
 mod bridge;
 mod deadman;
 mod error;
+mod host;
 mod key;
 mod manager;
 mod provider;
@@ -35,6 +36,7 @@ pub mod transfer;
 pub use bridge::SyncKeys;
 pub use deadman::Deadman;
 pub use error::{Error, Result};
+pub use host::HostKeys;
 pub use key::{account_scope, DataKey, KeyId, ZoneKey, KEY_LEN};
 pub use manager::{InstallOutcome, KeyManager};
 pub use provider::{KeyProvider, StaticKeys, ZoneKeys};

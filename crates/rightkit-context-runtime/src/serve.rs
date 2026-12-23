@@ -612,13 +612,17 @@ fn record_http_rejection(
     store.record_external_lifecycle(
         &MemoryEventContext::new("http"),
         operation,
-        stage,
-        status,
-        reason_code,
-        None,
-        None,
-        "memory",
-        "http",
+        crate::store::ExternalOutcome {
+            stage,
+            status,
+            reason_code,
+        },
+        crate::store::ExternalRecord {
+            memory_id: None,
+            scope_id: None,
+            artifact_family: "memory",
+            producer: "http",
+        },
         1,
     )
 }
@@ -641,13 +645,17 @@ fn record_external_or_500(
         .record_external_lifecycle(
             context,
             operation,
-            stage,
-            status,
-            reason_code,
-            memory_id,
-            scope_id,
-            artifact_family,
-            producer,
+            crate::store::ExternalOutcome {
+                stage,
+                status,
+                reason_code,
+            },
+            crate::store::ExternalRecord {
+                memory_id,
+                scope_id,
+                artifact_family,
+                producer,
+            },
             quantity,
         )
         .err()
@@ -1423,10 +1431,12 @@ fn route_with_context_ingest_lease(
             .trim();
         let memory_id = format!("{}/{}", crate::scope::normalize_scope(scope), name);
         return match store.try_put_attributed_lifecycle_observed(
-            name,
-            content,
-            scope,
-            tier,
+            crate::store::PutRecord {
+                name,
+                content,
+                scope,
+                tier,
+            },
             artifact_family,
             producer,
             record_type,
@@ -1613,7 +1623,8 @@ fn route_with_context_ingest_lease(
             })
             .unwrap_or_default();
         let threshold = v.get("threshold").and_then(Value::as_f64).unwrap_or(0.0);
-        let entry = store.remember_consolidated(name, content, keywords, threshold);
+        let scope = v.get("scope").and_then(Value::as_str);
+        let entry = store.remember_consolidated(name, content, keywords, threshold, scope);
         let response = match entry {
             Some(entry) => {
                 let id = entry.id.clone();
@@ -1752,7 +1763,7 @@ fn route_with_context_ingest_lease(
         }
         let (listed, completeness) = match if response_version == 2 {
             store
-                .try_list_bounded(scope, limit)
+                .try_list_bounded(scope, None, limit)
                 .map(|page| (page.items, Some(page.completeness)))
         } else {
             store.try_list(scope).map(|items| (items, None))
@@ -3255,7 +3266,7 @@ pub(crate) fn run(engine: &crate::service::ResidentEngine) -> Result<(), String>
     );
 
     let stage_started = Instant::now();
-    let _cortex_recovery = crate::cortex_lifecycle::AdmissionRecoveryWorker::start(store.clone())?;
+    let _cortex_recovery = crate::cortex_lifecycle::AdmissionRecoveryWorker::start()?;
     emit_startup_stage("cortex_recovery_dispatch", stage_started);
 
     // Watchers, Blueprint refresh and indexers run for as long as this process does: background

@@ -1651,16 +1651,44 @@ pub(crate) fn prepare_runtime_identity(
         .map_err(|error| format!("prepare installation identity: {error}"))
 }
 
-static RESIDENT_STORE: OnceLock<crate::MemoryStore> = OnceLock::new();
+static RESIDENT_STORE: RwLock<Option<crate::MemoryStore>> = RwLock::new(None);
 
 pub(crate) fn install_resident_store(store: crate::MemoryStore) -> Result<(), String> {
-    RESIDENT_STORE
-        .set(store)
-        .map_err(|_| "resident Cortex store already owned".to_owned())
+    let mut held = RESIDENT_STORE
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if held.is_some() {
+        return Err("resident Cortex store already owned".to_owned());
+    }
+    *held = Some(store);
+    Ok(())
+}
+
+pub(crate) fn replace_resident_store(store: crate::MemoryStore) {
+    *RESIDENT_STORE
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(store);
+}
+
+pub(crate) fn release_resident_store(
+    unloaded: &crate::MemoryStore,
+    busy: impl FnOnce() -> bool,
+) -> bool {
+    let mut held = RESIDENT_STORE
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if busy() {
+        return false;
+    }
+    *held = Some(unloaded.clone());
+    true
 }
 
 pub(crate) fn resident_store() -> Option<crate::MemoryStore> {
-    RESIDENT_STORE.get().cloned()
+    RESIDENT_STORE
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clone()
 }
 
 pub(crate) fn resident_store_for_db(path: &Path) -> Option<crate::MemoryStore> {
@@ -1827,6 +1855,11 @@ pub fn installed_binding_projection() -> Result<serde_json::Value, String> {
 // Installed ownership lasts until OS process exit, including any blocking
 // tasks left behind by Tokio shutdown_timeout. Never unlock beneath a writer.
 static INSTALLED_ENGINE_OWNER: OnceLock<EngineOwner> = OnceLock::new();
+static RESIDENT_SERVICE_ID: OnceLock<String> = OnceLock::new();
+
+pub(crate) fn resident_service_id() -> Option<&'static str> {
+    RESIDENT_SERVICE_ID.get().map(String::as_str)
+}
 
 /// What `membrane serve` holds for the life of the resident: the identity claim, the
 /// environment the engine reads, the Blueprint supervisor, and the lifecycle control that
@@ -1911,9 +1944,12 @@ pub fn start_resident_engine(lifecycle: LifecycleControl) -> Result<ResidentEngi
         &identity.installation_id,
     );
     std::env::set_var(
-        "RIGHTKIT_CONTEXT_SERVICE_INSTANCE_ID",
+        crate::paths::host_env_name("SERVICE_INSTANCE_ID"),
         &startup_claim.service_instance_id,
     );
+    RESIDENT_SERVICE_ID
+        .set(startup_claim.service_instance_id.clone())
+        .map_err(|_| "resident service identity already initialized".to_owned())?;
     // Start only after all pre-serve initialization can still fail, so a
     // startup error leaves no detached watcher behind.
     lifecycle.grant_background("resident_serve");

@@ -20,6 +20,8 @@ pub mod history_recovery;
 #[cfg(feature = "http")]
 pub mod http;
 mod ledger;
+#[cfg(feature = "memory-rows")]
+pub mod memory_rows;
 mod record;
 #[cfg(feature = "transcripts")]
 pub mod recovery_marker;

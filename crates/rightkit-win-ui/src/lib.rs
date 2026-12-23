@@ -4,6 +4,8 @@
 //! the crate is empty.
 
 #[cfg(windows)]
+pub mod accent;
+#[cfg(windows)]
 pub mod canvas;
 #[cfg(windows)]
 pub mod clock;

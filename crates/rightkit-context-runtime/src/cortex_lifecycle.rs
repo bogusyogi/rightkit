@@ -14,13 +14,13 @@ use rightkit_adapt::multiwriter::{
     proposal_emission as multiwriter_proposal_emission,
     validate_proposal_emission as validate_multiwriter_emission, WriterRequestV1, MULTIWRITER_KIND,
 };
+use rightkit_crypto::ed25519_verify;
 use rightkit_db::rusqlite::{self, params, Connection, OptionalExtension, TransactionBehavior};
 use rightkit_memory_core::MemoryTier;
 use rightkit_memory_store::temporal::{
     validate_fact_proposal, TemporalInstantV1, TemporalValidityReceiptV1, TemporalValidityV1,
 };
 use rightkit_memory_store::TemporalFact;
-use ring::signature::{UnparsedPublicKey, ED25519};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
@@ -57,8 +57,6 @@ fn storage(error: impl std::fmt::Display) -> LifecycleError {
     }
 }
 
-/// Installation-owned public keys. Enrollment is deliberately NOT an MCP
-/// operation. Protect this file like the existing installation grant registry.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ReviewerTrustV1 {
@@ -78,8 +76,6 @@ pub struct ReviewerKeyV1 {
     pub revoked: bool,
 }
 
-/// The complete effect is signed, including target version, exact caller
-/// binding, store, expiry and policy. An approval is not a transferable role.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ReviewedEffectV1 {
@@ -92,8 +88,6 @@ pub struct ReviewedEffectV1 {
     pub operation: String,
     pub target_id: String,
     pub expected_content_hash: String,
-    /// Suppression CAS token. The first decision requires "none"; subsequent
-    /// decisions name the last decisionHash. Unused for immutable proposals.
     pub expected_control_revision: Option<String>,
     pub key_id: String,
     pub nonce: String,
@@ -102,8 +96,6 @@ pub struct ReviewedEffectV1 {
     pub signature_hex: String,
 }
 impl ReviewedEffectV1 {
-    /// Sign these exact domain-separated bytes. The empty signature field is
-    /// included, preventing an ambiguous alternate JSON canonicalization.
     pub fn signing_bytes(&self) -> Result<Vec<u8>> {
         let mut unsigned = self.clone();
         unsigned.signature_hex.clear();
@@ -242,9 +234,14 @@ fn verify_with_trust(
         .ok_or_else(|| fail("cortex_review_denied", "invalid public key"))?;
     let signature = rightkit_fs::digest::unhex(&review.signature_hex)
         .ok_or_else(|| fail("cortex_review_denied", "invalid signature"))?;
-    UnparsedPublicKey::new(&ED25519, key)
-        .verify(&review.signing_bytes()?, &signature)
-        .map_err(|_| fail("cortex_review_denied", "signature verification failed"))
+    if ed25519_verify(&key, &review.signing_bytes()?, &signature) {
+        Ok(())
+    } else {
+        Err(fail(
+            "cortex_review_denied",
+            "signature verification failed",
+        ))
+    }
 }
 
 pub(crate) fn ensure_memory_schema(db: &Connection) -> rusqlite::Result<()> {
@@ -353,10 +350,6 @@ pub(crate) fn migrate_agent_sources(db: &Connection) -> rusqlite::Result<()> {
     result
 }
 
-/// One immutable CTX-043 push-source row. Serialized inside the
-/// `membrane.cortex-backup.v3` envelope (snake_case, matching the other
-/// backup sections) so a sealed backup carries the admission record itself,
-/// not a pointer to it.
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct AgentMemorySourceRowV1 {
     pub memory_id: String,
@@ -389,9 +382,6 @@ const AGENT_SOURCE_SELECT: &str =
             raw_body, raw_sha256, caller_input_json, recorded_at_ms
        FROM cortex_agent_memory_source_v1";
 
-/// Every immutable source row bound to one canonical memory, oldest request
-/// id ordering for deterministic digests. Used by resolve (CTX-043 exact
-/// recovery), hard erase and backup; absent table reads as no records.
 pub(crate) fn agent_memory_sources_for_on(
     db: &Connection,
     memory_id: &str,
@@ -412,8 +402,6 @@ pub(crate) fn agent_memory_sources_for_on(
     .collect()
 }
 
-/// Every immutable source row in the store, in a deterministic order, for
-/// the sealed backup envelope.
 pub(crate) fn agent_memory_sources_on(
     db: &Connection,
 ) -> rusqlite::Result<Vec<AgentMemorySourceRowV1>> {
@@ -433,7 +421,6 @@ pub(crate) fn agent_memory_sources_on(
     .collect()
 }
 
-/// Insert one source row inside an existing transaction (restore).
 pub(crate) fn insert_agent_memory_source_on(
     tx: &rusqlite::Transaction<'_>,
     row: &AgentMemorySourceRowV1,
@@ -451,11 +438,6 @@ pub(crate) fn insert_agent_memory_source_on(
     Ok(())
 }
 
-/// Insert a pending CTX-043 source row inside an open admission transaction,
-/// bound to the memory id that transaction resolved. This is the ONLY write
-/// path `agent_memory_push_with_input` uses for source rows — the
-/// submitted-bytes record commits or rolls back with the canonical record it
-/// binds, never one without the other.
 pub(crate) fn insert_agent_memory_source_pending_on(
     tx: &rusqlite::Transaction<'_>,
     memory_id: &str,
@@ -477,13 +459,6 @@ pub(crate) fn insert_agent_memory_source_pending_on(
     )
 }
 
-/// CTX-025/CTX-043: the ONLY governed delete from the immutable source
-/// table. The per-memory permit row is inserted, the rows are deleted, and
-/// the permit is removed — all inside the caller's immediate transaction —
-/// so the delete trigger's `WHEN` gate holds only while a governed erase is
-/// open. Ordinary deletes still hit `immutable Cortex agent memory source`.
-/// The `hard_erase` lifecycle event logged by the caller is the content-free
-/// evidence that remains; nothing payload-bearing survives this call.
 pub(crate) fn erase_agent_memory_sources_on(
     tx: &rusqlite::Transaction<'_>,
     memory_id: &str,
@@ -504,8 +479,27 @@ pub(crate) fn erase_agent_memory_sources_on(
     Ok(removed)
 }
 
-/// Restore-wipe variant: erase every source row under permits granted to
-/// each bound memory, inside the caller's immediate transaction.
+pub(crate) fn erase_agent_memory_source_on(
+    tx: &rusqlite::Transaction<'_>,
+    memory_id: &str,
+    request_id: &str,
+) -> rusqlite::Result<usize> {
+    ensure_memory_schema(tx)?;
+    tx.execute(
+        "INSERT OR REPLACE INTO cortex_erasure_permit_v1(memory_id, granted_at_ms) VALUES(?1,?2)",
+        params![memory_id, crate::time::now_millis() as i64],
+    )?;
+    let removed = tx.execute(
+        "DELETE FROM cortex_agent_memory_source_v1 WHERE memory_id = ?1 AND request_id = ?2",
+        params![memory_id, request_id],
+    )?;
+    tx.execute(
+        "DELETE FROM cortex_erasure_permit_v1 WHERE memory_id = ?1",
+        params![memory_id],
+    )?;
+    Ok(removed)
+}
+
 pub(crate) fn erase_all_agent_memory_sources_on(
     tx: &rusqlite::Transaction<'_>,
 ) -> rusqlite::Result<usize> {
@@ -520,30 +514,228 @@ pub(crate) fn erase_all_agent_memory_sources_on(
     Ok(removed)
 }
 
-/// Caller-declared optional fields accepted by the push envelope. Both are
-/// untrusted input — authority and influence class are always assigned by
-/// Cortex — but they are retained in the immutable source record so the
-/// admission record, not the derived projection, carries what the agent
-/// actually submitted.
-#[derive(Clone, Debug, Default)]
-pub struct AgentPushInputV1 {
-    /// Keyword hints. Normalization to the recall vocabulary (trim, lowercase,
-    /// dedup) happens inside; the submitted forms are preserved verbatim in
-    /// `caller_input_json`.
-    pub keywords: Vec<String>,
-    /// Scheduling-only lifecycle hints. `authority` and `influence_class`
-    /// are stripped before validation and named in `callerFieldsStripped`.
-    pub lifecycle: Option<MemoryLifecycleInputV1>,
-    /// The caller's optional-fields JSON exactly as submitted, retained in
-    /// the source row. `None` records the canonical serialization of the
-    /// (possibly empty) `keywords`/`lifecycle` fields actually received.
-    pub caller_input_json: Option<String>,
+pub const PURGE_MAX_MEMORIES: usize = 1024;
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PurgeReceiptV1 {
+    pub memory_id: String,
+    pub purged_ids: Vec<String>,
+    pub lineage_ids: Vec<String>,
+    pub surfaces: Vec<String>,
 }
 
-/// Admit one agent-directed memory while retaining submitted UTF-8 bytes in
-/// an immutable Cortex source row. Request identity is scope-bound and
-/// replay-safe; authority/lifecycle are assigned by Cortex and never copied
-/// from request JSON.
+fn purge_hashes(tx: &rusqlite::Transaction<'_>, id: &str) -> rusqlite::Result<Vec<String>> {
+    let mut hashes = BTreeSet::new();
+    let mut statement =
+        tx.prepare("SELECT raw_sha256 FROM cortex_agent_memory_source_v1 WHERE memory_id = ?1")?;
+    for row in statement.query_map(params![id], |row| row.get::<_, String>(0))? {
+        hashes.insert(row?);
+    }
+    drop(statement);
+    for table in ["memories", "memory_quarantine"] {
+        let sql = format!("SELECT content_hash, content FROM {table} WHERE id = ?1");
+        let found = tx
+            .query_row(&sql, params![id], |row| {
+                Ok((row.get::<_, Option<String>>(0)?, row.get::<_, String>(1)?))
+            })
+            .optional()?;
+        if let Some((hash, content)) = found {
+            if let Some(hash) = hash.filter(|hash| !hash.is_empty()) {
+                hashes.insert(hash);
+            }
+            hashes.insert(rightkit_fs::digest::sha256_bytes(content.as_bytes()));
+        }
+    }
+    Ok(hashes.into_iter().collect())
+}
+
+fn purge_one(
+    tx: &rusqlite::Transaction<'_>,
+    id: &str,
+    root: &str,
+    purged_at: &str,
+    lineage_ids: &mut Vec<String>,
+) -> rusqlite::Result<()> {
+    let hashes = purge_hashes(tx, id)?;
+    let id_digest = rightkit_fs::digest::sha256_bytes(id.as_bytes());
+    for (ordinal, hash) in hashes.iter().enumerate() {
+        let lineage = rightkit_memory_store::scope::PurgeLineageV1::new(
+            format!(
+                "purge-{}-{}-{ordinal}",
+                &id_digest[..16],
+                crate::time::now_millis()
+            ),
+            id,
+            Some(root.to_owned()),
+            hash.clone(),
+            purged_at,
+        );
+        rightkit_memory_store::memdb::record_purge_lineage_on(tx, &lineage)?;
+        lineage_ids.push(lineage.purge_id);
+    }
+    crate::store::purge_identified_vector(tx, id)
+        .map_err(|error| rusqlite::Error::ToSqlConversionFailure(error.into()))?;
+    erase_agent_memory_sources_on(tx, id)?;
+    tx.execute("DELETE FROM memories WHERE id = ?1", params![id])?;
+    tx.execute("DELETE FROM memory_quarantine WHERE id = ?1", params![id])?;
+    rightkit_memory_store::memdb::purge_relations_on(tx, id)?;
+    tx.execute("DELETE FROM links WHERE src_id = ?1", params![id])?;
+    let leaf = id.rsplit('/').next().unwrap_or(id);
+    tx.execute(
+        "DELETE FROM links WHERE (dst_slug = ?1 OR dst_slug = ?2)
+          AND NOT EXISTS (SELECT 1 FROM memories m
+                          WHERE m.id = links.dst_slug OR m.id LIKE '%/' || links.dst_slug)",
+        params![id, leaf],
+    )?;
+    tx.execute(
+        "DELETE FROM cortex_recall_suppression_v1 WHERE memory_id = ?1",
+        params![id],
+    )?;
+    tx.execute(
+        "DELETE FROM learning_update_target WHERE memory_id = ?1",
+        params![id],
+    )?;
+    tx.execute(
+        "INSERT INTO deletions (id, deleted_at) VALUES (?1, ?2)
+         ON CONFLICT(id) DO UPDATE SET deleted_at = excluded.deleted_at",
+        params![id, purged_at],
+    )?;
+    let fts_present: bool = tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'cortex_fts5')",
+        [],
+        |row| row.get(0),
+    )?;
+    if fts_present {
+        tx.execute("DELETE FROM cortex_fts5 WHERE record_id = ?1", params![id])?;
+    }
+    Ok(())
+}
+
+pub fn purge_memory(store: &MemoryStore, id: &str) -> Result<PurgeReceiptV1> {
+    if id.trim().is_empty() {
+        return Err(fail("purge_invalid", "purge requires a memory id"));
+    }
+    let mut conn = store.db().lock();
+    conn.execute_batch("PRAGMA secure_delete=ON;")
+        .map_err(storage)?;
+    let tx = conn
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(storage)?;
+    ensure_memory_schema(&tx).map_err(storage)?;
+    let (mut done, lineage_ids) = purge_tree_on(&tx, id)?;
+    if lineage_ids.is_empty() {
+        tx.rollback().map_err(storage)?;
+        done.clear();
+    } else {
+        tx.commit().map_err(storage)?;
+    }
+    for purged in &done {
+        crate::freshness::forget_committed_write(purged);
+    }
+    Ok(PurgeReceiptV1 {
+        memory_id: id.to_owned(),
+        purged_ids: done.into_iter().collect(),
+        lineage_ids,
+        surfaces: rightkit_memory_store::scope::PURGE_SURFACES
+            .iter()
+            .map(|surface| (*surface).to_owned())
+            .collect(),
+    })
+}
+
+pub(crate) fn scrub_purged_pages(conn: &Connection) -> rusqlite::Result<()> {
+    let fts_present: bool = conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'cortex_fts5')",
+        [],
+        |row| row.get(0),
+    )?;
+    if fts_present {
+        conn.execute_batch("INSERT INTO cortex_fts5(cortex_fts5) VALUES('optimize');")?;
+    }
+    conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);")
+}
+
+fn purge_tree_on(
+    tx: &rusqlite::Transaction<'_>,
+    id: &str,
+) -> Result<(BTreeSet<String>, Vec<String>)> {
+    let purged_at = crate::time::now_iso();
+    let mut queue = vec![id.to_owned()];
+    let mut done: BTreeSet<String> = BTreeSet::new();
+    let mut lineage_ids = Vec::new();
+    while let Some(next) = queue.pop() {
+        if !done.insert(next.clone()) {
+            continue;
+        }
+        if done.len() > PURGE_MAX_MEMORIES {
+            return Err(fail(
+                "purge_too_wide",
+                "derived copies exceed the purge bound; nothing was removed",
+            ));
+        }
+        for derived in
+            rightkit_memory_store::memdb::derived_memory_ids(tx, &next).map_err(storage)?
+        {
+            if !done.contains(&derived) {
+                queue.push(derived);
+            }
+        }
+        purge_one(tx, &next, id, &purged_at, &mut lineage_ids).map_err(storage)?;
+    }
+    Ok((done, lineage_ids))
+}
+
+pub(crate) fn replay_purges_on(tx: &rusqlite::Transaction<'_>) -> Result<()> {
+    let ids: Vec<String> = {
+        let mut statement = tx
+            .prepare(
+                "SELECT id FROM memories UNION SELECT id FROM memory_quarantine
+                 UNION SELECT memory_id FROM cortex_agent_memory_source_v1",
+            )
+            .map_err(storage)?;
+        let rows = statement
+            .query_map([], |row| row.get(0))
+            .map_err(storage)?
+            .collect::<rusqlite::Result<Vec<String>>>()
+            .map_err(storage)?;
+        rows
+    };
+    for id in ids {
+        for hash in purge_hashes(tx, &id).map_err(storage)? {
+            if rightkit_memory_store::memdb::purge_lineage_blocks(tx, &hash).map_err(storage)? {
+                purge_tree_on(tx, &id)?;
+                break;
+            }
+        }
+    }
+    Ok(())
+}
+
+fn refuse_purged_body(store: &MemoryStore, body: &str) -> Result<()> {
+    let hash = rightkit_fs::digest::sha256_bytes(body.as_bytes());
+    let conn = store.db().lock();
+    let blocked =
+        rightkit_memory_store::memdb::purge_lineage_blocks(&conn, &hash).map_err(storage)?;
+    if blocked {
+        return Err(fail(
+            "purged_body_refused",
+            "this body was purged earlier and is not stored again",
+        ));
+    }
+    Ok(())
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct AgentPushInputV1 {
+    pub keywords: Vec<String>,
+    pub lifecycle: Option<MemoryLifecycleInputV1>,
+    pub caller_input_json: Option<String>,
+    pub row_scope: Option<rightkit_memory_store::scope::RowScopeV1>,
+    pub producer: Option<String>,
+    pub name: Option<String>,
+}
+
 pub fn agent_memory_push(
     store: &MemoryStore,
     repository: &str,
@@ -563,14 +755,6 @@ pub fn agent_memory_push(
     )
 }
 
-/// CTX-043 push with the caller's optional fields. The submitted body is
-/// still the only thing that enters the canonical `memories` content;
-/// `input.keywords` union into the derived keyword projection and the
-/// sanitized `input.lifecycle` schedules the record — both are recorded
-/// verbatim in the immutable source row's `caller_input_json` so nothing the
-/// caller asked for is silently dropped and nothing the caller claimed is
-/// silently granted.
-#[allow(clippy::too_many_arguments)]
 pub fn agent_memory_push_with_input(
     store: &MemoryStore,
     repository: &str,
@@ -597,8 +781,7 @@ pub fn agent_memory_push_with_input(
             "body exceeds 8388608 UTF-8 bytes",
         ));
     }
-    // A4 runs before hashes, idempotency reads, admission events and CTX-043
-    // source capture. Only the post-policy candidate may reach the store.
+    refuse_purged_body(store, body)?;
     let policy = pii_policy(scope)?;
     let mut pii = PiiEvidence::default();
     let mut sanitized_body = body.to_owned();
@@ -647,8 +830,6 @@ pub fn agent_memory_push_with_input(
     let body = sanitized_body.as_str();
     let input = &sanitized_input;
     let pii_receipt = pii.receipt(policy);
-    // Bounded, non-empty keyword hints; the immutable record keeps the
-    // submitted forms, the projection gets the normalized vocabulary.
     if input.keywords.len() > 64
         || input
             .keywords
@@ -667,12 +848,6 @@ pub fn agent_memory_push_with_input(
             keywords.push(normalized);
         }
     }
-    // The caller's lifecycle may request scheduling only. `authority` and
-    // `influence_class` are untrusted claims — Cortex assigns A2/reference —
-    // and `supersedes` is an authority-bearing lifecycle mutation of ANOTHER
-    // record (an A1 supersession event plus a canonical relation), never a
-    // property of the submitted body. All three are stripped before
-    // validation and named in the receipt.
     let mut lifecycle = input.lifecycle.clone().unwrap_or_default();
     let mut stripped: Vec<&str> = Vec::new();
     if lifecycle.authority.take().is_some() {
@@ -707,7 +882,15 @@ pub fn agent_memory_push_with_input(
     let body_bytes = body.as_bytes();
     let body_hash = digest_bytes(body_bytes);
     let request_key = digest_str(&format!("agent-memory-push\0{scope}\0{request_id}"));
-    let memory_name = format!("agent_push_{}", &request_key[7..39]);
+    let name_key = input
+        .name
+        .as_deref()
+        .filter(|name| !name.is_empty())
+        .map(|name| digest_str(&format!("agent-memory-push-name\0{scope}\0{name}")));
+    let memory_name = format!(
+        "agent_push_{}",
+        &name_key.as_deref().unwrap_or(&request_key)[7..39]
+    );
     {
         let db = store.db().lock();
         ensure_memory_schema(&db).map_err(storage)?;
@@ -764,11 +947,6 @@ pub fn agent_memory_push_with_input(
     let context = MemoryEventContext::new("agent")
         .with_session(scope)
         .with_trace(request_id);
-    // The immutable source row and the canonical record it binds commit in
-    // ONE admission transaction (`pending_source` inside
-    // `try_admit_idempotent_observed`): an admitted push can never exist
-    // without its submitted bytes, and a rolled-back admission leaves no
-    // orphaned source row.
     let pending = crate::store::PendingAgentSourceRow {
         request_id,
         repository_id: repository,
@@ -779,13 +957,17 @@ pub fn agent_memory_push_with_input(
         caller_input_json: caller_input_json.as_str(),
     };
     let admitted = store.try_put_attributed_lifecycle_keywords_observed(
-        &memory_name,
-        body,
-        scope,
-        MemoryTier::Semantic,
-        "memory",
-        "agent",
-        "agent_memory_push",
+        crate::store::PutRecord {
+            name: &memory_name,
+            content: body,
+            scope,
+            tier: MemoryTier::Semantic,
+        },
+        crate::store::RecordOrigin {
+            artifact_family: "memory",
+            producer: input.producer.as_deref().unwrap_or("agent"),
+            record_type: "agent_memory_push",
+        },
         &context,
         &lifecycle,
         &keywords,
@@ -796,10 +978,6 @@ pub fn agent_memory_push_with_input(
         Err(error)
             if error.contains("UNIQUE") && error.contains("cortex_agent_memory_source_v1") =>
         {
-            // A raced identical request converged inside its own admission
-            // transaction and this one rolled back. Re-read the winner's
-            // immutable row and apply the same replay comparison the fast
-            // path uses — never report success for unrecorded bytes.
             let db = store.db().lock();
             ensure_memory_schema(&db).map_err(storage)?;
             let winner: Option<(String, String, Vec<u8>, String, String)> = db
@@ -850,10 +1028,12 @@ pub fn agent_memory_push_with_input(
         return Err(storage("admitted memory row is missing after push"));
     };
     let stored_hash = digest_str(&stored_content);
-    // CTX-043 honest dedup reporting: when the admission pre-filter merged
-    // this submission into an existing record the canonical content differs
-    // from the submitted bytes — the immutable source row, committed in the
-    // same transaction, is where the submitted bytes live.
+    let overlay_revision = crate::freshness::record_committed_write(
+        &memory_id,
+        &stored_content,
+        &input.keywords,
+        input.row_scope.clone().unwrap_or_default(),
+    );
     let merged = stored_hash != body_hash;
     let status = if replayed {
         "replayed"
@@ -865,7 +1045,7 @@ pub fn agent_memory_push_with_input(
     Ok(
         json!({"schemaVersion":1,"memoryId":memory_id,"contentHash":body_hash,
         "storedContentHash":stored_hash,"rawBodyBytes":body_bytes.len(),"authority":"A2",
-        "status":status,"recordPresent":true,
+        "status":status,"recordPresent":true,"overlayRevision":overlay_revision,
         "dedup":{"merged":merged},
         "provenance":{"repositoryId":repository,"scopeId":scope,"callerId":caller_id,
             "requestId":request_id,"source":"cortex_agent_memory_source_v1",
@@ -903,11 +1083,6 @@ fn bound(value: &Value) -> Result<String> {
     Ok(text)
 }
 
-/// CTX-002 frozen ordered pre-gate vocabulary. Gate order is
-/// schema -> scope -> producer -> DLP -> epistemic class -> stable identity,
-/// matching the legacy Cortex pipeline order. Every dimension fails closed
-/// with a typed code; missing producer or epistemic evidence is denied,
-/// never defaulted.
 pub const PREGATE_PRODUCERS: &[&str] = &[
     "manual",
     "agent",
@@ -920,56 +1095,10 @@ pub const PREGATE_PRODUCERS: &[&str] = &[
     "checkpoint",
     "system",
 ];
-/// How the candidate claims to know. `observed` is first-hand tool/system
-/// measurement; `reported` is an agent/user assertion; `inferred` is derived
-/// from other durable records; `directive` is an explicit operator decision.
 pub const PREGATE_EPISTEMIC_CLASSES: &[&str] = &["observed", "reported", "inferred", "directive"];
 
-/// Deterministic secret-material scan for the DLP pre-gate dimension.
-/// Secret classes always deny, independently of the PII policy.
 fn dlp_hit(text: &str) -> Option<&'static str> {
-    const KEY_HEADERS: &[&str] = &[
-        concat!("-----BEGIN ", "PRIVATE KEY-----"),
-        concat!("-----BEGIN ", "RSA PRIVATE KEY-----"),
-        concat!("-----BEGIN ", "OPENSSH PRIVATE KEY-----"),
-        concat!("-----BEGIN ", "EC PRIVATE KEY-----"),
-    ];
-    if KEY_HEADERS.iter().any(|header| text.contains(header)) {
-        return Some("secret_key_material");
-    }
-    fn keyed(text: &str, prefix: &str, min_tail: usize) -> bool {
-        for (pos, _) in text.match_indices(prefix) {
-            let tail = &text[pos + prefix.len()..];
-            let run = tail
-                .chars()
-                .take_while(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-')
-                .count();
-            if run >= min_tail {
-                return true;
-            }
-        }
-        false
-    }
-    if keyed(text, "AKIA", 16) {
-        return Some("aws_access_key");
-    }
-    if keyed(text, "ghp_", 10) || keyed(text, "gho_", 10) || keyed(text, "github_pat_", 10) {
-        return Some("github_token");
-    }
-    if keyed(text, "sk-live-", 8) || keyed(text, "sk-test-", 8) {
-        return Some("api_secret");
-    }
-    if keyed(text, "xoxb-", 8)
-        || keyed(text, "xoxp-", 8)
-        || keyed(text, "xoxa-", 8)
-        || keyed(text, "xoxs-", 8)
-    {
-        return Some("chat_token");
-    }
-    if keyed(text, "AIza", 10) {
-        return Some("api_key");
-    }
-    None
+    crate::pull::secret_check::detect(text)
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
@@ -981,13 +1110,8 @@ enum PiiPolicy {
     Deny,
 }
 
-/// Runtime environment configuration, like the existing Cortex feature flags.
-/// No pre-existing per-scope pre-gate configuration exists. A scope override is
-/// selected only from this host-owned JSON map, never from candidate text.
-/// RIGHTKIT_CONTEXT_CORTEX_PII_POLICY=off|redact|deny (default off)
-/// RIGHTKIT_CONTEXT_CORTEX_PII_SCOPES={"scope-id":"redact"}
 fn pii_policy(scope: &str) -> Result<PiiPolicy> {
-    let read = |name| match std::env::var(name) {
+    let read = |name| match crate::paths::host_env(name) {
         Ok(value) if value.len() <= MAX_PAYLOAD_BYTES => Ok(Some(value)),
         Err(std::env::VarError::NotPresent) => Ok(None),
         _ => Err(fail(
@@ -995,7 +1119,7 @@ fn pii_policy(scope: &str) -> Result<PiiPolicy> {
             "invalid Cortex PII configuration",
         )),
     };
-    let default = read("RIGHTKIT_CONTEXT_CORTEX_PII_POLICY")?
+    let default = read("CORTEX_PII_POLICY")?
         .map(|value| serde_json::from_value::<PiiPolicy>(json!(value)))
         .transpose()
         .map_err(|_| {
@@ -1005,7 +1129,7 @@ fn pii_policy(scope: &str) -> Result<PiiPolicy> {
             )
         })?
         .unwrap_or_default();
-    let scopes = read("RIGHTKIT_CONTEXT_CORTEX_PII_SCOPES")?
+    let scopes = read("CORTEX_PII_SCOPES")?
         .map(|value| serde_json::from_str::<BTreeMap<String, PiiPolicy>>(&value))
         .transpose()
         .map_err(|_| {
@@ -1108,9 +1232,6 @@ fn iban_valid(compact: &str) -> bool {
     {
         return false;
     }
-    // Common country lengths also reject checksum-valid prefixes of a
-    // longer, conventionally spaced account; other shapes still require
-    // the bounded IBAN envelope and mod-97 check below.
     let expected_length = match &compact[..2] {
         "GB" | "IE" | "DE" => 22,
         "FR" | "IT" | "GR" => 27,
@@ -1163,8 +1284,6 @@ fn government_id_matches(text: &str) -> Vec<PiiMatch> {
                 });
             }
         }
-        // NINO: two permitted prefix letters, six digits, suffix A-D;
-        // allow the conventional spaces between digit pairs.
         if let Some(prefix) = bytes.get(start..start + 2) {
             let prefix = [
                 prefix[0].to_ascii_uppercase(),
@@ -1299,9 +1418,6 @@ fn numeric_pii_matches(text: &str) -> Vec<PiiMatch> {
                 .iter()
                 .all(|b| b.is_ascii_digit() || b" -".contains(b))
             && luhn_valid(&digits);
-        // Card-length numbers, valid or invalid, never fall back to phone.
-        // National grouping is deliberately narrow; dotted versions, ISO
-        // dates, numeric/hex hashes and identifier fragments do not qualify.
         let phone_shape = groups.len() == 1
             || matches!(
                 groups.as_slice(),
@@ -1340,8 +1456,6 @@ fn numeric_pii_matches(text: &str) -> Vec<PiiMatch> {
     matches
 }
 
-/// Byte ranges refer only to ASCII detector characters, preserving UTF-8.
-/// Prefer specific classes over an overlapping phone-shaped identifier.
 fn pii_matches(text: &str) -> Vec<PiiMatch> {
     let mut matches = email_matches(text);
     matches.extend(government_id_matches(text));
@@ -1428,8 +1542,6 @@ impl PiiEvidence {
     }
 }
 
-/// Store a proposal only. Scope is the verified caller binding, not a claim in
-/// emission JSON.
 pub fn propose(
     store: &MemoryStore,
     repository: &str,
@@ -1471,9 +1583,6 @@ pub fn propose(
         ));
     }
     emission.insert("scopeId".into(), json!(scope));
-    // CTX-002 ordered pre-gate, dimensions 3-6. Dimensions 1-2 (schema text,
-    // caller scope) are enforced above; every check below fails closed before
-    // any semantic admission or durable write.
     let producer = emission
         .get("producer")
         .and_then(Value::as_str)
@@ -1485,9 +1594,6 @@ pub fn propose(
             "emission producer is missing or not an admitted producer",
         ));
     }
-    // The DLP scan must inspect the content that will actually be stored, not
-    // just the outer text/content string: a nested durable payload (e.g.
-    // temporalFact) can carry secret material the outer text omits.
     let full_emission_scan = serde_json::to_string(&emission).map_err(storage)?;
     if let Some(class) = dlp_hit(&text).or_else(|| dlp_hit(&full_emission_scan)) {
         return Err(fail(
@@ -1501,18 +1607,17 @@ pub fn propose(
         let mut candidate = Value::Object(emission);
         pii.scan_value(&mut candidate, policy);
         pii.enforce(policy)?;
-        emission = candidate
-            .as_object()
-            .cloned()
-            .expect("object preserved by PII scan");
+        emission = candidate.as_object().cloned().ok_or_else(|| {
+            fail(
+                "pii_scan_invalid",
+                "the PII scan did not preserve the emission object",
+            )
+        })?;
         emission.insert("scopeId".into(), json!(scope));
         if policy == PiiPolicy::Redact
             && !pii.0.is_empty()
             && emission.get("kind").and_then(Value::as_str) == Some(MULTIWRITER_KIND)
         {
-            // Multiwriter text/convergence are canonical projections of its
-            // records. Re-derive them from filtered records, preserving its
-            // strict restart validation instead of keeping a stale projection.
             let requests: Vec<WriterRequestV1> =
                 serde_json::from_value(emission["records"].clone()).map_err(|_| {
                     fail(
@@ -1524,7 +1629,12 @@ pub fn propose(
                 .map_err(|code| fail("multiwriter_emission_invalid", code))?
                 .as_object()
                 .cloned()
-                .expect("multiwriter emission is an object");
+                .ok_or_else(|| {
+                    fail(
+                        "multiwriter_emission_invalid",
+                        "multiwriter emission is not an object",
+                    )
+                })?;
         }
     }
     let epistemic = emission
@@ -1544,8 +1654,6 @@ pub fn propose(
         .map(str::trim)
         .filter(|value| !value.is_empty())
         .map(str::to_owned);
-    // The identity claim is evidence about identity, not content: it is
-    // checked against the derived identity, never hashed into it.
     emission.remove("id");
     let emission_json = bound(&Value::Object(emission))?;
     let hash = digest_str(&emission_json);
@@ -1576,8 +1684,6 @@ pub fn propose(
             ],
         )
         .map_err(storage)?;
-        // Receipt metadata stays outside canonical emission JSON: exact
-        // validators and signed proposal hashes keep their existing shape.
         tx.execute(
             "INSERT OR IGNORE INTO cortex_proposal_pii_receipts_v1(proposal_id,receipt_json) VALUES(?1,?2)",
             params![id, serde_json::to_string(&pii.receipt(policy)).map_err(storage)?],
@@ -1587,10 +1693,6 @@ pub fn propose(
     proposal_status(store, repository, scope, &id)
 }
 
-/// Proposal-only Adapt multiwriter intake.  The merge is computed from a
-/// canonical, identity-bound request set, then handed to Cortex's ordinary
-/// proposal queue.  No Adapt-owned durable state or direct Cortex truth write
-/// is possible from this seam.
 pub fn propose_multiwriter(
     store: &MemoryStore,
     repository: &str,
@@ -1734,8 +1836,6 @@ pub fn proposal_status(
         .transpose()
         .map_err(storage)?
         .unwrap_or_else(|| PiiEvidence::default().receipt(PiiPolicy::Off));
-    // Identity claims are checked against the derived identity at intake and
-    // never stored, so every durable proposal carries derived stable identity.
     let pregate = json!({
         "producer": stored.get("producer"),
         "epistemicClass": stored.get("epistemicClass"),
@@ -1780,9 +1880,7 @@ pub fn review(store: &MemoryStore, repository: &str, scope: &str, value: &Value)
     }
     queue_review(store, &effect)?;
     if matches!(effect.operation.as_str(), "approve" | "retry") {
-        // A failed admission is a durable pending/blocked job, not a false
-        // success or an approval stranded by a process death.
-        let _ = recover_one(store, &effect.target_id);
+        recover_one(store, &effect.target_id).unwrap_or_default();
     }
     proposal_status(store, repository, scope, &effect.target_id)
 }
@@ -1899,11 +1997,6 @@ fn queue_review(store: &MemoryStore, effect: &ReviewedEffectV1) -> Result<()> {
     tx.commit().map_err(storage)
 }
 
-/// Bounded reconciliation, called by the tray-owned maintenance loop and on
-/// startup. It never promotes unsigned approvals or fabricates trust.
-/// A crash-recoverable `admission_pending` job is a row in
-/// `cortex_proposal_admission_v1` with `state='pending'`; convergence runs the
-/// approved payload through normal Cortex admission idempotently.
 pub fn recover_pending(store: &MemoryStore, limit: usize) -> Result<Value> {
     let ids = {
         let db = store.db().lock_events();
@@ -1979,16 +2072,10 @@ fn recover_one(store: &MemoryStore, id: &str) -> Result<()> {
         }
         let mut payload: Value = serde_json::from_str(&payload).map_err(storage)?;
         if payload.get("kind").and_then(Value::as_str) == Some(MULTIWRITER_KIND) {
-            // Revalidate every repository/scope/record/version/writer/clock/
-            // payload binding on restart, before either replay lookup or the
-            // normal Cortex admission transaction.
             validate_multiwriter_emission(&repository, &scope, &payload)
                 .map_err(|code| fail("multiwriter_emission_invalid", code))?;
         }
         payload["scopeId"] = json!(scope);
-        // A committed effect is an observed fact, not a new request to execute
-        // an expired approval. Reconcile the acknowledgement before checking
-        // present-day permission to execute an unfinished effect.
         if payload.get("kind").and_then(Value::as_str) == Some("temporal") {
             if let Some(receipt) = temporal_admission_receipt(store, &scope, &payload)? {
                 return Ok(receipt);
@@ -2037,12 +2124,6 @@ fn recover_one(store: &MemoryStore, id: &str) -> Result<()> {
     }
 }
 
-/// A nested `temporalFact.scopeId` is caller-supplied payload, never an
-/// independently verified binding. The durable record and every readback of
-/// it are bound to `scope` (the caller/proposal scope carried by the signed
-/// review), and a non-empty nested claim that disagrees is a fail-closed
-/// binding denial rather than a silent overwrite that would hide an
-/// attempted cross-scope escalation.
 fn bind_temporal_scope(fact: &TemporalFact, scope: &str) -> Result<()> {
     if !fact.scope_id.is_empty() && fact.scope_id != scope {
         return Err(fail(
@@ -2119,9 +2200,6 @@ fn admit_temporal(
             )
         })?;
     bind_temporal_scope(&fact, scope)?;
-    // A non-empty mismatch is already rejected above; once bound, the durable
-    // record and its validation use the independently verified scope, never
-    // a value the caller could omit or forge.
     fact.scope_id = scope.to_owned();
     validate_fact_proposal(&fact).map_err(|message| fail("temporal_fact_invalid", message))?;
     let policy = &payload["cardinalityPolicy"];
@@ -2136,25 +2214,15 @@ fn admit_temporal(
             "temporal cardinality policy is missing or inconsistent",
         ));
     }
-    // CTX-009's fourth dimension. `TemporalValidityV1` carries only valid and
-    // recorded time, so the observation instant has to be handed to the store
-    // separately or it is lost at admission.
     let observed_at = fact.observed_at.clone();
     let record = TemporalValidityV1 {
         record_id: fact.fact_id,
         subject: fact.subject,
         predicate: fact.predicate,
         object: fact.object,
-        // fact.scope_id was already normalized to the independently verified
-        // caller/proposal scope above; a mismatching nested claim is rejected
-        // before this point, never silently overwritten.
         scope_id: fact.scope_id,
         authority: "A4".into(),
         valid_at: TemporalInstantV1::known(fact.valid_from),
-        // CTX-009: recorded_at is admission-time (when Cortex durably wrote
-        // the record), distinct from fact.observed_at (when the fact was
-        // first witnessed). Reuse this module's existing admission clock
-        // idiom rather than introducing a new time source.
         recorded_at: TemporalInstantV1::known(crate::time::now_iso()),
         invalid_at: fact.valid_until,
         superseded_by: None,
@@ -2280,9 +2348,6 @@ fn apply_suppression(store: &MemoryStore, effect: &ReviewedEffectV1) -> Result<V
     Ok(receipt)
 }
 
-/// Exact, bounded native record resolution. The content hash binds the whole
-/// body; pagination never silently truncates a full-record claim. This reads
-/// canonical state, not the potentially stale in-memory registry.
 pub fn resolve_memory(
     store: &MemoryStore,
     scope: &str,
@@ -2302,8 +2367,21 @@ pub fn resolve_memory(
     let tx = db
         .transaction_with_behavior(TransactionBehavior::Deferred)
         .map_err(storage)?;
-    #[allow(clippy::type_complexity)]
-    let row: Option<(String,String,String,String,Option<i64>,Option<i64>,Option<i64>,Option<String>,String,String,String,String)> = tx.query_row(
+    type LifecycleRow = (
+        String,
+        String,
+        String,
+        String,
+        Option<i64>,
+        Option<i64>,
+        Option<i64>,
+        Option<String>,
+        String,
+        String,
+        String,
+        String,
+    );
+    let row: Option<LifecycleRow> = tx.query_row(
         "SELECT content,authority,lifecycle_state,source_ids,effective_from_ms,effective_until_ms,expires_at_ms,
           superseded_by,record_type,producer,sensitivity,derivation FROM memories WHERE id=?1 AND scope_id=?2", params![id,scope],
         |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?,r.get(5)?,r.get(6)?,r.get(7)?,r.get(8)?,r.get(9)?,r.get(10)?,r.get(11)?)))
@@ -2345,11 +2423,6 @@ pub fn resolve_memory(
     }
     let hash = digest_str(&content);
     let expected_norm = expected.strip_prefix("sha256:").unwrap_or(expected);
-    // CTX-043: the caller's expected hash also binds the immutable push-source
-    // rows recorded against this memory. A pushed body that dedup-merged into
-    // an existing canonical record resolves by its own `raw_sha256` to the
-    // preserved submitted bytes — the admission record, not the derived
-    // canonical content.
     let source_rows = agent_memory_sources_for_on(&tx, id).map_err(storage)?;
     let matched_source = source_rows.iter().find(|row| {
         row.raw_sha256
@@ -2367,7 +2440,12 @@ pub fn resolve_memory(
         if hash.strip_prefix("sha256:").unwrap_or(&hash) == expected_norm {
             (content, hash, "canonical")
         } else {
-            let source = matched_source.expect("matched source row");
+            let source = matched_source.ok_or_else(|| {
+                fail(
+                    "memory_version_conflict",
+                    "expected full-content hash no longer matches",
+                )
+            })?;
             let text = String::from_utf8(source.raw_body.clone()).map_err(|_| {
                 fail(
                     "memory_unavailable",
@@ -2390,8 +2468,6 @@ pub fn resolve_memory(
         .take(max_chars)
         .collect::<String>();
     let end = offset + body.chars().count();
-    // A persisted observed read is not verified helped and does not reinforce
-    // usefulness. Scope and content are bound before this counter changes.
     tx.execute(
         "UPDATE memories SET access_count=access_count+1 WHERE id=?1",
         [id],
@@ -2402,32 +2478,16 @@ pub fn resolve_memory(
         json!({"schemaVersion":1,"id":id,"cortexStoreId":store.cortex_store_id(),
         "contentHash":served_hash,"content":body,"offset":offset,"nextOffset":if end < total {Some(end)} else {None},
         "totalChars":total,"complete":offset==0 && end==total,"pageComplete":true,"authority":authority,"lifecycle":lifecycle,
-        // CTX-043: whether the served bytes are the canonical record or an
-        // immutable push-source row bound to it is explicit data, never an
-        // implicit guess from which hash matched.
         "sourceRecord":{"present":!source_rows.is_empty(),
             "requestIds":source_rows.iter().map(|row| row.request_id.clone()).collect::<Vec<_>>(),
             "matchedRequestId":matched_request_id,"served":served_from},
         "scopeId":scope,"recordType":kind,"sourceRefs":serde_json::from_str::<Value>(&sources).map_err(storage)?,
-        // Derived support: distinct unioned provenance refs (paraphrase and
-        // duplicate admissions union into the surviving record).
         "supportCount":crate::store::provenance_support_count(
             &serde_json::from_str::<Vec<Value>>(&sources).unwrap_or_default()
                 .iter().map(Value::to_string).collect::<Vec<_>>()),
-        // CTX-004: provenance availability is explicit data, never guessed.
-        // Legacy rows without recorded sources report unavailable_legacy while
-        // authority, origin, lifecycle and derivation stay distinct fields.
         "provenanceAvailability":if sources.trim() != "[]" && !sources.trim().is_empty() {"explicit"} else {"unavailable_legacy"},
         "originProducer":producer,
-        // CTX-004: sensitivity is a durable column bound at write time; a row
-        // a writer never classified reports the explicit "unavailable_legacy"
-        // marker rather than a guessed classification.
         "sensitivity":sensitivity,
-        // Derivation prefers an explicit durable `derivation` value when a
-        // writer recorded one; failing that, known supersession lineage
-        // (superseded_by is never inferred, so this is still explicit, not
-        // guessed); failing that, the row's derivation is bound to the
-        // explicit "unavailable_legacy" marker, never Null/guessed.
         "derivation":if derivation_column != rightkit_memory_store::memdb::UNAVAILABLE_LEGACY {
             serde_json::from_str::<Value>(&derivation_column).unwrap_or(Value::String(derivation_column))
         } else if let Some(parent) = superseded.as_deref() {
@@ -2612,25 +2672,6 @@ pub fn promote_checkpoint(
     )
 }
 
-/// CTX-023/CTX-024 Cortex-specific proposal sink: drain installation-local
-/// background-review JSONL records into the governed proposal queue.
-///
-/// Each record is validated and submitted through [`propose`], so the ordered
-/// pre-gate, pending-only queueing, and signed-review requirements apply
-/// unchanged. The drain preserves the provider-attested record scope as the
-/// caller binding; forging that scope requires write access to the
-/// installation-local file, which already implies operator trust. Draining is
-/// at-least-once and safe to retry: proposal identities are deterministic, so
-/// a re-drain is a typed idempotent no-op, never a second record.
-///
-/// Queue progress is tracked by an advancing, crash-safe line cursor
-/// persisted in a sibling `<queue>.cursor` file. A missing or corrupt cursor
-/// starts from 0; a cursor beyond the current line count means the queue was
-/// truncated or rotated underneath us, so it also resets to 0 rather than
-/// silently skipping the whole (new, shorter) file. The new offset is written
-/// only after this batch's proposals are durably recorded, so a crash between
-/// admission and the cursor write simply re-processes the batch (safe: see
-/// idempotency above), never skips it.
 pub fn drain_background_proposals(
     store: &MemoryStore,
     repository: &str,
@@ -2664,8 +2705,6 @@ pub fn drain_background_proposals(
         .and_then(|raw| raw.trim().parse::<usize>().ok())
         .unwrap_or(0);
     if cursor_start > total_lines {
-        // The queue was truncated or rotated underneath us; a stale cursor
-        // must not skip the entire (now shorter) file.
         cursor_start = 0;
     }
     let mut considered = 0usize;
@@ -2773,9 +2812,6 @@ pub fn drain_background_proposals(
                     )
                 }
                 "adapt_proposal" => {
-                    // ADP-029/035: Adapt learner output enters the same
-                    // daemon-owned admission boundary — pre-gates, pending
-                    // review, and idempotency stay intact.
                     let adapt: rightkit_adapt::learner::AdaptLearnerProposalV1 =
                         serde_json::from_value(proposal).map_err(|_| {
                             fail(
@@ -2826,10 +2862,6 @@ pub fn drain_background_proposals(
             Err(error) => failures.push(json!({"line":line_no,"code":error.code})),
         }
     }
-    // Persist the advancing cursor only now that every proposal in this batch
-    // is durably recorded (propose() commits synchronously above), so a crash
-    // before this write simply re-drains the same batch rather than skipping
-    // unconsumed records.
     std::fs::write(&cursor_path, consumed.to_string()).map_err(storage)?;
     Ok(
         json!({"schemaVersion":1,"operation":"drain_background_proposals",
@@ -2871,21 +2903,19 @@ pub(crate) fn drain_installation_background_proposals(
     drain_background_proposals(store, &repository, &path, limit)
 }
 
-/// Supervised by serve::run, never a standalone service. The owner supplies the
-/// same resident store handle used by MCP. A stop wakes the idle wait; work is
-/// bounded to four journals per tick and seven attempts per journal.
 pub(crate) struct AdmissionRecoveryWorker {
     stop: std::sync::mpsc::Sender<()>,
     thread: Option<std::thread::JoinHandle<()>>,
 }
 impl AdmissionRecoveryWorker {
-    pub(crate) fn start(store: MemoryStore) -> std::result::Result<Self, String> {
+    pub(crate) fn start() -> std::result::Result<Self, String> {
         let (stop, stopped) = std::sync::mpsc::channel();
         let thread = std::thread::Builder::new().name("cortex-admission-recovery".into()).spawn(move || {
             let mut previously_unavailable = false;
             let mut previously_drain_unavailable = false;
             loop {
                 if stopped.try_recv().is_ok() { break; }
+                let Some(store) = crate::service::resident_store() else { break; };
                 match drain_installation_background_proposals(&store, 8) {
                     Ok(summary) => {
                         if summary["considered"].as_u64().unwrap_or(0) > 0 || previously_drain_unavailable {
@@ -2909,12 +2939,12 @@ impl AdmissionRecoveryWorker {
                     }
                     Err(error) => {
                         if !previously_unavailable {
-                            // No payloads, prompts, signatures or storage paths in telemetry.
                             stderr_line!("cortex-lifecycle {}", json!({"operation":"cortex_admission_recovery","status":"unavailable","code":error.code}));
                         }
                         previously_unavailable = true;
                     }
                 }
+                drop(store);
                 match stopped.recv_timeout(std::time::Duration::from_secs(30)) {
                     Ok(_) | Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
                     Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
@@ -2929,9 +2959,11 @@ impl AdmissionRecoveryWorker {
 }
 impl Drop for AdmissionRecoveryWorker {
     fn drop(&mut self) {
-        let _ = self.stop.send(());
+        self.stop.send(()).unwrap_or_default();
         if let Some(thread) = self.thread.take() {
-            let _ = thread.join();
+            if thread.join().is_err() {
+                stderr_line!("membrane admission recovery worker panicked");
+            }
         }
     }
 }

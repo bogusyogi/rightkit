@@ -4,6 +4,7 @@
 //! observations, and the fail-closed semantic learner boundary. Learners may
 //! return opaque proposal references only; Cortex writes remain outside it.
 
+pub use crate::review_guard::*;
 use rightkit_context_protocol::background_review::{
     BackgroundReviewCursorV1, BackgroundReviewEventRangeV1,
     BackgroundReviewForegroundMemoryStateV1, BackgroundReviewInputSelectionCandidateV1,

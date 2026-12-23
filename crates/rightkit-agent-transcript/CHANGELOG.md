@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.5
+
+- Additive, moved from a host: `peer_mirror`, other devices' chat history mirrored as Codex rollout files, with the pull and deletion rules supplied by the host. Written, not compiled.
+
 ## 0.1.4
 
 - Released with the `rightkit-fs` 0.5 dependency already on main (the published previous version still required `rightkit-fs` ^0.4, so consumers carried two `rightkit-fs` versions; bogusyogi/pulse#643).

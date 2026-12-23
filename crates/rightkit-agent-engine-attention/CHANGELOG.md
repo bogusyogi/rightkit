@@ -1,6 +1,8 @@
 # Changelog
 
 ## 0.2.7
+- Additive: `inbox_api` (`list`, `get`, `dismiss`, `snooze`, `load`), the owner's Inbox reads and changes from a client's JSON params.
+- Additive: feature `sync`, module `synced` (`InboxRows`): the Inbox as a `rightkit-sync` family.
 
 - Additive: `inbox::synced_version` and `inbox::merge_synced_items`, the merge of items replicated from another device.
 Written, not compiled.

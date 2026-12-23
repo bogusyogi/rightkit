@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.9.11
+- Additive, moved from a host. `tool_handover`: `Ownership`, `wait_while` and `last_plain_line`, for a tool only one copy may own; `tool_copies::beside_program`, the copy shipped with the program. Written, not compiled.
+
 ## 0.9.10
 - Additive, moved from a host. `crash_latch::{Pause, read_pause}`: the pending restart a reader of the record shows. Not compiled or run.
 - Additive, moved from a host. `resident_supervisor::ResidentSupervisor`: the desktop host's supervision of one resident engine (start as an owned child, adopt the claim holder, restart, crash pause, stop). The host implements `ResidentHost` and passes `ResidentConfig` (timings and file names). Not compiled or run.

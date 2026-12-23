@@ -1,0 +1,217 @@
+//! The messages a device owes the rest of its circle: the file they wait in, who is owed what
+//! when the circle changes, and the loop that delivers them. The host supplies the registry, the
+//! signing, the transport and the clock.
+
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard};
+
+use serde_json::Value;
+
+use crate::circle::CIRCLE_REVOKE_TTL_MS;
+use crate::host_support::OutboxEntry;
+use crate::{DevicePlatform, PairedDevice, Registry};
+
+/// A fresh message is retried soon until it is this old.
+const QUICK_AGE_MS: u64 = 10 * 60 * 1000;
+
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// The outbox file, owner-only, in the owner-only folder `dir`.
+pub struct Outbox<'a> {
+    pub dir: &'a Path,
+    pub path: PathBuf,
+    /// Held around every read-change-write.
+    pub io: &'a Mutex<()>,
+    /// Told why a save failed.
+    pub failed: &'a dyn Fn(String),
+}
+
+impl Outbox<'_> {
+    fn read(&self) -> Vec<OutboxEntry> {
+        std::fs::read(&self.path)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+            .unwrap_or_default()
+    }
+
+    fn save(&self, entries: &[OutboxEntry]) {
+        let saved = serde_json::to_vec(entries)
+            .map_err(|e| e.to_string())
+            .and_then(|bytes| {
+                rightkit_fs::ensure_private_dir(self.dir).map_err(|e| e.to_string())?;
+                rightkit_fs::atomic_write_private(&self.path, &bytes).map_err(|e| e.to_string())
+            });
+        if let Err(error) = saved {
+            (self.failed)(error);
+        }
+    }
+
+    pub fn load(&self) -> Vec<OutboxEntry> {
+        let _io = lock(self.io);
+        self.read()
+    }
+
+    /// Queue `entry`, replacing one with its id.
+    pub fn push(&self, entry: OutboxEntry) {
+        let _io = lock(self.io);
+        let mut entries = self.read();
+        entries.retain(|e| e.id != entry.id);
+        entries.push(entry);
+        self.save(&entries);
+    }
+
+    pub fn remove(&self, id: &str) {
+        let _io = lock(self.io);
+        let mut entries = self.read();
+        let before = entries.len();
+        entries.retain(|e| e.id != id);
+        if entries.len() != before {
+            self.save(&entries);
+        }
+    }
+}
+
+/// Why a delivery did not happen.
+pub struct Undelivered {
+    pub code: String,
+    pub retryable: bool,
+}
+
+/// What the delivery loop needs of its host.
+pub trait PumpHost {
+    fn stopped(&self) -> bool;
+    fn now_ms(&self) -> u64;
+    /// The registry's record of `device_id`, when it can be read and holds one.
+    fn record(&self, device_id: &str) -> Option<PairedDevice>;
+    /// The message of `entry`, signed for this attempt; `None` drops the entry.
+    fn build(&self, entry: &OutboxEntry, now_ms: u64) -> Option<Value>;
+    fn deliver(
+        &self,
+        record: &PairedDevice,
+        entry: &OutboxEntry,
+        params: &Value,
+    ) -> Result<(), Undelivered>;
+    /// The recipient could not be reached: leave the message somewhere it will look.
+    fn mail(&self, entry: &OutboxEntry, record: &PairedDevice, params: Value);
+    /// `entry` was given up on.
+    fn expired(&self, entry: &OutboxEntry);
+    /// The recipient refused `entry` for good.
+    fn refused(&self, entry: &OutboxEntry, code: &str);
+}
+
+/// One pass over the outbox. Messages of `removal_method` never expire and are dropped when the
+/// removed device is active again. Returns whether a fresh message is still waiting, so another
+/// pass is wanted soon; `false` when the host stopped.
+pub fn pump(outbox: &Outbox<'_>, removal_method: &str, host: &dyn PumpHost) -> bool {
+    let entries = outbox.load();
+    let mut unreachable: BTreeSet<String> = BTreeSet::new();
+    let mut quick = false;
+    for entry in entries {
+        if host.stopped() {
+            return false;
+        }
+        let now = host.now_ms();
+        let removal = entry.method == removal_method;
+        if !removal && now >= entry.expires_ms {
+            outbox.remove(&entry.id);
+            host.expired(&entry);
+            continue;
+        }
+        let Some(record) = host.record(&entry.recipient) else {
+            outbox.remove(&entry.id);
+            continue;
+        };
+        if !record.is_active() {
+            outbox.remove(&entry.id);
+            continue;
+        }
+        let restored = removal && host.record(&entry.subject).is_some_and(|d| d.is_active());
+        if restored {
+            outbox.remove(&entry.id);
+            continue;
+        }
+        let Some(params) = host.build(&entry, now) else {
+            outbox.remove(&entry.id);
+            continue;
+        };
+        if unreachable.contains(&entry.recipient) {
+            host.mail(&entry, &record, params);
+            continue;
+        }
+        match host.deliver(&record, &entry, &params) {
+            Ok(()) => outbox.remove(&entry.id),
+            Err(e) if e.code == "replay" => outbox.remove(&entry.id),
+            Err(e) if !e.retryable => {
+                // A removal signed with a longer life than is accepted now is signed again.
+                let old_removal = removal
+                    && e.code == "malformed"
+                    && params["expires_at_ms"]
+                        .as_u64()
+                        .zip(params["issued_at_ms"].as_u64())
+                        .is_some_and(|(to, from)| to.saturating_sub(from) > CIRCLE_REVOKE_TTL_MS);
+                if !old_removal {
+                    outbox.remove(&entry.id);
+                }
+                host.refused(&entry, &e.code);
+            }
+            Err(e) => {
+                if e.code == "host_unreachable" {
+                    host.mail(&entry, &record, params);
+                }
+                unreachable.insert(entry.recipient.clone());
+                quick |= now.saturating_sub(entry.created_ms) < QUICK_AGE_MS;
+            }
+        }
+    }
+    quick
+}
+
+/// Whether circle messages are sent to this device: active and not a phone.
+pub fn pushable(record: &PairedDevice) -> bool {
+    record.is_active()
+        && !matches!(
+            record.device.platform,
+            DevicePlatform::Ios | DevicePlatform::Android
+        )
+}
+
+/// Who hears of the newly paired `new_id`.
+#[derive(Default, PartialEq, Eq, Debug)]
+pub struct Announcement {
+    /// Send the new device the member list.
+    pub list_to_new: bool,
+    /// The members to introduce it to.
+    pub introduce_to: Vec<String>,
+}
+
+pub fn announcement(registry: &Registry, own_id: &str, new_id: &str) -> Announcement {
+    if registry.get(new_id).is_some_and(|d| !d.is_active()) {
+        return Announcement::default();
+    }
+    let others: Vec<&PairedDevice> = registry
+        .devices
+        .iter()
+        .filter(|d| d.is_active() && d.device.device_id != new_id && d.device.device_id != own_id)
+        .collect();
+    Announcement {
+        list_to_new: registry.get(new_id).is_some_and(pushable) && !others.is_empty(),
+        introduce_to: others
+            .iter()
+            .filter(|d| pushable(d))
+            .map(|d| d.device.device_id.clone())
+            .collect(),
+    }
+}
+
+/// The members a change is told to: every pushable one but `except`.
+pub fn told_of(registry: &Registry, except: &str) -> Vec<String> {
+    registry
+        .devices
+        .iter()
+        .filter(|d| pushable(d) && d.device.device_id != except)
+        .map(|d| d.device.device_id.clone())
+        .collect()
+}

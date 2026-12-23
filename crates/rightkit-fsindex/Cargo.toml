@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-fsindex"
-version = "0.6.7"
+version = "0.6.8"
 edition = "2021"
 rust-version = "1.98.0"
 publish = true
@@ -21,6 +21,14 @@ path = "src/lib.rs"
 [dependencies]
 memchr = "2"
 memmap2 = "0.9"
+serde = { version = "1", features = ["derive"], optional = true }
+serde_json = { version = "1", optional = true }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+rightkit-sys = { version = "0.1.0", path = "../rightkit-sys", optional = true }
+rightkit-sysmem = { version = "0.1.0", path = "../rightkit-sysmem", optional = true }
+rightkit-system-monitor = { version = "0.3.5", path = "../rightkit-system-monitor", optional = true }
+rightkit-wait = { version = "0.1.0", path = "../rightkit-wait", optional = true }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
@@ -51,6 +59,15 @@ default = []
 # Opt-in content (trigram) search. Not compiled unless enabled, and even when
 # compiled it stays off until `Config::content.enabled` is set at run time.
 content = []
+# A supervisor over one index per folder or volume, driven by a host (`supervisor::Host`).
+supervisor = [
+  "dep:serde",
+  "dep:serde_json",
+  "dep:rightkit-sys",
+  "dep:rightkit-sysmem",
+  "dep:rightkit-system-monitor",
+  "dep:rightkit-wait",
+]
 
 [[bench]]
 name = "crawl"

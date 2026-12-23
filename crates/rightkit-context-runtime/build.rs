@@ -182,6 +182,11 @@ fn engine_root(_manifest: &std::path::Path) -> Option<PathBuf> {
 }
 
 fn main() {
+    println!("cargo:rerun-if-env-changed=RIGHTKIT_CONTEXT_HOST_NAME");
+    println!(
+        "cargo:rustc-env=RIGHTKIT_CONTEXT_HOST_TITLE={}",
+        env::var("RIGHTKIT_CONTEXT_HOST_NAME").unwrap_or_else(|_| "the app".into())
+    );
     let manifest = PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").expect("manifest directory"));
     let engine = engine_root(&manifest);
     let identity = engine.as_ref().map(|root| {

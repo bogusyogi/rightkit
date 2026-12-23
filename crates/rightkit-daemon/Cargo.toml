@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-daemon"
-version = "0.9.10"
+version = "0.9.11"
 edition = "2021"
 rust-version = "1.98.0"
 description = "One discovery/auth convention for Right Suite local services: service.json, ranking and takeover, current-user-only Unix socket / named pipe, per-app request allowlist."
@@ -11,6 +11,7 @@ include = ["src/**", "README.md", "CHANGELOG.md", "LICENSE-MIT", "LICENSE-APACHE
 
 [dependencies]
 rightkit-sidecar = { version = "0.3.4", path = "../rightkit-sidecar" }
+rightkit-wait = { version = "0.1.0", path = "../rightkit-wait" }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 rightkit-fs = { version = "0.5.0", path = "../rightkit-fs", default-features = false, features = ["fs", "transaction"] }
