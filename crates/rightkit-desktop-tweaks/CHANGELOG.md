@@ -1,6 +1,8 @@
 # Changelog
 
 ## 0.3.2
+
+- Added `occupancy` (Windows): `monitor_has_fullscreen_occupancy` and `covering_window`, the live window walks behind a panel's full-screen and covered checks. Adds `rightkit-overlay`. Not compiled.
 - Additive, moved from a host. `tasklist::first_listed`: the first known program in a `tasklist` CSV listing. Not compiled or run.
 - New module `auto_quit`: asks a listed application to close once its last window has gone. The application supplies a `Policy` (list, own-process prefix, logging). Moved from Pulse's `windows/src/auto_quit.rs`. Not compiled.
 - New `screen` module: `windows_overlap`, `is_fullscreen_geometry`, `is_borderless_style`, `is_tool_window_ex_style`, `is_shell_class_name`, `classify_window` and `Occupancy`. `keys` uses it for its full-screen guard.

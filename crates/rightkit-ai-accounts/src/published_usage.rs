@@ -1,6 +1,9 @@
 //! The usage readings a local process publishes to a snapshot file, read into one record per
 //! provider and account.
 
+use std::path::Path;
+use std::time::{SystemTime, UNIX_EPOCH};
+
 use serde_json::{Value, json};
 
 use crate::names::{Names, label_in};
@@ -147,4 +150,104 @@ pub fn claude_accounts(snapshot: &Value, now: u64, names: &Names) -> Vec<Value> 
         }
     }
     accounts
+}
+
+/// What the whole report says. `publisher` also names the report's `<publisher>_version` and
+/// `<publisher>_running` keys.
+#[derive(Clone, Copy, Debug)]
+pub struct Reading<'a> {
+    /// The snapshot file's name.
+    pub source: &'a str,
+    pub publisher: &'a str,
+    /// The `product` the file must carry.
+    pub product: &'a str,
+    /// Said when the file carries another product.
+    pub wrong_product: &'a str,
+    /// Said when the file was never written.
+    pub never_published: &'a str,
+    /// Said before the error when the file cannot be read.
+    pub unreadable: &'a str,
+    /// Said when the publisher is not running.
+    pub not_running: &'a str,
+}
+
+/// The report when there is no usable snapshot.
+pub fn unavailable(reason: &str) -> Value {
+    let provider = json!({"value": null, "state": "unavailable", "source": null,
+                          "observed_at": null, "reason": reason});
+    json!({"claude": provider, "codex": provider, "reason": reason})
+}
+
+/// Both providers, the Claude accounts and the snapshot's age, from the file `dir` holds as read
+/// into `snapshot`.
+pub fn report(
+    dir: &Path,
+    snapshot: Result<Option<Value>, String>,
+    reading: &Reading<'_>,
+    running: impl FnOnce() -> Option<bool>,
+) -> Value {
+    let snapshot: Value = match snapshot {
+        Ok(Some(v)) if v["product"] == reading.product => v,
+        Ok(Some(_)) => return unavailable(reading.wrong_product),
+        Ok(None) => return unavailable(reading.never_published),
+        Err(e) => return unavailable(&format!("{}: {e}", reading.unreadable)),
+    };
+    let modified = std::fs::metadata(dir.join(reading.source))
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .map(|d| d.as_secs());
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .ok()
+        .map(|d| d.as_secs());
+    let age = modified.and_then(|m| now.map(|now| now.saturating_sub(m)));
+    let observed = modified.map_or(Value::Null, |m| json!(rfc3339(m)));
+    let running = running();
+    let accounts = claude_accounts(&snapshot, now.unwrap_or(0), &crate::names::load());
+    let published = Published {
+        source: reading.source,
+        publisher: reading.publisher,
+        observed: &observed,
+        running,
+    };
+    let mut claude = provider(&snapshot, "claude", &published);
+    claude["account"] = accounts
+        .iter()
+        .find(|a| a["active"] == true)
+        .cloned()
+        .unwrap_or(Value::Null);
+    let mut about = json!({
+        "source": reading.source,
+        "published_at": observed,
+        "age_seconds": age,
+        "platform": snapshot["platform"],
+    });
+    about[format!("{}_version", reading.publisher)] = snapshot["version"].clone();
+    about[format!("{}_running", reading.publisher)] = json!(running);
+    let mut out = json!({
+        "claude": claude,
+        "claude_accounts": accounts,
+        "codex": provider(&snapshot, "codex", &published),
+        "snapshot": about,
+    });
+    if running == Some(false) {
+        out["reason"] = json!(reading.not_running);
+    }
+    out
+}
+
+/// The accounts of a report another program may be given: signed in, on disk or with a reading.
+pub fn shared_accounts(report: &Value) -> Vec<Value> {
+    report["claude_accounts"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|a| {
+            a["active"] == true
+                || a["on_disk"] == true
+                || a["limits"].as_array().is_some_and(|l| !l.is_empty())
+        })
+        .cloned()
+        .collect()
 }

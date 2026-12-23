@@ -2,8 +2,8 @@
 //! reaches, and the one local client allowed to use this side. Who may open a tunnel is the
 //! host's check, made before either.
 
-use std::io::{self, Read};
-use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::io::{self, Read, Write};
+use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};
 use std::time::{Duration, Instant};
 
 /// The first byte the serving side sends.
@@ -14,6 +14,7 @@ pub const STATUS_CONNECT_FAILED: u8 = 3;
 
 const TOKEN_READ_WAIT: Duration = Duration::from_secs(5);
 const ACCEPT_GAP: Duration = Duration::from_millis(50);
+const RELAY_BUF: usize = 32 * 1024;
 
 /// Connect to the server on this computer's loopback `port`. On failure: the status byte to send
 /// and the reason to log.
@@ -65,6 +66,73 @@ pub fn accept_with_token(
             Err(_) => return Err(AcceptFailure::Failed),
         }
     }
+}
+
+/// The local door of a tunnel did not take the client.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DoorClosed;
+
+/// The client of the door on this computer's loopback `port`: prove `token`, then carry `input`
+/// to it and its bytes to `output` until the far side ends.
+pub fn relay(
+    port: u16,
+    token: &str,
+    wait: Duration,
+    mut input: impl Read + Send + 'static,
+    mut output: impl Write,
+) -> Result<(), DoorClosed> {
+    let local = SocketAddr::from(([127, 0, 0, 1], port));
+    let mut socket = TcpStream::connect_timeout(&local, wait).map_err(|_| DoorClosed)?;
+    if let Err(error) = socket.set_nodelay(true) {
+        eprintln!("could not turn off Nagle on the tunnel: {error}");
+    }
+    socket
+        .write_all(format!("{token}\n").as_bytes())
+        .map_err(|_| DoorClosed)?;
+    let mut upstream = socket.try_clone().map_err(|_| DoorClosed)?;
+    std::thread::spawn(move || {
+        let mut buf = vec![0u8; RELAY_BUF];
+        loop {
+            match input.read(&mut buf) {
+                Ok(0) => break,
+                Ok(n) => {
+                    if upstream.write_all(&buf[..n]).is_err() {
+                        break;
+                    }
+                }
+                Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
+                Err(_) => break,
+            }
+        }
+        if let Err(error) = upstream.shutdown(Shutdown::Write)
+            && error.kind() != io::ErrorKind::NotConnected
+        {
+            eprintln!("could not close the tunnel's sending side: {error}");
+        }
+    });
+    let mut buf = vec![0u8; RELAY_BUF];
+    loop {
+        match socket.read(&mut buf) {
+            Ok(0) => break,
+            Ok(n) => {
+                if output
+                    .write_all(&buf[..n])
+                    .and_then(|()| output.flush())
+                    .is_err()
+                {
+                    break;
+                }
+            }
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
+            Err(_) => break,
+        }
+    }
+    if let Err(error) = socket.shutdown(Shutdown::Both)
+        && error.kind() != io::ErrorKind::NotConnected
+    {
+        eprintln!("could not close the tunnel: {error}");
+    }
+    Ok(())
 }
 
 #[cfg(test)]

@@ -87,3 +87,21 @@ public enum CompactText {
         return cut + "\u{2026}"
     }
 }
+
+extension CompactText {
+    /// The first line, cut at a word boundary when longer than `limit`.
+    public static func headline(_ text: String, limit: Int) -> String {
+        let line = text.split(whereSeparator: \.isNewline).first.map(String.init) ?? text
+        let trimmed = line.trimmingCharacters(in: .whitespaces)
+        guard trimmed.count > limit else { return trimmed }
+        let cut = String(trimmed.prefix(limit))
+        let word = cut.lastIndex(of: " ").map { String(cut[..<$0]) } ?? cut
+        return word + "…"
+    }
+
+    /// All lines joined by spaces, cut to `limit` characters.
+    public static func oneLine(_ text: String, limit: Int) -> String {
+        let line = text.split(whereSeparator: \.isNewline).joined(separator: " ")
+        return line.count > limit ? String(line.prefix(limit)) + "…" : line
+    }
+}

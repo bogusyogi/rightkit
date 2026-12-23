@@ -3,6 +3,7 @@
 
 ## 0.1.10
 
+- `windows::HeldChord`: one global shortcut a host registers only while it wants it. Moved from a host. Not compiled.
 - `windows::hub::check_alive`: finds a low-level hook that stopped receiving events and reinstalls it, for a host to call on a slow timer. Not compiled here.
 
 ## 0.1.9

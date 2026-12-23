@@ -269,3 +269,72 @@ impl CardContent {
         }
     }
 }
+
+/// A card and what each of its buttons does, `A` being the host's action. A button with no
+/// action reads dimmed.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Panel<A> {
+    pub content: CardContent,
+    pub actions: Vec<Vec<Option<A>>>,
+    pub head: Vec<Option<A>>,
+}
+
+impl<A> Default for Panel<A> {
+    fn default() -> Self {
+        Self {
+            content: CardContent::default(),
+            actions: Vec::new(),
+            head: Vec::new(),
+        }
+    }
+}
+
+impl<A: Clone> Panel<A> {
+    pub fn new(content: CardContent) -> Self {
+        let actions = content.rows.iter().map(|r| vec![None; r.slots()]).collect();
+        let head = vec![None; content.head.len()];
+        Self {
+            content,
+            actions,
+            head,
+        }
+    }
+
+    pub fn row(&mut self, row: Row, action: Option<A>) {
+        self.content.rows.push(row);
+        self.actions.push(vec![action]);
+    }
+
+    pub fn buttons(&mut self, row: Row, actions: Vec<Option<A>>) {
+        self.content.rows.push(row);
+        self.actions.push(actions);
+    }
+
+    pub fn heads(&mut self, heads: Vec<(Head, Option<A>)>) {
+        self.content.head = heads.iter().map(|(head, _)| *head).collect();
+        self.head = heads.into_iter().map(|(_, action)| action).collect();
+    }
+
+    pub fn live(&self) -> Live {
+        Live {
+            head: self.head.iter().map(Option::is_some).collect(),
+            rows: self
+                .actions
+                .iter()
+                .map(|row| row.iter().map(Option::is_some).collect())
+                .collect(),
+        }
+    }
+
+    pub fn action(&self, hit: Hit) -> Option<A> {
+        match hit {
+            Hit::Head(index) => self.head.get(index).cloned().flatten(),
+            Hit::Row(row, button) => self
+                .actions
+                .get(row)
+                .and_then(|buttons| buttons.get(button))
+                .cloned()
+                .flatten(),
+        }
+    }
+}

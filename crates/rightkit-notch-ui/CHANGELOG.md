@@ -3,9 +3,13 @@
 ## 0.2.7
 
 - Added `wheel_face` (Windows): paints a `wheel` tool wheel from the host's `Style`, text masks and icons; and `wheel::circle`.
+- `card::Panel<A>`: a card and the host action behind each button. Moved from a host. Not compiled.
 
 Additive.
 
+- Added `survey` (Windows): the worker that surveys each panel's monitor, cloaking and cover behind a `Host` trait, with the host's sample beside it.
+- Added `monitors` (Windows): monitor enumeration, work area, DPI, primary and foreground monitor, the DPI awareness setup and moving windows to the foreground virtual desktop.
+- Added `throttle`: `within_budget` and `RepeatGate` for repeated diagnostics. Not compiled.
 - Added `panels`: `Bounds` (converts to and from `RECT` on Windows), `MonitorSpec`, `PanelAction`, `plan_panels`, `sampling_interval_ms` with `VISIBLE_INTERVAL_MS` and `HIDDEN_INTERVAL_MS`, and `ReconcileGate`, for a host that keeps one panel per monitor.
 - `panels` also has `Slot`, `notch_bounds`, `Placed`, `Placement`, `plan_placements`, `Retry`, `RetryReport`, `desired_hidden` and `interval_ms` (the caller clamps the cadence).
 - Added `wheel`: the radial tool wheel's `Geometry` (segments, side ring, hit testing), `wedge`, `strand`, `petal`, the easing and timing curves and the lengths they use.

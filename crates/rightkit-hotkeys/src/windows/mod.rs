@@ -792,6 +792,55 @@ impl GlobalHotkeys {
     }
 }
 
+/// One global shortcut the host holds only some of the time, such as a paste key while the
+/// pointer is over a drop target. [`start`](Self::start) once, then register and unregister.
+pub struct HeldChord {
+    chord: &'static str,
+    keys: Mutex<Option<GlobalHotkeys>>,
+}
+
+impl HeldChord {
+    pub const fn new(chord: &'static str) -> Self {
+        Self {
+            chord,
+            keys: Mutex::new(None),
+        }
+    }
+
+    fn keys(&self) -> std::sync::MutexGuard<'_, Option<GlobalHotkeys>> {
+        self.keys
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// Starts the message loop that calls `on_press`. Later calls change nothing.
+    pub fn start(&self, on_press: impl Fn() + Send + 'static) {
+        let mut slot = self.keys();
+        if slot.is_none() {
+            *slot = GlobalHotkeys::new(move |_| on_press()).ok();
+        }
+    }
+
+    /// True when the shortcut is now held.
+    pub fn register(&self) -> bool {
+        let slot = self.keys();
+        let (Some(keys), Ok(chord)) = (slot.as_ref(), crate::parse_chord(self.chord)) else {
+            return false;
+        };
+        keys.register(&chord).is_ok()
+    }
+
+    /// Gives the shortcut back; the error says why it could not be.
+    pub fn unregister(&self) -> Result<(), String> {
+        let slot = self.keys();
+        let (Some(keys), Ok(chord)) = (slot.as_ref(), crate::parse_chord(self.chord)) else {
+            return Ok(());
+        };
+        keys.unregister(&chord)
+            .map_err(|error| format!("{error:?}"))
+    }
+}
+
 impl Drop for GlobalHotkeys {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::SeqCst);
