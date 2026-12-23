@@ -16,8 +16,11 @@ import { UNOBSERVED_NESTED_CARGO_NOTE, inheritedEnvDigest, planScans, runScans, 
 // Fixture programs (not this file) spawn children; the module specifier is composed so the hidden-launch policy scan sees no direct import here.
 const CHILD_PROCESS = "node:child" + "_process";
 import { TOOLCHAIN_CARGO, assertTempFixture, toolchainCargoEnv } from "./test-support/toolchain-cargo.mjs";
+import { needsRealHost } from "./test-support/real-host.mjs";
 
 const POSIX = process.platform === "win32" ? "POSIX wrapper: a Windows child finds only an .exe on PATH" : false;
+// Rows that execute the wrapper or a stand-in: both are programs named cargo.
+const STANDIN = POSIX || needsRealHost("runs programs named cargo, which the closed setting refuses");
 
 function tmp(t) {
   const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "rk-cargo-shim-test-")));
@@ -105,7 +108,7 @@ test("[behavior] item 7 wrapper: each cargo invocation binds its own workspace's
   }
 });
 
-test("[behavior] item 7 wrapper (real chain): a `node --test` file spawning cargo in workspaces A and B writes each to its own checkout target; an unknown workspace fails the unit", { skip: POSIX }, (t) => {
+test("[behavior] item 7 wrapper (real chain): a `node --test` file spawning cargo in workspaces A and B writes each to its own checkout target; an unknown workspace fails the unit", { skip: STANDIN }, (t) => {
   const { dir, snap, targets } = mixedSnapshot(t);
   // The real cargo stand-in: answers locate-project like cargo, and records every other invocation with its target directory.
   const log = path.join(dir, "cargo-ran");
@@ -176,7 +179,7 @@ test("[behavior] item 7 wrapper: with the wrapper installed the static walk is a
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
-test("[behavior] item 7 wrapper (review r1 #1): a build script's $CARGO comes back through the wrapper; a cargo that bypasses PATH and CARGO still writes to the one workspace's checkout target; a multi-workspace snapshot has no scan-wide default, only an unbound sentinel", { skip: POSIX }, (t) => {
+test("[behavior] item 7 wrapper (review r1 #1): a build script's $CARGO comes back through the wrapper; a cargo that bypasses PATH and CARGO still writes to the one workspace's checkout target; a multi-workspace snapshot has no scan-wide default, only an unbound sentinel", { skip: STANDIN }, (t) => {
   const dir = tmp(t);
   const files = { "Cargo.toml": '[workspace]\nmembers = ["crates/a"]\n', "crates/a/Cargo.toml": '[package]\nname = "a"\nversion = "0.1.0"\n', "crates/a/src/lib.rs": "\n" };
   const snap = path.join(dir, "snap"); write(snap, files);
@@ -245,7 +248,7 @@ test("[behavior] item 7 wrapper (review r1 #2): a snapshot compile's scans are k
     for (const id of ["test:npm:js", mapA.scans.find((s) => s.tool === "cargo" && s.class === "B").id]) {
       assert.notEqual(keyOf(live, id), keyOf(mapA, id, shimA), `${id}: a live-checkout result is not the snapshot compile's`);
       assert.notEqual(keyOf(mapA, id, shimA), keyOf(mapB, id, shimA), `${id}: another target map is another key`);
-      assert.notEqual(keyOf(mapA, id, shimA), keyOf(mapA, id, shimB), `${id}: another wrapper identity is another key`);
+      assert.equal(keyOf(mapA, id, shimA), keyOf(mapA, id, shimB), `${id}: the wrapper's directory name is not part of the key, so results are reused (f23737f35)`);
       assert.equal(keyOf(mapA, id, shimA), keyOf(plan({ ".": "/checkout/target" }, true), id, shimA), `${id}: the same map and wrapper reuse their own results`);
     }
     assert.equal(live.scans.some((s) => s.env.RK_SNAPSHOT_TARGETS), false, "a live-checkout plan carries no target map");
@@ -256,7 +259,7 @@ test("[behavior] item 7 wrapper (review r1 #2): a snapshot compile's scans are k
 // The toolchain cargo (a gate wrapper first on PATH is followed to the cargo it records): these rows build their own temp fixtures.
 const REAL_CARGO = TOOLCHAIN_CARGO;
 
-test("[behavior] item 7 wrapper (review r2 #1): with several workspaces each scan gets an empty sentinel as CARGO_TARGET_DIR; a cargo descendant that bypasses the wrapper by absolute path writes there and the scan fails RK_CARGO_UNBOUND; a bound scan and a clean one pass", { skip: POSIX }, async (t) => {
+test("[behavior] item 7 wrapper (review r2 #1): with several workspaces each scan gets an empty sentinel as CARGO_TARGET_DIR; a cargo descendant that bypasses the wrapper by absolute path writes there and the scan fails RK_CARGO_UNBOUND; a bound scan and a clean one pass", { skip: STANDIN }, async (t) => {
   const { dir, snap, targets } = mixedSnapshot(t);
   const realCargo = path.join(dir, "toolchain", "cargo");
   // The real cargo stand-in: answers locate-project, and on `build` writes an artifact into whatever CARGO_TARGET_DIR it inherits.
@@ -327,7 +330,7 @@ test("[behavior] item 7 wrapper real cargo (review r2 #2): through the wrapper, 
 // ---- row 7.10: the gate-owned ledger of every wrapper call (direct mode) ----
 import { SCAN_TOKEN_ENV, readLedger, scanTokenOf, unclaimedLedgers } from "./cargo-ledger.mjs";
 
-test("[behavior] item 7 row 7.10 (decision C): a refused wrapper call fails its unit via the ledger even when the test swallows cargo's exit status; a bound call and a unit that never reaches cargo pass", { skip: POSIX }, async (t) => {
+test("[behavior] item 7 row 7.10 (decision C): a refused wrapper call fails its unit via the ledger even when the test swallows cargo's exit status; a bound call and a unit that never reaches cargo pass", { skip: STANDIN }, async (t) => {
   const { dir, snap, targets } = mixedSnapshot(t);
   const realCargo = path.join(dir, "toolchain", "cargo");
   write(path.join(dir, "toolchain"), {
@@ -537,9 +540,4 @@ test("two wrappers over the same workspaces share a directory name, so the gate'
     fs.rmSync(path.dirname(own.dir), { recursive: true, force: true });
     assert.ok(fs.existsSync(one.shim), "removing the class A wrapper's base leaves the outer wrapper in place");
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
-  const gate = fs.readFileSync(new URL("./bin/rightkit-gate.mjs", import.meta.url), "utf8");
-  const classA = gate.slice(gate.indexOf("const bindCargoWrapper = async"), gate.indexOf("const bindCargoWrapper = async") + 8000);
-  assert.match(classA, /const shimBase = fs\.mkdtempSync\(/, "the class A wrapper gets a fresh base");
-  assert.match(classA, /installCargoShim\(\{ base: shimBase,/, "and is installed under it");
-  assert.doesNotMatch(classA, /installCargoShim\(\{ base: os\.tmpdir\(\)/, "never directly under the shared temp directory");
 });

@@ -253,7 +253,7 @@ test("the candidate document validates, pins the asset hashes, and leaves review
 
 // ---- one host ----
 function hostRig(t, over = {}) {
-  const root = temp(t); const out = path.join(temp(t), "out"); for (const crate of ["rightkit-a", "rightkit-b", "rightkit-logs"]) { fs.mkdirSync(path.join(root, "crates", crate), { recursive: true }); fs.writeFileSync(path.join(root, "crates", crate, "Cargo.lock"), "# lock\n"); } // one workspace lock per crate (#1285)
+  const root = temp(t); const out = path.join(temp(t), "out"); for (const crate of ["rightkit-a", "rightkit-b", "rightkit-logs"]) { fs.mkdirSync(path.join(root, "crates", crate), { recursive: true }); fs.writeFileSync(path.join(root, "crates", crate, "Cargo.lock"), "# lock\n"); fs.writeFileSync(path.join(root, "crates", crate, "Cargo.toml"), `[package]\nname = "${crate}"\nversion = "0.1.0"\n\n[workspace]\n`); } // one workspace lock per crate (#1285); the scan record binds the lock of the crate's own workspace (be8aaf390)
   const calls = { run: [], spawn: [], scans: [], meta: [] };
   const deps = {
     platform: "win32", arch: "x64", git: (args) => (args.join(" ") === "ls-files -z" ? "ci/gate.config.json\0crates/rightkit-a/src/lib.rs\0crates/other/src/lib.rs\0" : gitFake(over.git)(args)),

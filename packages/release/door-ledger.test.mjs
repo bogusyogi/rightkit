@@ -40,12 +40,16 @@ test("[Q1] walkSnapshot and the entry helpers: tracked files are not extras, dep
   fs.mkdirSync(path.join(dir, "out")); fs.writeFileSync(path.join(dir, "out", "f"), "1");
   fs.mkdirSync(path.join(dir, "node_modules", "p"), { recursive: true }); fs.writeFileSync(path.join(dir, "node_modules", "p", "i.js"), "x");
   fs.mkdirSync(path.join(dir, "out", "empty"));
+  fs.mkdirSync(path.join(dir, "stray"));
   const tracked = new Set([".gitignore", "tracked.txt"]);
   const walked = walkSnapshot({ dir, tracked, dependencyRoots: new Set(["node_modules"]) });
   assert.deepEqual(walked.entries.map((e) => e.path), ["out/f"]);
-  assert.deepEqual(walked.problems, ["out/empty is an empty directory the commit does not have"]);
+  // An empty directory the commit's ignore rules ignore (out/empty) is admitted like an ignored file (ea07801bc); any other is refused.
+  assert.equal(walked.problems.length, 1, walked.problems.join("\n"));
+  assert.match(walked.problems[0], /^stray is an empty directory the commit does not have/);
   if (process.platform !== "win32") {
     fs.rmSync(path.join(dir, "out", "empty"), { recursive: true });
+    fs.rmSync(path.join(dir, "stray"), { recursive: true });
     fs.linkSync(path.join(dir, "out", "f"), path.join(dir, "out", "g"));
     assert.match(walkSnapshot({ dir, tracked, dependencyRoots: new Set(["node_modules"]) }).problems.join("\n"), /has 2 hard links/);
   }

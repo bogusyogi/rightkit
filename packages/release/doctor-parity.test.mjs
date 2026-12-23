@@ -10,6 +10,7 @@ import { fileURLToPath } from "node:url";
 import { spawnSync } from "./background-process.mjs";
 import { ADMISSION_ROWS, runAdmission } from "./admission.mjs";
 import { sccacheRefusal } from "./admission-host.mjs";
+import { checkSignerCredential } from "./signer-credential.mjs";
 import { resolveMacosDeveloperIdIdentity } from "./macos-signing-identity.mjs";
 import { cargoFfmpegCrate } from "./media-sidecar-catalog.mjs";
 import { notarytoolAuthArgs } from "./notary-auth.mjs";
@@ -27,11 +28,13 @@ const read = (file) => readFileSync(path.join(here, file), "utf8");
 // -------------------------------------------------------------------------------------------------------------- the behaviour
 const WIN_NSIS = "windows-raw-exe-authenticode-before-nsis-v1";
 const WIN_PORTABLE = "windows-raw-exe-authenticode-before-portable-v1";
+// An ios or android target takes none of the desktop keys the fixture writes.
+const mobileTarget = (target) => { delete target.package; delete target.updater; delete target.hardening; };
 
 /** One mutation of a fixture app. `kind`: both = the doctor and the build; worker = the doctor and the worker; doctor = the doctor only; unit = a function. */
 export const PARITY_CASES = [
   // ---- files tier, the doctor and the build
-  { id: "config-identity", rows: ["config-identity"], platform: "win", edit: (v) => { v.app = "bad app"; }, text: "app and version must be safe release-id components" },
+  { id: "config-identity", rows: ["config-identity"], kind: "load", platform: "win", edit: (v) => { v.app = "bad app"; }, text: "app must be a safe name" },
   { id: "package-command", rows: ["package-command"], platform: "mac", options: { macSigning: true }, edit: (v) => { delete v.targets.mac.package; }, text: "fixture has no mac package command" },
   { id: "build-inputs (the rightkit#946 repro)", rows: ["build-inputs"], platform: "mac", options: { macSigning: true, buildInputs: null }, text: "release config must declare non-empty buildInputs.include paths" },
   { id: "dirty-inputs", rows: ["dirty-inputs"], platform: "mac", options: { macSigning: true }, dirty: (dir) => writeFileSync(path.join(dir, "package.json"), `${readFileSync(path.join(dir, "package.json"), "utf8")}\n`), text: "dirty files can change the packaged app; resolve them before release:\n- package.json" },
@@ -78,7 +81,7 @@ export const PARITY_CASES = [
   // ---- the config rules the doctor and the worker share (the worker refuses them at its checkpoint; the controller still takes them there)
   { id: "target-signed", rows: ["target-signed"], kind: "worker", platform: "win", edit: (v) => { v.targets.win.signed = false; }, text: "fixture win must declare signed: true; unsigned release targets are forbidden" },
   { id: "target: no release target for the platform", rows: ["target"], kind: "worker", platform: "win", edit: (v) => { delete v.targets.win; }, text: "fixture has no win release target" },
-  { id: "win-signing-contract", rows: ["win-signing-contract", "win-contract-rules"], kind: "worker", platform: "win", edit: (v) => { delete v.targets.win.signingContract; }, text: `fixture win must declare signingContract: ${WIN_NSIS}, ${WIN_PORTABLE} or windows-msix-signed-v1` },
+  { id: "win-signing-contract", rows: ["win-signing-contract", "win-contract-rules"], kind: "worker", platform: "win", edit: (v) => { delete v.targets.win.signingContract; }, text: `fixture win must declare signingContract: ${WIN_NSIS}, windows-payload-authenticode-before-nsis-v1, ${WIN_PORTABLE} or windows-msix-signed-v1` },
   { id: "win-prepackage", rows: ["win-prepackage"], kind: "worker", platform: "win", edit: (v) => { delete v.targets.win.prePackage; }, text: "fixture win must declare prePackage for the raw EXE build" },
   { id: "win-sign-prepackage-files", rows: ["win-sign-prepackage-files"], kind: "worker", platform: "win", edit: (v) => { v.targets.win.sign.prePackageFiles = []; }, text: "fixture win must declare at least one sign.prePackageFiles raw EXE" },
   { id: "win-sign-entries", rows: ["win-sign-entries"], kind: "worker", platform: "win", edit: (v) => { v.targets.win.sign.prePackageFiles = [{ file: "raw.exe" }]; }, text: "fixture win sign.prePackageFiles entries must be path strings; object entries and sign.nestedCode are macOS-only" },
@@ -92,10 +95,8 @@ export const PARITY_CASES = [
   { id: "mac-notarize-file", rows: ["mac-notarize-file"], kind: "worker", platform: "mac", options: { macSigning: true }, edit: (v) => { delete v.targets.mac.notarize.file; }, text: "fixture mac must declare notarize.file" },
   { id: "mac-notarize-app", rows: ["mac-notarize-app"], kind: "worker", platform: "mac", options: { macSigning: true }, edit: (v) => { v.targets.mac.notarize.appBeforePackage = true; }, text: "fixture mac notarize.appBeforePackage requires notarize.app" },
   { id: "mac-notarize-staple", rows: ["mac-notarize-staple"], kind: "worker", platform: "mac", options: { macSigning: true }, edit: (v) => { v.targets.mac.notarize.staple = false; v.targets.mac.notarize.file = "fixture.dmg"; }, text: "fixture mac notarize.staple: false applies only to an archive of bare executables" },
-  { id: "media-sidecar on a platform that has none", rows: ["media-sidecar"], kind: "worker", platform: "linux", edit: (v) => { v.targets.linux.mediaSidecar = {}; }, text: "fixture linux does not support mediaSidecar (mac and win only)" },
-  { id: "external-bin on a platform that has none", rows: ["external-bin"], kind: "worker", platform: "linux", edit: (v) => { v.targets.linux.externalBin = []; }, text: "fixture linux does not support externalBin (mac and win only)" },
-  { id: "ios-target", rows: ["ios-target"], kind: "worker", platform: "ios", text: "fixture ios must declare targets.ios.iosPackage; there is no hand-written iOS package script" },
-  { id: "android-target", rows: ["android-target"], kind: "worker", platform: "android", text: "fixture android " },
+  { id: "ios-target", rows: ["ios-target"], kind: "worker", platform: "ios", edit: (v) => mobileTarget(v.targets.ios), text: "fixture ios must declare targets.ios.iosPackage; there is no hand-written iOS package script" },
+  { id: "android-target", rows: ["android-target"], kind: "worker", platform: "android", edit: (v) => mobileTarget(v.targets.android), text: "fixture android " },
   { id: "updater-key-file", rows: ["updater-key-file"], kind: "worker", platform: "win", edit: (v) => { v.targets.win.updater.keyFile = "%APPDATA%/RightKit/updater.key"; }, text: "targets.win.updater.keyFile is not supported: updater signing keys come from the OS credential provider" },
   { id: "package-manager", rows: ["package-manager"], kind: "worker", platform: "win", options: { packageJson: { name: "fixture", scripts: {}, packageManager: "pnpm@9.0.0", dependencies: { "@rightkit/license": versions.npm["@rightkit/license"] }, devDependencies: { "@rightkit/release": versions.npm["@rightkit/release"] } } }, text: `fixture packageManager must be ${versions.packageManager}, got pnpm@9.0.0` },
   { id: "package-workspace-scripts", rows: ["package-workspace-scripts"], kind: "worker", platform: "win", options: { packageJson: { name: "fixture", scripts: { release: "node ../tools/right-release/cli.mjs" }, packageManager: versions.packageManager, dependencies: { "@rightkit/license": versions.npm["@rightkit/license"] }, devDependencies: { "@rightkit/release": versions.npm["@rightkit/release"] } } }, text: "fixture package.json must call the right-release bin, not parent-workspace release source" },
@@ -119,9 +120,10 @@ export const UNIT_CASES = [
     async run() {
       const winHost = { hostPlatform: "win32", env: {}, fs: { existsSync: () => false, readFileSync: () => "", readdirSync: () => [] }, spawn: () => ({ status: 0, stdout: "" }) };
       const result = await runAdmission({ root: "/app", config: { app: "fixture" }, platform: "win", target: { signingContract: WIN_NSIS }, tiers: ["host"], rows: ADMISSION_ROWS.filter((row) => row.id === "host-signing-win"), ...winHost });
-      // sign-windows.mjs is a script, so its texts are read from its source: each finding is a message it raises.
+      // The signer credential's texts are its module's own; sign-windows.mjs is a script, so its texts are read from its source.
       const source = read("sign-windows.mjs");
-      const raised = result.findings.map((finding) => finding.detail).filter((detail) => source.includes(JSON.stringify(detail)));
+      const credential = checkSignerCredential({ env: () => undefined, exists: () => false, readFile: () => "" }).problems;
+      const raised = result.findings.map((finding) => finding.detail).filter((detail) => credential.includes(detail) || source.includes(JSON.stringify(detail)));
       return { row: result.findings[0]?.row, found: result.findings.map((finding) => finding.detail), built: raised };
     } },
   { id: "host-signing-mac", rows: ["host-signing-mac"],
@@ -172,6 +174,11 @@ function makeApp(testCase) {
   }
   let config = fixture(options);
   if (testCase.edit) config = editConfig(config, testCase.edit);
+  // `right-release build` admits a mac or win target only when the gate can build it (03ee4cb11): an assembled app with a prePackage.
+  if ((testCase.kind ?? "both") === "both" && (platform === "mac" || platform === "win")) config = editConfig(config, (v) => {
+    v.assembly = { [platform]: {} };
+    v.targets[platform].prePackage ??= { cmd: "node", args: ["fixture-hook.mjs"] };
+  });
   const dir = path.dirname(config);
   if (testCase.workflow) {
     mkdirSync(path.join(dir, ".github", "workflows"), { recursive: true });
@@ -213,7 +220,14 @@ for (const testCase of PARITY_CASES) {
     assert.equal(doctor.status, 1, `the doctor must refuse\n${output(doctor)}`);
     assert.ok(output(doctor).includes(text), `the doctor names it\n--- wanted\n${text}\n--- got\n${output(doctor)}`);
     stackFree(doctor);
-    if (kind === "both") {
+    if (kind === "load") {
+      // The config loader refuses it, for the doctor and the build alike, before any admission row runs (18a3ab3ee).
+      const built = runBuildOf(config, testCase);
+      assert.equal(built.result.status, 1, `the build must refuse the same fixture\n${output(built.result)}`);
+      assert.ok(built.result.stderr.includes(text), `the build says the same\n--- wanted\n${text}\n--- got\n${built.result.stderr}`);
+      stackFree(built.result);
+      assert.deepEqual(readdirSync(built.root).sort(), built.before, "the build wrote nothing into the app");
+    } else if (kind === "both") {
       const row = testCase.rows[0];
       assert.ok(doctor.stderr.includes(`right-release: ${row}: ${text}`), `the doctor names the row ${row}\n${doctor.stderr}`);
       const built = runBuildOf(config, testCase);

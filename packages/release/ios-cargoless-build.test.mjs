@@ -23,6 +23,7 @@ import { androidSealEntry, verifyAndroidReceipt } from "./android-release.mjs";
 import { assertUpdaterKeyId, assertUpdaterSignature, isSuiteUpdaterApp, resolveUpdaterTrust } from "./github-updater-release.mjs";
 import { runInNewContext } from "node:vm";
 import { sealedArtifactRoutes } from "./desktop-routes.mjs";
+import { assertSealedWindowsBinaries } from "./sign-windows.mjs";
 import { ArtifactPathError, boundTargetsEvidence, resolveArtifactPath as resolveSplitArtifactPath } from "./release-artifact-path.mjs";
 import { underGateStep } from "./gate-step-env.mjs";
 import { gateAdmissionRecord, producerFilesOf, readGateStored } from "./gate-release-admission.mjs";
@@ -807,7 +808,7 @@ function productionFunctions() {
     renameSync: (...a) => nodeFs.renameSync(...a), chmodSync: (...a) => nodeFs.chmodSync(...a),
     resolveArtifactDir, materializeArtifacts, completeArtifactLease, retainArtifacts, devtoolsEvidence, resolveDevtoolsAllowance,
     MEDIA_SIDECAR_RECEIPT_NAME, validateMediaSidecarConfig, validateMediaSidecarReceipt, windowsSidecarSigningProblems, validateNotarizationReceipt,
-    verifyAndroidReceipt, androidSealEntry, verifyIosReceipt, iosSealEntry, assertUpdaterSignature, assertUpdaterKeyId, isSuiteUpdaterApp, resolveUpdaterTrust, sealedArtifactRoutes,
+    verifyAndroidReceipt, androidSealEntry, verifyIosReceipt, iosSealEntry, assertUpdaterSignature, assertUpdaterKeyId, isSuiteUpdaterApp, resolveUpdaterTrust, sealedArtifactRoutes, assertSealedWindowsBinaries,
     ArtifactPathError, boundTargetsEvidence, resolveSplitArtifactPath, underGateStep, gateAdmissionRecord, producerFilesOf, readGateStored, desktopUpdaterTrust,
     managedArtifactCandidate, markerPath, readArtifactMarker,
     fail: (message) => { throw new Error(message); },

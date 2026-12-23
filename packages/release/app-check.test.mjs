@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "./background-process.mjs";
 import fs from "node:fs";
+import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -48,7 +49,7 @@ test("a rule that throws is a FAIL, never a pass", (t) => {
 });
 
 test("every rule names its scan-gap family or the invariant it enforces", () => {
-  for (const rule of RULES) assert.match(rule.gap, /^(G\d{2}|P\d+|SC-R\d|C3-\d{2}|SF-\d{2}|OW-\d{2}|CA-\d{2}|LG-\d{2}|GC-A\d{2}|EN\d–EN\d)$/, rule.id);
+  for (const rule of RULES) assert.match(rule.gap, /^(G\d{2}|P\d+|SC-R\d|C3-\d{2}|SF-\d{2}|OW-\d{2}|CA-\d{2}|LG-\d{2}|GC-A\d{2}|EC-\d{2}|EN\d–EN\d)$/, rule.id);
 });
 
 // ---- P11 of docs/PIPELINE-ARCHITECTURE.md: one client name ---------------------------------------------------------------
@@ -217,7 +218,7 @@ test("G16 release-config: the JSON config (M24) is read too: provider, updater k
       win: { winPackage: { profile: "release-iterate" }, updater: { artifacts: [], keyFile: "keys/updater.key" } },
       mac: { macPackage: { profile: "defined-here" } },
     },
-    development: { targets: { win: { build: [{ cmd: "pnpm", args: ["exec", "tauri", "build", "--", "--profile", "fast-dev"] }] } } },
+    development: { targets: { win: { build: [{ cmd: "pnpm", args: ["exec", "tauri", "build", "--profile", "fast-dev"] }] } } },
     legal: { provider: "not-a-distribution-provider" },
   }, null, 2);
   const failures = run("release-config", t, {
@@ -421,7 +422,7 @@ test("G21 speech-link: import Speech is refused anywhere under RightKitSwift Sou
 
 // ---- the ratchet: ci/app-check-baseline.json ------------------------------------------------------------------------------
 // Puts the fixture's commits on the trunk, so the history rules (commit-citations) have no pending commit to judge.
-const onTrunk = (repo) => git(repo, "update-ref", "refs/remotes/origin/main", "HEAD");
+const onTrunk = (repo) => { git(repo, "commit", "-q", "--allow-empty", "-m", "on trunk"); git(repo, "update-ref", "refs/remotes/origin/main", "HEAD"); };
 const appRepo = (t, files) => {
   const parent = fs.mkdtempSync(path.join(os.tmpdir(), "rk-preflight-app-"));
   t.after(() => fs.rmSync(parent, { recursive: true, force: true }));
@@ -1238,14 +1239,19 @@ test("rule tiers: no rule needs a built artifact, so the compile tier is every r
   assert.match(release.text, /^FAIL mandatory-foundation \(OW-05\)/m, release.text);
   assert.match(release.text, /\(\d+ rules, release tier, /);
   assert.equal(runAppCheck({ repo, central: null, tier: "patch", now: NOW }).exitCode, 2, "an unknown tier cannot run");
-  // A baseline entry for the finding is KNOWN, not STALE, in both tiers.
+  // A baseline entry cannot excuse a ratification-only rule (8811af2d2); any other listed finding is KNOWN, not STALE, in both tiers.
   const listed = appRepo(t, { "right-release.config.mjs": "export default {};\n", "switches.json": "{}\n", ".rightkit/app-check-baseline.json": JSON.stringify({ schema: 1, known: [appEntry("mandatory-foundation|rightkit-mandatory.json|declaration", "app#1")] }) }).repo;
   onTrunk(listed);
+  const tolerated = appRepo(t, { ...BAD_QA, ".rightkit/app-check-baseline.json": JSON.stringify({ schema: 1, known: [appEntry(KNOWN_ID, "app#2")] }) }).repo;
+  onTrunk(tolerated);
   for (const tier of TIERS) {
-    const result = runAppCheck({ repo: listed, central: null, tier, now: NOW });
+    const refusedEntry = runAppCheck({ repo: listed, central: null, tier, now: NOW });
+    assert.equal(refusedEntry.exitCode, 1, refusedEntry.text);
+    assert.match(refusedEntry.text, /^FAIL mandatory-foundation \(OW-05\)/m);
+    const result = runAppCheck({ repo: tolerated, central: null, tier, now: NOW });
     assert.equal(result.exitCode, 0, result.text);
     assert.deepEqual(result.stale, []);
-    assert.ok(result.known.some((k) => k.rule === "mandatory-foundation"), result.text);
+    assert.ok(result.known.some((k) => k.rule === "qa-platform"), result.text);
   }
   // --only is a view over the whole set: a release-tier rule can be asked for by name.
   const only = runAppCheck({ repo, central: null, only: ["mandatory-foundation"], now: NOW });
@@ -1339,20 +1345,20 @@ test("baseline: an entry past its sunset fails as EXPIRED, with its finding, eve
 
 test("baseline: a finding the baseline lists still fails where the build refuses it (switches-inventory), and passes elsewhere", (t) => {
   const id = "switches-inventory|right-release.config.mjs|.";
-  // The fixture app has no rightkit-mandatory.json; its OW-05 finding is listed too, and the build does not refuse it.
-  const declaration = "mandatory-foundation|rightkit-mandatory.json|declaration";
-  const { repo } = appRepo(t, { "right-release.config.mjs": "export default {};\n", ".rightkit/app-check-baseline.json": JSON.stringify({ schema: 1, known: [appEntry(id, "app#9"), appEntry(declaration, "app#10")] }) });
+  const { repo } = appRepo(t, { "right-release.config.mjs": "export default {};\n", ".rightkit/app-check-baseline.json": JSON.stringify({ schema: 1, known: [appEntry(id, "app#9")] }) });
   assert.deepEqual(BUILD_REFUSES, ["switches-inventory", "version-already-sealed", "sign-receipt-in-snapshot", "tauri-contract"]);
   onTrunk(repo);
-  const tolerated = runAppCheck({ repo, central: null, tier: "release", now: NOW });
+  // Only the rule under test: the fixture app has no rightkit-mandatory.json, and no baseline excuses that (8811af2d2).
+  const only = ["switches-inventory"];
+  const tolerated = runAppCheck({ repo, central: null, only, tier: "release", now: NOW });
   assert.equal(tolerated.exitCode, 0, tolerated.text);
   assert.match(tolerated.text, /^KNOWN switches-inventory: right-release\.config\.mjs:1 has no switches inventory/m);
-  const refused = runAppCheck({ repo, central: null, tier: "release", refuse: BUILD_REFUSES, now: NOW });
+  const refused = runAppCheck({ repo, central: null, only, tier: "release", refuse: BUILD_REFUSES, now: NOW });
   assert.equal(refused.exitCode, 1);
   assert.match(refused.text, /^FAIL switches-inventory \(G20\): right-release\.config\.mjs:1 has no switches inventory \(switches\.json does not exist\) \(the baseline lists it, but the build refuses it\)$/m);
   assert.doesNotMatch(refused.text, /^KNOWN switches-inventory|^STALE /m, "it is not stale either: the finding is there");
-  assert.deepEqual([refused.findings.map((f) => f.identity), refused.known.map((k) => k.identity ?? k)], [[id], [declaration]]);
-  assert.equal(runAppCheck({ repo, central: null, tier: "release", refuse: ["qa-platform"], now: NOW }).exitCode, 0, "only the listed rules");
+  assert.deepEqual([refused.findings.map((f) => f.identity), refused.known.map((k) => k.identity ?? k)], [[id], []]);
+  assert.equal(runAppCheck({ repo, central: null, only, tier: "release", refuse: ["qa-platform"], now: NOW }).exitCode, 0, "only the listed rules");
 });
 
 test("baseline: appBaselineEntries refuses an entry without an id, an issue, a real added date or a real sunset date", () => {
@@ -1672,6 +1678,8 @@ function installedCopy(t) {
   t.after(() => fs.rmSync(parent, { recursive: true, force: true }));
   const dest = path.join(parent, "node_modules", "@rightkit", "release");
   fs.cpSync(PACKAGE, dest, { recursive: true, filter: (src) => !/(^|[\\/])(node_modules|\.git)([\\/]|$)/.test(path.relative(PACKAGE, src)) && !/\.test\.mjs$/.test(src) });
+  const toml = createRequire(import.meta.url).resolve("smol-toml");
+  fs.cpSync(toml.slice(0, toml.lastIndexOf(`${path.sep}dist${path.sep}`)), path.join(parent, "node_modules", "smol-toml"), { recursive: true });
   return dest;
 }
 

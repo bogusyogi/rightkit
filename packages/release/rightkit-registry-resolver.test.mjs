@@ -45,6 +45,11 @@ function app(t, { cargo = [], npm = [] }) {
   if (npm.length) writeFileSync(path.join(root, "pnpm-lock.yaml"), pnpmLock(npm));
   return root;
 }
+// The manifests that declare what the lockfiles lock: admission refuses a stale pin only when the app declares it (9ba886bfa).
+function declare(root, { cargo = {}, npm = {} }) {
+  if (Object.keys(cargo).length) writeFileSync(path.join(root, "Cargo.toml"), `[package]\nname = "x"\nversion = "0.0.0"\n[dependencies]\n${Object.entries(cargo).map(([name, v]) => `${name} = "=${v}"\n`).join("")}`);
+  if (Object.keys(npm).length) writeFileSync(path.join(root, "package.json"), JSON.stringify({ dependencies: npm }));
+}
 /** Offline registry double: a mutable state object so a test can move `latest` or yank between calls. */
 function registry(state) {
   const calls = [];
@@ -133,6 +138,7 @@ test("npm and Cargo are symmetric: both allow-lists carry the registry maps and 
 
 test("a publication between admission and seal leaves the frozen snapshot unchanged and is never re-checked", async (t) => {
   const root = app(t, lockedFoo());
+  declare(root, { cargo: { "rightkit-foo": "0.2.0" } });
   const state = { cargo: { "rightkit-foo": [cargoRow("0.2.0", CK("2"))] } };
   const reg = registry(state);
   const admitted = await admit(t, root, reg);
@@ -160,6 +166,7 @@ test("a publication between admission and seal leaves the frozen snapshot unchan
 
 test("admission refuses a stale pin even when .rightkit/update.json holds it; the hold is reported as a lane task, not an exception", async (t) => {
   const root = app(t, { cargo: [{ name: "rightkit-foo", version: "0.2.0", checksum: CK("2") }], npm: [{ name: "@rightkit/bar", version: "0.4.1", integrity: INTEGRITY("1") }] });
+  declare(root, { cargo: { "rightkit-foo": "0.2.0" }, npm: { "@rightkit/bar": "0.4.1" } });
   writeFileSync(path.join(root, ".git"), "");
   mkdirSync(path.join(root, ".rightkit"));
   const write = (policy) => writeFileSync(path.join(root, ".rightkit", "update.json"), JSON.stringify({ schemaVersion: 1, sources: [], policy: { default: "auto-land", ...policy } }));
@@ -200,16 +207,17 @@ test("the stale-pin remedy names a command this package ships, backed by a depen
   assert.deepEqual(rest, ["run"]);
   // The updater the command runs is a pinned dependency of this package, and it is the package that ships right-update.
   const pkg = JSON.parse(readFileSync(path.join(here, "package.json"), "utf8"));
-  assert.match(pkg.dependencies["@rightkit/outdated"] ?? "", /^\d+\.\d+\.\d+$/, "@rightkit/outdated must be an exact dependency");
+  // workspace:* packs as the sibling's exact version, so the pin cannot stay behind the tree (f66362c80).
+  assert.equal(pkg.dependencies["@rightkit/outdated"], "workspace:*", "@rightkit/outdated must pack as an exact dependency");
   const outdated = JSON.parse(readFileSync(path.join(here, "..", "outdated", "package.json"), "utf8"));
   assert.equal(outdated.name, "@rightkit/outdated");
   assert.equal(typeof outdated.bin?.["right-update"], "string");
-  assert.equal(pkg.dependencies["@rightkit/outdated"], outdated.version, "the pin is the workspace version of the updater");
 });
 
 test("the built-in right-update held pattern (sign|secur|licen|credential) is not read: it neither holds nor excuses a pin", async (t) => {
   const own = { ...ownership, capabilities: [...ownership.capabilities, { package: "rightkit-license" }] };
   const root = app(t, { cargo: [{ name: "rightkit-license", version: "0.1.2", checksum: CK("3") }] });
+  declare(root, { cargo: { "rightkit-license": "0.1.2" } });
   writeFileSync(path.join(root, ".git"), "");
   mkdirSync(path.join(root, ".rightkit"));
   writeFileSync(path.join(root, ".rightkit", "update.json"), JSON.stringify({ schemaVersion: 1, sources: [], policy: { default: "auto-land" } }));

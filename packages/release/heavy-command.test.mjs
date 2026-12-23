@@ -4,6 +4,7 @@ import { mkdtempSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
+import { needsRealHost } from "./test-support/real-host.mjs";
 
 import {
   acquireHeavyWorkSlot,
@@ -302,7 +303,7 @@ test("withLocalHeavySlot: on a broker host the slot is held around just the loca
   }
 });
 
-test("runHeavyCommand still takes the slot around its command, and a parent that owns one takes none (unchanged by rightkit#1367 step 2)", async () => {
+test("runHeavyCommand still takes the slot around its command, and a parent that owns one takes none (unchanged by rightkit#1367 step 2)", { skip: needsRealHost("reads a child's start time with the setuid ps, which the closed setting refuses") }, async () => {
   const root = mkdtempSync(path.join(os.tmpdir(), "rightsuite-heavy-runheavy-"));
   const slotDir = path.join(root, "slot");
   const saved = { root: process.env.RIGHTSUITE_HEAVY_WORK_ROOT, mem: process.env.BUILD_GUARD_MIN_MEMORY_FREE_PERCENT, cpu: process.env.BUILD_GUARD_MAX_CPU_LOAD_PERCENT };

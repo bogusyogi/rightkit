@@ -445,11 +445,12 @@ test("E6 exact: installed pnpm dependencies are the one allowed extra: named nod
   fs.symlinkSync(path.join(f.repo, "src-out"), path.join(f.dir, "node_modules"), dirLinkType);
   refusesPath(f, "node_modules");
   fs.rmSync(path.join(f.dir, "node_modules"), { recursive: true, force: true });
-  // The next sync prunes the install ("exact"), and verification then holds with no allowance used.
+  // A sync keeps the installed dependency directories, so an install is not repeated (de974d091).
   write(f.dir, { "node_modules/x/index.js": "x\n" });
   const r = syncSnapshot({ checkout: f.repo, rev: f.commit, root: f.root });
-  assert.equal(r.removed, 2, "node_modules and apps/web/node_modules");
-  assert.equal(fs.existsSync(path.join(f.dir, "node_modules")), false);
+  assert.equal(r.removed, 0, "node_modules and apps/web/node_modules stay");
+  assert.equal(fs.existsSync(path.join(f.dir, "node_modules", "x", "index.js")), true);
+  assert.equal(fs.existsSync(path.join(f.dir, "apps", "web", "node_modules", ".keep")), true);
 });
 
 test("E6 exact: node_modules where the commit has no pnpm lockfile is refused (nothing would have installed it)", (t) => {
@@ -842,8 +843,12 @@ test("5.07 hard links: a sync over a hard-linked file ends with nlink 1 and veri
     fs.linkSync(inRepo, inSnap);                                         // equal bytes: the tree id cannot see it
     assert.ok(fs.lstatSync(inSnap).nlink > 1, "the fixture planted a hard link");
   }
-  if (process.platform !== "win32") fs.chmodSync(path.join(f.repo, "tool.sh"), 0o644); // through the link: the snapshot's name now reads 0644 too
   assert.throws(() => verifySnapshot({ checkout: f.repo, rev: c, root: f.root }), (e) => e.code === "mismatch" && /hard link/.test(e.message));
+  if (process.platform !== "win32") {
+    fs.chmodSync(path.join(f.repo, "tool.sh"), 0o644); // through the link: the snapshot's name now reads 0644 too
+    // Hard links are judged after the walk (717200b0b), so the mode is named first; either way the snapshot is refused.
+    assert.throws(() => verifySnapshot({ checkout: f.repo, rev: c, root: f.root }), (e) => e.code === "mismatch" && /tool\.sh has mode 644/.test(e.message));
+  }
   const r = syncSnapshot({ checkout: f.repo, rev: c, root: f.root });
   assert.equal(r.hardLinksReplaced, 2);
   for (const name of ["src/lib.rs", "tool.sh"]) {

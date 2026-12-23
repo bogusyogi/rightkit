@@ -51,7 +51,8 @@ test("installed layout: recordPublished updates only the requested workspace fee
   // The module lives in a store directory outside every workspace, as under pnpm's content store.
   const moduleDir = path.join(base, "store", "links", "@rightkit", "release", "0.4.0", "node_modules", "@rightkit", "release");
   fs.mkdirSync(moduleDir, { recursive: true });
-  fs.copyFileSync(path.join(here, "rightkit-sync.mjs"), path.join(moduleDir, "rightkit-sync.mjs"));
+  // The store copy is the package's modules and data files, as published: rightkit-sync.mjs imports across the package.
+  fs.cpSync(here, moduleDir, { recursive: true, filter: (source) => fs.statSync(source).isDirectory() ? !["node_modules", "test-support"].includes(path.basename(source)) : /(?<!\.test)\.(mjs|json)$/.test(source) });
   const runnerDir = path.join(base, "runner");
   fs.mkdirSync(runnerDir);
   const runner = path.join(runnerDir, "record.mjs");

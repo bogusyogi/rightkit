@@ -122,10 +122,12 @@ const SHAPES = {
   ghp: () => "gh" + "p_" + "A".repeat(24),
   akia: () => "AK" + "IA" + "ABCDEFGHIJKLMNOP",
   npm: () => "np" + "m_" + "a".repeat(30),
-  pem: () => "-----BEGIN " + "PRIVATE KEY-----",
-  pemRsa: () => "-----BEGIN RSA " + "PRIVATE KEY-----",
-  pemEncrypted: () => "-----BEGIN ENCRYPTED " + "PRIVATE KEY-----",
-  pemPgp: () => "-----BEGIN PGP " + "PRIVATE KEY BLOCK-----",
+  // A key on one template line: the header, its line breaks written as \n, then made-up key data. PGP and passphrase PEM keys put
+  // a blank line, or Proc-Type and DEK-Info lines, between the two.
+  pem: () => "-----BEGIN " + "PRIVATE KEY-----\\n" + "QUJD".repeat(16),
+  pemRsa: () => "-----BEGIN RSA " + "PRIVATE KEY-----\\n" + "QUJD".repeat(16),
+  pemEncrypted: () => "-----BEGIN RSA " + "PRIVATE KEY-----\\nProc-Type: 4,ENCRYPTED\\nDEK-Info: AES-256-CBC," + "0F".repeat(16) + "\\n\\n" + "QUJD".repeat(16),
+  pemPgp: () => "-----BEGIN PGP " + "PRIVATE KEY BLOCK-----\\n\\n" + "QUJD".repeat(16),
   githubPat: () => "github" + "_pat_" + "A1".repeat(15),
   stripe: () => "sk" + "_live_" + "a1B2c3D4e5F6g7H8",
   slack: () => "xox" + "b-" + "1234567890-abcdefghij",
@@ -275,8 +277,8 @@ test("secret scan: a template with a PEM private key or another high-precision c
     assert.match(v, /^\.env\.[a-zA-Z]+\.example:3: env template matches .* \(line 3\); refused even when recorded\. Replace the value with a placeholder$/);
     for (const value of Object.values(shapes)) assert.ok(!v.includes(value), "the matched text is never printed");
   }
-  assert.match(out.find((v) => v.startsWith(".env.pemEncrypted.")), /a PEM private key header \(line 3\)/);
-  assert.match(out.find((v) => v.startsWith(".env.pemPgp.")), /a PEM private key header/);
+  assert.match(out.find((v) => v.startsWith(".env.pemEncrypted.")), /a PEM private key \(line 3\)/);
+  assert.match(out.find((v) => v.startsWith(".env.pemPgp.")), /a PEM private key/);
   assert.match(out.find((v) => v.startsWith(".env.webhook.")), /a Slack webhook URL/);
 });
 
@@ -872,7 +874,7 @@ test("from-evidence refuses a batch receipt that lints only some feature sets of
     return result;
   };
   run.batch = { id: "batch-1", commit, tree: commit, crates: [fx.name], workspaces: { [fx.name]: unit }, checks: [
-    check("fmt", "cargo fmt --all --check"), check("secret-scan", `scanCrateForSecrets crates/${fx.name}`, { crates: [fx.name] }), lint(),
+    check("fmt", "cargo fmt --all --check", { crates: [fx.name] }), check("secret-scan", `scanCrateForSecrets crates/${fx.name}`, { crates: [fx.name] }), lint(),
   ] };
   fx.save();
   // A 0.4.0 batch receipt: clippy ran on the first feature set only. The gate still accepts it; replay must not.

@@ -73,7 +73,7 @@ function setup() {
     return run(cmd, args, opts);
   };
   const deps = {
-    root: repo, runner, helper: "native-helper", print: () => {}, lockPath: path.join(dir, "ownership-command.lock"),
+    root: repo, runner, helper: "native-helper", print: (line) => { if (/ failed: /.test(line)) console.error(line); },lockPath: path.join(dir, "ownership-command.lock"),
     authority,
     baseline: { schema: 1, minimumScannerVersion: "1.0.0", minimumCatalogVersion: "1.0.0", revokedKeyIds: [], verifiedTrackingEvidence: [], repositories: [], provenance: [], hosts: {} },
     trustLoader: () => ({ trust: trustHolder.trust }),

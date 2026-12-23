@@ -8,6 +8,7 @@ import { runInNewContext } from "node:vm";
 import { signingReceiptPath } from "./signing-receipts.mjs";
 import { platformDirOf } from "./platform-dir.mjs";
 import { sealedArtifactRoutes } from "./desktop-routes.mjs";
+import { assertSealedWindowsBinaries } from "./sign-windows.mjs";
 import { producerFilesOf } from "./gate-release-admission.mjs";
 import { notarizeMacosArtifact, validateNotarizationReceipt } from "./macos-notarization.mjs";
 import { devtoolsEvidence, resolveDevtoolsAllowance } from "./devtools-policy.mjs";
@@ -64,14 +65,14 @@ test("MailRight config seals current build receipts despite stale legacy & other
   const identityEnd = source.indexOf("  const cargoLock =", identityStart);
   const signingIdentity = runInNewContext(`${source.slice(identityStart, identityEnd)}\nsigningIdentity;`, {
     config, target, configPath, platform: "mac", appRoot: root, vaultRoot, shortCommit: "12345678", process,
-    requiredInputs: [], hashInputs: () => ({}), hashFile, hashFileText, path, MAC_PIPELINE_FINGERPRINT: "test", signingReceiptPath, platformDirOf,
+    requiredInputs: [], hashInputs: () => ({}), hashFile, hashFileText, path, MAC_PIPELINE_FINGERPRINT: "test", signingReceiptPath, platformDirOf, stateRoot,
   });
   assert.deepEqual(Array.from(signingIdentity.receiptInputs), [path.join(stateRoot, "macos-signing.json"), path.join(stateRoot, "macos-notarization.json")]);
   const sealStart = source.indexOf("function sealRelease(");
   const sealEnd = source.indexOf("\nfunction collectToolVersions", sealStart);
   const validations = [];
   const seal = runInNewContext(`${source.slice(sealStart, sealEnd)}\nsealRelease;`, {
-    ...fs, path, process, platformDirOf, hashFile, devtoolsEvidence, resolveDevtoolsAllowance, assertUpdaterSignature, isSuiteUpdaterApp, producerFilesOf, sealedArtifactRoutes,
+    ...fs, path, process, platformDirOf, hashFile, devtoolsEvidence, resolveDevtoolsAllowance, assertUpdaterSignature, isSuiteUpdaterApp, producerFilesOf, sealedArtifactRoutes, assertSealedWindowsBinaries,
     // The fixture has no tauri.conf.json, so the trust the seal asks for is the contract key lookup, over the fixture's key list.
     desktopUpdaterTrust: ({ config: sealed }) => resolveUpdaterTrust({ app: sealed.app, configuredPublicKey: sealed.distribution.updaterPublicKey, configuredKeyId: sealed.distribution.updaterKeyId, keys: fixtureKeys }),
     assertUpdaterKeyId: (signature, keyId, label, options = {}) => assertUpdaterKeyId(signature, keyId, label, { ...options, keys: fixtureKeys }),

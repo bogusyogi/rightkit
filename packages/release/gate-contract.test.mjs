@@ -17,6 +17,7 @@ import { resolveCommand } from "./command-resolve.mjs";
 import { isNestedBrokerContext } from "./stage-sidecar.mjs";
 import { buildLaunch } from "./build-launch.mjs";
 import { scratchHome } from "./test-support/scratch-env.mjs";
+import { needsRealHost } from "./test-support/real-host.mjs";
 import { GITHUB_ACTIONS_ONLY, GITHUB_ACTIONS_ONLY_ERROR, LOCAL_BUILD_FILE, assertReleaseExecutionAllowed } from "./execution-policy.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -91,7 +92,8 @@ test("[behavior] Linux direct holds in every managed-cargo helper, whatever cont
   assert.equal(launches[0].command, "cargo", "Linux runs the real cargo, never the client");
   assert.deepEqual(launches[0].args, ["metadata", "--format-version", "1"]);
   assert.equal(launches[0].PATH, `${toolchain}:/usr/bin`, "the agent-bin shim directory is off PATH");
-  runCargoSync(["metadata"], { env }, { platform: "darwin", spawn: record, exists: (p) => p === path.join(control, "runtime-current", "rustright") || p === env.RIGHTKIT_BUILD_BROKER_SOCKET });
+  // A compiling command: non-compiling cargo runs direct on a Mac too (21281d567).
+  runCargoSync(["build"], { env }, { platform: "darwin", spawn: record, exists: (p) => p === path.join(control, "runtime-current", "rustright") || p === env.RIGHTKIT_BUILD_BROKER_SOCKET });
   assert.equal(launches[1].command, path.join(control, "runtime-current", "rustright"), "control: on a Mac the broker client runs");
   const exec = resolveExecutor({ env, platform: "linux", exists: fs.existsSync, readFile: (f) => fs.readFileSync(f, "utf8"), which: () => [path.join(agentBin, "cargo")] });
   assert.equal(exec.kind, "direct"); assert.equal(exec.env.PATH, `${toolchain}:/usr/bin`);
@@ -190,7 +192,7 @@ console.log(JSON.stringify(r.scans.map((s) => ({ id: s.id, status: s.status, cod
   return { rows, compiled: fs.existsSync(compiled), tested: fs.existsSync(tested), stderr: r.stderr };
 }
 
-test("[behavior] E1: a red class A starts no compile and no later-stage scan (real subprocesses, sentinel fakes)", (t) => {
+test("[behavior] E1: a red class A starts no compile and no later-stage scan (real subprocesses, sentinel fakes)", { skip: needsRealHost("runs stand-in programs named cargo, which the closed setting refuses") }, (t) => {
   const red = e1Fixture(t, { red: true });
   const by = Object.fromEntries(red.rows.map((r) => [r.id, r]));
   assert.equal(by["node-check:src/a.mjs"]?.status, "fail", red.stderr);
@@ -205,7 +207,7 @@ test("[behavior] E1: a red class A starts no compile and no later-stage scan (re
   assert.equal(green.tested, true, "control: the later-stage test is reachable");
 });
 
-test("[behavior] E1: a class A row that executes repository code (lint, generator) and launches a compiler is refused by the launch guard", (t) => {
+test("[behavior] E1: a class A row that executes repository code (lint, generator) and launches a compiler is refused by the launch guard", { skip: needsRealHost("runs stand-in programs named cargo, which the closed setting refuses") }, (t) => {
   // A non-test class A row with executes:true, like eslint or generated-docs, whose code spawns `cargo build`: the guard refuses it before the
   // fake cargo runs. Real child process, harness broker guard dropped; control: the same row unguarded (class B) does launch the fake.
   const dir = tmp(t, "rk-gc-exec-");

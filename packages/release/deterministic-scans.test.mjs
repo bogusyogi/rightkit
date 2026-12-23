@@ -934,7 +934,8 @@ test("rustfmt edition: the nearest workspace root owns the crate, and a root pac
 
 test("rustfmt edition: an inheritance that cannot be followed fails the gate with a finding and is never rustfmt-checked under 2021", async () => {
   const files = {
-    // No workspace anywhere above the crate.
+    // No workspace anywhere above the crate (the shared fixture's root manifest declares one).
+    "Cargo.toml": "# no workspace\n",
     "lone/Cargo.toml": '[package]\nname = "lone"\nedition.workspace = true\n',
     "lone/src/lib.rs": "pub fn l() {}\n",
     "lone/src/more.rs": "pub fn m() {}\n",

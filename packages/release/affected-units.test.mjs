@@ -22,8 +22,7 @@ test("batchClippyInvocations: compatible crates share one invocation; crate-spec
 });
 
 test("planScans: dependency-freshness is off the blocking path unless advice is asked for", (t) => {
-  const scratch = ((root) => (fs.existsSync(root) ? root : os.tmpdir()))(process.platform === "win32" ? "D:\\scratch" : "/Volumes/D/scratch");
-  const root = fs.mkdtempSync(path.join(scratch, "rk-freshness-"));
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "rk-freshness-"));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   fs.mkdirSync(path.join(root, ".rightkit"), { recursive: true });
   fs.writeFileSync(path.join(root, ".rightkit", "update.json"), "{}\n");

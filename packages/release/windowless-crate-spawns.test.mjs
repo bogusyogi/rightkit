@@ -10,7 +10,10 @@ import test from "node:test";
 // (rightkit-child-process) hides by default. An explicit `// windowless: <reason>` comment just above a
 // spawn documents a site that hides it elsewhere (e.g. hands the Command to OwnedCommand).
 const crates = path.resolve(import.meta.dirname, "../../crates");
-const SPAWN = /(?<![A-Za-z_])Command::new\(/;
+// clap::Command builds a command-line definition; it starts no process.
+const SPAWN = /(?<![A-Za-z_])(?<!clap::)Command::new\(/;
+// A quoted "Command::new(" is data a crate searches for, not a spawn.
+const STRING_LITERAL = /"(?:\\.|[^"\\])*"/g;
 const HIDDEN = /creation_flags|CREATE_NO_WINDOW|\bhidden\(|hide_console\(|NoWindow|no_window\(|hide_background_process|spawn_hidden_logged|OwnedCommand::from_command|windows_hide/;
 const LAUNCH = /\.(?:spawn|output|status)\(|from_command\(|spawn_hidden_logged\(|hide_background_process\(|\bfinish\(/;
 // OwnedCommand's own constructor: `from_command` starts every command hidden on Windows (windows_hidden: true).
@@ -154,11 +157,12 @@ export function unhiddenSpawns(root = crates) {
     const gated = gatedPaths(files);
     for (const file of files) {
       const relative = path.relative(root, file).replaceAll("\\", "/");
-      if (MACOS_ONLY_FILE.test(relative) || inGated(file, gated)) continue;
+      // `tests.rs` is a crate's #[cfg(test)] module: no built app contains it.
+      if (MACOS_ONLY_FILE.test(relative) || path.basename(file) === "tests.rs" || inGated(file, gated)) continue;
       const lines = readFileSync(file, "utf8").split(/\r?\n/);
       const absent = linesAbsentOnWindows(lines);
       lines.forEach((line, index) => {
-        if (!SPAWN.test(line) || line.trimStart().startsWith("//") || absent[index]) return;
+        if (!SPAWN.test(line.replace(STRING_LITERAL, '""')) || line.trimStart().startsWith("//") || absent[index]) return;
         // Only the lines that build this command, up to where it launches or is handed off.
         let end = index;
         while (end < Math.min(lines.length - 1, index + 30) && !LAUNCH.test(lines[end])) end += 1;
@@ -196,6 +200,8 @@ test("the guard flags an unhidden spawn & accepts hidden, off-Windows & document
       "    let _c = std::process::Command::new(\"x\");",
       "}",
       "fn owned() { let _ = OwnedCommand::new(\"ffmpeg\"); }",
+      "fn cli() { let _ = clap::Command::new(\"x\"); }",
+      "const NEEDLE: &str = \"Command::new(\";",
     ].join("\n"));
     assert.deepEqual(unhiddenSpawns(root), ["demo/src/lib.rs:1: fn bad() { let _ = std::process::Command::new(\"git\").output(); }"]);
   } finally { rmSync(root, { recursive: true, force: true }); }

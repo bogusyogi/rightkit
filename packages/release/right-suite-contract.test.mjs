@@ -549,8 +549,8 @@ test("RightKit exposes one current version manifest", () => {
   assert.equal(versions.npm["@rightkit/tauri"], "0.1.0");
   assert.equal(versions.npm["@rightkit/updates"], "0.2.3");
   // recordPublished rewrites the staged table on every publish; assert its shape, not a snapshot.
-  for (const [name, version] of Object.entries(versions.stagedNpm)) assert.match(version, /^\d+\.\d+\.\d+$/, `stagedNpm ${name}`);
-  for (const [name, list] of Object.entries(versions.legacyNpm ?? {})) for (const version of list) assert.match(version, /^\d+\.\d+\.\d+$/, `legacyNpm ${name}`);
+  for (const [name, version] of Object.entries(versions.stagedNpm)) assert.match(version, /^\d+\.\d+\.\d+(?:-rc\.\d+)?$/, `stagedNpm ${name}`);
+  for (const [name, list] of Object.entries(versions.legacyNpm ?? {})) for (const version of list) assert.match(version, /^\d+\.\d+\.\d+(?:-rc\.\d+)?$/, `legacyNpm ${name}`);
   assert.ok(
     new Set([versions.npm["@rightkit/release"], ...versions.legacyNpm["@rightkit/release"]]).has("0.2.42"),
     "previously published @rightkit/release versions must remain accepted during the 0.2.77 rollout",
@@ -1165,7 +1165,7 @@ test("product scripts never override or destroy RightKit-owned Cargo cache state
 
   for (const appRoot of cargoAuthorityRoots) {
     const root = path.join(workspace, appRoot);
-    if (!existsSync(root)) continue;
+    if (!existsSync(path.join(workspace, appRoot.split("/")[0], ".git"))) continue;
     for (const filePath of findFirstPartyBuildScripts(root)) {
       const source = executableScriptSource(readFileSync(filePath, "utf8"));
       const relative = path.relative(workspace, filePath);
@@ -1201,6 +1201,8 @@ const RIGHTKIT_OWNER_PUBLISHING_WORKFLOWS = ["publish-owner.yml"];
 const RIGHTKIT_DIRECT_ORIGIN_WORKFLOWS = ["qualify-direct.yml", "publish-relay.yml"];
 // Owner-run npm publication with provenance (rightkit#1326): one package directory and one commit on main, by hand, in the protected release environment.
 const RIGHTKIT_NPM_OWNER_WORKFLOWS = ["publish-npm-owner.yml"];
+// Owner-run crate publication through CI (Adrian, 2026-12-23, OD-35).
+const RIGHTKIT_CRATE_OWNER_WORKFLOWS = ["publish-crate-owner.yml"];
 const publishWorkflowPresent = existsSync(new URL("../../.github/workflows/publish.yml", import.meta.url));
 const reviewedWorkflowPresent = existsSync(new URL("../../.github/workflows/publish-reviewed.yml", import.meta.url));
 const PUBLISHING_WORKFLOW = /secrets\.|right-release\s+(?:build|upload|publish)|gh\s+release|action-gh-release/;
@@ -1334,6 +1336,20 @@ function assertNpmOwnerWorkflow(text, name) {
   pinnedActionLines(text, name);
 }
 
+function assertCrateOwnerWorkflow(text, name) {
+  assert.match(text, /^on:\n  workflow_dispatch:\n/m, `${name} must be triggered by workflow_dispatch`);
+  assert.doesNotMatch(text, /^  (?:push|pull_request|pull_request_target|schedule|workflow_run|release):/m, `${name} must have no automatic trigger`);
+  assert.match(text, /^permissions:\n  contents: read\n(?!  )/m, `${name} top-level permissions must be contents: read only`);
+  assert.doesNotMatch(text, /id-token:|contents:\s*write|packages:\s*write/, `${name} must not request write or OIDC permissions`);
+  assert.match(text, /^    environment: release$/m, `${name}: publication joins the protected release environment`);
+  assert.match(text, /test "\$REF" = refs\/heads\/main \|\|[^\n]*exit 1/, `${name} publishes from main only`);
+  assert.match(text, /git merge-base --is-ancestor "\$COMMIT" origin\/main \|\|[^\n]*exit 1/, `${name} publishes a commit on main only`);
+  assert.deepEqual(text.match(/secrets\.[A-Z_]+/g), ["secrets.CARGO_REGISTRY_TOKEN"], `${name} reads the crate token once`);
+  assert.match(text, /CARGO_REGISTRY_TOKEN: \$\{\{ secrets\.CARGO_REGISTRY_TOKEN \}\}\n        run: node scripts\/ci\/owner-upload\.mjs /, `${name}: only the upload step reads the token`);
+  assert.doesNotMatch(text, PUBLISHING_WORKFLOW_COMMANDS, `${name} publishes only through scripts/ci/owner-upload.mjs`);
+  assert.doesNotMatch(text, /pull_request_target/, `${name} must not use pull_request_target`);
+  pinnedActionLines(text, name);
+}
 function assertAdminWorkflow(text, name) {
   assert.match(text, /^on:\n  workflow_dispatch:/m, `${name} must be manually dispatched`);
   assert.doesNotMatch(text, /^  (?:push|pull_request|pull_request_target|schedule|workflow_run|release):/m, `${name} must have no automatic trigger`);
@@ -1354,7 +1370,7 @@ test("Right Suite hosts no hosted workflow except rightkit's reviewed workflows"
       assert.deepEqual(workflows, [], `${root} must not contain hosted workflow files`);
       continue;
     }
-    const allowed = [...RIGHTKIT_VERIFICATION_WORKFLOWS, ...RIGHTKIT_EVIDENCE_WORKFLOWS, ...RIGHTKIT_EXCEPTION_WORKFLOWS, ...RIGHTKIT_QUALIFICATION_WORKFLOWS, ...RIGHTKIT_PUBLISHING_WORKFLOWS, ...RIGHTKIT_DIRECT_PUBLISHING_WORKFLOWS, ...RIGHTKIT_SWIFT_PUBLISHING_WORKFLOWS, ...RIGHTKIT_ADMIN_WORKFLOWS, ...RIGHTKIT_APP_PUBLISHING_WORKFLOWS, ...RIGHTKIT_OWNER_PUBLISHING_WORKFLOWS, ...RIGHTKIT_DIRECT_ORIGIN_WORKFLOWS, ...RIGHTKIT_NPM_OWNER_WORKFLOWS];
+    const allowed = [...RIGHTKIT_VERIFICATION_WORKFLOWS, ...RIGHTKIT_EVIDENCE_WORKFLOWS, ...RIGHTKIT_EXCEPTION_WORKFLOWS, ...RIGHTKIT_QUALIFICATION_WORKFLOWS, ...RIGHTKIT_PUBLISHING_WORKFLOWS, ...RIGHTKIT_DIRECT_PUBLISHING_WORKFLOWS, ...RIGHTKIT_SWIFT_PUBLISHING_WORKFLOWS, ...RIGHTKIT_ADMIN_WORKFLOWS, ...RIGHTKIT_APP_PUBLISHING_WORKFLOWS, ...RIGHTKIT_OWNER_PUBLISHING_WORKFLOWS, ...RIGHTKIT_DIRECT_ORIGIN_WORKFLOWS, ...RIGHTKIT_NPM_OWNER_WORKFLOWS, ...RIGHTKIT_CRATE_OWNER_WORKFLOWS];
     assert.deepEqual(workflows.filter((name) => !allowed.includes(name)), [], `rightkit may host only ${allowed.join(", ")}; any other hosted workflow needs an explicit decision`);
     for (const name of workflows) {
       const text = readFileSync(path.join(workflowDir, name), "utf8").replace(/\r\n/g, "\n");
@@ -1366,6 +1382,7 @@ test("Right Suite hosts no hosted workflow except rightkit's reviewed workflows"
       if (RIGHTKIT_OWNER_PUBLISHING_WORKFLOWS.includes(name)) { assertOwnerPublishWorkflow(text, name); continue; }
       if (RIGHTKIT_DIRECT_ORIGIN_WORKFLOWS.includes(name)) { assertDirectOriginWorkflow(text, name); continue; }
       if (RIGHTKIT_NPM_OWNER_WORKFLOWS.includes(name)) { assertNpmOwnerWorkflow(text, name); continue; }
+      if (RIGHTKIT_CRATE_OWNER_WORKFLOWS.includes(name)) { assertCrateOwnerWorkflow(text, name); continue; }
       if (RIGHTKIT_SWIFT_PUBLISHING_WORKFLOWS.includes(name)) {
         const doc = parseYaml(text);
         assertSwiftDoc(doc);

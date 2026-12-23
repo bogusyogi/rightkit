@@ -432,7 +432,7 @@ test("accepts an unlisted @rightkit/git patch inside the recorded range, rejects
   assert.ok(gap, "the versions file records a gap for @rightkit/git; update this test if it ever becomes contiguous");
   const pkg = (version) => ({ packageJson: { name: "fixture", packageManager: versions.packageManager,
     scripts: { "release:patch:win": "right-release --platform win --tier patch" },
-    dependencies: { "@rightkit/git": version }, devDependencies: { "@rightkit/release": versions.stagedNpm["@rightkit/release"] } } });
+    dependencies: { "@rightkit/git": version }, devDependencies: { "@rightkit/release": versions.registry.npm["@rightkit/release"] } } });
   const accepted = await resolveFixturePins(fixture(pkg(gap)));
   assert.ok(accepted.entries.some((entry) => entry.name === "@rightkit/git" && entry.version === gap));
   await assert.rejects(resolveFixturePins(fixture(pkg("0.0.1"))), /@rightkit\/git 0\.0\.1 is below the recorded minimum/);
@@ -821,19 +821,15 @@ const SWIFT_RUST_LANES = {
   packageManager: "pnpm@11.25.0",
   regenerate: { script: "regenerate" },
   candidate: { ...SWIFT_LANE_CANDIDATE, os: ["xcode-27", "windows-2025"] },
-  devArtifact: { mac: "unsigned", windows: "unsigned", parallel: true, buildScript: "build:dev", macAppPath: "target/release/bundle/macos/Widgets.app", windowsGlob: "target/release/*.exe" },
   templateVersion: "1.2.0",
   swift: { privatePackages: SWIFT_PRIVATE },
 };
-// Every signing, qualification and publish job the release chain can render, plus the in-gate dev-mac-sign job.
+// Every signing, qualification and publish job the release chain can render.
 const SWIFT_RUST_CHAIN = {
   ...SWIFT_RUST_LANES,
   lanes: ["ci", "release-candidate"],
   regenerate: undefined,
   matrix: { os: ["ubuntu-24.04", "windows-2025", "macos-15"], node: ["22.23.2"] },
-  // In-gate dev artifact: the parallel layout renders dev-mac-sign with `needs: [ci, dev-artifact-mac]`, which the
-  // dev-mac-sign allowance does not match today (see the report), so this fixture keeps the `needs: [ci]` shape.
-  devArtifact: { mac: "notarize", macAppPath: SWIFT_RUST_LANES.devArtifact.macAppPath },
   candidate: {
     ...SWIFT_LANE_CANDIDATE,
     admissionScript: "release:admission",
@@ -984,7 +980,7 @@ test("refuses every deviation from the sign-existing shape", () => {
 test("accepts the swift.privatePackages credential in every workflow and job @rightkit/git 0.2.41 renders it into", () => {
   const expected = [
     [SWIFT_NODE_LANES, { "ci.yml": ["test"], "qualification.yml": ["qualification"], "package-smoke.yml": [], "release-candidate.yml": ["candidate"], "regenerate.yml": ["regenerate"] }],
-    [SWIFT_RUST_LANES, { "ci.yml": ["ci", "dev-artifact-mac"], "release-candidate.yml": ["candidate"], "regenerate.yml": ["regenerate"] }],
+    [SWIFT_RUST_LANES, { "ci.yml": ["ci"], "release-candidate.yml": ["candidate"], "regenerate.yml": ["regenerate"] }],
   ];
   for (const [manifest, jobsByWorkflow] of expected) {
     const profile = manifest.profile ?? "node";
@@ -1013,9 +1009,6 @@ test("refuses the swift.privatePackages credential where a manual run of any ref
     workflows[name] = editText(workflows[name], /^on:\n/m, "on:\n  workflow_dispatch:\n");
     assertRefused(manifest, workflows, new RegExp(`secrets\\.SWIFT_PRIVATE_TOKEN: ${name.replace(".", "\\.")} has a workflow_dispatch trigger`), `${manifest.profile ?? "node"}/${name}`);
   }
-  // devArtifact.dispatch in the manifest refuses the credential in every lane, not only ci.yml.
-  const rust = { ...SWIFT_RUST_LANES, devArtifact: { ...SWIFT_RUST_LANES.devArtifact, dispatch: true } };
-  assertRefused(rust, renderedWorkflows(SWIFT_RUST_LANES), /secrets\.SWIFT_PRIVATE_TOKEN: devArtifact\.dispatch is true/, "devArtifact.dispatch");
 });
 
 test("refuses the swift.privatePackages credential in a workflow triggered by pull_request_target or workflow_run, in any trigger form", () => {
@@ -1053,8 +1046,6 @@ test("refuses the swift.privatePackages credential in signing, qualification and
     [SWIFT_RUST_CHAIN, "release-candidate.yml", "installed-qualification"],
     [SWIFT_RUST_CHAIN, "release-candidate.yml", "publish"],
     [SWIFT_RUST_CHAIN, "ci.yml", "private-repo-guard"],
-    [SWIFT_RUST_CHAIN, "ci.yml", "dev-mac-sign"],
-    [SWIFT_RUST_LANES, "ci.yml", "dev-artifact-windows"],
     [SWIFT_NODE_LANES, "ci.yml", "private-repo-guard"],
     [SWIFT_NODE_LANES, "qualification.yml", "private-repo-guard"],
     [SWIFT_NODE_LANES, "qualification.yml", "schema"],
@@ -1089,7 +1080,6 @@ const SWIFT_ALLOWED_JOBS = [
   [SWIFT_NODE_LANES, "release-candidate.yml", "candidate"],
   [SWIFT_NODE_LANES, "regenerate.yml", "regenerate"],
   [SWIFT_RUST_LANES, "ci.yml", "ci"],
-  [SWIFT_RUST_LANES, "ci.yml", "dev-artifact-mac"],
   [SWIFT_RUST_LANES, "release-candidate.yml", "candidate"],
   [SWIFT_RUST_LANES, "regenerate.yml", "regenerate"],
 ];
@@ -1132,14 +1122,12 @@ test("attributes a swift.privatePackages env line to a step of its own job, neve
 test("binds ci.yml jobs to the profile that renders them and refuses a secret named like a signing or publishing secret", () => {
   const nodeAsDevArtifact = renderedWorkflows(SWIFT_NODE_LANES);
   nodeAsDevArtifact["ci.yml"] = editText(nodeAsDevArtifact["ci.yml"], "\n  test:\n", "\n  dev-artifact-mac:\n");
-  assertRefused(SWIFT_NODE_LANES, nodeAsDevArtifact, /secrets\.SWIFT_PRIVATE_TOKEN: job 'dev-artifact-mac' of ci\.yml is rendered only for profile rust-hybrid with devArtifact\.parallel/, "node profile, dev-artifact-mac");
+  assertRefused(SWIFT_NODE_LANES, nodeAsDevArtifact, /secrets\.SWIFT_PRIVATE_TOKEN: job 'dev-artifact-mac' of ci\.yml may not hold the swift\.privatePackages credential/, "node profile, removed dev-artifact-mac job");
 
   const rustAsTest = renderedWorkflows(SWIFT_RUST_LANES);
   rustAsTest["ci.yml"] = editText(rustAsTest["ci.yml"], "\n  ci:\n", "\n  test:\n");
   assertRefused(SWIFT_RUST_LANES, rustAsTest, /secrets\.SWIFT_PRIVATE_TOKEN: job 'test' of ci\.yml is rendered only for the node profile/, "rust-hybrid profile, test");
 
-  const noParallel = { ...SWIFT_RUST_LANES, devArtifact: { ...SWIFT_RUST_LANES.devArtifact, parallel: undefined, buildScript: undefined } };
-  assertRefused(noParallel, renderedWorkflows(SWIFT_RUST_LANES), /secrets\.SWIFT_PRIVATE_TOKEN: job 'dev-artifact-mac' of ci\.yml is rendered only for profile rust-hybrid with devArtifact\.parallel/, "manifest without devArtifact.parallel");
 
   for (const [manifest, secret] of [[SWIFT_NODE_LANES, "APPLE_CERTIFICATE_BASE64"], [SWIFT_RUST_CHAIN, "CLOUDFLARE_API_TOKEN"], [SWIFT_PUBLISH_LANES, "HOMEBREW_TAP_TOKEN"]]) {
     const colliding = { ...manifest, swift: { privatePackages: [{ host: "github.com", secret }] } };

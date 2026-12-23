@@ -21,7 +21,8 @@ function manifests(root, group, basename) {
   function visit(dir) {
     if (!existsSync(dir)) return;
     for (const entry of readdirSync(dir, { withFileTypes: true })) {
-      if (entry.isDirectory() && !["node_modules", "target", ".git"].includes(entry.name)) visit(path.join(dir, entry.name));
+      // A manifest under tests/fixtures is input data for a test, not a crate or package of this repository.
+      if (entry.isDirectory() && !["node_modules", "target", ".git"].includes(entry.name) && !(entry.name === "fixtures" && path.basename(dir) === "tests")) visit(path.join(dir, entry.name));
       else if (entry.isFile() && entry.name === basename) files.push(path.relative(root, path.join(dir, entry.name)).split(path.sep).join("/"));
     }
   }

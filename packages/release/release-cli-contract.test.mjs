@@ -6,8 +6,8 @@ import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "./background-process.mjs";
 import { fileURLToPath } from "node:url";
-import vm from "node:vm";
 import test from "node:test";
+import { assertWindowsVerification as assertVerification } from "./sign-windows.mjs";
 import { COMMAND_TABLE, DISPATCH_SCRIPTS } from "./command-table.mjs";
 import { desktopPublicationCheckout, desktopPublisher } from "./desktop-publication.mjs";
 
@@ -115,11 +115,6 @@ test("GitHub upload delegates platform trust verification to the shared release 
 });
 
 test("Windows signer verification accepts CRLF subjects and retains identity checks", () => {
-  const source = readFileSync(signWindows, "utf8");
-  const functionSource = source.slice(source.indexOf("function assertVerification"), source.indexOf("\nfunction fileEvidence"));
-  const assertVerification = vm.runInNewContext(`(${functionSource})`, {
-    fail(message) { throw new Error(message); },
-  });
   const valid = "Signing Certificate Chain:\r\n\tIssued to: Fixture Root\r\n\t\tIssued to: Damned Ventures LLC  \r\nTimestamp: present\r\nSuccessfully verified\r\n";
   assert.equal(JSON.stringify(assertVerification("fixture.exe", valid)), JSON.stringify({
     authenticode: "Valid",

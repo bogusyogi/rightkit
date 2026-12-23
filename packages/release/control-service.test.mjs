@@ -12,7 +12,7 @@ test("the old embedded control server marker stays refused; the owner-session op
   const { assertNoQaControl } = await import("./qa-control-scan.mjs");
   const root = tmp();
   const marked = exe(root, "old.exe", "RIGHTKIT-QA-CONTROL-SERVER-PRESENT");
-  assert.throws(() => assertNoQaControl([marked], "release"), /old rightkit-qa embedded control server/);
+  assert.throws(() => assertNoQaControl([marked], "release"), /legacy embedded QA control server[\s\S]*old\.exe/); // message reworded by 53c9f6092
   const clean = exe(root, "new.exe", "RIGHTKIT_QA_HIDDEN RIGHTKIT_QA_CONTROL_TOKEN_FILE");
   assert.doesNotThrow(() => assertNoQaControl([clean], "release"));
 });

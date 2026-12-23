@@ -50,6 +50,7 @@ function success(file, kind = "notarize") {
     stapling: [{ file, alreadyStapled: false, validated: true }] };
 }
 const guiRun = () => ({ status: 0, stdout: "Aqua" });
+// The routing calls below also pass `home: f.root`: left to the account's home, scratch files on another disk would be staged onto it.
 
 test("notarize path policy rejects credentials, executable/env injection, traversal, symlinks & nonarchives", (t) => {
   const f = fixture(t), policy = { roots: [f.root] };
@@ -130,7 +131,7 @@ test("SSH/non-Aqua routing preserves seal receipt schema & final-byte digest; GU
   const request = (plan) => {
     calls.push(plan); fs.appendFileSync(f.file, "ticket"); return success(f.file);
   };
-  const receipt = notarizeMacosArtifact({ archive: f.file, receiptPath, env, cwd: f.root, allowedRoots: [f.root], run: guiRun, request });
+  const receipt = notarizeMacosArtifact({ archive: f.file, receiptPath, env, cwd: f.root, home: f.root, allowedRoots: [f.root], run: guiRun, request });
   assert.equal(calls[0].type, "notarize"); assert.equal(calls[0].profile, "apple-dev-notary");
   assert.doesNotMatch(JSON.stringify(calls), new RegExp(secret));
   assert.deepEqual(Object.keys(receipt), ["schema", "signingContract", "archive", "notarization", "stapling"]);
@@ -146,7 +147,7 @@ test("SSH/non-Aqua routing preserves seal receipt schema & final-byte digest; GU
   notarizeMacosArtifact({ archive: f.file, receiptPath, env: { ...env, SSH_CONNECTION: undefined }, run,
     request: () => assert.fail("GUI must keep local notarization") });
   assert.ok(localCalls[0].includes("--key")); assert.ok(localCalls[0].includes(secret));
-  notarizeMacosArtifact({ archive: f.file, receiptPath, env: {}, cwd: f.root, allowedRoots: [f.root], request,
+  notarizeMacosArtifact({ archive: f.file, receiptPath, env: {}, cwd: f.root, home: f.root, allowedRoots: [f.root], request,
     run: (_command, args) => ({ status: 0, stdout: args[0] === "managername" ? "Background" : "" }) });
   assert.equal(calls.length, 2);
 });
@@ -155,7 +156,7 @@ test("missing or old agent installs once & retries; no GUI remains typed; timeou
   const f = fixture(t);
   for (const old of [false, true]) {
     let attempts = 0, installs = 0;
-    const report = runMacGuiNotarization({ file: f.file, cwd: f.root, allowedRoots: [f.root], run: guiRun,
+    const report = runMacGuiNotarization({ file: f.file, cwd: f.root, home: f.root, allowedRoots: [f.root], run: guiRun,
       request(plan) {
         if (plan.type === "health") return { schema: 1, ok: true, capabilities: ["codesign"] };
         if (++attempts === 1) throw Object.assign(new Error(), { code: old ? "MAC_SIGNING_AGENT_PROTOCOL" : "MAC_SIGNING_AGENT_UNAVAILABLE" });
@@ -164,13 +165,13 @@ test("missing or old agent installs once & retries; no GUI remains typed; timeou
     assert.equal(report.ok, true); assert.equal(attempts, 2); assert.equal(installs, 1);
   }
   assert.throws(() => runMacGuiNotarization({ file: f.file, run: () => ({ status: 113 }), install: () => assert.fail() }), { code: "MAC_SIGNING_NO_GUI_SESSION" });
-  assert.throws(() => runMacGuiNotarization({ file: f.file, cwd: f.root, allowedRoots: [f.root], run: guiRun,
+  assert.throws(() => runMacGuiNotarization({ file: f.file, cwd: f.root, home: f.root, allowedRoots: [f.root], run: guiRun,
     request: () => { throw Object.assign(new Error(), { code: "MAC_SIGNING_AGENT_TIMEOUT" }); }, install: () => assert.fail() }), { code: "MAC_SIGNING_AGENT_TIMEOUT" });
 });
 
 test("SSH standalone stapling goes through agent & failed jobs never write sealable receipts", { skip: WINDOWS_SKIP }, (t) => {
   const f = fixture(t), receiptPath = path.join(f.root, "receipt.json");
-  const options = { env: { SSH_TTY: "ssh" }, cwd: f.root, allowedRoots: [f.root], run: guiRun };
+  const options = { env: { SSH_TTY: "ssh" }, cwd: f.root, home: f.root, allowedRoots: [f.root], run: guiRun };
   const stapled = stapleMacosArtifact(f.file, { ...options, request(plan) {
     assert.equal(plan.type, "staple"); assert.equal(plan.profile, undefined); return success(f.file, "staple");
   } });
@@ -183,7 +184,7 @@ test("SSH standalone stapling goes through agent & failed jobs never write seala
 test("SSH receipt preserves caller path spelling across symlinked roots", { skip: WINDOWS_SKIP }, (t) => {
   const f = fixture(t), alias = path.join(f.root, "alias"); fs.symlinkSync(f.root, alias);
   const archive = path.join(alias, "signed.dmg"), receiptPath = path.join(f.root, "receipt.json");
-  const receipt = notarizeMacosArtifact({ archive, receiptPath, env: { SSH_CONNECTION: "ssh" }, cwd: f.root,
+  const receipt = notarizeMacosArtifact({ archive, receiptPath, env: { SSH_CONNECTION: "ssh" }, cwd: f.root, home: f.root,
     allowedRoots: [f.root], run: guiRun, request: () => success(f.file) });
   assert.equal(receipt.archive.file, archive); assert.equal(receipt.stapling[0].file, archive);
   assert.doesNotThrow(() => validateNotarizationReceipt({ archive, receiptPath, run: () => ({ status: 0 }) }));

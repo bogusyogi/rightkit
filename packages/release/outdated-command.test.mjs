@@ -24,6 +24,9 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const tempDir = (t) => {
   const dir = mkdtempSync(path.join(os.tmpdir(), "rk-outdated-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
+  // `update` refuses a repository without its manifest before it looks for the updater (8811af2d2).
+  mkdirSync(path.join(dir, ".rightkit"));
+  writeFileSync(path.join(dir, ".rightkit", "update.json"), "{}\n");
   return dir;
 };
 const write = (file, text) => { mkdirSync(path.dirname(file), { recursive: true }); writeFileSync(file, text); };

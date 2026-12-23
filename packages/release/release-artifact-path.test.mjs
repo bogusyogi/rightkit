@@ -21,6 +21,7 @@ import { resolveNativeCargoLayout } from "./native-cargo-layout.mjs";
 import { expandMacPackageTarget, expandWinPackageTarget } from "./package-recipe-targets.mjs";
 import { collectPreflight } from "./preflight.mjs";
 import { sealedArtifactRoutes } from "./desktop-routes.mjs";
+import { assertSealedWindowsBinaries } from "./sign-windows.mjs";
 import { producerFilesOf } from "./gate-release-admission.mjs";
 import {
   ArtifactPathError, SPLIT_TARGET_DRIFT_CODE, SPLIT_TARGET_PATH_CODE, SPLIT_TARGET_UNRESOLVED_CODE, assertSplitCommandPaths, boundTargetsEvidence,
@@ -355,7 +356,7 @@ function sealer(w, copies) {
     hashFile: (file) => require_sha(fs.readFileSync(file)), copyFileSync: (from, to) => { copies.push([from, to]); fs.copyFileSync(from, to); },
     writeJson: (file, value) => fs.writeFileSync(file, JSON.stringify(value)), fail: (message) => { throw new Error(message); },
     resolveArtifactDir: () => w.artifactDir, materializeArtifacts: () => {}, completeArtifactLease: () => {}, retainArtifacts: () => ({ removed: [] }),
-    resolveDevtoolsAllowance: () => ({ mode: "denied" }), devtoolsEvidence: (value) => value, sealedArtifactRoutes, producerFilesOf,
+    resolveDevtoolsAllowance: () => ({ mode: "denied" }), devtoolsEvidence: (value) => value, sealedArtifactRoutes, assertSealedWindowsBinaries, producerFilesOf,
   });
 }
 const require_sha = (bytes) => createHash("sha256").update(bytes).digest("hex");

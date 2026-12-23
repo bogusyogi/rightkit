@@ -49,7 +49,7 @@ test("installed QA refusal is reported and does not throw", () => {
     assert.equal(report.passed, false);
     assert.match(report.problem, /no installed QA receipt/);
     assert.equal(lines.length, 1);
-    assert.match(lines[0], /installed QA: not passed \(.*no installed QA receipt.*\); publication does not depend on it/);
+    assert.match(lines[0], /installed QA: not passed \(.*no installed QA receipt.*\); publication does not depend on it/s);
     assert.equal(existsSync(installedQaRecordPath({ repoRoot: root, releaseId: manifest.releaseId, platform: "mac" })), false, "a refused receipt leaves no passed record");
   } finally { rmSync(root, { recursive: true, force: true }); }
 });

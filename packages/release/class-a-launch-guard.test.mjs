@@ -7,6 +7,7 @@ import test from "node:test";
 import { spawnSync } from "./background-process.mjs";
 import { REFUSAL_CODE, compileLaunch, shellWords } from "./class-a-launch-guard.mjs";
 import { defaultSpawn, launchGuardEnv } from "./deterministic-scans.mjs";
+import { needsRealHost } from "./test-support/real-host.mjs";
 
 // The probes are child scripts; the module name is joined, not written (background-process.test.mjs).
 const CP = ["node:child", "process"].join("_");
@@ -153,7 +154,7 @@ process.stdout.write(JSON.stringify(out));
 `;
 const MODES = ["execSync", "exec", "spawnSync-sh", "spawnSync-shell", "execFileSync-sh"];
 
-test("through the guarded production runner, shell expansion and control forms start zero compilers; ordinary commands still run", { skip: process.platform === "win32" }, (t) => {
+test("through the guarded production runner, shell expansion and control forms start zero compilers; ordinary commands still run", { skip: process.platform === "win32" || needsRealHost("starts stand-in compilers by name, which the closed setting refuses") }, (t) => {
   const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "rk-launch-witness-")));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const witness = path.join(dir, "witness.log");

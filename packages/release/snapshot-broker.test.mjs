@@ -33,7 +33,7 @@ function hostDirs(t) {
 test("data: [7.10] the ledger itself: unfinished and unreadable records fail, a later record replaces an earlier one, and a call that cannot be recorded does not run", (t) => {
   const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "rk-ledger-"))); t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const token = scanTokenOf("x");
-  assert.deepEqual(readLedger(dir, token), { entries: [], problems: [] });
+  assert.deepEqual(readLedger(dir, token), { entries: [], problems: [], malformed: 0 }); // malformed: badf93cd3
   appendLedger(dir, token, { id: "1", mode: "direct", cwd: "/w", argv: ["build"], status: "pending" });
   assert.match(readLedger(dir, token).problems[0], /never completed.*unverified/);
   appendLedger(dir, token, { id: "1", mode: "direct", cwd: "/w", argv: ["build"], status: "ran", exit: 0 });
@@ -98,8 +98,8 @@ test("data: [M8-M11] broker-mode wrapper: metadata, deny, audit and fmt are carr
   for (const [alias, full] of [["b", "build"], ["c", "check"], ["t", "test"], ["r", "run"], ["d", "doc"]]) {
     const r = decide([alias, "--locked", "-p", "a"]);
     assert.deepEqual(r.exec?.args, [full, "--locked", "-p", "a"], `${alias} is sent as ${full}`);
-    // GB-01: RustRight's normalisation refuses a `+toolchain` of a managed request (RK_REDIRECT_REFUSED), so the wrapper refuses it first and sends nothing.
-    assert.equal(decide(["+stable", alias]).refuse?.code, "RK_REDIRECT_REFUSED", `+stable ${alias} is a redirect at the broker: it is not sent`);
+    // A `+toolchain` of a compile is the broker's to refuse, not the wrapper's (22b32a621): it is sent with the alias expanded.
+    assert.deepEqual(decide(["+stable", alias]).exec?.args, ["+stable", full]);
     assert.deepEqual(decide(["--color", "always", alias]).exec?.args, ["--color", "always", full]);
   }
   assert.deepEqual(decide(["test", "--", "t"]).exec?.args, ["test", "--", "t"], "an argument after -- is not an alias");

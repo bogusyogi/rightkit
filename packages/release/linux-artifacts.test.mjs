@@ -15,7 +15,10 @@ const fakeRun = (arch, objdump = "") => (cmd, args, opts) => {
   if (cmd === "objdump") return { status: 0, stdout: objdump };
   return spawnSync(cmd, args, { ...opts, stdio: "pipe" });
 };
-const ELF = Buffer.concat([Buffer.from([0x7f, 0x45, 0x4c, 0x46]), Buffer.alloc(60)]);
+// A made-up owner key that the fixture binary carries: the recorded key is null today, so a real record would refuse every pack.
+const OWNER_KEY = Buffer.concat([Buffer.from([0x04]), Buffer.alloc(64, 0x5a)]);
+const ELF = Buffer.concat([Buffer.from([0x7f, 0x45, 0x4c, 0x46]), Buffer.alloc(60), OWNER_KEY]);
+const pack = (options) => packLinuxArtifacts({ ownerKeys: { development: [], owner: OWNER_KEY }, ...options });
 
 function app(t) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "rk-linux-art-"));
@@ -50,34 +53,34 @@ test("glibc floor is the highest GLIBC_ version any ELF file needs; non-ELF file
 test("pack writes one tarball per arch with its sha256 and size, merges arches of the same build, and replaces a manifest of another build", (t) => {
   const root = app(t);
   const archive = { name: "pulse", include: ["dist"] };
-  const x = packLinuxArtifacts({ root, archive, app: "pulse", version: "0.1.0", commit: COMMIT, run: fakeRun("x86_64", "GLIBC_2.35"), log: () => {} });
+  const x = pack({ root, archive, app: "pulse", version: "0.1.0", commit: COMMIT, run: fakeRun("x86_64", "GLIBC_2.35"), log: () => {} });
   const tarPath = path.join(root, ".right-release", "linux", "pulse-0.1.0-linux-x86_64.tar.gz");
   const bytes = fs.readFileSync(tarPath);
   assert.equal(x.sha256, createHash("sha256").update(bytes).digest("hex"));
   assert.equal(x.size, bytes.length);
   assert.ok(/^dist\/bin\/pulse$/m.test(spawnSync("tar", ["-tzf", path.basename(tarPath)], { cwd: path.dirname(tarPath), encoding: "utf8" }).stdout), "a listed folder keeps its own tree under its base name");
-  packLinuxArtifacts({ root, archive, app: "pulse", version: "0.1.0", commit: COMMIT, run: fakeRun("aarch64", "GLIBC_2.39"), log: () => {} });
+  pack({ root, archive, app: "pulse", version: "0.1.0", commit: COMMIT, run: fakeRun("aarch64", "GLIBC_2.39"), log: () => {} });
   let m = JSON.parse(fs.readFileSync(x.manifestPath, "utf8"));
   assert.equal(m.schema, LINUX_ARTIFACTS_SCHEMA);
   assert.deepEqual(Object.keys(m.artifacts).sort(), ["aarch64", "x86_64"]);
   assert.deepEqual(m.artifacts.x86_64, { file: "pulse-0.1.0-linux-x86_64.tar.gz", sha256: x.sha256, size: x.size, glibc: "2.35" });
   assert.equal(m.artifacts.aarch64.glibc, "2.39");
-  packLinuxArtifacts({ root, archive, app: "pulse", version: "0.1.1", commit: COMMIT, run: fakeRun("x86_64", "GLIBC_2.35"), log: () => {} });
+  pack({ root, archive, app: "pulse", version: "0.1.1", commit: COMMIT, run: fakeRun("x86_64", "GLIBC_2.35"), log: () => {} });
   m = JSON.parse(fs.readFileSync(x.manifestPath, "utf8"));
   assert.deepEqual(Object.keys(m.artifacts), ["x86_64"], "another version starts a new manifest, never mixed");
-  assert.throws(() => packLinuxArtifacts({ root, archive, app: "pulse", version: "x", commit: COMMIT, run: fakeRun("x86_64"), log: () => {} }), /semver/);
-  assert.throws(() => packLinuxArtifacts({ root, archive: { name: "pulse", include: ["missing"] }, app: "pulse", version: "0.1.0", commit: COMMIT, run: fakeRun("x86_64"), log: () => {} }), /does not exist/);
+  assert.throws(() => pack({ root, archive, app: "pulse", version: "x", commit: COMMIT, run: fakeRun("x86_64"), log: () => {} }), /semver/);
+  assert.throws(() => pack({ root, archive: { name: "pulse", include: ["missing"] }, app: "pulse", version: "0.1.0", commit: COMMIT, run: fakeRun("x86_64"), log: () => {} }), /does not exist/);
 });
 
 test("the archive is flat: each listed file is stored under its base name; duplicate base names are refused", (t) => {
   const root = app(t);
   fs.mkdirSync(path.join(root, "scripts", "linux-guest"), { recursive: true });
   fs.writeFileSync(path.join(root, "scripts", "linux-guest", "install.sh"), "#!/bin/sh\n");
-  const r = packLinuxArtifacts({ root, archive: { name: "pulse", include: ["dist/bin/pulse", "scripts/linux-guest/install.sh"] }, app: "pulse", version: "0.1.0", commit: COMMIT, run: fakeRun("x86_64", "GLIBC_2.35"), log: () => {} });
+  const r = pack({ root, archive: { name: "pulse", include: ["dist/bin/pulse", "scripts/linux-guest/install.sh"] }, app: "pulse", version: "0.1.0", commit: COMMIT, run: fakeRun("x86_64", "GLIBC_2.35"), log: () => {} });
   const entries = spawnSync("tar", ["-tzf", r.file], { cwd: path.dirname(r.manifestPath), encoding: "utf8" }).stdout.trim().split("\n").sort();
   assert.deepEqual(entries, ["install.sh", "pulse"]);
   fs.mkdirSync(path.join(root, "other"), { recursive: true }); fs.writeFileSync(path.join(root, "other", "pulse"), "x");
-  assert.throws(() => packLinuxArtifacts({ root, archive: { name: "pulse", include: ["dist/bin/pulse", "other/pulse"] }, app: "pulse", version: "0.1.0", commit: COMMIT, run: fakeRun("x86_64"), log: () => {} }), /share the base name pulse/);
+  assert.throws(() => pack({ root, archive: { name: "pulse", include: ["dist/bin/pulse", "other/pulse"] }, app: "pulse", version: "0.1.0", commit: COMMIT, run: fakeRun("x86_64"), log: () => {} }), /share the base name pulse/);
 });
 
 // ---- a Linux dev stage's archive inside the door's source split ----------------------------------------------------------------------------------
@@ -106,9 +109,9 @@ function splitStage(t) {
 test("B1: inside a split the archive is written to the checkout's .right-release, never into the snapshot", (t) => {
   const s = splitStage(t);
   const archive = { name: "pulse", include: ["dist/bin/pulse"] };
-  const pack = (over) => packLinuxArtifacts({ root: s.appRoot, archive, app: "pulse", version: "0.1.0", commit: s.commit, run: fakeRun("x86_64", "GLIBC_2.35"), log: () => {}, ...over });
+  const packSplit = (over) => pack({ root: s.appRoot, archive, app: "pulse", version: "0.1.0", commit: s.commit, run: fakeRun("x86_64", "GLIBC_2.35"), log: () => {}, ...over });
   // The default inside the split is the checkout's, found from the live door run, never from a path the caller names.
-  const done = pack({ env: s.env });
+  const done = packSplit({ env: s.env });
   const expected = path.join(s.checkout, "app", ".right-release", "linux");
   assert.equal(path.dirname(done.manifestPath), expected);
   assert.ok(fs.existsSync(path.join(expected, "pulse-0.1.0-linux-x86_64.tar.gz")));

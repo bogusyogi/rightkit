@@ -59,7 +59,7 @@ test("legion semantic contracts: four LG rules, registered in the app check afte
   assert.deepEqual(LEGION_SEMANTIC_RULES.map((r) => [r.id, r.gap]), [["legion-schema-projection", "LG-02"], ["legion-legacy-tokens", "LG-03"], ["legion-retirement-ledger", "LG-04"], ["legion-authority-body", "LG-05"]]);
   assert.deepEqual(RULES.slice(-11, -7).map((r) => r.id), LEGION_SEMANTIC_RULES.map((r) => r.id));
   const list = spawnSync(process.execPath, [GATE, "check", "--list"], { encoding: "utf8" });
-  for (const r of LEGION_SEMANTIC_RULES) assert.match(list.stdout, new RegExp(`^${r.id} \\(${r.gap}\\) release$`, "m"), "Legion's rules are release tier");
+  for (const r of LEGION_SEMANTIC_RULES) assert.match(list.stdout, new RegExp(`^${r.id} \\(${r.gap}\\) compile$`, "m"), "every rule runs in the compile tier (d31df74a9)");
   for (const anchors of Object.values(ANCHORS)) assert.ok(anchors.every((a) => !a.startsWith("/") && !a.includes("*")), "anchors are exact paths");
 });
 

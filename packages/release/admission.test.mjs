@@ -11,6 +11,7 @@ import { ADMISSION_ROWS, TIERS, describeRegistryError, formatAdmission, formatNo
 import { spawnSync } from "./background-process.mjs";
 import { ManagedHostEnvSecretError } from "./managed-host-secrets.mjs";
 import { enrollCredentialProvider } from "./credential-provider.mjs";
+import { needsRealHost } from "./test-support/real-host.mjs";
 import { execWithUpdaterCredential } from "./protected-credentials.mjs";
 import { RightKitRegistryError } from "./rightkit-registry-resolver.mjs";
 import { tempRoot } from "./test-support/temp-roots.mjs";
@@ -376,7 +377,7 @@ test("host-updater-credential: a Mac or Windows host resolves the ENROLLED provi
     const absent = await unit("host-updater-credential", { platform, target, ...host(hostPlatform, bare) });
     const raised = (() => { try { execWithUpdaterCredential(path.resolve("/x"), [], { env: { RUSTRIGHT_DATA_ROOT: bare }, hostPlatform, run: () => ({ status: 0 }) }); } catch (error) { return error.message; } })();
     assert.deepEqual(absent.details, [raised], "the finding is the refusal signing raises");
-    assert.match(raised, /rightkit-gate --to tool --unit cargo:rightkit-credentials/);
+    assert.match(raised, /node packages\/release\/credential-provider\.mjs enroll --binary/);
     writeFileSync(path.join(dataRoot, "credential-provider", platform, "0.4.3", platform === "win" ? "rightkit-credentials.exe" : "rightkit-credentials"), "tampered");
     assert.match((await unit("host-updater-credential", { platform, target, ...host(hostPlatform, dataRoot) })).details[0], /RK_CRED_PROVIDER_DIGEST|changed after enrolment/);
   }
@@ -592,7 +593,7 @@ test("declared-checks-run: a slow or noisy check that passes is green, one that 
   assert.deepEqual(probes, [60_000, 60_000, 60_000]);
 });
 
-test("declared-checks-run with a real process: a check that writes more than spawnSync's default buffer and exits 0 is green", async () => {
+test("declared-checks-run with a real process: a check that writes more than spawnSync's default buffer and exits 0 is green", { skip: needsRealHost("executes a program named pnpm (a scratch fake), which the closed test setting refuses by name") }, async () => {
   const dir = tempRoot("admission-real-check-");
   const bin = path.join(dir, "bin");
   mkdirSync(bin);

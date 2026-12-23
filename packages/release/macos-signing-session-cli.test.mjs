@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { generateKeyPairSync } from "node:crypto";
 import { mkdtempSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -15,10 +16,17 @@ function fixture(t) {
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const callsPath = path.join(root, "calls.json");
   const preload = path.join(root, "mock.mjs");
+  // A disposable updater key: the app under test ships its public half, and the stubbed signer signs the bytes with the private half.
+  const { publicKey, privateKey } = generateKeyPairSync("ed25519");
+  const keyId = Buffer.from("0102030405060708", "hex");
+  const pubkey = Buffer.from(`untrusted comment: fixture\n${Buffer.concat([Buffer.from("Ed"), keyId, publicKey.export({ type: "spki", format: "der" }).subarray(-32)]).toString("base64")}\n`).toString("base64");
+  mkdirSync(path.join(root, "src-tauri"));
+  writeFileSync(path.join(root, "src-tauri", "tauri.conf.json"), JSON.stringify({ plugins: { updater: { pubkey } } }));
   writeFileSync(preload, `
 ${readFileSync(new URL("./background-process.mjs", import.meta.url), "utf8")}
 import * as fs from 'node:fs';
 import os from 'node:os';
+import { createPrivateKey, sign } from 'node:crypto';
 import { executeSigningRequest } from '${fileURLToPath(new URL('./rightkit-signing-agent.mjs', import.meta.url))}';
 Object.defineProperty(process, 'platform', { value: 'darwin' });
 // The child's home is the scratch folder, so no signing-agent config of this computer is read.
@@ -45,8 +53,13 @@ childProcess.spawnSync = (command, args, options) => {
   if (command === '/usr/bin/lipo') return { status: 0, stdout: 'arm64' };
   if (command === '/usr/bin/codesign' && args[0] === '--display') return { status: 0, stdout: '', stderr: 'Identifier=app.fixture\\n' };
   if (command.endsWith('codesign') && args[0] === '-dvv') return { status: 0, stderr: 'Authority=Developer ID Application: Fixture (TEAM)\\nTeamIdentifier=TEAM\\nTimestamp=fixture' };
+  if (command === 'tar') fs.writeFileSync(args[1], 'fixture artifact');
   if (command === 'pnpm') {
-    fs.writeFileSync(args.at(-1) + '.sig', 'fixture signature');
+    const key = createPrivateKey(${JSON.stringify(privateKey.export({ type: "pkcs8", format: "pem" }))});
+    const signature = sign(null, fs.readFileSync(args.at(-1)), key);
+    const comment = 'fixture';
+    const lines = ['untrusted comment: fixture', Buffer.concat([Buffer.from('Ed'), Buffer.from('0102030405060708', 'hex'), signature]).toString('base64'), 'trusted comment: ' + comment, sign(null, Buffer.concat([signature, Buffer.from(comment)]), key).toString('base64')];
+    fs.writeFileSync(args.at(-1) + '.sig', Buffer.from(lines.join('\\n') + '\\n').toString('base64'));
     return { status: 0, stdout: 'FAKE-CLI-SECRET', stderr: 'FAKE-CLI-SECRET' };
   }
   return { status: 0, stdout: '', stderr: '' };
@@ -98,7 +111,7 @@ for (const helper of ["sign-updater.mjs", "create-mac-updater.mjs"]) {
     assert.equal(keyRead.gui, true);
     assert.equal(signer.gui, true);
     assert.equal(signer.hasKey, true);
-    assert.equal(readFileSync(`${f.artifact}.sig`, "utf8"), "fixture signature");
+    assert.match(Buffer.from(readFileSync(`${f.artifact}.sig`, "utf8"), "base64").toString("utf8"), /^untrusted comment: fixture\n/);
     const tar = calls.find((c) => c.command === "tar");
     if (helper === "create-mac-updater.mjs") {
       assert.equal(tar.gui, false);

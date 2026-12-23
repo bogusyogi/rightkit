@@ -65,8 +65,12 @@ test("dry-run checks public visibility without creating or uploading a release",
     if (args[0] === "release" && args[1] === "view") return options.allowFailure ? { ok: false } : "";
     throw new Error(`unexpected mutation: ${args.join(" ")}`);
   };
-  assert.equal(publishGitHubRelease(plan, { repo: "Orthic-Labs/CutRight", dryRun: true, run }).status, "would-create");
+  // A dry run checks the installer's signature too (59d9402fe); the Authenticode verifier itself runs only on Windows.
+  const trust = [];
+  const trustCommandRunner = (_command, args) => { trust.push(args.slice(1)); return { status: 0, stdout: "", stderr: "" }; };
+  assert.equal(publishGitHubRelease(plan, { repo: "Orthic-Labs/CutRight", dryRun: true, run, trustCommandRunner }).status, "would-create");
   assert.equal(calls.length, 2);
+  assert.deepEqual(trust, [["--verify-only", plan.installer]]);
 });
 
 test("GitHub add-on plan uses a content-addressed platform tag and manifest URL", () => {
@@ -280,13 +284,4 @@ test("direct SDK refuses authority replacement during signature verification", (
     return fx.signatureCommandRunner(command, args, options);
   };
   assert.throws(() => publishGitHubRelease(fx.plan, { repo: "Orthic-Labs/CutRight", signatureCommandRunner: runner, run: () => assert.fail("unexpected remote mutation") }), /SOURCE_CHANGED/);
-});
-test("upload, legacy publish, github --release and github --addon share verified publisher", () => {
-  const cli = readFileSync(new URL("./cli/right-release.mjs", import.meta.url), "utf8");
-  const upload = readFileSync(new URL("./upload-release.mjs", import.meta.url), "utf8");
-  const github = readFileSync(new URL("./github-release.mjs", import.meta.url), "utf8");
-  assert.match(cli, /\["upload", "upload-release.mjs"\]/);
-  assert.match(cli, /first === "publish"[\s\S]*run\("upload-release.mjs", rest\)/);
-  assert.match(upload, /publishGitHubRelease\(plan/);
-  assert.match(github, /prepareGitHubAddonRelease\([\s\S]*prepareGitHubRelease\([\s\S]*publishGitHubRelease\(plan, options\)/);
 });

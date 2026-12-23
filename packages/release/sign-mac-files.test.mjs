@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { appendFileSync, copyFileSync, mkdirSync,mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -28,6 +29,27 @@ function prepare() {
 }
 
 
+// The policy read-back (c9b4185c6) runs the real lipo and codesign on each signed file, so a test that reaches it needs real
+// Mach-O files with a real signature. The signature is ad hoc, on scratch copies of /usr/bin/true: no identity, no Keychain.
+const REAL = { skip: !(process.platform === "darwin" && process.env.RIGHTKIT_TEST_REAL_HOST) && "runs the real codesign and lipo on scratch copies; macOS with RIGHTKIT_TEST_REAL_HOST=1" };
+function prepareSignable() {
+  const p = prepare();
+  for (const name of NAMES) copyFileSync("/usr/bin/true", path.join(p.artifact, name));
+  writeFileSync(p.metadata, JSON.stringify({ schema: 1, files: NAMES.map((name) => { const e = fileEvidence(path.join(p.artifact, name)); return { path: name, sha256: e.sha256, sizeBytes: e.sizeBytes }; }) }));
+  return p;
+}
+function adHocFakes() {
+  const f = fakes();
+  f.signOne = (args) => {
+    const file = args.at(-1);
+    f.state.argv.push(args);
+    f.state.identifiers.set(file, args[args.indexOf("--identifier") + 1]);
+    f.state.signed.push(file);
+    return spawnSync("/usr/bin/codesign", ["--force", "--sign", "-", "--identifier", f.state.identifiers.get(file), file], { encoding: "utf8" });
+  };
+  return f;
+}
+
 // Fake codesign: signing appends a marker (so the bytes change) and remembers the identifier.
 function fakes() {
   const state = { identifiers: new Map(), signed: [], argv: [] };
@@ -54,10 +76,10 @@ function fakes() {
 
 const run = (p, extra = {}) => signMacFiles({ artifact: p.artifact, manifestPath: p.manifest, evidencePath: p.evidence, platform: "darwin", ...fakes(), ...extra });
 
-test("signs each loose executable with its fixed identifier, refreshes the payload metadata and writes evidence", () => {
-  const p = prepare();
+test("signs each loose executable with its fixed identifier, refreshes the payload metadata and writes evidence", REAL, () => {
+  const p = prepareSignable();
   try {
-    const f = fakes();
+    const f = adHocFakes();
     const before = new Map(NAMES.map((name) => [name, fileEvidence(path.join(p.artifact, name)).sha256]));
     const result = run(p, f);
     assert.deepEqual(f.state.argv.map((args) => args[args.indexOf("--identifier") + 1]), NAMES.map((name) => `com.example.${name}`));
@@ -163,15 +185,15 @@ test("a missing Developer ID is the typed DEV_MAC_SIGNING_DEVELOPER_ID_REQUIRED 
   } finally { rmSync(p.root, { recursive: true, force: true }); }
 });
 
-test("a wrong team or a cdhash-bound designated requirement fails the read-back", () => {
-  const p = prepare();
+test("a wrong team or a cdhash-bound designated requirement fails the read-back", REAL, () => {
+  const p = prepareSignable();
   try {
-    const f = fakes();
+    const f = adHocFakes();
     assert.throws(() => run(p, { ...f, inspect: (c, a) => f.inspect(c, a).replace(`TeamIdentifier=${TEAM}`, "TeamIdentifier=OTHER") }), (error) => error.code === "SIGN_MAC_FILES_TEAM_MISMATCH");
   } finally { rmSync(p.root, { recursive: true, force: true }); }
-  const q = prepare();
+  const q = prepareSignable();
   try {
-    const f = fakes();
+    const f = adHocFakes();
     assert.throws(() => run(q, { ...f, inspect: (c, a) => a.includes("-r-") ? "designated => cdhash H\"abc\"\n" : f.inspect(c, a) }), (error) => error.code === "SIGN_MAC_FILES_UNSTABLE_REQUIREMENT");
   } finally { rmSync(q.root, { recursive: true, force: true }); }
 });

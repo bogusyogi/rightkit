@@ -17,6 +17,7 @@ import { IOS_SIGNING_CONTRACT, iosSealEntry, verifyIosReceipt } from "./ios-pack
 import { assertUpdaterKeyId, assertUpdaterSignature, isSuiteUpdaterApp, resolveUpdaterTrust } from "./github-updater-release.mjs";
 import { ADMISSION_ROWS, runAdmission } from "./admission.mjs";
 import { sealedArtifactRoutes } from "./desktop-routes.mjs";
+import { assertSealedWindowsBinaries } from "./sign-windows.mjs";
 import { PublicationError } from "./publication-artifacts.mjs";
 import { producerFilesOf } from "./gate-release-admission.mjs";
 import { editConfig, fixture, managedEnv } from "./test-support/fixture.mjs";
@@ -50,7 +51,7 @@ function updaterSealFixture(t, algorithm = "Ed") {
   const start = source.indexOf("function sealRelease(");
   const end = source.indexOf("\nfunction collectToolVersions", start);
   const seal = runInNewContext(`${trustBody}\n${source.slice(start, end)}\nsealRelease;`, {
-    ...fs, path, process, assertUpdaterSignature, isSuiteUpdaterApp, PublicationError, sealedArtifactRoutes, producerFilesOf,
+    ...fs, path, process, assertUpdaterSignature, isSuiteUpdaterApp, PublicationError, sealedArtifactRoutes, assertSealedWindowsBinaries, producerFilesOf,
     resolveUpdaterTrust: (options) => resolveUpdaterTrust(withContractKeys(options)),
     assertUpdaterKeyId: (text, id, label, options) => assertUpdaterKeyId(text, id, label, withContractKeys(options)),
     hashFile: (file) => createHash("sha256").update(fs.readFileSync(file)).digest("hex"),

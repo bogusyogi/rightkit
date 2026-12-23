@@ -373,7 +373,7 @@ test("the consumer rules are app-check rules: the app check reports them and rig
   fs.mkdirSync(path.join(repo, ".github/workflows"), { recursive: true });
   fs.writeFileSync(path.join(repo, ".github/workflows/codeql.yml"), codeql(V4390, V4383));
   git("add", "-A"); git("commit", "-q", "-m", "dependabot #263");
-  // The consumer contracts are release tier (app-check.mjs TIERS): the release tier reports them, and the shipping commands refuse on them.
+  // Every rule is compile tier since d31df74a9: the app check reports them, and a build and a release both refuse on them.
   const check = async (...args) => {
     const lines = [];
     const code = await appCheckMain(["--repo", repo, "--commit", "HEAD", ...args], { out: (l) => lines.push(l), err: (l) => lines.push(l) });
@@ -382,11 +382,12 @@ test("the consumer rules are app-check rules: the app check reports them and rig
   const reported = await check("--rule-tier", "release");
   assert.equal(reported.code, 1, reported.text);
   assert.match(reported.text, /^FAIL workflow-action-pair \(CA-04\): \.github\/workflows\/codeql\.yml:20 job analyze runs github\/codeql-action\/analyze@24c54180a607 \(v4\.38\.3\) but github\/codeql-action\/init@6f2ac81f5cd8 \(v4\.39\.0\)/m);
-  assert.equal(guardCommand({ args: ["build"], cwd: repo }), null, "build owes the compile tier: a consumer-contract finding does not stop it");
-  const refused = guardCommand({ args: ["release"], cwd: repo });
-  assert.equal(refused?.exitCode, 1);
-  assert.ok(refused.lines.some((l) => l.startsWith("FAIL workflow-action-pair (CA-04)")), refused.lines.join("\n"));
-  assert.match(refused.lines.at(-1), /^right-release release: the app check found problems in .*; nothing was started/);
+  for (const command of ["build", "release"]) {
+    const refused = guardCommand({ args: [command], cwd: repo });
+    assert.equal(refused?.exitCode, 1, command);
+    assert.ok(refused.lines.some((l) => l.startsWith("FAIL workflow-action-pair (CA-04)")), refused.lines.join("\n"));
+    assert.ok(refused.lines.at(-1).startsWith(`right-release ${command}: the app check found problems in `) && refused.lines.at(-1).includes("; nothing was started"), refused.lines.at(-1));
+  }
   fs.writeFileSync(path.join(repo, ".github/workflows/codeql.yml"), codeql(V4390, V4390));
   git("commit", "-q", "-am", "bump both");
   const green = await check("--only", CONSUMER_SOURCE_RULES.map((r) => r.id).join(","));

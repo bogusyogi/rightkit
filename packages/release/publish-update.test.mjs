@@ -47,7 +47,7 @@ function plan(release, tier) {
 }
 
 const INSTALLER = { file: "Fixture-Setup.exe", key: "fixture/installers/windows/current/Fixture-Setup.exe" };
-const UPDATERS = ["windows-x86_64", "windows-arm64"].map((platform) => ({ file: "Fixture.exe", signature: "Fixture.exe.sig", platform, key: "fixture/updates/windows/current/Fixture.exe" }));
+const UPDATERS = ["windows-x86_64", "windows-aarch64"].map((platform) => ({ file: "Fixture.exe", signature: "Fixture.exe.sig", platform, key: "fixture/updates/windows/current/Fixture.exe" }));
 const routeRefused = (why) => (error) => error.code === "PUBLICATION_ROUTE_INVALID" && why.test(error.message);
 
 test("patch registers a free updater manifest backed by public installer-path objects", () => {
@@ -92,7 +92,7 @@ test("refuses to publish without a valid tier, and reads none from the environme
     env: unmanagedEnv(process.env, { RIGHT_RELEASE_TIER: "patch" }),
   });
   assert.notEqual(result.status, 0);
-  assert.match(result.stderr, /tier patch\|update is required/);
+  assert.match(result.stderr, /tier is required \(patch\|update\)/);
 });
 
 test("refuses an unknown distribution provider", () => {

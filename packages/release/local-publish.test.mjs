@@ -478,7 +478,9 @@ const committedManifest = (file) => {
   const crate = /^crates\/([a-z0-9-]+)\/Cargo\.toml$/.exec(file)?.[1];
   return crate ? `[package]\nname = "${crate}"\nversion = "1.0.0"\n\n[workspace]\n` : null;
 };
-const gitForBatch = (args) => {
+const gitForBatch = (args, cwd) => {
+  // A crate's package folder is <root>/crates/<name>.
+  if (args[1] === '--show-toplevel') return path.resolve(cwd, '../..');
   if (args[0] === 'rev-parse') return args[1] === 'HEAD' ? HEAD : TREE;
   if (args[0] === 'ls-tree') return committedManifest(args.at(-1)) === null ? '' : args.at(-1);
   if (args[0] === 'show') return committedManifest(args[1].slice(args[1].indexOf(':') + 1));
@@ -562,7 +564,7 @@ test('batch: fmt, clippy and the secret scan run once before any publish; every 
     // The gate accepts the written evidence, and it proves tests, clippy, fmt and the secret scan for this commit.
     const gate = checkPublicationGate({ kind: 'cargo', name, version: '1.0.0', packagePath: path.join(h.root, 'crates', name), evidencePath: evidencePathOf(h.root, name), git: gitForBatch });
     assert.deepEqual(gate.missing, []);
-    assert.deepEqual(provenGateSteps(evidence), { tests: true, clippy: true, fmt: true, secretScan: true });
+    assert.deepEqual(provenGateSteps(evidence, gate.workspace, {}), { tests: true, clippy: true, fmt: true, secretScan: true });
   }
   assert.deepEqual([...h.recorded].sort(), NAMES);
 });
@@ -783,7 +785,7 @@ test('win32 batch: win32-only evidence per crate with the batch receipt, gate ac
     assert.deepEqual([evidence.runs.length, evidence.runs[0].host.os], [1, 'win32']);
     const gate = checkPublicationGate({ kind: 'cargo', name, version: '1.0.0', packagePath: path.join(h.root, 'crates', name), evidencePath: evidencePathOf(h.root, name), git: gitForBatch });
     assert.deepEqual(gate.missing, []);
-    assert.deepEqual(provenGateSteps(evidence), { tests: true, clippy: true, fmt: true, secretScan: true });
+    assert.deepEqual(provenGateSteps(evidence, gate.workspace, {}), { tests: true, clippy: true, fmt: true, secretScan: true });
   }
   const restricted = batchHarness(NAMES, { over: { platform: 'win32' }, gateConfig: { rust: { 'rightkit-b': { os: ['macos'] } } } });
   await refused(restricted.run(), /rightkit-b is restricted to macos.*this Windows host/);
@@ -927,7 +929,7 @@ test('release npm qualification prepares the signed swap helper before packing',
   assert.deepEqual(h.published, []);
 });
 
-test('unit stages reject forged authority and changed inputs, stop at boundaries, and reject changed archives', { skip: process.platform !== 'darwin' }, async () => {
+test('unit stages reject forged authority and changed inputs, stop at boundaries, and reject changed archives', { skip: process.platform !== 'darwin' ? 'macOS only' : !process.env.RIGHTKIT_TEST_REAL_HOST && 'runs stub programs named pnpm and rustright, which a closed run refuses to execute; set RIGHTKIT_TEST_REAL_HOST=1' }, async () => {
   const root = workspace();
   const bin = tempRoot('rk-unit-bin-');
   const git = (...args) => execFileSync('git', args, { cwd: root, encoding: 'utf8' }).trim();

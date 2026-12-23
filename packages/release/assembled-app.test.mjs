@@ -26,7 +26,7 @@ function fixture(t) {
     return file;
   };
   const receipt = (rows, target = TRIPLE) => {
-    const files = rows.map(({ name, kind = "cargo-bin", profile = "dev", content }) => {
+    const files = rows.map(({ name, kind = "cargo-bin", profile = "release", content }) => {
       put(`dist/stage/${name}`, content);
       return { kind, name, ...(kind === "cargo-bin" ? { profile } : {}), path: `dist/stage/${name}`, sha256: sha(content), sizeBytes: content.length };
     });
@@ -149,7 +149,9 @@ test("a release assembly writes no dev marker; a shallow clone is refused; a mis
 test("the stage receipt is re-hashed and its Cargo profile is enforced", (t) => {
   const f = fixture(t); macTree(f);
   const spec = validateMacAssembly(macSpec());
-  assert.throws(() => loadStageReceipt({ root: f.root, spec, profile: "release" }).find("democli"), /staged with Cargo profile dev/);
+  f.receipt([{ name: "democli", profile: "dev", content: "cli-bytes" }]);
+  for (const profile of ["dev", "release"]) assert.throws(() => loadStageReceipt({ root: f.root, spec, profile }).find("democli"), /staged with Cargo profile dev/, "a dev assembly takes a release build too");
+  f.receipt([{ name: "democli", content: "cli-bytes" }, { name: "smartctl", kind: "remote", content: "smart-bytes" }]);
   const receipt = loadStageReceipt({ root: f.root, spec, profile: "dev" });
   assert.equal(receipt.find("smartctl", "remote").sha256, sha("smart-bytes"), "remote rows carry no profile");
   assert.throws(() => receipt.find("nothing"), /no cargo-bin row nothing/);
@@ -167,7 +169,7 @@ test("a Tauri bundle is found through Cargo's target directory by profile", (t) 
   f.put("target/aarch64-apple-darwin/debug/bundle/macos/DemoHub.app/Contents/Info.plist");
   f.put("target/aarch64-apple-darwin/release/bundle/macos/DemoHub.app/Contents/Info.plist");
   const deps = { resolveTargetRoot: (manifest) => { assert.equal(manifest, path.join(f.root, "hub/src-tauri/Cargo.toml")); return path.join(f.root, "target"); } };
-  assert.match(resolveNestedApp({ root: f.root, entry, spec, profile: "dev", deps }), /debug[\\/]bundle[\\/]macos[\\/]DemoHub\.app$/);
+  assert.match(resolveNestedApp({ root: f.root, entry, spec, profile: "dev", deps }), /release[\\/]bundle[\\/]macos[\\/]DemoHub\.app$/);
   assert.match(resolveNestedApp({ root: f.root, entry, spec, profile: "release", deps }), /release[\\/]bundle[\\/]macos[\\/]DemoHub\.app$/);
   fs.rmSync(path.join(f.root, "target/aarch64-apple-darwin/release"), { recursive: true });
   assert.throws(() => resolveNestedApp({ root: f.root, entry, spec, profile: "release", deps }), /not found/);
