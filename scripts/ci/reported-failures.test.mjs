@@ -10,7 +10,7 @@ import { fileURLToPath } from "node:url";
 import { parse as parseToml } from "../../packages/release/node_modules/smol-toml/dist/index.js";
 import { checkForeignSymbols, declaredForeign, missingSymbols } from "./foreign-symbols.mjs";
 import { managedInputs, selectedRange } from "./gate-preflight.mjs";
-import { unrunTests } from "./unrun-tests.mjs";
+import { parseCfg, unrunTests } from "./unrun-tests.mjs";
 import { parseYaml } from "./workflow-yaml.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
@@ -64,6 +64,49 @@ test("L255: tests behind a feature the gate leaves off are named; turning the fe
   const built = (flag) => judged(`[workspace.a]\nextra_build = ["cargo test -p a --features host${flag}"]\n`);
   assert.deepEqual(built(""), [], "a build step that runs the test counts");
   assert.equal(built(" --no-run").length, 1, "one that only builds it does not");
+});
+
+test("L255: a feature anywhere on the way to a test counts: a module below lib.rs, a module written in the file, a cfg inside it, the test itself", () => {
+  const manifest = "[package]\nname = \"a\"\n[features]\ndefault = [\"std\"]\nstd = []\nhost = []\ndeep = []\ninner = []\nown = []\nmail-live = []\n";
+  const judged = (files, gate = "") => unrunTests({ root: folder({ "crates/a/Cargo.toml": manifest, ...files, ".gate.toml": gate }), files: ["crates/a/Cargo.toml", ...Object.keys(files)], parseToml });
+  const TEST = "#[test]\nfn works() {}\n";
+  // A module declared in a module of src, not in lib.rs.
+  const below = { "crates/a/src/lib.rs": "pub mod net;\n", "crates/a/src/net.rs": "#[cfg(feature = \"host\")]\nmod wire;\n", "crates/a/src/net/wire.rs": TEST };
+  assert.match(judged(below)[0], /behind host \(src\/net\/wire\.rs\)/);
+  assert.deepEqual(judged(below, "[workspace.a]\nfeatures = \"host\"\n"), []);
+  // A module written in the file, two deep, the inner one guarded.
+  const nested = { "crates/a/src/lib.rs": "mod outer {\n    #[cfg(feature = \"deep\")]\n    mod tests {\n        #[test]\n        fn works() {}\n    }\n}\n" };
+  assert.match(judged(nested)[0], /behind deep \(src\/lib\.rs\)/);
+  // The same with the cfg written inside the module, and a file-level one in a module's own file.
+  const inside = { "crates/a/src/lib.rs": "#[cfg(test)]\nmod tests {\n    #![cfg(feature = \"inner\")]\n    #[test]\n    fn works() {}\n}\nmod other;\n", "crates/a/src/other.rs": `#![cfg(feature = "host")]\n${TEST}` };
+  assert.match(judged(inside)[0], /behind inner \(src\/lib\.rs\), host \(src\/other\.rs\)/);
+  // On the test itself, on a test file of tests/, and through a module of a test file.
+  assert.match(judged({ "crates/a/src/lib.rs": "#[cfg(feature = \"own\")]\n#[tokio::test]\nasync fn works() {}\n" })[0], /behind own \(src\/lib\.rs\)/);
+  assert.match(judged({ "crates/a/tests/it.rs": "#[cfg(feature = \"own\")]\nmod part;\n", "crates/a/tests/part.rs": TEST })[0], /behind own \(tests\/part\.rs\)/);
+  // A guard on something that is not on the way to a test, a brace in a string, and an ignored test do not count.
+  assert.deepEqual(judged({ "crates/a/src/lib.rs": `#[cfg(feature = "host")]\npub fn only_with_host() {\n    let _ = "}{";\n    let _ = '{';\n}\n${TEST}#[cfg(feature = "host")]\n#[test]\n#[ignore]\nfn by_hand() {}\n` }), []);
+});
+
+test("L255: all, any and not are worked out; a cfg the rule cannot read on the way to a test is a finding", () => {
+  const manifest = "[package]\nname = \"a\"\n[features]\ndefault = [\"std\"]\nstd = []\nhost = []\nfast = []\nmail-live = []\n";
+  const judged = (cfg, gate = "") => unrunTests({ root: folder({ "crates/a/Cargo.toml": manifest, "crates/a/src/lib.rs": `#[cfg(${cfg})]\nmod tests {\n    #[test]\n    fn works() {}\n}\n`, ".gate.toml": gate }), files: ["crates/a/Cargo.toml", "crates/a/src/lib.rs"], parseToml });
+  assert.deepEqual(parseCfg('all(test, any(feature = "a", not(unix)))'), { op: "all", of: [{ other: "test" }, { op: "any", of: [{ feature: "a" }, { op: "not", of: [{ other: "unix" }] }] }] });
+  assert.match(judged('all(test, feature = "host")')[0], /behind host \(src\/lib\.rs\)/);
+  assert.match(judged('all(\n    test,\n    feature = "host",\n    feature = "fast"\n)')[0], /behind host \(src\/lib\.rs\), fast \(src\/lib\.rs\)/);
+  assert.deepEqual(judged('all(test, feature = "host")', "[workspace.a]\nfeatures = \"host\"\n"), []);
+  assert.deepEqual(judged('any(feature = "host", feature = "std")'), [], "one side of any() is on");
+  assert.match(judged('any(feature = "host", feature = "fast")')[0], /behind host \(src\/lib\.rs\), fast/);
+  assert.deepEqual(judged('any(feature = "host", unix)'), [], "a platform may decide it: not this rule's business");
+  assert.deepEqual(judged('not(feature = "host")'), [], "off is what the gate builds");
+  assert.match(judged('not(feature = "std")')[0], /^a: the gate never runs the tests that need std off \(src\/lib\.rs\)/, "a test that needs a default feature off never runs");
+  assert.deepEqual(judged('all(test, not(feature = "host"), target_os = "macos")'), []);
+  assert.deepEqual(judged('all(test, feature = "mail-live")'), [], "a feature that needs a person");
+  assert.match(judged('all(test, feature = "mail-live", feature = "host")')[0], /behind host/);
+  for (const unreadable of ['feature("host")', "feature", 'all(test, feature = host)', 'all(test, some(feature = "host"))', 'all(test', "accessible(std::x)"]) {
+    const found = judged(unreadable);
+    assert.equal(found.length, 1, unreadable);
+    assert.match(found[0], /^a: a cfg on the way to a test cannot be read.*src\/lib\.rs:1 cfg\(/, unreadable);
+  }
 });
 
 test("L255: no crate of this repository has tests the gate leaves out", () => {
