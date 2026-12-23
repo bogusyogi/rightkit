@@ -62,3 +62,21 @@ body:has([data-vr-dock]) .vr-toasts {
 body:has([data-vr-dock] .vr-capsule-scroll) .vr-toasts {
   bottom: 124px;
 }
+/* The small bar under a selected highlight or picture in a PDF. pdf.js draws its bin from a masked
+   picture that does not show here, so the button is drawn as a character, with its name for screen
+   readers. */
+.annotationEditorLayer .editToolbar {
+  --editor-toolbar-bg-color: #2b2a33;
+  --editor-toolbar-fg-color: #fbfbfe;
+}
+.annotationEditorLayer .editToolbar .buttons .basic.deleteButton::before {
+  display: block;
+  content: "✕";
+  content: "✕" / "Delete";
+  -webkit-mask-image: none;
+  mask-image: none;
+  background: none;
+  color: #fbfbfe;
+  font: 600 14px/28px system-ui, sans-serif;
+  text-align: center;
+}
