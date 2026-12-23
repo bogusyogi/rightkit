@@ -85,11 +85,16 @@ fn output_dir_exposes_sensitive_data_under(path: &std::path::Path, root: &std::p
 /// The default library folder, `<root>/transcripts`, or a folder in it. It holds what the user
 /// reads, so it is no secret, although it lies inside the root. A link in its place that leads
 /// elsewhere resolves to that other folder and does not count; a `..` is refused, because it cannot
-/// be resolved through a folder that does not exist yet.
+/// be resolved through a folder that does not exist yet, and so is a link to nothing, which could lead
+/// anywhere later.
 fn is_default_library(path: &std::path::Path, root: &std::path::Path) -> bool {
     !path
         .components()
         .any(|part| part == std::path::Component::ParentDir)
+        && !path.ancestors().any(|part| {
+            std::fs::symlink_metadata(part).is_ok_and(|meta| meta.file_type().is_symlink())
+                && std::fs::canonicalize(part).is_err()
+        })
         && canonicalize_or_self(path).starts_with(canonicalize_or_self(root).join("transcripts"))
 }
 
@@ -169,6 +174,18 @@ mod tests {
         assert!(!refused(&temp.path().join("Elsewhere")));
         // Save As keeps the strict rule.
         assert!(path_exposes_sensitive_data_under(&default, &root));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_library_link_to_a_folder_that_does_not_exist_yet_is_refused() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let root = temp.path().join("App");
+        std::fs::create_dir_all(&root).expect("root");
+        std::os::unix::fs::symlink(root.join("auth"), root.join("transcripts")).expect("link");
+        for path in [root.join("transcripts"), root.join("transcripts/slides")] {
+            assert!(output_dir_exposes_sensitive_data_under(&path, &root));
+        }
     }
 
     #[cfg(unix)]
