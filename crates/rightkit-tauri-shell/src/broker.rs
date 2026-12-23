@@ -85,7 +85,8 @@ fn text_form(path: &str) -> String {
             .is_some_and(|p| p.eq_ignore_ascii_case("UNC\\"))
         {
             text = format!(r"\\{}", &rest[4..]);
-        } else if rest.as_bytes().get(1) == Some(&b':') {
+        // Only the exact long form: Windows would resolve a `..` in `//?/C:/../UNC/server`.
+        } else if path.starts_with(r"\\?\") && rest.as_bytes().get(1) == Some(&b':') {
             text = rest.to_string();
         }
     }
@@ -461,6 +462,7 @@ mod network_path_tests {
             r"/\server\share\a.md",
             r"\\?\UNC\server\share\a.md",
             r"\\.\pipe\x",
+            "//?/C:/../UNC/server/share/a.md",
         ] {
             // A disk look would answer with a not-found or I/O error instead.
             for result in [
