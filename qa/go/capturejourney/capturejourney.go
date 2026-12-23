@@ -1,6 +1,7 @@
 // Package capturejourney is the Go form of capture_journey.rs on a right-ctl session: settle polling,
 // stills with PNG checks, a duplicate-capture check and the index file. Problems are recorded rather
-// than stopping at the first one. Frame sequences are missing: right-ctl has no order to record one.
+// than stopping at the first one. right-ctl has no order to record a frame sequence: the caller records
+// the frames and JudgeSequence (frames.go) checks them.
 package capturejourney
 
 import (
