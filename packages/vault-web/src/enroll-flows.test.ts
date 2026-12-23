@@ -205,3 +205,18 @@ test("stopping the enroll worker before it is ready settles the waiting call", a
   await assert.rejects(waiting, /stopped/);
   assert.equal(ended, true);
 });
+
+test("a stopped enroll client starts no worker to continue or end a passkey session", async () => {
+  let started = 0;
+  const worker = { addEventListener: () => {}, removeEventListener: () => {}, terminate: () => {} } as unknown as Worker;
+  const copy = { codes: { cancelled: "stopped" }, workerUnavailable: "none" } as unknown as ConstructorParameters<typeof EnrollClient>[0]["copy"];
+  const client = new EnrollClient({ createWorker: () => { started++; return worker; }, copy });
+  const waiting = client.call("recovery_pending", {});
+  client.stop();
+  await assert.rejects(waiting, /stopped/);
+  const output = new Uint8Array(32).fill(1);
+  await assert.rejects(client.call("prf_register", { credentialId: "cred", output }, [output]), /stopped/);
+  await assert.rejects(client.call("prf_verify", { output }, [output]), /stopped/);
+  await assert.rejects(client.call("prf_abort", {}), /stopped/);
+  assert.deepEqual([started, output.every((b) => b === 0)], [1, true]);
+});

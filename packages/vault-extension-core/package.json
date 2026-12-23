@@ -6,17 +6,20 @@
   "type": "module",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
-  "exports": { ".": { "types": "./dist/index.d.ts", "import": "./dist/index.js" } },
-  "files": ["dist/*.js", "dist/*.d.ts", "README.md", "LICENSE-MIT", "LICENSE-APACHE"],
+  "exports": {
+    ".": { "types": "./dist/index.d.ts", "import": "./dist/index.js" },
+    "./build": { "types": "./dist/build/index.d.ts", "import": "./dist/build/index.js" }
+  },
+  "files": ["dist/*.js", "dist/*.d.ts", "dist/build/*.js", "dist/build/*.d.ts", "README.md", "LICENSE-MIT", "LICENSE-APACHE"],
   "sideEffects": false,
   "devDependencies": {
     "@types/node": "^24.0.0",
     "typescript": "^7.0.2"
   },
   "scripts": {
-    "build": "tsc -p tsconfig.json",
+    "build": "tsc -p tsconfig.json && tsc -p tsconfig.build.json",
     "prepack": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\" && pnpm run build",
-    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.test.json --noEmit",
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.build.json --noEmit && tsc -p tsconfig.test.json --noEmit",
     "test": "tsc -p tsconfig.test.json && node --test dist/test/*.test.js"
   },
   "publishConfig": { "registry": "https://registry.npmjs.org", "access": "public" },

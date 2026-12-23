@@ -8,7 +8,7 @@ No markup, no copy and no colours. Labels and wording come in from the app, and 
 through injected functions:
 
 - `createEngineCall(transport)` turns a host transport (for Tauri, one engine-call invoke) into the typed call.
-- `createSecretClipboard({ text, concealed?, clearMs? })` takes the page clipboard and, when the host has one, a
+- `createSecretClipboard({ text?, concealed?, clearMs? })` takes the page clipboard (`navigator.clipboard` when omitted) and, when the host has one, a
   concealed clipboard. With `concealed`, a failed copy fails and nothing falls back to the page clipboard.
 - Each client takes that call and returns the typed engine calls for one capability. The app passes its own command
   union, so its allowlist still applies: `createVaultClient`, `createTemplateClient`, `createAgentClient`,

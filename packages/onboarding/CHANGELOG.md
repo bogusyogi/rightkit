@@ -2,6 +2,7 @@
 
 ## 0.6.17 (unpublished)
 
+- `isSetupComplete`, `readStartupGate` and `useStartupGate`: what a startup shows from the stored progress and licensing; a failed read is its own phase. Additive.
 - `useSetupGate`, `createSessionOnboardingSettings`, `legalReceiptAccepted`. Additive.
 
 ## 0.6.16

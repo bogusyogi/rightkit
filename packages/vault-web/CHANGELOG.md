@@ -2,6 +2,11 @@
 
 ## 0.3.0
 
+- New page controllers: `createItemPane`, `createItemEditor`, `createSyncPass`, `createPrfPanel`, `createRevokedGate`, and the adapters that give `@rightkit/vault-ui` the web worker (`describedGuard`, `generatorVault`, `unlockViewSources`, `searchSource`, `totpReader`, `secretReader`, `itemReader`, `firstCollection`).
+- New `describeVaultError` and `describeEnrollError`: the app gives one sentence per code.
+- `createPairing` holds the typed fields, gates each screen and submits it; `leave` ends the worker. `createRecovery` has `leave` too.
+- `EnrollClient` stops on `pagehide`, and `createVaultSession` takes `onLock`.
+- `buildItemDraft` refuses an empty title, and an edited item keeps its stored kind.
 - New `createVaultSession`, `runSyncPass`, `buildItemDraft`, `enrollPrf`, `createPairing`, `createRecovery` and `createRecoveryFinishing`.
 - New `hold`: the automatic locks also apply while an unfinished recovery is held after an unlock, a first-time recovery included, and to an unlock still under way. A failed recovery check locks the worker again.
 - `EnrollClient.stop` settles a call that waits for the worker to start.

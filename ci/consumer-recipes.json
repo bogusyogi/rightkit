@@ -949,7 +949,7 @@
           "@rightkit/legal": "0.6.5",
           "@rightkit/legal-ui": "0.4.2",
           "@rightkit/license": "0.3.7",
-          "@rightkit/logs": "0.1.9",
+          "@rightkit/logs": "0.1.10",
           "@rightkit/onboarding": "0.6.17",
           "@rightkit/outdated": "0.3.1",
           "@rightkit/platform-ui": "0.4.7",
@@ -969,7 +969,7 @@
       "files": {
         "ci/consumers/npm/agent-ui-core/README.md": "80128c86df54e0d298c40f89690e108d4c5fbf0ab0e43a064ad2df1aaf8bbde9",
         "ci/consumers/npm/agent-ui-core/consumer.mjs": "dbf03977682a09f7ff267b16bc0bf414c8ad38e14ee63be905156dcb6b116ca5",
-        "ci/consumers/npm/agent-ui-core/package.json": "5c348476f6508206c2047fb05b3114f62bba83d5610586d09cb4c0449343bcf1",
+        "ci/consumers/npm/agent-ui-core/package.json": "dee3e87596aa2de44b144794500e3c7f5b322c73c6b059fe3a12e5addc321f7c",
         "ci/consumers/npm/agent-ui-core/provenance.mjs": "914e28c39f87c94fb8cc8fbcaf4d975791ec968efa065ac221621f5d2427516d",
         "scripts/ci/npm-recipe-consumer.mjs": "a0e235cbb1540000a57f1af3b603e5f81c6c14322ad481bf189c497d8358e98f"
       }
@@ -1594,7 +1594,7 @@
           "@rightkit/legal": "0.6.5",
           "@rightkit/legal-ui": "0.4.2",
           "@rightkit/license": "0.3.7",
-          "@rightkit/logs": "0.1.9",
+          "@rightkit/logs": "0.1.10",
           "@rightkit/onboarding": "0.6.17",
           "@rightkit/outdated": "0.3.1",
           "@rightkit/pdf-ui": "0.3.3",
@@ -1622,7 +1622,7 @@
       "files": {
         "ci/consumers/npm/mail-ui/README.md": "da9b407ebe5037e806b2e3b87372784a19fbb1da8dea3873ba059b85329e5b85",
         "ci/consumers/npm/mail-ui/consumer.mjs": "7c1665f827aa7ad1e8e21cac7d7f85de46b32777be648d4b11bc2d6c32d92236",
-        "ci/consumers/npm/mail-ui/package.json": "d837a197deda03b126c6b7f6ecdf49892327d93775ed7f331a87839c0eeefee5",
+        "ci/consumers/npm/mail-ui/package.json": "62eeceb73f59aeeab06ad805457f99e7acfe954ce1f62a1fb3b9d23b98bdd420",
         "ci/consumers/npm/mail-ui/provenance.mjs": "914e28c39f87c94fb8cc8fbcaf4d975791ec968efa065ac221621f5d2427516d",
         "scripts/ci/npm-recipe-consumer.mjs": "a0e235cbb1540000a57f1af3b603e5f81c6c14322ad481bf189c497d8358e98f"
       }
@@ -2102,8 +2102,13 @@
       "recipeId": "vault-extension-core-rules-consumer",
       "scenarios": 4,
       "surface": [
-        "."
+        ".",
+        "./build"
       ],
+      "importClosures": {
+        ".": {},
+        "./build": {}
+      },
       "closure": {
         "install": {},
         "declaredOnly": []
