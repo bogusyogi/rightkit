@@ -54,15 +54,15 @@ test("plan steps are edited, deleted and moved with stable ids", () => {
   assert.deepEqual(moved.steps.map((step) => step.id), [draft.steps[2].id, draft.steps[1].id]);
 });
 const questions = [{ question: "Which approach?", header: "Approach", multiSelect: false, options: [{ label: "Option A", description: "" }, { label: "Option B", description: "" }] }];
-const answers = (list, selected, otherText = "") => buildStructuredQuestionAnswers(list, [{ selected, otherText }]);
-test("a single-select answer is keyed by the question header", () => {
-  assert.deepEqual(answers(questions, ["Option A"]), { Approach: "Option A" });
+const answers = (list, selected, otherText = "") => buildStructuredQuestionAnswers(list, [{ selected, otherText }], "Other");
+test("a single-select answer is keyed by the question index, as the engine reads it", () => {
+  assert.deepEqual(answers(questions, ["Option A"]), { 0: "Option A" });
 });
 test("multi-select answers stay a list", () => {
-  assert.deepEqual(answers([{ ...questions[0], multiSelect: true }], ["Option A", "Option B"]), { Approach: ["Option A", "Option B"] });
+  assert.deepEqual(answers([{ ...questions[0], multiSelect: true }], ["Option A", "Option B"]), { 0: ["Option A", "Option B"] });
 });
 test("typed text replaces the Other choice", () => {
-  assert.deepEqual(answers(questions, ["Other"], "a different framework"), { Approach: "a different framework" });
+  assert.deepEqual(answers(questions, ["Other"], "a different framework"), { 0: "a different framework" });
 });
 test("pending and adjudicated preference manifests are accepted", () => {
   const manifest = { schema_version: "1.3", batch_id: "batch-1", created_at: "2026-09-22T00:00:00Z", installation_id: "install-1", canonical_pool_sha256: "pool-1", source_refs: [], source_session_ids: [], records: [], manifest_sha256: "manifest-1" };
