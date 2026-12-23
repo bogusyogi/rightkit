@@ -22,6 +22,7 @@
 //! * `link`: the service: registry mutations, revocation, resume tickets, per-request check,
 //!   and the [`ReplayStore`] seam that makes request redelivery idempotent.
 //! * `policy`: whether a paired computer may use chat here, and by which rule.
+//! * `phone_attachment`: the one image held beside a pending approval, read in chunks.
 //! * `phone_outbox`: items an owner sent to a paired phone, waiting for the phone to pick them up.
 //! * `phone_policy`: what a paired phone may do (per-device modes, held sends, uploads, send
 //!   de-duplication), independent of the host's method table.
@@ -46,6 +47,7 @@ pub mod join_token;
 pub mod linux_install;
 pub mod link;
 pub mod pairing;
+pub mod phone_attachment;
 pub mod phone_outbox;
 pub mod phone_policy;
 pub mod phone_typing;
