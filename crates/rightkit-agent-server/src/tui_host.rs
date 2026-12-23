@@ -16191,3 +16191,7 @@ mod protected_input_tests {
         assert!(thought < answer, "Thought landed after the answer: {text}");
     }
 }
+
+#[cfg(test)]
+#[path = "tui_host_journey_tests.rs"]
+mod journey_tests;
