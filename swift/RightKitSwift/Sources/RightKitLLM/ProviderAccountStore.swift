@@ -109,5 +109,14 @@ public final class ProviderAccountStore {
             throw AuthenticationError.oauthRequiresRuntimeBridge
         }
     }
+
+    /// The models this account's key reaches, which also proves the connection.
+    public func availableModels(for account: ProviderAccount, gate: AppLockGate) async throws -> [String] {
+        let authentication = try await sessionAuthentication(for: account, gate: gate)
+        return try await ProviderModelList.fetch(
+            wireProtocol: account.wireProtocol,
+            baseURL: account.baseURL,
+            apiKey: authentication.runtimeBootstrapCredential)
+    }
 }
 #endif

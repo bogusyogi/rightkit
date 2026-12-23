@@ -8,13 +8,68 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, LogicalPosition, LogicalSize, Manager, Monitor, Position, Runtime, Size};
 
 const CURRENT_VERSION: u32 = 1;
+
+/// A store opened on first use, for an app that keeps one in a `static`.
+#[derive(Default)]
+pub struct LazyWindowStateStore(OnceLock<Arc<WindowStateStore>>);
+
+impl LazyWindowStateStore {
+    pub const fn new() -> Self {
+        Self(OnceLock::new())
+    }
+
+    /// The store, creating the directory `dir` answers on the first successful call.
+    pub fn get_or_open(
+        &self,
+        dir: impl FnOnce() -> Result<PathBuf, String>,
+    ) -> Result<Arc<WindowStateStore>, String> {
+        if let Some(store) = self.0.get() {
+            return Ok(Arc::clone(store));
+        }
+        let dir = dir()?;
+        std::fs::create_dir_all(&dir).map_err(|e| format!("create_dir_all: {e}"))?;
+        Ok(Arc::clone(
+            self.0.get_or_init(|| Arc::new(WindowStateStore::new(dir))),
+        ))
+    }
+}
+
+/// Restore `label` when it exists. A `hidden` (QA) launch neither shows, focuses nor activates it.
+pub fn restore_app_window<R: Runtime>(
+    app: &AppHandle<R>,
+    label: &str,
+    activate_after_show: bool,
+    hidden: bool,
+    store: impl FnOnce() -> Result<Arc<WindowStateStore>, String>,
+) -> Result<bool, String> {
+    if app.get_webview_window(label).is_none() {
+        return Ok(false);
+    }
+    let activate_after_show = activate_after_show && !hidden;
+    #[cfg(target_os = "macos")]
+    if activate_after_show {
+        if let Err(error) = app.show() {
+            eprintln!("[window] show failed and was ignored: {error:?}");
+        }
+    }
+    store()?.restore_with(
+        app,
+        label,
+        &RestoreOptions {
+            unminimize: activate_after_show,
+            show: !hidden,
+            focus: activate_after_show,
+            restore_minimized: false,
+        },
+    )
+}
 const STATE_FILE: &str = "window-state.json";
 const MIN_WIDTH: f64 = 600.0;
 const MIN_HEIGHT: f64 = 400.0;

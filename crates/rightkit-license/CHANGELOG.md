@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.3.7
+- Additive, not compiled: `LicenseView::grants_tier`.
 - Fix `deactivate`: a record imported with only a lease id (no stored lease) now frees that lease's seat on the server, as the queued removal already did. It sent nothing, so the seat stayed taken. Both removals choose the lease by one rule.
 - `UpdateAuthConfig::new` refuses a host that is in both the check and the artifact list (`BadConfig`). Such a host was read as a check host, so an artifact request to it carried the activation token.
 

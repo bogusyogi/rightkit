@@ -1,0 +1,32 @@
+import Foundation
+import RightKitAgentClient
+
+extension AgentSessionStore where Message == TranscriptMessage {
+    /// One collection's chats whose title or any message contains `query`, favorites first, then newest.
+    public func library(matching query: String, archived: Bool) -> [Record] {
+        sessions.filter {
+            $0.archived == archived && (query.isEmpty || $0.title.localizedCaseInsensitiveContains(query)
+                || $0.messages.contains { $0.text.localizedCaseInsensitiveContains(query) })
+        }.sorted { $0.favorite != $1.favorite ? $0.favorite : $0.updatedAt > $1.updatedAt }
+    }
+}
+
+extension AgentSessionStore {
+    /// Every conversation sharing the origin of `id`, oldest first; empty when `id` names none.
+    public func lineage(of id: String?) -> [Record] {
+        guard let id, let current = record(id: id) else { return [] }
+        let origin = lineageOrigin(of: current)
+        return sessions.filter { lineageOrigin(of: $0) == origin }.sorted { $0.createdAt < $1.createdAt }
+    }
+
+    /// The furthest ancestor still known; the visited set stops a parent cycle.
+    private func lineageOrigin(of record: Record) -> String {
+        var current = record
+        var visited = Set<String>()
+        while let parent = current.parentSessionId, visited.insert(current.id).inserted,
+              let ancestor = self.record(id: parent) {
+            current = ancestor
+        }
+        return current.parentSessionId ?? current.id
+    }
+}

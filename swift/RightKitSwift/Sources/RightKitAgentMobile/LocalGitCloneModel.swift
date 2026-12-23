@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import RightKitFS
 
 @MainActor
 @Observable
@@ -69,6 +70,30 @@ public final class LocalGitCloneModel {
         }
     }
 
+    /// Creates a workspace for the clone and removes it again when the clone fails. Returns it on success.
+    public func cloneIntoNewWorkspace(
+        remoteURL: String,
+        workspaces: LocalWorkspaceStore,
+        named name: () -> String,
+        creationFailureMessage: String,
+        token: @MainActor () async throws -> String
+    ) async -> LocalWorkspace? {
+        var workspace: LocalWorkspace?
+        let succeeded = await clone(
+            remoteURL: remoteURL,
+            token: token,
+            destination: {
+                guard let created = workspaces.create(named: name()) else {
+                    throw WorkspaceCreationFailure(message: workspaces.lastError ?? creationFailureMessage)
+                }
+                workspace = created
+                return workspaces.url(for: created)
+            },
+            discard: { if let workspace { workspaces.delete(workspace) } }
+        )
+        return succeeded ? workspace : nil
+    }
+
     public func cancel(_ operationId: String) async {
         try? await git.cancel(operationId: operationId)
     }
@@ -76,4 +101,9 @@ public final class LocalGitCloneModel {
     private func describe(_ error: Error) -> String {
         (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
     }
+}
+
+private struct WorkspaceCreationFailure: LocalizedError {
+    let message: String
+    var errorDescription: String? { message }
 }

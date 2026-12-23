@@ -10,6 +10,13 @@ public enum ProviderModelList {
         case unreadable
     }
 
+    /// The ids containing `query`, ignoring case; a blank query keeps them all.
+    public static func matching(_ models: [String], query: String) -> [String] {
+        let needle = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !needle.isEmpty else { return models }
+        return models.filter { $0.localizedCaseInsensitiveContains(needle) }
+    }
+
     public static func fetch(
         wireProtocol: ProviderAccount.WireProtocol,
         baseURL: String,
