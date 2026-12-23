@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useState } from "react";
+import { useSidebarCollapsed } from "../../hooks/app/useFrameState.js";
+import { openUtilityTarget } from "../../lib/shellLayout.js";
 import CommandPalette, { type UtilityTarget } from "@rightkit/agent-ui-core/components/CommandPalette";
 import TitleBar, { type TitleBarPane } from "../TitleBar.js";
 import {
   AppFrame as RightKitAppFrame,
   ShellProvider,
-  usePersistedState,
   useShortcuts,
 } from "@rightkit/react-shell/react";
 import { shellThemeStore } from "@rightkit/agent-ui-core/state/themeStore";
@@ -15,8 +16,7 @@ import { listCliAccountProfiles, loginCliProvider } from "@rightkit/agent-ui-cor
 import { CLI_PROVIDER_IDS } from "@rightkit/agent-ui-core/lib/cliProviders";
 import { usePaletteStore } from "@rightkit/agent-ui-core/state/paletteStore";
 import { useSidePanelStore } from "@rightkit/agent-ui-core/state/sidePanelStore";
-import { useRightPanelStore, type RightPanelTab } from "@rightkit/agent-ui-core/state/rightPanelStore";
-import { projectLayoutOrDefault, useLayoutStore, type DockSurface } from "@rightkit/agent-ui-core/state/layoutStore";
+import { useRightPanelStore } from "@rightkit/agent-ui-core/state/rightPanelStore";
 import type { Pane as WorkbenchPane } from "../WorkbenchContent.js";
 import { deriveUpdateOverlay } from "@rightkit/app-update";
 import { UpdateOverlay } from "@rightkit/app-update/react";
@@ -108,15 +108,7 @@ export default function AppFrame(props: {
   } = props;
 
   // Persisted under the historical key; the stored values stay "1" / "0".
-  const [sidebarCollapsed, setSidebarCollapsed] = usePersistedState<boolean>(
-    "cr.sidebarCollapsed.v1",
-    false,
-    {
-      parse: (raw) => raw === "1",
-      serialize: (value) => (value ? "1" : "0"),
-    },
-  );
-  const toggleSidebar = useCallback(() => setSidebarCollapsed((collapsed) => !collapsed), [setSidebarCollapsed]);
+  const { sidebarCollapsed, toggleSidebar } = useSidebarCollapsed("cr.sidebarCollapsed.v1");
   const updateStatus = useUpdateStatus();
 
   const paletteIsOpen = usePaletteStore((s) => s.isOpen);
@@ -127,37 +119,8 @@ export default function AppFrame(props: {
   const setRightPanelTab = useRightPanelStore((s) => s.setTab);
   const projectId = surfaces.workbenchProps.workspaceRoot.trim() || "default";
 
-  const openUtility = (target: UtilityTarget) => {
-    const layout = useLayoutStore.getState();
-    if (target === "reset-layout") {
-      layout.resetToDefault(projectId);
-      setRightPanelTab("files");
-      setSidePanelOpen(true);
-      return;
-    }
-    if (target === "maximize-utilities") {
-      layout.setMaximized(projectId, "right");
-      setSidePanelOpen(true);
-      return;
-    }
-    if (target === "maximize-terminal") {
-      const visible = projectLayoutOrDefault(layout.byProject, projectId).visible;
-      layout.setVisible(
-        projectId,
-        visible.includes("terminal") ? visible : [...visible, "terminal"],
-      );
-      layout.setMaximized(projectId, "terminal");
-      return;
-    }
-    const visible = projectLayoutOrDefault(layout.byProject, projectId).visible;
-    const surface: DockSurface = target === "background-tasks" ? "agents" : target;
-    layout.setVisible(projectId, visible.includes(surface) ? visible : [...visible, surface]);
-    if (target === "terminal") return;
-    const tab: RightPanelTab = target;
-    layout.setRightTab(projectId, tab);
-    setRightPanelTab(tab);
-    setSidePanelOpen(true);
-  };
+  const openUtility = (target: UtilityTarget) =>
+    openUtilityTarget(projectId, target, { setSidePanelOpen, setRightPanelTab });
 
   const [cliAccountProfiles, setCliAccountProfiles] = useState<
     import("@rightkit/agent-ui-core/lib/daemon/config-host").CliAccountProfileView[]
