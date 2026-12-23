@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.3.0 (unpublished; 0.2.7 was never published)
+- "Delete all" leaves the rows of a source that is unchecked. They were hidden, but were deleted with the rest.
 - `./queue`: "Retry all" shows the jobs the backend accepted when it refused the rest. They take the place of their own failed rows; a refused job keeps its row and its reason.
 - `useFileTranscription` option `initialPath`: transcribes that file when the screen opens. Additive.
 - `./queue`: `createIngestClients`, every client of the queue, reader and player over the commands of `rightkit-ingest-tauri`, with `INGEST_SETTINGS_COMMANDS`, `INGEST_SETTINGS_CONFLICT` and `INGEST_AUTH_COMMANDS`; `jobStatusText`, `engineText` and `sourceName`, the state and source rules over the host's words; `activeJobCount`, `isVideoQualityAllowed`, `MEDIA_MODES`, `VIDEO_QUALITIES`, `AUDIO_QUALITIES`; `transcriptViewState` gives `canCopy`, `canSaveAs`, `canOpenSource`, `fileTarget` and `canRerun`. Moved from an app. Additive.

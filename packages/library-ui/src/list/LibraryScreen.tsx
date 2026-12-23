@@ -169,9 +169,12 @@ export function LibraryScreen({
     clearSelection,
   } = useLibrarySelection({ visibleRows: visibleItems, groupSelection: sourceSelection });
 
-  /** Every row matching the current search/date/origin/variant filter, ignoring group visibility: the
-   *  exact owned set "Delete all" removes, never understated by a partly loaded list. */
-  const collectAllMatching = useCallback(() => collectAllRows(source, filter), [source, filter]);
+  /** Every row the list shows once it is loaded to the end: all matches of the filter, without the
+   *  rows of a source that is unchecked. */
+  const collectAllMatching = useCallback(
+    async () => (await collectAllRows(source, filter)).filter((row) => sourceSelection[row.group ?? ""] !== false),
+    [source, filter, sourceSelection],
+  );
 
   useEffect(() => {
     if (!source.retention) return;

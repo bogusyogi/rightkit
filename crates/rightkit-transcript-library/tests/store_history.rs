@@ -12,8 +12,8 @@ use rightkit_transcript_library::delivery::{
 };
 use rightkit_transcript_library::file_store::FileHistoryStore;
 use rightkit_transcript_library::history::{
-    HistoryFilter, HistoryOrigin, HistoryQuery, HistoryStore, ScopedDeleteOutcome,
-    ScopedUpdateOutcome, MAX_HISTORY_ITEMS, MAX_HISTORY_PAGE_SIZE,
+    HistoryFilter, HistoryOrigin, HistoryQuery, HistoryStore, MemoryHistoryStore,
+    ScopedDeleteOutcome, ScopedUpdateOutcome, MAX_HISTORY_ITEMS, MAX_HISTORY_PAGE_SIZE,
 };
 use rightkit_transcript_library::store::DeliveryHistoryStore;
 
@@ -521,4 +521,66 @@ fn empty_history_is_verified() {
         &[],
         0
     ));
+}
+
+#[test]
+fn a_search_finds_words_and_never_field_names_in_every_store() {
+    let folder = Folder::new();
+    let mut raw_only = record_at("raw", "Send it to Anna.", 3_000);
+    raw_only.raw_transcript = Some("um send it to anna please".to_string());
+    let mut in_app = record_at("app", "Buy milk", 2_000);
+    in_app.target.process_name = Some("Slack".to_string());
+    let records = [
+        record_at("quote", "She said \"yes\"\nand left", 1_000),
+        in_app,
+        raw_only,
+    ];
+    let mut stores: [Box<dyn HistoryStore>; 3] = [
+        Box::new(folder.open()),
+        Box::new(FileHistoryStore::new(folder.path("plain.json"))),
+        Box::new(MemoryHistoryStore::default()),
+    ];
+    for store in &mut stores {
+        for record in &records {
+            store.push(record.clone()).unwrap();
+        }
+        let searching = |words: &str| HistoryFilter {
+            search: words.to_string(),
+            ..HistoryFilter::default()
+        };
+        for not_words in [
+            "target",
+            "name",
+            "transcript",
+            "delivery_id",
+            "pasted",
+            "null",
+            "slack",
+        ] {
+            let filter = searching(not_words);
+            let page = store
+                .query(&HistoryQuery {
+                    filter: filter.clone(),
+                    ..HistoryQuery::default()
+                })
+                .unwrap();
+            assert_eq!(page.total, 0, "{not_words}");
+            assert_eq!(store.delete_matching(&filter).unwrap(), 0, "{not_words}");
+        }
+        for (words, id) in [
+            ("MILK", "app"),
+            ("please", "raw"),
+            ("\"yes\"\nand", "quote"),
+        ] {
+            let page = store
+                .query(&HistoryQuery {
+                    filter: searching(words),
+                    ..HistoryQuery::default()
+                })
+                .unwrap();
+            assert_eq!(ids(&page.items), [id], "{words}");
+        }
+        assert_eq!(store.delete_matching(&searching("milk")).unwrap(), 1);
+        assert_eq!(store.recent().len(), 2);
+    }
 }
