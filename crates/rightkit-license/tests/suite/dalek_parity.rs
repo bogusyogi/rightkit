@@ -16,7 +16,7 @@ use crate::common::{signing_key, Claims, APP, DEVICE};
 use base64::Engine;
 use ed25519_dalek::Signer;
 use rightkit_license::{verify_lease_envelope, verify_token};
-use serde_json::{json, Value};
+use serde_json::Value;
 
 const NOW: i64 = 2_000;
 

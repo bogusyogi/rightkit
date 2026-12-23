@@ -87,6 +87,10 @@ fn chrome_for_testing_or_skip() -> bool {
 }
 
 #[test]
+#[cfg_attr(
+    target_os = "macos",
+    ignore = "Chrome uses the real login Keychain (rightkit#1306); run it with --ignored"
+)]
 fn a_killed_host_takes_chrome_with_it() {
     if std::env::var(ROLE).as_deref() == Ok("supervisor") {
         let runtime = tokio::runtime::Builder::new_current_thread()
@@ -119,7 +123,13 @@ fn a_killed_host_takes_chrome_with_it() {
 
     let exe = std::env::current_exe().expect("test binary");
     let mut supervisor: Child = Command::new(exe)
-        .args(["--exact", TEST_NAME, "--nocapture", "--test-threads=1"])
+        .args([
+            "--exact",
+            TEST_NAME,
+            "--include-ignored",
+            "--nocapture",
+            "--test-threads=1",
+        ])
         .env(ROLE, "supervisor")
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())

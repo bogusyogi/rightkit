@@ -987,7 +987,7 @@ mod memory_recall_tests {
         let backend = std::sync::Arc::new(RepositoryRecorder::default());
         let workspace = tempfile::tempdir().expect("workspace");
         let root = workspace.path().to_string_lossy().into_owned();
-        let state = super::DaemonState::new("test-token").with_memory_backend(backend.clone());
+        let state = crate::scratch_state::scratch_daemon().with_memory_backend(backend.clone());
         let _live = state.create_session("recall-repo", None, &root, "recall", None);
         super::memory_recall(
             &state,

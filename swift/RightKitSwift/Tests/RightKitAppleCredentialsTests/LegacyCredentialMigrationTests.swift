@@ -5,7 +5,7 @@ import XCTest
 final class LegacyCredentialMigrationTests: XCTestCase {
     func testMigrationWritesOnlyWhenNothingIsStored() {
         let store = AppleCredentialStore(service: "test.\(UUID().uuidString)", backend: InMemoryAppleCredentialBackend())
-        let suite = "test.migration.\(UUID().uuidString)"
+        let suite = NSTemporaryDirectory() + "test.migration.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
         let reconciler = SyncedCredentialReconciler(store: store, defaults: defaults, enabledDefaultsKey: "sync")

@@ -2819,7 +2819,7 @@ mod budget_slot_tests {
         let _ = rightkit_agent_coding_tools::process_resource_authority::install_process_resource_profile(
             rightkit_agent_coding_tools::process_resource_authority::ResourceProfile::Expanded,
         );
-        let state = DaemonState::new("test-token");
+        let state = crate::scratch_state::scratch_daemon();
         let workspace = std::env::temp_dir().to_string_lossy().to_string();
         let mut parent: Option<String> = None;
         for level in 0..MAX_SUBAGENT_DEPTH {
@@ -2845,7 +2845,7 @@ mod budget_slot_tests {
         let _ = rightkit_agent_coding_tools::process_resource_authority::install_process_resource_profile(
             rightkit_agent_coding_tools::process_resource_authority::ResourceProfile::Expanded,
         );
-        let state = DaemonState::new("test-token");
+        let state = crate::scratch_state::scratch_daemon();
         let workspace = std::env::temp_dir().to_string_lossy().to_string();
         let parent = state.create_session("m1-budget", None, &workspace, "budget", None);
         // No CLI executor is wired: an admitted spawn fails after admission
