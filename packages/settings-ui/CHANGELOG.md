@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.8.3
+
+- `startLicenseBootstrap` and `useLicenseBootstrap`: the licence start-up sequence.
+- Model store types, `createSharedReport`, status reducers, `createStoredPrefs`. Additive.
+
 ## 0.8.2
 
 - `readSyncPair`, `syncChipState`, `featureChipState` and `backdropDismissProps`. Moved from HeardRight; additive. (bogusyogi/heardright#349)

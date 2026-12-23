@@ -4,6 +4,8 @@
 
 - New on desktop: `plugin::host` (activity count, idle exit, verified prompt), `plugin::daemon` (one verified connection with a method allowlist) and, on Windows only, `plugin::win` (the passkey plugin COM server, signature check, prompt and registration). The app passes its class id, names, framing and wording.
 - `unsafe` stays forbidden everywhere except `plugin::win`.
+- On Windows, `plugin::win::run_provider` is the whole provider program: argument, registration calls, server and exit code. The app passes its names, engine and every word.
+- `plugin::host`: `clsid_from_text` reads a class id in a const, `ProviderCommand` reads the program's argument.
 
 ## 0.2.3
 

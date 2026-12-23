@@ -7,9 +7,12 @@
 - `VaultSessionProvider` and `useVaultGuard`. `useVaultSession` also returns `phase` and `activeCapture`, and takes a `clipboard` that it clears on every drop.
 - `createSecretClipboard`: `text` is optional and defaults to the page clipboard.
 - The generator returns `secret`, `usable` and `clearAsk`; `useUnlock` returns `creating`, `deviceOffered`, `mechanism` and `canSubmit`. `MAX_SEPARATOR_CHARS`, `isSecretMode`.
+- Controllers and hooks for the sync status, settings, conflicts and devices; the health report and developer scan (`addDevFolder`, `healthRows`); the recovery code, Emergency Kit, backup export, restore and automatic backups (`classifyRecoveryRefusal`); travel mode; device unlock (`deviceUnlockAction`), password change and account defaults; the agent stop, agents, activity, agent pairing and approval card; the workload list; an item's recovery codes; and the sealed and plain exports.
+- The join and pairing controllers have `ready()`: whether the current step's required fields are filled.
 - New headless controllers with their hooks: the vault session, the guard, unlock and create, one-time codes, the generator, search, pairing, join, workload enrollment, the item form, import and the request queues. The app supplies every word and draws every screen.
 - `reset` does nothing while `issue` or `pairFinish` is running, so a package or bundle is never lost. Disable Cancel meanwhile.
 - A reply that arrives after a lock is dropped, and a poll that changes nothing notifies nobody.
+- Tests: the save round trip through `createEngineCall`, a refused save's code, and the 30-second default clear time.
 
 ## 0.1.1
 

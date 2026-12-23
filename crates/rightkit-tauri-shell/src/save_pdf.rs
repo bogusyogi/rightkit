@@ -17,6 +17,7 @@ use std::time::Duration;
 
 use tauri::{Runtime, WebviewWindow};
 
+use crate::broker::PathBroker;
 use crate::ShellError;
 
 /// Longest wait for the engine to finish the file.
@@ -47,6 +48,35 @@ pub fn save_webview_pdf<R: Runtime>(
         let _ = std::fs::remove_file(&staged);
     }
     written
+}
+
+/// The canonical path to write when `target_path` is a granted save target (see
+/// [`PathBroker::require_write_target`]) whose name ends in `.pdf`.
+pub fn require_pdf_target(broker: &PathBroker, target_path: &str) -> Result<PathBuf, ShellError> {
+    let target = PathBuf::from(broker.require_write_target(target_path)?);
+    if !target
+        .extension()
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("pdf"))
+    {
+        return Err(ShellError::Invalid(
+            "Choose a file name that ends in .pdf".into(),
+        ));
+    }
+    Ok(target)
+}
+
+/// [`save_webview_pdf`] to a path the person picked: checked with [`require_pdf_target`], then
+/// recorded as written by the app. `Ok(Some(error))` means the PDF was saved but could not be
+/// recorded. Blocks, like [`save_webview_pdf`].
+pub fn save_webview_pdf_to_granted<R: Runtime>(
+    window: &WebviewWindow<R>,
+    broker: &PathBroker,
+    target_path: &str,
+    options: PdfPageOptions,
+) -> Result<Option<ShellError>, ShellError> {
+    let target = require_pdf_target(broker, target_path)?;
+    save_webview_pdf(window, &target, options)?;
+    Ok(broker.record_write_target(&target).err())
 }
 
 /// A new hidden name in the destination's own folder, so the final rename stays on one volume.
@@ -246,6 +276,27 @@ fn render<R: Runtime>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_granted_pdf_save_target_is_accepted() {
+        let folder = tempfile::tempdir().expect("folder");
+        let broker = PathBroker::with_app_name("Example");
+        let pdf = folder.path().join("a.PDF");
+        let other = folder.path().join("a.txt");
+        let text = |p: &Path| p.to_string_lossy().into_owned();
+
+        assert!(matches!(
+            require_pdf_target(&broker, &text(&pdf)),
+            Err(ShellError::BrokerDenied(_))
+        ));
+        broker.grant_save_target(&pdf).expect("grant");
+        broker.grant_save_target(&other).expect("grant");
+        assert!(require_pdf_target(&broker, &text(&pdf)).is_ok());
+        assert!(matches!(
+            require_pdf_target(&broker, &text(&other)),
+            Err(ShellError::Invalid(_))
+        ));
+    }
 
     #[test]
     fn only_a_whole_pdf_counts_as_complete() {

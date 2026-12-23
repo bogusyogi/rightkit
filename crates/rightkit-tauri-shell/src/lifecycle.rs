@@ -631,6 +631,21 @@ pub(crate) fn run_event(app: &AppHandle<Wry>, event: &RunEvent) {
                     let _ = overlays.monitors_changed(app);
                 }
             }
+            // An app's drop policy replaces the default grant-everything delivery below.
+            WindowEvent::DragDrop(tauri::DragDropEvent::Drop { paths, position })
+                if state.file_drop.is_some() =>
+            {
+                if let Some(policy) = &state.file_drop {
+                    crate::open_paths::deliver_drop(
+                        app,
+                        &state,
+                        policy,
+                        label,
+                        paths,
+                        (position.x, position.y),
+                    );
+                }
+            }
             WindowEvent::DragDrop(tauri::DragDropEvent::Drop { paths, position }) => {
                 let granted: Vec<String> = paths
                     .iter()

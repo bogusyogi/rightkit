@@ -1,5 +1,4 @@
 import { Channel } from "@tauri-apps/api/core";
-import type { EngineLifecycleEvent, JobEvent, JobKindEvent } from "../../contract.js";
 import { invoke } from "./index.js";
 import { dispatchStreamEvent } from "./streamEvents.js";
 import type { EngineSnapshot, EngineStreamHandlers, StreamEvent } from "./streamEvents.js";

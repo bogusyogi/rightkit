@@ -15,7 +15,7 @@ private final class FakeKeys: RootKeyStore, @unchecked Sendable {
     func remove() throws {}
 }
 
-private final class FakeLibrary: VaultCopyLibrary, @unchecked Sendable {
+private final class FakeLibrary: VaultCopyItemLibrary, @unchecked Sendable {
     var abiFails = false
     var answer = "{}"
     var failure: ProviderError?
@@ -53,6 +53,13 @@ private final class FakeLibrary: VaultCopyLibrary, @unchecked Sendable {
                        userVerified: Bool) throws -> Data {
         targets.append(creationJSON)
         return try reply("create \(userVerified)")
+    }
+    func fillItems(_ vault: Int) throws -> Data { try reply("items") }
+    func cardFill(_ vault: Int, recordID: String) throws -> Data { try reply("card") }
+    func addressFill(_ vault: Int, recordID: String, addressID: String) throws -> Data { try reply("address") }
+    func generatePassword(optionsJSON: String) throws -> Data {
+        targets.append(optionsJSON)
+        return try reply("generate")
     }
 }
 
@@ -163,4 +170,64 @@ final class VaultCopyTests: XCTestCase {
         XCTAssertEqual(created.attestationObject, Data([4, 5]))
         XCTAssertEqual(library.calls, ["create true"])
     }
+
+    func testCardAndAddressReadsVerifyOpenAndCloseWithTheHostsWords() async throws {
+        let words = VaultCopyReasons(chooseFillItem: "choose", fillCard: "card", fillAddress: "address")
+        let reads = VaultCopyBackend(library: library, vaultURL: vaultURL, rootKeys: keys, reasons: words)
+        library.answer = #"{"cards":[],"addresses":[]}"#
+        let items = try await reads.fillItems()
+        XCTAssertTrue(items.cards.isEmpty)
+        library.answer = #"{"cardholder":"A","number":"4000","expiry":"12/30","cvc":null}"#
+        let card = try await reads.cardFill(recordID: "item_1")
+        XCTAssertEqual(card.number, "4000")
+        library.answer = """
+        {"lines":["1 Road"],"line1":"1 Road","line2":null,"city":"Town","region":"","postal_code":"AB1","country":"GB"}
+        """
+        let address = try await reads.addressFill(recordID: "item_1", addressID: "a1")
+        XCTAssertEqual(address.city, "Town")
+        XCTAssertEqual(keys.reasons, ["choose", "card", "address"])
+        XCTAssertEqual(library.calls, ["open", "items", "close", "open", "card", "close", "open", "address", "close"])
+    }
+
+    func testACardOrAddressReadWithANULIsRefusedBeforeAnyPrompt() async {
+        await expectFailure { _ = try await self.backend.cardFill(recordID: "item\u{0}1") }
+        await expectFailure { _ = try await self.backend.addressFill(recordID: "item_1", addressID: "a\u{0}") }
+        XCTAssertTrue(keys.reasons.isEmpty)
+        XCTAssertTrue(library.calls.isEmpty)
+    }
+
+    func testAGeneratedPasswordComesFromTheLibraryAfterTheABICheck() throws {
+        library.answer = #"{"password":"synthetic"}"#
+        XCTAssertEqual(try library.generatePassword(PasswordGenerationOptions(length: 9)), "synthetic")
+        XCTAssertEqual(library.targets, [#"{"length":9}"#])
+        library.abiFails = true
+        XCTAssertThrowsError(try library.generatePassword(PasswordGenerationOptions()))
+        XCTAssertEqual(library.calls, ["generate"])
+        XCTAssertTrue(keys.reasons.isEmpty)
+    }
+
+#if canImport(AuthenticationServices) && canImport(LocalAuthentication)
+    @available(iOS 17.0, macOS 14.0, *)
+    func testTheExtensionsEnvironmentFillsFromTheCopyAndNeverListsIdentities() async throws {
+        let environment = ProviderEnvironment.vaultCopy(library: library, vaultURL: vaultURL, rootKeys: keys,
+                                                        reasons: VaultCopyReasons(fillPassword: "fill"),
+                                                        identityStore: EnabledStore(), clearPolicy: .onSignOutOnly,
+                                                        engine: nil)
+        library.answer = #"{"user":"user","password":"synthetic"}"#
+        _ = try await environment.backend.fillPassword(request)
+        XCTAssertEqual(keys.reasons, ["fill"])
+        let sync = try XCTUnwrap(environment.identitySync)
+        let outcome = await sync.handle(.appLaunch)
+        XCTAssertEqual(outcome, .skipped("source cannot be read"))
+        XCTAssertEqual(library.calls, ["open", "fill", "close"])
+        XCTAssertEqual(keys.reasons, ["fill"])
+    }
+#endif
+}
+
+private struct EnabledStore: IdentityStoreClient {
+    func isEnabled() async -> Bool { true }
+    func replaceAll(_ records: [IdentityRecord]) async throws {}
+    func removeAll() async throws {}
+    func remove(_ records: [IdentityRecord]) async throws {}
 }

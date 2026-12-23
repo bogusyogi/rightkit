@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.10
+
+- `host::save_flow`: staged PDF saves checked against the base file.
+- `font::system_font_families` and `font::warm_shared_catalog`.
+
 ## 0.3.9
 
 - Forms that hold an XFA copy beside ordinary fields, as most tax forms do, can now be filled. The fields are filled and the XFA copy is removed. A document marked `/NeedsRendering`, where the XFA part is the only real form, is still refused.

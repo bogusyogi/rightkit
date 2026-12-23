@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use tauri::menu::{
     CheckMenuItem, Menu, MenuItem, MenuItemKind, PredefinedMenuItem, Submenu, SubmenuBuilder,
 };
-use tauri::{AppHandle, Wry};
+use tauri::{AppHandle, Manager, Wry};
 
 /// One row of an app-defined menu. Marked `#[non_exhaustive]`: match with a wildcard arm and build
 /// rows with the constructors ([`MenuEntry::item`], [`MenuEntry::check`], [`MenuEntry::submenu`]
@@ -1029,4 +1029,279 @@ pub fn describe(menu: &Menu<Wry>) -> Vec<(String, String)> {
         walk(&item, "", &mut out);
     }
     out
+}
+
+/// The updates that make `enabled` / `checked` the whole state of every menu item whose id starts
+/// with `prefix`: a scoped item is enabled only when its id without the prefix is in `enabled`, and
+/// a scoped check item is ticked only when it is in `checked`. Items outside the prefix are left
+/// alone, and names that match no item are ignored.
+pub fn scoped_updates<'a>(
+    items: impl IntoIterator<Item = &'a str>,
+    checks: impl IntoIterator<Item = &'a str>,
+    prefix: &str,
+    enabled: &[String],
+    checked: &[String],
+) -> Vec<MenuItemState> {
+    let listed = |list: &[String], name: &str| list.iter().any(|n| n == name);
+    let mut out = Vec::new();
+    for id in items {
+        if let Some(name) = id.strip_prefix(prefix) {
+            out.push(MenuItemState::new(id).with_enabled(listed(enabled, name)));
+        }
+    }
+    for id in checks {
+        if let Some(name) = id.strip_prefix(prefix) {
+            out.push(
+                MenuItemState::new(id)
+                    .with_enabled(listed(enabled, name))
+                    .with_checked(listed(checked, name)),
+            );
+        }
+    }
+    out
+}
+
+/// Apply [`scoped_updates`] to the menu the shell built from its [`MenuSpec`]. A quiet no-op when
+/// the shell or its menu is not installed.
+pub fn set_scoped_state(
+    app: &AppHandle<Wry>,
+    prefix: &str,
+    enabled: &[String],
+    checked: &[String],
+) -> Result<(), String> {
+    let Some(state) = app.try_state::<crate::ShellState>() else {
+        return Ok(());
+    };
+    let items = state.menu_items.lock().unwrap_or_else(|e| e.into_inner());
+    let checks = state.menu_checks.lock().unwrap_or_else(|e| e.into_inner());
+    let updates = scoped_updates(
+        items.keys().map(String::as_str),
+        checks.keys().map(String::as_str),
+        prefix,
+        enabled,
+        checked,
+    );
+    apply_state(&items, &checks, &updates)
+}
+
+/// Routes clicks on app menu items into the main webview, so the page's own handlers (and their
+/// focus guards) run. Call [`MenuBridge::handle`] from [`crate::ShellBuilder::on_menu`].
+///
+/// With id prefix `p` and event namespace `n`:
+/// * `p-cmd:<name>` dispatches `n:menu-command` with `<name>` as the event detail;
+/// * `p-event:<name>` dispatches the window event `n:<name>`;
+/// * `p-key:<mods>+<key>` replays that keystroke on the focused element (`mods` are `meta`, `ctrl`,
+///   `shift`, `alt`; `key` is one ASCII letter, digit or backslash).
+///
+/// Names are ASCII letters, digits and `-`. Any other id builds no script.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MenuBridge {
+    prefix: String,
+    namespace: String,
+    undo: Option<String>,
+    redo: Option<String>,
+    close: Option<String>,
+}
+
+fn safe_name(s: &str) -> bool {
+    !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+}
+
+impl MenuBridge {
+    pub fn new(id_prefix: &str, event_namespace: &str) -> Self {
+        Self {
+            prefix: id_prefix.into(),
+            namespace: event_namespace.into(),
+            undo: None,
+            redo: None,
+            close: None,
+        }
+    }
+
+    /// Ids of the app-routed Undo and Redo items. A click reaches a CodeMirror or ProseMirror
+    /// editor as a replayed Meta+Z, a plain text field through `execCommand`, and otherwise the
+    /// window event `n:undo` / `n:redo`.
+    pub fn undo_redo(mut self, undo_id: &str, redo_id: &str) -> Self {
+        self.undo = Some(undo_id.into());
+        self.redo = Some(redo_id.into());
+        self
+    }
+
+    /// Id of an item that closes the main window through its normal close request, so the page's
+    /// unsaved-changes gate runs.
+    pub fn close_window(mut self, id: &str) -> Self {
+        self.close = Some(id.into());
+        self
+    }
+
+    /// The script for a click on `id`, or `None` when the bridge does not route it.
+    pub fn script(&self, id: &str) -> Option<String> {
+        let namespace = self.namespace.as_str();
+        if !safe_name(namespace) {
+            return None;
+        }
+        if self.undo.as_deref() == Some(id) {
+            return Some(history_script(namespace, "undo"));
+        }
+        if self.redo.as_deref() == Some(id) {
+            return Some(history_script(namespace, "redo"));
+        }
+        let rest = id.strip_prefix(self.prefix.as_str())?.strip_prefix('-')?;
+        if let Some(name) = rest.strip_prefix("cmd:") {
+            return safe_name(name).then(|| {
+                format!("window.dispatchEvent(new CustomEvent('{namespace}:menu-command', {{ detail: '{name}' }}))")
+            });
+        }
+        if let Some(name) = rest.strip_prefix("event:") {
+            return safe_name(name).then(|| {
+                format!(
+                    "window.dispatchEvent(new Event('{namespace}:{name}', {{ cancelable: true }}))"
+                )
+            });
+        }
+        key_script(rest.strip_prefix("key:")?)
+    }
+
+    /// Run the click on `id` in the main window. Ids the bridge does not route, and a missing main
+    /// window, do nothing.
+    pub fn handle(&self, app: &AppHandle<Wry>, id: &str) -> Result<(), String> {
+        let label = app
+            .try_state::<crate::ShellState>()
+            .map_or_else(|| "main".to_owned(), |state| state.main_label.clone());
+        let Some(window) = app.get_webview_window(&label) else {
+            return Ok(());
+        };
+        if self.close.as_deref() == Some(id) {
+            return window.close().map_err(s);
+        }
+        match self.script(id) {
+            Some(script) => window.eval(&script).map_err(s),
+            None => Ok(()),
+        }
+    }
+}
+
+fn key_script(spec: &str) -> Option<String> {
+    let mut parts: Vec<&str> = spec.split('+').collect();
+    let key = parts.pop()?;
+    if key.len() != 1 || !key.chars().all(|c| c.is_ascii_alphanumeric() || c == '\\') {
+        return None;
+    }
+    let mut flags = String::new();
+    let mut shift = false;
+    for modifier in parts {
+        match modifier {
+            "meta" => flags.push_str("metaKey: true, "),
+            "ctrl" => flags.push_str("ctrlKey: true, "),
+            "shift" => {
+                shift = true;
+                flags.push_str("shiftKey: true, ");
+            }
+            "alt" => flags.push_str("altKey: true, "),
+            _ => return None,
+        }
+    }
+    let key = if shift {
+        key.to_ascii_uppercase()
+    } else {
+        key.to_owned()
+    };
+    // The one key that needs escaping inside the script's string.
+    let key = key.replace('\\', "\\\\");
+    Some(format!(
+        "(document.activeElement ?? document.body).dispatchEvent(new KeyboardEvent('keydown', {{ key: '{key}', {flags}bubbles: true, cancelable: true }}))"
+    ))
+}
+
+/// `command` is `undo` or `redo`; `namespace` passed [`safe_name`].
+fn history_script(namespace: &str, command: &str) -> String {
+    format!(
+        "(() => {{ let el = document.activeElement; try {{ while (el?.tagName === 'IFRAME' && el.contentDocument?.activeElement) el = el.contentDocument.activeElement; }} catch {{}} const modelEditor = el?.closest('.cm-editor, .ProseMirror'); if (modelEditor) el.dispatchEvent(new KeyboardEvent('keydown', {{ key: 'z', metaKey: true, shiftKey: '{command}' === 'redo', bubbles: true, cancelable: true }})); else if (el?.closest('input, textarea, [contenteditable=\"true\"]')) el.ownerDocument.execCommand('{command}'); else window.dispatchEvent(new Event('{namespace}:{command}', {{ cancelable: true }})); }})()"
+    )
+}
+
+#[cfg(test)]
+mod bridge_tests {
+    use super::*;
+
+    fn bridge() -> MenuBridge {
+        MenuBridge::new("app", "host")
+            .undo_redo("edit-undo", "edit-redo")
+            .close_window("quit")
+    }
+
+    #[test]
+    fn commands_events_and_keys_build_their_scripts() {
+        let b = bridge();
+        assert_eq!(
+            b.script("app-cmd:insert-table").as_deref(),
+            Some("window.dispatchEvent(new CustomEvent('host:menu-command', { detail: 'insert-table' }))")
+        );
+        assert_eq!(
+            b.script("app-event:next-tab").as_deref(),
+            Some("window.dispatchEvent(new Event('host:next-tab', { cancelable: true }))")
+        );
+        let key = b.script("app-key:meta+shift+t").expect("key");
+        assert!(key.contains("key: 'T', metaKey: true, shiftKey: true, bubbles: true"));
+        let backslash = b.script("app-key:meta+\\").expect("backslash");
+        assert!(backslash.contains(r"key: '\\', metaKey: true"));
+        let shifted = b.script("app-key:shift+\\").expect("shifted backslash");
+        assert!(shifted.contains(r"key: '\\', shiftKey: true"));
+    }
+
+    #[test]
+    fn undo_and_redo_reach_editors_fields_and_the_app_event() {
+        let b = bridge();
+        let undo = b.script("edit-undo").expect("undo");
+        assert!(undo.contains("execCommand('undo')"));
+        assert!(undo.contains("new Event('host:undo'"));
+        assert!(b
+            .script("edit-redo")
+            .expect("redo")
+            .contains("new Event('host:redo'"));
+    }
+
+    #[test]
+    fn anything_else_builds_no_script() {
+        let b = bridge();
+        for id in [
+            "quit",
+            "other-cmd:bold",
+            "appcmd:bold",
+            "app-cmd:",
+            "app-cmd:a'); alert(1); ('",
+            "app-event:a b",
+            "app-key:meta+",
+            "app-key:meta+ab",
+            "app-key:meta+'",
+            "app-key:hyper+n",
+        ] {
+            assert_eq!(b.script(id), None, "{id}");
+        }
+        assert_eq!(MenuBridge::new("app", "x'y").script("app-cmd:bold"), None);
+    }
+
+    #[test]
+    fn scoped_state_covers_every_item_under_the_prefix_only() {
+        let updates = scoped_updates(
+            ["app-cmd:bold", "app-cmd:italic", "app-key:meta+n"],
+            ["app-cmd:wrap", "app-cmd:spell", "other"],
+            "app-cmd:",
+            &["bold".into(), "wrap".into(), "unknown".into()],
+            &["wrap".into()],
+        );
+        assert_eq!(
+            updates,
+            vec![
+                MenuItemState::new("app-cmd:bold").with_enabled(true),
+                MenuItemState::new("app-cmd:italic").with_enabled(false),
+                MenuItemState::new("app-cmd:wrap")
+                    .with_enabled(true)
+                    .with_checked(true),
+                MenuItemState::new("app-cmd:spell")
+                    .with_enabled(false)
+                    .with_checked(false),
+            ]
+        );
+    }
 }

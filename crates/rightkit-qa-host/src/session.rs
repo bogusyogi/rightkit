@@ -60,6 +60,7 @@ pub fn begin<A: QaApp>() -> Result<rightkit_control::OwnerSession, String> {
     if pending::<A>() {
         return Err("an earlier session is not restored yet".to_string());
     }
+    A::ready()?;
     let instance = A::hold_single_instance()?;
     let session = rightkit_control::admit_dev_entry()?;
     start_guard()?;
@@ -214,4 +215,71 @@ pub fn settle<A: QaApp>(how: Settle) -> i32 {
     };
     println!("{report}");
     code
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{begin, restore_now};
+    use crate::QaApp;
+    use std::path::{Path, PathBuf};
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+    static READY_CALLS: AtomicUsize = AtomicUsize::new(0);
+    static HOLDS: AtomicUsize = AtomicUsize::new(0);
+    static READY_REFUSES: AtomicBool = AtomicBool::new(false);
+
+    struct Probe;
+
+    impl QaApp for Probe {
+        const NAME: &'static str = "Probe";
+        const LIVE_PROGRAM: &'static str = "rightkit-qa-host-probe-live";
+        const DEV_PROGRAM: &'static str = "rightkit-qa-host-probe-dev";
+        type Instance = ();
+
+        fn use_production_data() {}
+
+        fn data_roots() -> Vec<PathBuf> {
+            Vec::new()
+        }
+
+        fn recovery_folder() -> PathBuf {
+            std::env::temp_dir().join(format!("rightkit-qa-host-ready-{}", std::process::id()))
+        }
+
+        fn data_key() -> Result<String, String> {
+            Ok("probe".to_string())
+        }
+
+        fn newest_work(_root: &Path) -> Option<i64> {
+            None
+        }
+
+        fn ready() -> Result<(), String> {
+            READY_CALLS.fetch_add(1, Ordering::SeqCst);
+            if READY_REFUSES.load(Ordering::SeqCst) {
+                Err("not ready".to_string())
+            } else {
+                Ok(())
+            }
+        }
+
+        fn hold_single_instance() -> Result<(), String> {
+            HOLDS.fetch_add(1, Ordering::SeqCst);
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn only_a_new_session_asks_ready() {
+        READY_REFUSES.store(true, Ordering::SeqCst);
+        // A refused new session stops before the instance is held.
+        assert_eq!(begin::<Probe>().err().as_deref(), Some("not ready"));
+        assert_eq!(READY_CALLS.load(Ordering::SeqCst), 1);
+        assert_eq!(HOLDS.load(Ordering::SeqCst), 0);
+        // The restore holds the instance but does not ask ready, even when ready would refuse.
+        let _ = restore_now::<Probe>();
+        assert_eq!(READY_CALLS.load(Ordering::SeqCst), 1);
+        assert_eq!(HOLDS.load(Ordering::SeqCst), 1);
+        let _ = std::fs::remove_dir_all(Probe::recovery_folder());
+    }
 }

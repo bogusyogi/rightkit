@@ -101,8 +101,8 @@ pub use app_update::{AppUpdateHostService, BootStatus};
 #[cfg(all(feature = "host-services", feature = "crash"))]
 pub use crash::CrashHostService;
 pub use legal::{
-    CreateRequest as LegalCreateRequest, DeclaredDocument, DocumentReceiptStore, LegalClock,
-    LegalManifest, LegalRead, LegalReceiptService, LegalReceiptStore, LegalRecord,
+    CreateRequest as LegalCreateRequest, DeclaredDocument, DocumentReceiptStore, LegacyReceiptKeys,
+    LegalClock, LegalManifest, LegalRead, LegalReceiptService, LegalReceiptStore, LegalRecord,
     SystemLegalClock,
 };
 #[cfg(feature = "license")]
@@ -121,8 +121,9 @@ pub use secrets::{
     SecretsError, SecretsService, WriteIntent,
 };
 pub use settings::{
-    SettingsBridge, SettingsChange, SettingsDescription, SettingsError, SettingsHostService,
-    SettingsSchema, SettingsSnapshot, SettingsSubscription, StaticSchema,
+    import_legacy_settings, DefaultOnSetting, SettingsBridge, SettingsChange, SettingsDescription,
+    SettingsError, SettingsHostService, SettingsSchema, SettingsSnapshot, SettingsSubscription,
+    StaticSchema,
 };
 
 /// The error every host command rejects with: `{ "code", "message", "details"? }`. The first two

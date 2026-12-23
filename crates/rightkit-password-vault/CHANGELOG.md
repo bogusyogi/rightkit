@@ -2,6 +2,8 @@
 
 ## 0.3.4
 
+- Additive. `client::VaultClient::list_query` lists and searches in one call.
+- Tests: a save through the command set that fails with `vault_io` leaves the file and the open vault readable.
 - Additive. `client::Outcome` writes its own fallback line and request id for a failure that never reached the engine, and a failed write of the answer is `transport_failure`.
 
 ## 0.3.3

@@ -1,0 +1,15 @@
+{
+  "package": "rightkit-vault-provider-ffi",
+  "capabilities": [
+    {
+      "capability": "vault-provider-ffi",
+      "summary": "C ABI over rightkit-vault-provider for a native host's static library: open with a root key, list identities, fill, save, create and sign passkeys, enrol and generate, with zeroing buffers; declaration-only detection (no precise implementation fingerprint)",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Package contract retained; dependency declarations do not verify integration.",
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
+      ]
+    }
+  ]
+}

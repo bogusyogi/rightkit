@@ -25,8 +25,9 @@
 //! wired); without it every function here is a quiet no-op and the command answers `unsupported`.
 
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
+use serde::Serialize;
 use serde_json::json;
 use tauri::{AppHandle, Emitter, Manager, Webview, Wry};
 
@@ -296,4 +297,154 @@ pub async fn rk_shell_open_paths_ready(
     })
     .await
     .map_err(|e| ShellError::Other(e.to_string()))
+}
+
+type DropFilter = Arc<dyn Fn(&Path) -> bool + Send + Sync>;
+type DropErrorSink = Arc<dyn Fn(&str) + Send + Sync>;
+
+/// How the host takes files dropped on its window ([`crate::ShellBuilder::file_drop`]). With a
+/// policy, only the main window accepts drops, only paths the filter accepts that are existing
+/// regular files are granted, and the main webview receives `event` with a [`DropPayload`].
+/// It replaces the shell's default handling ([`crate::EVENT_DROP`]).
+#[derive(Clone)]
+pub struct DropPolicy {
+    event: String,
+    accept: DropFilter,
+    on_error: Option<DropErrorSink>,
+}
+
+impl DropPolicy {
+    /// Deliver drops as `event`, accepting every file.
+    pub fn new(event: &str) -> Self {
+        Self {
+            event: event.into(),
+            accept: Arc::new(|_| true),
+            on_error: None,
+        }
+    }
+
+    /// Grant only the dropped paths `accept` answers `true` for. It sees the path as dropped.
+    pub fn accepting(mut self, accept: impl Fn(&Path) -> bool + Send + Sync + 'static) -> Self {
+        self.accept = Arc::new(accept);
+        self
+    }
+
+    /// Called when the event cannot be sent to the webview.
+    pub fn on_error(mut self, sink: impl Fn(&str) + Send + Sync + 'static) -> Self {
+        self.on_error = Some(Arc::new(sink));
+        self
+    }
+}
+
+/// Where a drop landed, in logical pixels.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+pub struct DropPosition {
+    pub x: f64,
+    pub y: f64,
+}
+
+/// What the webview receives: granted display paths, in drop order and without repeats.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct DropPayload {
+    pub paths: Vec<String>,
+    pub position: DropPosition,
+}
+
+/// Filter and grant `paths`, and turn the physical position into a logical one. A scale factor that
+/// is not a positive finite number counts as 1.
+pub fn drop_payload(
+    broker: &PathBroker,
+    policy: &DropPolicy,
+    paths: &[PathBuf],
+    (x, y): (f64, f64),
+    scale_factor: f64,
+) -> DropPayload {
+    let scale = if scale_factor.is_finite() && scale_factor > 0.0 {
+        scale_factor
+    } else {
+        1.0
+    };
+    DropPayload {
+        paths: grant_paths(
+            broker,
+            paths
+                .iter()
+                .filter(|path| (policy.accept)(path))
+                .cloned()
+                .collect(),
+        ),
+        position: DropPosition {
+            x: x / scale,
+            y: y / scale,
+        },
+    }
+}
+
+/// One drop under a [`DropPolicy`]. Nothing is granted for a window other than the main one, or when
+/// the app opted out of the broker.
+pub(crate) fn deliver_drop(
+    app: &AppHandle<Wry>,
+    state: &ShellState,
+    policy: &DropPolicy,
+    label: &str,
+    paths: &[PathBuf],
+    position: (f64, f64),
+) {
+    if label != state.main_label || !state.modules.contains(Module::Broker) {
+        return;
+    }
+    let scale = app
+        .get_webview_window(label)
+        .and_then(|w| w.scale_factor().ok())
+        .unwrap_or(1.0);
+    let payload = drop_payload(&state.broker, policy, paths, position, scale);
+    let target = tauri::EventTarget::webview_window(label);
+    if let Err(error) = app.emit_to(target, &policy.event, payload) {
+        if let Some(sink) = &policy.on_error {
+            sink(&error.to_string());
+        }
+    }
+}
+
+#[cfg(test)]
+mod drop_tests {
+    use super::*;
+
+    #[test]
+    fn a_drop_grants_only_accepted_existing_files() {
+        let dir = tempfile::tempdir().expect("folder");
+        let good = dir.path().join("a.md");
+        let refused = dir.path().join("b.key");
+        let missing = dir.path().join("gone.md");
+        let folder = dir.path().join("sub.md");
+        std::fs::write(&good, "a").expect("write");
+        std::fs::write(&refused, "b").expect("write");
+        std::fs::create_dir(&folder).expect("folder");
+
+        let broker = PathBroker::with_app_name("Example");
+        let policy =
+            DropPolicy::new("drop").accepting(|p| p.extension().is_some_and(|e| e == "md"));
+        let payload = drop_payload(
+            &broker,
+            &policy,
+            &[refused.clone(), good.clone(), good.clone(), missing, folder],
+            (100.0, 50.0),
+            2.0,
+        );
+
+        assert_eq!(payload.paths.len(), 1);
+        assert!(broker.require_file(&payload.paths[0]).is_ok());
+        assert!(broker.require_file(&refused.to_string_lossy()).is_err());
+        assert_eq!(payload.position, DropPosition { x: 50.0, y: 25.0 });
+    }
+
+    #[test]
+    fn a_bad_scale_factor_counts_as_one() {
+        let broker = PathBroker::with_app_name("Example");
+        let policy = DropPolicy::new("drop");
+        for scale in [0.0, -2.0, f64::NAN, f64::INFINITY] {
+            let payload = drop_payload(&broker, &policy, &[], (3.0, 4.0), scale);
+            assert_eq!(payload.position, DropPosition { x: 3.0, y: 4.0 });
+        }
+    }
 }

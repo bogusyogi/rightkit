@@ -1,0 +1,15 @@
+{
+  "package": "rightkit-ingest-engine",
+  "capabilities": [
+    {
+      "capability": "ingest-engine",
+      "summary": "Engine process of a desktop ingestion app: job queue, article, post, carousel, media and document extraction, transcription, history, transcripts, model store, licence checks and device sync over a host-supplied identity.",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Package contract retained; dependency declarations do not verify integration.",
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
+      ]
+    }
+  ]
+}
