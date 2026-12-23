@@ -207,3 +207,59 @@ pub fn evaluate(
         recommended_profile,
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const THRESHOLDS: Thresholds = Thresholds {
+        min_sample_secs: 15.0,
+        degraded_words_per_second: 0.65,
+        degraded_gap_secs: 8.0,
+        early_stop_percent: 65,
+        compatible_words_per_second: 1.2,
+        compatible_gap_secs: 5.0,
+    };
+
+    /// `words` evenly spaced word times ending at `last_end_ms`.
+    fn timed(words: u64, last_end_ms: u64) -> Vec<(u64, u64)> {
+        (0..words)
+            .map(|index| {
+                (
+                    index * last_end_ms / words,
+                    (index + 1) * last_end_ms / words,
+                )
+            })
+            .collect()
+    }
+
+    #[test]
+    fn compatibility_flags_long_decode_collapse() {
+        let result = evaluate(
+            30.0,
+            10,
+            timed(10, 6_000),
+            "automatic",
+            "cpu_gpu",
+            &THRESHOLDS,
+        );
+        assert_eq!(result.verdict, Verdict::Degraded);
+        assert_eq!(result.recommended_profile, Some("cpu_gpu"));
+        assert!(result.max_gap_secs.is_some_and(|gap| gap >= 24.0));
+    }
+
+    #[test]
+    fn compatibility_accepts_complete_continuous_decode() {
+        let result = evaluate(
+            30.0,
+            60,
+            timed(60, 29_000),
+            "automatic",
+            "cpu_gpu",
+            &THRESHOLDS,
+        );
+        assert_eq!(result.verdict, Verdict::Compatible);
+        assert_eq!(result.word_count, 60);
+        assert_eq!(result.recommended_profile, None);
+    }
+}
