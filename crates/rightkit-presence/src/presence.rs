@@ -339,7 +339,7 @@ mod platform {
     }
 
     pub fn observe() -> Result<(Rect, Vec<WindowObservation>), String> {
-        // The polling thread never ends, so nothing else would release what AppKit autoreleases.
+        // The polling thread never ends, so nothing else would release what the system frameworks autorelease.
         autoreleasepool(|_| read_windows())
     }
 
