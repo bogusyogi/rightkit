@@ -7,7 +7,8 @@
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
   "exports": { ".": { "types": "./dist/index.d.ts", "import": "./dist/index.js" } },
-  "files": ["dist", "README.md", "LICENSE-MIT", "LICENSE-APACHE"],
+  "bin": { "rightkit-vault-wasm-build": "bin/build-wasm.mjs" },
+  "files": ["dist", "bin/build-wasm.mjs", "README.md", "LICENSE-MIT", "LICENSE-APACHE"],
   "sideEffects": false,
   "devDependencies": {
     "@types/node": "^22.0.0",
@@ -17,7 +18,7 @@
     "build": "tsc -p tsconfig.json",
     "prepack": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\" && pnpm run build",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test": "tsc -p tsconfig.test.json && node --test dist-test/*.test.js"
+    "test": "tsc -p tsconfig.test.json && node --test dist-test/*.test.js bin/*.test.mjs"
   },
   "publishConfig": { "registry": "https://registry.npmjs.org", "access": "public" },
   "repository": { "type": "git", "url": "git+https://github.com/bogusyogi/rightkit.git", "directory": "packages/vault-web" },

@@ -67,7 +67,7 @@ Resolve workspace paths from `/Volumes/D/claude` or `D:\claude`. Read matching r
 ## Evidence and reporting
 - Claim only what output from the real target shows this turn or, for builds & tests, on this same commit; report every check as pass, fail, blocked, or not run; run UI QA headless under the QA rules.
 - Finish & verify requested work before reporting; resolve blockers within scope, complete everything unblocked & state exactly what still needs Adrian's input & why.
-- Lead with the answer briefly, include exact evidence, and end with the next step; show times as `HH:MM IST` and deliver reports as Markdown.
+- Keep chat output to one or two short lines; details go to the watchdog by Pulse & to status files. When Adrian writes in that chat, answer Adrian there: answer first, brief, include exact evidence & the next step, times as `HH:MM IST`; deliver reports as Markdown.
 
 ## Machines and access
 - Develop under `/Volumes/D/claude` or `D:\claude` with no symlinks, write scratch output under `/Volumes/D/scratch` or `D:\scratch`, and keep `/Volumes/E` off limits.
@@ -84,6 +84,7 @@ RightKit holds the shared packages, crates, QA, licensing, logging, & release to
 
 ## Ownership
 - Each app repository's chat owns the RightKit packages that app uses and writes, versions, qualifies and publishes them here itself. Never send an app's RightKit work to the RightKit chat.
+- Before changing or publishing a package or crate, read its open issues and close each by folding it in or refuting it (OD-25).
 - RustRight owns the single Go `gate` and broker; RightKit owns shared packages, crates, QA, and `right-release` signing, packaging, installed QA, and upload.
 
 ## Canonical sources

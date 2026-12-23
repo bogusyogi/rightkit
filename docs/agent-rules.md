@@ -5,6 +5,7 @@ RightKit holds the shared packages, crates, QA, licensing, logging, & release to
 
 ## Ownership
 - Each app repository's chat owns the RightKit packages that app uses and writes, versions, qualifies and publishes them here itself. Never send an app's RightKit work to the RightKit chat.
+- Before changing or publishing a package or crate, read its open issues and close each by folding it in or refuting it (OD-25).
 - RustRight owns the single Go `gate` and broker; RightKit owns shared packages, crates, QA, and `right-release` signing, packaging, installed QA, and upload.
 
 ## Canonical sources
