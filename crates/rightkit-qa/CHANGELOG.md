@@ -8,6 +8,7 @@
   - `clipboard`: pasteboard probe and restore (`BLOCKED` off macOS).
   - `disposable`: a freshly created data folder, trusted only after the engine reports the tester identity inside it.
   - `fixtures`: synthetic logins and their Chrome export CSV.
+  - `a11y::unnamed_controls` and `AppDriver::assert_controls_named`: every control on screen has an accessible name; a truncated tree fails.
   - `owner_launch::tester_binary` and `refuse_installed`; `OwnerApp::is_focused` and `tab_to`; `Harness::for_real_data`; `QaConfig::real_data_subdir` and `read_real_data_file`.
 - `journey`: helpers for desktop journeys (failure with evidence, point clicks, frame scripts, file polls, clipboard, ZIP fixture), and `media::encode_png_rgb`.
 - New `soak` module: `soak::run` samples the running processes the caller names through an idle and an active phase (at least 5 minutes each), fails on a footprint budget or steady growth, lists allocations with `heap -s` and `malloc_history` on macOS, and writes `memory-soak.json` for the evidence bundle (bogusyogi/rightkit#894).

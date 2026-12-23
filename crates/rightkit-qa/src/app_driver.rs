@@ -8,6 +8,9 @@
 use std::ops::{Deref, DerefMut};
 use std::time::{Duration, Instant};
 
+use serde_json::Value;
+
+use crate::a11y::unnamed_controls;
 use crate::owner::{ClickOpts, Locator, WaitSpec, WaitState, WaitTarget};
 use crate::owner_launch::{OwnerLaunch, QuitReport, RunningApp};
 use crate::process::Tracker;
@@ -264,6 +267,13 @@ impl AppDriver {
         Ok(())
     }
 
+    /// Every control on screen has an accessible name. A truncated tree fails: its names were not all read. `place` names
+    /// the screen in the error.
+    pub fn assert_controls_named(&self, place: &str) -> Step<()> {
+        let tree = must("read the accessibility tree", self.owner().ax(None, None))?;
+        controls_named(place, &tree.nodes, tree.truncated)
+    }
+
     pub fn stop_checked(&mut self) -> Step<QuitReport> {
         let report = self
             .running
@@ -279,6 +289,23 @@ impl AppDriver {
     }
 }
 
+fn controls_named(place: &str, nodes: &[Value], truncated: bool) -> Step<()> {
+    if truncated {
+        return Err(
+            "the accessibility tree was truncated, so the names were not fully read".to_owned(),
+        );
+    }
+    let unnamed = unnamed_controls(nodes);
+    if unnamed.is_empty() {
+        return Ok(());
+    }
+    Err(format!(
+        "{} control(s) in {place} have no accessible name; roles: {}",
+        unnamed.len(),
+        unnamed.join(", ")
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -291,13 +318,33 @@ mod tests {
             Ok((calls == 2).then_some(calls))
         });
         assert_eq!(value, Ok(2));
-        let error = wait_until::<()>("thing", Duration::ZERO, || Err("not yet".to_owned()))
-            .unwrap_err();
-        assert!(error.starts_with("thing: timed out") && error.ends_with("last: not yet"), "{error}");
+        let error =
+            wait_until::<()>("thing", Duration::ZERO, || Err("not yet".to_owned())).unwrap_err();
+        assert!(
+            error.starts_with("thing: timed out") && error.ends_with("last: not yet"),
+            "{error}"
+        );
     }
 
     #[test]
     fn must_names_the_step() {
         assert_eq!(must::<(), _>("open", Err("no")), Err("open: no".to_owned()));
+    }
+
+    #[test]
+    fn a_control_without_a_name_is_reported_by_role_and_a_truncated_tree_is_refused() {
+        let named = serde_json::json!({"role": "button", "name": "Save"});
+        let bare = serde_json::json!({"role": "textbox", "name": " "});
+        let text = serde_json::json!({"role": "paragraph", "name": ""});
+        assert_eq!(
+            controls_named("the form", &[named.clone(), text.clone()], false),
+            Ok(())
+        );
+        let failed = controls_named("the form", &[named.clone(), bare, text], false);
+        assert_eq!(
+            failed,
+            Err("1 control(s) in the form have no accessible name; roles: textbox".to_owned())
+        );
+        assert!(controls_named("the form", &[named], true).is_err());
     }
 }

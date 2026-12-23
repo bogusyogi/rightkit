@@ -526,6 +526,28 @@ pub fn ax_find<'a>(nodes: &'a [Value], q: &AxQuery) -> Vec<&'a Value> {
     nodes.iter().filter(|n| q.matches(n)).collect()
 }
 
+/// ARIA roles that a person must be able to name when a screen reader reaches them.
+pub const NAMED_ROLES: [&str; 6] = [
+    "button", "textbox", "checkbox", "combobox", "link", "switch",
+];
+
+/// The role of every control in `nodes` that has no accessible name, once per control. Only [`NAMED_ROLES`] count.
+pub fn unnamed_controls(nodes: &[Value]) -> Vec<String> {
+    NAMED_ROLES
+        .iter()
+        .flat_map(|role| {
+            let mut query = AxQuery {
+                role: Some((*role).to_owned()),
+                ..AxQuery::default()
+            };
+            let all = ax_find(nodes, &query).len();
+            query.named = true;
+            let unnamed = all.saturating_sub(ax_find(nodes, &query).len());
+            std::iter::repeat_n((*role).to_owned(), unnamed)
+        })
+        .collect()
+}
+
 /// Assert `q` over `nodes`. Returns `{count, matches}`; the error lists the roles and names that
 /// exist so a mismatch can be read without a second run.
 pub fn ax_assert(nodes: &[Value], q: &AxQuery) -> Result<Value> {
