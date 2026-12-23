@@ -1376,7 +1376,7 @@ private func makeScrapeRightController(
     var failures = 0
     for iteration in 0..<raceIterations {
         server.reset()
-        let suite = "LicenseRemovalJourneyTests-\(UUID().uuidString)"
+        let suite = NSTemporaryDirectory() + "LicenseRemovalJourneyTests-\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let state = UserDefaultsLicenseDeviceState(defaults: defaults)
@@ -1645,8 +1645,7 @@ private func raceThreads(_ count: Int, _ body: @escaping @Sendable (Int) -> Void
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent("rk-lic-lock-\(UUID().uuidString)")
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     let lockFile = directory.appendingPathComponent("removals.lock")
-    let suite = "rk-lic-\(UUID().uuidString)"
-    defer { UserDefaults.standard.removePersistentDomain(forName: suite) }
+    let suite = NSTemporaryDirectory() + "rk-lic-\(UUID().uuidString)"
     // Separate handles stand in for separate processes: flock contends across open file descriptions.
     raceThreads(8) { _ in
         let state = UserDefaultsLicenseDeviceState(defaults: UserDefaults(suiteName: suite)!, lockFileURL: lockFile)

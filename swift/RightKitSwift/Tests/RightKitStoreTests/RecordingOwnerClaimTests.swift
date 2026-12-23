@@ -4,7 +4,7 @@ import XCTest
 
 final class RecordingOwnerClaimTests: XCTestCase {
     func testAnotherOwnerIsRefusedUntilRelease() throws {
-        let suite = "owner-claim-\(UUID().uuidString)"
+        let suite = NSTemporaryDirectory() + "owner-claim-\(UUID().uuidString)"
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(suite, isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))

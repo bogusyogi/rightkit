@@ -26,7 +26,7 @@ final class SharedDictationStateTests: XCTestCase {
     }
 
     func testInstallationIdentifierIsStable() {
-        let defaults = ScratchDefaults.make("rk-dictation")
+        let defaults = UserDefaults(suiteName: NSTemporaryDirectory() + "rk-dictation-\(UUID().uuidString)")!
         let first = InstallationIdentifier.value(in: defaults, key: "id")
         XCTAssertEqual(InstallationIdentifier.value(in: defaults, key: "id"), first)
     }

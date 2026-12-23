@@ -5,7 +5,7 @@ import XCTest
 final class SyncedEnvelopeStoreTests: XCTestCase {
     private let subject = SyncedEnvelopeStore.Subject(account: "api.anthropic.v1", provider: "anthropic")
 
-    private func defaultsSuite() -> UserDefaults { ScratchDefaults.make("rk.env") }
+    private func defaultsSuite() -> UserDefaults { UserDefaults(suiteName: NSTemporaryDirectory() + "rk.env-\(UUID().uuidString)")! }
 
     /// A device over `store`, with its own defaults (applied revisions are device-local).
     private func device(_ store: AppleCredentialStore, enabled: Bool = true) -> SyncedEnvelopeStore {

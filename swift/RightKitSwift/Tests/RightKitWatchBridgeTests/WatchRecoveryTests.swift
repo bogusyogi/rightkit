@@ -4,7 +4,7 @@ import Testing
 @testable import RightKitWatchBridge
 
 private struct RecoveryFixture {
-    let suite = "rk-watch-recovery-\(UUID().uuidString)"
+    let suite = NSTemporaryDirectory() + "rk-watch-recovery-\(UUID().uuidString)"
     let defaults: UserDefaults
     let root: URL
     let source: URL
