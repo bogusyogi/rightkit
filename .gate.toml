@@ -14,11 +14,13 @@ exclude = [
   "spikes",
 ]
 env = [
+  "ANDROID_HOME",
   "BLA_VENDOR",
   "CMAKE",
   "CMAKE_GENERATOR",
   "GGML_BLAS_VENDOR",
   "GGML_SRC",
+  "GRADLE_USER_HOME",
   "LIBCLANG_PATH",
   "RIGHTAPP_UPDATE_CHANNEL",
   "RIGHTKIT_BUILD_PROFILE",
@@ -170,6 +172,33 @@ features = "driver_host,session"
 
 [workspace.rightkit-android]
 features = "models,vault-jni"
+
+# Kotlin of the Android module's default part (models and credentials off), run on the Windows Dell:
+#   gate build --workspace rightkit-android-kotlin
+# It proves that both Gradle projects assemble and that their JVM unit tests pass. It proves nothing about the native
+# libraries: the steps pass -Prightkit.skipNativeCheck=true, build no jniLibs and no uniffi bindings, so the AAR they
+# assemble has no .so in it. The Dell's installed NDK is 27.0.12077973, named by -Prightkit.ndkVersion; the module's
+# default stays 27.2.12479018 everywhere else. setup resolves the Gradle plugins and libraries from the repositories
+# settings.gradle.kts names (a first run downloads them). Models and credentials with the Rust-generated bindings are a
+# separate step (b), not written here.
+[workspace.rightkit-android-kotlin]
+dir = "."
+kind = "node"
+systems = ["windows"]
+extra_reads = ["crates/rightkit-android/android", "crates/rightkit-android/android-agent-client", "crates/rightkit-android/gradle", "crates/rightkit-android/gradlew", "crates/rightkit-android/gradlew.bat"]
+timeout_s = 3600
+setup = [
+  { systems = ["windows"], cmd = "crates\\rightkit-android\\gradlew.bat --no-daemon -p crates\\rightkit-android\\android -Prightkit.skipNativeCheck=true -Prightkit.ndkVersion=27.0.12077973 dependencies" },
+  { systems = ["windows"], cmd = "crates\\rightkit-android\\gradlew.bat --no-daemon -p crates\\rightkit-android\\android-agent-client dependencies" },
+]
+build = [
+  { systems = ["windows"], cmd = "crates\\rightkit-android\\gradlew.bat --no-daemon -p crates\\rightkit-android\\android -Prightkit.skipNativeCheck=true -Prightkit.ndkVersion=27.0.12077973 assemble" },
+  { systems = ["windows"], cmd = "crates\\rightkit-android\\gradlew.bat --no-daemon -p crates\\rightkit-android\\android-agent-client assemble" },
+]
+tests = [
+  { systems = ["windows"], cmd = "crates\\rightkit-android\\gradlew.bat --no-daemon -p crates\\rightkit-android\\android -Prightkit.skipNativeCheck=true -Prightkit.ndkVersion=27.0.12077973 test" },
+  { systems = ["windows"], cmd = "crates\\rightkit-android\\gradlew.bat --no-daemon -p crates\\rightkit-android\\android-agent-client test" },
+]
 
 [workspace.rightkit-build-script]
 features = "swift,windows-resources"
