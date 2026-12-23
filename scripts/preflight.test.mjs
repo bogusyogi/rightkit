@@ -30,13 +30,12 @@ test("lockPathPackages keeps path packages and drops registry ones", () => {
   assert.deepEqual(lockPathPackages(lock), [{ name: "rightkit-a", version: "0.6.0", source: false }]);
 });
 
-test("consumer-locks refuses a consumer lock behind its path crate and ignores ungated locks", (t) => {
+test("consumer-locks refuses every tracked lock behind its path crate, spikes included", (t) => {
   const crate = '[package]\nname = "rightkit-a"\nversion = "0.6.1"\n';
   const stale = '[[package]]\nname = "rightkit-a"\nversion = "0.6.0"\n';
   const failures = run("consumer-locks", t, { "crates/rightkit-a/Cargo.toml": crate, "ci/consumers/wv2/Cargo.lock": stale, "spikes/old/Cargo.lock": stale, "desktop-app-template/Cargo.lock": stale });
-  assert.equal(failures.length, 2, "the template is gated (rightkit-gate builds it --locked); the spike is not");
-  assert.match(failures[0].problem, /^ci\/consumers\/wv2\/Cargo\.lock lists rightkit-a 0\.6\.0 but crates\/rightkit-a\/Cargo\.toml is 0\.6\.1/);
-  assert.match(failures[1].problem, /^desktop-app-template\/Cargo\.lock lists rightkit-a 0\.6\.0/);
+  assert.deepEqual(failures.map((f) => f.problem.split(" lists ")[0]).sort(), ["ci/consumers/wv2/Cargo.lock", "desktop-app-template/Cargo.lock", "spikes/old/Cargo.lock"], "every tracked lock is checked");
+  for (const f of failures) assert.match(f.problem, / lists rightkit-a 0\.6\.0 but crates\/rightkit-a\/Cargo\.toml is 0\.6\.1/);
   assert.match(failures[0].fix, /version = "0\.6\.1"/);
 });
 
@@ -60,17 +59,7 @@ test("consumer-locks: a sibling version bump that leaves a dependent crate's own
   assert.match(failures[0].fix, /crates\/rightkit-b/);
   assert.match(failures[1].problem, /rightkit-d 0\.4\.0 but crates\/rightkit-d\/Cargo\.toml is 0\.4\.1/, "a crate's own entry in its own lock is checked too");
   assert.deepEqual(run("consumer-locks", t, { ...files, "crates/rightkit-b/Cargo.lock": files["crates/rightkit-c/Cargo.lock"].replace("rightkit-c", "rightkit-b").replace("0.3.0", "0.2.0"), "crates/rightkit-d/Cargo.lock": lock(["rightkit-d", "0.4.1"], ["rightkit-a", "0.6.1"]) }), []);
-  assert.deepEqual(run("consumer-locks", t, { ...files, "Cargo.lock": lock(["rightkit-a", "0.1.0"]) }).map((f) => f.problem.split(" lists ")[0]).filter((p) => p === "Cargo.lock"), [], "a root Cargo.lock is no longer a gated build");
-});
-
-test("dispatch-pins refuses a changed helper and a pin it cannot map to a file", (t) => {
-  const helper = "export const x = 1;\n";
-  const dispatch = (pin) => `const PREFLIGHT_SHA256 = "${pin}";\nconst ADMISSION_DEPENDENCIES = {\n};\n`;
-  const changed = run("dispatch-pins", t, { "scripts/ci/rightkit-dispatch.mjs": dispatch("0".repeat(64)), "scripts/ci/rk-preflight.mjs": helper });
-  assert.equal(changed.length, 1);
-  assert.match(changed[0].problem, /^scripts\/ci\/rk-preflight\.mjs changed/);
-  const unknown = run("dispatch-pins", t, { "scripts/ci/rightkit-dispatch.mjs": `const NEW_HELPER_SHA256 = "${"0".repeat(64)}";\n` });
-  assert.match(unknown[0].problem, /NEW_HELPER_SHA256, which preflight cannot map to a file/);
+  assert.deepEqual(run("consumer-locks", t, { ...files, "Cargo.lock": lock(["rightkit-a", "0.1.0"]) }).map((f) => f.problem.split(" lists ")[0]).filter((p) => p === "Cargo.lock"), ["Cargo.lock"], "the root lock is checked too");
 });
 
 test("version-pins refuses a crate's dispatch exception left at the old version", (t) => {
@@ -90,7 +79,7 @@ test("a rule that throws is a FAIL, never a pass", (t) => {
 });
 
 test("every rule names its scan-gap family or the invariant it enforces", () => {
-  for (const rule of RULES) assert.match(rule.gap, /^(G\d{2}|P\d+|SC-R\d|C3-\d{2}|SF-\d{2}|OW-\d{2}|CA-\d{2}|LG-\d{2})$/, rule.id);
+  for (const rule of RULES) assert.match(rule.gap, /^(G\d{2}|P\d+|SC-R\d+|EC-\d{2}|EN1–EN7|GC-A\d{2}|C3-\d{2}|SF-\d{2}|OW-\d{2}|CA-\d{2}|LG-\d{2})$/, rule.id);
 });
 
 // ---- regression fixtures from tonight's refusals, built from this checkout's real recipe data -----------------------------
@@ -159,7 +148,7 @@ test("P2: --repo checks another repository's committed files, not its working tr
   fs.writeFileSync(path.join(repo, ".gitattributes"), "*.json text eol=lf\n");
   git(repo, "add", ".gitattributes");
   git(repo, "commit", "-q", "-m", "attributes after the fact");
-  const run = (...args) => spawnSync(process.execPath, [PREFLIGHT, "--repo", repo, ...args], { encoding: "utf8" });
+  const run = (...args) => spawnSync(process.execPath, [PREFLIGHT, "--repo", repo, "--only", "eol-policy", ...args], { encoding: "utf8" });
   const red = run();
   assert.equal(red.status, 1, red.stdout + red.stderr);
   assert.match(red.stdout, /FAIL eol-policy \(G04\): 1 file\(s\) committed with CRLF.*: a\.json/);
@@ -344,8 +333,11 @@ const appRepo = (t, files) => {
   git(repo, "init", "-q");
   for (const [k, v] of [["user.email", "t@example.test"], ["user.name", "t"], ["core.autocrlf", "false"]]) git(repo, "config", k, v);
   for (const [file, text] of Object.entries(files)) { fs.mkdirSync(path.dirname(path.join(repo, file)), { recursive: true }); fs.writeFileSync(path.join(repo, file), text); }
+  git(repo, "commit", "-q", "--allow-empty", "-m", "start (#1)");
+  fs.mkdirSync(path.join(repo, "docs"), { recursive: true });
+  fs.writeFileSync(path.join(repo, "docs/CONTRACT.md"), "# Contract\n\n## App\n");
   git(repo, "add", "-A");
-  git(repo, "commit", "-q", "-m", "app");
+  git(repo, "commit", "-q", "-m", "app (#1)\n\nContract: docs/CONTRACT.md#App");
   return { repo, parent };
 };
 const preflight = async (argv, io = {}) => { const lines = []; const errs = []; const code = await main(argv, { out: (l) => lines.push(l), err: (l) => errs.push(l), ...io }); return { code, lines, text: lines.join("\n"), errs }; };
@@ -353,7 +345,7 @@ const writeBaseline = (parent, known) => { const file = path.join(parent, "basel
 const KNOWN_ID = "qa-platform|tests/q.rs|platform:macos";
 
 test("ratchet: a listed finding is KNOWN and passes; an unlisted one fails; a listed identity that is gone is STALE and fails", async (t) => {
-  const { repo, parent } = appRepo(t, { "tests/q.rs": 'let r = ["platform:macos"];\n', "tests/r.rs": 'let r = ["platform:linux"];\n' });
+  const { repo, parent } = appRepo(t, { "tests/q.rs": 'let r = ["platform:macos"];\n', "tests/r.rs": 'let r = ["platform:osx"];\n' });
   const args = (known, ...more) => ["--repo", repo, "--worktree", "--only", "qa-platform", "--baseline", writeBaseline(parent, known), ...more];
   const fresh = await preflight(args({}));
   assert.equal(fresh.code, 1);
@@ -362,10 +354,10 @@ test("ratchet: a listed finding is KNOWN and passes; an unlisted one fails; a li
   assert.equal(partial.code, 1);
   assert.match(partial.text, /^KNOWN qa-platform: tests\/q\.rs:1 /m);
   assert.match(partial.text, /^FAIL qa-platform \(G13\): tests\/r\.rs:1 /m);
-  const known = await preflight(args({ apprepo: [KNOWN_ID, "qa-platform|tests/r.rs|platform:linux"] }));
+  const known = await preflight(args({ apprepo: [KNOWN_ID, "qa-platform|tests/r.rs|platform:osx"] }));
   assert.equal(known.code, 0, known.text);
   assert.match(known.text, /^preflight: \w+ passed 1 rules .*\(2 known finding\(s\) in ci\/app-check-baseline\.json/m, "the summary carries preflight's label and the central file's name");
-  const stale = await preflight(args({ apprepo: [KNOWN_ID, "qa-platform|tests/r.rs|platform:linux", "qa-platform|tests/gone.rs|platform:macos"] }));
+  const stale = await preflight(args({ apprepo: [KNOWN_ID, "qa-platform|tests/r.rs|platform:osx", "qa-platform|tests/gone.rs|platform:macos"] }));
   assert.equal(stale.code, 1);
   assert.match(stale.text, /^STALE baseline entry qa-platform\|tests\/gone\.rs\|platform:macos: .*remove it from ci\/app-check-baseline\.json known\["apprepo"\]/m);
 });
@@ -380,7 +372,8 @@ test("preflight checks an app with its own .rightkit/app-check-baseline.json the
   const result = await preflight(["--repo", repo, "--commit", "HEAD"], { now: new Date(`${addDays("2026-10-24", 7)}T12:00:00Z`) });
   assert.equal(result.code, 0, result.text);
   assert.match(result.text, /^KNOWN qa-platform: tests\/q\.rs:1 /m);
-  assert.match(result.text, /passed 58 rules .*\(1 known finding\(s\) in \.rightkit\/app-check-baseline\.json/);
+  assert.ok(Number(/passed (\d+) rules/.exec(result.text)?.[1]) > 40, `an app meets the shared rule table, not a few rules: ${result.text}`);
+  assert.match(result.text, /passed \d+ rules .*\(1 known finding\(s\) in \.rightkit\/app-check-baseline\.json/);
 });
 
 // ---- the shell contract (packages/release/shell-contract.mjs) runs here and is ratcheted like G13-G21 -----------------------
@@ -388,13 +381,14 @@ const SHELL_RULES = ["shell-window-hidden", "shell-plugin-order", "shell-handler
 const SHELL_APP = { "src-tauri/tauri.conf.json": JSON.stringify({ app: { windows: [{ label: "main", title: "App" }], security: { csp: "default-src 'self'; frame-ancestors 'none'; connect-src 'self'" } } }) };
 const SHELL_ID = "shell-window-hidden|src-tauri/tauri.conf.json|base:main";
 
-test("shell contract: --list shows the nine rules after speech-link, in order, with their SC-R gap ids", async () => {
+test("shell contract: --list shows the shell rules together, in order, with their SC-R gap ids", async () => {
   const listed = await preflight(["--list"]);
   assert.equal(listed.code, 0);
-  // The sealed source-closure rule (SF-01) and the two ownership class rules (OW-05, OW-06) follow the consumer contracts (CA-xx, then the input contracts CA-07/09/11, then the source contracts CA-04/07/08, then Legion's semantic contracts LG-02..05, then the consumer policy rules CA-13), which follow the shell contract.
-  assert.deepEqual(listed.lines.slice(-32, -23), SHELL_RULES.map((id, i) => `${id} (SC-R${i + 1}) release`), "every rule added after 0.6.6 is release tier (app-check.mjs TIERS)");
-  assert.deepEqual(RULES.slice(-32, -23).map((r) => r.id), SHELL_RULES);
-  assert.deepEqual(listed.lines.slice(-11, -7), ["legion-schema-projection (LG-02) release", "legion-legacy-tokens (LG-03) release", "legion-retirement-ledger (LG-04) release", "legion-authority-body (LG-05) release"]);
+  const all = [...SHELL_RULES, "autostart-owner", "tauri-contract"];
+  const block = (first, count) => { const at = listed.lines.findIndex((l) => l.startsWith(`${first} (`)); return listed.lines.slice(at, at + count); };
+  assert.deepEqual(block(all[0], all.length), all.map((id, i) => `${id} (SC-R${i + 1}) compile`), "a static rule is compile tier (REQUIRES_ARTIFACT is empty)");
+  assert.equal(listed.lines.filter((l) => l.includes("(SC-R")).length, all.length);
+  assert.deepEqual(block("legion-schema-projection", 4), ["legion-schema-projection (LG-02) compile", "legion-legacy-tokens (LG-03) compile", "legion-retirement-ledger (LG-04) compile", "legion-authority-body (LG-05) compile"]);
 });
 
 test("shell contract: a finding FAILs, is KNOWN when its identity is in the baseline, and is STALE once the app is fixed", async (t) => {
@@ -427,10 +421,10 @@ test("shell contract: --print-baseline prints the identities of the shell findin
 });
 
 test("preflight keeps its rule order: the app rules sit where they always did among RightKit's own", () => {
-  assert.deepEqual(RULES.map((r) => `${r.id} (${r.gap})`), [
-    "eol-policy (G04)", "eol-pinned (G25)", "consumer-recipe (G01)", "npm-recipe (G01)", "npm-surface (G02)", "version-pins (G03)", "feed-legacy (G27)", "dispatch-pins (G05)", "consumer-locks (G08)", "file-url (G12)", "generated-docs (G10)", "tmpdir-realpath (G26)", "retired-alias (P11)",
-    "qa-platform (G13)", "test-harness (G14)", "scenario-skip (G15)", "release-config (G16)", "skip-checks (G17)", "qa-dev-server (G18)", "ffmpeg-release-escape (G19)", "switches-inventory (G20)", "speech-link (G21)", "e2e-under-cargo-test (G22)", "suite-key-literal (C3-04)", "suite-updater-key (C3-14)", "engine-record-store (C3-05)",
-    "shell-window-hidden (SC-R1)", "shell-plugin-order (SC-R2)", "shell-handler (SC-R3)", "shell-csp (SC-R4)", "shell-grants (SC-R5)", "qa-window-label (SC-R6)", "devtools-declaration (SC-R7)", "shell-lifecycle-external (SC-R8)", "legal-receipt-native (SC-R9)",
+  assert.deepEqual(RULES.map((r) => `${r.id} (${r.gap})`.replace(/^(shared-behavior-presentation|gate-table-twice) \(.*$/, "$1")), [
+    "eol-policy (G04)", "eol-pinned (G25)", "consumer-recipe (G01)", "npm-recipe (G01)", "npm-surface (G02)", "npm-surface-self-check (G02)", "version-pins (G03)", "feed-legacy (G27)", "published-manifest-frozen (G29)", "published-contents-frozen (G34)", "consumer-locks (G08)", "file-url (G12)", "generated-docs (G10)", "shared-behavior-presentation", "tmpdir-realpath (G26)", "gate-table-twice", "release-switch-reads (G32)", "build-script-scope (G35)", "class-a-coverage (G36)", "publish-route-contract (G37)", "consumer-copies (G38)", "breaking-version (G39)", "retired-alias (P11)", "journey-enforcement (EN1–EN7)", "lint-waiver-added (G30)", "sidecar-config (G33)", "cargo-profile-extra (GC-A15)", "qa-stash-ignored (G29)",
+    "qa-platform (G13)", "test-harness (G14)", "scenario-skip (G15)", "release-config (G16)", "skip-checks (G17)", "qa-dev-server (G18)", "ffmpeg-release-escape (G19)", "switches-inventory (G20)", "source-switch-inventory (G31)", "speech-link (G21)", "e2e-under-cargo-test (G22)", "scratch-checkout (G23)", "trust-policy-exclude (G24)", "commit-citations (G28)", "suite-key-literal (C3-04)", "suite-updater-key (C3-14)", "engine-record-store (C3-05)", "version-already-sealed (EC-01)", "sign-receipt-in-snapshot (EC-02)", "qa-runner-pin-mismatch (EC-03)", "lint-table-not-adopted (EC-04)", "rightkit-pin-behind-feed (EC-05)", "preseal-script-missing (EC-06)",
+    "shell-window-hidden (SC-R1)", "shell-plugin-order (SC-R2)", "shell-handler (SC-R3)", "shell-csp (SC-R4)", "shell-grants (SC-R5)", "qa-window-label (SC-R6)", "devtools-declaration (SC-R7)", "shell-lifecycle-external (SC-R8)", "legal-receipt-native (SC-R9)", "autostart-owner (SC-R10)", "tauri-contract (SC-R11)",
     "release-config-identity (CA-01)", "pnpm-node-floor (CA-05)", "rust-dependency-msrv (CA-05)", "release-age (CA-06)", "notice-lock-digest (CA-14)", "doc-comment-bare-cr (CA-15)",
     "checkout-step-input (CA-07)", "source-relation (CA-09)", "checkout-longpaths (CA-11)",
     "workflow-action-pair (CA-04)", "referenced-input (CA-07)", "caddy-global-options (CA-08)",

@@ -140,10 +140,11 @@ test("approval needs exactly one swift entry for this name and version with the 
 
 test("qualify runs swift build, swift test and the generic iOS and watchOS builds of the root package, in that order", () => {
   const xcode = (platform) => ["xcodebuild", ["build", "-scheme", "RightKitSwift-Package", "-destination", `generic/platform=${platform}`, "-skipPackagePluginValidation", "CODE_SIGNING_ALLOWED=NO"]];
-  assert.deepEqual(QUALIFY_COMMANDS, [["swift", ["build"]], ["swift", ["test"]], xcode("iOS"), xcode("watchOS")]);
+  // The mesh FFI header step sits between swift test and the xcodebuild runs (d22236534).
+  assert.deepEqual(QUALIFY_COMMANDS, [["swift", ["build"]], ["swift", ["test"]], ["node", ["scripts/mesh-ffi-header.mjs"]], xcode("iOS"), xcode("watchOS")]);
   const calls = [];
   const count = qualify({ root: "/checkout", log: () => {}, run: (command, args, root) => { calls.push([command, args, root]); return { status: 0 }; } });
-  assert.equal(count, 4);
+  assert.equal(count, 5);
   assert.deepEqual(calls, QUALIFY_COMMANDS.map(([command, args]) => [command, args, "/checkout"]));
 });
 

@@ -41,7 +41,9 @@ test("swift-check pins actions, tools and read-only permissions; test execution 
   const out = render();
   for (const line of out.split("\n").filter((line) => line.includes("uses:"))) assert.match(line, /uses: [^@]+@[a-f0-9]{40}(?: |$)/);
   assert.match(out, /^permissions:\n  contents: read$/m);
-  assert.doesNotMatch(out, /: write|write-all|workflow_dispatch|pull_request_target|workflow_run|signing|notary|\bsecrets\./);
+  assert.doesNotMatch(out, /: write|write-all|pull_request_target|workflow_run|signing|notary|\bsecrets\./);
+  const on = out.match(/^on:\n((?:[ #].*\n)+)/m)[1];
+  assert.deepEqual([...on.matchAll(/^  ([a-z_]+):/gm)].map((match) => match[1]), ["workflow_dispatch"]);
   assert.match(out, /runs-on: macos-15/);
   assert.match(out, /DEVELOPER_DIR: \/Applications\/Xcode_16\.4\.app\/Contents\/Developer/);
   assert.match(out, /test "\$\(xcodegen --version\)" = 'Version: 2\.44\.1'/);
@@ -78,7 +80,9 @@ test("swift-check config does not change existing lane rendering when lane is un
 test("swift-check render refuses credential-bearing unsafe triggers", () => {
   const manifest = { ...BASE, swift: { check: CHECK, privatePackages: [{ host: "github.com", secret: "SWIFT_READ_TOKEN" }] } };
   for (const trigger of ["pull_request_target", "workflow_run"]) {
-    assert.throws(() => renderTemplate(render(manifest).replace("  pull_request:", `  ${trigger}:`), buildRenderContext(manifest, "/repos/widgets", "swift-check")), /refusing to render/);
+    const unsafe = render(manifest).replace("  workflow_dispatch:", `  ${trigger}:`);
+    assert.notEqual(unsafe, render(manifest), "the trigger was swapped in");
+    assert.throws(() => renderTemplate(unsafe, buildRenderContext(manifest, "/repos/widgets", "swift-check")), new RegExp(`refusing to render .* triggered by ${trigger}$`));
   }
 });
 

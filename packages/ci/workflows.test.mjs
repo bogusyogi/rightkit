@@ -80,17 +80,21 @@ test("every rendered workflow pins actions to a commit sha, reads no secrets, ha
   }
 });
 
-test("custom lane renders filename, path triggers, plain dispatch, steps, named artifact, per-lane sparse, concurrency and toolchain pin (#465)", () => {
+// The whole `on:` block: the gate's dispatch with its three required inputs, and no other trigger.
+const DISPATCH_ONLY = new RegExp(`^on:\\n  workflow_dispatch:\\n    inputs:\\n${["request_id", "expected_sha", "expected_tree"]
+  .map((name) => `      ${name}:\\n        description: .*\\n        type: string\\n        required: true\\n`).join("")}permissions:`, "m");
+
+test("custom lane renders filename, gate dispatch, steps, named artifact, per-lane sparse, concurrency and toolchain pin (#465)", () => {
   const text = renderByFile(withWorkflows({ "render-windows": RENDER }))["render-windows.yml"];
-  assert.match(text, /^on:\n  push:\n    branches: \[main\]\n    paths:\n      - 'render\/\*\*'\n      - '\.github\/workflows\/render-windows\.yml'\n  workflow_dispatch:\npermissions:/m);
-  assert.match(text, /^concurrency:\n  group: render-windows-\$\{\{ github\.ref \}\}\n  cancel-in-progress: false$/m);
+  assert.match(text, DISPATCH_ONLY);
+  assert.match(text, /^concurrency:\n  group: render-windows-\$\{\{ inputs\.expected_sha \}\}\n  cancel-in-progress: false$/m);
   assert.match(text, /runs-on: windows-2025\n    timeout-minutes: 45/);
   assert.match(text, /uses: dtolnay\/rust-toolchain@[0-9a-f]{40}\n        with:\n          toolchain: 1\.91\.0/);
   assert.match(text, /- name: 'cargo test'\n        shell: pwsh\n        working-directory: render\n        run: \|\n          cargo test --release/);
   assert.match(text, /Set-Content build-info\.txt "sha=\$\{\{ github\.sha \}\} dll=\$h"/);
   assert.match(text, /sparse-checkout: \|\n            render\n          sparse-checkout-cone-mode: true/);
   assert.match(text, /- name: Enable Windows long paths/);
-  assert.match(text, /name: swiftright-render-\$\{\{ github\.sha \}\}\n          path: 'render\/target\/release\/render\.dll'\n          retention-days: 30\n          if-no-files-found: error/);
+  assert.match(text, /name: swiftright-render-\$\{\{ inputs\.expected_sha \}\}\n          path: 'render\/target\/release\/render\.dll'\n          retention-days: 30\n          if-no-files-found: error/);
   assert.doesNotMatch(text, /toolchain: stable/);
 });
 
@@ -102,7 +106,7 @@ test("swift-host lane runs swift test per package on windows and macOS with the 
   assert.match(text, /- name: 'swift test packages\/SwiftUIKit'/);
   assert.match(text, /name: swift-test-logs-\$\{\{ matrix\.os \|\| runner\.os \}\}/);
   assert.match(text, /if: \$\{\{ always\(\) \}\}\n        uses: actions\/upload-artifact@[0-9a-f]{40}/);
-  assert.match(text, /on:\n  push:\n    branches: \[main\]\n  pull_request:\npermissions:/);
+  assert.match(text, DISPATCH_ONLY);
 });
 
 test("swiftToolchainStep calls right-release toolchain swift through the manifest's package manager", () => {

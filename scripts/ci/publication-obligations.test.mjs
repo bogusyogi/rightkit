@@ -72,7 +72,10 @@ test("waivers are explicit policy-derived states", () => {
   assert.equal(plan.commands.length, 0);
   assert.equal(publicationObligationsVerdict(plan, proof(plan), sha).ok, true);
   const noTest = { registry: "npm", units: ["@rightkit/plain"], host: "macos", packageManifests: [{ dir: "packages/plain", json: { name: "@rightkit/plain" } }] };
-  assert.throws(() => derivePublicationObligations(noTest), /no test script/);
+  // A package with no test script qualifies without being named in allow_no_test (8811af2d2; Adrian, 2026-11-03).
+  const unnamed = derivePublicationObligations(noTest);
+  assert.equal(unnamed.unitPolicies[0].status, "allowed-no-test");
+  assert.equal(publicationObligationsVerdict(unnamed, proof(unnamed), sha).ok, true);
   const npmPlan = derivePublicationObligations({ ...noTest, allow: { allowNoTest: ["@rightkit/plain"] } });
   assert.equal(publicationObligationsVerdict(npmPlan, proof(npmPlan), sha).ok, true);
 });

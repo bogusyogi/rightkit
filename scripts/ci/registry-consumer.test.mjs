@@ -114,7 +114,7 @@ test("R2a runs exact committed PK example with registry lock, feature resolution
     if (args[0] === "generate-lockfile") { fs.writeFileSync(path.join(options.cwd, "Cargo.lock"), lock(selected)); return { status: 0, stdout: "" }; }
     if (args[0] === "metadata") {
       const vendor = path.join(path.dirname(options.cwd), "registry", `rightkit-logs-${LOGS}`, "Cargo.toml");
-      return { status: 0, stdout: JSON.stringify({ packages: [{ name: "consumer", manifest_path: path.join(options.cwd, "Cargo.toml"), source: null }, { id: "selected", name: selected.name, version: selected.version, source: mode === "path" ? null : "registry+https://github.com/rust-lang/crates.io-index", manifest_path: vendor }], resolve: { nodes: [{ id: "selected", features: [] }] } }) };
+      return { status: 0, stdout: JSON.stringify({ packages: [{ name: "consumer", manifest_path: path.join(options.cwd, "Cargo.toml"), source: null }, { id: "selected", name: selected.name, version: selected.version, source: mode === "path" ? null : "registry+https://github.com/rust-lang/crates.io-index", manifest_path: vendor }], resolve: { nodes: [{ id: "selected", features: ["token-hash"] }] } }) };
     }
     if (args[0] === "build" || args[0] === "run") {
       assert.deepEqual(args.slice(1), ["--locked", "--offline"]);
@@ -127,14 +127,14 @@ test("R2a runs exact committed PK example with registry lock, feature resolution
   const invoke = () => runRegistryConsumer({ packDir: packs, root, scratchRoot: scratch, env, spawn });
   const report = invoke(); assert.equal(report.qualification, "R2a"); assert.equal(report.verified, true);
   assert.equal(report.archiveSha256, selected.sha256); assert.equal(report.runId, "42"); assert.equal(report.recipe.sourceCommit, sealed.commit);
-  assert.equal(report.recipe.id, "ci/consumers/rightkit-logs/src/main.rs"); assert.deepEqual(report.resolvedFeatures, []);
+  assert.equal(report.recipe.id, "ci/consumers/rightkit-logs/src/main.rs"); assert.deepEqual(report.resolvedFeatures, ["token-hash"]);
   assert.equal(report.finalManifestSha256, report.recipe.manifestSha256); assert.equal(report.runtime.status, 0); assert.equal(report.build.status, 0);
   assert.ok(report.commands.some(c => c.args[0] === "run" && c.status === 0));
   assert.deepEqual(report.toolchain, { rustc: "rustc mocked-version", cargo: "cargo mocked-version" });
   for (mode of ["path", "runtime", "recipe"]) assert.throws(invoke);
 });
 
-function runsHarness(t, runs, platform = "win32", { name = "rightkit-logs", version = `${LOGS}`, features = [], env: extraEnv = {}, hook } = {}) {
+function runsHarness(t, runs, platform = "win32", { name = "rightkit-logs", version = `${LOGS}`, features = ["token-hash"], env: extraEnv = {}, hook } = {}) {
   const scratch = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "rk-r2a-runs-"))); t.after(() => fs.rmSync(scratch, { recursive: true, force: true }));
   const root = path.join(scratch, "checkout"); const packs = path.join(scratch, "packed"); const template = path.join(root, "ci/consumers", name);
   fs.mkdirSync(path.dirname(template), { recursive: true }); fs.mkdirSync(packs);

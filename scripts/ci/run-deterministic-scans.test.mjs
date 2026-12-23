@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { publicationContent } from "./run-deterministic-scans.mjs";
-import { externalInputs } from "../../packages/release/bin/rightkit-gate.mjs";
+import { externalInputs } from "../../packages/release/crate-workspaces.mjs";
 
 // Every crate is its own Cargo workspace with its own Cargo.lock; there is no root manifest or lock (#1285).
 const files = ["deny.toml", "crates/rightkit-daemon/Cargo.toml", "crates/rightkit-daemon/Cargo.lock", "crates/rightkit-other/Cargo.lock", "crates/rightkit-daemon/src/lib.rs", "crates/rightkit-other/Cargo.toml", "crates/rightkit-other/src/lib.rs", "desktop-app-template/src/lib.rs", "vendor/example/src/lib.rs", "shared/api.rs", "ci/consumers/rightkit-daemon/src/lib.rs", "ci/consumers/other/src/lib.rs", "ci/gate.config.json", "scripts/ci/gate.mjs", "packages/release/index.mjs", ".github/workflows/publish.yml"];

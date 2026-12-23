@@ -1,13 +1,13 @@
 // node --test rightkit/scripts/generate-index.test.mjs
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { after, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import {
-  DEFAULT_ROOT, OUTPUTS, cargoDependencies, generate, isExactPin, npmDependencies, parseToml, pinStatus, satisfies,
+  APP_REPOS, DEFAULT_ROOT, OUTPUTS, cargoDependencies, generate, isExactPin, npmDependencies, parseToml, pinStatus, satisfies,
 } from "./generate-index.mjs";
 
 const script = path.join(path.dirname(fileURLToPath(import.meta.url)), "generate-index.mjs");
@@ -63,6 +63,20 @@ function fixture() {
   return { root, workspace, apps: ["app1", "app2", "app3-missing"] };
 }
 
+// The command writes ADOPTION.md only when every listed app repo is there (ef588662e); an empty directory is enough.
+const holdListedApps = (workspace) => { for (const app of APP_REPOS) mkdirSync(path.join(workspace, app), { recursive: true }); };
+
+test("a write refuses ADOPTION.md while a listed app repo is missing, and still writes the repo-local docs", () => {
+  const { root, workspace } = fixture();
+  holdListedApps(workspace);
+  rmSync(path.join(workspace, APP_REPOS[0]), { recursive: true });
+  const refused = spawnSync(process.execPath, [script, "--root", root, "--workspace", workspace], { encoding: "utf8" });
+  assert.equal(refused.status, 3, refused.stderr);
+  assert.match(refused.stderr, new RegExp(`MISSING ${APP_REPOS[0]} \\(docs/ADOPTION\\.md\\)`));
+  assert.equal(existsSync(path.join(root, "docs/ADOPTION.md")), false);
+  assert.ok(existsSync(path.join(root, "INDEX.md")) && existsSync(path.join(root, "docs/CAPABILITY-MAP.md")));
+});
+
 test("generate writes all three documents with flags, pins and capabilities", () => {
   const { root, workspace, apps } = fixture();
   const out = generate({ root, workspace, apps });
@@ -98,6 +112,7 @@ test("generation is deterministic", () => {
 
 test("--check exits 0 for current repo-local files, 1 after drift, and names the drifted file", () => {
   const { root, workspace } = fixture();
+  holdListedApps(workspace);
   const args = ["--root", root, "--workspace", workspace];
   const written = spawnSync(process.execPath, [script, ...args], { encoding: "utf8" });
   assert.equal(written.status, 0, written.stderr);
@@ -125,6 +140,7 @@ test("--check exits 0 for current repo-local files, 1 after drift, and names the
 
 test("--check-adoption compares only ADOPTION.md against the app repos", () => {
   const { root, workspace } = fixture();
+  holdListedApps(workspace);
   const args = ["--root", root, "--workspace", workspace];
   assert.equal(spawnSync(process.execPath, [script, ...args], { encoding: "utf8" }).status, 0);
   const current = spawnSync(process.execPath, [script, "--check-adoption", ...args], { encoding: "utf8" });

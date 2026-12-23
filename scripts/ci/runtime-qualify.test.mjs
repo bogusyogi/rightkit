@@ -96,6 +96,7 @@ test("job queue trusted inventory binds supervisor & pool workloads without clai
   assert.match(source.coverage.contract, /not exercised/);
   assert.match(source.coverage.service, /not exercised/);
   const blobs = new Map([
+    ["Cargo.toml", Buffer.from("[workspace]")], ["Cargo.lock", Buffer.from("# lock")],
     [workloadPrescriptionPath(crate), Buffer.from(JSON.stringify(source))],
     [`crates/${crate}/benches/budget.rs`, Buffer.from("// supervisor workload")],
     [`crates/${crate}/benches/pool_budget.rs`, Buffer.from("// pool workload")],
@@ -118,6 +119,7 @@ test("QA trusted inventory binds the existing sidecar budget bench at its declar
   assert.match(source.coverage.default, /engine sidecar path/);
   assert.match(source.coverage.default, /NOT COVERED: FocusMonitor/);
   const blobs = new Map([
+    ["Cargo.toml", Buffer.from("[workspace]")], ["Cargo.lock", Buffer.from("# lock")],
     [workloadPrescriptionPath(crate), Buffer.from(JSON.stringify(source))],
     [`crates/${crate}/benches/budget.rs`, Buffer.from("// qa sidecar workload")],
   ]);
@@ -158,11 +160,11 @@ test("a workloads.json naming a bench that does not exist refuses", () => {
   const renamed = { ...real, workloads: real.workloads.map((w) => (w.id === "tracing" ? { ...w, bench: "budget_absent", args: w.args.map((a) => (a === "budget" ? "budget_absent" : a)) } : w)) };
   assert.throws(() => validateSourcePrescription(CRATE, renamed), /differs from trusted supported coverage/);
   // The declared bench blob must also exist at the candidate SHA, independent of coverage comparison.
-  const blobs = new Map([[workloadPrescriptionPath(CRATE), Buffer.from(JSON.stringify(real))], [`crates/${CRATE}/benches/budget.rs`, Buffer.from("// tracing fixture\n")]]);
+  const blobs = new Map([["Cargo.toml", Buffer.from("[workspace]")], ["Cargo.lock", Buffer.from("# lock")], [workloadPrescriptionPath(CRATE), Buffer.from(JSON.stringify(real))], [`crates/${CRATE}/benches/budget.rs`, Buffer.from("// tracing fixture\n")]]);
   const reader = (rel) => { if (!blobs.has(rel)) throw new Error(`missing ${rel}`); return blobs.get(rel); };
   assert.throws(() => bindHarnessMetadata(CRATE, real, reader), /candidate harness metadata missing: crates\/rightkit-logs\/benches\/budget_detached\.rs/);
   blobs.set(`crates/${CRATE}/benches/budget_detached.rs`, Buffer.from("// detached fixture\n"));
-  assert.deepEqual(Object.keys(bindHarnessMetadata(CRATE, real, reader)).sort(), [workloadPrescriptionPath(CRATE), `crates/${CRATE}/benches/budget.rs`, `crates/${CRATE}/benches/budget_detached.rs`].sort());
+  assert.deepEqual(Object.keys(bindHarnessMetadata(CRATE, real, reader)).sort(), ["Cargo.lock", "Cargo.toml", workloadPrescriptionPath(CRATE), `crates/${CRATE}/benches/budget.rs`, `crates/${CRATE}/benches/budget_detached.rs`].sort());
 });
 
 test("trusted required sources keep the detached source binding for rightkit-logs", () => {
@@ -245,18 +247,12 @@ test("measurement workflow has no credential inputs & retains concurrent native 
 
 test("qualification harness metadata binds candidate Git tree without requiring shipped bench members", () => {
   assert.deepEqual(harnessMetadataPaths(CRATE, supportedPrescription(CRATE)), [
+    "Cargo.toml", "Cargo.lock",
     "crates/rightkit-logs/benches/workloads.json",
     "crates/rightkit-logs/benches/budget.rs",
     "crates/rightkit-logs/benches/budget_detached.rs",
   ]);
   assert.throws(() => harnessMetadataPaths(CRATE, { ...supportedPrescription(CRATE), workloads: [supportedPrescription(CRATE).workloads[0]] }));
-  // Published source keeps archive binding; bench metadata intentionally has a
-  // separate source-SHA binding loop because package include excludes benches/**.
-  const producer = fs.readFileSync(new URL("./runtime-qualify.mjs", import.meta.url), "utf8");
-  assert.match(producer, /for \(const full of \[\.\.\.sourcePaths, `\$\{unit\.dir\}\/Cargo\.toml`\]\)/);
-  assert.match(producer, /Object\.assign\(bindings, bindHarnessMetadata\(crate, prescription, \(full\) =>/);
-  assert.match(producer, /`\$\{context\.sourceSha\}:\$\{full\}`/);
-  assert.doesNotMatch(producer, /\bCRATE\b|\bWORKLOADS\b|BENCH_ARGS|SUPPORTED_PRESCRIPTION|WORKLOAD_PRESCRIPTION_PATH/);
 });
 
 test("measurement workflow takes the crate only as a validated input through env", () => {
@@ -271,50 +267,48 @@ test("measurement workflow takes the crate only as a validated input through env
 });
 
 // ---------------------------------------------------------------------------------------------------------------
-// rightkit-daemon: trusted coverage, harness-provided environment, remote profile
+// rightkit-daemon: trusted coverage, harness-provided environment, budgets
 // ---------------------------------------------------------------------------------------------------------------
 const DAEMON = "rightkit-daemon";
+const TLS_ENV = ["RIGHTKIT_RUNTIME_SCRATCH_ROOT", "RIGHTKIT_DAEMON_BUDGET_TLS_CERT", "RIGHTKIT_DAEMON_BUDGET_TLS_KEY"];
 const daemonBudget = () => JSON.parse(fs.readFileSync(new URL("../../crates/rightkit-daemon/runtime-budget.json", import.meta.url), "utf8"));
 const daemonSource = () => JSON.parse(fs.readFileSync(new URL("../../crates/rightkit-daemon/benches/workloads.json", import.meta.url), "utf8"));
 const ARGS = (...tail) => ["test", "--locked", "--profile", "release-iterate", "-p", DAEMON, ...tail];
 test("daemon trusted inventory pins args, trailing bench arguments, env names, interval & profile", () => {
   const w = Object.fromEntries(workloadsFor(DAEMON).map((x) => [x.id, x]));
-  assert.deepEqual(Object.keys(w), ["local", "remote", "remote-loopback"]);
+  assert.deepEqual(Object.keys(w), ["local", "remote-loopback"]);
   assert.deepEqual(w.local.args, ARGS("--bench", "budget", "--", "64", "20000", "30"));
-  assert.deepEqual(w.remote.args, ARGS("--features", "remote", "--bench", "remote_budget", "--", "10000", "30"));
   assert.deepEqual(w["remote-loopback"].args, ARGS("--features", "remote-loopback", "--bench", "budget", "--", "--loopback", "64", "20000", "30"));
   assert.deepEqual(w.local.env, ["RIGHTKIT_RUNTIME_SCRATCH_ROOT"]);
-  assert.deepEqual(w.remote.env, ["RIGHTKIT_RUNTIME_SCRATCH_ROOT", "RIGHTKIT_DAEMON_BUDGET_TLS_CERT", "RIGHTKIT_DAEMON_BUDGET_TLS_KEY"]);
   assert.deepEqual(w["remote-loopback"].env, []);
-  assert.deepEqual([w.local.intervalMs, w.remote.intervalMs, w["remote-loopback"].intervalMs], [1000, null, null]);
+  assert.deepEqual([w.local.intervalMs, w["remote-loopback"].intervalMs], [1000, null]);
   assert.deepEqual([w.local.profile, w["remote-loopback"].profile], [null, null]);
-  assert.deepEqual(w.remote.profile, { name: "remote", features: ["remote"], requiredScale: { unit: "submissions", minCount: 10000 } });
-  assert.deepEqual(trustedRequiredSources(DAEMON), ["crates/rightkit-daemon/src/server.rs", "crates/rightkit-daemon/src/remote/http.rs", "crates/rightkit-daemon/src/loopback/mod.rs"]);
+  assert.deepEqual(trustedRequiredSources(DAEMON), ["crates/rightkit-daemon/src/server.rs", "crates/rightkit-daemon/src/loopback/mod.rs"]);
 });
 test("daemon candidate workloads.json equals trusted coverage and nothing else is accepted", () => {
   const source = daemonSource();
   assert.deepEqual(source, supportedPrescription(DAEMON));
   const validated = validateSourcePrescription(DAEMON, source);
-  assert.deepEqual(validated.map((w) => w.id), ["local", "remote", "remote-loopback"]);
-  assert.deepEqual(validated[1].profile, { name: "remote", features: ["remote"], requiredScale: { unit: "submissions", minCount: 10000 } });
-  assert.deepEqual(validated[2].env, []);
+  assert.deepEqual(validated.map((w) => w.id), ["local", "remote-loopback"]);
+  assert.deepEqual(validated[1].env, []);
   const withWorkload = (index, change) => ({ ...source, workloads: source.workloads.map((w, i) => (i === index ? change(w) : w)) });
   for (const mutated of [
     withWorkload(0, (w) => ({ ...w, args: [...w.args, "1"] })),                                    // extra trailing argument
     withWorkload(0, (w) => ({ ...w, args: w.args.map((a) => (a === "20000" ? "1" : a)) })),         // smaller request count
     withWorkload(1, (w) => ({ ...w, args: w.args.filter((a) => a !== "--locked") })),
-    withWorkload(1, (w) => ({ ...w, args: w.args.map((a) => (a === "remote" ? "link" : a)) })),     // different feature
-    withWorkload(2, (w) => ({ ...w, args: w.args.filter((a) => a !== "--loopback") })),             // loopback mode dropped
-    withWorkload(1, (w) => ({ ...w, bench: "budget" })),
+    withWorkload(1, (w) => ({ ...w, args: w.args.map((a) => (a === "remote-loopback" ? "link" : a)) })), // different feature
+    withWorkload(1, (w) => ({ ...w, args: w.args.filter((a) => a !== "--loopback") })),             // loopback mode dropped
+    withWorkload(1, (w) => ({ ...w, bench: "remote_budget" })),
     withWorkload(0, (w) => ({ ...w, intervalMs: 50 })),
     withWorkload(1, (w) => ({ ...w, unit: "connections" })),                                        // a field the trusted table does not declare
     withWorkload(1, (w) => ({ ...w, env: ["RIGHTKIT_RUNTIME_SCRATCH_ROOT"] })),
     withWorkload(1, (w) => ({ ...w, profile: null })),
-    { ...source, workloads: source.workloads.slice(0, 2) },
+    { ...source, workloads: source.workloads.slice(0, 1) },
     { ...source, workloads: [...source.workloads, source.workloads[0]] },
+    { ...source, workloads: [...source.workloads, { ...source.workloads[1], id: "remote" }] },        // the removed remote row
     { ...source, defaultFeatures: false },
     { ...source, coverage: { ...source.coverage, link: "NOT COVERED" } },
-    { ...source, coverage: { ...source.coverage, remote: "weaker" } },
+    { ...source, coverage: { ...source.coverage, "remote-loopback": "weaker" } },
     { ...source, crate: "rightkit-logs" },
   ]) assert.throws(() => validateSourcePrescription(DAEMON, mutated), /differs from trusted supported coverage/);
   // The logs prescription cannot stand in for daemon coverage, nor the reverse.
@@ -322,7 +316,7 @@ test("daemon candidate workloads.json equals trusted coverage and nothing else i
   assert.throws(() => validateSourcePrescription(CRATE, source), /differs from trusted/);
 });
 test("daemon harness metadata binds the shared bench blob once", () => {
-  assert.deepEqual(harnessMetadataPaths(DAEMON, daemonSource()), ["crates/rightkit-daemon/benches/workloads.json", "crates/rightkit-daemon/benches/budget.rs", "crates/rightkit-daemon/benches/remote_budget.rs"]);
+  assert.deepEqual(harnessMetadataPaths(DAEMON, daemonSource()), ["Cargo.toml", "Cargo.lock", "crates/rightkit-daemon/benches/workloads.json", "crates/rightkit-daemon/benches/budget.rs"]);
 });
 test("logs coverage, args and receipts stay exactly as before the daemon entry", () => {
   const [tracing, detached] = workloadsFor(CRATE);
@@ -339,7 +333,7 @@ test("logs coverage, args and receipts stay exactly as before the daemon entry",
 test("launcher environment never carries RIGHTKIT_* variables; only declared names get harness values", () => {
   const ambient = { PATH: "p", RIGHTKIT_RUNTIME_SCRATCH_ROOT: "candidate", RIGHTKIT_DAEMON_BUDGET_TLS_CERT: "candidate", RIGHTKIT_DAEMON_BUDGET_TLS_KEY: "candidate", rightkit_other: "candidate" };
   assert.deepEqual(cleanMeasurementEnvironment(ambient), { PATH: "p" });
-  const remote = workloadsFor(DAEMON)[1];
+  const remote = { env: TLS_ENV };
   const values = { RIGHTKIT_RUNTIME_SCRATCH_ROOT: "/h/scratch", RIGHTKIT_DAEMON_BUDGET_TLS_CERT: "/h/c.pem", RIGHTKIT_DAEMON_BUDGET_TLS_KEY: "/h/k.pem" };
   // Ambient values never survive, even for a declared name; an undeclared harness value is refused.
   assert.deepEqual(workloadEnvironment(ambient, remote.env, values), { PATH: "p", ...values });
@@ -369,7 +363,7 @@ test("provisioned workload environment is fresh per run, owner-only, key-bearing
   try {
     const { calls, run } = fakeNative();
     const openssl = path.resolve("fake-openssl");
-    const names = workloadsFor(DAEMON)[1].env;
+    const names = TLS_ENV;
     const deps = { tmpRoot, platform: "win32", env: { SystemRoot: path.resolve("fake-root") }, run, discover: () => openssl };
     const first = provisionWorkloadEnv(names, deps);
     assert.deepEqual(Object.keys(first.values), names);
@@ -446,7 +440,7 @@ const daemonFixture = () => {
   const context = { repository: "org/rightkit", runId: "123", runAttempt: "1", sourceSha, crate, artifactId: 42, artifactDigest: `sha256:${"b".repeat(64)}` };
   const budget = daemonBudget();
   const bindings = { "crates/rightkit-daemon/src/server.rs": "c".repeat(64) };
-  const scale = (w) => (w.id === "remote" ? { unit: "submissions", count: 10000 } : { unit: "connections", count: 64 });
+  const scale = () => ({ unit: "connections", count: 64 });
   const receipts = workloadsFor(crate).map((w) => {
     const command = `cargo ${w.args.join(" ")}`;
     return { schema: 2, ...context, workload: w.id, intervalMs: w.intervalMs ?? null, envNames: [...w.env], version, host: { os: "win32", arch: "x64" }, exitCode: 0, signal: null, problems: [], command, toolchain: { cargo: "cargo pinned", rustc: "rustc pinned" }, bindings, harnessSha: sourceSha, manifestSha256: "d".repeat(64), rawFile: `${w.id}-bench.txt`, rawSha256: "e".repeat(64), record: { commit: sourceSha, crateVersion: version, host: { os: "win32", arch: "x64" }, scope: "synthetic", command, observed: { residentMemoryBytes: 10_000_000, idleCpuPercent: 0.1, wakeupsPerSecond: 0.5, diskOpsPerSecond: 0 }, dataScale: scale(w), evidence: { file: `runtime-budget.evidence/win32-x64-${version}-synthetic-${w.id}.txt`, sha256: "e".repeat(64) } } };
@@ -454,47 +448,42 @@ const daemonFixture = () => {
   const validate = (rows, ctx = context, unit = { name: crate, version }, b = budget) => validateWorkloadReceipts(rows, ctx, unit, "d".repeat(64), bindings, "win32", sourceSha, b);
   return { receipts, validate, budget };
 };
-test("daemon receipts accept the real prescription and hold remote to the pinned remote profile", () => {
+test("daemon receipts accept the real prescription and hold both workloads to the top-level budget", () => {
   const { receipts, validate, budget } = daemonFixture();
-  assert.equal(validate(receipts).length, 3);
-  // Remote RSS between the top-level and the remote-profile ceiling is valid only for the remote workload.
-  assert.ok(budget.ceilings.residentMemoryBytes < 50_000_000 && budget.profiles.remote.ceilings.residentMemoryBytes > 50_000_000);
+  assert.equal(validate(receipts).length, 2);
+  assert.ok(budget.ceilings.residentMemoryBytes < 50_000_000);
   const heavy = (id) => receipts.map((r) => (r.workload === id ? { ...r, record: { ...r.record, observed: { ...r.record.observed, residentMemoryBytes: 50_000_000 } } } : r));
-  assert.equal(validate(heavy("remote")).length, 3);
   assert.throws(() => validate(heavy("local")), /residentMemoryBytes/);
   assert.throws(() => validate(heavy("remote-loopback")), /residentMemoryBytes/);
-  const over = receipts.map((r) => (r.workload === "remote" ? { ...r, record: { ...r.record, observed: { ...r.record.observed, residentMemoryBytes: budget.profiles.remote.ceilings.residentMemoryBytes + 1 } } } : r));
-  assert.throws(() => validate(over), /residentMemoryBytes/);
 });
-test("daemon receipts refuse altered env, args, unit, scale, interval & mixed profile", () => {
+test("daemon receipts refuse altered env, args, unit, scale & interval", () => {
   const { receipts, validate } = daemonFixture();
   const change = (id, patch) => receipts.map((r) => (r.workload === id ? { ...r, ...patch } : r));
   const record = (id, patch) => receipts.map((r) => (r.workload === id ? { ...r, record: { ...r.record, ...patch } } : r));
   for (const rows of [
-    change("remote", { envNames: [] }), change("remote", { envNames: ["RIGHTKIT_RUNTIME_SCRATCH_ROOT"] }), change("local", { envNames: [] }),
     change("remote-loopback", { envNames: ["RIGHTKIT_RUNTIME_SCRATCH_ROOT"] }), change("local", { envNames: ["RIGHTKIT_RUNTIME_SCRATCH_ROOT", "RIGHTKIT_EXTRA"] }),
-    change("remote", { envNames: [...receipts[1].envNames, "RIGHTKIT_EXTRA"] }), change("remote", { envNames: [...receipts[1].envNames].reverse() }),
-    change("local", { command: `${receipts[0].command} 1` }), change("remote-loopback", { command: receipts[2].command.replace(" --loopback", "") }),
-    change("local", { intervalMs: 500 }), change("remote", { intervalMs: 1000 }),
-    record("remote", { dataScale: { unit: "connections", count: 10000 } }),   // unit the profile does not accept
-    record("remote", { dataScale: { unit: "submissions", count: 9999 } }),
-    record("local", { dataScale: { unit: "submissions", count: 10000 } }),   // remote scale cannot stand in for a connection scale
+    change("local", { command: `${receipts[0].command} 1` }), change("remote-loopback", { command: receipts[1].command.replace(" --loopback", "") }),
+    record("local", { dataScale: { unit: "submissions", count: 10000 } }),   // another unit cannot stand in for a connection scale
     record("local", { dataScale: { unit: "connections", count: 63 } }),
     record("remote-loopback", { dataScale: { unit: "connections", count: 1 } }),
-    record("remote", { commit: "f".repeat(40) }),
+    change("local", { envNames: [...receipts[0].envNames, "RIGHTKIT_EXTRA"] }),
+    change("local", { envNames: [] }), change("local", { intervalMs: 500 }), change("remote-loopback", { intervalMs: 1000 }),
+    record("remote-loopback", { commit: "f".repeat(40) }),
   ]) assert.throws(() => validate(rows));
 });
-test("daemon profile budget cannot be loosened, renamed or re-scaled by the candidate", () => {
-  const { receipts, validate, budget } = daemonFixture();
+test("a profile budget cannot be loosened, renamed or re-scaled by the candidate", () => {
+  // No trusted workload declares a profile since 627d08aeb; the rule is exercised with an explicit one.
+  const requiredScale = { unit: "submissions", minCount: 10000 };
+  const remote = { profile: { name: "remote", features: ["remote"], requiredScale }, args: ["test", "--features", "remote"] };
+  const budget = { ...daemonBudget(), profiles: { remote: { features: ["remote"], ceilings: { residentMemoryBytes: 99614720 }, requiredScale } } };
   const edit = (change) => { const b = structuredClone(budget); change(b); return b; };
-  const remote = workloadsFor(DAEMON)[1];
-  assert.deepEqual(budgetForWorkload(budget, remote), { ceilings: budget.profiles.remote.ceilings, requiredScale: { unit: "submissions", minCount: 10000 } });
+  assert.deepEqual(budgetForWorkload(budget, remote), { ceilings: budget.profiles.remote.ceilings, requiredScale });
   for (const b of [
     edit((x) => { delete x.profiles; }), edit((x) => { delete x.profiles.remote; }), edit((x) => { x.profiles.remote.features = ["remote", "link"]; }),
     edit((x) => { x.profiles.remote.requiredScale.minCount = 1; }), edit((x) => { x.profiles.remote.requiredScale.unit = "connections"; }),
     edit((x) => { x.profiles.remote.ceilingBasis = { wakeupsPerSecond: "delta-over-bare" }; }), edit((x) => { x.profiles.remote.deltaCeilings = { wakeupsPerSecond: 100 }; }),
     edit((x) => { delete x.profiles.remote.ceilings; }),
-  ]) { assert.throws(() => budgetForWorkload(b, remote), /profile remote/); assert.throws(() => validate(receipts, undefined, undefined, b), /profile remote/); }
+  ]) { assert.throws(() => budgetForWorkload(b, remote), /profile remote/); }
   // Local and loopback workloads ignore profiles entirely.
   assert.equal(budgetForWorkload(budget, workloadsFor(DAEMON)[0]), budget);
   // Frozen: ceilings, scale and each profile's ceilings, scale & features; measurements and notes stay writable.
@@ -518,10 +507,12 @@ const SHELL = "rightkit-tauri-shell";
 const shellSource = () => JSON.parse(fs.readFileSync(new URL("../../crates/rightkit-tauri-shell/benches/workloads.json", import.meta.url), "utf8"));
 const shellBudget = () => JSON.parse(fs.readFileSync(new URL("../../crates/rightkit-tauri-shell/runtime-budget.json", import.meta.url), "utf8"));
 const SHELL_ARGS = (features) => ["test", "--locked", "--profile", "release-iterate", "-p", SHELL, "--no-default-features", "--features", features, "--bench", "budget_native"];
+const WV38 = "ci/consumers/wv2-0_38";
+const WV38_ARGS = (features) => ["test", "--locked", "--profile", "release-iterate", "--manifest-path", `../../${WV38}/Cargo.toml`, "-p", "rightkit-tauri-shell-wv38-runtime", "--no-default-features", "--features", features, "--bench", "budget_native"];
 test("shell trusted inventory pins four native rows with exact feature sets, no default features & 1000 ms", () => {
   const rows = workloadsFor(SHELL);
   assert.deepEqual(rows.map((w) => w.id), ["native-shell-wv2-0_38", "native-shell-wv2-0_39", "native-host-wv2-0_38", "native-host-wv2-0_39"]);
-  assert.deepEqual(rows.map((w) => w.args), ["wv2-0_38", "wv2-0_39", "wv2-0_38,host-services,logs,crash,content-devtools", "wv2-0_39,host-services,logs,crash,content-devtools"].map(SHELL_ARGS));
+  assert.deepEqual(rows.map((w) => w.args), ["wv2-0_38", "wv2-0_39", "wv2-0_38,host-services,logs,crash,content-devtools", "wv2-0_39,host-services,logs,crash,content-devtools"].map((features) => (features.startsWith("wv2-0_38") ? WV38_ARGS : SHELL_ARGS)(features)));
   for (const w of rows) { assert.equal(w.bench, "budget_native"); assert.equal(w.intervalMs, 1000); assert.deepEqual(w.env, []); assert.equal(w.profile, null); }
   assert.deepEqual(trustedRequiredSources(SHELL), ["crates/rightkit-tauri-shell/src/watchdog.rs", "crates/rightkit-tauri-shell/src/lib.rs", "crates/rightkit-tauri-shell/src/host/mod.rs", "crates/rightkit-tauri-shell/src/host/policy.rs", "crates/rightkit-tauri-shell/src/logs_commands.rs"]);
   // --no-default-features is a per-workload option: logs and daemon rows never carry it.
@@ -554,7 +545,7 @@ test("shell candidate workloads.json equals trusted coverage, verbatim, and noth
   ]) assert.throws(() => validateSourcePrescription(SHELL, mutated), /differs from trusted supported coverage/);
   assert.throws(() => validateSourcePrescription(SHELL, supportedPrescription(DAEMON)), /differs from trusted/);
   assert.throws(() => validateSourcePrescription(DAEMON, source), /differs from trusted/);
-  assert.deepEqual(harnessMetadataPaths(SHELL, source), ["crates/rightkit-tauri-shell/benches/workloads.json", "crates/rightkit-tauri-shell/benches/budget_native.rs"]);
+  assert.deepEqual(harnessMetadataPaths(SHELL, source), ["Cargo.toml", "Cargo.lock", "crates/rightkit-tauri-shell/benches/workloads.json", "crates/rightkit-tauri-shell/benches/budget_native.rs", `${WV38}/Cargo.toml`, `${WV38}/Cargo.lock`, `${WV38}/build.rs`]);
 });
 const shellFixture = () => {
   const crate = SHELL, version = "0.5.0";

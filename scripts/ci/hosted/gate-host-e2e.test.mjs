@@ -7,11 +7,12 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 import { runInMacAquaSession } from "../../../packages/release/macos-aqua-runner.mjs";
 import { syncSnapshot, verifySnapshot } from "../../../packages/release/snapshot.mjs";
-import { root } from "../gate-regressions.mjs";
 import { needsRealHost } from "../../../packages/release/test-support/real-host.mjs";
 
+const root = fileURLToPath(new URL("../../../", import.meta.url));
 const release = path.join(root, "packages/release");
 const input = path.join(root, "e2e-app/right-release.config.json");
 const args = [path.join(release, "test-command.mjs"), "--config", "right-release.config.mjs"];

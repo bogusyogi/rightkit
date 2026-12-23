@@ -61,7 +61,6 @@ test("forged CI observations cannot waive checks or fresh local/unknown route", 
 
 test("broker dispatch rechecks deterministic admission then real-observation route before sole hosted POST", async () => {
   const events = [];
-  const claims = { refs: new Map(), commits: new Map() };
   let posted = false;
   const code = await dispatch(["--workflow", "publish", "--registry", "crates", "--unit", unit, "--sha", sha, "--qualification", "/bundle/qualification.json"], {
     env: { RUSTRIGHT_JOB_ID: "req-routing" }, stdout: () => {}, stderr: () => {}, now: () => 0,
@@ -77,22 +76,9 @@ test("broker dispatch rechecks deterministic admission then real-observation rou
       const field = key => { const i = args.findIndex((a, j) => (a === "-f" || a === "-F") && String(args[j + 1]).startsWith(`${key}=`)); return i < 0 ? undefined : args[i + 1].slice(key.length + 1); };
       const ok = body => ({ ok: true, stdout: JSON.stringify(body) });
       if (url.endsWith("/commits/main")) return { ok: true, stdout: sha };
-      // R3-X04: the dispatcher binds the qualification tree to the requested commit's real tree (read from GitHub) before any claim or POST.
+      // R3-X04: the dispatcher binds the qualification tree to the requested commit's real tree (read from GitHub) before the POST.
       if (url.endsWith(`/git/commits/${sha}`)) return ok({ sha, tree: { sha: gitTree } });
-      // The shared candidate claim (GB-47) is GitHub-side bookkeeping, not a hosted run: refs, claim commits and the force=false swap are answered in
-      // memory with GitHub's semantics, and none of them is "the POST". Only the workflow /dispatches request is.
-      if (/\/git\/matching-refs\//.test(url)) return ok([...claims.refs].filter(([ref]) => ref.startsWith(`refs/${url.split("/git/matching-refs/")[1].split("?")[0]}`)).map(([ref, object]) => ({ ref, object: { sha: object, type: "commit" } })));
-      if (/\/git\/commits$/.test(url) && verb === "POST") { const made = `${(claims.commits.size + 1).toString(16)}`.padStart(40, "0"); claims.commits.set(made, { message: field("message"), tree: field("tree"), parents: args.filter((a, j) => args[j - 1] === "-f" && String(a).startsWith("parents[]=")).map(a => a.slice(10)) }); return ok({ sha: made }); }
-      const commit = /\/git\/commits\/([0-9a-f]{40})$/.exec(url);
-      if (commit && verb === "GET") { const c = claims.commits.get(commit[1]); return c ? ok({ sha: commit[1], message: c.message, tree: { sha: c.tree }, parents: c.parents.map(p => ({ sha: p })) }) : { ok: false, stdout: "" }; }
-      if (/\/git\/refs$/.test(url) && verb === "POST") { const ref = field("ref"); if (claims.refs.has(ref)) return { ok: false, stdout: "" }; claims.refs.set(ref, field("sha")); return ok({ ref }); }
-      const patch = /\/git\/refs\/(.+)$/.exec(url);
-      if (patch && verb === "PATCH") {
-        assert.ok(args.includes("force=false"), "the claim swap is a conditional (fast-forward only) update");
-        const ref = `refs/${patch[1]}`; const current = claims.refs.get(ref); const next = field("sha");
-        if (!current || claims.commits.get(next)?.parents[0] !== current) return { ok: false, stdout: "" };
-        claims.refs.set(ref, next); return ok({ ref });
-      }
+      // The dispatcher keeps no claim on GitHub (e8afcca34): any other request, a ref or commit write included, throws below.
       if (/\/actions\/workflows\/publish\.yml\/dispatches$/.test(url) && verb === "POST") { events.push("POST"); posted = true; return { ok: true, stdout: "" }; }
       if (/\/actions\/runs\?/.test(url)) return ok({ total_count: posted ? 1 : 0, workflow_runs: posted ? [{ id: 42, head_sha: sha, event: "workflow_dispatch",
         path: ".github/workflows/publish.yml", display_title: "publish req-routing", run_attempt: 1, html_url: "https://example.invalid/run/42" }] : [] });
@@ -101,6 +87,4 @@ test("broker dispatch rechecks deterministic admission then real-observation rou
   });
   assert.equal(code, 0);
   assert.deepEqual(events, ["checks", "route", "qualification", "POST"], "the qualification receipt is re-read after admission and before the one POST");
-  assert.equal(claims.refs.size, 1, "one claim for the candidate");
-  assert.equal(JSON.parse(claims.commits.get([...claims.refs.values()][0]).message).state, "dispatched", "the run was recorded on the claim by a conditional swap");
 });

@@ -3,8 +3,9 @@ import test from "node:test";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import vm from "node:vm";
-import { appliesOn, groupUnits, parseSelectTokens, parseSteps, planHost, planHygiene, resolveDispatchRequest, rustWeight, sanitizeId, selectionArgs, shardsConfig, summaryVerdict, evidenceVerdict, requiredConsumerLockCommands, requiredShardCommands, scanBase, SWIFT_ROOT_MANIFEST, swiftXcodebuilds } from "./shards.mjs";
+import { appliesOn, dependentChecks, groupUnits, parseSelectTokens, parseSteps, planHost, planHygiene, resolveDispatchRequest, rustWeight, sanitizeId, selectionArgs, shardsConfig, summaryVerdict, evidenceVerdict, requiredConsumerLockCommands, requiredShardCommands, scanBase, SWIFT_ROOT_MANIFEST, swiftXcodebuilds } from "./shards.mjs";
 import { scanTargets } from "./secret-scan.mjs";
+import { TEST_COMMAND } from "./test-results.mjs";
 
 const crates = ["rightkit-a", "rightkit-b", "rightkit-c", "rightkit-d", "rightkit-e", "rightkit-heavy", "rightkit-win"];
 const config = {
@@ -54,12 +55,12 @@ test("a crate's feature rows stay together: each selected crate is in exactly on
 });
 
 test("a crate restricted to another OS is never planned there", () => {
-  const selection = { rust: { all: false, test: ["rightkit-a", "rightkit-win"], check: ["rightkit-win"] } };
-  const mac = plan(selection, "macos");
-  assert.ok(!JSON.stringify(mac).includes("rightkit-win"));
-  const win = plan(selection, "windows");
-  assert.ok(JSON.stringify(win.shards).includes("rust:rightkit-win"));
-  assert.ok(win.closure.some((c) => c.tokens.includes("rust-check:rightkit-win")));
+  // One crate is never both tested and in the closure (eb05711aa), so each side gets its own selection.
+  const tested = { rust: { all: false, test: ["rightkit-a", "rightkit-win"], check: [] } };
+  const checked = { rust: { all: false, test: ["rightkit-a"], check: ["rightkit-win"] } };
+  for (const selection of [tested, checked]) assert.ok(!JSON.stringify(plan(selection, "macos")).includes("rightkit-win"));
+  assert.ok(JSON.stringify(plan(tested, "windows").shards).includes("rust:rightkit-win"));
+  assert.ok(plan(checked, "windows").closure.some((c) => c.tokens.includes("rust-check:rightkit-win")));
   assert.equal(appliesOn(config, "macos", "rightkit-win"), false);
   assert.equal(appliesOn(config, "macos", "rightkit-a"), true);
 });
@@ -159,24 +160,18 @@ test("summary requires every prerequisite & permits only explicitly empty matrix
   assert.equal(summaryVerdict(green, { ...options, counts: { ...counts, "shards-windows": NaN } }).ok, false);
 });
 
-test("required evidence freezes every Rust feature, serial, clippy & check command", () => {
-  const commands = requiredShardCommands("rust:rightkit-a", { config: { rust: { "rightkit-a": { featureSets: [[], ["--features", "native"]], alsoSerial: true, checkFeatureSets: [["--all-features"], ["--no-default-features"]] } } } });
-  assert.deepEqual(commands.map((row) => row.command), [
-    "cargo clippy -p rightkit-a --no-deps --all-targets -- -D warnings",
-    "cargo clippy -p rightkit-a --no-deps --all-targets --features native -- -D warnings",
-    "cargo check -p rightkit-a --all-targets --all-features",
-    "cargo check -p rightkit-a --all-targets --no-default-features",
-    "cargo doc -p rightkit-a --no-deps",
-    "cargo doc -p rightkit-a --no-deps --features native",
-    "cargo doc -p rightkit-a --no-deps --all-features",
-    "cargo doc -p rightkit-a --no-deps --no-default-features",
-    "cargo test -p rightkit-a --no-fail-fast -- --show-output",
-    "cargo test -p rightkit-a --no-fail-fast -- --test-threads=1 --show-output",
-    "cargo test -p rightkit-a --features native --no-fail-fast -- --show-output",
-    "cargo test -p rightkit-a --features native --no-fail-fast -- --test-threads=1 --show-output",
+// The planner reads crates/<name>/Cargo.toml (9c88550e9), so these name real crates: rightkit-time is in the root workspace,
+// rightkit-mesh-ffi owns its workspace.
+test("required evidence freezes the gate build of root crates, an own-workspace crate's test & each dependent check", () => {
+  const rows = (tokens, options) => requiredShardCommands(tokens, options).map((row) => [row.unit, row.command]);
+  assert.deepEqual(rows("rust:rightkit-wait rust:rightkit-time"), [["gate:root", "gate build . --workspace rightkit-time --workspace rightkit-wait"]]);
+  assert.deepEqual(rows("rust:rightkit-mesh-ffi"), [["rust:rightkit-mesh-ffi", "cargo test --locked --release --no-fail-fast -- --show-output"]]);
+  const options = { config: { rust: { "rightkit-time": { checkFeatureSets: [["--all-features"], ["--no-default-features"]] } } } };
+  assert.deepEqual(rows("rust-check:rightkit-time", options), [
+    ["rust:rightkit-time", "cargo check -p rightkit-time --all-targets --locked"],
+    ["rust:rightkit-time", "cargo check -p rightkit-time --all-targets --all-features --locked"],
+    ["rust:rightkit-time", "cargo check -p rightkit-time --all-targets --no-default-features --locked"],
   ]);
-  assert.equal(requiredShardCommands("rust:rightkit-a", { config: { rust: { "rightkit-a": { featureSets: [["--all-features"]] } } } }).length, 3);
-  assert.deepEqual(requiredShardCommands("rust-check:rightkit-a").map((row) => row.command), ["cargo check -p rightkit-a --all-targets", "cargo check -p rightkit-a --all-targets --all-features"]);
 });
 
 test("required evidence includes npm build prerequisites, root & Swift command coverage", () => {
@@ -186,19 +181,6 @@ test("required evidence includes npm build prerequisites, root & Swift command c
     { unit: "npm:packages/p1", command: "pnpm --dir packages/p1 run test" },
   ]);
   assert.deepEqual(requiredShardCommands("root:scripts root:test:characterization swift:swift/root-manifest swift:swift/RightKitSwift", { swiftTests: ["swift/RightKitSwift"] }).map((row) => row.command), ["node --test scripts/**/*.test.mjs", "pnpm run test:characterization", "swift package describe --type json", "swift build", "swift test", "xcodebuild build -scheme RightKitSwift-Package -destination generic/platform=iOS -skipPackagePluginValidation CODE_SIGNING_ALLOWED=NO", "xcodebuild build -scheme RightKitSwift-Package -destination generic/platform=watchOS -skipPackagePluginValidation CODE_SIGNING_ALLOWED=NO"]);
-});
-
-test("Rust shard proof requires each distinct rustdoc feature row exactly once", () => {
-  const commands = requiredShardCommands("rust:rightkit-a", { config: { rust: { "rightkit-a": { featureSets: [[], ["--features", "native"]], checkFeatureSets: [[], ["--features", "native"]] } } } });
-  const docs = commands.filter((row) => row.command.startsWith("cargo doc "));
-  assert.deepEqual(docs.map((row) => row.command), ["cargo doc -p rightkit-a --no-deps", "cargo doc -p rightkit-a --no-deps --features native"]);
-  const job = { artifact: "qa-evidence-docs", host: "windows", tokens: "rust:rightkit-a", steps: "test", commands };
-  const rows = commands.map((row) => ({ ...row, ok: true, code: 0, timedOut: false, seconds: 1, isTest: row.command.startsWith("cargo test "), executed: row.command.startsWith("cargo test ") ? 1 : 0, failed: 0, ignored: 0, skipped: 0, binaries: row.command.startsWith("cargo test ") ? 1 : 0 }));
-  const complete = { sha: "a".repeat(40), host: "windows", selection: job.tokens, steps: "test", rows: [{ id: "rust:rightkit-a", ok: true, seconds: rows.length, skipped: 0, failed: [], known: false }] };
-  const check = (results) => evidenceVerdict([job], { [job.artifact]: { ...complete, results } }, "a".repeat(40));
-  assert.equal(check(rows).ok, true);
-  assert.equal(check(rows.filter((row) => !row.command.startsWith("cargo doc "))).ok, false);
-  assert.equal(check([...rows, rows.find((row) => row.command.startsWith("cargo doc "))]).ok, false);
 });
 
 test("swift packages owe a generic iOS and watchOS build per declared platform; undeclared platforms are skipped", () => {
@@ -211,34 +193,32 @@ test("swift packages owe a generic iOS and watchOS build per declared platform; 
 
 test("consumer rows freeze each target after per-set lint & feature checks; missing or substituted commands fail evidence", () => {
   const entry = {
-    featureSets: [[], ["--features", "native"]],
     consumerRows: [
       { manifestPath: "ci/consumers/host/Cargo.toml", args: ["--no-default-features", "--features", "native"] },
       { manifestPath: "ci/consumers/cross/Cargo.toml", kind: "check", targets: ["x86_64-pc-windows-msvc", "aarch64-apple-darwin"], args: ["--all-features"], locked: true },
     ],
   };
-  const options = { config: { rust: { "rightkit-a": entry } } };
-  const commands = requiredShardCommands("rust:rightkit-a", options);
-  assert.deepEqual(commands.slice(-3).map((row) => row.command), [
+  const options = { config: { rust: { "rightkit-time": entry } } };
+  const commands = requiredShardCommands("rust:rightkit-time", options);
+  assert.deepEqual(commands.slice(0, 3).map((row) => row.command), [
     "cargo check --manifest-path ci/consumers/host/Cargo.toml --locked --no-default-features --features native",
     "cargo check --manifest-path ci/consumers/cross/Cargo.toml --locked --target x86_64-pc-windows-msvc --all-features",
     "cargo check --manifest-path ci/consumers/cross/Cargo.toml --locked --target aarch64-apple-darwin --all-features",
   ]);
-  assert.equal(commands.at(-4).command, "cargo test -p rightkit-a --features native --no-fail-fast -- --show-output");
-  assert.ok(commands.every((row) => row.unit === "rust:rightkit-a"));
-  assert.equal(commands.length, rustWeight(entry));
-  const closure = requiredShardCommands("rust-check:rightkit-a", options);
-  assert.deepEqual(closure.slice(-3), commands.slice(-3), "closure jobs require identical consumer checks");
+  assert.deepEqual(commands.slice(3), [{ unit: "gate:root", command: "gate build . --workspace rightkit-time" }]);
+  assert.ok(commands.slice(0, 3).every((row) => row.unit === "rust:rightkit-time"));
+  const closure = requiredShardCommands("rust-check:rightkit-time", options);
+  assert.deepEqual(closure.slice(-3), commands.slice(0, 3), "closure jobs require identical consumer checks");
   assert.ok(closure.every((row) => row.command.startsWith("cargo check ")));
-  const job = { artifact: "qa-evidence-consumers", host: "windows", tokens: "rust:rightkit-a", steps: "test", commands };
+  const job = { artifact: "qa-evidence-consumers", host: "windows", tokens: "rust:rightkit-time", steps: "test", commands };
   const reportFor = (actual) => ({
     sha: "abc", host: job.host, selection: job.tokens, steps: job.steps,
-    results: actual.map(({ unit, command }) => ({ unit, command, ok: true, code: 0, timedOut: false, seconds: 1, isTest: command.startsWith("cargo test "), executed: command.startsWith("cargo test ") ? 1 : 0, failed: 0, ignored: 0, skipped: 0, binaries: command.startsWith("cargo test ") ? 1 : 0 })),
-    rows: [{ id: "rust:rightkit-a", ok: true, seconds: actual.length, skipped: 0, failed: [], known: false }],
+    results: actual.map(({ unit, command }) => ({ unit, command, ok: true, code: 0, timedOut: false, seconds: 1, isTest: TEST_COMMAND.test(command), executed: TEST_COMMAND.test(command) ? 1 : 0, failed: 0, ignored: 0, skipped: 0, binaries: TEST_COMMAND.test(command) ? 1 : 0 })),
+    rows: [...new Set(actual.map((row) => row.unit))].map((id) => ({ id, ok: true, seconds: actual.filter((row) => row.unit === id).length, skipped: 0, failed: [], known: false })),
   });
   const verdict = (actual) => evidenceVerdict([job], { [job.artifact]: reportFor(actual) }, "abc");
   assert.equal(verdict(commands).ok, true);
-  for (const omitted of commands.filter((row) => row.command.includes("--manifest-path") || row.command.includes("clippy"))) {
+  for (const omitted of commands.filter((row) => row.command.includes("--manifest-path") || row.command.startsWith("gate build "))) {
     const failed = verdict(commands.filter((row) => row !== omitted));
     assert.equal(failed.ok, false, omitted.command);
     assert.ok(failed.failures.some((failure) => failure.includes("command coverage differs from plan")));
@@ -261,10 +241,11 @@ test("gate consumer validation refuses no-op flags & unselected consumer paths w
 });
 
 test("realistic crate evidence requires exact successful commands & consistent aggregate rows", () => {
-  const commands = requiredShardCommands("rust:rightkit-a", { config: { rust: { "rightkit-a": { alsoSerial: true } } } });
-  const job = { artifact: "qa-evidence-windows-2025-rust-a", host: "windows", tokens: "rust:rightkit-a", steps: "test", commands };
-  const results = commands.map(({ unit, command }) => ({ unit, command, ok: true, code: 0, timedOut: false, seconds: 2, isTest: command.startsWith("cargo test "), executed: command.startsWith("cargo test ") ? 17 : 0, failed: 0, ignored: 0, skipped: 0, binaries: command.startsWith("cargo test ") ? 2 : 0 }));
-  const report = { sha: "abc", host: job.host, selection: job.tokens, steps: job.steps, rows: [{ id: "rust:rightkit-a", ok: true, seconds: results.length * 2, skipped: 0, failed: [], known: false }], results };
+  const commands = requiredShardCommands("rust:rightkit-mesh-ffi rust:rightkit-time");
+  const job = { artifact: "qa-evidence-windows-2025-rust-a", host: "windows", tokens: "rust:rightkit-mesh-ffi rust:rightkit-time", steps: "test", commands };
+  const results = commands.map(({ unit, command }) => ({ unit, command, ok: true, code: 0, timedOut: false, seconds: 2, isTest: TEST_COMMAND.test(command), executed: TEST_COMMAND.test(command) ? 17 : 0, failed: 0, ignored: 0, skipped: 0, binaries: TEST_COMMAND.test(command) ? 2 : 0 }));
+  assert.equal(results.length, 2);
+  const report = { sha: "abc", host: job.host, selection: job.tokens, steps: job.steps, rows: results.map(({ unit }) => ({ id: unit, ok: true, seconds: 2, skipped: 0, failed: [], known: false })), results };
   const verdict = (value) => evidenceVerdict([job], { [job.artifact]: value }, "abc");
   assert.equal(verdict(report).ok, true);
   assert.equal(evidenceVerdict([job], {}, "abc").ok, false);
@@ -276,10 +257,11 @@ test("realistic crate evidence requires exact successful commands & consistent a
     { results: results.slice(1) },
     { results: [...results, results[0]] },
     { results: results.map((row, index) => index ? row : { ...row, command: "cargo test -p wrong" }) },
-    { rows: [{ ...report.rows[0], ok: false, failed: ["failed step"] }] },
-    { rows: [{ ...report.rows[0], seconds: 0 }] },
-    { rows: [{ ...report.rows[0], id: "rust:rightkit-other" }] },
-    { rows: [report.rows[0], report.rows[0]] },
+    { rows: [{ ...report.rows[0], ok: false, failed: ["failed step"] }, report.rows[1]] },
+    { rows: [{ ...report.rows[0], seconds: 0 }, report.rows[1]] },
+    { rows: [{ ...report.rows[0], id: "rust:rightkit-other" }, report.rows[1]] },
+    { rows: [...report.rows, report.rows[0]] },
+    { rows: [report.rows[0]] },
   ]) assert.equal(verdict({ ...report, ...mutation }).ok, false);
   for (const mutation of [{ ok: false }, { code: 1 }, { timedOut: true }, { failed: 1 }, { executed: undefined }, { isTest: undefined }, { seconds: undefined }, { binaries: -1 }, { skipped: "0" }]) {
     assert.equal(verdict({ ...report, results: results.map((row, index) => index ? row : { ...row, ...mutation }) }).ok, false);
@@ -340,7 +322,7 @@ test("consumer lock repair emits patch while retaining failed locked proof", asy
   const actual = [];
   const patches = [];
   const gate = vm.runInNewContext(`${source.slice(start, end)}\nrustGate;`, {
-    path, HOST: "windows", STEPS: new Set(["lock"]), requiredConsumerLockCommands,
+    path, UNIT_MODE: true, HOST: "windows", STEPS: new Set(["lock"]), requiredConsumerLockCommands,
     workspaceOf: (name) => ({ name, dir: `crates/${name}`, manifest: `crates/${name}/Cargo.toml`, lock: `crates/${name}/Cargo.lock` }),
     crateCwd: (name) => `/repo/crates/${name}`,
     // Only the standalone consumer's locked metadata fails here; each crate's own lock check passes.
@@ -354,6 +336,52 @@ test("consumer lock repair emits patch while retaining failed locked proof", asy
   assert.deepEqual(patches, [{ name: "ci-consumers-native-Cargo.lock.patch", files: ["ci/consumers/native/Cargo.lock"] }]);
 });
 
+// The unit run of publish.yml (`gate.mjs --units`) starts cargo itself: here its Rust step runs with a stand-in for `run`.
+const unitRustGate = ({ steps, run, results = [] }) => {
+  const source = readFileSync(new URL("./gate.mjs", import.meta.url), "utf8");
+  const start = source.indexOf("async function rustGate");
+  const end = source.indexOf("async function npmGate", start);
+  return vm.runInNewContext(`${source.slice(start, end)}\nrustGate;`, {
+    path, UNIT_MODE: true, HOST: "windows", STEPS: new Set(steps), requiredConsumerLockCommands, dependentChecks, results,
+    process: { env: {}, platform: "win32", exit: (code) => { throw new Error(`exit ${code}`); } }, console,
+    workspaceOf: (name) => ({ name, dir: `crates/${name}`, manifest: `crates/${name}/Cargo.toml`, lock: `crates/${name}/Cargo.lock` }),
+    crateCwd: (name) => `/repo/crates/${name}`,
+    assetEnv: () => ({}), ortEnvFor: async () => ({}), crossTargetsFor: () => [], crossCompileEnv: () => ({}),
+    crossFeatureSets: () => [[]], hostFeatureSets: () => undefined, defaultCheckFeatureSets: () => [["--no-default-features"]],
+    clippyArgs: (name) => ["clippy", "-p", name], checkArgs: (name, { features = [] } = {}) => ["check", "-p", name, ...features],
+    consumerRowInvocations: () => [{ command: "consumer", args: ["consumer"] }],
+    savePatch: () => false, git: () => ({ stdout: "" }), run,
+  });
+};
+
+test("cargo commands of a crate run in that crate's own workspace directory", async () => {
+  const actual = [];
+  const gate = unitRustGate({ steps: ["test", "closure"], run: async (unit, command, args, options = {}) => { actual.push({ unit, args: [...args], cwd: options.cwd }); return true; } });
+  await gate({ rust: { test: ["rightkit-a"], check: ["rightkit-b"] } }, {}, new Map());
+  const cargoSteps = actual.filter((step) => step.unit.startsWith("rust:"));
+  assert.deepEqual([...new Set(cargoSteps.filter((step) => step.unit === "rust:rightkit-a").map((step) => step.args[0]))], ["clippy", "check", "doc", "test"]);
+  assert.ok(cargoSteps.some((step) => step.unit === "rust:rightkit-b"), "the dependent compiles too");
+  for (const step of cargoSteps) assert.equal(step.cwd, `/repo/crates/${step.unit.slice("rust:".length)}`, `${step.unit} ${step.args.join(" ")}`);
+});
+
+test("a crate whose clippy or check fails skips its tests and consumers and keeps the red result; the other crates still run theirs", async () => {
+  for (const failing of ["clippy", "check"]) {
+    const results = [];
+    const calls = [];
+    const gate = unitRustGate({ steps: ["test"], results, run: async (unit, command, args) => {
+      calls.push([unit, args[0]]);
+      const ok = !(unit === "rust:bad" && args[0] === failing);
+      results.push({ unit, ok });
+      return ok;
+    } });
+    await gate({ rust: { test: ["bad", "good"], check: [] } }, {}, new Map([["bad", [{}]], ["good", [{}]]]));
+    const stepsOf = (unit) => calls.filter(([of]) => of === unit).map(([, step]) => step);
+    assert.deepEqual(stepsOf("rust:bad"), ["clippy", "check", "doc", "doc"], failing);
+    assert.deepEqual(stepsOf("rust:good"), ["clippy", "check", "doc", "doc", "test", "consumer"], failing);
+    assert.ok(results.some((result) => result.unit === "rust:bad" && !result.ok));
+  }
+});
+
 test("each selected crate's own lock is checked in its workspace and one patch covers every repaired crate lock", async () => {
   const source = readFileSync(new URL("./gate.mjs", import.meta.url), "utf8");
   const start = source.indexOf("async function rustGate");
@@ -362,7 +390,7 @@ test("each selected crate's own lock is checked in its workspace and one patch c
   const patches = [];
   const stale = new Set(["crates/rightkit-b/Cargo.toml", "crates/rightkit-d/Cargo.toml"]);
   const build = (steps) => vm.runInNewContext(`${source.slice(start, end)}\nrustGate;`, {
-    path, HOST: "windows", STEPS: new Set(steps), requiredConsumerLockCommands,
+    path, UNIT_MODE: true, HOST: "windows", STEPS: new Set(steps), requiredConsumerLockCommands,
     workspaceOf: (name) => ({ name, dir: `crates/${name}`, manifest: `crates/${name}/Cargo.toml`, lock: `crates/${name}/Cargo.lock` }),
     crateCwd: (name) => `/repo/crates/${name}`,
     run: async (unit, command, args, options = {}) => { const manifest = args[args.indexOf("--manifest-path") + 1]; const ok = !(args[0] === "metadata" && stale.has(manifest)); actual.push({ unit, command, args: [...args], ok, cwd: options.cwd }); return ok; },
@@ -379,29 +407,6 @@ test("each selected crate's own lock is checked in its workspace and one patch c
   await build(["lock"])({ rust: { test: ["rightkit-a"], check: [] } }, {}, new Map());
   assert.deepEqual(actual.map((step) => step.args[0]), ["metadata"]);
   assert.deepEqual(patches, []);
-});
-
-test("cargo commands of a crate run in that crate's own workspace directory", async () => {
-  const source = readFileSync(new URL("./gate.mjs", import.meta.url), "utf8");
-  const start = source.indexOf("async function rustGate");
-  const end = source.indexOf("async function npmGate", start);
-  const actual = [];
-  const gate = vm.runInNewContext(`${source.slice(start, end)}\nrustGate;`, {
-    path, HOST: "windows", STEPS: new Set(["test", "closure"]), requiredConsumerLockCommands,
-    results: [], process: { env: {} },
-    workspaceOf: (name) => ({ name, dir: `crates/${name}`, manifest: `crates/${name}/Cargo.toml`, lock: `crates/${name}/Cargo.lock` }),
-    crateCwd: (name) => `/repo/crates/${name}`,
-    assetEnv: () => ({}), ortEnvFor: async () => ({}),
-    clippyArgs: (name) => ["clippy", "-p", name], checkArgs: (name, { features = [] } = {}) => ["check", "-p", name, ...features],
-    consumerRowInvocations: () => [],
-    run: async (unit, command, args, options = {}) => { actual.push({ unit, args: [...args], cwd: options.cwd }); return true; },
-    savePatch: () => false, git: () => ({ stdout: "" }),
-  });
-  await gate({ rust: { test: ["rightkit-a"], check: ["rightkit-b"] } }, {}, new Map());
-  const cargoSteps = actual.filter((step) => step.unit.startsWith("rust:"));
-  assert.ok(cargoSteps.length >= 5);
-  for (const step of cargoSteps) assert.equal(step.cwd, `/repo/crates/${step.unit.slice("rust:".length)}`, `${step.unit} ${step.args.join(" ")}`);
-  assert.ok(cargoSteps.some((step) => step.unit === "rust:rightkit-b" && step.args[0] === "check"), "the dependent compiles in its own directory");
 });
 
 test("scanBase is the oldest runner base, and empty (scan everything) whenever any runner has no base", () => {

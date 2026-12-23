@@ -10,7 +10,7 @@ const vectors = JSON.parse(fs.readFileSync(new URL('../../crates/rightkit-logs/t
 const pkg = JSON.parse(fs.readFileSync(new URL('../../packages/logs/package.json', import.meta.url)));
 const readme = fs.readFileSync(new URL('../../packages/logs/README.md', import.meta.url), 'utf8');
 test('exact named surface rejects new exports & dependency closure', () => {
-  assert.equal(validateSurface(pkg, readme), 9);
+  assert.equal(validateSurface(pkg, readme), 14);
   assert.throws(() => validateSurface({ ...pkg, exports: { ...pkg.exports, './new': './new.js' } }, readme));
   assert.throws(() => validateSurface({ ...pkg, dependencies: { other: 'workspace:*' } }, readme));
   assert.throws(() => validateSurface(pkg, 'missing entry table'));
@@ -73,7 +73,7 @@ test('packed metadata may omit pnpm pin while source, recipe & explicit packed p
   ]) assert.throws(() => validateManifestPins(...mutation, pkg.name, pkg.version));
 });
 test('runtime receipt requires positive exact named counts', () => {
-  const counts = { exportNames: 9, parity: 37, crashParity: vectors.vectors.filter(row => row.windowCrash).length, diagnostics: 10, crashCapture: 3, logsExample: 1 };
+  const counts = { exportNames: 14, parity: 37, crashParity: vectors.vectors.filter(row => row.windowCrash).length, diagnostics: 10, crashCapture: 3, logsExample: 1 };
   const receipt = { schema: 1, recipe: 'PK11-npm-logs', passed: true, counts };
   assert.deepEqual(validateRuntime(receipt, vectors), counts);
   assert.throws(() => validateRuntime({ ...receipt, counts: { ...counts, parity: 36 } }, vectors));
@@ -110,7 +110,7 @@ function qualificationFixture() {
   const recipe = { pkId: 'PK11', id: 'ci/consumers/npm-logs/consumer.mjs', files: Object.fromEntries(RECIPE_FILES.map(file => [file, sourceBindings[file].sha256])) };
   const recipeFiles = Object.fromEntries(RECIPE_FILES.map(file => [file, sourceBindings[file]]));
   const expected = { name: '@rightkit/logs', version: pkg.version, commit, runId: '2', runAttempt: '1', manifestRunId: '2', manifestRunAttempt: '1', manifestSha256: 'b'.repeat(64), archiveSha256: 'c'.repeat(64), archiveSize: 100, archiveIntegrity: `sha512-${'A'.repeat(86)}==`, host: 'macos', runnerOS: 'macOS', arch: 'arm64', packageManager: pkg.packageManager };
-  const counts = { exportNames: 9, parity: 37, crashParity: vectors.vectors.filter(row => row.windowCrash).length, diagnostics: 10, crashCapture: 3, logsExample: 1 };
+  const counts = { exportNames: 14, parity: 37, crashParity: vectors.vectors.filter(row => row.windowCrash).length, diagnostics: 10, crashCapture: 3, logsExample: 1 };
   const manifest = { name: 'rightkit-pk11-npm-consumer', private: true, type: 'module', packageManager: pkg.packageManager, dependencies: { '@rightkit/logs': 'file:/packs/logs.tgz' } };
   // Actual hosted pnpm-pack archive omits this source-only toolchain metadata.
   const packed = { ...pkg }; delete packed.packageManager;

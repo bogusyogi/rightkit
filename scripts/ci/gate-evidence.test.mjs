@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { hostTarget } from "../../packages/release/cross-targets.mjs";
 import { dependentClosureEvidence } from "./gate-evidence.mjs";
 
 const config = { rust: { "rightkit-dependent": { checkFeatureSets: [["--no-default-features"], ["--features", "native"]] } } };
@@ -63,9 +64,11 @@ test("dependent closure proof refuses missing, substituted or failed standalone 
   const manifestPath = "ci/consumers/native/Cargo.toml";
   const config = { rust: { dependent: { checkFeatureSets: [], consumerRows: [{ manifestPath }, { manifestPath, args: ["--features", "engine"] }] } } };
   const plan = dependentClosureEvidence({ selected: ["dependent"], config });
+  // Every frozen compile command names the release profile and the host target (dd59261d4).
+  const host = `--profile release --target ${hostTarget()}`;
   assert.deepEqual(plan.expected.slice(-2).map((row) => row.command), [
-    `cargo check --manifest-path ${manifestPath} --locked`,
-    `cargo check --manifest-path ${manifestPath} --locked --features engine`,
+    `cargo check ${host} --manifest-path ${manifestPath} --locked`,
+    `cargo check ${host} --manifest-path ${manifestPath} --locked --features engine`,
   ]);
   const results = plan.expected.map((row) => ({ ...row, ok: true, code: 0, timedOut: false, seconds: 1 }));
   assert.equal(dependentClosureEvidence({ selected: ["dependent"], config, results }).ok, true);

@@ -24,7 +24,8 @@ test("rows mirror the hosted npm verify: frozen install pinned to the store, the
   assert.ok(rows[1].args.includes("--filter") && rows[1].args.includes("@rightkit/legal...") && rows[1].args.slice(-2).join(" ") === "run build");
   assert.deepEqual(rows[2].args, ["--dir", "packages/legal", "run", "test"]);
   assert.throws(() => packageRows("@rightkit/legal", pkg, {}), /store pin/);
-  assert.throws(() => packageRows("@rightkit/x", { ...pkg, scripts: {} }, { storeDir: "/s" }), /no test script/);
+  // No test script, no test row (8811af2d2; Adrian, 2026-11-03).
+  assert.deepEqual(packageRows("@rightkit/x", { ...pkg, scripts: {} }, { storeDir: "/s" }).map((r) => r.id), ["install", "build-closure"]);
 });
 
 test("the attestation expectation binds the adapter id, this host's node and the pinned pnpm script", () => {

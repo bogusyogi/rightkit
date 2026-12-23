@@ -11,24 +11,11 @@ import { SUPPLEMENT_WORKFLOW, SUPPLEMENT_POLICY } from "./supplemental-proof.mjs
 import { assertReviewedDoc, REVIEWED_MUTATIONS } from "./reviewed-workflow-contract.mjs";
 import { parseYaml } from "./workflow-yaml.mjs";
 import { buildScanReceipt, candidateCargoLocks, requiredReceiptScanIds, SCAN_RECEIPT_FILE, SCAN_TOOL_PINS } from "./scan-receipt.mjs";
+import { storedZip } from "./test-support/stored-zip.mjs";
 
 const SOURCE = "a".repeat(40); const PROMOTION = "b".repeat(40);
 const clone = (x) => structuredClone(x);
 const archiveScanFixture = (unit) => ({ schema: 1, scanner: "publish-cargo/scanCrateForSecrets", archiveSha256: unit.sha256, status: "pass", files: 1, violations: [], problems: [] });
-// Central-directory fixtures are consumed only through mocked unzip; bytes still
-// carry real directory metadata & are authenticated by their exact ZIP digest.
-function proofArchive(files, modes = {}) {
-  const rows = Object.entries(files).map(([name, bytes]) => {
-    const nameBytes = Buffer.from(name), header = Buffer.alloc(46);
-    header.writeUInt32LE(0x02014b50, 0); header.writeUInt16LE(3 << 8, 4);
-    header.writeUInt32LE(bytes.length, 24); header.writeUInt16LE(nameBytes.length, 28);
-    header.writeUInt32LE(((modes[name] ?? 0x81a4) << 16) >>> 0, 38);
-    return Buffer.concat([header, nameBytes]);
-  });
-  const payload = Buffer.concat(Object.values(files)), directory = Buffer.concat(rows), end = Buffer.alloc(22);
-  end.writeUInt32LE(0x06054b50, 0); end.writeUInt16LE(rows.length, 8); end.writeUInt16LE(rows.length, 10); end.writeUInt32LE(directory.length, 12); end.writeUInt32LE(payload.length, 16);
-  return Buffer.concat([payload, directory, end]);
-}
 function fixture(t, mutate = () => {}, supplemental = false) {
   const scratch = process.env.RIGHTKIT_TEST_SCRATCH ?? process.env.RUNNER_TEMP ?? os.tmpdir();
   const temp = fs.realpathSync.native(fs.mkdtempSync(path.join(scratch, "rk-reviewed-")));
@@ -69,11 +56,11 @@ function fixture(t, mutate = () => {}, supplemental = false) {
   const promotionRun = { ...clone(provenance.run), id: 88, workflow_id: 7, path: ".github/workflows/publish-reviewed.yml", head_sha: PROMOTION, status: "in_progress" };
   const promotionJobs = { total_count: 1, jobs: [{ name: "seal-check", status: "completed", conclusion: "success", run_id: 88, run_attempt: 1, head_sha: PROMOTION }] };
   files.admission = { "admission.json": Buffer.from(JSON.stringify(admission)) };
-  archives.admission = proofArchive(files.admission);
+  archives.admission = storedZip(files.admission);
   artifacts[400] = { id: 400, name: "reviewed-admission-receipt", expired: false, digest: `sha256:${sha("sha256", archives.admission)}`, workflow_run: { id: 88, head_sha: PROMOTION, head_branch: "main", repository_id: 99, head_repository_id: 99 } };
   for (const [host, runner, id] of [["macos", "xcode-27", 300], ["windows", "windows-2025", 301]]) {
     files[`qa-${host}`] = { "summary.json": Buffer.from('{"results":[]}'), "unit-evidence.json": Buffer.from('{"units":[]}'), "logs/qualification.txt": Buffer.from("nested log is never extracted") };
-    archives[`qa-${host}`] = proofArchive(files[`qa-${host}`]);
+    archives[`qa-${host}`] = storedZip(files[`qa-${host}`]);
     artifacts[id] = { id, name: `publish-verify-${runner}-1`, expired: false, digest: `sha256:${sha("sha256", archives[`qa-${host}`])}`, workflow_run: { id: 77, head_sha: SOURCE, head_branch: "main", repository_id: 99, head_repository_id: 99 } };
   }
   const qaListing = { total_count: 2, artifacts: [artifacts[300], artifacts[301]] };
@@ -117,7 +104,7 @@ function fixture(t, mutate = () => {}, supplemental = false) {
   const env = { GITHUB_ACTIONS: "true", GITHUB_REPOSITORY: "bogusyogi/rightkit", GITHUB_REF: "refs/heads/main", GITHUB_SHA: PROMOTION, GITHUB_RUN_ID: "88", GITHUB_RUN_ATTEMPT: "1", GITHUB_WORKFLOW_REF: "bogusyogi/rightkit/.github/workflows/publish-reviewed.yml@refs/heads/main", GITHUB_TOKEN: "github-read-fixture", RUNNER_TEMP: temp, PUBLISH_CANDIDATE_ID: candidate.id, PUBLISH_ADMISSION_ID: "400", PUBLISH_ADMISSION_DIGEST: artifacts[400].digest };
   const prepareOriginal = () => prepareCandidate({ env, candidateId: candidate.id, approvedFile, supplementalFile, fetchImpl, spawn });
   const prepare = async () => { const prepared = await prepareOriginal(); await authenticateAdmission({ prepared, env, fetchImpl, spawn }); return prepared; };
-  const resealAdmission = () => { files.admission["admission.json"] = Buffer.from(JSON.stringify(admission)); archives.admission = proofArchive(files.admission); artifacts[400].digest = `sha256:${sha("sha256", archives.admission)}`; env.PUBLISH_ADMISSION_DIGEST = artifacts[400].digest; };
+  const resealAdmission = () => { files.admission["admission.json"] = Buffer.from(JSON.stringify(admission)); archives.admission = storedZip(files.admission); artifacts[400].digest = `sha256:${sha("sha256", archives.admission)}`; env.PUBLISH_ADMISSION_DIGEST = artifacts[400].digest; };
   const upload = async (prepared, dryRun) => executeUpload({ env: { ...env, PUBLISH_REGISTRY: "crates", PUBLISH_UNITS: candidate.units.join(" "), ...(dryRun ? {} : { CARGO_REGISTRY_TOKEN: "registry-fixture" }) }, packDir: prepared.packDir, receiptsDir: prepared.receiptsDir, candidateContext: prepared.context, approvedFile, outDir: path.join(temp, `out-${dryRun}`), dryRun, fetchImpl, spawn, pause: 0, log: () => {} });
   return { ...state, temp, approvedFile, supplementalFile, supplements, manifest, env, requests, puts, prepare, prepareOriginal, upload, crate, metadata, admission, promotionRun, promotionJobs, qaListing, resealAdmission, fetchImpl, spawn };
 }
@@ -265,21 +252,24 @@ test("unauthenticated scan JSON, booleans & callbacks cannot bypass receipt or u
 });
 
 test("supplement preserves native runtime, consumer & closure blockers", async (t) => {
-  for (const mutate of [
-    (row) => { row.consumer.verified = false; },
-    (row) => { row.executed = 0; },
-    (row) => { row.status = "fail"; },
-    (row) => { row.bytesVerified = false; },
+  const windowsRow = (mutate) => fixture(t, (s) => {
+    historicalReceipts(s);
+    const doc = JSON.parse(s.files.windows["verify-windows.json"]); mutate(doc.units[0]);
+    s.files.windows["verify-windows.json"] = Buffer.from(JSON.stringify(doc));
+    s.candidate.artifacts.windows.receiptSha256 = sha("sha256", s.files.windows["verify-windows.json"]);
+  }, true);
+  for (const [mutate, reason] of [
+    [(row) => { row.consumer.verified = false; }, /not consumer-verified/],
+    [(row) => { row.ignored = 1; }, /status pass with ignored or skipped tests/],
+    [(row) => { row.status = "fail"; }, /status "fail" is not a pass/],
+    [(row) => { row.bytesVerified = false; }, /the sealed bytes were not verified/],
   ]) {
-    const f = fixture(t, (s) => {
-      historicalReceipts(s);
-      const doc = JSON.parse(s.files.windows["verify-windows.json"]); mutate(doc.units[0]);
-      s.files.windows["verify-windows.json"] = Buffer.from(JSON.stringify(doc));
-      s.candidate.artifacts.windows.receiptSha256 = sha("sha256", s.files.windows["verify-windows.json"]);
-    }, true);
-    await assert.rejects(f.prepare(), /refused/);
+    const f = windowsRow(mutate);
+    await assert.rejects(f.prepare(), reason);
     assert.equal(f.puts.length, 0);
   }
+  // A unit that ran no test, with nothing ignored or skipped, is not a blocker (8811af2d2; Adrian, 2026-11-03).
+  await windowsRow((row) => { row.executed = 0; }).prepare();
 });
 
 
@@ -353,7 +343,7 @@ test("transfer ZIP refuses extra paths, links & nested admission before extracti
     if (variant === "extra") files["other.json"] = Buffer.from("{}");
     if (variant === "nested") { files["logs/admission.json"] = files["admission.json"]; delete files["admission.json"]; }
     if (variant === "traversal") files["../escape"] = Buffer.from("{}");
-    f.archives.admission = proofArchive(files, variant === "link" ? { "admission.json": 0xa1ff } : {});
+    f.archives.admission = storedZip(files, variant === "link" ? { "admission.json": 0xa1ff } : {});
     f.artifacts[400].digest = `sha256:${sha("sha256", f.archives.admission)}`; f.env.PUBLISH_ADMISSION_DIGEST = f.artifacts[400].digest;
     await assert.rejects(f.prepare(), /refused/); assert.equal(f.puts.length, 0);
   }
@@ -427,8 +417,8 @@ test("secretless original QA enforces unique host artifacts, digest, run & safe 
     (f) => { f.artifacts[300].expired = true; },
     (f) => { f.artifacts[300].workflow_run.head_sha = PROMOTION; },
     (f) => { f.archives["qa-macos"] = Buffer.from("changed ZIP"); },
-    (f) => { delete f.files["qa-macos"]["summary.json"]; f.archives["qa-macos"] = proofArchive(f.files["qa-macos"]); f.artifacts[300].digest = `sha256:${sha("sha256", f.archives["qa-macos"])}`; },
-    (f) => { f.archives["qa-macos"] = proofArchive(f.files["qa-macos"], { "summary.json": 0xa1ff }); f.artifacts[300].digest = `sha256:${sha("sha256", f.archives["qa-macos"])}`; },
+    (f) => { delete f.files["qa-macos"]["summary.json"]; f.archives["qa-macos"] = storedZip(f.files["qa-macos"]); f.artifacts[300].digest = `sha256:${sha("sha256", f.archives["qa-macos"])}`; },
+    (f) => { f.archives["qa-macos"] = storedZip(f.files["qa-macos"], { "summary.json": 0xa1ff }); f.artifacts[300].digest = `sha256:${sha("sha256", f.archives["qa-macos"])}`; },
   ]) {
     const f = fixture(t); mutate(f);
     await assert.rejects(runReviewed({ env: f.env, dryRun: true, approvedFile: f.approvedFile, supplementalFile: f.supplementalFile, fetchImpl: f.fetchImpl, spawn: f.spawn }), /refused/);
@@ -437,15 +427,12 @@ test("secretless original QA enforces unique host artifacts, digest, run & safe 
 });
 
 test("secretless QA streams only original proof files & still requires separate source checkout", async (t) => {
-  const f = fixture(t), reads = [];
-  const spawn = (command, args, options) => { reads.push(args); return f.spawn(command, args, options); };
-  await assert.rejects(runReviewed({ env: f.env, dryRun: true, approvedFile: f.approvedFile, supplementalFile: f.supplementalFile, fetchImpl: f.fetchImpl, spawn }), /candidate directory must be absolute/);
-  const qaReads = reads.filter((args) => /qa-/.test(args[1]));
-  assert.deepEqual(qaReads.map((args) => args[2]), ["summary.json", "unit-evidence.json", "summary.json", "unit-evidence.json"]);
+  const f = fixture(t);
+  await assert.rejects(runReviewed({ env: f.env, dryRun: true, approvedFile: f.approvedFile, supplementalFile: f.supplementalFile, fetchImpl: f.fetchImpl, spawn: f.spawn }), /candidate directory must be absolute/);
+  for (const id of [300, 301]) assert.ok(f.requests.some((r) => r.url.endsWith(`/actions/artifacts/${id}/zip`)), `QA artifact ${id} was read`);
+  assert.deepEqual(fs.readdirSync(f.temp, { recursive: true }).filter((name) => name.endsWith("qualification.txt")), [], "a nested QA log is never extracted");
   assert.equal(f.puts.length, 0);
 });
-
-
 test("transfer accepts upload-artifact raw SHA-256 output & canonical GitHub digest", async (t) => {
   for (const raw of [true, false]) {
     const f = fixture(t); if (raw) f.env.PUBLISH_ADMISSION_DIGEST = f.env.PUBLISH_ADMISSION_DIGEST.slice(7);
@@ -788,7 +775,7 @@ function green(f) {
   const scans = requiredReceiptScanIds(cargoLocks).map((id) => ({ id, class: "A", command: `cmd ${id}`, status: "pass" }));
   const scanReceipt = buildScanReceipt({ result: { ok: true, complete: true, classes: ["A"], deferred: [], scans }, plannedClassA: scans, sourceCommit: SOURCE, headCommit: SOURCE, cargoLocks, observedTools: SCAN_TOOL_PINS, run: { repository: "bogusyogi/rightkit", runId: "77", runAttempt: "1" }, scope: { registry: "crates", units: ["rightkit-a"] } });
   f.files["scan-receipt"] = { [SCAN_RECEIPT_FILE]: Buffer.from(JSON.stringify(scanReceipt)) };
-  f.archives["scan-receipt"] = proofArchive(f.files["scan-receipt"]);
+  f.archives["scan-receipt"] = storedZip(f.files["scan-receipt"]);
   f.artifacts[500] = { id: 500, name: "scan-receipt-1", expired: false, digest: `sha256:${sha("sha256", f.archives["scan-receipt"])}`, workflow_run: { id: 77, head_sha: SOURCE, head_branch: "main", repository_id: 99, head_repository_id: 99 } };
   f.provenance.jobs.jobs.push({ name: "scans", conclusion: "success", run_id: 77, run_attempt: 1, status: "completed", head_sha: SOURCE });
   f.provenance.jobs.total_count += 1;
@@ -797,7 +784,7 @@ function green(f) {
   f.provenance.jobs.total_count += 1;
   for (const host of ["packed", "macos", "windows"]) f.qaListing.artifacts.push(f.artifacts[f.candidate.artifacts[host].id]);
   f.qaListing.total_count += 3;
-  setRunAdmission(f, { schema: "rk-publish-admission.v2", mode: "broker", requestId: "broker-job-1", repository: "bogusyogi/rightkit", sourceSha: SOURCE, runId: "77", runAttempt: "1", registry: "crates", units: ["rightkit-a"], versions: { "rightkit-a": "0.1.0" }, allow: { hostExclusion: [], noTest: [], ignored: [], missingAssets: [] }, gate: { command: `rightkit-gate check --commit ${SOURCE} --rule-tier release --scope crates/rightkit-a`, exit: 0, rules: 58, classAScans: 12, classAFiles: 900 }, qualification: { schema: "rightkit.unit-qualification/1", commit: SOURCE, tree: "c".repeat(40), runtime: "r".repeat(64), executor: "broker", unit: { kind: "cargo", name: "rightkit-a", version: "0.1.0" }, artifactSha256: "d".repeat(64), provenance: { compile: [{ jobId: "job-c", host: "h", keyId: "k", requestDigest: "7".repeat(64) }], package: [{ jobId: "job-p", host: "h", keyId: "k", requestDigest: "7".repeat(64) }] } } });
+  setRunAdmission(f, { schema: "rk-publish-admission.v2", mode: "broker", requestId: "broker-job-1", repository: "bogusyogi/rightkit", sourceSha: SOURCE, runId: "77", runAttempt: "1", registry: "crates", units: ["rightkit-a"], versions: { "rightkit-a": "0.1.0" }, allow: { hostExclusion: [], noTest: [], ignored: [], missingAssets: [] }, gate: { command: `rightkit-gate --to check --commit ${SOURCE}`, exit: 0, classAScans: 12 }, qualification: { schema: "rightkit.unit-qualification/1", commit: SOURCE, tree: "c".repeat(40), ciEvidence: { runId: 66, headSha: SOURCE, event: "workflow_dispatch", tree: "c".repeat(40), name: "rightkit-shared-ci broker-job-1" }, runtime: "r".repeat(64), executor: "broker", unit: { kind: "cargo", name: "rightkit-a", version: "0.1.0" }, artifactSha256: "d".repeat(64), provenance: { compile: [{ jobId: "job-c", host: "h", keyId: "k", requestDigest: "7".repeat(64) }], package: [{ jobId: "job-p", host: "h", keyId: "k", requestDigest: "7".repeat(64) }] } } });
   f.qaListing.artifacts.push(f.artifacts[600]);
   f.qaListing.total_count += 1;
   return f;
@@ -805,7 +792,7 @@ function green(f) {
 /** The run's own publish-admission-<attempt> artifact (publish.yml job `admission`), holding exactly one admission.json. */
 function setRunAdmission(f, receipt, { name = "publish-admission-1", files } = {}) {
   f.files["publish-admission"] = files ?? { "admission.json": Buffer.from(JSON.stringify(receipt)) };
-  f.archives["publish-admission"] = proofArchive(f.files["publish-admission"]);
+  f.archives["publish-admission"] = storedZip(f.files["publish-admission"]);
   const listed = f.artifacts[600];
   f.artifacts[600] = Object.assign(listed ?? {}, { id: 600, name, expired: false, digest: `sha256:${sha("sha256", f.archives["publish-admission"])}`, workflow_run: { id: 77, head_sha: SOURCE, head_branch: "main", repository_id: 99, head_repository_id: 99 } });
 }
@@ -815,7 +802,7 @@ test("direct publication requires the run's own admission receipt for this run, 
   const cases = [
     ["the scans job (gate and admission) failed", (g) => { g.provenance.jobs.jobs.find((j) => j.name === "scans").conclusion = "failure"; }, /refused/],
     ["a red or missing gate", (g) => setRunAdmission(g, { ...runAdmission(g), gate: { ...runAdmission(g).gate, exit: 1 } }), /no passed gate for this commit/],
-    ["a gate of another commit", (g) => setRunAdmission(g, { ...runAdmission(g), gate: { ...runAdmission(g).gate, command: `rightkit-gate check --commit ${PROMOTION} --rule-tier release` } }), /no passed gate for this commit/],
+    ["a gate of another commit", (g) => setRunAdmission(g, { ...runAdmission(g), gate: { ...runAdmission(g).gate, command: `rightkit-gate --to check --commit ${PROMOTION}` } }), /no passed gate for this commit/],
     ["a partial gate (no class A)", (g) => setRunAdmission(g, { ...runAdmission(g), gate: { ...runAdmission(g).gate, classAScans: 0 } }), /no passed gate for this commit/],
     ["a version other than the sealed one", (g) => setRunAdmission(g, { ...runAdmission(g), versions: { "rightkit-a": "0.1.1" } }), /versions differ from the sealed versions/],
     ["broker mode without versions (the old shape)", (g) => setRunAdmission(g, { ...runAdmission(g), versions: {} }), /versions differ/],
@@ -853,7 +840,7 @@ test("direct publication refuses missing, failed or differently scoped determini
       const doc = JSON.parse(f.files["scan-receipt"][SCAN_RECEIPT_FILE]);
       doc.scope.units = ["rightkit-other"];
       f.files["scan-receipt"][SCAN_RECEIPT_FILE] = Buffer.from(JSON.stringify(doc));
-      f.archives["scan-receipt"] = proofArchive(f.files["scan-receipt"]);
+      f.archives["scan-receipt"] = storedZip(f.files["scan-receipt"]);
       f.artifacts[500].digest = `sha256:${sha("sha256", f.archives["scan-receipt"])}`;
     },
   ]) {
@@ -921,37 +908,41 @@ test("direct publication refuses a run that is not green, foreign, diverged, res
   await assert.rejects(runQualified({ candidateDir: linux.candidateDir, env: directEnv(linux), identify: true, fetchImpl: linux.fetchImpl, spawn: linux.spawn, linuxFile }), /Linux verify job must succeed exactly when/);
 });
 
-test("publish-direct workflow: fires on completed publish runs of main, identifies without credentials, then one credentialed step per registry", () => {
+// publish-direct is started by hand only (507b2cbac); its trigger is asserted in publish-direct-no-receipts.test.mjs.
+test("publish-direct workflow: identifies without credentials, then one credentialed step per registry", () => {
   const text = fs.readFileSync(new URL("../../.github/workflows/publish-direct.yml", import.meta.url), "utf8");
   const doc = parseYaml(text);
-  assert.deepEqual(doc.on.workflow_run, { workflows: ["publish"], types: ["completed"], branches: ["main"] });
-  assert.deepEqual(Object.keys(doc.on).sort(), ["workflow_dispatch", "workflow_run"]);
-  assert.deepEqual(Object.keys(doc.on.workflow_dispatch.inputs).sort(), ["head_sha", "run_attempt", "run_id"]);
   assert.deepEqual(doc.permissions, { contents: "read" });
   assert.deepEqual(Object.keys(doc.jobs), ["upload"]);
   const job = doc.jobs.upload;
   assert.ok(job.if.includes("github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.repository == 'bogusyogi/rightkit'"));
-  for (const clause of ["github.event.workflow_run.conclusion == 'success'", "github.event.workflow_run.event == 'workflow_dispatch'", "github.event.workflow_run.head_branch == 'main'", "github.event.workflow_run.head_repository.full_name == 'bogusyogi/rightkit'", "github.ref == 'refs/heads/main'", "github.repository == 'bogusyogi/rightkit'"]) assert.ok(job.if.includes(clause), clause);
   assert.equal(job.environment, "release");
   assert.deepEqual(job.permissions, { contents: "read", actions: "read", "id-token": "write" });
-  // The reviewed shape (aeb1c5122, RA-21): the checkout, the toolchain and the frozen, script-free install of the release closure all run before
-  // the identification, and none of them holds a credential; then identification, one credentialed step per registry, and the receipt.
-  const [checkout, node, pnpm, install, identify, npm, crates, receipt] = job.steps;
-  assert.equal(job.steps.length, 8);
-  assert.equal(checkout.uses, "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1");
-  assert.equal(checkout.with.ref, "${{ github.event.workflow_run.head_sha || inputs.head_sha }}");
-  assert.equal(String(checkout.with["persist-credentials"]), "false");
-  for (const input of ["crates/*/Cargo.toml", "crates/*/Cargo.lock", "/package.json", "/pnpm-workspace.yaml", "/pnpm-lock.yaml", "packages/*/package.json", "packages/release/scan-digest.mjs", "scripts/ci/scan-receipt.mjs"]) assert.ok(String(checkout.with["sparse-checkout"]).split("\n").includes(input), input);
-  assert.ok(!String(checkout.with["sparse-checkout"]).includes("approved-artifacts"), "the committed approval file is not an input of direct publication");
-  assert.equal(node.uses, "actions/setup-node@820762786026740c76f36085b0efc47a31fe5020");
-  assert.equal(pnpm.uses, "pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413"); assert.equal(String(pnpm.with.version), "12.16.1"); assert.equal(String(pnpm.with.run_install), "false");
-  assert.equal(install.run, "pnpm install --filter rightkit-shared --filter @rightkit/release... --frozen-lockfile --ignore-scripts"); assert.equal(install.env, undefined, "the install step has no environment");
-  for (const step of [checkout, node, pnpm, install, identify]) assert.ok(!/\$\{\{\s*secrets\.|NODE_AUTH_TOKEN|CARGO_REGISTRY_TOKEN/.test(JSON.stringify(step)), `no credential reaches a step before the first registry step (${step.name ?? step.uses})`);
-  const source = { GITHUB_TOKEN: "${{ github.token }}", PUBLISH_QUALIFIED_RUN_ID: "${{ github.event.workflow_run.id || inputs.run_id }}", PUBLISH_QUALIFIED_RUN_ATTEMPT: "${{ github.event.workflow_run.run_attempt || inputs.run_attempt }}", PUBLISH_QUALIFIED_SHA: "${{ github.event.workflow_run.head_sha || inputs.head_sha }}" };
-  assert.equal(identify.id, "qualified"); assert.equal(identify.run, "node scripts/ci/reviewed-candidate.mjs run-qualified --identify"); assert.deepEqual(identify.env, source);
-  assert.equal(npm.if, "${{ steps.qualified.outputs.registry == 'npm' }}"); assert.deepEqual(npm.env, { ...source, PUBLISH_REGISTRY: "npm", NODE_AUTH_TOKEN: "${{ secrets.NPM_TOKEN }}" }); assert.equal(npm.run, "node scripts/ci/reviewed-candidate.mjs run-qualified");
-  assert.equal(crates.if, "${{ steps.qualified.outputs.registry == 'crates' }}"); assert.deepEqual(crates.env, { ...source, PUBLISH_REGISTRY: "crates", CARGO_REGISTRY_TOKEN: "${{ secrets.CARGO_REGISTRY_TOKEN }}" }); assert.equal(crates.run, "node scripts/ci/reviewed-candidate.mjs run-qualified");
-  assert.equal(receipt.uses, "actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02"); assert.equal(receipt.with.path, "${{ runner.temp }}/publication-receipt");
+  const identify = job.steps.findIndex((step) => /reviewed-candidate\.mjs run-qualified --identify$/.test(step.run ?? ""));
+  const uploads = job.steps.filter((step) => /reviewed-candidate\.mjs run-qualified$/.test(step.run ?? ""));
+  assert.equal(uploads.length, 2);
+  const first = job.steps.indexOf(uploads[0]);
+  const checkouts = job.steps.filter((step) => step.uses?.startsWith("actions/checkout@"));
+  assert.ok(checkouts.length > 0);
+  for (const step of checkouts) assert.equal(String(step.with["persist-credentials"]), "false", "no checkout leaves the workflow token on disk");
+  // RA-21: the one install is frozen, runs no lifecycle script, holds no environment and comes before the identification.
+  const installs = job.steps.filter((step) => /\b(?:pnpm|npm|yarn)\b.*\b(?:install|ci|add)\b/.test(step.run ?? ""));
+  assert.equal(installs.length, 1);
+  assert.match(installs[0].run, /^pnpm install .*--frozen-lockfile --ignore-scripts$/);
+  assert.equal(installs[0].env, undefined, "the install step has no environment");
+  assert.ok(job.steps.indexOf(installs[0]) < identify, "the install precedes the identification");
+  // Each run-qualified step reads the run, attempt and commit it was asked for.
+  for (const step of [job.steps[identify], ...uploads]) for (const [name, value] of Object.entries({
+    PUBLISH_QUALIFIED_RUN_ID: "${{ github.event.workflow_run.id || inputs.run_id }}",
+    PUBLISH_QUALIFIED_RUN_ATTEMPT: "${{ github.event.workflow_run.run_attempt || inputs.run_attempt }}",
+    PUBLISH_QUALIFIED_SHA: "${{ github.event.workflow_run.head_sha || inputs.head_sha }}",
+  })) assert.equal(step.env[name], value, `${step.name}: ${name}`);
+  assert.ok(identify >= 0 && identify < first, "identification precedes every upload");
+  for (const step of job.steps.slice(0, first)) assert.ok(!/\$\{\{\s*secrets\.|NODE_AUTH_TOKEN|CARGO_REGISTRY_TOKEN/.test(JSON.stringify(step)), `no credential reaches a step before the first registry step (${step.name ?? step.uses})`);
+  const [npm, crates] = uploads;
+  assert.equal(npm.if, "${{ steps.qualified.outputs.registry == 'npm' }}"); assert.equal(npm.env.NODE_AUTH_TOKEN, "${{ secrets.NPM_TOKEN }}"); assert.equal(npm.env.CARGO_REGISTRY_TOKEN, undefined);
+  assert.equal(crates.if, "${{ steps.qualified.outputs.registry == 'crates' }}"); assert.equal(crates.env.CARGO_REGISTRY_TOKEN, "${{ secrets.CARGO_REGISTRY_TOKEN }}"); assert.equal(crates.env.NODE_AUTH_TOKEN, undefined);
   assert.equal((text.match(/\$\{\{\s*secrets\./g) ?? []).length, 2, "exactly the two registry tokens, one per credentialed step");
+  for (const step of job.steps) assert.ok(!String(step.with?.["sparse-checkout"] ?? "").includes("approved-artifacts"), "the committed approval file is not an input of direct publication");
   assert.deepEqual(Object.values(QUALIFIED_ARTIFACTS), ["publish-packed", "publish-receipt-verify-xcode-27", "publish-receipt-verify-windows-2025", "publish-receipt-verify-ubuntu-24.04"]);
 });

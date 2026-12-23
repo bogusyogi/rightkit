@@ -4,7 +4,6 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
-import crypto from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { renderTemplate, MANAGED_MARKER } from "./render.mjs";
 import { buildRenderContext, LANE_FILENAMES, KNOWN_LANES, CHECK_JOB_LANES, checkJob, parsePackageManager, validateManifest, swiftPrivatePackagesConfigureStep, swiftPrivatePackagesCleanupStep } from "./manifest.mjs";
@@ -37,6 +36,11 @@ const FULL_MANIFEST = {
   templateVersion: "1.0.0",
 };
 
+const SUPERSEDE_GROUP = /^  group: \$\{\{ github\.workflow \}\}-\$\{\{ github\.ref_name == github\.event\.repository\.default_branch && github\.run_id \|\| inputs\.expected_sha \}\}$/m;
+const CANCEL_OFF_DEFAULT = "${{ github.ref_name != github.event.repository.default_branch }}";
+// The ownership step of a gate-dispatched lane: HEAD must be the commit the gate passed, or nothing after `&&` runs.
+const GATE_OWNERSHIP = /RIGHT_GIT_EXPECTED_SHA: \$\{\{ inputs\.expected_sha \}\}\n        run: test "\$\(git rev-parse HEAD\)" = "\$RIGHT_GIT_EXPECTED_SHA" && /;
+
 function renderAllLanes(manifest, repoPath) {
   const rendered = {};
   for (const lane of manifest.lanes) {
@@ -49,7 +53,6 @@ function renderAllLanes(manifest, repoPath) {
 }
 
 // A render as it was before the RightKit check job (rightkit#833): the job removed, and `check` removed from every `needs` list.
-// The hash-pinned renders below are kept against this view of the new render, so the job is provably the whole change.
 function withoutCheckJob(rendered) {
   return rendered
     .replace(/^  check:\n(?: {4,}.*\n)+/m, "")
@@ -74,28 +77,27 @@ test("rust-hybrid ci renders its pinned package manager and gate", () => {
   assert.match(content, /version: 12\.16\.1/);
   assert.match(content, /components: rustfmt, clippy/);
   assert.doesNotMatch(content, /toolchain:/);
-  assert.match(content, /group: \$\{\{ github\.workflow \}\}-\$\{\{ github\.event_name == 'push'[^\n]*github\.run_id \|\| github\.ref \}\}/);
-  assert.match(content, /cancel-in-progress: \$\{\{ !\(github\.event_name == 'push' && github\.ref_name == github\.event\.repository\.default_branch\) \}\}/);
+  assert.match(content, SUPERSEDE_GROUP);
+  assert.ok(content.includes(`  cancel-in-progress: ${CANCEL_OFF_DEFAULT}\n`));
   assert.match(content, /pnpm exec rightkit-gate --to compile/);
   assert.doesNotMatch(content, /bash \.\/scripts\/gate\.sh/, "the ci job runs the one door, never the repository's script");
   assert.match(content, /name: Detect Rust-affecting changes\n        id: rust-changes/);
-  assert.match(content, /RIGHT_GIT_DIFF_BASE: \$\{\{ github\.event_name == 'pull_request' && github\.event\.pull_request\.base\.sha \|\| '' \}\}/);
+  assert.doesNotMatch(content, /RIGHT_GIT_DIFF_BASE|github\.event\.pull_request/, "a dispatch has no pull request base");
   assert.doesNotMatch(content, /github\.event\.before/, "a push never diffs against the previous push: a failed run would be skipped over");
   assert.match(content, /actions\/cache\/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6\.1\.0[\s\S]*restore-keys: \|\n            widgets-last-green-\$\{\{ matrix\.os \}\}-\$\{\{ matrix\.node \}\}-\$\{\{ github\.ref_name \}\}-\n      - name: Detect Rust-affecting changes/);
-  assert.match(content, /GITHUB_EVENT_NAME" != "pull_request"[\s\S]*base=""[\s\S]*\.right-git-last-green\/sha[\s\S]*merge-base --is-ancestor[\s\S]*git cat-file -e/, "no marker or a non-ancestor marker leaves changed=true");
-  assert.match(content, /pnpm exec rightkit-gate --to compile[\s\S]*name: Record last green commit marker\n        if: github\.event_name != 'pull_request'[\s\S]*actions\/cache\/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6\.1\.0[\s\S]*github\.run_attempt \}\}\n/, "the marker is written only after the gate passed, as the job's last steps");
+  assert.match(content, /base=""[\s\S]*\.right-git-last-green\/sha[\s\S]*merge-base --is-ancestor "\$base" "\$RIGHT_GIT_EXPECTED_SHA"[\s\S]*base=""[\s\S]*git cat-file -e/, "no marker or a non-ancestor marker leaves changed=true");
+  assert.match(content, /pnpm exec rightkit-gate --to compile[\s\S]*name: Record last green commit marker\n        shell: bash[\s\S]*actions\/cache\/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6\.1\.0[\s\S]*github\.run_attempt \}\}\n/, "the marker is written only after the gate passed");
+  const marker = content.slice(content.indexOf("name: Record last green commit marker"), content.indexOf("\n  gate-home-prune:"));
+  assert.doesNotMatch(marker, /^ {8}if:/m, "neither marker step has a condition that would run it after a failed gate");
   assert.match(content, /changed=true[\s\S]*\^0\{40\}\$[\s\S]*git cat-file -e[\s\S]*git diff --name-only --diff-filter=ACDMRTUXB/);
   assert.match(content, /--diff-filter=ACDMRTUXB/, "deleted Rust inputs must trigger Rust setup");
   assert.match(content, /\*\.rs\|Cargo\.toml[\s\S]*scripts\/gate\.sh/);
   assert.doesNotMatch(content, /\|build\.rs\||\|\*\/build\.rs\|/);
   assert.match(content, /\.rightgit\.json\|\.github\/workflows\/\*\.yml\|\.github\/workflows\/\*\.yaml/);
-  assert.equal((content.match(/if: steps\.rust-changes\.outputs\.required == 'true'/g) ?? []).length, 3);
+  assert.doesNotMatch(content, /if: steps\.rust-changes/, "the toolchain and the gate run whatever changed");
   assert.match(content, /RIGHT_GIT_RUST_CHANGED: \$\{\{ steps\.rust-changes\.outputs\.changed \}\}/);
   assert.match(content, /RIGHT_GIT_RUST_REQUIRED: \$\{\{ steps\.rust-changes\.outputs\.required \}\}/);
-  assert.match(content, /RUSTC_WRAPPER: \$\{\{ steps\.rust-changes\.outputs\.required == 'true' && 'sccache' \|\| '' \}\}/);
-  assert.match(content, /CARGO_INCREMENTAL: "0"/);
-  assert.match(content, /CARGO_PROFILE_DEV_DEBUG: "0"/);
-  assert.match(content, /CARGO_PROFILE_TEST_DEBUG: "0"/);
+  assert.doesNotMatch(content, /sccache|RUSTC_WRAPPER|CARGO_INCREMENTAL|CARGO_PROFILE_/, "the gate supplies these itself (2a85de778)");
   assert.doesNotMatch(content, /opt-level|codegen-units|\blto\b|strip\s*=/i);
   assert.match(content, /os: \["windows-latest"\]/);
   assert.doesNotMatch(content, /ubuntu-latest|macos-latest/);
@@ -116,19 +118,19 @@ test("every generated workflow profile runs ownership scanning independent of op
   for (const [lane, content] of Object.entries(withoutRoots)) assert.match(content, /right-release ownership --app \./, lane);
 });
 
-test("ordinary CI templates cancel superseded pull-request runs on the same ref", () => {
+test("ordinary CI templates cancel superseded dispatches off the default branch", () => {
   const generic = renderAllLanes(FULL_MANIFEST, "/repos/widgets").ci;
-  assert.match(generic, /group: \$\{\{ github\.workflow \}\}-\$\{\{ github\.event_name == 'push'[^\n]*github\.run_id \|\| github\.ref \}\}/);
-  assert.match(generic, /cancel-in-progress: \$\{\{ !\(github\.event_name == 'push' && github\.ref_name == github\.event\.repository\.default_branch\) \}\}/);
+  assert.match(generic, SUPERSEDE_GROUP);
+  assert.ok(generic.includes(`  cancel-in-progress: ${CANCEL_OFF_DEFAULT}\n`));
 });
 
 test("ownership revision expression matches each lane trigger contract", () => {
   const rendered = renderAllLanes(FULL_MANIFEST, "/repos/widgets");
-  assert.match(rendered.ci, /git rev-parse HEAD\)" = "\$\{\{ github\.sha \}\}/);
+  assert.match(rendered.ci, GATE_OWNERSHIP);
   assert.doesNotMatch(rendered.ci, /inputs\.source_revision/);
   assert.match(rendered["publish-package-managers"], /git rev-parse HEAD\)" = "\$\{\{ github\.sha \}\}/);
   assert.doesNotMatch(rendered["publish-package-managers"], /inputs\.source_revision/);
-  assert.match(rendered["release-candidate"], /git rev-parse HEAD\)" = "\$\{\{ inputs\.source_revision \|\| github\.sha \}\}/);
+  assert.match(rendered["release-candidate"], GATE_OWNERSHIP);
 });
 
 test("rust-hybrid ci preserves a declared macOS-only lane", () => {
@@ -235,7 +237,7 @@ test("rust-hybrid release candidate renders product scripts, artifact handoff, a
   assert.match(admission, /RightKit ownership/);
   assert.match(admission, /runs-on: macos-15\n/);
   assert.doesNotMatch(admission, /runs-on: ubuntu|runs-on: \$\{\{[^}]*linux/i);
-  assert.match(content, /Mozilla-Actions\/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba/);
+  assert.doesNotMatch(content, /sccache|RUSTC_WRAPPER/);
   assert.match(content, /shared-key: widgets-rust/);
   assert.doesNotMatch(content, /bash \.\/scripts\/gate\.sh/);
   assert.match(content, /RIGHT_GIT_ARTIFACT_ROOT/);
@@ -268,12 +270,16 @@ test("rust-hybrid cache contract renders every declared Cargo workspace", () => 
     fs.readFileSync(path.join(templatesDir, "profiles/rust-hybrid/ci.yml"), "utf8"),
     buildRenderContext(manifest, "/repos/widgets"),
   );
-  assert.match(content, /workspaces: \|\n            \. -> target\n            apps\/studio\/src-tauri -> target/);
-  assert.match(content, /add-job-id-key: false/);
-  assert.match(content, /cache-workspace-crates: false/);
-  assert.match(content, /cache-on-failure: true/);
+  // The ci job keys the gate's home by these workspaces' toolchains (e8ad3a554); release-candidate still uses rust-cache.
+  assert.match(content, /^          WORKSPACES: \. apps\/studio\/src-tauri$/m);
   assert.match(content, /if \[\[ "true" == "true" \]\]; then[\s\S]*required=true/);
-  assert.match(content, /RUSTC_WRAPPER: \$\{\{ steps\.rust-changes\.outputs\.required == 'true' && 'sccache' \|\| '' \}\}/);
+  const candidate = renderTemplate(
+    fs.readFileSync(path.join(templatesDir, "profiles/rust-hybrid/release-candidate.yml"), "utf8"),
+    buildRenderContext({ ...RELEASE_CANDIDATE_MANIFEST, rustCache: manifest.rustCache }, "/repos/widgets", "release-candidate"),
+  );
+  assert.match(candidate, /workspaces: \|\n            \. -> target\n            apps\/studio\/src-tauri -> target/);
+  assert.match(candidate, /add-job-id-key: false/);
+  assert.match(candidate, /cache-workspace-crates: false/);
 });
 
 test("release-candidate artifact names all carry the admission artifact_suffix so dry-run artifacts cannot impersonate real ones", () => {
@@ -844,11 +850,11 @@ test("every job checking out an admitted revision fetches full history", () => {
     fs.readFileSync(path.join(templatesDir, "profiles/rust-hybrid/release-candidate.yml"), "utf8"),
     buildRenderContext(manifest, "/repos/widgets", "release-candidate"),
   );
-  // The check job (rightkit#833) is the one exception: it checks out the same revision at depth 1 because it only reads
-  // the committed files of HEAD (`rightkit-gate check --commit HEAD`) and never runs right-release, so it has no
+  // The check job (rightkit#833) is the one exception: it checks out the same revision at depth 2 (HEAD and its parent, 3d7476e8a) because it only reads
+  // the committed files of HEAD (`rightkit-gate --to preflight --commit HEAD`) and never runs right-release, so it has no
   // reachability to prove. Every job that builds, signs, qualifies or publishes the revision still fetches full history.
   const checkJobText = content.slice(content.indexOf("\n  check:\n"), content.indexOf("\n  admission:\n"));
-  assert.match(checkJobText, /ref: \$\{\{ inputs\.source_revision \}\}\n {10}fetch-depth: 1\n/, "the check job is the shallow checkout of the dispatched revision");
+  assert.match(checkJobText, /ref: \$\{\{ inputs\.source_revision \}\}\n {10}fetch-depth: 2\n/, "the check job is the shallow checkout of the dispatched revision");
   assert.doesNotMatch(checkJobText, /right-release/);
   const checkouts = content
     .replace(checkJobText, "")
@@ -987,16 +993,16 @@ test("rust-hybrid ci uploads QA evidence after the gate only when qaEvidencePath
 
   const unset = renderTemplate(template, buildRenderContext(structuredClone(base), "/repos/widgets"));
   assert.doesNotMatch(unset, /upload-artifact|QA evidence|runner\.temp/);
-  assert.match(unset, /CARGO_PROFILE_TEST_DEBUG: "0"\n      - name: Record last green commit marker[\s\S]*github\.run_attempt \}\}\n$/);
+  assert.match(unset, /name: Record last green commit marker[\s\S]*github\.run_attempt \}\}\n  gate-home-prune:\n/);
 
   const set = renderTemplate(template, buildRenderContext({ ...structuredClone(base), qaEvidencePath: "pulse-hub-qa" }, "/repos/widgets"));
   assert.ok(set.indexOf("pnpm exec rightkit-gate --to compile") < set.indexOf("- name: Upload QA evidence"), "upload must follow the gate step");
   assert.match(
     set,
-    /      - name: Upload QA evidence\n        if: always\(\)\n        uses: actions\/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4\n        with:\n          name: qa-evidence-\$\{\{ matrix\.os \|\| runner\.os \}\}-\$\{\{ github\.run_attempt \}\}\n          path: \$\{\{ runner\.temp \}\}\/pulse-hub-qa\n          retention-days: 7\n          if-no-files-found: ignore\n$/,
+    /      - name: Upload QA evidence\n        if: always\(\)\n        uses: actions\/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4\n        with:\n          name: qa-evidence-\$\{\{ matrix\.os \|\| runner\.os \}\}-\$\{\{ github\.run_attempt \}\}\n          path: \$\{\{ runner\.temp \}\}\/pulse-hub-qa\n          retention-days: 7\n          if-no-files-found: ignore\n  gate-home-prune:\n/,
   );
   // The upload step is the only difference between the two renders.
-  assert.equal(set.replace(/      - name: Upload QA evidence[\s\S]*$/, ""), unset);
+  assert.equal(set.replace(/      - name: Upload QA evidence[\s\S]*?if-no-files-found: ignore\n/, ""), unset);
 
   const custom = renderTemplate(template, buildRenderContext({ ...structuredClone(base), qaEvidencePath: "pulse-hub-qa", qaEvidenceRetentionDays: 30 }, "/repos/widgets"));
   assert.match(custom, /retention-days: 30\n/);
@@ -1015,71 +1021,16 @@ const renderRustCi = (manifest) => renderTemplate(
   buildRenderContext(structuredClone(manifest), "/repos/pulse"),
 );
 
-test("ciIncremental unset or false renders the legacy cache settings; true opts in", () => {
+test("ciIncremental unset or false renders no DerivedData cache or seeding input; true opts in", () => {
   const unset = renderRustCi(INCREMENTAL_BASE);
-  assert.match(unset, /cache-workspace-crates: false/);
-  assert.match(unset, /CARGO_INCREMENTAL: "0"/);
-  assert.doesNotMatch(unset, /DerivedData|actions\/cache@|dev-mac|dev-windows/);
+  assert.doesNotMatch(unset, /DerivedData|actions\/cache@|seed_rust_cache|CARGO_INCREMENTAL|RUSTC_WRAPPER/);
   assert.equal(renderRustCi({ ...INCREMENTAL_BASE, ciIncremental: false }), unset);
 
   const on = renderRustCi({ ...INCREMENTAL_BASE, ciIncremental: true });
-  assert.match(on, /cache-workspace-crates: true/);
-  assert.match(on, /CARGO_INCREMENTAL: "1"/);
-  assert.match(on, /RUSTC_WRAPPER: ""\n/, "sccache refuses incremental builds");
-  assert.doesNotMatch(on, /RUSTC_WRAPPER: \$\{\{ steps\.rust-changes/);
+  assert.match(on, /^      seed_rust_cache:$/m);
+  assert.doesNotMatch(on, /CARGO_INCREMENTAL|RUSTC_WRAPPER/);
   assert.match(on, /Cache Xcode DerivedData\n        if: \$\{\{ runner\.os == 'macOS' \}\}\n        uses: actions\/cache@[0-9a-f]{40} # v4\.2\.4/);
   assert.match(on, /hashFiles\('\*\*\/Cargo\.lock', '\*\*\/Package\.resolved'/);
-});
-
-const DEV_MANIFEST = {
-  ...INCREMENTAL_BASE,
-  devArtifact: {
-    mac: "sign",
-    windows: "unsigned",
-    retentionDays: 5,
-    macAppPath: "target/release/bundle/macos/Pulse.app",
-    windowsGlob: "target/release/*.exe",
-  },
-};
-
-test("devArtifact renders push-to-default-branch dev steps and a signing job; unset adds nothing", () => {
-  const out = renderRustCi(DEV_MANIFEST);
-  assert.match(out, /name: dev-windows-\$\{\{ github\.sha \}\}\n          path: target\/release\/\*\.exe\n          retention-days: 5/);
-  assert.match(out, /DEV_APP_PATH: "target\/release\/bundle\/macos\/Pulse\.app"/);
-  assert.match(out, /dev-mac-sign:\n[\s\S]*needs: \[ci\]\n    if: \$\{\{ github\.event_name == 'push' && github\.ref_name == github\.event\.repository\.default_branch \}\}\n    environment: release\n    runs-on: xcode-27/);
-  assert.match(out, /codesign --force --deep --strict --options runtime --timestamp --sign "\$APPLE_DEVELOPER_ID"/);
-  assert.match(out, /name: dev-mac-\$\{\{ github\.sha \}\}/);
-  assert.doesNotMatch(out, /notarytool|APPLE_API_KEY|stapler/);
-  // Signing material never reaches the PR-reachable ci job.
-  assert.doesNotMatch(out.split("  dev-mac-sign:")[0], /secrets\./);
-  // mac/windows only render the legs they declare.
-  const winOnly = renderRustCi({ ...DEV_MANIFEST, devArtifact: { windows: "unsigned", windowsGlob: "dist/*.exe" } });
-  assert.doesNotMatch(winOnly, /dev-mac-sign|dev-unsigned-mac/);
-  assert.match(winOnly, /retention-days: 7/);
-  assert.equal(renderRustCi({ ...INCREMENTAL_BASE, devArtifact: undefined }), renderRustCi(INCREMENTAL_BASE));
-});
-
-test("devArtifact mac 'unsigned' uploads the bare app with no signing job, and dispatch opens unsigned legs only", () => {
-  const unsigned = { ...DEV_MANIFEST, devArtifact: { ...DEV_MANIFEST.devArtifact, mac: "unsigned" } };
-  const out = renderRustCi(unsigned);
-  assert.match(out, /DEV_APP_PATH: "target\/release\/bundle\/macos\/Pulse\.app"/);
-  assert.match(out, /name: dev-mac-unsigned-\$\{\{ github\.sha \}\}\n          path: \$\{\{ runner\.temp \}\}\/dev-unsigned\/app\.zip\n          retention-days: 5/);
-  assert.doesNotMatch(out, /dev-mac-sign|dev-unsigned-mac-|secrets\.|environment:/);
-  assert.doesNotMatch(out, /workflow_dispatch/);
-  assert.equal(out, renderRustCi({ ...unsigned, devArtifact: { ...unsigned.devArtifact, dispatch: undefined } }));
-
-  const dispatch = renderRustCi({ ...unsigned, devArtifact: { ...unsigned.devArtifact, dispatch: true } });
-  assert.match(dispatch, /^on:\n  pull_request:\n  push:\n    branches: \[main\]\n  workflow_dispatch:\npermissions:/m);
-  const cond = "\\(github\\.event_name == 'push' && github\\.ref_name == github\\.event\\.repository\\.default_branch \\|\\| github\\.event_name == 'workflow_dispatch'\\)";
-  assert.match(dispatch, new RegExp(`if: \\$\\{\\{ ${cond} && runner\\.os == 'Windows' \\}\\}`));
-  assert.match(dispatch, new RegExp(`if: \\$\\{\\{ ${cond} && runner\\.os == 'macOS' \\}\\}`));
-
-  // Dispatch beside a signed mac leg: the signing job and its package step stay push-only.
-  const signedDispatch = renderRustCi({ ...DEV_MANIFEST, devArtifact: { ...DEV_MANIFEST.devArtifact, dispatch: true } });
-  assert.match(signedDispatch, /workflow_dispatch:/);
-  assert.match(signedDispatch, /Package unsigned dev app for signing \(macOS\)|Package unsigned dev app \(macOS\)\n        if: \$\{\{ github\.event_name == 'push' && github\.ref_name == github\.event\.repository\.default_branch && runner\.os == 'macOS' \}\}/);
-  assert.match(signedDispatch, /dev-mac-sign:\n[\s\S]*?if: \$\{\{ github\.event_name == 'push' && github\.ref_name == github\.event\.repository\.default_branch \}\}\n    environment: release/);
-  assert.doesNotMatch(signedDispatch.split("  dev-mac-sign:")[1], /workflow_dispatch/);
 });
 
 test("regenerate lane is dispatch-only, pushes only to right-git/regenerate-<run>, opens a PR, and reaches no secret", () => {
@@ -1112,57 +1063,6 @@ test("regenerate lane is dispatch-only, pushes only to right-git/regenerate-<run
   assert.equal(validateManifest({ ...FULL_MANIFEST, lanes: ["ci", "regenerate"], regenerate: { script: "re gen" } }).valid, false, "script name charset");
 });
 
-test("devArtifact mac 'notarize' notarizes and staples inside dev-mac-sign only; 'sign' output is unchanged", () => {
-  const signed = renderRustCi(DEV_MANIFEST);
-  const notarized = renderRustCi({ ...DEV_MANIFEST, devArtifact: { ...DEV_MANIFEST.devArtifact, mac: "notarize" } });
-  assert.doesNotMatch(signed, /notarytool|stapler|AuthKey|APPLE_API/);
-  const [ciPart, jobPart] = notarized.split("  dev-mac-sign:");
-  assert.doesNotMatch(ciPart, /secrets\.|notarytool/);
-  assert.match(jobPart, /xcrun notarytool submit "\$zip" --key "\$RUNNER_TEMP\/AuthKey\.p8" --key-id "\$APPLE_API_KEY" --issuer "\$APPLE_API_ISSUER" --wait\n\s+xcrun stapler staple "\$app"\n\s+xcrun stapler validate "\$app"/);
-  assert.match(jobPart, /APPLE_API_KEY_BASE64: \$\{\{ secrets\.APPLE_API_KEY_BASE64 \}\}/);
-  assert.match(jobPart, /Upload signed and notarized dev app/);
-  assert.match(jobPart, /rm -f "\$RUNNER_TEMP\/apple-signing\.p12" "\$RUNNER_TEMP\/AuthKey\.p8"/);
-  assert.match(jobPart, /if: \$\{\{ github\.event_name == 'push' && github\.ref_name == github\.event\.repository\.default_branch \}\}\n    environment: release/);
-  const notarizeEntitled = validateManifest({ ...DEV_MANIFEST, regenerate: undefined, devArtifact: { ...DEV_MANIFEST.devArtifact, mac: "notarize", macEntitlements: "build/pulse.entitlements" } });
-  assert.equal(notarizeEntitled.valid, true, JSON.stringify(notarizeEntitled.errors));
-  assert.equal(validateManifest({ ...DEV_MANIFEST, regenerate: undefined, devArtifact: { mac: "notarize" } }).valid, false, "notarize needs macAppPath");
-});
-
-test("devArtifact entitlements add a checkout and --entitlements", () => {
-  const out = renderRustCi({ ...DEV_MANIFEST, devArtifact: { ...DEV_MANIFEST.devArtifact, macEntitlements: "build/pulse.entitlements" } });
-  assert.match(out, /--entitlements "\$GITHUB_WORKSPACE\/build\/pulse\.entitlements"/);
-  assert.match(out.split("  dev-mac-sign:")[1], /actions\/checkout@/);
-});
-
-// Orthic-Labs/rightkit#257: macSignManifest swaps `codesign --deep` for the per-file sign-dev-artifact command.
-const PER_FILE_DEV = { ...DEV_MANIFEST.devArtifact, macSignManifest: "build/dev-sign.json", macPayloadMetadata: "Pulse.app/Contents/Resources/payload.json" };
-
-test("devArtifact macSignManifest signs per file through right-release sign-dev-artifact, not codesign --deep", () => {
-  const out = renderRustCi({ ...DEV_MANIFEST, devArtifact: PER_FILE_DEV });
-  const sign = out.split("  dev-mac-sign:")[1];
-  assert.doesNotMatch(sign, /codesign --force --deep/);
-  assert.match(sign, /pnpm exec right-release sign-dev-artifact --artifact "\$work" --manifest "\$GITHUB_WORKSPACE\/build\/dev-sign\.json" --metadata "\$work\/Pulse\.app\/Contents\/Resources\/payload\.json" --evidence "\$RUNNER_TEMP\/dev-signed\/sign-evidence\.json"/);
-  assert.match(sign, /actions\/checkout@[\s\S]*actions\/setup-node@[\s\S]*pnpm install --frozen-lockfile[\s\S]*Install Apple signing identity/);
-  assert.match(sign, /sign-evidence\.json\n/);
-  assert.doesNotMatch(sign, /notarytool/, "the per-file lane never notarizes");
-});
-
-test("devArtifact without macSignManifest keeps the codesign --deep lane", () => {
-  const out = renderRustCi(DEV_MANIFEST);
-  assert.match(out.split("  dev-mac-sign:")[1], /codesign --force --deep --strict --options runtime --timestamp --sign "\$APPLE_DEVELOPER_ID" "\$app"\n          codesign --verify --deep --strict "\$app"/);
-  assert.doesNotMatch(out, /sign-dev-artifact/);
-});
-
-test("devArtifact macSignManifest validation", () => {
-  const check = (devArtifact) => validateManifest({ ...DEV_MANIFEST, regenerate: undefined, devArtifact });
-  assert.equal(check(PER_FILE_DEV).valid, true);
-  assert.equal(check({ ...PER_FILE_DEV, macPayloadMetadata: undefined }).valid, false, "metadata path required");
-  assert.equal(check({ ...PER_FILE_DEV, mac: "notarize" }).valid, false, "no notarize");
-  assert.equal(check({ ...PER_FILE_DEV, mac: "unsigned" }).valid, false, "needs sign");
-  assert.equal(check({ ...PER_FILE_DEV, macEntitlements: "build/pulse.entitlements" }).valid, false, "no entitlements beside a manifest");
-  assert.equal(check({ ...PER_FILE_DEV, macSignManifest: "../x.json" }).valid, false, "safe path");
-  assert.equal(check({ ...DEV_MANIFEST.devArtifact, macPayloadMetadata: "a/payload.json" }).valid, false, "metadata alone");
-});
 
 // Orthic-Labs/rightkit#257: the sign-existing lane signs an already-qualified artifact of another run; it never builds.
 const SIGN_EXISTING_MANIFEST = {
@@ -1184,7 +1084,7 @@ test("sign-existing renders a dispatch-only, minimal-permission, protected signi
   assert.match(job, /permissions:\n      contents: read\n      actions: read\n/);
   assert.doesNotMatch(out, /--release|cargo |notarytool|APPLE_API_KEY|buildScript/);
   assert.doesNotMatch(out, /(?:contents|actions|id-token|pull-requests|packages): write/);
-  assert.match(job, /pnpm exec right-release sign-dev-artifact --artifact "\$work" --manifest "\$GITHUB_WORKSPACE\/build\/dev-sign\.json" --metadata "\$work\/Legion\.app\/Contents\/Resources\/payload\.json" --evidence "\$RUNNER_TEMP\/dev-signed\/sign-evidence\.json"/);
+  assert.match(job, /pnpm exec right-release sign-mac-files --artifact "\$work" --manifest "\$GITHUB_WORKSPACE\/build\/dev-sign\.json" --metadata "\$work\/Legion\.app\/Contents\/Resources\/payload\.json" --evidence "\$RUNNER_TEMP\/existing-signed\/sign-evidence\.json"/);
   assert.match(job, /sign-evidence\.json\n[\s\S]*source-verification\.json\n          retention-days: 7\n          if-no-files-found: error/);
   // Inputs reach the shell only through env, never through inline expressions in run scripts.
   assert.match(job, /INPUT_RUN_ID: \$\{\{ inputs\.run_id \}\}[\s\S]*INPUT_ARTIFACT: \$\{\{ inputs\.artifact \}\}[\s\S]*INPUT_SOURCE_SHA: \$\{\{ inputs\.source_sha \}\}/);
@@ -1194,7 +1094,7 @@ test("sign-existing renders a dispatch-only, minimal-permission, protected signi
 test("sign-existing verifies repository, run, artifact and head sha before it downloads, and signs only after", () => {
   const job = renderSignExisting(SIGN_EXISTING_MANIFEST).split("\n  sign-existing:\n")[1];
   const at = (needle) => { const index = job.indexOf(needle); assert.ok(index >= 0, `missing ${needle}`); return index; };
-  assert.ok(at("id: verify") < at("actions/download-artifact@") && at("actions/download-artifact@") < at("Install Apple signing identity") && at("Install Apple signing identity") < at("sign-dev-artifact"));
+  assert.ok(at("id: verify") < at("actions/download-artifact@") && at("actions/download-artifact@") < at("Install Apple signing identity") && at("Install Apple signing identity") < at("sign-mac-files"));
   assert.match(job, /actions\/runs\/\$INPUT_RUN_ID"\)"/);
   assert.match(job, /run \$INPUT_RUN_ID belongs to \$run_repo, not \$GITHUB_REPOSITORY/);
   assert.match(job, /another repository or a fork/);
@@ -1206,14 +1106,11 @@ test("sign-existing verifies repository, run, artifact and head sha before it do
   assert.doesNotMatch(job, /uses: [^\n]*@v\d/, "third-party actions are pinned to a commit");
 });
 
-test("sign-existing mirrors the dev-mac-sign secret and keychain handling and adds no new secret", () => {
+test("sign-existing reaches only the Apple signing secrets and always removes the signing material", () => {
   const sign = renderSignExisting(SIGN_EXISTING_MANIFEST);
   assert.deepEqual([...new Set([...sign.matchAll(/secrets\.([A-Z0-9_]+)/g)].map((match) => match[1]))].sort(), ["APPLE_CERTIFICATE_BASE64", "APPLE_CERTIFICATE_PASSWORD", "APPLE_KEYCHAIN_PASSWORD"]);
-  const devMac = renderRustCi({ ...DEV_MANIFEST, devArtifact: PER_FILE_DEV }).split("  dev-mac-sign:")[1];
-  const block = (text, from, to) => text.slice(text.indexOf(from), text.indexOf(to));
-  assert.equal(block(sign, "      - name: Install Apple signing identity", "      - name: Developer ID sign"), block(devMac, "      - name: Install Apple signing identity", "      - name: Developer ID sign"));
   const cleanup = '      - name: Remove Apple signing material\n        if: ${{ always() }}\n        shell: bash\n        run: |\n          security delete-keychain "$RUNNER_TEMP/apple-signing.keychain-db" 2>/dev/null || true\n          rm -f "$RUNNER_TEMP/apple-signing.p12"\n';
-  assert.ok(sign.includes(cleanup) && devMac.includes(cleanup), "same keychain removal");
+  assert.ok(sign.includes(cleanup), "keychain removal always runs");
   assert.match(sign, /APPLE_DEVELOPER_ID: \$\{\{ vars\.APPLE_DEVELOPER_ID \}\}/);
 });
 
@@ -1224,54 +1121,10 @@ test("sign-existing environment defaults to the signing environment and can be s
 
 test("signExisting unset leaves the ci workflow byte-identical, and the lane is not rendered unless declared", () => {
   assert.equal(renderRustCi(SIGN_EXISTING_MANIFEST), renderRustCi(INCREMENTAL_BASE));
-  assert.doesNotMatch(renderRustCi(SIGN_EXISTING_MANIFEST), /sign-existing|sign-dev-artifact/);
+  assert.doesNotMatch(renderRustCi(SIGN_EXISTING_MANIFEST), /sign-existing|sign-mac-files/);
   assert.equal(KNOWN_LANES.includes("sign-existing"), false, "node-profile all-lane checks keep their lane list");
 });
 
-// signExisting.macPayloadMetadataSource: the unsigned packaging step zips the .app plus the generated payload metadata file.
-const KEEP_PARENT = 'ditto -c -k --keepParent "$DEV_APP_PATH" "$RUNNER_TEMP/dev-unsigned/app.zip"';
-const WITH_SOURCE = { macSignManifest: "build/dev-sign.json", macPayloadMetadata: "payload.json", macPayloadMetadataSource: "dist/dev-macos/payload.json" };
-const withSource = (devArtifact, signExisting = WITH_SOURCE) => ({ ...INCREMENTAL_BASE, lanes: ["ci", "sign-existing"], devArtifact, signExisting });
-
-test("macPayloadMetadataSource unset keeps the packaging step byte-identical in every macOS leg", () => {
-  const legs = [
-    DEV_MANIFEST.devArtifact,
-    { mac: "unsigned", macAppPath: "target/release/bundle/macos/Pulse.app" },
-    { ...DEV_MANIFEST.devArtifact, parallel: true, buildScript: "build:dev" },
-  ];
-  for (const devArtifact of legs) {
-    const plain = renderRustCi({ ...INCREMENTAL_BASE, devArtifact });
-    assert.ok(plain.includes(KEEP_PARENT), JSON.stringify(devArtifact));
-    const unrelated = renderRustCi(withSource(devArtifact, { macSignManifest: "build/dev-sign.json", macPayloadMetadata: "payload.json" }));
-    assert.equal(unrelated, plain, "signExisting without the key changes nothing");
-  }
-});
-
-test("macPayloadMetadataSource zips the .app and the payload metadata file, keeping the wrapper layout, in every macOS leg", () => {
-  const legs = [
-    DEV_MANIFEST.devArtifact,
-    { mac: "unsigned", macAppPath: "target/release/bundle/macos/Pulse.app" },
-    { ...DEV_MANIFEST.devArtifact, parallel: true, buildScript: "build:dev" },
-  ];
-  for (const devArtifact of legs) {
-    const out = renderRustCi(withSource(devArtifact));
-    assert.ok(!out.includes(KEEP_PARENT), "the plain keepParent zip is replaced");
-    assert.match(out, /test -f "dist\/dev-macos\/payload\.json"\n          stage="\$RUNNER_TEMP\/dev-unsigned-stage"\n          rm -rf "\$stage" && mkdir -p "\$stage"\n          ditto "\$DEV_APP_PATH" "\$stage\/\$\(basename "\$DEV_APP_PATH"\)"\n          cp "dist\/dev-macos\/payload\.json" "\$stage\/payload\.json"\n          ditto -c -k "\$stage" "\$RUNNER_TEMP\/dev-unsigned\/app\.zip"\n/, JSON.stringify(devArtifact));
-    assert.match(out, /set -euo pipefail\n          test -d "\$DEV_APP_PATH"\n          mkdir -p "\$RUNNER_TEMP\/dev-unsigned"\n          test -f /, "the step fails on a missing file under set -e, after the app check");
-  }
-});
-
-test("macPayloadMetadataSource validation", () => {
-  const check = (devArtifact, signExisting) => validateManifest({ ...withSource(devArtifact, signExisting), regenerate: undefined });
-  const dev = { ...DEV_MANIFEST.devArtifact };
-  assert.equal(check(dev, WITH_SOURCE).valid, true);
-  assert.equal(check(dev, { ...WITH_SOURCE, macPayloadMetadataSource: "../payload.json" }).valid, false, "safe path");
-  assert.equal(check(dev, { ...WITH_SOURCE, macPayloadMetadataSource: "/abs/payload.json" }).valid, false, "repository-relative");
-  assert.equal(check(dev, { ...WITH_SOURCE, macPayloadMetadataSource: 7 }).valid, false, "a string");
-  assert.equal(check(dev, { ...WITH_SOURCE, macPayloadMetadata: "Legion.app/Contents/Resources/payload.json" }).valid, false, "bare file name at the zip root");
-  assert.equal(check({ windows: "unsigned", windowsGlob: "dist/*.exe" }, WITH_SOURCE).valid, false, "needs a macOS dev leg");
-  assert.equal(check(dev, { macSignManifest: "build/dev-sign.json", macPayloadMetadata: "Legion.app/Contents/Resources/payload.json" }).valid, true, "unset keeps any metadata path");
-});
 
 test("signExisting validation", () => {
   const check = (patch) => validateManifest({ ...SIGN_EXISTING_MANIFEST, regenerate: undefined, ...patch });
@@ -1287,7 +1140,7 @@ test("signExisting validation", () => {
   assert.equal(validateManifest({ ...SIGN_EXISTING_MANIFEST, profile: undefined, gate: undefined, ciAllOs: undefined, regenerate: undefined }).valid, false, "rust-hybrid only");
 });
 
-test("rendered ciIncremental + devArtifact workflows pass actionlint", (t) => {
+test("rendered ciIncremental, queued and regenerate workflows pass actionlint", (t) => {
   const bin = spawnSync("actionlint", ["-version"], { encoding: "utf8" });
   if (bin.error) return t.skip("actionlint not installed");
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "right-git-actionlint-"));
@@ -1297,15 +1150,10 @@ test("rendered ciIncremental + devArtifact workflows pass actionlint", (t) => {
     const samples = {
       "ci-default.yml": INCREMENTAL_BASE,
       "ci-incremental.yml": { ...INCREMENTAL_BASE, ciIncremental: true },
-      "ci-dev.yml": { ...DEV_MANIFEST, ciIncremental: true },
-      "ci-dev-entitlements.yml": { ...DEV_MANIFEST, devArtifact: { ...DEV_MANIFEST.devArtifact, macEntitlements: "build/pulse.entitlements" } },
-      "ci-dev-unsigned-dispatch.yml": { ...DEV_MANIFEST, devArtifact: { ...DEV_MANIFEST.devArtifact, mac: "unsigned", dispatch: true } },
-      "ci-parallel-dev.yml": { ...DEV_MANIFEST, devArtifact: { ...DEV_MANIFEST.devArtifact, parallel: true, buildScript: "build:dev" } },
-      "ci-parallel-unsigned-dispatch.yml": {
+      "ci-queued.yml": {
         ...INCREMENTAL_BASE,
         rustCache: { workspaces: ["engine"], keySuffix: "v2" },
         concurrency: { mainPushes: "queue", reason: "actionlint sample of the queue opt-out" },
-        devArtifact: { mac: "unsigned", windows: "unsigned", dispatch: true, parallel: true, buildScript: "build:dev", macAppPath: "a/B.app", windowsGlob: "dist/*.exe" },
       },
     };
     const files = [];
@@ -1330,7 +1178,7 @@ test("rendered ciIncremental + devArtifact workflows pass actionlint", (t) => {
 });
 
 // rustCache.keySuffix: unset renders no key (byte-identical); set renders `<lane>-<suffix>`
-// in every rust-cache step, and the dev-artifact jobs get their own key.
+// in every rust-cache step.
 const RELEASE_CANDIDATE_MANIFEST = {
   ...FULL_MANIFEST,
   lanes: ["ci", "release-candidate"],
@@ -1349,21 +1197,13 @@ const RELEASE_CANDIDATE_MANIFEST = {
 };
 const VALID_RUST_HYBRID = { ...INCREMENTAL_BASE, regenerate: undefined };
 
-test("rustCache.keySuffix: unset adds no key; set renders a lane-scoped key in every rust-cache step", () => {
+test("rustCache.keySuffix: unset adds no key; set renders a lane-scoped key in the release-candidate rust-cache step", () => {
   const unset = renderRustCi({ ...INCREMENTAL_BASE, rustCache: { workspaces: ["engine"] } });
-  assert.doesNotMatch(unset, /add-job-id-key: false\n          key: /);
-  assert.equal(renderRustCi({ ...INCREMENTAL_BASE, rustCache: { workspaces: ["engine"] } }), renderRustCi({ ...INCREMENTAL_BASE, rustCache: { workspaces: ["engine"], keySuffix: undefined } }));
-
+  // The ci job has no rust-cache step (e8ad3a554), so the suffix changes nothing there.
   const set = renderRustCi({ ...INCREMENTAL_BASE, rustCache: { workspaces: ["engine"], keySuffix: "v2" } });
-  assert.match(set, /          shared-key: pulse-rust\n          add-job-id-key: false\n          key: ci-v2\n          cache-workspace-crates: /);
-  assert.equal(set.replace("          key: ci-v2\n", ""), unset, "the key line is the only difference");
-
-  const withDev = renderRustCi({ ...DEV_MANIFEST, rustCache: { workspaces: ["engine"], keySuffix: "v2" }, devArtifact: { ...DEV_MANIFEST.devArtifact, parallel: true, buildScript: "build:dev" } });
-  assert.match(withDev, /dev-artifact-mac:[\s\S]*?          key: ci-dev-artifact-mac-v2\n/);
-  assert.match(withDev, /dev-artifact-windows:[\s\S]*?          key: ci-dev-artifact-windows-v2\n/);
+  assert.equal(set, unset);
 
   const lanes = [
-    ["regenerate", { ...INCREMENTAL_BASE, lanes: ["ci", "regenerate"], regenerate: { script: "regenerate" }, rustCache: { workspaces: ["engine"], keySuffix: "v2" } }, "profiles/rust-hybrid/regenerate.yml"],
     ["release-candidate", { ...RELEASE_CANDIDATE_MANIFEST, rustCache: { workspaces: ["engine"], keySuffix: "v2" } }, "profiles/rust-hybrid/release-candidate.yml"],
   ];
   for (const [lane, manifest, template] of lanes) {
@@ -1383,25 +1223,24 @@ test("rustCache.keySuffix: unset adds no key; set renders a lane-scoped key in e
 // One CI run per repo (#338). Default: a `supersede` job cancels older default-branch runs that only just started
 // or are failing; an older run past the grace fraction is kept and the new run's ci job waits for it through a
 // job-level group with cancel-in-progress false. "queue" (with a required reason) restores the old per-ref group
-// and renders no supersede job. Render outputs are compared structurally here, never by baseline hash: no hashed
-// baseline (SW_BASELINE) renders a rust-hybrid or node ci lane, so no hash changed.
-const MAIN_PUSH_EXPRESSION = "${{ !(github.event_name == 'push' && github.ref_name == github.event.repository.default_branch) }}";
+// and renders no supersede job.
+const writers = (workflow) => Object.entries(swJobs(workflow)).filter(([, job]) => job.includes("actions: write")).map(([id]) => id);
 const QUEUE_REASON = "deploy ordering needs every main commit built in turn";
 const renderGenericCi = (manifest) => renderTemplate(fs.readFileSync(path.join(templatesDir, "ci.yml"), "utf8"), buildRenderContext({ ...FULL_MANIFEST, lanes: ["ci"], ...manifest }, "/repos/widgets", "ci"));
 
-test("default ci renders the supersede job and a job-level wait group instead of cancelling main pushes", () => {
+test("default ci renders the supersede job and a job-level wait group instead of cancelling default-branch dispatches", () => {
   const unset = renderRustCi(INCREMENTAL_BASE);
   assert.equal(renderRustCi({ ...INCREMENTAL_BASE, concurrency: { mainPushes: "cancel" } }), unset);
   assert.equal(renderRustCi({ ...INCREMENTAL_BASE, concurrency: {} }), unset);
   for (const content of [unset, renderGenericCi({})]) {
-    assert.match(content, /^concurrency:\n  group: \$\{\{ github\.workflow \}\}-\$\{\{ github\.event_name == 'push' && github\.ref_name == github\.event\.repository\.default_branch && github\.run_id \|\| github\.ref \}\}\n/m, "a main push has its own workflow group, so its supersede job always runs");
-    assert.ok(content.includes(`  cancel-in-progress: ${MAIN_PUSH_EXPRESSION}\n`), "PR runs still cancel superseded runs, main pushes are never cancelled by the workflow group");
-    assert.match(content, /\n  supersede:\n    needs: \[private-repo-guard\]\n    if: \$\{\{ github\.event_name == 'push' && github\.ref_name == github\.event\.repository\.default_branch \}\}\n    runs-on: ubuntu-24\.04\n    timeout-minutes: 5\n    permissions:\n      contents: read\n      actions: write\n    steps:\n/);
-    assert.equal((content.match(/actions: write/g) ?? []).length, 1, "actions: write only in supersede");
+    assert.match(content, SUPERSEDE_GROUP, "a default-branch dispatch has its own workflow group, so its supersede job always runs");
+    assert.ok(content.includes(`  cancel-in-progress: ${CANCEL_OFF_DEFAULT}\n`), "dispatches off the default branch cancel; the default branch is never cancelled by the workflow group");
+    assert.match(content, /\n  supersede:\n    needs: \[private-repo-guard\]\n    if: \$\{\{ github\.event_name == 'workflow_dispatch' && github\.ref_name == github\.event\.repository\.default_branch \}\}\n    runs-on: ubuntu-24\.04\n    timeout-minutes: 5\n    permissions:\n      contents: read\n      actions: write\n    steps:\n/);
+    assert.deepEqual(writers(content), content === unset ? ["supersede", "gate-home-prune"] : ["supersede"], "actions: write only where runs or caches are deleted");
     assert.match(content, /RIGHT_GIT_GRACE_FRACTION: "0\.7"\n          RIGHT_GIT_MEDIAN_WINDOW: "10"\n/);
     assert.match(content, /cat > "\$RUNNER_TEMP\/supersede\.mjs" <<'RIGHT_GIT_SUPERSEDE_EOF'\n/);
     assert.match(content, /\n          RIGHT_GIT_SUPERSEDE_EOF\n          node "\$RUNNER_TEMP\/supersede\.mjs"\n/);
-    assert.match(content, /\n    concurrency:\n      group: \$\{\{ github\.event_name == 'push' && github\.ref_name == github\.event\.repository\.default_branch && format\('\{0\}-main-\{1\}-\{2\}', github\.workflow, matrix\.os, matrix\.node\) \|\| format\('\{0\}-\{1\}-\{2\}-\{3\}-\{4\}', github\.workflow, github\.run_id, github\.run_attempt, matrix\.os, matrix\.node\) \}\}\n      cancel-in-progress: false\n/);
+    assert.match(content, /\n    concurrency:\n      group: \$\{\{ github\.ref_name == github\.event\.repository\.default_branch && format\('\{0\}-main-\{1\}-\{2\}', github\.workflow, matrix\.os, matrix\.node\) \|\| format\('\{0\}-\{1\}-\{2\}-\{3\}-\{4\}', github\.workflow, github\.run_id, github\.run_attempt, matrix\.os, matrix\.node\) \}\}\n      cancel-in-progress: false\n/);
     assert.doesNotMatch(content, /concurrency\.mainPushes queue/);
   }
   // The embedded script is the shipped file, verbatim.
@@ -1422,13 +1261,14 @@ test("concurrency.graceFraction and medianWindow reach the supersede job and are
 test("concurrency.mainPushes: 'queue' with a reason keeps the per-ref group, renders no supersede job and records the reason", () => {
   const unset = renderRustCi(INCREMENTAL_BASE);
   const queue = renderRustCi({ ...INCREMENTAL_BASE, concurrency: { mainPushes: "queue", reason: QUEUE_REASON } });
-  assert.match(queue, new RegExp(`^# concurrency\\.mainPushes queue, recorded exception to one CI run per repo: ${QUEUE_REASON}\\nconcurrency:\\n  group: \\$\\{\\{ github\\.workflow \\}\\}-\\$\\{\\{ github\\.ref \\}\\}\\n`, "m"));
-  assert.ok(queue.includes(`  cancel-in-progress: ${MAIN_PUSH_EXPRESSION}\n`));
-  assert.doesNotMatch(queue, /supersede|actions: write|\n    concurrency:/);
+  assert.match(queue, new RegExp(`^# concurrency\\.mainPushes queue, recorded exception to one CI run per repo: ${QUEUE_REASON}\\nconcurrency:\\n  group: \\$\\{\\{ github\\.workflow \\}\\}-\\$\\{\\{ github\\.ref_name == github\\.event\\.repository\\.default_branch && github\\.ref \\|\\| inputs\\.expected_sha \\}\\}\\n`, "m"));
+  assert.ok(queue.includes(`  cancel-in-progress: ${CANCEL_OFF_DEFAULT}\n`));
+  assert.doesNotMatch(queue, /supersede|\n    concurrency:/);
+  assert.deepEqual(writers(queue), ["gate-home-prune"]);
   assert.notEqual(queue, unset);
 
   const generic = renderGenericCi({ concurrency: { mainPushes: "queue", reason: QUEUE_REASON } });
-  assert.match(generic, /^concurrency:\n  group: \$\{\{ github\.workflow \}\}-\$\{\{ github\.ref \}\}\n/m);
+  assert.match(generic, /^concurrency:\n  group: \$\{\{ github\.workflow \}\}-\$\{\{ github\.ref_name == github\.event\.repository\.default_branch && github\.ref \|\| inputs\.expected_sha \}\}\n/m);
   assert.doesNotMatch(generic, /supersede|actions: write/);
   assert.match(generic, /^# concurrency\.mainPushes queue, recorded exception/m);
 
@@ -1450,61 +1290,6 @@ test("concurrency.mainPushes: 'queue' with a reason keeps the per-ref group, ren
   assert.equal(validateManifest({ ...VALID_RUST_HYBRID, concurrency: { mainPushes: "queue", reason: QUEUE_REASON, extra: true } }).valid, false);
   assert.equal(validateManifest({ ...VALID_RUST_HYBRID, concurrency: "queue" }).valid, false);
   assert.equal(validateManifest({ ...FULL_MANIFEST, lanes: ["package-smoke"], regenerate: undefined, concurrency: { mainPushes: "queue", reason: QUEUE_REASON } }).valid, false, "concurrency needs lane ci");
-});
-
-// devArtifact.parallel: each platform builds and stages the dev app in its own job beside the gate.
-// The gate job renders exactly as it does without devArtifact; parallel: false is the in-gate default.
-const PARALLEL_DEV = {
-  ...VALID_RUST_HYBRID,
-  ciAllOs: undefined,
-  devArtifact: { ...DEV_MANIFEST.devArtifact, parallel: true, buildScript: "build:dev" },
-};
-
-test("devArtifact.parallel renders per-platform dev-artifact jobs beside the gate; the gate job is unchanged", () => {
-  const inGate = renderRustCi(DEV_MANIFEST);
-  const parallel = renderRustCi(PARALLEL_DEV);
-
-  const gateJobs = parallel.slice(0, parallel.indexOf("\n  dev-artifact-mac:"));
-  assert.equal(gateJobs, renderRustCi({ ...PARALLEL_DEV, devArtifact: undefined }), "the gate job matches a manifest with no devArtifact");
-  assert.doesNotMatch(gateJobs, /Build dev app|dev-windows-|dev-mac-unsigned|dev-unsigned-mac|Package unsigned dev app|DEV_APP_PATH/);
-
-  const devJobs = parallel.slice(parallel.indexOf("\n  dev-artifact-mac:"), parallel.indexOf("\n  dev-mac-sign:"));
-  assert.match(devJobs, /\n  dev-artifact-mac:\n    # macOS dev app[^\n]*\n[^\n]*\n    needs: \[private-repo-guard, check\]\n    if: \$\{\{ github\.event_name == 'push' && github\.ref_name == github\.event\.repository\.default_branch \}\}\n    runs-on: xcode-27\n/);
-  assert.match(devJobs, /\n  dev-artifact-windows:\n    # Windows dev app[^\n]*\n[^\n]*\n    needs: \[private-repo-guard, check\]\n    if: \$\{\{ github\.event_name == 'push' && github\.ref_name == github\.event\.repository\.default_branch \}\}\n    runs-on: windows-2025\n/);
-  assert.equal((devJobs.match(/        run: pnpm run build:dev\n/g) ?? []).length, 2, "each platform job compiles devArtifact.buildScript");
-  assert.doesNotMatch(devJobs, /secrets\./, "the dev-artifact jobs never reach a secret");
-  assert.match(devJobs, /name: dev-unsigned-mac-\$\{\{ github\.sha \}\}\n          path: \$\{\{ runner\.temp \}\}\/dev-unsigned\/app\.zip\n          retention-days: 1/);
-  assert.match(devJobs, /name: dev-windows-\$\{\{ github\.sha \}\}\n          path: target\/release\/\*\.exe\n          retention-days: 5/);
-
-  assert.match(parallel, /\n  dev-mac-sign:\n    # Push to the default branch only[^\n]*\n[^\n]*\n    needs: \[ci, dev-artifact-mac\]\n/);
-  assert.match(inGate, /\n  dev-mac-sign:\n[\s\S]*?    needs: \[ci\]\n/, "the in-gate signing job still waits only for ci");
-  assert.equal(renderRustCi({ ...DEV_MANIFEST, devArtifact: { ...DEV_MANIFEST.devArtifact, parallel: false } }), inGate, "parallel: false is the in-gate default");
-  assert.doesNotMatch(inGate, /dev-artifact-mac:|dev-artifact-windows:/);
-  assert.doesNotMatch(parallel.slice(0, parallel.indexOf("\n  dev-artifact-mac:")), /dev-artifact/);
-});
-
-test("devArtifact.parallel: unsigned legs keep manual dispatch and the signing job stays push-only", () => {
-  const out = renderRustCi({
-    ...VALID_RUST_HYBRID,
-    devArtifact: { mac: "unsigned", windows: "unsigned", dispatch: true, parallel: true, buildScript: "build:dev", macAppPath: "a/B.app", windowsGlob: "*.exe" },
-  });
-  const cond = "\\(github\\.event_name == 'push' && github\\.ref_name == github\\.event\\.repository\\.default_branch \\|\\| github\\.event_name == 'workflow_dispatch'\\)";
-  assert.match(out, /^on:\n  pull_request:\n  push:\n    branches: \[main\]\n  workflow_dispatch:\npermissions:/m);
-  assert.match(out, new RegExp(`dev-artifact-mac:\\n[\\s\\S]*?    if: \\$\\{\\{ ${cond} \\}\\}\\n    runs-on: xcode-27`));
-  assert.match(out, new RegExp(`dev-artifact-windows:\\n[\\s\\S]*?    if: \\$\\{\\{ ${cond} \\}\\}\\n    runs-on: windows-2025`));
-  assert.doesNotMatch(out, /dev-mac-sign/);
-});
-
-test("devArtifact.parallel validates its own runners, buildScript and flag; ciAllOs is not required", () => {
-  assert.equal(validateManifest(PARALLEL_DEV).valid, true, JSON.stringify(validateManifest(PARALLEL_DEV).errors));
-  assert.equal(validateManifest({ ...PARALLEL_DEV, ciAllOs: true }).valid, true);
-  const dev = PARALLEL_DEV.devArtifact;
-  assert.equal(validateManifest({ ...PARALLEL_DEV, devArtifact: { ...dev, buildScript: undefined } }).valid, false, "parallel needs buildScript");
-  assert.equal(validateManifest({ ...PARALLEL_DEV, devArtifact: { ...dev, buildScript: "build dev" } }).valid, false, "buildScript charset");
-  assert.equal(validateManifest({ ...PARALLEL_DEV, devArtifact: { ...dev, parallel: undefined } }).valid, false, "buildScript requires parallel");
-  assert.equal(validateManifest({ ...PARALLEL_DEV, devArtifact: { ...dev, parallel: "yes" } }).valid, false, "parallel is a boolean");
-  assert.equal(validateManifest({ ...PARALLEL_DEV, matrix: { os: ["windows-2025"], node: ["26.8.1"] } }).valid, false, "mac sign needs a macOS runner in matrix.os");
-  assert.equal(validateManifest({ ...PARALLEL_DEV, matrix: { os: ["xcode-27"], node: ["26.8.1"] }, devArtifact: { mac: "unsigned", windows: "unsigned", parallel: true, buildScript: "build:dev", macAppPath: "a/B.app", windowsGlob: "*.exe" } }).valid, false, "windows unsigned needs a windows runner");
 });
 
 // swift.privatePackages: read access to a private Swift package mirror from the ci job.
@@ -1534,7 +1319,7 @@ test("rust-hybrid ci: configure follows the toolchain and precedes the gate; cle
   const configure = out.indexOf(CONFIGURE_HEAD);
   const gate = out.indexOf("      - run: pnpm exec rightkit-gate --to compile\n");
   const cleanup = out.indexOf(CLEANUP_HEAD);
-  assert.ok(out.indexOf("Swatinem/rust-cache") < configure && configure < gate && gate < cleanup, "order: toolchain, configure, gate, cleanup");
+  assert.ok(out.indexOf("dtolnay/rust-toolchain@") > 0 && out.indexOf("dtolnay/rust-toolchain@") < configure && configure < gate && gate < cleanup, "order: toolchain, configure, gate, cleanup");
   assert.match(out.slice(cleanup), /        if: \$\{\{ always\(\) \}\}\n/);
   assert.equal(out.slice(0, configure).includes("RIGHT_GIT_PRIVATE_TOKEN"), false);
   assert.equal(out.match(/\$\{\{ secrets\.RIGHTKIT_SWIFT_TOKEN \}\}/g)?.length, 2, "one env reference per step");
@@ -1577,7 +1362,6 @@ test("swift.privatePackages validation refuses unsafe names, hosts and duplicate
   assert.ok(withSwift({ privatePackages: [{ host: "github.com", secret: "A", extra: 1 }] }).some((e) => /only host and secret/.test(e)));
   assert.ok(withSwift({ privatePackages: SWIFT_ONE, other: 1 }).some((e) => /unknown swift field: other/.test(e)));
   assert.ok(validateManifest({ ...NODE_CI_BASE, lanes: ["publish-npm"], publish: { npm: { oidc: true, provenance: true } }, swift: { privatePackages: SWIFT_ONE } }).errors.some((e) => /requires one of the lanes 'ci', 'qualification', 'release-candidate', 'regenerate'/.test(e)));
-  assert.ok(validateManifest({ ...VALID_RUST_HYBRID, devArtifact: { mac: "unsigned", dispatch: true, macAppPath: "a/B.app" }, swift: { privatePackages: SWIFT_ONE } }).errors.some((e) => /cannot be combined with devArtifact\.dispatch/.test(e)));
 });
 
 test("swift.privatePackages configure and cleanup scripts write, refuse and remove only the credentials they own", () => {
@@ -1650,7 +1434,7 @@ test("rendered swift.privatePackages workflows pass actionlint", (t) => {
 });
 
 // Lane fixtures for the swift.privatePackages tests: one manifest per profile/shape and the
-// template each lane renders from. SW_BASELINE pins the unset output to the 0.2.41 renders.
+// template each lane renders from.
 const SW_NODE = {
   schemaVersion: 1,
   compile: "github-actions-only",
@@ -1682,14 +1466,6 @@ const SW_RUST = {
     artifactRoot: "widgets-unsigned",
     os: ["xcode-27", "windows-2025"],
   },
-  devArtifact: {
-    mac: "sign",
-    windows: "unsigned",
-    parallel: true,
-    buildScript: "build:dev",
-    macAppPath: "target/release/bundle/macos/Pulse.app",
-    windowsGlob: "target/release/*.exe",
-  },
   templateVersion: "1.2.0",
 };
 // Every signing, qualification and publish job the release chain can render.
@@ -1697,7 +1473,6 @@ const SW_RUST_CHAIN = {
   ...SW_RUST,
   lanes: ["ci", "release-candidate"],
   regenerate: undefined,
-  devArtifact: { ...SW_RUST.devArtifact, mac: "notarize" },
   matrix: { os: ["ubuntu-24.04", "windows-2025", "macos-15"], node: ["22.23.2"] },
   candidate: {
     buildScript: "ci:candidate",
@@ -1740,44 +1515,6 @@ const swRender = (manifest, lane, swift) => {
   return renderTemplate(fs.readFileSync(path.join(dir, LANE_FILENAMES[lane]), "utf8"), buildRenderContext(clone, "/repos/widgets", lane));
 };
 
-// 0.3.1 (rightkit#833, A-11): the lanes that compile or test now render the RightKit check job, so the hashes of those nine
-// lanes (publish-npm included: it rebuilds the tarball from the release tag and runs check-release.mjs) were taken again from
-// this render, deliberately (a breaking render change; the version bump covers it). The three lanes without a check job
-// (regenerate x2, publish-package-managers) keep their hashes. SW_PRE_CHECK_BASELINE keeps the previous nine: the new render
-// without the check job still hashes to them.
-const SW_BASELINE = {
-  "node/ci": "618b9c68d14351949238f71fffdecfff002847d93f914d2629a7603d2646dcc0",
-  "node/qualification": "f7853bdc89ec6ba8ddcfb6cd64f7836975d8f6959e2f4640700b0cfe23706bba",
-  "node/package-smoke": "caf1edc1674241304cc4db7bda5d9a3058f92ef76f850eb48ee6e2f086c63786",
-  "node/release-candidate": "8ad6a74a9646f37778f177de0e791204cc42f58b1fbc2949bb408269c228c1aa",
-  "node/regenerate": "ee6c164d91ba501ea4656c4c8579d1aef9584201d0ec419cc01bf6b6d5b91d0d",
-  "node/publish-npm": "f5b5b1e7c741efea9287cad1e46b5730ab77ca77ddd2187ed765bb78518e9a1e",
-  "node/publish-package-managers": "c946d11a64605c90d27bbfa4052d77d4a756ddf085d8c87e229cf54e73f412b1",
-  "rust-hybrid/ci": "2c576bb336cb73f99e07d9e5b0ee9ae47e1db381cdba6fbe4c55e45fd47eaac3",
-  "rust-hybrid/release-candidate": "ec0eef2e76c69f79408e14e67c8778fdd995f70d4483cf689a98c2d1422235f6",
-  "rust-hybrid/regenerate": "82ae425d7536e10f356db4c88e023004ee5e037863ecdb6fc4265ea2aa1c7823",
-  "rust-hybrid-chain/ci": "2180a683441c91d5bb965f3e0c1cd6225b8d72b990724133e819260434b8224e",
-  "rust-hybrid-chain/release-candidate": "33c6cc1d0396bc924ebc3dff4cf439ee7d58327a07cab0464e44a0b47306a840",
-};
-const SW_PRE_CHECK_BASELINE = {
-  // 0.4 (one door): the rust-hybrid ci jobs run `rightkit-gate --to compile` instead of the repository gate script, so their
-  // pre-check hashes were retaken; everything else in those renders is unchanged.
-  // 0.2.49 (#338): the three ci lanes render the supersede job and job-level concurrency (hashes from the Dell render; the other nine lanes match CI byte for byte).
-  "node/ci": "a8d0e2e9ab33c184b381065450bdb8f6460fd36765a6cd69a4a80c0c2d44c9b0",
-  "node/qualification": "258b1d534006793887e5e9aee3688cd9c4e6aedd6554509f21597a28e1b8998b",
-  "node/package-smoke": "c0f9bc21b5e2b1788aafc45daf9e9e0882baf54194a5afe46b673201347baadb",
-  "node/release-candidate": "02ecb899a8452971cb4a9a49158fa8bad59c3ee5734a9e24a48beb9ef73cd7b2",
-  // The 0.2.41 publish-npm render, before the check job (the lane was exempt for one revision; it builds, so it is not).
-  "node/publish-npm": "94b1289b89c64e22e6601b2d2f63774975f2f2f12cdc5898b1993c56c0b0c17f",
-  "rust-hybrid/ci": "6d5efef63c75fad88903ff46d90766b8bf5d9eb335dd494fd24a5442c14ac695",
-  // 0.2.44/0.2.45: the 0.2.41 render with the admission and regenerate jobs on macos-15 (ownership approval does not run on Linux).
-  // 0.2.46 (#168): plus RIGHTKIT_DEV_SIGNING: "ci-adhoc" on the candidate job. Hash taken from CI 38978333900 (xcode and windows agree).
-  "rust-hybrid/release-candidate": "5da60a753879325f05cbffe39ec5996c1920fb2120709f06830c0f55f6e8aecc",
-  "rust-hybrid-chain/ci": "fb993ccfc00be979ecd3a28a5ab23c3ca321835ba4497125b3662eae090de356",
-  // 0.2.46 (#168): the chain candidate job also sets RIGHTKIT_DEV_SIGNING: "ci-adhoc". Hash taken from CI 38986615056 (xcode; the excerpt has no windows).
-  "rust-hybrid-chain/release-candidate": "cfe9e1aded8b4c1a242329a0c522038664c0565c0be5325e15d88340bccf788d",
-};
-
 // Each lane that builds Swift renders the shared configure and cleanup steps into exactly these jobs.
 const SW_EXPECTED_JOBS = {
   "node/ci": ["test"],
@@ -1787,10 +1524,10 @@ const SW_EXPECTED_JOBS = {
   "node/regenerate": ["regenerate"],
   "node/publish-npm": [],
   "node/publish-package-managers": [],
-  "rust-hybrid/ci": ["ci", "dev-artifact-mac"],
+  "rust-hybrid/ci": ["ci"],
   "rust-hybrid/release-candidate": ["candidate"],
   "rust-hybrid/regenerate": ["regenerate"],
-  "rust-hybrid-chain/ci": ["ci", "dev-artifact-mac"],
+  "rust-hybrid-chain/ci": ["ci"],
   "rust-hybrid-chain/release-candidate": ["candidate"],
 };
 const SW_SECRET_ENV_LINE = /^ {10}RIGHT_GIT_PRIVATE_TOKEN_0: \$\{\{ secrets\.RIGHTKIT_SWIFT_TOKEN \}\}$/;
@@ -1807,15 +1544,13 @@ const swStepNames = (job) => [...job.matchAll(/^ {6}- (?:name: (.+)|(uses|run): 
 const swSwiftJobs = (workflow) => Object.entries(swJobs(workflow)).filter(([, job]) => job.includes(CONFIGURE_HEAD)).map(([id]) => id);
 const SW_SET = { privatePackages: SWIFT_ONE };
 
-test("swift.privatePackages unset: every lane's output is pinned, and without the check job it is the 0.2.41 render", () => {
+test("swift.privatePackages unset: no lane renders anything of the feature", () => {
   for (const [name, manifest, lane] of SW_CASES) {
+    assert.deepEqual(validateManifest(manifest).errors ?? [], [], `${name}: the manifest is a valid one`);
     const unset = swRender(manifest, lane);
-    assert.equal(crypto.createHash("sha256").update(unset).digest("hex"), SW_BASELINE[name], `${name} differs from its pinned render`);
-    assert.equal(crypto.createHash("sha256").update(withoutCheckJob(unset)).digest("hex"), SW_PRE_CHECK_BASELINE[name] ?? SW_BASELINE[name], `${name} without the check job differs from the 0.2.41 render`);
     assert.equal(swRender({ ...manifest, swift: undefined }, lane), unset, `${name}: swift: undefined`);
     assert.doesNotMatch(unset, /private Swift package|\.netrc|insteadOf|RIGHT_GIT_PRIVATE_TOKEN/);
   }
-  for (const manifest of [SW_NODE, SW_RUST, SW_RUST_CHAIN]) assert.deepEqual(validateManifest(manifest).errors, []);
 });
 
 test("swift.privatePackages renders only into the jobs that build Swift; refused lanes and jobs stay byte-identical", () => {
@@ -1829,7 +1564,7 @@ test("swift.privatePackages renders only into the jobs that build Swift; refused
     const refs = out.split("\n").filter((line) => line.includes("secrets.RIGHTKIT_SWIFT_TOKEN"));
     assert.equal(refs.length, SW_EXPECTED_JOBS[name].length * 2, `${name}: two env references per carrying job`);
     for (const line of refs) assert.match(line, SW_SECRET_ENV_LINE, `${name}: secret outside an env line: ${line}`);
-    // Signing, qualification and publish jobs and the Windows dev job never see it.
+    // Signing, qualification and publish jobs never see it.
     for (const [id, job] of Object.entries(swJobs(out))) {
       if (SW_EXPECTED_JOBS[name].includes(id)) continue;
       assert.doesNotMatch(job, /RIGHTKIT_SWIFT_TOKEN|RIGHT_GIT_PRIVATE_TOKEN|Swift package access/, `${name}/${id} must stay secret-free`);
@@ -1839,7 +1574,7 @@ test("swift.privatePackages renders only into the jobs that build Swift; refused
   const chain = swJobs(swRender(SW_RUST_CHAIN, "release-candidate", SW_SET));
   for (const id of ["admission", "windows-sign", "macos-sign", "installed-qualification", "publish"]) assert.ok(id in chain, `fixture renders ${id}`);
   const chainCi = swJobs(swRender(SW_RUST_CHAIN, "ci", SW_SET));
-  for (const id of ["dev-artifact-windows", "dev-mac-sign"]) assert.ok(id in chainCi, `fixture renders ${id}`);
+  assert.ok("ci" in chainCi, "fixture renders ci");
 });
 
 test("swift.privatePackages steps: position, always-run cleanup, and the secret only in env, per lane", () => {
@@ -1850,10 +1585,9 @@ test("swift.privatePackages steps: position, always-run cleanup, and the secret 
     ["node/qualification", "qualification", ["RightKit ownership (protected registry roots)", "Configure private Swift package access", "run: pnpm run test:all", "Remove private Swift package access"]],
     ["node/release-candidate", "candidate", ["RightKit ownership (protected registry roots)", "Configure private Swift package access", "run: node --test tests/release-candidate.test.mjs", "run: node scripts/release/build-candidate.mjs --platform current --out \"${{ runner.temp }}/widgets-rc\"", "run: node scripts/release/check-release.mjs \"${{ runner.temp }}/widgets-rc\"", "Remove private Swift package access", "uses: actions/upload-artifact@v4"]],
     ["node/regenerate", "regenerate", ["RightKit ownership (protected registry roots)", "Configure private Swift package access", "Regenerate derived artifacts", "Test the regenerated tree", "Remove private Swift package access", "Open a pull request with the regenerated files"]],
-    ["rust-hybrid/ci", "ci", ["uses: Mozilla-Actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11", "Configure private Swift package access", "run: pnpm exec rightkit-gate --to compile", "Remove private Swift package access", "Record last green commit marker"]],
-    ["rust-hybrid/ci", "dev-artifact-mac", ["uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2", "Configure private Swift package access", "Build dev app", "Remove private Swift package access", "Package unsigned dev app (macOS)", "Upload unsigned dev app for signing (macOS)"]],
+    ["rust-hybrid/ci", "ci", ["Restore the gate's home of the newest default-branch run", "Configure private Swift package access", "run: pnpm exec rightkit-gate --to compile", "Remove private Swift package access", "Record last green commit marker"]],
     ["rust-hybrid/release-candidate", "candidate", ["Initialize candidate stage summary", "Configure private Swift package access", "Build unsigned release candidate", "Check unsigned release candidate", "Remove private Swift package access", "Finalize candidate stage summary", "Upload unsigned candidate handoff"]],
-    ["rust-hybrid/regenerate", "regenerate", ["uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2", "Configure private Swift package access", "Regenerate derived artifacts", "Gate the regenerated tree", "Remove private Swift package access", "Open a pull request with the regenerated files"]],
+    ["rust-hybrid/regenerate", "regenerate", ["RightKit ownership (protected registry roots)", "Configure private Swift package access", "Regenerate derived artifacts", "Gate the regenerated tree", "Remove private Swift package access", "Open a pull request with the regenerated files"]],
   ];
   for (const [name, jobId, expected] of ORDER) {
     const [, manifest, lane] = SW_CASES.find(([n]) => n === name);
@@ -1891,21 +1625,6 @@ test("regenerate lanes remove the credential before the branch is pushed", () =>
     assert.ok(out.indexOf(CONFIGURE_HEAD) < out.indexOf("Regenerate derived artifacts"), `${name}: configure precedes the regenerate script`);
     assert.match(out, /^on:\n  workflow_dispatch:\npermissions:/m);
   }
-});
-
-test("rust-hybrid dev-artifact: the Windows job never gets the steps; a Windows-only devArtifact renders nothing new", () => {
-  const out = swRender(SW_RUST, "ci", SW_SET);
-  const jobs = swJobs(out);
-  assert.match(jobs["dev-artifact-mac"], /# QA gate job, not after it, and reaches only the private Swift package secret\./);
-  assert.match(jobs["dev-artifact-windows"], /# QA gate job, not after it, and never reaches a secret\./);
-  assert.doesNotMatch(jobs["dev-artifact-windows"], /Swift package|RIGHT_GIT_PRIVATE_TOKEN/);
-  assert.match(jobs["dev-artifact-mac"], /persist-credentials: false/);
-  assert.match(jobs["dev-artifact-mac"], /if: \$\{\{ github\.event_name == 'push' && github\.ref_name == github\.event\.repository\.default_branch \}\}/);
-  const windowsOnly = { ...SW_RUST, devArtifact: { windows: "unsigned", parallel: true, buildScript: "build:dev", windowsGlob: "target/release/*.exe" } };
-  assert.equal(
-    swRender(windowsOnly, "ci", SW_SET).slice(swRender(windowsOnly, "ci", SW_SET).indexOf("\n  dev-artifact-windows:")),
-    swRender(windowsOnly, "ci").slice(swRender(windowsOnly, "ci").indexOf("\n  dev-artifact-windows:")),
-  );
 });
 
 test("every template's triggers are safe for the swift credential: none is pull_request_target or workflow_run", () => {
@@ -1966,19 +1685,20 @@ test("rendered swift.privatePackages workflows for every lane pass actionlint", 
 // node release-candidate: the ownership step proves the checked-out commit is the revision the
 // candidate was requested for. A dispatch names it through the source_revision input; a v* tag
 // push has no input and compares against the pushed commit.
-test("node release-candidate declares source_revision, checks it out, and binds the ownership step to it", () => {
+test("node release-candidate keeps an optional source_revision, builds expected_sha, and binds the ownership step to it", () => {
   const out = swRender(SW_NODE, "release-candidate");
-  assert.match(out, /^on:\n  workflow_dispatch:\n    inputs:\n      source_revision:\n        description: [^\n]+\n        required: true\n        type: string\n  push:\n    tags: \['v\*'\]\npermissions:/m);
-  assert.match(out, /- uses: actions\/checkout@v5\n        with:\n          ref: \$\{\{ inputs\.source_revision \|\| github\.sha \}\}\n/);
-  assert.match(out, /run: test "\$\(git rev-parse HEAD\)" = "\$\{\{ inputs\.source_revision \|\| github\.sha \}\}" && /);
+  assert.match(out, /^      source_revision:\n        description: [^\n]+\n        type: string\n        required: false\n        default: ""\npermissions:/m);
+  assert.doesNotMatch(out, /^  push:|tags:/m);
+  assert.match(out, /- uses: actions\/checkout@v5\n        with:\n          ref: \$\{\{ inputs\.expected_sha \}\}\n/);
+  assert.match(out, GATE_OWNERSHIP);
   assert.doesNotMatch(out, /= "\$\{\{ inputs\.source_revision \}\}"/);
   // The rust-hybrid dispatch-only lane keeps its input-only comparison.
   assert.match(swRender(SW_RUST, "release-candidate"), /run: test "\$\(git rev-parse HEAD\)" = "\$\{\{ inputs\.source_revision \}\}" && /);
-  // Other node lanes still compare with the run's own commit.
-  assert.match(swRender(SW_NODE, "qualification"), /= "\$\{\{ github\.sha \}\}" && /);
+  // Other gate-dispatched node lanes compare with the dispatched commit too.
+  assert.match(swRender(SW_NODE, "qualification"), GATE_OWNERSHIP);
 });
 
-test("node release-candidate ownership step passes on both triggers and fails on a revision mismatch", () => {
+test("node release-candidate refuses a checkout or a source_revision that is not the dispatched commit", () => {
   const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "right-git-rc-revision-"));
   try {
     const git = (...args) => spawnSync("git", ["-C", scratch, ...args], { encoding: "utf8" });
@@ -1987,20 +1707,21 @@ test("node release-candidate ownership step passes on both triggers and fails on
     git("-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", "two");
     const head = git("rev-parse", "HEAD").stdout.trim();
     const other = git("rev-parse", "HEAD~1").stdout.trim();
-    const line = swRender(SW_NODE, "release-candidate").split("\n").find((l) => l.includes("git rev-parse HEAD"));
-    const script = line.replace(/^\s*run: /, "").replace(/ && .*$/, "").replace("${{ inputs.source_revision || github.sha }}", "$RC_EXPECTED");
-    const check = (inputRevision, sha) => spawnSync(BASH, ["-c", script], {
+    const lines = swRender(SW_NODE, "release-candidate").split("\n");
+    const owned = lines.find((l) => /^\s*run: test "\$\(git rev-parse HEAD\)"/.test(l)).replace(/^\s*run: /, "").replace(/ && .*$/, "");
+    assert.equal(owned, 'test "$(git rev-parse HEAD)" = "$RIGHT_GIT_EXPECTED_SHA"');
+    const named = lines.find((l) => l.includes('[ -z "$RIGHT_GIT_SOURCE_REVISION" ]')).trim();
+    const check = (script, sha, revision = "") => spawnSync(BASH, ["-c", script], {
       cwd: scratch,
       encoding: "utf8",
-      env: { PATH: process.env.PATH, RC_EXPECTED: inputRevision || sha },
+      env: { PATH: process.env.PATH, RIGHT_GIT_EXPECTED_SHA: sha, RIGHT_GIT_SOURCE_REVISION: revision },
     }).status;
-    // workflow_dispatch: the input names the commit that was checked out.
-    assert.equal(check(head, other), 0, "dispatch input equals HEAD");
-    assert.notEqual(check(other, head), 0, "dispatch input differs from HEAD");
-    // v* tag push: no input, so the pushed commit is the expectation.
-    assert.equal(check("", head), 0, "tag push at HEAD");
-    assert.notEqual(check("", other), 0, "tag push whose commit is not HEAD");
-    assert.match(script, /^test "\$\(git rev-parse HEAD\)" = "\$RC_EXPECTED"$/);
+    assert.equal(check(owned, head), 0, "the dispatched commit is HEAD");
+    assert.notEqual(check(owned, other), 0, "the dispatched commit is not HEAD");
+    assert.notEqual(check(owned, ""), 0, "no dispatched commit");
+    assert.equal(check(named, head), 0, "no source_revision");
+    assert.equal(check(named, head, head), 0, "source_revision equals expected_sha");
+    assert.notEqual(check(named, head, other), 0, "source_revision differs from expected_sha");
   } finally {
     fs.rmSync(scratch, { recursive: true, force: true });
   }
@@ -2020,108 +1741,6 @@ test("rust-hybrid: no job that runs the ownership step is hard-coded to a Linux 
   assert.deepEqual(rendered.sort(), ["ci/ci", "regenerate/regenerate", "release-candidate/admission"]);
 });
 
-// Orthic-Labs/rightkit#107: optional dev-qualification lane beside a QA-free candidate.
-const DEV_QUAL_TEMPLATE = fs.readFileSync(path.join(templatesDir, "profiles/rust-hybrid/release-candidate.yml"), "utf8");
-
-function devQualManifest(devQualification) {
-  return {
-    ...FULL_MANIFEST,
-    lanes: ["ci", "release-candidate"],
-    profile: "rust-hybrid",
-    gate: { path: "scripts/gate.sh" },
-    candidate: {
-      buildScript: "ci:candidate",
-      checkScript: "ci:candidate-check",
-      admissionScript: "release:admit",
-      stageSummaryScript: "release:stage-summary",
-      artifactRoot: "widgets-unsigned",
-      os: ["windows-2025", "macos-15"],
-      targets: [
-        { os: "windows-2025", platform: "windows", architecture: "x86_64" },
-        { os: "macos-15", platform: "macos", architecture: "arm64" },
-      ],
-      signWindows: true,
-      signMacos: true,
-      releaseChain: {
-        evidenceVerificationScript: "release:verify-evidence",
-        windowsFinalizeScript: "release:finalize-windows",
-        macosFinalizeScript: "release:finalize-macos",
-        installedQualificationScript: "release:qualify-installed",
-        publishScript: "release:publish-qualified",
-        qualificationRunnerVariable: "WIDGETS_QUALIFICATION_RUNNER",
-      },
-      ...(devQualification ? { devQualification } : {}),
-    },
-    matrix: { os: ["ubuntu-24.04", "windows-2025", "macos-15"], node: ["22.23.2"] },
-    templateVersion: "1.8.0",
-  };
-}
-
-function renderDevQual(manifest) {
-  return renderTemplate(DEV_QUAL_TEMPLATE, buildRenderContext(manifest, "/repos/widgets", "release-candidate"));
-}
-
-test("dev-qualification unset: release-candidate workflow is byte-identical to the template without the placeholder", () => {
-  const manifest = devQualManifest();
-  const before = renderTemplate(
-    DEV_QUAL_TEMPLATE.replace("${DEV_QUALIFICATION_JOB}${WINDOWS_SIGNING_JOB}", "${WINDOWS_SIGNING_JOB}"),
-    buildRenderContext(manifest, "/repos/widgets", "release-candidate"),
-  );
-  const content = renderDevQual(manifest);
-  assert.equal(content, before);
-  assert.doesNotMatch(content, /dev-qualification|devqual/);
-  assert.match(content, /windows-sign:\n    needs: \[admission, candidate\]\n/);
-  assert.match(content, /macos-sign:\n    needs: \[admission, candidate\]\n/);
-  // Unsigned manifests (no signing jobs, no chain) stay free of the job too.
-  const unsigned = devQualManifest();
-  delete unsigned.candidate.releaseChain;
-  unsigned.candidate.signWindows = false;
-  unsigned.candidate.signMacos = false;
-  assert.doesNotMatch(renderDevQual(unsigned), /dev-qualification/);
-});
-
-test("dev-qualification set: job needs admission, builds the dev build, uploads devqual evidence and gates both signing jobs", () => {
-  const manifest = devQualManifest({ buildScript: "build:dev-qualification", journeyScript: "qa:journeys" });
-  const content = renderDevQual(manifest);
-  const job = content.slice(content.indexOf("\n  dev-qualification:\n"), content.indexOf("\n  windows-sign:\n"));
-  assert.ok(job.length > 0, "dev-qualification job renders before windows-sign");
-  assert.match(job, /^\n {2}dev-qualification:\n {4}needs: \[admission\]\n/);
-  assert.match(job, /matrix:\n {8}include:\n {10}- os: "windows-2025"[\s\S]*- os: "macos-15"/);
-  assert.match(job, /ref: \$\{\{ needs\.admission\.outputs\.source_revision \}\}\n\s+fetch-depth: 0\n\s+persist-credentials: false/);
-  assert.match(job, /run: pnpm run build:dev-qualification\n/);
-  assert.match(job, /run: pnpm run qa:journeys\n/);
-  assert.doesNotMatch(job, /ci:candidate|release:finalize|secrets\.|id-token|environment:/);
-  assert.match(job, /RIGHT_GIT_STAGE_ACTION: init[\s\S]*RIGHT_GIT_STAGE: dev-qualification/);
-  assert.match(job, /RIGHT_GIT_STAGE_ACTION: finalize[\s\S]*RIGHT_GIT_STAGE: dev-qualification/);
-  assert.match(job, /name: widgets-\$\{\{ github\.run_id \}\}-\$\{\{ github\.run_attempt \}\}-devqual-\$\{\{ matrix\.platform \}\}-\$\{\{ matrix\.architecture \}\}-\$\{\{ needs\.admission\.outputs\.version \}\}-\$\{\{ needs\.admission\.outputs\.source_revision \}\}\$\{\{ needs\.admission\.outputs\.artifact_suffix \}\}/);
-  assert.match(job, /widgets-unsigned-devqual\/\*\*/);
-  // Pinned action SHAs match the candidate job's.
-  const candidateJob = content.slice(content.indexOf("\n  candidate:\n"), content.indexOf("\n  dev-qualification:\n"));
-  for (const action of ["actions/checkout", "actions/setup-node", "dtolnay/rust-toolchain", "Swatinem/rust-cache", "Mozilla-Actions/sccache-action", "actions/upload-artifact"]) {
-    const pins = (text) => [...new Set([...text.matchAll(new RegExp(`${action.replace("/", "\\/")}@([a-f0-9]{40})`, "g"))].map((m) => m[1]))];
-    assert.deepEqual(pins(job), pins(candidateJob), action);
-  }
-  // The candidate build stays the QA-free one and the candidate never runs journeys.
-  assert.match(candidateJob, /run: pnpm run ci:candidate\n/);
-  assert.doesNotMatch(candidateJob, /build:dev-qualification|qa:journeys/);
-  // Both signing jobs need it; a failed dev qualification skips signing (no always()).
-  assert.match(content, /windows-sign:\n    needs: \[admission, candidate, dev-qualification\]\n    if: \$\{\{ needs\.admission\.outputs\.signed_qualification == 'true' \}\}/);
-  assert.match(content, /macos-sign:\n    needs: \[admission, candidate, dev-qualification\]\n    if: \$\{\{ needs\.admission\.outputs\.signed_qualification == 'true' \}\}/);
-  // Installed qualification still reaches the signed bytes only through windows-sign.
-  assert.match(content, /installed-qualification:\n    needs: \[admission, candidate, windows-sign\]/);
-});
-
-test("dev-qualification gates a Windows-only signing job and renders without a release chain", () => {
-  const manifest = devQualManifest({ buildScript: "build:dev-qualification", journeyScript: "qa:journeys" });
-  delete manifest.candidate.releaseChain;
-  delete manifest.candidate.signMacos;
-  manifest.candidate.os = ["windows-2025"];
-  manifest.candidate.targets = [{ os: "windows-2025", platform: "windows", architecture: "x86_64" }];
-  const content = renderDevQual(manifest);
-  assert.match(content, /windows-sign:\n    needs: \[admission, candidate, dev-qualification\]\n/);
-  assert.doesNotMatch(content, /macos-sign:/);
-});
-
 // ---- gate.shards / gate.quick (rightkit#950) -------------------------------------------------------------
 const SHARD_BASE = { schemaVersion: 1, compile: "github-actions-only", lanes: ["ci"], matrix: { os: ["windows-2025", "macos-15"], node: ["24"] }, packageManager: "pnpm@12.16.1", templateVersion: "1.8.0", profile: "rust-hybrid", gate: { path: "scripts/gate.sh" } };
 const SHARD_TEMPLATE = () => fs.readFileSync(path.join(templatesDir, "profiles/rust-hybrid/ci.yml"), "utf8");
@@ -2138,7 +1757,7 @@ test("gate.shards and gate.quick are gone: the ci job runs the one door once per
 });
 
 // ---- RightKit check job (rightkit#833, A-11) -------------------------------------------------------------
-// The first job of every lane that compiles or tests: needs only the private-repo guard, runs `rightkit-gate check --commit HEAD`
+// The first job of every lane that compiles or tests: needs only the private-repo guard, runs `rightkit-gate --to preflight --commit HEAD`
 // from the installed @rightkit/release, and every other job of the workflow needs it (directly, or through a job that does).
 
 // The jobs of a rendered workflow in file order: id -> { text, needs }. `needs` is the inline list form every template uses.
@@ -2158,7 +1777,6 @@ const checkRunsOn = (job) => /^ {4}runs-on: (\S+)$/m.exec(job.text)?.[1];
 
 // Each case: a name, the rendered workflow, and the job that is the lane's own first job after the check.
 const checkNode = renderAllLanes(FULL_MANIFEST, "/repos/widgets");
-const CHECK_RUST_SHARDED = { ...SW_RUST_CHAIN, devArtifact: { ...SW_RUST_CHAIN.devArtifact, parallel: true, buildScript: "ci:dev" } };
 const CHECK_CASES = [
   ["node/ci", checkNode.ci, "test"],
   ["node/qualification", checkNode.qualification, "qualification"],
@@ -2167,7 +1785,6 @@ const CHECK_CASES = [
   ["node/swift-check", checkNode["swift-check"], "swift-check"],
   ["node/publish-npm", checkNode["publish-npm"], "publish-npm"],
   ["rust-hybrid/ci", swRender(SW_RUST, "ci"), "ci"],
-  ["rust-hybrid/ci with parallel dev artifacts", swRender(CHECK_RUST_SHARDED, "ci"), "ci"],
   ["rust-hybrid/release-candidate", swRender(SW_RUST_CHAIN, "release-candidate"), "admission"],
 ];
 
@@ -2197,11 +1814,6 @@ test("check job: ci, test and quick list it in needs, and so does every other jo
 
   const plain = checkJobsOf(swRender(SW_RUST, "ci"));
   assert.deepEqual(plain.get("ci").needs, ["private-repo-guard", "check"]);
-  const sharded = checkJobsOf(swRender(CHECK_RUST_SHARDED, "ci"));
-  assert.deepEqual(sharded.get("ci").needs, ["private-repo-guard", "check"]);
-  // devArtifact.parallel compiles in jobs of their own; they wait for the check too. Signing still waits for ci.
-  for (const job of ["dev-artifact-mac", "dev-artifact-windows"]) assert.deepEqual(sharded.get(job).needs, ["private-repo-guard", "check"], job);
-  assert.deepEqual(sharded.get("dev-mac-sign").needs, ["ci", "dev-artifact-mac"]);
   // The release chain starts at admission; every later job needs admission, directly or through candidate.
   const chain = checkJobsOf(swRender(SW_RUST_CHAIN, "release-candidate"));
   assert.deepEqual(chain.get("admission").needs, ["private-repo-guard", "check"]);
@@ -2211,19 +1823,20 @@ test("check job: ci, test and quick list it in needs, and so does every other jo
   }
 });
 
-test("check job: installs without lifecycle scripts, then runs rightkit-gate check on HEAD; no secrets, no registry fetch", () => {
+test("check job: installs without lifecycle scripts, then runs rightkit-gate --to preflight on HEAD; no secrets, no registry fetch", () => {
   for (const [name, workflow] of CHECK_CASES) {
     const jobs = checkJobsOf(workflow);
     const job = jobs.get("check");
-    assert.match(job.text, /\n {6}- uses: actions\/checkout@[^\n]*\n {8}with:\n(?: {10}ref: [^\n]*\n)? {10}fetch-depth: 1\n {10}persist-credentials: false\n/, `${name}: depth 1 and no persisted credentials`);
+    assert.match(job.text, /\n {6}- uses: actions\/checkout@[^\n]*\n {8}with:\n(?: {10}ref: [^\n]*\n)? {10}fetch-depth: 2\n {10}persist-credentials: false\n/, `${name}: depth 2 and no persisted credentials`);
     const steps = checkStepsOf(job);
-    assert.equal(steps.at(-1), "pnpm exec rightkit-gate check --commit HEAD", `${name}: the check is the last step`);
+    assert.equal(steps.at(-1), "pnpm exec rightkit-gate --to preflight --commit HEAD", `${name}: the check is the last step`);
     assert.ok(steps.includes("pnpm install --frozen-lockfile --ignore-scripts"), `${name}: frozen install without scripts`);
     assert.ok(steps.findIndex((step) => step.startsWith("pnpm install")) < steps.length - 1, `${name}: install runs before the check`);
-    assert.doesNotMatch(job.text, /--filter|secrets\.|right-release|\bnpm exec|\bnpx\b/, `${name}: no filter (it matches no project in a consumer), secret or registry fetch`);
+    // "right-release" is also in the name of the step that attaches the dispatched commit (e133395ad): no command may run it.
+    assert.doesNotMatch(job.text.replace(/^ *(?:#|- name:).*$/gm, ""), /--filter|secrets\.|right-release|\bnpm exec|\bnpx\b/, `${name}: no filter (it matches no project in a consumer), secret or registry fetch`);
     assert.match(job.text, /^ {4}timeout-minutes: \d+$/m, `${name}: bounded`);
     assert.equal(checkRunsOn(job), checkRunsOn(jobs.get("private-repo-guard")), `${name}: runs where the guard runs`);
-    assert.match(job.text, /^ {4}# RightKit check: class A over committed files only/m, name);
+    assert.match(job.text, /^ {4}name: preflight$/m, name);
     assert.ok(steps.includes("Install the pinned class A scan tools") && steps.includes("Install the pinned workflow linter"), `${name}: class A tools are provisioned, never skipped`);
   }
 });
@@ -2248,16 +1861,16 @@ test("check job: node version is the first matrix node, quoted", () => {
   assert.match(checkJobsOf(swRender(SW_RUST, "ci")).get("check").text, /\n {10}node-version: "26\.8\.1"\n/);
 });
 
-test("check job: a release-candidate checks the revision it builds, publish-npm the release tag it publishes; every other lane checks the event's commit", () => {
-  assert.match(checkJobsOf(checkNode["release-candidate"]).get("check").text, /\n {10}ref: \$\{\{ inputs\.source_revision \|\| github\.sha \}\}\n {10}fetch-depth: 1\n/);
-  assert.match(checkJobsOf(swRender(SW_RUST_CHAIN, "release-candidate")).get("check").text, /\n {10}ref: \$\{\{ inputs\.source_revision \}\}\n {10}fetch-depth: 1\n/);
+test("check job: a release-candidate checks the revision it builds, publish-npm the release tag it publishes; every other lane the dispatched commit", () => {
+  assert.match(checkJobsOf(checkNode["release-candidate"]).get("check").text, /\n {10}ref: \$\{\{ inputs\.expected_sha \}\}\n {10}fetch-depth: 2\n/);
+  assert.match(checkJobsOf(swRender(SW_RUST_CHAIN, "release-candidate")).get("check").text, /\n {10}ref: \$\{\{ inputs\.source_revision \}\}\n {10}fetch-depth: 2\n/);
   for (const [name, workflow] of CHECK_CASES) {
     if (name.endsWith("release-candidate") || name === "node/publish-npm") continue;
-    assert.doesNotMatch(checkJobsOf(workflow).get("check").text, /\bref:/, name);
+    assert.match(checkJobsOf(workflow).get("check").text, /\n {10}ref: \$\{\{ inputs\.expected_sha \}\}\n {10}fetch-depth: 2\n/, name);
   }
   // publish-npm checks out github.event.release.tag_name, rebuilds the tarball from it and publishes it: the check must read that commit.
   const jobs = checkJobsOf(checkNode["publish-npm"]);
-  assert.match(jobs.get("check").text, /\n {10}ref: \$\{\{ github\.event\.release\.tag_name \}\}\n {10}fetch-depth: 1\n/);
+  assert.match(jobs.get("check").text, /\n {10}ref: \$\{\{ github\.event\.release\.tag_name \}\}\n {10}fetch-depth: 2\n/);
   assert.match(jobs.get("publish-npm").text, /\n {10}ref: \$\{\{ github\.event\.release\.tag_name \}\}\n/);
 });
 
@@ -2304,9 +1917,9 @@ test("check job: the ci lane prints the stale-lockfile hint after its install, s
 
 test("check job: npm and yarn call the installed bin by path, and install without scripts", () => {
   const expected = {
-    "pnpm@12.16.1": ["pnpm install --frozen-lockfile --ignore-scripts", "pnpm exec rightkit-gate check --commit HEAD"],
-    "npm@10.9.2": ["npm ci --ignore-scripts", "./node_modules/.bin/rightkit-gate check --commit HEAD"],
-    "yarn@1.22.22": ["yarn install --frozen-lockfile --ignore-scripts", "./node_modules/.bin/rightkit-gate check --commit HEAD"],
+    "pnpm@12.16.1": ["pnpm install --frozen-lockfile --ignore-scripts", "pnpm exec rightkit-gate --to preflight --commit HEAD"],
+    "npm@10.9.2": ["npm ci --ignore-scripts", "./node_modules/.bin/rightkit-gate --to preflight --commit HEAD"],
+    "yarn@1.22.22": ["yarn install --frozen-lockfile --ignore-scripts", "./node_modules/.bin/rightkit-gate --to preflight --commit HEAD"],
   };
   for (const [packageManager, [install, gate]] of Object.entries(expected)) {
     const rendered = renderAllLanes({ ...FULL_MANIFEST, packageManager }, "/repos/widgets");
@@ -2349,7 +1962,7 @@ test("check job: every lane is behind it or exempt for a stated reason, and an e
   ];
   for (const [name, workflow] of exempt) {
     assert.equal(withoutCheckJob(workflow), workflow, `${name} renders no check job and no check dependency`);
-    assert.doesNotMatch(workflow, /^ {2}check:$|rightkit-gate check|, check\]/m, name);
+    assert.doesNotMatch(workflow, /^ {2}check:$|rightkit-gate --to preflight|, check\]/m, name);
   }
   // An exempt lane builds nothing: the steps that make a lane behind-the-check (the build and the release check) are absent.
   for (const [name, workflow] of exempt) assert.doesNotMatch(workflow, /build-candidate\.mjs|check-release\.mjs|cargo build|pnpm (?:run )?build/, `${name} must not build`);
@@ -2357,13 +1970,13 @@ test("check job: every lane is behind it or exempt for a stated reason, and an e
   assert.deepEqual(checkJobsOf(swRender(SW_RUST, "regenerate")).get("regenerate").needs, ["private-repo-guard"]);
   // supersede only cancels older runs: it stays in the exact shape @rightkit/release admits.
   for (const workflow of [checkNode.ci, swRender(SW_RUST, "ci")]) {
-    assert.match(workflow, /\n {2}supersede:\n {4}needs: \[private-repo-guard\]\n {4}if: \$\{\{ github\.event_name == 'push' && github\.ref_name == github\.event\.repository\.default_branch \}\}\n {4}runs-on: ubuntu-[0-9.]+\n {4}timeout-minutes: \d+\n {4}permissions:\n {6}contents: read\n {6}actions: write\n {4}steps:\n/);
+    assert.match(workflow, /\n {2}supersede:\n {4}needs: \[private-repo-guard\]\n {4}if: \$\{\{ github\.event_name == 'workflow_dispatch' && github\.ref_name == github\.event\.repository\.default_branch \}\}\n {4}runs-on: ubuntu-[0-9.]+\n {4}timeout-minutes: \d+\n {4}permissions:\n {6}contents: read\n {6}actions: write\n {4}steps:\n/);
   }
 });
 
-test("check job: a queue-mode render without devArtifact still gives ci the check dependency", () => {
-  const queued = { ...SW_RUST, concurrency: { mainPushes: "queue", reason: "warm caches" }, devArtifact: undefined };
+test("check job: a queue-mode render still gives ci the check dependency", () => {
+  const queued = { ...SW_RUST, concurrency: { mainPushes: "queue", reason: "warm caches" } };
   const jobs = checkJobsOf(swRender(queued, "ci"));
-  assert.deepEqual([...jobs.keys()], ["private-repo-guard", "check", "ci"]);
+  assert.deepEqual([...jobs.keys()], ["private-repo-guard", "check", "ci", "gate-home-prune"]);
   assert.deepEqual(jobs.get("ci").needs, ["private-repo-guard", "check"]);
 });

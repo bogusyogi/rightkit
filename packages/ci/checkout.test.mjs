@@ -79,14 +79,18 @@ test("applyCheckoutOptions adds with: when the step has none", () => {
   assert.equal(out, "jobs:\n  a:\n    steps:\n      - uses: actions/checkout@v5\n        with:\n          sparse-checkout: |\n            a\n          sparse-checkout-cone-mode: true\n      - run: x\n");
 });
 
-test("defaultBranch renders into push triggers; unset stays main", () => {
+test("defaultBranch names the ref the check job fetches and renders no branch trigger; unset stays main", () => {
   const r = repo();
   const base = { ...BASE, lanes: ["ci", "qualification", "package-smoke"] };
-  for (const { content } of renderLanes(base, r)) assert.match(content, /branches: \[main\]/);
-  for (const { content } of renderLanes({ ...base, defaultBranch: "master" }, r)) {
-    assert.match(content, /branches: \[master\]/);
-    assert.doesNotMatch(content, /branches: \[main\]/);
+  for (const [manifest, branch] of [[base, "main"], [{ ...base, defaultBranch: "master" }, "master"]]) {
+    const files = renderLanes(manifest, r);
+    for (const { content } of files) {
+      assert.match(content, /^on:\n  workflow_dispatch:\n(?:    .*\n)+permissions:/m);
+      assert.match(content, /^      expected_sha:$/m);
+      assert.doesNotMatch(content, /^ +(?:push|pull_request|schedule|branches):/m);
+    }
+    assert.ok(files[0].content.includes(`:refs/remotes/origin/${branch}"`), `ci fetches ${branch}`);
   }
   const rh = { ...BASE, lanes: ["ci"], profile: "rust-hybrid", gate: { path: "scripts/gate.sh" }, templateVersion: "1.1.0", defaultBranch: "master" };
-  assert.match(renderLanes(rh, r)[0].content, /branches: \[master\]/);
+  assert.ok(renderLanes(rh, r)[0].content.includes(':refs/remotes/origin/master"'));
 });

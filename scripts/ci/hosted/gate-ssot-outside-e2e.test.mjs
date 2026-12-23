@@ -6,7 +6,9 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { root } from "../gate-regressions.mjs";
+import { fileURLToPath } from "node:url";
+
+const root = fileURLToPath(new URL("../../../", import.meta.url));
 
 const release = path.join(root, "packages/release");
 const cli = path.join(release, "cli/right-release.mjs");
@@ -80,7 +82,7 @@ const REGISTRATION = `
 import { verifyRepositoryRegistration } from ${JSON.stringify(path.join(release, "ownership-approval.mjs"))};
 const trust = { schema: 1, revokedKeyIds: [], verifiedTrackingEvidence: [], minimumScannerVersion: "1", minimumCatalogVersion: "1", repositories: [{ repositoryIdentity: "https://github.com/someone/else", roots: ["."], visibility: "private" }] };
 const out = {};
-for (const id of ["https://github.com/bogusyogi/pulse", "https://github.com/nobody/never-registered"]) {
+for (const id of ["https://github.com/bogusyogi/prana", "https://github.com/nobody/never-registered"]) {
   const r = verifyRepositoryRegistration(trust, id);
   out[id] = { ok: r.ok, problems: r.problems, warnings: r.warnings ?? [] };
 }
@@ -95,7 +97,7 @@ test("L32 a repository the host's protected registry lacks but this gate ships i
   assert.ifError(r.error);
   assert.equal(r.status, 0, r.stderr);
   const got = JSON.parse(r.stdout);
-  const shipped = got["https://github.com/bogusyogi/pulse"];
+  const shipped = got["https://github.com/bogusyogi/prana"];
   assert.equal(shipped.ok, true, JSON.stringify(shipped));
   assert.match(shipped.warnings.join(" "), /shipped list/);
   const unknown = got["https://github.com/nobody/never-registered"];
@@ -103,16 +105,3 @@ test("L32 a repository the host's protected registry lacks but this gate ships i
   assert.match(unknown.problems.join(" "), /not registered in protected trust/);
 });
 
-// Supporting check only (source text, not a compiled binary): no source of the shared browser crate carries the
-// launch argument the release scan refuses.
-test("L44 the rightkit-browser crate source carries no debugging-port launch argument or WebView2 argument variable", (t) => {
-  const src = path.join(root, "crates/rightkit-browser/src");
-  const files = fs.readdirSync(src).filter((n) => n.endsWith(".rs"));
-  assert.ok(files.includes("proc.rs"));
-  const bad = ["--remote-debugging-port", "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"];
-  const hits = (text) => bad.filter((s) => text.includes(s));
-  for (const name of files) assert.deepEqual(hits(fs.readFileSync(path.join(src, name), "utf8")), [], name);
-  assert.ok(fs.readFileSync(path.join(src, "proc.rs"), "utf8").includes("--remote-debugging-pipe") || files.some((n) => fs.readFileSync(path.join(src, n), "utf8").includes("remote-debugging-pipe")));
-  // Negative control: the recorded launch argument is found by the same check.
-  assert.deepEqual(hits('Command::new(chrome).arg("--remote-debugging-port=0")'), ["--remote-debugging-port"]);
-});

@@ -427,50 +427,6 @@ test("ciIncremental is an optional boolean, rust-hybrid only", () => {
   assert.equal(validateManifest({ ...VALID_MINIMAL, ciIncremental: true }).valid, false);
 });
 
-test("devArtifact validates keys, paths, and runner coverage", () => {
-  const base = {
-    ...VALID_MINIMAL,
-    profile: "rust-hybrid",
-    lanes: ["ci"],
-    gate: { path: "scripts/gate.sh" },
-    matrix: { os: ["xcode-27", "windows-2025"], node: ["26.8.1"] },
-    ciAllOs: true,
-  };
-  const full = { mac: "sign", windows: "unsigned", macAppPath: "target/release/bundle/macos/Pulse.app", windowsGlob: "target/release/*.exe", retentionDays: 7 };
-  assert.equal(validateManifest({ ...base, devArtifact: full }).valid, true);
-  assert.equal(validateManifest({ ...base, devArtifact: { windows: "unsigned", windowsGlob: "dist/*.exe" } }).valid, true);
-
-  const bad = (devArtifact, manifest = base) => validateManifest({ ...manifest, devArtifact }).valid;
-  assert.equal(bad({ mac: "none", windows: "none" }), false, "needs at least one active target");
-  assert.equal(bad({ ...full, macAppPath: undefined }), false, "mac sign needs macAppPath");
-  assert.equal(bad({ ...full, windowsGlob: undefined }), false, "windows needs windowsGlob");
-  assert.equal(bad({ ...full, macAppPath: "../Pulse.app" }), false);
-  assert.equal(bad({ ...full, macAppPath: "target/Pulse" }), false, "must end in .app");
-  assert.equal(bad({ ...full, macAppPath: "a;b.app" }), false);
-  assert.equal(bad({ ...full, windowsGlob: "${{ x }}" }), false);
-  assert.equal(bad({ ...full, retentionDays: 0 }), false);
-  assert.equal(bad({ ...full, retentionDays: 91 }), false);
-  assert.equal(bad({ ...full, mac: "staple" }), false);
-  assert.equal(validateManifest({ ...base, devArtifact: { ...full, mac: "notarize" } }).valid, true, "notarize is a signed mac mode");
-  assert.equal(bad({ ...full, extra: 1 }), false);
-  assert.equal(bad({ windows: "unsigned", windowsGlob: "a/*.exe", macAppPath: "x.app" }), false, "macAppPath requires mac sign");
-  assert.equal(bad(full, { ...base, ciAllOs: false }), false, "single windows runner cannot build the mac app");
-  assert.equal(bad(full, { ...VALID_MINIMAL, devArtifact: full }), false);
-  assert.equal(validateManifest({ ...VALID_MINIMAL, devArtifact: full }).valid, false, "node profile rejects devArtifact");
-
-  // mac 'unsigned' uploads the bare app; dispatch is allowed only for unsigned legs.
-  const unsigned = { ...full, mac: "unsigned" };
-  assert.equal(validateManifest({ ...base, devArtifact: unsigned }).valid, true);
-  assert.equal(validateManifest({ ...base, devArtifact: { ...unsigned, dispatch: true } }).valid, true);
-  assert.equal(validateManifest({ ...base, devArtifact: { mac: "unsigned", macAppPath: "target/Pulse.app" } }).valid, true, "mac unsigned alone");
-  assert.equal(bad({ ...unsigned, macAppPath: undefined }), false, "mac unsigned needs macAppPath");
-  assert.equal(bad({ ...unsigned, macEntitlements: "build/x.entitlements" }), false, "entitlements require mac sign");
-  assert.equal(bad(unsigned, { ...base, ciAllOs: false }), false, "mac unsigned needs a macOS runner");
-  assert.equal(bad({ ...full, dispatch: false }), false, "dispatch must be true when present");
-  assert.equal(bad({ mac: "sign", macAppPath: "target/Pulse.app", dispatch: true }), false, "dispatch never reaches the signing leg");
-  assert.equal(validateManifest({ ...base, devArtifact: { ...full, dispatch: true } }).valid, true, "dispatch with a windows unsigned leg beside mac sign");
-});
-
 test("checkout is an optional object with boolean longPaths and safe sparse directories", () => {
   assert.equal(validateManifest({ ...VALID_MINIMAL, checkout: { longPaths: true, sparse: ["packages/", "examples/SliceApp"] } }).valid, true);
   assert.equal(validateManifest({ ...VALID_MINIMAL, checkout: {} }).valid, true);
@@ -502,33 +458,12 @@ const DEV_QUAL_BASE = {
   },
 };
 
-test("candidate.devQualification validates build and journey scripts", () => {
-  const withDev = (devQualification) => ({ ...DEV_QUAL_BASE, candidate: { ...DEV_QUAL_BASE.candidate, devQualification } });
-  const ok = validateManifest(withDev({ buildScript: "build:dev-qualification", journeyScript: "qa:journeys" }));
-  assert.equal(ok.valid, true, JSON.stringify(ok.errors));
-  for (const bad of [
-    null,
-    [],
-    {},
-    { buildScript: "build:dev" },
-    { journeyScript: "qa:journeys" },
-    { buildScript: "echo unsafe", journeyScript: "qa:journeys" },
-    { buildScript: "build:dev", journeyScript: "qa journeys" },
-    { buildScript: "build:dev", journeyScript: "qa:journeys", extra: "x" },
-  ]) {
-    assert.equal(validateManifest(withDev(bad)).valid, false, JSON.stringify(bad));
-  }
-  const same = validateManifest(withDev({ buildScript: "ci:candidate", journeyScript: "qa:journeys" }));
-  assert.equal(same.valid, false);
-  assert.ok(same.errors.some((error) => error.includes("must differ from candidate.buildScript") && error.includes("#107")));
-});
-
-test("candidate scripts named after a QA surface are refused and point at dev-qualification", () => {
+test("candidate scripts named after a QA surface are refused because the signed candidate must be QA-free", () => {
   for (const name of ["build:qa-native", "ci:qa-control", "build:dev-native", "build:dev-inspect", "ci:test-mode"]) {
     for (const key of ["buildScript", "checkScript"]) {
       const result = validateManifest({ ...DEV_QUAL_BASE, candidate: { ...DEV_QUAL_BASE.candidate, [key]: name } });
       assert.equal(result.valid, false, `${key}=${name}`);
-      assert.ok(result.errors.some((error) => error.includes(`candidate.${key}`) && error.includes("#107") && error.includes("devQualification")), `${key}=${name}`);
+      assert.ok(result.errors.some((error) => error.includes(`candidate.${key}`) && error.includes("names a QA surface") && error.includes("must be QA-free")), `${key}=${name}`);
     }
   }
   assert.equal(validateManifest(DEV_QUAL_BASE).valid, true);

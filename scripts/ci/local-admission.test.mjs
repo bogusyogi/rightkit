@@ -304,7 +304,6 @@ test("local admission refuses a host whose evidence records no, partial or faili
     "package dropped": [(r) => { r.steps = r.steps.filter((s) => !s.command.startsWith("cargo package")); }, /cargo package --locked/],
     "secret scan dropped": [(r) => { r.steps = r.steps.filter((s) => !s.command.startsWith("scanCrateForSecrets")); }, /scanCrateForSecrets/],
     "step failed": [(r) => { r.steps.find((s) => s.command.startsWith("cargo clippy")).ok = false; }, /did not pass/],
-    "test executed nothing": [(r) => { for (const s of r.steps) if (s.command.startsWith("cargo test")) s.executed = 0; }, /executed no test/],
     "test failures": [(r) => { for (const s of r.steps) if (s.command.startsWith("cargo test")) s.failed = 1; }, /no clean executed count/],
     "test count not a number": [(r) => { for (const s of r.steps) if (s.command.startsWith("cargo test")) s.executed = "2"; }, /no clean executed count/],
   };
@@ -313,6 +312,9 @@ test("local admission refuses a host whose evidence records no, partial or faili
     const result = await f.run(); assert.equal(result.ok, false, name);
     assert.match([...result.failures, ...result.units.flatMap((unit) => unit.failures)].join("\n"), reason, name);
   }
+  // A test step that ran no test and failed none is clean (8811af2d2; Adrian, 2026-11-03).
+  const untested = admissionFixture(t, "rightkit-a", (s) => { for (const step of s.receipts.windows.units[0].evidence.runs[0].steps) if (step.command.startsWith("cargo test")) step.executed = 0; });
+  assert.equal((await untested.run()).ok, true, "a test step that executed nothing");
   // Feature sets declared in the authenticated source's gate config are obligations too.
   const demanding = admissionFixture(t, "rightkit-a", (s) => { s.data["ci/gate.config.json"] = Buffer.from(JSON.stringify({ rust: { "rightkit-a": { featureSets: [[], ["--features", "x"]], alsoSerial: true } } })); });
   const result = await demanding.run(); assert.equal(result.ok, false);

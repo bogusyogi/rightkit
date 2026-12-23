@@ -161,15 +161,24 @@ test("the CI gate passes only when every planned scan passed", () => {
   assert.equal(scanGatePassed(planned, { ...full, deferred: ["x"] }), false);
 });
 
-test("gate.mjs runs the shared scans in CI with no off switch and counts only a full pass", () => {
-  const gate = fs.readFileSync(new URL("./gate.mjs", import.meta.url), "utf8");
-  assert.doesNotMatch(gate, /deterministicScansEnabled/);
-  assert.doesNotMatch(gate, /deterministic scans: disabled/);
-  assert.match(gate, /let scansPassed = false;/);
-  assert.match(gate, /if \(STEPS\.has\("scans"\)\) scansPassed = await scansGate\(selection\);/);
-  assert.match(gate, /else if \(process\.env\.RK_SCANS_JOB_RESULT === "success"\) scansPassed = true;/);
-  assert.doesNotMatch(gate, /let scansPassed = true;/);
-  assert.match(gate, /scanGatePassed\(plan\.scans\.filter\(\(x\) => x\.class === "A"\), result\)/);
+test("gate.mjs starts no compile or test step unless the scans step passed or the hygiene job's result is success", async () => {
+  const source = fs.readFileSync(new URL("./gate.mjs", import.meta.url), "utf8");
+  const body = source.slice(source.indexOf("let scansPassed = false;"), source.lastIndexOf("process.exit(report(selection)"));
+  const AsyncFunction = Object.getPrototypeOf(async () => {}).constructor;
+  const stepsRun = async (steps, result, scans = false) => {
+    const ran = [], results = [];
+    const step = (name) => async () => { ran.push(name); };
+    await new AsyncFunction("STEPS", "process", "results", "selection", "consumers", "console", "scansGate", "chromeGate", "rustGate", "npmGate", "swiftGate", body)(
+      new Set(steps), { env: result === undefined ? {} : { RK_SCANS_JOB_RESULT: result } }, results, {}, new Map(), { log() {} },
+      async () => scans, step("chrome"), step("rust"), step("npm"), step("swift"));
+    return { ran, refused: results.some((row) => !row.ok) };
+  };
+  for (const steps of [["test"], ["closure"], ["test", "closure"]]) {
+    for (const result of [undefined, "", "failure", "cancelled", "skipped"]) assert.deepEqual(await stepsRun(steps, result), { ran: [], refused: true }, `${steps} with ${result}`);
+    assert.ok((await stepsRun(steps, "success")).ran.includes("rust"), `${steps} after a green hygiene job`);
+  }
+  assert.deepEqual((await stepsRun(["scans", "test"], "success")).ran, [], "a failed scans step here is not replaced by the hygiene result");
+  assert.deepEqual((await stepsRun(["lock"], undefined)).ran, ["rust"], "a lock-only run needs no scan result");
 });
 
 // ---- original-run verification with a fake GitHub ---------------------------------------------------------
@@ -238,7 +247,7 @@ test("each crate unit is bound to its own crate workspace lock; npm units bind n
   assert.deepEqual(Object.keys(bound), ["rightkit-a", "rightkit-b"]);
   assert.deepEqual(bound["rightkit-a"], { path: "crates/rightkit-a/Cargo.lock", sha256: sha256Hex(Buffer.from("a")) });
   assert.deepEqual(cargoLocksFor({ units: ["@rightkit/qa"], registry: "npm", workspaces, read }), {});
-  assert.throws(() => cargoLocksFor({ units: ["@rightkit/qa"], registry: "crates", workspaces, read }), /no crates\/<x> workspace/);
+  assert.throws(() => cargoLocksFor({ units: ["@rightkit/qa"], registry: "crates", workspaces, read }), /no crates\/<x> manifest to bind/);
   assert.throws(() => cargoLocksFor({ units: ["rightkit-a"], registry: "crates", workspaces, read: () => null }), /no crates\/rightkit-a\/Cargo\.lock to bind/);
   assert.equal(cargoLocksMatch(bound, bound), true);
   assert.equal(cargoLocksMatch({ ...bound, "rightkit-a": { ...bound["rightkit-a"], sha256: "0".repeat(64) } }, bound), false);

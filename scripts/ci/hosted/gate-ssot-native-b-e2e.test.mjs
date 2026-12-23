@@ -8,7 +8,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { GATE_COMMIT } from "../../../packages/release/gate/gate-pin.mjs";
+import { GATE_COMMIT, MIN_GATE_VERSION } from "../../../packages/release/gate/gate-pin.mjs";
 
 const launcher = fileURLToPath(new URL("../../../packages/release/bin/rightkit-gate.mjs", import.meta.url));
 
@@ -26,7 +26,7 @@ function fixture(t) {
   const stand = (folder) => {
     fs.mkdirSync(folder, { recursive: true });
     const file = path.join(folder, "gate");
-    fs.writeFileSync(file, `#!/bin/sh\necho "$@" >> '${witness}'\nif [ "$1" = version ]; then echo "simple-gate 0.5.0 ${GATE_COMMIT}"; exit 0; fi\necho '{"status":"fail"}'\nexit 1\n`, { mode: 0o755 });
+    fs.writeFileSync(file, `#!/bin/sh\necho "$@" >> '${witness}'\nif [ "$1" = version ]; then echo "simple-gate ${MIN_GATE_VERSION} ${GATE_COMMIT}"; exit 0; fi\necho '{"status":"fail"}'\nexit 1\n`, { mode: 0o755 });
     return file;
   };
   const run = (env) => spawnSync(process.execPath, [launcher, "--to", "ci-only", "--repo", repo], {
@@ -47,7 +47,7 @@ test("L206 the launcher starts only the gate built under RUNNER_TEMP/gate-bin an
   const good = run({ ...hosted, RK_GATE: built });
   assert.ifError(good.error);
   assert.deepEqual(calls().slice(0, 1), ["version"], good.stdout + good.stderr);
-  assert.ok(calls().length >= 2 && calls()[1].startsWith("ci"), "the pinned gate was not run: " + calls().join(" | "));
+  assert.ok(calls().length >= 2 && calls()[1].startsWith("remote"), "the pinned gate was not run: " + calls().join(" | "));
   assert.match(good.stderr + good.stdout, new RegExp(`the RustRight gate: commit ${GATE_COMMIT}`));
   fs.rmSync(path.join(dir, "witness.log"));
 

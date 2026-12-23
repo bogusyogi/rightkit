@@ -10,11 +10,12 @@ import { parseYaml } from "./workflow-yaml.mjs";
 const readYaml = (file) => parseYaml(fs.readFileSync(new URL(file, import.meta.url), "utf8"));
 const ACTION = readYaml("../../.github/actions/rk-setup/action.yml");
 const WORKFLOW = readYaml("../../.github/workflows/ci.yml");
+const PNPM_VERSION = JSON.parse(fs.readFileSync(new URL("../../package.json", import.meta.url), "utf8")).packageManager.match(/^pnpm@([0-9.]+)/)[1];
 const setup = (job) => job.steps.find((step) => step.uses === "./.github/actions/rk-setup");
 
-test("native CI requires correlated dispatch while push & PR remain static", () => {
-  assert.ok(Object.hasOwn(WORKFLOW.on, "push"));
-  assert.ok(Object.hasOwn(WORKFLOW.on, "pull_request"));
+test("CI starts only by correlated dispatch", () => {
+  // No push or pull_request trigger (7f88aa123, 9e9f6a23f).
+  assert.deepEqual(Object.keys(WORKFLOW.on), ["workflow_dispatch"]);
   for (const input of ["request_id", "expected_sha"]) {
     assert.equal(WORKFLOW.on.workflow_dispatch.inputs[input].required, "true");
     assert.equal(WORKFLOW.on.workflow_dispatch.inputs[input].type, "string");
@@ -22,24 +23,12 @@ test("native CI requires correlated dispatch while push & PR remain static", () 
   assert.match(WORKFLOW["run-name"], /inputs.request_id/);
   const guard = WORKFLOW.jobs["private-repo-guard"].steps[0];
   assert.equal(guard.if, "${{ github.event_name == 'workflow_dispatch' }}");
-  assert.deepEqual(guard.env, { RK_REQUEST_ID: "${{ inputs.request_id }}", RK_EXPECTED_SHA: "${{ inputs.expected_sha }}" });
+  assert.deepEqual(guard.env, { RK_REQUEST_ID: "${{ inputs.request_id }}", RK_EXPECTED_SHA: "${{ inputs.expected_sha }}", RK_EXPECTED_TREE: "${{ inputs.expected_tree }}" });
   assert.match(guard.run, /test "\$RK_EXPECTED_SHA" = "\$GITHUB_SHA"/);
   assert.doesNotMatch(guard.run, /\$\{\{/);
   for (const name of ["shards-windows", "shards-macos", "closure-windows", "closure-macos", "mark-green-windows", "mark-green-macos"]) assert.match(WORKFLOW.jobs[name].if, /github.event_name == 'workflow_dispatch'/);
   assert.equal(setup(WORKFLOW.jobs.ownership).with["ignore-install-scripts"], "true");
   assert.equal(WORKFLOW.jobs.summary.steps.find((step) => step.id === "verdict").if, "${{ github.event_name == 'workflow_dispatch' }}");
-});
-
-test("static summary requires all static jobs & refuses unexpected native execution", () => {
-  const step = WORKFLOW.jobs.summary.steps.find((step) => step.name === "Static validation verdict");
-  assert.equal(step.if, "${{ github.event_name != 'workflow_dispatch' }}");
-  const code = step.run.match(/-e '([\s\S]+)'\s*$/)[1];
-  const needs = Object.fromEntries(["private-repo-guard", "plan", "hygiene", "ownership"].map((name) => [name, { result: "success" }]));
-  for (const name of ["shards-windows", "closure-windows", "shards-macos", "closure-macos"]) needs[name] = { result: "skipped" };
-  const run = (input) => spawnSync(process.execPath, ["--input-type=module", "-e", code], { env: { ...process.env, NEEDS: JSON.stringify(input) }, encoding: "utf8" });
-  assert.equal(run(needs).status, 0);
-  assert.notEqual(run({ ...needs, hygiene: { result: "failure" } }).status, 0);
-  assert.notEqual(run({ ...needs, "shards-windows": { result: "success" } }).status, 0);
 });
 
 test("Android compilation has no automatic trigger & validates correlation before setup", () => {
@@ -70,7 +59,7 @@ test("shared setup keeps install enabled by default and caches only pnpm store",
   const cache = steps.find((step) => step.name === "Cache pnpm store");
   assert.equal(cache.uses, "actions/cache@0400d5f644dc74513175e3cd8d07132dd4860809");
   assert.equal(cache.with.path, "${{ steps.pnpm-store.outputs.path }}");
-  assert.equal(cache.with.key, "${{ runner.os }}-pnpm-12.16.1-${{ hashFiles('pnpm-lock.yaml') }}");
+  assert.equal(cache.with.key, `\${{ runner.os }}-pnpm-${PNPM_VERSION}-\${{ hashFiles('pnpm-lock.yaml') }}`);
   assert.equal(steps.find((step) => step.id === "pnpm-store").run, 'echo "path=$(pnpm store path)" >> "$GITHUB_OUTPUT"');
 });
 
@@ -84,12 +73,13 @@ test("Swift cache targets SwiftPM build directories with scoped compatibility ke
   assert.doesNotMatch(cache.with.path, /DerivedData/);
 });
 
-test("CI omits workspace install only from Rust and Swift work", () => {
+test("every native job installs the workspace; hygiene installs the release closure without scripts", () => {
+  // Rust shards run gate build, whose preflight imports the release package's dependencies (47c4846eb, #2430).
   const jobs = WORKFLOW.jobs;
   for (const name of ["shards-windows", "shards-macos"]) {
-    assert.equal(setup(jobs[name]).with["install-dependencies"], "${{ matrix.kind == 'npm' || matrix.kind == 'root' }}");
+    assert.equal(setup(jobs[name]).with["install-dependencies"], "true");
   }
-  for (const name of ["closure-windows", "closure-macos"]) assert.equal(setup(jobs[name]).with["install-dependencies"], "false");
+  for (const name of ["closure-windows", "closure-macos"]) assert.equal(setup(jobs[name]).with["install-dependencies"], "true");
   assert.equal(setup(jobs.hygiene).with["install-dependencies"], undefined);
   assert.equal(setup(jobs.hygiene).with["install-filter"], "--filter @rightkit/release...");
   assert.equal(setup(jobs.hygiene).with["ignore-install-scripts"], "true");
@@ -108,8 +98,8 @@ test("shared native matrices wait for hygiene while hygiene stays independent", 
   for (const name of ["shards-windows", "shards-macos", "closure-windows", "closure-macos"]) assert.ok(jobs.summary.needs.includes(name));
 });
 
-test("main can finish while PRs coalesce; ownership stays required outside compile admission", () => {
-  assert.equal(WORKFLOW.concurrency["cancel-in-progress"], "${{ github.event_name == 'pull_request' }}");
+test("no dispatch cancels another; ownership stays required outside compile admission", () => {
+  assert.equal(WORKFLOW.concurrency["cancel-in-progress"], "false");
   const jobs = WORKFLOW.jobs;
   assert.deepEqual(jobs.ownership.needs, ["plan"]);
   assert.ok(!jobs.hygiene.steps.some((step) => step.run?.includes("right-release ownership")));
@@ -172,14 +162,11 @@ test("the evidence plan travels to the summary as the ci-plan artifact, never as
   for (const job of Object.values(WORKFLOW.jobs)) for (const value of Object.values(job.outputs ?? {})) assert.doesNotMatch(String(value), /outputs\.evidence/);
 });
 
-test("shared baselines use authenticated Actions history rather than cache markers", () => {
+test("the plan job reads no Actions history & no cache marker proves a green run", () => {
+  // The last-green resolve step and its `actions: read` went with the automatic triggers (9e9f6a23f).
   const plan = WORKFLOW.jobs.plan;
-  assert.deepEqual(plan.permissions, { contents: "read", actions: "read" });
-  const resolve = plan.steps.find((step) => step.name === "Resolve authenticated per-OS baseline");
-  assert.equal(resolve.if, "github.event_name != 'pull_request'");
-  assert.deepEqual(resolve.env, { GITHUB_TOKEN: "${{ github.token }}" });
-  assert.equal(resolve.run, "node scripts/ci/last-green.mjs resolve --out last-green.json");
-  assert.equal(plan.steps.find((step) => step.id === "plan").run, 'node scripts/ci/ci-plan.mjs --last-green "$RUNNER_TEMP/last-green.json" --evidence-out "$RUNNER_TEMP/ci-plan/evidence.json"');
+  assert.deepEqual(plan.permissions, { contents: "read" });
+  assert.equal(plan.steps.find((step) => /ci-plan\.mjs/.test(step.run ?? "")).run, 'node scripts/ci/ci-plan.mjs --evidence-out "$RUNNER_TEMP/ci-plan/evidence.json"');
   for (const job of [plan, WORKFLOW.jobs["mark-green-windows"], WORKFLOW.jobs["mark-green-macos"]]) {
     assert.ok(!job.steps.some((step) => step.uses?.startsWith("actions/cache")), "cache cannot transport green proof");
   }
