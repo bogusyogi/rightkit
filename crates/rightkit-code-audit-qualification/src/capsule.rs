@@ -1541,6 +1541,8 @@ mod tests {
         #[derive(Deserialize)]
         struct FilesOnly(#[serde(deserialize_with = "unique_files")] BTreeMap<String, String>);
         assert!(serde_json::from_str::<FilesOnly>(duplicate).is_err());
+        let single = serde_json::from_str::<FilesOnly>(r#"{"x":"first"}"#).unwrap();
+        assert_eq!(single.0["x"], "first");
         for p in [
             "../x",
             "/x",
@@ -1619,7 +1621,7 @@ mod tests {
         let case = corpus().capsules.remove(0).cases.remove(0);
         let excerpts:Vec<_>=case.files.iter().map(|(p,s)|json!({"path":p,"sourceSide":"selected","mode":"raw","truncated":false,"redacted":false,"startLine":1,"endLine":s.lines().count(),"content":s})).collect();
         let r = request(json!({"excerpts":excerpts}));
-        assert!(required_delivery(&case, &[r.clone()]).is_ok());
+        assert!(required_delivery(&case, std::slice::from_ref(&r)).is_ok());
         for mutation in 0..4 {
             let mut tampered = r.clone();
             match mutation {
@@ -1646,7 +1648,10 @@ mod tests {
                 })
                 .collect();
             let exact = request(json!({"excerpts":excerpts}));
-            assert!(required_delivery(&case, &[exact.clone()]).is_ok(), "{mode}");
+            assert!(
+                required_delivery(&case, std::slice::from_ref(&exact)).is_ok(),
+                "{mode}"
+            );
             for mutation in 0..6 {
                 let mut changed = exact.clone();
                 let excerpt = &mut changed.packet["excerpts"][0];
