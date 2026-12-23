@@ -5,7 +5,6 @@
 // rewriting every consumer. The hook uses `useSyncExternalStore`
 // against the module-scoped store, which I2 will lift onto
 // `useContextStore`.
-
 import { useSyncExternalStore } from "react";
 import {
   reducer,

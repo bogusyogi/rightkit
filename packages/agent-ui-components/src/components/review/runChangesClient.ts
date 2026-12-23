@@ -5,7 +5,6 @@
 // `api_router.rs`; the frontend client mirrors the schema fragment in
 // `engine/bins/coderight/src/api_contract/run_changes_components.rs`
 // and is validated by the protocol-mirror check on test-shake-out.
-
 import type { DaemonConfig } from "@rightkit/agent-ui-core/lib/types/settings-plugins";
 
 export type ChangeClassification =
@@ -44,6 +43,19 @@ export interface ChangeEntry {
   modifiedAt: string | null;
   undo: UndoBody | null;
   lastError: string | null;
+  proposal?: Proposal | null;
+}
+
+export type ProposalState = "proposed" | "kept" | "discarded";
+
+export interface Proposal {
+  forSession: string;
+  bySession: string;
+  byRole: string | null;
+  state: ProposalState;
+  applied: boolean;
+  sourceRoot: string | null;
+  decidedAt: string | null;
 }
 
 export interface UndoBody {
@@ -113,6 +125,22 @@ export interface UndoResponse {
   path: string;
   applied: boolean;
   newFingerprint: string;
+  conflictReason: string | null;
+}
+
+export interface ProposalDecisionRequest {
+  runId: string;
+  workspaceRoot: string;
+  mutationId: string;
+  action: "keep" | "discard";
+  observedFingerprint?: string | null;
+}
+
+export interface ProposalDecisionResponse {
+  mutationId: string;
+  path: string;
+  state: ProposalState;
+  applied: boolean;
   conflictReason: string | null;
 }
 
@@ -192,6 +220,17 @@ function camelize(value: unknown): unknown {
   );
 }
 
+function snakeize(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(snakeize);
+  if (!value || typeof value !== "object") return value;
+  return Object.fromEntries(
+    Object.entries(value).map(([key, nested]) => [
+      key.replace(/[A-Z]/g, (letter: string) => `_${letter.toLowerCase()}`),
+      snakeize(nested),
+    ]),
+  );
+}
+
 async function runRequest<T>(
   config: DaemonConfig,
   method: "GET" | "POST",
@@ -214,7 +253,7 @@ async function runRequest<T>(
   let body: BodyInit | undefined;
   if (options.body !== undefined) {
     headers.set("content-type", "application/json");
-    body = JSON.stringify(options.body);
+    body = JSON.stringify(snakeize(options.body));
   }
   const response = await fetch(url, {
     method,
@@ -235,10 +274,12 @@ export async function captureRunChanges(
   request: CaptureSnapshotRequest,
   options: { signal?: AbortSignal } = {},
 ): Promise<CaptureSnapshotResponse> {
-  return runRequest<CaptureSnapshotResponse>(config, "POST", "/run-changes/capture", {
-    body: request,
-    signal: options.signal,
-  });
+  return camelize(
+    await runRequest<CaptureSnapshotResponse>(config, "POST", "/run-changes/capture", {
+      body: request,
+      signal: options.signal,
+    }),
+  ) as CaptureSnapshotResponse;
 }
 
 export async function getRunChangesInventory(
@@ -280,10 +321,25 @@ export async function undoRunChange(
   request: UndoRequest,
   options: { signal?: AbortSignal } = {},
 ): Promise<UndoResponse> {
-  return runRequest<UndoResponse>(config, "POST", "/run-changes/undo", {
-    body: request,
-    signal: options.signal,
-  });
+  return camelize(
+    await runRequest<UndoResponse>(config, "POST", "/run-changes/undo", {
+      body: request,
+      signal: options.signal,
+    }),
+  ) as UndoResponse;
+}
+
+export async function decideProposal(
+  config: DaemonConfig,
+  request: ProposalDecisionRequest,
+  options: { signal?: AbortSignal } = {},
+): Promise<ProposalDecisionResponse> {
+  return camelize(
+    await runRequest<ProposalDecisionResponse>(config, "POST", "/run-changes/proposal", {
+      body: request,
+      signal: options.signal,
+    }),
+  ) as ProposalDecisionResponse;
 }
 
 export async function recordRevisionComment(
@@ -291,10 +347,12 @@ export async function recordRevisionComment(
   request: RevisionUpdateRequest,
   options: { signal?: AbortSignal } = {},
 ): Promise<RevisionUpdateResponse> {
-  return runRequest<RevisionUpdateResponse>(config, "POST", "/run-changes/revise", {
-    body: request,
-    signal: options.signal,
-  });
+  return camelize(
+    await runRequest<RevisionUpdateResponse>(config, "POST", "/run-changes/revise", {
+      body: request,
+      signal: options.signal,
+    }),
+  ) as RevisionUpdateResponse;
 }
 
 export async function getDiffBody(
@@ -302,8 +360,10 @@ export async function getDiffBody(
   request: DiffBodyRequest,
   options: { signal?: AbortSignal } = {},
 ): Promise<DiffBodyResponse> {
-  return runRequest<DiffBodyResponse>(config, "POST", "/run-changes/diff-body", {
-    body: request,
-    signal: options.signal,
-  });
+  return camelize(
+    await runRequest<DiffBodyResponse>(config, "POST", "/run-changes/diff-body", {
+      body: request,
+      signal: options.signal,
+    }),
+  ) as DiffBodyResponse;
 }

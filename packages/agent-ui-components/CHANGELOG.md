@@ -6,6 +6,11 @@
 - `useAppEffects` loads tasks when the engine becomes healthy, owns Escape through `useEscapeOwner` at the lowest priority, takes an optional `permissions` store, and no longer requires `loadPluginMarketplace` or `clearQueuedMessages`.
 - `useComposerCompletions` keeps the active option until the trigger changes.
 - New entry point `hooks/useSessionLifecycle`, now the CodeRight behaviour: the workspace comes from the first visible session, composer text is kept when a session is created from an empty state, `deleteSessionById` resolves true or false, and there is no preview-mode or "Session created" status.
+- Subpath exports for the modules CodeRight now imports: the run-changes client, store and hooks, the run event and roster hooks, the review diff model, the session row state rules, and the thinking indicator, rich composer editor, title bar slot portal, context format, activity label and goal parser modules.
+- The run-changes client takes CodeRight's newer behaviour: sub-agent proposals (`decideProposal`), snake_case request bodies and camelCased responses. The store tracks viewed files.
+- `LongTranscriptViewport` keeps measured row sizes in state and takes an optional `rowGap` for the default density (unset keeps 8px, `gap-2`).
+- New: `useVirtualRows` and `useProjectSessionRows` (virtual list measuring and project grouping rows; wording is passed in).
+- New: `useRunEvents`, `useRunRoster`, `reviewDiffModel` and `sessionRowState` (wording is passed in as labels).
 
 ## 0.1.2
 
