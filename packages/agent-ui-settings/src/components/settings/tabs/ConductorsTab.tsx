@@ -1,22 +1,5 @@
-import { useCallback, useEffect, useRef, useState } from "react";
-import type {
-  DaemonConfig,
-  DriverBindingStatus,
-  DriverDiscovery,
-  DriverLease,
-  DriverSessionStatus,
-  ExternalDriverKind,
-  SessionRow,
-} from "@rightkit/agent-ui-core/lib/types";
-import {
-  discoverDriver,
-  getDriverStatus,
-  interruptDriver,
-  issueDriverLease,
-  resumeDriver,
-  startDriver,
-  stopDriver,
-} from "@rightkit/agent-ui-core/lib/daemon";
+import type { DaemonConfig, ExternalDriverKind, SessionRow } from "@rightkit/agent-ui-core/lib/types";
+import { useDriverDiscovery, useSessionDriver } from "../../../hooks/useDriverControls.js";
 import { CodeBlock } from "@rightkit/doc-render";
 import { hostAppName } from "../../../appName.js";
 
@@ -67,27 +50,11 @@ function ConductorCard({
   kind: ExternalDriverKind;
   config: DaemonConfig | null;
 }) {
-  const [discovery, setDiscovery] = useState<DriverDiscovery | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [pending, setPending] = useState(false);
-
-  const refresh = useCallback(async () => {
-    if (!config) return;
-    setPending(true);
-    setError(null);
-    try {
-      const next = await discoverDriver(config, kind);
-      setDiscovery(next);
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : `${DRIVER_LABELS[kind]} discovery failed`);
-    } finally {
-      setPending(false);
-    }
-  }, [config, kind]);
-
-  useEffect(() => {
-    void refresh();
-  }, [refresh]);
+  const { discovery, error, pending, refresh } = useDriverDiscovery(
+    config,
+    kind,
+    `${DRIVER_LABELS[kind]} discovery failed`,
+  );
 
   const diagnostic = error ?? discovery?.diagnostic ?? null;
   const tools = discovery?.capabilities.tools ?? [];
@@ -143,33 +110,24 @@ function SessionDriverControls({
 }) {
   const kind = session?.driverKind;
   const externalKind = kind === "codex" || kind === "claude" ? kind : null;
-  const [discovery, setDiscovery] = useState<DriverDiscovery | null>(null);
-  const [status, setStatus] = useState<DriverSessionStatus | null>(null);
-  const [pending, setPending] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const leaseRef = useRef<DriverLease | null>(null);
-
-  const refresh = useCallback(async () => {
-    if (!config || !session || !externalKind) return;
-    setError(null);
-    try {
-      const [nextDiscovery, nextStatus] = await Promise.all([
-        discoverDriver(config, externalKind),
-        getDriverStatus(config, session.id),
-      ]);
-      setDiscovery(nextDiscovery);
-      setStatus(nextStatus);
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Driver status could not be loaded");
-    }
-  }, [config, externalKind, session]);
-
-  useEffect(() => {
-    leaseRef.current = null;
-    setDiscovery(null);
-    setStatus(null);
-    void refresh();
-  }, [refresh]);
+  const {
+    binding,
+    diagnostic,
+    pending,
+    refreshStatus,
+    start,
+    resume,
+    interrupt,
+    stop,
+    canStart,
+    canResume,
+    canInterrupt,
+    canStop,
+  } = useSessionDriver(config, session, externalKind, {
+    statusFailed: "Driver status could not be loaded",
+    versionRequired: "Driver discovery must report version and schema before it can start",
+    actionFailed: (name) => `Driver ${name} failed`,
+  });
 
   if (!externalKind) {
     return (
@@ -182,36 +140,7 @@ function SessionDriverControls({
       </section>
     );
   }
-  const driverKind: ExternalDriverKind = externalKind;
-  const binding = status?.drivers.find((item) => item.driverKind === externalKind) ?? null;
-  const diagnostic = error ?? binding?.diagnostic ?? discovery?.diagnostic ?? null;
   const repairCommand = REPAIR_COMMANDS[externalKind];
-
-  async function withAction(name: string, action: () => Promise<void>) {
-    setPending(name);
-    setError(null);
-    try {
-      await action();
-      await refresh();
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : `Driver ${name} failed`);
-    } finally {
-      setPending(null);
-    }
-  }
-
-  async function leaseFor(bindingForLease?: DriverBindingStatus | null) {
-    if (!config || !session || !discovery?.version.binaryVersion || !discovery.version.schemaHash) {
-      throw new Error("Driver discovery must report version and schema before it can start");
-    }
-    const lease = await issueDriverLease(config, session.id, {
-      driverKind,
-      binaryVersion: bindingForLease?.version.binaryVersion ?? discovery.version.binaryVersion,
-      schemaHash: bindingForLease?.version.schemaHash ?? discovery.version.schemaHash,
-    });
-    leaseRef.current = lease;
-    return lease;
-  }
 
   return (
     <section
@@ -249,98 +178,39 @@ function SessionDriverControls({
           type="button"
           className="cr-control-pill px-3 py-1 text-[12px]"
           disabled={pending !== null}
-          onClick={() => void withAction("refresh", refresh)}
+          onClick={() => void refreshStatus()}
         >
           {pending === "refresh" ? "Refreshing…" : "Refresh binary & auth"}
         </button>
         <button
           type="button"
           className="cr-control-pill px-3 py-1 text-[12px]"
-          disabled={pending !== null || !discovery?.installed || discovery.authRequired}
-          onClick={() =>
-            void withAction("start", async () => {
-              if (!config || !session) return;
-              const lease = await leaseFor();
-              await startDriver(
-                config,
-                session.id,
-                lease.capabilityToken,
-                lease.bindingId,
-                discovery?.version.executable,
-              );
-            })
-          }
+          disabled={!canStart}
+          onClick={() => void start()}
         >
           {pending === "start" ? "Starting…" : "Start"}
         </button>
         <button
           type="button"
           className="cr-control-pill px-3 py-1 text-[12px]"
-          disabled={pending !== null || !binding?.vendorSessionId || !leaseRef.current}
-          onClick={() =>
-            void withAction("resume", async () => {
-              if (!config || !session || !binding?.vendorSessionId) return;
-              const lease = leaseRef.current ?? (await leaseFor(binding));
-              await resumeDriver(
-                config,
-                session.id,
-                lease.capabilityToken,
-                binding.bindingId,
-                binding.vendorSessionId,
-              );
-            })
-          }
+          disabled={!canResume}
+          onClick={() => void resume()}
         >
           Resume
         </button>
         <button
           type="button"
           className="cr-control-pill px-3 py-1 text-[12px]"
-          disabled={
-            pending !== null ||
-            !binding?.vendorSessionId ||
-            !binding.vendorTurnId ||
-            !leaseRef.current
-          }
-          onClick={() =>
-            void withAction("interrupt", async () => {
-              if (
-                !config ||
-                !session ||
-                !binding?.vendorSessionId ||
-                !binding.vendorTurnId ||
-                !leaseRef.current
-              )
-                return;
-              await interruptDriver(
-                config,
-                session.id,
-                leaseRef.current.capabilityToken,
-                binding.bindingId,
-                binding.vendorSessionId,
-                binding.vendorTurnId,
-              );
-            })
-          }
+          disabled={!canInterrupt}
+          onClick={() => void interrupt()}
         >
           Interrupt
         </button>
         <button
           type="button"
           className="cr-control-pill px-3 py-1 text-[12px]"
-          disabled={pending !== null || !binding || !leaseRef.current}
-          onClick={() =>
-            void withAction("stop", async () => {
-              if (!config || !session || !binding || !leaseRef.current) return;
-              await stopDriver(
-                config,
-                session.id,
-                leaseRef.current.capabilityToken,
-                binding.bindingId,
-              );
-              leaseRef.current = null;
-            })
-          }
+          disabled={!canStop}
+          onClick={() => void stop()}
         >
           Stop
         </button>

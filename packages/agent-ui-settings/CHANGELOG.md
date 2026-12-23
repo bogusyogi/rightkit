@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.2
+
+- Added: `hooks/useClaudeAccounts`, `hooks/useBrowserConsent`, `hooks/useLaunchAtLogin`, `hooks/useDevicesPanel` and `hooks/roleModels`. They hold the settings logic; the host keeps its markup and wording.
+- Added: export `components/settings/tabs/execution/types`.
+- Added: pure settings rules as their own modules (`keyboard/shortcutOverrides`, `keyboard/shortcutRecording`, `marketplace/mcpDiscover`, `marketplace/skillInstall`, `tabs/execution/drafts`, `tabs/models/smokeCandidate`), used by the package panes too.
+- Added: `hooks/useDriverControls` (driver discovery and session driver actions), used by the package Conductors pane too.
+
 ## 0.1.1
 
 - Appearance tab reads the palette list from `listPalettes()` and falls back to the `defaultPaletteLabel` host option (default "Default"). The sandbox tier panel names the `sandboxTierEnv` host option (default `RIGHTKIT_SANDBOX_TIER`). The root model picker lists only `direct` catalog groups.

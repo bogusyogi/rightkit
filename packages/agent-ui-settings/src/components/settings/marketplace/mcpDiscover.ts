@@ -1,0 +1,41 @@
+import type { ConfiguredMcpServerProjection, McpRegistryServer } from "@rightkit/agent-ui-core/lib/daemon/marketplaces";
+
+export type McpInstallAgent = "claude" | "codex";
+
+export type McpInstallScope = "user" | "project" | "local";
+
+export interface McpInstallSelection {
+  agent: McpInstallAgent;
+  scope: McpInstallScope;
+  cwd?: string;
+  environment: Record<string, string>;
+  headers: Record<string, string>;
+}
+
+export function transport(server: McpRegistryServer): "stdio" | "http" {
+  return server.remotes.length > 0 ? "http" : "stdio";
+}
+
+export function transportLabel(server: McpRegistryServer): string {
+  if (server.remotes.length > 0) return "HTTP";
+  return server.packages[0]?.registryType || "stdio";
+}
+
+export function codexKey(name: string): string {
+  return name.replace(/[^a-zA-Z0-9_-]/g, "-").replace(/-{2,}/g, "-").replace(/^-|-$/g, "");
+}
+
+export function isInstalled(
+  server: McpRegistryServer,
+  installedServers: ConfiguredMcpServerProjection[],
+  agent: McpInstallAgent,
+): boolean {
+  const rows = installedServers.filter((item) => (item.agent ?? "claude") === agent);
+  if (server.remotes.length > 0) {
+    return rows.some((item) => item.url === server.remotes[0]?.url);
+  }
+  const identifier = server.packages[0]?.identifier;
+  return identifier
+    ? rows.some((item) => item.args?.some((arg) => arg === identifier || arg.includes(identifier)))
+    : false;
+}

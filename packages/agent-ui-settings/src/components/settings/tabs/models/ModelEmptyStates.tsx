@@ -1,7 +1,8 @@
 import Icon from "@rightkit/agent-ui-core/components/Icon";
-import type { LocalModelCatalog, LocalModelProbeResult } from "@rightkit/agent-ui-core/lib/types";
+import type { LocalModelCatalog } from "@rightkit/agent-ui-core/lib/types";
 import { DiagnosticsStat } from "../shared.js";
 import { hostAppName } from "../../../../appName.js";
+export { localModelSmokeCandidate } from "./smokeCandidate.js";
 
 export function ModelSettingsEmptyState({ onOpenWorkspace }: { onOpenWorkspace: () => void }) {
   return (
@@ -155,16 +156,6 @@ export function localModelVramLabel(model: LocalModelCatalog["recommendations"][
     return `VRAM detected ${detected} MB`;
   }
   return "VRAM manual check";
-}
-
-export function localModelSmokeCandidate(
-  probe: LocalModelProbeResult | null,
-  catalog: LocalModelCatalog | null,
-) {
-  return (
-    probe?.models.find((model) => model.trim()) ??
-    catalog?.recommendations.find((model) => model.modelSlug.trim())?.modelSlug
-  );
 }
 
 export function localModelFitClass(fit: LocalModelCatalog["recommendations"][number]["fit"]) {
