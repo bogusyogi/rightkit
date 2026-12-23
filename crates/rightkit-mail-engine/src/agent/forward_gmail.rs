@@ -20,6 +20,7 @@ use super::forward::{
     ATTACHMENT_TOTAL_MAX,
 };
 use crate::gmail::OutgoingAttachment;
+use crate::google::Google;
 use futures::stream::{Stream, StreamExt};
 use rightkit_fs::digest::Sha256Hasher;
 use std::future::Future;
@@ -31,8 +32,6 @@ const DRAFT_DEADLINE: Duration = Duration::from_secs(5);
 const READBACK_DEADLINE: Duration = Duration::from_secs(3);
 /// Attachment downloads in flight at once; they share `ATTACHMENT_DEADLINE`.
 const FETCH_CONCURRENCY: usize = 6;
-
-type Creds = (String, String, String);
 
 /// The attachments encoded for the new message, with their combined digest
 /// and total size.
@@ -51,13 +50,13 @@ fn in_order<F: Future>(fetches: Vec<F>) -> impl Stream<Item = F::Output> {
 /// size cap (the sizes in the local table were checked, the bytes are too).
 /// The MIME type and file name are made safe for the headers they land in, and
 /// one digest over the bytes is taken from what was already fetched.
-async fn gather(creds: &Creds, list: &[AttachmentRequest]) -> Result<Gathered, DraftFailure> {
+async fn gather(g: &Google, list: &[AttachmentRequest]) -> Result<Gathered, DraftFailure> {
     let mut files = Vec::with_capacity(list.len());
     let mut sums: Vec<[u8; 32]> = Vec::with_capacity(list.len());
     let mut total: i64 = 0;
     let fetches: Vec<_> = list
         .iter()
-        .map(|a| super::attachment_gmail::run(creds.clone(), a))
+        .map(|a| super::attachment_gmail::run(g, a))
         .collect();
     let mut fetched = std::pin::pin!(in_order(fetches));
     for a in list {
@@ -85,12 +84,8 @@ async fn gather(creds: &Creds, list: &[AttachmentRequest]) -> Result<Gathered, D
     })
 }
 
-pub(super) async fn run(
-    creds: Creds,
-    req: &ForwardRequest,
-) -> Result<ForwardCreated, DraftFailure> {
-    let (cid, secret, refresh) = &creds;
-    let gathered = timeout(ATTACHMENT_DEADLINE, gather(&creds, &req.attachments))
+pub(super) async fn run(g: &Google, req: &ForwardRequest) -> Result<ForwardCreated, DraftFailure> {
+    let gathered = timeout(ATTACHMENT_DEADLINE, gather(g, &req.attachments))
         .await
         .map_err(|_| DraftFailure::Timeout)??;
     let raw = crate::gmail::build_raw_mime(
@@ -106,7 +101,7 @@ pub(super) async fn run(
     );
     let (draft_id, _message_id) = timeout(
         DRAFT_DEADLINE,
-        crate::drafts::create_draft(cid, secret, refresh, &raw, None),
+        crate::drafts::create_draft_with(g, &raw, None),
     )
     .await
     .map_err(|_| DraftFailure::Timeout)?
@@ -117,7 +112,7 @@ pub(super) async fn run(
     // Read the new draft back: its content hash is what the card compares.
     let json = timeout(
         READBACK_DEADLINE,
-        crate::drafts::get_draft(cid, secret, refresh, &draft_id),
+        crate::drafts::get_draft_with(g, &draft_id),
     )
     .await
     .map_err(|_| DraftFailure::Timeout)?

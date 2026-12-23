@@ -750,6 +750,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn outward_project_npm_symlink_cannot_gain_host_tool_authority() {
+        crate::test_path::set();
         let nonce = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()

@@ -1,5 +1,8 @@
 //! The `code.*` providers source their own evidence from the frozen
 //! denominator. No test here depends on any external tool being installed.
+#[path = "common/isolated_path.rs"]
+mod isolated_path;
+
 use rightkit_code_audit_engine::{
     native_providers::code::{evidence::EvidenceLimits, ProviderExecutorAdapter},
     AuditProvider, InventoryEntry, InventoryEnvelope, ProviderExecutor, ProviderKind,
@@ -136,6 +139,7 @@ fn run(root: &Path, paths: &[&str], id: &str) -> ProviderResult {
 
 #[test]
 fn planted_defects_are_found_with_exact_locations_and_counts() {
+    crate::isolated_path::set();
     let root = fixture(DEFECT_FILES);
     let cases: &[(&str, &[&str], u64)] = &[
         (
@@ -198,6 +202,7 @@ fn planted_defects_are_found_with_exact_locations_and_counts() {
 
 #[test]
 fn clean_fixture_yields_no_findings_and_typed_tool_gaps() {
+    crate::isolated_path::set();
     let root = fixture(&[(
         "src/lib.rs",
         "pub fn add(a: u32, b: u32) -> u32 {\n    a + b\n}\n",
@@ -225,6 +230,7 @@ fn clean_fixture_yields_no_findings_and_typed_tool_gaps() {
 
 #[test]
 fn unread_files_are_named_gaps_and_never_counted_as_examined() {
+    crate::isolated_path::set();
     let root = fixture(&[
         ("src/a.rs", "pub fn a() {}\n"),
         (
@@ -285,6 +291,7 @@ fn adapter_for(root: &Path) -> ProviderExecutorAdapter {
 
 #[test]
 fn host_injected_input_takes_precedence_and_is_not_replaced() {
+    crate::isolated_path::set();
     let root = fixture(DEFECT_FILES);
     let inv = inventory(&root, DEFECT_PATHS);
 
@@ -315,6 +322,7 @@ fn host_injected_input_takes_precedence_and_is_not_replaced() {
 
 #[test]
 fn long_tail_reads_unclaimed_source_files() {
+    crate::isolated_path::set();
     let root = fixture(&[
         ("lib/tool.lua", "-- helper\n-- TODO: port this\nreturn 1\n"),
         ("src/lib.rs", "pub fn a() {}\n"),
@@ -343,6 +351,7 @@ fn long_tail_reads_unclaimed_source_files() {
 
 #[test]
 fn long_tail_names_unknown_extension_denominator_without_claiming_known_family() {
+    crate::isolated_path::set();
     let root = fixture(&[
         ("unknown/one.xyz", "// TODO: unsupported source\n"),
         ("unknown/two.xyz", "// FIXME: unsupported source\n"),
@@ -382,6 +391,7 @@ fn long_tail_names_unknown_extension_denominator_without_claiming_known_family()
 
 #[test]
 fn long_tail_with_host_input_and_no_rules_is_not_complete() {
+    crate::isolated_path::set();
     let root = fixture(&[("lib/tool.lua", "return 1\n")]);
     let inv = inventory(&root, &["lib/tool.lua"]);
     let adapter = ProviderExecutorAdapter::new().with_input(
@@ -401,6 +411,7 @@ fn long_tail_with_host_input_and_no_rules_is_not_complete() {
 /// so each one is not applicable and carries zero gaps.
 #[test]
 fn javascript_only_inventory_makes_other_families_not_applicable() {
+    crate::isolated_path::set();
     let root = fixture(&[
         ("package.json", "{\"name\":\"app\"}\n"),
         ("src/app.js", "export const app = 1;\n"),
@@ -438,6 +449,7 @@ fn javascript_only_inventory_makes_other_families_not_applicable() {
 /// tool evidence remains absent, so the frozen denominator is still partial.
 #[test]
 fn javascript_family_reads_source_and_project_context_without_claiming_tools() {
+    crate::isolated_path::set();
     let root = fixture(&[
         ("package.json", "{\"name\":\"app\"}\n"),
         ("src/app.js", "export const app = 1;\n"),
@@ -483,6 +495,7 @@ fn javascript_family_reads_source_and_project_context_without_claiming_tools() {
 /// A family manifest with no source is still applicable, so its gaps stay.
 #[test]
 fn family_manifest_without_source_keeps_its_gaps() {
+    crate::isolated_path::set();
     let root = fixture(&[(
         "Cargo.toml",
         "[package]\nname = \"fx\"\nversion = \"0.1.0\"\n",
@@ -532,6 +545,7 @@ fn family_manifest_without_source_keeps_its_gaps() {
 /// accounting is unchanged and the provider stays applicable.
 #[test]
 fn empty_inventory_keeps_the_existing_denominator_accounting() {
+    crate::isolated_path::set();
     let root = fixture(&[("README.md", "# readme\n")]);
     let result = run(&root, &[], "code.rust");
     assert!(result.applicable);
@@ -551,6 +565,7 @@ fn empty_inventory_keeps_the_existing_denominator_accounting() {
 
 #[test]
 fn frozen_count_differing_from_language_count_is_valid_and_not_complete() {
+    crate::isolated_path::set();
     let root = fixture(DEFECT_FILES);
     let inv = inventory(&root, DEFECT_PATHS);
     // The plan recorded a denominator count and digest at freeze time.
@@ -733,6 +748,7 @@ exit 3
 
     #[test]
     fn stub_cargo_diagnostics_become_findings_with_receipts_and_nothing_is_written() {
+        crate::isolated_path::set();
         let root = fixture(RUST_FILES);
         let stubs = stub_dir(&[("cargo", CARGO_STUB)]);
         let scratch = Arc::new(AuditScratch::create(&root).unwrap());
@@ -849,6 +865,7 @@ exit 3
 
     #[test]
     fn missing_tools_are_typed_gaps_and_no_receipt_is_invented() {
+        crate::isolated_path::set();
         let root = fixture(RUST_FILES);
         let empty = stub_dir(&[]);
         let scratch = Arc::new(AuditScratch::create(&root).unwrap());

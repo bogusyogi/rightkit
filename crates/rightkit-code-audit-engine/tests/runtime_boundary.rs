@@ -2,6 +2,11 @@
 //! executable, no-node-python closure enforcement at process admission, and
 //! the inventory `git` launch. Authored for root verification.
 #![cfg(unix)]
+#[path = "common/alone.rs"]
+mod alone;
+#[path = "common/isolated_path.rs"]
+mod isolated_path;
+
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
@@ -49,13 +54,18 @@ fn executable(path: &Path, bytes: &[u8]) {
 }
 
 fn marker_script(marker: &Path) -> Vec<u8> {
-    format!("#!/bin/sh\ntouch '{}'\necho --help\n", marker.display()).into_bytes()
+    format!(
+        "#!/bin/sh\n/usr/bin/touch '{}'\necho --help\n",
+        marker.display()
+    )
+    .into_bytes()
 }
 
 // ---- --claude host executable ------------------------------------------------
 
 #[test]
 fn shebang_script_as_claude_never_runs() {
+    crate::isolated_path::set();
     let dir = scratch("script");
     let marker = dir.join("marker");
     let claude = dir.join("claude");
@@ -79,6 +89,7 @@ fn shebang_script_as_claude_never_runs() {
 
 #[test]
 fn claude_inside_audited_root_is_rejected_before_spawn() {
+    crate::isolated_path::set();
     let root = scratch("audited");
     let marker = root.join("marker");
     let claude = root.join("claude");
@@ -105,6 +116,7 @@ fn claude_inside_audited_root_is_rejected_before_spawn() {
 
 #[test]
 fn claude_in_temp_dir_or_directory_is_rejected() {
+    crate::isolated_path::set();
     let dir = scratch("temp");
     let claude = dir.join("claude");
     let mut bytes = vec![0x7f, b'E', b'L', b'F'];
@@ -123,6 +135,7 @@ fn elf_bytes() -> Vec<u8> {
 
 #[test]
 fn claude_that_is_a_node_or_python_runtime_is_rejected_before_spawn() {
+    crate::isolated_path::set();
     // Well-known interpreter path: rejected by name, never opened or run.
     let error = validate_host_executable(Path::new("/usr/bin/python3"), &[]).unwrap_err();
     assert!(error.to_string().contains("no-node-python"), "{error}");
@@ -277,6 +290,7 @@ fn denied(decision: &rightkit_evidence_effects::PolicyDecision, code: &str) {
 
 #[test]
 fn node_shebang_tool_is_denied_by_admission_under_no_node_python() {
+    crate::isolated_path::set();
     let f = admission_fixture();
     for (name, bytes) in [
         (
@@ -304,6 +318,7 @@ fn node_shebang_tool_is_denied_by_admission_under_no_node_python() {
 
 #[test]
 fn node_named_executable_and_launcher_targets_are_denied() {
+    crate::isolated_path::set();
     let f = admission_fixture();
     let bytes = b"\x7fELF-native-looking".as_slice();
     for (name, args) in [
@@ -377,6 +392,10 @@ fn inventory_paths(root: &Path) -> Vec<String> {
 
 #[test]
 fn repo_local_fake_git_on_path_is_not_executed() {
+    crate::isolated_path::set();
+    if !alone::in_child("repo_local_fake_git_on_path_is_not_executed") {
+        return;
+    }
     let Some(git_bin) = host_git() else { return };
     let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let Some(root) = repo_with_ignored_file(git_bin) else {
@@ -387,7 +406,7 @@ fn repo_local_fake_git_on_path_is_not_executed() {
     fs::create_dir_all(&bin).unwrap();
     executable(
         &bin.join("git"),
-        format!("#!/bin/sh\ntouch '{}'\nexit 1\n", marker.display()).as_bytes(),
+        format!("#!/bin/sh\n/usr/bin/touch '{}'\nexit 1\n", marker.display()).as_bytes(),
     );
     let saved = std::env::var_os("PATH").unwrap_or_default();
     let mut path = std::ffi::OsString::from(&bin);
@@ -395,7 +414,6 @@ fn repo_local_fake_git_on_path_is_not_executed() {
     path.push(&saved);
     std::env::set_var("PATH", &path);
     let paths = inventory_paths(&root);
-    std::env::set_var("PATH", &saved);
     assert!(!marker.exists(), "repo-controlled git was executed");
     assert!(paths.iter().any(|p| p == "src/lib.rs"), "{paths:?}");
     assert!(!paths.iter().any(|p| p == "ignored.txt"), "{paths:?}");
@@ -403,6 +421,7 @@ fn repo_local_fake_git_on_path_is_not_executed() {
 
 #[test]
 fn git_dir_injection_is_ignored() {
+    crate::isolated_path::set();
     let Some(git_bin) = host_git() else { return };
     let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let Some(root) = repo_with_ignored_file(git_bin) else {
@@ -423,6 +442,7 @@ fn git_dir_injection_is_ignored() {
 
 #[test]
 fn repository_fsmonitor_config_is_not_executed() {
+    crate::isolated_path::set();
     let Some(git_bin) = host_git() else { return };
     let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let Some(root) = repo_with_ignored_file(git_bin) else {
@@ -432,7 +452,7 @@ fn repository_fsmonitor_config_is_not_executed() {
     let hook = root.join("fsmonitor.sh");
     executable(
         &hook,
-        format!("#!/bin/sh\ntouch '{}'\n", marker.display()).as_bytes(),
+        format!("#!/bin/sh\n/usr/bin/touch '{}'\n", marker.display()).as_bytes(),
     );
     assert!(git(
         git_bin,

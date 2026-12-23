@@ -2,6 +2,10 @@
 //! containment via rightkit-sandbox. Authored for root verification (workers do
 //! not run it). Confinement tests are macOS-only (Seatbelt).
 #![cfg(unix)]
+
+#[path = "common/isolated_path.rs"]
+mod isolated_path;
+
 use std::{
     fs,
     os::unix::fs::PermissionsExt,
@@ -147,12 +151,14 @@ async fn run(
 
 #[test]
 fn absent_policy_is_unavailable() {
+    crate::isolated_path::set();
     let f = fixture();
     assert!(load(&f, &f.state.join(POLICY_FILE)).unwrap().is_none());
 }
 
 #[tokio::test]
 async fn no_owner_denies_and_never_spawns() {
+    crate::isolated_path::set();
     let f = fixture();
     let marker = f.out.join("marker");
     let cfg_owner = {
@@ -180,6 +186,7 @@ async fn no_owner_denies_and_never_spawns() {
 
 #[tokio::test]
 async fn wrong_policy_digest_is_denied_before_spawn() {
+    crate::isolated_path::set();
     let f = fixture();
     let marker = f.out.join("marker");
     let wrong = format!("sha256:{}", "0".repeat(64));
@@ -199,6 +206,7 @@ async fn wrong_policy_digest_is_denied_before_spawn() {
 
 #[test]
 fn policy_file_with_loose_mode_or_inside_audited_root_is_refused() {
+    crate::isolated_path::set();
     let f = fixture();
     let loose = write_policy(
         &f,
@@ -266,6 +274,7 @@ fn late_bound(
 
 #[test]
 fn unbound_plan_denies_then_frozen_plan_binds_once() {
+    crate::isolated_path::set();
     let f = fixture();
     let (owner, cfg, ctx) = late_bound(&f, "/bin/echo", &sha256("/bin/echo"));
     assert_eq!(ctx.sandbox_receipt().id, cfg.containment_id());
@@ -286,6 +295,7 @@ fn unbound_plan_denies_then_frozen_plan_binds_once() {
 
 #[test]
 fn tool_absent_from_policy_has_no_pin_and_no_request() {
+    crate::isolated_path::set();
     let f = fixture();
     let (_owner, _cfg, ctx) = late_bound(&f, "/bin/echo", &sha256("/bin/echo"));
     assert!(ctx.pin_for(PROVIDER, Path::new("/bin/ls")).is_none());
@@ -297,6 +307,7 @@ fn tool_absent_from_policy_has_no_pin_and_no_request() {
 
 #[test]
 fn policy_digest_mismatch_with_the_binary_is_denied() {
+    crate::isolated_path::set();
     let f = fixture();
     let wrong = format!("sha256:{}", "1".repeat(64));
     let (owner, cfg, ctx) = late_bound(&f, "/bin/echo", &wrong);
@@ -310,6 +321,7 @@ fn policy_digest_mismatch_with_the_binary_is_denied() {
 
 #[test]
 fn request_without_pin_or_with_wrong_policy_id_is_denied() {
+    crate::isolated_path::set();
     let f = fixture();
     let (owner, cfg, ctx) = late_bound(&f, "/bin/echo", &sha256("/bin/echo"));
     ctx.plan().bind(FROZEN_PLAN).unwrap();
@@ -328,6 +340,7 @@ mod confined {
 
     #[tokio::test]
     async fn legacy_check_style_request_is_admitted_and_runs_confined() {
+        crate::isolated_path::set();
         let f = fixture();
         let (owner, cfg, ctx) = late_bound(&f, "/bin/echo", &sha256("/bin/echo"));
         ctx.plan().bind(FROZEN_PLAN).unwrap();
@@ -383,6 +396,7 @@ mod confined {
 
     #[tokio::test]
     async fn no_node_python_discloses_that_interpreter_exec_cannot_be_denied() {
+        crate::isolated_path::set();
         // RightKit#943: deny_read globs are not an exec block, so the sandbox
         // never claims interpreter exec is denied. The honest contract is an
         // explicit, disclosed gap; only the launched executable is admitted.
@@ -402,6 +416,7 @@ mod confined {
 
     #[tokio::test]
     async fn no_node_python_refuses_project_executing_while_unix_sockets_cannot_be_denied() {
+        crate::isolated_path::set();
         // The sandbox cannot deny AF_UNIX connect, so a project-executing launch
         // must not run at all (explicit gap, never a silent allow).
         let (receipt, record, _out) = run_hardened(
@@ -422,6 +437,7 @@ mod confined {
 
     #[tokio::test]
     async fn writes_only_inside_output_root() {
+        crate::isolated_path::set();
         let f = fixture();
         let inside = f.out.join("ok");
         let receipt = run(
@@ -455,6 +471,7 @@ mod confined {
 
     #[tokio::test]
     async fn network_is_denied_for_read_only_static_and_allowed_for_metadata() {
+        crate::isolated_path::set();
         use std::net::TcpListener;
         let curl_args = |port: u16| format!("http://127.0.0.1:{port}/");
         let f = fixture();
@@ -493,6 +510,7 @@ mod confined {
 
     #[tokio::test]
     async fn output_cap_stops_the_tool() {
+        crate::isolated_path::set();
         let f = fixture();
         let receipt = run(
             &f,
@@ -511,6 +529,7 @@ mod confined {
 
     #[tokio::test]
     async fn timeout_kills_descendants() {
+        crate::isolated_path::set();
         let f = fixture();
         let needle = format!("sleep 29.{}", 100 + std::process::id() % 800);
         let script = format!("{needle} & wait");
@@ -586,6 +605,7 @@ mod gradle_policy {
 
     #[test]
     fn gradle_section_parses_into_normalised_pins() {
+        crate::isolated_path::set();
         let f = fixture();
         let path = write(
             &f,
@@ -609,6 +629,7 @@ mod gradle_policy {
 
     #[test]
     fn policy_without_gradle_section_has_no_pins() {
+        crate::isolated_path::set();
         let f = fixture();
         let path = write(&f, vec![tool("project-executing", ANDROID)], None);
         assert!(load(&f, &path).unwrap().unwrap().gradle_pins().is_none());
@@ -616,6 +637,7 @@ mod gradle_policy {
 
     #[test]
     fn invalid_gradle_sections_are_refused() {
+        crate::isolated_path::set();
         let f = fixture();
         // java is not a tool entry for code.android.lint.
         let path = write(

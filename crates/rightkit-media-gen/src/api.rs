@@ -270,12 +270,8 @@ fn upload_of(
 
 /// Name the request to approve in the refusal: a routed one has a provider its caller left out.
 fn with_request(mut refusal: GenError, input: &Value) -> GenError {
-    let mut request = input.clone();
-    if let Some(fields) = request.as_object_mut() {
-        fields.retain(|key, _| !crate::host::approval::TOKEN_FIELDS.contains(&key.as_str()));
-    }
     if let Some(details) = &mut refusal.details {
-        details["request"] = request;
+        details["request"] = crate::host::approval::without_token(input);
     }
     refusal
 }

@@ -4,6 +4,9 @@
 //! `execute_with_cancellation`, so the external-receipt validator and the
 //! frozen-denominator checks run on it too.
 
+#[path = "common/isolated_path.rs"]
+mod isolated_path;
+
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -356,6 +359,7 @@ fn assert_valid_not_rejected(result: &rightkit_evidence_contracts::ProviderResul
 
 #[test]
 fn good_capture_records_screenshot_digest_console_findings_and_stays_incomplete() {
+    crate::isolated_path::set();
     let run = run(
         Some(url_inputs(
             &[("settings", "http://127.0.0.1:1422/settings")],
@@ -518,6 +522,7 @@ fn good_capture_records_screenshot_digest_console_findings_and_stays_incomplete(
 
 #[test]
 fn bounded_interaction_probe_records_unavailable_gap_without_clicking() {
+    crate::isolated_path::set();
     let actions = json!([{"type":"click","selector":"button.save"}]);
     let action_digest = rightkit_evidence_contracts::canonical_digest(&actions).unwrap();
     let fixture_body = serde_json::to_value(b"<main>fixture</main>").unwrap();
@@ -600,6 +605,7 @@ fn bounded_interaction_probe_records_unavailable_gap_without_clicking() {
 
 #[test]
 fn clean_console_makes_no_findings() {
+    crate::isolated_path::set();
     let run = run(
         Some(url_inputs(&[], &[])),
         Mode::Good {
@@ -619,6 +625,7 @@ fn clean_console_makes_no_findings() {
 
 #[test]
 fn axe_failure_retains_completed_screenshot_and_performance_evidence() {
+    crate::isolated_path::set();
     let run = run(
         Some(url_inputs(&[], &[])),
         Mode::AxeFailedAfterPerformance,
@@ -639,6 +646,7 @@ fn axe_failure_retains_completed_screenshot_and_performance_evidence() {
 
 #[test]
 fn axe_violation_is_exposed_as_a_finding_with_bounded_evidence() {
+    crate::isolated_path::set();
     let run = run(Some(url_inputs(&[], &[])), Mode::AxeFinding, true);
     let result = &run.result;
     assert_valid_not_rejected(result);
@@ -658,6 +666,7 @@ fn axe_violation_is_exposed_as_a_finding_with_bounded_evidence() {
 
 #[test]
 fn truncated_console_output_is_a_named_gap() {
+    crate::isolated_path::set();
     let run = run(
         Some(url_inputs(&[], &[])),
         Mode::Good {
@@ -674,6 +683,7 @@ fn truncated_console_output_is_a_named_gap() {
 
 #[test]
 fn tool_failure_to_load_the_page_is_a_failed_provider_with_a_named_gap() {
+    crate::isolated_path::set();
     let run = run(Some(url_inputs(&[], &[])), Mode::LoadFailed, true);
     let result = &run.result;
     assert_valid_not_rejected(result);
@@ -699,6 +709,7 @@ fn tool_failure_to_load_the_page_is_a_failed_provider_with_a_named_gap() {
 
 #[test]
 fn missing_browser_is_typed_unavailable() {
+    crate::isolated_path::set();
     let run = run(Some(url_inputs(&[], &[])), Mode::BrowserMissing, true);
     let result = &run.result;
     assert_valid_not_rejected(result);
@@ -718,6 +729,7 @@ fn missing_browser_is_typed_unavailable() {
 
 #[test]
 fn reported_screenshot_without_a_file_is_never_a_capture() {
+    crate::isolated_path::set();
     let run = run(Some(url_inputs(&[], &[])), Mode::NoScreenshot, true);
     let result = &run.result;
     assert_valid_not_rejected(result);
@@ -730,6 +742,7 @@ fn reported_screenshot_without_a_file_is_never_a_capture() {
 
 #[test]
 fn click_only_surfaces_are_named_unsupported_gaps() {
+    crate::isolated_path::set();
     let run = run(
         Some(url_inputs(&[], &["editor"])),
         Mode::Good {
@@ -754,6 +767,7 @@ fn click_only_surfaces_are_named_unsupported_gaps() {
 
 #[test]
 fn without_a_url_the_provider_is_unavailable_and_starts_nothing() {
+    crate::isolated_path::set();
     let run = run(None, Mode::LoadFailed, true);
     let result = &run.result;
     assert_valid_not_rejected(result);
@@ -778,6 +792,7 @@ fn without_a_url_the_provider_is_unavailable_and_starts_nothing() {
 
 #[test]
 fn invalid_frozen_inputs_are_unavailable_not_executed() {
+    crate::isolated_path::set();
     let run = run(
         Some(json!({"url": "ftp://127.0.0.1/", "width": 800, "height": 600})),
         Mode::LoadFailed,
@@ -792,6 +807,7 @@ fn invalid_frozen_inputs_are_unavailable_not_executed() {
 
 #[test]
 fn without_the_external_tool_capability_nothing_is_claimed() {
+    crate::isolated_path::set();
     let run = run(Some(url_inputs(&[], &[])), Mode::LoadFailed, false);
     assert!(!run.result.complete);
     assert!(run
@@ -802,6 +818,7 @@ fn without_the_external_tool_capability_nothing_is_claimed() {
 
 #[test]
 fn runtime_inputs_validate_what_the_plan_will_freeze() {
+    crate::isolated_path::set();
     assert!(runtime_inputs("ftp://x/", &[], &[], 800, 600, None).is_err());
     assert!(runtime_inputs("http://x/", &[], &[], 0, 600, None).is_err());
     assert!(runtime_inputs("http://x/", &[], &[], 800, 600, Some("relative")).is_err());
@@ -814,6 +831,7 @@ fn runtime_inputs_validate_what_the_plan_will_freeze() {
 
 #[test]
 fn runtime_tool_resolves_to_the_running_executable() {
+    crate::isolated_path::set();
     let root = root();
     let args = vec!["script".to_owned(), "qa/qa-functional".to_owned()];
     let resolved = resolve_request(&root, "legion-qa-shot", &args).unwrap();
@@ -833,6 +851,7 @@ fn good_mode() -> Mode {
 
 #[test]
 fn metrics_line_is_recorded_per_surface_without_a_performance_gap() {
+    crate::isolated_path::set();
     let run = run_with(
         Some(url_inputs(
             &[("settings", "http://127.0.0.1:1422/settings")],
@@ -866,6 +885,7 @@ fn metrics_line_is_recorded_per_surface_without_a_performance_gap() {
 
 #[test]
 fn absent_metrics_line_is_a_gap_for_each_surface() {
+    crate::isolated_path::set();
     let run = run_with(
         Some(url_inputs(
             &[("settings", "http://127.0.0.1:1422/settings")],
@@ -901,6 +921,7 @@ fn absent_metrics_line_is_a_gap_for_each_surface() {
 
 #[test]
 fn malformed_or_non_metric_lines_are_per_surface_gaps() {
+    crate::isolated_path::set();
     for raw in [
         "{\"domContentLoaded\":",
         "[1,2]",
@@ -938,6 +959,7 @@ fn malformed_or_non_metric_lines_are_per_surface_gaps() {
 
 #[test]
 fn forged_eval_value_fragments_in_console_output_are_ignored() {
+    crate::isolated_path::set();
     let run = run_with(
         Some(url_inputs(&[], &[])),
         Mode::Good {
@@ -964,6 +986,7 @@ fn forged_eval_value_fragments_in_console_output_are_ignored() {
 
 #[test]
 fn failed_surface_also_records_the_performance_gap() {
+    crate::isolated_path::set();
     let run = run(Some(url_inputs(&[], &[])), Mode::LoadFailed, true);
     assert!(run
         .result

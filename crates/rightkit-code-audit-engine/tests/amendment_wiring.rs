@@ -2,6 +2,9 @@
 //! ledger paths: generation chains verify, forgeries are refused, follow-up
 //! generations are signed with the parent key, and the ledger is required.
 
+#[path = "common/isolated_path.rs"]
+mod isolated_path;
+
 use std::collections::BTreeMap;
 
 use rightkit_code_audit_engine::amendment::{
@@ -168,6 +171,7 @@ fn extend(base: &FrozenPlan, tokens: u64) -> (FrozenPlan, AmendmentChainRecord) 
 
 #[test]
 fn budget_continuation_creates_generation_two_and_the_chain_verifies() {
+    crate::isolated_path::set();
     let base = v2_plan(Some(&explicit()));
     let (next, record) = extend(&base, 900);
     assert_eq!(base.plan().generation().unwrap(), 1);
@@ -201,6 +205,7 @@ fn budget_continuation_creates_generation_two_and_the_chain_verifies() {
 
 #[test]
 fn forged_chain_links_and_results_are_rejected() {
+    crate::isolated_path::set();
     let base = v2_plan(Some(&explicit()));
     let (_, record) = extend(&base, 900);
 
@@ -226,6 +231,7 @@ fn forged_chain_links_and_results_are_rejected() {
 
 #[test]
 fn embedded_run_plan_restores_only_under_its_key() {
+    crate::isolated_path::set();
     let base = v2_plan(Some(&explicit()));
     let json = run_json(&base);
     let restored = frozen_plan_from_run_json(&json, KEY).unwrap();
@@ -236,6 +242,7 @@ fn embedded_run_plan_restores_only_under_its_key() {
 
 #[test]
 fn followup_generation_is_signed_with_the_parent_key() {
+    crate::isolated_path::set();
     let base = v2_plan(Some(&explicit()));
     let mut variant = provider("variant.analysis", &[], &[], &[]);
     variant.role = "variant-analysis".into();
@@ -262,6 +269,7 @@ fn followup_generation_is_signed_with_the_parent_key() {
 
 #[test]
 fn amendment_events_reach_a_live_journal_only() {
+    crate::isolated_path::set();
     let base = v2_plan(Some(&explicit()));
     let (_, record) = extend(&base, 900);
     let applied = &record.links[0];
@@ -338,6 +346,7 @@ fn ledger(matched: u64, confirmed: u64, rejected: u64, unresolved: u64) -> Varia
 
 #[test]
 fn variant_ledger_unresolved_keeps_the_pass_incomplete_and_tamper_is_refused() {
+    crate::isolated_path::set();
     assert!(ledger(3, 2, 1, 0).is_complete());
     assert!(matches!(
         ledger(3, 1, 1, 1).assess(),

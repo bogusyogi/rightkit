@@ -3,6 +3,9 @@
 //! These tests exercise the exact registry route and the filesystem-owned
 //! implementations.  They do not invoke Node, a shell, or a project tool.
 
+#[path = "common/isolated_path.rs"]
+mod isolated_path;
+
 use std::{
     collections::BTreeMap,
     fs,
@@ -115,6 +118,7 @@ fn inventory(paths: &[&str]) -> InventoryEnvelope {
 
 #[test]
 fn exact_registry_route_returns_candidates_bound_to_frozen_denominator() {
+    crate::isolated_path::set();
     let root = root();
     fs::write(
         root.join("src-tauri/frontend.ts"),
@@ -158,6 +162,7 @@ fn exact_registry_route_returns_candidates_bound_to_frozen_denominator() {
 
 #[test]
 fn native_negative_path_has_no_synthetic_candidate() {
+    crate::isolated_path::set();
     let root = root();
     fs::write(root.join("src-tauri/frontend.ts"), "invoke('ping');").expect("frontend fixture");
     fs::write(
@@ -192,6 +197,7 @@ fn native_negative_path_has_no_synthetic_candidate() {
 
 #[test]
 fn unreadable_frozen_entry_degrades_with_process_and_receipt_state() {
+    crate::isolated_path::set();
     let root = root();
     let selector = json!({"op":"anyPath","patterns":["src-tauri/**"]});
     let inventory = inventory(&["src-tauri/missing.ts"]);
@@ -228,6 +234,7 @@ fn unreadable_frozen_entry_degrades_with_process_and_receipt_state() {
 
 #[test]
 fn all_frozen_contracts_have_an_exact_dispatch_entry() {
+    crate::isolated_path::set();
     for contract in rightkit_code_audit_engine::native_providers::legacy_checks::specs() {
         assert_eq!(
             spec(&contract.provider_id).map(|item| item.check),
@@ -242,6 +249,7 @@ fn all_frozen_contracts_have_an_exact_dispatch_entry() {
 
 #[test]
 fn external_route_without_authorized_capability_cannot_claim_process_or_coverage() {
+    crate::isolated_path::set();
     let root = root();
     fs::write(root.join("package.json"), "{}").unwrap();
     let inventory = inventory(&["package.json"]);
@@ -286,6 +294,7 @@ fn specification(id: &str) -> rightkit_evidence_contracts::ProviderSpec {
 
 #[test]
 fn in_process_legacy_check_passes_frozen_execution_without_fabricated_process_evidence() {
+    crate::isolated_path::set();
     let root = root();
     fs::write(root.join("src-tauri/plain.rs"), "fn plain() {}\n").unwrap();
     let inventory = inventory(&["src-tauri/plain.rs"]);
@@ -312,6 +321,7 @@ fn in_process_legacy_check_passes_frozen_execution_without_fabricated_process_ev
 
 #[test]
 fn external_refusal_survives_common_report_validation_with_no_examined_files() {
+    crate::isolated_path::set();
     let root = root();
     fs::write(root.join("package.json"), "{}").unwrap();
     let inventory = inventory(&["package.json"]);
@@ -355,6 +365,7 @@ fn external_refusal_survives_common_report_validation_with_no_examined_files() {
 
 #[test]
 fn changed_and_oversized_source_cannot_count_as_examined() {
+    crate::isolated_path::set();
     let root = root();
     let path = root.join("src-tauri/plain.rs");
     fs::write(&path, "fn changed() {}\n").unwrap();

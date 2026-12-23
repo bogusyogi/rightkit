@@ -4,6 +4,9 @@
 //! fixtures; no process runs and no installed-behavior or production
 //! qualification is claimed. Root owns execution & verification.
 
+#[path = "common/isolated_path.rs"]
+mod isolated_path;
+
 use rightkit_code_audit_engine::{
     artifact_evidence::{EvidenceOutcome, ImportKind, ImportedEvidenceRecord, RetainedArtifact},
     native_providers::code::{
@@ -335,6 +338,7 @@ fn import_options() -> AndroidLintOptions {
 
 #[test]
 fn applicability_is_inferred_from_agp_manifest_and_resources() {
+    crate::isolated_path::set();
     let decision = infer_applicability(&entries(), &build_texts());
     assert_eq!(decision.applicability, Applicability::Applicable);
     assert_eq!(decision.manifests.len(), 2);
@@ -344,6 +348,7 @@ fn applicability_is_inferred_from_agp_manifest_and_resources() {
 
 #[test]
 fn plain_kotlin_is_not_applicable_and_partial_evidence_is_ambiguous() {
+    crate::isolated_path::set();
     let plain = vec![
         entry(
             "build.gradle.kts",
@@ -382,6 +387,7 @@ fn plain_kotlin_is_not_applicable_and_partial_evidence_is_ambiguous() {
 
 #[test]
 fn variants_are_enumerated_from_the_model_with_exact_task_identity() {
+    crate::isolated_path::set();
     let entries = entries();
     let model = build_model(&entries);
     let plan = plan_with(Some(&model), &admitted(AuditProfile::Release));
@@ -423,6 +429,7 @@ fn variants_are_enumerated_from_the_model_with_exact_task_identity() {
 
 #[test]
 fn explicit_required_variants_and_unknown_pairs() {
+    crate::isolated_path::set();
     let entries = entries();
     let model = build_model(&entries);
     let mut options = admitted(AuditProfile::Release);
@@ -440,6 +447,7 @@ fn explicit_required_variants_and_unknown_pairs() {
 
 #[test]
 fn missing_model_is_an_explicit_gap_not_a_whole_product_lint() {
+    crate::isolated_path::set();
     let plan = plan_with(None, &admitted(AuditProfile::Release));
     assert!(plan.obligations.is_empty());
     assert!(has_gap(&plan.gaps, "android-model-missing"));
@@ -449,6 +457,7 @@ fn missing_model_is_an_explicit_gap_not_a_whole_product_lint() {
 
 #[test]
 fn missing_sdk_resolution_failure_exclusion_and_absent_module_are_gaps() {
+    crate::isolated_path::set();
     let entries = entries();
     let mut broken = build_model(&entries);
     broken.sdk = None;
@@ -513,6 +522,7 @@ fn missing_sdk_resolution_failure_exclusion_and_absent_module_are_gaps() {
 
 #[test]
 fn drifted_source_set_or_bad_task_identity_blocks_the_obligation() {
+    crate::isolated_path::set();
     let mut drifted = entries();
     let model = build_model(&drifted);
     drifted[RELEASE_CONFIG_INDEX].digest = Some(format!("sha256:{}", "c".repeat(64)));
@@ -540,6 +550,7 @@ fn drifted_source_set_or_bad_task_identity_blocks_the_obligation() {
 
 #[test]
 fn not_admitted_route_keeps_execution_an_explicit_gap() {
+    crate::isolated_path::set();
     let entries = entries();
     let model = build_model(&entries);
     let options = AndroidLintOptions::new(AuditProfile::Release, ExecutionRoute::NotAdmitted);
@@ -554,6 +565,7 @@ fn not_admitted_route_keeps_execution_an_explicit_gap() {
 
 #[test]
 fn full_admitted_evidence_for_every_variant_is_complete_but_not_clean_with_findings() {
+    crate::isolated_path::set();
     let entries = entries();
     let model = build_model(&entries);
     let plan = plan_with(Some(&model), &admitted(AuditProfile::Release));
@@ -587,6 +599,7 @@ fn full_admitted_evidence_for_every_variant_is_complete_but_not_clean_with_findi
 
 #[test]
 fn clean_only_when_every_variant_is_qualified_and_finding_free() {
+    crate::isolated_path::set();
     let entries = entries();
     let model = build_model(&entries);
     let plan = plan_with(Some(&model), &admitted(AuditProfile::Release));
@@ -611,6 +624,7 @@ fn clean_only_when_every_variant_is_qualified_and_finding_free() {
 
 #[test]
 fn scanning_one_variant_cannot_certify_both() {
+    crate::isolated_path::set();
     let entries = entries();
     let model = build_model(&entries);
     let plan = plan_with(Some(&model), &admitted(AuditProfile::Release));
@@ -667,6 +681,7 @@ fn scanning_one_variant_cannot_certify_both() {
 
 #[test]
 fn unsigned_local_file_and_unauthenticated_import_never_satisfy() {
+    crate::isolated_path::set();
     let entries = entries();
     let model = build_model(&entries);
     let plan = plan_with(Some(&model), &import_options());
@@ -699,6 +714,7 @@ fn unsigned_local_file_and_unauthenticated_import_never_satisfy() {
 
 #[test]
 fn authenticated_import_satisfies_the_exact_obligation() {
+    crate::isolated_path::set();
     let entries = entries();
     let model = build_model(&entries);
     let plan = plan_with(Some(&model), &import_options());
@@ -717,6 +733,7 @@ fn authenticated_import_satisfies_the_exact_obligation() {
 
 #[test]
 fn stale_replayed_wrong_subject_and_wrong_artifact_imports_are_rejected() {
+    crate::isolated_path::set();
     let entries = entries();
     let model = build_model(&entries);
     let plan = plan_with(Some(&model), &import_options());
@@ -748,6 +765,7 @@ fn stale_replayed_wrong_subject_and_wrong_artifact_imports_are_rejected() {
 
 #[test]
 fn local_run_exit_and_receipt_semantics() {
+    crate::isolated_path::set();
     let entries = entries();
     let model = build_model(&entries);
     let plan = plan_with(Some(&model), &admitted(AuditProfile::Release));
@@ -798,6 +816,7 @@ fn local_run_exit_and_receipt_semantics() {
 
 #[test]
 fn wrong_toolchain_lint_version_and_unresolved_locations_are_gaps() {
+    crate::isolated_path::set();
     let entries = entries();
     let model = build_model(&entries);
     let plan = plan_with(Some(&model), &admitted(AuditProfile::Release));
@@ -848,6 +867,7 @@ fn wrong_toolchain_lint_version_and_unresolved_locations_are_gaps() {
 
 #[test]
 fn pre_pr_defers_lint_but_release_stays_incomplete() {
+    crate::isolated_path::set();
     let entries = entries();
     let model = build_model(&entries);
     let pre_pr = plan_with(Some(&model), &admitted(AuditProfile::PrePr));
@@ -893,6 +913,7 @@ fn with_baseline(entries: &[InventoryEntry], baseline: &[u8]) -> AndroidBuildMod
 
 #[test]
 fn baseline_suppressions_stay_visible_and_changes_trigger_review() {
+    crate::isolated_path::set();
     let entries = entries();
     let clean = fixture("baselines/baseline-clean.xml");
     let model = with_baseline(&entries, &clean);
@@ -944,6 +965,7 @@ fn baseline_suppressions_stay_visible_and_changes_trigger_review() {
 
 #[test]
 fn stale_baseline_entries_and_digest_drift_leave_gaps() {
+    crate::isolated_path::set();
     let entries = entries();
     let stale = fixture("baselines/baseline-stale.xml");
     let model = with_baseline(&entries, &stale);
@@ -995,6 +1017,7 @@ fn stale_baseline_entries_and_digest_drift_leave_gaps() {
 
 #[test]
 fn xml_parser_rejects_dtd_entities_truncation_and_bombs() {
+    crate::isolated_path::set();
     assert!(parse_xml(&fixture("reports/doctype-entity.xml")).is_err());
     let parsed = parse_lint_xml(&fixture("reports/doctype-entity.xml"));
     assert!(parsed.issues.is_empty());
@@ -1022,6 +1045,7 @@ fn xml_parser_rejects_dtd_entities_truncation_and_bombs() {
 
 #[test]
 fn lint_xml_report_yields_locations_severities_and_version() {
+    crate::isolated_path::set();
     let parsed = parse_lint_xml(&fixture("reports/phone-release.xml"));
     assert!(parsed.gaps.is_empty(), "{:?}", parsed.gaps);
     assert_eq!(parsed.lint_version.as_deref(), Some("31.5.0"));
@@ -1044,6 +1068,7 @@ fn lint_xml_report_yields_locations_severities_and_version() {
 
 #[test]
 fn sarif_report_parses_and_wrong_driver_is_malformed() {
+    crate::isolated_path::set();
     let parsed = parse_lint_sarif(&fixture("reports/phone-release.sarif.json"));
     assert!(parsed.gaps.is_empty(), "{:?}", parsed.gaps);
     assert_eq!(parsed.issues.len(), 1);
@@ -1056,6 +1081,7 @@ fn sarif_report_parses_and_wrong_driver_is_malformed() {
 
 #[test]
 fn baseline_and_lint_config_parsers() {
+    crate::isolated_path::set();
     let entries = parse_baseline_xml(&fixture("baselines/baseline-stale.xml")).unwrap();
     assert_eq!(entries.len(), 2);
     assert!(parse_baseline_xml(b"<lint/>").is_err());
@@ -1073,6 +1099,7 @@ fn baseline_and_lint_config_parsers() {
 
 #[test]
 fn manifest_and_webview_facts_feed_existing_lenses() {
+    crate::isolated_path::set();
     let path = "app/src/main/AndroidManifest.xml";
     let facts = manifest_facts(path, &fixture("project/app/src/main/AndroidManifest.xml")).unwrap();
     let kinds: Vec<&str> = facts.iter().map(|f| f.kind.as_str()).collect();
@@ -1150,6 +1177,7 @@ mod adapter_without_owner {
 
     #[test]
     fn no_owner_keeps_the_model_missing_gap_and_runs_nothing() {
+        crate::isolated_path::set();
         let root = project_root();
         let inventory = InventoryEnvelope::new("app", "generation", entries()).unwrap();
         let adapter = ProviderExecutorAdapter::new().with_root(&root);

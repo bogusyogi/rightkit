@@ -277,17 +277,11 @@ fn inline_config_directive_file_is_refused_not_linted() {
 
 // ---------- real tool controls: skip explicitly when sqlfluff is absent ----------
 
+// Only a sqlfluff the runner names: one that happens to be on `PATH` is never started.
 fn sqlfluff_dir() -> Option<PathBuf> {
-    let explicit = std::env::var_os("RIGHTKIT_SQLFLUFF_BIN").map(PathBuf::from);
-    let dirs: Vec<PathBuf> = explicit
-        .into_iter()
-        .chain(
-            std::env::var_os("PATH")
-                .map(|p| std::env::split_paths(&p).collect::<Vec<_>>())
-                .unwrap_or_default(),
-        )
-        .collect();
-    dirs.into_iter().find(|d| d.join("sqlfluff").is_file())
+    std::env::var_os("RIGHTKIT_SQLFLUFF_BIN")
+        .map(PathBuf::from)
+        .filter(|d| d.join("sqlfluff").is_file())
 }
 
 fn require_sqlfluff() -> Option<PathBuf> {
@@ -295,7 +289,7 @@ fn require_sqlfluff() -> Option<PathBuf> {
     if found.is_none() {
         assert!(
             std::env::var_os("RIGHTKIT_REQUIRE_SQLFLUFF").is_none(),
-            "RIGHTKIT_REQUIRE_SQLFLUFF set but sqlfluff is not installed"
+            "RIGHTKIT_REQUIRE_SQLFLUFF set but RIGHTKIT_SQLFLUFF_BIN names no sqlfluff"
         );
         eprintln!(
             "SQLFLUFF_UNAVAILABLE: sqlfluff not found; real-tool controls skipped, not passed"

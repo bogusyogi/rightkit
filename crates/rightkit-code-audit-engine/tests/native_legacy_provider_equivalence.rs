@@ -5,6 +5,9 @@
 //! projection is checked against that record, then exercised through its
 //! native or authorized external route.
 
+#[path = "common/isolated_path.rs"]
+mod isolated_path;
+
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
@@ -635,6 +638,7 @@ impl ExternalProjectTool for FakeTool {
 
 #[test]
 fn all_33_records_match_node_identity_and_explicit_readiness_table() {
+    crate::isolated_path::set();
     let node = node_registry();
     assert_eq!(node.len(), 33);
     assert_eq!(NODE_BEHAVIOR.len(), 33);
@@ -684,6 +688,7 @@ fn all_33_records_match_node_identity_and_explicit_readiness_table() {
 
 #[test]
 fn rust_tool_labels_match_node_semantics_without_false_parity() {
+    crate::isolated_path::set();
     let mismatches = NODE_BEHAVIOR
         .iter()
         .filter_map(|row| {
@@ -699,6 +704,7 @@ fn rust_tool_labels_match_node_semantics_without_false_parity() {
 
 #[test]
 fn symbolic_project_tools_resolve_to_sealed_exact_argv() {
+    crate::isolated_path::set();
     let root = fixture_root();
     fs::write(
         root.join("package.json"),
@@ -759,6 +765,7 @@ fn symbolic_project_tools_resolve_to_sealed_exact_argv() {
 
 #[test]
 fn every_provider_binds_exact_selector_denominator_and_correct_route() {
+    crate::isolated_path::set();
     let records = node_registry();
     let inventory = inventory();
     let root = fixture_root();
@@ -871,6 +878,7 @@ fn every_provider_binds_exact_selector_denominator_and_correct_route() {
 
 #[test]
 fn invalid_runner_identity_is_rejected_for_each_frozen_provider() {
+    crate::isolated_path::set();
     let inventory = inventory();
     let root = fixture_root();
     let dispatcher = LegacyCheckDispatcher::new();
@@ -988,6 +996,7 @@ fn assert_sast_source_input_refused(
 // Python/SAST preflight refusals & node-outdated incompleteness stay explicit.
 #[test]
 fn authorized_external_success_is_receipt_and_denominator_bound_for_all_external_providers() {
+    crate::isolated_path::set();
     let records = node_registry();
     let inventory = inventory();
     let root = fixture_root();
@@ -1169,6 +1178,7 @@ fn authorized_external_success_is_receipt_and_denominator_bound_for_all_external
 
 #[test]
 fn cargo_deny_single_json_and_jsonl_keep_native_summary_contract() {
+    crate::isolated_path::set();
     let records = node_registry();
     let inventory = inventory();
     let root = fixture_root();
@@ -1267,6 +1277,7 @@ fn cargo_deny_single_json_and_jsonl_keep_native_summary_contract() {
 
 #[test]
 fn cargo_deny_reconciled_summary_with_wrong_exit_stays_unproven() {
+    crate::isolated_path::set();
     let records = node_registry();
     let inventory = inventory();
     let root = fixture_root();
@@ -1319,6 +1330,7 @@ const TEXT_PERMISSIVE_IDS: &[&str] = &[
 // Python/SAST retain distinct no-launch prerequisite assertions.
 #[test]
 fn invalid_external_output_and_terminal_failure_stay_unproven_for_each_external_provider() {
+    crate::isolated_path::set();
     let records = node_registry();
     let inventory = inventory();
     let root = fixture_root();

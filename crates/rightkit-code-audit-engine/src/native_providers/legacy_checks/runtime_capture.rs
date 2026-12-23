@@ -2453,6 +2453,7 @@ mod tests {
         cancellation: CancellationToken,
         admitted: bool,
     ) -> ProviderResult {
+        crate::test_path::set();
         let root = std::env::current_dir().unwrap();
         let inventory = crate::inventory::InventoryEnvelope::new(
             "fixture-only-runtime",

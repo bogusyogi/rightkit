@@ -4,6 +4,7 @@ use std::os::unix::fs::PermissionsExt;
 
 #[test]
 fn repo_local_fake_tool_on_path_is_never_resolved_or_executed() {
+    crate::test_path::set();
     static PATH_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
     let _guard = PATH_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let root = std::fs::canonicalize(std::env::temp_dir())
@@ -16,7 +17,7 @@ fn repo_local_fake_tool_on_path_is_never_resolved_or_executed() {
         let script = bin.join(name);
         std::fs::write(
             &script,
-            format!("#!/bin/sh\ntouch '{}'\n", marker.display()),
+            format!("#!/bin/sh\n/usr/bin/touch '{}'\n", marker.display()),
         )
         .unwrap();
         std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();

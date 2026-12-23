@@ -299,6 +299,15 @@ pub fn set_consent_check(check: ConsentCheck) -> Result<(), ConsentCheck> {
 /// The request fields that carry the app's token. They are never stored with a job.
 pub const TOKEN_FIELDS: [&str; 2] = ["approval_token", "approval_nonce"];
 
+/// `request` without the fields that carry the token.
+pub fn without_token(request: &Value) -> Value {
+    let mut request = request.clone();
+    if let Some(fields) = request.as_object_mut() {
+        fields.retain(|key, _| !TOKEN_FIELDS.contains(&key.as_str()));
+    }
+    request
+}
+
 /// An action the user must approve in the app, bound to what they were shown.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Consent {
@@ -312,6 +321,26 @@ impl Consent {
     pub fn new(kind: &'static str, inputs: Value) -> Self {
         let id = input_hash(&inputs);
         Self { kind, id, inputs }
+    }
+
+    /// For one run of `request` with the contents of `files`, each with its SHA-256.
+    pub fn for_request<'a>(
+        kind: &'static str,
+        request: &Value,
+        files: impl IntoIterator<Item = (&'a Path, &'a str)>,
+    ) -> Self {
+        let mut request = without_token(request);
+        if let Some(fields) = request.as_object_mut() {
+            fields.remove("dry_run");
+        }
+        let files: Vec<Value> = files
+            .into_iter()
+            .map(|(path, sha256)| json!({"path": path.to_string_lossy(), "sha256": sha256}))
+            .collect();
+        Self::new(
+            kind,
+            json!({"kind": kind, "request": request, "files": files}),
+        )
     }
 
     /// The approval inputs and displayed hash for `studio.approvals.challenge`, refused when

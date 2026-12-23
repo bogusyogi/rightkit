@@ -1,13 +1,40 @@
-#![cfg(feature = "agent_providers")]
 //! Streams under `surface_cut_tool_calls` and `forward_malformed_tool_calls`, against a loopback
-//! server. Its own test binary: the host options are fixed once per process.
+//! server. Each test runs again as a process of its own: the host options are fixed once per
+//! process. Inside the crate, because only here the bundled model catalog can stand in for the one
+//! in the user's state folder.
 
+use crate::agent_providers::anthropic_client::AnthropicCompatClient;
+use crate::agent_providers::client::{OpenAiCompatClient, ProviderRequestMetadata};
+use crate::agent_providers::host::{set_host_options, ProviderHostOptions};
+use crate::agent_providers::model_metadata::CatalogSource;
+use crate::agent_providers::{ProviderResponseStream, ProviderStreamEvent};
 use futures::StreamExt;
-use rightkit_llm::agent_providers::anthropic_client::AnthropicCompatClient;
-use rightkit_llm::agent_providers::client::{OpenAiCompatClient, ProviderRequestMetadata};
-use rightkit_llm::agent_providers::host::{set_host_options, ProviderHostOptions};
-use rightkit_llm::agent_providers::{ProviderResponseStream, ProviderStreamEvent};
 use std::io::{BufRead, BufReader, Read, Write};
+
+const ROLE: &str = "RK_CUT_STREAMS_ROLE";
+
+/// In the test run: runs `test` alone in a second process, requires it to pass and returns `false`.
+/// In that process: sets the options and returns `true`.
+fn alone(test: &str) -> bool {
+    if std::env::var_os(ROLE).is_some() {
+        CatalogSource::use_embedded_for_tests();
+        options();
+        return true;
+    }
+    let module = module_path!().split_once("::").expect("a module path").1;
+    let run = std::process::Command::new(std::env::current_exe().expect("test binary"))
+        .args(["--exact", &format!("{module}::{test}"), "--nocapture"])
+        .env(ROLE, "1")
+        .output()
+        .expect("the second process starts");
+    let output = String::from_utf8_lossy(&run.stdout);
+    assert!(
+        run.status.success() && output.contains("1 passed"),
+        "{output}\n{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    false
+}
 
 fn options() {
     set_host_options(ProviderHostOptions {
@@ -61,7 +88,9 @@ async fn drain(mut stream: ProviderResponseStream) -> (Vec<(String, String)>, bo
 
 #[tokio::test]
 async fn a_cut_anthropic_stream_names_the_closed_call_once() {
-    options();
+    if !alone("a_cut_anthropic_stream_names_the_closed_call_once") {
+        return;
+    }
     let body = [
         r#"{"type":"message_start","message":{"usage":{"input_tokens":1}}}"#,
         r#"{"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"toolu_1","name":"read_file","input":{}}}"#,
@@ -84,7 +113,6 @@ async fn a_cut_anthropic_stream_names_the_closed_call_once() {
 }
 
 async fn chat_calls(finish: &str, arguments: &str) -> (Vec<(String, String)>, bool) {
-    options();
     let delta = serde_json::json!({"choices": [{"index": 0, "delta": {"tool_calls": [{
         "index": 0, "id": "call_1", "type": "function",
         "function": {"name": "write_file", "arguments": arguments},
@@ -102,6 +130,9 @@ async fn chat_calls(finish: &str, arguments: &str) -> (Vec<(String, String)>, bo
 
 #[tokio::test]
 async fn a_finished_chat_reply_forwards_bad_arguments() {
+    if !alone("a_finished_chat_reply_forwards_bad_arguments") {
+        return;
+    }
     let (calls, failed) = chat_calls("tool_calls", "{\"path\":").await;
     assert!(!failed);
     assert_eq!(
@@ -112,6 +143,9 @@ async fn a_finished_chat_reply_forwards_bad_arguments() {
 
 #[tokio::test]
 async fn a_safety_stopped_chat_reply_forwards_no_call() {
+    if !alone("a_safety_stopped_chat_reply_forwards_no_call") {
+        return;
+    }
     for arguments in ["", "{}"] {
         let (calls, failed) = chat_calls("content_filter", arguments).await;
         assert!(!failed);

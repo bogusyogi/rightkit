@@ -1,6 +1,10 @@
 //! Native owner admission: authored for root verification (not run by workers).
 //! Requires root to export `rightkit_code_audit_engine::owner_admission` and
 //! `rightkit_evidence_effects::owner_process`, and to register this test target.
+
+#[path = "common/isolated_path.rs"]
+mod isolated_path;
+
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
@@ -219,6 +223,7 @@ fn denied_with(decision: &rightkit_evidence_effects::PolicyDecision, code: &str)
 
 #[test]
 fn matching_request_is_admitted_once_with_bound_evidence() {
+    crate::isolated_path::set();
     let f = fixture();
     let owner = FakeOwner::new(Mode::Echo);
     let p = backed(&owner, &f);
@@ -235,6 +240,7 @@ fn matching_request_is_admitted_once_with_bound_evidence() {
 
 #[test]
 fn missing_or_unverified_owner_falls_back_to_denial_without_owner_call() {
+    crate::isolated_path::set();
     let f = fixture();
     let none = NativeAuthorizer::resolve(None, Some(config(&f, "rev-1")));
     assert!(!none.is_owner_backed());
@@ -262,6 +268,7 @@ fn missing_or_unverified_owner_falls_back_to_denial_without_owner_call() {
 
 #[test]
 fn owner_denial_and_unavailability_are_denials() {
+    crate::isolated_path::set();
     let f = fixture();
     for (mode, code) in [
         (Mode::Deny, "owner-denied"),
@@ -275,6 +282,7 @@ fn owner_denial_and_unavailability_are_denials() {
 
 #[test]
 fn grant_defects_are_denied() {
+    crate::isolated_path::set();
     let f = fixture();
     let cases = [
         (
@@ -294,6 +302,7 @@ fn grant_defects_are_denied() {
 
 #[test]
 fn replayed_grant_is_denied() {
+    crate::isolated_path::set();
     let f = fixture();
     let owner = FakeOwner::new(Mode::Replay);
     let p = backed(&owner, &f);
@@ -304,6 +313,7 @@ fn replayed_grant_is_denied() {
 
 #[test]
 fn local_validation_failures_never_reach_the_owner() {
+    crate::isolated_path::set();
     let f = fixture();
     let owner = FakeOwner::new(Mode::Echo);
     let p = backed(&owner, &f);
@@ -443,6 +453,7 @@ fn local_validation_failures_never_reach_the_owner() {
 
 #[test]
 fn executable_replacement_after_pinning_is_denied() {
+    crate::isolated_path::set();
     let f = fixture();
     let owner = FakeOwner::new(Mode::Echo);
     let p = backed(&owner, &f);
@@ -454,6 +465,7 @@ fn executable_replacement_after_pinning_is_denied() {
 
 #[test]
 fn executable_inside_frozen_root_is_denied_for_static_class() {
+    crate::isolated_path::set();
     let f = fixture();
     let inside = f.frozen.join("repo-tool");
     fs::write(&inside, b"pinned-scanner-bytes").unwrap();
@@ -469,6 +481,7 @@ fn executable_inside_frozen_root_is_denied_for_static_class() {
 #[cfg(unix)]
 #[test]
 fn symlink_escapes_are_denied() {
+    crate::isolated_path::set();
     let f = fixture();
     let owner = FakeOwner::new(Mode::Echo);
     let p = backed(&owner, &f);
@@ -532,6 +545,7 @@ impl PlatformProcess for CountingPlatform {
 
 #[tokio::test]
 async fn admitted_request_executes_and_denied_request_never_spawns() {
+    crate::isolated_path::set();
     let f = fixture();
     let spawns = Arc::new(AtomicUsize::new(0));
     let owner = FakeOwner::new(Mode::Echo);
@@ -569,6 +583,7 @@ async fn admitted_request_executes_and_denied_request_never_spawns() {
 
 #[test]
 fn config_rejects_overlapping_roots_and_loader_environment() {
+    crate::isolated_path::set();
     let f = fixture();
     let ok = |names: BTreeSet<String>, out: &Path| {
         OwnerPolicyConfig::new(

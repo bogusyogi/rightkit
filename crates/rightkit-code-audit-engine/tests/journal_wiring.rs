@@ -2,6 +2,9 @@
 //! engine. The engine is driven through the ambient run (the seam the CLI uses)
 //! so library callers without a run directory stay unaffected.
 
+#[path = "common/isolated_path.rs"]
+mod isolated_path;
+
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
@@ -232,6 +235,7 @@ fn ids(plan: &FrozenPlan) -> Vec<String> {
 
 #[test]
 fn run_is_journaled_receipted_finalized_and_anchored() {
+    crate::isolated_path::set();
     let (plan, inventory) = freeze(&[
         spec("fixture.a", parallel_safe(), &[]),
         spec("fixture.b", parallel_safe(), &["fixture.a"]),
@@ -305,6 +309,7 @@ fn run_is_journaled_receipted_finalized_and_anchored() {
 
 #[test]
 fn tampered_event_or_dropped_anchor_is_detected() {
+    crate::isolated_path::set();
     let (plan, inventory) = freeze(&[spec("fixture.a", parallel_safe(), &[])]);
     let dir = temp_dir("tamper");
     let run = recorder(&plan, &dir);
@@ -331,6 +336,7 @@ fn tampered_event_or_dropped_anchor_is_detected() {
 
 #[test]
 fn retry_breaker_skip_and_fallback_events_are_journaled() {
+    crate::isolated_path::set();
     // Retry: two failures then success.
     let (plan, inventory) = freeze(&[spec(
         "fixture.flaky",
@@ -415,6 +421,7 @@ fn retry_breaker_skip_and_fallback_events_are_journaled() {
 
 #[test]
 fn parallel_journaled_output_is_byte_identical_to_sequential() {
+    crate::isolated_path::set();
     let specs: Vec<ProviderSpec> = ["fixture.a", "fixture.b", "fixture.c", "fixture.d"]
         .iter()
         .map(|id| spec(id, parallel_safe(), &[]))
@@ -526,6 +533,7 @@ fn resume_plan_fixture() -> (FrozenPlan, InventoryEnvelope) {
 
 #[test]
 fn resume_reuses_verified_reruns_idempotent_and_gaps_effectful() {
+    crate::isolated_path::set();
     let (plan, inventory) = resume_plan_fixture();
     let (dir, full) = interrupted(&plan, &inventory);
     let input = resume_input(&plan, &dir);
@@ -644,6 +652,7 @@ fn resume_reuses_verified_reruns_idempotent_and_gaps_effectful() {
 
 #[test]
 fn resume_refuses_forged_receipts_wrong_plans_and_finalized_runs() {
+    crate::isolated_path::set();
     let (plan, inventory) = resume_plan_fixture();
 
     // Receipt content edited after signing.
@@ -725,6 +734,7 @@ fn events_in(dir: &Path) -> Vec<AuditEvent> {
 
 #[test]
 fn retained_receipts_verify_and_forged_altered_or_missing_receipts_fail() {
+    crate::isolated_path::set();
     use rightkit_code_audit_engine::resume::verify_retained_receipts;
     let (_plan, dir) = finished_run("retained-receipts");
     let events = events_in(&dir);
@@ -775,6 +785,7 @@ fn retained_receipts_verify_and_forged_altered_or_missing_receipts_fail() {
 
 #[test]
 fn report_rewrite_after_finalization_must_be_journaled() {
+    crate::isolated_path::set();
     use rightkit_code_audit_engine::journal::{
         bytes_digest, current_report_digest, record_report_update,
     };
@@ -815,6 +826,7 @@ fn report_rewrite_after_finalization_must_be_journaled() {
 
 #[test]
 fn report_update_before_finalization_is_refused_and_unfinalized_runs_are_left_alone() {
+    crate::isolated_path::set();
     use rightkit_code_audit_engine::journal::record_report_update;
     let (plan, inventory) = freeze(&[spec("fixture.a", parallel_safe(), &[])]);
     let dir = temp_dir("report-updated-early");
