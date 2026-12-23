@@ -202,7 +202,7 @@ fn save(ctx: &Context, input: &Value) -> RecipeResult<Value> {
             .ok_or_else(|| bad("base.url must end in an image or video extension"))?;
         (json!({"url": url}), t)
     } else if let Some(path) = text(base, "path") {
-        let src = PathBuf::from(&path);
+        let src = rightkit_media_gen::caller_path::caller_path(&path)?;
         if !src.is_file() {
             return Err(RecipeError::new(
                 "file_not_found",
@@ -507,7 +507,7 @@ fn swap_preflight(ctx: &Context, input: &Value) -> RecipeResult<Value> {
                         ),
                     ));
                 }
-                if !is_url(v) && !Path::new(v).is_file() {
+                if !is_url(v) && !rightkit_media_gen::caller_path::caller_path(v)?.is_file() {
                     return Err(RecipeError::new(
                         "file_not_found",
                         format!("slot \"{name}\": file not found: {v}"),
