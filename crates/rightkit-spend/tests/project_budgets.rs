@@ -46,6 +46,24 @@ impl Drop for CleanUp {
 }
 
 #[test]
+fn a_new_budget_starts_unapproved_and_bad_amounts_create_none() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = Store::open_at(&dir.path().join("budgets.sqlite3"), CONFIG).unwrap();
+    let alpha = store.create("alpha", "25", "USD").unwrap();
+    let id = alpha["id"].as_str().unwrap().to_string();
+    assert_eq!(alpha["approved"], false, "{alpha}");
+    assert_eq!(number(&alpha, "limit"), 25.0);
+    assert_eq!(number(&alpha, "spent"), 0.0);
+    assert!(store.create("alpha", "0", "USD").is_err());
+    assert!(store.create("alpha", "-3", "USD").is_err());
+    assert_eq!(
+        store.list().unwrap()["budgets"].as_array().unwrap().len(),
+        1
+    );
+    assert_eq!(store.show(&id).unwrap()["approved"], false);
+}
+
+#[test]
 #[ignore = "issue and approve create the seal key in the OS credential store; there is no disposable backend"]
 fn budget_journey() {
     let dir = tempfile::tempdir().unwrap();
