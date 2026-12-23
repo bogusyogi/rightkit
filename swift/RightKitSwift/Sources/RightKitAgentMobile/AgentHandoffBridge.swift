@@ -1,7 +1,6 @@
 import Foundation
 import RightKitCredentials
 import RightKitGitHub
-import RightKitAgentMobile
 import RightKitFS
 import RightKitAgentClient
 

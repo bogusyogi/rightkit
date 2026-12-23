@@ -2,6 +2,7 @@
 
 ## 0.4.0
 
+- **Breaking:** `db::audit` returns `Result<(), String>`; it used to drop a failed insert. `db::apply_sync_work` stores a sync result, its audit record and its cursor in one transaction, and `safety::guard` refuses an action it cannot record. (bogusyogi/mailright#81)
 - `db::semantic::model_install::metered()`: whether an automatic model download should wait because the connection is metered. Requires `rightkit-models` 0.7.10.
 - Dependency requirements raised to the versions published with this release.
 

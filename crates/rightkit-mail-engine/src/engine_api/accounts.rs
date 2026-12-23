@@ -235,7 +235,7 @@ fn add_complete(ctx: &EngineCtx, params: Value) -> Result<Value, EngineError> {
                 return Err("Another account was just connected. Try again.".to_string());
             }
             db::upsert_account(&tx, &email)?;
-            db::audit(&tx, "oauth", Some(&email), "account connected");
+            db::audit(&tx, "oauth", Some(&email), "account connected")?;
             // Full local search is the default; the job is bounded by Gmail
             // quota and the user can cancel it in Settings -> Privacy.
             db::set_setting(&tx, &format!("download_all_active:{email}"), "1")?;
@@ -289,7 +289,7 @@ fn reauth_complete(ctx: &EngineCtx, params: Value) -> Result<Value, EngineError>
             if !connected(&db::list_accounts(conn)?, id) {
                 return Ok(false);
             }
-            db::audit(conn, "oauth", Some(id), "account reauthorized");
+            db::audit(conn, "oauth", Some(id), "account reauthorized")?;
             Ok(true)
         });
         match recorded {

@@ -612,7 +612,7 @@ mod peers_tests {
 mod said_tests {
     use super::super::hub::test_lane::store;
     use super::{Caller, Refusal, SAID, serve};
-    use rightkit_device_link_types::PairedDevice;
+    use rightkit_device_link_types::{EffectClass, MemberRole, PairedDevice};
     use serde_json::{Value, json};
 
     const CHAT: &str = "0b9d6f2e-1977-4c1a-9a57-5a1d00001977";
@@ -676,8 +676,23 @@ mod said_tests {
     }
 
     #[test]
+    fn chat_said_refuses_a_server() {
+        let mut server = record(true);
+        server.role = MemberRole::Server;
+        assert_eq!(said(&server, true), not_granted());
+    }
+
+    #[test]
     fn chat_said_refuses_a_record_with_admit_false() {
         // `owner` as for a record the policy admits another way (a bound owner-check key).
         assert_eq!(said(&record(false), true), not_granted());
+    }
+
+    #[test]
+    fn chat_said_refuses_a_computer_holding_only_a_grant() {
+        let mut holder = record(false);
+        holder.role = MemberRole::Computer;
+        holder.grants = vec![EffectClass::Reversible];
+        assert_eq!(said(&holder, false), not_granted());
     }
 }

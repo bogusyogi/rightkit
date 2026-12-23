@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.3.9
+- `android-agent-client`: plain Kotlin state holders for the host's screens, moved out of the app (`StateHolder`, `SessionModel`, `SessionListModel`, `PairingModel`, `AgentNavigation`, `loadNativeLibrary`, `SessionSummary.details` and `TranscriptRow.awaitsDecision`); wording comes from the app. Not compiled or run yet.
 - New public `KeystoreStringVault`: one string in `SharedPreferences`, sealed by an `AndroidKeyStore` AES-256-GCM key; the host names the file, alias and keys. It shares key creation with `RightKitKeystore`. Not compiled or run yet.
 
 - New Gradle module `android-agent-client` (`com.orthiclabs.rightkit.android.agent`, no third-party runtime dependency): `DaemonClient`, `DaemonConfig`, `TranscriptReducer`, `loadSessionListing`, `followTranscript`, `OfflineCache`, `PairingStore` and `OnDeviceRuntime` over a host `NativeRuntime`; storage names and wording come from the app. Not compiled or run yet.

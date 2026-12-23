@@ -18,8 +18,9 @@ use std::time::{Duration, Instant};
 use rightkit_repo_graph::api::{
     BlueprintApi, BlueprintError, BlueprintOperation, BlueprintRequest, RequestContext,
 };
+use rightkit_repo_graph::model::{Operation, MAX_BUILD_DEADLINE_MS, MAX_DEADLINE_MS};
 use rightkit_repo_graph::service::{NativeService, ServiceConfig, ServiceStatus};
-use rightkit_repo_graph::{model::Operation, native_blueprint_operation, CancellationToken};
+use rightkit_repo_graph::{native_blueprint_operation, CancellationToken};
 use serde_json::Value;
 
 const LARGE_FILES: usize = 4_200;
@@ -54,7 +55,11 @@ fn large_repository(root: &Path) {
 
 fn request(root: &Path, id: &str, method: Operation) -> BlueprintRequest {
     let mut request = BlueprintRequest::new(id, method, root.to_string_lossy().into_owned());
-    request.deadline_ms = 300_000;
+    request.deadline_ms = if method.is_build() {
+        MAX_BUILD_DEADLINE_MS
+    } else {
+        MAX_DEADLINE_MS
+    };
     request
 }
 

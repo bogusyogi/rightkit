@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.17
+
+- **Fixed: a name that resolves to several addresses is judged by the worst of them.** `NetworkPolicy::check` looked at the first address that is not public, so an allowed private address listed first hid a link-local or loopback one. The connection itself tested every address already.
+
 ## 0.3.16
 
 Additive (Prana VLT-2). Written, not compiled by its author; the gate compiles it. No unit tests, per the 2026-11-03 rule. No default behaviour changed.

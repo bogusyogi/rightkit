@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.11.2
+- Fixed: a refresh token of only spaces is refused again; the earlier one is kept.
 - #1128: `authorization_request_for` checks the whole host of `redirect_uri`, so a lookalike such as `http://127.0.0.1.example.com` is refused. Not compiled.
 
 - #1128: `OAuthClient::exchange_form` and `OAuthClient::parse_token_response` let a host send the `exchange_code` request over its own transport. `exchange_code` is unchanged. `rightkit-llm` needs a release that has them. Not compiled.

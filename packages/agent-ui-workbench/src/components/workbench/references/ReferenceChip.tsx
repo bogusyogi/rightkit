@@ -1,6 +1,7 @@
-import { memo, useCallback, useRef } from "react";
+import { memo, useRef } from "react";
 
 import Icon from "@rightkit/agent-ui-core/components/Icon";
+import { useReferenceChip } from "./useReferenceChip.js";
 import { referenceHumanSize, referenceIconName } from "./referencePresentation.js";
 import type { ReferenceObject } from "@rightkit/agent-ui-core/lib/types/references";
 
@@ -9,6 +10,39 @@ import type { ReferenceObject } from "@rightkit/agent-ui-core/lib/types/referenc
 // existing image chip in `ComposerIsland.tsx` (focus → Backspace removes) but
 // routes through a typed ReferenceObject rather than the legacy
 // `Attachment`-bytes index.
+
+export type ReferenceChipLook = {
+  fieldset: string;
+  dismiss: string;
+  tileCompact: string;
+  tileWide: string;
+  thumbCompact: string;
+  thumbWide: string;
+  meta: string;
+  error: string;
+  action: string;
+};
+
+const presentReferenceChipLook: ReferenceChipLook = {
+  fieldset:
+    "inline-flex h-7 max-w-[240px] items-center gap-1.5 rounded-md border border-line bg-panel-2 px-2 text-accent focus:outline focus:outline-2 focus:outline-accent",
+  dismiss:
+    "grid h-6 w-6 place-items-center rounded-full text-text-3 hover:bg-panel hover:text-text",
+  tileCompact:
+    "relative h-16 w-16 overflow-hidden rounded-lg border border-line bg-bg focus:outline focus:outline-2 focus:outline-accent",
+  tileWide:
+    "relative flex min-w-[160px] max-w-[260px] flex-col gap-1 overflow-hidden rounded-lg border border-line bg-bg p-2 focus:outline focus:outline-2 focus:outline-accent",
+  thumbCompact:
+    "flex h-full w-full items-center justify-center bg-panel-2 text-text-2",
+  thumbWide:
+    "flex h-16 w-full items-center justify-center rounded-md bg-panel-2 text-text-2",
+  meta:
+    "flex items-center gap-1.5 text-[11px] text-text-3",
+  error:
+    "mt-1 inline-flex items-center gap-1 rounded-md border border-danger/40 bg-danger/10 px-1.5 py-0.5 text-[11px] text-danger",
+  action:
+    "inline-flex h-5 items-center gap-1 rounded-md border border-line bg-panel px-1.5 text-[10px] text-text-2 hover:bg-panel-2 hover:text-text",
+};
 
 export interface ReferenceChipProps {
   reference: ReferenceObject;
@@ -19,36 +53,19 @@ export interface ReferenceChipProps {
   compact?: boolean;
 }
 
-function ReferenceChipImpl({ reference, onRemove, onAction, compact = true }: ReferenceChipProps) {
+function ReferenceChipImpl({ reference, onRemove, onAction, compact = true, look }: ReferenceChipProps & { look?: Partial<ReferenceChipLook> }) {
+  const l = { ...presentReferenceChipLook, ...look };
   const idAttr = `cr-ref-chip-${reference.id}`;
   const buttonRef = useRef<HTMLButtonElement | null>(null);
 
-  const handleKeyDown = useCallback(
-    (event: React.KeyboardEvent<HTMLFieldSetElement>) => {
-      if ((event.key === "Backspace" || event.key === "Delete") && onRemove) {
-        event.preventDefault();
-        onRemove(reference.id);
-      } else if (event.key === "Enter" && onAction) {
-        event.preventDefault();
-        onAction(reference.id, "open");
-      }
-    },
-    [onRemove, onAction, reference.id],
+  const { handleKeyDown, handleAction, label, supportsOpen, supportsPreview } = useReferenceChip(
+    reference,
+    onRemove,
+    onAction,
   );
-
-  const handleAction = useCallback(
-    (action: "open" | "reveal" | "copy_path" | "preview") => () => {
-      if (onAction) onAction(reference.id, action);
-    },
-    [onAction, reference.id],
-  );
-
-  const label = reference.filename ?? reference.destination;
   const size = referenceHumanSize(reference.sizeBytes);
   const mime = reference.mime;
   const showError = Boolean(reference.error);
-  const supportsOpen = (reference.actions ?? []).includes("open");
-  const supportsPreview = (reference.actions ?? []).includes("preview");
 
   if (reference.kind === "repository" || reference.kind === "skill") {
     return (
@@ -58,7 +75,7 @@ function ReferenceChipImpl({ reference, onRemove, onAction, compact = true }: Re
         onKeyDown={handleKeyDown}
         data-reference-id={reference.id}
         data-reference-kind={reference.kind}
-        className="inline-flex h-7 max-w-[240px] items-center gap-1.5 rounded-md border border-line bg-panel-2 px-2 text-accent focus:outline focus:outline-2 focus:outline-accent"
+        className={l.fieldset}
       >
         {reference.kind === "repository" && onAction ? (
           <button
@@ -83,7 +100,7 @@ function ReferenceChipImpl({ reference, onRemove, onAction, compact = true }: Re
             aria-label={`Remove ${label}`}
             title="Remove"
             onClick={() => onRemove(reference.id)}
-            className="grid h-6 w-6 place-items-center rounded-full text-text-3 hover:bg-panel hover:text-text"
+            className={l.dismiss}
           >
             <Icon name="close" size={10} />
           </button>
@@ -101,8 +118,8 @@ function ReferenceChipImpl({ reference, onRemove, onAction, compact = true }: Re
       data-reference-kind={reference.kind}
       className={
         compact
-          ? "relative h-16 w-16 overflow-hidden rounded-lg border border-line bg-bg focus:outline focus:outline-2 focus:outline-accent"
-          : "relative flex min-w-[160px] max-w-[260px] flex-col gap-1 overflow-hidden rounded-lg border border-line bg-bg p-2 focus:outline focus:outline-2 focus:outline-accent"
+          ? l.tileCompact
+          : l.tileWide
       }
     >
       {reference.kind === "image" && reference.previewUrl ? (
@@ -116,8 +133,8 @@ function ReferenceChipImpl({ reference, onRemove, onAction, compact = true }: Re
         <div
           className={
             compact
-              ? "flex h-full w-full items-center justify-center bg-panel-2 text-text-2"
-              : "flex h-16 w-full items-center justify-center rounded-md bg-panel-2 text-text-2"
+              ? l.thumbCompact
+              : l.thumbWide
           }
           aria-hidden="true"
         >
@@ -141,7 +158,7 @@ function ReferenceChipImpl({ reference, onRemove, onAction, compact = true }: Re
           <span className="truncate font-mono text-[12px] text-text" title={label}>
             {label}
           </span>
-          <div className="flex items-center gap-1.5 text-[11px] text-text-3">
+          <div className={l.meta}>
             <Icon name={referenceIconName(reference.kind)} size={10} />
             <span>{reference.kind}</span>
             {size ? <span aria-hidden="true">·</span> : null}
@@ -153,7 +170,7 @@ function ReferenceChipImpl({ reference, onRemove, onAction, compact = true }: Re
             <div
               role="status"
               data-reference-error="true"
-              className="mt-1 inline-flex items-center gap-1 rounded-md border border-danger/40 bg-danger/10 px-1.5 py-0.5 text-[11px] text-danger"
+              className={l.error}
             >
               <Icon name="flag" size={9} />
               <span className="truncate">{reference.error}</span>
@@ -165,7 +182,7 @@ function ReferenceChipImpl({ reference, onRemove, onAction, compact = true }: Re
                 type="button"
                 aria-label={`Open ${label}`}
                 onClick={handleAction("open")}
-                className="inline-flex h-5 items-center gap-1 rounded-md border border-line bg-panel px-1.5 text-[10px] text-text-2 hover:bg-panel-2 hover:text-text"
+                className={l.action}
               >
                 <Icon name="link" size={9} />
                 Open
@@ -176,7 +193,7 @@ function ReferenceChipImpl({ reference, onRemove, onAction, compact = true }: Re
                 type="button"
                 aria-label={`Preview ${label}`}
                 onClick={handleAction("preview")}
-                className="inline-flex h-5 items-center gap-1 rounded-md border border-line bg-panel px-1.5 text-[10px] text-text-2 hover:bg-panel-2 hover:text-text"
+                className={l.action}
               >
                 <Icon name="document" size={9} />
                 Preview
@@ -187,7 +204,7 @@ function ReferenceChipImpl({ reference, onRemove, onAction, compact = true }: Re
                 type="button"
                 aria-label={`Remove ${label}`}
                 onClick={() => onRemove(reference.id)}
-                className="inline-flex h-5 items-center gap-1 rounded-md border border-line bg-panel px-1.5 text-[10px] text-text-2 hover:bg-panel-2 hover:text-text"
+                className={l.action}
               >
                 <Icon name="close" size={9} />
                 Remove

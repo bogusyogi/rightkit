@@ -119,11 +119,20 @@ pub fn upsert_account(conn: &Connection, email: &str) -> Result<(), String> {
     Ok(())
 }
 // `remove_account_tx` (L7, transactional) lives in `accounts_labels/account_removal.rs`.
-pub fn audit(conn: &Connection, kind: &str, account_id: Option<&str>, detail: &str) {
-    let _ = conn.execute(
+/// Append one `audit_log` row. A caller that changes the mailbox writes it in the same transaction,
+/// so the change and its record are kept or lost together.
+pub fn audit(
+    conn: &Connection,
+    kind: &str,
+    account_id: Option<&str>,
+    detail: &str,
+) -> Result<(), String> {
+    conn.execute(
         "INSERT INTO audit_log(at, kind, account_id, detail) VALUES(?1, ?2, ?3, ?4)",
         rightkit_db::rusqlite::params![now_ms(), kind, account_id, detail],
-    );
+    )
+    .map(|_| ())
+    .map_err(|e| format!("write audit record: {e}"))
 }
 #[derive(serde::Serialize)]
 pub struct AccountRow {
