@@ -2095,8 +2095,13 @@
       "recipeId": "vault-extension-core-rules-consumer",
       "scenarios": 4,
       "surface": [
-        "."
+        ".",
+        "./build"
       ],
+      "importClosures": {
+        ".": {},
+        "./build": {}
+      },
       "closure": {
         "install": {},
         "declaredOnly": []
