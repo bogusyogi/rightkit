@@ -30,7 +30,7 @@ import {
 } from "@rightkit/document-core/state/tauriBridge";
 import { recordRecent } from "../state/library.js";
 import type { DocumentTabs } from "./useDocumentTabs.js";
-import { discardDocxExports, docxEditCount } from "@rightkit/docx-editor/documents/docx/docxExports";
+import { discardDocxExports, isLatestDocxExport } from "@rightkit/docx-editor/documents/docx/docxExports";
 import {
   clearImageEditSnapshot,
   defaultImageSaveName,
@@ -392,6 +392,8 @@ export function useDocumentSaver({
         toast(notices().savedNewerEditsRemain(baseName(target)), "success");
         return null;
       }
+      // Edited in its own tab since the check before the write: that tab stays too.
+      if (targetHasOtherEdits(doc, target)) return null;
       if (loaded.fingerprint) fingerprints.current.set(target, loaded.fingerprint);
       releaseReplacedBackingPath(doc.path, target);
       replaceTab(doc, target, loaded);
@@ -412,6 +414,7 @@ export function useDocumentSaver({
       replaceTab,
       setActivePath,
       setViews,
+      targetHasOtherEdits,
     ],
   );
 
@@ -433,21 +436,32 @@ export function useDocumentSaver({
         wasDirty
           ? getImageEditSnapshot(doc.path)?.edit === exportedEdit
           : !hasOpenEdits(doc.path);
+      const shown = fingerprints.current.get(target);
+      let saved: string | null = null;
       try {
         const payload = await imageSaver.current?.(output);
         if (!payload) return null;
-        await writeImagePayload(target, payload, isLatest, await saveAsDigest(target));
+        const digest = await saveAsDigest(target);
+        if (targetHasOtherEdits(doc, target)) return null;
+        await writeImagePayload(target, payload, isLatest, digest);
         incDiskWrites(1);
-        return await finishSaveAsSwap(doc, target, {
+        saved = await finishSaveAsSwap(doc, target, {
           isLatest,
           // Stored by writeImagePayload.
           sourceSha256: fingerprints.current.get(target)?.sourceSha256,
           clearDirty: () => clearImageDirty(doc.path),
         });
+        return saved;
       } catch (e) {
         if (isWriteConflict(e)) setConflict?.(target);
         else setError(saveErrorMessage(e));
         return null;
+      } finally {
+        // A second tab of the target that stays still shows the version from before the write.
+        if (!saved && target !== doc.path) {
+          if (shown) fingerprints.current.set(target, shown);
+          else fingerprints.current.delete(target);
+        }
       }
     },
     [
@@ -492,12 +506,14 @@ export function useDocumentSaver({
           dropPathFromSet(setPdfDirty, doc.path);
           return saveSucceeded("save:pdf", startedAt, savedPath, silent);
         }
-        return await finishSaveAsSwap(doc, target, {
+        const saved = await finishSaveAsSwap(doc, target, {
           regrantPath,
           markSaved: true,
           clearDirty: () => dropPathFromSet(setPdfDirty, doc.path),
           toastSaved: true,
         });
+        if (!saved) restorePathToSet(setPdfDirty, doc.path, wasDirty);
+        return saved;
       };
       const buildPlan = pdfSavePlansRef.current.get(doc.path);
       if (buildPlan) {
@@ -569,13 +585,15 @@ export function useDocumentSaver({
           logPerf("save:conflict", startedAt);
           return null;
         }
-        const written = await writeDocumentBytes(
-          savedPath,
-          bytes.slice().buffer,
+        const digest =
           target === undefined
             ? fingerprints.current.get(savedPath)?.sourceSha256
-            : await saveAsDigest(target),
-        );
+            : await saveAsDigest(target);
+        if (targetHasOtherEdits(doc, savedPath)) {
+          restorePathToSet(setPdfDirty, doc.path, wasDirty);
+          return null;
+        }
+        const written = await writeDocumentBytes(savedPath, bytes.slice().buffer, digest);
         incDiskWrites(1);
         return await succeed(savedPath, undefined, written.sourceSha256);
       } catch (e) {
@@ -594,6 +612,7 @@ export function useDocumentSaver({
       finishSaveAsSwap,
       saveAsDigest,
       markSavedInPlace,
+      targetHasOtherEdits,
       pdfDirtyRef,
       pdfSaversRef,
       pdfSavePlansRef,
@@ -749,7 +768,6 @@ export function useDocumentSaver({
     async (doc: LoadedDocument, buffer?: ArrayBuffer): Promise<string | null> => {
       // Save As may be reached from Close All/quit for a background DOCX tab. Read its path-owned
       // saver instead of whichever tab is active.
-      const editsBefore = docxEditCount(doc.path);
       const ab = buffer ?? (await (docxSaversRef.current.get(doc.path) ?? docxSaver.current)?.());
       if (!ab) return null;
       const target = await saveFileDialog(
@@ -760,11 +778,13 @@ export function useDocumentSaver({
       );
       if (!target || targetHasOtherEdits(doc, target)) return null;
       try {
-        const written = await writeDocumentBytes(target, ab, await saveAsDigest(target));
+        const digest = await saveAsDigest(target);
+        if (targetHasOtherEdits(doc, target)) return null;
+        const written = await writeDocumentBytes(target, ab, digest);
         incDiskWrites(1);
         return await finishSaveAsSwap(doc, target, {
           markSaved: true,
-          isLatest: () => docxEditCount(doc.path) === editsBefore,
+          isLatest: () => isLatestDocxExport(doc.path, ab),
           sourceSha256: written.sourceSha256,
           clearDirty: () => dropPathFromSet(setDocxDirty, doc.path),
         });
@@ -818,6 +838,7 @@ export function useDocumentSaver({
         const result = writeResult(await writeDocument(target, text, doc.encoding));
         const written = result.encoding;
         incDiskWrites(1);
+        if (targetHasOtherEdits(doc, target)) return null;
         markSelfSaved(target); // suppress the watcher echo from our own write on the newly-watched target
         void refreshFingerprint(target);
         releaseReplacedBackingPath(doc.path, target);
@@ -834,7 +855,8 @@ export function useDocumentSaver({
         writeEdits((e) => {
           const n = { ...e };
           delete n[doc.path];
-          n[target] = text;
+          // With what was typed during the write.
+          n[target] = e[doc.path] ?? text;
           return n;
         });
         clearDraft(doc.path);
