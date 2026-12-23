@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- RightKitCredentials, moved from CodeRight's iOS app: `SecretStore` (secrets by kind and id, with device-authentication availability; not on watchOS), `MCPSecretStore` and `SessionSecretsStore`. The host passes each Keychain service (and, for session secrets, `keyNamesDefaultsKey`, default `session-secrets.key-names`). Written, not compiled. Additive.
 - New target and product `RightKitToolHosts`, moved from CodeRight's iOS app: `OnDemandResourceManager` and its pack, manifest, state, error and request types (iOS). The host supplies the catalog; `OnDemandResourcePack.manifestSchema` (default `odr-pack.v1`) names the manifest schema it accepts. Written, not compiled. Additive.
 - New target and product `RightKitManagedConfig`, moved from CodeRight's iOS app: `ManagedConnectionPreset`, `ManagedConfigurationPayload`, `ManagedConfigurationValidator` and the observable `ManagedConfigurationProvider` (ManagedApp on iOS 18.4 and later, plus the legacy `com.apple.configuration.managed` defaults key). Written, not compiled. Additive.
 
