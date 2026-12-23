@@ -1,6 +1,6 @@
 import { Checkbox } from "@rightkit/react-shell/react";
 
-import { summarizeAppleSync, useAppleSync, type AppleSyncTone } from "../../../hooks/useAppleSync.js";
+import { appleSyncFullyOn, summarizeAppleSync, useAppleSync, type AppleSyncTone } from "../../../hooks/useAppleSync.js";
 
 export { summarizeAppleSync };
 
@@ -19,7 +19,7 @@ export default function AppleSyncPanel() {
   if (!status || !status.supported) return null;
 
   const summary = summarizeAppleSync(status);
-  const checked = status.keychainSyncEnabled && status.proResolutionEnabled;
+  const checked = appleSyncFullyOn(status);
 
   return (
     <div className="rounded-lg border border-line bg-panel p-4" data-testid="apple-sync-panel">

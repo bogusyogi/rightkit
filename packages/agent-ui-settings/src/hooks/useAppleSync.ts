@@ -41,6 +41,10 @@ export function summarizeAppleSync(
   return { text: labels.partly, tone: "warn" };
 }
 
+export function appleSyncFullyOn(status: ProBridgeStatus): boolean {
+  return status.keychainSyncEnabled && status.proResolutionEnabled;
+}
+
 export function useAppleSync(labels: AppleSyncLabels = DEFAULT_LABELS) {
   const [status, setStatus] = useState<ProBridgeStatus | null>(null);
   const [busy, setBusy] = useState(false);
