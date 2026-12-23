@@ -18,16 +18,16 @@ import (
 // asked counts the tests that wanted a program.
 var asked atomic.Int32
 
-// folder is the one argument of the test run ("go test ./programs/x -args <folder>"): Cargo's
-// target folder. Without it these tests are skipped, so a plain "go test ./..." needs no Rust build.
-func folder() string { return flag.Arg(0) }
-
-// Main runs a package's tests. A run that names a folder must have asked for a program: else a
-// renamed test or a wrong -run pattern would pass with nothing checked.
+// Main runs a package's tests. The one argument of the run ("go test ./programs/x -args <folder>") is
+// Cargo's target folder. Without it the tests are skipped, so a plain "go test ./..." needs no Rust
+// build.
+//
+// A run with the argument must have asked for a program: else a renamed test or a wrong -run pattern
+// would pass with nothing checked.
 func Main(m *testing.M) int {
 	flag.Parse()
 	code := m.Run()
-	if code == 0 && folder() != "" && asked.Load() == 0 {
+	if code == 0 && flag.NArg() > 0 && asked.Load() == 0 {
 		fmt.Fprintln(os.Stderr, "a folder of built programs was named, but no test used one")
 		return 1
 	}
@@ -37,9 +37,12 @@ func Main(m *testing.M) int {
 // Path is the built program name. With the folder named, a missing program fails the test.
 func Path(t testing.TB, name string) string {
 	t.Helper()
-	dir := folder()
-	if dir == "" {
+	if flag.NArg() == 0 {
 		t.Skip("no folder of built programs was named after -args")
+	}
+	dir := flag.Arg(0)
+	if dir == "" {
+		t.Fatal("the folder named after -args is empty")
 	}
 	asked.Add(1)
 	if runtime.GOOS == "windows" {

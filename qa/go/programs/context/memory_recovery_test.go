@@ -212,14 +212,19 @@ func TestSessionCheckpointRoundTripExpiresAndIsNotDurableMemory(t *testing.T) {
 		t.Fatal(late)
 	}
 
-	// Checkpoints are session state, never durable knowledge. The sqlite3 tool would create a
-	// missing database, so the store is looked for first.
-	if _, err := os.Stat(c.db); err != nil {
-		t.Fatalf("no store: %v", err)
+	// Checkpoints are session state, never durable knowledge: the export of the durable notes holds a
+	// note, which proves it holds bodies at all, and nothing of the checkpoint.
+	const kept = "Rotate the runbook keys every quarter."
+	c.ok(c.put("keep", "global", kept))
+	export := filepath.Join(c.dir, "md")
+	c.ok(c.run("export-md", export))
+	all, _ := contents(t, export)
+	if !strings.Contains(all, kept) {
+		t.Fatalf("the export does not hold the note: %s", all)
 	}
-	rows := e2e.SQLiteQuery(t, c.db,
-		"SELECT COUNT(*) AS durable FROM memories WHERE id="+e2e.SQLQuote(id)+" AND artifact_family != 'session'")
-	if len(rows) != 1 || fmt.Sprint(rows[0]["durable"]) != "0" {
-		t.Fatalf("a checkpoint is durable memory: %v", rows)
+	for _, private := range []string{id, "finish proof", "Resume the e2e proof.", "load source-bound state"} {
+		if strings.Contains(all, private) {
+			t.Fatalf("a checkpoint is durable memory: the export holds %q", private)
+		}
 	}
 }

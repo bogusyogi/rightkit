@@ -124,7 +124,7 @@ func running(t testing.TB, paths []string) []uint32 {
 	self := false
 	var pids []uint32
 	for _, entry := range table {
-		self = self || entry.PID == uint32(os.Getpid())
+		self = self || entry.PID == uint32(os.Getpid()) && strings.TrimSpace(entry.CommandLine) != ""
 		line := proc.NormalizedPath(strings.TrimPrefix(strings.TrimSpace(entry.CommandLine), "\""))
 		for _, path := range paths {
 			rest, ok := strings.CutPrefix(line, proc.NormalizedPath(path))
@@ -136,7 +136,7 @@ func running(t testing.TB, paths []string) []uint32 {
 	}
 	// A listing without this very process would make "nothing left behind" true of anything.
 	if !self {
-		t.Fatalf("the process listing of %d entries does not show this test", len(table))
+		t.Fatalf("the process listing of %d entries does not show this test and its command line", len(table))
 	}
 	return pids
 }
