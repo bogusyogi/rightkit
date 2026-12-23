@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Windows: `malware_scan` finds the Defender scanner in `C:\Program Files\Windows Defender` on a PC without the `Platform` folder. It stopped at the missing folder, so every scan there was `Unavailable`.
+
 ## 0.5.6
 
 - Add `links_allowed`, `fold_path_text` and `is_network_text` (module `links`, no feature, std only): whether a path, or a link on the way to it, names a network place, judged by text before anything resolves it. On Windows, resolving such a path contacts the server. Moved from `rightkit-document-workspace`. Additive.
