@@ -3075,7 +3075,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-notifications"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "block2",
  "notify-rust",

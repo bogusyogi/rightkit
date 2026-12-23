@@ -2712,7 +2712,7 @@
       "gateEvidence": "no assets needed; deterministic, in-process; no ci/asset-gated.json entry needed",
       "consumes": "no app pins this version yet; publication unblocks adoption (recipe exercises the public API family named in its README)",
       "files": {
-        "Cargo.toml": "9ff11c8f481eb2b3062cfff31b36d54962da7da367d1c5afe5c46dc30c512fac",
+        "Cargo.toml": "753115ae7ca753f6c0653913595bb4b32f820caaa432fa80f6473a0f3cfeb7b3",
         "README.md": "b7dc9f6f871480c064cf7ac33c71c736a197c7f5e40e62d918929d7a1539c93e",
         "src/main.rs": "a6bf340d00f3f9601b8ceb454807d5a76bb75d786a64214628c444c54310bb14"
       },
@@ -3743,7 +3743,7 @@
       "pkId": "PK130",
       "id": "ci/consumers/rightkit-ai-accounts/src/main.rs",
       "files": {
-        "Cargo.toml": "8c6b4b1cd941aad980a1a6633aaf7fbffde978325d2190d1c5140e12605514e7",
+        "Cargo.toml": "c44b68c1bb61cfa946ac1cefe259dc8df398ff58b67fb66bad9b7c2d22c24511",
         "README.md": "e7c6ee9f660ff32d8aa9ee561723471aaf4b7f8c37f418c4b258f49521259bd6",
         "src/main.rs": "64a37190f3ddce227083b5c7d11926ed0e68ffcea800a366b824f28e4de55c4f"
       }
@@ -4234,7 +4234,7 @@
       "pkId": "PK184",
       "id": "ci/consumers/rightkit-launcher/src/main.rs",
       "files": {
-        "Cargo.toml": "6ca952382da18d06b0b60795fdb407566d4c666dbccc3568f2e69ee04a510c99",
+        "Cargo.toml": "d8685361f2bbea8b3b0c896ae49fd310f6fa3383c6bd44c438ddca84c438d8ea",
         "README.md": "63cfb5bf342192893cb015d01ca684c30cba9b669c5f3153871bad88cc890233",
         "src/main.rs": "0993b17952fdb97d800099d8e2e10db67b5821b49e085c7f99511714191d17b9"
       }
@@ -4252,7 +4252,7 @@
       "pkId": "PK186",
       "id": "ci/consumers/rightkit-notch-ui/src/main.rs",
       "files": {
-        "Cargo.toml": "066c3766ace387371e7e08c130d78291ae05a5d0c0d8f2fdcb734aeb02a6781e",
+        "Cargo.toml": "961f97a5a72b10f84d9f84e7f2f02cda85ba92a2c4a796311e99200ad84a5679",
         "README.md": "0ae91da2643716eb844823762dbbb00adf34651a34fb7aea72dad820e542080f",
         "src/main.rs": "f0dfdf2f6e892ec4cbff475c62de1cb294d1aac8f6c14c09902a1d0df4726493"
       }
@@ -4414,7 +4414,7 @@
       "pkId": "PK202",
       "id": "ci/consumers/rightkit-notifications/src/main.rs",
       "files": {
-        "Cargo.toml": "446eef084cd5d46ffb87186ba3f6ac18979a0350f581ffa2730e0abadf5786d7",
+        "Cargo.toml": "c3aabf92c6772acbf67cf9d6284d7d6dbecceb96143fd04f7eb29a568c511692",
         "README.md": "aa9b226a386e6ef1596837d56bb8b576db7d0262a7f4b3135ab4b237772ad0e1",
         "src/main.rs": "1395057cf7b7f316a9eadfc317fa78a1b50973cdd5e23fa6ab7393ac1565a8d2"
       }
