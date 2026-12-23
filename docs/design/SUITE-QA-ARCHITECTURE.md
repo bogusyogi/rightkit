@@ -20,6 +20,7 @@
 4. **Runs as the real production app (same macOS identity, no fake dev-only identity, no "nothing saved" mode):**
    > *"If it's running as the app, it runs with access to my keychain, proposing anything else means it's not my real app running."*
    > *"The app is exactly the same as my production app, there is no dev etc as far as Mac is concerned. It's an internal thing. The safeguard is that r2 release cannot have that crate, that's it."*
+   - **Exception, RightPass only (Adrian, 2026-12-22):** *"for rightpass, we can allow synthetic data since my live passwords shouldn't be exposted. as a very strict exception"*. His words name the data; they are read as covering the tester's own identity (`rightpass-dev`) and data folder too, because a tester with the production identity would open the real vault. Every other app tests with real data.
 5. **No unnecessary signing or notarization on dev builds; hard rejection at production signing, notarization, and release upload:**
    > *"Dev build which is an internal flag only, which has qa, doesn't need notarization. On windows, it may not even need signing. The only reason it might need signing on Mac is to avoid prompts. Please ensure this is the case. I don't need unnecessary steps in the build process."*
    > *"The notarising on mac / signing on win rejects the qa thing as does releases that uploads to r2."*
@@ -108,6 +109,10 @@ right-ctl qa open --app <name>
 right-ctl see | click | type | key | scroll | shot | command ...
     agent drives the private process as a human tester (eyes & hands only)
 
+right-ctl qa restart --app <name>   (optional: same session, same data)
+    tells the app's restore guard first, then stops the app and starts it again;
+    the guard follows the new process and restores the data if none comes within 60 s
+
 right-ctl qa close
     closes door, quits, restores local data + Keychain, verifies snapshot hashes,
     reports verified: true or exact differences
@@ -184,3 +189,4 @@ Using existing release qualification tests in isolation, prove:
 - **2026-12-22 (Claude, dependency closure):** section 5's closure check rests on Cargo itself. The dev package depends on the app library, so Cargo refuses any app dependency on it as a cycle, and `devEntry` refuses a config that lists the dev binary among signed or shipped files. No separate `cargo tree` scan exists.
 - **2026-12-22 (Claude, session gate built):** `right-ctl qa open|do|close` and `rightkit_control::admit_dev_entry()` implement section 6. Admission reuses two existing checks on every order: the per-run token of the owner door and `CallContext::verify_peer_executable`, which binds the session to the `right-ctl` program that opened it (the daemon already binds it to this app and this user). The token file is deleted once read and the door dies with the process. The owner pass still guards every build that does not call `admit_dev_entry()`, and that function links the marker the release refusals look for. Orders go through `right-ctl qa do` as a JSON list in place of the separate verbs sketched above. The Keychain is not rolled back: the database key must be unchanged for a restore to run, and licence items are left alone because a server-side rotation would make an older copy unusable.
 - **2026-12-21 (Claude, spike result):** Keychain continuity on a disposable credential passed on the Mac at 23:13 IST: a second, different executable signed with identifier `app.heardright.next` and team `6KLGD3LLKF` read, rewrote and deleted a file-Keychain item the first had created, with no prompt; an executable signed by the same team under another identifier, and an unsigned one, were refused. Test executables only, not the app bundle or a real HeardRight item. Permission continuity, process identity and the four-way build measurement are not yet run.
+- **2026-12-23 (Claude, restart and fixed answers):** `right-ctl qa restart` starts the dev app again on the session's data, for journeys that check what survives a relaunch; one restore guard covers every process of a session. The door gained fixed answers a picture cannot give (caret place, scroll offset, picture size, three text styles, text inside a readable frame, uncaught page errors, script policy) and `storage_clear`, which only a dev session may use. No order takes a script.

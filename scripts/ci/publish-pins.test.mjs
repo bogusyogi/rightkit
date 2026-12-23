@@ -39,7 +39,7 @@ test("the sibling's publish is not refused for the unit that waits on it", () =>
 // The real check, as a publish runs it, on a copy of this repository and against the real npm. Each case changes one reviewed
 // version in the copy. The check only reads; nothing is packed or uploaded.
 const repository = path.resolve(import.meta.dirname, "../..");
-const checked = "@rightkit/onboarding", dep = "@rightkit/legal-ui"; // every pin of this unit is on npm; it declares a range for this one
+const checked = "@rightkit/onboarding", dep = "@rightkit/legal-ui"; // the unit declares a range for this one
 test("the publish check on a copy of the repository: a right pin passes; a wrong one, or no answer from npm, refuses", (t) => {
   const copy = fs.mkdtempSync(path.join(os.tmpdir(), "publish-pins-"));
   t.after(() => fs.rmSync(copy, { recursive: true, force: true }));
@@ -50,9 +50,9 @@ test("the publish check on a copy of the repository: a right pin passes; a wrong
   }
   for (const modules of ["node_modules", "packages/release/node_modules"]) fs.symlinkSync(path.join(repository, modules), path.join(copy, modules), "junction");
   const recipes = path.join(copy, "ci/consumer-recipes.json"), reviewed = JSON.parse(fs.readFileSync(recipes, "utf8"));
-  const right = reviewed.npm[checked].closure.install[dep];
+  const right = "0.4.1"; // on npm, inside the range
   const check = (pin, env = {}) => {
-    reviewed.npm[checked].closure.install[dep] = pin;
+    reviewed.npm[checked].closure.install = { [dep]: pin }; // its other pins may wait on a sibling still to be published
     fs.writeFileSync(recipes, JSON.stringify(reviewed));
     const { status, stderr } = spawnSync(process.execPath, ["scripts/ci/publish-pins.mjs", checked], { cwd: copy, encoding: "utf8", env: { ...process.env, ...env } });
     return { status, stderr };

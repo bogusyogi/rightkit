@@ -206,13 +206,25 @@ pub(crate) fn search_with(
     })
 }
 
-/// Model and ONNX Runtime availability for the Settings panel.
+/// [`model_install::Availability`] and whether an automatic download should wait.
+#[derive(Serialize)]
+struct SemanticModelStatus {
+    #[serde(flatten)]
+    model: model_install::Availability,
+    /// The connection is metered. Asked only while the model is missing; the install itself does not
+    /// look at it, so a download the user asks for always runs.
+    metered: bool,
+}
+
+/// Model and ONNX Runtime availability for the Settings panel and the app's automatic download.
 fn semantic_model_status(ctx: &EngineCtx, _params: Value) -> Result<Value, EngineError> {
-    finish(Ok::<_, String>(model_install::availability(
+    let model = model_install::availability(
         &model_install::default_store(),
         semantic::DEFAULT_MODEL_ID,
         resource_base(ctx),
-    )))
+    );
+    let metered = !model.installed && model_install::metered();
+    finish(Ok(SemanticModelStatus { model, metered }))
 }
 
 // --- Compaction --------------------------------------------------------------

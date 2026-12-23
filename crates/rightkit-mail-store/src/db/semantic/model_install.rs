@@ -200,6 +200,12 @@ pub fn availability(store: &Store, model_id: &str, resource_base: Option<&Path>)
     }
 }
 
+/// Whether an automatic model download should wait: the current connection is metered. A download the
+/// user asks for does not look at this.
+pub fn metered() -> bool {
+    rightkit_models::network::is_metered() == Some(true)
+}
+
 /// Install (or resume, or adopt from the bundled resource dir) the model
 /// into `store`. RightKit verifies every file against the pins and activates
 /// atomically; a digest or size mismatch aborts with nothing recorded. The model is then marked as in
