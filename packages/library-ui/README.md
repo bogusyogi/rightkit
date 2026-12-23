@@ -1,11 +1,11 @@
 # @rightkit/library-ui
 
-Library list and reader over a host-supplied `LibrarySource` (the main entry holds no IPC); ScrapeRight queue screens on `./queue`, which do call Tauri.
+Library list and reader over a host-supplied `LibrarySource` (the main entry holds no IPC); the logic of a download and transcription queue on `./queue`, which does call Tauri.
 
 | Item | Value |
 |---|---|
 | Where it runs | App webview UI (React) |
-| Version | 0.2.1 |
+| Version | 0.3.0 |
 | License | MIT OR Apache-2.0 |
 
 ## Entry points
@@ -14,8 +14,8 @@ Library list and reader over a host-supplied `LibrarySource` (the main entry hol
 |---|---|
 | `@rightkit/library-ui` | The library contract (`LibrarySource`, `LibraryRow`, `LibraryDetail`, `LibraryQuery`), host configuration (`configureLibraryHost`), the list (`LibraryScreen` and its parts, `useGroupSelection`, `OriginIcon`, list helpers) and the reader (`LibraryReader` and its parts, find helpers). |
 | `@rightkit/library-ui/tauri` | `tauriLibrarySource()`: the `LibrarySource` over ScrapeRight's artifact library (`get_history_page`, `get_transcript`, `get_transcript_variant`, `delete_transcript`, the `job://update` event), and `LIBRARY_SORT_VARIANTS`. Imports Tauri. A dictation host supplies its own `LibrarySource` over its transcript store. |
-| `@rightkit/library-ui/queue` | ScrapeRight's queue screens (paste bar, queue board, job cards, workbench preview, its Detail screen over the reader). Not IPC-free: this entry imports `@tauri-apps/api`, `@tauri-apps/plugin-dialog` and `@rightkit/tauri-shell` and calls ScrapeRight's Tauri commands by name; it stays here until a queue UI package exists. |
-| `@rightkit/library-ui/styles.css` | Reader and queue styles, plus `@rightkit/doc-render`'s. |
+| `@rightkit/library-ui/queue` | The logic of a download and transcription queue: controllers, hooks and rules (submit, drop and paste, sign-in, retry, history paging, the transcript reader's state). No screens, styles or copy: the host draws its own and supplies the words. Not IPC-free: this entry imports `@tauri-apps/api`, `@tauri-apps/plugin-dialog` and `@rightkit/tauri-shell`. |
+| `@rightkit/library-ui/styles.css` | Reader styles, plus `@rightkit/doc-render`'s. |
 
 ## The contract
 

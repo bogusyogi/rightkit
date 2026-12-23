@@ -92,7 +92,7 @@ pub fn process_fetch(
             match fetch_audio_media(sink, settings, auth, entitlements, job, cancel_token) {
                 Ok(AudioFetch::Terminal) => Ok(FetchStage::Terminal(None)),
                 Ok(AudioFetch::Prepared(artifact)) => Ok(FetchStage::Prepared(artifact)),
-                Err(err) if should_try_instagram_carousel(&err.error) => {
+                Err(err) if should_try_instagram_carousel(&err.error, &crate::text().fetch) => {
                     Ok(FetchStage::Passthrough(Some(Kind::Carousel)))
                 }
                 Err(err) => Err(err),
@@ -109,7 +109,7 @@ pub fn process_fetch(
                     if job
                         .media
                         .is_none_or(|spec| matches!(spec.action, MediaAction::Transcribe))
-                        && should_fall_back_to_article(&err) =>
+                        && should_fall_back_to_article(&err, &crate::text().fetch) =>
                 {
                     Ok(FetchStage::Passthrough(Some(Kind::Article)))
                 }
@@ -216,7 +216,7 @@ fn process_whole(
         Kind::InstagramPost => {
             match process_audio(sink, settings, auth, entitlements, job, cancel_token) {
                 Ok(()) => Ok(None),
-                Err(err) if should_try_instagram_carousel(&err.error) => {
+                Err(err) if should_try_instagram_carousel(&err.error, &crate::text().fetch) => {
                     process_carousel(sink, settings, auth, entitlements, job, cancel_token)
                         .map(|_| Some(Kind::Carousel))
                 }
@@ -253,7 +253,7 @@ fn process_whole(
                     if job
                         .media
                         .is_none_or(|spec| matches!(spec.action, MediaAction::Transcribe))
-                        && should_fall_back_to_article(&err) =>
+                        && should_fall_back_to_article(&err, &crate::text().fetch) =>
                 {
                     let article_job = JobInfo {
                         kind: Kind::Article,
@@ -288,7 +288,10 @@ fn process_whole(
         Kind::LocalFile => {
             process_audio(sink, settings, auth, entitlements, job, cancel_token).map(|_| None)
         }
-        _ => Err(ExtractionError::unsupported(job.kind)),
+        _ => Err(ExtractionError::unsupported(
+            job.kind,
+            &rightkit_ingest_protocol::host::host().text.fetch,
+        )),
     }
 }
 

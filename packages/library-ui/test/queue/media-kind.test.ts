@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { MEDIA_IMAGE_PDF_FILTERS } from "../../src/queue/lib/fileFilters";
+import { MEDIA_IMAGE_PDF_EXTENSIONS } from "../../src/queue/lib/fileFilters";
 import { mediaKindForInput, savedMediaKind } from "../../src/queue/lib/mediaSelection";
 
 test("a top-level audio kind in media_meta reads as audio", () => {
@@ -22,7 +22,7 @@ test("a nested kind does not count, only the top-level one", () => {
 });
 
 test("the picker and the pasted-input checks share one extension table", () => {
-  const picker = MEDIA_IMAGE_PDF_FILTERS[0]!.extensions;
+  const picker = MEDIA_IMAGE_PDF_EXTENSIONS;
   for (const ext of ["ogg", "opus", "avi", "aac", "wma", "tif", "pdf"]) {
     assert.ok(picker.includes(ext), `picker is missing ${ext}`);
   }

@@ -15,12 +15,12 @@ export function useQueueController(args: {
   reportError: (message: string) => void;
   notify: (message: string | null) => void;
   onDetailRerun?: () => void;
-  labels?: QueueActionLabels;
+  labels: QueueActionLabels;
   /** Passed to `useEngineEvents`. */
   fallbackWithoutSnapshot?: boolean;
 }) {
   const { client, visible, reportError, notify, onDetailRerun, labels } = args;
-  const store = useQueueStore();
+  const store = useQueueStore(labels);
   const { insertJobs, beginSnapshot, applySnapshot } = store;
   const clientRef = useRef(client);
   clientRef.current = client;
@@ -41,7 +41,7 @@ export function useQueueController(args: {
       .catch((e) => reportError(formatInvokeError(e)));
   }, [visible, beginSnapshot, applySnapshot, reportError]);
 
-  const intake = useQueueIntake({ client, insertJobs, notify, reportError });
+  const intake = useQueueIntake({ client, insertJobs, notify, reportError, labels });
   const actions = useQueueActions({ client, store, notify, reportError, labels, onDetailRerun });
 
   // One identity: it is an effect dependency of useEngineEvents.
@@ -63,6 +63,7 @@ export function useQueueController(args: {
     touched: store.touchedRef,
     beginSnapshot,
     applySnapshot,
+    jobReady: labels.jobReady,
     fallbackWithoutSnapshot: args.fallbackWithoutSnapshot,
   });
 

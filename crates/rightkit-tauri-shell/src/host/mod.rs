@@ -72,6 +72,8 @@ pub mod license;
 #[cfg(feature = "license")]
 pub mod license_access;
 #[cfg(feature = "license")]
+pub mod license_client_setup;
+#[cfg(feature = "license")]
 pub mod license_registration;
 #[cfg(feature = "license")]
 pub mod license_runtime;
@@ -84,6 +86,8 @@ pub mod pro_bridge;
 pub mod pro_bridge_wiring;
 pub mod secrets;
 pub mod settings;
+/// The first-run completion flag over one app-settings document.
+pub mod setup_flag;
 
 use std::any::Any;
 use std::collections::BTreeMap;

@@ -8,6 +8,8 @@ use std::time::Duration;
 
 use rightkit_child_process::{run_streaming, StreamOptions};
 
+use crate::playlist_batch::PlaylistErr;
+
 /// Wall-clock cap on one enumeration.
 pub const ENUMERATE_TIMEOUT: Duration = Duration::from_secs(120);
 
@@ -70,20 +72,22 @@ pub fn list_playlist_entries(
     url: &str,
     limit: u32,
     should_cancel: &impl Fn() -> bool,
-) -> Result<Vec<String>, String> {
-    let mut cmd = crate::process::fetch_command(ytdlp_cmd)?;
+) -> Result<Vec<String>, PlaylistErr> {
+    let mut cmd = crate::process::fetch_command(ytdlp_cmd).map_err(PlaylistErr::Failed)?;
     cmd.command_mut()
         .args(build_ytdlp_enumerate_args(url, limit));
     let options = StreamOptions::new()
         .timeout(ENUMERATE_TIMEOUT)
         .stdout_tail_cap(crate::process::FETCH_STDOUT_CAP);
-    let output = run_streaming(cmd, &options, should_cancel, &mut |_| {}, &mut |_| {})
-        .map_err(|e| crate::process::stream_error("yt-dlp (list playlist)", &e))?;
+    let output =
+        run_streaming(cmd, &options, should_cancel, &mut |_| {}, &mut |_| {}).map_err(|e| {
+            PlaylistErr::Failed(crate::process::stream_error("yt-dlp (list playlist)", &e))
+        })?;
     if output.timed_out {
-        return Err("listing the playlist timed out".into());
+        return Err(PlaylistErr::TimedOut);
     }
     if output.cancelled {
-        return Err("cancelled".into());
+        return Err(PlaylistErr::Cancelled);
     }
     let entries = parse_enumerate_output(&String::from_utf8_lossy(&output.stdout_tail), limit);
     if !entries.is_empty() {
@@ -92,10 +96,7 @@ pub fn list_playlist_entries(
     if output.status.success() {
         return Ok(entries);
     }
-    Err(format!(
-        "yt-dlp could not list it: {}",
-        tail(&output.stderr_tail)
-    ))
+    Err(PlaylistErr::NotListed(tail(&output.stderr_tail)))
 }
 
 #[cfg(test)]
@@ -143,15 +144,18 @@ mod tests {
 
     #[test]
     fn missing_executable_is_a_typed_error_not_a_panic() {
-        let err = list_playlist_entries(&[], "u", 5, &|| false).unwrap_err();
+        let Err(PlaylistErr::Failed(err)) = list_playlist_entries(&[], "u", 5, &|| false) else {
+            panic!("an empty command must fail");
+        };
         assert!(err.contains("empty"), "{err}");
-        let err = list_playlist_entries(
+        let Err(PlaylistErr::Failed(err)) = list_playlist_entries(
             &["definitely-not-a-real-yt-dlp-binary".to_string()],
             "u",
             5,
             &|| false,
-        )
-        .unwrap_err();
+        ) else {
+            panic!("a missing executable must fail");
+        };
         assert!(err.contains("failed to launch"), "{err}");
     }
 }

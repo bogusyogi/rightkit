@@ -114,7 +114,7 @@ fn run_helper(job: &WindowsJob, mode: &str, dir: &std::path::Path) -> (String, C
     let out = dir.join(format!("{mode}.out"));
     let _ = std::fs::remove_file(&gate);
     let _ = std::fs::remove_file(&out);
-    let child = Command::new(std::env::current_exe().unwrap())
+    let mut child = Command::new(std::env::current_exe().unwrap())
         .args([
             "--exact",
             "windows_job::tests::job_pids_helper_child",
@@ -133,13 +133,18 @@ fn run_helper(job: &WindowsJob, mode: &str, dir: &std::path::Path) -> (String, C
     job.assign_child(&child).unwrap();
     std::fs::write(&gate, "go").unwrap();
     let deadline = Instant::now() + Duration::from_secs(20);
-    loop {
+    let report = loop {
         if let Ok(text) = std::fs::read_to_string(&out) {
-            return (text, child);
+            break Some(text);
         }
-        assert!(Instant::now() < deadline, "helper reported nothing");
+        if Instant::now() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            break None;
+        }
         thread::sleep(Duration::from_millis(20));
-    }
+    };
+    (report.expect("helper reported nothing"), child)
 }
 
 fn scratch_dir(name: &str) -> std::path::PathBuf {

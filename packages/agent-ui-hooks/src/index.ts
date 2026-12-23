@@ -5,7 +5,6 @@ export * from "./appName.js";
 export * from "./components/app/sessionExport.js";
 export * from "./components/chat/timelineScrollAnchoring.js";
 export * from "./components/sanitizeError.js";
-export * from "./components/workbench/DiffView.js";
 export * from "./hooks/app/sessionContextDrift.js";
 export * from "./hooks/app/useAppInteractionActions.js";
 export * from "./hooks/app/useAppSessionActions.js";

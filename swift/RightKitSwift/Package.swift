@@ -84,6 +84,15 @@ let package = Package(
         .library(name: "RightKitFileProvider", targets: ["RightKitFileProvider"]),
         .library(name: "RightKitApprovals", targets: ["RightKitApprovals"]),
         .library(name: "RightKitPresentation", targets: ["RightKitPresentation"]),
+        .library(name: "RightKitStorageClient", targets: ["RightKitStorageClient"]),
+        .library(name: "RightKitMonitorClient", targets: ["RightKitMonitorClient"]),
+        .library(name: "RightKitMemoryClient", targets: ["RightKitMemoryClient"]),
+        .library(name: "RightKitInboxClient", targets: ["RightKitInboxClient"]),
+        .library(name: "RightKitAppsClient", targets: ["RightKitAppsClient"]),
+        .library(name: "RightKitSettingsModel", targets: ["RightKitSettingsModel"]),
+        .library(name: "RightKitMeshClient", targets: ["RightKitMeshClient"]),
+        .library(name: "RightKitAssistantClient", targets: ["RightKitAssistantClient"]),
+        .library(name: "RightKitAgentLoop", targets: ["RightKitAgentLoop"]),
         // macOS CloudKit helper for rightkit-sync (rightkit#1302). Apps build it with
         // `swift build --product rightkit-cloudkit-helper`; the body is compiled on macOS only.
         .executable(name: "rightkit-cloudkit-helper", targets: ["rightkit-cloudkit-helper"]),
@@ -114,7 +123,7 @@ let package = Package(
         .target(name: "RightKitCloudSync", dependencies: ["RightKitStore"]),
         .testTarget(name: "RightKitCloudSyncTests", dependencies: ["RightKitCloudSync"]),
         // Transcript library and phone -> Mac queue sync of a desktop ingestion app, and its synced-credential switch.
-        .target(name: "RightKitIngestSync", dependencies: ["RightKitCloudSync", "RightKitAppleCredentials", "RightKitLicense"], swiftSettings: [.swiftLanguageMode(.v5)]),
+        .target(name: "RightKitIngestSync", dependencies: ["RightKitCloudSync", "RightKitAppleCredentials", "RightKitLicense", "RightKitIngest"], swiftSettings: [.swiftLanguageMode(.v5)]),
         .testTarget(name: "RightKitIngestSyncTests", dependencies: ["RightKitIngestSync", "RightKitIngest", "RightKitCloudSync", "RightKitFS"], swiftSettings: [.swiftLanguageMode(.v5)]),
         // App Group primitives, share-extension intake queue, Live Activity lifecycle, WatchConnectivity
         // delivery ledger. Foundation-only (ActivityKit/WatchConnectivity guarded by canImport).
@@ -232,7 +241,7 @@ let package = Package(
         .target(name: "RightKitLauncher", dependencies: ["RightKitAccessibility", "RightKitHotkeys", "RightKitOverlay", "RightKitPresentation", "RightKitSystem"]),
         .testTarget(name: "RightKitLauncherTests", dependencies: ["RightKitLauncher", "RightKitSystem"]),
         // The Mac clipboard history on disk: sealed files, their JSON form and retention (macOS only; empty elsewhere).
-        .target(name: "RightKitClipboardStore", dependencies: ["RightKitAppleCredentials"], swiftSettings: [.swiftLanguageMode(.v5)]),
+        .target(name: "RightKitClipboardStore", dependencies: ["RightKitAppleCredentials", "RightKitLauncher"], swiftSettings: [.swiftLanguageMode(.v5)]),
         // AI subscription usage readings: credential files and response parsing. Swift twin of rightkit-ai-accounts, so readings work with the engine off.
         .target(name: "RightKitAIUsage", swiftSettings: [.swiftLanguageMode(.v5)]),
         .target(name: "RightKitHubQA", dependencies: ["RightKitHub"]),
@@ -281,6 +290,15 @@ let package = Package(
         .testTarget(name: "RightKitTranscriptContentTests", dependencies: ["RightKitTranscriptContent"]),
         // Display value model for response surfaces: bounded text segmentation, composition, compact excerpts. Foundation only.
         .target(name: "RightKitPresentation"),
+        .target(name: "RightKitStorageClient", dependencies: ["RightKitEngineClient"], swiftSettings: [.swiftLanguageMode(.v5)]),
+        .target(name: "RightKitMonitorClient", dependencies: ["RightKitEngineClient"]),
+        .target(name: "RightKitMemoryClient", dependencies: ["RightKitEngineClient"]),
+        .target(name: "RightKitInboxClient", dependencies: ["RightKitEngineClient"]),
+        .target(name: "RightKitAppsClient", dependencies: ["RightKitEngineClient"]),
+        .target(name: "RightKitSettingsModel", dependencies: ["RightKitHub", "RightKitEngineClient", "RightKitLLM"]),
+        .target(name: "RightKitMeshClient", dependencies: ["RightKitMeshLink", "RightKitApprovals"]),
+        .target(name: "RightKitAssistantClient"),
+        .target(name: "RightKitAgentLoop"),
         .testTarget(name: "RightKitPresentationTests", dependencies: ["RightKitPresentation"]),
     ],
 )

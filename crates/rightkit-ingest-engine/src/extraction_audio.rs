@@ -39,13 +39,13 @@ pub(super) fn fetch_audio_media(
     cancel_token: &AtomicBool,
 ) -> Result<AudioFetch, ExtractionError> {
     let id = &job.id;
-    reject_images_for_media(job)?;
+    reject_images_for_media(job, &rightkit_ingest_protocol::host::host().text.fetch)?;
     if cancel_token.load(Ordering::SeqCst) {
         return Err(ExtractionError::cancelled());
     }
     if settings.output_dir.trim().is_empty() {
         return Err(ExtractionError::other(
-            "sidecar audio extraction requires an output directory",
+            crate::text().jobs.audio_needs_output_folder,
         ));
     }
 
@@ -61,10 +61,11 @@ pub(super) fn fetch_audio_media(
     // history lifecycle lock, which is the authoritative race window.
     if let Some(target_id) = job.attach_to.as_deref() {
         if !entitlements.combined_media {
-            return Err(ExtractionError::other(format!(
-                "Transcribing a saved download needs {} Pro. Upgrade in Settings.",
-                rightkit_ingest_protocol::host::host().product
-            )));
+            return Err(ExtractionError::other(
+                rightkit_ingest_protocol::host::host()
+                    .text
+                    .transcribe_saved_needs_pro,
+            ));
         }
         if !crate::history::attach_target_exists(&out_dir, target_id) {
             return Err(ExtractionError::cancelled());
@@ -82,9 +83,9 @@ pub(super) fn fetch_audio_media(
         Stage::Downloading,
         10,
         Some(if is_local {
-            "reading file"
+            crate::text().jobs.stage_reading_file
         } else {
-            "downloading"
+            crate::text().jobs.stage_downloading
         }),
         EmitOpts::default(),
     );
@@ -147,7 +148,10 @@ pub(super) fn fetch_audio_media(
     };
     let plan = FetchPlan::from_media_spec(job.media);
     if is_local && !matches!(plan.download, MediaDownload::None) {
-        return Err(ExtractionError::unsupported(job.kind));
+        return Err(ExtractionError::unsupported(
+            job.kind,
+            &rightkit_ingest_protocol::host::host().text.fetch,
+        ));
     }
     if !is_local {
         tracing::info!(
@@ -166,6 +170,7 @@ pub(super) fn fetch_audio_media(
         &opts,
         &tools,
         &plan,
+        &crate::text().fetch,
         |_stage, pct, msg| {
             let stage_pct = 10 + (pct as u32 * 39 / 100) as u8;
             emit(
@@ -192,7 +197,7 @@ pub(super) fn fetch_audio_media(
         let source = fetch
             .media_path
             .as_deref()
-            .ok_or_else(|| ExtractionError::other("download completed without a media file"))?;
+            .ok_or_else(|| ExtractionError::other(crate::text().jobs.download_without_media))?;
         Some(stage_downloaded_media(
             &crate::history::history_settings(settings).media_download_dir(&out_dir),
             source,
@@ -209,12 +214,12 @@ pub(super) fn fetch_audio_media(
             id,
             Stage::Writing,
             95,
-            Some("saving download"),
+            Some(crate::text().jobs.stage_saving_download),
             EmitOpts::default(),
         );
         let staged = staged_media
             .as_ref()
-            .ok_or_else(|| ExtractionError::other("download artifact was not retained"))?;
+            .ok_or_else(|| ExtractionError::other(crate::text().jobs.download_not_kept))?;
         let published = publish_staged_media(staged, &job.id)?;
         // History is the final step. Only a cancel rolls the media back; other
         // history failures keep today's behaviour (media stays, error returned).
@@ -249,7 +254,7 @@ pub(super) fn fetch_audio_media(
     let wav_path = fetch
         .wav_path
         .as_deref()
-        .ok_or_else(|| ExtractionError::other("transcribe plan produced no WAV"))?
+        .ok_or_else(|| ExtractionError::other(crate::text().jobs.no_speech_audio))?
         .to_path_buf();
     let canonical =
         |p: &Path| rightkit_fs::plain::canonicalize_plain(p).unwrap_or_else(|_| p.to_path_buf());
@@ -345,10 +350,10 @@ pub(super) fn compute_audio_transcript(
         id,
         Stage::Transcribing,
         60,
-        Some("transcribing"),
+        Some(crate::text().jobs.stage_transcribing),
         EmitOpts::default(),
     );
-    // Speech runs only in HeardRight; with no service the job fails "HeardRight required".
+    // Speech runs only in HeardRight; with no service the job fails with the host's `speech_unavailable`.
     let out = crate::asr::transcribe(wav_path.as_path(), cancel_token, &|pct, msg| {
         emit(
             sink,
@@ -369,7 +374,7 @@ pub(super) fn compute_audio_transcript(
         id,
         Stage::Writing,
         90,
-        Some("saving"),
+        Some(crate::text().jobs.stage_saving),
         EmitOpts::default(),
     );
     write_asr_outputs(
@@ -437,9 +442,6 @@ fn restore_backup(backup: &Path, destination: &Path) {
 /// platform produces these codes from a rename.
 const WINDOWS_ERROR_SHARING_VIOLATION: i32 = 32;
 const WINDOWS_ERROR_LOCK_VIOLATION: i32 = 33;
-
-const EXISTING_FILE_IN_USE: &str =
-    "The existing file is open in another app. Close it and try again.";
 
 /// A rename refused because the file is held open elsewhere.
 fn is_file_in_use_error(error: &std::io::Error) -> bool {
@@ -528,7 +530,11 @@ fn publish_staged_media(
                 published.rollback();
                 if matches!(&e, rightkit_fs::FsError::Io { source, .. } if is_file_in_use_error(source))
                 {
-                    return Err(ExtractionError::other(EXISTING_FILE_IN_USE));
+                    return Err(ExtractionError::other(
+                        rightkit_ingest_protocol::host::host()
+                            .text
+                            .existing_file_in_use,
+                    ));
                 }
                 return Err(ExtractionError::other(format!(
                     "save downloaded media: {e}"

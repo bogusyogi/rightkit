@@ -31,13 +31,14 @@ public enum SyncedCredentialAccount: Hashable {
 }
 
 public enum AppleSyncedCredentialError: LocalizedError {
-    case securityStatus(OSStatus)
+    /// `message` is the app's sentence for a status macOS and iOS have no text for.
+    case securityStatus(OSStatus, message: String)
 
     public var errorDescription: String? {
         switch self {
-        case let .securityStatus(status):
+        case let .securityStatus(status, message):
             let detail = SecCopyErrorMessageString(status, nil) as String?
-            return detail ?? "Keychain error \(status)."
+            return detail ?? message
         }
     }
 }
@@ -46,6 +47,7 @@ public struct AppleSyncedCredentialStore {
     private let defaults: UserDefaults
     private let syncEnabledDefaultsKey: String
     private let syncConsentMarker: String
+    private let keychainErrorMessage: @Sendable (OSStatus) -> String
     /// Keychain service this instance reads and writes. Injectable so tests
     /// use an isolated service name and never touch real items.
     private let service: String
@@ -59,6 +61,7 @@ public struct AppleSyncedCredentialStore {
         self.defaults = defaults
         self.syncEnabledDefaultsKey = configuration.syncEnabledDefaultsKey
         self.syncConsentMarker = configuration.syncConsentMarker
+        self.keychainErrorMessage = configuration.keychainErrorMessage
         self.service = service ?? configuration.service
         self.backend = SecurityAppleCredentialBackend(accessGroup: configuration.accessGroup)
     }
@@ -228,7 +231,7 @@ public struct AppleSyncedCredentialStore {
         case .success:
             return
         case let .failure(.keychainStatus(status)):
-            throw AppleSyncedCredentialError.securityStatus(status)
+            throw AppleSyncedCredentialError.securityStatus(status, message: keychainErrorMessage(status))
         case let .failure(error):
             throw error
         }

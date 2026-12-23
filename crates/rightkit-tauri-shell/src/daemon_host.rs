@@ -224,6 +224,83 @@ impl DaemonLog {
     }
 }
 
+/// The daemon program and arguments to start.
+pub struct DaemonLaunch {
+    pub executable: PathBuf,
+    pub args: Vec<String>,
+}
+
+/// Where an app's daemon binary is found.
+pub struct DaemonLaunchSpec {
+    /// The resource folder holding the bundled binary.
+    pub resource_dir: &'static str,
+    /// The binary name without the platform's executable suffix.
+    pub binary_name: &'static str,
+    /// The repository folder holding the Cargo workspace that builds it in development.
+    pub workspace_dir: &'static str,
+    pub args: &'static [&'static str],
+    /// The error when no repository is found above the current directory.
+    pub no_repository: &'static str,
+    /// The error when the repository holds no built binary.
+    pub not_built: fn(&Path) -> String,
+}
+
+impl DaemonLaunchSpec {
+    fn executable_name(&self) -> String {
+        format!("{}{}", self.binary_name, std::env::consts::EXE_SUFFIX)
+    }
+
+    fn launch(&self, executable: PathBuf) -> DaemonLaunch {
+        DaemonLaunch {
+            executable,
+            args: self.args.iter().map(|arg| (*arg).to_string()).collect(),
+        }
+    }
+
+    /// The bundled binary, else the development build (`debug` before `release`) of the repository
+    /// above the current directory.
+    pub fn resolve(&self, app: &AppHandle) -> Result<DaemonLaunch, String> {
+        let name = self.executable_name();
+        if let Ok(path) = app.path().resolve(
+            format!("{}/{name}", self.resource_dir),
+            tauri::path::BaseDirectory::Resource,
+        ) {
+            if path.exists() {
+                return Ok(self.launch(path));
+            }
+        }
+
+        let repo = self
+            .find_repo_root()
+            .ok_or_else(|| self.no_repository.to_string())?;
+
+        for profile in ["debug", "release"] {
+            let binary = repo
+                .join(self.workspace_dir)
+                .join("target")
+                .join(profile)
+                .join(&name);
+            if binary.exists() {
+                return Ok(self.launch(binary));
+            }
+        }
+
+        Err((self.not_built)(&repo))
+    }
+
+    fn find_repo_root(&self) -> Option<PathBuf> {
+        let mut dir = std::env::current_dir().ok()?;
+        loop {
+            if dir.join(self.workspace_dir).join("Cargo.toml").exists() {
+                return Some(dir);
+            }
+            if !dir.pop() {
+                return None;
+            }
+        }
+    }
+}
+
 /// What the host supplies.
 pub struct DaemonHostSpec {
     /// The app's daemon discovery and spawn claim.
@@ -492,6 +569,24 @@ impl DaemonHost {
                 "daemon left running at close (busy or resident); it exits by its own rule",
             );
         }
+    }
+
+    /// The current connection, refusing with `absent` when there is none.
+    ///
+    /// # Errors
+    ///
+    /// No daemon has been started or adopted, or the lock is poisoned.
+    pub fn require_connection(&self, absent: &str) -> Result<DaemonConnection, String> {
+        self.connection()?.ok_or_else(|| absent.to_string())
+    }
+
+    /// Run the quit sequence off the event loop, then exit the app with code 0.
+    pub fn quit_then_exit(&'static self, app: &AppHandle) {
+        let handle = app.clone();
+        tauri::async_runtime::spawn(async move {
+            self.quit_within_budget(&handle).await;
+            handle.exit(0);
+        });
     }
 
     /// True for the first caller only: that caller runs the exit sequence.

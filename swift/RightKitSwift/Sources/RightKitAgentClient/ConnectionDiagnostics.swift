@@ -1,5 +1,10 @@
 import Foundation
 
+extension Sequence where Element == DiagnosticCheck {
+    /// True when any check is a warning or a failure.
+    public var looksDegraded: Bool { contains { $0.status != .pass } }
+}
+
 public struct DiagnosticCheck: Identifiable, Equatable, Sendable {
     public enum Status: Equatable, Sendable, CustomStringConvertible {
         case pass

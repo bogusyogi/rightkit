@@ -2,7 +2,7 @@ use super::*;
 
 #[tauri::command]
 pub fn sign_in(app: tauri::AppHandle, platform: String, url: Option<String>) -> Result<(), String> {
-    crate::license::require_pro("Source sign-in")?;
+    crate::license::require_pro(|text| text.sign_in_needs_pro)?;
     let (login_url, sub) = match platform.to_ascii_lowercase().as_str() {
         "instagram" => ("https://www.instagram.com/accounts/login/", "instagram"),
         "threads" => ("https://www.threads.com/login/", "threads"),
@@ -132,14 +132,17 @@ fn import_auth_cookies_blocking(
     cookies_text: String,
     queue: &Queue,
 ) -> Result<AuthStatus, String> {
-    crate::license::require_pro("Source cookie import")?;
+    crate::license::require_pro(|text| text.cookie_import_needs_pro)?;
     let sub = auth_subdir(&platform)?;
     if sub != "instagram" {
-        return Err("cookie import is currently supported for Instagram".to_string());
+        return Err(crate::text()
+            .accounts
+            .cookie_import_instagram_only
+            .to_string());
     }
     let trimmed = cookies_text.trim();
     if trimmed.is_empty() {
-        return Err("paste Instagram cookies first".to_string());
+        return Err(crate::text().accounts.paste_cookies_first.to_string());
     }
 
     // Cookie files hold the Instagram sessionid — write them 0600/owner-only via
@@ -186,14 +189,22 @@ fn import_auth_from_browser_blocking(
     browser: String,
     queue: &Queue,
 ) -> Result<AuthStatus, String> {
-    crate::license::require_pro("Source cookie import")?;
+    crate::license::require_pro(|text| text.cookie_import_needs_pro)?;
     let sub = auth_subdir(&platform)?;
     if sub != "instagram" {
-        return Err("browser cookie import is currently supported for Instagram".to_string());
+        return Err(crate::text()
+            .accounts
+            .browser_import_instagram_only
+            .to_string());
     }
     let browser = match browser.trim().to_ascii_lowercase().as_str() {
         "chrome" | "edge" | "firefox" | "brave" | "chromium" => browser.trim().to_ascii_lowercase(),
-        other => return Err(format!("unsupported browser for cookie import: {other}")),
+        other => {
+            return Err(crate::text()
+                .accounts
+                .browser_not_supported
+                .replace("{browser}", other))
+        }
     };
 
     let exported_path = auth::exported_cookies_path();
@@ -237,17 +248,20 @@ fn import_auth_from_browser_blocking(
             .unwrap_or(false);
     if !tmp_has_cookies {
         let detail = command_output_detail(&output);
-        return Err(format!(
-            "could not import Instagram cookies from {browser}: {detail}"
-        ));
+        return Err(crate::text()
+            .accounts
+            .browser_import_failed
+            .replace("{browser}", &browser)
+            .replace("{error}", &detail));
     }
     let tmp_text =
         std::fs::read_to_string(&tmp_path).map_err(|e| format!("read browser cookies: {e}"))?;
     if !has_instagram_session_cookie(&tmp_text) {
         let _ = std::fs::remove_file(&tmp_path);
-        return Err(format!(
-            "{browser} has Instagram cookies, but no logged-in sessionid. Open Instagram in {browser}, sign in with an account that can view this post, then import again."
-        ));
+        return Err(crate::text()
+            .accounts
+            .browser_not_signed_in
+            .replace("{browser}", &browser));
     }
 
     rightkit_fs::atomic_write_private(&exported_path, tmp_text.as_bytes())
@@ -313,7 +327,10 @@ pub async fn test_auth(platform: String) -> Result<AuthStatus, String> {
 fn test_auth_blocking(platform: String) -> Result<AuthStatus, String> {
     let status = build_auth_status(&platform)?;
     if !status.profile_present && !status.exported_cookies_present {
-        return Err(format!("{} auth is not configured", status.platform));
+        return Err(crate::text()
+            .accounts
+            .not_configured
+            .replace("{platform}", &status.platform));
     }
     Ok(status)
 }

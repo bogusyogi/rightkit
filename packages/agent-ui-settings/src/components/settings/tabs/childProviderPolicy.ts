@@ -1,4 +1,4 @@
-import { isLaunchableProvider } from "@rightkit/agent-ui-core/lib/cliProviders";
+import { CLI_PROVIDER_IDS, isLaunchableProvider } from "@rightkit/agent-ui-core/lib/cliProviders";
 import type { CliProviderId } from "@rightkit/agent-ui-core/lib/types/cliProviders";
 
 export const MAX_DEPTH_MIN = 1;
@@ -29,6 +29,12 @@ export function withDefaultChild<P extends ChildPolicyShape>(policy: P, raw: str
   const id = raw as CliProviderId;
   if (!isLaunchableProvider(id) || !policy.allowedChildProviders.includes(id)) return null;
   return { ...policy, defaultChildProvider: id };
+}
+
+/** The allowed child providers, in catalogue order. */
+export function allowedChildProviderIds(policy: ChildPolicyShape): CliProviderId[] {
+  const allowed = new Set<CliProviderId>(policy.allowedChildProviders);
+  return CLI_PROVIDER_IDS.filter((id) => allowed.has(id));
 }
 
 export function withMaxDepth<P extends ChildPolicyShape>(policy: P, depth: number): P {

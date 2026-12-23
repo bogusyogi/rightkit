@@ -4,7 +4,10 @@ use crate::private::PrivateSecret;
 use crate::record::{try_read_record, ServiceRecord, PROTOCOL_MAJOR};
 use crate::transport::{connect, connect_expecting, Conn};
 use rightkit_roots::{Suite, SuiteError};
-use rightkit_sidecar::{read_json_line, write_json_line, FrameError};
+use rightkit_sidecar::{
+    read_json_line, read_json_line_or_oversized_observed, write_json_line, FrameError, Incoming,
+    ReadOptions, Terminator,
+};
 use serde_json::{json, Value};
 use std::io::{BufReader, Read, Write};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
@@ -213,6 +216,66 @@ fn with_secret(mut frame: Value, secret: Option<&PrivateSecret>) -> Value {
         frame["secret"] = Value::String(secret.expose().to_string());
     }
     frame
+}
+
+fn bad_response(why: impl std::fmt::Display) -> ServiceError {
+    ServiceError::new(
+        "bad_response",
+        format!("the host's reply could not be read: {why}"),
+    )
+}
+
+/// The method completed and only its result was lost, so no retry rule may see this as the
+/// failure it was (`cause`): every one of them would run the method again.
+fn undelivered(method: &str, cause: ServiceError) -> ServiceError {
+    ServiceError::new(
+        ERROR_RESULT_UNDELIVERED,
+        format!(
+            "`{method}` ran on the host but its result could not be delivered ({cause}); \
+             it was not sent again"
+        ),
+    )
+    .with_details(json!({"cause": cause.to_value()}))
+}
+
+/// Read the pieces of a result announced by `held` through `fetch` and parse them.
+fn assemble(
+    held: &Value,
+    max_message: usize,
+    fetch: &mut dyn FnMut(Value) -> Result<Value, ServiceError>,
+) -> Result<Value, ServiceError> {
+    let bad = |why: &str| ServiceError::new(ERROR_BAD_CHUNK, why.to_string());
+    let id = held["id"]
+        .as_str()
+        .ok_or_else(|| bad("the chunked result has no id"))?;
+    let bytes = held["bytes"]
+        .as_u64()
+        .and_then(|n| usize::try_from(n).ok())
+        .ok_or_else(|| bad("the chunked result has no size"))?;
+    let count = held["count"]
+        .as_u64()
+        .ok_or_else(|| bad("the chunked result has no count"))?;
+    if bytes > max_message || count > bytes.max(1) as u64 {
+        return Err(bad(
+            "the chunked result is larger than the host's own message limit",
+        ));
+    }
+    let mut joined = String::with_capacity(bytes);
+    for seq in 0..count {
+        let piece = fetch(json!({"id": id, "seq": seq}))?;
+        let part = piece["result"]["text"]
+            .as_str()
+            .ok_or_else(|| bad("a result piece has no text"))?;
+        if joined.len() + part.len() > bytes {
+            return Err(bad("the result pieces add up to more than announced"));
+        }
+        joined.push_str(part);
+    }
+    if joined.len() != bytes {
+        return Err(bad("the result pieces add up to less than announced"));
+    }
+    serde_json::from_str(&joined)
+        .map_err(|e| bad(&format!("the assembled result is not JSON: {e}")))
 }
 
 fn closed() -> ServiceError {
@@ -597,35 +660,75 @@ impl Client {
             io.writer.flush().map_err(|_| closed())?;
             loop {
                 let Io { reader, buf, .. } = &mut *io;
-                match read_json_line::<_, Value>(reader, buf, LIMIT) {
-                    Ok(Some(v)) if v["id"].as_u64() == Some(id) => {
-                        if v["type"] == "ready" {
-                            if let Some(bytes) = secret_bytes.take() {
-                                io.writer.write_all(bytes).map_err(|_| closed())?;
-                                io.writer.flush().map_err(|_| closed())?;
+                // The line reader hands over a last line the stream ended inside as a frame,
+                // so how each line ended is kept to tell a cut reply from a malformed one.
+                let mut terminator = Terminator::Lf;
+                let read = read_json_line_or_oversized_observed::<_, Value>(
+                    reader,
+                    buf,
+                    LIMIT,
+                    ReadOptions::default(),
+                    &mut |line| terminator = line.terminator,
+                );
+                match read {
+                    // The host sends `response`, `ready` and `event` frames. Ones for another
+                    // request (a late event) or of a kind that answers nothing are passed over.
+                    Ok(Some(Incoming::Frame(v))) => {
+                        match (v["type"].as_str(), v["id"].as_u64()) {
+                            (Some("response"), Some(to)) if v["ok"].is_boolean() => {
+                                let ok = v["ok"] == true;
+                                if to == id && ok {
+                                    return Ok(v);
+                                }
+                                if to == id {
+                                    return Err(ServiceError::from_value(&v["error"]));
+                                }
+                                // Id 0 is never a request's: the host could not read what was
+                                // sent. What it will read next is unknown.
+                                if to == 0 {
+                                    self.abort();
+                                    return Err(if ok {
+                                        bad_response("a success that answers no request")
+                                    } else {
+                                        ServiceError::from_value(&v["error"])
+                                    });
+                                }
                             }
-                        } else if v["type"] == "event" {
-                            on_event(&v["event"]);
-                        } else if v["type"] == "response" {
-                            return if v["ok"] == true {
-                                Ok(v)
-                            } else {
-                                Err(ServiceError::from_value(&v["error"]))
-                            };
+                            (Some("ready"), Some(to)) if to == id => {
+                                if let Some(bytes) = secret_bytes.take() {
+                                    io.writer.write_all(bytes).map_err(|_| closed())?;
+                                    io.writer.flush().map_err(|_| closed())?;
+                                }
+                            }
+                            (Some("event"), Some(to)) if to == id => on_event(&v["event"]),
+                            (Some(kind), to) if kind != "response" && to != Some(id) => {}
+                            _ => {
+                                self.abort();
+                                return Err(bad_response("not a response, ready or event frame"));
+                            }
                         }
                     }
-                    Ok(Some(_)) => {} // frame for another request or a connection-level error
                     Ok(None) | Err(FrameError::Io(_)) => return Err(closed()),
                     // The frame was drained through its newline, so the stream is still on a
                     // frame boundary and the connection stays usable. Skipping it silently left
                     // the caller waiting for the full deadline for a reply that already came.
-                    Err(FrameError::TooLarge { .. }) => {
+                    Ok(Some(Incoming::Oversized(_))) | Err(FrameError::TooLarge { .. }) => {
                         return Err(ServiceError::new(
                             ERROR_RESPONSE_TOO_LARGE,
                             "the host's reply exceeds the client's frame limit",
                         ));
                     }
-                    Err(_) => {}
+                    Err(FrameError::EmptyLine) => {}
+                    // The stream ended inside the line: the connection was lost, as when it
+                    // ends between lines.
+                    Err(_) if terminator == Terminator::None => return Err(closed()),
+                    // A line that cannot be read may have been this request's reply (or its
+                    // `ready`), so waiting on could last for the whole deadline or forever. What
+                    // the host does next is unknown: the connection is not used again.
+                    Err(e) => {
+                        self.abort();
+                        return Err(bad_response(e));
+                    }
                 }
             }
         })();
@@ -672,10 +775,12 @@ impl Client {
     ///
     /// Each frame is its own request with its own deadline (the per-request deadline set on the
     /// client), so a long transfer is not cut by one deadline for the whole. A failure part-way
-    /// leaves nothing in the host after the next call or the end of the connection; resubmitting
-    /// the whole call is safe for the transfer itself, but whether `method` may run twice is the
-    /// caller's call, as for [`Client::call`]. Events of the call (`on_event`) arrive with the
-    /// final upload piece's request.
+    /// leaves nothing in the host after the next call or the end of the connection. While the
+    /// request is going up, resubmitting the whole call is safe for the transfer itself, but
+    /// whether `method` may run twice is the caller's call, as for [`Client::call`]. Once the host
+    /// has announced a result in pieces, `method` has run: any failure to fetch it is
+    /// [`ERROR_RESULT_UNDELIVERED`], which no retry here resends. Events of the call (`on_event`)
+    /// arrive with the final upload piece's request.
     pub fn call_large(
         &self,
         method: &str,
@@ -768,41 +873,11 @@ impl Client {
         let Some(held) = held else {
             return Ok(frame["result"].take());
         };
-        // The result came back in pieces.
-        let bad = |why: &str| ServiceError::new(ERROR_BAD_CHUNK, why.to_string());
-        let id = held["id"]
-            .as_str()
-            .ok_or_else(|| bad("the chunked result has no id"))?
-            .to_string();
-        let bytes = held["bytes"]
-            .as_u64()
-            .and_then(|n| usize::try_from(n).ok())
-            .ok_or_else(|| bad("the chunked result has no size"))?;
-        let count = held["count"]
-            .as_u64()
-            .ok_or_else(|| bad("the chunked result has no count"))?;
-        if bytes > max_message || count > bytes.max(1) as u64 {
-            return Err(bad(
-                "the chunked result is larger than the host's own message limit",
-            ));
-        }
-        let mut joined = String::with_capacity(bytes);
-        for seq in 0..count {
-            let request = json!({"id": id, "seq": seq});
-            let piece = step(METHOD_FETCH, request, false, &mut *on_event)?;
-            let part = piece["result"]["text"]
-                .as_str()
-                .ok_or_else(|| bad("a result piece has no text"))?;
-            if joined.len() + part.len() > bytes {
-                return Err(bad("the result pieces add up to more than announced"));
-            }
-            joined.push_str(part);
-        }
-        if joined.len() != bytes {
-            return Err(bad("the result pieces add up to less than announced"));
-        }
-        serde_json::from_str(&joined)
-            .map_err(|e| bad(&format!("the assembled result is not JSON: {e}")))
+        // The result came back in pieces: the method has run.
+        assemble(&held, max_message, &mut |request| {
+            step(METHOD_FETCH, request, false, &mut *on_event)
+        })
+        .map_err(|cause| undelivered(method, cause))
     }
 }
 
@@ -816,7 +891,8 @@ pub struct RetryPolicy {
     pub give_up_after: Duration,
     /// Per-attempt connect + request deadline (`None` = unbounded).
     pub request_deadline: Option<Duration>,
-    /// The request is safe to run twice. When false (the default) a request is
+    /// The request is safe to run twice. A result announced in pieces and then lost
+    /// ([`ERROR_RESULT_UNDELIVERED`]) is never resubmitted either way. When false (the default) a request is
     /// resubmitted only if the host provably did not run it (service unavailable
     /// at connect, or an explicit host handoff); a connection that closed after
     /// the request was written is returned as-is, and a timeout is returned as-is.
@@ -1195,7 +1271,13 @@ impl ClientPool {
                     *slot = None;
                     last = e;
                 }
-                Err(e) => return Err(e),
+                Err(e) => {
+                    // The connection that lost the result may be closed or handing off.
+                    if e.code == ERROR_RESULT_UNDELIVERED {
+                        *slot = None;
+                    }
+                    return Err(e);
+                }
             }
         }
         Err(last)
@@ -1205,6 +1287,99 @@ impl ClientPool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A connected client whose host sends `reply` and then ends the stream.
+    fn client_reading(reply: &[u8]) -> Client {
+        let reader: Box<dyn Read + Send> = Box::new(std::io::Cursor::new(reply.to_vec()));
+        Client {
+            io: Mutex::new(Io {
+                reader: BufReader::new(reader),
+                writer: Box::new(std::io::sink()),
+                buf: Vec::new(),
+            }),
+            next_id: AtomicU64::new(1),
+            dead: AtomicBool::new(false),
+            hello: Value::Null,
+            record: serde_json::from_value(json!({
+                "protocol_major": PROTOCOL_MAJOR,
+                "protocol_minor": 0,
+                "role": "engine",
+                "pid": 1,
+                "endpoint": "unused",
+            }))
+            .unwrap(),
+            shutdown: Arc::new(|| {}),
+            deadline_ms: AtomicU64::new(0),
+            host: None,
+            secret: None,
+        }
+    }
+
+    #[test]
+    fn a_reply_cut_off_by_the_end_of_the_stream_is_a_closed_connection() {
+        for reply in [&br#"{"id":1,"type":"respo"#[..], &b"\xff\xfe"[..]] {
+            let client = client_reading(reply);
+            let e = client.call("echo", json!({})).unwrap_err();
+            assert_eq!(e.code, ERROR_CONNECTION_CLOSED, "{e:?}");
+            assert!(e.retryable, "{e:?}");
+            assert!(client.is_closed());
+        }
+    }
+
+    #[test]
+    fn a_reply_that_cannot_be_parsed_is_an_error_and_ends_the_connection() {
+        for reply in [&b"{not json\n"[..], &b"\xff\xfe\n"[..]] {
+            let client = client_reading(reply);
+            let e = client.call("echo", json!({})).unwrap_err();
+            assert_eq!(e.code, "bad_response", "{e:?}");
+            assert!(client.is_closed());
+        }
+    }
+
+    #[test]
+    fn valid_json_that_is_not_an_envelope_is_an_error_and_ends_the_connection() {
+        for reply in [
+            &br#"{"id":1,"ok":true,"result":1}"#[..],
+            &br#"[1]"#[..],
+            &br#"{"type":"response","id":"1","ok":true}"#[..],
+            &br#"{"type":"response","id":1}"#[..],
+            &br#"{"type":"nonsense","id":1}"#[..],
+        ] {
+            let client = client_reading(&[reply, &b"\n"[..]].concat());
+            let e = client.call("echo", json!({})).unwrap_err();
+            assert_eq!(e.code, "bad_response", "{e:?}");
+            assert!(client.is_closed());
+        }
+    }
+
+    #[test]
+    fn an_error_for_no_request_ends_the_call_with_the_hosts_error() {
+        let client = client_reading(
+            b"{\"type\":\"response\",\"id\":0,\"ok\":false,\
+              \"error\":{\"code\":\"bad_frame\",\"message\":\"m\",\"retryable\":false}}\n",
+        );
+        let e = client.call("echo", json!({})).unwrap_err();
+        assert_eq!(e.code, "bad_frame", "{e:?}");
+        assert!(client.is_closed());
+    }
+
+    #[test]
+    fn frames_for_other_requests_are_passed_over() {
+        let client = client_reading(
+            concat!(
+                "{\"type\":\"event\",\"event\":1}\n",
+                "{\"type\":\"event\",\"id\":9,\"event\":2}\n",
+                "{\"type\":\"response\",\"id\":9,\"ok\":true,\"result\":3}\n",
+                "{\"type\":\"event\",\"id\":1,\"event\":4}\n",
+                "{\"type\":\"response\",\"id\":1,\"ok\":true,\"result\":5}\n",
+            )
+            .as_bytes(),
+        );
+        let mut events = Vec::new();
+        let result = client.call_events("echo", json!({}), &mut |e| events.push(e.clone()));
+        assert_eq!(result.unwrap(), json!(5));
+        assert_eq!(events, [json!(4)]);
+    }
 
     #[test]
     fn an_explicit_suite_is_used_as_is() {

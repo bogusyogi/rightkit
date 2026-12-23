@@ -1,7 +1,6 @@
-import type { DisplayJob, HistoryRow } from "../contract.js";
+import type { DisplayJob, HistoryRow, Kind } from "../contract.js";
 import { parseTimestamp } from "./format.js";
-import { categoryForKind, isActiveStage, labelForSource, statusText } from "./jobDisplay.js";
-import { IMAGE_KIND_LABEL } from "./mediaSelection.js";
+import { categoryForKind, isActiveStage, localFileType } from "./jobDisplay.js";
 import type { ListMove } from "@rightkit/platform-ui/headless";
 
 /** One row of a workspace list: a queue job or a saved history row. */
@@ -58,6 +57,7 @@ export function matchesSourceFilter(
       : category === filter;
 }
 
+/** The app's words for the list groups, item types, sources and job states. */
 export interface WorkspaceLabels {
   inProgress: string;
   today: string;
@@ -71,22 +71,17 @@ export interface WorkspaceLabels {
   carousel: string;
   article: string;
   transcript: string;
+  /** Saved image files of a post. */
+  images: string;
+  /** A local image file. */
+  image: string;
+  /** A local PDF file. */
+  pdf: string;
+  /** Name of a source: its platform, or what a local file is (`image` and `pdf` above). */
+  source: (kind: Kind, input: string) => string;
+  /** State of a job that is not done. */
+  status: (job: DisplayJob) => string;
 }
-
-export const DEFAULT_WORKSPACE_LABELS: WorkspaceLabels = {
-  inProgress: "In Progress",
-  today: "Today",
-  yesterday: "Yesterday",
-  previousWeek: "Previous 7 Days",
-  recent: "Recent",
-  audio: "Audio",
-  video: "Video",
-  audioTranscript: "Audio + transcript",
-  videoTranscript: "Video + transcript",
-  carousel: "Carousel",
-  article: "Article",
-  transcript: "Transcript",
-};
 
 function parseDate(raw: string | undefined): Date | null {
   return raw ? parseTimestamp(raw) : null;
@@ -112,7 +107,7 @@ export function rowDate(source: WorkspaceSource, history: HistoryRow[]): string 
 export function typeLabelForSource(
   source: WorkspaceSource,
   history: HistoryRow[],
-  labels: WorkspaceLabels = DEFAULT_WORKSPACE_LABELS,
+  labels: WorkspaceLabels,
 ): string {
   const spec = source.type === "queue" ? source.job.media : undefined;
   const action =
@@ -123,7 +118,7 @@ export function typeLabelForSource(
         : (historyOf(source, history)?.media_action ?? "transcribe");
   switch (action) {
     case "download_images":
-      return IMAGE_KIND_LABEL;
+      return labels.images;
     case "download_audio":
       return labels.audio;
     case "download_video":
@@ -137,10 +132,9 @@ export function typeLabelForSource(
   if (kind === "carousel") return labels.carousel;
   if (kind === "article") return labels.article;
   if (kind === "local_file") {
-    // "Image"/"PDF" are already the right item types for local files; any
-    // other local file transcribes.
-    const label = labelForSource(kind, inputOf(source));
-    return label === "Image" || label === "PDF" ? label : labels.transcript;
+    // A local image or PDF is its own item type; any other local file transcribes.
+    const type = localFileType(kind, inputOf(source));
+    return type ? labels[type] : labels.transcript;
   }
   return labels.transcript;
 }
@@ -148,11 +142,11 @@ export function typeLabelForSource(
 export function sourceSubtitle(
   source: WorkspaceSource,
   history: HistoryRow[],
-  labels: WorkspaceLabels = DEFAULT_WORKSPACE_LABELS,
+  labels: WorkspaceLabels,
 ): string {
   const row = historyOf(source, history);
   const duration = row?.duration_s;
-  const label = labelForSource(kindOf(source), inputOf(source));
+  const label = labels.source(kindOf(source), inputOf(source));
   const type = typeLabelForSource(source, history, labels);
   // "YouTube · Video · 67:22" — but a local image stays "Image · 0:12", not
   // "Image · Image".
@@ -166,17 +160,17 @@ export function sourceSubtitle(
 export function sourceRowLine(
   source: WorkspaceSource,
   history: HistoryRow[],
-  labels: WorkspaceLabels = DEFAULT_WORKSPACE_LABELS,
+  labels: WorkspaceLabels,
 ): string {
   return source.type === "queue" && source.job.stage !== "done"
-    ? statusText(source.job)
+    ? labels.status(source.job)
     : sourceSubtitle(source, history, labels);
 }
 
 export function sourceSections<S extends WorkspaceSource>(
   sources: S[],
   history: HistoryRow[],
-  labels: WorkspaceLabels = DEFAULT_WORKSPACE_LABELS,
+  labels: WorkspaceLabels,
 ): [string, S[]][] {
   const groups = new Map<string, S[]>();
   const active = sources.filter((source) => source.type === "queue" && source.job.stage !== "done");
@@ -235,20 +229,19 @@ export type SourceBadgeKind =
   | "tiktok"
   | "text";
 
-/** Short badge code of a source and its kind; the host colours it. */
-export function sourceBadgeCode(source: WorkspaceSource): { badge: SourceBadgeKind; code: string } {
-  const label = labelForSource(kindOf(source), inputOf(source));
-  if (label === "YouTube") return { badge: "youtube", code: "YT" };
-  if (label === "PDF") return { badge: "pdf", code: "PDF" };
-  if (label === "Image") return { badge: "image", code: "IMG" };
-  if (categoryForKind(kindOf(source)) === "web") return { badge: "web", code: "WEB" };
-  if (["carousel", "reel", "instagram_post"].includes(kindOf(source)))
-    return { badge: "instagram", code: "IG" };
-  if (kindOf(source) === "media_url") return { badge: "audio", code: "AUD" };
-  if (kindOf(source) === "local_file") {
-    const ext = inputOf(source).split(".").pop()?.toUpperCase();
-    return { badge: "file", code: (ext ?? "TXT").slice(0, 4) };
-  }
-  if (kindOf(source) === "tiktok") return { badge: "tiktok", code: "TT" };
-  return { badge: "text", code: "TXT" };
+/** Badge kind of a source, with the extension of a local file; the host words and colours it. */
+export function sourceBadge(source: WorkspaceSource): {
+  badge: SourceBadgeKind;
+  extension?: string;
+} {
+  const kind = kindOf(source);
+  if (kind === "youtube") return { badge: "youtube" };
+  const local = localFileType(kind, inputOf(source));
+  if (local) return { badge: local };
+  if (categoryForKind(kind) === "web") return { badge: "web" };
+  if (["carousel", "reel", "instagram_post"].includes(kind)) return { badge: "instagram" };
+  if (kind === "media_url") return { badge: "audio" };
+  if (kind === "local_file") return { badge: "file", extension: inputOf(source).split(".").pop() };
+  if (kind === "tiktok") return { badge: "tiktok" };
+  return { badge: "text" };
 }

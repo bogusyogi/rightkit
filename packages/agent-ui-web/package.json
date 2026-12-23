@@ -1,7 +1,7 @@
 {
   "name": "@rightkit/agent-ui-web",
-  "version": "0.1.1",
-  "description": "Browser client for a coding-agent daemon: transcript, input bar, diff, model and usage panels.",
+  "version": "0.2.0",
+  "description": "Rules, state and daemon connection for a browser client of a coding-agent daemon. The host draws the screens.",
   "license": "MIT OR Apache-2.0",
   "type": "module",
   "main": "dist/index.js",
@@ -11,18 +11,47 @@
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
     },
-    "./App": {
-      "types": "./dist/App.d.ts",
-      "import": "./dist/App.js"
-    },
     "./appName": {
       "types": "./dist/appName.d.ts",
       "import": "./dist/appName.js"
     },
-    "./App.css": "./dist/App.css",
-    "./Markdown.css": "./dist/Markdown.css",
-    "./styles.css": "./dist/styles.css",
-    "./package.json": "./package.json"
+    "./package.json": "./package.json",
+    "./components/diffParse": {
+      "types": "./dist/components/diffParse.d.ts",
+      "import": "./dist/components/diffParse.js"
+    },
+    "./components/inputBarHelpers": {
+      "types": "./dist/components/inputBarHelpers.d.ts",
+      "import": "./dist/components/inputBarHelpers.js"
+    },
+    "./components/useTranscriptWindow": {
+      "types": "./dist/components/useTranscriptWindow.d.ts",
+      "import": "./dist/components/useTranscriptWindow.js"
+    },
+    "./markdownParser": {
+      "types": "./dist/markdownParser.d.ts",
+      "import": "./dist/markdownParser.js"
+    },
+    "./components/UsagePanel": {
+      "types": "./dist/components/UsagePanel.d.ts",
+      "import": "./dist/components/UsagePanel.js"
+    },
+    "./components/diffUtils": {
+      "types": "./dist/components/diffUtils.d.ts",
+      "import": "./dist/components/diffUtils.js"
+    },
+    "./contexts/DaemonContext": {
+      "types": "./dist/contexts/DaemonContext.d.ts",
+      "import": "./dist/contexts/DaemonContext.js"
+    },
+    "./contexts/SessionContext": {
+      "types": "./dist/contexts/SessionContext.d.ts",
+      "import": "./dist/contexts/SessionContext.js"
+    },
+    "./markdownSecurity": {
+      "types": "./dist/markdownSecurity.d.ts",
+      "import": "./dist/markdownSecurity.js"
+    }
   },
   "files": [
     "dist",

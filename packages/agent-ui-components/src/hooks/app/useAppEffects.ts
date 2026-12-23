@@ -12,8 +12,8 @@ import {
 } from "@rightkit/agent-ui-core/lib/daemon";
 import type { PendingApproval } from "@rightkit/agent-ui-hooks/hooks/useApprovals";
 import type { SettingsTab } from "../../components/settings/types.js";
-import type { RuntimeTab } from "@rightkit/agent-ui-workbench/components/RuntimePane";
-import type { Pane } from "../../components/WorkbenchContent.js";
+import type { RuntimeTab } from "@rightkit/agent-ui-workbench/components/runtime/runtimePaneTypes";
+import type { Pane } from "@rightkit/agent-ui-workbench/components/workbench/WorkbenchContentProps";
 import type {
   AwaySummary,
   DaemonConfig,

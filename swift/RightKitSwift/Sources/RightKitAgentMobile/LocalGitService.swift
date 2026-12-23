@@ -15,6 +15,9 @@ public struct LocalGitStatus: Codable, Equatable, Sendable {
     public let branches: [String]
     public let repoState: String?
 
+    /// Every branch except the checked-out one.
+    public var otherBranches: [String] { branches.filter { $0 != branch } }
+
     func withoutUntrackedRuntimeFiles(in runtimeDirectory: String, listedFiles: [String]) -> LocalGitStatus {
         let visible = entries.filter {
             !(($0.path.hasPrefix(runtimeDirectory) || listedFiles.contains($0.path))

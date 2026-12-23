@@ -11,7 +11,10 @@ use rightkit_ingest_protocol::{MediaSpec, PlaylistResponse};
 pub(crate) fn normalise_playlist_url(url: &str) -> Result<String, String> {
     let trimmed = url.trim();
     if trimmed.is_empty() {
-        return Err("[playlist_unsupported] paste a playlist or channel link".to_string());
+        return Err(format!(
+            "[playlist_unsupported] {}",
+            crate::text().add.paste_playlist_link
+        ));
     }
     Ok(trimmed.to_string())
 }

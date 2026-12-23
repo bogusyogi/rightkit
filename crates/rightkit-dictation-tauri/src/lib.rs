@@ -52,6 +52,8 @@ pub mod mic_meter;
 #[cfg(feature = "tauri")]
 pub mod microphone_permission;
 pub mod model_host;
+#[cfg(feature = "tauri")]
+pub mod quit;
 pub mod renderer_routes;
 pub mod runtime;
 pub mod runtime_lock;

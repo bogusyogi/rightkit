@@ -238,7 +238,8 @@ public final class ProSessionCoordinator<Store: ProStorefront>: ProLicenseSource
         try await persistLeasedLicense(linked.lease, activationToken: linked.activationToken)
     }
 
-    private func linkPurchaseIfSignedIn() async {
+    /// Links a store purchase when an account is signed in, and publishes the outcome in ``accountMessage``.
+    public func linkPurchaseIfSignedIn() async {
         guard account.status.signedIn, storeKit.hasPro else { return }
         do {
             try await linkPurchaseToAccount()

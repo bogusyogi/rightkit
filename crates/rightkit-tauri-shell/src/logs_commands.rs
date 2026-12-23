@@ -925,6 +925,98 @@ impl NativeLog {
     }
 }
 
+/// One app event carrying only the fields whose keys are in `allowed`; the rest are dropped.
+pub fn allowed_event(
+    now_ms: i64,
+    level: Level,
+    event: &str,
+    fields: &[(&str, &str)],
+    allowed: &[&str],
+) -> EventRecord {
+    let mut record = EventRecord::new(now_ms, level, event);
+    for (key, value) in fields {
+        if allowed.contains(key) {
+            record = record.with_field(*key, Value::String((*value).to_string()));
+        }
+    }
+    record
+}
+
+/// Append an [`allowed_event`] stamped now to the managed runtime's store; without a runtime it is
+/// reported on stderr.
+pub fn record_allowed(
+    app: &AppHandle<Wry>,
+    level: Level,
+    event: &str,
+    fields: &[(&str, &str)],
+    allowed: &[&str],
+) {
+    let now_ms = now_ms();
+    match app.try_state::<LogsRuntime>() {
+        Some(runtime) => {
+            runtime
+                .store()
+                .append_best_effort(&allowed_event(now_ms, level, event, fields, allowed));
+        }
+        None => eprintln!("[logs] no log runtime: shell event {event} was not recorded"),
+    }
+}
+
+/// Install the runtime with its event file at `logs/events.jsonl` under the app data directory.
+///
+/// # Errors
+///
+/// The directory could not be resolved, or the runtime could not be installed.
+pub fn install_in_data_dir(app: &AppHandle<Wry>, name: &str, version: &str) -> Result<(), String> {
+    let root = app
+        .path()
+        .app_data_dir()
+        .map_err(|error| format!("app data dir: {error}"))?;
+    let config = LogsConfig::new(name, version, root.join("logs").join("events.jsonl"));
+    install(app, config).map_err(|error| error.to_string())
+}
+
+/// [`record_allowed`] for the outcome of one step: `result` is `ok` or `failed`, `code` the code of
+/// that outcome, and the level follows it.
+pub fn record_outcome(
+    app: &AppHandle<Wry>,
+    event: &str,
+    succeeded: bool,
+    success_code: &str,
+    failure_code: &str,
+    allowed: &[&str],
+) {
+    let (level, result, code) = if succeeded {
+        (Level::Info, "ok", success_code)
+    } else {
+        (Level::Error, "failed", failure_code)
+    };
+    record_allowed(
+        app,
+        level,
+        event,
+        &[("result", result), ("code", code)],
+        allowed,
+    );
+}
+
+/// Append one record with its fields, stamped now. Nothing happens before the runtime is installed.
+pub fn record_fields(
+    app: &AppHandle<Wry>,
+    level: Level,
+    event: &str,
+    fields: impl IntoIterator<Item = (String, Value)>,
+) {
+    let Some(runtime) = app.try_state::<LogsRuntime>() else {
+        return;
+    };
+    let mut record = EventRecord::new(now_ms(), level, event);
+    for (key, value) in fields {
+        record = record.with_field(key, value);
+    }
+    runtime.store().append_best_effort(&record);
+}
+
 fn now_ms() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)

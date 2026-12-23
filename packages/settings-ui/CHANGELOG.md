@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.8.3
+- `headsetReplacement`: the microphone used in place of a Bluetooth headset. Moved from an app. Additive.
 - `useSettings`: after a switch of `backend`, a late write failure on the old one no longer replaces the new one's own error.
 - `useSettingsController`: `bridgeOn`, true only when both Apple sync channels are on. Additive.
 - `localModelCard`, `altModelCardStatus`, `replacementOffer` and `useSpeechModels` `cards` / `altCard` / `replacement`: the model cards' view state.
@@ -31,7 +32,7 @@ Additive; no export removed. Moved from HeardRight. (bogusyogi/heardright#349)
 - `createCommandSettingsBackend`: a settings backend over a host's own load and patch commands, with a changed event and an appearance-name mapping.
 - `useTypedSettings`: `useSettings` typed by the host's shape, with `get(key, fallback)` and `patch(key, value)`.
 - `createProviderKeysPort` and `createVocabularyPort`: ports built from command names.
-- `useProviderKeyPresence`, `createPairValidator`, `MicDeviceSelect` (`micPickerState`, `unavailableMicName`) and `PARAKEET_TDT_LANGUAGE_NAMES`.
+- `useProviderKeyPresence`, `createPairValidator`, `micPickerState`, `unavailableMicName` (the picker itself is the host's) and `PARAKEET_TDT_LANGUAGE_NAMES`.
 
 ## 0.8.2
 

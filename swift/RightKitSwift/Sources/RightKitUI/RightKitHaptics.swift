@@ -1,6 +1,32 @@
+import Foundation
 #if os(iOS)
 import UIKit
 #endif
+
+/// The user's haptic opt-out (on until turned off) and a per-event repeat throttle.
+@MainActor
+public struct RightKitHapticGate<Event: Hashable> {
+    private let enabledKey: String
+    private let minimumInterval: TimeInterval
+    private var lastPlayed: [Event: Date] = [:]
+
+    public init(enabledKey: String, minimumInterval: TimeInterval) {
+        self.enabledKey = enabledKey
+        self.minimumInterval = minimumInterval
+    }
+
+    public var isEnabled: Bool {
+        (UserDefaults.standard.object(forKey: enabledKey) as? Bool) ?? true
+    }
+
+    /// Whether `event` should play now; an admitted event starts its interval.
+    public mutating func admit(_ event: Event, now: Date = Date()) -> Bool {
+        guard isEnabled else { return false }
+        if let last = lastPlayed[event], now.timeIntervalSince(last) < minimumInterval { return false }
+        lastPlayed[event] = now
+        return true
+    }
+}
 
 /// The moments a recording app marks with haptics.
 public enum RightKitHapticCue: CaseIterable, Sendable {

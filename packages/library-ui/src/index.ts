@@ -1,7 +1,7 @@
 // @rightkit/library-ui: one library contract (`LibrarySource`, `LibraryRow`, `LibraryDetail`), the
 // list (HeardRight's History as the reference) and the reader (ScrapeRight's Detail as the
-// reference). This entry holds no IPC: the host supplies the source. ScrapeRight's queue screens are on
-// the `./queue` entry until a queue UI package exists; that entry imports Tauri and calls ScrapeRight's commands.
+// reference). This entry holds no IPC: the host supplies the source. The logic of a download queue is on
+// the `./queue` entry, which imports Tauri.
 
 export * from "./contract.js";
 export * from "./host.js";
@@ -25,10 +25,10 @@ export {
   ImageGrid,
   MediaPlayer,
   readingMinutes,
+  splitSlideText,
   textForTab,
   TranscriptBody,
 } from "./reader/ReaderParts.js";
-export * from "./ui.js";
 export * from "./home/metrics.js";
 export * from "./home/recent.js";
 export * from "./home/recent-rows.js";

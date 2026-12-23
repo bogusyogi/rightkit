@@ -23,10 +23,6 @@
       "types": "./dist/components/sanitizeError.d.ts",
       "import": "./dist/components/sanitizeError.js"
     },
-    "./components/workbench/DiffView": {
-      "types": "./dist/components/workbench/DiffView.d.ts",
-      "import": "./dist/components/workbench/DiffView.js"
-    },
     "./hooks/app/useAppInteractionActions": {
       "types": "./dist/hooks/app/useAppInteractionActions.d.ts",
       "import": "./dist/hooks/app/useAppInteractionActions.js"
@@ -203,7 +199,31 @@
       "types": "./dist/hooks/useDriverConductor.d.ts",
       "import": "./dist/hooks/useDriverConductor.js"
     },
-    "./package.json": "./package.json"
+    "./package.json": "./package.json",
+    "./hooks/useAttentionDensity": {
+      "types": "./dist/hooks/useAttentionDensity.d.ts",
+      "import": "./dist/hooks/useAttentionDensity.js"
+    },
+    "./hooks/useEscapeClosesPanels": {
+      "types": "./dist/hooks/useEscapeClosesPanels.d.ts",
+      "import": "./dist/hooks/useEscapeClosesPanels.js"
+    },
+    "./hooks/useOpenRightPanel": {
+      "types": "./dist/hooks/useOpenRightPanel.d.ts",
+      "import": "./dist/hooks/useOpenRightPanel.js"
+    },
+    "./hooks/app/useDeeplinkQueue": {
+      "types": "./dist/hooks/app/useDeeplinkQueue.d.ts",
+      "import": "./dist/hooks/app/useDeeplinkQueue.js"
+    },
+    "./hooks/useWorkbenchDerivations": {
+      "types": "./dist/hooks/useWorkbenchDerivations.d.ts",
+      "import": "./dist/hooks/useWorkbenchDerivations.js"
+    },
+    "./components/workbench/diffModel": {
+      "types": "./dist/components/workbench/diffModel.d.ts",
+      "import": "./dist/components/workbench/diffModel.js"
+    }
   },
   "files": [
     "dist",

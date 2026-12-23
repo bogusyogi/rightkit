@@ -70,6 +70,7 @@ fn fetch(
     job: &JobInfo,
     cancelled: bool,
 ) -> Result<FetchStage, ExtractionError> {
+    install_host();
     let auth = AuthStateSnapshot::default();
     let entitlements = entitlements_snapshot_for_tier(LicenseTier::Free);
     let cancel = AtomicBool::new(cancelled);
@@ -83,6 +84,7 @@ fn run_whole(
     job: &JobInfo,
     cancelled: bool,
 ) -> Result<Option<Kind>, ExtractionError> {
+    install_host();
     let auth = AuthStateSnapshot::default();
     let entitlements = entitlements_snapshot_for_tier(LicenseTier::Free);
     let cancel = AtomicBool::new(cancelled);
@@ -173,7 +175,7 @@ fn audio_job_needs_an_output_directory() {
         &job("a2", "clip.wav", Kind::LocalFile),
         false,
     ));
-    assert!(err.error.contains("output directory"), "{}", err.error);
+    assert_eq!(err.error, "audio_needs_output_folder");
 }
 
 #[test]
@@ -185,7 +187,7 @@ fn carousel_needs_an_output_directory() {
         &job("c2", CAROUSEL_URL, Kind::Carousel),
         false,
     ));
-    assert!(err.error.contains("output directory"), "{}", err.error);
+    assert_eq!(err.error, "carousel_needs_output_folder");
     assert!(!sink.finished_ok());
 }
 
@@ -235,6 +237,6 @@ fn saved_media_transcription_needs_pro() {
     attach.attach_to = Some("library-item-1".into());
     let sink = CollectSink::default();
     let err = expect_err(fetch(&sink, &settings_in(&out), &attach, false));
-    assert!(err.error.contains("Pro"), "{}", err.error);
+    assert_eq!(err.error, "transcribe_saved_needs_pro");
     assert!(!out.join("_work").exists());
 }

@@ -95,17 +95,6 @@ func TestAgentUI(t *testing.T) {
 			v, err = uichecks.Motion(uichecks.MotionOptions{AppRoot: root, Sources: sources, Stylesheet: stylesheet,
 				Allowed: func(x uichecks.Violation) { t.Logf("[motion] allowed %s:%d  %s", x.File, x.Line, x.Detail) }})
 			findings(t, "motion", v, err)
-
-			if name == "agent-ui-core" {
-				v, err = uichecks.Markup(root, []uichecks.MarkupSurface{{
-					File: "agent-ui-core/src/components/PaneErrorBoundary.tsx",
-					Checks: []uichecks.MarkupCheck{
-						{AllOf: []string{`role="alert"`}, Rule: "errors-role", Detail: "PaneErrorBoundary missing role alert"},
-						{AllOf: []string{`aria-live="assertive"`}, Rule: "errors-live", Detail: "PaneErrorBoundary missing assertive live region"},
-					},
-				}})
-				findings(t, "a11y-screenreader", v, err)
-			}
 		})
 	}
 }

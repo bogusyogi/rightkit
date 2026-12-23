@@ -29,29 +29,13 @@
       "types": "./dist/appName.d.ts",
       "import": "./dist/appName.js"
     },
-    "./components/CommandPalette": {
-      "types": "./dist/components/CommandPalette.d.ts",
-      "import": "./dist/components/CommandPalette.js"
-    },
     "./components/Icon": {
       "types": "./dist/components/Icon.d.ts",
       "import": "./dist/components/Icon.js"
     },
-    "./components/PaneErrorBoundary": {
-      "types": "./dist/components/PaneErrorBoundary.d.ts",
-      "import": "./dist/components/PaneErrorBoundary.js"
-    },
     "./components/PaneLoading": {
       "types": "./dist/components/PaneLoading.d.ts",
       "import": "./dist/components/PaneLoading.js"
-    },
-    "./components/app/AppShellHeader": {
-      "types": "./dist/components/app/AppShellHeader.d.ts",
-      "import": "./dist/components/app/AppShellHeader.js"
-    },
-    "./components/app/WorkspaceTrustGate": {
-      "types": "./dist/components/app/WorkspaceTrustGate.d.ts",
-      "import": "./dist/components/app/WorkspaceTrustGate.js"
     },
     "./components/app/types": {
       "types": "./dist/components/app/types.d.ts",
@@ -681,7 +665,35 @@
       "types": "./dist/lib/worktrees/samePath.d.ts",
       "import": "./dist/lib/worktrees/samePath.js"
     },
-    "./package.json": "./package.json"
+    "./package.json": "./package.json",
+    "./lib/accounts/accountSignIn": {
+      "types": "./dist/lib/accounts/accountSignIn.d.ts",
+      "import": "./dist/lib/accounts/accountSignIn.js"
+    },
+    "./lib/hostCall": {
+      "types": "./dist/lib/hostCall.d.ts",
+      "import": "./dist/lib/hostCall.js"
+    },
+    "./lib/questionPreview": {
+      "types": "./dist/lib/questionPreview.d.ts",
+      "import": "./dist/lib/questionPreview.js"
+    },
+    "./lib/remote/telegramUserName": {
+      "types": "./dist/lib/remote/telegramUserName.d.ts",
+      "import": "./dist/lib/remote/telegramUserName.js"
+    },
+    "./lib/storedString": {
+      "types": "./dist/lib/storedString.d.ts",
+      "import": "./dist/lib/storedString.js"
+    },
+    "./lib/worktrees/worktreeSession": {
+      "types": "./dist/lib/worktrees/worktreeSession.d.ts",
+      "import": "./dist/lib/worktrees/worktreeSession.js"
+    },
+    "./components/commandPaletteItems": {
+      "types": "./dist/components/commandPaletteItems.d.ts",
+      "import": "./dist/components/commandPaletteItems.js"
+    }
   },
   "files": [
     "scripts/daemon-contract",

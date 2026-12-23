@@ -30,6 +30,12 @@ public enum ArtifactStorageLayout {
     public static func contentURL(_ artifactDirectory: URL) -> URL {
         artifactDirectory.appendingPathComponent("content", isDirectory: false)
     }
+
+    /// An artifact's stored text, or nil when it cannot be read.
+    public static func content(in workspace: URL, directory: String, id: String) -> String? {
+        let folder = artifactDirectory(in: workspace, directory: directory, id: id)
+        return try? String(contentsOf: contentURL(folder), encoding: .utf8)
+    }
 }
 
 @MainActor
@@ -83,8 +89,7 @@ public final class ArtifactSurfaceStore {
     }
 
     public func loadContent(for record: ArtifactRecord) -> String? {
-        let folder = ArtifactStorageLayout.artifactDirectory(in: workspace, directory: directory, id: record.id)
-        return try? String(contentsOf: ArtifactStorageLayout.contentURL(folder), encoding: .utf8)
+        ArtifactStorageLayout.content(in: workspace, directory: directory, id: record.id)
     }
 
     public func delete(_ record: ArtifactRecord) {

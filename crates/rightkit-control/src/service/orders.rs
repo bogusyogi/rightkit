@@ -1,7 +1,7 @@
 use super::file_drop;
 use super::input::{
     key_char, keys_settled, mouse_settled, pace_ms, pointer_button, pointer_flags, pointer_phase,
-    Button, KeyEv, Mouse, MouseEv,
+    Button, Elapsed, KeyEv, Mouse, MouseEv,
 };
 use super::native;
 use super::position::{self, Area, PositionWindow};
@@ -202,6 +202,7 @@ pub fn locator_of(params: &Value) -> Option<Value> {
 pub fn resolve_click<R: Runtime>(
     win: &WebviewWindow<R>,
     params: &Value,
+    wait: Duration,
 ) -> Result<Value, Box<ServiceError>> {
     let Some(locator) = locator_of(params) else {
         return Ok(params.clone());
@@ -211,7 +212,8 @@ pub fn resolve_click<R: Runtime>(
             "click takes x and y, or a selector, role or text, not both",
         ));
     }
-    let reply = probe::run(win, json!({"op": "locate", "locator": locator}))?;
+    let request = json!({"op": "locate", "locator": locator});
+    let reply = probe::run_within(win, request, wait)?;
     match reply["count"].as_u64().unwrap_or(0) {
         0 => {
             return Err(Box::new(ServiceError::new(
@@ -425,12 +427,42 @@ fn screenshot_order<R: Runtime>(
     Ok(Out::Png(png, masked))
 }
 
+/// Keycode, modifier flags and characters of a `key` order.
+fn key_press(spec: &str) -> Option<(u16, u64, String)> {
+    let (code, flags) = keys::chord(spec)?;
+    let last = match spec.rsplit('+').next().unwrap_or("") {
+        "" => "+",
+        l => l,
+    };
+    let mut ch = if flags & (keys::FLAG_CMD | keys::FLAG_CTRL) == 0 {
+        key_char(last)
+    } else {
+        String::new()
+    };
+    if ch.is_empty() {
+        if let Some(c) = keys::named_char(last) {
+            ch = c.to_string();
+        } else if last.chars().count() == 1 {
+            ch = last.to_string();
+        }
+    }
+    // macOS: navigation and F-keys are AppKit function characters plus the
+    // Function (and, for arrows, NumericPad) flag, with or without modifiers.
+    #[cfg(target_os = "macos")]
+    let (flags, ch) = match keys::function_char(last) {
+        Some((c, extra)) => (flags | extra, c.to_string()),
+        None => (flags, ch),
+    };
+    Some((code, flags, ch))
+}
+
 pub fn route<R: Runtime>(
     method: &str,
     params: &Value,
     win: &WebviewWindow<R>,
     label: &str,
     vp: &ViewportCtx,
+    elapsed: Elapsed,
 ) -> Result<Out, Box<ServiceError>> {
     let num = |k: &str| {
         params
@@ -492,8 +524,9 @@ pub fn route<R: Runtime>(
                 clicks: 0,
                 flags: flags()?,
             };
-            mouse_settled(win, &[ev], pace()?).map_err(failed)?;
-            ok()
+            Ok(Out::Json(
+                mouse_settled(win, &[ev], pace()?, elapsed).map_err(failed)?,
+            ))
         }
         "pointer" => {
             let phase = pointer_phase(params).map_err(failed)?;
@@ -505,8 +538,9 @@ pub fn route<R: Runtime>(
                 clicks: if phase == Mouse::Move { 0 } else { 1 },
                 flags: flags()?,
             };
-            mouse_settled(win, &[ev], pace()?).map_err(failed)?;
-            ok()
+            Ok(Out::Json(
+                mouse_settled(win, &[ev], pace()?, elapsed).map_err(failed)?,
+            ))
         }
         "click" => {
             let (x, y) = (num("x")?, num("y")?);
@@ -526,8 +560,9 @@ pub fn route<R: Runtime>(
                 evs.push(ev(Mouse::Down, btn, c));
                 evs.push(ev(Mouse::Up, btn, c));
             }
-            mouse_settled(win, &evs, pace()?).map_err(failed)?;
-            ok()
+            Ok(Out::Json(
+                mouse_settled(win, &evs, pace()?, elapsed).map_err(failed)?,
+            ))
         }
         "drag" => {
             let (x1, y1, x2, y2) = (num("x1")?, num("y1")?, num("x2")?, num("y2")?);
@@ -551,8 +586,9 @@ pub fn route<R: Runtime>(
                 evs.push(ev(Mouse::Drag, btn, x1 + (x2 - x1) * t, y1 + (y2 - y1) * t));
             }
             evs.push(ev(Mouse::Up, btn, x2, y2));
-            mouse_settled(win, &evs, pace()?).map_err(failed)?;
-            ok()
+            Ok(Out::Json(
+                mouse_settled(win, &evs, pace()?, elapsed).map_err(failed)?,
+            ))
         }
         "wheel" => {
             let (x, y) = (num("x")?, num("y")?);
@@ -565,24 +601,8 @@ pub fn route<R: Runtime>(
                 .get("key")
                 .and_then(Value::as_str)
                 .ok_or_else(|| failed("missing 'key'"))?;
-            let (code, flags) =
-                keys::chord(spec).ok_or_else(|| failed(format!("unknown key '{spec}'")))?;
-            let last = match spec.rsplit('+').next().unwrap_or("") {
-                "" => "+",
-                l => l,
-            };
-            let mut ch = if flags & (keys::FLAG_CMD | keys::FLAG_CTRL) == 0 {
-                key_char(last)
-            } else {
-                String::new()
-            };
-            if ch.is_empty() {
-                if let Some(c) = keys::named_char(last) {
-                    ch = c.to_string();
-                } else if last.chars().count() == 1 {
-                    ch = last.to_string();
-                }
-            }
+            let (code, flags, ch) =
+                key_press(spec).ok_or_else(|| failed(format!("unknown key '{spec}'")))?;
             let evs = [
                 KeyEv::Key {
                     down: true,
@@ -625,6 +645,35 @@ pub fn route<R: Runtime>(
 mod tests {
     use super::viewport_size;
     use serde_json::{json, Value};
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn navigation_and_function_keys_carry_appkit_characters() {
+        use super::{key_press, keys};
+        let arrow = keys::FLAG_FUNCTION | keys::FLAG_NUMPAD;
+        for (spec, c, flags) in [
+            ("up", "\u{F700}", arrow),
+            ("Down", "\u{F701}", arrow),
+            ("left", "\u{F702}", arrow),
+            ("cmd+right", "\u{F703}", arrow | keys::FLAG_CMD),
+            ("forwarddelete", "\u{F728}", keys::FLAG_FUNCTION),
+            ("home", "\u{F729}", keys::FLAG_FUNCTION),
+            (
+                "shift+end",
+                "\u{F72B}",
+                keys::FLAG_FUNCTION | keys::FLAG_SHIFT,
+            ),
+            ("pageup", "\u{F72C}", keys::FLAG_FUNCTION),
+            ("pagedown", "\u{F72D}", keys::FLAG_FUNCTION),
+            ("f1", "\u{F704}", keys::FLAG_FUNCTION),
+            ("f12", "\u{F70F}", keys::FLAG_FUNCTION),
+        ] {
+            let (_, got_flags, got) = key_press(spec).unwrap();
+            assert_eq!((got.as_str(), got_flags), (c, flags), "{spec}");
+        }
+        assert_eq!(key_press("enter").unwrap().2, "\r");
+        assert_eq!(key_press("f").unwrap().2, "f");
+    }
 
     #[test]
     fn viewport_dimensions_are_bounded_integers() {

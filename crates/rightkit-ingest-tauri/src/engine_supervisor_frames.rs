@@ -1,7 +1,7 @@
 //! Translation between `rightkit-job-queue`'s supervisor vocabulary (wire
 //! `Value`s, `JobError`, `LifecycleEvent`) and the app's own: `EngineEvent`,
-//! `EngineError` and `EngineLifecycleEvent`. Pure functions, so the product
-//! strings and error codes are testable without a child process.
+//! `EngineError` and `EngineLifecycleEvent`. Pure functions, so the choice of
+//! sentence and error code are testable without a child process.
 
 use rightkit_ingest_protocol::{
     parse_event, EngineError, EngineEvent, WireError, ENGINE_FRAME_LIMIT,
@@ -55,35 +55,26 @@ pub(super) fn map_error(error: JobError, ctx: &ErrorContext) -> EngineError {
             error.message,
         ));
     }
+    let text = &rightkit_ingest_protocol::host::host().text.engine;
     match error.code.as_str() {
         "timeout" => EngineError::new(
             "timeout",
-            format!(
-                "{}'s engine did not respond within {}s. It will restart automatically.",
-                rightkit_ingest_protocol::host::host().product,
-                ctx.timeout_secs
-            ),
+            text.timeout
+                .replace("{seconds}", &ctx.timeout_secs.to_string()),
         ),
         // The engine went away under this call; a retry makes sense once it is back.
         "engine_exited" | "engine_write" => {
             if ctx.restart_enabled && !ctx.shutting_down && !ctx.down {
-                EngineError::new(
-                    "engine_restarting",
-                    format!(
-                        "{}'s engine restarted before this command finished. Try again.",
-                        rightkit_ingest_protocol::host::host().product
-                    ),
-                )
+                EngineError::new("engine_restarting", text.restarting)
             } else {
-                EngineError::new("down", "engine is down")
+                EngineError::new("down", text.down)
             }
         }
-        "not_ready" => EngineError::new("not_ready", "engine did not become ready"),
+        "not_ready" => EngineError::new("not_ready", text.not_ready),
         // The owner refuses an oversized request locally, before anything is written.
-        "bad_input" if error.message.contains(&oversize_refusal()) => EngineError::new(
-            "request_too_large",
-            "request is too large to send to the engine",
-        ),
+        "bad_input" if error.message.contains(&oversize_refusal()) => {
+            EngineError::new("request_too_large", text.request_too_large)
+        }
         _ => EngineError::new(error.code, error.message),
     }
 }
@@ -98,19 +89,16 @@ pub(super) fn lifecycle_event(
     if event.state == Lifecycle::Booting {
         return None;
     }
-    let product = rightkit_ingest_protocol::host::host().product;
+    let text = &rightkit_ingest_protocol::host::host().text.engine;
     let message = match event.state {
-        Lifecycle::Ready if event.recovery_ms.is_some() => format!("{product}'s engine recovered."),
-        Lifecycle::Ready => format!("{product}'s engine is ready."),
-        Lifecycle::Recovering => format!(
-            "{product}'s engine restarted after exiting unexpectedly (attempt {}).",
-            event.attempt
-        ),
-        Lifecycle::Down if shutting_down => format!("{product}'s engine stopped."),
-        Lifecycle::Down if !restart_enabled => {
-            format!("{product}'s engine stopped and automatic restart is disabled.")
-        }
-        Lifecycle::Down => format!("{product}'s engine kept crashing and automatic restart stopped. Restart {product} if this does not recover."),
+        Lifecycle::Ready if event.recovery_ms.is_some() => text.recovered.to_string(),
+        Lifecycle::Ready => text.ready.to_string(),
+        Lifecycle::Recovering => text
+            .restarted
+            .replace("{attempt}", &event.attempt.to_string()),
+        Lifecycle::Down if shutting_down => text.stopped.to_string(),
+        Lifecycle::Down if !restart_enabled => text.stopped_for_good.to_string(),
+        Lifecycle::Down => text.gave_up.to_string(),
         Lifecycle::Booting => return None,
     };
     Some(EngineLifecycleEvent {
@@ -231,7 +219,7 @@ mod tests {
         install_for_tests();
         let error = map_error(JobError::supervisor_retryable("timeout", "t"), &ctx());
         assert_eq!(error.code, "timeout");
-        assert!(error.message.contains("120s"), "{}", error.message);
+        assert_eq!(error.message, "timeout: 120");
     }
 
     #[test]
@@ -249,32 +237,26 @@ mod tests {
     }
 
     #[test]
-    fn lifecycle_messages_are_the_product_strings() {
+    fn lifecycle_messages_are_the_apps_sentences() {
         install_for_tests();
-        // The product name is the made-up test name of the installed config.
-        let product = "Ingest Test";
         let ready = lifecycle_event(&lifecycle(Lifecycle::Ready, None), false, true).unwrap();
-        assert_eq!(ready.message, format!("{product}'s engine is ready."));
+        assert_eq!(ready.message, "ready");
         let recovered =
             lifecycle_event(&lifecycle(Lifecycle::Ready, Some(900)), false, true).unwrap();
-        assert_eq!(recovered.message, format!("{product}'s engine recovered."));
+        assert_eq!(recovered.message, "recovered");
         assert_eq!(recovered.recovery_ms, Some(900));
         let recovering =
             lifecycle_event(&lifecycle(Lifecycle::Recovering, None), false, true).unwrap();
-        assert!(
-            recovering.message.contains("attempt 3"),
-            "{}",
-            recovering.message
-        );
+        assert_eq!(recovering.message, "restarted: 3");
         assert_eq!(recovering.last_exit_code, Some(42));
         let down = |shutting, restart| {
             lifecycle_event(&lifecycle(Lifecycle::Down, None), shutting, restart)
                 .unwrap()
                 .message
         };
-        assert_eq!(down(true, true), format!("{product}'s engine stopped."));
-        assert!(down(false, false).contains("automatic restart is disabled"));
-        assert!(down(false, true).contains("kept crashing"));
+        assert_eq!(down(true, true), "stopped");
+        assert_eq!(down(false, false), "stopped_for_good");
+        assert_eq!(down(false, true), "gave_up");
         assert!(lifecycle_event(&lifecycle(Lifecycle::Booting, None), false, true).is_none());
     }
 

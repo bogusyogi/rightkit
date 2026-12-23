@@ -10,19 +10,8 @@ export interface UpdateStatusTextLabels {
   downloading: (pct: number) => string;
 }
 
-export const DEFAULT_UPDATE_STATUS_TEXT: UpdateStatusTextLabels = {
-  upToDate: 'Up to date',
-  patchAvailable: (version) => `Patch ${version} available`,
-  eligibleAvailable: (version) => `Update ${version} available`,
-  upgradeRequired: (version) => `Update ${version} requires an upgrade`,
-  ready: 'Update installed — restarting',
-  checking: 'Checking…',
-  downloading: (pct) => `Downloading ${pct}%`,
-};
-
-/** One line for an update status; empty for states that show nothing. */
-export function updateStatusText(update: AutoUpdateStatus, labels: Partial<UpdateStatusTextLabels> = {}): string {
-  const text = { ...DEFAULT_UPDATE_STATUS_TEXT, ...labels };
+/** One line for an update status, in the app's words; empty for states that show nothing. */
+export function updateStatusText(update: AutoUpdateStatus, text: UpdateStatusTextLabels): string {
   switch (update.kind) {
     case 'up_to_date':
       return text.upToDate;

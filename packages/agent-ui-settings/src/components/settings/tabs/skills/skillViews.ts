@@ -26,6 +26,11 @@ export function selectSkillGovernance(input: {
   return { selected, proposals, versions, verdicts, selectedProposal, installedSkill, installedContent };
 }
 
+/** A quarantine or a benchmark of this proposal is running. */
+export function isProposalPending(pendingId: string | null, proposalId: string): boolean {
+  return pendingId === `proposal:quarantine:${proposalId}` || pendingId === `proposal:benchmark:${proposalId}`;
+}
+
 export function proposalFacts<Verdict extends { proposalId?: string | null }, Version extends { proposalId?: string | null }>(
   selectedProposal: { id: string } | null,
   verdicts: Verdict[],
@@ -40,8 +45,7 @@ export function proposalFacts<Verdict extends { proposalId?: string | null }, Ve
     ? versions.filter((v) => v.proposalId === selectedProposal.id)
     : [];
   const pendingProposal = selectedProposal
-    ? pendingId === `proposal:quarantine:${selectedProposal.id}` ||
-      pendingId === `proposal:benchmark:${selectedProposal.id}`
+    ? isProposalPending(pendingId, selectedProposal.id)
     : false;
   return { proposalVerdicts, latestVerdict, proposalVersions, pendingProposal };
 }

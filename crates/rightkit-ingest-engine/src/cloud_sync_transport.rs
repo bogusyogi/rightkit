@@ -96,7 +96,7 @@ impl TransportMailbox {
                 state.waiting.remove(&call_id);
                 state.queue.retain(|envelope| envelope.call_id != call_id);
                 Err(SyncError::Transient(
-                    "iCloud did not answer in time; will retry".to_string(),
+                    crate::text().sync.no_answer.to_string(),
                 ))
             }
         }

@@ -19,9 +19,13 @@ export function duplicatesOf(e: unknown): DuplicateSubmission[] {
   return [];
 }
 
+/** The app's sentence for links that are already queued; the list is never empty. */
+export type AlreadyQueuedText = (duplicates: DuplicateSubmission[]) => string;
+
 /** Notice text for skipped duplicates, or `null` when there were none. */
-export function alreadyQueuedNotice(duplicates: DuplicateSubmission[]): string | null {
-  if (duplicates.length === 0) return null;
-  if (duplicates.length === 1) return `Already queued: ${duplicates[0].input}`;
-  return `Already queued: ${duplicates.length} links`;
+export function alreadyQueuedNotice(
+  duplicates: DuplicateSubmission[],
+  text: AlreadyQueuedText,
+): string | null {
+  return duplicates.length === 0 ? null : text(duplicates);
 }

@@ -7,22 +7,6 @@
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
   "exports": {
-    "./components/chat/AssistantMessage": {
-      "types": "./dist/components/chat/AssistantMessage.d.ts",
-      "import": "./dist/components/chat/AssistantMessage.js"
-    },
-    "./components/settings/tabs/skills/SkillListPanel": {
-      "types": "./dist/components/settings/tabs/skills/SkillListPanel.d.ts",
-      "import": "./dist/components/settings/tabs/skills/SkillListPanel.js"
-    },
-    "./components/settings/tabs/skills/SkillDetailPanel": {
-      "types": "./dist/components/settings/tabs/skills/SkillDetailPanel.d.ts",
-      "import": "./dist/components/settings/tabs/skills/SkillDetailPanel.js"
-    },
-    "./components/settings/tabs/skills/SkillProvenanceReviewPanel": {
-      "types": "./dist/components/settings/tabs/skills/SkillProvenanceReviewPanel.d.ts",
-      "import": "./dist/components/settings/tabs/skills/SkillProvenanceReviewPanel.js"
-    },
     ".": {
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
@@ -50,14 +34,6 @@
     "./lib/appSurfaceProps/buildSessionSurfaceProps": {
       "types": "./dist/lib/appSurfaceProps/buildSessionSurfaceProps.d.ts",
       "import": "./dist/lib/appSurfaceProps/buildSessionSurfaceProps.js"
-    },
-    "./components/settings/tabs/SkillsTab": {
-      "types": "./dist/components/settings/tabs/SkillsTab.d.ts",
-      "import": "./dist/components/settings/tabs/SkillsTab.js"
-    },
-    "./components/settings/tabs/skills/skillsTabLook": {
-      "types": "./dist/components/settings/tabs/skills/skillsTabLook.d.ts",
-      "import": "./dist/components/settings/tabs/skills/skillsTabLook.js"
     },
     "./components/settings/tabs/skills/types": {
       "types": "./dist/components/settings/tabs/skills/types.d.ts",
@@ -95,7 +71,6 @@
       "types": "./dist/hooks/app/surfaces/types.d.ts",
       "import": "./dist/hooks/app/surfaces/types.js"
     },
-    "./styles.css": "./dist/styles.css",
     "./components/activityLabelProjection": {
       "types": "./dist/components/activityLabelProjection.d.ts",
       "import": "./dist/components/activityLabelProjection.js"
@@ -112,21 +87,9 @@
       "types": "./dist/components/app/composerIsland/format.d.ts",
       "import": "./dist/components/app/composerIsland/format.js"
     },
-    "./components/chat/ThinkingIndicator": {
-      "types": "./dist/components/chat/ThinkingIndicator.d.ts",
-      "import": "./dist/components/chat/ThinkingIndicator.js"
-    },
-    "./components/composer/RichComposerEditor": {
-      "types": "./dist/components/composer/RichComposerEditor.d.ts",
-      "import": "./dist/components/composer/RichComposerEditor.js"
-    },
     "./components/goals/parser": {
       "types": "./dist/components/goals/parser.d.ts",
       "import": "./dist/components/goals/parser.js"
-    },
-    "./components/performance/LongTranscriptViewport": {
-      "types": "./dist/components/performance/LongTranscriptViewport.d.ts",
-      "import": "./dist/components/performance/LongTranscriptViewport.js"
     },
     "./components/review/reviewDiffModel": {
       "types": "./dist/components/review/reviewDiffModel.d.ts",
@@ -204,10 +167,6 @@
       "types": "./dist/components/review/useReviewPane.d.ts",
       "import": "./dist/components/review/useReviewPane.js"
     },
-    "./components/browser/BrowserPane": {
-      "types": "./dist/components/browser/BrowserPane.d.ts",
-      "import": "./dist/components/browser/BrowserPane.js"
-    },
     "./components/browser/useBrowserPane": {
       "types": "./dist/components/browser/useBrowserPane.d.ts",
       "import": "./dist/components/browser/useBrowserPane.js"
@@ -247,10 +206,6 @@
     "./components/app/composerIsland/useActivityStack": {
       "types": "./dist/components/app/composerIsland/useActivityStack.d.ts",
       "import": "./dist/components/app/composerIsland/useActivityStack.js"
-    },
-    "./components/app/composerIsland/MentionPopover": {
-      "types": "./dist/components/app/composerIsland/MentionPopover.d.ts",
-      "import": "./dist/components/app/composerIsland/MentionPopover.js"
     },
     "./components/app/usageDerivations": {
       "types": "./dist/components/app/usageDerivations.d.ts",
@@ -413,13 +368,25 @@
       "types": "./dist/hooks/useTemplateLibrary.d.ts",
       "import": "./dist/hooks/useTemplateLibrary.js"
     },
-    "./components/app/composerIsland/LastTurnUsageBreakdown": {
-      "types": "./dist/components/app/composerIsland/LastTurnUsageBreakdown.d.ts",
-      "import": "./dist/components/app/composerIsland/LastTurnUsageBreakdown.js"
+    "./components/bots/botsTriggers": {
+      "types": "./dist/components/bots/botsTriggers.d.ts",
+      "import": "./dist/components/bots/botsTriggers.js"
     },
-    "./components/app/AccountModelPicker": {
-      "types": "./dist/components/app/AccountModelPicker.d.ts",
-      "import": "./dist/components/app/AccountModelPicker.js"
+    "./components/panels/kebabMenuItems": {
+      "types": "./dist/components/panels/kebabMenuItems.d.ts",
+      "import": "./dist/components/panels/kebabMenuItems.js"
+    },
+    "./hooks/connectionEditorSubmit": {
+      "types": "./dist/hooks/connectionEditorSubmit.d.ts",
+      "import": "./dist/hooks/connectionEditorSubmit.js"
+    },
+    "./lib/hostSkillMetadata": {
+      "types": "./dist/lib/hostSkillMetadata.d.ts",
+      "import": "./dist/lib/hostSkillMetadata.js"
+    },
+    "./components/themes/ImportedThemeProvider": {
+      "types": "./dist/components/themes/ImportedThemeProvider.d.ts",
+      "import": "./dist/components/themes/ImportedThemeProvider.js"
     }
   },
   "files": [
