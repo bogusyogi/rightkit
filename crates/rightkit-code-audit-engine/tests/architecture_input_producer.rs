@@ -1,6 +1,9 @@
 //! The architecture-family providers self-source their input from the frozen
 //! denominator when the host injects none, and keep host input authoritative.
 
+#[path = "common/isolated_path.rs"]
+mod isolated_path;
+
 use rightkit_code_audit_engine::{
     execute, native_providers::availability::unavailable_reason, AuditPlan, AuditProvider,
     FilesystemInventorySource, FrozenPlan, InventoryEnvelope, InventorySource,
@@ -91,6 +94,7 @@ fn located(result: &ProviderResult) -> Vec<(String, String)> {
 
 #[test]
 fn framework_backend_observed_route_keeps_unknown_auth() {
+    crate::isolated_path::set();
     let root = fixture_root("backend-observed-route-unknown-auth");
     write(
         &root,
@@ -160,6 +164,7 @@ fn framework_backend_observed_route_keeps_unknown_auth() {
 
 #[test]
 fn caller_receipt_booleans_cannot_certify_backend_or_compatibility() {
+    crate::isolated_path::set();
     use rightkit_code_audit_engine::native_providers::architecture::{
         compatibility, evidence, framework,
     };
@@ -375,6 +380,7 @@ fn clean_fixture() -> PathBuf {
 
 #[test]
 fn cyclic_imports_become_findings_with_member_paths() {
+    crate::isolated_path::set();
     let root = dirty_fixture();
     let result = run(&root, "architecture.core");
     assert!(unavailable_reason(&result).is_none());
@@ -395,6 +401,7 @@ fn cyclic_imports_become_findings_with_member_paths() {
 
 #[test]
 fn doc_citing_a_missing_path_is_located_at_the_doc() {
+    crate::isolated_path::set();
     let root = dirty_fixture();
     let result = run(&root, "docs.contract");
     let findings = located(&result);
@@ -406,6 +413,7 @@ fn doc_citing_a_missing_path_is_located_at_the_doc() {
 
 #[test]
 fn source_without_a_test_is_reported_and_tested_sources_are_not() {
+    crate::isolated_path::set();
     let root = dirty_fixture();
     let result = run(&root, "test-quality.core");
     let findings = located(&result);
@@ -415,6 +423,7 @@ fn source_without_a_test_is_reported_and_tested_sources_are_not() {
 
 #[test]
 fn undelivered_requirement_is_reported() {
+    crate::isolated_path::set();
     let root = dirty_fixture();
     let result = run(&root, "requirements.traceability");
     let ids: Vec<String> = located(&result).into_iter().map(|(id, _)| id).collect();
@@ -426,6 +435,7 @@ fn undelivered_requirement_is_reported() {
 
 #[test]
 fn providers_without_derivable_input_stay_unavailable_with_a_specific_reason() {
+    crate::isolated_path::set();
     let root = dirty_fixture();
     // framework.frontend and framework.data have no frontend or data files in
     // this fixture, so they are not applicable (see the test below).
@@ -448,6 +458,7 @@ fn providers_without_derivable_input_stay_unavailable_with_a_specific_reason() {
 /// framework, so backend keeps its unavailable gap.
 #[test]
 fn framework_providers_without_their_files_are_not_applicable() {
+    crate::isolated_path::set();
     let root = fixture_root("not-applicable");
     write(
         &root,
@@ -495,6 +506,7 @@ fn framework_providers_without_their_files_are_not_applicable() {
 /// their backend gap must remain visible until detection can distinguish them.
 #[test]
 fn unlisted_javascript_backend_keeps_backend_gap() {
+    crate::isolated_path::set();
     let root = fixture_root("javascript-unlisted-backend");
     write(
         &root,
@@ -520,6 +532,7 @@ fn unlisted_javascript_backend_keeps_backend_gap() {
 /// exists but cannot be analysed: it keeps its gap, it is not not-applicable.
 #[test]
 fn a_declared_frontend_framework_keeps_its_gap() {
+    crate::isolated_path::set();
     let root = fixture_root("frontend-declared");
     write(
         &root,
@@ -537,6 +550,7 @@ fn a_declared_frontend_framework_keeps_its_gap() {
 
 #[test]
 fn clean_fixture_produces_no_findings() {
+    crate::isolated_path::set();
     let root = clean_fixture();
     for id in ["architecture.core", "docs.contract", "test-quality.core"] {
         let result = run(&root, id);
@@ -555,6 +569,7 @@ fn clean_fixture_produces_no_findings() {
 
 #[test]
 fn drifted_denominator_file_becomes_a_coverage_gap() {
+    crate::isolated_path::set();
     let root = clean_fixture();
     let inv = inventory(&root);
     // Content drift after the inventory was frozen is a gap, never a silent read.
@@ -577,6 +592,7 @@ fn drifted_denominator_file_becomes_a_coverage_gap() {
 
 #[test]
 fn host_injected_input_keeps_precedence() {
+    crate::isolated_path::set();
     let root = dirty_fixture();
     let mut injected = provider("architecture.core");
     let input = json!({"projection":{"auditFacts":{"dependencyEdges":[{"from":"x","to":"y"}]}}});
@@ -591,6 +607,7 @@ fn host_injected_input_keeps_precedence() {
 
 #[test]
 fn coverage_is_bound_to_the_plans_frozen_denominator() {
+    crate::isolated_path::set();
     let root = dirty_fixture();
     let inv = inventory(&root);
     for id in [
@@ -618,6 +635,7 @@ fn coverage_is_bound_to_the_plans_frozen_denominator() {
 
 #[test]
 fn docs_under_frozen_history_trees_are_ignored() {
+    crate::isolated_path::set();
     let root = clean_fixture();
     for dir in [
         "docs/provenance",
@@ -638,6 +656,7 @@ fn docs_under_frozen_history_trees_are_ignored() {
 
 #[test]
 fn existing_cited_paths_are_not_findings_and_missing_ones_dedupe() {
+    crate::isolated_path::set();
     let root = clean_fixture();
     write(
         &root,
@@ -652,6 +671,7 @@ fn existing_cited_paths_are_not_findings_and_missing_ones_dedupe() {
 
 #[test]
 fn noisy_providers_cap_findings_with_an_overflow_gap() {
+    crate::isolated_path::set();
     let root = clean_fixture();
     let spans: String = (0..250).map(|i| format!("`src/ghost/m{i}.rs`\n")).collect();
     write(&root, "docs/many.md", &spans);
@@ -670,6 +690,7 @@ fn noisy_providers_cap_findings_with_an_overflow_gap() {
 
 #[test]
 fn small_reexport_shells_and_test_trees_are_not_missing_tests() {
+    crate::isolated_path::set();
     let root = clean_fixture();
     write(
         &root,

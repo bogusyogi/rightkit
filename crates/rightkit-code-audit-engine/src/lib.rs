@@ -77,3 +77,21 @@ pub use verify::{
     verify_source_diagnostic, DETAILS_ARTIFACT_REF_KEYS, REPLAY_RUN_FILES,
 };
 pub use worktree::{cleanup, create, WorktreeEffect, WorktreeReceipt};
+
+#[cfg(test)]
+pub(crate) mod test_path {
+    // Unit tests that look tools up on `PATH` find nothing foreign: it is one empty folder,
+    // set once for the test binary and never restored. Git is found at its system location.
+    pub(crate) fn set() {
+        static ONCE: std::sync::Once = std::sync::Once::new();
+        ONCE.call_once(|| {
+            let empty =
+                std::env::temp_dir().join(format!("legion-lib-path-{}", std::process::id()));
+            std::fs::create_dir_all(&empty).unwrap();
+            std::env::set_var("PATH", empty);
+            let null = if cfg!(windows) { "NUL" } else { "/dev/null" };
+            std::env::set_var("GIT_CONFIG_GLOBAL", null);
+            std::env::set_var("GIT_CONFIG_NOSYSTEM", "1");
+        });
+    }
+}

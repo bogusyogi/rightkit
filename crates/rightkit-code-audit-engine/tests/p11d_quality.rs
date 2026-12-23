@@ -2,6 +2,9 @@
 //! `data_suite`, `infrastructure_suite` and `security_suite`.
 //! See `p11d_quality::mod` doc for scope.
 
+#[path = "common/isolated_path.rs"]
+mod isolated_path;
+
 use rightkit_code_audit_engine::native_providers::p11d_quality::{
     data_suite, infrastructure_suite, security_suite,
 };
@@ -21,6 +24,7 @@ fn tmp_dir(name: &str) -> std::path::PathBuf {
 
 #[test]
 fn data_suite_flags_sql_interpolation() {
+    crate::isolated_path::set();
     let dir = tmp_dir("data-sql");
     fs::write(
         dir.join("q.ts"),
@@ -37,6 +41,7 @@ fn data_suite_flags_sql_interpolation() {
 
 #[test]
 fn data_suite_clean_file_passes() {
+    crate::isolated_path::set();
     let dir = tmp_dir("data-clean");
     fs::write(dir.join("q.ts"), "const x = 1;").unwrap();
     let result = data_suite::run_data_suite(&dir, &["q.ts".to_string()]);
@@ -49,6 +54,7 @@ fn data_suite_clean_file_passes() {
 
 #[test]
 fn infrastructure_suite_flags_dockerfile_latest_tag() {
+    crate::isolated_path::set();
     let dir = tmp_dir("infra-docker");
     fs::write(dir.join("Dockerfile"), "FROM node\n").unwrap();
     let result = infrastructure_suite::run_infrastructure_suite(&dir, &["Dockerfile".to_string()]);
@@ -63,6 +69,7 @@ fn infrastructure_suite_flags_dockerfile_latest_tag() {
 
 #[test]
 fn infrastructure_suite_flags_privileged_k8s() {
+    crate::isolated_path::set();
     let dir = tmp_dir("infra-k8s");
     fs::write(dir.join("deploy.yaml"), "privileged: true\n").unwrap();
     let result = infrastructure_suite::run_infrastructure_suite(&dir, &["deploy.yaml".to_string()]);
@@ -76,6 +83,7 @@ fn infrastructure_suite_flags_privileged_k8s() {
 
 #[test]
 fn security_suite_flags_disabled_tls_verification() {
+    crate::isolated_path::set();
     let dir = tmp_dir("sec-tls");
     fs::write(
         dir.join("client.js"),
@@ -98,6 +106,7 @@ fn security_suite_flags_disabled_tls_verification() {
 
 #[test]
 fn security_suite_credential_scan_skips_placeholders() {
+    crate::isolated_path::set();
     let dir = tmp_dir("sec-cred");
     fs::write(
         dir.join("config.env"),
@@ -119,6 +128,7 @@ fn security_suite_credential_scan_skips_placeholders() {
 
 #[test]
 fn security_suite_unknown_pack_errors() {
+    crate::isolated_path::set();
     let dir = tmp_dir("sec-unknown");
     let result = security_suite::generate_security_candidates(&dir, &[], "not-a-pack", None);
     assert!(result.is_err());
@@ -126,6 +136,7 @@ fn security_suite_unknown_pack_errors() {
 
 #[test]
 fn security_suite_merge_dedupes_candidates_by_id() {
+    crate::isolated_path::set();
     let report = json!({
         "provider": "security.a", "rulePack": "all", "complete": true,
         "coverage": { "expectedFiles": 1, "scannedFiles": 1, "rules": [] },

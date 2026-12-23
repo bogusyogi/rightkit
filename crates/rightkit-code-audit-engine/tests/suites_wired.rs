@@ -1,6 +1,9 @@
 //! Production wiring of the data and infrastructure suites, framework family
 //! breadth, and the judgment-tier lens routing.
 
+#[path = "common/isolated_path.rs"]
+mod isolated_path;
+
 use rightkit_code_audit_engine::native_providers::reasoning::lens_plan::lens_plan_packet_value;
 use rightkit_code_audit_engine::{
     AuditProvider, FilesystemInventorySource, InventoryEntry, InventoryEnvelope, InventorySource,
@@ -106,6 +109,7 @@ fn is_partial(result: &ProviderResult) -> bool {
 
 #[test]
 fn new_suite_providers_are_registered_selectable_runtime_scripts() {
+    crate::isolated_path::set();
     for id in [
         "legacy.data.internal-suite",
         "legacy.infrastructure.internal-suite",
@@ -118,6 +122,7 @@ fn new_suite_providers_are_registered_selectable_runtime_scripts() {
 
 #[test]
 fn data_suite_reports_candidates_not_findings() {
+    crate::isolated_path::set();
     let root = fixture_root(
         "data",
         &[(
@@ -144,6 +149,7 @@ fn data_suite_reports_candidates_not_findings() {
 
 #[test]
 fn data_suite_is_never_complete_on_zero_or_unreadable_files() {
+    crate::isolated_path::set();
     let root = fixture_root("data-zero", &[("README.md", "# docs\n")]);
     let zero = run(
         "legacy.data.internal-suite",
@@ -171,6 +177,7 @@ fn data_suite_is_never_complete_on_zero_or_unreadable_files() {
 
 #[test]
 fn data_suite_survives_multibyte_text_at_a_window_boundary() {
+    crate::isolated_path::set();
     // The sqlite window ends 300 bytes after the match; with 3-byte characters
     // that offset is inside a character.
     let body = format!("sqlite3.open(x{})\n", "\u{20ac}".repeat(200));
@@ -186,6 +193,7 @@ fn data_suite_survives_multibyte_text_at_a_window_boundary() {
 
 #[test]
 fn infrastructure_suite_reports_candidates_for_dockerfiles() {
+    crate::isolated_path::set();
     let root = fixture_root("infra", &[("Dockerfile", "FROM node:latest\nRUN true\n")]);
     let result = run(
         "legacy.infrastructure.internal-suite",
@@ -207,6 +215,7 @@ fn infrastructure_suite_reports_candidates_for_dockerfiles() {
 
 #[test]
 fn infrastructure_suite_is_partial_with_nothing_selected() {
+    crate::isolated_path::set();
     let root = fixture_root("infra-zero", &[("notes.txt", "hello\n")]);
     let result = run(
         "legacy.infrastructure.internal-suite",
@@ -223,6 +232,7 @@ fn infrastructure_suite_is_partial_with_nothing_selected() {
 
 #[test]
 fn framework_families_are_selectable_by_their_real_dependency_names() {
+    crate::isolated_path::set();
     // (manifest, dependency, source path, source text, expected rule)
     let cases = [
         (
@@ -287,6 +297,7 @@ fn framework_families_are_selectable_by_their_real_dependency_names() {
 
 #[test]
 fn framework_family_rules_stay_inside_the_manifest_subtree() {
+    crate::isolated_path::set();
     let flagged = "new BrowserWindow({ webPreferences: { nodeIntegration: true } });\n";
     let root = fixture_root(
         "framework-scope",
@@ -314,6 +325,7 @@ fn framework_family_rules_stay_inside_the_manifest_subtree() {
 
 #[test]
 fn selected_framework_without_rules_is_a_named_gap_not_a_clean_pass() {
+    crate::isolated_path::set();
     let root = fixture_root(
         "framework-react",
         &[("src/App.tsx", "export const A = 1;\n")],
@@ -336,6 +348,7 @@ fn selected_framework_without_rules_is_a_named_gap_not_a_clean_pass() {
 
 #[test]
 fn source_files_without_a_detected_family_are_not_a_silent_clean() {
+    crate::isolated_path::set();
     let root = fixture_root("framework-none", &[("src/a.js", "let a = 1;\n")]);
     let result = run(
         "legacy.framework.major-suite",
@@ -377,6 +390,7 @@ fn assert_framework_rule_fires(label: &str, files: &[(&str, &str)], rule: &str) 
 
 #[test]
 fn spring_family_is_detected_from_maven_and_its_rule_fires() {
+    crate::isolated_path::set();
     assert_framework_rule_fires(
         "framework-spring",
         &[
@@ -395,6 +409,7 @@ fn spring_family_is_detected_from_maven_and_its_rule_fires() {
 
 #[test]
 fn spring_framework_artifacts_are_detected_from_their_maven_group() {
+    crate::isolated_path::set();
     assert_framework_rule_fires(
         "framework-spring-core-artifact",
         &[
@@ -413,6 +428,7 @@ fn spring_framework_artifacts_are_detected_from_their_maven_group() {
 
 #[test]
 fn ktor_family_is_detected_from_gradle_kotlin_and_its_rule_fires() {
+    crate::isolated_path::set();
     assert_framework_rule_fires(
         "framework-ktor",
         &[
@@ -431,6 +447,7 @@ fn ktor_family_is_detected_from_gradle_kotlin_and_its_rule_fires() {
 
 #[test]
 fn ktor_family_is_detected_from_gradle_artifact_without_plugin_marker() {
+    crate::isolated_path::set();
     assert_framework_rule_fires(
         "framework-ktor-artifact-only",
         &[
@@ -449,6 +466,7 @@ fn ktor_family_is_detected_from_gradle_artifact_without_plugin_marker() {
 
 #[test]
 fn rails_family_is_detected_from_gemfile_and_its_rule_fires() {
+    crate::isolated_path::set();
     assert_framework_rule_fires(
         "framework-rails",
         &[
@@ -467,6 +485,7 @@ fn rails_family_is_detected_from_gemfile_and_its_rule_fires() {
 
 #[test]
 fn phoenix_family_is_detected_from_mix_and_its_rule_fires() {
+    crate::isolated_path::set();
     assert_framework_rule_fires(
         "framework-phoenix",
         &[
@@ -485,6 +504,7 @@ fn phoenix_family_is_detected_from_mix_and_its_rule_fires() {
 
 #[test]
 fn flutter_family_is_detected_from_pubspec_and_its_rule_fires() {
+    crate::isolated_path::set();
     assert_framework_rule_fires(
         "framework-flutter",
         &[
@@ -503,6 +523,7 @@ fn flutter_family_is_detected_from_pubspec_and_its_rule_fires() {
 
 #[test]
 fn malformed_new_manifests_detect_no_family_and_never_panic() {
+    crate::isolated_path::set();
     let root = fixture_root(
         "framework-malformed",
         &[
@@ -531,6 +552,7 @@ fn malformed_new_manifests_detect_no_family_and_never_panic() {
 
 #[test]
 fn ai_slop_naming_and_performance_lenses_run_on_the_judgment_tier() {
+    crate::isolated_path::set();
     for id in [
         "reasoning.ai-slop",
         "reasoning.naming",

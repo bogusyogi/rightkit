@@ -2,6 +2,11 @@
 //! `git`, and ignore environment-injected git configuration.
 #![cfg(unix)]
 
+#[path = "common/alone.rs"]
+mod alone;
+#[path = "common/isolated_path.rs"]
+mod isolated_path;
+
 use rightkit_code_audit_engine::{
     scope::{ResolvedScope, ScopeSpec},
     snapshot::FrozenSnapshot,
@@ -52,6 +57,10 @@ fn script(path: &Path, marker: &Path) {
 
 #[test]
 fn snapshot_capture_never_executes_fake_git_or_injected_config() {
+    crate::isolated_path::set();
+    if !alone::in_child("snapshot_capture_never_executes_fake_git_or_injected_config") {
+        return;
+    }
     let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let base = fs::canonicalize(std::env::temp_dir())
         .unwrap()
@@ -104,7 +113,6 @@ fn snapshot_capture_never_executes_fake_git_or_injected_config() {
     let result =
         ResolvedScope::resolve(&repo, ScopeSpec::Local, None).and_then(FrozenSnapshot::capture);
 
-    std::env::set_var("PATH", &original_path);
     std::env::remove_var("GIT_DIR");
     std::env::remove_var("GIT_CONFIG_COUNT");
     std::env::remove_var("GIT_CONFIG_KEY_0");
@@ -118,6 +126,7 @@ fn snapshot_capture_never_executes_fake_git_or_injected_config() {
 
 #[test]
 fn repository_filter_drivers_are_never_executed() {
+    crate::isolated_path::set();
     let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let base = fs::canonicalize(std::env::temp_dir())
         .unwrap()

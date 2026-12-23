@@ -1,6 +1,10 @@
 //! G5 production wiring: helpers that used to have only test callers now feed
 //! provider results and packets, and absence is an explicit gap. Authored by
 //! the G5 worker; the lead compiles and runs.
+
+#[path = "common/isolated_path.rs"]
+mod isolated_path;
+
 use std::{
     collections::BTreeMap,
     fs,
@@ -62,6 +66,7 @@ fn materialize(files: &[(&str, &str, bool)]) -> (PathBuf, InventoryEnvelope) {
 
 #[test]
 fn dependency_inventory_reaches_provider_analysis_with_unsupported_formats_as_gaps() {
+    crate::isolated_path::set();
     let cargo_lock = "version = 3\n\n[[package]]\nname = \"serde\"\nversion = \"1.0.0\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\n";
     let (root, inventory) = materialize(&[
         ("Cargo.lock", cargo_lock, false),
@@ -92,6 +97,7 @@ fn dependency_inventory_reaches_provider_analysis_with_unsupported_formats_as_ga
 
 #[test]
 fn tampered_lock_bytes_are_a_digest_gap_not_silently_parsed() {
+    crate::isolated_path::set();
     let (root, inventory) = materialize(&[("Cargo.lock", "version = 3\n", false)]);
     fs::write(root.join("Cargo.lock"), "version = 3\n# drift\n").unwrap();
     let artifact = dependency_osv::frozen_inventory_artifact(&root, &inventory, None);
@@ -110,6 +116,7 @@ fn tampered_lock_bytes_are_a_digest_gap_not_silently_parsed() {
 
 #[test]
 fn absent_inventory_is_recorded_not_invented() {
+    crate::isolated_path::set();
     let analysis = dependency_osv::analyze(&json!({
         "projection": {"files": []}, "artifacts": {}, "plan": {"binding": {}},
     }));
@@ -141,6 +148,7 @@ fn bind(inventory: &InventoryEnvelope, root: &PathBuf) -> Value {
 
 #[test]
 fn no_contract_files_bind_as_explicit_absent() {
+    crate::isolated_path::set();
     let (root, inventory) = materialize(&[("src/a.rs", "fn a() {}\n", true)]);
     assert_eq!(bind(&inventory, &root)["status"], "absent");
     fs::remove_dir_all(root).unwrap();
@@ -148,6 +156,7 @@ fn no_contract_files_bind_as_explicit_absent() {
 
 #[test]
 fn required_but_missing_contracts_are_a_gap_never_clean() {
+    crate::isolated_path::set();
     let (root, inventory) =
         materialize(&[(".legion/domain-contracts/REQUIRED", "required\n", false)]);
     let bound = bind(&inventory, &root);
@@ -159,6 +168,7 @@ fn required_but_missing_contracts_are_a_gap_never_clean() {
 
 #[test]
 fn declared_contract_that_cannot_be_read_is_a_digest_gap() {
+    crate::isolated_path::set();
     let (root, inventory) = materialize(&[(
         ".legion/domain-contracts/orders.json",
         "{\"schemaVersion\":1,\"terms\":[],\"mappings\":[]}",
@@ -173,6 +183,7 @@ fn declared_contract_that_cannot_be_read_is_a_digest_gap() {
 
 #[test]
 fn present_contract_file_binds_with_a_digest() {
+    crate::isolated_path::set();
     let (root, inventory) = materialize(&[(
         ".legion/domain-contracts/orders.json",
         "{\"schemaVersion\":1,\"terms\":[],\"mappings\":[]}",
@@ -201,6 +212,7 @@ fn declarations(files: &[(&str, &str)]) -> RuntimeDeclarations {
 
 #[test]
 fn undeclared_journeys_and_rust_matrix_are_explicit_per_stack_gaps() {
+    crate::isolated_path::set();
     let decl = declarations(&[
         (
             "Cargo.toml",
@@ -234,6 +246,7 @@ fn undeclared_journeys_and_rust_matrix_are_explicit_per_stack_gaps() {
 
 #[test]
 fn malformed_journey_declaration_is_a_gap_not_absence() {
+    crate::isolated_path::set();
     let decl = declarations(&[(".legion/journeys.json", "{not json")]);
     assert!(decl.journeys_declared);
     assert!(decl.journeys.is_empty());
@@ -245,6 +258,7 @@ fn malformed_journey_declaration_is_a_gap_not_absence() {
 
 #[test]
 fn declared_journey_is_unmet_until_evidence_is_imported() {
+    crate::isolated_path::set();
     let journeys = json!({"schemaVersion": 1, "journeys": [{
         "id": "checkout-dup", "stack": "node-commerce", "category": "checkout",
         "axis": "functional", "title": "checkout", "steps": ["open", "pay"],
@@ -347,6 +361,7 @@ fn pipeline_fixture() -> (PathBuf, InventoryEnvelope) {
 
 #[test]
 fn synthesis_consumes_scanner_candidates_from_prior_results() {
+    crate::isolated_path::set();
     let (root, inventory) = pipeline_fixture();
     let prior = vec![scanner_result(scanner_candidates())];
     let result = pipeline::execute_with_prior(
@@ -374,6 +389,7 @@ fn synthesis_consumes_scanner_candidates_from_prior_results() {
 
 #[test]
 fn hypotheses_are_unadjudicated_candidates_and_never_findings() {
+    crate::isolated_path::set();
     let (root, inventory) = pipeline_fixture();
     let prior = vec![scanner_result(scanner_candidates())];
     let result = pipeline::execute_with_prior(
@@ -403,6 +419,7 @@ fn hypotheses_are_unadjudicated_candidates_and_never_findings() {
 
 #[test]
 fn incomplete_scanner_source_keeps_synthesis_non_exhaustive() {
+    crate::isolated_path::set();
     let (root, inventory) = pipeline_fixture();
     let mut scanner = scanner_result(scanner_candidates());
     scanner.result.complete = false;
@@ -450,6 +467,7 @@ fn synthesis_and_chain() -> (PathBuf, ProviderResult, ProviderResult) {
 
 #[test]
 fn chain_adjudication_reuses_synthesis_hypotheses_and_emits_review_requests() {
+    crate::isolated_path::set();
     let (root, synthesis, chain) = synthesis_and_chain();
     let hypotheses = synthesis.details["attackPaths"]["hypotheses"]
         .as_array()
@@ -476,6 +494,7 @@ fn chain_adjudication_reuses_synthesis_hypotheses_and_emits_review_requests() {
 
 #[test]
 fn returned_verdicts_must_be_separate_requested_and_unique() {
+    crate::isolated_path::set();
     let (root, _synthesis, chain) = synthesis_and_chain();
     let requests: Vec<Value> = chain.details["chainReviewRequests"]
         .as_array()
@@ -529,6 +548,7 @@ fn returned_verdicts_must_be_separate_requested_and_unique() {
 
 #[test]
 fn the_deterministic_pass_never_proves_a_chain_from_an_empty_assessment() {
+    crate::isolated_path::set();
     let (root, inventory) = pipeline_fixture();
     let (_, synthesis, chain) = synthesis_and_chain();
     let requests = chain.details["chainReviewRequests"]

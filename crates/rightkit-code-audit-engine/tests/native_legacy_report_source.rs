@@ -10,6 +10,9 @@
 
 #![cfg(unix)]
 
+#[path = "common/isolated_path.rs"]
+mod isolated_path;
+
 use std::{
     fs,
     os::unix::fs::PermissionsExt,
@@ -162,6 +165,7 @@ fn provider(
 /// nothing while the stderr-routed read finds both.
 #[test]
 fn cargo_deny_diagnostics_are_read_from_stderr() {
+    crate::isolated_path::set();
     let root = root("cargo-deny");
     fs::write(root.join("Cargo.toml"), "[package]\nname=\"fixture\"\n").unwrap();
     write_fake_tool(
@@ -236,6 +240,7 @@ fn cargo_deny_diagnostics_are_read_from_stderr() {
 /// useful on stdout, so a stdout-only read would find nothing.
 #[test]
 fn jscpd_report_is_read_from_its_output_file() {
+    crate::isolated_path::set();
     let root = root("jscpd");
     fs::write(root.join("Cargo.toml"), "[package]\nname=\"fixture\"\n").unwrap();
     write_fake_tool(
@@ -254,7 +259,7 @@ fn jscpd_report_is_read_from_its_output_file() {
          \t/*) : ;;\n\
          \t*) echo 'expected an absolute --output dir' >&2; exit 1 ;;\n\
          esac\n\
-         mkdir -p \"$out/_jscpd\"\n\
+         /bin/mkdir -p \"$out/_jscpd\"\n\
          printf '{\"statistics\":{\"total\":{\"clones\":3}}}' > \"$out/_jscpd/jscpd-report.json\"\n\
          echo 'stdout must not be read as the report'\n\
          exit 0\n",

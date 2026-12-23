@@ -2,6 +2,9 @@
 //! seats and waves, run-budget refusal, sampled ingest completeness, and the
 //! sampled quality gate.
 
+#[path = "common/isolated_path.rs"]
+mod isolated_path;
+
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
@@ -320,6 +323,7 @@ const PERFORMANCE: (&str, &str) = ("reasoning.performance", "performance");
 
 #[test]
 fn sampled_lens_is_complete_once_its_review_set_is_ingested_and_the_gate_is_sampled() {
+    crate::isolated_path::set();
     let files = plain_files(150, 25_000);
     let env = build_env(
         "sampled-complete",
@@ -422,6 +426,7 @@ fn sampled_lens_is_complete_once_its_review_set_is_ingested_and_the_gate_is_samp
 
 #[test]
 fn a_review_set_path_that_could_not_be_examined_is_still_a_gap() {
+    crate::isolated_path::set();
     let mut files = plain_files(120, 25_000);
     // `auth` paths are mandatory, so this path is always in the review set; a
     // NUL byte makes it unexcerptable (omitted: binary).
@@ -459,6 +464,7 @@ fn a_review_set_path_that_could_not_be_examined_is_still_a_gap() {
 
 #[test]
 fn a_packet_for_a_different_review_set_is_refused() {
+    crate::isolated_path::set();
     let env = build_env(
         "sampled-tamper",
         &[PERFORMANCE],
@@ -483,6 +489,7 @@ fn a_packet_for_a_different_review_set_is_refused() {
 
 #[test]
 fn lenses_of_one_bundle_share_seats_and_waves_follow_the_tier_order() {
+    crate::isolated_path::set();
     let providers = [
         ("reasoning.performance", "performance"),
         ("reasoning.correctness", "correctness"),
@@ -626,6 +633,7 @@ fn big_fixture_files() -> Vec<(String, Vec<u8>)> {
 
 #[test]
 fn eleven_hundred_files_fit_the_run_budget_sampled_and_exhaustive_refuses() {
+    crate::isolated_path::set();
     let providers = [
         ("reasoning.security", "security"),
         ("reasoning.architecture", "architecture"),
@@ -714,6 +722,7 @@ const EMBER_PROVIDERS: [(&str, &str); 11] = [
 
 #[test]
 fn ember_like_auto_plan_freezes_with_every_seat_within_budget() {
+    crate::isolated_path::set();
     let env = build_env(
         "ember-auto",
         &EMBER_PROVIDERS,
@@ -788,6 +797,7 @@ fn ember_like_auto_plan_freezes_with_every_seat_within_budget() {
 
 #[test]
 fn ember_like_tight_budget_freezes_deferred_mandatory_coverage_as_incomplete() {
+    crate::isolated_path::set();
     let env = build_env(
         "ember-tight",
         &EMBER_PROVIDERS,
@@ -830,6 +840,7 @@ fn ember_like_tight_budget_freezes_deferred_mandatory_coverage_as_incomplete() {
 
 #[test]
 fn ember_like_five_call_budget_admits_raw_code_and_conserves_physical_work() {
+    crate::isolated_path::set();
     let env = build_env(
         "ember-five-calls",
         &EMBER_PROVIDERS,
@@ -1006,6 +1017,7 @@ fn within_frozen_dispatch(baseline: &Value, after: &Value) {
 
 #[test]
 fn promotion_displaces_lowest_ranked_sampled_files_within_the_frozen_budget() {
+    crate::isolated_path::set();
     let files = promotion_fixture_files();
     let env = build_env(
         "promotion-within-budget",
@@ -1096,6 +1108,7 @@ fn promotion_displaces_lowest_ranked_sampled_files_within_the_frozen_budget() {
 
 #[test]
 fn promotion_beyond_the_budget_is_capped_by_severity_and_named_as_a_gap() {
+    crate::isolated_path::set();
     let files = promotion_fixture_files();
     let env = build_env(
         "promotion-capped",
@@ -1198,6 +1211,7 @@ fn promotion_beyond_the_budget_is_capped_by_severity_and_named_as_a_gap() {
 
 #[test]
 fn lens_packets_reference_the_inventory_instead_of_embedding_it() {
+    crate::isolated_path::set();
     let files = plain_files(40, 4_000);
     let env = build_env(
         "inventory-ref",
@@ -1271,6 +1285,7 @@ fn lens_packets_reference_the_inventory_instead_of_embedding_it() {
 
 #[test]
 fn a_frozen_plan_executes_with_the_digest_it_was_frozen_with() {
+    crate::isolated_path::set();
     let files = plain_files(12, 2_000);
     let env = build_env(
         "single-build",
@@ -1311,6 +1326,7 @@ fn adjudication_result(verdicts: Value, findings: Value) -> Value {
 
 #[test]
 fn staged_adjudication_results_merge_into_one_cumulative_result() {
+    crate::isolated_path::set();
     let batch_rows = json!([
         {"stage": "batch", "batchId": "b1", "candidateId": "c1", "workItemId": "w-b1-c1", "verdict": "confirmed"},
         {"stage": "batch", "batchId": "b1", "candidateId": "c2", "workItemId": "w-b1-c2", "verdict": "dismissed"},

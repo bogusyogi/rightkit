@@ -1,4 +1,8 @@
 //! Reconciliation protocol controls, not real-tool accuracy observations.
+
+#[path = "common/isolated_path.rs"]
+mod isolated_path;
+
 use std::collections::BTreeMap;
 
 use rightkit_code_audit_engine::{
@@ -79,6 +83,7 @@ fn has_gap(analysis: &Value, kind: &str) -> bool {
 
 #[test]
 fn one_source_and_one_config_observation_reconcile_in_own_unit() {
+    crate::isolated_path::set();
     let analysis = container_iac::analyze(&input(&["Dockerfile", "README.md"], &["Dockerfile"]));
     assert_eq!(analysis["complete"], true);
     assert_eq!(analysis["status"], "pass");
@@ -93,6 +98,7 @@ fn one_source_and_one_config_observation_reconcile_in_own_unit() {
 
 #[test]
 fn duplicate_and_unrelated_records_cannot_cover_missing_second_source() {
+    crate::isolated_path::set();
     let analysis = container_iac::analyze(&input(
         &["a/Dockerfile", "b/Dockerfile"],
         &["a/Dockerfile", "a/Dockerfile", "unrelated/Dockerfile"],
@@ -113,6 +119,7 @@ fn duplicate_and_unrelated_records_cannot_cover_missing_second_source() {
 
 #[test]
 fn repeated_identical_config_record_does_not_inflate_resource_count() {
+    crate::isolated_path::set();
     let analysis = container_iac::analyze(&input(&["Dockerfile"], &["Dockerfile", "Dockerfile"]));
     assert_eq!(analysis["complete"], true);
     assert_eq!(
@@ -123,6 +130,7 @@ fn repeated_identical_config_record_does_not_inflate_resource_count() {
 
 #[test]
 fn absent_infrastructure_is_partial_even_with_valid_source_identity() {
+    crate::isolated_path::set();
     let analysis = container_iac::analyze(&input(&["Dockerfile"], &[]));
     assert_eq!(analysis["complete"], false);
     assert_eq!(analysis["denominator"]["examined"], 0);
@@ -132,6 +140,7 @@ fn absent_infrastructure_is_partial_even_with_valid_source_identity() {
 
 #[test]
 fn invalid_receipt_binding_database_and_frozen_count_fail_closed() {
+    crate::isolated_path::set();
     for (pointer, value, kind) in [
         (
             "/artifacts/iacEvidence/executionReceipt/complete",
@@ -179,6 +188,7 @@ fn invalid_receipt_binding_database_and_frozen_count_fail_closed() {
 
 #[test]
 fn unreadable_drifted_or_unhashed_source_cannot_be_covered_by_result() {
+    crate::isolated_path::set();
     for kind in [
         "iac-source-unreadable",
         "iac-source-drift",
@@ -201,6 +211,7 @@ fn unreadable_drifted_or_unhashed_source_cannot_be_covered_by_result() {
 
 #[test]
 fn outside_scope_readme_requires_pre_and_post_frozen_identity() {
+    crate::isolated_path::set();
     for kind in [
         "iac-source-unreadable",
         "iac-source-drift",
@@ -239,6 +250,7 @@ fn outside_scope_readme_requires_pre_and_post_frozen_identity() {
 
 #[test]
 fn forged_target_correspondence_and_post_scan_drift_are_rejected() {
+    crate::isolated_path::set();
     let mut artifact = input(&["Dockerfile"], &["elsewhere/Dockerfile"]);
     artifact["artifacts"]["renderedInfrastructure"][0]["target"] = json!("Dockerfile");
     artifact["artifacts"]["renderedInfrastructure"][0]["targetValidated"] = json!(true);
@@ -256,6 +268,7 @@ fn forged_target_correspondence_and_post_scan_drift_are_rejected() {
 
 #[test]
 fn caller_json_cannot_enable_native_frozen_path_conversion() {
+    crate::isolated_path::set();
     let inventory: InventoryEnvelope = serde_json::from_value(json!({
         "schemaVersion": 1, "repositoryId": "fixture", "generation": "revision",
         "entries": [{"path": "Dockerfile", "sourceFile": false, "digest": digest(b"source")}],

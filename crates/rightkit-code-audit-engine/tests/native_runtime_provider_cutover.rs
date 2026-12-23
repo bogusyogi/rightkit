@@ -1,4 +1,7 @@
 //! Dispatch coverage for every frozen `runtime-script` provider now routed to Rust.
+#[path = "common/isolated_path.rs"]
+mod isolated_path;
+
 use rightkit_code_audit_engine::{
     AuditProvider, InventoryEntry, InventoryEnvelope, NativeProviderRegistry, ProviderExecutor,
     ProviderKind,
@@ -219,6 +222,7 @@ fn assert_authority(result: &rightkit_evidence_contracts::ProviderResult) {
 
 #[test]
 fn every_frozen_runtime_script_id_dispatches_with_bound_denominator() {
+    crate::isolated_path::set();
     let specs = frozen_specs();
     let ids: Vec<_> = specs.iter().map(|spec| spec.id.to_string()).collect();
     assert_eq!(ids.len(), TESTED_RUNTIME_IDS.len());
@@ -288,6 +292,7 @@ fn every_frozen_runtime_script_id_dispatches_with_bound_denominator() {
 
 #[test]
 fn missing_runtime_inputs_degrade_truthfully_without_fabricated_findings() {
+    crate::isolated_path::set();
     let root = fixture_root("negative");
     let inventory = InventoryEnvelope::new(
         "runtime-cutover",

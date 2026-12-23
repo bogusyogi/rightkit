@@ -4,6 +4,9 @@
 //! before chunking, and a provider completes only when every part is
 //! ingested.
 
+#[path = "common/isolated_path.rs"]
+mod isolated_path;
+
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
@@ -310,6 +313,7 @@ fn many_files(count: usize) -> Vec<(String, String)> {
 
 #[test]
 fn a_three_megabyte_denominator_partitions_exactly_into_parts() {
+    crate::isolated_path::set();
     let files = many_files(120);
     let total: usize = files.iter().map(|(_, content)| content.len()).sum();
     assert!(total >= 3_000_000, "fixture is {total} bytes");
@@ -376,6 +380,7 @@ fn a_three_megabyte_denominator_partitions_exactly_into_parts() {
 
 #[test]
 fn size_gate_reports_bytes_tokens_parts_and_flags_budget_and_seat_overruns() {
+    crate::isolated_path::set();
     let env = build_env("size-gate", RAW_PROVIDER, RAW_LENS, &many_files(120));
     let parts = env.work.len() as u64;
     assert!(parts > 1);
@@ -427,6 +432,7 @@ fn size_gate_reports_bytes_tokens_parts_and_flags_budget_and_seat_overruns() {
 
 #[test]
 fn a_single_part_provider_keeps_the_unnumbered_packet() {
+    crate::isolated_path::set();
     let env = build_env("single", RAW_PROVIDER, RAW_LENS, &many_files(2));
     assert_eq!(env.work.len(), 1);
     assert!(env.work[0].part().is_none());
@@ -438,6 +444,7 @@ fn a_single_part_provider_keeps_the_unnumbered_packet() {
 
 #[test]
 fn a_hundred_kib_file_is_chunked_on_line_boundaries_with_full_line_coverage() {
+    crate::isolated_path::set();
     let lines = 2500;
     let source = filler_file(7, lines);
     assert!(source.len() >= 100 * 1024);
@@ -485,6 +492,7 @@ fn a_hundred_kib_file_is_chunked_on_line_boundaries_with_full_line_coverage() {
 
 #[test]
 fn all_parts_ingested_is_complete_and_all_but_one_names_the_outstanding_part() {
+    crate::isolated_path::set();
     let env = build_env("ingest-parts", RAW_PROVIDER, RAW_LENS, &many_files(60));
     let total = env.work.len();
     assert!(total > 2);
@@ -532,6 +540,7 @@ fn all_parts_ingested_is_complete_and_all_but_one_names_the_outstanding_part() {
 
 #[test]
 fn ingesting_a_single_part_reports_the_provider_level_outstanding_work() {
+    crate::isolated_path::set();
     let env = build_env("ingest-one", RAW_PROVIDER, RAW_LENS, &many_files(60));
     let total = env.work.len();
     let ingested = ingest_fixture(
@@ -553,6 +562,7 @@ fn ingesting_a_single_part_reports_the_provider_level_outstanding_work() {
 
 #[test]
 fn a_file_split_across_parts_is_covered_only_when_every_chunk_is_ingested() {
+    crate::isolated_path::set();
     // 19 whole files plus one big file whose chunks span more than one part.
     let mut files = many_files(19);
     files.push(("src/z_big.rs".to_owned(), filler_file(99, 40_000)));
@@ -657,6 +667,7 @@ fn a_file_split_across_parts_is_covered_only_when_every_chunk_is_ingested() {
 
 #[test]
 fn part_building_is_deterministic() {
+    crate::isolated_path::set();
     let env = build_env("determinism", RAW_PROVIDER, RAW_LENS, &many_files(60));
     let digests = |work: &[PendingLensWork]| -> Vec<(String, String)> {
         work.iter()
@@ -675,6 +686,7 @@ fn part_building_is_deterministic() {
 
 #[test]
 fn finding_ids_must_be_unique_across_parts() {
+    crate::isolated_path::set();
     let env = build_env("unique-ids", RAW_PROVIDER, RAW_LENS, &many_files(60));
     let in_part = |item: &PendingLensWork| homed_paths(item)[0].clone();
     let first_path = in_part(&env.work[0]);
@@ -742,6 +754,7 @@ fn finding_ids_must_be_unique_across_parts() {
 
 #[test]
 fn a_part_filed_under_the_single_packet_name_is_refused() {
+    crate::isolated_path::set();
     let env = build_env("misfiled", RAW_PROVIDER, RAW_LENS, &many_files(60));
     let packets = env.run.join(LENS_PACKET_DIR);
     // An old CLI would have overwritten `<provider>.json` with the last part.
@@ -762,6 +775,7 @@ fn a_part_filed_under_the_single_packet_name_is_refused() {
 
 #[test]
 fn the_provider_ceiling_reports_unscheduled_paths_instead_of_dropping_them() {
+    crate::isolated_path::set();
     let root = temp_dir("ceiling");
     let paths: Vec<String> = (0..60).map(|index| format!("src/a{index:03}.rs")).collect();
     for (index, path) in paths.iter().enumerate() {
@@ -816,6 +830,7 @@ fn assert_absent(work: &[PendingLensWork], needles: &[&str]) {
 
 #[test]
 fn pem_blocks_and_multiline_secrets_never_reach_any_packet() {
+    crate::isolated_path::set();
     let pem = pem_block("PEMBODYMARKER", 25);
     let source = format!(
         "fn before() {{}}\n{pem}let api_key = \"MULTILINEFIRST\nMULTILINESECONDLINE\nMULTILINETHIRD\";\nfn after() {{}}\n"
@@ -877,6 +892,7 @@ fn pem_blocks_and_multiline_secrets_never_reach_any_packet() {
 
 #[test]
 fn a_pem_block_is_redacted_before_chunking_even_across_a_chunk_boundary() {
+    crate::isolated_path::set();
     // Place the block so a naive 32 KiB cut would land inside it.
     let lines_before = (excerpts::MAX_BYTES_PER_FILE / 41) - 5;
     let source = format!(
@@ -905,6 +921,7 @@ fn a_pem_block_is_redacted_before_chunking_even_across_a_chunk_boundary() {
 
 #[test]
 fn skeleton_excerpts_are_redacted_too() {
+    crate::isolated_path::set();
     let fake = ["sk", "live", "abcdefghijklmnopqrstuvwxyz"].join("_");
     let pem = pem_block("SKELPEMBODY", 8);
     let source = format!(

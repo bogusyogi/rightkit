@@ -8,6 +8,9 @@
 //! Secret-shaped fixtures are assembled at runtime so this source contains no
 //! key-like literal.
 
+#[path = "common/isolated_path.rs"]
+mod isolated_path;
+
 use std::{
     collections::BTreeSet,
     fs,
@@ -529,6 +532,7 @@ const PACK_IDS: [&str; 5] = [
 
 #[test]
 fn shipped_registry_declares_the_five_packs_as_candidate_generators() {
+    crate::isolated_path::set();
     for id in PACK_IDS {
         let spec = registry_spec(id);
         assert_eq!(spec.role, "candidate-generator", "{id}");
@@ -545,6 +549,7 @@ fn shipped_registry_declares_the_five_packs_as_candidate_generators() {
 
 #[test]
 fn credentials_pack_raises_candidates_with_digest_and_redacted_excerpt() {
+    crate::isolated_path::set();
     let (planted, expected, clean) = credentials_fixture();
     let secrets = vec![token(), opaque(), "R7kQ2mZ9xL4v".to_owned()];
     let (planted_run, _) = assert_pack("security.credentials", planted, expected, clean, &secrets);
@@ -562,6 +567,7 @@ fn credentials_pack_raises_candidates_with_digest_and_redacted_excerpt() {
 
 #[test]
 fn insecure_defaults_pack_flags_fallbacks_disabled_auth_and_tls_and_suppresses_tests() {
+    crate::isolated_path::set();
     let (planted, expected, clean) = insecure_defaults_fixture();
     let secrets = vec!["dev-secret-do-not-use".to_owned()];
     let (_, clean_run) = assert_pack(
@@ -582,6 +588,7 @@ fn insecure_defaults_pack_flags_fallbacks_disabled_auth_and_tls_and_suppresses_t
 
 #[test]
 fn misuse_resistance_pack_requires_request_taint_and_respects_visible_sanitizers() {
+    crate::isolated_path::set();
     let (planted, expected, clean) = misuse_resistance_fixture();
     let (_, clean_run) = assert_pack("security.misuse-resistance", planted, expected, clean, &[]);
     let suppressed =
@@ -595,6 +602,7 @@ fn misuse_resistance_pack_requires_request_taint_and_respects_visible_sanitizers
 
 #[test]
 fn agentic_ci_pack_flags_prompt_flow_unsafe_execution_and_unvalidated_tool_boundary() {
+    crate::isolated_path::set();
     let (planted, expected, clean) = agentic_ci_fixture();
     let (planted_run, clean_run) =
         assert_pack("security.agentic-ci", planted, expected, clean, &[]);
@@ -613,6 +621,7 @@ fn agentic_ci_pack_flags_prompt_flow_unsafe_execution_and_unvalidated_tool_bound
 
 #[test]
 fn agent_skill_mcp_pack_flags_hidden_unicode_and_exfiltration_but_not_ordinary_joiners() {
+    crate::isolated_path::set();
     let (planted, expected, clean) = agent_skill_mcp_fixture();
     assert_pack("security.agent-skill-mcp", planted, expected, clean, &[]);
 }
@@ -668,6 +677,7 @@ fn strings_of(value: &Value) -> Vec<String> {
 
 #[test]
 fn every_pack_rule_family_declares_conservative_typed_effects() {
+    crate::isolated_path::set();
     let packs: [(&str, (Files, Expected, Files)); 5] = [
         ("security.credentials", credentials_fixture()),
         ("security.insecure-defaults", insecure_defaults_fixture()),
@@ -752,6 +762,7 @@ fn gap_kinds(result: &ProviderResult) -> Vec<Value> {
 
 #[test]
 fn an_oversized_file_is_a_named_gap_and_is_not_examined() {
+    crate::isolated_path::set();
     let root = fixture("oversize");
     write(&root, "src/ok.js", "const a = 1;\n");
     write(&root, "src/big.js", &"a".repeat(2 * 1024 * 1024 + 1));
@@ -778,6 +789,7 @@ fn an_oversized_file_is_a_named_gap_and_is_not_examined() {
 
 #[test]
 fn a_file_that_vanished_after_freeze_is_a_named_unreadable_gap() {
+    crate::isolated_path::set();
     let root = fixture("vanished");
     write(&root, "src/a.js", "const a = 1;\n");
     write(&root, "src/gone.js", "const b = 2;\n");
@@ -795,6 +807,7 @@ fn a_file_that_vanished_after_freeze_is_a_named_unreadable_gap() {
 #[cfg(unix)]
 #[test]
 fn a_symlink_is_not_followed_out_of_the_root() {
+    crate::isolated_path::set();
     let base = fixture("symlink");
     let root = base.join("repo");
     fs::create_dir_all(root.join("src")).unwrap();
@@ -824,6 +837,7 @@ fn a_symlink_is_not_followed_out_of_the_root() {
 
 #[test]
 fn full_run_carries_every_pack_candidate_into_the_adjudication_packet() {
+    crate::isolated_path::set();
     let root = fixture("full");
     let mut expected: BTreeSet<(String, String, u64)> = BTreeSet::new();
     let mut providers_with_candidates: BTreeSet<&str> = BTreeSet::new();
@@ -943,6 +957,7 @@ fn full_run_carries_every_pack_candidate_into_the_adjudication_packet() {
 
 #[test]
 fn pack_providers_without_a_frozen_selector_or_root_are_unavailable_not_clean() {
+    crate::isolated_path::set();
     use rightkit_code_audit_engine::native_providers::security::adapter::SecurityProviderExecutor;
     let root = fixture("unavailable");
     write(&root, "src/a.js", "const a = 1;\n");
@@ -1056,6 +1071,7 @@ fn attested(candidate: &ScannerCandidate, verdict: Value) -> Value {
 
 #[test]
 fn every_candidate_gets_its_own_isolated_work_item() {
+    crate::isolated_path::set();
     let candidates = pair();
     let items = adjudication_work_items(&candidates, BATCH).unwrap();
     assert_eq!(items.len(), 2);
@@ -1085,6 +1101,7 @@ fn every_candidate_gets_its_own_isolated_work_item() {
 
 #[test]
 fn well_formed_verdicts_pass_and_each_records_its_own_context() {
+    crate::isolated_path::set();
     let candidates = pair();
     let verdicts = vec![
         attested(&candidates[0], good_tp(&candidates[0], "alpha")),
@@ -1135,6 +1152,7 @@ fn well_formed_verdicts_pass_and_each_records_its_own_context() {
 
 #[test]
 fn a_shared_or_generator_context_is_rejected() {
+    crate::isolated_path::set();
     let candidates = pair();
     let a_context = adjudication_context_id(BATCH, "cand-a").unwrap();
 
@@ -1223,6 +1241,7 @@ fn reject(candidates: &[ScannerCandidate], verdicts: Vec<Value>) -> SecurityAdju
 
 #[test]
 fn boilerplate_verdict_text_is_rejected() {
+    crate::isolated_path::set();
     let candidates = pair();
     let a = &candidates[0];
     let b = good_fp(&candidates[1], "beta");
@@ -1309,6 +1328,7 @@ fn boilerplate_verdict_text_is_rejected() {
 
 #[test]
 fn a_surviving_verdict_must_reference_the_candidate_and_cite_its_file() {
+    crate::isolated_path::set();
     let candidates = pair();
     let a = &candidates[0];
     let b = good_fp(&candidates[1], "beta");

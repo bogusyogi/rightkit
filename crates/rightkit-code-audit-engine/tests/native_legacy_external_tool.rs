@@ -1,3 +1,6 @@
+#[path = "common/isolated_path.rs"]
+mod isolated_path;
+
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -212,6 +215,7 @@ fn plan(inventory: &InventoryEnvelope) -> rightkit_code_audit_engine::FrozenPlan
 
 #[test]
 fn completed_receipt_reads_immutable_stdout_and_projects_result() {
+    crate::isolated_path::set();
     let root = root();
     fs::write(root.join("package.json"), "{}").unwrap();
     let inventory = inventory();
@@ -251,6 +255,7 @@ fn completed_receipt_reads_immutable_stdout_and_projects_result() {
 
 #[test]
 fn native_owner_denial_preserves_plan_report_binding_and_provider_coverage() {
+    crate::isolated_path::set();
     let root = root();
     fs::write(
         root.join("package.json"),
@@ -331,6 +336,7 @@ fn native_owner_denial_preserves_plan_report_binding_and_provider_coverage() {
 
 #[test]
 fn terminal_states_remain_incomplete_and_typed() {
+    crate::isolated_path::set();
     for state in [
         ExecutionState::MissingExecutable,
         ExecutionState::UnauthorizedEffect,
@@ -385,6 +391,7 @@ impl ExternalProjectTool for SandboxRefusedTool {
 
 #[test]
 fn sandbox_refusal_is_typed_unavailable_not_a_failed_provider() {
+    crate::isolated_path::set();
     let root = root();
     fs::write(root.join("package.json"), "{}").unwrap();
     let inventory = inventory();
@@ -427,6 +434,7 @@ fn sandbox_refusal_is_typed_unavailable_not_a_failed_provider() {
 
 #[test]
 fn untyped_json_can_never_become_a_false_clean() {
+    crate::isolated_path::set();
     let root = root();
     fs::write(root.join("package.json"), "{}").unwrap();
     let inventory = inventory();
@@ -463,6 +471,7 @@ fn untyped_json_can_never_become_a_false_clean() {
 
 #[test]
 fn gitleaks_json_is_redacted_before_projection() {
+    crate::isolated_path::set();
     let root = root();
     fs::write(root.join("package.json"), "{}").unwrap();
     let inventory = inventory();
@@ -497,6 +506,7 @@ fn gitleaks_json_is_redacted_before_projection() {
 
 #[test]
 fn production_adapter_resolves_and_seals_symbolic_request() {
+    crate::isolated_path::set();
     let root = root();
     let bin = root.join("node_modules/.bin");
     fs::create_dir_all(&bin).unwrap();
@@ -538,6 +548,7 @@ fn production_adapter_resolves_and_seals_symbolic_request() {
 
 #[test]
 fn managed_test_without_trust_has_no_start_receipt_or_tree_writes() {
+    crate::isolated_path::set();
     let root = root();
     fs::write(
         root.join("package.json"),
@@ -607,6 +618,7 @@ fn managed_test_without_trust_has_no_start_receipt_or_tree_writes() {
 
 #[test]
 fn malformed_enrollment_fails_before_copy_or_client_call() {
+    crate::isolated_path::set();
     let root = root();
     fs::write(
         root.join("package.json"),
@@ -677,6 +689,7 @@ fn malformed_enrollment_fails_before_copy_or_client_call() {
 
 #[test]
 fn missing_attested_client_is_typed_unavailable_before_copy_or_tool_call() {
+    crate::isolated_path::set();
     let root = root();
     fs::write(
         root.join("package.json"),
@@ -730,6 +743,7 @@ fn missing_attested_client_is_typed_unavailable_before_copy_or_tool_call() {
 
 #[test]
 fn enrolled_runner_registration_and_version_gaps_do_not_copy_or_launch() {
+    crate::isolated_path::set();
     for (adapters, expected_reason) in [
         (json!({}), "managed-test-runner-not-registered:pnpm"),
         (
@@ -819,6 +833,7 @@ fn enrolled_runner_registration_and_version_gaps_do_not_copy_or_launch() {
 
 #[test]
 fn enrolled_managed_test_requires_admission_before_git_inventory_or_copy() {
+    crate::isolated_path::set();
     let root = root();
     fs::write(
         root.join("package.json"),
@@ -898,6 +913,7 @@ fn enrolled_managed_test_requires_admission_before_git_inventory_or_copy() {
 
 #[test]
 fn rust_managed_tests_without_trust_refuse_before_copy_or_tool_call() {
+    crate::isolated_path::set();
     let root = root();
     fs::create_dir_all(root.join("node_modules/.bin")).unwrap();
     fs::write(root.join("Cargo.toml"), "[package]\nname='fixture'\n").unwrap();
@@ -948,6 +964,7 @@ fn rust_managed_tests_without_trust_refuse_before_copy_or_tool_call() {
 
 #[test]
 fn candidate_generator_reports_audit_hits_as_candidates_never_findings() {
+    crate::isolated_path::set();
     let root = root();
     fs::write(root.join("package.json"), "{}").unwrap();
     let inventory = inventory();
