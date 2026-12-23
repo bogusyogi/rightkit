@@ -99,6 +99,32 @@ impl Dictation {
         }
     }
 
+    /// The dictation of this computer: its speech host, the recording folder `folder_name` and a
+    /// microphone recorder on threads named `capture_thread`. `None` when the folder is unusable.
+    pub fn system(
+        folder_name: &str,
+        capture_thread: &'static str,
+        request_prefix: &str,
+        events: Arc<dyn VoiceEvents>,
+    ) -> Option<Arc<Self>> {
+        let folder = RecordingFolder::system(folder_name).ok()?;
+        Some(Arc::new(
+            Self::new(
+                super::host::os_has_speech_host(),
+                super::host::suite_root(),
+                folder,
+                events,
+                Box::new(move || Box::new(super::capture::CpalRecorder::new(capture_thread))),
+            )
+            .with_request_prefix(request_prefix),
+        ))
+    }
+
+    /// [`Self::availability`], or `Hidden` when there is no dictation.
+    pub fn availability_of(dictation: Option<&Self>) -> Availability {
+        dictation.map_or(Availability::Hidden, Self::availability)
+    }
+
     pub fn with_request_prefix(mut self, request_prefix: impl Into<String>) -> Self {
         self.request_prefix = request_prefix.into();
         self

@@ -41,6 +41,22 @@ pub fn default_write_deny() -> Vec<String> {
     with_runtime_glob(DEFAULT_WRITE_DENY)
 }
 
+/// Start-up check that both deny lists in effect protect the runtime folder of `state_dir` and no
+/// longer name the default one. Panics otherwise.
+pub fn assert_runtime_deny_in_effect(state_dir: &str) {
+    let ours = format!("**/{state_dir}/runtime/**");
+    let theirs = "**/.rightkit/runtime/**";
+    for (list, name) in [
+        (default_read_deny(), "read"),
+        (default_write_deny(), "write"),
+    ] {
+        assert!(
+            list.contains(&ours) && !list.iter().any(|glob| glob == theirs),
+            "the {name} deny list must hold {ours} and not {theirs}: {list:?}"
+        );
+    }
+}
+
 fn with_runtime_glob(list: &[&str]) -> Vec<String> {
     list.iter()
         .map(|s| {

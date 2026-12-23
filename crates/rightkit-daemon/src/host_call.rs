@@ -27,6 +27,15 @@ impl std::fmt::Display for SiblingCallError {
 
 impl std::error::Error for SiblingCallError {}
 
+/// The bearer a discovery record may be used with: none while the local transport is on.
+pub fn discovery_bearer(local_transport_enabled: bool, record_token: &str) -> Option<&str> {
+    if local_transport_enabled {
+        None
+    } else {
+        Some(record_token)
+    }
+}
+
 /// Call `method` on the service `service` of app `app`, served by the executable `executable`
 /// beside this one, within `deadline`. Blocks.
 ///

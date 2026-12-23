@@ -571,6 +571,24 @@ impl DaemonHost {
         }
     }
 
+    /// The current connection, refusing with `absent` when there is none.
+    ///
+    /// # Errors
+    ///
+    /// No daemon has been started or adopted, or the lock is poisoned.
+    pub fn require_connection(&self, absent: &str) -> Result<DaemonConnection, String> {
+        self.connection()?.ok_or_else(|| absent.to_string())
+    }
+
+    /// Run the quit sequence off the event loop, then exit the app with code 0.
+    pub fn quit_then_exit(&'static self, app: &AppHandle) {
+        let handle = app.clone();
+        tauri::async_runtime::spawn(async move {
+            self.quit_within_budget(&handle).await;
+            handle.exit(0);
+        });
+    }
+
     /// True for the first caller only: that caller runs the exit sequence.
     pub fn claim_exit_cleanup(&self) -> bool {
         !self.exit_claimed.swap(true, Ordering::SeqCst)
