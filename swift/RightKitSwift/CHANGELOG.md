@@ -1,5 +1,13 @@
 # RightKitSwift changelog
 
+## Unreleased
+
+- RightKitStore, moved from a host app: `ComposerDraftScope`, `ComposerDraftStore`, `FileComposerDraftPersistence` and the `MessageOutbox` queue and controls. RightKitStore now depends on RightKitFS and RightKitJobQueue. The host supplies the storage root and legacy locations. Additive.
+- RightKitIntents, moved from a host app: x-callback-url parsing and `CallbackURLController`, `WorkspaceDeepLinkRouteParser`, `ExternalSchemeClassifier` and `ExternalSchemeConsentStore`. The host supplies its schemes and the storage key. Additive.
+- New target and product `RightKitApprovals` (tests `RightKitApprovalsTests`), moved from a host app: `ApprovalBinding`, `PendingApprovalCard`, `ApprovalProofBuilder`, `ApprovalDecisionBody` and `ApprovalDeviceKey`. The host supplies the signing domain and the key tag. Additive.
+- New target and product `RightKitFileBrowser` (tests `RightKitFileBrowserTests`), moved from a host app: `FilePreviewFileSystem`, `LocalFilePreviewFileSystem`, its models and `FilePreviewError`, and `SaveRevisionCache`. The host supplies the cache file, the file reference scheme and the log subsystem. Additive.
+- New target and product `RightKitTranscriptContent` (tests `RightKitTranscriptContentTests`), moved from a host app: `RightKitTranscriptExportFormatter`, writer and iOS export menu, `RightKitSessionPackageImporter`, `TerminalOutputSanitizer` and `MessageLinkNormalizer`. Export words and menu labels are parameters with neutral defaults; the file link scheme is `MessageLinkNormalizer(fileScheme:)`. Additive.
+
 ## 0.13.0 - 2026-12-23
 
 Password-vault copies (#2521), capture exclusion and one-shot sound (#413), device-code sign-in (#1705) and the control lint (#2011).

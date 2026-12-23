@@ -57,6 +57,9 @@ let package = Package(
         .library(name: "RightKitURLPolicy", targets: ["RightKitURLPolicy"]),
         .library(name: "RightKitDaemonClient", targets: ["RightKitDaemonClient"]),
         .library(name: "RightKitAgentClient", targets: ["RightKitAgentClient"]),
+        .library(name: "RightKitTranscriptContent", targets: ["RightKitTranscriptContent"]),
+        .library(name: "RightKitFileBrowser", targets: ["RightKitFileBrowser"]),
+        .library(name: "RightKitApprovals", targets: ["RightKitApprovals"]),
         // macOS CloudKit helper for rightkit-sync (rightkit#1302). Apps build it with
         // `swift build --product rightkit-cloudkit-helper`; the body is compiled on macOS only.
         .executable(name: "rightkit-cloudkit-helper", targets: ["rightkit-cloudkit-helper"]),
@@ -90,7 +93,7 @@ let package = Package(
         .target(name: "RightKitIngestSync", dependencies: ["RightKitCloudSync", "RightKitAppleCredentials", "RightKitLicense"], swiftSettings: [.swiftLanguageMode(.v5)]),
         // App Group primitives, share-extension intake queue, Live Activity lifecycle, WatchConnectivity
         // delivery ledger. Foundation-only (ActivityKit/WatchConnectivity guarded by canImport).
-        .target(name: "RightKitStore"),
+        .target(name: "RightKitStore", dependencies: ["RightKitFS", "RightKitJobQueue"]),
         .testTarget(name: "RightKitStoreTests", dependencies: ["RightKitStore"]),
         .target(name: "RightKitImportQueue", dependencies: ["RightKitStore"]),
         .testTarget(name: "RightKitImportQueueTests", dependencies: ["RightKitImportQueue"]),
@@ -184,5 +187,15 @@ let package = Package(
         .target(name: "RightKitDaemonClient", dependencies: ["CRightKitDarwinNotify"]),
         .target(name: "RightKitAgentClient"),
         .testTarget(name: "RightKitAgentClientTests", dependencies: ["RightKitAgentClient"]),
+        // Transcript export to Markdown and JSON, session package import, terminal escape stripping and message
+        // link normalizing. Foundation; the export menu is iOS only.
+        // File browser data: listing, search, read, contained write and revision caches under a workspace root.
+        .target(name: "RightKitFileBrowser"),
+        .testTarget(name: "RightKitFileBrowserTests", dependencies: ["RightKitFileBrowser"]),
+        // Approval binding, signed proof and decision body; the device key is a RightKitCredentials OwnerKey.
+        .target(name: "RightKitApprovals", dependencies: ["RightKitCredentials"]),
+        .testTarget(name: "RightKitApprovalsTests", dependencies: ["RightKitApprovals"]),
+        .target(name: "RightKitTranscriptContent"),
+        .testTarget(name: "RightKitTranscriptContentTests", dependencies: ["RightKitTranscriptContent"]),
     ],
 )
