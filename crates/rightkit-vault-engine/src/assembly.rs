@@ -1,0 +1,553 @@
+//! The whole engine process of an app that hosts the vault (feature `assembly`): the sidecar over stdio and the
+//! one-shot command line, over one command table.
+//!
+//! - `<engine> [--stdio]` serves `rightkit-job-queue` frames. This is the one process that holds vault keys: the
+//!   per-user broker hosts the vault, the window's stdio calls go through the same vault (and its idle clock), and
+//!   the OS session events lock it.
+//! - `<engine> <words> [--input <json>]` runs once with no vault: a second process that opened it would be a second
+//!   key holder, so vault access outside the window goes through the broker.
+//! - `<engine> contract`, `--version` and `--help` open no store.
+//!
+//! A failure before the dispatcher is `{"error":{"code","message"}}` on stdout. Exit codes: 0 ok, 1 state not
+//! reached, 2 refused or bad usage (an unknown command included), 3 no result known.
+//!
+//! The app gives every name, the file layout, the signers and the words ([`EngineConfig`], [`VaultConfig`]).
+
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use rightkit_agent_tools::app_contract::AppContract;
+use rightkit_agent_tools::contract_entry::handle_read_only_entry;
+use rightkit_crash::{install_process_hook, CrashConfig, ProcessKind};
+use rightkit_credentials::{Config, Namespace, Store};
+use rightkit_daemon::{PeerPolicy, Service, Suite};
+use rightkit_job_queue::{
+    exit_with_error, read_only_reply, run_cli_delivered, serve, CommandSet, Dispatcher,
+    CONTRACT_VERSION,
+};
+use rightkit_password_vault::broker::{Broker, BrokerConfig};
+use rightkit_password_vault::engine::{
+    AgentHook, OsKeyStore, VaultCommands, AGENT_METHODS, EXTENSION_ONLY_METHODS, METHODS,
+    OWNER_LINE_METHODS,
+};
+use rightkit_password_vault::KdfParams;
+use rightkit_vault_agent::{AgentConfig, AgentEngine};
+use rightkit_vault_connectors::HttpTransport;
+use rightkit_vault_native_host::commands::{BrowserCommands, INSTALL, REMOVE, STATUS};
+use rightkit_vault_sync::driver::{https, DriverConfig, SyncHost, SYNC_METHODS};
+use rightkit_vault_workload::owner::{WorkloadHost, WORKLOAD_METHODS};
+use serde_json::json;
+
+use crate::browser::BrowserGuard;
+use crate::health::HealthHost;
+use crate::import::ImportHost;
+use crate::passkey::PasskeyHost;
+use crate::session::watch_session;
+use crate::ssh::SshHost;
+use crate::{agent_ssh, commands, hook, host, Changed, SiblingService};
+
+/// What the app's engine executable is.
+#[derive(Debug, Clone, Copy)]
+pub struct EngineConfig {
+    /// The engine's name: in the `hello` frame, in `doctor` and on stderr.
+    pub name: &'static str,
+    pub version: &'static str,
+    /// The text of `--help`.
+    pub usage: &'static str,
+    /// The app's command-line contract for agents. It must not open a store.
+    pub contract: fn() -> Result<AppContract, String>,
+    /// The app's private data root. It is asked after the answers that need no store, and before any store opens.
+    pub data_root: fn() -> Result<PathBuf, String>,
+    /// Which copy of the app this is, for `doctor`.
+    pub identity: fn() -> &'static str,
+    /// `browser.*` over the data root; the flag says whether the window asks, which alone may change anything.
+    pub browsers: fn(&Path, bool) -> BrowserCommands,
+    /// The vault's names. Asked only by the process that serves over stdio.
+    pub vault: fn() -> Result<VaultConfig, String>,
+    /// Told what sync could not save when no caller was waiting. Never a secret.
+    pub notice: fn(&str),
+}
+
+/// Where the vault and its features keep their files, under the app data root.
+#[derive(Debug, Clone, Copy)]
+pub struct VaultFiles {
+    pub vault_dir: &'static str,
+    /// The vault file, in `vault_dir`. Client sync keeps its state file beside it.
+    pub vault_file: &'static str,
+    /// The halt marker, in `vault_dir`: it exists while the owner has stopped every agent.
+    pub halt_file: &'static str,
+    pub sync_dir: &'static str,
+    pub workload_dir: &'static str,
+    pub ssh_dir: &'static str,
+}
+
+/// The credential store namespaces of the vault and its features.
+#[derive(Debug, Clone)]
+pub struct VaultCredentials {
+    /// Holds this device's vault Secret Key, under `key_account`.
+    pub vault: String,
+    pub key_account: &'static str,
+    pub sync: String,
+    pub workload: String,
+}
+
+/// The broker's service name and the `hello` app labels it tells apart.
+#[derive(Debug, Clone)]
+pub struct BrokerNames {
+    pub service: String,
+    pub window_app: &'static str,
+    pub cli_app: &'static str,
+    pub agent_app: &'static str,
+    pub extension_app: &'static str,
+}
+
+/// A service of the engine for one program of the app.
+#[derive(Debug, Clone)]
+pub struct SiblingNames {
+    pub service: String,
+    /// The app label its caller connects with.
+    pub app: &'static str,
+    /// The caller's program name, without `.exe`.
+    pub program: &'static str,
+}
+
+/// Everything the app decides about the vault.
+#[derive(Debug, Clone)]
+pub struct VaultConfig {
+    /// The per-user suite the local services live under.
+    pub suite: Suite,
+    pub files: VaultFiles,
+    pub credentials: VaultCredentials,
+    pub broker: BrokerNames,
+    /// The browser's native messaging host, the one program that may ask whether an agent is at work.
+    pub browser: SiblingNames,
+    /// The passkey provider, the one program that may make or use a passkey.
+    pub passkeys: SiblingNames,
+    /// Who may call the broker and the two services.
+    pub signers: PeerPolicy,
+    /// The start of an agent's SSH pipe name on Windows.
+    pub ssh_pipe_prefix: &'static str,
+    /// The name an open or sealed export carries.
+    pub exporter: &'static str,
+    /// The app's name in its sync, recovery and backup file formats.
+    pub format_prefix: &'static str,
+}
+
+/// Every method the window may call over this engine: the engine's `doctor`, `browser.*`, and the vault's own
+/// methods and features without those of the command line, the browser extension and the agent endpoint. A shell's
+/// allowlist takes this list.
+pub fn window_methods() -> Vec<&'static str> {
+    let vault = METHODS.iter().copied().filter(|method| {
+        !AGENT_METHODS.contains(method)
+            && !EXTENSION_ONLY_METHODS.contains(method)
+            && !OWNER_LINE_METHODS.contains(method)
+    });
+    ["doctor", STATUS, INSTALL, REMOVE]
+        .into_iter()
+        .chain(vault)
+        .chain(crate::import::METHODS.iter().copied())
+        .chain(crate::health::METHODS.iter().copied())
+        .chain(SYNC_METHODS.iter().copied())
+        .chain(WORKLOAD_METHODS.iter().copied())
+        .collect()
+}
+
+/// The whole program: the arguments decide between the sidecar and the one-shot command line. Ends the process.
+pub fn run(args: Vec<String>, config: &EngineConfig) -> ! {
+    if let Some(code) = without_a_store(
+        &args,
+        config,
+        &mut io::stdout().lock(),
+        &mut io::stderr(),
+    ) {
+        std::process::exit(code);
+    }
+    // The app makes its release-or-test decision here, before any store opens.
+    let data = (config.data_root)().unwrap_or_else(|e| exit_with_error("data_root", &e, 1));
+    install_process_hook(
+        ProcessKind::Engine,
+        CrashConfig::new(config.name, config.version, data.join("crashes")),
+    );
+
+    if args.first().is_none_or(|first| first == "--stdio") {
+        let vault = (config.vault)()
+            .and_then(|vault| start_vault(config, &vault, &data))
+            .unwrap_or_else(|e| exit_with_error("vault_start", &e, 1));
+        watch_session(Arc::clone(&vault.broker), config.name)
+            .unwrap_or_else(|e| exit_with_error("session_watch", &e, 1));
+        let served = serve(
+            Arc::new(dispatcher(config, &data, Some(vault.window))),
+            io::BufReader::new(io::stdin()),
+            io::stdout(),
+            false,
+        );
+        std::process::exit(host::end_host(
+            served.is_ok(),
+            &vault.broker,
+            &vault.ssh,
+            &vault.siblings,
+        ));
+    }
+
+    let code = run_cli_delivered(
+        &dispatcher(config, &data, None),
+        args.into_iter(),
+        &mut io::stdin(),
+        &mut io::stdout(),
+        &mut io::stderr(),
+    );
+    std::process::exit(code);
+}
+
+/// The contract, the version and the help: an agent may read them before the app ever ran.
+fn without_a_store(
+    args: &[String],
+    config: &EngineConfig,
+    out: &mut dyn Write,
+    usage_out: &mut dyn Write,
+) -> Option<i32> {
+    if let Some(written) = handle_read_only_entry(args, config.contract, out) {
+        return Some(written.unwrap_or(1));
+    }
+    read_only_reply(args, config.version, config.usage, out, usage_out)
+}
+
+/// The part of the OS credential store named `namespace`.
+fn store(namespace: &str) -> Result<Store, String> {
+    let namespace = Namespace::new(namespace).map_err(|e| e.to_string())?;
+    Ok(Store::open(Config::new(namespace)))
+}
+
+/// Where this device's vault Secret Key is kept.
+fn vault_key(config: &VaultConfig) -> Result<OsKeyStore, String> {
+    Ok(OsKeyStore::new(
+        store(&config.credentials.vault)?,
+        config.credentials.key_account,
+    ))
+}
+
+fn vault_file(files: &VaultFiles, data: &Path) -> PathBuf {
+    data.join(files.vault_dir).join(files.vault_file)
+}
+
+/// The vault command set over the vault file under the app data root, its device Secret Key in the OS credential
+/// store.
+fn vault_commands(
+    config: &VaultConfig,
+    data: &Path,
+    hook: Arc<dyn AgentHook>,
+) -> Result<VaultCommands, String> {
+    rightkit_fs::ensure_private_dir(&data.join(config.files.vault_dir))
+        .map_err(|e| e.to_string())?;
+    Ok(VaultCommands::new(
+        vault_file(&config.files, data),
+        KdfParams::recommended(),
+        Box::new(vault_key(config)?),
+    )
+    .with_agent(hook))
+}
+
+/// Hosts the vault as the per-user local service on the app's suite. Every caller must carry the app's signing
+/// identity.
+fn start_broker(
+    engine: &EngineConfig,
+    config: &VaultConfig,
+    data: &Path,
+    hook: Arc<dyn AgentHook>,
+) -> Result<Arc<Broker>, String> {
+    let names = &config.broker;
+    // The third label: the agent endpoint may call the agent methods only (never decide, pair or reveal).
+    let broker = BrokerConfig::new(
+        &names.service,
+        engine.version,
+        names.window_app,
+        names.cli_app,
+        config.signers.clone(),
+    )
+    .agent_app(names.agent_app)
+    // The fourth: the browser native messaging host, `EXTENSION_METHODS` only.
+    .extension_app(names.extension_app);
+    host::start_broker(&config.suite, vault_commands(config, data, hook)?, broker)
+}
+
+fn sibling(engine: &EngineConfig, names: &SiblingNames, signers: &PeerPolicy) -> SiblingService {
+    SiblingService {
+        service: names.service.clone(),
+        app: names.app.to_string(),
+        program: names.program.to_string(),
+        version: engine.version.to_string(),
+        signers: signers.clone(),
+    }
+}
+
+/// What runs beside the vault for as long as the engine does.
+struct Vault {
+    broker: Arc<Broker>,
+    /// The window's command set: the vault's own methods and those of every feature.
+    window: Arc<dyn CommandSet>,
+    ssh: SshHost,
+    /// The endpoints of the passkey provider and the browser host.
+    siblings: Vec<Service>,
+}
+
+/// Puts the engine together. Each feature gets the vault through the hook and adds its methods to the window's
+/// command set alone; what an agent, the command line or the browser may call is the broker's own list.
+fn start_vault(engine: &EngineConfig, config: &VaultConfig, data: &Path) -> Result<Vault, String> {
+    let files = &config.files;
+    // The standard connectors over the system HTTP transport. No custom connector definitions yet: the owner's
+    // trusted store for them does not exist, so the list is empty rather than read from anywhere else.
+    let agent = AgentEngine::new(AgentConfig {
+        transport: Arc::new(HttpTransport::new()),
+        custom_connectors: Vec::new(),
+        clock: None,
+        halt_marker: Some(data.join(files.vault_dir).join(files.halt_file)),
+    })
+    .map_err(|e| format!("agent engine: {e}"))?;
+    let agent = Arc::new(agent);
+    let ssh = SshHost::start(
+        agent_ssh::ssh_directory(Arc::clone(&agent)),
+        data.join(files.ssh_dir),
+        config.ssh_pipe_prefix,
+    )?;
+    let sync = SyncHost::new(DriverConfig {
+        vault_file: vault_file(files, data),
+        settings_dir: data.join(files.sync_dir),
+        store: store(&config.credentials.sync)?,
+        secret_key: Arc::new(vault_key(config)?),
+        format_prefix: config.format_prefix.to_string(),
+        notice: engine.notice,
+        connect: https(),
+    });
+    let workload = WorkloadHost::new(
+        data.join(files.workload_dir),
+        store(&config.credentials.workload)?,
+    )?;
+    // An import or a passkey writes the vault without the window's own save, so sync is told.
+    let changed: Changed = {
+        let sync = Arc::clone(&sync);
+        Arc::new(move || sync.changed())
+    };
+    let import = ImportHost::new(data, config.exporter, Arc::clone(&changed));
+    let health = HealthHost::new();
+    let passkeys = PasskeyHost::new(changed);
+    let browser = BrowserGuard::new();
+
+    let mut inner = agent_ssh::notifying_hook(agent, ssh.wake());
+    inner = workload.hook(sync.hook(inner));
+    inner = hook(health.clone(), hook(import.clone(), inner));
+    // Outermost: it sees every agent call, to tell the browser extension whether an agent is at work.
+    inner = browser.hook(hook(passkeys.clone(), inner));
+
+    let broker = start_broker(engine, config, data, inner)?;
+    let siblings = vec![
+        browser.start(
+            &config.suite,
+            &sibling(engine, &config.browser, &config.signers),
+        )?,
+        passkeys.start(
+            &config.suite,
+            &sibling(engine, &config.passkeys, &config.signers),
+        )?,
+    ];
+    let window = workload.commands(sync.commands(broker.command_set()));
+    Ok(Vault {
+        window: commands(health, commands(import, window)),
+        broker,
+        ssh,
+        siblings,
+    })
+}
+
+/// The one dispatcher behind both surfaces. `vault` is the vault command set the broker shares with the window
+/// (stdio only); the one-shot command line has none.
+fn dispatcher(
+    config: &EngineConfig,
+    data: &Path,
+    vault: Option<Arc<dyn CommandSet>>,
+) -> Dispatcher {
+    let root = data.display().to_string();
+    let (name, version, identity) = (config.name, config.version, config.identity);
+    let dispatcher = Dispatcher::new(name, version).with_doctor(Arc::new(
+        move |dry_run: bool, methods: &[String]| {
+            json!({
+                "ok": true,
+                "engine": name,
+                "identity": identity(),
+                "version": version,
+                "contract_version": CONTRACT_VERSION,
+                "app_data": root,
+                "dry_run": dry_run,
+                "methods": methods,
+            })
+        },
+    ));
+    let dispatcher = dispatcher.with(Arc::new((config.browsers)(data, vault.is_some())));
+    match vault {
+        Some(vault) => dispatcher.with(vault),
+        None => dispatcher,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn config() -> EngineConfig {
+        EngineConfig {
+            name: "sample-engine",
+            version: "1.2.3",
+            usage: "usage: sample-engine",
+            contract: || Err("no contract".to_string()),
+            data_root: || Err("no store may open here".to_string()),
+            identity: || "sample",
+            browsers: |data, window| {
+                BrowserCommands::new("sample-host", data.join("hosts"), false, "refused")
+                    .serve_changes(window)
+            },
+            vault: || Err("no vault may open here".to_string()),
+            notice: |_| {},
+        }
+    }
+
+    #[test]
+    fn the_window_may_call_exactly_these_methods() {
+        let mut listed = window_methods();
+        listed.sort_unstable();
+        let mut expected = vec![
+            "doctor",
+            "browser.status",
+            "browser.install",
+            "browser.remove",
+            "vault.status",
+            "vault.create",
+            "vault.unlock",
+            "vault.unlock_device",
+            "vault.enroll_device",
+            "vault.unenroll_device",
+            "vault.lock",
+            "vault.change_password",
+            "vault.collections",
+            "vault.collection.add",
+            "vault.list",
+            "vault.get",
+            "vault.matches",
+            "vault.reveal",
+            "vault.totp",
+            "vault.capture.take",
+            "vault.save",
+            "vault.delete",
+            "vault.generate",
+            "vault.conflicts",
+            "vault.resolve",
+            "vault.import.preview",
+            "vault.import.commit",
+            "vault.export.sealed",
+            "vault.health.report",
+            "vault.health.breach_check",
+            "vault.sync.status",
+            "vault.sync.now",
+            "vault.sync.devices",
+            "vault.sync.pair_begin",
+            "vault.sync.pair_confirm",
+            "vault.sync.revoke",
+            "vault.sync.configure",
+            "vault.sync.set_token",
+            "vault.sync.join_begin",
+            "vault.sync.join_offer",
+            "vault.sync.join_confirm",
+            "vault.sync.join_countersign",
+            "vault.sync.join_finish",
+            "vault.recovery.kit",
+            "vault.recovery.status",
+            "vault.recovery.setup",
+            "vault.recovery.rotate",
+            "vault.backup.export",
+            "vault.backup.restore",
+            "vault.agent.approvals",
+            "vault.agent.decide",
+            "vault.agent.principals",
+            "vault.agent.pair",
+            "vault.agent.revoke",
+            "vault.agent.receipts",
+            "vault.workload.catalog",
+            "vault.workload.list",
+            "vault.workload.begin",
+            "vault.workload.reveal",
+            "vault.workload.issue",
+            "vault.workload.revoke",
+            "vault.workload.revocations",
+            "vault.agent.grants",
+            "vault.agent.halt",
+            "vault.agent.resume",
+            "vault.attachment.add",
+            "vault.attachment.remove",
+            "vault.attachment.save",
+            "vault.attachments",
+            "vault.backup.configure",
+            "vault.backup.drill",
+            "vault.backup.run",
+            "vault.backup.status",
+            "vault.defaults.get",
+            "vault.defaults.set",
+            "vault.edit",
+            "vault.events",
+            "vault.export.open",
+            "vault.generate.passphrase",
+            "vault.generate.username",
+            "vault.generated.clear",
+            "vault.generated.forget",
+            "vault.generated.keep",
+            "vault.generated.list",
+            "vault.generated.reveal",
+            "vault.health.dev_files",
+            "vault.hotp",
+            "vault.owner.decide",
+            "vault.owner.pending",
+            "vault.recovery_code.replace",
+            "vault.recovery_code.status",
+            "vault.recovery_code.take",
+            "vault.search",
+            "vault.templates",
+            "vault.trash",
+            "vault.trash.list",
+            "vault.trash.purge",
+            "vault.trash.restore",
+            "vault.travel.leave",
+            "vault.travel.return",
+            "vault.travel.status",
+            "vault.validate",
+            "vault.version.restore",
+            "vault.version.reveal",
+            "vault.versions",
+            "vault.versions.clear",
+        ];
+        expected.sort_unstable();
+        assert_eq!(listed, expected);
+    }
+
+    #[test]
+    fn the_one_shot_command_line_has_no_vault_and_changes_no_browser() {
+        let methods = dispatcher(&config(), Path::new("data"), None).methods();
+        assert!(!methods.iter().any(|method| method.starts_with("vault.")));
+        assert!(methods.iter().any(|method| method == STATUS));
+        assert!(!methods
+            .iter()
+            .any(|method| method == INSTALL || method == REMOVE));
+    }
+
+    #[test]
+    fn version_help_and_contract_are_answered_without_a_store() {
+        let answer = |words: &[&str]| {
+            let args: Vec<String> = words.iter().map(|word| word.to_string()).collect();
+            let (mut out, mut usage) = (Vec::new(), Vec::new());
+            without_a_store(&args, &config(), &mut out, &mut usage).map(|code| (code, out, usage))
+        };
+        assert!(matches!(answer(&["--version"]), Some((0, out, _)) if !out.is_empty()));
+        assert!(matches!(answer(&["--help"]), Some((0, _, usage)) if !usage.is_empty()));
+        assert!(answer(&["contract"]).is_some());
+        assert!(answer(&["doctor"]).is_none());
+        assert!(answer(&["--stdio"]).is_none());
+        assert!(answer(&[]).is_none());
+    }
+}

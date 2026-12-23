@@ -4,6 +4,7 @@
 //! Only an app's unpublished `<app>-dev` crate may depend on this crate. A binary that calls
 //! [`enter`] carries the marker `@rightkit/release` refuses at notarization, signing and upload.
 
+pub mod isolated;
 mod recovery;
 mod session;
 

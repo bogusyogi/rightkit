@@ -24,12 +24,29 @@ use serde::Serialize;
 use crate::broker::PathBroker;
 use crate::error::ShellError;
 
-use rightkit_clipboard::platform_snapshot;
+use rightkit_clipboard::{platform_snapshot, ConcealedGuard};
 pub use rightkit_clipboard::{
     clipboard_temp_dir, dib_to_bmp, formats, named_board_refusal, purge_stale, read, read_with,
     write, Board, ClipboardContent, ClipboardImage, ClipboardOptions, ClipboardSnapshot,
     ImagePreference, DEFAULT_PURGE_AFTER,
 };
+
+/// The secret the shell last put on the general clipboard, as a keyed hash
+/// ([`rightkit_clipboard::ConcealedGuard`]). The shell manages one for the `clipboard_*_secret`
+/// commands and clears it at exit, before it stops the engine.
+#[derive(Default)]
+pub struct SecretClipboard(ConcealedGuard);
+
+impl SecretClipboard {
+    pub(crate) fn copy(&self, value: &str) -> Result<(), String> {
+        self.0.copy(&Board::General, value)
+    }
+
+    /// `false` when nothing was copied here, or something else is on the clipboard now.
+    pub(crate) fn clear(&self) -> Result<bool, String> {
+        self.0.clear_if_unchanged(&Board::General)
+    }
+}
 
 /// Typed result of reading the clipboard for an "open" or "paste" action. Serialises as
 /// `{"kind": "files" | "image" | "text" | "none", ...}`.
@@ -178,4 +195,15 @@ fn unique_stamp() -> String {
         .map(|d| d.as_nanos())
         .unwrap_or(0);
     format!("{nanos}-{}", COUNTER.fetch_add(1, Ordering::Relaxed))
+}
+
+#[cfg(test)]
+mod secret_tests {
+    use super::*;
+
+    #[test]
+    fn nothing_copied_here_means_nothing_is_cleared() {
+        // The person's own clipboard is never touched: no hash is held, so no board is opened.
+        assert_eq!(SecretClipboard::default().clear(), Ok(false));
+    }
 }

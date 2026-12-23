@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.11
+
+- `app_contract`: `AppTool::for_use` and `ToolUse` derive a tool's effect, approval, availability and idempotency from what the call does.
+
 ## 0.4.10
 
 - `model_commands`: `ModelCommands` and `CommandHostSlot`, the model-facing command list and the slot that hosts its service. Moved from HeardRight. (bogusyogi/heardright#349)

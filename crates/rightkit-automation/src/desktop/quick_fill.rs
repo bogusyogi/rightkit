@@ -20,7 +20,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use serde_json::{json, Value};
 
-use super::verified_fill::{ArmedTarget, FillRefusal, ForegroundIdentity, ForegroundSnapshot};
+use super::verified_fill::{
+    ArmedTarget, FillRefusal, ForegroundIdentity, ForegroundSnapshot, PickerEntry,
+};
 use crate::secret::{FieldOrigin, Secret};
 
 /// Browsers whose reported page origin is trusted: the image name, and the exact Authenticode signer common
@@ -123,6 +125,81 @@ pub enum Pick {
     Login(usize),
     Open,
     Dismissed,
+}
+
+/// The words of the menu. The app writes every one of them.
+#[derive(Debug, Clone, Copy)]
+pub struct MenuWords<'a> {
+    /// The one line shown while the vault is locked.
+    pub locked: &'a str,
+    /// The entry that opens the app.
+    pub open: &'a str,
+    /// The line for a page with no saved login, from the page's host.
+    pub no_login: fn(&str) -> String,
+    /// The line that counts the logins past the cap.
+    pub more: fn(usize) -> String,
+    /// A login's line, from its title and username as the engine holds them.
+    pub login: fn(Option<&str>, Option<&str>) -> String,
+}
+
+/// An [`Offer`] as menu entries, with what each entry means.
+#[derive(Debug)]
+pub struct Menu {
+    pub entries: Vec<PickerEntry>,
+    logins: usize,
+    open: usize,
+}
+
+impl Menu {
+    /// The entries for `offer`: its logins (or the one line saying why there are none), the count past the cap,
+    /// and last the entry that opens the app. Only logins and that entry can be chosen.
+    pub fn of(offer: &Offer<'_>, words: &MenuWords<'_>) -> Menu {
+        let info = |label: String| PickerEntry {
+            label,
+            enabled: false,
+        };
+        let mut entries: Vec<PickerEntry> = Vec::new();
+        let logins = match offer {
+            Offer::Locked => {
+                entries.push(info(words.locked.to_string()));
+                0
+            }
+            Offer::NoLogin { origin } => {
+                let host = origin.split_once("://").map_or(*origin, |(_, rest)| rest);
+                entries.push(info((words.no_login)(host)));
+                0
+            }
+            Offer::Logins { logins, more } => {
+                entries.extend(logins.iter().map(|login| PickerEntry {
+                    label: (words.login)(login.title.as_deref(), login.username.as_deref()),
+                    enabled: true,
+                }));
+                if *more > 0 {
+                    entries.push(info((words.more)(*more)));
+                }
+                logins.len()
+            }
+        };
+        let open = entries.len();
+        entries.push(PickerEntry {
+            label: words.open.to_string(),
+            enabled: true,
+        });
+        Menu {
+            entries,
+            logins,
+            open,
+        }
+    }
+
+    /// What the chosen entry means. Anything that is not a login or the open entry is a dismissal.
+    pub fn choice(&self, chosen: Option<usize>) -> Pick {
+        match chosen {
+            Some(index) if index == self.open => Pick::Open,
+            Some(index) if index < self.logins => Pick::Login(index),
+            _ => Pick::Dismissed,
+        }
+    }
 }
 
 /// How a fill ended. A notice has already been given through [`QuickFillPorts::notify`].
@@ -412,6 +489,58 @@ mod tests {
     use super::*;
 
     type Log = Rc<RefCell<Vec<&'static str>>>;
+
+    fn menu_words() -> MenuWords<'static> {
+        MenuWords {
+            locked: "locked",
+            open: "open",
+            no_login: |host| format!("none for {host}"),
+            more: |count| format!("{count} more"),
+            login: |title, user| {
+                format!("{}/{}", title.unwrap_or("-"), user.unwrap_or("-"))
+            },
+        }
+    }
+
+    #[test]
+    fn only_a_login_or_the_open_entry_can_be_chosen() {
+        let logins = [Login {
+            id: "1".into(),
+            title: Some("site".into()),
+            username: None,
+        }];
+        let offer = Offer::Logins {
+            logins: &logins,
+            more: 2,
+        };
+        let menu = Menu::of(&offer, &menu_words());
+        let shown: Vec<_> = menu
+            .entries
+            .iter()
+            .map(|e| (e.label.as_str(), e.enabled))
+            .collect();
+        assert_eq!(
+            shown,
+            [("site/-", true), ("2 more", false), ("open", true)]
+        );
+        assert_eq!(menu.choice(Some(0)), Pick::Login(0));
+        assert_eq!(menu.choice(Some(1)), Pick::Dismissed);
+        assert_eq!(menu.choice(Some(2)), Pick::Open);
+        assert_eq!(menu.choice(None), Pick::Dismissed);
+
+        let none = Menu::of(
+            &Offer::NoLogin {
+                origin: "https://example.org",
+            },
+            &menu_words(),
+        );
+        assert_eq!(none.entries[0].label, "none for example.org");
+        assert_eq!(none.choice(Some(0)), Pick::Dismissed);
+        assert_eq!(none.choice(Some(1)), Pick::Open);
+        let locked = Menu::of(&Offer::Locked, &menu_words());
+        assert_eq!(locked.entries[0].label, "locked");
+        assert_eq!(locked.choice(Some(0)), Pick::Dismissed);
+    }
 
     struct Ports {
         log: Log,

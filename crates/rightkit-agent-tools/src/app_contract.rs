@@ -140,6 +140,83 @@ pub enum AppAvailability {
     Approval,
 }
 
+/// What a call does, which settles its effect, its approval, its availability and whether a repeat is the same
+/// call.
+#[derive(Debug, Clone, Copy)]
+pub enum ToolUse {
+    /// Reads and needs no approval; a repeat is the same call.
+    Read,
+    /// Shuts access: a write that needs no approval, and a repeat is the same call.
+    Lock,
+    /// Makes something new each time: a read that needs no approval.
+    Generate,
+    /// Uses a stored secret, so the owner approves each use in the app.
+    Secret(AppEffect),
+}
+
+impl AppTool {
+    /// A free, short tool with no scopes and no capability fields, its policy fields derived from `usage`.
+    /// A tool that differs sets the field on the result.
+    pub fn for_use(
+        name: &str,
+        summary: &str,
+        input_schema: Value,
+        output_schema: Value,
+        usage: ToolUse,
+    ) -> Self {
+        let (effect, approval, idempotent) = match usage {
+            ToolUse::Read => (AppEffect::Read, AppApproval::None, true),
+            ToolUse::Lock => (AppEffect::Write, AppApproval::None, true),
+            ToolUse::Generate => (AppEffect::Read, AppApproval::None, false),
+            ToolUse::Secret(effect) => (effect, AppApproval::InApp, false),
+        };
+        Self {
+            name: name.to_string(),
+            summary: summary.to_string(),
+            input_schema,
+            output_schema,
+            events_schema: None,
+            effect,
+            availability: if approval == AppApproval::InApp {
+                AppAvailability::Approval
+            } else {
+                AppAvailability::Engine
+            },
+            approval,
+            licence: "free".to_string(),
+            long_running: false,
+            idempotent,
+            required_scopes: Vec::new(),
+            cancellable: None,
+            verification: None,
+            schema_revision: None,
+        }
+    }
+}
+
+#[cfg(test)]
+mod for_use_tests {
+    use super::*;
+
+    #[test]
+    fn each_use_settles_approval_availability_and_repeats() {
+        for (usage, effect, approval, availability, idempotent) in [
+            (ToolUse::Read, "read", "none", "engine", true),
+            (ToolUse::Lock, "write", "none", "engine", true),
+            (ToolUse::Generate, "read", "none", "engine", false),
+            (ToolUse::Secret(AppEffect::Read), "read", "in_app", "approval", false),
+            (ToolUse::Secret(AppEffect::Write), "write", "in_app", "approval", false),
+        ] {
+            let tool = AppTool::for_use("a", "b", Value::Null, Value::Null, usage);
+            let wire = serde_json::to_value(&tool).unwrap_or_default();
+            assert_eq!(wire["effect"], effect);
+            assert_eq!(wire["approval"], approval);
+            assert_eq!(wire["availability"], availability);
+            assert_eq!(wire["idempotent"], idempotent);
+        }
+    }
+}
+
 impl AppContract {
     /// Parse a size-bounded declaration and enforce its structural and policy rules.
     pub fn parse(json: &str) -> Result<Self, String> {
