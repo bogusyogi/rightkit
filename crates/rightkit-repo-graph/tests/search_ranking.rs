@@ -238,4 +238,29 @@ fn stale_overlay_pages_lose_and_repeat_nothing(root: &Path, whole: &[Value]) {
         ids(&seen),
         "the stale pages carry every match once, in ranked order"
     );
+
+    // A bound no candidate fits still ends: each page passes a candidate, or there is no cursor.
+    for bound in [envelope / 2, envelope, envelope + largest / 2, envelope + largest] {
+        let mut cursor: Option<String> = None;
+        let mut pages = 0;
+        loop {
+            let mut request = json!({"query": "handler", "limit": 1000, "maxBytes": bound});
+            if let Some(cursor) = &cursor {
+                request["cursor"] = json!(cursor);
+            }
+            let response = ask(root, "ranking-tiny-page", request);
+            let Some(result) = response.result.filter(|_| response.ok) else {
+                break;
+            };
+            pages += 1;
+            let next = result["nextCursor"].as_str().map(str::to_owned);
+            assert!(
+                next.is_none() || next != cursor,
+                "a {bound}-byte bound gives the same page again"
+            );
+            assert!(pages <= whole.len() + 1, "a {bound}-byte bound does not end");
+            let Some(next) = next else { break };
+            cursor = Some(next);
+        }
+    }
 }

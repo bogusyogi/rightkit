@@ -2571,29 +2571,49 @@ fn search(
             break;
         };
         let mut freed = 0usize;
+        let mut first_dropped = Value::Null;
         while freed < excess {
             let Some(dropped) = list.pop() else { break };
             freed += serde_json::to_vec(&dropped).map_or(0, |bytes| bytes.len() + 1);
             resume = kept_at.pop().unwrap_or(resume);
+            first_dropped = dropped;
         }
         if freed == 0 {
             break;
         }
         let left = list.len();
         result["candidateCount"] = json!(left);
-        result["nextCursor"] = json!(if rank_mode {
-            rank_cursor(&generation.generation_id, &normalized, resume)
-        } else {
-            search_cursor(&generation.generation_id, &normalized, resume)
-        });
         if result["state"] == "complete" {
             result["state"] = json!("partial");
         }
+        // A cursor back to the only candidate that did not fit would give the same empty page
+        // again. It is named and passed instead; when the answer does not fit even without it, no
+        // cursor is given, because every further page would be empty too.
         if left == 0 {
+            let id = first_dropped["id"].clone();
+            let bytes = serde_json::to_vec(&first_dropped).map_or(0, |bytes| bytes.len());
+            if let Some(list) = result["omissions"].as_array_mut() {
+                list.push(json!({
+                    "reason": "candidate_byte_ceiling",
+                    "id": id,
+                    "bytes": bytes,
+                }));
+            }
+            resume += 1;
+        }
+        result["nextCursor"] = if resume >= end {
+            Value::Null
+        } else if rank_mode {
+            json!(rank_cursor(&generation.generation_id, &normalized, resume))
+        } else {
+            json!(search_cursor(&generation.generation_id, &normalized, resume))
+        };
+        if left == 0 && serde_json::to_vec(&result).map_or(true, |bytes| bytes.len() > ceiling) {
+            result["nextCursor"] = Value::Null;
             if let Some(list) = result["omissions"].as_array_mut() {
                 list.push(json!({
                     "reason": "byte_bound_too_small",
-                    "detail": "the byte bound cannot hold the response envelope and one candidate; the cursor resumes at the first candidate it could not return",
+                    "detail": "the byte bound cannot hold the response envelope and one candidate; ask again with a larger maxBytes",
                     "bytes": limits.bytes,
                 }));
             }
