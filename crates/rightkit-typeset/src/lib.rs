@@ -268,11 +268,8 @@ mod tests {
             Source::Typst("= Hello".into()),
             Source::Math("sum_(i=1)^n i".into()),
         ] {
-            match t.render(&Request::new(src)).unwrap() {
-                Rendered::Svg(s) => assert!(s.contains("<svg")),
-                #[allow(unreachable_patterns)]
-                _ => panic!("expected svg"),
-            }
+            let page = t.render(&Request::new(src)).unwrap();
+            assert!(matches!(&page, Rendered::Svg(s) if s.contains("<svg")));
         }
     }
 
