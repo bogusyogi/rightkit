@@ -2,6 +2,7 @@
 
 ## 0.1.4
 
+- Search: a clock time (`10:30`) and a reply or forward prefix (`Re:invoice`, `Fwd:invoice`) are text; they were refused as unknown operators. Any other unknown operator is still refused by name. (bogusyogi/mailright#81)
 - Search: curly quotes mark a phrase like straight ones. macOS replaces typed quotes with curly ones, so a phrase search was refused as an invalid operator. (bogusyogi/mailright#14)
 
 ## 0.1.3

@@ -787,7 +787,16 @@ mod tests {
         let conn = test_conn();
         upsert_account(&conn, "a@x.com").unwrap();
         apply_messages(&conn, "a@x.com", &[msg("t1", &["INBOX"], false, 10)]).unwrap();
-        for q in ["appeal/review", "c^d", "(foo)", "- minus", "/", "***"] {
+        for q in [
+            "appeal/review",
+            "10:30",
+            "Re:invoice",
+            "c^d",
+            "(foo)",
+            "- minus",
+            "/",
+            "***",
+        ] {
             assert!(
                 crate::db::search_threads_scoped(&conn, q, None, None, None).is_ok(),
                 "query {q:?} must not fail FTS5"

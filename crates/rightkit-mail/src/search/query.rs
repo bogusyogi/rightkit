@@ -35,7 +35,13 @@ const OPERATORS: [&str; 18] = [
 ];
 
 pub fn syntax() -> Syntax {
-    Syntax::new(OPERATORS)
+    Syntax::new(OPERATORS).with_text_prefix(is_text_prefix)
+}
+
+/// `10:30` and `Re:invoice` are text; any other word before a colon that is no operator is refused by name.
+fn is_text_prefix(word: &str) -> bool {
+    matches!(word, "re" | "fw" | "fwd")
+        || (!word.is_empty() && word.bytes().all(|b| b.is_ascii_digit()))
 }
 
 /// Strip the characters the free-text builder never keeps.
@@ -313,6 +319,39 @@ mod tests {
         assert!(
             matches!(err, ParseError::UnsupportedOperator { operator, .. } if operator == "bogus")
         );
+    }
+
+    #[test]
+    fn a_clock_time_is_text() {
+        let s = parse_search_checked("meeting 10:30").unwrap();
+        assert_eq!(s.text, vec!["meeting", "10:30"]);
+        let s = parse_search_checked("-10:30").unwrap();
+        assert_eq!(s.negated_text, vec!["10:30"]);
+    }
+
+    #[test]
+    fn a_reply_or_forward_prefix_is_text() {
+        for q in ["re:invoice", "Re:invoice", "FW:invoice", "Fwd:invoice"] {
+            let s = parse_search_checked(q).unwrap();
+            assert_eq!(s.text, vec![q], "{q}");
+            assert!(s.subject.is_none(), "{q}");
+        }
+        let s = parse_search_checked("Re:\"march invoice\"").unwrap();
+        assert_eq!(s.phrases, vec!["re march invoice"]);
+    }
+
+    #[test]
+    fn a_known_operator_is_read_and_its_misspelling_is_refused_by_name() {
+        let s = parse_search_checked("from:alice 10:30").unwrap();
+        assert_eq!(s.from.as_deref(), Some("alice"));
+        for q in ["form:alice", "re2:x", "10a:30", "form:\"alice b\""] {
+            let err = parse_search_checked(q).unwrap_err();
+            let name = q.split(':').next().unwrap();
+            assert!(
+                matches!(&err, ParseError::UnsupportedOperator { operator, .. } if operator == name),
+                "{q}: {err}"
+            );
+        }
     }
 
     // Ported from the retired operator_parse.rs unit tests.

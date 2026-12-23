@@ -15,6 +15,7 @@ use std::fmt;
 #[derive(Debug, Clone, Default)]
 pub struct Syntax {
     operators: Vec<String>,
+    text_prefix: Option<fn(&str) -> bool>,
 }
 
 impl Syntax {
@@ -28,7 +29,19 @@ impl Syntax {
                 .into_iter()
                 .map(|s| s.as_ref().to_ascii_lowercase())
                 .collect(),
+            text_prefix: None,
         }
+    }
+
+    /// Words before a colon (lowercase) that are text and not a mistyped operator, such as the `10` of
+    /// `10:30`. Without this every unknown operator is a [`ParseError::UnsupportedOperator`].
+    pub fn with_text_prefix(mut self, is_text: fn(&str) -> bool) -> Self {
+        self.text_prefix = Some(is_text);
+        self
+    }
+
+    fn is_text_prefix(&self, op: &str) -> bool {
+        self.text_prefix.is_some_and(|is_text| is_text(op))
     }
 
     pub fn knows(&self, op: &str) -> bool {
@@ -94,7 +107,7 @@ fn unknown_operator(word: &str, syntax: &Syntax) -> Option<String> {
         return None;
     }
     let op = op.to_ascii_lowercase();
-    (!syntax.knows(&op)).then_some(op)
+    (!syntax.knows(&op) && !syntax.is_text_prefix(&op)).then_some(op)
 }
 
 struct Parser<'a> {
@@ -247,6 +260,14 @@ impl Parser<'_> {
                         return Ok(Leaf {
                             op: Some(op),
                             value: body,
+                            negated,
+                            is_phrase: true,
+                        });
+                    }
+                    if self.syntax.is_text_prefix(&op) {
+                        return Ok(Leaf {
+                            op: None,
+                            value: format!("{op} {body}"),
                             negated,
                             is_phrase: true,
                         });
