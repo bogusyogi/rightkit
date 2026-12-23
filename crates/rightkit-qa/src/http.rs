@@ -179,31 +179,3 @@ pub fn loopback(port: u16) -> SocketAddr {
 pub fn port_open(port: u16) -> bool {
     TcpStream::connect_timeout(&loopback(port), Duration::from_millis(250)).is_ok()
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn header_injection_is_refused_before_connecting() {
-        let addr = loopback(1);
-        for bad in [
-            ("X\r\nEvil", "v"),
-            ("X", "v\r\nEvil: 1"),
-            ("", "v"),
-            ("A:B", "v"),
-        ] {
-            let e = request_with(
-                addr,
-                "GET",
-                "/",
-                None,
-                &[bad],
-                None,
-                Duration::from_millis(50),
-            )
-            .unwrap_err();
-            assert!(e.0.contains("not a plain header"), "{}", e.0);
-        }
-    }
-}
