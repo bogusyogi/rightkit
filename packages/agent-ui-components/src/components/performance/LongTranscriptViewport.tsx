@@ -8,7 +8,7 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
-import type { TranscriptDensity, TranscriptMessage } from "../../lib/types.js";
+import type { TranscriptDensity, TranscriptMessage } from "@rightkit/agent-ui-core/lib/types";
 import type { TranscriptGroup } from "@rightkit/agent-ui-core/lib/transcriptGroups";
 import {
   createTranscriptRenderCache,
