@@ -39,16 +39,22 @@ pub mod a11y;
 /// this crate): the snapshot of an Android app's data (`[snapshot.android]`) uses it. The `android`
 /// feature is kept as an empty alias.
 pub mod android;
+/// A journey driver over an owner-door app: reads, presses, waits, health, stop and the first-run legal gate.
+pub mod app_driver;
 pub mod audio;
 pub mod binary;
 #[cfg(feature = "browser")]
 pub mod browser;
 pub mod budget;
+/// Run-time secret canaries and the fail-closed leak searches over files and the window.
+pub mod canary;
 /// Bookkeeping of a native-overlay visual journey: settle polling, stills, frame sequences, problems and the index file.
 pub mod capture_journey;
 pub mod check;
 /// `rightkit-qa install`, `exec` and `proc`: the commands consumer scripts call (rightkit#430).
 pub mod cli_tools;
+/// Pasteboard probe and restore for leak journeys (macOS; `BLOCKED` elsewhere).
+pub mod clipboard;
 pub mod config;
 pub mod control;
 #[cfg(feature = "credential-owner")]
@@ -75,8 +81,12 @@ pub mod display_prefs;
 /// `QA_CONTROL_MARKER`.
 #[cfg(feature = "control")]
 pub mod embedded;
+/// A test-created data folder, trusted only after the engine proves its tester identity inside it.
+pub mod disposable;
 pub mod engine;
 pub mod evidence;
+/// Synthetic logins and their browser-export CSV.
+pub mod fixtures;
 pub mod focus_watch;
 pub mod frametrace;
 pub mod guard;
@@ -143,6 +153,8 @@ pub mod suite;
 pub mod supervise;
 pub mod tart;
 pub mod util;
+/// The vault window sequences; the app passes selectors and words.
+pub mod vault_screen;
 pub mod worker;
 pub mod worker_main;
 pub mod workspace;
