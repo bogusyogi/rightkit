@@ -38,16 +38,16 @@ Resolve workspace paths from `/Volumes/D/claude` or `D:\claude`. Read matching r
 - Build, test & publish only the packages named; nothing is built or published unless listed.
 - Publish a named RightKit package under Adrian's standing approval (K1, O23); release an app only when Adrian asks for that release.
 - Test what changed once, then run the full gate once before delivery; never re-run a passing check on unchanged code, run full builds per edit, or benchmark outside performance work.
+- Write end-to-end tests only: extend an existing journey on the real program with no fake data; write a unit or component test only with Adrian’s written approval for that case, after showing him why no journey can cover it, & never delete an existing test without him (Adrian, 3 Nov 2026; OD-24; `rightkit/docs/E2E-TESTING-STANDARD.md` D7-D9).
 - Trace failures to root cause without mocks or test weakening; fix every in-scope error a build lists before building again, record unrelated failures without repo sweeps & send gate bugs to the gate owner with the log.
 
 ## QA
 - Follow `rightkit/docs/design/SUITE-QA-ARCHITECTURE.md` for desktop QA; each app keeps its current QA path until its `<app>-dev` entry point is qualified.
 - Test as an outside tester: drive the app through `right-ctl`, judge screenshots & observed effects yourself & keep journeys, expectations & verdicts out of the app.
-- Keep QA code out of shipped builds; it lives only in the app's `<app>-dev` entry point, which is never notarized, packaged or published.
+- Keep QA code out of shipped builds; it lives only in the app's `<app>-dev` entry point, which is never notarized, packaged or published; delete shared legacy QA code only after its last consuming app migrates.
 - Treat QA & release as independent: a QA report informs Adrian & never blocks, authorizes or replaces his explicit publish approval.
 - Use a disposable credential & scratch data until an app's dev entry is qualified & get Adrian's approval before any journey with irreversible external effects.
 - Report each journey as pass, fail, blocked or not run with ACTUAL versus EXPECTED & evidence, keeping raw secrets out of disk, logs & reports.
-- Delete shared legacy QA code only after its last consuming app migrates.
 
 ## Coding principles
 - Validate typed data across process boundaries, keeping arbitrary shell commands out of config & logs or Markdown out of control flow.
