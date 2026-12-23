@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use membrane_blueprint::diagnostic_problem::{normalize_message, Problem};
+use rightkit_repo_graph::diagnostic_problem::{normalize_message, Problem};
 use serde_json::Value;
 
 const MESSAGE_CHARS: usize = 300;

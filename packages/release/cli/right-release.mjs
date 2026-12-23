@@ -277,6 +277,8 @@ Commands:
   license-notices npm [--config <file>] [--output <file>] [--product-name <name>] [--check]
                                                       Write the third-party npm license appendix HTML from pnpm licenses (config legal.npmNotices); --check only compares
   license-notices text [--config <file>] [--strict]    Write the plain-text notice of bundled components (config legal.textNotices)
+  kill-processes --platform mac|win [--config <file>]
+                                                      Stop running app processes by exact name (config stopProcesses) before a build
   runtime-stage prepare|binary <name> --platform mac|win [--config <file>]
                                                       Stage what a sidecar kind cannot (config runtimeStage)
   mac-bundle-verify (--app <bundle>|--updater <archive>) [--config <file>]

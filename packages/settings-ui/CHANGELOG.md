@@ -4,6 +4,18 @@
 - `localModelCard`, `altModelCardStatus`, `replacementOffer` and `useSpeechModels` `cards` / `altCard` / `replacement`: the model cards' view state.
 - `ModelUpdateStore.cancel`, `modelUpdatePercent`, `formatDownloadSize`, `useProviderKeyError`, `useDeveloperTools` `toggleRouteTest`.
 - `DictationSettingsBlob`: the dictation settings blob's wire type. (bogusyogi/heardright#349)
+- `./secure-box`: `SecureBoxGroup`, saved logins and payment cards with their switches and caps; the host passes the client, setting keys, words and `classNames`. Same checks before each save. Moved from an app. Additive.
+- `./launcher-lists`: `LauncherLists`, `parseLauncherConfig`, `aliasProblem`, `hotkeyTakenBy`; the host passes the stored text, platform, example values, words and `classNames`. Same stored format. Moved from an app. Additive.
+- `./nearby-share`: `useNearbyShareState`, `NearbySharingGroup`, `TrustedDevicesGroup`, `FailedSendsGroup`, `LocalNetworkStatusRow`, `ChatSettingsRows`, `NearbyChatList`. The host passes the client, chat kinds, words and `classNames`. Moved from an app. Additive.
+- `./pin-rows`: `PinSettingRow`, `ProtectedPinCard`; `./path-lists`: `FolderListRows`, `BlockedAppsRows`. The host passes the client, words and `classNames`. Moved from an app. Additive. `./path-lists` uses `useEffectEvent` (React 19.2).
+- `./window-shortcuts`: `RecordedShortcutRow`, `ClearableShortcutRow`, `WindowManagementGroup`, `AutoQuitRows`; `./service-rows`: `SettingsSearchBar`, `ProcessRow`, `DeviceTargetRow`, `ClearHistoryRow`; `./service-updates`: `ServiceUpdatesRows`. The host passes commands, words and class names. Moved from an app. Additive.
+- `./account-logins`: `AccountLogins` (provider sign-ins, Claude accounts and usage windows, found chat folders, other computers, chat copy offers) and `claudeWindows`; `./order-rows`: `movedId`, `OrderButtons`, `OrderedSwitchGroup`. The host passes the client, words, icons and `classNames`. Moved from an app. Additive.
+- `./permissions`: `PermissionLead`, `PermissionRows`, `SystemPermissions`, `StaleGrants`; the host passes the client, its polling hook, words and `classNames`. Moved from an app. Additive.
+- `./rows`: `createSettingRows`, `SwitchRow`, `NumberRow`, `TextRow`, `ListRow`, `asSettingList`: settings rows bound to a published record of values; the host passes keys, words and `classNames`. Moved from an app. Additive.
+- `./owner-pin`: `OwnerPinCard`, the card that asks the owner to confirm with the device check or a PIN; the host passes `pinOffered`, `labels` and `classNames`. Moved from an app. Additive.
+- `./headless`: `createPatchedSettings`, accelerator capture, `useMicrophoneAccess`, `useDownloadProgress`, `useKeyRows`, `useHistoryKey`, `useImportPreview` and `isMissingCommand`. Moved from an app. Additive.
+- `./headless`: `useHostRead`, `useHostAction`, `useReviewQueue`, `useDeviceKeySync` and `useFactProfile`: the logic of a context engine's review, key sync and profile pages. The host supplies the client and the wording. Moved from an app. Additive.
+- `createModelStoreBackend`: the Models section over a shared model store, with the host's words. Additive (bogusyogi/rightkit#1471).
 - `./remote-approvals`: `RemoteApprovals`, the list of requests remote tools wait on, with PIN approval and unlock; the host passes `client`, `labels` and `classNames`. Moved from an app. Additive.
 - `./headless`: `useDraftCommit`, a field draft that is saved on the host's commit. Additive.
 - `errText` is exported from `./core`: the text of a rejection (`Error`, host error envelope or any value). Additive.

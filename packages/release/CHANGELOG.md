@@ -1,5 +1,6 @@
 # Changelog
 ## 0.6.120-rc.37
+- Added: `right-release kill-processes --platform mac|win` stops running app processes by exact name before a build (`pkill -x` on mac, `taskkill /IM` on Windows), from config `stopProcesses` (`{ mac: [...], win: [...] }`). Names must be plain process names; a platform without a list fails. It is refused by hand, like `runtime-stage`. Moved from an app's `scripts/kill-stale-app.mjs`.
 
 - Added, from a desktop app's release checks: `@rightkit/release/macos-sidecar-identity.mjs` `checkSidecarIdentity` (a macOS sidecar's unsigned digest may not change between sealed releases without an acknowledgement) and `@rightkit/release/required-files.mjs` `missingFiles` / `mismatchedFiles` (bundled files present and at their pinned sha256).
 - `install-channels --approve <sha256 of install-channels.json>` uploads the generated `install.sh`, `install.ps1` and `install-channels.json` to the public bucket under `<app>/install/` (Prana issue #493). Not run.

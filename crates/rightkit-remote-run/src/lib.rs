@@ -1,9 +1,20 @@
-//! The pure parts of running a command for another computer or for the owner. Approval, grants and
-//! the process itself are the host's.
+//! Running a command for another computer or for the owner. The argument, branch, digest and paging
+//! checks are always here; the run engines (`owner`, `peer`) are behind the `engine` feature.
+//! Every approval and grant decision is the host's.
 
 mod checkout;
+#[cfg(feature = "engine")]
+pub mod owner;
+#[cfg(feature = "engine")]
+pub mod peer;
+#[cfg(feature = "engine")]
+mod tree;
 
 pub use checkout::{check_out_exact, Checkout, GitOutput, Refusal};
+#[cfg(feature = "engine")]
+pub use owner::Via;
+#[cfg(feature = "engine")]
+pub use tree::stop_tree;
 
 use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;

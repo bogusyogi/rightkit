@@ -89,12 +89,13 @@ public final class SessionViewModel {
         lifecycleLabels: SessionLifecycleLabels = SessionLifecycleLabels(),
         didBecomeActive: Notification.Name,
         didEnterBackground: Notification.Name,
+        outboxQueue: JobQueue<OutboxMessage>?,
         backgroundLingerDuration: TimeInterval = ConnectionBackgroundLinger.maximumDuration
     ) {
         self.sessionId = sessionId
         let scope = ComposerDraftScope(daemonID: daemonID, sessionID: sessionId)
         draftScope = scope
-        outboxQueue = MessageOutbox.queue(for: scope)
+        self.outboxQueue = outboxQueue
         self.client = client
         self.labels = labels
         self.displayLabels = displayLabels

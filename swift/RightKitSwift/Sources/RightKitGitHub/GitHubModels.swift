@@ -137,7 +137,7 @@ public struct GitHubCheckRun: Codable, Identifiable, Equatable, Sendable {
     public let conclusion: String?
 }
 
-public struct GitHubRepositoryIdentity: Equatable {
+public struct GitHubRepositoryIdentity: Equatable, Sendable {
     public let owner: String
     public let repository: String
 

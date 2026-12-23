@@ -42,6 +42,7 @@ rightkit-logs = { version = "0.4.0", default-features = false, path = "../rightk
 rightkit-google-apis = { version = "0.3.0", path = "../rightkit-google-apis" }
 rightkit-google-identity = { version = "0.4.0", path = "../rightkit-google-identity" }
 rightkit-time = { version = "0.1.5", path = "../rightkit-time" }
+rightkit-wait = { version = "0.1.0", path = "../rightkit-wait" }
 rightkit-mcp = { version = "0.10.3", default-features = false, path = "../rightkit-mcp", optional = true }
 rightkit-agent-tools = { version = "0.4.10", default-features = false, path = "../rightkit-agent-tools", optional = true }
 

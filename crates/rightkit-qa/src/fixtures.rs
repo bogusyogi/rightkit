@@ -112,14 +112,16 @@ mod tests {
         assert!(
             logins
                 .iter()
-                .all(|login| login.url.ends_with(".invalid") && login.username.starts_with("tester-")),
+                .all(|login| login.url.ends_with(".invalid")
+                    && login.username.starts_with("tester-")),
             "every address uses the reserved .invalid domain"
         );
     }
 
     #[test]
     fn the_csv_has_the_export_columns_and_is_removed_once() {
-        let path = std::env::temp_dir().join(format!("rightkit-fixtures-{}.csv", std::process::id()));
+        let path =
+            std::env::temp_dir().join(format!("rightkit-fixtures-{}.csv", std::process::id()));
         let login = SyntheticLogin {
             title: "a, \"b\"".to_owned(),
             username: "u".to_owned(),

@@ -35,6 +35,11 @@ pub enum Command {
     },
     /// Search or erase the indexed ChatGPT and Codex history: `search <text>`, `status`, `erase`.
     History(HistoryArgs),
+    /// Registered documents: `register <path>`, `search <text>`, `outline <path>`, `read --source-ref <ref>`.
+    Ledger {
+        #[command(subcommand)]
+        command: LedgerCommand,
+    },
     /// Adapt: observe executions, recall Taste, apply reviewed manifests, and review Taste.
     Adapt {
         #[command(subcommand)]
@@ -44,6 +49,11 @@ pub enum Command {
     Transcript {
         #[command(subcommand)]
         command: TranscriptCommand,
+    },
+    /// Push reduction: run the prose compressor on a file and report what it did.
+    Push {
+        #[command(subcommand)]
+        command: PushCommand,
     },
     /// Query the Blueprint graph of the current repository.
     Blueprint(BlueprintArgs),
@@ -65,9 +75,55 @@ pub enum Command {
 }
 
 #[derive(Debug, Subcommand)]
+pub enum PushCommand {
+    /// Compress one text file with the chosen compressor and print sizes, timing and provider.
+    Compress(CompressArgs),
+}
+
+#[derive(Debug, Args)]
+pub struct CompressArgs {
+    /// The text file to compress. Nothing is stored and the file is not changed.
+    pub file: PathBuf,
+    /// The compressor. `llmlingua-2` reports not available when its model files are not installed.
+    #[arg(long, value_enum, default_value = "heuristic")]
+    pub provider: CompressProviderArg,
+    /// The share of the prose to keep, 0 to 1 (default 0.5).
+    #[arg(long, default_value_t = 0.5)]
+    pub rate: f32,
+    /// Print one JSON document (`membrane.push.compress.v1`), including the compressed text.
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum CompressProviderArg {
+    Heuristic,
+    #[value(name = "llmlingua-2")]
+    Llmlingua2,
+}
+
+#[derive(Debug, Args)]
+pub struct ResolveArgs {
+    /// The `recoveryHandle` the reduced block carried.
+    pub handle: String,
+    /// The task the handle was issued for.
+    #[arg(long)]
+    pub task: String,
+    /// The session the handle was issued for.
+    #[arg(long)]
+    pub session: String,
+    /// An enrolled repository (default: the current directory).
+    #[arg(long)]
+    pub cwd: Option<PathBuf>,
+}
+
+#[derive(Debug, Subcommand)]
 pub enum ContextCommand {
     /// Print the context Membrane would give an agent starting this task.
     Pull(PullArgs),
+    /// Return the original bytes behind a `recoveryHandle` a reduced context block carried
+    /// (`membrane.context.resolve.v1`).
+    Resolve(ResolveArgs),
 }
 
 #[derive(Debug, Args)]
@@ -296,6 +352,72 @@ pub struct AdaptTasteReviewArgs {
 }
 
 #[derive(Debug, Subcommand)]
+pub enum LedgerCommand {
+    /// Register an enrolled repository's documents in the Ledger index
+    /// (`membrane.ledger.register.v1`). The only Ledger verb that writes.
+    Register(LedgerRegisterArgs),
+    /// Search registered documents (`membrane.ledger.search.v1`).
+    Search(LedgerSearchArgs),
+    /// The section outline of a registered document (`membrane.ledger.outline.v1`).
+    Outline(LedgerOutlineArgs),
+    /// Read one section by the pointer `search` printed (`membrane.ledger.read.v1`). A changed
+    /// document answers `stale`; an index that stays locked past the 5 second wait answers `busy`.
+    Read(LedgerReadArgs),
+}
+
+#[derive(Debug, Args)]
+pub struct LedgerRegisterArgs {
+    /// The enrolled repository root whose documents are registered.
+    pub path: PathBuf,
+    /// An enrolled repository a relative `path` is read against (default: the current directory).
+    #[arg(long)]
+    pub cwd: Option<PathBuf>,
+}
+
+#[derive(Debug, Args)]
+pub struct LedgerSearchArgs {
+    /// The text to search for.
+    pub query: String,
+    /// Keep only hits whose section holds the text byte for byte.
+    #[arg(long)]
+    pub literal: bool,
+    /// Most hits to return.
+    #[arg(short = 'k', long, default_value_t = 6)]
+    pub limit: usize,
+    /// A directory inside an enrolled repository (default: the current directory).
+    #[arg(long)]
+    pub cwd: Option<PathBuf>,
+}
+
+#[derive(Debug, Args)]
+pub struct LedgerOutlineArgs {
+    /// The document, relative to the enrolled repository root.
+    pub path: String,
+    /// A directory inside an enrolled repository (default: the current directory).
+    #[arg(long)]
+    pub cwd: Option<PathBuf>,
+}
+
+#[derive(Debug, Args)]
+pub struct LedgerReadArgs {
+    /// The `source_ref` of a `search` hit or an `outline`.
+    #[arg(long)]
+    pub source_ref: String,
+    /// The section anchor, as `search` or `outline` printed it.
+    #[arg(long)]
+    pub anchor: String,
+    /// The hash the pointer carried (`expected_hash` of a hit, `expectedHash` of an outline).
+    #[arg(long)]
+    pub expected_hash: String,
+    /// Most bytes to return.
+    #[arg(long, default_value_t = 12000)]
+    pub max_bytes: usize,
+    /// A directory inside an enrolled repository (default: the current directory).
+    #[arg(long)]
+    pub cwd: Option<PathBuf>,
+}
+
+#[derive(Debug, Subcommand)]
 pub enum TranscriptCommand {
     /// Append committed events at `--cursor`, the session's current end (`membrane.transcript.append.v1`).
     Append(TranscriptAppendArgs),
@@ -392,7 +514,7 @@ pub struct DeleteArgs {
 
 #[derive(Debug, Args)]
 pub struct HistoryArgs {
-    /// `search <text> [--scope S] [--limit N] --json`, `status --json`, or
+    /// `search <text> [--scope S] [--limit N] [--kind text|tool_call|tool_result] --json`, `status --json`, or
     /// `erase --conversation ID | --source ID`.
     #[arg(required = true, trailing_var_arg = true, allow_hyphen_values = true)]
     pub words: Vec<String>,

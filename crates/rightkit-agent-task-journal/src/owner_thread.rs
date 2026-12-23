@@ -63,6 +63,32 @@ pub fn fresh_message_id() -> JobResult<String> {
     Ok(format!("m-{}", rightkit_crypto::hex_encode(&bytes)))
 }
 
+/// The id a message derived from `seed` always has, in the form of a UUID.
+pub fn derived_message_id(seed: &str) -> String {
+    let digest = rightkit_crypto::sha256(seed.as_bytes());
+    let hex = rightkit_crypto::hex_encode(&digest[..16]);
+    format!(
+        "{}-{}-{}-{}-{}",
+        &hex[0..8],
+        &hex[8..12],
+        &hex[12..16],
+        &hex[16..20],
+        &hex[20..32]
+    )
+}
+
+/// Whether `id` has the form of a UUID.
+pub fn is_uuid(id: &str) -> bool {
+    id.len() == 36
+        && id.bytes().enumerate().all(|(index, byte)| {
+            if matches!(index, 8 | 13 | 18 | 23) {
+                byte == b'-'
+            } else {
+                byte.is_ascii_hexdigit()
+            }
+        })
+}
+
 /// `text` cut at a character boundary to what one message may hold.
 pub fn cap_message(text: &str) -> &str {
     if text.len() <= MAX_MESSAGE_BODY_BYTES {
@@ -315,6 +341,13 @@ impl OwnerThread {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_derived_id_is_a_stable_uuid() {
+        let id = derived_message_id("request");
+        assert!(is_uuid(&id));
+        assert_eq!(id, derived_message_id("request"));
+    }
 
     #[test]
     fn pages_are_bounded() {

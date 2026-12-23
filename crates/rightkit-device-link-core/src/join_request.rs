@@ -2,10 +2,9 @@
 //! collects the answer once. Only the newest request stays open. The host holds the lock, checks
 //! that it may be joined at all, and words the refusals.
 
+use serde_json::{Value, json};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
-
-use serde_json::Value;
 
 pub const MAX_FAILS: u32 = 5;
 pub const CAP: usize = 8;
@@ -202,6 +201,60 @@ pub fn record_failure(
         cancel_binding(&r.binding);
     }
     Some((r.fails, locked))
+}
+
+/// What the computer that asked reads back. `notch_seen` says a surface asked for waiting requests
+/// lately.
+pub fn status_answer(status: Status, notch_seen: bool) -> Value {
+    match status {
+        Status::Unknown => json!({ "state": "unknown" }),
+        Status::Expired => json!({ "state": "expired" }),
+        Status::Pending { expires_ms } => json!({
+            "state": "pending",
+            "expiresAtMs": expires_ms,
+            "notchSeen": notch_seen,
+        }),
+        Status::Denied { locked } => json!({ "state": "denied", "locked": locked }),
+        Status::Used => json!({ "state": "used", "lostAnswer": true }),
+        Status::Ready(command) => json!({ "state": "ready", "command": command }),
+    }
+}
+
+/// What the owner's surface reads: the request waiting for an answer, or none.
+pub fn pending_answer(request: Option<&JoinRequest>) -> Value {
+    match request {
+        Some(r) => json!({ "request": {
+            "requestId": r.id, "name": r.name, "atMs": r.at_ms,
+            "expiresAtMs": r.expires_ms, "retryAtMs": r.retry_at_ms,
+        } }),
+        None => json!({ "request": null }),
+    }
+}
+
+/// Why a link made for a request is not handed to it.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Unpublishable {
+    /// Denied, replaced or expired since the owner check began.
+    Closed,
+    /// The link was made under another binding.
+    NotBound,
+}
+
+/// The pending request a link made under `binding` belongs to: its position and expiry.
+pub fn publishable(
+    requests: &[JoinRequest],
+    id: &str,
+    binding: Option<&Arc<ReqBinding>>,
+    now: u64,
+) -> Result<(usize, u64), Unpublishable> {
+    let at = requests
+        .iter()
+        .position(|r| r.id == id && matches!(r.state, ReqState::Pending) && r.expires_ms > now)
+        .ok_or(Unpublishable::Closed)?;
+    if !binding.is_some_and(|b| Arc::ptr_eq(b, &requests[at].binding)) {
+        return Err(Unpublishable::NotBound);
+    }
+    Ok((at, requests[at].expires_ms))
 }
 
 /// How a request ended, as the asker sees it in the host's status answers.

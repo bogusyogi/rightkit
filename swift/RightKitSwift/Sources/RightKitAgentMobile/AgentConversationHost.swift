@@ -25,6 +25,7 @@ public struct AgentConversationLabels: Sendable {
     public var requestNoLongerWaiting: String
     public var credentialRejected: String
     public var applyingResults: String
+    public var noSessionToPin: String
     public var working: @Sendable (_ newEvents: Int) -> String
 
     public init(
@@ -33,6 +34,7 @@ public struct AgentConversationLabels: Sendable {
         requestNoLongerWaiting: String,
         credentialRejected: String,
         applyingResults: String,
+        noSessionToPin: String,
         working: @escaping @Sendable (_ newEvents: Int) -> String
     ) {
         self.initialModelName = initialModelName
@@ -40,6 +42,7 @@ public struct AgentConversationLabels: Sendable {
         self.requestNoLongerWaiting = requestNoLongerWaiting
         self.credentialRejected = credentialRejected
         self.applyingResults = applyingResults
+        self.noSessionToPin = noSessionToPin
         self.working = working
     }
 }
@@ -47,6 +50,7 @@ public struct AgentConversationLabels: Sendable {
 /// What the conversation needs from the app that shows it.
 public struct AgentConversationHost: Sendable {
     public var labels: AgentConversationLabels
+    public var runtimeBridge: LocalRuntimeBridge
     public var signal: @MainActor @Sendable (AgentConversationSignal) -> Void
     public var keepScreenAwake: @MainActor @Sendable (Bool) -> Void
     public var isAppActive: @MainActor @Sendable () -> Bool
@@ -54,12 +58,14 @@ public struct AgentConversationHost: Sendable {
 
     public init(
         labels: AgentConversationLabels,
+        runtimeBridge: LocalRuntimeBridge,
         signal: @escaping @MainActor @Sendable (AgentConversationSignal) -> Void,
         keepScreenAwake: @escaping @MainActor @Sendable (Bool) -> Void,
         isAppActive: @escaping @MainActor @Sendable () -> Bool,
         notify: @escaping @MainActor @Sendable (String, String, AgentConversationNotice) async -> Void
     ) {
         self.labels = labels
+        self.runtimeBridge = runtimeBridge
         self.signal = signal
         self.keepScreenAwake = keepScreenAwake
         self.isAppActive = isAppActive

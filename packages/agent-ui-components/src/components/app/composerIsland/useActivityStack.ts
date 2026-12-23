@@ -2,6 +2,14 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { SubAgentState } from "@rightkit/agent-ui-core/hooks/useSubAgents";
 import type { GoalSnapshotV1 } from "@rightkit/agent-ui-core/lib/types";
 
+export type AgentOutcome = "running" | "cancelled" | "failed" | "succeeded";
+
+export function agentOutcome(agent: SubAgentState): AgentOutcome {
+  if (agent.status === "running") return "running";
+  if (agent.status === "cancelled") return "cancelled";
+  return agent.success === false ? "failed" : "succeeded";
+}
+
 /** Agent and goal activity: running set, token total, live elapsed clock and goal editing. */
 export function useActivityStack({
   agents,
@@ -34,6 +42,7 @@ export function useActivityStack({
     if (editingGoal) goalInputRef.current?.focus();
   }, [editingGoal]);
 
+  const elapsedMinutes = goal ? Math.max(0, Math.floor((now - Date.parse(goal.startedAt)) / 60_000)) : 0;
   const saveGoal = () => {
     const text = goalDraft.trim();
     if (!text) return;
@@ -51,6 +60,7 @@ export function useActivityStack({
     goalDraft,
     setGoalDraft,
     now,
+    elapsedMinutes,
     goalInputRef,
     running,
     totalTokens,

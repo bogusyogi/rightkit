@@ -18,7 +18,8 @@ public struct RightKitProcessResult: Equatable, Sendable {
 /// Runs a child process with a time limit and capped output. Each stream is read as it arrives, the
 /// first `outputCap` bytes kept and the rest drained so the child never blocks on a full pipe, and
 /// reading stops `drainWait` seconds after the child exits so a grandchild that holds a pipe open
-/// cannot hold the result. After `timeout` the child gets SIGTERM, and SIGKILL two seconds later.
+/// cannot hold the result. After `timeout` the child gets SIGTERM, and SIGKILL `killAfter` seconds later;
+/// a nil `killAfter` only asks it to terminate and waits for it to exit.
 public enum RightKitBoundedProcess {
     private final class Capture: @unchecked Sendable {
         private let lock = NSLock()
@@ -69,6 +70,7 @@ public enum RightKitBoundedProcess {
         timeout: TimeInterval = 30,
         outputCap: Int = 64 * 1024,
         drainWait: TimeInterval = 2,
+        killAfter: TimeInterval? = 2,
     ) -> RightKitProcessResult {
         let process = Process()
         process.executableURL = executable
@@ -98,7 +100,8 @@ public enum RightKitBoundedProcess {
             guard box.process.isRunning else { return }
             timedOut.set()
             box.process.terminate()
-            DispatchQueue.global().asyncAfter(deadline: .now() + 2) {
+            guard let killAfter else { return }
+            DispatchQueue.global().asyncAfter(deadline: .now() + killAfter) {
                 if box.process.isRunning { kill(box.process.processIdentifier, SIGKILL) }
             }
         }
@@ -125,13 +128,14 @@ public enum RightKitBoundedProcess {
         timeout: TimeInterval = 30,
         outputCap: Int = 64 * 1024,
         drainWait: TimeInterval = 2,
+        killAfter: TimeInterval? = 2,
     ) async -> RightKitProcessResult {
         await withCheckedContinuation { continuation in
             DispatchQueue.global(qos: .userInitiated).async {
                 continuation.resume(returning: run(
                     executable: executable, arguments: arguments, environment: environment,
                     currentDirectory: currentDirectory, timeout: timeout, outputCap: outputCap,
-                    drainWait: drainWait))
+                    drainWait: drainWait, killAfter: killAfter))
             }
         }
     }

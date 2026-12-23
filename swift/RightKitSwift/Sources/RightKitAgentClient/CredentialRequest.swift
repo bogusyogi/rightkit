@@ -1,7 +1,7 @@
 import Foundation
 
-public struct CredentialRequestState: Identifiable {
-    public enum Status {
+public struct CredentialRequestState: Identifiable, Sendable {
+    public enum Status: Sendable {
         case pending
         case submitting
         case resolved(supplied: Bool)
@@ -61,7 +61,7 @@ public struct CredentialRequestState: Identifiable {
     }
 }
 
-public struct SecretString: CustomStringConvertible, CustomDebugStringConvertible {
+public struct SecretString: Sendable, CustomStringConvertible, CustomDebugStringConvertible {
     private let value: String
 
     public init(_ value: String) {
@@ -74,7 +74,7 @@ public struct SecretString: CustomStringConvertible, CustomDebugStringConvertibl
     public var debugDescription: String { "SecretString(<redacted>)" }
 }
 
-public enum CredentialRequestAction {
+public enum CredentialRequestAction: Sendable {
     case supply(SecretString)
     case decline
 }

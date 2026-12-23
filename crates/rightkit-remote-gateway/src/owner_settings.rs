@@ -26,9 +26,12 @@
 
 use super::settings;
 use super::{Refusal, Result, protected_store, unlock};
-use serde_json::{Map, Value};
+use serde_json::{Map, Value, json};
 use std::collections::HashSet;
-use std::sync::Mutex;
+use std::io::Read;
+use std::path::Path;
+use std::sync::{Mutex, OnceLock, PoisonError};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 const MAX_QUEUED: usize = 64;
 const MAX_LIST: usize = 64;
@@ -85,6 +88,187 @@ pub const OWNER_CHANNEL_DOMAIN: &str = "pulse.hub.command.v1";
 pub fn owner_channel_mac(key: &[u8; 32], counter: u64, ts_ms: u64, text: &str) -> String {
     let message = format!("{OWNER_CHANNEL_DOMAIN}\n{counter}\n{ts_ms}\n{text}");
     rightkit_crypto::hex_encode(&rightkit_crypto::hmac_sha256(key, message.as_bytes()))
+}
+
+/// Where the hub sends one owner app command (`hub_route`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HubRoute {
+    /// A `set` of a protected setting: it changes only through the engine's checked path.
+    Protected,
+    /// The hub holds no owner key and no resident engine can verify it: nothing vouches for it.
+    Unvouched,
+    /// Submitted to the resident engine.
+    Engine,
+    /// Written, signed, on the owner channel (`OwnerChannel`).
+    Signed,
+    /// An owner command with no owner channel: queued through the resident engine
+    /// (`queued_hub_command`).
+    Queued,
+}
+
+/// `signs` is whether the hub holds the owner key, `resident` whether it works with a resident
+/// engine and `connected` whether that engine is connected now.
+pub fn hub_route(command: &Value, signs: bool, resident: bool, connected: bool) -> HubRoute {
+    if command["command"] == "set" && command["key"].as_str().is_some_and(settings::is_protected) {
+        return HubRoute::Protected;
+    }
+    if !signs && !resident {
+        return HubRoute::Unvouched;
+    }
+    if !is_owner_command(command) && (!signs || connected) {
+        return HubRoute::Engine;
+    }
+    if signs {
+        HubRoute::Signed
+    } else {
+        HubRoute::Queued
+    }
+}
+
+fn now_nanos() -> u128 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or_default()
+}
+
+/// What `OwnerChannel::read_key` did with the bytes it was given.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KeyRead {
+    Kept,
+    /// Fewer than 64 bytes, or not 64 hex digits.
+    Unreadable,
+    AlreadySet,
+}
+
+/// The hub's end of the owner channel: the key it was handed and the last counter and stamp it
+/// wrote (`owner_channel_mac`).
+pub struct OwnerChannel {
+    key: OnceLock<[u8; 32]>,
+    sent: Mutex<(u64, u128)>,
+}
+
+impl Default for OwnerChannel {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl OwnerChannel {
+    pub const fn new() -> Self {
+        Self {
+            key: OnceLock::new(),
+            sent: Mutex::new((0, 0)),
+        }
+    }
+
+    /// Takes the key as 64 hex digits, which the owner app writes to the hub's stdin.
+    pub fn read_key(&self, input: &mut impl Read) -> KeyRead {
+        let mut hex = [0u8; 64];
+        if input.read_exact(&mut hex).is_err() {
+            return KeyRead::Unreadable;
+        }
+        let Some(key) = std::str::from_utf8(&hex)
+            .ok()
+            .and_then(rightkit_fs::digest::unhex)
+            .and_then(|bytes| <[u8; 32]>::try_from(bytes).ok())
+        else {
+            return KeyRead::Unreadable;
+        };
+        if self.key.set(key).is_err() {
+            return KeyRead::AlreadySet;
+        }
+        KeyRead::Kept
+    }
+
+    pub fn signs(&self) -> bool {
+        self.key.get().is_some()
+    }
+
+    /// Writes `command` signed into `folder` as `<stamp>.json` and returns the stamp; `None` when
+    /// this hub holds no key.
+    pub fn deliver(
+        &self,
+        folder: &Path,
+        command: &Value,
+    ) -> Option<std::result::Result<u128, String>> {
+        let key = self.key.get()?;
+        Some(
+            std::fs::create_dir_all(folder)
+                .map_err(|e| e.to_string())
+                .and_then(|()| self.write_signed(folder, key, command)),
+        )
+    }
+
+    fn write_signed(
+        &self,
+        folder: &Path,
+        key: &[u8; 32],
+        command: &Value,
+    ) -> std::result::Result<u128, String> {
+        let text = serde_json::to_string(command).map_err(|e| e.to_string())?;
+        let mut sent = self.sent.lock().unwrap_or_else(PoisonError::into_inner);
+        let now = now_nanos();
+        let stamp = now.max(sent.1 + 1);
+        let counter = sent.0 + 1;
+        let ts = (now / 1_000_000) as u64;
+        let mac = owner_channel_mac(key, counter, ts, &text);
+        let envelope = json!({"signed": text, "counter": counter, "ts": ts, "mac": mac});
+        rightkit_fs::atomic_write(
+            &folder.join(format!("{stamp}.json")),
+            &serde_json::to_vec(&envelope).map_err(|e| e.to_string())?,
+        )
+        .map_err(|e| e.to_string())?;
+        *sent = (counter, stamp);
+        Ok(stamp)
+    }
+}
+
+/// The stamp and the `remote.settings.set` parameters of a command for the engine's queue.
+pub fn queued_hub_command(command: &Value) -> serde_json::Result<(u128, Value)> {
+    let stamp = now_nanos();
+    let params = json!({
+        "key": format!("{HUB_COMMAND_PREFIX}{stamp}"),
+        "value": serde_json::to_string(command)?,
+    });
+    Ok((stamp, params))
+}
+
+/// How long the hub waits for the owner app's result. An owner challenge waits for the person.
+pub fn hub_result_wait(command: &Value, signs: bool) -> Duration {
+    Duration::from_millis(if command["command"] == "signOwnerChallenge" {
+        60_000
+    } else if !signs {
+        7000
+    } else {
+        2500
+    })
+}
+
+/// Takes `results/<stamp>.json` from `folder`, waiting up to `wait`. No result, or one that does not
+/// parse, reads as `{"status": "pending"}`.
+pub fn take_hub_result(
+    folder: &Path,
+    stamp: u128,
+    wait: Duration,
+    removal_failed: impl FnOnce(std::io::Error),
+) -> Value {
+    let result = folder.join("results").join(format!("{stamp}.json"));
+    let bytes = rightkit_wait::named("the owner app to write its command result").poll_until(
+        Instant::now() + wait,
+        Duration::from_millis(40),
+        || std::fs::read(&result).ok(),
+    );
+    let pending = || json!({"status": "pending"});
+    match bytes {
+        Some(bytes) => {
+            if let Err(error) = std::fs::remove_file(&result) {
+                removal_failed(error);
+            }
+            serde_json::from_slice(&bytes).unwrap_or_else(|_| pending())
+        }
+        None => pending(),
+    }
 }
 
 /// Queues one owner command (`key` is `hubCommand.<id>`, `value` the command as JSON text) for the
@@ -660,4 +844,57 @@ pub fn seed_queue() {
 pub fn take() -> Vec<(String, Value)> {
     let mut queue = QUEUE.lock().unwrap_or_else(|e| e.into_inner());
     queue.drain(..).collect()
+}
+
+#[cfg(test)]
+mod hub_tests {
+    use super::*;
+
+    #[test]
+    fn a_command_nothing_vouches_for_is_refused() {
+        let command = json!({"command": "quit"});
+        assert_eq!(
+            hub_route(&command, false, false, false),
+            HubRoute::Unvouched
+        );
+        assert_eq!(hub_route(&command, false, true, true), HubRoute::Queued);
+        assert_eq!(hub_route(&command, true, false, false), HubRoute::Signed);
+        let other = json!({"command": "refresh"});
+        assert_eq!(hub_route(&other, false, true, false), HubRoute::Engine);
+        assert_eq!(hub_route(&other, true, true, true), HubRoute::Engine);
+        assert_eq!(hub_route(&other, true, true, false), HubRoute::Signed);
+    }
+
+    #[test]
+    fn signed_commands_carry_a_rising_counter() {
+        let folder = std::env::temp_dir().join(format!("rk-owner-channel-{}", now_nanos()));
+        let channel = OwnerChannel::new();
+        let command = json!({"command": "quit"});
+        assert!(channel.deliver(&folder, &command).is_none());
+        assert_eq!(channel.read_key(&mut "zz".as_bytes()), KeyRead::Unreadable);
+        assert_eq!(
+            channel.read_key(&mut "ab".repeat(32).as_bytes()),
+            KeyRead::Kept
+        );
+        assert_eq!(
+            channel.read_key(&mut "cd".repeat(32).as_bytes()),
+            KeyRead::AlreadySet
+        );
+        let mut counters = Vec::new();
+        for _ in 0..2 {
+            let stamp = channel.deliver(&folder, &command).unwrap().unwrap();
+            let body = std::fs::read(folder.join(format!("{stamp}.json"))).unwrap();
+            let body: Value = serde_json::from_slice(&body).unwrap();
+            let mac = owner_channel_mac(
+                &[0xab; 32],
+                body["counter"].as_u64().unwrap(),
+                body["ts"].as_u64().unwrap(),
+                body["signed"].as_str().unwrap(),
+            );
+            assert_eq!(body["mac"], mac);
+            counters.push(body["counter"].as_u64().unwrap());
+        }
+        assert_eq!(counters, [1, 2]);
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
 }

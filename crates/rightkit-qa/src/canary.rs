@@ -211,10 +211,8 @@ mod tests {
     use crate::owner::DomMatch;
 
     fn scratch(label: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!(
-            "rightkit-canary-{label}-{}",
-            std::process::id()
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("rightkit-canary-{label}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
@@ -242,7 +240,10 @@ mod tests {
         scan_surface("folder", &dir, &[&canary]).unwrap();
         std::fs::write(dir.join("leak.log"), &canary.text).unwrap();
         let hit = scan_surface("folder", &dir, &[&canary]).unwrap_err();
-        assert!(hit.contains("leak.log") && !hit.contains(&canary.text), "{hit}");
+        assert!(
+            hit.contains("leak.log") && !hit.contains(&canary.text),
+            "{hit}"
+        );
         assert!(scan_surface("folder", &dir.join("absent"), &[&canary]).is_err());
         std::fs::remove_dir_all(&dir).unwrap();
     }

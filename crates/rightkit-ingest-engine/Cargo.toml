@@ -56,6 +56,10 @@ tracing-subscriber = { version = "0.3.23", features = ["env-filter", "json"] }
 rightkit-ocr = { version = "0.3.0", default-features = false, features = ["native", "onnx"], path = "../rightkit-ocr" }
 rightkit-onnx = { version = "0.3.2", default-features = false, features = ["session"], path = "../rightkit-onnx" }
 
+[dev-dependencies]
+# The engine tests' temporary data folders.
+tempfile = "3"
+
 [package.metadata.rightkit]
 continuous = true
 continuous_reason = "the engine process runs while its app is open: a queue worker, a stdin reader and an event drainer that block on their channels, a sync worker when the user turned sync on, and a browser that is dropped when idle."

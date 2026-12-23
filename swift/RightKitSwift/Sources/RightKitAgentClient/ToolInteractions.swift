@@ -1,30 +1,5 @@
 import Foundation
 
-public struct SubagentProgress: Equatable, Codable, Sendable {
-    public var role: String
-    public var iterationsUsed: Int?
-    public var maxIterations: Int?
-    public var spentMicroUsd: UInt64?
-    public var budgetMicroUsd: UInt64?
-    public var childAgentId: String?
-
-    public init(
-        role: String,
-        iterationsUsed: Int? = nil,
-        maxIterations: Int? = nil,
-        spentMicroUsd: UInt64? = nil,
-        budgetMicroUsd: UInt64? = nil,
-        childAgentId: String? = nil
-    ) {
-        self.role = role
-        self.iterationsUsed = iterationsUsed
-        self.maxIterations = maxIterations
-        self.spentMicroUsd = spentMicroUsd
-        self.budgetMicroUsd = budgetMicroUsd
-        self.childAgentId = childAgentId
-    }
-}
-
 public enum ToolInteractions {
     public enum ToolCallStatus: Equatable, Codable, Sendable {
         case streamingInput

@@ -3,11 +3,14 @@
 
 use std::collections::BTreeSet;
 
-use rightkit_agent_task_contract::DeviceOffer;
 use rightkit_agent_task_contract::device::DEVICE_OFFER_SCHEMA_VERSION;
+use rightkit_agent_task_contract::{
+    DeviceOffer, EffectClass, Placement, PlacementRequest, WaitReason,
+};
 
 use crate::circle_outbox::pushable;
 use crate::{DeviceRef, MemberRole, Registry};
+use serde_json::{Value, json};
 
 /// What the transport knows of one paired device now.
 #[derive(Default)]
@@ -59,4 +62,92 @@ pub fn offers(
         });
     }
     offers
+}
+
+/// One placement call as it arrives in parameters.
+#[derive(Debug)]
+pub struct PlaceCall {
+    pub request: PlacementRequest,
+    pub effect: EffectClass,
+    pub payload: Value,
+    /// The device the work is for: this one unless the call names another.
+    pub origin: String,
+}
+
+impl PlaceCall {
+    /// The error is the message about the first parameter that is missing or wrong.
+    pub fn parse(params: &Value, me: &str) -> Result<Self, String> {
+        let request: PlacementRequest = serde_json::from_value(
+            params
+                .get("placement")
+                .cloned()
+                .ok_or_else(|| "missing `placement`".to_string())?,
+        )
+        .map_err(|e| format!("bad placement: {e}"))?;
+        request.validate().map_err(|e| e.to_string())?;
+        let effect: EffectClass = serde_json::from_value(
+            params
+                .get("effect")
+                .cloned()
+                .ok_or_else(|| "missing `effect`".to_string())?,
+        )
+        .map_err(|e| format!("bad effect: {e}"))?;
+        let payload = params
+            .get("payload")
+            .filter(|p| p.is_object())
+            .cloned()
+            .ok_or_else(|| "`payload` must be an object".to_string())?;
+        let origin = params
+            .get("originDeviceId")
+            .and_then(Value::as_str)
+            .unwrap_or(me)
+            .to_string();
+        Ok(PlaceCall {
+            request,
+            effect,
+            payload,
+            origin,
+        })
+    }
+}
+
+/// Carry out a placement and say what was done. `send` runs the work on another computer;
+/// `words` says why it waits.
+pub fn place_answer<E>(
+    placement: Placement,
+    me: &str,
+    words: impl FnOnce(WaitReason) -> &'static str,
+    send: impl FnOnce(&str) -> Result<Value, E>,
+) -> Result<Value, E> {
+    match placement {
+        Placement::Run { device_id } if device_id == me => {
+            Ok(json!({ "decision": "run", "deviceId": device_id, "local": true }))
+        }
+        Placement::Run { device_id } => {
+            let answer = send(&device_id)?;
+            Ok(json!({
+                "decision": "run",
+                "deviceId": device_id,
+                "local": false,
+                "answer": answer,
+            }))
+        }
+        Placement::Wait { reason } => Ok(json!({
+            "decision": "wait",
+            "waiting": true,
+            "reason": reason,
+            "message": words(reason),
+        })),
+    }
+}
+
+#[cfg(test)]
+mod place_call_tests {
+    use super::*;
+
+    #[test]
+    fn the_first_missing_parameter_is_named() {
+        let refusal = PlaceCall::parse(&json!({}), "me").unwrap_err();
+        assert_eq!(refusal, "missing `placement`");
+    }
 }

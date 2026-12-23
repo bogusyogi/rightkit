@@ -15,12 +15,25 @@ include = ["src/**", "README.md", "CHANGELOG.md", "LICENSE-MIT", "LICENSE-APACHE
 # `SyncKeys`: a `KeyProvider` as `rightkit-sync`'s `cipher::VersionedKeyProvider`. Off by default so a host
 # that only holds keys links no sync engine.
 sync = ["dep:rightkit-sync"]
+# `runtime` module: a desktop sync host over the Drive app folder: pass thread, key handover and revoke calls, wipes.
+runtime = [
+    "sync",
+    "rightkit-sync/drive",
+    "dep:rightkit-http",
+    "dep:rightkit-crypto",
+    "dep:rightkit-time",
+    "dep:serde_json",
+]
 
 [dependencies]
 rightkit-credentials = { version = "0.5.0", path = "../rightkit-credentials" }
 rightkit-identity = { version = "0.1.1", path = "../rightkit-identity" }
 rightkit-fs = { version = "0.5.0", path = "../rightkit-fs", default-features = false, features = ["fs"] }
-rightkit-sync = { version = "0.4.2", path = "../rightkit-sync", default-features = false, features = ["cipher"], optional = true }
+rightkit-sync = { version = "0.4.7", path = "../rightkit-sync", default-features = false, features = ["cipher"], optional = true }
+rightkit-http = { version = "0.4.0", path = "../rightkit-http", default-features = false, optional = true }
+rightkit-crypto = { version = "0.1.4", path = "../rightkit-crypto", optional = true }
+rightkit-time = { version = "0.1.5", path = "../rightkit-time", optional = true }
+serde_json = { version = "1.0.154", optional = true }
 thiserror = "2"
 getrandom = "0.4"
 zeroize = "1.9"
@@ -31,6 +44,6 @@ chacha20poly1305 = { version = "0.11", default-features = false, features = ["al
 
 [package.metadata.rightkit]
 continuous = false
-continuous_reason = "none: no thread, task, sleep, timer, listener, watcher or resident static of this crate; every call is synchronous and bounded, key material lives only in values the caller holds and is zeroed on drop, and the OS credential calls run on rightkit-credentials worker threads that end when the OS call returns (reviewed 2026-10-16)"
+continuous_reason = "none without the `runtime` feature: no thread, task, sleep, timer, listener, watcher or resident static of this crate; with `runtime`, `SyncRuntime::start` runs one rightkit-sync pass thread until `stop`. Otherwise every call is synchronous and bounded, key material lives only in values the caller holds and is zeroed on drop, and the OS credential calls run on rightkit-credentials worker threads that end when the OS call returns (reviewed 2026-10-16)"
 
 # One Cargo workspace and lock per crate (rightkit#1285).

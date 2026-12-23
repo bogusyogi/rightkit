@@ -1,6 +1,8 @@
 //! Reading a release's Linux digest manifest and writing the verified install command for a guest.
 
-use serde_json::{Map, Value};
+use std::path::Path;
+
+use serde_json::{Map, Value, json};
 
 use crate::join_token::JOIN_PREFIX;
 
@@ -171,4 +173,46 @@ sh "$d/x/install.sh" --sha256 {sha} --token-stdin "$d/b.tgz" <<'{heredoc}'
         cases = bundle_files.join(" | "),
         count = bundle_files.len(),
     ))
+}
+/// The guest install offer per architecture, from the manifests published beside this build.
+pub fn guest_offer(
+    dir: &Path,
+    pass: &str,
+    app: &str,
+    bundle_files: &[&str],
+    heredoc: &str,
+) -> Result<Value, String> {
+    let read = |name: &str| -> Result<String, String> {
+        let path = dir.join(name);
+        let meta = std::fs::metadata(&path).map_err(|_| {
+            format!("no Linux build is published with this install ({name} is missing)")
+        })?;
+        if meta.len() > MAX_MANIFEST_BYTES {
+            return Err(format!("{name} is too large"));
+        }
+        std::fs::read_to_string(&path).map_err(|_| format!("{name} cannot be read"))
+    };
+    let offer = parse_manifest(
+        &read("linux-artifacts.json")?,
+        &read("linux-artifact-urls.json")?,
+        app,
+    )?;
+    let mut out = serde_json::Map::new();
+    for (arch, artifact) in &offer.artifacts {
+        let command = command(arch, artifact, pass, bundle_files, heredoc)?;
+        out.insert(
+            arch.clone(),
+            json!({
+                "url": artifact.url,
+                "sha256": artifact.sha256,
+                "size": artifact.size,
+                "glibc": artifact.glibc,
+                "command": command,
+            }),
+        );
+    }
+    if out.is_empty() {
+        return Err(offer.problems.join("; "));
+    }
+    Ok(Value::Object(out))
 }

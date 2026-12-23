@@ -1,15 +1,10 @@
+import { formatAttachmentSize } from "../../lib/composer/attachmentFiles.js";
 import type { StagedAttachment } from "@rightkit/agent-ui-hooks/hooks/useAttachmentStaging";
 
 export interface AttachmentStagingStripProps {
   attachments: readonly StagedAttachment[];
   onRemove?: (id: string) => void;
   onRetry?: (attachment: StagedAttachment) => void;
-}
-
-function formatBytes(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
 function iconFor(attachment: StagedAttachment): string {
@@ -63,7 +58,7 @@ export function AttachmentStagingStrip({
                 {attachment.name}
               </span>
               <span className={unavailable ? "block truncate text-danger" : "block text-text-3"}>
-                {attachment.error ?? (attachment.state === "uploading" ? "Staging…" : formatBytes(attachment.size))}
+                {attachment.error ?? (attachment.state === "uploading" ? "Staging…" : formatAttachmentSize(attachment.size))}
               </span>
             </span>
             {onRetry && unavailable ? (

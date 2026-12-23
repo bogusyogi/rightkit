@@ -1,3 +1,4 @@
+import { commandTitle, skillSourceLabel } from "../composerBarHelpers.js";
 import Icon from "@rightkit/agent-ui-core/components/Icon";
 import type { CommandInfo } from "@rightkit/agent-ui-core/lib/daemon";
 import type { WorkspaceMention } from "@rightkit/agent-ui-core/lib/daemon";
@@ -15,18 +16,6 @@ export type PopoverItem =
   | { kind: "command"; key: string; command: CommandInfo }
   | { kind: "mention"; key: string; mention: WorkspaceMention }
   | { kind: "skill"; key: string; skill: SkillItem };
-
-/** "code-review" → "Code review" for the friendly row title; the raw slash
- * form still completes into the input on pick. */
-function commandTitle(command: CommandInfo): string {
-  const name = command.name.replace(/-/g, " ");
-  return name.charAt(0).toUpperCase() + name.slice(1);
-}
-
-function skillScope(skill: SkillItem): string {
-  const scope = skill.source?.trim() || skill.category;
-  return scope.charAt(0).toUpperCase() + scope.slice(1);
-}
 
 export function MentionPopover(props: {
   state: MentionState;
@@ -146,7 +135,7 @@ export function MentionPopover(props: {
             <span className="min-w-0 flex-1 truncate text-[12px] text-text-3">
               {item.skill.description}
             </span>
-            <span className="shrink-0 text-[11px] text-text-3">{skillScope(item.skill)}</span>
+            <span className="shrink-0 text-[11px] text-text-3">{skillSourceLabel(item.skill)}</span>
           </button>
         );
       })}

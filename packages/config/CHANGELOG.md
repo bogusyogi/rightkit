@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.1.2
+- `@rightkit/config/vite`: `themeBootAsset({ source, urlPath? })` serves a pre-paint theme script in dev and emits it as a build asset (default `/theme-boot.js`); the app passes its own script, so this package holds no theme. `dropBuildFolder({ folder })` deletes a folder from the build output after the bundle is written (a QA-only folder, so a release carries none). Both are exported from the package root too. Moved from an app's `vite.config.ts`; no new dependency (the `Plugin` type comes from the existing optional `vite` peer).
 
 - `@rightkit/config/vite`: `katexWoff2Only` (ships only KaTeX's woff2 fonts) and `nodeStreamAlias` (a browser stand-in for Node's `stream`).
 - `@rightkit/config/settings-manifest`: `generateSettings` turns one TOML settings manifest into Swift defaults, a name list, Rust constants, a TypeScript table and a docs table, and checks owner-only keys against the Rust protected lists. The host passes every path and its wording. Moved from an app.

@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.1.1
+- Additive, from Prana: feature `runtime`, module `runtime`: `SyncRuntime` over a `SyncHost`, the desktop sync host (pass thread, sealed engines, journal carrier slot, deadman and revocation wipes, the owner's and a peer's `sync.*` calls), with `DirCopy` and `RowsCopy`. Written, not compiled.
 - Additive: `HostKeys`, one application's key in the OS credential store (namespace, app and account are the host's) with its handover sessions. Written, not compiled.
 
 ## Unreleased

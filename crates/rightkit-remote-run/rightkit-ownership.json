@@ -3,7 +3,7 @@
   "capabilities": [
     {
       "capability": "remote-run",
-      "summary": "The pure parts of running a command for another computer or for the owner: argument and branch checks, text that shows as written, the bound digest and output paging.",
+      "summary": "Running a command for another computer or for the owner: argument and branch checks, text that shows as written, the bound digest, output paging and the approved-run engines over a host trait.",
       "fingerprints": [],
       "detection": "declaration-only",
       "policyNotes": [
