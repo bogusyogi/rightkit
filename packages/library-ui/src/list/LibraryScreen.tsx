@@ -420,7 +420,8 @@ export function LibraryScreen({
   const requestDeleteAll = useCallback(async () => {
     try {
       const matching = await collectAllMatching();
-      const targets = matching.filter((row) => !row.readOnly).map((row) => row.id);
+      // A row that arrives while the pages are read moves another one onto the next page.
+      const targets = [...new Set(matching.filter((row) => !row.readOnly).map((row) => row.id))];
       if (targets.length === 0) return;
       pendingDeleteAllIds.current = targets;
       setDontAskAgain(false);

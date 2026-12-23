@@ -537,7 +537,7 @@ fn a_search_finds_words_and_never_field_names_in_every_store() {
     ];
     let mut stores: [Box<dyn HistoryStore>; 3] = [
         Box::new(folder.open()),
-        Box::new(FileHistoryStore::new(folder.path("plain.json"))),
+        Box::new(FileHistoryStore::open(folder.path("plain.json"), writer).unwrap()),
         Box::new(MemoryHistoryStore::default()),
     ];
     for store in &mut stores {
