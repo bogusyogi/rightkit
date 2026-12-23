@@ -1,7 +1,10 @@
 # Changelog
 
 ## 0.3.0 (unpublished; 0.2.7 was never published)
+- `useHistoryLibrary`: load, delete and export errors read as text, not as `[object Object]`.
 - `./queue`: "Retry all" shows the jobs the backend accepted when it refused the rest. They take the place of their own failed rows; a refused job keeps its row and its reason.
+- `useTranscriptDetailController` option `initialShowTimestamps`, `timestampsAtStart` and `copyFormatFor`: the reader's timestamp preferences reach a record as it loads and when it is copied. Without the option nothing changes. `usePasteBarController` takes over a changed `defaults` value at once; it used to keep the first one. Additive.
+- `CategoryFilter` includes `other`, the category that `categoryForKind` gives an unknown source. Additive.
 - `useFileTranscription` option `initialPath`: transcribes that file when the screen opens. Additive.
 - `./queue`: `createIngestClients`, every client of the queue, reader and player over the commands of `rightkit-ingest-tauri`, with `INGEST_SETTINGS_COMMANDS`, `INGEST_SETTINGS_CONFLICT` and `INGEST_AUTH_COMMANDS`; `jobStatusText`, `engineText` and `sourceName`, the state and source rules over the host's words; `activeJobCount`, `isVideoQualityAllowed`, `MEDIA_MODES`, `VIDEO_QUALITIES`, `AUDIO_QUALITIES`; `transcriptViewState` gives `canCopy`, `canSaveAs`, `canOpenSource`, `fileTarget` and `canRerun`. Moved from an app. Additive.
 - `./queue`: `allowedVideoQuality`, `isSignedIn`, `sourceRowLine`, `canRetryJob`, `retryJob`, `transcriptViewState`, `hasUrlScheme`, and `linkCount` from `usePasteBarController`: rules a host's own screens repeated. Additive.

@@ -1,5 +1,6 @@
 # Changelog
 ## 0.6.120-rc.37
+- Fixed: the `tauri-authenticode` install no longer takes staged files (an entry with `dest` or `to`, such as a DLL) for sidecars. It refused such a config with `TAURI_AUTHENTICODE_SIDECAR_UNLISTED`.
 - Added: the QA adoption check takes Go journeys as a QA lane: a journey in the root `journeys.toml` whose named test exists in a module that requires the published Go kit.
 - Added `templates/nsis-own-scheme.nsh`: `RK_REMOVE_OWN_SCHEME` removes a URL scheme the app registered at run time, on uninstall and only while it still opens that install. Moved from MailRight (bogusyogi/mailright#81). An installer build with it: not run.
 - Fixed: `rightkit-drift` reads a renamed Cargo dependency by its `package`, not its alias, and finds a dependency written as its own table; `--apply` writes the version on that dependency's own line.

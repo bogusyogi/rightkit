@@ -1,6 +1,5 @@
 import type { HistoryRow, Kind } from "../contract.js";
-import { categoryForKind } from "./jobDisplay.js";
-import type { ChipCategory } from "./queueView.js";
+import { categoryForKind, type JobCategory } from "./jobDisplay.js";
 
 /** Mirror of the engine's `HistoryPage`. */
 export interface HistoryPage {
@@ -14,7 +13,7 @@ export interface HistoryPage {
 export type HistorySort = "newest" | "oldest" | "longest" | "shortest";
 
 export type SourceFilter = "all" | "local" | "remote";
-export type CategoryFilter = "all" | ChipCategory;
+export type CategoryFilter = "all" | JobCategory;
 
 /** Append `incoming` rows, skipping ids already present (newest-first order kept). */
 export function mergeHistoryRows(current: HistoryRow[], incoming: HistoryRow[]): HistoryRow[] {

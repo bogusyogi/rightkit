@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSegmentedControl } from "@rightkit/react-shell/headless";
 import type {
   AudioQuality,
@@ -49,7 +49,7 @@ export function usePasteBarController({
   submitBlocked?: boolean;
   /** Pro entitlement (the host's licence state). */
   pro?: boolean;
-  /** Starting output and qualities (the host's stored preferences). */
+  /** Output and qualities to start with (the host's stored preferences). A changed value is taken over at once. */
   defaults?: { output?: MediaMode; videoQuality?: VideoQuality; audioQuality?: AudioQuality };
   labels: PasteBarLabels;
 }) {
@@ -71,6 +71,15 @@ export function usePasteBarController({
   const [mediaMode, setMediaMode] = useState<MediaMode>(defaults?.output ?? "transcribe");
   const [videoQuality, setVideoQuality] = useState<VideoQuality>(defaults?.videoQuality ?? "p1080");
   const [audioQuality, setAudioQuality] = useState<AudioQuality>(defaults?.audioQuality ?? "best");
+  useEffect(() => {
+    if (defaults?.output) setMediaMode(defaults.output);
+  }, [defaults?.output]);
+  useEffect(() => {
+    if (defaults?.videoQuality) setVideoQuality(defaults.videoQuality);
+  }, [defaults?.videoQuality]);
+  useEffect(() => {
+    if (defaults?.audioQuality) setAudioQuality(defaults.audioQuality);
+  }, [defaults?.audioQuality]);
   const source = useMemo(() => mediaKindForInputs(draft), [draft]);
   // Free tier caps video downloads at 1080p — 4K/source stay visible but
   // Pro-marked.

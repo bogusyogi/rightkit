@@ -83,6 +83,8 @@ export function configSidecarNames(releaseConfig) {
     if (!item || typeof item !== "object" || !["cargo-bin", "command", "remote", "cmake", "prebuilt"].includes(item.kind)) continue;
     if (Array.isArray(item.platforms) && !item.platforms.includes("win")) continue;
     if (item.kind === "command" && item.externalBin === false) continue;
+    // As in stage-sidecar: an entry with a destination is a staged file, not a <name>-<triple> sidecar.
+    if (item.dest !== undefined || item.to !== undefined) continue;
     const name = item.name ?? item.bin ?? item.package;
     if (typeof name === "string" && name) names.push(exeBase(name));
   }
