@@ -1,4 +1,4 @@
-//! Registry consumer for rightkit-memory-store 0.2.6: builds against the published API only.
+//! Registry consumer for rightkit-memory-store 0.3.0: builds against the published API only.
 //!
 //! Every scenario is end to end through the public neutral export and import. It opens file stores
 //! under a temp directory of its own, moves neutral lines between them and removes the directory

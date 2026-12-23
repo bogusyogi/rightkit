@@ -1,8 +1,9 @@
 # Changelog
 
-## 0.2.4
+## 0.3.0 (unpublished)
 
-- Requires `rightkit-tauri-shell` =0.8.21.
+- **Breaking:** requires `rightkit-mail-engine` 0.2; the host registers itself on that crate, so it must use the same version.
+- Requires `rightkit-tauri-shell` =0.8.23.
 
 ## 0.2.3
 

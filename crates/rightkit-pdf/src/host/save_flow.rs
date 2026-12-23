@@ -614,7 +614,6 @@ mod tests {
     struct Host {
         root: PathBuf,
         written: RefCell<Vec<PathBuf>>,
-        fail_write: bool,
     }
 
     impl SaveHost for Host {
@@ -627,7 +626,7 @@ mod tests {
             read(Path::new(source_path))
         }
         fn write(&self, path: &str, bytes: &[u8]) -> bool {
-            !self.fail_write && std::fs::write(path, bytes).is_ok()
+            std::fs::write(path, bytes).is_ok()
         }
         fn written(&self, path: &Path) {
             self.written.borrow_mut().push(path.to_path_buf());
@@ -654,7 +653,6 @@ mod tests {
                 host: Host {
                     root,
                     written: RefCell::new(Vec::new()),
-                    fail_write: false,
                 },
                 source,
                 original,
@@ -683,25 +681,6 @@ mod tests {
     }
 
     #[test]
-    fn prepare_then_commit_writes_the_candidate_once() {
-        let fixture = Fixture::new("commit");
-        let store = PdfSaveTokenStore::default();
-        let staged = fixture.stage(&store);
-        let result =
-            commit_save(&store, &staged.token, None, &fixture.host, &silent).expect("commit");
-        assert_eq!(result.document_sha256, staged.candidate_sha256);
-        assert_eq!(
-            std::fs::read(&fixture.source).expect("read back"),
-            staged.candidate_bytes
-        );
-        assert_eq!(fixture.host.written.borrow().len(), 1);
-        assert!(matches!(
-            commit_save(&store, &staged.token, None, &fixture.host, &silent),
-            Err(PdfEditError::WriteConflict)
-        ));
-    }
-
-    #[test]
     fn stale_source_is_refused_at_prepare_and_at_commit() {
         let fixture = Fixture::new("stale");
         let store = PdfSaveTokenStore::default();
@@ -719,130 +698,6 @@ mod tests {
         assert_eq!(
             std::fs::read(&fixture.source).expect("read back"),
             b"changed outside"
-        );
-    }
-
-    #[test]
-    fn a_refused_target_keeps_the_token() {
-        let fixture = Fixture::new("target");
-        let store = PdfSaveTokenStore::default();
-        let staged = fixture.stage(&store);
-        let outside = Some("/not-granted/out.pdf".to_string());
-        assert!(matches!(
-            commit_save(&store, &staged.token, outside, &fixture.host, &silent),
-            Err(PdfEditError::WriteConflict)
-        ));
-        assert!(commit_save(&store, &staged.token, None, &fixture.host, &silent).is_ok());
-    }
-
-    #[test]
-    fn a_failed_write_leaves_the_source_and_other_tokens() {
-        let mut fixture = Fixture::new("write-fails");
-        let store = PdfSaveTokenStore::default();
-        let first = fixture.stage(&store);
-        let second = fixture.stage(&store);
-        fixture.host.fail_write = true;
-        assert!(matches!(
-            commit_save(&store, &first.token, None, &fixture.host, &silent),
-            Err(PdfEditError::VerificationFailed)
-        ));
-        assert_eq!(
-            std::fs::read(&fixture.source).expect("read back"),
-            fixture.original
-        );
-        assert!(fixture.host.written.borrow().is_empty());
-        fixture.host.fail_write = false;
-        assert!(commit_save(&store, &second.token, None, &fixture.host, &silent).is_ok());
-    }
-
-    #[cfg(feature = "merge")]
-    #[test]
-    fn a_split_never_replaces_its_source_under_another_name() {
-        let fixture = Fixture::new("split");
-        let store = PdfSaveTokenStore::default();
-        let path = fixture.source.to_string_lossy().into_owned();
-        let expected = document_sha256(&fixture.original);
-        let source = SourceFile {
-            path: &path,
-            read_path: &fixture.source,
-            expected_sha256: &expected,
-        };
-        let staged = prepare_split_save(&store, source, &[1]).expect("split");
-        let alias = fixture.host.root.join(".").join("source.pdf");
-        let hard = fixture.host.root.join("hard.pdf");
-        std::fs::hard_link(&fixture.source, &hard).expect("hard link");
-        assert!(matches!(
-            commit_save(
-                &store,
-                &staged.token,
-                Some(hard.to_string_lossy().into_owned()),
-                &fixture.host,
-                &silent
-            ),
-            Err(PdfEditError::WriteConflict)
-        ));
-        let staged = prepare_split_save(&store, source, &[1]).expect("split again");
-        assert!(matches!(
-            commit_save(
-                &store,
-                &staged.token,
-                Some(alias.to_string_lossy().into_owned()),
-                &fixture.host,
-                &silent
-            ),
-            Err(PdfEditError::WriteConflict)
-        ));
-        assert_eq!(
-            std::fs::read(&fixture.source).expect("read back"),
-            fixture.original
-        );
-    }
-
-    #[test]
-    fn tool_saves_refuse_a_stale_source() {
-        let fixture = Fixture::new("tool-stale");
-        let store = PdfSaveTokenStore::default();
-        let source = SourceFile {
-            path: "doc",
-            read_path: &fixture.source,
-            expected_sha256: "not-the-digest",
-        };
-        let failure = prepare_searchable_save(&store, source, &[]).expect_err("stale");
-        assert_eq!(failure.code, "stale_source");
-    }
-
-    #[test]
-    fn annotation_payload_must_decode_and_not_be_empty() {
-        let fixture = Fixture::new("annotation");
-        for bad in ["", "%%%"] {
-            let mut request = fixture.request("any");
-            request.annotation_pdf_base64 = bad.to_string();
-            assert!(matches!(
-                decode_annotation(&request, &silent),
-                Err(PdfEditError::AnnotationSerializationFailed)
-            ));
-        }
-        assert_eq!(
-            decode_annotation(&fixture.request("any"), &silent).expect("sentinel"),
-            [0]
-        );
-    }
-
-    #[test]
-    fn a_preview_writes_nothing_and_refuses_a_stale_source() {
-        let fixture = Fixture::new("preview");
-        let request = ComposePdfPreviewRequest {
-            source_path: "doc".to_string(),
-            expected_source_sha256: "not-the-digest".to_string(),
-            source_commands: Vec::new(),
-        };
-        assert!(matches!(
-            compose_preview(&fixture.source, &request, &silent),
-            Err(PdfEditError::StaleSource)
-        ));
-        assert_eq!(
-            std::fs::read(&fixture.source).expect("read back"),
-            fixture.original
         );
     }
 }

@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-agent-task-journal"
-version = "0.1.4"
+version = "0.2.0"
 edition = "2021"
 rust-version = "1.98.0"
 description = "The durable agent task journal over the job store: owner epoch fencing, restart recovery, event outbox, device-link request replay and the lane workers, with the product behind host traits."
@@ -40,7 +40,7 @@ rightkit-db = { version = "0.5.3", path = "../rightkit-db", features = ["bundled
 # `digest::hex` / `digest::unhex` for the stored request hash (`link.rs`); private atomic writes for `breaker.rs`.
 rightkit-fs = { version = "0.5.0", path = "../rightkit-fs", default-features = false, features = ["digest", "fs"] }
 # The record store for device sync (`record_store.rs`, feature `mesh-sync`): `rightkit_mesh::RecordStore`. Optional, so the default journal does not link the network stack.
-rightkit-mesh = { version = "0.2.5", path = "../rightkit-mesh", default-features = false, optional = true }
+rightkit-mesh = { version = "0.3.0", path = "../rightkit-mesh", default-features = false, optional = true }
 # The sync backend the journal carrier drives (`carrier.rs`, feature `drive-sync`) and its clock.
 rightkit-sync = { version = "0.4.7", path = "../rightkit-sync", default-features = false, optional = true }
 rightkit-time = { version = "0.1.5", path = "../rightkit-time", optional = true }
@@ -52,13 +52,13 @@ rightkit-crypto = { version = "0.1.4", path = "../rightkit-crypto" }
 rightkit-child-process = { version = "0.5.20", path = "../rightkit-child-process", optional = true }
 rightkit-daemon = { version = "0.9.11", path = "../rightkit-daemon", default-features = false, optional = true }
 rightkit-env = { version = "0.1.0", path = "../rightkit-env", optional = true }
-rightkit-mcp = { version = "0.10.4", path = "../rightkit-mcp", default-features = false, optional = true }
+rightkit-mcp = { version = "0.11.0", path = "../rightkit-mcp", default-features = false, optional = true }
 rightkit-sys = { version = "0.1.0", path = "../rightkit-sys", optional = true }
 # The owner-only audit of a run's tool calls (`receipts.rs`, feature `tool-broker`).
 rightkit-logs = { version = "0.4.8", path = "../rightkit-logs", default-features = false, optional = true }
 # The command-line provider a run goes through (`agent_cli.rs`, feature `cli-run`).
 rightkit-llm = { version = "0.9.0", path = "../rightkit-llm", default-features = false, features = ["cli"], optional = true }
 # The replay store trait (`replay.rs`, feature `link-replay`).
-rightkit-device-link-core = { version = "0.1.6", path = "../rightkit-device-link-core", optional = true }
+rightkit-device-link-core = { version = "0.2.0", path = "../rightkit-device-link-core", optional = true }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0.154"

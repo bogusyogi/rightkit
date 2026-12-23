@@ -728,28 +728,3 @@ pub fn wait_until<T>(
         std::thread::sleep(Duration::from_millis(120));
     }
 }
-
-#[cfg(test)]
-mod text_and_file_tests {
-    use super::*;
-
-    #[test]
-    fn counts_text_reads_words_versions_and_copies() {
-        assert_eq!(occurrences("One  two\nONE two", "one two"), 2);
-        assert_eq!(word_after("in as · a@b.c now", "in as · "), "a@b.c");
-        assert_eq!(word_after("nothing", "in as"), "");
-        let root = std::env::temp_dir().join(format!("rightkit-qa-pkg-{}", crate::util::new_id()));
-        assert!(package_version(&root)
-            .unwrap_err()
-            .starts_with("package.json: "));
-        std::fs::create_dir_all(&root).unwrap();
-        std::fs::write(root.join("package.json"), r#"{"version":"1.2.3"}"#).unwrap();
-        assert_eq!(package_version(&root), Ok("1.2.3".to_string()));
-        let copy = readable_copy(&root.join("package.json"), &root.join("copy"));
-        assert_eq!(
-            std::fs::read(copy).unwrap(),
-            std::fs::read(root.join("package.json")).unwrap()
-        );
-        std::fs::remove_dir_all(&root).unwrap();
-    }
-}

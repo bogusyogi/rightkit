@@ -18,12 +18,12 @@ default = []
 cuda-bench = ["rightkit-dictation-inference/cuda-bench"]
 
 [dependencies]
-rightkit-dictation-core = { version = "0.3.14", path = "../rightkit-dictation-core" }
+rightkit-dictation-core = { version = "0.4.0", path = "../rightkit-dictation-core" }
 rightkit-text-polish = { version = "0.1.0", path = "../rightkit-text-polish" }
 rightkit-transcript-library = { version = "0.1.11", path = "../rightkit-transcript-library" }
-rightkit-dictation-text-pipeline = { version = "0.2.7", path = "../rightkit-dictation-text-pipeline" }
+rightkit-dictation-text-pipeline = { version = "0.3.0", path = "../rightkit-dictation-text-pipeline" }
 rightkit-dictation-inference = { version = "0.3.0", path = "../rightkit-dictation-inference" }
-rightkit-dictation-command-host = { version = "0.3.9", path = "../rightkit-dictation-command-host" }
+rightkit-dictation-command-host = { version = "0.4.0", path = "../rightkit-dictation-command-host" }
 rightkit-dictation-runtime = { version = "0.4.0", path = "../rightkit-dictation-runtime" }
 rightkit-daemon = { version = "0.9.9", default-features = false, path = "../rightkit-daemon" }
 serde = { version = "1", features = ["derive"] }

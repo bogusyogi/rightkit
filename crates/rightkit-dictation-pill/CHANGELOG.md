@@ -1,6 +1,8 @@
 # Changelog
 
-## 0.3.4
+## 0.4.0 (unpublished)
+
+- **Breaking:** requires `rightkit-dictation-core` 0.4; its `PillEvent` is in the public API.
 - `session_policy::reveal_after_splash_overlay`: hide, wait for the splash to close, then the intro or preserving reveal, single flight. Moved from a host app. Additive. (bogusyogi/heardright#349)
 - `swift_pill_entry!`: the `native_view::Entry` over a Swift library that exports the RightKit pill C ABI under the host's prefixes. Moved from a host app. Additive.
 

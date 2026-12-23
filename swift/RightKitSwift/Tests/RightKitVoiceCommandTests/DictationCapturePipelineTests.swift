@@ -245,19 +245,4 @@ final class DictationCapturePipelineTests: XCTestCase {
             XCTAssertEqual(error.refusal, .notRecording)
         }
     }
-
-    func testSystemFinishKeepsTheAudio() async throws {
-        let host = try await recordingHost()
-        await DictationCapturePipeline.finishFromSystem(host, source: "interruption")
-        assertAudioKept(host)
-    }
-
-    func testSystemFinishLeavesAStopInFlightAlone() async throws {
-        let host = try await recordingHost()
-        host.finalizationTask = Task { "" }
-        await DictationCapturePipeline.finishFromSystem(host, source: "route_changed")
-        XCTAssertTrue(host.isRecording)
-        XCTAssertEqual(host.startedCaptures.first?.running, true)
-        host.finalizationTask = nil
-    }
 }

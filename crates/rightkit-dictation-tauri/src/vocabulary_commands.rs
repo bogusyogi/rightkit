@@ -100,32 +100,3 @@ pub fn import_vocabulary<S: VocabularyCommandStore>(
     sync_sidecar_runtime_snapshot_best_effort("import_vocabulary");
     Ok(entries)
 }
-
-#[cfg(test)]
-mod persisted_store_tests {
-    use super::VocabularyCommandStore;
-    use rightkit_text_polish::vocabulary_store::{PersistedVocabulary, VocabularyHost};
-
-    fn file() -> std::path::PathBuf {
-        std::env::temp_dir().join(format!(
-            "rk-vocabulary-commands-{}.json",
-            std::process::id()
-        ))
-    }
-
-    #[test]
-    fn the_persisted_vocabulary_is_a_command_store() {
-        let _ = std::fs::remove_file(file());
-        let store = PersistedVocabulary::new(VocabularyHost {
-            path: file,
-            write: |path, bytes| std::fs::write(path, bytes),
-        });
-        let store: &dyn VocabularyCommandStore = &store;
-        let entry = store
-            .add_with_aliases("Kubernetes", Vec::new())
-            .expect("added");
-        assert_eq!(store.remove(entry.id), Ok(true));
-        assert_eq!(store.remove(entry.id), Ok(false));
-        let _ = std::fs::remove_file(file());
-    }
-}

@@ -161,6 +161,7 @@ App rules (`packages/release/app-check.mjs` `RULES`) and RightKit's own prefligh
 | `class-a-coverage` | A (RightKit preflight) | G36 |
 | `publish-route-contract` | A (RightKit preflight) | G37: a push that touches `.github/workflows/` or `scripts/ci/` runs `scripts/ci/publish-preflight.mjs`, the publish route's own contract that CI's publish-route job runs (orthic#36 proposal 75) |
 | `consumer-copies` | A (RightKit preflight) | G38: every byte copy `packages/release/rightkit-sync.mjs` `syncConsumerCopies` keeps under `packages/build-control-policy/src` equals its source in `packages/release` (rightkit#2122; orthic#36 proposal 107) |
+| `breaking-version` | A (RightKit preflight) | G39: a changelog section newer than the published version that says Breaking needs a version a caret requirement on the published one does not take (rightkit#2521) |
 
 ## Coverage of later checks
 

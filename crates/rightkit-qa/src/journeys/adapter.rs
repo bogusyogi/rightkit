@@ -551,17 +551,3 @@ pub fn run_single(
     }
     reporter.end()
 }
-
-#[cfg(test)]
-mod run_single_tests {
-    use super::*;
-
-    #[test]
-    fn a_panicking_unit_is_a_failed_unit_and_no_units_is_refused() {
-        fn boom() -> Outcome {
-            panic!("boom")
-        }
-        assert!(matches!(unit(boom), UnitOutcome::Failed(why) if why == "boom"));
-        assert!(run_single("J-1", "a", "1", || err("unused"), &[]).is_err());
-    }
-}

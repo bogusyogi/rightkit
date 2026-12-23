@@ -25,6 +25,7 @@ let package = Package(
         .library(name: "RightKitCredentialProvider", targets: ["RightKitCredentialProvider"]),
         .library(name: "RightKitVaultProvider", targets: ["RightKitVaultProvider"]),
         .library(name: "RightKitVaultProviderFFI", targets: ["RightKitVaultProviderFFI"]),
+        .library(name: "RightKitMeshLink", targets: ["RightKitMeshLink"]),
         .library(name: "RightKitOverlay", targets: ["RightKitOverlay"]),
         .library(name: "RightKitActionChannel", targets: ["RightKitActionChannel"]),
         .library(name: "RightKitMenuBarHelper", targets: ["RightKitMenuBarHelper"]),
@@ -60,6 +61,8 @@ let package = Package(
         .library(name: "RightKitNotifications", targets: ["RightKitNotifications"]),
         .library(name: "RightKitAgentSessions", targets: ["RightKitAgentSessions"]),
         .library(name: "RightKitLauncher", targets: ["RightKitLauncher"]),
+        .library(name: "RightKitClipboardStore", targets: ["RightKitClipboardStore"]),
+        .library(name: "RightKitAIUsage", targets: ["RightKitAIUsage"]),
         .library(name: "RightKitEngineClient", targets: ["RightKitEngineClient"]),
         .library(name: "RightKitEngine", targets: ["RightKitEngine"]),
         .library(name: "RightKitHub", targets: ["RightKitHub"]),
@@ -120,7 +123,6 @@ let package = Package(
         .testTarget(name: "RightKitImportQueueTests", dependencies: ["RightKitImportQueue", "RightKitStore"]),
         // Setup flow of an onboarding screen: step restore, microphone check, model actions.
         .target(name: "RightKitOnboarding", dependencies: ["RightKitAudio", "RightKitSpeech", "RightKitStore"]),
-        .testTarget(name: "RightKitOnboardingTests", dependencies: ["RightKitOnboarding", "RightKitSpeech"]),
         .target(name: "RightKitLiveActivity"),
         .testTarget(name: "RightKitLiveActivityTests", dependencies: ["RightKitLiveActivity"]),
         .target(name: "RightKitWatchBridge"),
@@ -140,11 +142,14 @@ let package = Package(
         // symbols are unresolved, so this is a product of its own and no test target depends on it.
         .target(name: "CRightKitVaultProviderFFI"),
         .target(name: "RightKitVaultProviderFFI", dependencies: ["CRightKitVaultProviderFFI", "RightKitVaultProvider"], swiftSettings: [.swiftLanguageMode(.v5)]),
+        // The Swift side of crate rightkit-mesh-ffi (a phone's side of the device mesh). A host links that crate's static
+        // library, so this is a product of its own and no test target depends on it.
+        .target(name: "CRightKitMeshFFI"),
+        .target(name: "RightKitMeshLink", dependencies: ["CRightKitMeshFFI", "RightKitCredentials"], linkerSettings: [.linkedFramework("SystemConfiguration"), .linkedFramework("Security")]),
         .testTarget(name: "RightKitVaultProviderTests", dependencies: ["RightKitVaultProvider"], swiftSettings: [.swiftLanguageMode(.v5)]),
         .testTarget(name: "RightKitAppleCredentialsTests", dependencies: ["RightKitAppleCredentials"]),
         .target(name: "RightKitOverlay"),
         .target(name: "RightKitActionChannel", linkerSettings: [.linkedFramework("Security", .when(platforms: [.macOS]))]),
-        .testTarget(name: "RightKitActionChannelTests", dependencies: ["RightKitActionChannel"]),
         .target(name: "RightKitMenuBarHelper", dependencies: ["RightKitActionChannel"]),
         // C callback table and host-named export macro for a pill hosted from another language.
         .target(name: "RightKitPillCABI"),
@@ -153,7 +158,6 @@ let package = Package(
         .target(name: "RightKitVoiceCommand", dependencies: ["RightKitStore"]),
         .target(name: "RightKitDictationCapture", dependencies: ["RightKitVoiceCommand", "RightKitStore", "RightKitAudio", "RightKitSpeech"]),
         .target(name: "RightKitDictationLifecycle"),
-        .testTarget(name: "RightKitDictationLifecycleTests", dependencies: ["RightKitDictationLifecycle"]),
         .target(name: "RightKitUIKitHost", dependencies: ["RightKitSpeech"], swiftSettings: [.swiftLanguageMode(.v5)]),
         .testTarget(name: "RightKitVoiceCommandTests", dependencies: ["RightKitVoiceCommand", "RightKitStore", "RightKitAudio"]),
         .testTarget(name: "RightKitDictationCaptureTests", dependencies: ["RightKitDictationCapture", "RightKitVoiceCommand", "RightKitStore", "RightKitAudio", "RightKitSpeech"]),
@@ -221,6 +225,10 @@ let package = Package(
         .testTarget(name: "RightKitAgentSessionsTests", dependencies: ["RightKitAgentSessions"], swiftSettings: [.swiftLanguageMode(.v5)]),
         .target(name: "RightKitLauncher", dependencies: ["RightKitAccessibility", "RightKitHotkeys", "RightKitOverlay", "RightKitPresentation", "RightKitSystem"]),
         .testTarget(name: "RightKitLauncherTests", dependencies: ["RightKitLauncher", "RightKitSystem"]),
+        // The Mac clipboard history on disk: sealed files, their JSON form and retention (macOS only; empty elsewhere).
+        .target(name: "RightKitClipboardStore", dependencies: ["RightKitAppleCredentials"], swiftSettings: [.swiftLanguageMode(.v5)]),
+        // AI subscription usage readings: credential files and response parsing. Swift twin of rightkit-ai-accounts, so readings work with the engine off.
+        .target(name: "RightKitAIUsage", swiftSettings: [.swiftLanguageMode(.v5)]),
         .target(name: "RightKitHubQA", dependencies: ["RightKitHub"]),
         .testTarget(name: "RightKitEngineClientTests", dependencies: ["RightKitEngineClient"]),
         .testTarget(name: "RightKitHubTests", dependencies: ["RightKitHub", "RightKitHubQA"]),

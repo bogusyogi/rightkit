@@ -2,6 +2,7 @@
 
 ## 0.4.11
 
+- Compatible number kept on purpose: `ToolboxProvider` (feature `mcp-provider`, off by default) implements the trait of `rightkit-mcp` 0.11 instead of 0.10. No app and no other RightKit crate uses it; 0.5.0 would move every app that pins the crate.
 - Additive, from Prana. `ToolSpec::object`: a tool whose input is a closed JSON object, with a reversible consequence.
 
 - `file_open`: the command-line client that asks a running app to open a file, and the check of the service path it talks to.

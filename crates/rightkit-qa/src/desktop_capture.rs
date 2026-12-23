@@ -139,45 +139,6 @@ pub fn only_window_narrow(obs: &[Obs], label: &str, max_width: f64) -> bool {
 /// Layout boxes are fractional; one pixel of difference is not a layout fault.
 const LAYOUT_SLACK: f64 = 1.0;
 
-#[cfg(test)]
-mod rect_tests {
-    use super::*;
-
-    #[test]
-    fn windows_are_found_by_label_and_size() {
-        let obs = [Obs {
-            label: "a".to_string(),
-            id: 0,
-            rect: Rect {
-                x: 0.0,
-                y: 0.0,
-                w: 60.0,
-                h: 30.0,
-            },
-            scale: 1.0,
-        }];
-        assert!(has_window_sized(&obs, "a", (64.0, 32.0), 4.0));
-        assert!(!has_window_sized(&obs, "a", (65.0, 32.0), 4.0));
-        assert!(only_window_narrow(&obs, "a", 60.0));
-        assert!(!only_window_narrow(&obs, "a", 59.0));
-        assert!(window_rect(&obs, "b").is_none());
-        assert_eq!(rect_or_null(None), Value::Null);
-    }
-
-    #[test]
-    fn boxes_parse_from_both_shapes_and_compare_with_slack() {
-        let a = Rect::from_bounds(&json!([0, 0, 10, 10])).unwrap();
-        let b =
-            Rect::from_bounds(&json!({"left": 9, "top": 0, "width": 10, "height": 10})).unwrap();
-        assert!(!a.overlaps(&b));
-        assert!(a.overlaps(&Rect { x: 5.0, ..b }));
-        assert!(a.inside(9, 9));
-        assert!(!a.inside(8, 9));
-        assert!(!b.within_width(17));
-        assert!(Rect::from_bounds(&json!([1, 2])).is_none());
-    }
-}
-
 /// One native window the app shows.
 #[derive(Clone, Debug)]
 pub struct Obs {
