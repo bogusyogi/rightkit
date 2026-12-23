@@ -1172,3 +1172,167 @@ fn parse_vocab(raw: &str) -> Result<Vec<String>> {
         Ok(lines.iter().map(|l| l.to_string()).collect())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_the_onnx_indexed_format() {
+        // The id is authoritative and must NOT survive into the piece.
+        let v = parse_vocab("<unk> 0\n\u{2581}the 1\n\u{2581}cat 2\n<blk> 3\n").unwrap();
+        assert_eq!(v, ["<unk>", "\u{2581}the", "\u{2581}cat", "<blk>"]);
+        assert_eq!(v.len() - 1, 3, "blank is the last row");
+    }
+
+    #[test]
+    fn reads_the_coreml_one_per_line_format() {
+        let v = parse_vocab("<unk>\n\u{2581}the\n\u{2581}cat\n<blk>\n").unwrap();
+        assert_eq!(v, ["<unk>", "\u{2581}the", "\u{2581}cat", "<blk>"]);
+    }
+
+    #[test]
+    fn honours_sparse_and_out_of_order_ids() {
+        let v = parse_vocab("\u{2581}cat 2\n<unk> 0\n").unwrap();
+        assert_eq!(v, ["<unk>", "", "\u{2581}cat"]);
+    }
+
+    #[test]
+    fn a_single_unindexed_line_makes_the_whole_file_plain() {
+        // Otherwise a plain vocabulary containing one "word 7" piece would be
+        // read as indexed and scatter every other piece to the wrong id.
+        let v = parse_vocab("word 7\n\u{2581}plain\n").unwrap();
+        assert_eq!(v, ["word 7", "\u{2581}plain"]);
+    }
+
+    #[test]
+    fn empty_is_an_error_not_an_empty_vocabulary() {
+        // An empty vocabulary underflows `blank_id()` (`len() - 1`).
+        assert!(parse_vocab("\n\n").is_err());
+    }
+
+    fn encoded(enc_dim: usize, time_steps: usize) -> EncoderOutput {
+        EncoderOutput {
+            data: (0..enc_dim * time_steps)
+                .map(|i| (i as f32).sin() * 3.0)
+                .collect(),
+            enc_dim,
+            time_steps,
+            used: time_steps,
+            input_frames: time_steps * 8,
+            length_input: time_steps * 8,
+            prior_pass_age: None,
+        }
+    }
+
+    fn state(seed: f32) -> Array3<f32> {
+        Array3::from_shape_fn(STATE_SHAPE, |(l, b, d)| {
+            seed + l as f32 * 0.5 + b as f32 + d as f32 * 1e-3
+        })
+    }
+
+    #[test]
+    fn reused_batch_buffers_match_owned_packing_bit_for_bit() {
+        let enc = encoded(16, 9);
+        let states_owned = [state(0.25), state(-1.5), state(7.0)];
+        let cs = [state(3.0), state(0.0), state(-2.0)];
+        let mut scratch = JointBatchScratch::default();
+        // Pack a larger batch first so reuse has stale contents to overwrite.
+        for indices in [vec![8usize, 0, 4], vec![3, 3], vec![1]] {
+            let batch = indices.len();
+            let states: Vec<(&Array3<f32>, &Array3<f32>)> =
+                (0..batch).map(|i| (&states_owned[i], &cs[i])).collect();
+            let tokens: Vec<i32> = (0..batch as i32).map(|i| 100 + i).collect();
+            let frames: Vec<Vec<f32>> = indices.iter().map(|&t| enc.frame(t)).collect();
+            let (frame, targets, lengths, h, c) =
+                pack_batched_owned(&frames, &tokens, &states).unwrap();
+            scratch.pack(&enc, &indices, &tokens, &states).unwrap();
+            let bits = |v: &[f32]| v.iter().map(|x| x.to_bits()).collect::<Vec<_>>();
+            assert_eq!(bits(&scratch.frames), bits(frame.as_slice().unwrap()));
+            assert_eq!(scratch.tokens, targets.as_slice().unwrap());
+            assert_eq!(scratch.lengths, lengths.as_slice().unwrap());
+            assert_eq!(bits(&scratch.h), bits(h.as_slice().unwrap()));
+            assert_eq!(bits(&scratch.c), bits(c.as_slice().unwrap()));
+        }
+    }
+
+    #[test]
+    fn batch_packing_rejects_bad_inputs() {
+        let enc = encoded(4, 3);
+        let s = state(0.0);
+        let mut scratch = JointBatchScratch::default();
+        assert!(scratch.pack(&enc, &[], &[], &[]).is_err());
+        assert!(scratch.pack(&enc, &[3], &[1], &[(&s, &s)]).is_err());
+        assert!(scratch.pack(&enc, &[0, 1], &[1], &[(&s, &s)]).is_err());
+        let bad = Array3::<f32>::zeros((2, 2, 640));
+        assert!(scratch.pack(&enc, &[0], &[1], &[(&bad, &s)]).is_err());
+    }
+
+    /// The old `mel` -> `encode` path: transpose to time-major, then scatter
+    /// back into a fresh zero-padded `[1, features, width]` signal.
+    fn legacy_signal(mel: &[f32], features: usize, frames: usize, width: usize) -> Vec<f32> {
+        let mut time_major = Array2::<f32>::zeros((frames, features));
+        for c in 0..features {
+            for t in 0..frames {
+                time_major[[t, c]] = mel[c * frames + t];
+            }
+        }
+        let mut signal = Array3::<f32>::zeros((1, features, width));
+        for t in 0..frames {
+            for c in 0..features {
+                signal[[0, c, t]] = time_major[[t, c]];
+            }
+        }
+        signal.into_raw_vec_and_offset().0
+    }
+
+    #[test]
+    fn reused_encoder_signal_matches_the_transpose_path_bit_for_bit() {
+        let (features, width) = (6, 20);
+        let mut signal = Vec::new();
+        // Longest first: later, shorter passes must not see stale frames.
+        for frames in [20usize, 13, 1, 0, 7] {
+            let mel: Vec<f32> = (0..features * frames)
+                .map(|i| (i as f32 * 0.37).cos() - 0.25)
+                .collect();
+            fill_signal_channel_major(&mut signal, &mel, features, frames, width).unwrap();
+            let expected = legacy_signal(&mel, features, frames, width);
+            let bits = |v: &[f32]| v.iter().map(|x| x.to_bits()).collect::<Vec<_>>();
+            assert_eq!(bits(&signal), bits(&expected), "frames={frames}");
+        }
+        assert!(fill_signal_channel_major(&mut signal, &[0.0; 6], 6, 1, 0).is_err());
+        assert!(fill_signal_channel_major(&mut signal, &[0.0; 5], 6, 1, 4).is_err());
+    }
+
+    #[test]
+    fn extend_frame_matches_frame() {
+        let enc = encoded(5, 4);
+        for t in 0..4 {
+            let mut out = vec![-1.0];
+            enc.extend_frame(t, &mut out);
+            assert_eq!(&out[1..], enc.frame(t).as_slice());
+        }
+    }
+
+    const VOCAB_SIZE: usize = 8193;
+
+    #[test]
+    fn accepts_single_logits_axis_in_any_orientation() {
+        assert!(validate_logits_shape(&[8193], VOCAB_SIZE, false).is_ok());
+        assert!(validate_logits_shape(&[1, 8198, 1], VOCAB_SIZE, true).is_ok());
+        assert!(validate_logits_shape(&[1, 1, 8198, 1], VOCAB_SIZE, true).is_ok());
+    }
+
+    #[test]
+    fn rejects_vocabulary_or_duration_underflow() {
+        assert!(validate_logits_shape(&[8192], VOCAB_SIZE, false).is_err());
+        assert!(validate_logits_shape(&[1, VOCAB_SIZE as i64, 1], VOCAB_SIZE, true).is_err());
+    }
+
+    #[test]
+    fn rejects_nonpositive_or_ambiguous_logits_axes() {
+        assert!(validate_logits_shape(&[0, VOCAB_SIZE as i64], VOCAB_SIZE, false).is_err());
+        assert!(validate_logits_shape(&[-1, VOCAB_SIZE as i64], VOCAB_SIZE, false).is_err());
+        assert!(validate_logits_shape(&[1, 4096, 2], VOCAB_SIZE, false).is_err());
+    }
+}

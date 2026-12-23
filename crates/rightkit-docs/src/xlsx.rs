@@ -1235,7 +1235,6 @@ pub(crate) fn append_rows(
     ))
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::*;

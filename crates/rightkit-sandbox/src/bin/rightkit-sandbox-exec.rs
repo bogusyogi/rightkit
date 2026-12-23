@@ -184,7 +184,6 @@ mod windows_main {
             None => fail("sandboxed child ended without an exit code"),
         }
     }
-}
 
     #[cfg(test)]
     mod tests {
@@ -229,3 +228,4 @@ mod windows_main {
             assert!(parse(argv(&["--env", "NOEQUALS", "--", "x"])).is_err());
         }
     }
+}
