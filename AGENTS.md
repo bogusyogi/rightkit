@@ -38,7 +38,7 @@ Resolve workspace paths from `/Volumes/D/claude` or `D:\claude`. Read matching r
 - Build, test & publish only the packages named; nothing is built or published unless listed.
 - Publish a named RightKit package under Adrian's standing approval (K1, O23); release an app only when Adrian asks for that release.
 - Test what changed once, then run the full gate once before delivery; never re-run a passing check on unchanged code, run full builds per edit, or benchmark outside performance work.
-- Write end-to-end tests only: extend an existing journey on the real program with no fake data; write a unit or component test only with Adrian’s written approval for that case, after showing him why no journey can cover it, & never delete an existing test without him (Adrian, 3 Nov 2026; OD-24; `rightkit/docs/E2E-TESTING-STANDARD.md` D7-D9).
+- Write each regression test at the lowest layer that can genuinely reproduce the bug, run it first on the warm local cache & add an in-app journey when the bug depends on wiring, packaging, OS behavior or what the user sees: unit tests for rules, integration tests for pieces that must agree, a few critical journeys on the real app with real data; test no mocks or implementation details, use made-up data only below journeys, never call a feature working on unit tests alone & delete a test only if it protects no distinct behavior, never because a broader one runs the feature (Adrian, 23 Dec 2026; OD-44; `rightkit/docs/E2E-TESTING-STANDARD.md` D7-D9).
 - Trace failures to root cause without mocks or test weakening; fix every in-scope error a build lists before building again, record unrelated failures without repo sweeps & send gate bugs to the gate owner with the log.
 
 ## QA
