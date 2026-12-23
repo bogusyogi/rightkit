@@ -46,11 +46,27 @@ pub struct CaptureSettings {
     pub max_seconds: u32,
 }
 
+/// How long a replacement microphone has to deliver its first frames, as in the level meter.
+const REPLACEMENT_SETTLE_MS: u64 = 750;
+
+/// The replacement the latest [`selected_capture_device`] chose; `None` after any other choice.
+static SELECTED_REPLACEMENT: Mutex<Option<String>> = Mutex::new(None);
+
 /// The device the host selected for this capture.
 #[derive(Clone)]
 pub struct CaptureDevice {
     pub device_id: Option<usize>,
     pub platform_id: Option<String>,
+}
+
+impl CaptureDevice {
+    /// Whether this stands in for a default Bluetooth headset.
+    fn is_replacement(&self) -> bool {
+        let selected = SELECTED_REPLACEMENT
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        selected.is_some() && *selected == self.platform_id
+    }
 }
 
 /// The host's side of `start`, called in this order while the recorder's lock is held.
@@ -105,6 +121,7 @@ struct ActiveCapture {
     error: Arc<Mutex<Option<String>>>,
     worker: std::thread::JoinHandle<()>,
     media: MediaPauseGuard,
+    replaced: bool,
 }
 
 enum TakeCapture {
@@ -202,6 +219,7 @@ impl Recorder {
         let media = (hooks.begin_media)(&setup_id);
         let media_worker = media.clone();
         let device_worker = device.clone();
+        let replaced = device.is_replacement();
         let event_sink = self.event_sink;
         let max_seconds = settings.max_seconds;
         let capture_started = Instant::now();
@@ -209,25 +227,59 @@ impl Recorder {
         let worker = std::thread::Builder::new()
             .name("onboarding-recognition-capture".to_string())
             .spawn(move || {
-                let mut capture =
-                    match crate::capture::CaptureSession::start(crate::capture::SessionConfig {
-                        device_id,
-                        device_platform_id: device_worker.platform_id.clone(),
+                let open = |use_default: bool| {
+                    crate::capture::CaptureSession::start(crate::capture::SessionConfig {
+                        device_id: device_id.filter(|_| !use_default),
+                        device_platform_id: device_worker
+                            .platform_id
+                            .clone()
+                            .filter(|_| !use_default),
                         target_rate: sample_rate,
                         target_channels: 1,
                         target_dtype: crate::capture::OutDType::Float32,
                         block_ms: 20,
-                    }) {
-                        Ok(capture) => capture,
-                        Err(error) => {
-                            *error_worker
+                    })
+                };
+                let mut on_replacement = replaced;
+                let opened = crate::capture::open_or_fall_back(on_replacement, |use_default| {
+                    if use_default {
+                        crate::capture::give_up_input_replacement();
+                        on_replacement = false;
+                    }
+                    open(use_default)
+                });
+                let mut capture = match opened {
+                    Ok(capture) => capture,
+                    Err(error) => {
+                        *error_worker
+                            .lock()
+                            .unwrap_or_else(|poisoned| poisoned.into_inner()) =
+                            Some(format!("capture_unavailable:{error}"));
+                        media_worker.restore("capture_open_failed");
+                        return;
+                    }
+                };
+                if on_replacement {
+                    match capture.wait_first_buffer(320, REPLACEMENT_SETTLE_MS) {
+                        Ok(crate::capture::CaptureFirstBuffer::Data(first))
+                            if !first.is_empty() =>
+                        {
+                            samples_worker
                                 .lock()
-                                .unwrap_or_else(|poisoned| poisoned.into_inner()) =
-                                Some(format!("capture_unavailable:{error}"));
-                            media_worker.restore("capture_open_failed");
-                            return;
+                                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                                .extend(first);
                         }
-                    };
+                        // No frames or an error: record the default instead.
+                        _ => {
+                            crate::capture::give_up_input_replacement();
+                            on_replacement = false;
+                            if let Ok(next) = open(true) {
+                                let _ = capture.stop();
+                                capture = next;
+                            }
+                        }
+                    }
+                }
                 let max_samples = (sample_rate * max_seconds) as usize;
                 let mut limit_reached = false;
                 while !stop_worker.load(Ordering::Acquire) {
@@ -256,6 +308,9 @@ impl Recorder {
                                 .lock()
                                 .unwrap_or_else(|poisoned| poisoned.into_inner()) =
                                 Some(format!("capture_failed:{error}"));
+                            if on_replacement {
+                                crate::capture::give_up_input_replacement();
+                            }
                             let _ = capture.stop();
                             drop(capture);
                             media_worker.restore("capture_read_failed");
@@ -285,6 +340,7 @@ impl Recorder {
             error,
             worker,
             media,
+            replaced,
         });
         Ok(setup_id)
     }
@@ -387,6 +443,9 @@ impl Recorder {
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner()),
         );
+        if capture.replaced && crate::capture::is_silent_recording(&samples, settings.sample_rate) {
+            crate::capture::give_up_input_replacement();
+        }
         if samples.len() < (settings.sample_rate * settings.min_seconds) as usize {
             return StopOutcome::TooShort;
         }
@@ -438,13 +497,24 @@ pub fn selected_capture_device(
     choose: impl FnOnce(&[crate::capture::DeviceInfo]) -> Result<Option<usize>, String>,
 ) -> Result<CaptureDevice, String> {
     let devices = crate::capture::list_input_devices().unwrap_or_default();
-    let device_id = choose(&devices)?;
+    let chosen = choose(&devices)?;
+    let replacement = match chosen {
+        Some(_) => None,
+        None => crate::capture::default_input_replacement(&devices),
+    };
+    let device_id = chosen.or(replacement);
     let selected = device_id
         .and_then(|id| devices.iter().find(|device| device.id == id))
         .or_else(|| devices.iter().find(|device| device.is_default));
+    let platform_id =
+        selected.and_then(|device| device_id.and_then(|_| device.platform_id.clone()));
+    *SELECTED_REPLACEMENT
+        .lock()
+        .unwrap_or_else(|error| error.into_inner()) =
+        platform_id.clone().filter(|_| replacement.is_some());
     Ok(CaptureDevice {
         device_id,
-        platform_id: selected.and_then(|device| device_id.and_then(|_| device.platform_id.clone())),
+        platform_id,
     })
 }
 
@@ -466,5 +536,72 @@ mod hidden_window_tests {
         let returned = finished.recv_timeout(Duration::from_secs(5));
         drop(starting);
         assert!(returned.is_ok());
+    }
+}
+
+#[cfg(test)]
+mod superseded_capture_tests {
+    use super::super::media_guard::MediaLifecycle;
+    use super::*;
+
+    static BEGINS: AtomicBool = AtomicBool::new(false);
+    static RESTORES: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new());
+
+    /// A capture orphaned by a lost session once failed every later Start with "already
+    /// recording" for the life of the process.
+    #[test]
+    fn a_new_start_supersedes_a_capture_left_by_a_lost_session() {
+        static RECORDER: Recorder = Recorder::new(|_, _| {});
+        let stop = Arc::new(AtomicBool::new(false));
+        let exited = Arc::new(AtomicBool::new(false));
+        let samples = Arc::new(Mutex::new(vec![0.25_f32; 1_600]));
+        let worker = {
+            let stop = Arc::clone(&stop);
+            let exited = Arc::clone(&exited);
+            std::thread::spawn(move || {
+                while !stop.load(Ordering::Acquire) {
+                    std::thread::yield_now();
+                }
+                exited.store(true, Ordering::Release);
+            })
+        };
+        let media = MediaPauseGuard::begin(
+            "orphan",
+            MediaLifecycle::new(
+                |_| BEGINS.store(true, Ordering::SeqCst),
+                |session, reason| {
+                    RESTORES
+                        .lock()
+                        .unwrap()
+                        .push((session.to_string(), reason.to_string()));
+                },
+            ),
+        );
+        assert!(BEGINS.load(Ordering::SeqCst));
+        let mut slot = Some(ActiveCapture {
+            setup_id: "orphan".to_string(),
+            stop,
+            samples: Arc::clone(&samples),
+            error: Arc::new(Mutex::new(None)),
+            worker,
+            media,
+            replaced: false,
+        });
+
+        assert!(RECORDER.supersede_active_capture(&mut slot));
+
+        assert!(slot.is_none(), "the slot is free for the new capture");
+        assert!(exited.load(Ordering::Acquire), "the worker was joined");
+        assert!(
+            samples.lock().unwrap().is_empty(),
+            "the samples are dropped"
+        );
+        assert_eq!(
+            *RESTORES.lock().unwrap(),
+            [("orphan".to_string(), "capture_superseded".to_string())],
+            "the paused media is restored exactly once, for that session"
+        );
+        // An empty slot is simply free.
+        assert!(!RECORDER.supersede_active_capture(&mut slot));
     }
 }

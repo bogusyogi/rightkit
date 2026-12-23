@@ -312,9 +312,67 @@ pub fn open_verification_url(url: &str) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rightkit_credentials::{Backend, Interaction, Namespace, Result, Secret, Store};
+    use std::collections::HashMap;
+    use std::sync::{Arc, Mutex};
 
-    // Keychain stores are `None` here: the test never touches the OS credential store.
+    /// A store held in memory: the tests never touch the OS credential store.
+    #[derive(Default)]
+    struct InMemory(Mutex<HashMap<String, Secret>>);
+
+    impl Backend for InMemory {
+        fn name(&self) -> &'static str {
+            "in-memory"
+        }
+        fn get(&self, _: &Namespace, account: &str, _: Interaction) -> Result<Option<Secret>> {
+            Ok(self.0.lock().unwrap().get(account).cloned())
+        }
+        fn exists(&self, _: &Namespace, account: &str, _: Interaction) -> Result<bool> {
+            Ok(self.0.lock().unwrap().contains_key(account))
+        }
+        fn set(&self, _: &Namespace, account: &str, secret: &Secret, _: Interaction) -> Result<()> {
+            self.0
+                .lock()
+                .unwrap()
+                .insert(account.to_string(), secret.clone());
+            Ok(())
+        }
+        fn add_if_absent(
+            &self,
+            _: &Namespace,
+            account: &str,
+            secret: &Secret,
+            _: Interaction,
+        ) -> Result<bool> {
+            let mut items = self.0.lock().unwrap();
+            if items.contains_key(account) {
+                return Ok(false);
+            }
+            items.insert(account.to_string(), secret.clone());
+            Ok(true)
+        }
+        fn delete(&self, _: &Namespace, account: &str, _: Interaction) -> Result<bool> {
+            Ok(self.0.lock().unwrap().remove(account).is_some())
+        }
+    }
+
+    fn memory_store(service: &str) -> Store {
+        Store::open(
+            rightkit_credentials::Config::new(Namespace::new(service).unwrap())
+                .backend(Arc::new(InMemory::default())),
+        )
+    }
+
     fn resolve(env: &[(&str, &str)], system: Option<&str>) -> Option<String> {
+        resolve_with(None, None, env, system)
+    }
+
+    fn resolve_with(
+        host: Option<&Store>,
+        gh: Option<&Store>,
+        env: &[(&str, &str)],
+        system: Option<&str>,
+    ) -> Option<String> {
         let env_map: Vec<(String, String)> = env
             .iter()
             .map(|(k, v)| (k.to_string(), v.to_string()))
@@ -328,8 +386,8 @@ mod tests {
         let system = system.map(str::to_owned);
         let system_fn = move || system.clone();
         resolve_from(&TokenSources {
-            host: None,
-            gh: None,
+            host,
+            gh,
             gh_accounts: vec!["octocat".to_owned()],
             env: &env_fn,
             system: &system_fn,
@@ -361,5 +419,26 @@ mod tests {
             "github.com:\n    oauth_token: SECRET\n    user: octocat\n    git_protocol: https\n";
         assert_eq!(parse_gh_login(yml).as_deref(), Some("octocat"));
         assert_eq!(parse_gh_login("example.com:\n    user: x\n"), None);
+    }
+
+    #[test]
+    fn the_host_store_beats_the_gh_store_env_and_system() {
+        let (app, gh) = (memory_store("app"), memory_store(GH_SERVICE));
+        app.set_str(ACCOUNT, "app-token").unwrap();
+        gh.set_str("octocat", "gh-token").unwrap();
+        assert_eq!(
+            resolve_with(Some(&app), Some(&gh), &[("GH_TOKEN", "env")], Some("sys")).as_deref(),
+            Some("app-token")
+        );
+    }
+
+    #[test]
+    fn the_gh_store_entry_is_read_when_the_host_has_none() {
+        let (app, gh) = (memory_store("app"), memory_store(GH_SERVICE));
+        gh.set_str("octocat", "gh-token").unwrap();
+        assert_eq!(
+            resolve_with(Some(&app), Some(&gh), &[("GH_TOKEN", "env")], None).as_deref(),
+            Some("gh-token")
+        );
     }
 }

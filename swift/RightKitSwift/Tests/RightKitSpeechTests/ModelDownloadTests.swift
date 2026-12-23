@@ -199,6 +199,14 @@ struct ModelDownloadRuleTests {
         #expect(unset.signedURL == nil && unset.expectedSHA256 == nil)
     }
 
+    @Test func aTruncatedOrUnsetWorkerBaseNeverFallsBack() {
+        for base in ["https:", "$(MODEL_WORKER_BASE)"] {
+            let config = ModelDownloadConfig.fromValues(
+                urlString: nil, shaString: "def456", workerBaseString: base, route: "/r/model.tar.gz")
+            #expect(config.signedURL == nil, "\(base) must not resolve to a download address")
+        }
+    }
+
     @Test func retriesCoverTransientFailuresOnly() {
         #expect(ModelDownloadPolicy.shouldRetry(URLError(.timedOut), attempt: 1))
         #expect(ModelDownloadPolicy.shouldRetry(URLError(.networkConnectionLost), attempt: 2))
@@ -504,6 +512,7 @@ struct ModelDownloadCoordinatorTests {
         let sleeps = Box<[TimeInterval]>([])
         let failures = Box<[Error]>([])  // errors to throw from fetch, front first
         let hang = Box(false)  // fetch waits until its task is cancelled
+        let cancelLate = Box(false)  // fetch cancels its own task, then still delivers the file
         let phases = Box<[ModelDownloadProgress.Phase]>([])
 
         init(weights: String = "v1") throws {
@@ -518,11 +527,13 @@ struct ModelDownloadCoordinatorTests {
 
         var spec: ModelArtifactSpec { makeSpec(sha: digest) }
 
-        func coordinator(installer: ModelInstaller = fakeInstaller(), serving: URL? = nil) -> ModelDownloadCoordinator {
+        func coordinator(
+            installer: ModelInstaller = fakeInstaller(), serving: URL? = nil, authorizer: ModelDownloadAuthorizer? = nil
+        ) -> ModelDownloadCoordinator {
             let digest = self.digest
             let served = serving ?? archive
             let grants = self.grants, fetches = self.fetches, failures = self.failures, sleeps = self.sleeps
-            let hang = self.hang
+            let hang = self.hang, cancelLate = self.cancelLate
             let root = self.root
             let transport = FakeTransport { request in
                 grants.mutate { $0.append(request) }
@@ -531,7 +542,7 @@ struct ModelDownloadCoordinatorTests {
             return ModelDownloadCoordinator(
                 layout: layout, staging: staging, installer: installer,
                 grantClient: ModelGrantClient(transport: transport, now: { Date() }),
-                userAgent: "Tests/1", deviceID: { "ios-0123456789abcdef" }, allowsCellular: { false },
+                userAgent: "Tests/1", deviceID: { "ios-0123456789abcdef" }, allowsCellular: { false }, authorizer: authorizer,
                 fetch: { request, _, onProgress in
                     fetches.mutate { $0.append(request) }
                     if hang.value { try await Task.sleep(nanoseconds: 60_000_000_000) }
@@ -543,6 +554,7 @@ struct ModelDownloadCoordinatorTests {
                     onProgress(100, 100)
                     let copy = root.appendingPathComponent("served-\(UUID().uuidString).download")
                     try FileManager.default.copyItem(at: served, to: copy)
+                    if cancelLate.value { withUnsafeCurrentTask { $0?.cancel() } }
                     return copy
                 },
                 sleep: { seconds in sleeps.mutate { $0.append(seconds) } })
@@ -696,6 +708,34 @@ struct ModelDownloadCoordinatorTests {
         #expect(rig.grants.value.count == 1)
         let ready = await coordinator.isReady(rig.spec)
         #expect(!ready)
+    }
+
+    @Test func aDownloadThatCompletesAfterCancellationIsNeverInstalled() async throws {
+        let rig = try Rig()
+        rig.cancelLate.value = true
+        let coordinator = rig.coordinator()
+        let task = Task { try await rig.prepare(coordinator) }
+        await #expect(throws: CancellationError.self) { try await task.value }
+        #expect(!rig.phases.value.contains(.installing) && !rig.phases.value.contains(.validating))
+        #expect(!FileManager.default.fileExists(atPath: rig.layout.modelDirectory(for: rig.spec).path))
+        let ready = await coordinator.isReady(rig.spec)
+        #expect(!ready)
+    }
+
+    @Test func aRefusedEntitlementFailsBeforeAnyGrantOrDownload() async throws {
+        let rig = try Rig()
+        let coordinator = rig.coordinator(authorizer: { _ in throw ModelDownloadError.notConfigured })
+        await #expect(throws: ModelDownloadError.notConfigured) { try await rig.prepare(coordinator) }
+        #expect(rig.fetches.value.isEmpty && rig.grants.value.isEmpty)
+    }
+
+    @Test func anExplicitSignedURLIsNeverGatedOnAnEntitlement() async throws {
+        let rig = try Rig()
+        let coordinator = rig.coordinator(authorizer: { _ in throw ModelDownloadError.notConfigured })
+        _ = try await rig.prepare(coordinator, config: rig.config(worker: false))
+        #expect(rig.fetches.value.first?.value(forHTTPHeaderField: "Authorization") == nil)
+        #expect(rig.grants.value.isEmpty)
+        #expect(await coordinator.isReady(rig.spec))
     }
 
     @Test func aNewDigestUpgradesAnInstalledModel() async throws {

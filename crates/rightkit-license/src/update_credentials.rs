@@ -212,3 +212,37 @@ pub fn verified_signed_token<S: crate::NativeEntitlementSource>(
         _ => None,
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn read(text: &str) -> Option<(bool, Option<String>)> {
+        stored_update_credentials(text)
+            .unwrap()
+            .map(|credentials| (credentials.active, credentials.activation_token))
+    }
+
+    #[test]
+    fn update_credentials_read_the_older_bare_record_in_place() {
+        let bare = r#"{"status":"active","activationToken":"act-1","deviceId":"dev-1","signedToken":"x.y"}"#;
+        assert_eq!(read(bare), Some((true, Some("act-1".to_string()))));
+        let revoked = r#"{"status":"revoked","activationToken":"act-1"}"#;
+        assert_eq!(read(revoked).map(|(active, _)| active), Some(false));
+    }
+
+    #[test]
+    fn update_credentials_read_the_owner_envelope_and_treat_a_tombstone_as_none() {
+        let active = r#"{"rkv":1,"revision":"r","state":"active","record":{"status":"active","activationToken":"act-2","deviceId":"h"}}"#;
+        assert_eq!(read(active), Some((true, Some("act-2".to_string()))));
+        let tombstone = r#"{"rkv":1,"revision":"r","state":"tombstone"}"#;
+        assert_eq!(read(tombstone), None);
+    }
+
+    #[test]
+    fn update_credentials_never_read_unreadable_text_as_no_licence() {
+        for bad in ["", "not json", "[]", r#"{"rkv":1,"state":"mystery"}"#] {
+            assert!(stored_update_credentials(bad).is_err(), "{bad}");
+        }
+    }
+}

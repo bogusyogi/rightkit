@@ -26,3 +26,6 @@ include!("telegram_poll/status.rs");
 include!("telegram_poll/client.rs");
 include!("telegram_poll/bot_api.rs");
 include!("telegram_poll/polling.rs");
+
+#[cfg(test)]
+mod tests;

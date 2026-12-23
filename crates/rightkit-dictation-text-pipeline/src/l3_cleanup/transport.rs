@@ -499,3 +499,50 @@ pub(crate) fn apply_provider_payload_options(spec: &ProviderSpec, payload: &mut 
         }
     }
 }
+
+#[cfg(test)]
+mod payload_log_tests {
+    use super::*;
+
+    #[test]
+    fn payload_scrubber_removes_nested_credentials_without_removing_text() {
+        let value = rightkit_dictation_core::redact_payload_value(
+            serde_json::json!({
+                "messages": [{"content": "private dictated text", "api_key": "never-store"}],
+                "nested": {"Authorization": "Bearer never-store"}
+            }),
+            MAX_PAYLOAD_TEXT_CHARS,
+        );
+        assert_eq!(value["messages"][0]["content"], "private dictated text");
+        assert_eq!(value["messages"][0]["api_key"], "[redacted]");
+        assert_eq!(value["nested"]["Authorization"], "[redacted]");
+    }
+
+    #[test]
+    fn payload_scrubber_redacts_secret_shaped_values_under_unknown_keys() {
+        let value = rightkit_dictation_core::redact_payload_value(
+            serde_json::json!({
+                "transcript": "Please keep this ordinary dictated sentence.",
+                "opaque": "Bearer completely-unknown-secret-value",
+                "session": "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3OCJ9.signature-value-123456",
+                "other": "sk-this-is-a-common-api-key-shape",
+            }),
+            MAX_PAYLOAD_TEXT_CHARS,
+        );
+        assert_eq!(
+            value["transcript"],
+            "Please keep this ordinary dictated sentence."
+        );
+        assert_eq!(value["opaque"], "Bearer [redacted]");
+        assert_eq!(value["session"], "[redacted]");
+        assert_eq!(value["other"], "[redacted]");
+    }
+
+    #[test]
+    fn payload_ids_remain_unique_when_new_log_generations_restart_at_offset_zero() {
+        let first = next_payload_id();
+        let second = next_payload_id();
+        assert_ne!(first, second);
+        assert!(first.starts_with('p'));
+    }
+}

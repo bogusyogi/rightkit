@@ -117,3 +117,27 @@ pub fn acquire_model_grant(
     }
     Ok(response.token)
 }
+
+#[cfg(test)]
+mod test_requests {
+    use super::ModelGrantRequest;
+
+    pub(super) const SHA256: &str =
+        "5b2f98080f7855750398433a13d57feed51719cd8e8baefac30fc4ece77d7f14";
+
+    pub(super) fn request(worker_base: &str) -> ModelGrantRequest<'_> {
+        ModelGrantRequest {
+            worker_base,
+            route: "/parakeet/windows/unified.tar.gz",
+            model: "parakeet-unified",
+            platform: "windows",
+            sha256: SHA256,
+            device_id: "device-1234567890",
+        }
+    }
+}
+
+#[cfg(test)]
+mod dev_worker_tests;
+#[cfg(test)]
+mod tests;

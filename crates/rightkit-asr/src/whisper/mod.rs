@@ -985,4 +985,27 @@ mod tests {
         assert!(d.detect_window_controlled(&[0.0], None, None).is_ok());
         assert_eq!(d.0, 1);
     }
+
+    #[test]
+    fn unspaced_languages_join_without_inserted_spaces() {
+        for lang in ["ja", "zh", "yue", "th", "lo", "km"] {
+            let t = assemble_transcript(
+                out(lang, vec![seg("あ", "あ", 0), seg("い", "い", 160)]),
+                None,
+            );
+            assert_eq!(t.text, "あい", "{lang}");
+            assert_eq!(t.raw_text, "あい");
+        }
+    }
+
+    #[test]
+    fn options_with_callbacks_are_clone_and_debug() {
+        let o = WhisperOptions {
+            cancel: Some(CancelToken::new()),
+            progress: Some(ProgressCallback::new(|_| {})),
+            ..WhisperOptions::default()
+        };
+        let c = o.clone();
+        assert!(format!("{c:?}").contains("ProgressCallback"));
+    }
 }

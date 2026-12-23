@@ -172,7 +172,7 @@ test("stage then unstage run one at a time, in order", async () => {
   assert.deepEqual(calls, ["stage", "unstage"]);
 });
 
-test("a failed git index change is rolled back, reported, and the queue continues", async () => {
+test("a failed git index change is reported with its rollback, and the queue continues", async () => {
   let count = 0;
   let rolledBack = false;
   const errors = [];

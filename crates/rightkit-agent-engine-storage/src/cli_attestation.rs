@@ -388,7 +388,12 @@ mod tests {
         let s = Storage::open_in_memory().unwrap();
         let mut row = sample_row(SHA256_HEX, "claude");
         row.id = String::new();
-        assert!(s.upsert_cli_harness_attestation(&row).is_err());
+        // The later checks refuse an empty id too; the message names this one.
+        let err = s
+            .upsert_cli_harness_attestation(&row)
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("must be the SHA-256 address"), "got: {err}");
     }
 
     #[test]
@@ -397,11 +402,25 @@ mod tests {
         // Too short, not 64 chars.
         let mut row = sample_row("addr", "claude");
         row.id = "not-a-sha".into();
-        assert!(s.upsert_cli_harness_attestation(&row).is_err());
+        let err = s
+            .upsert_cli_harness_attestation(&row)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            err.contains("is not a 64-char SHA-256 hex digest"),
+            "got: {err}"
+        );
         // 64 chars but contains non-hex bytes.
         let mut row = sample_row(SHA256_HEX, "claude");
         row.id = "z".repeat(64);
-        assert!(s.upsert_cli_harness_attestation(&row).is_err());
+        let err = s
+            .upsert_cli_harness_attestation(&row)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            err.contains("is not a 64-char SHA-256 hex digest"),
+            "got: {err}"
+        );
     }
 
     #[test]
@@ -447,6 +466,11 @@ mod tests {
         newer.verified_at = "2026-08-07T00:00:00Z".into();
         s.upsert_cli_harness_attestation(&newer).unwrap();
 
+        // Inserted last but not the newest, so insertion order cannot stand in.
+        let mut middle = sample_unique_row(3, "codex");
+        middle.verified_at = "2026-08-03T00:00:00Z".into();
+        s.upsert_cli_harness_attestation(&middle).unwrap();
+
         let got = s.latest_cli_harness_attestation("codex").unwrap().unwrap();
         assert_eq!(got.verified_at, "2026-08-07T00:00:00Z");
     }
@@ -481,10 +505,13 @@ mod tests {
         let row = sample_row(SHA256_HEX, "claude");
         let id = row.id.clone();
         s.upsert_cli_harness_attestation(&row).unwrap();
+        let other = sample_unique_row(2, "claude");
+        s.upsert_cli_harness_attestation(&other).unwrap();
         assert!(s.delete_cli_harness_attestation(&id).unwrap());
         assert!(s.get_cli_harness_attestation(&id).unwrap().is_none());
         // Second delete is a no-op.
         assert!(!s.delete_cli_harness_attestation(&id).unwrap());
+        assert!(s.get_cli_harness_attestation(&other.id).unwrap().is_some());
     }
 
     #[test]
@@ -535,6 +562,9 @@ mod tests {
     #[test]
     fn uniqueness_invariant_is_true_for_never_seen_inputs() {
         let s = Storage::open_in_memory().unwrap();
+        // Another provider holds the same other inputs.
+        s.upsert_cli_harness_attestation(&sample_row(SHA256_HEX, "claude"))
+            .unwrap();
         let unique = attestation_inputs_are_unique(
             &s,
             "fresh-cli",

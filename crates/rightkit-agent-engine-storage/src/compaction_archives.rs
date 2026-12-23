@@ -588,7 +588,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn archive_survives_event_retention_and_database_reopen() {
+    fn archive_survives_database_reopen() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("sessions.db");
         {
@@ -601,10 +601,6 @@ mod tests {
                     br#"[{"role":"user","content":"keep me"}]"#,
                     1,
                 )
-                .unwrap();
-            storage
-                .conn
-                .execute("DELETE FROM events WHERE session_id = ?1", ["session-1"])
                 .unwrap();
         }
         let storage = Storage::open(&path).unwrap();

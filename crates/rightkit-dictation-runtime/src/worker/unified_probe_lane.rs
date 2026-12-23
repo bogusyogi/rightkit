@@ -2633,3 +2633,6 @@ pub(crate) fn latch_probe_lane_failure(failed: &mut bool) -> bool {
         true
     }
 }
+
+#[cfg(test)]
+mod unified_probe_lane_tests;

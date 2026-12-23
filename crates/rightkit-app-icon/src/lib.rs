@@ -331,3 +331,59 @@ fn disk_put(dir: &std::path::Path, key: &str, png: &[u8]) -> std::io::Result<()>
         },
     )
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cache_key_prefers_path_then_lowercased_name() {
+        let by_path = cache_key("Code.exe", Some("C:\\Apps\\Code.exe")).unwrap();
+        assert!(by_path.starts_with("path:"));
+        let by_name = cache_key("Code.EXE", None).unwrap();
+        assert_eq!(by_name, "name:code.exe");
+        assert_eq!(cache_key("Code.EXE", Some("  ")).unwrap(), by_name);
+        assert_eq!(cache_key("  ", None), None);
+        assert_eq!(cache_key("", Some("")), None);
+        if cfg!(target_os = "windows") {
+            assert_eq!(
+                cache_key("x", Some("C:\\A\\B.exe")),
+                cache_key("y", Some("c:\\a\\b.EXE"))
+            );
+        }
+    }
+
+    #[test]
+    fn data_url_has_png_prefix() {
+        assert!(png_data_url(&[1, 2, 3]).starts_with("data:image/png;base64,"));
+    }
+
+    #[test]
+    fn missing_identity_returns_none_without_touching_platform() {
+        let icons = AppIcons::new(IconConfig::new(None));
+        assert_eq!(icons.png("", None), None);
+    }
+
+    #[test]
+    fn disk_cache_file_name_is_stable_and_key_specific() {
+        let a = icon_cache_file_name("name:notes.exe");
+        assert_eq!(a, icon_cache_file_name("name:notes.exe"));
+        assert_ne!(a, icon_cache_file_name(r"path:c:\apps\notes.exe"));
+        assert_eq!(a.len(), 36);
+        assert!(a.ends_with(".png"));
+        assert!(a[..32].chars().all(|c| c.is_ascii_hexdigit()));
+    }
+
+    #[test]
+    fn disk_cache_round_trips_png_and_rejects_garbage() {
+        let dir = std::env::temp_dir().join(format!("app-icons-test-{}", std::process::id()));
+        let icons = AppIcons::new(IconConfig::new(Some(dir.clone())));
+        let png = png::encode_png_rgba(1, 1, &[1, 2, 3, 255]).unwrap();
+        disk_put(&dir, "name:x.exe", &png).unwrap();
+        assert_eq!(icons.disk_get(&dir, "name:x.exe"), Some(png));
+        std::fs::write(dir.join(icon_cache_file_name("name:bad")), b"not a png").unwrap();
+        assert_eq!(icons.disk_get(&dir, "name:bad"), None);
+        assert_eq!(icons.disk_get(&dir, "name:absent"), None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

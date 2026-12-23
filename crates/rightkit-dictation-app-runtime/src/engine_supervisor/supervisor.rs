@@ -1410,3 +1410,32 @@ fn log_sidecar_started(note: &SharedSpawnNote, version: &str) {
         ),
     );
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn key_delivery_errors_keep_the_typed_code_and_never_carry_key_material() {
+        for code in [
+            "timeout",
+            "delivery_unknown",
+            "engine_exited",
+            "engine_write",
+            "encode_failed",
+            "ack_invalid",
+        ] {
+            assert_eq!(
+                delivery_error(code),
+                format!("provider key delivery failed: {code}")
+            );
+        }
+        assert_eq!(
+            delivery_error("anything else the engine said"),
+            "provider key delivery failed: engine_rejected"
+        );
+    }
+}
+
+#[cfg(test)]
+mod cooldown_tests;

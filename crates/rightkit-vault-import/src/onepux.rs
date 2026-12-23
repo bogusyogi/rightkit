@@ -11,7 +11,7 @@ use zeroize::Zeroizing;
 use crate::assemble::{source_ref, Collector, Work};
 use crate::error::{Error, Result};
 use crate::model::{ImportBatch, Limits, SourceFormat};
-use crate::walk::{is_empty_value, parse_json, scalar_text, Walk};
+use crate::walk::{is_empty_value, parse_json, refuse_same_names, scalar_text, Walk};
 
 /// Display hints on a field: how 1Password draws it, not data.
 const FIELD_PRESENTATION: [&str; 6] = [
@@ -33,6 +33,7 @@ fn read_export_data(bytes: &[u8], limits: &Limits) -> Result<Zeroizing<Vec<u8>>>
     }
     let mut archive = zip::ZipArchive::new(Cursor::new(bytes))
         .map_err(|_| Error::format("archive", "not a readable zip file"))?;
+    refuse_same_names(&archive)?;
     if archive.len() > limits.max_archive_entries {
         return Err(Error::TooManyItems {
             limit: limits.max_archive_entries,
@@ -563,6 +564,15 @@ fn meta_pairs(w: &mut Walk) -> Vec<(String, String)> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn an_archive_with_two_entries_of_one_name_is_refused() {
+        let zipped = crate::walk::zip_with_two_entries_of_one_name("export.data");
+        let refused = import(&zipped, &Limits::default());
+        assert!(
+            matches!(&refused, Err(Error::Format { reason, .. }) if reason.contains("same name"))
+        );
+    }
 
     #[test]
     fn an_attachment_is_named_with_its_size() -> crate::error::Result<()> {

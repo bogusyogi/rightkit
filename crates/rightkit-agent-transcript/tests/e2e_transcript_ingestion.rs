@@ -11,9 +11,24 @@ use rightkit_agent_transcript::{
 };
 
 fn fixture(name: &str) -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures")
-        .join(name)
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+    if name != "secrets_claude.jsonl" {
+        return dir.join(name);
+    }
+    // The token is put together here, so that no file in the tree holds one.
+    static FILLED: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+    FILLED
+        .get_or_init(|| {
+            let token = format!("{}_{}", "ghp", "abcdefghijklmnopqrstuvwx");
+            let text = std::fs::read_to_string(dir.join(format!("{name}.tmpl")))
+                .unwrap()
+                .replace("@GH_TOKEN@", &token);
+            let out = std::env::temp_dir()
+                .join(format!("rk-transcript-e2e-{}-{name}", std::process::id()));
+            std::fs::write(&out, text).unwrap();
+            out
+        })
+        .clone()
 }
 
 #[test]

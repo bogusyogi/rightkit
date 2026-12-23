@@ -80,3 +80,6 @@ mod test_brand {
         ],
     };
 }
+
+#[cfg(test)]
+mod app_restored_tests;

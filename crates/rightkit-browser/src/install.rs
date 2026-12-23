@@ -602,6 +602,11 @@ fn ensure_no_link_ancestors(staging: &Path, relative: &Path) -> Result<(), Insta
 fn extract_zip(archive: &Path, staging: &Path, top: &str) -> Result<(), InstallError> {
     let file = fs::File::open(archive).map_err(io_err(archive))?;
     let mut zip = zip::ZipArchive::new(file).map_err(archive_err)?;
+    // The reader keeps only the last of several members with one name, so the loop below never
+    // meets the others.
+    if zip.has_duplicate_names() {
+        return Err(archive_err("two members have the same name"));
+    }
     if zip.is_empty() || zip.len() > MAX_MEMBERS {
         return Err(archive_err(format!("{} members", zip.len())));
     }
@@ -879,6 +884,28 @@ mod tests {
             assert!(matches!(err, InstallError::Archive(_)), "{err}");
             assert!(!temp.path().join("evil").exists());
         }
+    }
+
+    #[test]
+    fn extraction_refuses_two_members_of_one_name() {
+        let temp = tempfile::tempdir().unwrap();
+        let archive = temp.path().join("a.zip");
+        let top = format!("chrome-{}", platform_key());
+        let (first, second) = (format!("{top}/same-1"), format!("{top}/same-2"));
+        write_zip(&archive, &[(&first, b"1"), (&second, b"2")]);
+        // The writer refuses a second equal name, so the name is changed in the finished file.
+        let mut bytes = fs::read(&archive).unwrap();
+        for at in 0..=bytes.len() - second.len() {
+            if bytes[at..].starts_with(second.as_bytes()) {
+                bytes[at..at + first.len()].copy_from_slice(first.as_bytes());
+            }
+        }
+        fs::write(&archive, bytes).unwrap();
+        let staging = temp.path().join("staging");
+        fs::create_dir(&staging).unwrap();
+        let err = extract_zip(&archive, &staging, &top).unwrap_err();
+        assert!(matches!(err, InstallError::Archive(_)), "{err}");
+        assert_eq!(fs::read_dir(&staging).unwrap().count(), 0);
     }
 
     fn pin_for(archive: &Path) -> &'static PinnedChrome {
