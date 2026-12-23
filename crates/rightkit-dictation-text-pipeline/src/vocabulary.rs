@@ -104,3 +104,43 @@ pub fn sound_alike_pairs() -> Vec<SoundAlikePair> {
         .and_then(|cell| cell.lock().ok().map(|slot| slot.clone()))
         .unwrap_or_default()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bare_replace_clears_alias_mirror() {
+        replace_terms_with_aliases(
+            vec!["Wispr".into()],
+            vec![("Wispr".into(), vec!["whisper".into()])],
+        );
+        assert_eq!(terms(), vec!["Wispr".to_string()]);
+        assert_eq!(
+            sound_alike_pairs(),
+            vec![("Wispr".to_string(), vec!["whisper".to_string()])]
+        );
+
+        // A bare replace (old shell on a new engine) drops the aliases
+        // because the new `terms` list is the source of truth.
+        replace_terms(vec!["Alpha".into(), "Beta".into()]);
+        assert_eq!(terms(), vec!["Alpha".to_string(), "Beta".to_string()]);
+        assert!(sound_alike_pairs().is_empty());
+    }
+
+    /// Proves shared `core_product_terms()` feed semantic polish vocabulary
+    /// without mutating process-global vocabulary state during parallel tests.
+    #[test]
+    fn core_product_terms_merge_into_polish_vocabulary() {
+        crate::test_support::product_terms();
+        let vocab = merge_with_core_terms(vec!["heardright".into(), "Acme".into()]);
+        assert_eq!(
+            vocab,
+            vec![
+                "HeardRight".to_string(),
+                "Zephyr".to_string(),
+                "Acme".to_string()
+            ]
+        );
+    }
+}

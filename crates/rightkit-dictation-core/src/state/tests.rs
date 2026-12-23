@@ -100,7 +100,7 @@ fn skipped_enter_is_reported_as_pasted() {
         "d1",
         "send me",
         DeliveryOutcome::Pasted,
-        rightkit_transcript_library::delivery::TargetSnapshot::test_target(),
+        rightkit_transcript_library::delivery::TargetSnapshot::empty(),
     )
     .with_delivery_timing(
         rightkit_transcript_library::delivery::DeliveryTimings::from_steps(
@@ -154,7 +154,7 @@ fn unconfirmed_paste_preserves_transcript_and_never_submits() {
         DeliveryOutcome::PasteSentUnconfirmed {
             reason: "paste_readback_unavailable".into(),
         },
-        rightkit_transcript_library::delivery::TargetSnapshot::test_target(),
+        rightkit_transcript_library::delivery::TargetSnapshot::empty(),
     );
     assert_eq!(
         delivery_outcome_event_with_send(&record, true),

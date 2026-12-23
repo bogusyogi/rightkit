@@ -609,3 +609,69 @@ impl Drop for FnHotkeyTap {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::mpsc;
+
+    fn ptt_shared(delay_ms: u64) -> (Arc<Shared>, mpsc::Receiver<()>) {
+        let (tx, starts) = mpsc::channel();
+        let mut callbacks = FnHotkeyCallbacks::noop();
+        callbacks.ptt_start = Arc::new(move || {
+            let _ = tx.send(());
+        });
+        let shared = Arc::new(Shared::new(callbacks, Duration::from_millis(delay_ms)));
+        shared.ptt_enabled.store(true, Ordering::SeqCst);
+        shared.start_timer().unwrap();
+        (shared, starts)
+    }
+
+    fn control(down: bool) -> TapEvent {
+        TapEvent {
+            kind: TapKind::FlagsChanged,
+            keycode: KEYCODE_LEFT_CONTROL,
+            flags: if down { FLAG_CONTROL } else { 0 },
+            button: -1,
+            location: (0.0, 0.0),
+            user_data: 0,
+        }
+    }
+
+    #[test]
+    fn held_key_starts_ptt_once_after_the_arm_delay() {
+        let (shared, starts) = ptt_shared(30);
+        on_flags_changed(&shared, &control(true));
+        assert_eq!(starts.recv_timeout(Duration::from_secs(2)), Ok(()));
+        assert!(starts.recv_timeout(Duration::from_millis(100)).is_err());
+    }
+
+    #[test]
+    fn release_before_the_delay_cancels_the_timer() {
+        let (shared, starts) = ptt_shared(150);
+        for _ in 0..20 {
+            on_flags_changed(&shared, &control(true));
+            on_flags_changed(&shared, &control(false));
+        }
+        assert!(
+            starts.recv_timeout(Duration::from_millis(450)).is_err(),
+            "tapped presses never start"
+        );
+    }
+
+    #[test]
+    fn dropping_the_state_stops_a_pending_timer() {
+        let (shared, starts) = ptt_shared(150);
+        on_flags_changed(&shared, &control(true));
+        shared.closed.store(true, Ordering::SeqCst);
+        shared.cancel_arm();
+        drop(shared);
+        assert!(starts.recv_timeout(Duration::from_millis(400)).is_err());
+    }
+
+    #[test]
+    fn arm_delay_is_bounded() {
+        let shared = Shared::new(FnHotkeyCallbacks::noop(), Duration::from_secs(3600));
+        assert!(shared.arm_delay <= MAX_ARM_DELAY);
+    }
+}

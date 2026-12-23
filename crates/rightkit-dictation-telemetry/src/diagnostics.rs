@@ -393,6 +393,22 @@ mod tests {
     });
 
     #[test]
+    fn the_runtime_names_join_the_application_allow_list() {
+        let mut spec = EXAMPLE.0;
+        spec.report_allow.threads = &["example-thread"];
+        spec.report_allow.symbol_roots = &["example_crate"];
+        let diagnostics = Diagnostics(spec);
+        let threads = diagnostics.threads();
+        assert_eq!(threads.len(), RUNTIME_THREADS.len() + 1);
+        assert!(threads.contains(&"rightkit-telemetry-writer"));
+        assert!(threads.contains(&"example-thread"));
+        let roots = diagnostics.symbol_roots();
+        assert_eq!(roots.len(), RUNTIME_SYMBOL_ROOTS.len() + 1);
+        assert!(roots.contains(&"example_crate"));
+        assert!(threads.len() <= 128 && roots.len() <= 128);
+    }
+
+    #[test]
     fn what_the_user_said_is_a_redacted_key() {
         let policy = redaction();
         for key in ["text", "raw_text", "selected_text"] {

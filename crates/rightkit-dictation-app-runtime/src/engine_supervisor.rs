@@ -29,6 +29,8 @@ mod protocol;
 mod revocation;
 mod routing;
 mod supervisor;
+#[cfg(test)]
+mod tests;
 mod wire;
 
 // No `pub(crate) use mod::*` globs: nothing resolves submodule internals
@@ -118,12 +120,12 @@ mod single_flight_tests {
             RUNS.fetch_add(1, Ordering::SeqCst);
         }) {
             assert!(std::time::Instant::now() < deadline, "gate never reopened");
-            std::thread::sleep(Duration::from_millis(5));
+            std::thread::yield_now();
         }
         let deadline = std::time::Instant::now() + Duration::from_secs(2);
         while RUNS.load(Ordering::SeqCst) < 2 {
             assert!(std::time::Instant::now() < deadline, "third run never ran");
-            std::thread::sleep(Duration::from_millis(5));
+            std::thread::yield_now();
         }
         assert_eq!(RUNS.load(Ordering::SeqCst), 2);
     }

@@ -420,3 +420,65 @@ impl Drop for GdiText {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn text_is_bounded_and_never_splits_a_surrogate_pair() {
+        let long = "a".repeat(10_000);
+        assert_eq!(wide_text(&long).len(), MAX_TEXT_UNITS);
+        assert_eq!(wide_text("hi"), vec![u16::from(b'h'), u16::from(b'i')]);
+        // A pair straddling the cap loses the whole pair, not half of it.
+        let straddle = format!("{}\u{1F600}", "a".repeat(MAX_TEXT_UNITS - 1));
+        let wide = wide_text(&straddle);
+        assert_eq!(wide.len(), MAX_TEXT_UNITS - 1);
+        assert!(wide.iter().all(|&u| u == u16::from(b'a')));
+        assert!(wide_text("").is_empty());
+    }
+
+    #[test]
+    fn the_font_list_is_bounded_and_keeps_recent_fonts() {
+        let mut text = GdiText::new();
+        // Far more distinct sizes than the list holds.
+        for px in 8..(8 + 3 * FONT_CACHE_MAX as i32) {
+            assert!(text.font("Segoe UI", px as f32, 400, false).is_some());
+            assert!(text.fonts.len() <= FONT_CACHE_MAX);
+        }
+        assert_eq!(text.fonts.len(), FONT_CACHE_MAX);
+        // A hit does not add an entry; a request that is not finite or enormous is held to range.
+        let before = text.fonts.len();
+        let recent = 8 + 3 * FONT_CACHE_MAX as i32 - 1;
+        assert!(text.font("Segoe UI", recent as f32, 400, false).is_some());
+        assert_eq!(text.fonts.len(), before);
+        assert!(text.font("Segoe UI", f32::NAN, 400, false).is_some());
+        assert!(text.font("Segoe UI", 1.0e9, 400, false).is_some());
+        assert!(text.fonts.len() <= FONT_CACHE_MAX);
+    }
+
+    #[test]
+    fn huge_strings_render_and_measure_without_overflow() {
+        let mut text = GdiText::new();
+        let long = "W".repeat(1_000_000);
+        let (w, h) = text.measure(&long, "Segoe UI", 16.0, 400, false);
+        assert!(w.is_finite() && h.is_finite() && h > 0.0, "{w} x {h}");
+        let mask = text.render(&long, "Segoe UI", 16.0, 400, false);
+        if let Some(mask) = mask {
+            assert!(mask.width <= MAX_TEXT_WIDTH && mask.height <= MAX_TEXT_HEIGHT);
+        }
+    }
+
+    #[test]
+    fn a_surface_publishes_only_what_fits_and_owns_its_pixels() {
+        let mut surface = Surface::new(40, 20).expect("a small DIB");
+        assert_eq!((surface.width, surface.height), (40, 20));
+        assert_eq!(surface.pixels_mut().len(), 40 * 20);
+        // Degenerate and oversized requests are refused up front.
+        assert!(Surface::new(0, 10).is_none());
+        assert!(Surface::new(10, 0).is_none());
+        assert!(Surface::new(MAX_SURFACE_SIDE as usize + 1, 10).is_none());
+        assert!(!present(std::ptr::null_mut(), &surface, 0, 0, 41, 20));
+        assert!(!present(std::ptr::null_mut(), &surface, 0, 0, 40, 0));
+    }
+}
