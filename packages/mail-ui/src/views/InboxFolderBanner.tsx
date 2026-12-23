@@ -1,17 +1,15 @@
 import { Button } from "@rightkit/react-shell/react";
-export function InboxFolderBanner({
-  destructiveOn,
-  emptyFolderFlow,
-  folder,
-  listLength,
-}: {
+import { inboxFolderBanner } from "../models/inboxParts.js";
+
+export function InboxFolderBanner(props: {
   destructiveOn: boolean;
   emptyFolderFlow: (label: "TRASH" | "SPAM", count: number) => void;
   folder: string;
   listLength: number;
 }) {
-  if (folder !== "trash" && folder !== "spam") return null;
-  const isTrash = folder === "trash";
+  const banner = inboxFolderBanner(props);
+  if (!banner) return null;
+  const isTrash = banner.folder === "trash";
   return (
     <div className="folder-banner">
       <span>
@@ -21,13 +19,13 @@ export function InboxFolderBanner({
       <Button variant="ghost"
         className="banner-link"
         title={
-          destructiveOn
+          banner.enabled
             ? isTrash
               ? "Permanently delete everything in Trash"
               : "Permanently delete everything in Spam"
             : "Permanent delete is off (safety) - this will be refused until enabled"
         }
-        onClick={() => emptyFolderFlow(isTrash ? "TRASH" : "SPAM", listLength)}
+        onClick={banner.empty}
       >
         {isTrash ? "Empty Trash now" : "Delete all spam messages now"}
       </Button>

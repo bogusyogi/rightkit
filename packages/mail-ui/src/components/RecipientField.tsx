@@ -1,110 +1,36 @@
-// Tokenized recipient field: parses comma/semicolon-separated addresses into
-// removable chips, with a live input for typing new ones. The store shape
-// (comma-joined string) is unchanged — this is a visual layer on top.
+// Tokenized recipient field: removable chips plus a live input for typing new ones. The
+// behaviour is useRecipientField's.
 import { IconButton, Input } from "@rightkit/react-shell/react";
-import { useRef, type KeyboardEvent } from "react";
-
-function parseTokens(raw: string): string[] {
-  return raw
-    .split(/[,;]/)
-    .map((s) => s.trim())
-    .filter(Boolean);
-}
-
-function splitRecipients(raw: string): { chips: string[]; draft: string } {
-  if (!raw.trim()) return { chips: [], draft: "" };
-  if (/[,;]\s*$/.test(raw)) return { chips: parseTokens(raw), draft: "" };
-  const parts = raw.split(/[,;]/);
-  return {
-    chips: parts.slice(0, -1).map((s) => s.trim()).filter(Boolean),
-    draft: (parts[parts.length - 1] ?? "").trimStart(),
-  };
-}
-
-function joinCommitted(chips: string[]): string {
-  return chips.length ? `${chips.join(", ")}, ` : "";
-}
+import { useRecipientField, type RecipientFieldOptions } from "../models/useRecipientField.js";
 
 export function RecipientField({
-  value,
-  onChange,
-  onKeyDown,
-  onBlur,
   placeholder,
   children,
-}: {
-  value: string;
-  onChange: (joined: string) => void;
-  onKeyDown?: (e: KeyboardEvent<HTMLInputElement>) => void;
-  onBlur?: () => void;
+  ...options
+}: RecipientFieldOptions & {
   placeholder?: string;
   children?: React.ReactNode;
 }) {
-  const { chips, draft } = splitRecipients(value);
-  const inputRef = useRef<HTMLInputElement>(null);
-
-  function commit(raw: string) {
-    const next = raw.trim();
-    if (!next) return;
-    onChange(joinCommitted([...chips, next]));
-  }
-
-  function handleKey(e: KeyboardEvent<HTMLInputElement>) {
-    if ((e.key === "," || e.key === ";") && draft.trim()) {
-      e.preventDefault();
-      commit(draft);
-      return;
-    }
-    if (e.key === "Backspace" && !draft && chips.length > 0) {
-      e.preventDefault();
-      onChange(joinCommitted(chips.slice(0, -1)));
-    }
-    onKeyDown?.(e);
-    if (e.key === "Enter" && draft.trim() && !e.defaultPrevented) {
-      e.preventDefault();
-      commit(draft);
-    }
-  }
+  const { chips, focus, inputProps } = useRecipientField(options);
 
   return (
-    <div className="recip-chips" onClick={() => inputRef.current?.focus()}>
-      {chips.map((c, i) => (
-        <span className="recip-chip" key={`${c}-${i}`}>
-          {c}
-          <IconButton label={`Remove ${c}`}
+    <div className="recip-chips" onClick={focus}>
+      {chips.map((chip) => (
+        <span className="recip-chip" key={chip.key}>
+          {chip.address}
+          <IconButton label={`Remove ${chip.address}`}
             className="recip-chip-x"
-            aria-label={`Remove ${c}`}
-            onMouseDown={(e) => {
-              e.preventDefault();
-              onChange(
-                chips
-                  .filter((_, j) => j !== i)
-                  .join(", ") + (chips.length > 1 ? ", " : "")
-              );
-            }}
+            aria-label={`Remove ${chip.address}`}
+            onMouseDown={chip.remove}
           >
             &times;
           </IconButton>
         </span>
       ))}
       <Input
-        ref={inputRef}
+        {...inputProps}
         className="recip-input"
-        value={draft}
         placeholder={chips.length === 0 ? placeholder : undefined}
-        onChange={(e) => {
-          const v = e.target.value;
-          if (v.endsWith(",") || v.endsWith(";")) {
-            commit(v.slice(0, -1));
-            return;
-          }
-          onChange([...chips, v].join(", "));
-        }}
-        onKeyDown={handleKey}
-        onBlur={() => {
-          commit(draft);
-          onBlur?.();
-        }}
       />
       {children}
     </div>

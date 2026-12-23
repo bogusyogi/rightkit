@@ -1,4 +1,4 @@
-import { resolveImageRule, RIGHTKIT_IMG_BASE } from "../../../lib/imageTrust.js";
+import { resolveImageRule, imageBase } from "../../../lib/imageTrust.js";
 import {
   getThread,
   inlineImageRefs,
@@ -65,7 +65,7 @@ export async function openThreadAction(get: StoreGet, t: Thread) {
             const map: Record<string, string> = {};
             for (const r of refs) {
               map[r.cid] = r.hash
-                ? `${RIGHTKIT_IMG_BASE}${r.hash}`
+                ? `${imageBase()}${r.hash}`
                 : `data:${r.mime_type};base64,${r.data_b64}`;
             }
             s.setInlineMap((prev) => ({ ...prev, [m.message_id]: map }));

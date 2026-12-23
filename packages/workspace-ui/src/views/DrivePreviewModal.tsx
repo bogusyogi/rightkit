@@ -1,7 +1,8 @@
 import { Button, Dialog } from "@rightkit/react-shell/react";
 import { Icon } from "../icons.js";
-import { useDrive } from "../hooks/useDrive.js";
-import { formatBytes } from "@rightkit/settings-ui/core";
+import type { useDrive } from "../hooks/useDrive.js";
+import { drivePreviewMeta } from "../lib/driveFiles.js";
+import { useViewLabels } from "./viewLabels.js";
 import { fileGlyph } from "./driveFileGlyph.js";
 import { useWorkspaceClient, useWorkspaceHost } from "../host.js";
 import type { DriveFile } from "../client.js";
@@ -15,6 +16,7 @@ type DrivePreviewModalProps = {
 export function DrivePreviewModal({ drivePreview, setDrivePreview, drive }: DrivePreviewModalProps) {
   const { openExternal } = useWorkspaceClient();
   const setErr = useWorkspaceHost().reportError;
+  const labels = useViewLabels();
 
   return (
     <Dialog title={drivePreview.name} width={520} onClose={() => setDrivePreview(null)}>
@@ -31,20 +33,16 @@ export function DrivePreviewModal({ drivePreview, setDrivePreview, drive }: Driv
             <span className="hint">No preview available</span>
           </div>
         )}
-        <div className="dp-meta hint">
-          {drivePreview.mime_type}
-          {drivePreview.size ? ` · ${formatBytes(Number(drivePreview.size))}` : ""}
-          {drivePreview.modified_time ? ` · ${new Date(drivePreview.modified_time).toLocaleString()}` : ""}
-        </div>
+        <div className="dp-meta hint">{drivePreviewMeta(drivePreview)}</div>
         <div className="dp-actions">
           {drivePreview.web_view_link && (
             <Button variant="primary" onClick={() => openExternal(drivePreview.web_view_link).catch((e) => setErr(String(e)))}>
-              Open in Drive
+              {labels.driveOpenExternal}
             </Button>
           )}
-          <Button variant="ghost" size="sm" onClick={() => drive.download(drivePreview)}>Download</Button>
+          <Button variant="ghost" size="sm" onClick={() => drive.download(drivePreview)}>{labels.driveDownloadAction}</Button>
           <Button variant="ghost" size="sm" onClick={() => { drive.insertDriveLink(drivePreview); setDrivePreview(null); }}>
-            Insert link in email
+            {labels.driveInsertLink}
           </Button>
         </div>
     </Dialog>

@@ -83,11 +83,7 @@
     "@rightkit/logs": "workspace:^",
     "@rightkit/onboarding": "workspace:^",
     "@rightkit/pdf-ui": "workspace:^",
-    "@rightkit/platform-ui": "workspace:^",
-    "@rightkit/react-shell": "workspace:^",
-    "@rightkit/settings-ui": "workspace:^",
     "@rightkit/theme": "workspace:^",
-    "@rightkit/workspace-ui": "workspace:^",
     "@tanstack/react-virtual": "^3.14.21",
     "@tauri-apps/api": "^2.12.4",
     "@tiptap/core": "^3.32.0",
@@ -102,9 +98,17 @@
     "zustand": "^5.0.15"
   },
   "peerDependencies": {
+    "@rightkit/platform-ui": ">=0.4.1 <1",
+    "@rightkit/react-shell": ">=0.8.0 <1",
+    "@rightkit/settings-ui": ">=0.7.0 <1",
+    "@rightkit/workspace-ui": ">=0.3.0 <1",
     "react": ">=18 <21"
   },
   "devDependencies": {
+    "@rightkit/platform-ui": "workspace:^",
+    "@rightkit/react-shell": "workspace:^",
+    "@rightkit/settings-ui": "workspace:^",
+    "@rightkit/workspace-ui": "workspace:^",
     "@types/node": "^26.6.6",
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",

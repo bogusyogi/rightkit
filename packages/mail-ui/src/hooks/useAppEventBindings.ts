@@ -9,6 +9,7 @@ import {
   syncAll,
 } from "../lib/ipc.js";
 import type { View } from "../store/types.js";
+import { mailHost } from "../lib/host.js";
 
 type AppEventBindingArgs = {
   activeAccount: string | null;
@@ -47,19 +48,20 @@ export function useAppEventBindings({
     const uns: Array<() => void> = [];
     // The shell reveals the window; these only act on what the user picked. Tray items arrive
     // as `rightkit-shell://tray` ({kind: "menu", id}), macOS menu items as
-    // `rightkit-shell://menu` ({id}); ids are set in src-tauri/src/desktop.rs.
+    // `rightkit-shell://menu` ({id}); the host registers the ids and names them in configureMailHost.
+    const { events, menuIds } = mailHost();
     listen<{ kind: string; id?: string }>("rightkit-shell://tray", (e) => {
-      if (e.payload?.kind === "menu" && e.payload.id === "compose") openCompose();
+      if (e.payload?.kind === "menu" && e.payload.id === menuIds.trayCompose) openCompose();
     })
       .then((u) => uns.push(u))
       .catch(() => {});
     listen<{ id: string }>("rightkit-shell://menu", (e) => {
-      if (e.payload?.id === "menu-compose") openCompose();
-      else if (e.payload?.id === "menu-settings") setView("settings");
+      if (e.payload?.id === menuIds.menuCompose) openCompose();
+      else if (e.payload?.id === menuIds.menuSettings) setView("settings");
     })
       .then((u) => uns.push(u))
       .catch(() => {});
-    listen<string>("mailto-open", (e) => {
+    listen<string>(events.mailto, (e) => {
       if (typeof e.payload === "string") handleMailto(e.payload);
     })
       .then((u) => uns.push(u))

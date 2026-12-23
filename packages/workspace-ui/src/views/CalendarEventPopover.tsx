@@ -1,6 +1,7 @@
 import { Button, Dialog } from "@rightkit/react-shell/react";
-import { eventDay, hhmm } from "../lib/calendarUtils.js";
-import { useWorkspaceClient } from "../host.js";
+import { eventWhen } from "../lib/calendarLayout.js";
+import { useViewLabels } from "./viewLabels.js";
+import { useWorkspaceClient, useWorkspaceHost } from "../host.js";
 import type { CalEvent } from "../client.js";
 
 type CalendarEventPopoverProps = {
@@ -19,22 +20,19 @@ export function CalendarEventPopover({
   rsvp,
 }: CalendarEventPopoverProps) {
   const { openExternal } = useWorkspaceClient();
+  const setErr = useWorkspaceHost().reportError;
+  const labels = useViewLabels();
   return (
-    <Dialog title={openEvent.summary || "(no title)"} width={420} onClose={() => setOpenEvent(null)}>
-        <p className="event-when">
-          {openEvent.all_day
-            ? new Date(eventDay(openEvent)).toLocaleDateString([], { weekday: "long", month: "long", day: "numeric" }) + " · all day"
-            : `${new Date(openEvent.start).toLocaleDateString([], { weekday: "long", month: "long", day: "numeric" })} · ${hhmm(openEvent.start)}${openEvent.end ? `–${hhmm(openEvent.end)}` : ""}`}
-          {openEvent.is_recurring ? " · repeats" : ""}
-        </p>
+    <Dialog title={openEvent.summary || labels.calendarUntitled} width={420} onClose={() => setOpenEvent(null)}>
+        <p className="event-when">{eventWhen(openEvent, labels)}</p>
         {openEvent.location && <p className="hint">{openEvent.location}</p>}
         {openEvent.description && <p className="event-desc">{openEvent.description}</p>}
         {openEvent.attendees.length > 0 && (
-          <p className="hint">{openEvent.attendees.length} guest{openEvent.attendees.length > 1 ? "s" : ""}</p>
+          <p className="hint">{labels.calendarGuests(openEvent.attendees.length)}</p>
         )}
         <div className="ws-detail-actions">
           {openEvent.meet_link && (
-            <Button variant="primary" size="sm" onClick={() => openExternal(openEvent.meet_link)}>Join Meet</Button>
+            <Button variant="primary" size="sm" onClick={() => openExternal(openEvent.meet_link).catch((e) => setErr(String(e)))}>Join Meet</Button>
           )}
           {openEvent.my_response && (
             <>

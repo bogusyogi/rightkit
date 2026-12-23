@@ -26,18 +26,22 @@
   ],
   "dependencies": {
     "@rightkit/app-update": "workspace:^",
-    "@rightkit/mail-ui": "workspace:^",
-    "@rightkit/platform-ui": "workspace:^",
-    "@rightkit/react-shell": "workspace:^",
-    "@rightkit/settings-ui": "workspace:^",
     "@rightkit/system-ui": "workspace:^",
     "@tauri-apps/api": "^2.12.4",
     "lucide-react": "^1.57.0"
   },
   "peerDependencies": {
+    "@rightkit/mail-ui": ">=0.3.0 <0.5.0",
+    "@rightkit/platform-ui": ">=0.4.6 <1",
+    "@rightkit/react-shell": ">=0.8.0 <1",
+    "@rightkit/settings-ui": ">=0.7.0 <1",
     "react": ">=18 <21"
   },
   "devDependencies": {
+    "@rightkit/mail-ui": "workspace:^",
+    "@rightkit/platform-ui": "workspace:^",
+    "@rightkit/react-shell": "workspace:^",
+    "@rightkit/settings-ui": "workspace:^",
     "@types/node": "^26.6.6",
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",

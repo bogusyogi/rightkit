@@ -1,6 +1,8 @@
 // Meaning search with a keyword fallback: if the semantic call errors or finds
 // nothing, the keyword results are shown with a short note saying so.
 
+import { mailLabels } from "./host.js";
+
 export const MEANING_EMPTY_NOTE = "Nothing matched by meaning; showing keyword results.";
 export const MEANING_ERROR_NOTE = "Meaning search is unavailable; showing keyword results.";
 
@@ -20,9 +22,9 @@ export async function meaningOrKeyword<T>(
   try {
     const rows = await meaning();
     if (rows.length > 0) return { rows, note: null, usedMeaning: true };
-    note = MEANING_EMPTY_NOTE;
+    note = mailLabels().meaningEmptyNote;
   } catch {
-    note = MEANING_ERROR_NOTE;
+    note = mailLabels().meaningErrorNote;
   }
   return { rows: await keyword(), note, usedMeaning: false };
 }

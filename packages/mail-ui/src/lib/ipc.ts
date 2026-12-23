@@ -1,6 +1,7 @@
 export * from "./ipc/agentApprovals.js";
 export * from "./ipc/agents.js";
 export * from "./ipc/attachments.js";
+export * from "./ipc/held.js";
 export * from "./ipc/legal.js";
 export * from "./ipc/people.js";
 export * from "./ipc/pro.js";

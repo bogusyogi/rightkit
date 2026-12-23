@@ -1,4 +1,12 @@
 import { Button } from "@rightkit/react-shell/react";
+import { INBOX_SEARCH_OPERATORS } from "../models/inboxParts.js";
+
+const CAPTIONS: Record<(typeof INBOX_SEARCH_OPERATORS)[number], string> = {
+  "has:attachment": "Has attachment",
+  "is:unread": "Unread",
+  "is:starred": "Starred",
+};
+
 export function InboxSearchChips({
   hasOp,
   query,
@@ -13,19 +21,13 @@ export function InboxSearchChips({
   if (!query.trim()) return null;
   return (
     <div className="search-chips">
-      {(
-        [
-          ["has:attachment", "Has attachment"],
-          ["is:unread", "Unread"],
-          ["is:starred", "Starred"],
-        ] as const
-      ).map(([op, label]) => (
+      {INBOX_SEARCH_OPERATORS.map((op) => (
         <Button variant="ghost"
           key={op}
           className={`chip ${hasOp(op) ? "on" : ""}`}
           onClick={() => toggleOp(op)}
         >
-          {label}
+          {CAPTIONS[op]}
         </Button>
       ))}
       <span className="chip-hint">

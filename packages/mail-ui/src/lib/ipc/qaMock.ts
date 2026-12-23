@@ -315,6 +315,7 @@ export async function qaInvoke<T = unknown>(
     case "bulk_action":
     case "rotate_db_key":
     case "open_external":
+    case "rk_shell_open_external":
     case "send_email":
     case "snooze_thread":
     case "unsnooze_thread":

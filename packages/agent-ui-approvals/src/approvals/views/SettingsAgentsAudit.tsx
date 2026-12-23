@@ -2,11 +2,7 @@
 import { SettingRow, SettingsGroup } from "@rightkit/settings-ui/core";
 import { Button, Table, TableBody, TableCell, TableHead, TableHeaderCell, TableRow } from "@rightkit/react-shell/react";
 import type { AgentAuditRow } from "@rightkit/mail-ui/lib/ipc";
-import { auditScope } from "../lib/agentWire.js";
-
-function when(ms: number): string {
-  return new Date(ms).toLocaleString();
-}
+import { agentAuditEntry } from "../lib/agentLabels.js";
 
 export function SettingsAgentsAudit({
   rows,
@@ -33,14 +29,14 @@ export function SettingsAgentsAudit({
               </TableRow>
             </TableHead>
             <TableBody>
-              {rows.map((r) => (
+              {rows.map(agentAuditEntry).map((r) => (
                 <TableRow key={r.id}>
-                  <TableCell>{when(r.at)}</TableCell>
-                  <TableCell>{r.agent_name ?? ""}</TableCell>
-                  <TableCell>{auditScope(r) ?? ""}</TableCell>
-                  <TableCell>{r.method}</TableCell>
-                  <TableCell>{r.outcome}</TableCell>
-                  <TableCell>{r.detail ?? ""}</TableCell>
+                  <TableCell>{r.time}</TableCell>
+                  <TableCell>{r.agent}</TableCell>
+                  <TableCell>{r.account}</TableCell>
+                  <TableCell>{r.action}</TableCell>
+                  <TableCell>{r.result}</TableCell>
+                  <TableCell>{r.details}</TableCell>
                 </TableRow>
               ))}
             </TableBody>
