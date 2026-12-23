@@ -48,6 +48,13 @@ base64 = "0.23.1"
 tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter", "json"] }
 
+[dev-dependencies]
+# The recovery tests run the real engine: `examples/recovery_engine_host.rs` is `engine_main`. No
+# cycle: the engine crate does not depend on this one.
+rightkit-ingest-engine = { version = "0.1.0", path = "../rightkit-ingest-engine" }
+rightkit-speech-client = { version = "0.5.5", path = "../rightkit-speech-client" }
+tempfile = "3"
+
 [package.metadata.rightkit]
 continuous = true
 continuous_reason = "the desktop shell of a windowed app: engine event and lifecycle forwarders and a sync pump that block on their channels while the app is open."

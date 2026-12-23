@@ -24,6 +24,14 @@
       "types": "./dist/journeys/index.d.ts",
       "import": "./dist/journeys/index.js"
     },
+    "./installed-harness": {
+      "types": "./dist/installed-harness.d.ts",
+      "import": "./dist/installed-harness.js"
+    },
+    "./process-tree": {
+      "types": "./dist/process-tree.d.ts",
+      "import": "./dist/process-tree.js"
+    },
     "./ui-checks": "./ui-checks.mjs",
     "./ts-register": "./ts-register.mjs",
     "./ts-hooks": "./ts-hooks.mjs"
@@ -40,7 +48,7 @@
   "sideEffects": false,
   "scripts": {
     "build": "tsc -p tsconfig.json",
-    "test": "tsc -p tsconfig.json && node --test test/browser-journeys.test.mjs && node --import ./ts-register.mjs --test test/ios.test.mjs",
+    "test": "tsc -p tsconfig.json && node --test test/browser-journeys.test.mjs && node --import ./ts-register.mjs --test test/ios.test.mjs && node --import ./ts-register.mjs --test test/installed-harness.test.mjs",
     "prepack": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\" && pnpm run build",
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },

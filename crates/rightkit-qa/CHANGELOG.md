@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.10.31
+- `right_ctl_session::Session`: a tester's session through `right-ctl qa` (open, do, wait, click, type, texts, screenshot, close). The caller passes the app id, the `right-ctl` path, the app executable and the evidence folder; the app keeps its selectors and journeys.
 - Journey pieces moved out of an app, additive (bogusyogi/rightkit#2521). The app passes every selector, word, path and environment key:
   - `app_driver`: `AppDriver` over an owner-door app (reads, press, type, waits, health, checked stop, first-run legal gate; page text stays out of errors unless asked for), `Step`, `must`, `check` and a `wait_until` that returns the error.
   - `vault_screen::VaultScreen`: create, lock, save a login and import a file.

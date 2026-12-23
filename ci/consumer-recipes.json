@@ -312,7 +312,9 @@
       "surface": [
         ".",
         "./chrome",
+        "./installed-harness",
         "./journeys",
+        "./process-tree",
         "./ts-hooks",
         "./ts-register",
         "./ui-checks"
