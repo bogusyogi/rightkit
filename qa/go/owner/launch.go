@@ -75,6 +75,19 @@ type OwnerLaunch struct {
 	EnvKeys         []string
 	TokenFile       string // "" = the launch mints a token into RunDir
 	FreshStart      bool
+	// The rest keep the defaults when "" / nil / false / 0.
+	// HomeDir overrides the private Linux home, WorkDir the Linux working directory (RunDir).
+	HomeDir string
+	WorkDir string
+	// RemoveEnv names variables of the runner that a directly started app does not inherit.
+	RemoveEnv []string
+	// OwnSessionVariable, when set, starts a Linux app under SharedXSession(OwnSessionVariable).
+	OwnSessionVariable string
+	// DieWithRunner kills a Linux app when the runner dies.
+	DieWithRunner bool
+	// QuitGrace is how long a macOS app started through `open` may take to quit on SIGTERM
+	// before its tree is ended (0 = none).
+	QuitGrace time.Duration
 }
 
 // NewOwnerLaunch is OwnerLaunch::new: hidden, muted, not focused, ready on `body *`, 60 s startup.
@@ -123,6 +136,9 @@ func (s OwnerLaunch) WithFreshStart(v bool) OwnerLaunch { s.FreshStart = v; retu
 
 // LinuxHome is OwnerLaunch::linux_home: the private home of a Linux run, beside the run directory.
 func (s OwnerLaunch) LinuxHome() string {
+	if s.HomeDir != "" {
+		return s.HomeDir
+	}
 	parent := filepath.Dir(s.RunDir)
 	if parent == s.RunDir || parent == "." {
 		return filepath.Join(s.RunDir, "home")
@@ -500,6 +516,8 @@ type child struct {
 	cmd  *exec.Cmd
 	pid  uint32
 	done chan struct{}
+	// quitGrace is OwnerLaunch.QuitGrace.
+	quitGrace time.Duration
 }
 
 func startChild(cmd *exec.Cmd) (*child, error) {
@@ -685,6 +703,7 @@ func startApp(spec OwnerLaunch, tracker *Tracker, token, tokenFile, logPath stri
 	if err != nil {
 		return started{}, err
 	}
+	ch.quitGrace = spec.QuitGrace
 	if focus != nil {
 		focus.TrackPrimary(ch.pid)
 	}

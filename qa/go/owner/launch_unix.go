@@ -55,6 +55,10 @@ func spawnProcess(spec OwnerLaunch, tokenFile, logPath string, deadline time.Tim
 	if err := os.MkdirAll(home, 0o755); err != nil {
 		return nil, &Error{Msg: err.Error(), Cause: err}
 	}
+	session, err := sessionEnv(spec.OwnSessionVariable)
+	if err != nil {
+		return nil, &Error{Msg: err.Error(), Cause: err}
+	}
 	log, err := os.OpenFile(logPath, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
 	if err != nil {
 		return nil, &Error{Msg: err.Error(), Cause: err}
@@ -62,6 +66,9 @@ func spawnProcess(spec OwnerLaunch, tokenFile, logPath string, deadline time.Tim
 	defer log.Close()
 	cmd := exec.Command(spec.Binary)
 	cmd.Dir = spec.RunDir
+	if spec.WorkDir != "" {
+		cmd.Dir = spec.WorkDir
+	}
 	cmd.Stdout = log
 	cmd.Stderr = log
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
@@ -72,10 +79,11 @@ func spawnProcess(spec OwnerLaunch, tokenFile, logPath string, deadline time.Tim
 		{"XDG_CACHE_HOME", filepath.Join(home, ".cache")},
 		{"XDG_STATE_HOME", filepath.Join(home, ".local/state")},
 	}
+	set = append(set, session...)
 	set = append(set, spec.Env...)
-	cmd.Env = buildEnv(os.Environ(), nil, set, tokenFile,
+	cmd.Env = buildEnv(os.Environ(), spec.RemoveEnv, set, tokenFile,
 		[]string{EnvHidden, EnvMute, EnvWindowLabel, EnvOwnerKey})
-	ch, err := startChild(cmd)
+	ch, err := startDirect(cmd, spec.DieWithRunner)
 	if err != nil {
 		return nil, errf("failed to start %s: %v", spec.Binary, err)
 	}
@@ -91,6 +99,12 @@ func stopProcess(ch *child, pid uint32) {
 		select {
 		case <-ch.done:
 		case <-time.After(linuxQuitGrace):
+		}
+	} else if ch != nil && ch.quitGrace > 0 {
+		_ = syscall.Kill(int(pid), syscall.SIGTERM)
+		deadline := time.Now().Add(ch.quitGrace)
+		for time.Now().Before(deadline) && processAlive(pid) {
+			time.Sleep(100 * time.Millisecond)
 		}
 	}
 	killTree(pid)
