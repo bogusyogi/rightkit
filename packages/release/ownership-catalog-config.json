@@ -13,6 +13,7 @@
   ],
   "testOwners": [
     { "path": "crates/rightkit-qa/examples/control-test-app/Cargo.toml", "package": "control-test-app", "reason": "Unpublished desktop-control test fixture" },
-    { "path": "crates/rightkit-tauri-shell/example-app/Cargo.toml", "package": "shell-example-app", "reason": "Unpublished standalone shell demonstration & test host" }
+    { "path": "crates/rightkit-tauri-shell/example-app/Cargo.toml", "package": "shell-example-app", "reason": "Unpublished standalone shell demonstration & test host" },
+    { "path": "crates/rightkit-mesh-ffi/ios-netwatch/Cargo.toml", "package": "netwatch", "reason": "Unpublished iOS patch of netwatch for the mesh FFI build; not a RightKit capability" }
   ]
 }

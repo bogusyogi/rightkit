@@ -42,14 +42,23 @@ pub(crate) fn resolve_capture_route(
             selection.label
         ));
     }
+    let default = match selection.device_id {
+        Some(_) => None,
+        None => default_input(devices),
+    };
+    // A replacement for a default headset is opened by its platform id.
+    let replaced = matches!(
+        default,
+        Some((_, DefaultInputReason::DefaultHeadsetReplaced))
+    );
     let selected = selection
         .device_id
         .and_then(|id| devices.iter().find(|device| device.id == id))
-        .or_else(|| devices.iter().find(|device| device.is_default));
+        .or_else(|| default.map(|(device, _)| device));
     let signature = selected.map(|device| CaptureRouteSignature {
         device_id: device.id,
         platform_id: device.platform_id.clone(),
-        uses_system_default: selection.device_id.is_none(),
+        uses_system_default: selection.device_id.is_none() && !replaced,
         name: device.name.clone(),
         native_rate: device.native_rate,
         channels: device.channels,
@@ -78,7 +87,36 @@ pub(crate) fn capture_route_changed(
 /// paused. Startup and cold recording prep use this to avoid play/pause/play.
 /// The returned route signature lets later starts reuse this stream unless the
 /// device, rate, channel count, or sample format changed while it was paused.
+/// A replacement for a default headset that does not open gives way to the default.
 pub(crate) fn open_capture_paused(
+    saved_device: Option<&str>,
+) -> Result<(WorkerCapture, Option<CaptureRouteSignature>), String> {
+    match open_selected_paused(saved_device) {
+        Err(error) if saved_device.is_none() && give_up_input_replacement() => {
+            tracing::warn!("capture_input_open_failed {error}; using the system default");
+            open_selected_paused(saved_device)
+        }
+        opened => opened,
+    }
+}
+
+/// After a stream gave no audio: a replacement for a default headset is not opened again.
+pub(crate) fn abandon_replaced_input(
+    saved_device: Option<&str>,
+    route: Option<&CaptureRouteSignature>,
+) -> bool {
+    is_replaced_input(saved_device, route) && give_up_input_replacement()
+}
+
+/// Whether `route` stands in for a default headset.
+pub(crate) fn is_replaced_input(
+    saved_device: Option<&str>,
+    route: Option<&CaptureRouteSignature>,
+) -> bool {
+    saved_device.is_none() && route.is_some_and(|route| !route.uses_system_default)
+}
+
+fn open_selected_paused(
     saved_device: Option<&str>,
 ) -> Result<(WorkerCapture, Option<CaptureRouteSignature>), String> {
     let devices = list_input_devices().map_err(|e| format!("capture devices: {e}"))?;
@@ -96,6 +134,25 @@ pub(crate) fn open_capture_paused(
     };
     let capture =
         CaptureSession::open_paused(cfg).map_err(|error| capture_open_error(error.to_string()))?;
+    if let Some(route) = &route {
+        let reason = match (saved_device, route.uses_system_default) {
+            (Some(_), _) => "saved",
+            (None, true) => DefaultInputReason::SystemDefault.as_str(),
+            (None, false) => DefaultInputReason::DefaultHeadsetReplaced.as_str(),
+        };
+        // Buses & form factors show why a headset was or was not replaced.
+        let default = devices.iter().find(|device| device.is_default);
+        let bus = |platform_id: Option<&str>| platform_id.and_then(endpoint_bus);
+        tracing::info!(
+            device = %route.name,
+            reason,
+            form_factor = ?route.form_factor,
+            enumerator = ?bus(route.platform_id.as_deref()),
+            default_form_factor = ?default.map(|device| device.form_factor),
+            default_enumerator = ?bus(default.and_then(|device| device.platform_id.as_deref())),
+            "capture_input"
+        );
+    }
     Ok((WorkerCapture::Live(capture), route))
 }
 
@@ -538,6 +595,20 @@ pub(crate) fn run_windows_audio_lifecycle_recovery(
             );
             let healthy =
                 matches!(first, Ok(ref first) if !capture_first_buffer_requires_reopen(first));
+            // One more pass on the headset itself; it cannot repeat, as that is no replacement.
+            if !healthy && abandon_replaced_input(saved_device, route.as_ref()) {
+                cap.pause();
+                drop(cap);
+                return run_windows_audio_lifecycle_recovery(
+                    saved_device,
+                    capture,
+                    last_capture_route,
+                    recording,
+                    wake_listening,
+                    suspend_only,
+                    decision_clock,
+                );
+            }
             // Only a healthy `Data` seed is real, useful PCM; `capture_first_
             // buffer_requires_reopen` already rejects empty/non-finite data,
             // so a healthy outcome here is always `Ok(CaptureFirstBuffer::
@@ -650,3 +721,9 @@ pub(crate) fn windows_capture_lifecycle_payload(
 pub(crate) fn emit_windows_capture_lifecycle(payload: serde_json::Value) {
     emit_command_probe(payload);
 }
+
+#[cfg(test)]
+mod capture_recovery_tests;
+
+#[cfg(test)]
+mod windows_audio_lifecycle_tests;

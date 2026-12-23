@@ -49,6 +49,13 @@ pub fn extract_member(archive: &Path, member: &str, dest: &Path) -> Result<u64> 
 fn write_member(archive: &Path, member: &str, tmp: &Path) -> Result<u64> {
     if is_zip(archive) {
         let mut zip = zip::ZipArchive::new(fs::File::open(archive).map_err(ex)?).map_err(ex)?;
+        // Which of two equal names is meant is a guess other readers make differently.
+        if zip.has_duplicate_names() {
+            return Err(ex(format!(
+                "{}: two entries of the same name",
+                archive.display()
+            )));
+        }
         let mut entry = zip
             .by_name(member)
             .map_err(|e| ex(format!("{}: member {member}: {e}", archive.display())))?;
@@ -127,6 +134,38 @@ mod tests {
 
         assert_eq!(written, 11);
         assert_eq!(fs::read(&dest).unwrap(), b"new-weights");
+        assert!(!dir.path().join("weights.extract-tmp").exists());
+    }
+
+    #[test]
+    fn a_zip_with_two_entries_of_one_name_is_refused() {
+        use std::io::Write;
+        let dir = tempfile::tempdir().unwrap();
+        let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        for (name, data) in [("a.bin", b"good"), ("b.bin", b"evil")] {
+            zip.start_file(name, zip::write::SimpleFileOptions::default())
+                .unwrap();
+            zip.write_all(data).unwrap();
+        }
+        let mut bytes = zip.finish().unwrap().into_inner();
+        let archive = dir.path().join("model.zip");
+        let dest = dir.path().join("weights.bin");
+        fs::write(&archive, &bytes).unwrap();
+        extract_member(&archive, "a.bin", &dest).unwrap();
+        assert_eq!(fs::read(&dest).unwrap(), b"good");
+
+        // The writer refuses equal names, so the second entry is renamed in the bytes.
+        let at: Vec<usize> = (0..bytes.len())
+            .filter(|&i| bytes[i..].starts_with(b"b.bin"))
+            .collect();
+        assert_eq!(at.len(), 2, "local header and central directory");
+        for i in at {
+            bytes[i] = b'a';
+        }
+        fs::write(&archive, &bytes).unwrap();
+        let err = extract_member(&archive, "a.bin", &dest).unwrap_err();
+        assert!(err.message.contains("same name"), "{err}");
+        assert_eq!(fs::read(&dest).unwrap(), b"good", "nothing replaced");
         assert!(!dir.path().join("weights.extract-tmp").exists());
     }
 

@@ -883,12 +883,13 @@ export function applySweep({ plan, policy, platform = process.platform, deleteMo
   return { logFile, results, skipped, movedBytes: results.filter((r) => r.ok).reduce((s, r) => s + r.bytes, 0) };
 }
 
+/** The holding folders the policy names: its `holding` rules and its writers of category "holding". Never one found by looking
+ *  through the mounted volumes: a purge with a scratch policy emptied the real folder of another volume (23 December 2026). */
 export function knownHoldingBases({ policy, platform = process.platform, env = process.env, home = os.homedir() } = {}) {
   const key = platformKey(platform);
+  const named = [...(policy.holding?.[key] ?? []), ...(policy.writers ?? []).filter((w) => w.category === "holding" && w.platform === key)];
   const bases = new Set();
-  for (const r of policy.holding?.[key] ?? []) { try { bases.add(expandPolicyPath(r.path, { env, home })); } catch {  } }
-  if (key === "win") for (const letter of "ABCDEFGHIJKLMNOPQRSTUVWXYZ") { const root = `${letter}:\\`; if (existsSync(root)) bases.add(path.join(root, HOLDING_DIR)); }
-  else { bases.add(path.join(path.sep, HOLDING_DIR)); try { for (const v of readdirSync("/Volumes")) bases.add(path.join("/Volumes", v, HOLDING_DIR)); } catch {  } }
+  for (const r of named) { try { bases.add(expandPolicyPath(r.path, { env, home })); } catch {  } }
   return [...bases];
 }
 

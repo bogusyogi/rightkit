@@ -441,3 +441,127 @@ pub fn credential_deny_list() -> &'static BTreeSet<&'static str> {
         ])
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn use_scratch_state() {
+        static ONCE: std::sync::Once = std::sync::Once::new();
+        ONCE.call_once(|| {
+            let parent =
+                std::env::temp_dir().join(format!("rk-agents-state-{}", std::process::id()));
+            std::fs::create_dir_all(&parent).unwrap();
+            assert!(rightkit_agent_config::set_state_parent(
+                &parent.canonicalize().unwrap()
+            ));
+        });
+    }
+
+    #[test]
+    fn default_profile_home_is_under_managed_root() {
+        use_scratch_state();
+        let provider = CliProviderId::new("claude");
+        let home = default_profile_home(&provider);
+        let s = home.to_string_lossy();
+        assert!(
+            s.contains("cli-profiles"),
+            "managed home must live under cli-profiles, got {s}"
+        );
+        assert!(
+            s.contains("claude"),
+            "managed home must include provider id, got {s}"
+        );
+    }
+
+    #[test]
+    fn default_profile_id_includes_provider_and_label() {
+        let provider = CliProviderId::new("grok");
+        let id = default_profile_id(&provider);
+        assert_eq!(id.as_str(), "grok/default");
+    }
+
+    #[test]
+    fn fingerprint_is_deterministic_and_bounded() {
+        let a = fingerprint_from_label("person@example.com");
+        let b = fingerprint_from_label("person@example.com");
+        let c = fingerprint_from_label("someone-else@example.com");
+        assert_eq!(a, b);
+        assert_ne!(a, c);
+        assert_eq!(a.len(), 16, "fingerprint is a 16-hex-char prefix");
+    }
+
+    #[test]
+    fn sanitize_label_rejects_path_traversal_and_uppercase() {
+        assert!(sanitize_label("default").is_ok());
+        assert!(sanitize_label("work-1").is_ok());
+        assert!(sanitize_label("work_account").is_ok());
+        assert!(sanitize_label("").is_err(), "empty is not a label");
+        assert!(
+            sanitize_label("../escape").is_err(),
+            "path traversal must be rejected"
+        );
+        assert!(
+            sanitize_label("Work-1").is_err(),
+            "uppercase is rejected so labels are predictable"
+        );
+        assert!(
+            sanitize_label("with space").is_err(),
+            "whitespace is rejected so shell escaping is never needed"
+        );
+        assert!(
+            sanitize_label(&"a".repeat(65)).is_err(),
+            "labels are bounded to 64 chars"
+        );
+    }
+
+    #[test]
+    fn profile_layouts_cover_claude_and_codex() {
+        let names: Vec<&str> = PROFILE_LAYOUTS.iter().map(|(id, _)| *id).collect();
+        assert!(names.contains(&"claude"), "claude layout missing");
+        assert!(names.contains(&"codex"), "codex layout missing");
+        let provider = CliProviderId::new("claude");
+        let home = home_layout(&provider).expect("claude has a layout");
+        let home = home("default");
+        let s = home.to_string_lossy();
+        assert!(
+            s.contains(".claude"),
+            "claude home must live under ~/.claude, got {s}"
+        );
+    }
+
+    #[test]
+    fn delete_profile_rejects_unknown_label() {
+        use_scratch_state();
+        let provider = CliProviderId::new("claude");
+        let err = delete_profile(&provider, "no-such-profile-7f3a9c").unwrap_err();
+        assert!(matches!(err, ProfileStoreError::UnknownProfile { .. }));
+    }
+
+    #[test]
+    fn credential_deny_list_catches_synthetic_secrets() {
+        let deny = credential_deny_list();
+        for needle in [
+            concat!("sk", "-abcdefghijklmnop"),
+            concat!("gh", "p_abcdefghijklmnop"),
+            concat!("AK", "IAABCDEFGHIJKLMNOP"),
+            "xai-secret-value",
+        ] {
+            assert!(
+                deny.iter().any(|prefix| needle.starts_with(prefix)),
+                "deny-list must catch synthetic secret {needle:?}"
+            );
+        }
+        assert!(
+            deny.iter()
+                .any(|prefix| prefix.starts_with("OPENAI_API_KEY=")),
+            "deny-list must include env-var-prefixed secrets"
+        );
+    }
+
+    #[test]
+    fn profile_layout_returns_none_for_unknown_provider() {
+        let provider = CliProviderId::new("mystery-cli");
+        assert!(home_layout(&provider).is_none());
+    }
+}

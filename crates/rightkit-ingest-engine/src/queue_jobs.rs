@@ -230,6 +230,14 @@ fn job_info(rec: &JobRecord) -> Option<JobInfo> {
 // Startup: recovery.
 // ---------------------------------------------------------------------------
 
+/// The app's sentence for a queue store that cannot be used.
+fn store_unavailable(error: &str) -> String {
+    crate::text()
+        .queue
+        .store_unavailable
+        .replace("{error}", error)
+}
+
 /// Store errors that cannot succeed on retry: the store rejects the row's own
 /// data (`bad_input`: an unknown or mistyped extension value; `config`: a
 /// declaration the store refuses). Everything else (`db` busy, locked, full or
@@ -290,7 +298,7 @@ pub(super) fn recover_rows(
 ) -> Result<(), String> {
     let ids = store
         .non_terminal_ids()
-        .map_err(|e| format!("queue store unavailable: recovery could not list jobs: {e}"))?;
+        .map_err(|e| store_unavailable(&format!("recovery could not list jobs: {e}")))?;
     for id in ids {
         // A job whose finished outcome is journalled and not stored yet keeps its
         // row as it is: the settlement writes the real `info` when it lands.
@@ -301,9 +309,9 @@ pub(super) fn recover_rows(
             Ok(Some(claim)) => claim,
             Ok(None) => continue,
             Err(e) => {
-                return Err(format!(
-                    "queue store unavailable: recovery could not claim job {id}: {e}"
-                ))
+                return Err(store_unavailable(&format!(
+                    "recovery could not claim job {id}: {e}"
+                )))
             }
         };
         // Fail closed: a job whose recorded state cannot be read is never run.
@@ -311,15 +319,15 @@ pub(super) fn recover_rows(
             Ok(rec) => rec,
             Err(e) if e.code == "job_not_found" => continue,
             Err(e) => {
-                return Err(format!(
-                    "queue store unavailable: recovery could not read job {id}: {e}"
-                ))
+                return Err(store_unavailable(&format!(
+                    "recovery could not read job {id}: {e}"
+                )))
             }
         };
         let Some(info) = job_info(&rec) else {
-            return Err(format!(
-                "queue store unavailable: job {id} has an unreadable record"
-            ));
+            return Err(store_unavailable(&format!(
+                "job {id} has an unreadable record"
+            )));
         };
         // A finished job must never run again because this write failed.
         let written = if is_terminal_stage(info.stage) {
@@ -329,9 +337,8 @@ pub(super) fn recover_rows(
         } else {
             store.set_ext(&id, &ext_of(&recovered(info))).map(|_| ())
         };
-        written.map_err(|e| {
-            format!("queue store unavailable: recovery could not update job {id}: {e}")
-        })?;
+        written
+            .map_err(|e| store_unavailable(&format!("recovery could not update job {id}: {e}")))?;
     }
     Ok(())
 }
@@ -534,10 +541,10 @@ impl Shared {
                 // claims its work directory by request id.
                 None if rec.job.is_terminal() => {}
                 None => {
-                    return Err(format!(
-                        "queue store unavailable: job {} has an unreadable record",
+                    return Err(store_unavailable(&format!(
+                        "job {} has an unreadable record",
                         rec.job.job_id
-                    ))
+                    )))
                 }
             }
         }
@@ -937,7 +944,7 @@ impl Shared {
             ),
             Ok(RunOutcome::Paused(job)) if lane_lost(&job) => Some(errored(
                 info,
-                "queue compute worker is not running".to_string(),
+                crate::text().queue.compute_not_running.to_string(),
                 ErrorKind::Other,
                 None,
             )),
@@ -1006,7 +1013,7 @@ impl Shared {
                 if let Some(info) = self.info(uuid) {
                     let lost = errored(
                         info,
-                        "this job's result could not be recovered".to_string(),
+                        crate::text().queue.result_lost.to_string(),
                         ErrorKind::Other,
                         None,
                     );
@@ -1094,9 +1101,10 @@ impl Shared {
             SubmitOptions::new().prune(PrunePolicy::new().keep_total(MAX_JOBS))
         };
         match self.store.admit(&new_job(job), &ext_of(job), &options) {
-            Ok(Admitted::Stored(sub)) if sub.deduplicated => {
-                Err(format!("job {} is already in the queue", job.id))
-            }
+            Ok(Admitted::Stored(sub)) if sub.deduplicated => Err(crate::text()
+                .queue
+                .already_in_queue
+                .replace("{job}", &job.id)),
             Ok(Admitted::Stored(sub)) => {
                 let uuid = sub.record.job.job_id;
                 self.insert(Entry::new(job.clone(), Some(uuid.clone()), true));
@@ -1106,7 +1114,10 @@ impl Shared {
                 let uuid = held.job_id;
                 // A repeated request id of a held job answers with that job again.
                 if lock(&self.jobs).iter().any(|e| has_uuid(e, &uuid)) {
-                    return Err(format!("job {} is already in the queue", job.id));
+                    return Err(crate::text()
+                        .queue
+                        .already_in_queue
+                        .replace("{job}", &job.id));
                 }
                 lock(&self.pending).provisional.insert(uuid.clone());
                 self.insert(Entry::new(job.clone(), Some(uuid.clone()), true));
@@ -1518,7 +1529,7 @@ impl Shared {
         match self.store.get(uuid) {
             Ok(_) => {
                 if self.enqueue(uuid).is_err() {
-                    self.fail_row(uuid, "queue worker is not running", true);
+                    self.fail_row(uuid, crate::text().queue.not_running, true);
                 }
             }
             Err(e) if e.code == "job_not_found" => {
@@ -1528,11 +1539,7 @@ impl Shared {
                     job_id = %uuid,
                     "a held submission could not be stored; reporting it as failed"
                 );
-                self.fail_row(
-                    uuid,
-                    "the queue could not store this job; run it again",
-                    true,
-                );
+                self.fail_row(uuid, crate::text().queue.not_stored, true);
             }
             Err(_) => {
                 // Storage trouble again: keep following it.
@@ -1855,7 +1862,7 @@ fn list_rows(store: &JobStore) -> Result<Vec<JobRecord>, String> {
     loop {
         let page = store
             .list_page(&filter, after.as_ref())
-            .map_err(|e| format!("queue store unavailable: could not list jobs: {e}"))?;
+            .map_err(|e| store_unavailable(&format!("could not list jobs: {e}")))?;
         rows.extend(page.records);
         match page.next {
             Some(cursor) => after = Some(cursor),
@@ -2192,7 +2199,7 @@ CREATE TRIGGER IF NOT EXISTS gate_delete BEFORE DELETE ON jobs
         assert!(lock(&shared.pending).provisional.is_empty());
         let job = shared.snapshot().pop().expect("job");
         assert_eq!(job.stage, Stage::Error, "no pool to hand it to");
-        assert_eq!(job.error.as_deref(), Some("queue worker is not running"));
+        assert_eq!(job.error.as_deref(), Some("not_running"));
     }
 
     // A checkpoint and then the outcome while storage is down: the outcome is what lands, not

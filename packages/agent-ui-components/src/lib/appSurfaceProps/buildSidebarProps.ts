@@ -1,4 +1,4 @@
-import type Sidebar from "../../components/Sidebar.js";
+import type { SidebarProps } from "../../components/sidebarTypes.js";
 import type {
   DaemonConfig,
   ExecutionBackendRegistry,
@@ -25,29 +25,29 @@ export type SidebarExecution = {
 };
 
 export type BuildSidebarPropsParams = {
-  sessions: Parameters<typeof Sidebar>[0]["sessions"];
+  sessions: SidebarProps["sessions"];
   selectedId: string | null;
   workspaceRoot: string;
   config: DaemonConfig | null;
   modelOptions: ModelCatalogEntry[];
   execution: SidebarExecution;
-  newSessionControls: Parameters<typeof Sidebar>[0]["newSessionControls"];
+  newSessionControls: SidebarProps["newSessionControls"];
   search: string;
   searchPending: boolean;
-  searchSnippets: Parameters<typeof Sidebar>[0]["searchSnippets"];
+  searchSnippets: SidebarProps["searchSnippets"];
   onSelect: (id: string) => void;
   onDelete: (id: string) => void;
   onArchive?: (id: string) => void;
   onNewSession: (
-    driverKind?: Parameters<typeof Sidebar>[0]["newSessionControls"]["driverKind"],
+    driverKind?: SidebarProps["newSessionControls"]["driverKind"],
   ) => void;
   onForkCurrentSession: () => void;
-  onNewSessionControls: (next: Parameters<typeof Sidebar>[0]["newSessionControls"]) => void;
+  onNewSessionControls: (next: SidebarProps["newSessionControls"]) => void;
   onSearch: (next: string) => void;
   setStatus: SetStatus;
 };
 
-export function buildSidebarProps(params: BuildSidebarPropsParams): Parameters<typeof Sidebar>[0] {
+export function buildSidebarProps(params: BuildSidebarPropsParams): SidebarProps {
   return {
     sessions: params.sessions,
     selectedId: params.selectedId,

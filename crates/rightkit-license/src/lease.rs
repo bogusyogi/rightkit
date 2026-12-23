@@ -262,3 +262,68 @@ fn verify_fields(
         .verify(canonical_json.as_bytes(), &signature)
         .map_err(|_| LeaseError::BadSignature)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ed25519_dalek::{Signer, SigningKey};
+
+    fn key() -> SigningKey {
+        SigningKey::from_bytes(&[42_u8; 32])
+    }
+
+    fn envelope(edit: impl FnOnce(&mut serde_json::Value)) -> String {
+        let canonical_json = canonical(
+            "lease-1",
+            "device-hash",
+            "desktop",
+            "2026-10-01T00:00:00Z",
+            "2026-11-01T00:00:00Z",
+            86_400,
+            7,
+        )
+        .unwrap();
+        let signature = base64::engine::general_purpose::URL_SAFE_NO_PAD
+            .encode(key().sign(canonical_json.as_bytes()).to_bytes());
+        let mut value = serde_json::json!({
+            "leaseId": "lease-1",
+            "deviceIdHash": "device-hash",
+            "pool": "desktop",
+            "issuedAt": "2026-10-01T00:00:00Z",
+            "expiresAt": "2026-11-01T00:00:00Z",
+            "graceSeconds": 86_400,
+            "generation": 7,
+            "signature": signature,
+        });
+        edit(&mut value);
+        value.to_string()
+    }
+
+    #[test]
+    fn shared_lease_verifier_accepts_valid_and_rejects_tampered() {
+        let pubkey = key().verifying_key().to_bytes();
+        let ok = verify_lease_envelope(&envelope(|_| {}), &pubkey).expect("valid envelope");
+        assert_eq!(ok.generation, 7);
+
+        // `entitlement` is outside the signed bytes.
+        verify_lease_envelope(&envelope(|v| v["entitlement"] = "x".into()), &pubkey).unwrap();
+
+        for field in ["pool", "leaseId", "deviceIdHash", "issuedAt", "expiresAt"] {
+            let error = verify_lease_envelope(&envelope(|v| v[field] = "evil".into()), &pubkey)
+                .unwrap_err();
+            assert_eq!(error, LeaseError::BadSignature, "{field}");
+        }
+        for (field, value) in [("generation", 8_u64), ("graceSeconds", 1)] {
+            let error =
+                verify_lease_envelope(&envelope(|v| v[field] = value.into()), &pubkey).unwrap_err();
+            assert_eq!(error, LeaseError::BadSignature, "{field}");
+        }
+        let other = SigningKey::from_bytes(&[43_u8; 32])
+            .verifying_key()
+            .to_bytes();
+        assert_eq!(
+            verify_lease_envelope(&envelope(|_| {}), &other).unwrap_err(),
+            LeaseError::BadSignature
+        );
+    }
+}

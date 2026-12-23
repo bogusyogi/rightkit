@@ -1,7 +1,7 @@
 // Kinds and the treemap layout for the Storage view.
 //
 // Adapted from Petal (https://github.com/henrydennis/petal, MIT; pinned in docs/donors.md):
-//  - the nine kinds and their colours are Petal's `src/classify/mod.rs` and
+//  - the nine kinds are Petal's `src/classify/mod.rs` and
 //    `classify/model.rs`. Petal judges kind with a small trained model; this
 //    uses plain path rules instead, so a wrong guess only costs a wrong
 //    colour. It never decides what is safe to delete.
@@ -18,18 +18,6 @@ export type KindId =
   | "appdata"
   | "system"
   | "mixed";
-
-export const KINDS: Record<KindId, { label: string; color: string }> = {
-  apps: { label: "Apps", color: "#d95926" },
-  downloads: { label: "Downloads & Trash", color: "#3987e5" },
-  developer: { label: "Developer files", color: "#008300" },
-  caches: { label: "Caches & logs", color: "#199e70" },
-  media: { label: "Photos, video & music", color: "#d55181" },
-  documents: { label: "Documents", color: "#c98500" },
-  appdata: { label: "App data & backups", color: "#9085e9" },
-  system: { label: "System", color: "#5b5e66" },
-  mixed: { label: "Other", color: "#6b6e78" },
-};
 
 const MEDIA_EXT = /\.(mov|mp4|m4v|mkv|avi|mp3|m4a|wav|flac|jpg|jpeg|png|heic|raw|cr2|dng|photoslibrary|musiclibrary|fcpbundle)$/i;
 const DEV_NAMES = new Set([

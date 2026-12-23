@@ -322,3 +322,108 @@ pub fn abandon_branch(
     write_store(storage_dir, parent_session_id, &store)?;
     Ok(updated)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::journal::{Journal, JournalEventKind};
+
+    fn journal_with_effects(dir: &Path, session: &str, effect_ids: &[&str]) -> Journal {
+        let mut journal = Journal::open(dir, session).unwrap();
+        for (index, effect_id) in effect_ids.iter().enumerate() {
+            journal
+                .append(
+                    format!("nonce-{index}"),
+                    JournalEventKind::EffectApplied {
+                        effect_id: effect_id.to_string(),
+                    },
+                )
+                .unwrap();
+        }
+        journal
+    }
+
+    #[test]
+    fn create_branch_does_not_mutate_parent_journal_or_return_a_stale_store() {
+        let dir = tempfile::tempdir().unwrap();
+        let journal = journal_with_effects(dir.path(), "s1", &["e1", "e2"]);
+        let before = journal.last_sequence();
+
+        let branch = create_branch(dir.path(), "s1", "  try refactor  ", 2, "{}".into()).unwrap();
+        assert_eq!(branch.parent_session_id, "s1");
+        assert_eq!(branch.label, "try refactor", "label must be trimmed");
+        assert_eq!(branch.fork_sequence, 2);
+        assert_eq!(branch.status, BranchStatus::Active);
+
+        // Re-opening the journal must show the same last sequence: branching
+        // never appends to or otherwise mutates the parent journal.
+        let reopened = Journal::open(dir.path(), "s1").unwrap();
+        assert_eq!(reopened.last_sequence(), before);
+    }
+
+    #[test]
+    fn create_branch_rejects_empty_label() {
+        let dir = tempfile::tempdir().unwrap();
+        let error = create_branch(dir.path(), "s1", "   ", 0, "{}".into()).unwrap_err();
+        assert!(matches!(error, BranchError::EmptyLabel));
+    }
+
+    #[test]
+    fn branches_get_distinct_ids_and_list_in_creation_order() {
+        let dir = tempfile::tempdir().unwrap();
+        let first = create_branch(dir.path(), "s1", "first", 0, "{}".into()).unwrap();
+        let second = create_branch(dir.path(), "s1", "second", 1, "{}".into()).unwrap();
+        assert_ne!(first.id, second.id);
+
+        let branches = list_branches(dir.path(), "s1").unwrap();
+        assert_eq!(branches.len(), 2);
+        assert_eq!(branches[0].id, first.id);
+        assert_eq!(branches[1].id, second.id);
+    }
+
+    #[test]
+    fn branch_store_survives_reopen() {
+        let dir = tempfile::tempdir().unwrap();
+        let branch = create_branch(dir.path(), "s1", "persisted", 3, "{\"a\":1}".into()).unwrap();
+        let branches = list_branches(dir.path(), "s1").unwrap();
+        assert_eq!(branches.len(), 1);
+        assert_eq!(branches[0].id, branch.id);
+        assert_eq!(branches[0].checkpoint_json, "{\"a\":1}");
+    }
+
+    #[test]
+    fn fork_session_mints_a_usable_new_session_id() {
+        let dir = tempfile::tempdir().unwrap();
+        let branch = fork_session(dir.path(), "s1", 5, "{}".into(), "spike").unwrap();
+        assert!(branch.id.starts_with("s1::branch::"));
+        assert_ne!(
+            branch.id, "s1",
+            "fork id must differ from the parent session id"
+        );
+    }
+
+    #[test]
+    fn abandon_branch_keeps_the_record_and_sets_a_summary() {
+        let dir = tempfile::tempdir().unwrap();
+        let branch = create_branch(dir.path(), "s1", "dead end", 0, "{}".into()).unwrap();
+        let updated = abandon_branch(dir.path(), "s1", &branch.id, "tried X, reverted").unwrap();
+        assert_eq!(
+            updated.status,
+            BranchStatus::Abandoned {
+                summary: "tried X, reverted".into()
+            }
+        );
+
+        let branches = list_branches(dir.path(), "s1").unwrap();
+        assert_eq!(branches.len(), 1, "abandoning must not delete the record");
+        assert_eq!(branches[0].status, updated.status);
+    }
+
+    #[test]
+    fn abandon_branch_rejects_unknown_id() {
+        let dir = tempfile::tempdir().unwrap();
+        create_branch(dir.path(), "s1", "a", 0, "{}".into()).unwrap();
+        let error = abandon_branch(dir.path(), "s1", "no-such-branch", "n/a").unwrap_err();
+        assert!(matches!(error, BranchError::NotFound(id) if id == "no-such-branch"));
+    }
+}

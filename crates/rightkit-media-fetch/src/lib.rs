@@ -17,7 +17,7 @@
 //!
 //! ```no_run
 //! use std::path::PathBuf;
-//! use rightkit_media_fetch::{FetchOpts, FetchPlan, Tools, fetch_media_cancelable};
+//! use rightkit_media_fetch::{FetchOpts, FetchPlan, Tools, fetch_media_cancelable, text::FetchText};
 //!
 //! let tools = Tools {
 //!     ffmpeg:    PathBuf::from(r"D:\Claude\bin\ffmpeg.exe"),
@@ -37,6 +37,7 @@
 //!     &opts,
 //!     &tools,
 //!     &FetchPlan::transcribe(),
+//!     &FetchText::FIELD_NAMES, // your own sentences
 //!     |stage, pct, msg| eprintln!("[{stage} {pct}%] {msg}"),
 //!     || false,
 //! ).expect("fetch failed");
@@ -55,6 +56,7 @@ pub mod profile_batch;
 pub mod protocol;
 pub mod source_auth;
 mod spec;
+pub mod text;
 pub mod tiktok;
 pub mod web;
 pub mod x_post;
@@ -227,6 +229,7 @@ pub fn fetch_media_cancelable(
     opts: &FetchOpts,
     tools: &Tools,
     plan: &FetchPlan,
+    text: &text::FetchText,
     mut progress: impl FnMut(&str, u8, &str),
     should_cancel: impl Fn() -> bool,
 ) -> Result<MediaFetch, String> {
@@ -251,14 +254,14 @@ pub fn fetch_media_cancelable(
         // -----------------------------------------------------------------
         let local_path = Path::new(input);
         if !local_path.exists() {
-            return Err(format!("local file not found: {input}"));
+            return Err(text.file_missing.replace("{path}", input));
         }
 
         if plan.needs_wav {
             let ffmpeg = verify_ffmpeg_path(&tools.ffmpeg)?;
-            progress("ffmpeg", 10, "normalizing local file to 16kHz mono WAV");
+            progress("ffmpeg", 10, text.stage_converting_file);
             run_ffmpeg_cancelable(&ffmpeg, local_path, &out_wav, &should_cancel)?;
-            progress("ffmpeg", 100, "done");
+            progress("ffmpeg", 100, text.stage_converted);
             if !out_wav.exists() {
                 return Err(format!(
                     "ffmpeg completed but output WAV not found: {}",
@@ -277,7 +280,7 @@ pub fn fetch_media_cancelable(
         // -----------------------------------------------------------------
         // URL branch — yt-dlp download, then normalize.
         // -----------------------------------------------------------------
-        progress("yt-dlp", 5, "starting download");
+        progress("yt-dlp", 5, text.stage_starting);
 
         // yt-dlp merges and remuxes with ffmpeg, so it gets the same verified
         // binary that the normalize step runs.
@@ -298,7 +301,7 @@ pub fn fetch_media_cancelable(
             tools.deno.as_deref(),
         );
 
-        progress("download", 10, "Starting download");
+        progress("download", 10, text.stage_download_started);
 
         // First try + one retry on transient download failures (5xx, socket
         // timeouts, connection resets, fragment stalls). Auth walls, rate
@@ -334,7 +337,7 @@ pub fn fetch_media_cancelable(
                     )
                 },
                 // The runner has already split the line and dropped its terminator.
-                &mut |line| report_ytdlp_line(line, &mut *shared_progress.borrow_mut()),
+                &mut |line| report_ytdlp_line(line, text, &mut *shared_progress.borrow_mut()),
             )
             .map_err(|e| process::stream_error(&label, &e))?;
             if out.cancelled {
@@ -345,14 +348,14 @@ pub fn fetch_media_cancelable(
             // final newline, but this keeps progress reliable across
             // wrappers/builds that terminate their last line directly at process
             // exit. Stderr needs no flush: the runner delivers its last line at end of stream.
-            report_ytdlp_progress(b"\n", &mut stdout_buffer, &mut progress);
+            report_ytdlp_progress(b"\n", &mut stdout_buffer, text, &mut progress);
 
             if out.status.success() {
                 break out;
             }
             let stderr = out.stderr_tail.as_str();
             if attempt < YTDLP_MAX_ATTEMPTS && is_transient_ytdlp_error(stderr) {
-                progress("yt-dlp", 5, "download failed transiently; retrying");
+                progress("yt-dlp", 5, text.stage_retrying);
                 std::thread::sleep(std::time::Duration::from_secs(2));
                 continue;
             }
@@ -368,18 +371,18 @@ pub fn fetch_media_cancelable(
         let stdout = String::from_utf8_lossy(&ytdlp_out.stdout_tail);
         let (title, duration_s, reported_path) = parse_ytdlp_print_output(&stdout);
 
-        progress("yt-dlp", 60, "download complete; locating media file");
+        progress("yt-dlp", 60, text.stage_locating);
 
         // Find the downloaded file (yt-dlp chose the extension).
         let media_path = reported_path
             .filter(|path| path.is_file())
             .or_else(|| find_downloaded_media(&work_dir))
-            .ok_or_else(|| "yt-dlp succeeded but no media file found in work_dir".to_string())?;
+            .ok_or_else(|| text.no_media_downloaded.to_string())?;
 
         if plan.needs_wav {
-            progress("ffmpeg", 65, "normalizing to 16kHz mono WAV");
+            progress("ffmpeg", 65, text.stage_converting);
             run_ffmpeg_cancelable(&ffmpeg, &media_path, &out_wav, &should_cancel)?;
-            progress("ffmpeg", 100, "done");
+            progress("ffmpeg", 100, text.stage_converted);
             if !out_wav.exists() {
                 return Err(format!(
                     "ffmpeg completed but output WAV not found: {}",
@@ -507,7 +510,7 @@ fn parse_ytdlp_progress_line(line: &str) -> Option<YtdlpProgress> {
         return None;
     }
     let percent = value.min(100.0).floor() as u8;
-    let message = format!("download {value:.1}%{}", &rest[percent_end + 1..]);
+    let message = format!("{value:.1}%{}", &rest[percent_end + 1..]);
     Some(YtdlpProgress { percent, message })
 }
 
@@ -517,6 +520,7 @@ fn parse_ytdlp_progress_line(line: &str) -> Option<YtdlpProgress> {
 fn report_ytdlp_progress(
     chunk: &[u8],
     buffer: &mut String,
+    text: &text::FetchText,
     progress: &mut impl FnMut(&str, u8, &str),
 ) {
     buffer.push_str(&String::from_utf8_lossy(chunk));
@@ -538,17 +542,25 @@ fn report_ytdlp_progress(
             1
         };
         buffer.drain(..delimiter + delimiter_len);
-        report_ytdlp_line(&line, progress);
+        report_ytdlp_line(&line, text, progress);
     }
 }
 
 /// Report one complete yt-dlp output line when it is a `[download]` status line.
-fn report_ytdlp_line(line: &str, progress: &mut impl FnMut(&str, u8, &str)) {
+fn report_ytdlp_line(
+    line: &str,
+    text: &text::FetchText,
+    progress: &mut impl FnMut(&str, u8, &str),
+) {
     if let Some(parsed) = parse_ytdlp_progress_line(line) {
         // 10..58 is reserved for the downloader; 60 means yt-dlp has
         // exited and the caller is locating its final media path.
         let stage_pct = 10 + (parsed.percent as u16 * 48 / 100) as u8;
-        progress("download", stage_pct, &parsed.message);
+        progress(
+            "download",
+            stage_pct,
+            &text.stage_progress.replace("{progress}", &parsed.message),
+        );
     }
 }
 
@@ -648,7 +660,12 @@ mod tests {
         let mut progress = |_: &str, _: u8, _: &str| calls += 1;
         let chunk = vec![b'x'; 8_192];
         for _ in 0..16 {
-            report_ytdlp_progress(&chunk, &mut buffer, &mut progress);
+            report_ytdlp_progress(
+                &chunk,
+                &mut buffer,
+                &text::FetchText::FIELD_NAMES,
+                &mut progress,
+            );
         }
         assert!(
             buffer.len() <= 4096,
@@ -664,19 +681,27 @@ mod tests {
         let mut progress = |stage: &str, pct: u8, msg: &str| {
             reported.push((stage.to_string(), pct, msg.to_string()))
         };
-        report_ytdlp_line("[download]  50.0% of 10.00MiB at 1.00MiB/s", &mut progress);
+        report_ytdlp_line(
+            "[download]  50.0% of 10.00MiB at 1.00MiB/s",
+            &text::FetchText::FIELD_NAMES,
+            &mut progress,
+        );
         // 10 + 50 * 48 / 100 = 34
         assert_eq!(reported.len(), 1);
         assert_eq!(reported[0].0, "download");
         assert_eq!(reported[0].1, 34);
-        assert!(reported[0].2.starts_with("download 50.0%"));
+        assert!(reported[0].2.starts_with("stage_progress: 50.0%"));
     }
 
     #[test]
     fn stderr_non_progress_line_reports_nothing() {
         let mut calls = 0usize;
         let mut progress = |_: &str, _: u8, _: &str| calls += 1;
-        report_ytdlp_line("ERROR: unable to download video", &mut progress);
+        report_ytdlp_line(
+            "ERROR: unable to download video",
+            &text::FetchText::FIELD_NAMES,
+            &mut progress,
+        );
         assert_eq!(calls, 0);
     }
 }

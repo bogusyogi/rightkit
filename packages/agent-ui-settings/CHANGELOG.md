@@ -2,6 +2,12 @@
 
 ## 0.2.0 (unpublished)
 
+- **Breaking:** the screens an app draws itself are gone, with their class, look and label props and their subpaths; the hooks, rules and types behind them stay. Lines below that announce such props no longer apply.
+- New subpath `components/settings/tabs/models/localModelVram`: `largestGpuMemoryMb` and `localModelVram`.
+- `SkillMarketplaceProps` is exported from `components/settings/marketplace/skillInstall`.
+- New subpaths for the durable permission rule key and the execution backend capabilities; new `isProposalPending`, `rolesArePerRole` and `followsPrimary`.
+- New `roleSelectionForKey` in `hooks/roleModels`.
+- New subpaths `components/settings/settingsConfigUnavailable` and `hooks/browserConsentStatus`; new `allowedChildProviderIds`.
 - **Security, breaking:** `LspTab` requires `onAllow` and `onAllowDiscovered`. It shows the full program, arguments and file types of each server the project's `lsp.json` names, with an Allow button, one switch for the servers found on this computer, and the reason when `lsp.json` cannot be read (bogusyogi/coderight#567).
 - `ExecutionBackendCard` and `McpDiscoverPanel` take `look`; `ExecutionBackendList` takes `cardLook` in place of `Card`; `ShortcutRecordingDialog` takes `captureClassName` and `waitingClassName` and keys repeated chords by position.
 - **Breaking:** requires `@rightkit/agent-ui-core` 0.2; its types are in the public API. The storage key and change event for shortcut overrides are neutral by default: a host that saved shortcuts before calls `configureShortcutOverrides` with its old names.

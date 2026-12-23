@@ -68,12 +68,13 @@ export function missingSymbols({ root, crates, known, read = (f) => readFileSync
   return problems;
 }
 
-export function checkForeignSymbols({ root, only = null, platform = process.platform, exec = execFileSync } = {}) {
+export function checkForeignSymbols({ root, only = null, files = null, platform = process.platform, exec = execFileSync } = {}) {
   if (platform !== "darwin") return { notRun: "Apple's SDK is only on a Mac" };
   const sdks = ["macosx", "iphoneos"].flatMap((sdk) => { try { return [exec("xcrun", ["--sdk", sdk, "--show-sdk-path"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim()]; } catch { return []; } }).filter((dir) => existsSync(dir));
   if (!sdks.length) return { notRun: "no Apple SDK is installed" };
   const crates = new Map();
-  for (const f of exec("git", ["ls-files", "-z", "crates"], { cwd: root, encoding: "utf8", maxBuffer: 1 << 28 }).split("\0").filter(Boolean)) {
+  const listed = files?.filter((f) => f.startsWith("crates/")) ?? exec("git", ["ls-files", "-z", "crates"], { cwd: root, encoding: "utf8", maxBuffer: 1 << 28 }).split("\0").filter(Boolean);
+  for (const f of listed) {
     const dir = f.split("/").slice(0, 2).join("/");
     if (only && !only.includes(path.basename(dir)) || dir.endsWith("-sys")) continue; // a -sys crate's declarations are generated from its library's header
     if (existsSync(path.join(root, f))) crates.set(dir, [...(crates.get(dir) ?? []), f]);

@@ -12,9 +12,7 @@
   - `app_driver::dom`: palette activation, chosen and usable controls, attribute and text waits, sideways overflow, window pair sampling, report and capture files. `event_log::events` and `lines_with`; `desktop_capture` window lookups.
   - `live_app`: `occurrences`, `word_after`, `package_version`, `readable_copy`.
   - `journeys::adapter::run_single`, `signing::selected_app_binary`, `owner_launch::pass_path`, `live_app::owner_recording`.
-- `step_plugin` `mcp` also takes `line`, sent raw after the handshake and answered with the next message (exactly one of `method` or `line`); `mcp_request` reads the pair. `under` also refuses a leading `\` and a `..` between backslashes on every system.
-- Added `step_plugin`, the plugin side of the step protocol, moved out of an app: `serve` with the `Plugin` trait, spawn requests (`Link`, `run`, `run_ok`), installed-app reads (`os_read`), an MCP request (`mcp`), the clipboard text kind, the scratch files, windows, browser, input and chooser kinds (`objects_step`) and the screen kinds (`screen_step`). The app names itself in a `Product`. New dependency `rightkit-env`.
-- `right_ctl_session::Session`: a tester's session through `right-ctl qa` (open, do, wait, click, type, texts, screenshot, close). The caller passes the app id, the `right-ctl` path, the app executable and the evidence folder; the app keeps its selectors and journeys.
+- Removed before any release: the `step_plugin` module and the `step_plugin_fixture` example, with the dependency `rightkit-env`. Write a step plugin with the Go package `qa/go/stepplugin` (`Serve`, `Product`, `Plugin`). The runner side (the `plugin` module) stays.
 - Journey pieces moved out of an app, additive (bogusyogi/rightkit#2521). The app passes every selector, word, path and environment key:
   - `app_driver`: `AppDriver` over an owner-door app (reads, press, type, waits, health, checked stop, first-run legal gate; page text stays out of errors unless asked for), `Step`, `must`, `check` and a `wait_until` that returns the error.
   - `vault_screen::VaultScreen`: create, lock, save a login and import a file.

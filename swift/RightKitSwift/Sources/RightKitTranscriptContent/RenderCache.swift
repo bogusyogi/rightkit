@@ -33,6 +33,14 @@ public final class RenderCache<Value>: @unchecked Sendable {
         }
     }
 
+    /// The cached value, else `make`'s, which is then cached. `make` runs outside the cache's lock.
+    public func value(for key: String, orInsert make: () -> Value) -> Value {
+        if let cached = value(for: key) { return cached }
+        let made = make()
+        insert(made, for: key)
+        return made
+    }
+
     public func clear() {
         lock.lock()
         defer { lock.unlock() }

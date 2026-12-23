@@ -89,3 +89,7 @@ pub fn app_data_root() -> PathBuf {
         None => production_data_root(),
     }
 }
+
+#[cfg(test)]
+#[path = "app_paths_tests.rs"]
+mod tests;

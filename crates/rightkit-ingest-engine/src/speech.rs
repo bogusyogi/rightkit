@@ -2,7 +2,7 @@
 //! "no one is supposed to use models directly anyways, only hr owns speech and every connects
 //! through hr"). This crate runs no speech model and installs none: the words come from the
 //! machine's shared speech service through `rightkit-speech-client`, and with no service
-//! available the call fails with [`HEARDRIGHT_REQUIRED`]. There is no in-process engine and no
+//! available the call fails with the host's `speech_unavailable`. There is no in-process engine and no
 //! silent fallback.
 //!
 //! The service is asked for verbatim words (the app's transcript policy; a filler-stripped
@@ -15,6 +15,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::time::Duration;
 
+use rightkit_ingest_protocol::host::host;
 use rightkit_speech_client::{
     default_suite_root, preflight_file, read_live_record, transcribe_via_service_with, CancelToken,
     ClientError, FileTranscriptResult, HostRole, Progress, QueueReason, StageInput, TimedWord,
@@ -23,9 +24,6 @@ use rightkit_speech_client::{
 use rightkit_transcript::{group_words, to_srt, to_timing_json, to_vtt, GroupRules, Newline};
 
 const TARGET: &str = "orthic_speech";
-
-/// The text a job fails with when HeardRight is not available.
-pub const HEARDRIGHT_REQUIRED: &str = "HeardRight required: speech runs only in HeardRight and no speech service is running. Install and start HeardRight, then retry.";
 
 /// Progress percentages: waiting for the service, then the decode range.
 const PCT_WAITING: u8 = 60;
@@ -77,9 +75,10 @@ pub fn transcribe(
 ) -> Result<AsrOutput, String> {
     match default_suite_root() {
         Ok(root) => transcribe_at(&root, wav, cancel, progress),
-        Err(e) => Err(format!(
-            "{HEARDRIGHT_REQUIRED} The shared suite folder is not available ({e})."
-        )),
+        Err(e) => Err(host()
+            .text
+            .speech_folder_unavailable
+            .replace("{error}", &e.to_string())),
     }
 }
 
@@ -161,30 +160,29 @@ pub fn transcribe_at(
         }
         Err(ClientError::Cancelled) => Err("cancelled".into()),
         Err(_) if cancel.load(Ordering::SeqCst) => Err("cancelled".into()),
-        Err(ClientError::NoService | ClientError::NoLiveHost) => Err(HEARDRIGHT_REQUIRED.into()),
-        Err(e) => Err(format!("HeardRight speech service: {e}")),
+        Err(ClientError::NoService | ClientError::NoLiveHost) => {
+            Err(host().text.speech_unavailable.into())
+        }
+        Err(e) => Err(host().text.speech_failed.replace("{error}", &e.to_string())),
     }
 }
 
 /// Map a client progress event to a `(percent, message)` stage line. `None` for events that
 /// carry nothing worth showing.
 fn describe_progress(event: &Progress) -> Option<(u8, String)> {
+    let text = &host().text;
     match event {
-        Progress::StartingHost => Some((PCT_WAITING, "starting HeardRight".to_string())),
+        Progress::StartingHost => Some((PCT_WAITING, text.speech_starting.to_string())),
         Progress::Queued {
             position, reason, ..
         } => {
             let message = match reason {
-                QueueReason::DictationActive => format!(
-                    "waiting for HeardRight (paused for dictation, position {})",
-                    position + 1
-                ),
-                QueueReason::LoadingModel => {
-                    "waiting for HeardRight (loading the model)".to_string()
-                }
-                _ => format!("waiting for HeardRight (position {})", position + 1),
+                QueueReason::DictationActive => text.speech_paused_for_dictation,
+                QueueReason::LoadingModel => text.speech_loading_model,
+                _ => text.speech_waiting,
             };
-            Some((PCT_WAITING, message))
+            let position = (position + 1).to_string();
+            Some((PCT_WAITING, message.replace("{position}", &position)))
         }
         Progress::Running { fraction, .. } => Some(running(*fraction)),
         // Minor-1/2 hosts report a plain fraction through `Host`.
@@ -194,15 +192,16 @@ fn describe_progress(event: &Progress) -> Option<(u8, String)> {
 }
 
 fn running(fraction: Option<f32>) -> (u8, String) {
+    let message = host().text.speech_running.to_string();
     match fraction {
         Some(f) if f.is_finite() => {
             let f = f.clamp(0.0, 1.0);
             (
                 PCT_RUNNING_MIN + (f * PCT_RUNNING_SPAN).round() as u8,
-                "transcribing (HeardRight)".to_string(),
+                message,
             )
         }
-        _ => (75, "transcribing (HeardRight)".to_string()),
+        _ => (75, message),
     }
 }
 

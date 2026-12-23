@@ -1179,10 +1179,14 @@ mod sys {
     }
 
     fn reject_links(path: &Path) -> Result<()> {
-        for ancestor in path.ancestors() {
+        // A relative path's last ancestor is empty and names nothing to inspect.
+        for ancestor in path.ancestors().filter(|a| !a.as_os_str().is_empty()) {
             match fs::symlink_metadata(ancestor) {
                 Ok(m) if is_link(&m) => return Err(FsError::Symlink(path.to_path_buf())),
-                Ok(_) | Err(_) => {}
+                Ok(_) => {}
+                // Not there yet: `pin` may be about to create it.
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => return Err(FsError::io(ancestor, e)),
             }
         }
         Ok(())

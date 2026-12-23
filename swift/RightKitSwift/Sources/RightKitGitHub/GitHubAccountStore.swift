@@ -48,7 +48,7 @@ public struct GitHubPullRequestDraft: Sendable {
 public final class GitHubAccountStore {
     private var connectedKey: String { defaultsPrefix + "connected" }
     private var loginKey: String { defaultsPrefix + "login" }
-    private static let secretId = "github.com"
+    private nonisolated static let secretId = "github.com"
 
     public private(set) var isConnected: Bool
     public private(set) var login: String?
@@ -77,6 +77,22 @@ public final class GitHubAccountStore {
         self.secrets = secrets
         isConnected = defaults.bool(forKey: defaultsPrefix + "connected")
         login = defaults.string(forKey: defaultsPrefix + "login")
+    }
+
+    /// The stored access token, read without unlocking or refreshing, for work that cannot prompt.
+    public nonisolated static func storedAccessToken(secrets: SecretStore) -> String? {
+        guard let stored = try? secrets.read(kind: .forgeToken, id: secretId) else { return nil }
+        if let data = stored.data(using: .utf8),
+           let credential = try? JSONDecoder().decode(GitHubOAuthCredential.self, from: data) {
+            return credential.accessToken
+        }
+        return stored
+    }
+
+    /// Loaded repositories whose full name contains `search`; all of them when it is empty.
+    public func repositories(matching search: String) -> [GitHubRepository] {
+        guard !search.isEmpty else { return repositories }
+        return repositories.filter { $0.fullName.localizedCaseInsensitiveContains(search) }
     }
 
     public func connect(token: String) async throws {

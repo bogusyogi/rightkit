@@ -10,6 +10,11 @@ public enum PickedFileText {
         let data = try Data(contentsOf: url)
         return String(data: data, encoding: .utf8) ?? ""
     }
+
+    /// ``read(_:)`` off the caller's actor, so a large file does not block the screen.
+    public static func readDetached(_ url: URL) async -> Result<String, Error> {
+        await Task.detached(priority: .userInitiated) { try read(url) }.result
+    }
 }
 
 public enum ElapsedClock {

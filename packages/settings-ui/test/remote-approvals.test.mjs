@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { pendingApprovals, unlockErrorText } from "../dist/remote-approvals.js";
+import { pendingApprovals, unlockErrorText } from "../dist/remote-approvals-logic.js";
 
 test("keeps the rows with an id and refuses an unknown answer", () => {
   assert.deepEqual(pendingApprovals({ items: [{ id: "a" }, { id: 1 }, null] }, "bad"), [{ id: "a" }]);

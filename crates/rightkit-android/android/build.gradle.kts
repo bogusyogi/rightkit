@@ -16,6 +16,11 @@ plugins {
 val modelsEnabled = providers.gradleProperty("rightkit.models").orNull == "true"
 // Opt in for the Credential Manager base classes (the `credentials` package); it adds androidx.credentials.
 val credentialsEnabled = providers.gradleProperty("rightkit.credentials").orNull == "true"
+// Opt in for the `mesh` package (the native mesh binding, pairing, phone protocol and chat model); it adds
+// kotlinx-coroutines-core and lifecycle-viewmodel-ktx.
+val meshEnabled = providers.gradleProperty("rightkit.mesh").orNull == "true"
+// Opt in for the `qr` package (the camera QR reader and preview); it adds CameraX and ML Kit barcode scanning.
+val qrEnabled = providers.gradleProperty("rightkit.qr").orNull == "true"
 // The NDK this module is pinned to. A machine with another NDK installed passes -Prightkit.ndkVersion=<version>
 // (the Windows Kotlin gate does); the default is the pin in scripts/toolchain.versions.
 val ndkPin = providers.gradleProperty("rightkit.ndkVersion").orElse("27.2.12479018").get()
@@ -59,12 +64,21 @@ kotlin {
     if (!credentialsEnabled) {
         sourceSets.configureEach { kotlin.exclude("com/orthiclabs/rightkit/android/credentials/**") }
     }
+    if (!meshEnabled) {
+        sourceSets.configureEach { kotlin.exclude("com/orthiclabs/rightkit/android/mesh/**") }
+    }
+    if (!qrEnabled) {
+        sourceSets.configureEach { kotlin.exclude("com/orthiclabs/rightkit/android/qr/**") }
+    }
 }
 
-// Each feature configuration locks its own resolved dependencies.
+// Each feature configuration locks its own resolved dependencies. Lockfile names: gradle or gradle-core as the
+// base, then one suffix per enabled opt-in in this order: credentials, mesh, qr (for example gradle-core-mesh-qr.lockfile).
 dependencyLocking {
     val lockName = if (modelsEnabled) "gradle" else "gradle-core"
-    val lockSuffix = if (credentialsEnabled) "-credentials" else ""
+    val lockSuffix = listOf("credentials" to credentialsEnabled, "mesh" to meshEnabled, "qr" to qrEnabled)
+        .filter { it.second }
+        .joinToString("") { "-${it.first}" }
     lockFile.set(file("$lockName$lockSuffix.lockfile"))
     lockAllConfigurations()
 }
@@ -84,11 +98,28 @@ dependencies {
         // CredentialProviderService and CallingAppInfo are in the public signatures of the `credentials` package.
         api("androidx.credentials:credentials:1.5.0")
     }
-    if (modelsEnabled) {
-        // Reuse the module's existing locked coroutine version (compatible with Kotlin 2.0.21).
+    if (modelsEnabled || meshEnabled) {
+        // Reuse the module's existing locked coroutine version (compatible with Kotlin 2.0.21). The mesh
+        // package's Flow types are in its public signatures, so this is api.
         api("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.6.4")
+    }
+    if (meshEnabled) {
+        // MeshModel is a ViewModel, so it is api.
+        api("androidx.lifecycle:lifecycle-viewmodel-ktx:2.8.7")
+    }
+    if (modelsEnabled) {
         // Matches rustls-platform-verifier-android in Cargo.lock.
         implementation("org.rustls:rustls-platform-verifier:0.2.0")
+    }
+    if (qrEnabled) {
+        // QrCodeReader.analyze takes a camera ImageProxy, so camera-core is api; the ML Kit scanner stays private.
+        // Versions are the consuming app's current pins (camerax 1.4.2, mlkit barcode 17.3.0); not yet locked.
+        api("androidx.camera:camera-core:1.4.2")
+        implementation("com.google.mlkit:barcode-scanning:17.3.0")
+        // QrCamera.preview returns a PreviewView, so camera-view is api.
+        api("androidx.camera:camera-view:1.4.2")
+        implementation("androidx.camera:camera-lifecycle:1.4.2")
+        implementation("androidx.camera:camera-camera2:1.4.2")
     }
 }
 

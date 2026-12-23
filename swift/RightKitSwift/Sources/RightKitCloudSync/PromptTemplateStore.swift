@@ -120,6 +120,22 @@ public final class PromptTemplateStore {
         return template
     }
 
+    /// Stores an edit of `editing`, or else a new template. False, with nothing written, when another
+    /// template already owns the command.
+    public func save(command: String, title: String, body: String, editing: PromptTemplate?) -> Bool {
+        let normalized = PromptTemplate.normalizeCommand(command)
+        guard !templates.contains(where: { $0.command == normalized && $0.id != editing?.id }) else { return false }
+        if var existing = editing {
+            existing.command = normalized
+            existing.title = title
+            existing.body = body
+            update(existing)
+        } else {
+            _ = add(command: normalized, title: title, body: body)
+        }
+        return true
+    }
+
     public func remove(_ id: PromptTemplate.ID) {
         guard isLoaded else { return }
         templates.removeAll { $0.id == id }

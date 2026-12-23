@@ -1208,7 +1208,7 @@ test("a repository with no commit yet says to commit first, in every mode, and t
   const lines = [], errs = [];
   assert.equal(await main(["--worktree"], { cwd: repo, out: (l) => lines.push(l), err: (l) => errs.push(l) }), 2);
   assert.deepEqual([lines, errs], [[], [said]]);
-  for (const args of [["dev", "--platform", "win"], ["doctor"], ["build"]]) {
+  for (const args of [["doctor"], ["build"]]) {
     const refused = guardCommand({ args, cwd: repo });
     assert.equal(refused.exitCode, 1, args.join(" "));
     assert.equal(refused.lines[0], said);
@@ -1265,13 +1265,13 @@ test("rule tiers: no rule needs a built artifact, so the compile tier is every r
   assert.match(errs.join("\n"), /--rule-tier must be compile or release/);
 });
 
-test("guardCommand: commands that qualify, sign, ship or upload owe the release tier; build, dev, package and test owe the compile tier", (t) => {
+test("guardCommand: commands that qualify, sign, ship or upload owe the release tier; build, package and test owe the compile tier", (t) => {
   const { repo } = appRepo(t, { "right-release.config.mjs": "export default {};\n" });
   const seen = [];
   const run = (opts) => { seen.push([opts.mode, opts.tier]); return { exitCode: 0, lines: [], errLines: [] }; };
-  for (const args of [["build"], ["dev"], ["package"], ["test"], ["doctor"], ["web-build"], ["qa", "--stage", "source", "--platform", "mac"]]) guardCommand({ args, cwd: repo, run });
+  for (const args of [["build"], ["package"], ["test"], ["doctor"], ["web-build"], ["qa", "--stage", "source", "--platform", "mac"]]) guardCommand({ args, cwd: repo, run });
   for (const args of [["release"], ["qa", "--stage", "installed"], ["upload"], ["publish-update"], ["github"], ["sign-windows"], ["sign-updater"], ["create-mac-updater"], ["sign-candidate"]]) guardCommand({ args, cwd: repo, run });
-  assert.deepEqual(seen.map(([, tier]) => tier), ["compile", "compile", "compile", "compile", "compile", "compile", "compile", "release", "release", "release", "release", "release", "release", "release", "release", "release"]);
+  assert.deepEqual(seen.map(([, tier]) => tier), ["compile", "compile", "compile", "compile", "compile", "compile", "release", "release", "release", "release", "release", "release", "release", "release", "release"]);
   for (const name of RELEASE_TIER_COMMANDS) assert.ok(CHECKED_COMMANDS.has(name), `${name} is a checked command`);
   assert.ok(!RELEASE_TIER_COMMANDS.has("qa"), "qa owes the release tier only at its installed stage");
   assert.equal(tierForCommand("qa", ["--stage", "installed"]), "release");
@@ -1508,7 +1508,7 @@ test("every right-release command is checked or listed unchecked with a reason, 
   assert.ok(["doctor", "check", "scan", "qualify"].every((name) => all.includes(name)), "the commands handled outside the map are read too");
   const checked = new Set(CHECKED_COMMANDS.keys());
   assert.deepEqual([...checked].sort(), [
-    "addon build", "assemble-app", "build", "build-app", "create-mac-updater", "dev", "direct-release finalize", "doctor", "github", "journeys-build", "package", "publish", "publish-update", "qa", "recipe-build", "release",
+    "addon build", "assemble-app", "build", "build-app", "create-mac-updater", "direct-release finalize", "doctor", "github", "journeys-build", "package", "publish", "publish-update", "qa", "recipe-build", "release",
     "sign-candidate", "sign-mac-files", "sign-updater", "sign-windows", "stage-sidecar", "stage-xcframework", "swift-package", "test", "upload", "web-build", "windows-identity",
   ]);
   for (const name of all) assert.ok(checked.has(name) !== UNCHECKED_COMMANDS.has(name), `${name}: must be in exactly one of CHECKED_COMMANDS and UNCHECKED_COMMANDS`);
@@ -1520,7 +1520,7 @@ test("every right-release command is checked or listed unchecked with a reason, 
     assert.ok(UNCHECKED_COMMANDS.get(command).includes(`\`${name}\``), `${command}: the reason names the checked ${name}`);
   }
   for (const [name, reason] of UNCHECKED_COMMANDS) assert.ok(typeof reason === "string" && reason.length > 8, `${name}: says why the check does not guard it`);
-  assert.deepEqual([...CHECKED_COMMANDS].filter(([, mode]) => mode === "worktree").map(([name]) => name).sort(), ["dev", "doctor", "sign-mac-files", "stage-sidecar", "stage-xcframework", "test"], "the commands a person runs against the tree on disk see what a compile would; the rest check HEAD");
+  assert.deepEqual([...CHECKED_COMMANDS].filter(([, mode]) => mode === "worktree").map(([name]) => name).sort(), ["doctor", "sign-mac-files", "stage-sidecar", "stage-xcframework", "test"], "the commands a person runs against the tree on disk see what a compile would; the rest check HEAD");
   assert.deepEqual([...CHECKED_COMMANDS].filter(([, mode]) => mode !== "worktree").map(([, mode]) => mode), Array(21).fill("commit"));
 });
 
@@ -1623,7 +1623,7 @@ test("checkModeFor: the mode a command is checked in, direct flags run build, an
   assert.equal(mode("upload", "--release", "x", "--tier", "patch"), "commit");
   assert.equal(mode("publish"), "commit");
   assert.equal(mode("publish", "--release", "x"), "commit");
-  assert.equal(mode("dev", "--platform", "win"), "worktree");
+  assert.equal(mode("doctor", "--platform", "win"), "worktree");
   assert.equal(mode("doctor", "--gates"), "worktree");
   assert.equal(mode("--platform", "mac", "--tier", "patch"), "commit", "direct flags are `build <flags>`");
   assert.equal(mode("--skip-checks"), "commit");
@@ -1651,7 +1651,7 @@ test("guardCommand: nothing for an unguarded command or a green check, the findi
   // The repository is the git top-level of --config's folder (either spelling), else of the cwd; dev and doctor check the worktree.
   calls.length = 0;
   guardCommand({ args: ["doctor", "--config", "sub/right-release.config.mjs"], cwd: repo, run: fake(0) });
-  guardCommand({ args: ["dev", `--config=${path.join(repo, "sub", "right-release.config.mjs")}`], cwd: os.tmpdir(), run: fake(0) });
+  guardCommand({ args: ["doctor", `--config=${path.join(repo, "sub", "right-release.config.mjs")}`], cwd: os.tmpdir(), run: fake(0) });
   assert.deepEqual(calls.map((c) => [c.repo, c.mode]), [[fs.realpathSync.native(repo), "worktree"], [fs.realpathSync.native(repo), "worktree"]]);
   assert.equal(appDirectory(["build"], "/cwd"), "/cwd");
   // recipe-build runs its plan in --app-root: that folder's repository is the one checked; --config still wins when both are given

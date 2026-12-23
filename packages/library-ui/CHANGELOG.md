@@ -1,14 +1,22 @@
 # Changelog
 
-## 0.2.7 (unpublished)
-- `./queue`: `allowedVideoQuality`, `isSignedIn`, `sourceRowLine`, `canRetryJob`, `retryJob`, `transcriptViewState`, `userFacingError`, `hasUrlScheme`, and `linkCount` from `usePasteBarController`: rules a host's own screens repeated. Additive.
+## 0.3.0 (unpublished; 0.2.7 was never published)
+- `useFileTranscription` option `initialPath`: transcribes that file when the screen opens. Additive.
+- `./queue`: `allowedVideoQuality`, `isSignedIn`, `sourceRowLine`, `canRetryJob`, `retryJob`, `transcriptViewState`, `hasUrlScheme`, and `linkCount` from `usePasteBarController`: rules a host's own screens repeated. Additive.
 - `useQueueController`: `transcribeSaved` (new `QueueClient.transcribeSavedMedia`) starts a transcription of a saved download, ignores a second call while one is being submitted, and replaces that download's failed attempts. The queue store owns the attempts, so Remove, Clear and retry-all work on them; `retryJob` and retry-all retry on the download. `useWorkspaceController` takes `transcribeSaved`; a finished download can be transcribed while it is still listed as a queue job, a finished attempt gets no row of its own, and a history reload keeps the pages that were loaded. `transcriptViewState` gives `canTranscribe`, false for saved images.
 - `./delivery`: the delivery row rules without the screens, `plainAppName`, date ranges, day groups, export text and `useDeliveryHistory` for a host that draws its own history. Moved from an app. Additive.
 
 - `./queue`: `useHistoryLibrary`, history paging and filter helpers, `buildDesktopSourceGroups`. Additive.
+- `./queue`: the app supplies the words of `useWorkspaceController`, `sourceSubtitle`, `sourceRowLine`, `sourceSections` and `typeLabelForSource` (`WorkspaceLabels`), of `usePasteBarController` (`PasteBarLabels`) and of `useQueueController` (`QueueActionLabels`, now required, with `alreadyQueued`). `alreadyQueuedNotice` takes the app's sentence.
+- `./queue`: `QueueView`, `QueueBoard`, `WorkbenchPreview` and `JobStatePreview` are removed. Only ScrapeRight had them and it draws its own; their logic stays as `useQueueBoardFilter`, `useWorkbenchPreview`, `useWorkbenchSelection` and `useJobSignIn`.
+- **Breaking** `./queue`: no screens, styles or copy are left. Only ScrapeRight had them and it draws its own.
+  - Removed: `JobCard`, `PasteBar`, `TranscriptFileActions`, `DropOverlay`, `SourcePlatformIcon`, `CategoryIcon`, `Detail`, `queue.css`, `badgeTone` and `BadgeTone`, `CATEGORY_ICON` and `categoryIcon`, `CATEGORY_TONE`, `SOCIAL_HEX` and `categoryToneClass`, `statusText`, `userFacingError`, `retryTitle`, `labelForKind`, `labelForSource`, `labelForJob`, `outputLabelForJob`, `mediaModeLabel`, `imageCountLabel`, `IMAGE_KIND_LABEL`, `playlistQueuedNotice` and `DEFAULT_HISTORY_LIBRARY_LABELS`. The main entry no longer exports the class strings of `ui.ts`.
+  - The host supplies the words: `WorkspaceLabels` gains `images`, `image`, `pdf`, `source` and `status`; `PasteBarLabels` gains `playlistQueued`; `QueueActionLabels` gains `jobFinished`, `jobFailed` and `jobReady`; `HistoryLibraryLabels` and the format of `countLabel` are required.
+  - Rules answer with a kind, not a word: `localFileType`, `audioHostForInput` (was `sourceLabelForInput`), `sourcePlatform` (an id), `sourceBadge` (was `sourceBadgeCode`) and `MEDIA_IMAGE_PDF_EXTENSIONS` (was `MEDIA_IMAGE_PDF_FILTERS`).
+- `splitSlideText`: the slide texts of a carousel, for a host with its own markup. Additive.
 - `splitQueryMatches` and `activeLineIndex`: the match splitting and playing-line rule of a transcript, for a host with its own markup. Additive.
 
-- `./queue`: the queue's logic as headless hooks and functions, with the engine calls injected by the host: `useQueueController` (`QueueClient`), `useQueueStore`, `useQueueIntake`, `useQueueActions`, `usePasteBarController`, `useJobSignIn`, `useQueueBoardFilter`, `useWorkbenchSelection`, `useWorkbenchPreview`, `useWorkspaceController`, `badgeTone` and the workspace list rules (`workspaceSources`). The package's queue components use the same hooks.
+- `./queue`: the queue's logic as headless hooks and functions, with the engine calls injected by the host: `useQueueController` (`QueueClient`), `useQueueStore`, `useQueueIntake`, `useQueueActions`, `usePasteBarController`, `useJobSignIn`, `useQueueBoardFilter`, `useWorkbenchSelection`, `useWorkbenchPreview`, `useWorkspaceController` and the workspace list rules (`workspaceSources`).
 - `useEngineEvents`: option `fallbackWithoutSnapshot` (default off) treats a subscription without a snapshot as failed and reads the queue with `get_jobs`.
 - `./queue`: the transcript reader's logic as `useTranscriptDetailController` (`TranscriptDetailClient`, `TranscriptDetailLabels`), with `transcriptExportOptions`, `transcriptSaveName`, `srtToVtt`, `isHttpUrl`, `formatDuration` and `formatDetailDate`.
 Additive. Moved from HeardRight. (bogusyogi/heardright#349)

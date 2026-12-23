@@ -175,10 +175,7 @@ pub async fn wait_session_ends(limit: std::time::Duration) {
 mod hooks_env_lock {
     /// Serializes the cases that set or clear `RIGHTKIT_HOOKS_JSON`: the process environment is
     /// shared by every thread of the crate's test binary, so all of them take this one lock.
-    pub(crate) fn hooks_env_test_lock() -> std::sync::MutexGuard<'static, ()> {
-        static LOCK: std::sync::OnceLock<std::sync::Mutex<()>> = std::sync::OnceLock::new();
-        LOCK.get_or_init(|| std::sync::Mutex::new(()))
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-    }
+    /// It is the async kind, because the cases hold it while a hook runs.
+    pub(crate) static HOOKS_ENV_TEST_LOCK: tokio::sync::Mutex<()> =
+        tokio::sync::Mutex::const_new(());
 }

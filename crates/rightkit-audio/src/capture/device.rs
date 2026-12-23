@@ -62,22 +62,17 @@ fn classify_description(description: &DeviceDescription) -> (CaptureTransport, C
     (transport, form_factor)
 }
 
+/// One `u32` property of a CoreAudio device; `None` when it cannot be read.
 #[cfg(target_os = "macos")]
-#[allow(non_upper_case_globals)]
-fn macos_transport(platform_id: &str) -> CaptureTransport {
+fn macos_device_u32(platform_id: &str, selector: u32, scope: u32) -> Option<u32> {
     use std::ffi::c_void;
     use std::mem::size_of;
     use std::ptr::{null, NonNull};
 
     use objc2_core_audio::{
-        kAudioDevicePropertyTransportType, kAudioDeviceTransportTypeAggregate,
-        kAudioDeviceTransportTypeBluetooth, kAudioDeviceTransportTypeBluetoothLE,
-        kAudioDeviceTransportTypeBuiltIn, kAudioDeviceTransportTypeContinuityCaptureWired,
-        kAudioDeviceTransportTypeFireWire, kAudioDeviceTransportTypePCI,
-        kAudioDeviceTransportTypeThunderbolt, kAudioDeviceTransportTypeUSB,
-        kAudioDeviceTransportTypeVirtual, kAudioHardwarePropertyTranslateUIDToDevice,
-        kAudioObjectPropertyElementMain, kAudioObjectPropertyScopeGlobal, kAudioObjectSystemObject,
-        AudioObjectGetPropertyData, AudioObjectID, AudioObjectPropertyAddress,
+        kAudioHardwarePropertyTranslateUIDToDevice, kAudioObjectPropertyElementMain,
+        kAudioObjectPropertyScopeGlobal, kAudioObjectSystemObject, AudioObjectGetPropertyData,
+        AudioObjectID, AudioObjectPropertyAddress,
     };
     use objc2_core_foundation::CFString;
 
@@ -101,29 +96,120 @@ fn macos_transport(platform_id: &str) -> CaptureTransport {
         )
     };
     if status != 0 || device_id == 0 {
-        return CaptureTransport::Unknown;
+        return None;
     }
 
     let address = AudioObjectPropertyAddress {
-        mSelector: kAudioDevicePropertyTransportType,
-        mScope: kAudioObjectPropertyScopeGlobal,
+        mSelector: selector,
+        mScope: scope,
         mElement: kAudioObjectPropertyElementMain,
     };
-    let mut transport = 0u32;
-    let mut transport_size = size_of::<u32>() as u32;
+    let mut value = 0u32;
+    let mut value_size = size_of::<u32>() as u32;
     let status = unsafe {
         AudioObjectGetPropertyData(
             device_id,
             NonNull::from(&address),
             0,
             null(),
-            NonNull::from(&mut transport_size),
-            NonNull::from(&mut transport).cast(),
+            NonNull::from(&mut value_size),
+            NonNull::from(&mut value).cast(),
         )
     };
     if status != 0 {
-        return CaptureTransport::Unknown;
+        return None;
     }
+    Some(value)
+}
+
+/// The input data source of a CoreAudio device (`'imic'`, `'emic'`, `'line'`, ...).
+pub(super) fn input_data_source(platform_id: &str) -> Option<u32> {
+    #[cfg(target_os = "macos")]
+    {
+        use objc2_core_audio::{kAudioDevicePropertyDataSource, kAudioObjectPropertyScopeInput};
+        macos_device_u32(
+            platform_id,
+            kAudioDevicePropertyDataSource,
+            kAudioObjectPropertyScopeInput,
+        )
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = platform_id;
+        None
+    }
+}
+
+/// Whether a Mac laptop's lid is closed, which switches its internal microphone off in hardware
+/// while leaving it listed. A Mac without a lid, another system or an unreadable state is open.
+pub(super) fn lid_closed() -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        use std::ffi::{c_char, c_void};
+        use std::ptr::{null, NonNull};
+
+        use objc2_core_foundation::{CFBoolean, CFRetained, CFString, CFType};
+
+        #[link(name = "IOKit", kind = "framework")]
+        unsafe extern "C" {
+            fn IOServiceMatching(name: *const c_char) -> *mut c_void;
+            fn IOServiceGetMatchingService(main_port: u32, matching: *mut c_void) -> u32;
+            fn IORegistryEntryCreateCFProperty(
+                entry: u32,
+                key: *const CFString,
+                allocator: *const c_void,
+                options: u32,
+            ) -> *mut CFType;
+            fn IOObjectRelease(object: u32) -> i32;
+        }
+
+        let key = CFString::from_str("AppleClamshellState");
+        // SAFETY: the class name is a C string; the dictionary made from it, null or not, is
+        // consumed by IOServiceGetMatchingService. Port 0 is kIOMainPortDefault.
+        let root = unsafe {
+            IOServiceGetMatchingService(0, IOServiceMatching(c"IOPMrootDomain".as_ptr()))
+        };
+        if root == 0 {
+            return false;
+        }
+        // SAFETY: `root` is a live registry entry and `key` outlives the call; a null allocator
+        // is the default one.
+        let value = unsafe { IORegistryEntryCreateCFProperty(root, &*key, null(), 0) };
+        // SAFETY: `root` is the reference obtained above, released once.
+        unsafe { IOObjectRelease(root) };
+        NonNull::new(value).is_some_and(|value| {
+            // SAFETY: a non-null result follows the Create rule: this owns its one reference.
+            let value = unsafe { CFRetained::from_raw(value) };
+            value
+                .downcast_ref::<CFBoolean>()
+                .is_some_and(CFBoolean::as_bool)
+        })
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        false
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[allow(non_upper_case_globals)]
+fn macos_transport(platform_id: &str) -> CaptureTransport {
+    use objc2_core_audio::{
+        kAudioDevicePropertyTransportType, kAudioDeviceTransportTypeAggregate,
+        kAudioDeviceTransportTypeBluetooth, kAudioDeviceTransportTypeBluetoothLE,
+        kAudioDeviceTransportTypeBuiltIn, kAudioDeviceTransportTypeFireWire,
+        kAudioDeviceTransportTypePCI, kAudioDeviceTransportTypeThunderbolt,
+        kAudioDeviceTransportTypeUSB, kAudioDeviceTransportTypeVirtual,
+        kAudioObjectPropertyScopeGlobal,
+    };
+
+    let Some(transport) = macos_device_u32(
+        platform_id,
+        kAudioDevicePropertyTransportType,
+        kAudioObjectPropertyScopeGlobal,
+    ) else {
+        return CaptureTransport::Unknown;
+    };
     match transport {
         kAudioDeviceTransportTypeBluetooth | kAudioDeviceTransportTypeBluetoothLE => {
             CaptureTransport::Bluetooth
@@ -132,12 +218,75 @@ fn macos_transport(platform_id: &str) -> CaptureTransport {
             CaptureTransport::BuiltIn
         }
         kAudioDeviceTransportTypeUSB => CaptureTransport::Usb,
-        kAudioDeviceTransportTypeFireWire
-        | kAudioDeviceTransportTypeThunderbolt
-        | kAudioDeviceTransportTypeContinuityCaptureWired => CaptureTransport::Wired,
+        // A Continuity (phone) microphone stays `Unknown`, wired or not.
+        kAudioDeviceTransportTypeFireWire | kAudioDeviceTransportTypeThunderbolt => {
+            CaptureTransport::Wired
+        }
         kAudioDeviceTransportTypeVirtual => CaptureTransport::Virtual,
         kAudioDeviceTransportTypeAggregate => CaptureTransport::Aggregate,
         _ => CaptureTransport::Unknown,
+    }
+}
+
+/// The transport of the bus a Windows endpoint's adapter enumerates on. cpal knows `BTHENUM`
+/// only; a hands-free microphone is `BTHHFENUM`, and many laptop microphones are `INTELAUDIO`.
+///
+/// A headset on `HDAUDIO` is on the codec's jack. On `INTELAUDIO` it may be an offloaded Bluetooth
+/// one and no property read here tells the two apart, so it stays `BuiltIn`, which is neither
+/// replaced as a default nor chosen as a replacement.
+#[cfg(any(target_os = "windows", test))]
+fn enumerator_transport(
+    enumerator: &str,
+    form_factor: CaptureFormFactor,
+) -> Option<CaptureTransport> {
+    let enumerator = enumerator.to_ascii_uppercase();
+    if enumerator.starts_with("BTH") {
+        Some(CaptureTransport::Bluetooth)
+    } else if enumerator == "HDAUDIO" && form_factor == CaptureFormFactor::Headset {
+        Some(CaptureTransport::Wired)
+    } else if enumerator == "HDAUDIO" || enumerator == "INTELAUDIO" {
+        Some(CaptureTransport::BuiltIn)
+    } else {
+        None
+    }
+}
+
+/// The endpoint's `DEVPKEY_Device_EnumeratorName`. Call on a thread cpal has initialised COM on.
+#[cfg(target_os = "windows")]
+fn windows_enumerator(platform_id: &str) -> Option<String> {
+    use windows::core::{GUID, HSTRING};
+    use windows::Win32::Foundation::PROPERTYKEY;
+    use windows::Win32::Media::Audio::{IMMDeviceEnumerator, MMDeviceEnumerator};
+    use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_ALL, STGM_READ};
+
+    let key = PROPERTYKEY {
+        fmtid: GUID::from_u128(0xa45c254e_df1c_4efd_8020_67d146a850e0),
+        pid: 24,
+    };
+    // SAFETY: COM is initialised on this thread; the id string & key outlive the calls, and the
+    // returned value owns & frees its own memory.
+    let value = unsafe {
+        let enumerator: IMMDeviceEnumerator =
+            CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL).ok()?;
+        let device = enumerator.GetDevice(&HSTRING::from(platform_id)).ok()?;
+        let store = device.OpenPropertyStore(STGM_READ).ok()?;
+        store.GetValue(&key).ok()?
+    };
+    let name = value.to_string();
+    (!name.is_empty()).then_some(name)
+}
+
+/// The Windows bus enumerator of an input endpoint, for diagnostics; `None` elsewhere. Call after
+/// [`list_input_devices`] on the same thread.
+pub fn endpoint_bus(platform_id: &str) -> Option<String> {
+    #[cfg(target_os = "windows")]
+    {
+        windows_enumerator(platform_id)
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = platform_id;
+        None
     }
 }
 
@@ -173,6 +322,18 @@ pub fn list_input_devices() -> Result<Vec<DeviceInfo>> {
             .as_deref()
             .map(macos_transport)
             .unwrap_or(transport);
+        #[cfg(target_os = "windows")]
+        let transport = platform_id
+            .as_deref()
+            .and_then(windows_enumerator)
+            .and_then(|enumerator| enumerator_transport(&enumerator, form_factor))
+            .unwrap_or(transport);
+        // Line-level, loopback & unnamed Windows endpoints are not microphones.
+        #[cfg(target_os = "windows")]
+        let form_factor = match form_factor {
+            CaptureFormFactor::Unknown => CaptureFormFactor::Other,
+            known => known,
+        };
         let (native_rate, channels, sample_format) = match device.default_input_config() {
             Ok(cfg) => (
                 cfg.sample_rate(),
@@ -253,4 +414,25 @@ pub fn resolve_device(id: Option<usize>, platform_id: Option<&str>) -> Result<cp
 
 fn platform_id_matches(candidate_platform_id: Option<&str>, requested_platform_id: &str) -> bool {
     candidate_platform_id == Some(requested_platform_id)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn windows_bus_names_give_the_transport() {
+        use CaptureFormFactor::{Headset, Microphone};
+        use CaptureTransport::{Bluetooth, BuiltIn, Wired};
+        for bluetooth in ["BTHHFENUM", "BTHENUM", "BthLEDevice"] {
+            assert_eq!(enumerator_transport(bluetooth, Headset), Some(Bluetooth));
+        }
+        for built_in in ["HDAUDIO", "INTELAUDIO"] {
+            assert_eq!(enumerator_transport(built_in, Microphone), Some(BuiltIn));
+        }
+        assert_eq!(enumerator_transport("HDAUDIO", Headset), Some(Wired));
+        assert_eq!(enumerator_transport("INTELAUDIO", Headset), Some(BuiltIn));
+        assert_eq!(enumerator_transport("USB", Microphone), None);
+        assert_eq!(enumerator_transport("ROOT", Microphone), None);
+    }
 }

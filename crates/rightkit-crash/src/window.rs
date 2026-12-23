@@ -34,6 +34,17 @@ pub struct WindowErrorReport {
     pub source: Option<String>,
 }
 
+impl WindowErrorReport {
+    /// `unhandledrejection` for a rejection report, `error` for anything else.
+    pub fn kind_name(&self) -> &'static str {
+        if self.kind == "unhandledrejection" {
+            "unhandledrejection"
+        } else {
+            "error"
+        }
+    }
+}
+
 /// Rate limit for webview reports: at most `max_per_window` in any `window`, and `max_total` for
 /// the life of the gate (the process). Share one gate for the whole app.
 #[derive(Debug)]

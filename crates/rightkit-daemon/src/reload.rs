@@ -469,3 +469,152 @@ impl ReloadCoordinator {
         write_marker(&self.dir, marker).map_err(|e| ("marker", e.to_string()))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn request() -> ReloadRequest {
+        ReloadRequest {
+            request_id: "reload-1".into(),
+            hash: "sha256:abc".into(),
+            endpoint: "http://127.0.0.1:1".into(),
+        }
+    }
+
+    fn marker(phase: ReloadPhase) -> ReloadMarker {
+        let request = request();
+        ReloadMarker {
+            request_id: request.request_id,
+            hash: request.hash,
+            phase,
+            pid: std::process::id(),
+            timestamp_ms: now_ms(),
+            endpoint: request.endpoint,
+            detail: String::new(),
+        }
+    }
+
+    fn phase_in(dir: &Path) -> ReloadPhase {
+        read_marker(dir).unwrap().expect("marker").phase
+    }
+
+    #[test]
+    fn marker_round_trip_and_request_binding() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(read_marker(dir.path()).unwrap().is_none());
+        let written = marker(ReloadPhase::Starting);
+        write_marker(dir.path(), &written).unwrap();
+        assert_eq!(read_marker(dir.path()).unwrap(), Some(written));
+    }
+
+    /// The child half of the reload hop: given the identity, publishing moves a
+    /// coordinator-written marker to `SocketReady`, which is what `poll_ready`
+    /// looks for. A mismatched identity never satisfies someone else's wait.
+    #[test]
+    fn replacement_publish_advances_coordinator_record_to_socket_ready() {
+        let dir = tempfile::tempdir().unwrap();
+        write_marker(dir.path(), &marker(ReloadPhase::Starting)).unwrap();
+        publish_socket_ready(dir.path(), "reload-1", "sha256:abc", "http://127.0.0.1:2")
+            .expect("matching identity publishes readiness");
+        assert_eq!(phase_in(dir.path()), ReloadPhase::SocketReady);
+        assert!(poll_ready(dir.path(), &request()));
+
+        write_marker(dir.path(), &marker(ReloadPhase::Starting)).unwrap();
+        for (id, hash) in [("reload-2", "sha256:abc"), ("reload-1", "sha256:zzz")] {
+            assert!(publish_socket_ready(dir.path(), id, hash, "http://127.0.0.1:2").is_err());
+        }
+        assert_eq!(phase_in(dir.path()), ReloadPhase::Starting);
+        assert!(!poll_ready(dir.path(), &request()));
+    }
+
+    #[test]
+    fn readiness_publish_rejects_stale_request_and_accepts_exact_request() {
+        let dir = tempfile::tempdir().unwrap();
+        write_marker(dir.path(), &marker(ReloadPhase::Handoff)).unwrap();
+        let stale = publish_socket_ready(dir.path(), "other", "sha256:abc", "e");
+        assert_eq!(stale.unwrap_err().kind(), io::ErrorKind::PermissionDenied);
+        publish_socket_ready(dir.path(), "reload-1", "sha256:abc", "e").unwrap();
+        assert_eq!(phase_in(dir.path()), ReloadPhase::SocketReady);
+    }
+
+    struct RecordingHost {
+        dir: PathBuf,
+        events: Mutex<Vec<&'static str>>,
+        fail_at: Option<&'static str>,
+    }
+
+    impl RecordingHost {
+        fn record(&self, event: &'static str) -> Result<(), String> {
+            self.events.lock().unwrap().push(event);
+            if self.fail_at == Some(event) {
+                Err(format!("{event} failed"))
+            } else {
+                Ok(())
+            }
+        }
+    }
+
+    impl ReloadHost for RecordingHost {
+        fn persist_recovery(&self, _: &ReloadRequest) -> Result<(), String> {
+            self.record("persist")
+        }
+        fn fence_intake(&self, _: &ReloadRequest) -> Result<(), String> {
+            self.record("fence")
+        }
+        fn drain(&self, _: &ReloadRequest) -> Result<(), String> {
+            self.record("drain")
+        }
+        fn launch_replacement(&self, _: &ReloadRequest) -> Result<u32, String> {
+            self.record("launch").map(|()| 42)
+        }
+        fn wait_ready(&self, r: &ReloadRequest, _: u32, _: Duration) -> Result<(), String> {
+            self.record("ready")?;
+            publish_socket_ready(&self.dir, &r.request_id, &r.hash, &r.endpoint)
+                .map_err(|e| e.to_string())
+        }
+        fn resume(&self, _: &ReloadRequest) -> Result<(), String> {
+            self.record("resume")
+        }
+        fn rollback(&self, _: &ReloadRequest, _: Option<u32>) -> Result<(), String> {
+            self.record("rollback")
+        }
+    }
+
+    #[test]
+    fn coordinator_orders_handoff_and_resume_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let host = RecordingHost {
+            dir: dir.path().to_path_buf(),
+            events: Mutex::new(Vec::new()),
+            fail_at: None,
+        };
+        ReloadCoordinator::new(dir.path())
+            .run(&host, &request(), None)
+            .unwrap();
+        assert_eq!(phase_in(dir.path()), ReloadPhase::SocketReady);
+        assert_eq!(
+            *host.events.lock().unwrap(),
+            vec!["persist", "fence", "drain", "launch", "ready", "resume"]
+        );
+    }
+
+    #[test]
+    fn coordinator_records_failure_and_rolls_back_without_resuming() {
+        let dir = tempfile::tempdir().unwrap();
+        let host = RecordingHost {
+            dir: dir.path().to_path_buf(),
+            events: Mutex::new(Vec::new()),
+            fail_at: Some("launch"),
+        };
+        let error = ReloadCoordinator::new(dir.path())
+            .run(&host, &request(), None)
+            .unwrap_err();
+        assert!(error.to_string().contains("launch"));
+        assert_eq!(
+            *host.events.lock().unwrap(),
+            vec!["persist", "fence", "drain", "launch", "rollback"]
+        );
+        assert_eq!(phase_in(dir.path()), ReloadPhase::Failed);
+    }
+}

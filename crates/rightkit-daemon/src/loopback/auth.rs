@@ -823,7 +823,7 @@ impl Policy {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::loopback::http::{Limits, RequestReader};
+    use crate::loopback::http::{Limits, RequestReader, TimedRead};
 
     const TOKEN: &str = "0123456789abcdef0123456789abcdef";
 
@@ -882,6 +882,21 @@ mod tests {
         .unwrap()
     }
 
+    /// Request bytes that are already here, so a read timeout has nothing to do.
+    struct Wire(std::io::Cursor<Vec<u8>>);
+
+    impl std::io::Read for Wire {
+        fn read(&mut self, out: &mut [u8]) -> std::io::Result<usize> {
+            self.0.read(out)
+        }
+    }
+
+    impl TimedRead for Wire {
+        fn set_read_timeout(&self, _: Option<std::time::Duration>) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
     /// A request as the wire parser reads it: the head and body bytes, so every header and
     /// the body length go through the same code a real connection does.
     fn raw(method: Method, target: &str, headers: &[(&str, &str)], body: &[u8]) -> Request {
@@ -895,7 +910,7 @@ mod tests {
         head.push_str("\r\n");
         let mut bytes = head.into_bytes();
         bytes.extend_from_slice(body);
-        RequestReader::new(std::io::Cursor::new(bytes))
+        RequestReader::new(Wire(std::io::Cursor::new(bytes)))
             .read_request(&Limits::default())
             .unwrap_or_else(|e| panic!("the test request is malformed: {e:?}"))
     }

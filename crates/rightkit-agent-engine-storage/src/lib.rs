@@ -450,13 +450,13 @@ mod db_permission_tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("agent.db");
 
+        std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o755)).unwrap();
         let storage = Storage::open(&path).expect("opens");
         // Force a WAL write so the sidecars exist.
         storage
             .conn
             .execute_batch("CREATE TABLE probe (v TEXT); INSERT INTO probe VALUES ('x');")
             .unwrap();
-        super::restrict_storage_directory(&path).unwrap();
 
         for suffix in ["", "-wal", "-shm"] {
             let p = std::path::PathBuf::from(format!("{}{suffix}", path.display()));
@@ -502,6 +502,9 @@ mod db_permission_tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("agent.db");
 
+        // Pre-created group/world-readable, so that the umask cannot make this pass.
+        std::fs::write(&path, b"").unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
         let _storage = Storage::open(&path).expect("opens");
 
         let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
@@ -752,12 +755,14 @@ mod tests {
         let s = Storage::open(&path).unwrap();
         let pool = s.read_pool().expect("on-disk stores have a read pool");
 
+        // Open one reader first: from an empty pool the counts prove nothing.
+        drop(pool.get().unwrap());
         let before = pool.idle_len();
         {
             let _reader = pool.get().unwrap();
-            assert_eq!(pool.idle_len(), before.saturating_sub(1));
+            assert_eq!(pool.idle_len(), before - 1);
         }
-        assert!(pool.idle_len() >= before);
+        assert_eq!(pool.idle_len(), before);
     }
 
     #[test]
@@ -885,6 +890,19 @@ mod tests {
                 "2026-02-05T00:00:00Z",
                 "running",
                 "2026-02-03T00:00:00Z_stale",
+                None,
+            )
+            .unwrap());
+        assert_eq!(s.get_session("a").unwrap().unwrap().status, "running");
+
+        // A matching timestamp with a drifted status is refused as well.
+        assert!(!s
+            .update_session_status_if_unchanged(
+                "a",
+                "interrupted",
+                "2026-02-07T00:00:00Z",
+                "idle",
+                "2026-02-03T00:00:00Z",
                 None,
             )
             .unwrap());
@@ -1066,6 +1084,7 @@ mod tests {
     #[test]
     fn get_missing_session_is_none() {
         let s = Storage::open_in_memory().unwrap();
+        s.create_session(&sess("a")).unwrap();
         assert!(s.get_session("ghost").unwrap().is_none());
     }
 
@@ -1255,6 +1274,7 @@ mod tests {
     #[test]
     fn get_missing_artifact_is_none() {
         let s = Storage::open_in_memory().unwrap();
+        s.upsert_artifact("s1", &artifact("a1", "p")).unwrap();
         assert!(s.get_artifact("ghost").unwrap().is_none());
     }
 
@@ -1310,5 +1330,4 @@ mod tests {
         let got = s.get_artifact("a1").unwrap().unwrap();
         assert_eq!(got.trust_label, "rejected");
     }
-
 }

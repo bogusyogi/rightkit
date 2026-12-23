@@ -1,0 +1,142 @@
+import { test, mock } from "node:test";
+import assert from "node:assert/strict";
+import { createElement as h } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { CLAUDE_MODELS } from "@rightkit/agent-ui-core/lib/claudeModels";
+import { sanitizeError, isNetworkFailureMessage } from "@rightkit/agent-ui-hooks/components/sanitizeError";
+import { detectComposerMention, goalStatusLabel, runLabel, skillScopeLabel, skillStatusLabel, skillToolLabel, skillTriggerLabel } from "../dist/components/app/composerBarHelpers.js";
+import { debounce, highlightMatch } from "../dist/components/panels/useSearchPanel.js";
+import { pluginUpdateCount } from "../dist/hooks/usePluginsRuntime.js";
+import { ComputerUsePanel } from "../dist/components/ComputerUsePanel.js";
+const has = (html, ...texts) => texts.forEach((text) => assert.ok(html.includes(text), text));
+const render = (component, props) => renderToStaticMarkup(h(component, props));
+test("a raw network failure becomes the caller's fallback", () => {
+  const { summary, details } = sanitizeError(new TypeError("Load failed"), "Memory store unavailable.");
+  assert.equal(summary, "Memory store unavailable.");
+  assert.ok(details.includes("Load failed"));
+  assert.ok(details.includes("did not reach the engine"));
+});
+test("every browser's wording of a network failure is recognised", () => {
+  for (const message of ["Load failed", "Failed to fetch", "NetworkError when attempting to fetch resource.", "Network request failed"]) {
+    assert.equal(isNetworkFailureMessage(message), true, message);
+  }
+  assert.equal(isNetworkFailureMessage("load failed while parsing plugin manifest"), false);
+  assert.equal(isNetworkFailureMessage("workspace tree unavailable"), false);
+});
+test("a real engine message stays the summary", () => {
+  assert.equal(sanitizeError(new Error("memory store rejected the query: invalid tier"), "Memory store unavailable.").summary, "memory store rejected the query: invalid tier");
+});
+test("an empty error gives the fallback and no details", () => {
+  assert.deepEqual(sanitizeError(null, "Memory store unavailable."), { summary: "Memory store unavailable.", details: null });
+});
+test("a multi-line error is summarised and its stack kept in the details", () => {
+  const error = new Error("first line: cannot reach daemon\n    at fetch (engine/src/foo.rs:12:5)\n    at run (engine/src/bar.rs:30:1)");
+  const { summary, details } = sanitizeError(error, "Memory store unavailable.");
+  assert.ok(summary.length < 180);
+  assert.ok(summary.startsWith("first line: cannot reach daemon"));
+  assert.ok(details.includes("at fetch"));
+});
+test("a runaway summary is cut to 180 characters with an ellipsis", () => {
+  const { summary } = sanitizeError(new Error("x".repeat(500)), "Memory store unavailable.");
+  assert.ok(summary.length <= 180);
+  assert.equal(summary.charCodeAt(summary.length - 1), 0x2026);
+});
+test("a short message with no stack has no details", () => {
+  assert.deepEqual(sanitizeError("Network unreachable", "Memory store unavailable."), { summary: "Network unreachable", details: null });
+});
+const skill = (over = {}) => ({
+  slug: "audit", name: "Audit", description: "Audit the workspace", trigger: "", enabled: true, category: "tool", priority: 0,
+  tags: [], pathAffinity: [], path: "/skills/audit/SKILL.md", directory: "/skills/audit", kind: "local", valid: true, ...over,
+});
+test("run targets and goal states have readable labels", () => {
+  assert.equal(runLabel("worktree"), "Worktree");
+  assert.equal(runLabel("local"), "Local");
+  assert.equal(goalStatusLabel("blocked"), "Goal blocked");
+  assert.equal(goalStatusLabel(null), "Goal active");
+});
+test("invalid, quarantined, retired and disabled skills are labelled as such", () => {
+  assert.equal(skillStatusLabel(skill({ valid: false })), "Invalid");
+  assert.equal(skillStatusLabel(skill({ lifecycle: "quarantined" })), "Quarantined");
+  assert.equal(skillStatusLabel(skill({ lifecycle: "retired" })), "Retired");
+  assert.equal(skillStatusLabel(skill({ active: false })), "Disabled");
+  assert.equal(skillStatusLabel(skill({ enabled: false })), "Disabled");
+  assert.equal(skillStatusLabel(skill()), "Active");
+});
+test("the skills picker states trigger, scope and tool limits", () => {
+  assert.equal(skillTriggerLabel(skill({ disableModelInvocation: true })), "User-only");
+  assert.equal(skillTriggerLabel(skill({ trigger: "run a repo audit" })), "run a repo audit");
+  assert.equal(skillTriggerLabel(skill({ trigger: "  " })), "Model-invoked");
+  assert.equal(skillScopeLabel(skill({ kind: "builtin", effects: { executionMode: "read-only" } })), "tool · builtin · mode read-only");
+  assert.equal(skillToolLabel(skill({ effects: { allowedTools: ["read_file", "search", "git_diff", "shell"] } })), "Allows read_file, search, git_diff");
+  assert.equal(skillToolLabel(skill({ effects: { disallowedTools: ["shell", "apply_patch"] } })), "Blocks shell, apply_patch");
+  assert.equal(skillToolLabel(skill()), "No tool constraints");
+});
+test("quoted paths in a mention are searched without their delimiters", () => {
+  const file = detectComposerMention("inspect @file:`src/feature flags.ts");
+  assert.deepEqual([file.kind, file.query, file.start, file.end], ["file", "src/feature flags.ts", 8, 35]);
+  const symbol = detectComposerMention("find @symbol:renderRow");
+  assert.deepEqual([symbol.kind, symbol.query], ["symbol", "renderRow"]);
+});
+test("Claude's model list has the current default and no deprecated model", () => {
+  assert.ok(CLAUDE_MODELS.some((model) => model.id === "claude-opus-5"));
+  assert.ok(!CLAUDE_MODELS.some((model) => model.id === "claude-opus-4-1-20250805"));
+});
+test("a search match in the middle of a line is split out", () => {
+  assert.deepEqual(highlightMatch("hello world foo", 6, 11), { before: "hello ", match: "world", after: " foo" });
+});
+test("a search match at the start, end or full line is split out", () => {
+  assert.deepEqual(highlightMatch("hello world", 0, 5), { before: "", match: "hello", after: " world" });
+  assert.deepEqual(highlightMatch("hello world", 6, 11), { before: "hello ", match: "world", after: "" });
+  assert.deepEqual(highlightMatch("hello", 0, 5), { before: "", match: "hello", after: "" });
+});
+test("an empty line has an empty match", () => {
+  assert.deepEqual(highlightMatch("", 0, 0), { before: "", match: "", after: "" });
+});
+test("search is debounced and keeps the latest arguments", () => {
+  mock.timers.enable({ apis: ["setTimeout"] });
+  try {
+    const calls = [];
+    const delayed = debounce((...args) => calls.push(args), 100);
+    delayed("a", "b");
+    assert.equal(calls.length, 0);
+    mock.timers.tick(100);
+    assert.deepEqual(calls, [["a", "b"]]);
+  } finally {
+    mock.timers.reset();
+  }
+});
+test("a rapid second call restarts the debounce timer", () => {
+  mock.timers.enable({ apis: ["setTimeout"] });
+  try {
+    let calls = 0;
+    const delayed = debounce(() => { calls += 1; }, 100);
+    delayed();
+    mock.timers.tick(50);
+    delayed();
+    mock.timers.tick(50);
+    assert.equal(calls, 0);
+    mock.timers.tick(50);
+    assert.equal(calls, 1);
+  } finally {
+    mock.timers.reset();
+  }
+});
+const status = {
+  platform: "darwin", platformSupported: true, installed: true, version: "computer-use 0.5.1", ready: false, canGrant: true,
+  checks: [{ label: "Driver", status: "error", message: "Screen Recording is missing" }],
+  accessibility: true, screenRecording: false, source: { attribution: "computer-use driver" }, error: null,
+};
+test("computer use shows each permission and the failing check", () => {
+  has(render(ComputerUsePanel, { status, loading: false }),
+    "Computer Use readiness", "Accessibility", "Granted", "Not granted", "Screen Recording is missing", "Grant permissions");
+});
+test("a missing or unsupported computer use host is not shown as ready", () => {
+  has(render(ComputerUsePanel, { status: { ...status, installed: false }, loading: false }), "Install the computer-use backend");
+  has(render(ComputerUsePanel, { status: { ...status, platformSupported: false }, loading: false }), "not supported on this platform");
+});
+test("only a newer catalog version of an installed plugin counts as an update", () => {
+  const plugins = [{ id: "a", version: "1.0.0" }, { id: "b", version: "2.0.0" }];
+  assert.equal(pluginUpdateCount(plugins, [{ id: "a", version: "2.0.0" }]), 1);
+  assert.equal(pluginUpdateCount(plugins, [{ id: "b", version: "1.0.0" }]), 0);
+  assert.equal(pluginUpdateCount(plugins, [{ id: "c", version: "9.0.0" }]), 0);
+});

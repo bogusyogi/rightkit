@@ -95,3 +95,67 @@ export function parseCommaList(value: string, options: { dedupe?: boolean } = {}
     return true;
   });
 }
+
+/** A score held to 0..1. */
+export function clampUnit(value: number): number {
+  return Math.max(0, Math.min(1, value));
+}
+
+/** A number field shows 0 rather than NaN or infinity. */
+export function finiteOrZero(value: number): number {
+  return Number.isFinite(value) ? value : 0;
+}
+
+/** Typed input held to a count of at least one. */
+export function atLeastOne(raw: string): number {
+  return Math.max(1, Number(raw) || 1);
+}
+
+/** Radius, circumference and filled fraction of a progress ring with a 3px allowance for its stroke. */
+export function ringGeometry(fraction: number, size: number) {
+  const r = (size - 3) / 2;
+  return { r, c: 2 * Math.PI * r, f: clampUnit(fraction) };
+}
+
+/** How long a process has been quiet, once that reaches a minute; null before. */
+export function quietProcessMs(quietSeconds: number | undefined): number | null {
+  return typeof quietSeconds === "number" && quietSeconds >= 60 ? quietSeconds * 1000 : null;
+}
+
+/** The first of `brands` named in the workspace path, else the folder name up to its first - or _. */
+export function projectBrandFor(workspaceRoot: string, brands: readonly string[]): string | null {
+  const root = workspaceRoot.toLowerCase();
+  if (!root) return null;
+  const brand = brands.find((name) => root.includes(name));
+  if (brand) return brand;
+  const tail = root.replace(/\\/g, "/").split("/").filter(Boolean).pop() ?? null;
+  return tail ? tail.split(/[-_]/)[0] : null;
+}
+
+/** Whether the composer has anything to show above its editor. */
+export function hasComposerTopStrip(
+  references: readonly unknown[],
+  unrepresentedAttachments: readonly unknown[],
+  stagedAttachments: readonly unknown[],
+  templatesFailure: unknown,
+): boolean {
+  return (
+    references.length > 0 ||
+    unrepresentedAttachments.length > 0 ||
+    stagedAttachments.length > 0 ||
+    Boolean(templatesFailure)
+  );
+}
+
+/** Where a tool stands against a session's allow and disallow lists. */
+export function toolListStatus(
+  name: string,
+  allowedTools: readonly string[] | null | undefined,
+  disallowedTools: readonly string[] | null | undefined,
+): { allowList: "listed" | "unlisted" | "none"; disallowed: boolean } {
+  const allowed = allowedTools ?? [];
+  return {
+    allowList: allowed.includes(name) ? "listed" : allowed.length ? "unlisted" : "none",
+    disallowed: (disallowedTools ?? []).includes(name),
+  };
+}

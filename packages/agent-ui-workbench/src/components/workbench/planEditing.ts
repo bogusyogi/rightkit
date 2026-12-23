@@ -94,3 +94,8 @@ export function movePlanStep(
   steps.splice(nextIndex, 0, step);
   return { ...draft, steps };
 }
+
+/** Textarea rows for a plan step: one per 64 characters, between one and four. */
+export function planStepRows(text: string): number {
+  return Math.max(1, Math.min(4, Math.ceil(text.length / 64)));
+}

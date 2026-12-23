@@ -9,6 +9,7 @@ pub mod engine_process;
 pub mod engine_supervisor;
 pub mod host;
 pub mod host_bridges;
+pub mod maintenance;
 pub mod sidecar_log;
 pub mod supervisor_keys;
 

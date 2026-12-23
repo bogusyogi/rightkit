@@ -1032,3 +1032,6 @@ pub(super) fn dispatch_launch_app(name: &str) -> DispatchResult {
         format!("LaunchApp not implemented for this OS: {}", name),
     ))
 }
+
+#[cfg(test)]
+mod tests;

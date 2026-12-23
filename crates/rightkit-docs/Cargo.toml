@@ -47,7 +47,7 @@ rightkit-fs = { version = "0.5.0", path = "../rightkit-fs", default-features = f
 calamine = "0.39"
 rust_xlsxwriter = "0.102"
 # Package layer and in-place part edits. Same zip line as calamine and rust_xlsxwriter so one copy links.
-zip = { version = "9", default-features = false, features = ["deflate"] }
+zip = { version = "9.1", default-features = false, features = ["deflate"] }
 # The in-house walker's own copy. calamine 0.37.0 also uses quick-xml 0.42, so one copy links.
 quick-xml = "0.42.0"
 serde = { version = "1.0.229", features = ["derive"] }

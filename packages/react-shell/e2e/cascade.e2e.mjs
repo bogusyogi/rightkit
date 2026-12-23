@@ -7,11 +7,6 @@ import { copyFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { useBrowser, pkgRoot } from "./browser.mjs";
 
-const ctx = useBrowser((dir) => {
-  for (const f of ["shell.css", "shell.layered.css", "shell.structure.css", "shell.visual.css"]) copyFileSync(join(pkgRoot, f), join(dir, f));
-  for (const [name, html] of Object.entries(PAGES)) writeFileSync(join(dir, name), html);
-  writeFileSync(join(dir, "index.html"), "<!doctype html>"); // the server's fallback (favicon requests)
-});
 let browserPage;
 
 const FIXTURE = `
@@ -62,6 +57,12 @@ const PAGES = {
   "structure-only.html": page('<link rel="stylesheet" href="shell.structure.css">'),
 };
 
+// After PAGES: the hook runs as soon as it is registered.
+const ctx = useBrowser((dir) => {
+  for (const f of ["shell.css", "shell.layered.css", "shell.structure.css", "shell.visual.css"]) copyFileSync(join(pkgRoot, f), join(dir, f));
+  for (const [name, html] of Object.entries(PAGES)) writeFileSync(join(dir, name), html);
+  writeFileSync(join(dir, "index.html"), "<!doctype html>"); // the server's fallback (favicon requests)
+});
 
 const go = async (name) => {
   await browserPage.setViewport(1100, 720);

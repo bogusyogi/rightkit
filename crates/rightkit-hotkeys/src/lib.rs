@@ -55,3 +55,6 @@ pub mod tap_hold;
 #[cfg(windows)]
 pub(crate) mod held_click;
 pub(crate) mod lifecycle;
+
+#[cfg(test)]
+mod app_restored_tests;

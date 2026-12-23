@@ -289,14 +289,8 @@ impl JobStore {
         ext: &Ext,
     ) -> JobResult<Settlement> {
         let guard = lk(&self.deferred.flush);
-        if self.merge_held_ext(job_id, fence, ext) {
-            let _ = self.flush_locked(&guard, true);
-            drop(guard);
-            return Ok(if self.has_held(job_id, DeferredKind::Ext) {
-                Settlement::Deferred
-            } else {
-                Settlement::Written(self.record(job_id).ok())
-            });
+        if let Some(seq) = self.merge_held_ext(job_id, fence, ext) {
+            return self.flush_merged(guard, job_id, seq, || {});
         }
         drop(guard);
         match self.set_ext_in(job_id, fence, ext) {
@@ -317,9 +311,37 @@ impl JobStore {
         }
     }
 
-    /// Merge `ext` into the held extension write of `job_id`, if there is one. The caller holds
-    /// the flush lock.
-    fn merge_held_ext(&self, job_id: &str, fence: Option<i64>, ext: &Ext) -> bool {
+    /// Flush after a merge and report what became of the held write `seq`, which now carries the
+    /// merged values: stored, given up (its error) or still held. Decided before the flush lock
+    /// is released, because another flusher may drop a still-held write as soon as it is.
+    /// `released` runs right after the release (production passes nothing to do).
+    fn flush_merged(
+        &self,
+        guard: MutexGuard<'_, ()>,
+        job_id: &str,
+        seq: u64,
+        released: impl FnOnce(),
+    ) -> JobResult<Settlement> {
+        let (report, dropped_seqs) = self.flush_locked(&guard, true);
+        let lost = report
+            .dropped
+            .into_iter()
+            .zip(dropped_seqs)
+            .find(|(_, dropped)| *dropped == seq);
+        let held = lk(&self.deferred.ops).iter().any(|h| h.seq == seq);
+        drop(guard);
+        released();
+        match lost {
+            // Given up, not stored: say why instead of claiming it was written.
+            Some(((_, e), _)) => Err(e),
+            None if held => Ok(Settlement::Deferred),
+            None => Ok(Settlement::Written(self.record(job_id).ok())),
+        }
+    }
+
+    /// Merge `ext` into the held extension write of `job_id`, if there is one, and return that
+    /// write's sequence number. The caller holds the flush lock.
+    fn merge_held_ext(&self, job_id: &str, fence: Option<i64>, ext: &Ext) -> Option<u64> {
         let mut ops = lk(&self.deferred.ops);
         for h in ops.iter_mut() {
             if let Op::Ext {
@@ -335,11 +357,11 @@ impl JobStore {
                     if fence.is_some() {
                         *held_fence = fence;
                     }
-                    return true;
+                    return Some(h.seq);
                 }
             }
         }
-        false
+        None
     }
 
     /// [`JobStore::delete_with`] that holds the delete when storage refuses it. The job stays
@@ -408,7 +430,7 @@ impl JobStore {
     /// time and from any thread.
     pub fn flush_deferred(&self) -> DeferredFlush {
         let guard = lk(&self.deferred.flush);
-        self.flush_locked(&guard, true)
+        self.flush_locked(&guard, true).0
     }
 
     /// Run after a store write completed: retry the held writes that are due. Cheap when nothing
@@ -425,8 +447,11 @@ impl JobStore {
         let _ = self.flush_locked(&guard, false);
     }
 
-    fn flush_locked(&self, _flush: &MutexGuard<'_, ()>, force: bool) -> DeferredFlush {
+    /// The report, and the sequence number of each write in [`DeferredFlush::dropped`], in the
+    /// same order.
+    fn flush_locked(&self, _flush: &MutexGuard<'_, ()>, force: bool) -> (DeferredFlush, Vec<u64>) {
         let mut report = DeferredFlush::default();
+        let mut dropped_seqs = Vec::new();
         let work: Vec<(u64, Op)> = lk(&self.deferred.ops)
             .iter()
             .filter(|h| h.due(force))
@@ -451,11 +476,12 @@ impl JobStore {
                 Err(e) => {
                     self.remove_held(seq);
                     report.dropped.push((op.job_id().to_string(), e));
+                    dropped_seqs.push(seq);
                 }
             }
         }
         report.pending = lk(&self.deferred.ops).len();
-        report
+        (report, dropped_seqs)
     }
 
     fn remove_held(&self, seq: u64) {
@@ -500,9 +526,10 @@ mod deferred_tests {
 
     use std::path::Path;
 
+    use crate::rusqlite::Connection;
     use crate::{
         Admitted, DeferredKind, DeleteLater, DeleteOptions, Ext, ExtColumn, JobStore, NewJob,
-        ProvisionalJob, Settlement, StoreConfig, SubmitOptions, MAX_DEFERRED_OPS,
+        ProvisionalJob, Settlement, StatusModel, StoreConfig, SubmitOptions, MAX_DEFERRED_OPS,
     };
     use serde_json::json;
 
@@ -668,6 +695,93 @@ CREATE TRIGGER IF NOT EXISTS gate_delete BEFORE DELETE ON jobs
         let report = store.flush_deferred();
         assert_eq!(report.applied, 0);
         assert!(store.get(&p.job_id).is_err());
+    }
+
+    #[test]
+    fn set_ext_later_reports_a_merged_write_that_was_given_up() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = open(dir.path());
+        let id = store.submit(&new_job("a", None)).unwrap().0.job_id;
+        gate(&store, true);
+        store
+            .set_ext_later(&id, None, &ext(Some("one"), None))
+            .unwrap();
+        // Merged into the held write, which can now never apply.
+        let err = store.set_ext_later(&id, None, &ext_unknown()).unwrap_err();
+        assert_eq!(err.code, "bad_input");
+        assert!(store.pending_deferred().is_empty());
+    }
+
+    #[test]
+    fn set_ext_later_is_written_when_only_the_held_delete_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let statuses = StatusModel::new("queued", ["queued", "held"]).hold("held");
+        let cfg = StoreConfig::new()
+            .statuses(statuses)
+            .column(ExtColumn::text("note"))
+            .column(ExtColumn::integer("n"))
+            .app_schema(GATE_SCHEMA);
+        let store = JobStore::open_configured(dir.path().join("jobs.db"), cfg).unwrap();
+        let id = store.submit(&new_job("a", None)).unwrap().0.job_id;
+        gate(&store, true);
+        store
+            .set_ext_later(&id, None, &ext(Some("one"), None))
+            .unwrap();
+        assert!(matches!(
+            store.delete_later(&id, &DeleteOptions::default()).unwrap(),
+            DeleteLater::Deferred
+        ));
+        // Opened outside the store, so no store write retries the held pair early. Writing
+        // the note moves the job to a held status, which refuses the delete behind it.
+        Connection::open(dir.path().join("jobs.db"))
+            .unwrap()
+            .execute_batch(
+                "UPDATE gate SET fail=0;
+                 CREATE TRIGGER hold_on_note AFTER UPDATE OF note ON jobs WHEN NEW.note = 'hold'
+                 BEGIN UPDATE jobs SET status = 'held' WHERE rowid = NEW.rowid; END;",
+            )
+            .unwrap();
+        let out = store
+            .set_ext_later(&id, None, &ext(Some("hold"), None))
+            .unwrap();
+        assert!(matches!(out, Settlement::Written(Some(_))));
+        assert_eq!(store.ext(&id).unwrap().get("note"), Some(&json!("hold")));
+        assert!(
+            store.pending_deferred().is_empty(),
+            "the delete was dropped"
+        );
+    }
+
+    #[test]
+    fn a_competing_flush_after_the_merge_cannot_turn_a_held_write_into_written() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = open(dir.path());
+        let id = store.submit(&new_job("a", None)).unwrap().0.job_id;
+        store.begin_attempt(&id).unwrap();
+        let generation = store.generation(&id).unwrap();
+        gate(&store, true);
+        store
+            .set_ext_later(&id, Some(generation), &ext(Some("one"), None))
+            .unwrap();
+        let guard = super::lk(&store.deferred.flush);
+        let seq = store
+            .merge_held_ext(&id, Some(generation), &ext(Some("two"), None))
+            .unwrap();
+        let out = store
+            .flush_merged(guard, &id, seq, || {
+                // A newer attempt supersedes the writer, written from outside the store so
+                // that only the competing flush below retries the held write.
+                Connection::open(dir.path().join("jobs.db"))
+                    .unwrap()
+                    .execute_batch(
+                        "UPDATE gate SET fail=0; UPDATE jobs SET attempt_gen = attempt_gen + 1;",
+                    )
+                    .unwrap();
+                assert_eq!(store.flush_deferred().dropped.len(), 1);
+            })
+            .unwrap();
+        assert!(matches!(out, Settlement::Deferred), "got {out:?}");
+        assert_ne!(store.ext(&id).unwrap().get("note"), Some(&json!("two")));
     }
 
     #[test]

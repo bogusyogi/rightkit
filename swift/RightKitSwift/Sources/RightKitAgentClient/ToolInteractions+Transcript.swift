@@ -109,4 +109,13 @@ extension ToolInteractions {
     public static func hasAnswer(_ answers: [String]) -> Bool {
         answers.contains { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
     }
+
+    /// Writes one answer. The next free slot is appended; an index past it is ignored.
+    public static func setAnswer(_ value: String, at index: Int, in answers: inout [String]) {
+        if answers.indices.contains(index) {
+            answers[index] = value
+        } else if index == answers.count {
+            answers.append(value)
+        }
+    }
 }

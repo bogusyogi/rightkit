@@ -32,11 +32,11 @@ function installed(root, releaseId, platformDir, record) {
 
 const gateOpts = (root) => ({
   repoRoot: root, releaseId: "demo-1.0.0-abcd1234", platform: "mac", configName: "right-release.config.mjs", releaseConfigSha256: SHA("d"),
-  credentialStore: refusingKey, policy: policyWith({ apps: {} }),
+  credentialStore: refusingKey,
 });
 
 test("installed QA still throws non-refusal errors", () => {
-  assert.throws(() => admitInstalledQa({ ...gateOpts(null), repoRoot: undefined, manifest: { releaseId: "demo-1.0.0-abcd1234", commit: "x", files: [] } }, { provider: "r2", warn: () => assert.fail("must not warn") }), TypeError);
+  assert.throws(() => admitInstalledQa({ ...gateOpts(null), repoRoot: undefined, manifest: { releaseId: "demo-1.0.0-abcd1234", commit: "x", files: [] } }, { provider: "r2", warn: () => assert.fail("must not warn"), policy: policyWith({ apps: {} }) }), TypeError);
 });
 
 test("installed QA refusal is reported and does not throw", () => {
@@ -44,8 +44,8 @@ test("installed QA refusal is reported and does not throw", () => {
   try {
     const lines = [];
     const manifest = { releaseId: "demo-1.0.0-abcd1234", commit: "x", files: [] };
-    const report = reportInstalledQa({ repoRoot: root, manifest, platform: "mac", configName: "right-release.config.mjs", releaseConfigSha256: SHA("d"), credentialStore: refusingKey, policy: policyWith({ apps: {} }), sealedPackageSha256: [SHA("e")] },
-      { provider: "r2", log: (line) => lines.push(line) });
+    const report = reportInstalledQa({ repoRoot: root, manifest, platform: "mac", configName: "right-release.config.mjs", releaseConfigSha256: SHA("d"), credentialStore: refusingKey, sealedPackageSha256: [SHA("e")] },
+      { provider: "r2", log: (line) => lines.push(line), policy: policyWith({ apps: {} }) });
     assert.equal(report.passed, false);
     assert.match(report.problem, /no installed QA receipt/);
     assert.equal(lines.length, 1);

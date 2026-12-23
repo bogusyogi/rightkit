@@ -26,7 +26,7 @@ function checkout(t, { rootLock = ROOT_LOCK } = {}) {
   if (rootLock !== null) write("Cargo.lock", rootLock);
   write("crates/rightkit-fs/Cargo.toml", '[package]\nname = "rightkit-fs"\nversion = "0.5.1"\n');
   write("crates/rightkit-time/Cargo.toml", '[package]\nname = "rightkit-time"\nversion = "0.3.2"\n');
-  write("crates/rightkit-mesh-ffi/Cargo.toml", '[package]\nname = "rightkit-mesh-ffi"\nversion = "9.9.9"\n\n[workspace]\n');
+  write("crates/rightkit-mesh-ffi/Cargo.toml", '[package]\nname = "rightkit-mesh-ffi"\nversion = "0.1.0"\n\n[workspace]\n');
   write("crates/rightkit-mesh-ffi/Cargo.lock", OWN_LOCK);
   return dir;
 }
@@ -35,7 +35,7 @@ function checkout(t, { rootLock = ROOT_LOCK } = {}) {
 function metadataOf(dir) {
   const pkg = (name, version, rel) => ({ id: `path+file://${dir}/${rel}#${version}`, name, version, manifest_path: path.join(dir, rel, "Cargo.toml"), dependencies: [], publish: null });
   const root = [pkg("rightkit-fs", "0.5.1", "crates/rightkit-fs"), pkg("rightkit-time", "0.3.2", "crates/rightkit-time")];
-  const own = [pkg("rightkit-mesh-ffi", "9.9.9", "crates/rightkit-mesh-ffi")];
+  const own = [pkg("rightkit-mesh-ffi", "0.1.0", "crates/rightkit-mesh-ffi")];
   return (cwd) => (path.resolve(cwd) === path.resolve(dir, "crates/rightkit-mesh-ffi")
     ? { workspace_root: path.join(dir, "crates/rightkit-mesh-ffi"), target_directory: path.join(dir, "crates/rightkit-mesh-ffi/target"), workspace_members: own.map((p) => p.id), packages: own }
     : { workspace_root: dir, target_directory: path.join(dir, "target"), workspace_members: root.map((p) => p.id), packages: root });
@@ -56,7 +56,7 @@ test("crate units are read once per owning workspace and sit at crates/<x>, neve
   assert.equal(perCrate.get("rightkit-fs").metadata.target_directory, path.join(dir, "target"));
   const units = crateUnitsFromMetadata(perCrate);
   assert.deepEqual([...units].map(([name, u]) => [name, u.dir, u.version]).sort(), [
-    ["rightkit-fs", "crates/rightkit-fs", "0.5.1"], ["rightkit-mesh-ffi", "crates/rightkit-mesh-ffi", "9.9.9"], ["rightkit-time", "crates/rightkit-time", "0.3.2"],
+    ["rightkit-fs", "crates/rightkit-fs", "0.5.1"], ["rightkit-mesh-ffi", "crates/rightkit-mesh-ffi", "0.1.0"], ["rightkit-time", "crates/rightkit-time", "0.3.2"],
   ]);
 });
 

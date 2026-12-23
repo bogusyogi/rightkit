@@ -14,19 +14,16 @@ import { readGateStored } from "./gate-release-admission.mjs";
 import { resolveSignOnlyTools } from "./sign-half.mjs";
 import { acquireStoredApp } from "./stored-app-input.mjs";
 import { planSwiftBuild } from "./swift-build-context.mjs";
-import { needsRealHost, realHost } from "./test-support/real-host.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const CLI = path.join(here, "cli", "right-release.mjs");
 const located = locateManagedGate({ env: process.env, platform: process.platform, exists: fs.existsSync, homedir: os.homedir });
 const gate = located.gate ?? null;
-// The installed gate is not even asked for its version without the switch: these run at import.
-const version = gate && realHost ? spawnSync(gate, ["version"], { encoding: "utf8" }).stdout.trim() : "";
+const version = gate ? spawnSync(gate, ["version"], { encoding: "utf8" }).stdout.trim() : "";
 const [, major = "0", minor = "0", patch = "0"] = /(\d+)\.(\d+)\.(\d+)/.exec(version) ?? [];
 const recent = Number(major) > 0 || Number(minor) > 6 || (Number(minor) === 6 && Number(patch) >= 9);
-const SKIP = needsRealHost("runs real gate builds with the installed gate")
-  || (!gate || !recent || process.platform === "win32" ? "needs the installed gate 0.6.9 or later on macOS or Linux (found " + (version || "none") + ")" : false);
-const HAS_SWIFT = realHost && process.platform === "darwin" && spawnSync("swift", ["--version"], { encoding: "utf8" }).status === 0;
+const SKIP = !gate || !recent || process.platform === "win32" ? "needs the installed gate 0.6.9 or later on macOS or Linux (found " + (version || "none") + ")" : false;
+const HAS_SWIFT = process.platform === "darwin" && spawnSync("swift", ["--version"], { encoding: "utf8" }).status === 0;
 
 const git = (cwd, ...args) => {
   const r = spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@invalid", "-c", "commit.gpgsign=false", ...args], { cwd, encoding: "utf8" });
@@ -113,6 +110,14 @@ test("the real 0.6.120 split: static pass, a real gate build using RightKit unsi
   for (const argv of [["ship", "--platform", "mac"], ["upload", "--platform", "mac"], ["publish"]]) {
     assert.equal(cliRun(root, ...argv).status, 2, "real CLI must refuse " + argv.join(" "));
   }
+  // An existing iOS build passes the door on the stored class A; the fixture has no release config, so it stops before Apple.
+  const existing = ["upload", "--platform", "ios", "--marketing-version", "1.0.0", "--build-number", "7", "--apply"];
+  for (const argv of [existing, [...existing, "--internal-only"], [...existing, "--make-internal-only"]]) {
+    const run = cliRun(root, ...argv);
+    assert.notEqual(run.status, 0, argv.join(" "));
+    assert.doesNotMatch(run.stderr, /refused at entry:/, argv.join(" "));
+  }
+  assert.equal(cliRun(root, ...existing, "--release", "fx-1.2.3-deadbeef").status, 2, "a named release is never an existing build");
   put(root, "seed.txt", "dirty\n");
   git(root, "add", "-A"); git(root, "commit", "-q", "-m", "A second commit the gate never built (#1)\n\nContract: docs/CONTRACT.md#seam");
   const secondHead = git(root, "rev-parse", "HEAD");

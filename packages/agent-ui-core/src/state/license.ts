@@ -1,4 +1,5 @@
 import { invoke } from "../host/tauriHost.js";
+import { TauriCommandError } from "@rightkit/tauri";
 import { listen } from "../host/tauriHost.js";
 import {
   createLicenseClient,
@@ -21,6 +22,8 @@ export const licenseClient = createLicenseClient({ invoke, listen });
 /** The user-facing text of a licence failure. The owner's errors carry a message code, never text. */
 export function licenseErrorMessage(error: unknown, fallback: string): string {
   if (error instanceof LicenseClientError) return error.message;
+  // The command client wraps what the owner answered; the code stands in its cause.
+  if (error instanceof TauriCommandError) return licenseErrorMessage(error.cause, fallback);
   // A command rejection that did not pass through the client (the link-code command).
   if (typeof error === "object" && error !== null && "message" in error) {
     const code = (error as { message: unknown }).message;

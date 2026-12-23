@@ -64,6 +64,8 @@ export interface UseFileTranscriptionOptions {
   permissionRecoveryApplies?: () => boolean;
   /** Path prefixes that mean a removable volume (for example `/Volumes/`), passed on as `removable`. Default none. */
   removablePathPrefixes?: string[];
+  /** A file to transcribe when the screen opens, for example one dropped elsewhere. A new path runs again. */
+  initialPath?: string;
 }
 
 export type TranscriptView = "original" | "segmented";
@@ -164,6 +166,11 @@ export function useFileTranscription<R extends FileTranscriptLike>(
       void unlistenPromise.then((stop) => stop()).catch(() => undefined);
     };
   }, [run]);
+
+  const initialPath = options.initialPath;
+  useEffect(() => {
+    if (initialPath) void run(initialPath);
+  }, [initialPath, run]);
 
   const copy = useCallback(async (label: string, text: string) => {
     try {

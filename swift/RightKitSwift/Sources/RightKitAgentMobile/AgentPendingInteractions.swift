@@ -174,3 +174,56 @@ final class LocalPendingInteractions {
         return payload
     }
 }
+
+/// What the person has picked or typed for a set of questions, and the answers it makes.
+public struct AgentAskUserDraft: Equatable, Sendable {
+    public private(set) var selections: [String: Set<String>] = [:]
+    public var freeText: [String: String] = [:]
+
+    public init() {}
+
+    /// Picks or clears an option; a single-choice question keeps at most one.
+    public mutating func toggle(_ option: String, for question: LocalAskUserQuestion) {
+        var current = selections[question.id] ?? []
+        if question.multiSelect {
+            if current.contains(option) { current.remove(option) } else { current.insert(option) }
+        } else {
+            current = current.contains(option) ? [] : [option]
+        }
+        selections[question.id] = current
+    }
+
+    public func answersAll(_ questions: [LocalAskUserQuestion]) -> Bool {
+        questions.allSatisfy { question in
+            if question.options.isEmpty {
+                let text = freeText[question.id] ?? ""
+                return !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            }
+            return !(selections[question.id]?.isEmpty ?? true)
+        }
+    }
+
+    /// The answers to send; nil while a question is unanswered or a send is already under way.
+    public func submission(
+        for questions: [LocalAskUserQuestion], isSubmitting: Bool
+    ) -> [LocalAskUserAnswer]? {
+        guard answersAll(questions), !isSubmitting else { return nil }
+        return answers(to: questions)
+    }
+
+    /// One answer per question, chosen options in the order the question lists them.
+    public func answers(to questions: [LocalAskUserQuestion]) -> [LocalAskUserAnswer] {
+        questions.map { question in
+            if question.options.isEmpty {
+                return LocalAskUserAnswer(
+                    questionId: question.id,
+                    selectedOptions: [],
+                    freeText: freeText[question.id]
+                )
+            }
+            let selected = selections[question.id] ?? []
+            let ordered = question.options.filter { selected.contains($0) }
+            return LocalAskUserAnswer(questionId: question.id, selectedOptions: ordered, freeText: nil)
+        }
+    }
+}

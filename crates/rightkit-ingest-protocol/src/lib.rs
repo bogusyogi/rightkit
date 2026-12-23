@@ -14,6 +14,7 @@ mod model_store;
 mod paths;
 mod persisted;
 mod runtime_paths;
+pub mod text;
 mod types;
 
 pub use engine::*;

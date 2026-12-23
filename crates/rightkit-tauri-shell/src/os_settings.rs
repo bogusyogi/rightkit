@@ -218,6 +218,23 @@ pub fn open_settings_uri_with(opener: &dyn ExternalOpener, uri: &str) -> Result<
     opener.open(uri).map_err(ShellError::Other)
 }
 
+/// Start a fixed operating-system settings command without a console window. `program` and `args`
+/// are constants of the caller, never renderer text.
+///
+/// # Errors
+///
+/// The program could not be started.
+pub fn launch_settings_command(program: &str, args: &[&str]) -> std::io::Result<()> {
+    let mut command = rightkit_child_process::command_std(program);
+    command.args(args);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(0x0800_0000);
+    }
+    command.spawn().map(|_| ())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

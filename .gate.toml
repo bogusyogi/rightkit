@@ -85,15 +85,15 @@ reads = [
   "!packages/release/rightkit-versions.json", "!packages/release/package.json", "!packages/release/CHANGELOG.md",
 ]
 
-# The planted-key case runs the whole preflight step twice on a scratch copy, so it has its own check: a crate's version,
-# changelog or docs line never runs it, and a change to the step or the secret scan always does.
+# The planted-key case: the secret scan refuses a made-up key, and the preflight step really calls it and stops. It has its own
+# check: a crate's version, changelog or docs line never runs it, and a change to the step or the secret scan always does.
 [[check]]
 id = "preflight-secret-scan"
 kind = "node"
 cmd = "node --test scripts/ci/planted-key.test.mjs"
 reads = [
   "scripts/ci/planted-key.test.mjs", "scripts/ci/gate-preflight.mjs", "scripts/ci/secret-scan.mjs",
-  "packages/release/secret-scan.mjs", ".rightkit/secret-scan-records.json",
+  "packages/release/secret-scan.mjs", "scripts/preflight.mjs",
 ]
 
 [[check]]
@@ -107,6 +107,12 @@ id = "gate-admission-stored"
 kind = "node"
 cmd = "node --import ./packages/release/test-support/real-home-guard.mjs --test packages/release/gate-admission-stored.test.mjs packages/release/gate-admission-fill.test.mjs packages/release/door-admission.test.mjs"
 reads = ["packages/release", "scripts", ".gate.toml", "!packages/release/rightkit-versions.json", "!packages/release/CHANGELOG.md"]
+
+[[check]]
+id = "license-vector-contract"
+kind = "node"
+cmd = "node --test swift/contracts/contracts.test.mjs"
+reads = ["swift/contracts", "swift/RightKitSwift/Tests/RightKitLicenseTests/Contracts", "crates/rightkit-license/test-vectors", "packages/license/test-vectors"]
 
 [[check]]
 id = "ownership-approval-contracts"
@@ -131,6 +137,7 @@ build = [
 ]
 
 [workspace.rightkit-qa]
+features = "in-app-shot"
 extra_build = [
   { systems = ["macos"], cmd = "xcrun swiftc -O crates/rightkit-qa/macos/owner-pass-key/main.swift -o \"$GATE_TARGET_DIR/release/owner-pass-key\"", outputs = ["release/owner-pass-key"] },
 ]
@@ -139,8 +146,13 @@ extra_build = [
 [workspace.rightkit-automation]
 features = "desktop-context"
 
+# The orders against a real, hidden window (tests/live_window), off by default.
+[workspace.rightkit-control]
+features = "live-window-test"
+
 [workspace.rightkit-credentials]
-features = "os-auth,protected-key,db-adapter"
+# db-adapter leaves the SQLCipher provider to the host; the build here picks the one the tests link.
+features = "os-auth,protected-key,db-adapter,rightkit-db/sqlcipher-libtomcrypt"
 
 # These three hold most of their code behind features that are off by default; the gate tests the sets their apps ship.
 [workspace.rightkit-password-vault]
@@ -172,10 +184,24 @@ features = "host"
 [workspace.rightkit-agent-tools]
 features = "grants-sqlite"
 # The demo set builds the same right-ctl program as the default set: its test runs here, then the default program is put back.
+extra_reads = ["qa/go/programs", "qa/go/go.mod"]
 extra_build = [
-  "cargo test -p rightkit-agent-tools --locked --release --features demo --lib --test demo_cli",
+  "cargo test -p rightkit-agent-tools --locked --release --features demo --lib",
+  "cargo build -p rightkit-agent-tools --locked --release --features demo",
+  { systems = ["macos", "linux"], cmd = "go -C qa/go test -count=1 -run ^TestDemo ./programs/rightctl -args \"$GATE_TARGET_DIR\"" },
+  { systems = ["windows"], cmd = "go -C qa/go test -count=1 -run TestDemo ./programs/rightctl -args \"%GATE_TARGET_DIR%\"" },
   "cargo build -p rightkit-agent-tools --locked --release",
 ]
+extra_tests = [
+  { systems = ["macos", "linux"], cmd = "go -C qa/go test -count=1 -run ^TestDefault ./programs/rightctl -args \"$GATE_TARGET_DIR\"" },
+  { systems = ["windows"], cmd = "go -C qa/go test -count=1 -run TestDefault ./programs/rightctl -args \"%GATE_TARGET_DIR%\"" },
+]
+
+[workspace.rightkit-agent-orchestration]
+features = "coding,spend"
+# coding-host links the OS credential store: only the supervision tests, which touch none, run with it.
+extra_b = ["cargo test -p rightkit-agent-orchestration --locked --release --features coding-host,spend --lib --no-run"]
+extra_tests = ["cargo test -p rightkit-agent-orchestration --locked --release --features coding-host,spend --lib coding::supervision::"]
 
 [workspace.rightkit-agent-engine-storage]
 features = "workflow"
@@ -183,8 +209,26 @@ features = "workflow"
 [workspace.rightkit-agent-policy]
 features = "legion"
 
+# Its program is tested from outside in Go, as are those of rightkit-agent-tools and rightkit-context.
+[workspace.rightkit-contracts]
+extra_reads = ["qa/go/programs", "qa/go/go.mod", "contracts/fixtures"]
+extra_tests = [
+  { systems = ["macos", "linux"], cmd = "go -C qa/go test -count=1 ./programs/contracts -args \"$GATE_TARGET_DIR\"" },
+  { systems = ["windows"], cmd = "go -C qa/go test -count=1 ./programs/contracts -args \"%GATE_TARGET_DIR%\"" },
+]
+
+[workspace.rightkit-context]
+extra_reads = ["qa/go/programs", "qa/go/e2e", "qa/go/proc", "qa/go/go.mod"]
+extra_tests = [
+  { systems = ["macos", "linux"], cmd = "go -C qa/go test -count=1 ./programs/context -args \"$GATE_TARGET_DIR\"" },
+  { systems = ["windows"], cmd = "go -C qa/go test -count=1 ./programs/context -args \"%GATE_TARGET_DIR%\"" },
+]
+
+[workspace.rightkit-context-runtime]
+features = "llmlingua-onnx"
+
 [workspace.rightkit-agents]
-features = "driver_host,session"
+features = "driver_host,session,agent_acp"
 
 [workspace.rightkit-android]
 features = "models,vault-jni"
@@ -275,6 +319,8 @@ features = "sql"
 
 [workspace.rightkit-asr]
 features = "cohere,onnx-tdt"
+extra_b = ["cargo test -p rightkit-asr --locked --release --features xnnpack --lib --no-run"]
+extra_tests = ["cargo test -p rightkit-asr --locked --release --features xnnpack --lib xnnpack"]
 
 [workspace.rightkit-browser]
 features = "host-env,cookie-export,install"
@@ -315,6 +361,14 @@ features = "rightapps"
 extra_b = ["cargo test -p rightkit-models --locked --release --features dev-worker-override,rightapps --test dev_worker_override --no-run"]
 extra_tests = ["cargo test -p rightkit-models --locked --release --features dev-worker-override,rightapps --test dev_worker_override"]
 
+[workspace.rightkit-text-polish]
+features = "store"
+
+# These features change what the crate does, so their tests have a step of their own.
+[workspace.rightkit-dictation-models]
+extra_b = ["cargo test -p rightkit-dictation-models --locked --release --features dev-worker-override --lib --no-run"]
+extra_tests = ["cargo test -p rightkit-dictation-models --locked --release --features dev-worker-override --lib model_download_grant"]
+
 # Tests of these sat behind a feature on a module below lib.rs, on a module written in the file or on the test itself; no step turned it on.
 [workspace.rightkit-db]
 features = "cipher,encrypted-lifecycle,hooks,sqlcipher-libtomcrypt"
@@ -323,7 +377,7 @@ extra_b = ["cargo test -p rightkit-db --locked --release --features bundled --te
 extra_tests = ["cargo test -p rightkit-db --locked --release --features bundled --test contract"]
 
 [workspace.rightkit-device]
-features = "credentials"
+features = "license-client"
 
 [workspace.rightkit-memory-client]
 features = "agent_host"
@@ -339,7 +393,7 @@ features = "broker"
 
 [workspace.rightkit-sync]
 # history-recovery leaves the SQLCipher provider to the host; the build here picks the one the tests link.
-features = "transcripts,history-recovery,transcript-host,rightkit-db/sqlcipher-libtomcrypt"
+features = "cipher,drive,http,transcripts,history-recovery,transcript-host,rightkit-db/sqlcipher-libtomcrypt"
 
 [workspace.rightkit-transcript-library]
 features = "store"
@@ -394,8 +448,10 @@ tests = ["go vet ./...", "go test ./..."]
 dir = "qa/go"
 kind = "go"
 toolchain = "go1.27.5"
+# uichecks reads these from outside the Go module, which Go's test cache does not see: hence -count=1.
+extra_reads = ["packages/agent-ui-approvals", "packages/agent-ui-components", "packages/agent-ui-core", "packages/agent-ui-hooks", "packages/agent-ui-settings", "packages/agent-ui-web", "packages/agent-ui-workbench"]
 build = ["go build ./..."]
-tests = ["go vet ./...", "go test ./..."]
+tests = ["go vet ./...", "go test ./...", "go test -count=1 ./uichecks"]
 
 [workspace.vault-extension-core]
 dir = "packages/vault-extension-core"
@@ -516,7 +572,7 @@ kind = "node"
 extra_reads = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"]
 setup = [{ cmd = "pnpm install --frozen-lockfile --ignore-scripts --offline", reads = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"] }]
 build = ["pnpm run build"]
-tests = ["pnpm run typecheck", "pnpm run test"]
+tests = ["pnpm run typecheck"]
 package = [
   { systems = ["windows"], cmd = "pnpm pack --out \"%GATE_TARGET_DIR%\\rightkit-agent-ui-web.tgz\"", outputs = ["rightkit-agent-ui-web.tgz"] },
   { systems = ["macos", "linux"], cmd = "pnpm pack --out \"$GATE_TARGET_DIR/rightkit-agent-ui-web.tgz\"", outputs = ["rightkit-agent-ui-web.tgz"] },
@@ -625,7 +681,7 @@ kind = "node"
 extra_reads = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"]
 setup = [{ cmd = "pnpm install --frozen-lockfile --ignore-scripts --offline", reads = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"] }]
 build = ["pnpm run build"]
-tests = ["pnpm run typecheck", "pnpm run test"]
+tests = ["pnpm run typecheck", "pnpm run test", "node --test test/snapshot.test.mjs"]
 package = [
   { systems = ["windows"], cmd = "pnpm pack --out \"%GATE_TARGET_DIR%\\rightkit-legal.tgz\"", outputs = ["rightkit-legal.tgz"] },
   { systems = ["macos", "linux"], cmd = "pnpm pack --out \"$GATE_TARGET_DIR/rightkit-legal.tgz\"", outputs = ["rightkit-legal.tgz"] },
@@ -912,7 +968,7 @@ setup = [
   { cmd = "pnpm --filter \"@rightkit/system-ui^...\" run build", reads = ["packages"] },
 ]
 build = ["pnpm run build"]
-tests = ["pnpm run typecheck"]
+tests = ["pnpm run typecheck", "pnpm run test"]
 package = [
   { systems = ["windows"], cmd = "pnpm pack --out \"%GATE_TARGET_DIR%\\rightkit-system-ui.tgz\"", outputs = ["rightkit-system-ui.tgz"] },
   { systems = ["macos", "linux"], cmd = "pnpm pack --out \"$GATE_TARGET_DIR/rightkit-system-ui.tgz\"", outputs = ["rightkit-system-ui.tgz"] },
@@ -960,7 +1016,7 @@ setup = [
   { cmd = "pnpm --filter \"@rightkit/terminal-ui^...\" run build", reads = ["packages"] },
 ]
 build = ["pnpm run build"]
-tests = ["pnpm run typecheck"]
+tests = ["pnpm run typecheck", "pnpm run test"]
 package = [
   { systems = ["windows"], cmd = "pnpm pack --out \"%GATE_TARGET_DIR%\\rightkit-terminal-ui.tgz\"", outputs = ["rightkit-terminal-ui.tgz"] },
   { systems = ["macos", "linux"], cmd = "pnpm pack --out \"$GATE_TARGET_DIR/rightkit-terminal-ui.tgz\"", outputs = ["rightkit-terminal-ui.tgz"] },
@@ -997,6 +1053,7 @@ dir = "packages/release"
 kind = "node"
 extra_reads = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", "packages/ci"]
 b = ["node --check bin/rightkit-gate.mjs"]
+tests = ["node --test apple-profile-renew.test.mjs ios-package-recipe.test.mjs ios-testflight.test.mjs model-delivery-preflight.test.mjs release-refusals.e2e.test.mjs"]
 package = [
   { systems = ["windows"], cmd = "pnpm pack --out \"%GATE_TARGET_DIR%\\rightkit-release.tgz\" && pnpm --dir ../ci pack --out \"%GATE_TARGET_DIR%\\rightkit-ci.tgz\"", outputs = ["rightkit-release.tgz", "rightkit-ci.tgz"] },
   { systems = ["macos", "linux"], cmd = "pnpm pack --out \"$GATE_TARGET_DIR/rightkit-release.tgz\" && pnpm --dir ../ci pack --out \"$GATE_TARGET_DIR/rightkit-ci.tgz\"", outputs = ["rightkit-release.tgz", "rightkit-ci.tgz"] },

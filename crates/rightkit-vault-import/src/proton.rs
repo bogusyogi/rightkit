@@ -11,7 +11,7 @@ use zeroize::Zeroizing;
 use crate::assemble::{source_ref, Collector, Work};
 use crate::error::{Error, Result};
 use crate::model::{ImportBatch, Limits, SourceFormat};
-use crate::walk::{parse_json, Walk};
+use crate::walk::{parse_json, refuse_same_names, Walk};
 
 const ZIP_MAGIC: &[u8] = b"PK\x03\x04";
 const PGP_ARMOR: &[u8] = b"-----BEGIN PGP MESSAGE-----";
@@ -47,6 +47,7 @@ fn json_bytes(bytes: &[u8], limits: &Limits) -> Result<Zeroizing<Vec<u8>>> {
 fn zip_json(bytes: &[u8], limits: &Limits) -> Result<Zeroizing<Vec<u8>>> {
     let mut archive = zip::ZipArchive::new(Cursor::new(bytes))
         .map_err(|_| Error::format("archive", "not a readable zip file"))?;
+    refuse_same_names(&archive)?;
     if archive.len() > limits.max_archive_entries {
         return Err(Error::TooManyItems {
             limit: limits.max_archive_entries,
@@ -546,6 +547,15 @@ mod tests {
         let refused = import(&zipped, &limits());
         assert!(matches!(refused, Err(Error::Unsupported(_))));
         Ok(())
+    }
+
+    #[test]
+    fn an_archive_with_two_entries_of_one_name_is_refused() {
+        let zipped = crate::walk::zip_with_two_entries_of_one_name("ProtonPass.json");
+        let refused = import(&zipped, &limits());
+        assert!(
+            matches!(&refused, Err(Error::Format { reason, .. }) if reason.contains("same name"))
+        );
     }
 
     #[test]

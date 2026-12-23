@@ -1,7 +1,7 @@
 //! Offline proof for `rightkit-ingest-tauri` 0.1.0: the public API only.
 
 use rightkit_ingest_protocol::host::{
-    host, CloudNames, HostConfigError, IngestHostConfig, LicenceNames,
+    host, CloudNames, HostConfigError, IngestHostConfig, IngestText, LicenceNames,
 };
 use rightkit_ingest_tauri::shell_config::{self, ShellConfig, WindowSurface};
 use rightkit_roots::mode::AppId;
@@ -32,6 +32,7 @@ fn config() -> IngestHostConfig {
             requests_extras_key: "example.requests",
             default_device_name: "Example Mac",
         },
+        text: IngestText::FIELD_NAMES,
     }
 }
 

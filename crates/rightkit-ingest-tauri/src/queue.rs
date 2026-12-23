@@ -7,6 +7,7 @@
 
 use std::sync::Arc;
 
+use rightkit_ingest_protocol::host::host;
 use rightkit_ingest_protocol::{
     parse_duplicate_rejection, AuthStateSnapshot, DoctorReport, EngineError, EngineRequest,
     EntitlementsSnapshot, HistoryRow, JobInfo, Settings, SubmitOutcome, TranscriptDetail,
@@ -21,7 +22,7 @@ pub fn default_ytdlp_cmd() -> Vec<String> {
     vec![installed_ytdlp_path()
         .unwrap_or_else(|| {
             std::env::temp_dir()
-                .join(rightkit_ingest_protocol::host::host().data_folder)
+                .join(host().data_folder)
                 .join("missing-runtime")
                 .join(crate::runtime_paths::ytdlp_binary_name())
         })
@@ -49,7 +50,7 @@ pub use rightkit_ingest_protocol::pdfium_library_name;
 pub fn engine_error_text(error: &EngineError) -> String {
     let message = error.message.trim();
     if message.is_empty() {
-        format!("[{}] engine request failed", error.code)
+        format!("[{}] {}", error.code, crate::text().engine.request_failed)
     } else {
         format!("[{}] {message}", error.code)
     }
@@ -58,13 +59,19 @@ pub fn engine_error_text(error: &EngineError) -> String {
 /// Error text for a job the engine accepted at the RPC level but refused
 /// itself (`rejected` array in the reply).
 pub fn rejected_job_error_text(reason: &str) -> String {
-    format!("[rejected] engine rejected job: {}", reason.trim())
+    format!(
+        "[rejected] {}",
+        crate::text()
+            .add
+            .rejected
+            .replace("{reason}", reason.trim())
+    )
 }
 
 /// Error text for a submit skipped because the URL is already queued or
 /// running. Used only where a duplicate must read as a refusal (`submit`).
 pub fn duplicate_notice_text(input: &str) -> String {
-    format!("Already queued: {}", input.trim())
+    host().text.already_queued.replace("{input}", input.trim())
 }
 
 /// Managed Tauri state. Constructed once in `main.rs::setup` from the
@@ -365,14 +372,15 @@ mod tests {
     #[test]
     fn engine_error_text_handles_empty_message() {
         let bare = EngineError::new("decode", "   ");
-        assert_eq!(engine_error_text(&bare), "[decode] engine request failed");
+        assert_eq!(engine_error_text(&bare), "[decode] request_failed");
     }
 
     #[test]
     fn duplicate_notice_names_the_input() {
+        crate::test_support::install_for_tests();
         assert_eq!(
             duplicate_notice_text(" https://example.com/a "),
-            "Already queued: https://example.com/a"
+            "already_queued: https://example.com/a"
         );
     }
 
@@ -380,7 +388,7 @@ mod tests {
     fn rejected_job_reason_is_typed_and_trimmed() {
         assert_eq!(
             rejected_job_error_text(" worker died "),
-            "[rejected] engine rejected job: worker died"
+            "[rejected] rejected: worker died"
         );
     }
 }

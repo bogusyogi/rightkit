@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-mail-agent-cli"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2021"
 rust-version = "1.98.0"
 description = "Command-line client of a running mail app's agent service: mail verbs, input limits, gate error codes, the pairing-key read and doctor rows. One request, one JSON document."

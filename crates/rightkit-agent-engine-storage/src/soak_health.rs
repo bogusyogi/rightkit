@@ -139,7 +139,6 @@ pub fn orphan_snapshot(conn: &Connection) -> Result<OrphanSnapshot> {
     })
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -268,12 +267,38 @@ mod tests {
             recovery_marker: None,
         })
         .unwrap();
+        // A child whose parent exists is not an orphan.
+        for (id, parent) in [("root", None), ("kept", Some("root"))] {
+            s.create_session(&crate::SessionRow {
+                id: id.to_string(),
+                title: "t".to_string(),
+                workspace_root: "/tmp".to_string(),
+                created_at: "2026-01-01T00:00:00Z".to_string(),
+                updated_at: "2026-01-01T00:00:00Z".to_string(),
+                parent_session_id: parent.map(str::to_string),
+                role: None,
+                status: "idle".to_string(),
+                config_json: "{}".to_string(),
+                tags: "".to_string(),
+                recovery_marker: None,
+            })
+            .unwrap();
+        }
         assert_eq!(orphan_session_count(&s.conn).unwrap(), 1);
     }
 
     #[test]
     fn seq_gaps_empty_for_unknown_session() {
         let s = mem_storage();
+        // Another session has a gap, which an unfiltered query would report.
+        for seq in [1, 3] {
+            s.conn
+                .execute(
+                    "INSERT INTO events (session_id, seq, kind, payload_json, created_at) VALUES (?1, ?2, 'k', '{}', 't')",
+                    rusqlite::params!["sess-gap", seq],
+                )
+                .unwrap();
+        }
         assert!(seq_contiguous(&s.conn, "nope").unwrap());
         assert!(seq_gaps(&s.conn, "nope").unwrap().is_empty());
     }

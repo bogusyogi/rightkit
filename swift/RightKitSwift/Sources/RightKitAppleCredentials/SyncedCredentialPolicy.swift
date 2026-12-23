@@ -73,17 +73,29 @@ public struct SyncedCredentialReconciler: Sendable {
     public let enabledDefaultsKey: String
     /// Versioned, content-free marker account/value published on opt-in; nil to skip it.
     public let consent: (account: String, marker: String)?
+    /// Synced records, holding no secret, of the accounts deleted while sync was on. They live under
+    /// their own service so they are never listed or read as credentials.
+    let deletionRecords: AppleCredentialStore
 
+    /// `deletionRecordBackend` nil means the Keychain in `store`'s access group. A store built over
+    /// another backend must pass that backend here too.
     public init(
         store: AppleCredentialStore,
         defaults: UserDefaults = .standard,
         enabledDefaultsKey: String,
-        consent: (account: String, marker: String)? = nil
+        consent: (account: String, marker: String)? = nil,
+        deletionRecordBackend: AppleCredentialBackend? = nil
     ) {
         self.store = store
         self.defaults = defaults
         self.enabledDefaultsKey = enabledDefaultsKey
         self.consent = consent
+        deletionRecords = AppleCredentialStore(
+            service: store.service + ".deleted",
+            accessGroup: store.accessGroup,
+            backend: deletionRecordBackend,
+            accountValidator: AppleCredentialStore.arbitraryAccounts
+        )
     }
 
     public var isSyncEnabled: Bool {
@@ -123,8 +135,9 @@ public struct SyncedCredentialReconciler: Sendable {
         case .unchanged: return .unchanged
         case .conflict: return .conflict
         case let .seedRemote(local):
-            return (try? store.write(local, account: account, scope: .synced).get()) != nil
-                ? .seededRemote : .unavailable
+            guard case .success = store.write(local, account: account, scope: .synced) else { return .unavailable }
+            _ = deletionRecords.delete(account, scope: .synced)
+            return .seededRemote
         }
     }
 
@@ -160,6 +173,14 @@ public struct SyncedCredentialReconciler: Sendable {
         (try? readResult(account).get()).flatMap { $0 }
     }
 
+    /// The value only while sync is on and it is not blank.
+    public func readWhenSyncEnabled(_ account: String) -> String? {
+        guard isSyncEnabled, let value = read(account),
+              !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        else { return nil }
+        return value
+    }
+
     /// ``read(_:)`` that tells absence from a copy that could not be read. The device copy still
     /// answers for a synchronized one that failed; without it the failure is returned.
     public func readResult(_ account: String) -> Result<String?, AppleCredentialError> {
@@ -171,10 +192,36 @@ public struct SyncedCredentialReconciler: Sendable {
         }
     }
 
+    /// Writes only the synchronized copy, and nothing at all while sync is off.
+    public func writeSynced(_ value: String, account: String) -> Result<Void, AppleCredentialError> {
+        guard isSyncEnabled else { return .success(()) }
+        return store.write(value, account: account, scope: .synced)
+    }
+
+    /// True only when sync is on and the Keychain confirms a synchronized copy.
+    public func hasSyncedCopy(_ account: String) -> Bool {
+        guard isSyncEnabled else { return false }
+        if case .success(true) = store.exists(account, scope: .synced) { return true }
+        return false
+    }
+
     /// Writes through the policy. Blank input removes the credential everywhere.
+    ///
+    /// With sync on, a removal records the deletion first and removes nothing if that fails, and a
+    /// saved value drops the record afterwards. A record that could not be dropped is harmless: a
+    /// present credential wins over it.
     public func write(_ raw: String, account: String) -> Result<Void, AppleCredentialError> {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return store.deleteEverywhere(account) }
-        return store.write(trimmed, account: account, scope: isSyncEnabled ? .synced : .device)
+        guard !trimmed.isEmpty else {
+            if isSyncEnabled,
+               case let .failure(error) = deletionRecords.write("deleted", account: account, scope: .synced) {
+                return .failure(error)
+            }
+            return store.deleteEverywhere(account)
+        }
+        guard isSyncEnabled else { return store.write(trimmed, account: account, scope: .device) }
+        let saved = store.write(trimmed, account: account, scope: .synced)
+        if case .success = saved { _ = deletionRecords.delete(account, scope: .synced) }
+        return saved
     }
 }

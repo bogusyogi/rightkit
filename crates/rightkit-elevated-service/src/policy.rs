@@ -1,6 +1,7 @@
 use std::ffi::c_void;
+use std::fs::File;
 use std::os::windows::ffi::OsStrExt;
-use std::os::windows::fs::MetadataExt;
+use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
 use std::os::windows::io::AsRawHandle;
 use std::path::{Component, Path, PathBuf};
 
@@ -13,7 +14,9 @@ use windows::Win32::Security::{
     ACCESS_ALLOWED_ACE, ACE_HEADER, ACL, DACL_SECURITY_INFORMATION, GetAce,
     OWNER_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID,
 };
-use windows::Win32::Storage::FileSystem::{BY_HANDLE_FILE_INFORMATION, GetFileInformationByHandle};
+use windows::Win32::Storage::FileSystem::{
+    BY_HANDLE_FILE_INFORMATION, FILE_SHARE_READ, GetFileInformationByHandle,
+};
 use windows::core::{PCWSTR, PWSTR};
 
 use crate::config;
@@ -34,6 +37,9 @@ pub struct Resolved {
     pub argv: Vec<String>,
     pub cwd: String,
     pub program_id: String,
+    /// The program and every pinned file, open without write or delete sharing. Keep it until the
+    /// process has ended: while it lives nobody can change, delete or rename those files.
+    pub held: Vec<File>,
 }
 
 const TRUSTED: [&str; 4] = [
@@ -150,7 +156,10 @@ pub fn locked_down(path: &Path, is_dir: bool) -> bool {
 }
 
 pub fn file_id(path: &Path) -> Option<String> {
-    let file = std::fs::File::open(path).ok()?;
+    handle_id(&File::open(path).ok()?)
+}
+
+fn handle_id(file: &File) -> Option<String> {
     if !file.metadata().ok()?.is_file() {
         return None;
     }
@@ -174,38 +183,11 @@ fn system_root() -> PathBuf {
     PathBuf::from(std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".to_string()))
 }
 
-const DATA_TOOLS: [&str; 26] = [
-    "arp",
-    "attrib",
-    "driverquery",
-    "findstr",
-    "fsutil",
-    "getmac",
-    "gpupdate",
-    "hostname",
-    "icacls",
-    "ipconfig",
-    "net",
-    "net1",
-    "netstat",
-    "nslookup",
-    "ping",
-    "robocopy",
-    "route",
-    "shutdown",
-    "systeminfo",
-    "takeown",
-    "taskkill",
-    "tasklist",
-    "tracert",
-    "where",
-    "whoami",
-    "xcopy",
-];
-
-const MODULES_OFF: &str = "$PSModuleAutoloadingPreference='None'; ";
-
-const LAUNCHERS: [&str; 46] = [
+const LAUNCHERS: [&str; 56] = [
+    "powershell",
+    "cmd",
+    "python*",
+    "node",
     "pwsh",
     "wscript",
     "cscript",
@@ -252,80 +234,107 @@ const LAUNCHERS: [&str; 46] = [
     "xargs",
     "powershell_ise",
     "winrs",
-];
-
-struct Shell {
-    stems: &'static [&'static str],
-    lead: &'static [&'static str],
-    text_flags: &'static [&'static str],
-    canon: &'static [&'static str],
-    banned_words: &'static [&'static str],
-    python: bool,
-}
-
-static SHELLS: [Shell; 4] = [
-    Shell {
-        stems: &["powershell"],
-        lead: &["-NoProfile", "-NonInteractive"],
-        text_flags: &["-Command", "-c"],
-        canon: &["-NoProfile", "-NonInteractive", "-Command"],
-        banned_words: &[
-            "iex",
-            "invoke-expression",
-            "-encodedcommand",
-            "-enc",
-            "-ec",
-            "-file",
-            "frombase64string",
-            "[scriptblock]::create",
-        ],
-        python: false,
-    },
-    Shell {
-        stems: &["cmd"],
-        lead: &["/d", "/s"],
-        text_flags: &["/c"],
-        canon: &["/d", "/s", "/c"],
-        banned_words: &[],
-        python: false,
-    },
-    Shell {
-        stems: &["python*"],
-        lead: &["-I"],
-        text_flags: &["-c"],
-        canon: &["-I", "-c"],
-        banned_words: &[],
-        python: true,
-    },
-    Shell {
-        stems: &["node"],
-        lead: &[],
-        text_flags: &["-e", "--eval"],
-        canon: &["-e"],
-        banned_words: &[],
-        python: false,
-    },
-];
-
-const PROFILE_WORDS: [&str; 15] = [
-    "%userprofile%",
-    "%appdata%",
-    "%localappdata%",
-    "%homepath%",
-    "%homedrive%",
-    "%public%",
-    "%onedrive%",
-    "$home",
-    "$env:userprofile",
-    "$env:appdata",
-    "$env:localappdata",
-    "$env:homepath",
-    "$env:onedrive",
-    "$env:public",
-    "getfolderpath",
+    "reg",
+    "netsh",
+    "diskshadow",
+    "certutil",
+    "deno",
+    "bun",
 ];
 
 const HASH_MAX: u64 = 256 * 1024 * 1024;
+
+/// What one argument of a table row may be. Letters match in either case.
+enum Slot {
+    OneOf(&'static [&'static str]),
+    /// One ASCII letter and a colon.
+    Drive,
+    /// A service name of 1 to 256 characters that starts with a letter, digit or `_`, so it cannot
+    /// spell a path, a switch or a wildcard.
+    Service,
+}
+
+impl Slot {
+    fn takes(&self, arg: &str) -> bool {
+        match self {
+            Slot::OneOf(words) => words.iter().any(|w| arg.eq_ignore_ascii_case(w)),
+            Slot::Drive => matches!(arg.as_bytes(), [letter, b':'] if letter.is_ascii_alphabetic()),
+            Slot::Service => {
+                (1..=256).contains(&arg.len())
+                    && arg
+                        .bytes()
+                        .next()
+                        .is_some_and(|b| b.is_ascii_alphanumeric() || b == b'_')
+                    && arg.bytes().all(|b| {
+                        b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.' | b'$')
+                    })
+            }
+        }
+    }
+}
+
+/// A whole command of a System32 program that passes although the argument checks would refuse it.
+struct Allowed {
+    program: &'static str,
+    args: &'static [Slot],
+    /// The first argument is the program's own verb, so it is not read as a launcher's name.
+    first_is_verb: bool,
+}
+
+const ALLOWED: [Allowed; 4] = [
+    Allowed {
+        program: "whoami.exe",
+        args: &[Slot::OneOf(&["/all"])],
+        first_is_verb: false,
+    },
+    Allowed {
+        program: "ipconfig.exe",
+        args: &[Slot::OneOf(&["/flushdns"])],
+        first_is_verb: false,
+    },
+    Allowed {
+        program: "chkdsk.exe",
+        args: &[Slot::Drive, Slot::OneOf(&["/f"])],
+        first_is_verb: false,
+    },
+    Allowed {
+        program: "net.exe",
+        args: &[Slot::OneOf(&["start", "stop"]), Slot::Service],
+        first_is_verb: true,
+    },
+];
+
+fn real_system32() -> Option<PathBuf> {
+    system_root()
+        .join("System32")
+        .canonicalize()
+        .ok()
+        .and_then(|p| plain(&p))
+}
+
+/// Whether `program` is one of the table's files in System32: such a program runs only as a row
+/// says. Not being able to tell counts as yes.
+fn table_program(program: &Path) -> bool {
+    real_system32().is_none_or(|system32| {
+        ALLOWED
+            .iter()
+            .any(|row| same_spelling(program, &system32.join(row.program)))
+    })
+}
+
+/// The table row that covers this command: `program` (the resolved, real path) is that file in
+/// System32, `folder` is System32, and the arguments are the row's, exact in count and order.
+fn allowed_command(program: &Path, folder: &Path, args: &[String]) -> Option<&'static Allowed> {
+    let system32 = real_system32()?;
+    if !same_spelling(folder, &system32) {
+        return None;
+    }
+    ALLOWED.iter().find(|row| {
+        same_spelling(program, &system32.join(row.program))
+            && row.args.len() == args.len()
+            && row.args.iter().zip(args).all(|(slot, arg)| slot.takes(arg))
+    })
+}
 
 fn stem_is(stem: &str, entry: &str) -> bool {
     match entry.strip_suffix('*') {
@@ -334,18 +343,8 @@ fn stem_is(stem: &str, entry: &str) -> bool {
     }
 }
 
-fn shell_for(stem: &str) -> Option<&'static Shell> {
-    SHELLS
-        .iter()
-        .find(|s| s.stems.iter().any(|e| stem_is(stem, e)))
-}
-
 fn is_launcher(stem: &str) -> bool {
     LAUNCHERS.iter().any(|e| stem_is(stem, e))
-}
-
-fn names_interpreter(stem: &str) -> bool {
-    shell_for(stem).is_some() || is_launcher(stem)
 }
 
 fn system_copies(name: &str) -> Vec<PathBuf> {
@@ -360,11 +359,7 @@ fn system_copies(name: &str) -> Vec<PathBuf> {
 
 fn identity_stem(program: &Path) -> Option<&'static str> {
     let id = file_id(program)?;
-    let exact = SHELLS
-        .iter()
-        .flat_map(|s| s.stems.iter())
-        .chain(LAUNCHERS.iter())
-        .filter(|n| !n.ends_with('*'));
+    let exact = LAUNCHERS.iter().filter(|n| !n.ends_with('*'));
     for name in exact {
         for copy in system_copies(name) {
             if file_id(&copy).as_deref() == Some(id.as_str()) {
@@ -379,21 +374,31 @@ struct Pin {
     path: String,
     id: String,
     hash: String,
+    held: Option<File>,
 }
 
-fn file_hash(path: &Path) -> Option<String> {
-    let mut file = std::fs::File::open(path).ok()?;
+/// Opens a file for reading and shares it for reading only, so that while the handle lives nobody
+/// can write, delete or rename it. `CreateProcess` still starts an image held this way: it asks to
+/// read and execute, which read sharing allows. Fails if someone already has it open for writing.
+fn hold(path: &Path) -> Option<File> {
+    std::fs::OpenOptions::new()
+        .read(true)
+        .share_mode(FILE_SHARE_READ.0)
+        .open(path)
+        .ok()
+}
+
+/// The identity and hash are read through the handle that is kept, so they are of the held file.
+fn pin_file(path: &Path) -> Option<Pin> {
+    let mut file = hold(path)?;
     if file.metadata().ok()?.len() > HASH_MAX {
         return None;
     }
-    sha256_reader(&mut file).ok()
-}
-
-fn pin_file(path: &Path) -> Option<Pin> {
     Some(Pin {
         path: path.to_str()?.to_ascii_lowercase(),
-        id: file_id(path)?,
-        hash: file_hash(path)?,
+        id: handle_id(&file)?,
+        hash: sha256_reader(&mut file).ok()?,
+        held: Some(file),
     })
 }
 
@@ -444,210 +449,198 @@ fn pin_existing(typed: &Path, pins: &mut Vec<Pin>) -> Result<(), Refusal> {
         .ok()
         .and_then(|p| plain(&p))
         .ok_or_else(|| {
-            not_locked("a path in the command cannot be resolved to a local file or folder")
+            not_locked("a path in the command cannot be resolved to an existing local file")
         })?;
     if !same_spelling(&canonical, &lexical(typed)) {
         return Err(not_locked(
             "a path in the command goes through a link, a short name or a .. that leaves its folder",
         ));
     }
-    let is_dir = canonical.is_dir();
-    if !locked_down(&canonical, is_dir) {
+    if canonical.is_dir() {
         return Err(not_locked(
-            "every file or folder the command names must be one only Administrators, SYSTEM and TrustedInstaller can change (for example under C:\\Windows or C:\\Program Files): the agent could change it after the owner approves, and the new contents would run as administrator",
+            "a folder is refused: what is in it is not pinned; name the files instead",
         ));
     }
-    if is_dir {
-        pins.push(Pin {
-            path: canonical.to_string_lossy().to_ascii_lowercase(),
-            id: "dir".to_string(),
-            hash: String::new(),
-        });
-        return Ok(());
+    if !locked_down(&canonical, false) {
+        return Err(not_locked(
+            "every file the command names must be one only Administrators, SYSTEM and TrustedInstaller can change (for example under C:\\Windows or C:\\Program Files): the agent could change it after the owner approves, and the new contents would run as administrator",
+        ));
     }
     let pin = pin_file(&canonical).ok_or_else(|| {
         not_locked(
-            "a file the command names cannot be read, or is over 256 MB, so it cannot be pinned",
+            "a file the command names cannot be read, is open for writing, or is over 256 MB, so it cannot be pinned",
         )
     })?;
     pins.push(pin);
     Ok(())
 }
 
-fn creatable_only_by_admins(typed: &Path) -> Result<(), Refusal> {
-    let clean = lexical(typed);
-    let mut up = clean.parent();
-    while let Some(dir) = up {
-        if std::fs::symlink_metadata(dir).is_ok() {
-            let canonical = dir
-                .canonicalize()
-                .ok()
-                .and_then(|p| plain(&p))
-                .filter(|p| p.is_dir())
-                .ok_or_else(|| not_locked("a path in the command cannot be resolved"))?;
-            return if locked_down(&canonical, true) {
-                Ok(())
-            } else {
-                Err(not_locked(
-                    "a path in the command is in a folder the agent could create files in; it must be in one only Administrators, SYSTEM and TrustedInstaller can change, or already exist in one",
-                ))
-            };
-        }
-        up = dir.parent();
-    }
-    Err(not_locked("a path in the command cannot be resolved"))
+const PATH_MAX: usize = 260;
+
+/// What one argument can be, read from its text alone. Anything that is none of these is refused.
+enum Shape {
+    /// One name with no separator: a file in the working folder, or not a path.
+    Word,
+    /// `/name`: a switch, or `name` at the root of the drive. Refused.
+    SlashName,
+    /// A whole argument that is `X:\...`.
+    Absolute(String),
+    /// A whole argument that is a path below the working folder.
+    Relative(String),
 }
 
-fn ends_path(c: char) -> bool {
-    matches!(
-        c,
-        '"' | '\''
-            | '<'
-            | '>'
-            | '|'
-            | '*'
-            | '?'
-            | ';'
-            | ','
-            | '&'
-            | '^'
-            | '`'
-            | '%'
-            | '$'
-            | '\t'
-            | '\r'
-            | '\n'
-    )
+fn word(text: &str) -> bool {
+    !text.is_empty()
+        && text
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | '+'))
 }
 
-fn scan_paths(
-    text: &str,
-    cwd: &Path,
-    whole: bool,
-    python: bool,
-    pins: &mut Vec<Pin>,
-) -> Result<(), Refusal> {
-    let mut flat = text.replace('/', "\\");
-    if python {
-        flat = flat.replace("\\\\", "\\");
+fn registry_looking(flat: &str) -> bool {
+    let head = flat
+        .split(['\\', ':'])
+        .next()
+        .unwrap_or("")
+        .trim_start_matches('-')
+        .to_ascii_uppercase();
+    matches!(head.as_str(), "HKLM" | "HKCU" | "HKCR" | "HKU" | "HKCC") || head.starts_with("HKEY_")
+}
+
+/// The path would be checked with `\` and handed to the program as typed.
+fn forward_slash() -> Refusal {
+    not_locked("a path written with / is refused: write it with backslashes")
+}
+
+fn shape(arg: &str) -> Result<Shape, Refusal> {
+    if arg.chars().count() > PATH_MAX {
+        return Err(not_locked("an argument is too long to be checked"));
     }
-    let lower = flat.to_ascii_lowercase();
-    if lower.contains("file:\\") {
-        return Err(not_locked("a file: address is refused"));
+    if arg.is_empty() {
+        return Err(not_locked("an empty argument is refused"));
     }
-    let chars: Vec<char> = flat.chars().collect();
-    let mut masked = chars.clone();
-    let mut had_drive = false;
-    for i in 0..chars.len().saturating_sub(1) {
-        if chars[i] == '\\'
-            && chars[i + 1] == '\\'
-            && (i == 0 || !(chars[i - 1].is_alphanumeric() || chars[i - 1] == '_'))
+    if arg.contains(['%', '$']) {
+        return Err(not_locked(
+            "an environment variable is refused: what it stands for cannot be pinned",
+        ));
+    }
+    if arg.contains(['*', '?']) {
+        return Err(not_locked(
+            "a wildcard is refused: what it matches cannot be pinned",
+        ));
+    }
+    let flat = arg.replace('/', "\\");
+    if flat.contains("\\\\") {
+        return Err(not_locked(
+            "a network or device path (\\\\host\\share, \\\\?\\) is refused",
+        ));
+    }
+    if registry_looking(&flat) {
+        return Err(not_locked(
+            "a registry path is refused: it cannot be pinned",
+        ));
+    }
+    if arg.ends_with(['.', ' ']) {
+        return Err(not_locked(
+            "a trailing dot or space is refused: Windows drops it from a file name",
+        ));
+    }
+    let bytes = flat.as_bytes();
+    if bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
+        let rest = &flat[2..];
+        if !rest.starts_with('\\')
+            || rest.trim_matches(['\\', ' ', '.']).is_empty()
+            || rest.contains(':')
         {
             return Err(not_locked(
-                "a network or device path (\\\\host\\share, \\\\?\\) is refused: only local files only administrators can change are allowed",
+                "a bare drive, a drive root, a drive-relative path or a second colon is refused",
             ));
         }
+        if arg.contains('/') {
+            return Err(forward_slash());
+        }
+        return Ok(Shape::Absolute(flat));
     }
-
-    for i in 0..chars.len().saturating_sub(2) {
-        let starts = chars[i].is_ascii_alphabetic()
-            && chars[i + 1] == ':'
-            && chars[i + 2] == '\\'
-            && (i == 0 || !chars[i - 1].is_alphanumeric());
-        if !starts {
-            continue;
-        }
-        let mut end = i;
-        let mut depth = 0i32;
-        while end < chars.len() && !ends_path(chars[end]) {
-            match chars[end] {
-                '(' => depth += 1,
-                ')' if depth == 0 => break,
-                ')' => depth -= 1,
-                _ => {}
-            }
-            end += 1;
-        }
-        let segment: String = chars[i..end].iter().collect();
-        had_drive = true;
-        masked[i..end].fill(' ');
-        let mut cuts: Vec<usize> = segment
-            .char_indices()
-            .filter(|(_, c)| *c == ' ')
-            .map(|(at, _)| at)
-            .collect();
-        cuts.push(segment.len());
-        let mut found = false;
-        for cut in cuts.iter().rev() {
-            let candidate = segment[..*cut].trim_end_matches([' ', '.']);
-            if candidate.len() > 3 && std::fs::symlink_metadata(candidate).is_ok() {
-                pin_existing(Path::new(candidate), pins)?;
-                found = true;
-                break;
-            }
-        }
-        if !found {
-            let whole_segment = segment.trim_end_matches([' ', '.']);
-            if whole_segment.len() > 3 {
-                creatable_only_by_admins(Path::new(whole_segment))?;
-            }
-        }
+    if flat.contains(':') {
+        return Err(not_locked(
+            "a colon is refused outside a whole drive path: a path attached to a switch, a stream, a drive-relative path or an address cannot be ruled out",
+        ));
     }
-
-    let drive: String = cwd.to_string_lossy().chars().take(2).collect();
-    let masked: String = masked.into_iter().collect();
-    let mut tokens: Vec<&str> = masked
-        .split(|c: char| c.is_whitespace() || ends_path(c) || matches!(c, '(' | ')' | '=' | ':'))
-        .filter(|t| !t.is_empty() && t.len() <= 260)
-        .collect();
-    if whole && !had_drive && flat.len() <= 260 {
-        tokens.push(flat.as_str());
-    }
-    for token in tokens {
-        let (rooted, tail) = match token.strip_prefix('\\') {
-            Some(tail) => (true, tail),
-            None => (false, token),
-        };
-        if tail.is_empty() {
-            continue;
-        }
-        let candidate = if rooted {
-            PathBuf::from(format!("{drive}\\{tail}"))
+    if flat.starts_with('\\') {
+        return if arg.strip_prefix('/').is_some_and(word) {
+            Ok(Shape::SlashName)
         } else {
-            cwd.join(tail)
+            Err(not_locked("a path from the root of a drive is refused"))
         };
-        if std::fs::symlink_metadata(&candidate).is_ok() {
-            pin_existing(&candidate, pins)?;
-        } else if !rooted && tail.split('\\').any(|part| part == "..") {
-            creatable_only_by_admins(&candidate)?;
+    }
+    if flat.contains('\\') {
+        if flat.starts_with('-') || flat.contains('=') {
+            return Err(not_locked(
+                "a path attached to a switch or a name is refused",
+            ));
+        }
+        if arg.contains('/') {
+            return Err(forward_slash());
+        }
+        return Ok(Shape::Relative(flat));
+    }
+    if word(arg) {
+        Ok(Shape::Word)
+    } else {
+        Err(not_locked(
+            "an argument that cannot be proven not to be a path is refused: only letters, digits and - _ . + pass",
+        ))
+    }
+}
+
+/// `-Iname` may be read as the switch `-I` with the file `name` in the working folder.
+fn no_attached_file(switch: &str, cwd: &Path) -> Result<(), Refusal> {
+    let body = switch.trim_start_matches(['-', '/']);
+    for (at, _) in body.char_indices().skip(1) {
+        if std::fs::symlink_metadata(cwd.join(&body[at..])).is_ok() {
+            return Err(not_locked(
+                "the end of a switch names something in the working folder, so it may be a path attached to the switch",
+            ));
         }
     }
     Ok(())
 }
 
-fn inline_text<'a>(rest: &'a [String], shell: &Shell) -> Option<&'a str> {
-    let same = |a: &str, set: &[&str]| set.iter().any(|f| f.eq_ignore_ascii_case(a));
-    let mut at = 0;
-    while rest.get(at).is_some_and(|a| same(a, shell.lead)) {
-        at += 1;
+/// Accepts an argument only if it is proven not to be a path, or is a pinned administrator-only
+/// file.
+fn prove_argument(arg: &str, cwd: &Path, pins: &mut Vec<Pin>) -> Result<(), Refusal> {
+    match shape(arg)? {
+        Shape::Absolute(path) => pin_existing(Path::new(&path), pins),
+        Shape::Relative(path) => pin_existing(&cwd.join(path), pins),
+        Shape::Word => {
+            if arg.starts_with('-') {
+                no_attached_file(arg, cwd)?;
+            }
+            let here = cwd.join(arg);
+            if std::fs::symlink_metadata(&here).is_ok() {
+                pin_existing(&here, pins)?;
+            }
+            Ok(())
+        }
+        Shape::SlashName => Err(not_locked(
+            "a /name argument is refused: it is also a path from the root of the drive",
+        )),
     }
-    let flag = rest.get(at)?;
-    let text = rest.get(at + 1)?;
-    (same(flag, shell.text_flags) && rest.len() == at + 2 && !text.is_empty())
-        .then_some(text.as_str())
 }
 
-fn has_banned_word(text: &str, banned: &[&str]) -> bool {
-    let lowered = text.to_ascii_lowercase();
-    let words: Vec<&str> = lowered
-        .split(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '-' | '_')))
-        .collect();
-    banned.iter().any(|b| {
-        if b.len() > 6 {
-            lowered.contains(b)
-        } else {
-            words.contains(b)
-        }
+/// Whether any word of an argument, not only its last path part, names an interpreter or launcher.
+fn holds_launcher(arg: &str) -> bool {
+    arg.split(|c: char| {
+        c.is_whitespace()
+            || matches!(
+                c,
+                '"' | '\'' | '=' | ':' | ',' | ';' | '&' | '|' | '(' | ')' | '<' | '>'
+            )
+    })
+    .any(|word| {
+        Path::new(word.trim_end_matches([' ', '.']))
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .is_some_and(|s| is_launcher(&s.to_ascii_lowercase()))
     })
 }
 
@@ -688,7 +681,27 @@ pub fn resolve(argv: &[String], cwd: Option<&str>) -> Result<Resolved, Refusal> 
         return Err(folder_unsafe());
     }
 
+    let stem_of = |p: &Path| {
+        p.file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("")
+            .to_ascii_lowercase()
+    };
+    let interpreter = || {
+        refuse(
+            "unsupported_interpreter",
+            &format!(
+                "{} cannot pin what an interpreter or launcher would run, so none runs here, with inline text or a script file; ask for the program itself with plain arguments",
+                config().app_name
+            ),
+        )
+    };
     let looks_like_path = named.contains(['\\', '/', ':']);
+    if (!looks_like_path || Path::new(named).is_absolute())
+        && is_launcher(&stem_of(Path::new(named)))
+    {
+        return Err(interpreter());
+    }
     let candidate = if looks_like_path {
         let path = PathBuf::from(named);
         if !path.is_absolute() {
@@ -733,7 +746,7 @@ pub fn resolve(argv: &[String], cwd: Option<&str>) -> Result<Resolved, Refusal> 
     if !is_exe {
         return Err(refuse(
             "unsupported_interpreter",
-            "only .exe programs run; a .bat, .cmd, .ps1 or script file is text nobody pinned (use powershell -Command <text>)",
+            "only .exe programs run; a .bat, .cmd, .ps1 or script file is text nobody pinned",
         ));
     }
     if !locked_down(&program, false) {
@@ -745,97 +758,53 @@ pub fn resolve(argv: &[String], cwd: Option<&str>) -> Result<Resolved, Refusal> 
         .ok_or_else(|| refuse("program_unsafe", "the program's name is not text"))?
         .to_string();
 
-    let stem_of = |p: &Path| {
-        p.file_stem()
-            .and_then(|s| s.to_str())
-            .unwrap_or("")
-            .to_ascii_lowercase()
-    };
     let (stem, typed) = (stem_of(&program), stem_of(Path::new(named)));
     let mut names = vec![stem, typed];
     names.extend(identity_stem(&program).map(str::to_string));
     if names.iter().any(|n| is_launcher(n)) {
-        return Err(refuse(
-            "unsupported_interpreter",
-            &format!(
-                "{} cannot pin what this program would run; ask for the program itself, or powershell, cmd, python or node with inline text",
-                config().app_name
-            ),
-        ));
+        return Err(interpreter());
     }
-    let shell = names.iter().find_map(|n| shell_for(n));
-    let data_tool = program
-        .parent()
-        .is_some_and(|dir| same_spelling(dir, &system_root().join("System32")))
-        && names.iter().any(|n| DATA_TOOLS.contains(&n.as_str()));
-
     let rest = &argv[1..];
     let mut run = vec![program_text];
     let mut pins: Vec<Pin> = Vec::new();
-    if let Some(shell) = shell {
-        let text = inline_text(rest, shell).ok_or_else(|| {
-            refuse(
-                "unsupported_interpreter",
-                "this program runs here only with inline text (powershell -Command <text>, cmd /c <text>, python -c <text>, node -e <text>); -File, -EncodedCommand, response files and script files are refused",
-            )
-        })?;
-        if text.len() > 64 * 1024 {
-            return Err(refuse("invalid", "the inline text is over 64 KB"));
-        }
-        if has_banned_word(text, shell.banned_words) {
+    let row = allowed_command(&program, &folder, rest);
+    for (at, arg) in rest.iter().enumerate() {
+        let verb = at == 0 && row.is_some_and(|row| row.first_is_verb);
+        if arg.starts_with('@') || (!verb && holds_launcher(arg)) || arg.contains("://") {
             return Err(refuse(
                 "unsupported_interpreter",
-                "the text runs text from somewhere else (iex, Invoke-Expression, -EncodedCommand, -File, base64); write out what should run",
+                &format!(
+                    "this program may not be given a response file (@file), another interpreter or program to start, or a web address: {} cannot pin what it would then run",
+                    config().app_name
+                ),
             ));
         }
-        let lowered = text.to_ascii_lowercase();
-        if PROFILE_WORDS.iter().any(|w| lowered.contains(w))
-            || lowered.contains("~\\")
-            || lowered.contains("~/")
-        {
+    }
+    // A row fixes every argument to something that is not a path, so there is nothing to prove.
+    if row.is_none() {
+        if table_program(&program) {
             return Err(not_locked(
-                "the text names the owner's profile folders, which the agent can change",
+                "this program runs only as one of the exact commands in the service's table, from System32",
             ));
-        }
-        scan_paths(text, &folder, false, shell.python, &mut pins)?;
-        run.extend(shell.canon.iter().map(|s| s.to_string()));
-        if shell.stems.contains(&"powershell") {
-            if text.starts_with(MODULES_OFF) {
-                run.push(text.to_string());
-            } else {
-                run.push(format!("{MODULES_OFF}{text}"));
-            }
-        } else {
-            run.push(text.to_string());
-        }
-    } else {
-        if !data_tool {
-            for arg in rest {
-                let stem = stem_of(Path::new(arg.trim_matches('"')));
-                if arg.starts_with('@') || names_interpreter(&stem) || arg.contains("://") {
-                    return Err(refuse(
-                        "unsupported_interpreter",
-                        &format!(
-                            "this program may not be given a response file (@file), another interpreter or program to start, or a web address: {} cannot pin what it would then run",
-                            config().app_name
-                        ),
-                    ));
-                }
-            }
         }
         for arg in rest {
-            scan_paths(arg, &folder, true, false, &mut pins)?;
+            prove_argument(arg, &folder, &mut pins)?;
         }
-        run.extend(rest.iter().cloned());
     }
+    run.extend(rest.iter().cloned());
     pins.sort_by(|a, b| a.path.cmp(&b.path));
     pins.dedup_by(|a, b| a.path == b.path && a.id == b.id && a.hash == b.hash);
     let program_id = pins_digest(&program_pin, &pins);
     let cwd = folder.to_str().ok_or_else(folder_unsafe)?.to_string();
+    let held = std::iter::once(program_pin)
+        .chain(pins)
+        .filter_map(|pin| pin.held)
+        .collect();
     Ok(Resolved {
         argv: run,
         cwd,
         program_id,
+        held,
     })
 }
 
@@ -866,14 +835,6 @@ fn quote(arg: &str) -> String {
 }
 
 pub fn command_line(argv: &[String]) -> String {
-    let stem = Path::new(&argv[0])
-        .file_stem()
-        .and_then(|s| s.to_str())
-        .unwrap_or("")
-        .to_ascii_lowercase();
-    if stem == "cmd" && argv.len() == 5 && argv[1] == "/d" && argv[2] == "/s" && argv[3] == "/c" {
-        return format!("\"{}\" /d /s /c \"{}\"", argv[0], argv[4]);
-    }
     argv.iter()
         .enumerate()
         .map(|(i, a)| if i == 0 { format!("\"{a}\"") } else { quote(a) })
@@ -927,4 +888,677 @@ pub fn environment(temp: &Path) -> Vec<u16> {
     }
     block.push(0);
     block
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn args(items: &[&str]) -> Vec<String> {
+        items.iter().map(|s| s.to_string()).collect()
+    }
+
+    fn system32() -> String {
+        system_root()
+            .join("System32")
+            .to_string_lossy()
+            .into_owned()
+    }
+
+    fn pin_of(path: &str, id: &str, hash: &str) -> Pin {
+        Pin {
+            path: path.to_string(),
+            id: id.to_string(),
+            hash: hash.to_string(),
+            held: None,
+        }
+    }
+
+    fn refusal_code(result: Result<Resolved, Refusal>) -> &'static str {
+        match result {
+            Ok(_) => panic!("expected a refusal, the command resolved"),
+            Err(refusal) => refusal.code,
+        }
+    }
+
+    fn block_entries(block: &[u16]) -> Vec<String> {
+        assert_eq!(&block[block.len() - 2..], &[0u16, 0u16]);
+        block[..block.len() - 1]
+            .split(|&unit| unit == 0)
+            .filter(|entry| !entry.is_empty())
+            .map(|entry| String::from_utf16(entry).unwrap())
+            .collect()
+    }
+
+    #[test]
+    fn quote_leaves_plain_arguments_alone() {
+        assert_eq!(quote("plain"), "plain");
+        assert_eq!(quote(r"C:\dir\"), r"C:\dir\");
+    }
+
+    #[test]
+    fn quote_wraps_empty_and_spaced_arguments() {
+        assert_eq!(quote(""), "\"\"");
+        assert_eq!(quote("a b"), "\"a b\"");
+        assert_eq!(quote(r"C:\my dir\"), r#""C:\my dir\\""#);
+    }
+
+    #[test]
+    fn quote_escapes_embedded_quotes_and_the_backslashes_before_them() {
+        assert_eq!(quote(r#"say "hi""#), r#""say \"hi\"""#);
+        assert_eq!(quote(r#"a\"b c"#), r#""a\\\"b c""#);
+    }
+
+    #[test]
+    fn command_line_quotes_the_program_and_each_argument() {
+        assert_eq!(
+            command_line(&args(&[r"C:\Tools\t.exe", "a b", "c"])),
+            r#""C:\Tools\t.exe" "a b" c"#
+        );
+    }
+
+    #[test]
+    fn command_line_quotes_cmd_arguments_like_any_other_program() {
+        assert_eq!(
+            command_line(&args(&["cmd", "/d", "/s", "/c", r#"a "b""#])),
+            r#""cmd" /d /s /c "a \"b\"""#
+        );
+    }
+
+    #[test]
+    fn environment_block_has_unique_sorted_keys_and_a_double_terminator() {
+        crate::install_test_config();
+        let entries = block_entries(&environment(Path::new(r"C:\Data\tmp")));
+        let keys: Vec<String> = entries
+            .iter()
+            .map(|e| e.split('=').next().unwrap_or("").to_ascii_uppercase())
+            .collect();
+        let mut sorted = keys.clone();
+        sorted.sort();
+        assert_eq!(keys, sorted);
+        let mut unique = sorted.clone();
+        unique.dedup();
+        assert_eq!(unique, sorted);
+    }
+
+    #[test]
+    fn environment_points_temp_at_the_given_folder_and_comspec_at_system_cmd() {
+        let entries = block_entries(&environment(Path::new(r"C:\Data\tmp")));
+        assert!(entries.contains(&r"TEMP=C:\Data\tmp".to_string()));
+        assert!(entries.contains(&r"TMP=C:\Data\tmp".to_string()));
+        let comspec = entries.iter().find(|e| e.starts_with("ComSpec=")).unwrap();
+        assert!(comspec.ends_with(r"\System32\cmd.exe"));
+    }
+
+    #[test]
+    fn text_ok_refuses_control_and_invisible_characters() {
+        assert!(text_ok("line one\nline two\tend"));
+        assert!(text_ok("h\u{e9}llo w\u{f6}rld"));
+        assert!(!text_ok("bell\u{7}"));
+        assert!(!text_ok("zero\u{200B}width"));
+        assert!(!text_ok("bidi\u{202E}override"));
+        assert!(!text_ok("bom\u{FEFF}"));
+    }
+
+    #[test]
+    fn interpreters_and_launchers_are_recognised_by_name() {
+        for name in [
+            "powershell",
+            "pwsh",
+            "cmd",
+            "python",
+            "python3",
+            "python311",
+            "pythonw",
+            "py",
+            "pyw",
+            "node",
+            "wscript",
+            "powershell_ise",
+        ] {
+            assert!(is_launcher(name), "{name}");
+        }
+        assert!(!is_launcher("sort"));
+        assert!(!is_launcher("whoami"));
+    }
+
+    #[test]
+    fn lexical_resolves_dot_and_dot_dot_without_touching_the_disk() {
+        assert_eq!(
+            lexical(Path::new(r"C:\a\.\b\..\c")),
+            PathBuf::from(r"C:\a\c")
+        );
+        assert_eq!(
+            lexical(Path::new(r"C:\a\b\..\..\..\..\c")),
+            PathBuf::from(r"C:\c")
+        );
+    }
+
+    #[test]
+    fn same_spelling_ignores_case_and_a_trailing_slash_only() {
+        assert!(same_spelling(
+            Path::new(r"C:\Windows\"),
+            Path::new(r"c:\windows")
+        ));
+        assert!(!same_spelling(
+            Path::new(r"C:\Windows"),
+            Path::new(r"C:\Windows2")
+        ));
+    }
+
+    #[test]
+    fn plain_accepts_only_local_drive_paths_and_strips_the_verbatim_prefix() {
+        assert_eq!(
+            plain(Path::new(r"\\?\C:\Windows")),
+            Some(PathBuf::from(r"C:\Windows"))
+        );
+        assert_eq!(
+            plain(Path::new(r"d:\data")),
+            Some(PathBuf::from(r"d:\data"))
+        );
+        assert_eq!(plain(Path::new(r"\\server\share\x")), None);
+        assert_eq!(plain(Path::new(r"\\?\UNC\server\share")), None);
+        assert_eq!(plain(Path::new(r"\\?\Volume{0a1b}\x")), None);
+        assert_eq!(plain(Path::new(r"C:relative")), None);
+        assert_eq!(plain(Path::new(r"relative\x")), None);
+    }
+
+    /// Proves one argument against System32 with the answer about the drive root given.
+    fn prove(arg: &str, _root_closed: bool) -> Result<Vec<Pin>, Refusal> {
+        crate::install_test_config();
+        let mut pins = Vec::new();
+        prove_argument(arg, Path::new(&system32()), &mut pins)?;
+        Ok(pins)
+    }
+
+    fn assert_refused_even_with_a_closed_root(inputs: &[&str]) {
+        for input in inputs {
+            assert_eq!(
+                prove(input, true).err().map(|r| r.code),
+                Some("argument_not_locked_down"),
+                "{input}"
+            );
+        }
+    }
+
+    fn assert_accepted(input: &str, pinned: usize) {
+        match prove(input, true) {
+            Ok(pins) => assert_eq!(pins.len(), pinned, "{input}"),
+            Err(refusal) => panic!("{input}: {}", refusal.message),
+        }
+    }
+
+    #[test]
+    fn plain_words_and_dash_switches_pin_nothing() {
+        for input in ["query", "spooler", "10.0.0.1", "-n", "-all", "--verbose"] {
+            assert_accepted(input, 0);
+        }
+    }
+
+    #[test]
+    fn a_word_or_whole_path_that_names_an_admin_only_file_pins_it() {
+        assert_accepted("kernel32.dll", 1);
+        assert_accepted(r"drivers\etc\hosts", 1);
+        assert_refused_even_with_a_closed_root(&["drivers/etc/hosts"]);
+        assert_accepted(&format!(r"{}\whoami.exe", system32()), 1);
+    }
+
+    #[test]
+    fn what_cannot_be_proven_not_to_be_a_path_is_refused() {
+        assert_refused_even_with_a_closed_root(&[
+            "",
+            "Users:R",
+            "start=auto",
+            "two words",
+            "PROGRA~1",
+            "a,b",
+            "name.",
+            "name ",
+        ]);
+    }
+
+    #[test]
+    fn network_addresses_variables_and_registry_paths_are_refused() {
+        assert_refused_even_with_a_closed_root(&[
+            r"\\server\share\x.txt",
+            r"\\?\C:\Windows\win.ini",
+            "//server/share",
+            "file:///C:/Windows/win.ini",
+            "%TEMP%",
+            "$env:USERPROFILE",
+            r"HKLM\Software\X",
+            "HKCU",
+            r"HKEY_LOCAL_MACHINE\Software",
+        ]);
+    }
+
+    #[test]
+    fn a_slash_name_is_a_switch_only_where_the_drive_root_is_closed() {
+        for input in ["/f10-newname", "/all"] {
+            assert_refused_even_with_a_closed_root(&[input]);
+            assert_eq!(
+                prove(input, false).err().map(|r| r.code),
+                Some("argument_not_locked_down"),
+                "{input}"
+            );
+        }
+        assert_refused_even_with_a_closed_root(&["/Windows", "/a/b", "/?", r"\f10-missing"]);
+    }
+
+    #[test]
+    fn a_switch_whose_end_names_something_in_the_working_folder_is_refused() {
+        assert_refused_even_with_a_closed_root(&["-Idrivers", "/Idrivers"]);
+        assert_accepted("-If10-missing", 0);
+    }
+
+    #[test]
+    fn a_drive_relative_path_attached_to_a_switch_is_refused() {
+        assert_refused_even_with_a_closed_root(&["-oC:foo", "/out:C:foo", "xC:foo"]);
+    }
+
+    #[test]
+    fn a_file_the_agent_can_change_is_not_pinned() {
+        crate::install_test_config();
+        let mut pins = Vec::new();
+        let exe = std::env::current_exe().unwrap();
+        let result = pin_existing(&exe, &mut pins);
+        assert!(matches!(result, Err(ref r) if r.code == "argument_not_locked_down"));
+        assert!(pins.is_empty());
+    }
+
+    #[test]
+    fn an_administrator_only_file_is_pinned_by_path_identity_and_hash() {
+        crate::install_test_config();
+        let mut pins = Vec::new();
+        let cmd = PathBuf::from(system32()).join("cmd.exe");
+        pin_existing(&cmd, &mut pins).unwrap_or_else(|r| panic!("{}", r.message));
+        assert_eq!(pins.len(), 1);
+        assert!(pins[0].path.ends_with(r"\system32\cmd.exe"));
+        assert_eq!(pins[0].id.len(), 25);
+        assert_eq!(pins[0].hash.len(), 64);
+    }
+
+    #[test]
+    fn file_identity_and_hash_are_stable_for_the_same_file() {
+        let cmd = PathBuf::from(system32()).join("cmd.exe");
+        let id = file_id(&cmd).expect("cmd.exe has a file identity");
+        assert_eq!(id.len(), 25);
+        assert_eq!(file_id(&cmd), Some(id));
+        let hash = pin_file(&cmd).expect("cmd.exe can be pinned").hash;
+        assert_eq!(hash.len(), 64);
+        assert_eq!(pin_file(&cmd).map(|pin| pin.hash), Some(hash));
+    }
+
+    #[test]
+    fn file_identity_and_pin_are_absent_for_folders_and_missing_paths() {
+        let folder = PathBuf::from(system32());
+        assert_eq!(file_id(&folder), None);
+        let missing = Path::new(r"C:\f10-missing\none.exe");
+        assert_eq!(file_id(missing), None);
+        assert!(pin_file(missing).is_none());
+    }
+
+    #[test]
+    fn identity_stem_names_a_known_program_and_nothing_else() {
+        assert_eq!(
+            identity_stem(&PathBuf::from(system32()).join("cmd.exe")),
+            Some("cmd")
+        );
+        let hosts = PathBuf::from(system_root())
+            .join("System32")
+            .join("drivers")
+            .join("etc")
+            .join("hosts");
+        assert_eq!(identity_stem(&hosts), None);
+    }
+
+    #[test]
+    fn pins_digest_changes_when_any_pinned_file_changes() {
+        crate::install_test_config();
+        let program = pin_of(r"c:\windows\system32\sort.exe", "1:2", "aa");
+        let extra = pin_of(r"c:\windows\system32\find.exe", "3:4", "bb");
+        let base = pins_digest(&program, &[]);
+        assert_eq!(base.len(), 64);
+        assert_eq!(base, pins_digest(&program, &[]));
+        assert_ne!(
+            base,
+            pins_digest(&pin_of(r"c:\windows\system32\sort.exe", "1:2", "ab"), &[])
+        );
+        assert_ne!(
+            base,
+            pins_digest(&pin_of(r"c:\windows\system32\sort.exe", "1:9", "aa"), &[])
+        );
+        assert_ne!(base, pins_digest(&program, std::slice::from_ref(&extra)));
+    }
+
+    #[test]
+    fn pins_digest_does_not_blur_path_id_and_hash() {
+        crate::install_test_config();
+        assert_ne!(
+            pins_digest(&pin_of("ab", "c", "d"), &[]),
+            pins_digest(&pin_of("a", "bc", "d"), &[])
+        );
+    }
+
+    #[test]
+    fn resolve_refuses_an_empty_or_invisible_command_before_touching_disk() {
+        crate::install_test_config();
+        assert_eq!(refusal_code(resolve(&[], None)), "invalid");
+        assert_eq!(
+            refusal_code(resolve(&args(&["cmd\u{202E}"]), None)),
+            "invalid"
+        );
+    }
+
+    #[test]
+    fn resolve_refuses_a_working_folder_that_is_missing_or_user_owned() {
+        crate::install_test_config();
+        assert_eq!(
+            refusal_code(resolve(&args(&["cmd"]), Some(r"C:\f10-missing-folder"))),
+            "folder_unsafe"
+        );
+        let temp = std::env::temp_dir().to_string_lossy().into_owned();
+        assert_eq!(
+            refusal_code(resolve(&args(&["cmd"]), Some(temp.as_str()))),
+            "folder_unsafe"
+        );
+    }
+
+    #[test]
+    fn resolve_refuses_relative_unknown_and_non_exe_programs() {
+        crate::install_test_config();
+        let folder = system32();
+        let f = Some(folder.as_str());
+        assert_eq!(
+            refusal_code(resolve(&args(&[r"..\cmd.exe"]), f)),
+            "program_unsafe"
+        );
+        assert_eq!(
+            refusal_code(resolve(&args(&["f10-no-such-tool"]), f)),
+            "program_unknown"
+        );
+        let hosts = format!(r"{}\drivers\etc\hosts", folder);
+        assert_eq!(
+            refusal_code(resolve(&args(&[hosts.as_str()]), f)),
+            "unsupported_interpreter"
+        );
+    }
+
+    #[test]
+    fn resolve_refuses_launchers_script_files_banned_text_and_interpreter_arguments() {
+        crate::install_test_config();
+        let folder = system32();
+        let f = Some(folder.as_str());
+        assert_eq!(
+            refusal_code(resolve(&args(&["wscript"]), f)),
+            "unsupported_interpreter"
+        );
+        assert_eq!(
+            refusal_code(resolve(&args(&["powershell", "-File", "x.ps1"]), f)),
+            "unsupported_interpreter"
+        );
+        assert_eq!(
+            refusal_code(resolve(
+                &args(&["powershell", "-Command", "iex 'Get-Date'"]),
+                f
+            )),
+            "unsupported_interpreter"
+        );
+        assert_eq!(
+            refusal_code(resolve(&args(&["sort", "@responses.txt"]), f)),
+            "unsupported_interpreter"
+        );
+        assert_eq!(
+            refusal_code(resolve(&args(&["sort", "cmd"]), f)),
+            "unsupported_interpreter"
+        );
+    }
+
+    #[test]
+    fn resolve_refuses_profile_folder_text_and_oversized_text() {
+        crate::install_test_config();
+        let folder = system32();
+        let f = Some(folder.as_str());
+        let big = format!("Write-Output {}", "a".repeat(64 * 1024));
+        for text in ["Get-ChildItem $env:USERPROFILE", big.as_str()] {
+            assert_eq!(
+                refusal_code(resolve(&args(&["powershell", "-Command", text]), f)),
+                "unsupported_interpreter"
+            );
+        }
+    }
+
+    #[test]
+    fn resolve_refuses_text_that_named_a_user_file_by_splitting_its_drive_letter() {
+        crate::install_test_config();
+        let folder = system32();
+        let text = r". ('C:\'+'Users\Public\run.ps1')";
+        assert_eq!(
+            refusal_code(resolve(
+                &args(&["powershell", "-Command", text]),
+                Some(folder.as_str())
+            )),
+            "unsupported_interpreter"
+        );
+    }
+
+    #[test]
+    fn resolve_refuses_every_interpreter_however_it_is_named() {
+        crate::install_test_config();
+        let folder = system32();
+        let f = Some(folder.as_str());
+        let cases: [(&str, &[&str]); 18] = [
+            ("powershell", &["-Command", "Get-Date"]),
+            ("powershell", &["-c", "Get-Date"]),
+            ("powershell", &["-EncodedCommand", "ZQBj"]),
+            ("powershell", &["-File", "x.ps1"]),
+            ("pwsh", &["-Command", "Get-Date"]),
+            ("pwsh", &["-c", "Get-Date"]),
+            ("pwsh", &["-EncodedCommand", "ZQBj"]),
+            ("pwsh", &["-File", "x.ps1"]),
+            ("cmd", &["/c", "dir"]),
+            ("cmd", &["/k", "dir"]),
+            ("python", &["-c", "print(1)"]),
+            ("python", &["-m", "pip"]),
+            ("python3", &["-c", "print(1)"]),
+            ("python3", &["-m", "pip"]),
+            ("py", &["-c", "print(1)"]),
+            ("py", &["-m", "pip"]),
+            ("node", &["-e", "1+1"]),
+            ("node", &["-p", "1+1"]),
+        ];
+        for (name, rest) in cases {
+            let full = match name {
+                "powershell" => format!(r"{folder}\WindowsPowerShell\v1.0\powershell.exe"),
+                "cmd" => format!(r"{folder}\cmd.exe"),
+                _ => format!(r"C:\Program Files\f10-missing\{name}.exe"),
+            };
+            let upper = name.to_ascii_uppercase();
+            let with_exe = format!("{name}.exe");
+            for program in [name, with_exe.as_str(), upper.as_str(), full.as_str()] {
+                let mut argv = args(&[program]);
+                argv.extend(args(rest));
+                assert_eq!(
+                    refusal_code(resolve(&argv, f)),
+                    "unsupported_interpreter",
+                    "{argv:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn resolve_refuses_a_renamed_copy_of_an_interpreter_the_agent_made() {
+        crate::install_test_config();
+        let folder = system32();
+        let copy = std::env::temp_dir().join(format!("f10-renamed-{}.exe", std::process::id()));
+        std::fs::copy(format!(r"{folder}\cmd.exe"), &copy).unwrap();
+        let program = copy.to_string_lossy().into_owned();
+        let code = refusal_code(resolve(
+            &args(&[program.as_str(), "/c", "dir"]),
+            Some(folder.as_str()),
+        ));
+        std::fs::remove_file(&copy).unwrap();
+        assert_eq!(code, "program_unsafe");
+    }
+
+    #[test]
+    fn identity_stem_names_powershell_by_its_file_identity() {
+        let program = PathBuf::from(system32())
+            .join("WindowsPowerShell")
+            .join("v1.0")
+            .join("powershell.exe");
+        assert_eq!(identity_stem(&program), Some("powershell"));
+    }
+
+    #[test]
+    fn resolve_accepts_a_pinned_program_with_plain_arguments_and_is_stable() {
+        crate::install_test_config();
+        let folder = system32();
+        assert_eq!(
+            refusal_code(resolve(&args(&["whoami", "-all"]), Some(folder.as_str()))),
+            "argument_not_locked_down"
+        );
+    }
+
+    fn whoami(arg: &str) -> Result<Resolved, Refusal> {
+        crate::install_test_config();
+        let folder = system32();
+        resolve(&args(&["whoami", arg]), Some(folder.as_str()))
+    }
+
+    fn assert_unproven(inputs: &[&str]) {
+        for input in inputs {
+            assert_eq!(
+                refusal_code(whoami(input)),
+                "argument_not_locked_down",
+                "{input}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_drive_path_attached_to_a_switch_is_refused_even_when_it_is_admin_only() {
+        let file = format!(r"{}\cmd.exe", system32());
+        for input in [format!("/out:{file}"), format!("-o={file}")] {
+            assert!(whoami(&input).is_err(), "{input}");
+        }
+        assert_unproven(&[
+            r"/out:D:\x\y.exe",
+            r"-o=C:\Users\Public\a",
+            r"-oC:\Users\Public\a",
+        ]);
+    }
+
+    #[test]
+    fn a_network_path_attached_to_a_switch_is_refused() {
+        assert_unproven(&[r"/src:\\server\share\x", r"-I\\server\share\x"]);
+    }
+
+    #[test]
+    fn a_missing_path_the_agent_could_create_is_refused() {
+        assert_unproven(&[
+            r"\f10-missing\run.exe",
+            r"/out:\f10-missing\x",
+            r"-o\f10-missing\x",
+            r"C:\f10-missing\x.exe",
+            r"C:\Windows f10\x.exe",
+            r"\Windows f10\x.exe",
+            r"f10-missing\x.exe",
+        ]);
+    }
+
+    #[test]
+    fn a_token_too_long_to_check_is_refused() {
+        let long = "a".repeat(261);
+        let rooted = format!(r"x\{long}");
+        assert_unproven(&[long.as_str(), rooted.as_str()]);
+    }
+
+    #[test]
+    fn a_wildcard_is_refused() {
+        assert_unproven(&[
+            r"C:\Windows\*.exe",
+            "*.txt",
+            r"C:\Windows\System32\drivers\etc\host?",
+        ]);
+    }
+
+    #[test]
+    fn a_bare_drive_or_drive_root_is_refused() {
+        assert_unproven(&[
+            r"C:\", "C:", "C:/", "/out:C:", r"\", "/", r"C:\.", "C:x.exe",
+        ]);
+    }
+
+    #[test]
+    fn an_interpreter_with_its_switches_inside_one_argument_is_refused() {
+        crate::install_test_config();
+        let folder = system32();
+        for input in [
+            "cmd /c dir",
+            r"C:\Windows\System32\cmd.exe /c dir",
+            "/tr:powershell.exe -c x",
+        ] {
+            assert_eq!(
+                refusal_code(resolve(&args(&["sort", input]), Some(folder.as_str()))),
+                "unsupported_interpreter",
+                "{input}"
+            );
+        }
+    }
+
+    #[test]
+    fn folders_are_refused() {
+        let windows = system_root().to_string_lossy().into_owned();
+        let system32 = system32();
+        assert_unproven(&[windows.as_str(), system32.as_str(), ".", "..", "drivers"]);
+    }
+
+    #[test]
+    fn resolve_holds_the_program_and_each_named_file() {
+        assert_unproven(&[r"drivers\etc\hosts"]);
+    }
+
+    #[test]
+    fn a_held_file_cannot_be_written_deleted_or_renamed_until_it_is_dropped() {
+        let path = std::env::temp_dir().join(format!("f10-held-{}", std::process::id()));
+        let other = path.with_extension("moved");
+        std::fs::write(&path, "a").unwrap();
+        let held = hold(&path).unwrap();
+        assert!(std::fs::OpenOptions::new().write(true).open(&path).is_err());
+        assert!(std::fs::rename(&path, &other).is_err());
+        assert!(std::fs::remove_file(&path).is_err());
+        assert!(File::open(&path).is_ok());
+        drop(held);
+        std::fs::remove_file(&path).unwrap();
+    }
+
+    #[test]
+    fn a_held_program_still_starts() {
+        let program = PathBuf::from(system32()).join("whoami.exe");
+        let held = hold(&program).unwrap();
+        let status = std::process::Command::new(&program)
+            .stdout(std::process::Stdio::null())
+            .status()
+            .unwrap();
+        drop(held);
+        assert!(status.success());
+    }
+
+    #[test]
+    fn the_added_launchers_are_refused_as_programs_and_arguments() {
+        crate::install_test_config();
+        let folder = system32();
+        let f = Some(folder.as_str());
+        for name in ["reg", "netsh", "diskshadow", "certutil", "deno", "bun"] {
+            for argv in [args(&[name]), args(&["whoami", name])] {
+                assert_eq!(
+                    refusal_code(resolve(&argv, f)),
+                    "unsupported_interpreter",
+                    "{argv:?}"
+                );
+            }
+        }
+    }
 }

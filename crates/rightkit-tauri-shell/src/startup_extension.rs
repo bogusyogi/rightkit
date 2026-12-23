@@ -136,4 +136,8 @@ mod presentation_once_tests {
         set_presentation(&NoExtension);
         assert!(hidden());
     }
+    #[test]
+    fn the_shipped_entry_sets_no_presentation() {
+        assert_eq!(NoExtension.presentation(), None);
+    }
 }

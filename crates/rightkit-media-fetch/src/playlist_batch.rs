@@ -18,20 +18,26 @@ use crate::protocol::{
     validate_media_spec, EngineError, EntitlementsSnapshot, JobInfo, Kind, PlaylistResponse, Stage,
     PLAYLIST_DEFAULT_LIMIT, PLAYLIST_MAX_LIMIT,
 };
+use crate::text::FetchText;
 use crate::MediaSpec;
 
 /// What a batch run needs from its host besides the lister and the queue.
 pub struct BatchContext<'a> {
-    /// The product's display name, used in "needs `<product>` Pro" messages.
-    pub product: &'a str,
+    /// The host's sentences.
+    pub text: &'a FetchText,
     /// Mints the id of one queued child job.
     pub new_id: &'a dyn Fn() -> String,
 }
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum PlaylistErr {
-    /// yt-dlp could not list the playlist (message for the user).
+    /// The link names no playlist or channel.
+    NotAPlaylist,
+    /// yt-dlp did not start or broke off; the value is the reason.
     Failed(String),
+    /// yt-dlp could not list the playlist; the value is the end of its output.
+    NotListed(String),
+    TimedOut,
     /// The user cancelled the listing.
     Cancelled,
 }
@@ -72,9 +78,7 @@ pub fn enumerate_entries(
     should_cancel: &dyn Fn() -> bool,
 ) -> Result<Vec<String>, PlaylistErr> {
     if classify_playlist(playlist_url).is_none() {
-        return Err(PlaylistErr::Failed(
-            "that link is not a playlist or channel".into(),
-        ));
+        return Err(PlaylistErr::NotAPlaylist);
     }
     let limit = limit as usize;
     let listing = playlist_listing_url(playlist_url);
@@ -136,23 +140,28 @@ pub fn run_playlist_batch(
     if classify_playlist(url).is_none() {
         return Err(EngineError::new(
             "playlist_unsupported",
-            "that link is not a playlist or channel",
+            ctx.text.not_a_playlist,
         ));
     }
     // Defense in depth: the shell gates this, a crafted request must not skip it.
-    validate_media_spec(media.as_ref(), entitlements, ctx.product)
+    validate_media_spec(media.as_ref(), entitlements, ctx.text)
         .map_err(|message| EngineError::new("license_required", message))?;
     let limit = resolve_limit(limit);
     let entries =
         enumerate_entries(lister, url.trim(), limit, should_cancel).map_err(|err| match err {
+            PlaylistErr::NotAPlaylist => EngineError::new("playlist_list", ctx.text.not_a_playlist),
             PlaylistErr::Failed(message) => EngineError::new("playlist_list", message),
-            PlaylistErr::Cancelled => EngineError::new("playlist_list", "listing was cancelled"),
+            PlaylistErr::NotListed(output) => EngineError::new(
+                "playlist_list",
+                ctx.text.playlist_not_listed.replace("{error}", &output),
+            ),
+            PlaylistErr::TimedOut => EngineError::new("playlist_list", ctx.text.playlist_timed_out),
+            PlaylistErr::Cancelled => {
+                EngineError::new("playlist_list", ctx.text.playlist_cancelled)
+            }
         })?;
     if entries.is_empty() {
-        return Err(EngineError::new(
-            "playlist_empty",
-            "no videos were found in that playlist",
-        ));
+        return Err(EngineError::new("playlist_empty", ctx.text.playlist_empty));
     }
     let found = entries.len() as u32;
     let mut job_ids = Vec::new();
@@ -217,11 +226,11 @@ impl PlaylistLister for YtDlpLister {
         crate::playlist::list_playlist_entries(&self.ytdlp_cmd, listing_url, limit, &|| {
             should_cancel()
         })
-        .map_err(|message| {
+        .map_err(|error| {
             if should_cancel() {
                 PlaylistErr::Cancelled
             } else {
-                PlaylistErr::Failed(message)
+                error
             }
         })
     }
@@ -241,7 +250,7 @@ mod tests {
 
     fn ctx() -> BatchContext<'static> {
         BatchContext {
-            product: "Product",
+            text: &FetchText::FIELD_NAMES,
             new_id: &make_id,
         }
     }
@@ -274,8 +283,11 @@ mod tests {
             self.asked.set(limit);
             *self.asked_url.borrow_mut() = listing_url.to_string();
             match &self.fail {
+                Some(PlaylistErr::NotAPlaylist) => Err(PlaylistErr::NotAPlaylist),
                 Some(PlaylistErr::Cancelled) => Err(PlaylistErr::Cancelled),
                 Some(PlaylistErr::Failed(m)) => Err(PlaylistErr::Failed(m.clone())),
+                Some(PlaylistErr::NotListed(m)) => Err(PlaylistErr::NotListed(m.clone())),
+                Some(PlaylistErr::TimedOut) => Err(PlaylistErr::TimedOut),
                 None => Ok(self.links.clone()),
             }
         }

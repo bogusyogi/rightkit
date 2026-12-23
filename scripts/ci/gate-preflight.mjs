@@ -3,6 +3,7 @@ import { checkForeignSymbols } from "./foreign-symbols.mjs";
 import { unrunTests } from "./unrun-tests.mjs";
 import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { main, namedFolders } from "../preflight.mjs";
@@ -21,26 +22,60 @@ function sourceCheckout(dir) {
   try { return path.resolve(sourceRelease(dir), "../.."); } catch { return dir; }
 }
 
-export function selectedRange(dir, commit) {
+/** The tree of the files on disk, read as the gate reads it (its commit.go diskTree): in a copy of the index, with new files and without its own notes. */
+function diskTree(dir) {
+  const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "rk-preflight-index-"));
+  const index = path.join(scratch, "index");
+  const git = (args, input) => execFileSync("git", args, { cwd: dir, env: { ...process.env, GIT_INDEX_FILE: index }, encoding: "utf8", input, maxBuffer: 1 << 28, stdio: ["pipe", "pipe", "pipe"] });
+  try {
+    const theirs = path.resolve(dir, execFileSync("git", ["rev-parse", "--git-path", "index"], { cwd: dir, encoding: "utf8" }).trim());
+    if (fs.existsSync(theirs)) {
+      const { mtime } = fs.statSync(theirs);
+      fs.copyFileSync(theirs, index);
+      fs.utimesSync(index, mtime, mtime); // by its age git knows which files it has to read again
+    }
+    const hidden = git(["ls-files", "-v", "-z"]).split("\0").filter((row) => /^[Sa-z] /.test(row)).map((row) => `${row.slice(2)}\0`).join("");
+    if (hidden) for (const flag of ["--no-assume-unchanged", "--no-skip-worktree"]) git(["update-index", flag, "-z", "--stdin"], hidden);
+    git(["-c", "advice.addEmbeddedRepo=false", "-c", "core.safecrlf=false", "add", "--all", "--", ".", ":(exclude,glob)**/.gate-inputs/**", ":(exclude,glob)**/.legion/**"]);
+    return git(["write-tree"]).trim();
+  } finally { fs.rmSync(scratch, { recursive: true, force: true }); }
+}
+
+/** A commit on HEAD that no branch holds, with `tree` as its files: the rules then read uncommitted files as they read a commit. Its one
+ * merge base with main is HEAD's own; HEAD's parent is its second parent because the rules about commit messages leave merges out. */
+function standIn(dir, tree) {
+  const git = (args, options = {}) => execFileSync("git", args, { cwd: dir, encoding: "utf8", ...options }).trim();
+  const env = { ...process.env };
+  for (const role of ["AUTHOR", "COMMITTER"]) Object.assign(env, { [`GIT_${role}_NAME`]: "preflight", [`GIT_${role}_EMAIL`]: "preflight@example.invalid", [`GIT_${role}_DATE`]: git(["log", "-1", "--format=%cI"]) });
+  return git(["commit-tree", tree, "-p", "HEAD", "-p", "HEAD^1", "-m", "Uncommitted files on disk"], { env });
+}
+
+/** The commit the rules check and its base. With uncommitted files the gate names the tree of the files on disk (OD-20): there is no commit, so one stands in. */
+export function selectedRange(dir, selected) {
   const git = (rev) => execFileSync("git", ["rev-parse", "--verify", rev], { cwd: dir, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
-  if (!/^[0-9a-f]{40}$/.test(commit ?? "") || git("HEAD") !== commit) throw new Error("GATE_COMMIT must match the selected checkout HEAD");
+  const isTree = () => spawnSync("git", ["cat-file", "-t", selected], { cwd: dir, encoding: "utf8" }).stdout?.trim() === "tree";
+  const named = /^[0-9a-f]{40}$/.test(selected ?? "");
+  const isHead = named && git("HEAD") === selected;
+  if (!isHead && !(named && isTree() && diskTree(dir) === selected)) throw new Error("GATE_COMMIT must match the selected checkout HEAD or the tree of the files on disk");
   // Gate 0.6.10 checks a copy that has the source's objects and no remotes, so main is asked of the source checkout there.
   const main = [dir, sourceCheckout(dir)].map((at) => spawnSync("git", ["rev-parse", "--verify", "-q", "refs/remotes/origin/main"], { cwd: at, encoding: "utf8" }).stdout?.trim()).find(Boolean);
   const onMain = (rev) => Boolean(main) && spawnSync("git", ["merge-base", "--is-ancestor", rev, main], { cwd: dir, stdio: "ignore" }).status === 0;
+  let parent;
   try {
     const first = git("HEAD^1^{commit}");
     let second = null;
-    try { second = git("HEAD^2^{commit}"); } catch { return { commit, parent: first }; }
+    try { second = git("HEAD^2^{commit}"); } catch { /* not a merge */ }
     // A merge is compared with main's side of it: main merged into a branch is its second parent, and what main changed is not this branch's change.
-    return { commit, parent: !onMain(first) && onMain(second) ? second : first };
+    parent = second && !onMain(first) && onMain(second) ? second : first;
   } catch { throw new Error("preflight requires the selected commit's first parent. Fetch checkout history before starting the gate"); }
+  return { commit: isHead ? selected : standIn(dir, selected), parent };
 }
 
 // Reuse the production selector, shard planner and secret scanner without
 // asserting a GitHub identity, dispatching a run or executing shard commands.
-export async function planCommitted(dir, parent) {
+export async function planCommitted(dir, parent, commit) {
   const planFor = (host, args) => {
-    const output = execFileSync(process.execPath, ["scripts/ci/gate.mjs", "--plan", "--host", host, ...args], {
+    const output = execFileSync(process.execPath, ["scripts/ci/gate.mjs", "--plan", "--host", host, "--head", commit, ...args], {
       cwd: dir, encoding: "utf8", maxBuffer: 16 * 1024 * 1024,
     });
     const plan = JSON.parse(output);
@@ -140,12 +175,12 @@ async function managed() {
   }
   process.env.RK_REPOSITORY_NAME = sourceRepositoryName(release);
   const files = execFileSync("git", ["ls-tree", "-r", "-z", "--name-only", commit], { cwd: root, encoding: "utf8", maxBuffer: 1 << 28 }).split("\0").filter(Boolean);
-  const unlinked = checkForeignSymbols({ root });
+  const unlinked = checkForeignSymbols({ root, files });
   const problems = [...unrunTests({ root, files, parseToml }), ...(unlinked.problems ?? [])];
   if (unlinked.notRun) console.log(`preflight: declared system functions not looked up: ${unlinked.notRun}`);
   for (const problem of problems) console.error(`preflight: ${problem}`);
   if (problems.length) return 1;
-  console.log(`preflight: repository rules on ${commit}, base ${parent}`);
+  console.log(`preflight: repository rules on ${commit}${commit === process.env.GATE_COMMIT ? "" : " (uncommitted files on disk)"}, base ${parent}`);
   const folders = namedFolders(process.env.GATE_WORKSPACES, read(root, ".gate.toml"), (file) => manifestName(root, file));
   console.log(`preflight: build named ${(process.env.GATE_WORKSPACES ?? "").trim() || "no workspace"}; unit rules cover ${folders ? folders.join(", ") : "the whole repository"}`);
   const changed = folders ? execFileSync("git", ["diff", "--name-only", "-z", "--no-renames", parent, commit, "--"], { cwd: root, encoding: "utf8", maxBuffer: 1 << 28 }).split("\0").filter(Boolean) : null;
@@ -156,7 +191,7 @@ async function managed() {
     return code;
   }
   console.log("preflight: planning Windows and macOS commands and scanning their selected inputs");
-  const { windows, macos, scanned } = await planCommitted(root, parent);
+  const { windows, macos, scanned } = await planCommitted(root, parent, commit);
   console.log(`preflight: ${windows} Windows and ${macos} macOS commands planned, ${scanned} directories scanned`);
   return code;
 }

@@ -12,6 +12,11 @@ import {
 import type { ComposerEffort } from "@rightkit/agent-ui-core/state/composerStore";
 
 export type EffortTier = "faster" | "balanced" | "deeper";
+
+/** Which fallback model prompt applies when no model label is selected. */
+export function modelPromptKey(modelUnavailable: boolean, modelOptionsCount: number): "connect" | "choose" {
+  return !modelUnavailable && modelOptionsCount === 0 ? "connect" : "choose";
+}
 export const EFFORT_TIERS: readonly EffortTier[] = ["faster", "balanced", "deeper"];
 export function effortTier(effort: ComposerEffort): EffortTier {
   return effort === "smarter" ? "deeper" : effort;

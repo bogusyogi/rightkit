@@ -914,3 +914,18 @@ fn cpu_temperature_loop(host: &Host) {
 }
 
 const CPU_TEMPERATURE_PACE: Duration = Duration::from_secs(120);
+
+#[cfg(test)]
+mod latch_tests {
+    use super::{Latch, Transition};
+
+    #[test]
+    fn latch_reports_edges_only() {
+        let mut latch = Latch::new();
+        assert!(latch.observe(false) == Transition::Unchanged);
+        assert!(latch.observe(true) == Transition::Failed);
+        assert!(latch.observe(true) == Transition::Unchanged);
+        assert!(latch.observe(false) == Transition::Recovered);
+        assert!(latch.observe(false) == Transition::Unchanged);
+    }
+}

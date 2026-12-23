@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { worktreeProjectFor } from "@rightkit/agent-ui-core/lib/worktrees/worktreeSession";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   createWorktree,
   listProjectWorktrees,
@@ -105,4 +106,9 @@ export function useWorktreeProjection({
   }, [config, project, refresh]);
 
   return { status, worktrees, lastKnown, reason, refresh, create, remove };
+}
+
+/** The worktree project of a session's project id or workspace root. */
+export function useWorktreeProject(...[projectId, workspaceRoot]: Parameters<typeof worktreeProjectFor>) {
+  return useMemo(() => worktreeProjectFor(projectId, workspaceRoot), [projectId, workspaceRoot]);
 }

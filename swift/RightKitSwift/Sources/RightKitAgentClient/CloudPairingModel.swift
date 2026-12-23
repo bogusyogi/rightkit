@@ -99,6 +99,19 @@ public final class CloudPairingModel {
         return candidate
     }
 
+    /// A caller that takes the config keeps it; otherwise `save` stores it. False when saving failed.
+    public func complete(
+        _ config: DaemonConfig,
+        onPaired: ((DaemonConfig) -> Void)?,
+        save: @escaping @MainActor (DaemonConfig) -> Bool
+    ) -> Bool {
+        if let onPaired {
+            onPaired(config)
+            return finish(config, save: nil)
+        }
+        return finish(config, save: save)
+    }
+
     /// `save` is nil when the caller keeps the config itself.
     public func finish(_ config: DaemonConfig, save: (@MainActor (DaemonConfig) -> Bool)?) -> Bool {
         if let save, !save(config) {

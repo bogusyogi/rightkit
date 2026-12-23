@@ -1834,3 +1834,46 @@ mod stall_tests {
         assert_eq!(next.stalled_ms, 11_500);
     }
 }
+
+#[cfg(test)]
+mod stall_detector_tests {
+    use super::*;
+
+    const THRESHOLD: u64 = 5_000;
+    const BEAT: u64 = 10_000;
+
+    #[test]
+    fn does_not_fire_while_heartbeat_is_fresh() {
+        assert!(!should_fire(BEAT, BEAT + THRESHOLD, false, THRESHOLD));
+        assert!(!should_fire(BEAT, BEAT, false, THRESHOLD));
+    }
+
+    #[test]
+    fn fires_once_when_heartbeat_goes_stale_past_threshold() {
+        assert!(should_fire(BEAT, BEAT + THRESHOLD + 1, false, THRESHOLD));
+    }
+
+    #[test]
+    fn does_not_refire_while_still_stalled_edge_triggered() {
+        let mut detector = StallDetector::new(Duration::from_millis(THRESHOLD));
+        let report = detector
+            .observe(BEAT, BEAT + THRESHOLD + 1)
+            .expect("first stale observation reports the stall");
+        assert_eq!(report.threshold_ms, THRESHOLD);
+        assert!(
+            detector.observe(BEAT, BEAT + THRESHOLD + 5_000).is_none(),
+            "an open stall episode must not report again"
+        );
+    }
+
+    #[test]
+    fn rearms_only_after_a_fresh_beat_resumes() {
+        let mut detector = StallDetector::new(Duration::from_millis(THRESHOLD));
+        assert!(detector.observe(BEAT, BEAT + THRESHOLD + 1).is_some());
+        assert!(detector.observe(BEAT, BEAT + THRESHOLD + 2).is_none());
+
+        let fresh = BEAT + THRESHOLD + 2;
+        assert!(detector.observe(fresh, fresh + 10).is_none());
+        assert!(detector.observe(fresh, fresh + THRESHOLD + 1).is_some());
+    }
+}

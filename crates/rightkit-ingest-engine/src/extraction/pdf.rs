@@ -62,11 +62,11 @@ pub(crate) fn bind_pdfium() -> Result<pdfium_render::prelude::Pdfium, String> {
     }
     // Installed builds never fall back to a system-wide PDFium search.
     errors.push("system library: system lookup is disabled in installed builds".to_string());
-    Err(format!(
-        "{} not found; scanned PDF OCR requires bundled PDFium. Tried: {}",
-        pdfium_library_name(),
-        errors.join("; ")
-    ))
+    Err(crate::text()
+        .documents
+        .pdfium_not_found
+        .replace("{library}", pdfium_library_name())
+        .replace("{tried}", &errors.join("; ")))
 }
 
 /// Installed builds load native libraries only from inside their own bundle:

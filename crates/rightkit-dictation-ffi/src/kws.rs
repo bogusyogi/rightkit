@@ -535,3 +535,117 @@ unsafe fn write_error(error_out: *mut *mut c_char, message: &str) {
         unsafe { *error_out = message.into_raw() };
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::rightkit_dictation_string_free;
+
+    fn take_string(value: *mut c_char) -> Option<String> {
+        if value.is_null() {
+            return None;
+        }
+        let text = unsafe { CStr::from_ptr(value) }
+            .to_str()
+            .unwrap()
+            .to_owned();
+        unsafe { rightkit_dictation_string_free(value) };
+        Some(text)
+    }
+
+    #[test]
+    fn result_json_keeps_sherpa_shape_and_two_decimal_timestamps() {
+        // rightkit_asr::kws converts frames exactly as Sherpa's Convert() does.
+        let frame_seconds = (10.0f64 / 1000.0 * 4.0) as f32;
+        let result = KeywordResult {
+            keyword: "KEYWORD_STOP".into(),
+            tokens: vec!["Z".into(), "EH1".into(), "\"q\"".into()],
+            frames: vec![7, 30, 31],
+            timestamps: vec![
+                frame_seconds * 7.0,
+                frame_seconds * 30.0,
+                frame_seconds * 31.0,
+            ],
+        };
+        assert_eq!(
+            sherpa_result_json(&result),
+            r#"{"keyword": "KEYWORD_STOP", "timestamps": [0.28, 1.20, 1.24], "tokens": ["Z","EH1","\"q\""]}"#
+        );
+        assert_eq!(
+            sherpa_result_json(&KeywordResult::default()),
+            r#"{"keyword": "", "timestamps": [], "tokens": []}"#
+        );
+        let parsed: serde_json::Value = serde_json::from_str(&sherpa_result_json(&result)).unwrap();
+        assert_eq!(parsed["timestamps"][0].as_f64(), Some(0.28));
+    }
+
+    #[test]
+    fn spotter_config_matches_the_shipped_sherpa_settings() {
+        let dir = Path::new("/payload/kws");
+        let config = spotter_config(dir, dir.join("keywords.txt"), 0.25, 8).unwrap();
+        assert_eq!(config.encoder, dir.join(ENCODER_FILE));
+        assert_eq!(config.decoder, dir.join(DECODER_FILE));
+        assert_eq!(config.joiner, dir.join(JOINER_FILE));
+        assert_eq!(config.tokens, dir.join(TOKENS_FILE));
+        assert_eq!(config.keywords, Keywords::File(dir.join("keywords.txt")));
+        assert_eq!(config.features.sample_rate, SAMPLE_RATE);
+        assert_eq!(config.threads, 1);
+        assert_eq!(config.max_active_paths, 8);
+        assert_eq!(config.num_trailing_blanks, 0);
+        assert_eq!(config.keywords_score, 1.0);
+        assert_eq!(config.keywords_threshold, 0.25);
+        assert_eq!(config.active_path_ttl_frames, Some(38));
+        assert!(!config.trailing_blank_reset);
+        assert!(!config.softmax_f64);
+    }
+
+    #[test]
+    fn spotter_config_rejects_unusable_arguments() {
+        let dir = Path::new("/payload/kws");
+        assert!(spotter_config(dir, dir.join("k.txt"), 0.25, 0).is_err());
+        assert!(spotter_config(dir, dir.join("k.txt"), 0.25, -1).is_err());
+        assert!(spotter_config(dir, dir.join("k.txt"), f32::NAN, 8).is_err());
+    }
+
+    #[test]
+    fn entry_points_fail_closed_on_null_arguments() {
+        let mut error: *mut c_char = null_mut();
+        let keywords = CString::new("keywords.txt").unwrap();
+        let spotter = unsafe {
+            rightkit_dictation_kws_spotter_create(
+                null_mut(),
+                keywords.as_ptr(),
+                0.25,
+                8,
+                &mut error,
+            )
+        };
+        assert!(spotter.is_null());
+        assert_eq!(take_string(error).as_deref(), Some("model_dir is null"));
+
+        let spotter = null_mut();
+        let stream = null_mut();
+        let sample = 0.0f32;
+        unsafe {
+            assert!(rightkit_dictation_kws_stream_create(spotter).is_null());
+            assert_eq!(rightkit_dictation_kws_stream_accept(stream, &sample, 1), -1);
+            assert_eq!(rightkit_dictation_kws_stream_is_ready(spotter, stream), -1);
+            assert_eq!(rightkit_dictation_kws_stream_decode(spotter, stream), -1);
+            assert!(rightkit_dictation_kws_stream_result_json(spotter, stream).is_null());
+            assert_eq!(rightkit_dictation_kws_stream_reset(spotter, stream), -1);
+            rightkit_dictation_kws_stream_destroy(stream);
+            rightkit_dictation_kws_spotter_destroy(spotter);
+        }
+    }
+
+    #[cfg(not(target_os = "ios"))]
+    #[test]
+    fn runtime_init_without_a_library_path_fails_off_ios() {
+        let mut error: *mut c_char = null_mut();
+        assert_eq!(
+            unsafe { rightkit_dictation_kws_runtime_init(std::ptr::null(), &mut error) },
+            -1
+        );
+        assert!(take_string(error).is_some());
+    }
+}

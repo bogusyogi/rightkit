@@ -7,57 +7,13 @@
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
   "exports": {
-    "./components/workbench/LazyMarkdownText": {
-      "types": "./dist/components/workbench/LazyMarkdownText.d.ts",
-      "import": "./dist/components/workbench/LazyMarkdownText.js"
-    },
-    "./components/workbench/MarkdownText": {
-      "types": "./dist/components/workbench/MarkdownText.d.ts",
-      "import": "./dist/components/workbench/MarkdownText.js"
-    },
     ".": {
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
     },
-    "./components/RuntimePane": {
-      "types": "./dist/components/RuntimePane.d.ts",
-      "import": "./dist/components/RuntimePane.js"
-    },
     "./components/useBlindCompare": {
       "types": "./dist/components/useBlindCompare.d.ts",
       "import": "./dist/components/useBlindCompare.js"
-    },
-    "./components/VirtualizedCodeBlock": {
-      "types": "./dist/components/VirtualizedCodeBlock.d.ts",
-      "import": "./dist/components/VirtualizedCodeBlock.js"
-    },
-    "./components/runtime/ArtifactRowsPanel": {
-      "types": "./dist/components/runtime/ArtifactRowsPanel.d.ts",
-      "import": "./dist/components/runtime/ArtifactRowsPanel.js"
-    },
-    "./components/runtime/MarkdownArtifactView": {
-      "types": "./dist/components/runtime/MarkdownArtifactView.d.ts",
-      "import": "./dist/components/runtime/MarkdownArtifactView.js"
-    },
-    "./components/runtime/MemoryRuntimePanel": {
-      "types": "./dist/components/runtime/MemoryRuntimePanel.d.ts",
-      "import": "./dist/components/runtime/MemoryRuntimePanel.js"
-    },
-    "./components/runtime/RecipeScheduleDialog": {
-      "types": "./dist/components/runtime/RecipeScheduleDialog.d.ts",
-      "import": "./dist/components/runtime/RecipeScheduleDialog.js"
-    },
-    "./components/runtime/RuntimeStat": {
-      "types": "./dist/components/runtime/RuntimeStat.d.ts",
-      "import": "./dist/components/runtime/RuntimeStat.js"
-    },
-    "./components/runtime/SchedulesRuntimePanel": {
-      "types": "./dist/components/runtime/SchedulesRuntimePanel.d.ts",
-      "import": "./dist/components/runtime/SchedulesRuntimePanel.js"
-    },
-    "./components/runtime/TeamsRuntimePanel": {
-      "types": "./dist/components/runtime/TeamsRuntimePanel.d.ts",
-      "import": "./dist/components/runtime/TeamsRuntimePanel.js"
     },
     "./components/runtime/useWorkspaceFileViewer": {
       "types": "./dist/components/runtime/useWorkspaceFileViewer.d.ts",
@@ -66,10 +22,6 @@
     "./components/runtime/markdownArtifact": {
       "types": "./dist/components/runtime/markdownArtifact.d.ts",
       "import": "./dist/components/runtime/markdownArtifact.js"
-    },
-    "./components/workbench/ClampedText": {
-      "types": "./dist/components/workbench/ClampedText.d.ts",
-      "import": "./dist/components/workbench/ClampedText.js"
     },
     "./components/workbench/references/referencePresentation": {
       "types": "./dist/components/workbench/references/referencePresentation.d.ts",
@@ -83,113 +35,17 @@
       "types": "./dist/components/workbench/references/useDocumentPreview.d.ts",
       "import": "./dist/components/workbench/references/useDocumentPreview.js"
     },
-    "./components/runtime/WorkspaceFileViewer": {
-      "types": "./dist/components/runtime/WorkspaceFileViewer.d.ts",
-      "import": "./dist/components/runtime/WorkspaceFileViewer.js"
-    },
-    "./components/workbench/ApprovalDetails": {
-      "types": "./dist/components/workbench/ApprovalDetails.d.ts",
-      "import": "./dist/components/workbench/ApprovalDetails.js"
-    },
     "./components/workbench/ApprovalKeyHandler": {
       "types": "./dist/components/workbench/ApprovalKeyHandler.d.ts",
       "import": "./dist/components/workbench/ApprovalKeyHandler.js"
-    },
-    "./components/workbench/AwaySummaryCard": {
-      "types": "./dist/components/workbench/AwaySummaryCard.d.ts",
-      "import": "./dist/components/workbench/AwaySummaryCard.js"
-    },
-    "./components/workbench/ContextBadges": {
-      "types": "./dist/components/workbench/ContextBadges.d.ts",
-      "import": "./dist/components/workbench/ContextBadges.js"
-    },
-    "./components/workbench/ConversationFindBar": {
-      "types": "./dist/components/workbench/ConversationFindBar.d.ts",
-      "import": "./dist/components/workbench/ConversationFindBar.js"
-    },
-    "./components/workbench/DispatchBadge": {
-      "types": "./dist/components/workbench/DispatchBadge.d.ts",
-      "import": "./dist/components/workbench/DispatchBadge.js"
-    },
-    "./components/workbench/DriverLifecycleStrip": {
-      "types": "./dist/components/workbench/DriverLifecycleStrip.d.ts",
-      "import": "./dist/components/workbench/DriverLifecycleStrip.js"
-    },
-    "./components/workbench/PermissionCard": {
-      "types": "./dist/components/workbench/PermissionCard.d.ts",
-      "import": "./dist/components/workbench/PermissionCard.js"
-    },
-    "./components/workbench/PlanPrompt": {
-      "types": "./dist/components/workbench/PlanPrompt.d.ts",
-      "import": "./dist/components/workbench/PlanPrompt.js"
-    },
-    "./components/workbench/QuestionPrompt": {
-      "types": "./dist/components/workbench/QuestionPrompt.d.ts",
-      "import": "./dist/components/workbench/QuestionPrompt.js"
-    },
-    "./components/workbench/QueuedMessageRow": {
-      "types": "./dist/components/workbench/QueuedMessageRow.d.ts",
-      "import": "./dist/components/workbench/QueuedMessageRow.js"
-    },
-    "./components/workbench/ReasoningBlock": {
-      "types": "./dist/components/workbench/ReasoningBlock.d.ts",
-      "import": "./dist/components/workbench/ReasoningBlock.js"
-    },
-    "./components/workbench/RenderedMessageContent": {
-      "types": "./dist/components/workbench/RenderedMessageContent.d.ts",
-      "import": "./dist/components/workbench/RenderedMessageContent.js"
-    },
-    "./components/workbench/RunAnnouncer": {
-      "types": "./dist/components/workbench/RunAnnouncer.d.ts",
-      "import": "./dist/components/workbench/RunAnnouncer.js"
-    },
-    "./components/workbench/SessionActionBar": {
-      "types": "./dist/components/workbench/SessionActionBar.d.ts",
-      "import": "./dist/components/workbench/SessionActionBar.js"
-    },
-    "./components/workbench/SessionEmptyState": {
-      "types": "./dist/components/workbench/SessionEmptyState.d.ts",
-      "import": "./dist/components/workbench/SessionEmptyState.js"
     },
     "./components/workbench/SessionMinimap": {
       "types": "./dist/components/workbench/SessionMinimap.d.ts",
       "import": "./dist/components/workbench/SessionMinimap.js"
     },
-    "./components/workbench/StructuredQuestionCard": {
-      "types": "./dist/components/workbench/StructuredQuestionCard.d.ts",
-      "import": "./dist/components/workbench/StructuredQuestionCard.js"
-    },
-    "./components/workbench/TasksPane": {
-      "types": "./dist/components/workbench/TasksPane.d.ts",
-      "import": "./dist/components/workbench/TasksPane.js"
-    },
-    "./components/workbench/TranscriptBubble": {
-      "types": "./dist/components/workbench/TranscriptBubble.d.ts",
-      "import": "./dist/components/workbench/TranscriptBubble.js"
-    },
-    "./components/workbench/TranscriptSearchBar": {
-      "types": "./dist/components/workbench/TranscriptSearchBar.d.ts",
-      "import": "./dist/components/workbench/TranscriptSearchBar.js"
-    },
-    "./components/workbench/TranscriptStream": {
-      "types": "./dist/components/workbench/TranscriptStream.d.ts",
-      "import": "./dist/components/workbench/TranscriptStream.js"
-    },
     "./components/workbench/WorkbenchContentProps": {
       "types": "./dist/components/workbench/WorkbenchContentProps.d.ts",
       "import": "./dist/components/workbench/WorkbenchContentProps.js"
-    },
-    "./components/workbench/references/DocumentPreview": {
-      "types": "./dist/components/workbench/references/DocumentPreview.d.ts",
-      "import": "./dist/components/workbench/references/DocumentPreview.js"
-    },
-    "./components/workbench/references/ImageGallery": {
-      "types": "./dist/components/workbench/references/ImageGallery.d.ts",
-      "import": "./dist/components/workbench/references/ImageGallery.js"
-    },
-    "./components/workbench/references/ReferenceChipStrip": {
-      "types": "./dist/components/workbench/references/ReferenceChipStrip.d.ts",
-      "import": "./dist/components/workbench/references/ReferenceChipStrip.js"
     },
     "./components/workbench/useConversationFind": {
       "types": "./dist/components/workbench/useConversationFind.d.ts",
@@ -228,10 +84,6 @@
       "types": "./dist/components/runtime/runtimeUtils.d.ts",
       "import": "./dist/components/runtime/runtimeUtils.js"
     },
-    "./components/runtime/specs/SpecExecutionActions": {
-      "types": "./dist/components/runtime/specs/SpecExecutionActions.d.ts",
-      "import": "./dist/components/runtime/specs/SpecExecutionActions.js"
-    },
     "./components/runtime/specs/types": {
       "types": "./dist/components/runtime/specs/types.d.ts",
       "import": "./dist/components/runtime/specs/types.js"
@@ -251,10 +103,6 @@
     "./components/workbench/references/ReferenceStoreBootstrap": {
       "types": "./dist/components/workbench/references/ReferenceStoreBootstrap.d.ts",
       "import": "./dist/components/workbench/references/ReferenceStoreBootstrap.js"
-    },
-    "./components/workbench/references/ImageZoomViewer": {
-      "types": "./dist/components/workbench/references/ImageZoomViewer.d.ts",
-      "import": "./dist/components/workbench/references/ImageZoomViewer.js"
     },
     "./components/workbench/stepBuckets": {
       "types": "./dist/components/workbench/stepBuckets.d.ts",
@@ -380,25 +228,41 @@
       "types": "./dist/components/runtime/recipeVerdictClass.d.ts",
       "import": "./dist/components/runtime/recipeVerdictClass.js"
     },
-    "./components/runtime/MessagesRuntimePanel": {
-      "types": "./dist/components/runtime/MessagesRuntimePanel.d.ts",
-      "import": "./dist/components/runtime/MessagesRuntimePanel.js"
-    },
-    "./components/workbench/references/ReferenceLink": {
-      "types": "./dist/components/workbench/references/ReferenceLink.d.ts",
-      "import": "./dist/components/workbench/references/ReferenceLink.js"
-    },
     "./components/workbench/useTranscriptFollow": {
       "types": "./dist/components/workbench/useTranscriptFollow.d.ts",
       "import": "./dist/components/workbench/useTranscriptFollow.js"
     },
-    "./components/runtime/SpecsRuntimePanel": {
-      "types": "./dist/components/runtime/SpecsRuntimePanel.d.ts",
-      "import": "./dist/components/runtime/SpecsRuntimePanel.js"
+    "./components/runtime/panels/formatPanelTime": {
+      "types": "./dist/components/runtime/panels/formatPanelTime.d.ts",
+      "import": "./dist/components/runtime/panels/formatPanelTime.js"
     },
-    "./components/runtime/panels/TasteMetricsPanels": {
-      "types": "./dist/components/runtime/panels/TasteMetricsPanels.d.ts",
-      "import": "./dist/components/runtime/panels/TasteMetricsPanels.js"
+    "./components/workbench/stepDisclosure": {
+      "types": "./dist/components/workbench/stepDisclosure.d.ts",
+      "import": "./dist/components/workbench/stepDisclosure.js"
+    },
+    "./components/workbench/transcriptDisplay": {
+      "types": "./dist/components/workbench/transcriptDisplay.d.ts",
+      "import": "./dist/components/workbench/transcriptDisplay.js"
+    },
+    "./components/workbench/transcriptEvents": {
+      "types": "./dist/components/workbench/transcriptEvents.d.ts",
+      "import": "./dist/components/workbench/transcriptEvents.js"
+    },
+    "./components/workbench/textReferences": {
+      "types": "./dist/components/workbench/textReferences.d.ts",
+      "import": "./dist/components/workbench/textReferences.js"
+    },
+    "./components/runtime/runtimePaneTabs": {
+      "types": "./dist/components/runtime/runtimePaneTabs.d.ts",
+      "import": "./dist/components/runtime/runtimePaneTabs.js"
+    },
+    "./components/workbench/clampText": {
+      "types": "./dist/components/workbench/clampText.d.ts",
+      "import": "./dist/components/workbench/clampText.js"
+    },
+    "./components/runtime/contextAdmission": {
+      "types": "./dist/components/runtime/contextAdmission.d.ts",
+      "import": "./dist/components/runtime/contextAdmission.js"
     }
   },
   "files": [
@@ -435,7 +299,7 @@
     "build": "tsc -p tsconfig.json && node scripts/copy-assets.mjs",
     "prepack": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\" && pnpm run build",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test": "pnpm --filter \"@rightkit/qa...\" run build && node ../../scripts/check-agent-ui.mjs agent-ui-workbench"
+    "test": "node --test test/"
   },
   "publishConfig": {
     "registry": "https://registry.npmjs.org",
