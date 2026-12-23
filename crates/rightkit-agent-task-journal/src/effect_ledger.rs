@@ -9,7 +9,7 @@ use rightkit_agent_task_contract::{
     Effect, EffectClass, EffectStart, EffectState, ObservedOutcome,
 };
 use rightkit_job_queue::{JobError, JobResult};
-use serde_json::{json, Value};
+use serde_json::Value;
 
 use crate::owner_thread::{self, OwnerThread};
 use crate::{effects_for_task, get_claim, get_effect, held_effects, now_ms, put_effect};
