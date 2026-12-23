@@ -944,7 +944,7 @@
     "rightkit-media-fetch": "0.2.1",
     "rightkit-media-gen": "0.3.0",
     "rightkit-media-gen-approvals": "0.2.0",
-    "rightkit-media-gen-client": "0.1.1",
+    "rightkit-media-gen-client": "0.1.2",
     "rightkit-media-gen-models": "0.2.0",
     "rightkit-media-pipeline": "0.3.0",
     "rightkit-memory": "0.4.0",
@@ -2344,7 +2344,8 @@
       "0.1.2"
     ],
     "rightkit-media-gen-client": [
-      "0.1.0"
+      "0.1.0",
+      "0.1.1"
     ],
     "rightkit-media-gen-models": [
       "0.1.1"
@@ -2960,9 +2961,6 @@
     ],
     "rightkit-context-client": [
       "0.2.0"
-    ],
-    "rightkit-media-pipeline": [
-      "0.2.2"
     ]
   }
 }
