@@ -227,6 +227,7 @@ test("the unlock sources keep a refusal's code under the app's sentence, and ope
   };
   const sources = unlockViewSources(session, { creating: false, describe: () => "Said" });
   assert.equal(sources.needKey, true);
+  assert.equal(sources.keepTypedOnFailure, true);
   await assert.rejects(sources.vault.unlock("pw"), { message: "Said", code: "secret_key_needed" });
   sources.onUnlocked();
   assert.deepEqual(log, []);

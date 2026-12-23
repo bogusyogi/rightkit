@@ -36,6 +36,8 @@ export interface UnlockViewSources {
   };
   /** A temporary web session never stores the Secret Key, so every unlock asks for it and a new vault does not. */
   readonly needKey: boolean;
+  /** A refused attempt is corrected, not typed again. */
+  readonly keepTypedOnFailure: boolean;
   readonly onUnlocked: () => void;
 }
 
@@ -57,6 +59,7 @@ export function unlockViewSources(
   };
   return {
     needKey: !options.creating,
+    keepTypedOnFailure: true,
     vault: {
       create: (password) =>
         worded(async () => {

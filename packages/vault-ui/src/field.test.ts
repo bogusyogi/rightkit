@@ -47,14 +47,36 @@ test("a code is read only when asked for and is dropped on hide", async () => {
   await settle();
   assert.deepEqual([reads, code.getState().shown, code.getState().code], [1, true, "000000"]);
   code.hide();
-  assert.deepEqual(code.getState(), { shown: false, code: undefined, secondsLeft: 0, failed: false });
+  assert.deepEqual(code.getState(), { shown: false, code: undefined, secondsLeft: 0, failed: false, error: "" });
 });
 
 test("a refused code read shows nothing", async () => {
   const code = createTotpReveal(async () => { throw new Error("no"); }, guard);
   code.show();
   await settle();
-  assert.deepEqual([code.getState().shown, code.getState().code, code.getState().failed], [false, undefined, true]);
+  assert.deepEqual(code.getState(), { shown: false, code: undefined, secondsLeft: 0, failed: true, error: "no" });
+});
+
+test("keepTypedOnFailure keeps what was typed for a refused unlock or create, and drops it on success", async () => {
+  for (const creating of [false, true]) {
+    let refuse: Error | undefined = new Error("Said");
+    const answer = async () => { if (refuse) throw refuse; return { account: "a", secret_key: "k" }; };
+    const unlock = createUnlock({
+      vault: { create: answer, unlock: answer, unlockDevice: answer },
+      needKey: !creating,
+      keepTypedOnFailure: true,
+      onUnlocked: () => {},
+    });
+    const typed = () => [unlock.getState().password, unlock.getState().confirm, unlock.getState().secretKey];
+    unlock.setPassword("pw");
+    unlock.setConfirm("pw");
+    unlock.setSecretKey("key");
+    await unlock.submit(creating);
+    assert.deepEqual([unlock.getState().error, typed()], [{ reason: "other", message: "Said" }, ["pw", "pw", "key"]]);
+    refuse = undefined;
+    await unlock.submit(creating);
+    assert.deepEqual(typed(), ["", "", ""]);
+  }
 });
 
 test("a generator with no store and no other modes copies passwords and keeps nothing", async () => {

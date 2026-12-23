@@ -13,9 +13,11 @@ export interface TotpState {
   secondsLeft: number;
   /** The last read was refused for a reason other than a lock. */
   failed: boolean;
+  /** The guard's words for that refusal, empty when `failed` is false. */
+  error: string;
 }
 
-const INITIAL: TotpState = { code: undefined, loaded: "pending", secondsLeft: 0, failed: false };
+const INITIAL: TotpState = { code: undefined, loaded: "pending", secondsLeft: 0, failed: false, error: "" };
 
 export function createTotp(read: () => Promise<TotpCode>, guard: ViewGuard) {
   let state = INITIAL;
@@ -35,8 +37,8 @@ export function createTotp(read: () => Promise<TotpCode>, guard: ViewGuard) {
 
   const refresh = async (): Promise<void> => {
     const mine = run;
-    set({ failed: false });
-    const next = await guard(read, () => { if (mine === run) set({ failed: true }); });
+    set({ failed: false, error: "" });
+    const next = await guard(read, (error) => { if (mine === run) set({ failed: true, error }); });
     if (mine !== run) return;
     halt();
     if (!next) {
@@ -89,9 +91,11 @@ export interface TotpRevealState {
   secondsLeft: number;
   /** The last read was refused for a reason other than a lock. */
   failed: boolean;
+  /** The guard's words for that refusal, empty when `failed` is false. */
+  error: string;
 }
 
-const HIDDEN: TotpRevealState = { shown: false, code: undefined, secondsLeft: 0, failed: false };
+const HIDDEN: TotpRevealState = { shown: false, code: undefined, secondsLeft: 0, failed: false, error: "" };
 
 /**
  * A code that is read only when asked for, kept current while it shows, and dropped after `ms` or on `hide`. `read` and
@@ -120,9 +124,9 @@ export function createTotpReveal(read: () => Promise<TotpCode>, guard: ViewGuard
       if (release) return;
       const source = createTotp(read, guard);
       const off = source.subscribe(() => {
-        const { code, secondsLeft, failed } = source.getState();
-        if (failed && !code) end({ ...HIDDEN, failed: true });
-        else set({ shown: true, code: code?.code, secondsLeft, failed });
+        const { code, secondsLeft, failed, error } = source.getState();
+        if (failed && !code) end({ ...HIDDEN, failed: true, error });
+        else set({ shown: true, code: code?.code, secondsLeft, failed, error });
       });
       set({ ...HIDDEN, shown: true });
       const stop = source.start();

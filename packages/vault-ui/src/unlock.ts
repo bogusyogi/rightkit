@@ -1,7 +1,8 @@
 /**
  * Creating or unlocking a vault. The typed password goes to the engine and is dropped as soon as the call returns,
- * whatever the answer, unless the engine only asks for the Secret Key too. A new account's recovery kit is held until
- * the owner acknowledges it. Refusals come out as reasons; the app words them.
+ * whatever the answer, unless the engine only asks for the Secret Key too or the app keeps it for another try
+ * (`keepTypedOnFailure`). A new account's recovery kit is held until the owner acknowledges it. Refusals come out as
+ * reasons; the app words them.
  */
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { EngineError, errorText } from "./engine.js";
@@ -36,6 +37,8 @@ export interface UnlockSources {
   status?: VaultStatus;
   /** Overrides what `status` says, for a host that always asks, or never does. */
   needKey?: boolean;
+  /** A refused unlock or create leaves the typed values in place. By default they are dropped. */
+  keepTypedOnFailure?: boolean;
   onUnlocked: () => void;
 }
 
@@ -57,7 +60,7 @@ const codeOf = (e: unknown): string | undefined => {
   return typeof code === "string" ? code : undefined;
 };
 
-export function createUnlock({ vault, status, needKey: askKey, onUnlocked }: UnlockSources) {
+export function createUnlock({ vault, status, needKey: askKey, keepTypedOnFailure = false, onUnlocked }: UnlockSources) {
   let state: UnlockState = {
     password: "",
     confirm: "",
@@ -102,8 +105,9 @@ export function createUnlock({ vault, status, needKey: askKey, onUnlocked }: Unl
         }
         set({ secretKey: "" });
       } catch (e) {
-        keepTyped = codeOf(e) === "secret_key_needed";
-        if (keepTyped) set({ needKey: true });
+        const keyNeeded = codeOf(e) === "secret_key_needed";
+        if (keyNeeded) set({ needKey: true });
+        keepTyped = keepTypedOnFailure || keyNeeded;
         const wrong = codeOf(e) === "unlock_failed";
         set({ error: wrong ? { reason: "wrong" } : { reason: "other", message: errorText(e) } });
       } finally {
