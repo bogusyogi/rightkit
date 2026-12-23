@@ -3304,3 +3304,622 @@ fn recover_one(ctx: &Ctx<'_>, name: &str, root_key: FileKey) -> RecoveryOutcome 
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ident(index: u64, len: u64, modified_ns: u128) -> Ident {
+        Ident {
+            key: FileKey { volume: 7, index },
+            len,
+            modified_ns,
+        }
+    }
+
+    fn file(ident: Ident) -> Probe {
+        Probe::File(ident)
+    }
+
+    fn classify(
+        prior: Option<&Ident>,
+        staged: &Ident,
+        dest: &Probe,
+        stage: &Probe,
+        backup: &Probe,
+    ) -> EntryState {
+        classify_entry(prior, staged, dest, stage, backup, false)
+    }
+
+    fn on_device(ident: Ident, volume: u64) -> Ident {
+        Ident {
+            key: FileKey {
+                volume,
+                index: ident.key.index,
+            },
+            ..ident
+        }
+    }
+
+    #[test]
+    fn ident_round_trips_and_rejects_noise() {
+        let value = ident(0xabc, 12, 99);
+        assert_eq!(Ident::parse(&value.render()), Some(value));
+        for bad in ["", "1.2.3", "1.2.3.4.5", "x.2.3.4", "1.2.-3.4", "1.2.3.y"] {
+            assert_eq!(Ident::parse(bad), None, "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn identity_compares_the_device_number_too() {
+        let value = ident(5, 10, 100);
+        assert_eq!(value, ident(5, 10, 100));
+        assert_ne!(
+            value,
+            on_device(value, 99),
+            "another device is another file"
+        );
+        assert_ne!(value, ident(6, 10, 100));
+        assert_ne!(value, ident(5, 11, 100));
+        assert_ne!(value, ident(5, 10, 101));
+    }
+
+    #[test]
+    fn a_changed_device_is_never_classified_as_published_or_restorable() {
+        // Every probe reports another device than the journal recorded (PRIOR and STAGED are on
+        // device 7). Nothing matches, so nothing is published, restored or removable.
+        let moved = |ident: Ident| file(on_device(ident, 1234));
+        let conflict = |s: EntryState| matches!(s, EntryState::Conflict(_));
+        assert!(conflict(classify(
+            Some(&PRIOR()),
+            &STAGED(),
+            &moved(STAGED()),
+            &Probe::Missing,
+            &moved(PRIOR()),
+        )));
+        assert!(conflict(classify(
+            Some(&PRIOR()),
+            &STAGED(),
+            &moved(PRIOR()),
+            &moved(STAGED()),
+            &Probe::Missing,
+        )));
+        // A destination that did not exist, with a published-looking file on another device.
+        assert!(conflict(classify(
+            None,
+            &STAGED(),
+            &moved(STAGED()),
+            &Probe::Missing,
+            &Probe::Missing,
+        )));
+    }
+
+    #[test]
+    fn a_transient_failure_is_retried_exactly_the_bounded_number_of_times() {
+        let policy = Some(RetryPolicy::new(3, Duration::from_millis(1)));
+        let calls = std::cell::Cell::new(0u32);
+        let result = retry_while(
+            policy,
+            |_| true,
+            || {
+                calls.set(calls.get() + 1);
+                Err(io::Error::other("busy"))
+            },
+        );
+        assert!(result.is_err());
+        assert_eq!(calls.get(), 4, "one attempt and three retries, no more");
+
+        // Success on a retry stops the loop.
+        let calls = std::cell::Cell::new(0u32);
+        let result = retry_while(
+            policy,
+            |_| true,
+            || {
+                calls.set(calls.get() + 1);
+                if calls.get() < 3 {
+                    Err(io::Error::other("busy"))
+                } else {
+                    Ok(())
+                }
+            },
+        );
+        assert!(result.is_ok());
+        assert_eq!(calls.get(), 3);
+    }
+
+    #[test]
+    fn a_permanent_failure_or_no_policy_is_one_attempt() {
+        let policy = Some(RetryPolicy::new(3, Duration::from_millis(1)));
+        let calls = std::cell::Cell::new(0u32);
+        let attempt = || {
+            calls.set(calls.get() + 1);
+            Err(io::Error::other("denied"))
+        };
+        assert!(retry_while(policy, |_| false, attempt).is_err());
+        assert_eq!(calls.get(), 1, "a permanent error is never retried");
+        calls.set(0);
+        assert!(retry_while(None, |_| true, attempt).is_err());
+        assert_eq!(calls.get(), 1, "without a policy there is one attempt");
+        // The error classes the delete treats as transient exist only on Windows.
+        let busy = io::Error::from_raw_os_error;
+        assert!(!transient_delete_error(&busy(2)));
+        assert_eq!(transient_delete_error(&busy(32)), cfg!(windows));
+        assert_eq!(transient_delete_error(&busy(5)), cfg!(windows));
+    }
+
+    #[test]
+    fn removing_a_missing_file_is_fine_and_a_directory_is_an_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("f");
+        std::fs::write(&path, b"x").unwrap();
+        remove_if_exists(&path).unwrap();
+        remove_if_exists(&path).expect("a missing file is removed");
+        let inner = dir.path().join("d");
+        std::fs::create_dir(&inner).unwrap();
+        std::fs::write(inner.join("x"), b"x").unwrap();
+        assert!(remove_if_exists(&inner).is_err());
+        let retry = Some(RetryPolicy::new(3, Duration::from_millis(1)));
+        assert!(remove_dir_with_retry(&inner, retry).is_err());
+        assert!(inner.join("x").exists());
+    }
+
+    #[test]
+    fn a_staged_name_is_removed_only_when_it_is_the_journaled_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mine, theirs) = (dir.path().join("mine"), dir.path().join("theirs"));
+        std::fs::write(&mine, b"m").unwrap();
+        std::fs::write(&theirs, b"foreign").unwrap();
+        let Probe::File(recorded) = probe(&mine).unwrap() else {
+            panic!("not a file");
+        };
+        // Phase `staging`: the claim is the file key only (length and time zero).
+        let claim = Ident {
+            key: recorded.key,
+            len: 0,
+            modified_ns: 0,
+        };
+        let none = None;
+        // Another file at the name, and a name with no record at all, are kept.
+        assert!(remove_claimed(&theirs, Some(&claim), false, none).is_err());
+        assert!(remove_claimed(&theirs, None, false, none).is_err());
+        assert_eq!(std::fs::read(&theirs).unwrap(), b"foreign");
+        // The full identity is required once the journal is in phase `staged`.
+        assert!(remove_claimed(&mine, Some(&claim), true, none).is_err());
+        assert!(mine.exists());
+        // A claim on another device is another file, even with the same index.
+        let elsewhere = Ident {
+            key: FileKey {
+                volume: claim.key.volume.wrapping_add(1),
+                index: claim.key.index,
+            },
+            ..claim
+        };
+        assert!(remove_claimed(&mine, Some(&elsewhere), false, none).is_err());
+        assert!(mine.exists());
+        // The journaled file goes, and a name that is already gone is fine.
+        remove_claimed(&mine, Some(&claim), false, none).unwrap();
+        assert!(!mine.exists());
+        remove_claimed(&mine, None, false, none).unwrap();
+        remove_claimed(&mine, Some(&claim), true, none).unwrap();
+        // A directory at the name is never removed.
+        let folder = dir.path().join("folder");
+        std::fs::create_dir(&folder).unwrap();
+        assert!(remove_claimed(&folder, Some(&claim), false, none).is_err());
+        assert!(folder.is_dir());
+    }
+
+    #[test]
+    fn removal_needs_the_identity_to_hold_and_a_vanished_file_is_success() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("f");
+        std::fs::write(&path, b"x").unwrap();
+        let none = None;
+        // Identity refused: the file stays, the reason comes back.
+        let kept = remove_while_identical(&path, |_| false, "not ours", none).unwrap_err();
+        assert!(kept.reason.contains("not ours"), "{kept:?}");
+        assert!(path.exists());
+        // Identity accepted: removed; a second call finds nothing and succeeds.
+        remove_while_identical(&path, |_| true, "not ours", none).unwrap();
+        assert!(!path.exists());
+        remove_while_identical(&path, |_| false, "not ours", none).unwrap();
+        // A directory is never an identity this accepts.
+        let folder = dir.path().join("d");
+        std::fs::create_dir(&folder).unwrap();
+        assert!(remove_while_identical(&folder, |_| true, "not ours", none).is_err());
+        assert!(folder.is_dir());
+    }
+
+    #[test]
+    fn an_entry_marked_unpublished_stays_untouched_after_its_staged_copy_is_gone() {
+        let other = ident(9, 99, 999);
+        let untouched = |s: EntryState| s == EntryState::Untouched;
+        // A destination somebody else changed, the staged copy removed, no backup.
+        let replay = |prior: Option<Ident>, unpublished: bool| {
+            classify_entry(
+                prior.as_ref(),
+                &STAGED(),
+                &file(other),
+                &Probe::Missing,
+                &Probe::Missing,
+                unpublished,
+            )
+        };
+        assert!(matches!(
+            replay(Some(PRIOR()), false),
+            EntryState::Conflict(_)
+        ));
+        assert!(untouched(replay(Some(PRIOR()), true)));
+        assert!(matches!(replay(None, false), EntryState::Conflict(_)));
+        assert!(untouched(replay(None, true)));
+        // The mark never excuses a destination that holds our published copy, or a changed backup.
+        assert_eq!(
+            classify_entry(
+                Some(&PRIOR()),
+                &STAGED(),
+                &file(STAGED()),
+                &Probe::Missing,
+                &file(PRIOR()),
+                true
+            ),
+            EntryState::Published { backup: true }
+        );
+        assert!(matches!(
+            classify_entry(
+                Some(&PRIOR()),
+                &STAGED(),
+                &file(other),
+                &Probe::Missing,
+                &file(other),
+                true
+            ),
+            EntryState::Conflict(_)
+        ));
+    }
+
+    #[test]
+    fn hex_round_trips_unicode() {
+        let text = "dir/\u{e9}t\u{e9}.txt";
+        assert_eq!(hex_decode(&hex_encode(text)).as_deref(), Some(text));
+        assert_eq!(hex_decode("abc"), None);
+        assert_eq!(hex_decode("zz"), None);
+        assert_eq!(hex_decode("ff"), None, "0xff alone is not UTF-8");
+    }
+
+    fn sample_journal() -> Journal {
+        Journal {
+            id: "00000000abcd-1f-0".into(),
+            root: FileKey {
+                volume: 3,
+                index: 9,
+            },
+            others: Vec::new(),
+            phase: JournalPhase::Staged,
+            entries: vec![
+                JournalEntry {
+                    dest: "a/b.txt".into(),
+                    stage: "a/.b.txt.rktxn-00000000abcd-1f-0-0s".into(),
+                    backup: "a/.b.txt.rktxn-00000000abcd-1f-0-0b".into(),
+                    create_new: false,
+                    private: true,
+                    prior: Some(ident(1, 2, 3)),
+                    staged: Some(ident(4, 5, 6)),
+                    unpublished: true,
+                    root: 0,
+                },
+                JournalEntry {
+                    dest: "c.txt".into(),
+                    stage: ".c.txt.rktxn-00000000abcd-1f-0-1s".into(),
+                    backup: ".c.txt.rktxn-00000000abcd-1f-0-1b".into(),
+                    create_new: true,
+                    private: false,
+                    prior: None,
+                    staged: Some(ident(7, 8, 9)),
+                    unpublished: false,
+                    root: 0,
+                },
+            ],
+            crc: 0,
+        }
+    }
+
+    #[test]
+    fn journal_round_trips() {
+        let mut journal = sample_journal();
+        let (text, crc) = journal.render();
+        journal.crc = crc;
+        let parsed = Journal::parse(&text, Path::new("journal")).unwrap();
+        assert_eq!(parsed, journal);
+    }
+
+    #[test]
+    fn journal_refuses_damage() {
+        let (text, _) = sample_journal().render();
+        let path = Path::new("journal");
+        // A flipped count, a truncation, a missing checksum, extra trailing text, a wrong magic.
+        let flipped = text.replacen("entries 2", "entries 3", 1);
+        assert!(Journal::parse(&flipped, path).is_err());
+        assert!(Journal::parse(&text[..text.len() - 12], path).is_err());
+        assert!(Journal::parse(text.split("crc ").next().unwrap(), path).is_err());
+        assert!(Journal::parse(&format!("{text}extra\n"), path).is_err());
+        let magic = text.replacen("rktxn-journal 1", "rktxn-journal 2", 1);
+        assert!(Journal::parse(&magic, path).is_err());
+        assert!(Journal::parse("", path).is_err());
+    }
+
+    #[test]
+    fn a_staged_journal_needs_staged_identities() {
+        let mut journal = sample_journal();
+        journal.entries[0].staged = None;
+        let (text, _) = journal.render();
+        assert!(Journal::parse(&text, Path::new("journal")).is_err());
+        journal.phase = JournalPhase::Staging;
+        let (text, _) = journal.render();
+        assert!(Journal::parse(&text, Path::new("journal")).is_ok());
+    }
+
+    #[test]
+    fn relative_destinations_are_confined_and_bounded() {
+        assert_eq!(
+            split_relative(Path::new("a/./b.txt")).unwrap(),
+            vec!["a".to_string(), "b.txt".to_string()]
+        );
+        for bad in [
+            "",
+            ".",
+            "/abs.txt",
+            "../x",
+            "a/../x",
+            ".rktxn/x",
+            "a/.x.rktxn-1-0s",
+            "a/.x.rktmp-1-2-3",
+        ] {
+            assert!(split_relative(Path::new(bad)).is_err(), "{bad:?}");
+        }
+        let long = "x".repeat(MAX_RELATIVE_BYTES + 1);
+        assert!(split_relative(Path::new(&long)).is_err());
+        let deep = vec!["d"; MAX_COMPONENTS + 1].join("/");
+        assert!(split_relative(Path::new(&deep)).is_err());
+    }
+
+    #[test]
+    fn side_names_are_bounded_and_not_temp_names() {
+        let long = "n".repeat(250);
+        let stage = side_name(&long, "00000000abcd-1f-0", 3, 's');
+        assert!(stage.len() < 120);
+        assert!(stage.contains(SIDE_MARKER));
+        assert!(crate::atomic::generated_temp_pid(&stage).is_none());
+        let wide = "\u{e9}".repeat(100);
+        assert!(side_name(&wide, "i", 0, 'b').is_char_boundary(1));
+        assert!(valid_id(&new_id()));
+    }
+
+    #[test]
+    fn journal_paths_must_sit_beside_the_destination() {
+        let dir = tempfile::tempdir().unwrap();
+        let options = TransactionOptions::default();
+        let ctx = Ctx {
+            records: std::cell::RefCell::new(Vec::new()),
+            root: dir.path(),
+            others: std::cell::RefCell::new(Vec::new()),
+            options: &options,
+            txn_dir: dir.path(),
+        };
+        let entry = JournalEntry {
+            dest: "a/b.txt".into(),
+            stage: "elsewhere/.b.txt.rktxn-00000000abcd-1f-0-0s".into(),
+            backup: "a/.b.txt.rktxn-00000000abcd-1f-0-0b".into(),
+            create_new: false,
+            private: false,
+            prior: None,
+            staged: Some(ident(1, 1, 1)),
+            unpublished: false,
+            root: 0,
+        };
+        assert!(matches!(
+            entry_paths(&ctx, &entry),
+            Err(FsError::Corrupt { .. })
+        ));
+        let inside = JournalEntry {
+            dest: ".rktxn/x".into(),
+            stage: ".rktxn/.x.rktxn-x-0s".into(),
+            backup: ".rktxn/.x.rktxn-x-0b".into(),
+            ..entry
+        };
+        assert!(matches!(
+            entry_paths(&ctx, &inside),
+            Err(FsError::Corrupt { .. })
+        ));
+    }
+
+    // ---- classify: every combination that matters ----
+
+    const PRIOR: fn() -> Ident = || ident(1, 10, 100);
+    const STAGED: fn() -> Ident = || ident(2, 20, 200);
+
+    fn state(prior: Option<Ident>, dest: Probe, stage: Probe, backup: Probe) -> EntryState {
+        classify(prior.as_ref(), &STAGED(), &dest, &stage, &backup)
+    }
+
+    #[test]
+    fn an_untouched_replace_entry() {
+        assert_eq!(
+            state(Some(PRIOR()), file(PRIOR()), file(STAGED()), Probe::Missing),
+            EntryState::Untouched
+        );
+        // Already rolled back: the staged name is gone too.
+        assert_eq!(
+            state(Some(PRIOR()), file(PRIOR()), Probe::Missing, Probe::Missing),
+            EntryState::Untouched
+        );
+    }
+
+    #[test]
+    fn a_link_backup_before_the_publish() {
+        assert_eq!(
+            state(Some(PRIOR()), file(PRIOR()), file(STAGED()), file(PRIOR())),
+            EntryState::LinkedBackup
+        );
+    }
+
+    #[test]
+    fn an_aside_backup_before_the_publish() {
+        assert_eq!(
+            state(Some(PRIOR()), Probe::Missing, file(STAGED()), file(PRIOR())),
+            EntryState::AsideBackup
+        );
+        // Aside, and the staged name already gone but the destination not yet there.
+        assert_eq!(
+            state(Some(PRIOR()), Probe::Missing, Probe::Missing, file(PRIOR())),
+            EntryState::AsideBackup
+        );
+    }
+
+    #[test]
+    fn a_published_replace_entry() {
+        assert_eq!(
+            state(Some(PRIOR()), file(STAGED()), Probe::Missing, file(PRIOR())),
+            EntryState::Published { backup: true }
+        );
+        // The link fallback of an exclusive publish leaves the staged name as a second name.
+        assert_eq!(
+            state(Some(PRIOR()), file(STAGED()), file(STAGED()), file(PRIOR())),
+            EntryState::Published { backup: true }
+        );
+    }
+
+    #[test]
+    fn a_destination_edited_before_the_backup_was_made_is_untouched_and_rolls_back() {
+        // An in-place writer changed the prior file before we linked it: the backup was never
+        // kept, the staged copy is still here, so nothing of ours is live.
+        let edited = ident(1, 11, 101);
+        assert_eq!(
+            state(Some(PRIOR()), file(edited), file(STAGED()), Probe::Missing),
+            EntryState::Untouched
+        );
+        // After the staged name is gone it may have been published: that stays a conflict.
+        assert!(matches!(
+            state(Some(PRIOR()), file(edited), Probe::Missing, Probe::Missing),
+            EntryState::Conflict(_)
+        ));
+    }
+
+    #[test]
+    fn a_foreign_file_that_appeared_before_our_publish_is_left_alone() {
+        let other = ident(9, 99, 999);
+        assert_eq!(
+            state(None, file(other), file(STAGED()), Probe::Missing),
+            EntryState::Untouched
+        );
+    }
+
+    #[test]
+    fn a_new_file_entry() {
+        assert_eq!(
+            state(None, Probe::Missing, file(STAGED()), Probe::Missing),
+            EntryState::Untouched
+        );
+        assert_eq!(
+            state(None, Probe::Missing, Probe::Missing, Probe::Missing),
+            EntryState::Untouched
+        );
+        assert_eq!(
+            state(None, file(STAGED()), Probe::Missing, Probe::Missing),
+            EntryState::Published { backup: false }
+        );
+    }
+
+    #[test]
+    fn anything_unexpected_is_a_conflict_never_a_guess() {
+        let other = ident(9, 99, 999);
+        let conflict = |s: EntryState| matches!(s, EntryState::Conflict(_));
+        // The destination was changed by someone else after we published (no staged name left).
+        assert!(conflict(state(
+            Some(PRIOR()),
+            file(other),
+            Probe::Missing,
+            file(PRIOR())
+        )));
+        assert!(conflict(state(
+            Some(PRIOR()),
+            file(other),
+            Probe::Missing,
+            Probe::Missing
+        )));
+        // Staged copy still present but the backup is not what was recorded: retained.
+        assert!(conflict(state(
+            Some(PRIOR()),
+            file(other),
+            file(STAGED()),
+            file(other)
+        )));
+        // The backup or the staged copy was modified.
+        assert!(conflict(state(
+            Some(PRIOR()),
+            file(STAGED()),
+            Probe::Missing,
+            file(other)
+        )));
+        assert!(conflict(state(
+            Some(PRIOR()),
+            file(PRIOR()),
+            file(other),
+            Probe::Missing
+        )));
+        // The prior content is nowhere.
+        assert!(conflict(state(
+            Some(PRIOR()),
+            Probe::Missing,
+            Probe::Missing,
+            Probe::Missing
+        )));
+        assert!(conflict(state(
+            Some(PRIOR()),
+            file(STAGED()),
+            Probe::Missing,
+            Probe::Missing
+        )));
+        // A destination that did not exist, created by someone else after we published (the staged
+        // name is gone, so it may be ours edited): never touched.
+        assert!(conflict(state(
+            None,
+            file(other),
+            Probe::Missing,
+            Probe::Missing
+        )));
+        // A backup for a destination that did not exist.
+        assert!(conflict(state(
+            None,
+            Probe::Missing,
+            file(STAGED()),
+            file(PRIOR())
+        )));
+        // A directory or link where a file belongs.
+        let dir = Probe::Other("not a regular file".into());
+        assert!(conflict(state(
+            Some(PRIOR()),
+            dir.clone(),
+            file(STAGED()),
+            Probe::Missing
+        )));
+        assert!(conflict(state(
+            Some(PRIOR()),
+            file(PRIOR()),
+            dir.clone(),
+            Probe::Missing
+        )));
+        assert!(conflict(state(
+            Some(PRIOR()),
+            file(PRIOR()),
+            Probe::Missing,
+            dir
+        )));
+        // Prior and staged identities that cannot be told apart.
+        assert!(conflict(classify(
+            Some(&STAGED()),
+            &STAGED(),
+            &file(STAGED()),
+            &Probe::Missing,
+            &file(STAGED()),
+        )));
+    }
+}

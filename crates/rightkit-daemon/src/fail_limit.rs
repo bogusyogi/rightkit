@@ -103,3 +103,59 @@ impl FailLimiter {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_connection_is_blocked_after_its_limit_and_not_before() {
+        let mut l = FailLimiter::new();
+        let t0 = Instant::now();
+        for _ in 0..CONN_MAX_FAILS - 1 {
+            l.record_failure(1, t0);
+        }
+        assert!(!l.refuses_unverified(1, t0));
+        l.record_failure(1, t0);
+        assert!(l.refuses_unverified(1, t0));
+        assert!(
+            !l.refuses_unverified(2, t0),
+            "another connection is not blocked by this one"
+        );
+    }
+
+    #[test]
+    fn the_block_lapses_after_block_duration() {
+        let mut l = FailLimiter::new();
+        let t0 = Instant::now();
+        for _ in 0..CONN_MAX_FAILS {
+            l.record_failure(1, t0);
+        }
+        assert!(l.refuses_unverified(1, t0 + BLOCK - Duration::from_millis(1)));
+        assert!(!l.refuses_unverified(1, t0 + BLOCK));
+    }
+
+    #[test]
+    fn failures_outside_the_window_do_not_add_up() {
+        let mut l = FailLimiter::new();
+        let t0 = Instant::now();
+        for i in 0..(CONN_MAX_FAILS * 3) {
+            l.record_failure(1, t0 + WINDOW * i);
+        }
+        assert!(!l.refuses_unverified(1, t0 + WINDOW * (CONN_MAX_FAILS * 3)));
+    }
+
+    #[test]
+    fn the_global_bucket_refuses_unverified_attempts_from_every_connection() {
+        let mut l = FailLimiter::new();
+        let t0 = Instant::now();
+        for conn in 0..GLOBAL_MAX_FAILS as u64 {
+            l.record_failure(conn, t0);
+        }
+        assert!(
+            l.refuses_unverified(10_000, t0),
+            "a fresh connection's failed secret is refused too"
+        );
+        assert!(!l.refuses_unverified(10_000, t0 + BLOCK));
+    }
+}

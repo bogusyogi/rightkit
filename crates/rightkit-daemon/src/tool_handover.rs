@@ -79,3 +79,29 @@ pub fn last_plain_line(tail: &[u8]) -> Option<String> {
         .find(|line| !line.is_empty() && !line.starts_with('{'))
         .map(|line| line.chars().take(200).collect())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn early_clean_exits_count_until_one_run_is_ready() {
+        let owner = Ownership::new();
+        owner.started();
+        assert_eq!(owner.exited(true, Duration::from_secs(60)), Some(1));
+        assert!(owner.should_wait(6));
+        owner.started();
+        owner.ready();
+        assert_eq!(owner.exited(true, Duration::from_secs(60)), None);
+        assert!(!owner.should_wait(6));
+    }
+
+    #[test]
+    fn the_last_plain_line_skips_records_and_blanks() {
+        assert_eq!(
+            last_plain_line(b"first\nstore is locked\n{\"a\":1}\n\n").as_deref(),
+            Some("store is locked")
+        );
+        assert_eq!(last_plain_line(b"{}\n"), None);
+    }
+}
