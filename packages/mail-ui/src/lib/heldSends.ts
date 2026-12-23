@@ -20,6 +20,7 @@ export function createHeldSends<T>({ idOf, fire, onChange }: HeldSendsDeps<T>) {
   let held: Array<HeldSend<T> & { timer?: ReturnType<typeof setTimeout> }> = [];
   const waiters: Array<() => void> = [];
   const known = new Set<number>();
+  let quitting = false;
 
   function set(next: typeof held): void {
     held = next;
@@ -41,7 +42,7 @@ export function createHeldSends<T>({ idOf, fire, onChange }: HeldSendsDeps<T>) {
     const id = idOf(item);
     known.add(id);
     const entry: (typeof held)[number] = { item, until };
-    if (until !== null) {
+    if (until !== null && !quitting) {
       entry.timer = setTimeout(() => {
         set(held.filter((h) => h !== entry));
         fire(item);
@@ -52,12 +53,15 @@ export function createHeldSends<T>({ idOf, fire, onChange }: HeldSendsDeps<T>) {
     set(before ? held.map((h) => (h === before ? entry : h)) : [...held, entry]);
   }
 
-  /** Resolves when none is due within `waitMs` from now any more. Nothing is sent early; what is due later stays. */
+  /** For a quit. Resolves when none is due within `waitMs` from now any more. Nothing is sent early. What is due
+   *  later stays held and no longer goes in this run, or the quit would cut off a send that has just begun. */
   async function settle(waitMs: number): Promise<void> {
     const limit = Date.now() + waitMs;
     while (held.some((h) => h.until !== null && h.until <= limit)) {
       await new Promise<void>((resolve) => waiters.push(resolve));
     }
+    quitting = true;
+    for (const h of held) clearTimeout(h.timer);
   }
 
   return {

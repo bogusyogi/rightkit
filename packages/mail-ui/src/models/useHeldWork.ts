@@ -14,6 +14,7 @@ import {
 import { appLockStatus, listLabels, type AppLockStatus, type LabelRow } from "../lib/ipc.js";
 import { labelChip } from "../lib/mail.js";
 import { mailLabels } from "../lib/host.js";
+import { isUnlocked } from "../lib/lockState.js";
 import { reportFailure } from "../lib/reportFailure.js";
 
 export interface HeldItem {
@@ -43,7 +44,6 @@ const NOTHING: HeldWork = { messages: [], changes: [] };
 /** The answer of a host that has no list command, natively or in the browser mock. */
 const NO_COMMAND = /(command held_work_list not (found|allowed)|no qa mock registered for ipc command: held_work_list)/i;
 const keyFor = (kind: HeldKind, id: string) => `${kind}:${id}`;
-const isUnlocked = (lock: AppLockStatus) => lock.state === "disabled" || lock.state === "unlocked";
 /** Asked after a failure: a host that locked first refuses the call, and that is not an error. */
 const hostLocked = async () => {
   const lock = await appLockStatus().catch(() => null);

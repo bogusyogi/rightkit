@@ -8,6 +8,7 @@ import { listen } from "@tauri-apps/api/event";
 import { useAppStore } from "../store/index.js";
 import type { ComposeState, PendingSend } from "../store/types.js";
 import { mailLabels } from "../lib/host.js";
+import { isUnlocked } from "../lib/lockState.js";
 import { showDialog } from "./dialog.js";
 import {
   discard,
@@ -117,7 +118,6 @@ async function recoverUnscheduled(draft: ComposeState, saved: boolean): Promise<
 export function useSend() {
   const compose = useAppStore((s) => s.compose);
   const lockState = useAppStore((s) => s.appLock?.state);
-  const undoDelay = useAppStore((s) => s.undoDelay);
   const pendingSends = useAppStore((s) => s.pendingSends);
   const setCompose = useAppStore((s) => s.setCompose);
   const openDraft = useAppStore((s) => s.openDraft);
@@ -132,7 +132,7 @@ export function useSend() {
   const showUndo = useAppStore((s) => s.showUndo);
   const appLock = useAppStore((s) => s.appLock);
   const setAppLock = useAppStore((s) => s.setAppLock);
-  const unlocked = !appLock || appLock.state === "disabled" || appLock.state === "unlocked";
+  const unlocked = isUnlocked(appLock);
 
   const localTimer = useRef<number | null>(null); // local copy, at most this often
   const autosaveRef = useRef<number | null>(null); // debounced Gmail draft timer
@@ -553,6 +553,8 @@ export function useSend() {
 
   /** Cancel a held send and reopen the compose with its content restored; the newest when no `nonce` is given. */
   function undoSend(nonce?: number) {
+    // Locked, the stored copy could not be changed, and the message would still go after the next start.
+    if (!isUnlocked(useAppStore.getState().appLock)) return;
     const taken = held.take(nonce);
     if (!taken) return;
     openDraft(taken.draft);

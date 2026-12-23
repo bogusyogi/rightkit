@@ -59,6 +59,10 @@ test("a quit sends nothing early: it waits for what is due soon and leaves the r
   mock.timers.tick(5_000);
   await quit;
   assert.deepEqual([sent, shown()], [["first"], ["second", "during the quit"]]);
+  // The app may still wait for the first one: no other send begins that the quit would cut off.
+  held.hold({ id: 4, subject: "after it" }, Date.now() + 1_000);
+  mock.timers.tick(60_000);
+  assert.deepEqual([sent, shown()], [["first"], ["second", "during the quit", "after it"]]);
 });
 
 test("a message the lock turned away waits without a time until it is held again", async () => {
