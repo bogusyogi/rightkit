@@ -43,3 +43,16 @@ pub fn thread_window(
         "busiestThreads": busiest,
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_window_over_one_snapshot_names_its_length() {
+        let now = rightkit_child_process::process_usage_with_threads().expect("usage");
+        let body = thread_window(&now, &now, Duration::from_secs(60), 2);
+        assert_eq!(body["seconds"], 60);
+        assert!(body["busiestThreads"].as_array().expect("threads").len() <= 2);
+    }
+}

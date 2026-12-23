@@ -217,3 +217,62 @@ impl UnlockWays {
         self.owner_key && self.mode != "hello"
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ids(list: &[&str]) -> Vec<String> {
+        list.iter().map(|id| id.to_string()).collect()
+    }
+
+    fn ask(id: &str) -> Ask {
+        Ask {
+            id: id.to_string(),
+            device: String::new(),
+            chat: String::new(),
+            preview: String::new(),
+        }
+    }
+
+    #[test]
+    fn a_card_opens_once_and_a_dismissed_request_stays_away() {
+        let mut queue = CardQueue::new();
+        assert_eq!(queue.present(&ids(&["a"])), Present::Show);
+        assert_eq!(queue.present(&ids(&["a"])), Present::Keep);
+        assert!(queue.dismiss_shown());
+        assert!(queue.is_dismissed("a"));
+        queue.retain(|_| false);
+        assert!(!queue.is_dismissed("a"));
+        assert_eq!(queue.present(&[]), Present::Keep);
+    }
+
+    #[test]
+    fn an_ask_being_answered_is_not_shown() {
+        let mut queue = AskQueue::new();
+        assert_eq!(queue.take_live(vec![ask("a"), ask("b")]).len(), 2);
+        assert!(matches!(
+            queue.present(false),
+            PresentAsk::Show { more: 1, .. }
+        ));
+        assert!(queue.begin("a"));
+        assert!(!queue.begin("a"));
+        assert!(matches!(
+            queue.present(false),
+            PresentAsk::Show { more: 0, .. }
+        ));
+        queue.finish("a", true);
+        assert!(queue.take_live(vec![ask("a"), ask("b")]).is_empty());
+    }
+
+    #[test]
+    fn the_chosen_check_decides_the_way() {
+        let both = |mode| UnlockWays {
+            pin_set: true,
+            owner_key: true,
+            mode,
+        };
+        assert!(!both("pin").uses_hello() && both("pin").offers_reset());
+        assert!(both("hello").uses_hello() && !both("hello").offers_reset());
+    }
+}

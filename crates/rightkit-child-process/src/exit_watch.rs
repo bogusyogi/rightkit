@@ -247,3 +247,119 @@ fn open_source(pid: u32) -> Source {
 fn open_source(_pid: u32) -> Source {
     Source::None
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::process::{Command, Stdio};
+    use std::sync::atomic::AtomicUsize;
+
+    fn child(script: &str) -> std::process::Child {
+        Command::new("/bin/sh")
+            .args(["-c", script])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("spawn")
+    }
+
+    #[test]
+    fn a_pause_on_a_running_child_ends_at_its_limit_not_after_it() {
+        let mut process = child("exec sleep 600");
+        let watch = ExitWatch::open(process.id());
+        let started = Instant::now();
+        watch.pause(Duration::from_millis(150));
+        let elapsed = started.elapsed();
+        assert!(elapsed < Duration::from_secs(5), "{elapsed:?}");
+        process.kill().expect("kill");
+        process.wait().expect("reap");
+    }
+
+    #[test]
+    fn an_exit_wakes_a_long_pause_early() {
+        let mut process = child("exec sleep 0.3");
+        let watch = ExitWatch::open(process.id());
+        let started = Instant::now();
+        watch.pause(Duration::from_secs(30));
+        assert!(started.elapsed() < Duration::from_secs(10));
+        process.wait().expect("reap");
+    }
+
+    #[test]
+    fn a_watch_opened_after_the_exit_still_pauses_for_a_bounded_time() {
+        let mut process = child("exit 0");
+        // A zombie by now. macOS registers nothing for it; Linux gives a pidfd that is already
+        // readable. Neither may make a pause block.
+        std::thread::sleep(Duration::from_millis(300));
+        let watch = ExitWatch::open(process.id());
+        let started = Instant::now();
+        watch.pause(Duration::from_secs(30));
+        watch.pause(Duration::from_secs(30));
+        assert!(started.elapsed() < Duration::from_secs(5));
+        process.wait().expect("reap");
+    }
+
+    #[test]
+    fn a_deadline_already_passed_looks_once_and_returns() {
+        let mut process = child("exec sleep 600");
+        let watch = ExitWatch::open(process.id());
+        let looks = AtomicUsize::new(0);
+        let found: Option<()> = watch
+            .wait_for(Some(Instant::now()), || {
+                looks.fetch_add(1, Ordering::SeqCst);
+                Ok(None)
+            })
+            .expect("wait_for");
+        assert!(found.is_none());
+        assert_eq!(looks.load(Ordering::SeqCst), 1);
+        process.kill().expect("kill");
+        process.wait().expect("reap");
+    }
+
+    #[test]
+    fn an_unbounded_wait_returns_as_soon_as_a_look_reports() {
+        let mut process = child("exec sleep 600");
+        let watch = ExitWatch::open(process.id());
+        let looks = AtomicUsize::new(0);
+        let found = watch
+            .wait_for(None, || {
+                Ok((looks.fetch_add(1, Ordering::SeqCst) == 2).then_some("done"))
+            })
+            .expect("wait_for");
+        assert_eq!(found, Some("done"));
+        assert_eq!(looks.load(Ordering::SeqCst), 3);
+        process.kill().expect("kill");
+        process.wait().expect("reap");
+    }
+
+    #[test]
+    fn a_failing_look_ends_the_wait_with_its_error() {
+        let mut process = child("exec sleep 600");
+        let watch = ExitWatch::open(process.id());
+        let error = watch
+            .wait_for(None, || -> io::Result<Option<()>> {
+                Err(io::Error::from_raw_os_error(libc::ECHILD))
+            })
+            .unwrap_err();
+        assert_eq!(error.raw_os_error(), Some(libc::ECHILD));
+        process.kill().expect("kill");
+        process.wait().expect("reap");
+    }
+
+    /// With the real source: the loop finds the exit, early, and the child stays reapable.
+    #[test]
+    fn a_wait_on_a_real_child_returns_its_status_when_it_exits() {
+        let mut process = child("exec sleep 0.3");
+        let watch = ExitWatch::open(process.id());
+        let started = Instant::now();
+        let status = watch
+            .wait_for(Some(started + Duration::from_secs(30)), || {
+                process.try_wait()
+            })
+            .expect("wait_for")
+            .expect("the child exits within 30 s");
+        assert!(status.success());
+        assert!(started.elapsed() < Duration::from_secs(10));
+    }
+}

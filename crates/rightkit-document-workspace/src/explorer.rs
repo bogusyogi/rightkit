@@ -1018,3 +1018,7 @@ mod network_folder_tests {
         assert_eq!(rows, [("sub", "dir"), ("a.md", "md"), ("b.bin", "other")]);
     }
 }
+
+#[cfg(test)]
+#[path = "explorer_tests.rs"]
+mod explorer_tests;
