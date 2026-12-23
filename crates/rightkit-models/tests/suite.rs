@@ -504,6 +504,8 @@ fn an_archive_repair_keeps_the_apps_own_files() {
     let dir = lay.models.join("kept-model");
     fs::write(dir.join("notes.txt"), b"mine").unwrap();
     fs::write(dir.join("sub/notes.txt"), b"mine").unwrap();
+    // Not the state file of the old layout, only called like it.
+    fs::write(dir.join("state.json"), b"{}").unwrap();
     for with_manifest in [true, false] {
         fs::write(dir.join("weights.bin"), b"damaged").unwrap();
         if !with_manifest {
@@ -513,6 +515,8 @@ fn an_archive_repair_keeps_the_apps_own_files() {
         assert_eq!(read(&dir.join("weights.bin")), WEIGHTS);
         assert_eq!(read(&dir.join("notes.txt")), b"mine", "{with_manifest}");
         assert_eq!(read(&dir.join("sub/notes.txt")), b"mine", "{with_manifest}");
+        assert_eq!(read(&dir.join("state.json")), b"{}", "{with_manifest}");
+        assert!(!dir.join(".replaced-files.json").exists());
         assert!(!dir.join("weights.bin.previous").exists());
         assert!(!lay.models.join(".kept-model.previous-aside").exists());
     }

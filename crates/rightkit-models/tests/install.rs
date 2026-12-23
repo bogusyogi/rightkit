@@ -773,6 +773,61 @@ fn recovery_moves_over_whatever_the_app_kept() {
     assert!(!aside.exists());
 }
 
+/// An entry may be a link to a folder elsewhere. Replacing it takes the link away and leaves that
+/// folder alone.
+#[cfg(unix)]
+#[test]
+fn replacing_a_linked_entry_leaves_the_linked_folder_alone() {
+    use rightkit_models::suite::archive::recover_orphaned_install;
+    let tmp = tempfile::tempdir().unwrap();
+    let elsewhere = tmp.path().join("elsewhere");
+    entry(
+        &elsewhere,
+        &[("model.bin", "old"), ("notes.txt", "mine")],
+        &["model.bin"],
+    );
+    let root = tmp.path().join("models");
+    let aside = root.join(".demo.previous-aside");
+    entry(&root.join("demo"), &[("model.bin", "new")], &["model.bin"]);
+    std::os::unix::fs::symlink(&elsewhere, &aside).unwrap();
+
+    recover_orphaned_install(&root, "demo").unwrap();
+    assert!(std::fs::symlink_metadata(&aside).is_err(), "link is gone");
+    assert!(elsewhere.join("model.bin").is_file());
+    assert!(elsewhere.join("notes.txt").is_file());
+    assert!(!root.join("demo/notes.txt").exists());
+}
+
+/// Killed right after an archive landed in place of an entry without a manifest, the recovery
+/// knows the model's files from the list the install left in the replaced entry.
+#[test]
+fn an_entry_without_a_manifest_is_judged_by_the_list_the_install_left() {
+    use rightkit_models::suite::archive::recover_orphaned_install;
+    let tmp = tempfile::tempdir().unwrap();
+    let (aside, dest) = (
+        tmp.path().join(".demo.previous-aside"),
+        tmp.path().join("demo"),
+    );
+    entry(
+        &aside,
+        &[("old.bin", "old"), ("notes.txt", "mine")],
+        &["old.bin"],
+    );
+    std::fs::rename(
+        aside.join("manifest.json"),
+        aside.join(".replaced-files.json"),
+    )
+    .unwrap();
+    std::fs::create_dir(&dest).unwrap();
+    std::fs::write(dest.join("model.bin"), "new").unwrap();
+
+    recover_orphaned_install(tmp.path(), "demo").unwrap();
+    assert!(dest.join("notes.txt").is_file());
+    assert!(!dest.join("old.bin").exists());
+    assert!(!dest.join(".replaced-files.json").exists());
+    assert!(!aside.exists());
+}
+
 /// Whose files are whose is never guessed from a manifest that is there but cannot be read.
 #[cfg(unix)]
 #[test]

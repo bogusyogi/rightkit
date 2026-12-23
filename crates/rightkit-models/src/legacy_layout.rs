@@ -198,8 +198,14 @@ pub(crate) fn carry_foreign(
     owned: &[String],
     keep_both: bool,
 ) -> Result<()> {
-    let old_layout = is_legacy(from);
-    let mut reserved = vec!["manifest.json"];
+    // An app may have a `state.json` of its own: only one that reads as the store's counts.
+    let state = from.join("state.json");
+    let old_layout = fs::symlink_metadata(&state).is_ok_and(|m| m.is_file())
+        && serde_json::from_slice::<State>(
+            &fs::read(&state).map_err(|e| Error::io(state.display(), e))?,
+        )
+        .is_ok();
+    let mut reserved = vec!["manifest.json", crate::suite::archive::REPLACED_FILES];
     if old_layout {
         reserved.extend(LEGACY_NAMES);
     }

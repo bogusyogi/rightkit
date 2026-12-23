@@ -134,14 +134,21 @@ fn install_inner(
             fs::rename(&dest, aside)
                 .map_err(|err| format!("stage previous {}: {err}", dest.display()))?;
         }
-        match fs::rename(&staging, &dest) {
+        let landed = match (aside, known) {
+            (Some(aside), Some(known)) => record_files(aside, known),
+            _ => Ok(()),
+        }
+        .and_then(|()| {
+            fs::rename(&staging, &dest).map_err(|err| format!("install {}: {err}", dest.display()))
+        });
+        match landed {
             // The replacement stands: move an app's own files over, then drop the aside.
             Ok(()) => settle_replaced(&previous, &dest, known).map(|_| ()),
             Err(err) => {
                 if let Some(aside) = aside {
-                    let _ = fs::rename(aside, &dest);
+                    let _ = put_back(aside, &dest);
                 }
-                Err(format!("install {}: {err}", dest.display()))
+                Err(err)
             }
         }
     });
@@ -160,11 +167,36 @@ pub(crate) fn previous_aside_path(dest_root: &Path, installed_name: &str) -> Pat
     dest_root.join(format!(".{installed_name}.previous-aside"))
 }
 
+/// In a replaced entry that has no manifest: the model's files as the catalogue lists them. A
+/// recovery after a kill does not know the catalogue.
+pub(crate) const REPLACED_FILES: &str = ".replaced-files.json";
+
+/// Leave the list `known` in the replaced entry `aside` when it has no manifest of its own.
+fn record_files(aside: &Path, known: &Manifest) -> Result<(), String> {
+    if is_link(aside) || manifest_in(aside)?.is_some() {
+        return Ok(());
+    }
+    let json = serde_json::to_vec(known).map_err(|e| format!("serialize file list: {e}"))?;
+    super::manifest::write_atomic(&aside.join(REPLACED_FILES), &json)
+}
+
+/// Make the replaced entry `aside` the installed one again.
+fn put_back(aside: &Path, dest: &Path) -> std::io::Result<()> {
+    fs::rename(aside, dest)?;
+    if !is_link(dest) {
+        let _ = fs::remove_file(dest.join(REPLACED_FILES));
+    }
+    Ok(())
+}
+
 /// The `manifest.json` in `dir`, `None` when there is none or it is not a store's. One that is
 /// there but cannot be read is an error: nobody may guess whose files are whose.
 fn manifest_in(dir: &Path) -> Result<Option<Manifest>, String> {
-    let path = super::paths::manifest_path(dir);
-    match fs::read(&path) {
+    read_list(&super::paths::manifest_path(dir))
+}
+
+fn read_list(path: &Path) -> Result<Option<Manifest>, String> {
+    match fs::read(path) {
         Ok(bytes) => Ok(serde_json::from_slice(&bytes).ok()),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(e) => Err(format!("read {}: {e}", path.display())),
@@ -172,9 +204,12 @@ fn manifest_in(dir: &Path) -> Result<Option<Manifest>, String> {
 }
 
 /// Move what the replaced entry `aside` holds beside the model over into its replacement `dest`.
-/// Every file the old `manifest.json` does not list is the app's; without one, `known` says what
-/// the model's files are, and without that too, all of them are the app's. When it fails, `aside`
-/// still holds what was not moved, and the error names it.
+/// Every file the old `manifest.json` does not list is the app's; without one, `known` or the list
+/// the install left ([`REPLACED_FILES`]) says what the model's files are, and without those too,
+/// all of them are the app's. When it fails, `aside` still holds what was not moved, and the
+/// error names it.
+///
+/// A replaced entry that was a link has nothing to move: the folder it points to stays as it is.
 ///
 /// With no list on either side there is nothing to move: that is an archive install outside the
 /// store, whose folder is the archive's alone.
@@ -184,8 +219,12 @@ pub(crate) fn carry_own_files(
     known: Option<&Manifest>,
 ) -> Result<(), String> {
     let carry = || -> Result<(), String> {
+        if is_link(aside) {
+            return Ok(());
+        }
         let old = manifest_in(aside)?;
-        let list = old.as_ref().or(known);
+        let left = read_list(&aside.join(REPLACED_FILES))?;
+        let list = old.as_ref().or(known).or(left.as_ref());
         if list.is_none() && manifest_in(dest)?.is_none() {
             return Ok(());
         }
@@ -209,7 +248,11 @@ pub(crate) fn carry_own_files(
 /// through leaves an aside that can still be told apart.
 pub(crate) fn drop_aside(aside: &Path) -> Result<(), String> {
     if !is_link(aside) {
-        let last = [super::paths::manifest_path(aside), aside.join("state.json")];
+        let last = [
+            super::paths::manifest_path(aside),
+            aside.join(REPLACED_FILES),
+            aside.join("state.json"),
+        ];
         let entries: Vec<_> = fs::read_dir(aside)
             .into_iter()
             .flatten()
@@ -241,7 +284,7 @@ pub(crate) fn settle_replaced(
         let _ = drop_aside(aside);
         return Ok(false);
     }
-    fs::rename(aside, dest).map_err(|err| {
+    put_back(aside, dest).map_err(|err| {
         format!(
             "recover orphaned previous install at {}: {err}",
             aside.display()
