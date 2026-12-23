@@ -515,6 +515,7 @@ mod tests {
             started: (started.major, started.minor),
             exe,
             token: String::new(),
+            visible: false,
         };
         let reaper = std::thread::spawn(move || child.wait().unwrap());
         session.stop().unwrap();

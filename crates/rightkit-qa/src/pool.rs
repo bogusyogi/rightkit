@@ -338,28 +338,6 @@ pub fn free_port_base(run_id: &str, need: u64, free: &dyn Fn(u16) -> bool) -> u1
     }
     DEFAULT_PORT_BASE
 }
-
-#[cfg(test)]
-mod free_port_base_tests {
-    use super::{free_port_base, DEFAULT_PORT_BASE, MAX_WORLD_PORT};
-
-    #[test]
-    fn a_run_skips_a_block_someone_listens_on_and_two_runs_differ() {
-        let all_free = |_: u16| true;
-        let a = free_port_base("run-a", 32, &all_free);
-        assert!(a >= DEFAULT_PORT_BASE && u32::from(a) + 31 <= u32::from(MAX_WORLD_PORT));
-        assert_eq!((a - DEFAULT_PORT_BASE) % 32, 0, "blocks are aligned");
-        let taken = move |port: u16| !(a..a + 32).contains(&port);
-        let b = free_port_base("run-a", 32, &taken);
-        assert!(b + 31 < a || b > a + 31, "the block in use is skipped");
-        assert_eq!(free_port_base("run-a", 0, &all_free), DEFAULT_PORT_BASE);
-        assert_eq!(
-            free_port_base("run-a", 32, &|_| false),
-            DEFAULT_PORT_BASE,
-            "no free block: the default, and the plan's fit check decides"
-        );
-    }
-}
 /// Teardown deadline recorded in a spec until the budgets of W2-G say otherwise.
 pub const DEFAULT_TEARDOWN_MS: u64 = 60_000;
 
@@ -888,5 +866,27 @@ impl Pool {
             .into_iter()
             .map(|r| r.unwrap_or_else(|| Err("job never ran".into())))
             .collect())
+    }
+}
+
+#[cfg(test)]
+mod free_port_base_tests {
+    use super::{free_port_base, DEFAULT_PORT_BASE, MAX_WORLD_PORT};
+
+    #[test]
+    fn a_run_skips_a_block_someone_listens_on_and_two_runs_differ() {
+        let all_free = |_: u16| true;
+        let a = free_port_base("run-a", 32, &all_free);
+        assert!(a >= DEFAULT_PORT_BASE && u32::from(a) + 31 <= u32::from(MAX_WORLD_PORT));
+        assert_eq!((a - DEFAULT_PORT_BASE) % 32, 0, "blocks are aligned");
+        let taken = move |port: u16| !(a..a + 32).contains(&port);
+        let b = free_port_base("run-a", 32, &taken);
+        assert!(b + 31 < a || b > a + 31, "the block in use is skipped");
+        assert_eq!(free_port_base("run-a", 0, &all_free), DEFAULT_PORT_BASE);
+        assert_eq!(
+            free_port_base("run-a", 32, &|_| false),
+            DEFAULT_PORT_BASE,
+            "no free block: the default, and the plan's fit check decides"
+        );
     }
 }
