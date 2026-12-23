@@ -1,0 +1,435 @@
+use std::ffi::c_void;
+use std::fs::File;
+use std::io::Read;
+use std::os::windows::io::FromRawHandle;
+use std::path::Path;
+use std::time::Duration;
+
+use windows::Win32::Foundation::{
+    CloseHandle, HANDLE, HANDLE_FLAGS, HLOCAL, LocalFree, WAIT_OBJECT_0,
+};
+use windows::Win32::Security::Authorization::ConvertStringSidToSidW;
+use windows::Win32::Security::{
+    DuplicateTokenEx, GetTokenInformation, LOGON32_LOGON_INTERACTIVE, LOGON32_PROVIDER_DEFAULT,
+    LogonUserW, LookupAccountSidW, PSID, SECURITY_ATTRIBUTES, SID_AND_ATTRIBUTES, SID_NAME_USE,
+    SecurityImpersonation, SidTypeUser, TOKEN_ALL_ACCESS, TOKEN_ELEVATION, TOKEN_GROUPS,
+    TOKEN_LINKED_TOKEN, TokenElevation, TokenGroups, TokenLinkedToken, TokenPrimary,
+};
+use windows::Win32::Storage::FileSystem::{
+    CreateFileW, FILE_ATTRIBUTE_NORMAL, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING,
+};
+use windows::Win32::System::JobObjects::{
+    AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+    JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation,
+    SetInformationJobObject, TerminateJobObject,
+};
+use windows::Win32::System::Pipes::CreatePipe;
+use windows::Win32::System::Threading::{
+    CREATE_NO_WINDOW, CREATE_SUSPENDED, CREATE_UNICODE_ENVIRONMENT, CreateProcessAsUserW,
+    GetExitCodeProcess, PROCESS_INFORMATION, ResumeThread, STARTF_USESTDHANDLES, STARTUPINFOW,
+    TerminateProcess, WaitForSingleObject,
+};
+use windows::core::{PCWSTR, PWSTR};
+
+use crate::protocol::{OUTPUT_MAX, RUN_MAX_SECS};
+
+pub struct Outcome {
+    pub exit_code: Option<i32>,
+    pub stdout: String,
+    pub stderr: String,
+    pub truncated: bool,
+    pub timed_out: bool,
+}
+
+pub enum RunError {
+    WrongPassword,
+    Refused(&'static str, String),
+}
+
+fn refused(code: &'static str, message: &str) -> RunError {
+    RunError::Refused(code, message.to_string())
+}
+
+pub struct Owned(pub HANDLE);
+
+impl Drop for Owned {
+    fn drop(&mut self) {
+        if !self.0.is_invalid() {
+            // SAFETY: `self.0` is a valid handle that this `Owned` alone owns, and it is closed
+            // once, here, as the value is dropped.
+            let closed = unsafe { CloseHandle(self.0) };
+            if let Err(error) = closed {
+                crate::service::log("warn", &format!("a handle did not close: {error}"));
+            }
+        }
+    }
+}
+
+fn wide(text: &str) -> Vec<u16> {
+    text.encode_utf16().chain(Some(0)).collect()
+}
+
+fn wipe_wide(buf: &mut [u16]) {
+    for unit in buf.iter_mut() {
+        // SAFETY: `unit` is a valid, aligned, exclusive `&mut u16` from the slice being wiped.
+        unsafe { std::ptr::write_volatile(unit, 0) };
+    }
+    std::sync::atomic::compiler_fence(std::sync::atomic::Ordering::SeqCst);
+}
+
+pub fn owner_account(sid_text: &str) -> Option<(String, String)> {
+    // SAFETY: `text` is a NUL-terminated wide string that outlives the call; `sid` is freed
+    // once with `LocalFree` (it was allocated by `ConvertStringSidToSidW`); the name and
+    // domain buffers are sized from the first call's reported lengths and outlive the second.
+    unsafe {
+        let text = wide(sid_text);
+        let mut sid = PSID::default();
+        ConvertStringSidToSidW(PCWSTR(text.as_ptr()), &mut sid).ok()?;
+        let (mut name_len, mut domain_len) = (0u32, 0u32);
+        let mut kind = SID_NAME_USE::default();
+        LookupAccountSidW(
+            PCWSTR::null(),
+            sid,
+            None,
+            &mut name_len,
+            None,
+            &mut domain_len,
+            &mut kind,
+        )
+        .unwrap_or_default();
+        let mut name = vec![0u16; name_len.max(1) as usize];
+        let mut domain = vec![0u16; domain_len.max(1) as usize];
+        let found = LookupAccountSidW(
+            PCWSTR::null(),
+            sid,
+            Some(PWSTR(name.as_mut_ptr())),
+            &mut name_len,
+            Some(PWSTR(domain.as_mut_ptr())),
+            &mut domain_len,
+            &mut kind,
+        )
+        .is_ok();
+        let _ = LocalFree(Some(HLOCAL(sid.0)));
+        (found && kind == SidTypeUser).then(|| {
+            (
+                String::from_utf16_lossy(&name[..name_len as usize]),
+                String::from_utf16_lossy(&domain[..domain_len as usize]),
+            )
+        })
+    }
+}
+
+fn map_logon(error: windows::core::Error) -> RunError {
+    match (error.code().0 as u32) & 0xFFFF {
+        1326 => RunError::WrongPassword,
+        1327 => refused(
+            "account_restricted",
+            "Windows will not log this account on with that password (a blank password, or a sign-in restriction); nothing ran",
+        ),
+        1328 | 1329 => refused(
+            "account_restricted",
+            "Windows does not allow this account to sign in now; nothing ran",
+        ),
+        1330 | 1907 => refused(
+            "password_expired",
+            "the Windows password has expired; change it on this computer, then approve again; nothing ran",
+        ),
+        1331 => refused(
+            "account_disabled",
+            "the Windows account is disabled; nothing ran",
+        ),
+        1909 => refused(
+            "account_locked",
+            "the Windows account is locked out after wrong passwords; wait or unlock it on this computer; nothing ran",
+        ),
+        1385 => refused(
+            "logon_not_granted",
+            "Windows does not let this account sign in here; nothing ran",
+        ),
+        _ => refused(
+            "logon_failed",
+            "Windows could not check the password; nothing ran",
+        ),
+    }
+}
+
+pub fn elevated_token(user: &str, domain: &str, password: &mut [u16]) -> Result<Owned, RunError> {
+    // SAFETY: `user_w` and `domain_w` are NUL-terminated wide strings and `password` is the
+    // caller's NUL-terminated wide buffer, all alive for the calls; every out-pointer is a
+    // local that outlives its call; each handle taken is wrapped in `Owned` so it is closed once.
+    unsafe {
+        let (user_w, domain_w) = (wide(user), wide(domain));
+        let mut logon = HANDLE::default();
+        let logged = LogonUserW(
+            PCWSTR(user_w.as_ptr()),
+            PCWSTR(domain_w.as_ptr()),
+            PCWSTR(password.as_ptr()),
+            LOGON32_LOGON_INTERACTIVE,
+            LOGON32_PROVIDER_DEFAULT,
+            &mut logon,
+        );
+        wipe_wide(password);
+        if let Err(error) = logged {
+            return Err(map_logon(error));
+        }
+        let logon = Owned(logon);
+
+        let mut linked = TOKEN_LINKED_TOKEN::default();
+        let mut returned = 0u32;
+        let has_link = GetTokenInformation(
+            logon.0,
+            TokenLinkedToken,
+            Some(std::ptr::addr_of_mut!(linked).cast::<c_void>()),
+            size_of::<TOKEN_LINKED_TOKEN>() as u32,
+            &mut returned,
+        )
+        .is_ok();
+        let source = if has_link {
+            Owned(linked.LinkedToken)
+        } else {
+            logon
+        };
+
+        let mut primary = HANDLE::default();
+        DuplicateTokenEx(
+            source.0,
+            TOKEN_ALL_ACCESS,
+            None,
+            SecurityImpersonation,
+            TokenPrimary,
+            &mut primary,
+        )
+        .map_err(|_| {
+            refused(
+                "token_failed",
+                "could not take the administrator's token; nothing ran",
+            )
+        })?;
+        let primary = Owned(primary);
+
+        let mut elevation = TOKEN_ELEVATION::default();
+        let elevated = GetTokenInformation(
+            primary.0,
+            TokenElevation,
+            Some(std::ptr::addr_of_mut!(elevation).cast::<c_void>()),
+            size_of::<TOKEN_ELEVATION>() as u32,
+            &mut returned,
+        )
+        .is_ok()
+            && elevation.TokenIsElevated != 0;
+        if !elevated || !in_administrators(&primary) {
+            return Err(refused(
+                "not_admin",
+                "this Windows account is not an administrator here; nothing ran",
+            ));
+        }
+        Ok(primary)
+    }
+}
+
+fn in_administrators(token: &Owned) -> bool {
+    // SAFETY: `token.0` is a valid token handle owned by `token`; the buffer is sized from the
+    // length `GetTokenInformation` reported and is 8-aligned, so the `TOKEN_GROUPS` read and the
+    // `GroupCount` entries after it are inside it, and the buffer outlives every pointer taken.
+    unsafe {
+        let mut needed = 0u32;
+        GetTokenInformation(token.0, TokenGroups, None, 0, &mut needed).unwrap_or_default();
+        if needed == 0 {
+            return false;
+        }
+        let mut buffer = vec![0u64; (needed as usize).div_ceil(8)];
+        if GetTokenInformation(
+            token.0,
+            TokenGroups,
+            Some(buffer.as_mut_ptr().cast::<c_void>()),
+            needed,
+            &mut needed,
+        )
+        .is_err()
+        {
+            return false;
+        }
+        let groups = buffer.as_ptr().cast::<TOKEN_GROUPS>();
+        let first: *const SID_AND_ATTRIBUTES = std::ptr::addr_of!((*groups).Groups).cast();
+        (0..(*groups).GroupCount as usize).any(|i| {
+            let group = &*first.add(i);
+            group.Attributes & 0x4 != 0
+                && crate::policy::sid_string(group.Sid).as_deref() == Some("S-1-5-32-544")
+        })
+    }
+}
+
+fn drain(mut pipe: File) -> (Vec<u8>, bool) {
+    let mut kept = Vec::new();
+    let mut cut = false;
+    let mut chunk = [0u8; 8192];
+    while let Ok(n) = pipe.read(&mut chunk) {
+        if n == 0 {
+            break;
+        }
+        let room = OUTPUT_MAX.saturating_sub(kept.len());
+        cut |= n > room;
+        kept.extend_from_slice(&chunk[..n.min(room)]);
+    }
+    (kept, cut)
+}
+
+fn scrub(buf: &mut Vec<u8>, secret: &[u8]) {
+    const HIDDEN: &[u8] = b"[hidden]";
+    if secret.is_empty() {
+        return;
+    }
+    let mut from = 0;
+    while let Some(at) = buf
+        .get(from..)
+        .and_then(|rest| rest.windows(secret.len()).position(|w| w == secret))
+    {
+        let start = from + at;
+        buf.splice(start..start + secret.len(), HIDDEN.iter().copied());
+        from = start + HIDDEN.len();
+    }
+}
+
+pub fn execute(
+    token: &Owned,
+    program: &str,
+    cmdline: &str,
+    cwd: &str,
+    env: &[u16],
+    secret: &[u8],
+) -> Result<Outcome, RunError> {
+    let failed = |message: &str| refused("spawn_failed", message);
+    // SAFETY: every handle created here is wrapped in `Owned` (closed once) or handed to a `File`
+    // that then owns it; the wide strings, environment block and structs passed to Windows are
+    // locals that outlive their calls (`env` is the caller's NUL-terminated block); the child
+    // process gets only the three standard handles; the job and process handles stay valid until
+    // this function returns.
+    unsafe {
+        let inheritable = SECURITY_ATTRIBUTES {
+            nLength: size_of::<SECURITY_ATTRIBUTES>() as u32,
+            lpSecurityDescriptor: std::ptr::null_mut(),
+            bInheritHandle: true.into(),
+        };
+        let (mut out_r, mut out_w) = (HANDLE::default(), HANDLE::default());
+        let (mut err_r, mut err_w) = (HANDLE::default(), HANDLE::default());
+        CreatePipe(&mut out_r, &mut out_w, Some(&inheritable), 0)
+            .map_err(|_| failed("could not create the output pipe"))?;
+        let (out_r, out_w) = (Owned(out_r), Owned(out_w));
+        CreatePipe(&mut err_r, &mut err_w, Some(&inheritable), 0)
+            .map_err(|_| failed("could not create the output pipe"))?;
+        let (err_r, err_w) = (Owned(err_r), Owned(err_w));
+        for end in [&out_r, &err_r] {
+            windows::Win32::Foundation::SetHandleInformation(end.0, 1, HANDLE_FLAGS(0))
+                .map_err(|_| failed("could not keep the output pipe from the program"))?;
+        }
+        let nul = wide("NUL");
+        let stdin = Owned(
+            CreateFileW(
+                PCWSTR(nul.as_ptr()),
+                0x8000_0000,
+                FILE_SHARE_READ | FILE_SHARE_WRITE,
+                Some(&inheritable),
+                OPEN_EXISTING,
+                FILE_ATTRIBUTE_NORMAL,
+                None,
+            )
+            .map_err(|_| failed("could not open the NUL device"))?,
+        );
+
+        let job = Owned(
+            CreateJobObjectW(None, PCWSTR::null())
+                .map_err(|_| failed("could not create the job"))?,
+        );
+        let mut limits = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
+        limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+        SetInformationJobObject(
+            job.0,
+            JobObjectExtendedLimitInformation,
+            std::ptr::addr_of!(limits).cast::<c_void>(),
+            size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
+        )
+        .map_err(|_| failed("could not limit the job"))?;
+
+        let mut desktop = wide(r"winsta0\default");
+        let startup = STARTUPINFOW {
+            cb: size_of::<STARTUPINFOW>() as u32,
+            lpDesktop: PWSTR(desktop.as_mut_ptr()),
+            dwFlags: STARTF_USESTDHANDLES,
+            hStdInput: stdin.0,
+            hStdOutput: out_w.0,
+            hStdError: err_w.0,
+            ..Default::default()
+        };
+        let mut info = PROCESS_INFORMATION::default();
+        let program_w = wide(program);
+        let cwd_w = wide(cwd);
+        let mut line = wide(cmdline);
+        CreateProcessAsUserW(
+            Some(token.0),
+            PCWSTR(program_w.as_ptr()),
+            Some(PWSTR(line.as_mut_ptr())),
+            None,
+            None,
+            true,
+            CREATE_SUSPENDED | CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT,
+            Some(env.as_ptr().cast::<c_void>()),
+            PCWSTR(cwd_w.as_ptr()),
+            &startup,
+            &mut info,
+        )
+        .map_err(|_| failed("Windows would not start the program"))?;
+        let process = Owned(info.hProcess);
+        let thread = Owned(info.hThread);
+        if AssignProcessToJobObject(job.0, process.0).is_err() {
+            if let Err(error) = TerminateProcess(process.0, 1) {
+                crate::service::log("warn", &format!("the program was not stopped: {error}"));
+            }
+            return Err(failed("could not put the program in its job"));
+        }
+        ResumeThread(thread.0);
+        drop(out_w);
+        drop(err_w);
+        drop(stdin);
+
+        let (out_file, err_file) = (
+            File::from_raw_handle(out_r.0.0),
+            File::from_raw_handle(err_r.0.0),
+        );
+        std::mem::forget(out_r);
+        std::mem::forget(err_r);
+        let out_reader = std::thread::spawn(move || drain(out_file));
+        let err_reader = std::thread::spawn(move || drain(err_file));
+
+        let waited = WaitForSingleObject(
+            process.0,
+            Duration::from_secs(RUN_MAX_SECS).as_millis() as u32,
+        );
+        let timed_out = waited != WAIT_OBJECT_0;
+        let mut code = 0u32;
+        if !timed_out && let Err(error) = GetExitCodeProcess(process.0, &mut code) {
+            crate::service::log("warn", &format!("the exit code was unreadable: {error}"));
+        }
+        if let Err(error) = TerminateJobObject(job.0, 1) {
+            crate::service::log("warn", &format!("the job was not ended: {error}"));
+        }
+        let (mut stdout, cut_out) = out_reader.join().unwrap_or_default();
+        let (mut stderr, cut_err) = err_reader.join().unwrap_or_default();
+        scrub(&mut stdout, secret);
+        scrub(&mut stderr, secret);
+        Ok(Outcome {
+            exit_code: (!timed_out).then_some(code as i32),
+            stdout: String::from_utf8_lossy(&stdout).into_owned(),
+            stderr: String::from_utf8_lossy(&stderr).into_owned(),
+            truncated: cut_out || cut_err,
+            timed_out,
+        })
+    }
+}
+
+pub fn temp_dir(data: &Path) -> std::path::PathBuf {
+    let temp = data.join("tmp");
+    if let Err(error) = std::fs::create_dir_all(&temp) {
+        crate::service::log("warn", &format!("the temp folder was not made: {error}"));
+    }
+    temp
+}

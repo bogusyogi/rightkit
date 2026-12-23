@@ -1,0 +1,14 @@
+{
+  "package": "rightkit-elevated-service",
+  "capabilities": [
+    {
+      "capability": "elevated-runner-service",
+      "summary": "Windows service that runs owner-approved, pinned commands under the owner's elevated token",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Declaration-only: apps configure this crate instead of shipping their own elevated service."
+      ]
+    }
+  ]
+}
