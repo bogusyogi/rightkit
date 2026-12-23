@@ -8,6 +8,7 @@ import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { doorRefusal } from "./door.mjs";
 import { invokedDirectly } from "./invoked-directly.mjs";
 import { CommandSpecError, loadAppConfig, relativeInside } from "./command-spec.mjs";
 import { defaultReleaseConfigFile } from "./release-config.mjs";
@@ -117,7 +118,7 @@ export function stageVerifiedBinary({ appRoot, config, name, platform, env = pro
   return out;
 }
 
-export async function main(argv = process.argv.slice(2)) {
+export async function main(argv = process.argv.slice(2), { doorRefusal: refuse = doorRefusal } = {}) {
   const [mode, ...rest] = argv;
   const name = mode === "binary" ? rest.shift() : undefined;
   const flags = { config: defaultReleaseConfigFile() };
@@ -129,6 +130,8 @@ export async function main(argv = process.argv.slice(2)) {
     fail("usage: runtime-stage prepare|binary <name> --platform mac|win [--config <file>]");
   }
   const { config, appRoot } = await loadAppConfig(flags.config);
+  const refusal = refuse({ cwd: appRoot, command: "right-release runtime-stage" });
+  if (refusal) fail(refusal);
   if (mode === "prepare") await prepareRuntime({ appRoot, config, platform: flags.platform });
   else stageVerifiedBinary({ appRoot, config, name, platform: flags.platform });
   return 0;
