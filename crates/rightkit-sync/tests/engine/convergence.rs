@@ -2,7 +2,7 @@
 //! the offline / partial-failure / replay paths resume without loss.
 
 use std::collections::BTreeMap;
-use std::sync::atomic::{AtomicI64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use crate::memory::{MemoryBackend, MemoryStorage};
@@ -252,14 +252,123 @@ fn desktop_style_local_deletion_inference_writes_one_tombstone() {
     let zone = MemoryBackend::new();
     let (mut a, mut b) = (device(&zone, true), device(&zone, false));
     a.local.put("x", "v", 1, 1);
+    a.local.put("y", "v", 2, 2);
     a.pass();
     b.pass();
-    assert_eq!(b.local.len(), 1);
+    assert_eq!(b.local.len(), 2);
     a.local.0.lock().unwrap().remove("x"); // app deleted without telling the engine
     let r = a.pass();
     assert_eq!(r.tombstones_written, 1);
     b.pass();
-    assert_eq!(b.local.len(), 0);
+    assert_eq!(b.local.len(), 1);
+}
+
+#[test]
+fn a_store_that_lost_every_item_deletes_nothing_elsewhere() {
+    let zone = MemoryBackend::new();
+    let (mut a, mut b) = (device(&zone, true), device(&zone, true));
+    for id in ["x", "y"] {
+        a.local.put(id, "v", 1, 1);
+    }
+    a.pass();
+    b.pass();
+    // Its own uploads come back in this pass; after it nothing is left to download.
+    a.pass();
+    a.local.0.lock().unwrap().clear();
+    assert_eq!(a.pass().tombstones_written, 0);
+    // A new item in the emptied store does not turn the lost ones into deletions later.
+    a.local.put("z", "v", 3, 3);
+    for _ in 0..2 {
+        assert_eq!(a.pass().tombstones_written, 0);
+        b.pass();
+    }
+    assert_eq!(b.local.len(), 3);
+    // Said explicitly, the deletion travels.
+    a.engine.note_deleted("x").unwrap();
+    a.pass();
+    b.pass();
+    assert_eq!(b.local.text("x"), None);
+    assert_eq!(b.local.len(), 2);
+}
+
+/// A store that loses everything it held just before downloaded items are written to it.
+/// With `fail_next`, the first listing after that fails.
+struct LostWhileApplying {
+    held: Local,
+    fail_next: bool,
+    lost: AtomicBool,
+}
+impl LocalStore<Note> for LostWhileApplying {
+    fn all(&self) -> SyncResult<Vec<Note>> {
+        if self.fail_next && self.lost.swap(false, Ordering::SeqCst) {
+            return Err(SyncError::Persistence("not readable now".into()));
+        }
+        self.held.all()
+    }
+    fn remove(&self, id: &str) -> SyncResult<()> {
+        LocalStore::remove(&self.held, id)
+    }
+    fn apply_remote(&self, items: &[Note]) -> SyncResult<Vec<ApplyOutcome>> {
+        self.held.0.lock().unwrap().clear();
+        self.lost.store(true, Ordering::SeqCst);
+        self.held.apply_remote(items)
+    }
+}
+
+fn store_lost_while_a_known_item_arrives(fail_next: bool) {
+    let zone = MemoryBackend::new();
+    let (mut a, mut b) = (device(&zone, true), device(&zone, true));
+    for id in ["x", "y"] {
+        a.local.put(id, "v", 1, 1);
+    }
+    a.pass();
+    b.pass();
+    a.pass();
+    a.engine = SyncEngineBuilder::new(
+        Arc::new(NoteMapper),
+        Arc::new(zone.clone()),
+        Arc::new(LostWhileApplying {
+            held: a.local.clone(),
+            fail_next,
+            lost: AtomicBool::new(false),
+        }),
+        Box::new(a.storage.clone()),
+    )
+    .clock(a.clock.clone())
+    .config(SyncConfig {
+        infer_local_deletions: true,
+        ..SyncConfig::default()
+    })
+    .build()
+    .unwrap();
+    b.local.put("x", "edited", 1, 5);
+    b.pass();
+    assert_eq!(a.pass().downloaded, 1);
+    assert_eq!(a.local.len(), 1, "y is lost here");
+    assert_eq!(a.pass().tombstones_written, 0);
+    b.pass();
+    assert_eq!(b.local.len(), 2);
+}
+
+#[test]
+fn a_store_lost_while_a_known_item_arrives_deletes_nothing_elsewhere() {
+    store_lost_while_a_known_item_arrives(false);
+    store_lost_while_a_known_item_arrives(true);
+}
+
+#[test]
+fn an_item_deleted_right_after_it_arrived_is_deleted_everywhere() {
+    let zone = MemoryBackend::new();
+    let (mut a, mut b) = (device(&zone, true), device(&zone, true));
+    a.local.put("x", "v", 1, 1);
+    a.local.put("y", "v", 2, 2);
+    a.pass();
+    b.pass();
+    b.local.0.lock().unwrap().remove("x");
+    assert_eq!(b.pass().tombstones_written, 1);
+    a.pass();
+    assert_eq!(a.local.text("x"), None);
+    assert_eq!(a.local.len(), 1);
 }
 
 /// Answers each unseen "Req" record with one "Resp" record and remembers the

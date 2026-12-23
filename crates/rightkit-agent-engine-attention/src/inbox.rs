@@ -18,7 +18,7 @@
 // Storage: the decision logic is pure functions over `&mut Vec<InboxItem>`. The host persists
 // through `InboxStore::update`, one atomic read-modify-write. `FileInboxStore` follows the
 // crate's existing pattern (`<state-dir>/attention/inbox.json`, `lock_attention_state`,
-// `atomic_write`, damaged-file set-aside); `MemoryInboxStore` is for hosts that keep items
+// `atomic_write`; a damaged file is an error); `MemoryInboxStore` is for hosts that keep items
 // elsewhere. Storage failures are returned, never swallowed.
 
 use std::collections::BTreeSet;
@@ -894,7 +894,9 @@ impl InboxStore for MemoryInboxStore {
 }
 
 /// Items kept in `<state-dir>/attention/inbox.json` under a workspace root, with the same
-/// serialisation lock, atomic write and damaged-file set-aside as the rest of the crate.
+/// serialisation lock and atomic write as the rest of the crate. A file that exists and cannot be
+/// read or parsed is an error and stays where it is: an empty Inbox in its place would count as
+/// every item deleted once it is synced.
 pub struct FileInboxStore {
     pub workspace_root: String,
 }
@@ -915,7 +917,17 @@ impl InboxStore for FileInboxStore {
     fn update<R>(&self, f: impl FnOnce(&mut Vec<InboxItem>) -> R) -> Result<R, String> {
         let _guard = super::lock_attention_state();
         let path = self.path();
-        let mut items = super::read_json::<Vec<InboxItem>>(&path).unwrap_or_default();
+        let mut items: Vec<InboxItem> = match std::fs::read(&path) {
+            Ok(raw) => serde_json::from_slice(&raw)
+                .map_err(|e| format!("the Inbox file '{}' is damaged: {e}", path.display()))?,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+            Err(e) => {
+                return Err(format!(
+                    "the Inbox file '{}' could not be read: {e}",
+                    path.display()
+                ))
+            }
+        };
         let before = serde_json::to_string(&items).map_err(|e| e.to_string())?;
         let result = f(&mut items);
         let after = serde_json::to_string(&items).map_err(|e| e.to_string())?;
@@ -2756,5 +2768,24 @@ impl<S: InboxStore> HumanRequestPorts for Inbox<S> {
         self.store
             .update(|items| redeliver_human_request(items, request_id, entropy, now_ms))
             .map_err(HumanError::Store)?
+    }
+}
+
+#[cfg(test)]
+mod file_store_tests {
+    use super::*;
+
+    #[test]
+    fn a_damaged_inbox_file_is_an_error_and_stays_in_place() {
+        let dir = tempfile::tempdir().expect("folder");
+        let store = FileInboxStore::new(dir.path().to_string_lossy());
+        assert_eq!(store.update(|items| items.len()), Ok(0));
+        let path = store.path();
+        std::fs::create_dir_all(path.parent().expect("parent")).expect("folder");
+        std::fs::write(&path, "[{").expect("write");
+        for _ in 0..2 {
+            assert!(store.update(|items| items.len()).is_err());
+        }
+        assert_eq!(std::fs::read_to_string(&path).expect("kept"), "[{");
     }
 }

@@ -24,7 +24,12 @@ pub struct SyncConfig {
     pub ordered_new_publication: bool,
     /// Treat a known-published item that vanished from the local store as a
     /// local deletion (desktop). Apps with explicit `note_deleted` calls
-    /// (iOS) leave this off.
+    /// (iOS) leave this off. Only an item this store itself listed in an
+    /// earlier pass counts, and only against a complete listing: an error
+    /// fails the pass. When none of the listed items is left, the store is
+    /// taken for lost or emptied, not for deleted by the user: nothing is
+    /// inferred (event `local_deletions_held`), and only `note_deleted`
+    /// deletes those items elsewhere.
     pub infer_local_deletions: bool,
     /// When the signed-in account or scope differs from the one the ledger is bound to, pause
     /// instead of resetting the ledger and publishing local history into the new account. The
@@ -675,6 +680,22 @@ where
         };
     }
 
+    /// Takes ids off `listed` before the zone's version is written over them. An item that is there
+    /// afterwards then proves nothing about the others, however the pass ends.
+    fn unlist(&mut self, ids: &[&str]) -> SyncResult<()> {
+        if ids
+            .iter()
+            .any(|id| self.store.ledger().listed.contains(*id))
+        {
+            self.store.mutate(|l| {
+                for id in ids {
+                    l.listed.remove(*id);
+                }
+            })?;
+        }
+        Ok(())
+    }
+
     /// A conditional save lost a race. Read the server record, decide with
     /// the conflict policy (tombstone always wins) and either re-save on top
     /// of the server's change tag, take the remote, or keep both unchanged.
@@ -741,6 +762,7 @@ where
             };
             if self.policy.accept_remote_over_local(header, &rh) {
                 self.check_current(generation)?;
+                self.unlist(&[header.id.as_str()])?;
                 match self.local.apply_remote(&[remote_item])?.into_iter().next() {
                     Some(ApplyOutcome::Deferred(_)) => {
                         let id = header.id.clone();
@@ -811,6 +833,7 @@ where
                     l.change_token = None;
                     l.remote_versions.clear();
                     l.aliases.clear();
+                    l.listed.clear();
                     l.pending_tombstones.clear();
                     l.has_synced = false;
                 })?;
@@ -1067,17 +1090,7 @@ where
             }
         }
         let infer = self.config.infer_local_deletions;
-        let mut gone_candidates: HashSet<String> = if infer {
-            let l = self.store.ledger();
-            l.remote_versions
-                .keys()
-                .filter(|id| !l.tombstones.contains_key(*id))
-                .filter(|id| !l.pending_apply.contains_key(*id))
-                .cloned()
-                .collect()
-        } else {
-            HashSet::new()
-        };
+        let mut seen: BTreeSet<String> = BTreeSet::new();
         let mut queued_unseen: HashSet<String> = self
             .store
             .ledger()
@@ -1094,9 +1107,6 @@ where
         let mut failed_uploads = 0usize;
         self.scan_local(|item| {
             let header = self.mapper.header(&item);
-            if infer {
-                gone_candidates.remove(&header.id);
-            }
             queued_unseen.remove(&header.id);
             let canon = canonical.get(&header.id);
             if let Some(RemoteEntry {
@@ -1111,6 +1121,9 @@ where
             if self.store.ledger().tombstones.contains_key(&header.id) {
                 rep.blocked_reuploads += 1;
                 return Ok(());
+            }
+            if infer {
+                seen.insert(header.id.clone());
             }
             if self.store.ledger().withheld.contains(&header.id) {
                 return Ok(());
@@ -1187,20 +1200,32 @@ where
         let mut uploads: Vec<Upload<M::Item>> =
             queue.heap.into_iter().map(|queued| queued.upload).collect();
 
-        // Inferred deletions (desktop): published item vanished locally.
+        // Inferred deletions (desktop): a published item this store listed before is gone from it.
         if infer {
-            let gone: Vec<String> = gone_candidates.into_iter().collect();
-            if !gone.is_empty() {
+            let l = self.store.ledger();
+            let mut gone: Vec<String> = l
+                .listed
+                .difference(&seen)
+                .filter(|id| l.remote_versions.contains_key(*id) || canonical.contains_key(*id))
+                .cloned()
+                .collect();
+            if !gone.is_empty() && l.listed.is_disjoint(&seen) {
+                self.observer
+                    .event("local_deletions_held", &gone.len().to_string());
+                gone.clear();
+            }
+            if l.listed != seen {
                 let now = self.clock.now_ms();
                 self.store.mutate(|l| {
-                    for id in gone {
-                        l.bury(&id, now);
-                        l.pending_tombstones.insert(id);
+                    for id in &gone {
+                        l.bury(id, now);
+                        l.pending_tombstones.insert(id.clone());
                     }
+                    l.listed = seen;
                 })?;
-                if !self.flush_tombstones(&canonical, generation, rep)? {
-                    pending.push("tombstones pending".into());
-                }
+            }
+            if !gone.is_empty() && !self.flush_tombstones(&canonical, generation, rep)? {
+                pending.push("tombstones pending".into());
             }
         }
 
@@ -1427,6 +1452,8 @@ where
             if items.is_empty() {
                 continue;
             }
+            let ids: Vec<&str> = decoded_at.iter().map(|i| chunk[*i].id.as_str()).collect();
+            self.unlist(&ids)?;
             let outcomes = self.local.apply_remote(&items)?;
             if outcomes.len() != items.len() {
                 return Err(SyncError::Persistence(
@@ -1476,6 +1503,19 @@ where
         if deferred > 0 {
             pending.push(format!("{deferred} download(s) deferred"));
         }
+        // List what has just landed, so that its deletion before the next pass is seen too. Without
+        // this second listing (an error) the next pass lists it.
+        let mut landed: Vec<String> = Vec::new();
+        if infer && (rep.downloaded > 0 || deferred > 0) {
+            let listing = self.scan_local(|item| {
+                landed.push(self.mapper.header(&item).id);
+                Ok(())
+            });
+            if let Err(error) = listing {
+                landed.clear();
+                self.observer.event("relist_failed", &error.to_string());
+            }
+        }
 
         // Remote versions + advance the token: only now, after everything
         // above applied (or was durably queued).
@@ -1505,6 +1545,16 @@ where
                 l.change_token = token;
             }
             l.has_synced = true;
+            // Only what this pass brought is there: the store was lost during it, and what it listed
+            // before was not deleted.
+            if !landed.is_empty() && !landed.iter().any(|id| l.listed.contains(id)) {
+                l.listed.clear();
+            }
+            for id in landed {
+                if !l.tombstones.contains_key(&id) {
+                    l.listed.insert(id);
+                }
+            }
             for f in flags {
                 l.flags.insert(f);
             }

@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.2.7
+- Data loss fixed: `FileInboxStore` answers an error for an `inbox.json` it cannot read or parse, and leaves the file in place. It set the file aside and went on with an empty Inbox, which sync could take for the deletion of every item on every computer. Until the file is repaired, the Inbox reports that error. Whoever removes the file instead must, with the app closed, remove the Inbox's sync ledger with it, so that the items are downloaded again.
 - Additive: `inbox_api` (`list`, `get`, `dismiss`, `snooze`, `load`), the owner's Inbox reads and changes from a client's JSON params.
 - Additive: feature `sync`, module `synced` (`InboxRows`): the Inbox as a `rightkit-sync` family.
 

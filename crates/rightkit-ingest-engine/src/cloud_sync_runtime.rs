@@ -420,6 +420,7 @@ mod tests {
         let zone = TestZone::default();
         let bridge = Arc::new(FakeBridge::default());
         bridge.add_row("r1", "mac words");
+        bridge.add_row("r2", "a row that stays");
         let transport = zone_transport(&zone);
         let mut runtime =
             SyncRuntime::new(dir.path(), bridge.clone(), &transport, &settings()).unwrap();

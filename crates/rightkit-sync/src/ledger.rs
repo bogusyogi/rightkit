@@ -44,6 +44,9 @@ pub struct Ledger {
     pub pending_tombstones: BTreeSet<String>,
     /// Last version known to exist remotely (survives cursor-only deltas).
     pub remote_versions: BTreeMap<String, RemoteVersion>,
+    /// Ids the local store itself returned when it was last listed in full. Only these can be
+    /// inferred as deleted here (`SyncConfig::infer_local_deletions`).
+    pub listed: BTreeSet<String>,
     /// Logical id -> every record name seen for it (legacy duplicates).
     pub aliases: BTreeMap<String, BTreeSet<String>>,
     /// Offline queue: ids with local changes not yet confirmed uploaded.
@@ -65,6 +68,7 @@ impl Ledger {
         self.tombstones.insert(id.to_string(), deleted_at_ms);
         self.pending_uploads.remove(id);
         self.pending_apply.remove(id);
+        self.listed.remove(id);
     }
 }
 

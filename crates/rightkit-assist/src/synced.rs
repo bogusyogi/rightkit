@@ -3,6 +3,7 @@ use std::path::PathBuf;
 
 use rightkit_sync::adapter::{Row, Rows};
 use rightkit_sync::families::item_id;
+use rightkit_sync::ApplyOutcome;
 
 use crate::facts::Fact;
 use crate::instruction::{merge_synced, StandingInstruction, SyncedRule};
@@ -146,10 +147,24 @@ impl Rows for CursorRows {
     }
 
     fn put(&self, rows: &[Row]) -> Result<(), String> {
-        for row in rows {
-            poll::cursor_apply(&self.dir, &row.body, self.warn)?;
-        }
-        Ok(())
+        self.land(rows).map(drop)
+    }
+
+    fn land(&self, rows: &[Row]) -> Result<Vec<ApplyOutcome>, String> {
+        rows.iter()
+            .map(|row| {
+                // A row that is not JSON is passed over; it would stop the family in every pass.
+                if serde_json::from_slice::<serde_json::Value>(&row.body).is_err() {
+                    return Ok(ApplyOutcome::Applied);
+                }
+                let mut unsaved = None;
+                poll::cursor_apply(&self.dir, &row.body, |event, message| {
+                    unsaved = Some(message.to_owned());
+                    (self.warn)(event, message);
+                })?;
+                Ok(unsaved.map_or(ApplyOutcome::Applied, ApplyOutcome::Deferred))
+            })
+            .collect()
     }
 
     fn remove(&self, _id: &str) -> Result<(), String> {

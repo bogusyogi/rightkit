@@ -89,15 +89,22 @@ fn two_ecosystems_converge_through_the_bridge_with_edits_and_deletes_both_ways()
     w.x.local.put("n1", "v1", 100, 100);
     w.x.local.put("n2", "v1", 101, 101);
     w.x.local.put("n3", "v1", 102, 102);
+    // Stays to the end: a store that lost every item infers no deletion.
+    w.x.local.put("n4", "v1", 103, 103);
     w.settle();
-    let all = pairs(&[("n1", "v1"), ("n2", "v1"), ("n3", "v1")]);
+    let all = pairs(&[("n1", "v1"), ("n2", "v1"), ("n3", "v1"), ("n4", "v1")]);
     assert_eq!(w.snapshots(), [all.clone(), all.clone(), all]);
 
     // Interleaved edits on both sides: Y edits n1, X edits n2.
     w.y.local.put("n1", "y-edit", 100, 200);
     w.x.local.put("n2", "x-edit", 101, 300);
     w.settle();
-    let edited = pairs(&[("n1", "y-edit"), ("n2", "x-edit"), ("n3", "v1")]);
+    let edited = pairs(&[
+        ("n1", "y-edit"),
+        ("n2", "x-edit"),
+        ("n3", "v1"),
+        ("n4", "v1"),
+    ]);
     assert_eq!(w.snapshots(), [edited.clone(), edited.clone(), edited]);
 
     // Deletes cross both ways: X deletes n1 (Y's edit), Y deletes n2 (X's edit).
@@ -106,7 +113,7 @@ fn two_ecosystems_converge_through_the_bridge_with_edits_and_deletes_both_ways()
     w.y.local.delete("n2");
     w.y.engine.note_deleted("n2").unwrap();
     w.settle();
-    let left = pairs(&[("n3", "v1")]);
+    let left = pairs(&[("n3", "v1"), ("n4", "v1")]);
     assert_eq!(w.snapshots(), [left.clone(), left.clone(), left]);
     for name in ["n1", "n2"] {
         for zone in [&w.zc, &w.zh] {
@@ -121,7 +128,8 @@ fn two_ecosystems_converge_through_the_bridge_with_edits_and_deletes_both_ways()
     w.y.engine.note_deleted("n3").unwrap();
     w.x.local.put("n3", "late-edit", 102, 9_999);
     w.settle();
-    assert_eq!(w.snapshots(), [vec![], vec![], vec![]]);
+    let left = pairs(&[("n4", "v1")]);
+    assert_eq!(w.snapshots(), [left.clone(), left.clone(), left]);
     for zone in [&w.zc, &w.zh] {
         let t = zone.record("n3").unwrap();
         assert!(t.date_ms("deletedAt").is_some());
