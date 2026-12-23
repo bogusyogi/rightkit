@@ -79,23 +79,29 @@ pub fn output_dir_exposes_sensitive_data(path: &std::path::Path) -> bool {
 }
 
 fn output_dir_exposes_sensitive_data_under(path: &std::path::Path, root: &std::path::Path) -> bool {
-    !is_default_library(path, root) && path_exposes_sensitive_data_under(path, root)
+    is_undecided(path)
+        || (!is_default_library(path, root) && path_exposes_sensitive_data_under(path, root))
+}
+
+/// Whether a path cannot be judged yet: it leads through a link to nothing, or a `..` through a
+/// folder that does not exist. Either could lead into the private data once the target is there.
+fn is_undecided(path: &std::path::Path) -> bool {
+    if std::fs::canonicalize(path).is_ok() {
+        return false;
+    }
+    path.components()
+        .any(|part| part == std::path::Component::ParentDir)
+        || path.ancestors().any(|part| {
+            std::fs::symlink_metadata(part).is_ok_and(|meta| meta.file_type().is_symlink())
+                && std::fs::canonicalize(part).is_err()
+        })
 }
 
 /// The default library folder, `<root>/transcripts`, or a folder in it. It holds what the user
 /// reads, so it is no secret, although it lies inside the root. A link in its place that leads
-/// elsewhere resolves to that other folder and does not count; a `..` is refused, because it cannot
-/// be resolved through a folder that does not exist yet, and so is a link to nothing, which could lead
-/// anywhere later.
+/// elsewhere resolves to that other folder and does not count.
 fn is_default_library(path: &std::path::Path, root: &std::path::Path) -> bool {
-    !path
-        .components()
-        .any(|part| part == std::path::Component::ParentDir)
-        && !path.ancestors().any(|part| {
-            std::fs::symlink_metadata(part).is_ok_and(|meta| meta.file_type().is_symlink())
-                && std::fs::canonicalize(part).is_err()
-        })
-        && canonicalize_or_self(path).starts_with(canonicalize_or_self(root).join("transcripts"))
+    canonicalize_or_self(path).starts_with(canonicalize_or_self(root).join("transcripts"))
 }
 
 /// Whether a path is, contains or lies inside the app's private data. The strict rule: the default
@@ -109,6 +115,9 @@ pub fn path_exposes_sensitive_data(path: &std::path::Path) -> bool {
 /// so tests can point the "sensitive" directories at a throwaway temp root
 /// without touching the process-wide pinned data root.
 fn path_exposes_sensitive_data_under(path: &std::path::Path, root: &std::path::Path) -> bool {
+    if is_undecided(path) {
+        return true;
+    }
     let sensitive = [
         root.to_path_buf(),
         root.join("auth"),
@@ -172,6 +181,9 @@ mod tests {
             assert!(refused(&private), "{}", private.display());
         }
         assert!(!refused(&temp.path().join("Elsewhere")));
+        // The missing folder could be made later, so this is judged by neither rule.
+        let detour = temp.path().join("missing/../App/auth");
+        assert!(refused(&detour) && path_exposes_sensitive_data_under(&detour, &root));
         // Save As keeps the strict rule.
         assert!(path_exposes_sensitive_data_under(&default, &root));
     }
@@ -183,7 +195,13 @@ mod tests {
         let root = temp.path().join("App");
         std::fs::create_dir_all(&root).expect("root");
         std::os::unix::fs::symlink(root.join("auth"), root.join("transcripts")).expect("link");
-        for path in [root.join("transcripts"), root.join("transcripts/slides")] {
+        let outside = temp.path().join("Outside");
+        std::os::unix::fs::symlink(root.join("auth"), &outside).expect("link");
+        for path in [
+            root.join("transcripts"),
+            root.join("transcripts/slides"),
+            outside,
+        ] {
             assert!(output_dir_exposes_sensitive_data_under(&path, &root));
         }
     }
