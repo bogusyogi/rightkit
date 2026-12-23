@@ -787,20 +787,20 @@ mod tests {
         let conn = test_conn();
         upsert_account(&conn, "a@x.com").unwrap();
         apply_messages(&conn, "a@x.com", &[msg("t1", &["INBOX"], false, 10)]).unwrap();
-        for q in [
-            "appeal/review",
-            "a:b",
-            "c^d",
-            "(foo)",
-            "- minus",
-            "/",
-            "***",
-        ] {
+        for q in ["appeal/review", "c^d", "(foo)", "- minus", "/", "***"] {
             assert!(
                 crate::db::search_threads_scoped(&conn, q, None, None, None).is_ok(),
                 "query {q:?} must not fail FTS5"
             );
         }
+        // A word with a colon is an operator: an unknown one is refused by name, before any SQL (74dbaea6d).
+        let refused = crate::db::search_threads_scoped(&conn, "a:b", None, None, None)
+            .err()
+            .expect("an unknown operator is refused");
+        assert_eq!(
+            refused,
+            "Invalid search: unsupported search operator \"a:\" in \"a:b\""
+        );
     }
 }
 

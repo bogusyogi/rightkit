@@ -88,8 +88,11 @@ private func memoryStore(_ env: [String: String] = [:], guardEnv: [String] = [],
 
 /// Real Keychain round trip. Where the host denies Keychain access (no entitlement / locked) the
 /// typed `.keychain` error is the expected, non-plaintext outcome and the test records it.
-@Test func realKeychainRoundTripOrTypedFailure() throws {
+/// Writes to the user's keychain, so it runs only with RIGHTKIT_INTERACTIVE_KEYCHAIN_TESTS=1.
+@Test(.enabled(if: ProcessInfo.processInfo.environment["RIGHTKIT_INTERACTIVE_KEYCHAIN_TESTS"] == "1"))
+func realKeychainRoundTripOrTypedFailure() throws {
     let s = try SecretsStore(namespace: "test.rightkit.secrets.\(UUID().uuidString)", environment: [:])
+    defer { _ = try? s.delete("k") }
     do {
         #expect(try s.setIfAbsent("k", string: "a"))
         #expect(try s.setIfAbsent("k", string: "b") == false)

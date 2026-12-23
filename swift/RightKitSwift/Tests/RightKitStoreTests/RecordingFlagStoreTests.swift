@@ -4,7 +4,7 @@ import XCTest
 
 final class RecordingFlagStoreTests: XCTestCase {
     func testActiveStaleAndCleared() throws {
-        let suite = "recording-flag-\(UUID().uuidString)"
+        let suite = NSTemporaryDirectory() + "recording-flag-\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let keys = RecordingFlagKeys(active: "a", activeSince: "s", micLevel: "l", micLevelAt: "t", process: "p")

@@ -356,7 +356,7 @@ mod adapt_route_tests {
         }))
         .expect("body");
         let (status, Json(error)) =
-            post_adapt_adjudicate_taste(State(DaemonState::new("test-token")), Json(body))
+            post_adapt_adjudicate_taste(State(crate::scratch_state::scratch_daemon()), Json(body))
                 .await
                 .expect_err("refused before Membrane is called");
         assert_eq!(status, axum::http::StatusCode::BAD_REQUEST);

@@ -3,7 +3,9 @@ import Security
 import Testing
 import RightKitLicense
 
-@Test func synchronousLicenseStoreRoundTripsOrReportsNativeKeychainFailure() throws {
+/// Writes to the user's keychain, so it runs only with RIGHTKIT_INTERACTIVE_KEYCHAIN_TESTS=1.
+@Test(.enabled(if: ProcessInfo.processInfo.environment["RIGHTKIT_INTERACTIVE_KEYCHAIN_TESTS"] == "1"))
+func synchronousLicenseStoreRoundTripsOrReportsNativeKeychainFailure() throws {
     let store = KeychainLicenseStore(service: "invalid.rightkit.qualification.\(UUID().uuidString)")
     let license = StoredLicense(status: "active", deviceId: "qualification-device", activationToken: "qualification-only")
     // Scoped cleanup only: never touch app identity or a shared access group.

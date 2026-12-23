@@ -1,5 +1,5 @@
 #![cfg(feature = "rightapps")]
-use rightkit_models::{rightapps::*, *};
+use rightkit_models::rightapps::*;
 use serde_json::{json, Value};
 
 fn vectors() -> Value {

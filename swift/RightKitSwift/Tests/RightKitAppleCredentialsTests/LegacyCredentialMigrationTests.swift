@@ -45,7 +45,7 @@ final class LegacyCredentialMigrationTests: XCTestCase {
     private var legacyDeletions = 0
 
     override func setUp() {
-        suite = "test.migration.\(UUID().uuidString)"
+        suite = NSTemporaryDirectory() + "test.migration.\(UUID().uuidString)"
         defaults = UserDefaults(suiteName: suite)!
         backend = Recording()
         store = AppleCredentialStore(service: keys, backend: backend)

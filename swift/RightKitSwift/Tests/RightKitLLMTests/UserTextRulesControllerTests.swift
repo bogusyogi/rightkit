@@ -3,7 +3,7 @@ import Testing
 @testable import RightKitLLM
 
 @MainActor @Test func freeImportOverTheCapChangesNothing() {
-    let suite = "rightkit.text-rules.\(UUID().uuidString)"
+    let suite = NSTemporaryDirectory() + "rightkit.text-rules.\(UUID().uuidString)"
     let defaults = UserDefaults(suiteName: suite)!
     defer { defaults.removePersistentDomain(forName: suite) }
     let controller = UserTextRulesController(store: UserTextRulesStore(defaults: defaults), isPro: { false })

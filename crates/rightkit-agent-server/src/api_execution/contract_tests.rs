@@ -19,7 +19,7 @@ async fn create_workspace_reply_matches_its_contract_schema() {
         rightkit_agent_coding_tools::process_resource_authority::install_process_resource_profile(
             rightkit_agent_coding_tools::process_resource_authority::ResourceProfile::Expanded,
         );
-    let state = DaemonState::new("test-token");
+    let state = crate::scratch_state::scratch_daemon();
     lock_recover(&state.licensed_features, "licensed_features")
         .insert("execution_backends".to_string());
 

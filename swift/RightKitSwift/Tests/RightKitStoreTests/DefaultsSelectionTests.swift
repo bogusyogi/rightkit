@@ -9,7 +9,7 @@ final class DefaultsSelectionTests: XCTestCase {
     private var defaults = UserDefaults.standard
 
     override func setUp() {
-        suite = "rightkit.defaults-selection.\(UUID().uuidString)"
+        suite = NSTemporaryDirectory() + "rightkit.defaults-selection.\(UUID().uuidString)"
         defaults = UserDefaults(suiteName: suite)!
     }
 

@@ -8,12 +8,13 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use crate::client_support::*;
+use crate::common;
 use rightkit_license::{
-    AccountSessionClient, ClockState, ClockStore, CredentialTokenSource, CrossProcessLock,
-    EngineEntitlementError, EngineEntitlements, EngineEntitlementsConfig, FileClockStore,
-    LegacySource, LicenseClient, LicenseError, LicenseInvalidation, LicenseMode, LicenseSetup,
-    Lifecycle, LifecyclePolicy, MessageCode, RejectReason, RevisionState, SecretString, ViewStatus,
-    ENGINE_BUSY_TEXT, ENGINE_STORE_TEXT, ENGINE_UNRESOLVED_TEXT,
+    AccountSessionClient, AntiRollbackClock, ClockState, ClockStore, CredentialTokenSource,
+    CrossProcessLock, EngineEntitlementError, EngineEntitlements, EngineEntitlementsConfig,
+    EngineSnapshotCell, Entitlement, FileClockStore, LegacySource, LicenseClient, LicenseError,
+    LicenseInvalidation, LicenseMode, LicenseSetup, Lifecycle, LifecyclePolicy, MessageCode,
+    OwnerLedgerReader, RejectReason, RevisionState, SecretString, SnapshotError, ViewStatus,
 };
 
 fn key() -> SecretString {
@@ -31,18 +32,49 @@ fn wait_for(within: Duration, mut condition: impl FnMut() -> bool) -> bool {
     condition()
 }
 
-/// An engine verifier that reads the client's record itself.
-fn engine(f: &Fixture, cache_secs: i64) -> EngineEntitlements {
+/// A verifier that reads the stored record text itself, as one in the owner's own process may.
+fn record_engine(f: &Fixture, cache_secs: i64) -> EngineEntitlements {
+    let store = f.store.clone();
     let config = EngineEntitlementsConfig::new(common::pubkey(), APP, f.dir.path(), || {
         Ok(DEVICE.to_string())
     })
-    .with_token_source(CredentialTokenSource::from_record_store(
-        f.store.clone(),
-        ACCOUNT,
-        f.license_dir(),
-    ))
+    .with_token_source(CredentialTokenSource::new(move || match store.get(ACCOUNT) {
+        Ok(Some(secret)) => secret
+            .expose_str()
+            .map(|text| Some(text.to_owned()))
+            .map_err(|_| "the record is not text".to_string()),
+        Ok(None) => Ok(None),
+        Err(_) => Err("the record could not be read".to_string()),
+    }))
     .with_cache_ttl_secs(cache_secs);
     EngineEntitlements::new(config)
+}
+
+/// An engine process: it never reads the credential store, only what the owner hands it.
+struct Engine {
+    cell: EngineSnapshotCell,
+    verifier: EngineEntitlements<AntiRollbackClock<OwnerLedgerReader>>,
+}
+
+impl Engine {
+    /// The owner hands over its snapshot as it stands now, then the engine decides.
+    fn require_pro(&self, owner: &LicenseClient) -> Result<Entitlement, EngineEntitlementError> {
+        // A failed owner read is reported by the verdict below.
+        let _ = self.cell.apply(owner.engine_snapshot());
+        self.verifier.require_pro()
+    }
+}
+
+fn engine(f: &Fixture) -> Engine {
+    let cell = EngineSnapshotCell::new();
+    let config = EngineEntitlementsConfig::from_snapshot(common::pubkey(), APP, &cell);
+    let verifier = EngineEntitlements::from_snapshot(config, f.license_dir()).unwrap();
+    Engine { cell, verifier }
+}
+
+/// What the engine says when the owner could not read the licence.
+fn owner_read_failed() -> String {
+    SnapshotError::OwnerReadFailed.to_string()
 }
 
 fn unreadable(error: EngineEntitlementError) -> String {
@@ -137,8 +169,8 @@ fn a_denied_secret_store_is_unreadable_never_no_licence() {
     assert_eq!(view.status, ViewStatus::Unverifiable, "{view:?}");
     assert_eq!(view.message, MessageCode::StoreFailed);
     assert_eq!(
-        unreadable(engine(&f, 0).require_pro().unwrap_err()),
-        ENGINE_STORE_TEXT
+        unreadable(engine(&f).require_pro(&client).unwrap_err()),
+        owner_read_failed()
     );
     // A mutation cannot read what it would replace, so it stops before any request: a request
     // here would answer Network.
@@ -214,12 +246,12 @@ fn a_leftover_active_marker_never_replaces_a_tombstone_but_a_tombstone_marker_is
 // ---- the operation lock -----------------------------------------------------------------------
 
 #[test]
-fn a_held_operation_lock_makes_status_mutations_and_the_engine_busy() {
+fn a_held_operation_lock_makes_status_and_mutations_busy_but_not_the_engine() {
     let f = fixture();
     let client =
         f.client_with(|c| c.with_waits(Duration::from_millis(200), Duration::from_millis(100)));
     f.removable_license(&client);
-    let engine = engine(&f, 0);
+    let engine = engine(&f);
     // Another process holds the licence operation lock.
     let held = CrossProcessLock::try_acquire(f.license_dir().join(".lock"))
         .unwrap()
@@ -231,14 +263,12 @@ fn a_held_operation_lock_makes_status_mutations_and_the_engine_busy() {
     assert_eq!(busy.message, MessageCode::Busy);
     assert_eq!(client.refresh().unwrap_err(), LicenseError::Busy);
     assert_eq!(client.deactivate().unwrap_err(), LicenseError::Busy);
-    assert_eq!(
-        unreadable(engine.require_pro().unwrap_err()),
-        ENGINE_BUSY_TEXT
-    );
+    // The holder has written nothing: the owner still hands the engine the committed licence.
+    engine.require_pro(&client).expect("the committed licence");
     assert!(started.elapsed() < Duration::from_secs(5), "bounded waits");
     drop(held);
     assert!(!client.status().busy);
-    assert!(engine.require_pro().is_ok());
+    assert!(engine.require_pro(&client).is_ok());
 }
 
 // ---- the engine's own reader ------------------------------------------------------------------
@@ -247,7 +277,7 @@ fn a_held_operation_lock_makes_status_mutations_and_the_engine_busy() {
 fn the_engine_reads_the_envelope_and_a_tombstone_is_no_licence() {
     let f = fixture();
     let client = f.client();
-    let engine = engine(&f, 0);
+    let engine = record_engine(&f, 0);
     assert_eq!(
         engine.require_pro().unwrap_err(),
         EngineEntitlementError::NoLicense
@@ -267,25 +297,26 @@ fn the_engine_reads_an_older_bare_record_and_refuses_an_invalid_or_broken_one() 
     let token = good_claims().token();
     f.backend
         .put_text(ACCOUNT, &bare_text_without_activation(&token));
-    assert!(engine(&f, 0).require_pro().is_ok());
+    assert!(record_engine(&f, 0).require_pro().is_ok());
     // A record the server marked invalid grants nothing, token or not.
     f.backend.put_text(
         ACCOUNT,
         &format!(r#"{{"status":"invalid","deviceId":"{DEVICE}","signedToken":"{token}"}}"#),
     );
     assert_eq!(
-        engine(&f, 0).require_pro().unwrap_err(),
+        record_engine(&f, 0).require_pro().unwrap_err(),
         EngineEntitlementError::NoLicense
     );
     // A record-shaped text that does not parse is unreadable, never "no licence".
     f.backend.put_text(ACCOUNT, "{not json");
     assert!(
-        unreadable(engine(&f, 0).require_pro().unwrap_err()).starts_with("stored licence record")
+        unreadable(record_engine(&f, 0).require_pro().unwrap_err())
+            .starts_with("stored licence record")
     );
     // Text that is not a record is the older contract, a bare token, and this one is malformed.
     f.backend.put_text(ACCOUNT, "not json");
     assert!(matches!(
-        engine(&f, 0).require_pro().unwrap_err(),
+        record_engine(&f, 0).require_pro().unwrap_err(),
         EngineEntitlementError::Invalid(_)
     ));
 }
@@ -293,17 +324,18 @@ fn the_engine_reads_an_older_bare_record_and_refuses_an_invalid_or_broken_one() 
 #[test]
 fn a_rotation_marker_makes_the_engine_unresolved_and_never_entitled() {
     let f = fixture();
-    f.license(&f.client());
-    let engine = engine(&f, 0);
-    assert!(engine.require_pro().is_ok());
+    let client = f.client();
+    f.license(&client);
+    let engine = engine(&f);
+    assert!(engine.require_pro(&client).is_ok());
     // A write began and never finished: the marker is visible.
     f.leave_marker("a-marker-no-client-wrote");
     assert_eq!(
-        unreadable(engine.require_pro().unwrap_err()),
-        ENGINE_UNRESOLVED_TEXT
+        unreadable(engine.require_pro(&client).unwrap_err()),
+        owner_read_failed()
     );
     f.backend.remove(MARKER);
-    assert!(engine.require_pro().is_ok());
+    assert!(engine.require_pro(&client).is_ok());
 }
 
 #[test]
@@ -318,16 +350,16 @@ fn the_engine_is_refused_while_a_slow_write_is_in_flight_and_sees_the_licence_af
     assert!(wait_for(Duration::from_secs(5), || {
         f.backend.primary_sets.load(SeqCst) == 1
     }));
-    let engine = engine(&f, 0);
-    let text = unreadable(engine.require_pro().unwrap_err());
-    assert!(
-        text == ENGINE_BUSY_TEXT || text == ENGINE_UNRESOLVED_TEXT,
-        "{text}"
+    let owner = f.client();
+    let engine = engine(&f);
+    assert_eq!(
+        unreadable(engine.require_pro(&owner).unwrap_err()),
+        owner_read_failed()
     );
     // The caller gave up; the worker finishes the write and reconciles on its own.
     assert!(writer.join().unwrap().is_err());
     assert!(wait_for(Duration::from_secs(10), || engine
-        .require_pro()
+        .require_pro(&owner)
         .is_ok()));
 }
 
@@ -436,8 +468,8 @@ fn a_clock_rolled_back_below_the_ledger_is_refused() {
 fn a_deactivation_reaches_a_cached_engine_verdict_at_once() {
     let f = fixture();
     let client = f.client();
-    let attached = engine(&f, 300).with_invalidation(&client.invalidation());
-    let detached = engine(&f, 300);
+    let attached = record_engine(&f, 300).with_invalidation(&client.invalidation());
+    let detached = record_engine(&f, 300);
     f.removable_license(&client);
     attached.require_pro().expect("an active licence");
     detached.require_pro().expect("an active licence");

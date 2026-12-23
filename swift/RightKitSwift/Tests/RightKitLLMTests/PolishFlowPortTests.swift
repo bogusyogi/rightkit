@@ -26,7 +26,7 @@ private func labels() -> TranscriptPolishRun.Labels {
 
 @MainActor
 @Test func typedProviderSelectionAndCredentials() {
-    let suite = "polish-selection-\(UUID().uuidString)"
+    let suite = NSTemporaryDirectory() + "polish-selection-\(UUID().uuidString)"
     let defaults = UserDefaults(suiteName: suite)!
     defer { defaults.removePersistentDomain(forName: suite) }
     let store = BYOKPolishKeyStore(
@@ -65,7 +65,7 @@ private func labels() -> TranscriptPolishRun.Labels {
 
 @MainActor
 @Test func aFailedKeyMoveIsTriedAgainAndADeletedKeyStaysDeleted() throws {
-    let suite = "polish-migration-\(UUID().uuidString)"
+    let suite = NSTemporaryDirectory() + "polish-migration-\(UUID().uuidString)"
     let defaults = UserDefaults(suiteName: suite)!
     defer { defaults.removePersistentDomain(forName: suite) }
     var complete = false

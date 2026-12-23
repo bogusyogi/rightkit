@@ -1,4 +1,4 @@
-//! End to end: a real `Service` (generated TLS identity, real listener on port 0, real trust file)
+//! End to end: a real `Service` (generated TLS identity, real loopback listener on port 0, real trust file)
 //! driven through the JSON command surface a host's webview uses (`commands::invoke`).
 //!
 //! It proves the snapshot names the service's own identity, that a trust decision and a label set
@@ -56,7 +56,8 @@ fn config(root: &Path) -> Config {
 }
 
 fn start(root: &Path, identity: &Identity) -> Service {
-    Service::start(config(root), identity.clone(), Arc::new(|_| {})).expect("service starts")
+    Service::start_loopback(config(root), identity.clone(), Arc::new(|_| {}))
+        .expect("service starts")
 }
 
 /// The trust entry for `fingerprint` from `trustList`, if listed.

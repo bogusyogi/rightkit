@@ -2,6 +2,7 @@
 
 ## 0.2.0
 
+- New `set_state_parent`: a test keeps its state in a folder of its own. The environment still cannot move the state root.
 - New `[daemon] keep-resident` (`HostConfig::daemon`, `DaemonConfig`), unset by default, which holds the "Keep the engine running" setting. Breaking for a `HostConfig` struct literal without `..Default::default()`.
 
 ## 0.1.6

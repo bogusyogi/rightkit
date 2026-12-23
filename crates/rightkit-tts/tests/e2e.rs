@@ -6,6 +6,7 @@ use rightkit_tts::{SystemTts, SystemTtsOptions};
 
 #[cfg(target_os = "macos")]
 #[test]
+#[ignore = "runs the system speech service (say); run it with --ignored"]
 fn macos_system_backend_writes_audio_and_word_timings_without_playback() {
     let chunks = rightkit_tts::chunk_sentences("Dr. Smith said hello. It worked.");
     assert_eq!(

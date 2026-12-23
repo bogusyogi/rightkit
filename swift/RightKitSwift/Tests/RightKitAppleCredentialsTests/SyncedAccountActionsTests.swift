@@ -34,7 +34,7 @@ final class SyncedAccountActionsTests: XCTestCase {
     private var reconciler: SyncedCredentialReconciler!
 
     override func setUp() {
-        suite = "rk.accounts.\(UUID().uuidString)"
+        suite = NSTemporaryDirectory() + "rk.accounts.\(UUID().uuidString)"
         defaults = UserDefaults(suiteName: suite)!
         backend = Failing()
         store = AppleCredentialStore(service: "test.\(UUID().uuidString)", backend: backend)

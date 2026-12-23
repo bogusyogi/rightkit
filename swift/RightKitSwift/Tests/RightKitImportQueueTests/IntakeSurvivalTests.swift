@@ -17,7 +17,7 @@ final class IntakeSurvivalTests: XCTestCase {
     private var defaults: UserDefaults!
 
     override func setUp() async throws {
-        suite = "rk-intake-\(UUID().uuidString)"
+        suite = NSTemporaryDirectory() + "rk-intake-\(UUID().uuidString)"
         root = FileManager.default.temporaryDirectory.appendingPathComponent(suite, isDirectory: true)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         defaults = try XCTUnwrap(UserDefaults(suiteName: suite))

@@ -2,6 +2,7 @@
 
 ## 0.3.0
 
+- Tests: unit tests use a scratch home folder in place of the account's own. No behaviour change. Not compiled here.
 - Receipt notices in a chat's hook (`chatReceiptNotices`) are off unless switched on. Receipts are still kept and read with `chat receipts`. Not compiled.
 - Tests (bogusyogi/rightkit#1977): `chat.said` refuses a guest, a server, a record with `admit: false` and a grant holder. No behaviour change. Not compiled here.
 

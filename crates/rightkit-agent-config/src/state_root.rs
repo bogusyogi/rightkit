@@ -8,7 +8,9 @@
 //! desktop shell (through the daemon client), the updater and the support bundle. Nothing else
 //! computes it.
 //!
-//! Override: none. The root comes from the account database and the known-folder table.
+//! Override: none from outside. The root comes from the account database and the known-folder table,
+//! never from the environment. Only code in the process itself can name another folder
+//! ([`set_state_parent`]), which tests do.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -75,6 +77,15 @@ pub fn env_name(suffix: &str) -> String {
     format!("{}_{suffix}", env_prefix())
 }
 
+static STATE_PARENT: OnceLock<PathBuf> = OnceLock::new();
+
+/// Keep this process's state under `parent` (an absolute folder) instead of the user's
+/// `Orthic Labs` folder. For tests: call it before anything resolves [`state_root`]. Returns
+/// `false` if a folder was already set.
+pub fn set_state_parent(parent: &std::path::Path) -> bool {
+    STATE_PARENT.set(parent.to_path_buf()).is_ok()
+}
+
 type Resolved = Option<PathBuf>;
 
 fn cache() -> &'static Mutex<HashMap<PathBuf, Resolved>> {
@@ -84,6 +95,9 @@ fn cache() -> &'static Mutex<HashMap<PathBuf, Resolved>> {
 
 /// The suite this process works in.
 fn process_suite() -> Result<Suite, SuiteError> {
+    if let Some(parent) = STATE_PARENT.get() {
+        return Suite::at(parent.join("shared"));
+    }
     #[cfg(target_os = "ios")]
     {
         // rightkit-roots has no per-user default for iOS; the app sandbox's Application Support
@@ -146,10 +160,10 @@ pub fn state_root() -> Option<PathBuf> {
     cache.entry(key).or_insert_with(|| open(&suite)).clone()
 }
 
-/// Whether this process's state root comes from the environment (an explicit suite root) instead
-/// of the per-user default.
+/// Whether this process's state root is an explicit folder ([`set_state_parent`], or one from the
+/// environment) instead of the per-user default.
 pub fn state_root_is_isolated() -> bool {
-    process_suite().is_ok_and(|suite| suite.env_derived())
+    STATE_PARENT.get().is_some() || process_suite().is_ok_and(|suite| suite.env_derived())
 }
 
 /// The operating system home directory of the current user, with no environment override. For
