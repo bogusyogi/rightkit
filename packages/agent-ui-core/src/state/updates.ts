@@ -150,6 +150,11 @@ export function createUpdateController(client: AutoUpdateClient): UpdateControll
       try {
         const status = handle ? await client.installStaged(handle) : await client.installAvailable();
         if (status.kind === "error") setUpdateState("failed");
+        if (status.kind === "ready") {
+          // Seen only while the app keeps running: a second install restarts it.
+          installable = true;
+          setUpdateState("restart-required");
+        }
       } catch {
         setUpdateState("failed");
       }

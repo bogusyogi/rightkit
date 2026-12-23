@@ -192,6 +192,22 @@ test("installing again after a refused relaunch restarts through the client and 
   }
 });
 
+test("the client restarts when another window installed first, found at the download or at the install", async () => {
+  for (const at of ["rightkit_update_download", "rightkit_update_install"]) {
+    let relaunches = 0;
+    const host = transport({
+      rightkit_update_check: checkAvailable(), rightkit_update_download: downloaded, rightkit_update_install: installing,
+      rightkit_update_status: installedStatus, [at]: restartRequired,
+    });
+    const client = createNativeAutoUpdateClient(createNativeUpdateClient(host), { relaunch: () => { relaunches += 1; } });
+    await client.checkOnce();
+    assert.deepEqual(await client.installAvailable(), { kind: "ready", version: "0.3.0", tier: "patch" });
+    assert.equal(relaunches, 1);
+    await client.installAvailable();
+    assert.equal(relaunches, 2);
+  }
+});
+
 test("a licence refusal at check time shows the licence state, not a failure", async () => {
   const { flow } = harness({ rightkit_update_check: checkAvailable({ eligible: false, refusal: "notLicensed", handleId: undefined }) });
   const { state } = await run(flow);

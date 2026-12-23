@@ -467,16 +467,18 @@ export function createNativeAutoUpdateClient(native: NativeUpdateClient, options
       installed = { version: pending.version, tier: pending.tier };
       return await restart(installed);
     } catch (error) {
-      return failOrReady(error);
+      const status = await failOrReady(error);
+      return installed && status.kind === 'ready' ? restart(installed) : status;
     } finally {
       working--;
     }
   }
 
   async function installAvailable(): Promise<AutoUpdateStatus> {
-    if (installed && !current) return restart(installed);
+    if (installed) return restart(installed);
     const prepared = await prepare();
-    if (!prepared.ok) return prepared.status;
+    // The host may have told only now that another window installed the update.
+    if (!prepared.ok) return installed ? restart(installed) : prepared.status;
     return installStaged(prepared.handle);
   }
 
