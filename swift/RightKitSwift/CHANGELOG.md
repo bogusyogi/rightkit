@@ -1,6 +1,7 @@
 # RightKitSwift changelog
 
 ## 0.13.1 - 2026-12-23
+- Moved from a host app, additive: new target and product `RightKitNotifications` (`LocalNotificationPoster`, `LocalNotificationCenter`, `ForegroundBannerPresenter`; the host supplies wording and identifiers). RightKitUpdate: `ReleaseChangelog` and `ChangelogEntry` (the host supplies the URL and cache key). RightKitCredentials: `RecoveryKeyStore`, `RecoveryBackup`, `RecoveryKeyError`. RightKitAccount: `PhoneRecoveryClient` (the host supplies the endpoints and session token).
 
 - RightKitStore, moved from a host app: `ComposerDraftScope`, `ComposerDraftStore`, `FileComposerDraftPersistence` and the `MessageOutbox` queue and controls. RightKitStore now depends on RightKitFS and RightKitJobQueue. The host supplies the storage root and legacy locations. Additive.
 - RightKitIntents, moved from a host app: x-callback-url parsing and `CallbackURLController`, `WorkspaceDeepLinkRouteParser`, `ExternalSchemeClassifier` and `ExternalSchemeConsentStore`. The host supplies its schemes and the storage key. Additive.
