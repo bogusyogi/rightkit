@@ -495,4 +495,15 @@ mod tests {
         let with_run = receipt.with_run("run-1");
         assert_eq!(with_run.run_receipt_id, Some("run-1".to_string()));
     }
+
+    #[test]
+    fn validate_interval_requires_the_minimum_and_a_start() {
+        let interval = |every_seconds, start_unix_ms| ScheduleSpec::Interval {
+            every_seconds,
+            start_unix_ms,
+        };
+        assert!(interval(MIN_INTERVAL_SECONDS, Some(0)).validate().is_ok());
+        assert!(interval(1, Some(0)).validate().is_err());
+        assert!(interval(MIN_INTERVAL_SECONDS, None).validate().is_err());
+    }
 }

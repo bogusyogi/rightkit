@@ -293,3 +293,64 @@ where
         outcome
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const PROVIDERS: [Provider; 1] = [Provider {
+        id: "groq",
+        display_name: "Groq",
+        models_url: "https://api.groq.com/openai/v1/models",
+        aliases: &[],
+    }];
+
+    /// A check that must finish before any client exists, so it can send nothing.
+    fn check_without_network(provider: &str, key: &str) -> Result<KeyCheckResult, String> {
+        check_key_live(&PROVIDERS, provider, key, |_| {
+            panic!("no client may be built for this input")
+        })
+    }
+
+    #[test]
+    fn unknown_provider_is_rejected_before_any_network_call() {
+        let err = check_without_network("not-a-real-provider", "some-key").unwrap_err();
+        assert!(
+            err.contains("unknown provider"),
+            "expected actionable error, got: {err}"
+        );
+    }
+
+    #[test]
+    fn empty_key_is_rejected_without_a_network_call() {
+        let result = check_without_network("groq", "   ").unwrap();
+        assert_eq!(result, KeyCheckResult::Rejected);
+    }
+
+    #[test]
+    fn key_check_result_serializes_with_kind_tag() {
+        // A frontend switches on `{ kind: "Valid" | "Rejected" | "Unverified" }`.
+        let json = serde_json::to_string(&KeyCheckResult::Valid).unwrap();
+        assert_eq!(json, r#"{"kind":"Valid"}"#);
+        let json = serde_json::to_string(&KeyCheckResult::Rejected).unwrap();
+        assert_eq!(json, r#"{"kind":"Rejected"}"#);
+        let json = serde_json::to_string(&KeyCheckResult::Unverified).unwrap();
+        assert_eq!(json, r#"{"kind":"Unverified"}"#);
+    }
+
+    #[test]
+    fn sidecar_key_read_preserves_absent_vs_keychain_error() {
+        assert_eq!(
+            classify_key_read(Ok(String::new())).state,
+            SidecarKeyState::Absent
+        );
+        assert_eq!(
+            classify_key_read(Err("locked".into())).state,
+            SidecarKeyState::ReadError
+        );
+        assert_eq!(
+            classify_key_read(Ok("key".into())).state,
+            SidecarKeyState::Present
+        );
+    }
+}

@@ -1025,3 +1025,33 @@ pub fn sidecar_running_lock_free() -> Option<bool> {
 pub fn terminal_error_generation_lock_free() -> Option<u64> {
     engine_sidecar().map(|sidecar| sidecar.state.error_generation())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shared_state_round_trips_and_clones_share() {
+        let state = SharedState::new(AppState::Armed);
+        let mirror = state.clone();
+        state.set(AppState::Recording {
+            session_id: "s-1".to_string(),
+        });
+        // The lock-free reader sees exactly what the single writer published.
+        assert!(matches!(
+            mirror.get(),
+            AppState::Recording { ref session_id } if session_id == "s-1"
+        ));
+    }
+
+    #[test]
+    fn shared_state_starts_from_constructor_value() {
+        let state = SharedState::new(AppState::Transcribing {
+            session_id: "s-2".to_string(),
+        });
+        assert!(matches!(
+            state.get(),
+            AppState::Transcribing { ref session_id } if session_id == "s-2"
+        ));
+    }
+}

@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.8.3
+- `useSettings`: after a switch of `backend`, a late write failure on the old one no longer replaces the new one's own error.
 - `useSettingsController`: `bridgeOn`, true only when both Apple sync channels are on. Additive.
 - `localModelCard`, `altModelCardStatus`, `replacementOffer` and `useSpeechModels` `cards` / `altCard` / `replacement`: the model cards' view state.
 - `ModelUpdateStore.cancel`, `modelUpdatePercent`, `formatDownloadSize`, `useProviderKeyError`, `useDeveloperTools` `toggleRouteTest`.

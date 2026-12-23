@@ -451,3 +451,7 @@ pub(crate) fn preflight_input(input: &str) -> Result<&str, CleanupOutcome> {
     }
     Ok(input)
 }
+
+#[cfg(test)]
+#[path = "lanes_context_receipt_tests.rs"]
+mod context_receipt_tests;

@@ -802,4 +802,53 @@ mod tests {
         assert!(pieces.iter().any(|p| p.text == " 6"), "digit guard applied");
         assert!(pieces.iter().any(|p| p.text == "4"), "single uppercase letter keeps A4");
     }
+
+    #[test]
+    fn test_digit_spacing_after_article_a() {
+        // Simulates "a 24" tokenized as ["▁a", "2", "4"]
+        let vocab = make_vocab(&["▁a", "2", "4"]);
+        let decoder = ParakeetTDTDecoder::from_vocab(vocab);
+        let result = decoder
+            .decode_with_timestamps(&[0, 1, 2], &[0, 1, 2], &[1, 1, 1], 160, 16000)
+            .unwrap();
+        assert_eq!(result.text, "a 24");
+    }
+
+    #[test]
+    fn test_tokens_have_correct_spacing() {
+        // Verify individual token texts have spacing applied
+        let vocab = make_vocab(&["▁like", "1", "0", "0"]);
+        let decoder = ParakeetTDTDecoder::from_vocab(vocab);
+        let result = decoder
+            .decode_with_timestamps(&[0, 1, 2, 3], &[0, 1, 2, 3], &[1, 1, 1, 1], 160, 16000)
+            .unwrap();
+
+        // Check token texts - first digit should have space prepended
+        assert_eq!(result.tokens[0].text, " like");
+        assert_eq!(result.tokens[1].text, " 1"); // Space added by heuristic
+        assert_eq!(result.tokens[2].text, "0");
+        assert_eq!(result.tokens[3].text, "0");
+    }
+
+    #[test]
+    fn well_formed_lattice_is_accepted_with_or_without_durations() {
+        let d = ParakeetTDTDecoder::from_vocab(make_vocab(&["▁a", "▁b", "▁c"]));
+        // One duration per token: the predicted ends of the synthetic lattice.
+        let timed = d
+            .decode_with_timestamps(&[0, 1, 2], &[0, 2, 5], &[2, 3, 1], HOP, SR)
+            .unwrap();
+        close(timed.tokens[0].end, 0.16);
+        close(timed.tokens[1].end, 0.40);
+        close(timed.tokens[2].end, 0.48);
+        // No durations (RNN-T): each token ends at the next token's start.
+        let rnnt = d
+            .decode_with_timestamps(&[0, 1, 2], &[0, 2, 5], &[], HOP, SR)
+            .unwrap();
+        close(rnnt.tokens[0].end, 0.16);
+        close(rnnt.tokens[1].end, 0.40);
+        close(rnnt.tokens[2].end, 0.41);
+        // An empty lattice is a valid, empty result.
+        let empty = d.decode_with_timestamps(&[], &[], &[], HOP, SR).unwrap();
+        assert!(empty.tokens.is_empty());
+    }
 }

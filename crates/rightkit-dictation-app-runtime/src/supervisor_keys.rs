@@ -53,4 +53,45 @@ mod tests {
         assert!(!config.product_provider_ready);
         assert_eq!(config.product_provider_state, "groq_key_read_error");
     }
+
+    #[test]
+    fn product_provider_readiness_requires_groq() {
+        let key = |state| SidecarKey {
+            value: (state == SidecarKeyState::Present).then(|| "key".to_string()),
+            state,
+        };
+        for (groq, openrouter, nvidia, expected, ready) in [
+            (
+                SidecarKeyState::Absent,
+                SidecarKeyState::Present,
+                SidecarKeyState::Present,
+                "groq_key_absent",
+                false,
+            ),
+            (
+                SidecarKeyState::ReadError,
+                SidecarKeyState::Present,
+                SidecarKeyState::Present,
+                "groq_key_read_error",
+                false,
+            ),
+            (
+                SidecarKeyState::Present,
+                SidecarKeyState::Absent,
+                SidecarKeyState::Absent,
+                "ready",
+                true,
+            ),
+        ] {
+            let config = supervisor_config_from_keys(
+                [key(groq), key(openrouter), key(nvidia)],
+                "groq",
+                "a".into(),
+                "en".into(),
+                true,
+            );
+            assert_eq!(config.product_provider_state, expected);
+            assert_eq!(config.product_provider_ready, ready);
+        }
+    }
 }

@@ -37,6 +37,20 @@ func (c QaConfig) ReadRealDataFile(sub, name string) (text string, present bool,
 	return readIfPresent(filepath.Join(dir, name))
 }
 
+// LiveDataRoot is LiveAppConfig::live_data_root: the installed app's local data folder, named DataAppName with no
+// organisation folder. On Windows that is under Local, not the Roaming folder RealDataDir names.
+func (c LiveAppConfig) LiveDataRoot() (string, error) {
+	f, err := snapAccountFolders()
+	if err != nil {
+		return "", err
+	}
+	dirs, err := layoutAppDirs(runtime.GOOS, f, c.DataAppName, true)
+	if err != nil {
+		return "", err
+	}
+	return dirs.Local, nil
+}
+
 func appDataDir(cfg SnapshotConfig, folders func() (snapFolders, error)) (string, error) {
 	if strings.TrimSpace(cfg.AppName) != "" {
 		f, err := folders()

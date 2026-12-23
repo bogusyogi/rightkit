@@ -9,10 +9,12 @@
 //! `<root>/.<id>.previous-aside` for a replaced entry.
 
 use rightkit_models::http::{ModelHttpOptions, ProxyMode};
+#[cfg(unix)]
+use rightkit_models::AliasStatus;
 use rightkit_models::{
-    AliasStatus, CrashPoint, Error, ErrorCode, Event, Extract, FileSpec, FitKind, Hardware,
-    HardwareOverride, InstallOptions, Measurement, ModelSpec, Platform, ProfileAlias, RemoteRoute,
-    Requirements, RevisionSpec, Store, VerifyMode,
+    CrashPoint, Error, ErrorCode, Event, Extract, FileSpec, FitKind, Hardware, HardwareOverride,
+    InstallOptions, Measurement, ModelSpec, Platform, ProfileAlias, RemoteRoute, Requirements,
+    RevisionSpec, Store, VerifyMode,
 };
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;

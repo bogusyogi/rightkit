@@ -18,7 +18,7 @@ const invalid = (message) => new IosPackageError("IOS_PACKAGE_CONFIG_INVALID", `
 const isPlainObject = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
 
 export const IOS_EXPORT_OPTIONS_RELATIVE = ".right-release/ios-export-options.plist";
-const IOS_KEYS = ["project", "projectSpec", "scheme", "configuration", "teamId", "bundleId", "exportMethod", "signing", "buildNumber", "extraBuildSettings", "packageResolved", "trustedSwiftMacros", "trustedSwiftPlugins", "prepare", "cleanup", "checks", "archive", "ipa", "timeoutMs"];
+const IOS_KEYS = ["projectRoot", "buildSettingsFromEnv", "project","projectSpec", "scheme", "configuration", "teamId", "bundleId", "exportMethod", "signing", "buildNumber", "extraBuildSettings", "packageResolved", "trustedSwiftMacros", "trustedSwiftPlugins", "prepare", "cleanup", "checks", "archive", "ipa", "timeoutMs"];
 const CLEANUP_KEYS = ["derivedData"];
 const CHECK_KEYS = ["versionIdentity", "forbidStrings", "plist"];
 const COMMAND_KEYS = ["cmd", "args", "cwd"];
@@ -74,6 +74,13 @@ export function validateIosPackageConfig(spec) {
   const unknown = Object.keys(spec).filter((key) => !IOS_KEYS.includes(key));
   if (unknown.length) throw invalid(`unknown key(s): ${unknown.join(", ")} (allowed: ${IOS_KEYS.join(", ")})`);
 
+  // The one field that may leave the app folder; the recipe refuses it if it leaves the git repository.
+  let projectRoot = null;
+  if (spec.projectRoot !== undefined) {
+    const value = spec.projectRoot;
+    if (typeof value !== "string" || !value.trim() || value.includes("\0") || path.isAbsolute(value) || path.win32.isAbsolute(value) || /^[A-Za-z]:/.test(value)) throw invalid("projectRoot must be a path relative to the release config's folder");
+    projectRoot = path.posix.normalize(value.replaceAll("\\", "/")).replace(/\/+$/, "");
+  }
   const project = relativeInside(spec.project, "project", /\.xcodeproj$/i);
   const projectSpec = spec.projectSpec === undefined ? null : relativeInside(spec.projectSpec, "projectSpec", /\.ya?ml$/i);
   if (projectSpec && path.posix.dirname(projectSpec) !== path.posix.dirname(project)) throw invalid("projectSpec and project must be in the same directory (xcodegen writes the project beside its project.yml)");
@@ -99,6 +106,17 @@ export function validateIosPackageConfig(spec) {
       if (SECRET_SETTING.test(name)) throw invalid(`extraBuildSettings.${name} looks like a secret; build settings travel on the command line and must be non-secret`);
       if (typeof value !== "string" || /[\0\r\n]/.test(value) || SECRET_VALUE.test(value)) throw invalid(`extraBuildSettings.${name} must be a single-line non-secret string`);
       extraBuildSettings[name] = value;
+    }
+  }
+
+  const buildSettingsFromEnv = {};
+  if (spec.buildSettingsFromEnv !== undefined) {
+    if (!isPlainObject(spec.buildSettingsFromEnv)) throw invalid("buildSettingsFromEnv must be an object of BUILD_SETTING: ENVIRONMENT_VARIABLE");
+    for (const [name, variable] of Object.entries(spec.buildSettingsFromEnv)) {
+      if (!/^[A-Z][A-Z0-9_]*$/.test(name)) throw invalid(`buildSettingsFromEnv.${name} is not a build setting name`);
+      if (RESERVED_SETTING.test(name) || SECRET_SETTING.test(name) || Object.hasOwn(extraBuildSettings, name)) throw invalid(`buildSettingsFromEnv.${name} is reserved, looks like a secret, or is also in extraBuildSettings`);
+      if (typeof variable !== "string" || !/^[A-Za-z_][A-Za-z0-9_]*$/.test(variable)) throw invalid(`buildSettingsFromEnv.${name} must name an environment variable`);
+      buildSettingsFromEnv[name] = variable;
     }
   }
 
@@ -145,6 +163,8 @@ export function validateIosPackageConfig(spec) {
   }
 
   return {
+    projectRoot,
+    buildSettingsFromEnv,
     project,
     projectSpec,
     scheme: spec.scheme,
@@ -211,8 +231,56 @@ export function nextDateBuildNumber({ now, stateFile, fs = nodeFs }) {
   return `${day}${String(seq).padStart(2, "0")}`;
 }
 
+const inProjectRoot = (spec, relative) => path.posix.join(spec.projectRoot ?? ".", relative);
+const projectPath = (spec, root, relative) => path.resolve(root, spec.projectRoot ?? ".", relative);
+
+// The folder native jobs run in: it must hold both the app (export options) and the Xcode project.
+export function iosNativeCwd(spec, root) {
+  const source = path.resolve(root, spec.projectRoot ?? ".");
+  let dir = path.resolve(root);
+  while (path.relative(dir, source).split(path.sep)[0] === ".." && path.dirname(dir) !== dir) dir = path.dirname(dir);
+  return dir;
+}
+
+export function assertProjectRootInRepository(spec, root, { run = spawnSync, fs = nodeFs } = {}) {
+  if (!spec.projectRoot) return;
+  const refused = (why) => new IosPackageError("IOS_PACKAGE_CONFIG_INVALID", `iosPackage.projectRoot ${spec.projectRoot} ${why}`);
+  const top = run("git", ["rev-parse", "--show-toplevel"], { cwd: root, encoding: "utf8", windowsHide: true });
+  if (top.error || top.status !== 0) throw refused("needs a git repository to stay inside");
+  const real = (file) => { try { return fs.realpathSync(file); } catch { return path.resolve(file); } };
+  const repo = real(String(top.stdout).trim());
+  for (const relative of [".", spec.projectSpec ?? spec.project]) {
+    const inside = path.relative(repo, real(projectPath(spec, root, relative)));
+    if (inside.split(path.sep)[0] === ".." || path.isAbsolute(inside)) throw refused("leaves the git repository");
+  }
+}
+
+export function resolveEnvBuildSettings(spec, env) {
+  const values = {};
+  const bad = [];
+  for (const [name, variable] of Object.entries(spec.buildSettingsFromEnv ?? {})) {
+    const value = env[variable];
+    if (typeof value !== "string" || !value.trim() || /[\0\r\n]/.test(value) || SECRET_VALUE.test(value)) bad.push(`${variable} (for ${name})`);
+    else values[name] = value;
+  }
+  if (bad.length) throw new IosPackageError("IOS_PACKAGE_BUILD_SETTING_MISSING", `set these environment variables to single-line non-secret values: ${bad.join(", ")}`);
+  return values;
+}
+
+// xcodebuild echoes its command line, shell-escaped, so match with the backslashes removed as well.
+export function redactBuildSettings(text, values) {
+  const secrets = Object.values(values ?? {});
+  if (!secrets.length) return String(text ?? "");
+  return String(text ?? "").split("\n").map((line) => {
+    let out = line;
+    for (const value of secrets) out = out.split(value).join("<redacted>");
+    const plain = out.replaceAll("\\", "");
+    return secrets.some((value) => plain.includes(value.replaceAll("\\", ""))) ? "<redacted line>" : out;
+  }).join("\n");
+}
+
 export function xcodegenArgv(spec, root) {
-  return ["generate", "--spec", path.resolve(root, spec.projectSpec), "--project", path.resolve(root, path.posix.dirname(spec.project))];
+  return ["generate", "--spec", projectPath(spec, root, spec.projectSpec), "--project", projectPath(spec, root, path.posix.dirname(spec.project))];
 }
 
 const VERIFIED_TRUST = new WeakSet();
@@ -261,8 +329,8 @@ export function swiftTrustFlags(spec, trusted) {
 
 export function verifySwiftTrustSource({ spec, root, sh, fs = nodeFs }) {
   if (!spec.trustedSwiftMacros?.length && !spec.trustedSwiftPlugins?.length) return null;
-  const effectiveRel = defaultPackageResolvedPath(spec.project);
-  const sourceRel = spec.packageResolved ?? effectiveRel;
+  const effectiveRel = inProjectRoot(spec, defaultPackageResolvedPath(spec.project));
+  const sourceRel = spec.packageResolved ? inProjectRoot(spec, spec.packageResolved) : effectiveRel;
   const sourceAbs = path.resolve(root, sourceRel);
   if (!fs.existsSync(sourceAbs)) throw trustError("IOS_PACKAGE_TRUST_FAILED", `${sourceRel} does not exist; trustedSwiftMacros/trustedSwiftPlugins need a committed Package.resolved${spec.packageResolved ? "" : " inside the xcodeproj (or name one with iosPackage.packageResolved)"}`);
   const tracked = sh("git", ["ls-files", "--error-unmatch", "--", sourceRel], { timeout: 60_000 });
@@ -293,16 +361,17 @@ export function installSwiftTrustSource({ trust, root, fs = nodeFs }) {
   assertSwiftTrustUnchanged({ trust, root, fs });
 }
 
-export function archiveArgv(spec, { root, buildNumber, trusted }) {
+export function archiveArgv(spec, { root, buildNumber, trusted, settings }) {
   const trustFlags = swiftTrustFlags(spec, trusted);
   return [
-    "-project", path.resolve(root, spec.project),
+    "-project", projectPath(spec, root, spec.project),
     "-scheme", spec.scheme,
     "-configuration", spec.configuration,
     "-destination", "generic/platform=iOS",
     `DEVELOPMENT_TEAM=${spec.teamId}`,
     `CURRENT_PROJECT_VERSION=${buildNumber}`,
     ...Object.entries(spec.extraBuildSettings).map(([name, value]) => `${name}=${value}`),
+    ...Object.entries(spec.buildSettingsFromEnv ?? {}).map(([name, variable]) => `${name}=${settings?.[name] ?? `<env ${variable}>`}`),
     "-allowProvisioningUpdates",
     ...trustFlags,
     "archive",
@@ -436,6 +505,7 @@ export async function runIosPackageRecipe({
   const ipa = path.resolve(root, spec.ipa);
   const receiptPath = path.join(receiptDir, IOS_RECEIPT_NAME);
 
+  assertProjectRootInRepository(spec, root, { run, fs });
   if (dryRun) {
     const plan = iosPackagePlan(spec, { root, receiptDir });
     log(`right-release: dry-run: ios ${spec.scheme} ${spec.configuration} -> ${ipa}; ${plan.steps.length} steps (nothing is run, no credential is read)`);
@@ -443,6 +513,10 @@ export async function runIosPackageRecipe({
     return { dryRun: true, plan, ipa };
   }
   if (platform !== "darwin") throw new IosPackageError("IOS_PACKAGE_HOST_UNSUPPORTED", `the iOS package recipe needs macOS with Xcode; this host is ${platform} (only config validation and --dry-run run elsewhere)`);
+  const settings = resolveEnvBuildSettings(spec, env);
+  const redact = (text) => redactBuildSettings(text, settings);
+  const tail = (result, lines) => outputTail({ stdout: redact(result?.stdout), stderr: redact(result?.stderr) }, lines);
+  const nativeCwd = iosNativeCwd(spec, root);
 
   if (!native || typeof native.run !== "function" || typeof native.plan !== "function") throw new IosPackageError("IOS_PACKAGE_NATIVE_REQUIRED", "the iOS package recipe needs the production native runner (build-launch.mjs createNativeRunner): xcodegen and xcodebuild archive/export run only as typed broker adapter jobs, never as a spawn of this recipe's own");
 
@@ -458,7 +532,7 @@ export async function runIosPackageRecipe({
     const gen = sh("xcodegen", ["--version"], { timeout: 60_000 });
     if (gen.error || gen.status !== 0) throw new IosPackageError("IOS_PACKAGE_TOOL_MISSING", `xcodegen is required because iosPackage.projectSpec names ${spec.projectSpec}; install it (brew install xcodegen). A committed xcodeproj is never used instead`);
   }
-  if (!fs.existsSync(path.resolve(root, spec.projectSpec ?? spec.project))) throw new IosPackageError("IOS_PACKAGE_CONFIG_INVALID", `${spec.projectSpec ?? spec.project} does not exist`);
+  if (!fs.existsSync(projectPath(spec, root, spec.projectSpec ?? spec.project))) throw new IosPackageError("IOS_PACKAGE_CONFIG_INVALID", `${spec.projectSpec ?? spec.project} does not exist`);
   const head = gitHead ?? (() => { const r = run("git", ["rev-parse", "HEAD"], { cwd: root, encoding: "utf8", windowsHide: true }); if (r.status !== 0) throw new IosPackageError("IOS_PACKAGE_SOURCE_CHANGED", "git rev-parse HEAD failed"); return String(r.stdout).trim(); });
   const sourceCommit = head();
 
@@ -473,24 +547,24 @@ export async function runIosPackageRecipe({
     log(`right-release: ios ${id}: ${cmd}`);
     const { logFile, ...runOptions } = options;
     const result = sh(cmd, args, { timeout: spec.timeoutMs, ...runOptions });
-    if (logFile) { try { fs.writeFileSync(logFile, `${outputTail(result, 4000)}\n`); } catch {  } }
-    if (result.error || result.status !== 0) throw new IosPackageError(code, `${cmd} ${id} failed (${result.status ?? "unavailable"})${result.error ? `: ${result.error.message}` : ""}\n${outputTail(result)}`);
+    if (logFile) { try { fs.writeFileSync(logFile, `${tail(result, 4000)}\n`); } catch {  } }
+    if (result.error || result.status !== 0) throw new IosPackageError(code, `${cmd} ${id} failed (${result.status ?? "unavailable"})${result.error ? `: ${redact(result.error.message)}` : ""}\n${tail(result)}`);
     return result;
   };
-  const refusedNative = (cmd, refusal) => new IosPackageError("IOS_PACKAGE_NATIVE_REFUSED", `${cmd} was refused before any launch (${refusal.code ?? "refused"}): ${refusal.message}`);
+  const refusedNative = (cmd, refusal) => new IosPackageError("IOS_PACKAGE_NATIVE_REFUSED", `${cmd} was refused before any launch (${refusal.code ?? "refused"}): ${redact(refusal.message)}`);
   const planNative = (cmd, args, options = {}) => {
-    try { native.plan(cmd, args, { cwd: root, env, ...options }); } catch (error) {
+    try { native.plan(cmd, args, { cwd: nativeCwd, env, ...options }); } catch (error) {
       if (error?.code === "RK_BUILD_LAUNCH_REFUSED") throw refusedNative(cmd, { code: error.reason, message: error.message });
       throw error;
     }
   };
   const nativeStep = (id, code, cmd, args, options = {}) => {
     log(`right-release: ios ${id}: ${cmd} (broker adapter job)`);
-    const { logFile, cwd = root } = options;
+    const { logFile, cwd = nativeCwd } = options;
     const result = native.run(cmd, args, { cwd, env, timeout: spec.timeoutMs });
-    if (logFile) { try { fs.writeFileSync(logFile, `${outputTail(result, 4000)}\n`); } catch {  } }
+    if (logFile) { try { fs.writeFileSync(logFile, `${tail(result, 4000)}\n`); } catch {  } }
     if (result.refusal) throw refusedNative(cmd, result.refusal);
-    if (!result.ok) throw new IosPackageError(code, `${cmd} ${id} failed (${result.status ?? "unavailable"})${result.error ? `: ${result.error.message}` : ""}\n${outputTail(result)}`);
+    if (!result.ok) throw new IosPackageError(code, `${cmd} ${id} failed (${result.status ?? "unavailable"})${result.error ? `: ${redact(result.error.message)}` : ""}\n${tail(result)}`);
     return result;
   };
   const located = (result, role, code) => {
@@ -501,7 +575,7 @@ export async function runIosPackageRecipe({
   };
   const nativeEvidence = (result) => ({
     tool: result.tool, adapter: result.adapter, carried: result.carried, relativeCwd: result.relativeCwd, requestId: result.requestId, outputDir: result.outputDir,
-    outputsSource: result.outputs?.source ?? null, argv: result.argv, outputs: result.outputs?.outputs ?? [],
+    outputsSource: result.outputs?.source ?? null, argv: result.argv?.map((arg) => redact(arg)), outputs: result.outputs?.outputs ?? [],
   });
   const plist = (file) => {
     const result = sh("plutil", ["-convert", "json", "-o", "-", "--", file], { timeout: 60_000 });
@@ -528,12 +602,12 @@ export async function runIosPackageRecipe({
     fs.writeFileSync(optionsFile, optionsText);
     const plannedBuild = `${now().toISOString().slice(0, 10).replaceAll("-", "")}01`;
     if (spec.projectSpec) planNative("xcodegen", xcodegenArgv(spec, root));
-    planNative("xcodebuild", archiveArgv(spec, { root, buildNumber: plannedBuild, trusted: plannedTrust(spec) }));
+    planNative("xcodebuild", archiveArgv(spec, { root, buildNumber: plannedBuild, trusted: plannedTrust(spec), settings }));
     planNative("xcodebuild", exportArgv(spec, { optionsFile }));
     const trust = verifySwiftTrustSource({ spec, root, sh, fs });
     if (spec.projectSpec) {
       nativeStep("generate", "IOS_PACKAGE_GENERATE_FAILED", "xcodegen", xcodegenArgv(spec, root));
-      if (!fs.existsSync(path.resolve(root, spec.project))) throw new IosPackageError("IOS_PACKAGE_GENERATE_FAILED", `xcodegen did not produce ${spec.project}`);
+      if (!fs.existsSync(projectPath(spec, root, spec.project))) throw new IosPackageError("IOS_PACKAGE_GENERATE_FAILED", `xcodegen did not produce ${spec.project}`);
     }
     for (const [index, command] of spec.prepare.entries()) {
       const cwd = path.resolve(root, command.cwd ?? ".");
@@ -542,7 +616,7 @@ export async function runIosPackageRecipe({
     }
     if (trust) installSwiftTrustSource({ trust, root, fs });
     const buildNumber = nextDateBuildNumber({ now: now(), stateFile: path.join(counterDir, `ios-build-number.${spec.bundleId}.json`), fs });
-    const archived = nativeStep("archive", "IOS_PACKAGE_ARCHIVE_FAILED", "xcodebuild", archiveArgv(spec, { root, buildNumber, trusted: trust?.evidence }), { logFile: path.join(receiptDir, "ios-archive.log") });
+    const archived = nativeStep("archive", "IOS_PACKAGE_ARCHIVE_FAILED", "xcodebuild", archiveArgv(spec, { root, buildNumber, trusted: trust?.evidence, settings }), { logFile: path.join(receiptDir, "ios-archive.log") });
     if (trust) assertSwiftTrustUnchanged({ trust, root, fs });
     const archive = located(archived, "archive", "IOS_PACKAGE_ARCHIVE_FAILED");
     const appsDir = path.join(archive, "Products", "Applications");
@@ -640,7 +714,7 @@ export async function runIosPackageRecipe({
     return { dryRun: false, ipa, receipt, receiptPath, sealEntry: iosSealEntry(receipt) };
   } catch (error) {
     cleanupOutputs();
-    throw error instanceof IosPackageError ? error : new IosPackageError("IOS_PACKAGE_VERIFY_FAILED", `iOS package failed: ${error.message}`, { cause: error });
+    throw error instanceof IosPackageError ? error : new IosPackageError("IOS_PACKAGE_VERIFY_FAILED", `iOS package failed: ${redact(error.message)}`, Object.keys(settings).length ? undefined : { cause: error });
   } finally {
     if (tempDir) { try { fs.rmSync(tempDir, { recursive: true, force: true }); } catch {  } }
   }

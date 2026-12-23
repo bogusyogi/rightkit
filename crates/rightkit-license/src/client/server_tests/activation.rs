@@ -205,3 +205,16 @@ fn a_host_reader_closure_returning_the_record_text_is_understood_by_the_engine()
         EngineEntitlementError::NoLicense
     );
 }
+
+#[test]
+fn the_trial_body_carries_the_platform_only_when_the_host_names_one() {
+    let f = fixture();
+    let client = f.client();
+    client
+        .request_trial_for("someone@example.com", Some("windows"))
+        .unwrap();
+    client.request_trial("someone@example.com").unwrap();
+    let bodies = f.bodies(TRIAL);
+    assert_eq!(bodies[0]["platform"], "windows");
+    assert!(bodies[1].get("platform").is_none());
+}

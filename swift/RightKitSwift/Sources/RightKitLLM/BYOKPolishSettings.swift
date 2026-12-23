@@ -11,7 +11,7 @@ public final class BYOKPolishSettings: ObservableObject {
     @Published public private(set) var selectedProvider: String
     @Published public var lastMessage = ""
 
-    public enum Outcome { case saved, cleared, failed(Error) }
+    public enum Outcome { case saved, cleared, failed(Error), clearFailed(Error) }
     private let store: BYOKPolishKeyStore
     private let message: (String, Outcome) -> String
 
@@ -29,16 +29,25 @@ public final class BYOKPolishSettings: ObservableObject {
         unreadableProviders = Set(states.filter { $0.1 == .unreadable }.map(\.0))
     }
     public func save(_ key: String, for provider: String) {
+        let trimmed = key.trimmingCharacters(in: .whitespacesAndNewlines)
         do {
-            try store.save(key.trimmingCharacters(in: .whitespacesAndNewlines), for: provider)
+            try store.save(trimmed, for: provider)
             reload()
             lastMessage = message(provider, .saved)
-        } catch { lastMessage = message(provider, .failed(error)) }
+        } catch {
+            reload()
+            lastMessage = message(provider, trimmed.isEmpty ? .clearFailed(error) : .failed(error))
+        }
     }
     public func clear(_ provider: String) {
-        store.deleteKey(for: provider)
-        reload()
-        lastMessage = message(provider, .cleared)
+        do {
+            try store.deleteKey(for: provider)
+            reload()
+            lastMessage = message(provider, .cleared)
+        } catch {
+            reload()
+            lastMessage = message(provider, .clearFailed(error))
+        }
     }
     public func select(_ provider: String) {
         selectedProvider = provider

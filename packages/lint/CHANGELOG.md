@@ -2,6 +2,7 @@
 
 ## 0.2.4
 
+- `comments strip` writes nothing when any file of the run would change in code, and leaves a space where a comment held two tokens apart. Strict mode keeps the doc comments of a derive behind `cfg_attr`.
 - `rightkit-lint duplicates [--root <dir>] [--workspace <dir>] [--crate-prefix <p>] [--transitive]` reports local Rust code that still copies an adopted `rightkit-*` crate. It reads files only and needs Python 3.11+.
 - `comments` also counts Go, TOML, YAML and CSS when `ci/comment-baseline.json` lists their extensions in `extensions` (`go`, `toml`, `yml`, `yaml`, `css`); without the list the files counted are unchanged. `check --update` keeps the list. A `// rk-test:` marker and a `# noqa` line are comments a tool reads.
 - `tools/lintscan.py <base-commit> <file>...` lists the clippy findings a removed comment can newly trigger in Rust files after `strip`.

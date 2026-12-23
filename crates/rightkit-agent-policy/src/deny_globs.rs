@@ -394,6 +394,9 @@ mod tests {
         assert!(dgs.is_read_denied("a/b/../../.ssh/id_rsa"));
         assert!(dgs.is_read_denied("work\\..\\.aws\\credentials"));
         assert!(!dgs.is_write_denied("src/../lib/main.rs"));
+        // These match a read glob only once `..` is collapsed.
+        assert!(dgs.is_read_denied("home/.kube/cache/../config"));
+        assert!(dgs.is_read_denied("home\\.docker\\cache\\..\\config.json"));
     }
 
     #[test]
@@ -528,6 +531,14 @@ mod tests {
         .unwrap();
 
         assert_eq!(dgs.first_write_match("src/lib.rs"), Some("**/*.rs"));
+
+        // Listed the other way round, so sorting the patterns cannot stand in.
+        let reversed = DenyGlobSet::with_patterns(
+            Vec::<String>::new(),
+            vec!["src/**".to_string(), "**/*.rs".to_string()],
+        )
+        .unwrap();
+        assert_eq!(reversed.first_write_match("src/lib.rs"), Some("src/**"));
     }
 
     #[test]
@@ -606,5 +617,9 @@ mod tests {
         let dgs = DenyGlobSet::new();
         assert!(dgs.is_write_denied("./.env"));
         assert!(dgs.is_write_denied("./.git/config"));
+        // An anchored pattern, unlike `**/.env`, does not match through a leading `./`.
+        let anchored =
+            DenyGlobSet::with_patterns(Vec::<String>::new(), vec!["build/**".to_string()]).unwrap();
+        assert!(anchored.is_write_denied("./build/out.txt"));
     }
 }

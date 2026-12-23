@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- Add to `stepplugin`: `HostedLink`, a `Link` whose other end is the test itself, for a journey that calls the shared steps without a runner.
+- Add to `owner`: `UIDom` (the `ui_dom` step, in the webview or a native window), `Pick` and `PickOf`, `CSSOf`, `NativeHits` and `NativeTarget`, over a `PageReader` such as `*OwnerApp`.
+- Add `installed`: checks of an installed app's engine from outside: signature and quarantine, a staged copy, the delivery receipt, the engine's requests over its pipes, snapshots of folders, and a stop that proves nothing is left running. It replaces `@rightkit/qa`'s `installed-harness` and `process-tree`.
+- Add to `proc`: `OwnedCommand.Start` for a program that is no test, `Child.EndSignal`, and `ProcessEntry.Created`.
+- Fix `proc` on macOS: `TerminateTree` no longer fails for a child that already left and was not collected.
+- Add to `rightctl`: `Session.Log`, what the app wrote to its output and error output since the session opened.
+- Add `ios` and the command `cmd/rightkit-qa-ios` (`shortcut-e2e`, `trace-summary`, `shortcut-build`; device readiness and screenshot evidence), ported from the TypeScript package (#2320).
+- Add the helpers of an app's in-app journeys on a `rightctl` session: `appdriver` (attributes, windows, waits), `liveapp` (recordings, texts, waits), `capturejourney` and `desktopcapture` (settled stills and frame geometry), `eventlog` (what one run appended to an app's log), `pageaudit`, `overlayqa`, `proof` (assertion log) and `signing` (who signed the program under test). Moved from Rust (#2320).
+- Add to `owner`: `LiveAppConfig.LiveDataRoot`, the app's local data folder.
+- Fix `gateoutput`: `ParseRecord` reads the reply of the current gate, which has fields it refused before; a workspace whose build did not pass is refused.
+- Add `journeys` and the command `qa-journeys`: runs the Go journeys that an app lists in `journeys.toml` from the test programs the gate stored, one log per test and one `result.json`. Only a test that passed, with no part skipped, is a pass; blocked, skipped and missing are states of their own.
 - Fix `owner`: a control token file that cannot be removed is an error of `Quit` and of a failed launch, with its path; a scratch folder that stays fails the test (`TestHarness`).
 - Add to `owner`: `App.QuitAtEnd`, which quits at the end of a journey and fails it when that did not go clean.
 - Add `vaultscreen`: create, save, lock and import in a vault app's window in a `rightctl` session, type a secret without waiting on its value, reach controls by Tab and check that they are named.
@@ -16,7 +27,7 @@
 - Add `stepplugin`: the Go form of `rightkit-qa`'s `step_plugin` (serve loop, spawn requests, `clipboard_text`, `mcp`, `os_read`, objects and screen steps). Text put into a PowerShell script cannot end its string, also not with curly quotes; the clipboard step uses `clipboard`, on macOS and Windows.
 - Add `legalgate`: passes an app's first-run agreement in a `rightctl` session (`Accept`, `AcceptIfShown`, `EnterMainView`); the caller names the screen, the boxes and the button.
 - Add `clipboard` (macOS and Windows; BLOCKED elsewhere): `Read`, `Write`, `RoundTrip`, `Save`, which refuses a clipboard that holds a picture, a file or anything else that is not text, and `Preserving`, which puts the earlier text back even when the journey panics or fails at once.
-- Add `rightctl`: a tester's session on an app through `right-ctl qa` (open, wait, click, type, texts, screenshot, any other order, restart, product commands, close), the Go form of `rightkit-qa`'s `right_ctl_session`. It never closes a session that someone else has open.
+- Add `rightctl`: a tester's session on an app through `right-ctl qa` (open, wait, click, type, texts, screenshot, any other order, restart, product commands, close). It never closes a session that someone else has open.
 - Add to `e2e`: Rust `{:?}` renderings of JSON values, options, sets and maps (`RustValueDebug`, `RustOptDebug`, `RustSetDebug`, `RustMapDebug`), `JSONEqual`, `FirstJSONLine`, `CollectJSONFields`, `SHA256Hex`, `FileDigests`, `FilesHolding`, `BufferedOutput`, `JoinPathList`, `TailRunes`, `AssertJSONStr` and `CountO200k` (the caller names the tiktoken-rs version that ships the vocabulary).
 - Add `proc`: child processes for journeys (plain and contained commands, process-tree kill, kill on parent exit, capped output capture, bounded `Run`, process table and memory use) on Linux, macOS and Windows. A test binary that imports it serves the macOS process-group guard from its own executable.
 - Add `xctest`: run XCUITest journeys through `xcodebuild` and print one verdict from the result bundle; the caller passes its test names and environment.

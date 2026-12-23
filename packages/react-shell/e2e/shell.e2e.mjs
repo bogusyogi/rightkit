@@ -259,5 +259,3 @@ describe("app-shell in real headless Chrome (muted)", { timeout: 60_000 }, () =>
   });
 
 });
-
-void dirname;

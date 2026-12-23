@@ -136,7 +136,7 @@ items are read back and compared. A key typed at a terminal is refused (it would
 
 Refused: a key path, key id, issuer, inline key or env variable name anywhere in `distribution` or `distribution.credentials`
 (`IOS_ASC_CREDENTIAL_SOURCE_REFUSED`); key material in any environment variable on every host (`IOS_ASC_ENV_SECRET_REFUSED`);
-the usual ASC variables (`APPLE_API_KEY`, `APPLE_API_KEY_PATH`, `APPLE_API_ISSUER`, `ASC_*`, `HR_IOS_ASC_*`) on managed hosts
+the usual ASC variables (`APPLE_API_KEY`, `APPLE_API_KEY_PATH`, `APPLE_API_ISSUER`, `ASC_*`, and the names in `distribution.refusedEnv`) on managed hosts
 (`MANAGED_HOST_ENV_SECRET_REFUSED`), as macOS notarization does. Key material never reaches a log or an error message: command output in errors masks PEM blocks, bearer tokens, bare JWTs and long base64 or hex runs.
 
 Residual risk: the Keychain item is readable by any process running as the same user in the unlocked GUI session (a Keychain access prompt or ACL on the item narrows this; right-release cannot). The key is read only in memory, only in the Aqua session (`upload --apply` checks the session before the read and refuses SSH), and the JWT lifetime is 18 minutes (Apple's limit is 20), renewed one minute before it expires.

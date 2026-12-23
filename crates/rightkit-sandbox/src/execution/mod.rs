@@ -1274,9 +1274,23 @@ async fn wait_for_process_tree_quiescence(pid: Option<u32>) -> bool {
     process_tree_quiescent(pid)
 }
 
-async fn terminate_process_tree(child: &mut tokio::process::Child, _pid: Option<u32>) {
+async fn terminate_process_tree(child: &mut tokio::process::Child, pid: Option<u32>) {
     let options = rightkit_child_process::TerminationOptions::default()
         .with_grace(Duration::from_millis(500));
+    // `terminate_tree` does nothing for a leader that has exited, so what it left behind is
+    // stopped through its group. A group id is not reused while a member lives, and there is no
+    // await between the check here and the signal. Windows never gets here: it is refused in
+    // `configure_process_tree`.
+    #[cfg(unix)]
+    if let (Ok(Some(_)), Some(pgid)) = (child.try_wait(), pid.and_then(std::num::NonZeroU32::new)) {
+        if !process_tree_quiescent(pid) {
+            let _ =
+                rightkit_child_process::tokio_support::terminate_process_group(pgid, options).await;
+        }
+        return;
+    }
+    #[cfg(not(unix))]
+    let _ = pid;
     let _ = rightkit_child_process::tokio_support::terminate_tree(child, options).await;
 }
 
@@ -1426,5 +1440,24 @@ mod tests {
         assert_eq!(outcome.status, EffectExecutionStatus::Succeeded);
         assert!(outcome.evidence.process_tree.cleanup_attempted);
         assert!(outcome.evidence.process_tree.cleanup_complete);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test(flavor = "current_thread")]
+    async fn cleaning_up_after_a_command_leaves_another_group_alone() {
+        use std::os::unix::process::CommandExt;
+        let mut unrelated = std::process::Command::new("/bin/sleep")
+            .arg("30")
+            .process_group(0)
+            .spawn()
+            .unwrap();
+        let outcome = LocalEffectPerformer
+            .perform(shell_request("sleep 5 & exit 0"))
+            .await;
+        let still_running = unrelated.try_wait().unwrap().is_none();
+        let _ = unrelated.kill();
+        let _ = unrelated.wait();
+        assert!(outcome.unwrap().evidence.process_tree.cleanup_attempted);
+        assert!(still_running, "a process of another group was stopped");
     }
 }

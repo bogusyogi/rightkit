@@ -60,6 +60,29 @@ rules:
     // first rule wins even though second would allow
     assert_eq!(v.decision, PermissionDecision::Deny);
     assert_eq!(v.policy_source, "abac:deny-first");
+
+    // Allow listed first wins over a later deny; Ask mode alone would not allow.
+    let e = abac_engine_from_yaml(
+        r#"
+rules:
+  - id: allow-first
+    effect: allow
+    tool: shell
+  - id: deny-second
+    effect: deny
+    tool: shell
+"#,
+    );
+    let v = e.evaluate_with_request(
+        Some(&req),
+        CapabilityClass::Shell,
+        PermissionMode::Ask,
+        WorkspaceTrust::Trusted,
+        None,
+        false,
+    );
+    assert_eq!(v.decision, PermissionDecision::Allow);
+    assert_eq!(v.policy_source, "abac:allow-first");
 }
 
 #[test]
@@ -134,6 +157,25 @@ rules:
     let req_sand = PolicyRequest::new("Write").with_attribute("env", "sandbox");
     assert_eq!(pdp.evaluate(&req_sand), PermissionDecision::Allow);
     assert_eq!(pdp.matched_rule(&req_sand).unwrap().id, "general-allow");
+
+    // The two effects in the other order: the allow now comes first and wins.
+    let reversed = PolicyDecisionPoint::from_yaml_like(
+        r#"
+rules:
+  - id: general-allow
+    effect: allow
+    tool: Write
+  - id: late-deny
+    effect: deny
+    tool: Write
+"#,
+    )
+    .expect("parse");
+    assert_eq!(reversed.evaluate(&req_prod), PermissionDecision::Allow);
+    assert_eq!(
+        reversed.matched_rule(&req_prod).unwrap().id,
+        "general-allow"
+    );
 }
 
 #[test]

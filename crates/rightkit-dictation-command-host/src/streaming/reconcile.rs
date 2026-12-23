@@ -45,4 +45,16 @@ mod tests {
     fn nothing_shared_cuts_at_the_start() {
         assert_eq!(reconcile_point("abc", "xyz"), 0);
     }
+
+    #[test]
+    fn common_prefix_respects_char_boundaries() {
+        assert_eq!(super::common_prefix_bytes("Yeah man", "Yeah, man"), 4);
+        assert_eq!(super::common_prefix_bytes("hello", "hello world"), 5);
+        assert_eq!(super::common_prefix_bytes("hello world", "hello"), 5);
+        assert_eq!(
+            super::common_prefix_bytes("caf\u{e9} x", "caf\u{e9} y"),
+            "caf\u{e9} ".len()
+        );
+        assert_eq!(super::common_prefix_bytes("", "abc"), 0);
+    }
 }

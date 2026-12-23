@@ -1372,3 +1372,73 @@ pub fn read_bound_editor_content_macos(
     }
     unreachable!("bounded read always returns on its last attempt")
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn cheap_snapshot(pid: u32, window: Option<isize>) -> TargetSnapshot {
+        TargetSnapshot {
+            process_id: Some(pid),
+            process_name: Some(format!("cheap-app-{pid}")),
+            window_title: None,
+            window_handle: window,
+            focused_control_handle: None,
+            foreground_target: window.map(|handle| ForegroundTarget::WindowHandle { handle }),
+            focused_text_input: Some(true),
+            is_elevated: None,
+            stop_continuity: None,
+            exe_path: None,
+        }
+    }
+
+    fn matches(current: &TargetSnapshot, expected: &TargetSnapshot) -> bool {
+        target_matches_expected(current, expected, false)
+            || macos_window_target_matches(current, expected, false)
+    }
+
+    #[test]
+    fn native_window_identity_proves_same_stop_destination() {
+        let stopped = cheap_snapshot(100, Some(1234));
+        let live = cheap_snapshot(100, Some(1234));
+        assert!(matches(&live, &stopped));
+    }
+
+    #[test]
+    fn changed_native_window_invalidates_stop_destination() {
+        let stopped = cheap_snapshot(100, Some(1234));
+        let live = cheap_snapshot(100, Some(5678));
+        assert!(!matches(&live, &stopped));
+    }
+
+    #[test]
+    fn missing_native_window_never_becomes_stop_proof() {
+        let stopped = cheap_snapshot(100, None);
+        assert!(!matches(&stopped, &stopped));
+    }
+
+    #[test]
+    fn stop_snapshot_does_not_claim_editor_identity() {
+        let stopped = cheap_snapshot(100, Some(1234));
+        let mut live = stopped.clone();
+        live.focused_control_handle = Some(9876);
+        assert!(!target_matches_expected(&live, &stopped, false));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn later_editor_evidence_preserves_window_fallback_but_binds_send() {
+        let stopped = cheap_snapshot(100, Some(1234));
+        let mut live = stopped.clone();
+        live.focused_control_handle = Some(9876);
+        assert!(matches(&live, &stopped));
+        let before_paste = live.clone();
+        live.focused_control_handle = Some(9877);
+        assert!(!matches(&live, &before_paste));
+        live.focused_control_handle = None;
+        assert!(!matches(&live, &before_paste));
+    }
+}
+
+#[cfg(test)]
+mod proof_tests;

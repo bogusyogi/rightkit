@@ -2,6 +2,7 @@
 
 ## 0.4.9
 
+- With the default input setting, a Bluetooth default microphone gives way to a built-in, USB or wired one (`capture::default_input`); dictation routes, the level meter and calibration use it, and it falls back to the default if it does not open, errors or delivers no frames; a finished recording of nothing but zeros counts against it for the next one. Windows hands-free endpoints are now recognized as Bluetooth and `INTELAUDIO` microphones as built-in. `MicDeviceView` gains `used_for_default`. A failed replacement is retried after a device change or five minutes; macOS Continuity microphones are never chosen.
 - End-to-end test of `playback::play_once` (#413).
 
 ## 0.4.8
