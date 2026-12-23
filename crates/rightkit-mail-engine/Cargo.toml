@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-mail-engine"
-version = "0.1.1"
+version = "0.1.2"
 edition = "2021"
 rust-version = "1.98.0"
 description = "Desktop mail engine without its UI toolkit: the database-owning process, its method table and private IPC, sync, outbox, background jobs and the agent service, over a host-supplied identity."
@@ -16,7 +16,7 @@ path = "src/lib.rs"
 [dependencies]
 # SQLCipher on LibTomCrypt. Existing mailboxes are read through this provider; do not drop it.
 rightkit-db = { version = "0.5.13", default-features = false, features = ["sqlcipher-libtomcrypt"], path = "../rightkit-db" }
-rightkit-mail-store = { version = "0.3.0", path = "../rightkit-mail-store" }
+rightkit-mail-store = { version = "0.3.4", path = "../rightkit-mail-store" }
 rightkit-mail-gateway = { version = "0.2.0", path = "../rightkit-mail-gateway" }
 rightkit-mail = { version = "0.1.3", path = "../rightkit-mail" }
 rightkit-google-apis = { version = "0.2.7", path = "../rightkit-google-apis" }

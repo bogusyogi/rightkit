@@ -4,5 +4,5 @@
   "npmTargetWeight": 6,
   "closureChunkSize": 10,
   "closureMaxJobs": 4,
-  "solo": []
+  "solo": ["rightkit-mail-tauri"]
 }
