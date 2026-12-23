@@ -1,7 +1,9 @@
 // the host app palette model (scopes, sources, recents, ranking, highlight). The panel that renders it
 // is RightKit's `CommandPalette`, driven through its controlled props in components/CommandPalette.tsx.
+import { useMemo } from "react";
 import { create } from "zustand";
 
+import { orderPaletteItems } from "../components/commandPaletteItems.js";
 import type { IconName } from "../components/Icon.js";
 import type { CommandInfo } from "../lib/daemon/sessions-permissions.js";
 import type { SkillItem } from "../lib/types.js";
@@ -305,6 +307,30 @@ export const usePaletteStore = create<PaletteStoreState>((set, get) => {
     },
   };
 });
+
+/**
+ * The palette as it is drawn: items in grouped order, with the active index mapped from the store's
+ * rank order to that order and back.
+ */
+export function usePaletteView() {
+  const subscribed = usePaletteStore();
+  // The subscription can still hold the store's initial state when items were set before the first render.
+  const current = usePaletteStore.getState();
+  const query = current.query || subscribed.query;
+  const items = current.items.length > 0 ? current.items : subscribed.items;
+  const { groupOrder, visibleItems } = useMemo(() => orderPaletteItems(items, query), [items, query]);
+  return {
+    scope: current.scope,
+    query,
+    groupOrder,
+    visibleItems,
+    activeIndex: Math.max(0, visibleItems.indexOf(items[current.active])),
+    setActiveIndex: (index: number) => {
+      const next = visibleItems[index];
+      if (next) current.setActive(Math.max(0, items.indexOf(next)));
+    },
+  };
+}
 
 export function resetPaletteStoreForTests(sources: PaletteSource = EMPTY_SOURCES) {
   usePaletteStore.setState({

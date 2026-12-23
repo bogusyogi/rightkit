@@ -1,3 +1,16 @@
+import type { TranscriptDensity } from "@rightkit/agent-ui-core/lib/types";
+
+export const TOOL_OUTPUT_LIMIT = 2000;
+export const TOOL_OUTPUT_PREVIEW_LIMIT = 320;
+
+const SHOWN_ARGUMENTS: Record<TranscriptDensity, number> = { summary: 1, normal: 3, verbose: 5 };
+
+/** The arguments a tool card has room for at a density, and how many are left out. */
+export function previewToolArguments<T>(args: readonly T[], density: TranscriptDensity): { shown: T[]; hidden: number } {
+  const shown = args.slice(0, SHOWN_ARGUMENTS[density]);
+  return { shown, hidden: args.length - shown.length };
+}
+
 /** Cuts tool output to `limit` characters and reports whether anything was cut. */
 export function truncateOutput(text: string, limit: number): { head: string; truncated: boolean } {
   return { head: text.slice(0, limit), truncated: text.length > limit };

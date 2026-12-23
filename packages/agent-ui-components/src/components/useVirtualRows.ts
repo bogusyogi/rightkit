@@ -1,9 +1,13 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject, type UIEvent } from "react";
+import { layoutTranscriptRows, transcriptViewportWindow } from "@rightkit/agent-ui-core/lib/performance/longTranscriptRender";
 
-interface VirtualItem {
-  index: number;
-  start: number;
-  size: number;
+export interface VirtualRowsOptions {
+  /** Space between two rows, in pixels. */
+  gap?: number;
+  /** Lists of at most this many rows report `isVirtual: false`, so the caller can render them all. */
+  threshold?: number;
+  /** An ancestor that scrolls the rows. Without it the element holding `scrollerRef` scrolls. */
+  scrollContainerRef?: RefObject<HTMLElement | null>;
 }
 
 export function useVirtualRows<Row>(
@@ -11,6 +15,7 @@ export function useVirtualRows<Row>(
   keyOf: (row: Row) => string,
   estimateSize: (row: Row) => number,
   overscan: number,
+  { gap = 0, threshold = 0, scrollContainerRef }: VirtualRowsOptions = {},
 ) {
   const scrollerRef = useRef<HTMLDivElement | null>(null);
   const observers = useRef(new Map<string, ResizeObserver>());
@@ -31,7 +36,7 @@ export function useVirtualRows<Row>(
   }, [rowKeys]);
 
   useEffect(() => {
-    const element = scrollerRef.current;
+    const element = scrollContainerRef?.current ?? scrollerRef.current;
     if (!element) return;
 
     const updateViewport = () => {
@@ -53,7 +58,7 @@ export function useVirtualRows<Row>(
       element.removeEventListener("scroll", updateViewport);
       resizeObserver?.disconnect();
     };
-  }, []);
+  }, [scrollContainerRef]);
 
   useEffect(() => {
     return () => {
@@ -91,47 +96,62 @@ export function useVirtualRows<Row>(
     observers.current.set(key, observer);
   }, []);
 
-  const { totalSize, virtualItems } = useMemo(() => {
-    const starts: number[] = [];
-    let total = 0;
-    for (const row of rows) {
-      starts.push(total);
-      total += measuredSizes.get(keyOf(row)) ?? estimateSize(row);
-    }
+  const container = scrollContainerRef?.current;
+  const content = scrollerRef.current;
+  const isVirtual = rows.length > threshold;
+  const scrollTop = isVirtual && container && content
+    ? Math.max(0, container.getBoundingClientRect().top - content.getBoundingClientRect().top)
+    : viewport.scrollTop;
 
-    if (rows.length === 0) {
-      return { totalSize: 0, virtualItems: [] as VirtualItem[] };
-    }
+  const layout = useMemo(() => {
+    const sizes = new Map(rows.map((row, index) => [index, measuredSizes.get(keyOf(row)) ?? estimateSize(row)]));
+    return layoutTranscriptRows(rows.length, sizes, 0, gap);
+  }, [estimateSize, gap, keyOf, rows, measuredSizes]);
+  const { totalSize, rows: virtualItems } = useMemo(
+    () => transcriptViewportWindow(layout, scrollTop, viewport.height, overscan),
+    [layout, scrollTop, viewport.height, overscan],
+  );
 
-    const firstVisible = Math.max(0, upperBound(starts, viewport.scrollTop) - 1);
-    const lastVisible = Math.min(
-      rows.length,
-      upperBound(starts, viewport.scrollTop + viewport.height) + 1,
-    );
-    const first = Math.max(0, firstVisible - overscan);
-    const last = Math.min(rows.length, lastVisible + overscan);
-    const items = rows.slice(first, last).map((row, offset) => {
-      const index = first + offset;
-      return {
-        index,
-        size: measuredSizes.get(keyOf(row)) ?? estimateSize(row),
-        start: starts[index],
-      };
-    });
-
-    return { totalSize: total, virtualItems: items };
-  }, [estimateSize, keyOf, rows, measuredSizes, viewport]);
-
-  return { scrollerRef, measureElement, totalSize, virtualItems };
+  return { scrollerRef, measureElement, totalSize, virtualItems, isVirtual };
 }
 
-function upperBound(values: number[], target: number) {
-  let low = 0;
-  let high = values.length;
-  while (low < high) {
-    const middle = (low + high) >>> 1;
-    if (values[middle] <= target) low = middle + 1;
-    else high = middle;
-  }
-  return low;
+/** Blocks of at most this many fixed-height rows are cheaper to render whole. */
+export const FIXED_ROW_THRESHOLD = 80;
+const FIXED_ROW_OVERSCAN = 20;
+const FIXED_ROW_FALLBACK_HEIGHT = 480;
+
+/** The rows `first` up to `last` to render when every row has the same height. */
+export function fixedRowWindow(rowCount: number, rowHeight: number, scrollTop: number, viewportHeight: number) {
+  const first = Math.max(0, Math.floor(scrollTop / rowHeight) - FIXED_ROW_OVERSCAN);
+  const visible = Math.ceil((viewportHeight || FIXED_ROW_FALLBACK_HEIGHT) / rowHeight);
+  return {
+    first,
+    last: Math.min(rowCount, first + visible + FIXED_ROW_OVERSCAN * 2),
+    offset: first * rowHeight,
+    totalHeight: rowCount * rowHeight,
+  };
+}
+
+/** Follows a scroller of fixed-height rows and says which rows to render. */
+export function useFixedRowWindow(rowCount: number, rowHeight: number) {
+  const scrollerRef = useRef<HTMLDivElement>(null);
+  const [scrollTop, setScrollTop] = useState(0);
+  const [viewportHeight, setViewportHeight] = useState(0);
+
+  useLayoutEffect(() => {
+    const node = scrollerRef.current;
+    if (!node) return;
+    const updateHeight = () => setViewportHeight(node.clientHeight);
+    updateHeight();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(updateHeight);
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, []);
+
+  return {
+    ...fixedRowWindow(rowCount, rowHeight, scrollTop, viewportHeight),
+    scrollerRef,
+    onScroll: (event: UIEvent<HTMLDivElement>) => setScrollTop(event.currentTarget.scrollTop),
+  };
 }

@@ -3,12 +3,12 @@ import { useEffect, useRef, useState } from "react";
 import {
   attachmentRefusal,
   createExecutionProcess,
-  executeCommand,
   getTranscript,
   interruptRun,
   killExecutionProcess,
   orchestrate,
   rewindSession,
+  runCommand,
   sendMessage,
   setPermissionMode,
   writeExecutionProcessStdin,
@@ -277,74 +277,47 @@ export function useAppInteractionActions({
     ]);
   }
 
-  function commandActionKind(action: unknown) {
-    return typeof action === "string"
-      ? action
-      : action && typeof action === "object"
-        ? Object.keys(action)[0]
-        : "none";
-  }
-
-  async function applyCommandAction(action: unknown, requestLabel?: string) {
-    if (!config || !selected) return;
-    const kind = commandActionKind(action);
-    switch (kind) {
-      case "clear_chat":
-        setMessages([]);
-        setStreamingText("");
-        setStreamingReasoning("");
-        useStreamingStore.getState().clear();
-        break;
-      case "compact_context":
-        await compact();
-        break;
-      case "list_sessions":
-        await refresh(config);
-        break;
-      case "switch_session": {
-        const id = (action as { switch_session?: string }).switch_session;
-        if (id) {
-          setSelectedId(id);
-        }
-        break;
-      }
-      case "submit_message": {
-        const message = (action as { submit_message?: string }).submit_message;
-        if (message?.trim()) {
-          await sendSessionMessage(message.trim());
-        }
-        break;
-      }
-      case "conduct_goal": {
-        const goal = (action as { conduct_goal?: string }).conduct_goal;
-        if (goal?.trim()) {
-          setStatus("Orchestrating…");
-          setIsWorking(true);
-          try {
-            await orchestrate(config, selected.id, goal.trim(), false, requestLabel);
-          } catch (error) {
-            setIsWorking(false);
-            appendLocalAssistant(
-              `Orchestration failed to start: ${sanitizeError(error)}`,
-              "command-error",
-            );
-            setStatus("Orchestration failed");
-          }
-        }
-        break;
-      }
+  async function conductGoal(
+    activeConfig: DaemonConfig,
+    sessionId: string,
+    goal: string,
+    requestLabel: string,
+  ) {
+    setStatus("Orchestrating…");
+    setIsWorking(true);
+    try {
+      await orchestrate(activeConfig, sessionId, goal, false, requestLabel);
+    } catch (error) {
+      setIsWorking(false);
+      appendLocalAssistant(
+        `Orchestration failed to start: ${sanitizeError(error)}`,
+        "command-error",
+      );
+      setStatus("Orchestration failed");
     }
   }
 
   async function runSlashCommand(input: string) {
     if (!config || !selected) return;
+    const activeConfig = config;
+    const sessionId = selected.id;
     try {
       setStatus(`Running ${input.split(/\s+/, 1)[0]}...`);
       appendLocalUser(input);
-      const result = await executeCommand(config, input, selected.id);
-      const actionKind = commandActionKind(result.action);
-      await applyCommandAction(result.action, input);
-      if (result.output.trim() && actionKind !== "clear_chat" && actionKind !== "submit_message") {
+      const result = await runCommand(activeConfig, sessionId, input, {
+        clearChat: () => {
+          setMessages([]);
+          setStreamingText("");
+          setStreamingReasoning("");
+          useStreamingStore.getState().clear();
+        },
+        compact,
+        listSessions: () => refresh(activeConfig),
+        switchSession: setSelectedId,
+        submitMessage: (text) => sendSessionMessage(text),
+        conductGoal: (goal) => conductGoal(activeConfig, sessionId, goal, input),
+      });
+      if (result.output) {
         appendLocalAssistant(result.output, result.success ? "command" : "command-error");
       }
       setStatus(result.success ? "Command complete" : "Command failed");

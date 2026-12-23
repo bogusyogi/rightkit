@@ -34,6 +34,25 @@ const EMPTY_AUDIT: AuditLogView = {
   entries: [],
 };
 
+const DECIDED_STATUS = { approve: "Promoted", reject: "Rejected" } as const;
+
+/** A decided proposal is final, and one being saved takes no second decision. */
+export function isLearningProposalLocked(
+  proposal: Pick<LearningProposal, "id" | "status">,
+  pendingId: string | null,
+): boolean {
+  return (
+    pendingId === proposal.id ||
+    proposal.status === DECIDED_STATUS.approve ||
+    proposal.status === DECIDED_STATUS.reject
+  );
+}
+
+/** The log is appended to, so its last entry is the newest. */
+export function newestAuditEntriesFirst(entries: AuditLogView["entries"]): AuditLogView["entries"] {
+  return [...entries].reverse();
+}
+
 interface UseLearningRuntimeParams {
   config: DaemonConfig | null;
   sessionId: string | null;
@@ -131,7 +150,7 @@ export function useLearningRuntime({
       setLearningActionPending(proposalId);
       try {
         await decideLearningProposal(config, proposalId, decision);
-        const nextStatus = decision === "approve" ? "Promoted" : "Rejected";
+        const nextStatus = DECIDED_STATUS[decision];
         setLearning((rows) =>
           rows.map((row) => (row.id === proposalId ? { ...row, status: nextStatus } : row)),
         );

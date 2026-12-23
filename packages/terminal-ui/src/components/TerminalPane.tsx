@@ -47,7 +47,21 @@ export default function TerminalPane({
     maxPaneWidth,
     handleSeparatorPointerDown,
     handleSeparatorKeyDown,
-  } = useTerminalPaneLayout({ storageKey: TERMINAL_PANE_WIDTH_KEY, processes, selectedProcessId });
+    creating,
+    sending,
+    stopping,
+    stopLocked,
+    canOpen,
+    canType,
+    canSend,
+  } = useTerminalPaneLayout({
+    storageKey: TERMINAL_PANE_WIDTH_KEY,
+    processes,
+    selectedProcessId,
+    input,
+    actionPending,
+    hasSession: Boolean(selectedSession),
+  });
 
   if (!workspaceRoot.trim()) {
     return (
@@ -67,11 +81,11 @@ export default function TerminalPane({
           <button
             type="button"
             className="inline-flex h-8 items-center gap-2 rounded-lg border border-accent/40 bg-accent/10 px-3 text-[12px] font-semibold text-accent hover:bg-accent/15 disabled:cursor-not-allowed disabled:opacity-45"
-            disabled={!selectedSession || actionPending === "create"}
+            disabled={!canOpen}
             onClick={onCreateTerminal}
           >
             <Icon name="plus" size={13} />
-            {actionPending === "create" ? "Opening" : "Open terminal"}
+            {creating ? "Opening" : "Open terminal"}
           </button>
           <button
             type="button"
@@ -159,11 +173,11 @@ export default function TerminalPane({
             <button
               type="button"
               className="inline-flex h-8 shrink-0 items-center gap-2 rounded-lg border border-line bg-transparent px-3 text-[12px] text-text-2 hover:bg-panel hover:text-text disabled:opacity-45"
-              disabled={actionPending === `kill:${selectedProcess.id}`}
+              disabled={stopping}
               onClick={() => setStopCandidate(selectedProcess)}
             >
               <Icon name="close" size={13} />
-              {actionPending === `kill:${selectedProcess.id}` ? "Stopping" : "Stop"}
+              {stopping ? "Stopping" : "Stop"}
             </button>
           ) : null}
         </div>
@@ -198,11 +212,11 @@ export default function TerminalPane({
                     type="button"
                     data-testid="terminal-empty-open"
                     className="inline-flex h-8 items-center gap-2 rounded-lg border border-accent/40 bg-accent/10 px-3 text-[12px] font-semibold text-accent hover:bg-accent/15 disabled:cursor-not-allowed disabled:opacity-45"
-                    disabled={!selectedSession || actionPending === "create"}
+                    disabled={!canOpen}
                     onClick={onCreateTerminal}
                   >
                     <Icon name="plus" size={13} />
-                    {actionPending === "create" ? "Opening" : "Open terminal"}
+                    {creating ? "Opening" : "Open terminal"}
                   </button>}>{"This pane shows live output for terminals you open here and background shells the agent starts in this workspace. Nothing has run yet — open one to see its output and send input."}</EmptyState></div>
             </div>
           )}
@@ -219,9 +233,7 @@ export default function TerminalPane({
                     : "Select a process first"
                 }
                 value={input}
-                disabled={
-                  !selectedProcess || actionPending === `stdin:${selectedProcess?.id ?? ""}`
-                }
+                disabled={!canType}
                 onChange={(e) => onInput(e.target.value)}
                 onKeyDown={(e) => {
                   if (e.key === "Enter") {
@@ -234,15 +246,11 @@ export default function TerminalPane({
             <button
               type="button"
               className="inline-flex h-10 shrink-0 items-center gap-2 rounded-lg border border-accent/40 bg-accent/10 px-4 text-[12px] font-semibold text-accent hover:bg-accent/15 disabled:cursor-not-allowed disabled:opacity-45"
-              disabled={
-                !selectedProcess ||
-                !input.length ||
-                actionPending === `stdin:${selectedProcess?.id ?? ""}`
-              }
+              disabled={!canSend}
               onClick={onSendInput}
             >
               <Icon name="send" size={13} />
-              {actionPending === `stdin:${selectedProcess?.id ?? ""}` ? "Sending" : "Send"}
+              {sending ? "Sending" : "Send"}
             </button>
           </div>
         </div>
@@ -252,21 +260,21 @@ export default function TerminalPane({
           title="Stop terminal process?"
           description={`Stop “${stopCandidate.command}”. Running work in this process may be interrupted.`}
           role="alertdialog"
-          dismissible={actionPending !== `kill:${stopCandidate.id}`}
+          dismissible={!stopLocked}
           onClose={() => setStopCandidate(null)}
           actions={[
             {
               id: "cancel",
               label: "Cancel",
               autoFocus: true,
-              disabled: actionPending === `kill:${stopCandidate.id}`,
+              disabled: stopLocked,
               onClick: () => setStopCandidate(null),
             },
             {
               id: "confirm",
               label: "Stop process",
               variant: "danger",
-              disabled: actionPending === `kill:${stopCandidate.id}`,
+              disabled: stopLocked,
               onClick: () => {
                 onStopProcess(stopCandidate.id);
                 setStopCandidate(null);

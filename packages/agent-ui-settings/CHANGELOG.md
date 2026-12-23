@@ -2,6 +2,9 @@
 
 ## 0.2.0 (unpublished)
 
+- Breaking: `useSkillMarketplaceSearch` no longer takes `installedSlugs` nor returns `selectedIsInstalled`; use `skillRowState`.
+- Added useBudgetFields (a cleared field goes back to the limit it had), executionBackendSummary, executionBackendActions, classifyShortcutConflicts, canQuarantineProposal, skillState, canSaveLspServers, serversAwaitingApproval and a plugin posture in pluginFacts.
+- useShortcutRecording returns canConfirm and reports milder conflicts only when nothing blocks; useBrowserConsent returns canGrant; useLaunchAtLogin returns supported, registered and requiresApproval; proposalFacts returns canQuarantine and needs the proposal's status.
 - **Breaking:** the screens an app draws itself are gone, with their class, look and label props and their subpaths; the hooks, rules and types behind them stay. Lines below that announce such props no longer apply.
 - New subpath `components/settings/tabs/models/localModelVram`: `largestGpuMemoryMb` and `localModelVram`.
 - `SkillMarketplaceProps` is exported from `components/settings/marketplace/skillInstall`.

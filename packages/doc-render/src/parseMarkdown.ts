@@ -73,6 +73,11 @@ function evict(): void {
   }
 }
 
+/** LF line endings and no blank lines at the end. Source positions then refer to the returned text. */
+export function normalizeMarkdownSource(source: string): string {
+  return source.replace(/\r\n?/g, "\n").replace(/(?:\n[ \t]*)+$/, "");
+}
+
 export function parseToTree(source: string, options: ParseOptions = {}): Root {
   const optKey = optionsKey(options);
   const key = `${optKey}\u0000${source}`;

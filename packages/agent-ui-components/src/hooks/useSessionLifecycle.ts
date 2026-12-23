@@ -12,6 +12,7 @@ import {
 } from "@rightkit/agent-ui-core/lib/daemon";
 import type { CommandInfo } from "@rightkit/agent-ui-core/lib/daemon";
 import type { DaemonConfig, DriverKind, HealthResponse, SessionRow } from "@rightkit/agent-ui-core/lib/types";
+import { parseToolList } from "@rightkit/agent-ui-core/lib/utils";
 import { useComposerStore } from "@rightkit/agent-ui-core/state/composerStore";
 import { useLayoutStore } from "@rightkit/agent-ui-core/state/layoutStore";
 import { visibleSidebarSessions } from "@rightkit/agent-ui-hooks/hooks/useSessionList";
@@ -209,13 +210,6 @@ export function useSessionLifecycle({
     deleteSessionById,
     resumeDormant,
   };
-}
-
-function parseToolList(value: string) {
-  return value
-    .split(/[\s,]+/)
-    .map((tool) => tool.trim())
-    .filter(Boolean);
 }
 
 function parseThinkingBudget(value: string) {

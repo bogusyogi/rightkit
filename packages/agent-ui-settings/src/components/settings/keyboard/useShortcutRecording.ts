@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent }
 import { getShortcutBindingConflicts, type CustomizableShortcutAction, type ShortcutActionId } from "@rightkit/agent-ui-core/lib/shortcuts/schema";
 import { normalizeCombo, type ShortcutCombo } from "@rightkit/agent-ui-core/lib/shortcuts/bindings";
 import { rightKitShortcuts } from "@rightkit/agent-ui-core/lib/shortcuts/dispatcher";
-import { MODIFIER_KEYS, MAX_SHORTCUT_KEY_COUNT, SECOND_CHORD_TIMEOUT_MS, type ShortcutRecordingState, getPhysicalKeyCount, isCustomizableConflict, settleShortcutRecordingState, updateShortcutRecordingState } from "./shortcutRecording.js";
+import { MODIFIER_KEYS, MAX_SHORTCUT_KEY_COUNT, SECOND_CHORD_TIMEOUT_MS, type ShortcutRecordingState, classifyShortcutConflicts, getPhysicalKeyCount, settleShortcutRecordingState, updateShortcutRecordingState } from "./shortcutRecording.js";
 
 export interface UseShortcutRecordingOptions {
   action: CustomizableShortcutAction | null;
@@ -42,17 +42,15 @@ export function useShortcutRecording({ action, overrides, onSave, onOpenChange }
   }, [waitingForSecondChord]);
 
   const combo = normalizeCombo(recording.chords.join(" "));
-  const conflicts = action && combo ? getShortcutBindingConflicts(action.id, combo, overrides) : [];
-  const protectedConflict = conflicts.find((conflict) => !conflict.action.customizable && conflict.kind !== "contextual-prefix");
-  const customizableConflicts = conflicts.filter(isCustomizableConflict);
-  const prefixConflict = customizableConflicts.find((conflict) => conflict.kind === "prefix");
-  const exactConflict = customizableConflicts.find((conflict) => conflict.kind === "exact");
-  const contextualPrefixConflict = conflicts.find((conflict) => conflict.kind === "contextual-prefix");
+  const { blocked, protectedConflict, prefixConflict, exactConflict, contextualPrefixConflict } = classifyShortcutConflicts(
+    action && combo ? getShortcutBindingConflicts(action.id, combo, overrides) : [],
+  );
+  const canConfirm = Boolean(action && combo) && !blocked;
 
   const close = () => onOpenChange(false);
   const confirm = () => {
     if (!recording.settled) setRecording(settleShortcutRecordingState);
-    if (!action || !combo || protectedConflict || prefixConflict) return;
+    if (!action || !combo || blocked) return;
     onSave(action.id, combo, exactConflict?.action.id);
     close();
   };
@@ -88,6 +86,7 @@ export function useShortcutRecording({ action, overrides, onSave, onOpenChange }
     prefixConflict,
     exactConflict,
     contextualPrefixConflict,
+    canConfirm,
     close,
     confirm,
     handleRecordingEvent,

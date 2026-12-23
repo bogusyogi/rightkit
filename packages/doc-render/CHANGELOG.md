@@ -2,6 +2,7 @@
 
 ## 0.2.3 (unpublished)
 
+- Added normalizeMarkdownSource: LF line endings and no blank lines at the end.
 - Requires `dompurify` ^3.4.18 (GHSA-qm7q-q8h9-jg8q).
 
 ## 0.2.2 — unpublished staging

@@ -1,6 +1,26 @@
 import { useEffect, useState } from "react";
 import { useAttentionStore } from "@rightkit/agent-ui-core/state/attentionStore";
-import type { DaemonConfig, QuietHoursWindow } from "@rightkit/agent-ui-core/lib/types";
+import type { AttentionState, DaemonConfig, QuietHoursWindow } from "@rightkit/agent-ui-core/lib/types";
+import { atLeastOne, atLeastZero } from "@rightkit/agent-ui-core/lib/utils";
+
+/** Every state, most urgent first. */
+export const ATTENTION_STATE_ORDER: readonly AttentionState[] = [
+  "needsInput",
+  "failed",
+  "working",
+  "unread",
+  "snoozed",
+  "complete",
+];
+
+/** States a user may set by hand. Snoozing is left out because it needs an end time. */
+export const SETTABLE_ATTENTION_STATES: readonly AttentionState[] = [
+  "unread",
+  "working",
+  "needsInput",
+  "failed",
+  "complete",
+];
 
 /** Attention panel state: loading, policy and quiet-hours drafts, density. */
 export function useAttentionPanel({ config, workspaceRoot }: { config: DaemonConfig | null; workspaceRoot: string }) {
@@ -117,9 +137,9 @@ export function useAttentionPanel({ config, workspaceRoot }: { config: DaemonCon
     policyQuietSpam,
     setPolicyQuietSpam,
     policyMaxItems,
-    setPolicyMaxItems,
+    setPolicyMaxItems: (raw: string) => setPolicyMaxItems(atLeastOne(raw)),
     policyPersistHours,
-    setPolicyPersistHours,
+    setPolicyPersistHours: (raw: string) => setPolicyPersistHours(atLeastZero(raw)),
     counts,
     currentDensity,
     needsDecisionCount,

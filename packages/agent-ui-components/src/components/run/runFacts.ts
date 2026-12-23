@@ -58,11 +58,19 @@ export function readReply(summary: string): {
   };
 }
 
+type RunIssue = RunVerdict["issues"][number];
+
+/** `path:line message`, or the message alone when the issue names no file. */
+export function issueLine(issue: RunIssue): string {
+  if (!issue.filePath) return issue.message;
+  return `${issue.filePath}${issue.line ? `:${issue.line}` : ""} ${issue.message}`;
+}
+
+export function issueKey(issue: RunIssue): string {
+  return `${issue.tool}:${issue.filePath}:${issue.line ?? ""}:${issue.column ?? ""}:${issue.message}`;
+}
+
 export function sendBackText(verdict: RunVerdict, lead: string): string {
-  const issues = verdict.issues.map((issue) =>
-    issue.filePath
-      ? `- ${issue.filePath}${issue.line ? `:${issue.line}` : ""} ${issue.message}`
-      : `- ${issue.message}`,
-  );
+  const issues = verdict.issues.map((issue) => `- ${issueLine(issue)}`);
   return [lead, verdict.detail, ...issues].filter(Boolean).join("\n");
 }

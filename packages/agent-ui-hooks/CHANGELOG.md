@@ -2,6 +2,10 @@
 
 ## 0.2.0 (unpublished)
 
+- `useAppInteractionActions` runs slash commands through the shared `runCommand`; behaviour is unchanged.
+- Added useHunkDecisions, settleHunkDecision and hunkBodyRows for reviewing a diff hunk by hunk.
+- New `engineState`, `preferClaudeUsage`, `toolResultCount`, `latestTurnTests`, `resultForGroup`, `isSessionEmpty`, `isLearningProposalLocked` and `newestAuditEntriesFirst`.
+- Changed: a connection status that says the data is stale stays until the next status, as a starting one does.
 - **Breaking:** the screens an app draws itself are gone, with their class, look and label props and their subpaths; the hooks, rules and types behind them stay. Lines below that announce such props no longer apply.
 - New hooks `useWorkbenchDerivations` and `app/useDeeplinkQueue`; new `useWorktreeProject`.
 - New hooks `useAttentionDensity`, `useEscapeClosesPanels` and `useOpenRightPanel`; `useDictation` exports `dictationQueueWhy`.

@@ -220,6 +220,10 @@
       "types": "./dist/hooks/useWorkbenchDerivations.d.ts",
       "import": "./dist/hooks/useWorkbenchDerivations.js"
     },
+    "./components/workbench/useHunkDecisions": {
+      "types": "./dist/components/workbench/useHunkDecisions.d.ts",
+      "import": "./dist/components/workbench/useHunkDecisions.js"
+    },
     "./components/workbench/diffModel": {
       "types": "./dist/components/workbench/diffModel.d.ts",
       "import": "./dist/components/workbench/diffModel.js"

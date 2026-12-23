@@ -2,6 +2,10 @@
 
 ## 0.2.0 (unpublished)
 
+- `useTelegramState` also returns `failures` and `reset`; `useSessionLifecycle` uses the shared `parseToolList`.
+- New `useFixedRowWindow`, `fixedRowWindow` and `FIXED_ROW_THRESHOLD`; `useVirtualRows` takes a gap, a threshold and an outer scroll container.
+- New `goalRunAction`, `conductorHasModels`, `ATTENTION_STATE_ORDER`, `SETTABLE_ATTENTION_STATES`, `withExecutionBackend`, `issueLine`, `issueKey`, `formatRevisionRequest`, `activeEnvironmentId` and `isScriptRunUnfinished`. `useComposerMenus` returns `toggleModelMenu` and `pressConductor`; `executionBackendSelection` returns `enabledBackends`; `attestationAge` defaults to one day.
+- Changed: `useBotsPane` returns `startCreate`, `startEdit` and `canRun` in place of `setEditingExisting`. The `useAttentionPanel` policy setters take the typed text and hold it to its minimum.
 - **Breaking:** the screens an app draws itself are gone, with their class, look and label props and their subpaths; the hooks, rules and types behind them stay. Lines below that announce such props no longer apply.
 - New `applyEntryStage` in `components/review/useReviewPane` and `groupByScope` in `components/review/reviewDiffModel`. `./styles.css` is gone with the last component that needed it.
 - New subpaths `lib/hostSkillMetadata` and `components/themes/ImportedThemeProvider`; `useSearchPanel` exports `searchStatusKind`, `contentHitCount` and `matchStart`.

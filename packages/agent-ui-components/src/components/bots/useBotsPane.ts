@@ -145,6 +145,16 @@ export function useBotsPane({
     }
   };
 
+  const startCreate = () => {
+    setDraft(blankBot());
+    setEditingExisting(false);
+    setTriggerValue("");
+  };
+  const startEdit = (target: BotProfileView) => {
+    setDraft(target);
+    setEditingExisting(true);
+    setTriggerValue("");
+  };
   const saveDraft = () =>
     void perform(editingExisting ? labels.save : labels.create, async () => {
       if (!draft) return;
@@ -223,7 +233,9 @@ export function useBotsPane({
     draft,
     setDraft,
     editingExisting,
-    setEditingExisting,
+    startCreate,
+    startEdit,
+    canRun: Boolean(profile?.enabled) && !busy,
     triggerKind,
     setTriggerKind,
     triggerValue,

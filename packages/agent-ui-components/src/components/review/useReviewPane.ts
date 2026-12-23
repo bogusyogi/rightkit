@@ -30,6 +30,15 @@ export interface UseReviewPaneOptions {
   formatRevisionRequest: (comments: RevisionComment[]) => string;
 }
 
+/** Numbers the saved comments under the host's lead sentence, each with its place in the file. */
+export function formatRevisionRequest(comments: readonly RevisionComment[], lead: string): string {
+  const notes = comments.map(
+    (comment, index) =>
+      `${index + 1}. ${comment.path}${comment.lineLabel ? `, ${comment.lineLabel}` : ""} (anchor ${comment.anchorOffset}, ${comment.anchorStatus}): ${comment.body}`,
+  );
+  return [lead, "", ...notes].join("\n");
+}
+
 /** Review pane behaviour: inventory, paged diff loading, comments, keep and undo. */
 export function useReviewPane({
   config,

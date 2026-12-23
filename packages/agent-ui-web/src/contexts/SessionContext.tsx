@@ -1,7 +1,7 @@
 /* eslint-disable react-refresh/only-export-components */
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react'
 import { useDaemon, daemonFetch, daemonHeaders, eventStreamUrl } from './DaemonContext.js'
-import { type UsageState, EMPTY_USAGE } from '../components/UsagePanel.js'
+import { type UsageState, EMPTY_USAGE } from './usage.js'
 import { buildSessionMessageBody, hasOutgoingPayload } from './messagePayload.js'
 import {
   messageFromProtocolEvent,
@@ -57,6 +57,27 @@ interface SessionRow {
 const STREAM_REVISION_2_ENABLED = false
 const STREAM_DEAD_BOUND_MS = 45_000
 
+/** The daemon did not confirm a message. The context's `lateNonce` takes this `nonce` if the feed shows the message after all. */
+export class UnconfirmedMessageError extends Error {
+  readonly nonce: string
+
+  constructor(message: string, nonce: string) {
+    super(message)
+    this.name = 'UnconfirmedMessageError'
+    this.nonce = nonce
+  }
+}
+
+interface Attempt {
+  session: string
+  content: string
+  nonce: string
+  /** The feed already lists the message. */
+  listed: boolean
+  /** The daemon refused it, so the feed showing it does not mean that it ran. */
+  refused: boolean
+}
+
 function readSseMessages(buffer: string, onData: (data: string) => void): string {
   let remaining = buffer
   while (true) {
@@ -88,7 +109,13 @@ export interface SessionContextValue {
   models: string[]
   setModel: (model: string) => Promise<void>
   createSession: (request: CreateSessionRequest) => Promise<void>
+  /**
+   * Rejects with an UnconfirmedMessageError when the daemon did not confirm the message. Sending it
+   * again reuses its nonce unless the daemon did nothing with it, so the daemon takes it once.
+   */
   send: (text: string, attachments?: Attachment[]) => Promise<void>
+  /** The nonce of the last message the feed showed after `send` had rejected it. */
+  lateNonce: string | null
   appendAssistant: (text: string, role?: Role) => void
   resolve: (toolCallId: string, approved: boolean) => Promise<void>
   clearMsgs: () => void
@@ -104,6 +131,7 @@ const SessionContext = createContext<SessionContextValue>({
   setModel: async () => {},
   createSession: async () => {},
   send: async () => {},
+  lateNonce: null,
   appendAssistant: () => {},
   resolve: async () => {},
   clearMsgs: () => {},
@@ -119,7 +147,10 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
   const [model, setModelState] = useState('')
   const [models, setModels] = useState<string[]>([])
   const seq = useRef(0)
-  const pendingNonces = useRef<Set<string>>(new Set())
+  const pendingNonces = useRef(new Map<string, { confirmed: boolean }>())
+  const unconfirmed = useRef<Attempt | null>(null)
+  const currentSend = useRef<object | null>(null)
+  const [lateNonce, setLateNonce] = useState<string | null>(null)
 
   const applyEvents = useCallback((evs: ProtocolEvent[]) => {
     for (const ev of evs) {
@@ -166,7 +197,17 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
         const display = messageFromProtocolEvent(ev)
         if (display) setMsgs(p => [...p, { id: `i${ev.seq}`, ...display }])
       } else if (ev.$kind === 'userMessageSubmitted') {
-        if (ev.nonce && pendingNonces.current.has(ev.nonce)) {
+        const pending = ev.nonce ? pendingNonces.current.get(ev.nonce) : undefined
+        if (ev.nonce && ev.nonce === unconfirmed.current?.nonce) {
+          if (unconfirmed.current.refused) {
+            unconfirmed.current.listed = true
+          } else {
+            unconfirmed.current = null
+            setLateNonce(ev.nonce)
+          }
+        }
+        if (ev.nonce && pending) {
+          pending.confirmed = true
           pendingNonces.current.delete(ev.nonce)
         } else {
           setMsgs(p => [...p, { id: `u${ev.seq}`, role: 'user', text: ev.text }])
@@ -286,17 +327,46 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
   const send = useCallback(async (text: string, attachments?: Attachment[]) => {
     if (!hasOutgoingPayload(text, attachments?.length ?? 0) || busy || turnRunning) return
     setBusy(true)
-    const nonce = crypto.randomUUID()
-    pendingNonces.current.add(nonce)
-    setMsgs(p => [...p, { id: `u${Date.now()}`, role: 'user', text, nonce, attachments }])
+    const content = JSON.stringify([text, attachments ?? []])
+    const last = unconfirmed.current
+    const repeated = last?.session === session && last.content === content ? last : null
+    const nonce = repeated?.nonce ?? crypto.randomUUID()
+    unconfirmed.current = null
+    const pending = { confirmed: repeated?.listed ?? false }
+    currentSend.current = pending
+    if (!pending.confirmed) {
+      pendingNonces.current.set(nonce, pending)
+      setMsgs(p => [...p, { id: `u${Date.now()}`, role: 'user', text, nonce, attachments }])
+    }
+    let answered = false
+    let refused = false
+    let retryIsNew = false
     try {
-      await daemonFetch(`${base}/sessions/${session}/messages`, {
+      const res = await daemonFetch(`${base}/sessions/${session}/messages`, {
         method: 'POST',
         headers: daemonHeaders(token),
         body: JSON.stringify(buildSessionMessageBody(text, nonce, attachments, workspaceRoot)),
       })
+      answered = true
+      if (!res.ok) {
+        const refusal = await res.json().catch(() => null)
+        refused = refusal?.code !== 'idempotency_outcome_pending'
+        retryIsNew = refusal?.code === 'idempotency_key_conflict' || (!repeated && refusal?.effectState === 'none')
+        throw new Error(`the daemon answered ${res.status}`)
+      }
+    } catch (error) {
+      // The feed may have confirmed the message before its answer was lost; then it was sent.
+      if (pending.confirmed && !answered && !repeated?.listed) return
+      if (currentSend.current === pending && !retryIsNew) {
+        unconfirmed.current = { session, content, nonce, listed: pending.confirmed, refused }
+      }
+      if (!pending.confirmed) {
+        pendingNonces.current.delete(nonce)
+        setMsgs(p => p.filter(m => m.nonce !== nonce))
+      }
+      throw new UnconfirmedMessageError(error instanceof Error ? error.message : String(error), nonce)
     } finally {
-      setBusy(false)
+      if (currentSend.current === pending) setBusy(false)
     }
   }, [base, token, session, busy, turnRunning, workspaceRoot])
 
@@ -344,6 +414,8 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
     const row = await res.json() as SessionRow
     seq.current = 0
     pendingNonces.current.clear()
+    unconfirmed.current = null
+    currentSend.current = null
     setMsgs([])
     setOnline(false)
     setBusy(false)
@@ -354,7 +426,7 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
   }, [base, token, setSession])
 
   return (
-    <SessionContext.Provider value={{ msgs, online, busy: busy || turnRunning, usage, model, models, setModel, createSession, send, appendAssistant, resolve, clearMsgs }}>
+    <SessionContext.Provider value={{ msgs, online, busy: busy || turnRunning, usage, model, models, setModel, createSession, send, lateNonce, appendAssistant, resolve, clearMsgs }}>
       {children}
     </SessionContext.Provider>
   )

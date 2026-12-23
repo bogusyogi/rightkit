@@ -31,8 +31,13 @@ export function isProposalPending(pendingId: string | null, proposalId: string):
   return pendingId === `proposal:quarantine:${proposalId}` || pendingId === `proposal:benchmark:${proposalId}`;
 }
 
+/** Only a proposal still in the proposed state, with nothing running on it, can be quarantined. */
+export function canQuarantineProposal(proposal: { id: string; status: string }, pendingId: string | null): boolean {
+  return proposal.status === "proposed" && !isProposalPending(pendingId, proposal.id);
+}
+
 export function proposalFacts<Verdict extends { proposalId?: string | null }, Version extends { proposalId?: string | null }>(
-  selectedProposal: { id: string } | null,
+  selectedProposal: { id: string; status: string } | null,
   verdicts: Verdict[],
   versions: Version[],
   pendingId: string | null,
@@ -47,7 +52,15 @@ export function proposalFacts<Verdict extends { proposalId?: string | null }, Ve
   const pendingProposal = selectedProposal
     ? isProposalPending(pendingId, selectedProposal.id)
     : false;
-  return { proposalVerdicts, latestVerdict, proposalVersions, pendingProposal };
+  const canQuarantine = selectedProposal ? canQuarantineProposal(selectedProposal, pendingId) : false;
+  return { proposalVerdicts, latestVerdict, proposalVersions, pendingProposal, canQuarantine };
+}
+
+/** "active" while the skill is in use, else its lifecycle stage, else "disabled". */
+export function skillState(
+  skill: Pick<SkillItem, "active" | "enabled" | "lifecycle">,
+): NonNullable<SkillItem["lifecycle"]> | "disabled" {
+  return (skill.active ?? skill.enabled) ? "active" : (skill.lifecycle ?? "disabled");
 }
 
 export function isSkillPending(pendingId: string | null, slug: string): boolean {

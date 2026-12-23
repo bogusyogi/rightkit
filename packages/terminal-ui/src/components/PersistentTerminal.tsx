@@ -1,11 +1,9 @@
 import { EmptyState } from "@rightkit/react-shell/react";
 import type { ReactNode } from "react";
-import { useState } from "react";
 import { ActionDialog } from "@rightkit/react-shell/react";
 import Icon from "@rightkit/agent-ui-core/components/Icon";
 import usePersistentTerminal from "../hooks/usePersistentTerminal.js";
-import { selectTerminalProcess } from "../hooks/useTerminalPaneLayout.js";
-import type { DaemonConfig, ExecutionProcessRow } from "@rightkit/agent-ui-core/lib/types";
+import type { DaemonConfig } from "@rightkit/agent-ui-core/lib/types";
 import type { ProjectContext } from "@rightkit/agent-ui-core/lib/terminal/suggest/suggestionEngine";
 import { useTerminalOverlay } from "../hooks/useTerminalOverlay.js";
 import { useTerminalSlotRef } from "./terminalSlot.js";
@@ -43,21 +41,32 @@ export function PersistentTerminal({
   className = "",
   emptyState,
 }: PersistentTerminalProps) {
-  const [stopCandidate, setStopCandidate] = useState<ExecutionProcessRow | null>(null);
   const terminal = usePersistentTerminal({ config, sessionId, workspaceRoot });
-  const selectedProcess = selectTerminalProcess(terminal.processes, terminal.selectedProcessId);
 
-  const { mounted, visible, style, suggestions, ghostSuggestion, ghostHostRef, addSelection } =
-    useTerminalOverlay({
-      terminal,
-      ready: Boolean(config && sessionId),
-      projectContext,
-      history,
-      onAddSelectionToChat,
-      selectionLabel: "Terminal output",
-    });
-
-  const send = () => void terminal.sendInput();
+  const {
+    mounted,
+    visible,
+    style,
+    selectedProcess,
+    stopCandidate,
+    setStopCandidate,
+    creating,
+    stopLocked,
+    canOpen,
+    canType,
+    suggestions,
+    ghostHostRef,
+    handleInputKeyDown,
+    addSelection,
+  } = useTerminalOverlay({
+    terminal,
+    ready: Boolean(config && sessionId),
+    hasSession: Boolean(sessionId),
+    projectContext,
+    history,
+    onAddSelectionToChat,
+    selectionLabel: "Terminal output",
+  });
 
   return (
     <div
@@ -84,9 +93,9 @@ export function PersistentTerminal({
                   Add selection
                 </button>
               ) : null}
-              <button type="button" className="inline-flex h-8 items-center gap-1 rounded-lg border border-accent/40 bg-accent/10 px-2 text-[11px] font-semibold text-accent disabled:opacity-45" disabled={!sessionId || terminal.actionPending === "create"} onClick={() => void terminal.createTerminal()}>
+              <button type="button" className="inline-flex h-8 items-center gap-1 rounded-lg border border-accent/40 bg-accent/10 px-2 text-[11px] font-semibold text-accent disabled:opacity-45" disabled={!canOpen} onClick={() => void terminal.createTerminal()}>
                 <Icon name="plus" size={12} />
-                {terminal.actionPending === "create" ? "Opening" : "Open terminal"}
+                {creating ? "Opening" : "Open terminal"}
               </button>
               <button type="button" aria-label="Refresh terminal processes" className="grid h-8 w-8 place-items-center rounded-lg border border-line text-text-2" onClick={() => void terminal.refresh()}>
                 <Icon name="refresh" size={13} />
@@ -114,7 +123,7 @@ export function PersistentTerminal({
           </div>
           <footer className="border-t border-line bg-panel px-4 py-3">
             <nav className="mb-2 flex gap-2 overflow-x-auto" aria-label="Terminal suggestions">
-              {suggestions.slice(0, 5).map((suggestion) => (
+              {suggestions.map((suggestion) => (
                 <button key={suggestion.text} type="button" className="shrink-0 rounded border border-line bg-bg px-2 py-1 text-left text-[11px] text-text-2" onClick={() => terminal.setInput(suggestion.text)}>
                   <span className="font-mono">{suggestion.text}</span>
                   {suggestion.badge ? <span className="ml-2 text-text-3">{suggestion.badge}</span> : null}
@@ -128,20 +137,12 @@ export function PersistentTerminal({
                   className="mt-1 h-10 w-full rounded-lg border border-line bg-bg px-3 font-mono text-[12px] text-text outline-none"
                   value={terminal.input}
                   placeholder={selectedProcess ? "Type a shell command and press Enter" : "Open a process first"}
-                  disabled={!selectedProcess || terminal.actionPending === `stdin:${selectedProcess.id}`}
+                  disabled={!canType}
                   onChange={(event) => terminal.setInput(event.target.value)}
-                  onKeyDown={(event) => {
-                    if (event.key === "Tab" && ghostSuggestion) {
-                      event.preventDefault();
-                      terminal.setInput(terminal.input + ghostSuggestion);
-                    } else if (event.key === "Enter") {
-                      event.preventDefault();
-                      send();
-                    }
-                  }}
+                  onKeyDown={handleInputKeyDown}
                 />
               </label>
-              <button type="button" aria-label="Send terminal input" className="h-10 shrink-0 rounded-lg border border-accent/40 bg-accent/10 px-3 text-[12px] font-semibold text-accent disabled:opacity-45" disabled={!selectedProcess || !terminal.input.length} onClick={send}>
+              <button type="button" aria-label="Send terminal input" className="h-10 shrink-0 rounded-lg border border-accent/40 bg-accent/10 px-3 text-[12px] font-semibold text-accent disabled:opacity-45" disabled={!selectedProcess || !terminal.input.length} onClick={() => void terminal.sendInput()}>
                 <Icon name="send" size={13} />
               </button>
             </div>
@@ -158,21 +159,21 @@ export function PersistentTerminal({
           title="Stop terminal process?"
           description={`Stop “${stopCandidate.command}”. Running work may be interrupted.`}
           role="alertdialog"
-          dismissible={terminal.actionPending !== `kill:${stopCandidate.id}`}
+          dismissible={!stopLocked}
           onClose={() => setStopCandidate(null)}
           actions={[
             {
               id: "cancel",
               label: "Cancel",
               autoFocus: true,
-              disabled: terminal.actionPending === `kill:${stopCandidate.id}`,
+              disabled: stopLocked,
               onClick: () => setStopCandidate(null),
             },
             {
               id: "confirm",
               label: "Stop process",
               variant: "danger",
-              disabled: terminal.actionPending === `kill:${stopCandidate.id}`,
+              disabled: stopLocked,
               onClick: () => {
                 void terminal.stopProcess(stopCandidate.id);
                 setStopCandidate(null);

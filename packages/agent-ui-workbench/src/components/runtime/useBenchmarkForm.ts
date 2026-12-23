@@ -2,6 +2,13 @@ import { useState } from "react";
 
 import type { BenchmarkReport, BenchmarkRunRequest, TerminalBenchTask } from "@rightkit/agent-ui-core/lib/types";
 
+export const MIN_BENCHMARK_REPEATS = 1;
+export const MAX_BENCHMARK_REPEATS = 20;
+
+export function benchmarkRepeatsAllowed(repeats: number): boolean {
+  return Number.isInteger(repeats) && repeats >= MIN_BENCHMARK_REPEATS && repeats <= MAX_BENCHMARK_REPEATS;
+}
+
 export function useBenchmarkForm({
   defaultRole,
   defaultAgent,
@@ -33,7 +40,7 @@ export function useBenchmarkForm({
     Boolean(selectedSessionId) &&
     role.trim().length > 0 &&
     goal.trim().length > 0 &&
-    repeats > 0 &&
+    benchmarkRepeatsAllowed(repeats) &&
     !pending;
   const canRunTerminal =
     Boolean(selectedSessionId) &&

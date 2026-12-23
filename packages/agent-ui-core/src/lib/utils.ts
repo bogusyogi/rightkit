@@ -96,6 +96,11 @@ export function parseCommaList(value: string, options: { dedupe?: boolean } = {}
   });
 }
 
+/** Splits a typed tool list on spaces and commas. */
+export function parseToolList(value: string): string[] {
+  return value.split(/[\s,]+/).filter(Boolean);
+}
+
 /** A score held to 0..1. */
 export function clampUnit(value: number): number {
   return Math.max(0, Math.min(1, value));
@@ -109,6 +114,11 @@ export function finiteOrZero(value: number): number {
 /** Typed input held to a count of at least one. */
 export function atLeastOne(raw: string): number {
   return Math.max(1, Number(raw) || 1);
+}
+
+/** Typed input held to an amount of zero or more. */
+export function atLeastZero(raw: string): number {
+  return Math.max(0, Number(raw) || 0);
 }
 
 /** Radius, circumference and filled fraction of a progress ring with a 3px allowance for its stroke. */

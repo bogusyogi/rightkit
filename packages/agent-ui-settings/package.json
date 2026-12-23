@@ -43,6 +43,10 @@
       "types": "./dist/components/settings/tools/toolsetDraft.d.ts",
       "import": "./dist/components/settings/tools/toolsetDraft.js"
     },
+    "./components/settings/tabs/execution/executionBackendSummary": {
+      "types": "./dist/components/settings/tabs/execution/executionBackendSummary.d.ts",
+      "import": "./dist/components/settings/tabs/execution/executionBackendSummary.js"
+    },
     "./components/settings/tabs/execution/useExecutionDrafts": {
       "types": "./dist/components/settings/tabs/execution/useExecutionDrafts.d.ts",
       "import": "./dist/components/settings/tabs/execution/useExecutionDrafts.js"
@@ -110,6 +114,10 @@
     "./hooks/useMemoryEditor": {
       "types": "./dist/hooks/useMemoryEditor.d.ts",
       "import": "./dist/hooks/useMemoryEditor.js"
+    },
+    "./components/settings/tabs/useBudgetFields": {
+      "types": "./dist/components/settings/tabs/useBudgetFields.d.ts",
+      "import": "./dist/components/settings/tabs/useBudgetFields.js"
     },
     "./components/settings/tabs/childProviderPolicy": {
       "types": "./dist/components/settings/tabs/childProviderPolicy.d.ts",

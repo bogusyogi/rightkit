@@ -24,6 +24,11 @@ export type BrowserConsentList = {
   broken: { path: string; error: string }[];
 };
 
+/** Consent always names a profile and at least one domain. */
+export function canGrantBrowserConsent(form: { profile: string; domains: string[]; pending: boolean }): boolean {
+  return !form.pending && Boolean(form.profile) && form.domains.length > 0;
+}
+
 export function useBrowserConsent(
   config: DaemonConfig | null | undefined,
   messages: { loadFailed: string; grantFailed: string; revokeFailed: string },
@@ -62,9 +67,11 @@ export function useBrowserConsent(
     .map((d) => d.trim())
     .filter((d) => d.length > 0);
 
+  const canGrant = Boolean(config && sources) && canGrantBrowserConsent({ profile, domains: domainList, pending });
+
   const grant = async (event: FormEvent) => {
     event.preventDefault();
-    if (!config || !sources || pending || domainList.length === 0 || !profile) return;
+    if (!config || !sources || !canGrant) return;
     setPending(true);
     setError(null);
     try {
@@ -105,6 +112,7 @@ export function useBrowserConsent(
     domains,
     setDomains,
     domainList,
+    canGrant,
     pending,
     error,
     grant,

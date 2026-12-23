@@ -82,8 +82,10 @@ export function useHarnessStatus<
   return { rows, error, loading, provider, refresh, verify };
 }
 
-/** Age of an attestation and whether it is older than the allowed window. */
-export function attestationAge(verifiedAt: string | null, staleAfterSeconds: number) {
+const ATTESTATION_STALE_AFTER_SECONDS = 24 * 60 * 60;
+
+/** Age of an attestation and whether it is older than the allowed window, a day unless the host sets another. */
+export function attestationAge(verifiedAt: string | null, staleAfterSeconds = ATTESTATION_STALE_AFTER_SECONDS) {
   const ageMs = verifiedAt !== null ? Date.now() - Date.parse(verifiedAt) : null;
   return { ageMs, isStale: ageMs !== null && ageMs > staleAfterSeconds * 1000 };
 }

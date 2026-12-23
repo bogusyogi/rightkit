@@ -320,6 +320,30 @@ globalThis.createAgentWebClient = function createAgentWebClient(config) {
     return api("POST", `${sessionPath(session.id)}/messages`, body);
   }
 
+  // Sends what is in the composer. draft is { read(), clear() }; command(text) runs a slash command
+  // and resolves to whether the text was one; sending(on) brackets the request.
+  // The draft is cleared only once it was taken, and not if it was edited in the meantime.
+  // Resolves to { outcome } of "command", "refused" (nothing to send, or no session), "sent" or
+  // "failed" with its error.
+  async function submitDraft({ draft, session, command, sending }) {
+    const text = draft.read();
+    const taken = (outcome) => {
+      if (draft.read() === text) draft.clear();
+      return { outcome };
+    };
+    if (text.startsWith("/") && await command(text)) return taken("command");
+    if (!text.trim() || !session) return { outcome: "refused" };
+    sending(true);
+    try {
+      await sendMessage(session, text);
+      return taken("sent");
+    } catch (error) {
+      return { outcome: "failed", error };
+    } finally {
+      sending(false);
+    }
+  }
+
   const interrupt = (sessionId) => api("POST", `${sessionPath(sessionId)}/interrupt`, {});
   const compact = (sessionId) => api("POST", `${sessionPath(sessionId)}/compact`, {});
   const redo = (sessionId) => api("POST", `${sessionPath(sessionId)}/redo`, {});
@@ -359,6 +383,9 @@ globalThis.createAgentWebClient = function createAgentWebClient(config) {
     const points = await api("GET", `${sessionPath(sessionId)}/rewind/points`);
     return Array.isArray(points) ? points : [];
   }
+
+  // The daemon lists the oldest point first.
+  const lastRewindPoint = (points) => points[points.length - 1] || null;
 
   // The one point that is this message; the same text at another time is another prompt.
   function findRewindPoint(points, message) {
@@ -423,8 +450,8 @@ globalThis.createAgentWebClient = function createAgentWebClient(config) {
 
   return {
     api, keepToken, readToken, renewalRefused, follow, applyMarker, sessionLabel, visibleSessions, briefArgs, diffLineKind, daemonModeName,
-    newSessionBody, modelRef, createSession, sendMessage, interrupt, compact, redo, setMode,
-    decideApproval, answerQuestion, resolvePlan, questionAnswers, prettyArgs, fork, rewindPoints, findRewindPoint, rewind,
+    newSessionBody, modelRef, createSession, sendMessage, submitDraft, interrupt, compact, redo, setMode,
+    decideApproval, answerQuestion, resolvePlan, questionAnswers, prettyArgs, fork, rewindPoints, lastRewindPoint, findRewindPoint, rewind,
     parseSlash, slashMatches, folderName, parentPath, sortEntries, workspaceTree, workspaceFile, appendMention,
     openTurn, signIn, canApprove, decisionOutcome, streamChanges,
   };
