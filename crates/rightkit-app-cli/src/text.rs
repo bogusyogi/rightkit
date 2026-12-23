@@ -71,3 +71,16 @@ pub fn decimal_bytes(bytes: u64) -> String {
         format!("{value:.1} {}", units[unit])
     }
 }
+
+/// An age in the coarsest useful units.
+pub fn age_text(seconds: u64) -> String {
+    if seconds < 60 {
+        format!("{seconds} s")
+    } else if seconds < 3_600 {
+        format!("{} min", seconds / 60)
+    } else if seconds < 86_400 {
+        format!("{} h {} min", seconds / 3_600, (seconds % 3_600) / 60)
+    } else {
+        format!("{} days", seconds / 86_400)
+    }
+}
