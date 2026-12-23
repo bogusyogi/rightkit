@@ -54,6 +54,7 @@ pub mod playlist_batch;
 pub mod process;
 pub mod profile_batch;
 pub mod protocol;
+pub mod slide_folder;
 pub mod source_auth;
 mod spec;
 pub mod text;

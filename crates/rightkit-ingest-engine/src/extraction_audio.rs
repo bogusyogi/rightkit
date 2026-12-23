@@ -189,7 +189,7 @@ pub(super) fn fetch_audio_media(
         return Err(ExtractionError::cancelled());
     }
 
-    // Staged only: nothing reaches the output folder until `publish_staged_media`
+    // Staged only: nothing reaches the output folder until `publish_media`
     // below, after every other fallible fetch step has succeeded.
     let staged_media = if matches!(plan.download, MediaDownload::None) {
         None
@@ -220,7 +220,7 @@ pub(super) fn fetch_audio_media(
         let staged = staged_media
             .as_ref()
             .ok_or_else(|| ExtractionError::other(crate::text().jobs.download_not_kept))?;
-        let published = publish_staged_media(staged, &job.id)?;
+        let published = publish_media(staged, &job.id)?;
         // History is the final step. Only a cancel rolls the media back; other
         // history failures keep today's behaviour (media stays, error returned).
         match persist_media_history(
@@ -232,7 +232,7 @@ pub(super) fn fetch_audio_media(
         ) {
             Ok(()) => published.commit(),
             Err(err) if matches!(err.error_kind, ErrorKind::Cancelled) => {
-                published.rollback();
+                published.rollback()?;
                 return Err(err);
             }
             Err(err) => {
@@ -267,7 +267,7 @@ pub(super) fn fetch_audio_media(
     // owns it (and its history row) from here.
     let persisted_media = match staged_media {
         Some(staged) => {
-            publish_staged_media(&staged, &job.id)?.commit();
+            publish_media(&staged, &job.id)?.commit();
             Some(staged.media)
         }
         None => None,
@@ -401,162 +401,15 @@ pub(super) fn compute_audio_transcript(
     Ok(())
 }
 
-/// Files this run placed in the output folder, with the backup of any file it
-/// replaced. Rollback touches only these; nothing else is ever deleted.
-struct PublishedMedia {
-    placed: Vec<(PathBuf, Option<PathBuf>)>,
-}
-
-impl PublishedMedia {
-    fn commit(self) {
-        for (_, backup) in self.placed {
-            if let Some(backup) = backup {
-                let _ = std::fs::remove_file(backup);
-            }
-        }
-    }
-
-    fn rollback(self) {
-        for (destination, backup) in self.placed.into_iter().rev() {
-            let _ = std::fs::remove_file(&destination);
-            if let Some(backup) = backup {
-                restore_backup(&backup, &destination);
-            }
-        }
-    }
-}
-
-/// Puts back the file a failed run had moved aside.
-fn restore_backup(backup: &Path, destination: &Path) {
-    if let Err(error) = rightkit_fs::publish_replacing(backup, destination) {
-        tracing::error!(
-            target: "rightkit_ingest_engine::extraction",
-            backup = %backup.display(), %error,
-            "the replaced file could not be put back"
-        );
-    }
-}
-
-/// Windows `ERROR_SHARING_VIOLATION` and `ERROR_LOCK_VIOLATION`: the file is
-/// open in another process. Compared by number so no `cfg` is needed; no other
-/// platform produces these codes from a rename.
-const WINDOWS_ERROR_SHARING_VIOLATION: i32 = 32;
-const WINDOWS_ERROR_LOCK_VIOLATION: i32 = 33;
-
-/// A rename refused because the file is held open elsewhere.
-fn is_file_in_use_error(error: &std::io::Error) -> bool {
-    // Windows only: elsewhere these raw codes mean other things and a denied
-    // rename is a real permission problem, reported as such.
-    cfg!(windows)
-        && (error.kind() == std::io::ErrorKind::PermissionDenied
-            || matches!(
-                error.raw_os_error(),
-                Some(WINDOWS_ERROR_SHARING_VIOLATION | WINDOWS_ERROR_LOCK_VIOLATION)
-            ))
-}
-
-fn discard_staged(tmps: &[(PathBuf, PathBuf)]) {
-    for (tmp, _) in tmps {
-        let _ = std::fs::remove_file(tmp);
-    }
-}
-
-/// Publish last and atomically per file: copy/move into hidden `.part` names
-/// beside the destinations, then gate-check and rename into place, backing up
-/// any file being replaced. A closed gate rolls back what this run placed.
-/// The gap between the last gate check and each rename is not lockable; it is
-/// kept to a single rename, as in the compute-stage writers.
-fn publish_staged_media(
-    staged: &StagedMedia,
-    job_id: &str,
-) -> Result<PublishedMedia, ExtractionError> {
-    let mut tmps: Vec<(PathBuf, PathBuf)> = Vec::new();
-    for (source, destination) in &staged.items {
-        if persist_gate_closed() {
-            discard_staged(&tmps);
-            return Err(ExtractionError::cancelled());
-        }
-        let dir = destination.parent().unwrap_or_else(|| Path::new("."));
-        let name = destination
-            .file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_default();
-        let tmp = dir.join(format!(".{name}.{job_id}.part"));
-        let staged_ok = std::fs::create_dir_all(dir)
-            .map_err(|e| ExtractionError::other(e.to_string()))
-            .and_then(
-                |()| match rightkit_fs::atomic::rename_exclusive(source, &tmp) {
-                    Ok(()) => Ok(()),
-                    Err(e) if e.target_replaced() || !source.exists() => Err(
-                        ExtractionError::other(format!("save downloaded media: {e}")),
-                    ),
-                    Err(_) => {
-                        rightkit_fs::verified::copy_verified(
-                            source,
-                            &tmp,
-                            rightkit_fs::atomic::AtomicWriteOptions::default(),
-                            None,
-                        )
-                        .map_err(|e| {
-                            ExtractionError::other(format!("save downloaded media: {e}"))
-                        })?;
-                        std::fs::remove_file(source).map_err(|e| {
-                            ExtractionError::other(format!("clean downloaded media: {e}"))
-                        })
-                    }
-                },
-            );
-        tmps.push((tmp, destination.clone()));
-        if let Err(err) = staged_ok {
-            discard_staged(&tmps);
-            return Err(err);
-        }
-    }
-    let mut published = PublishedMedia { placed: Vec::new() };
-    for (index, (tmp, destination)) in tmps.iter().enumerate() {
-        if persist_gate_closed() {
-            discard_staged(&tmps[index..]);
-            published.rollback();
-            return Err(ExtractionError::cancelled());
-        }
-        let backup = if destination.exists() {
-            let name = destination
-                .file_name()
-                .map(|n| n.to_string_lossy().into_owned())
-                .unwrap_or_default();
-            let backup = destination.with_file_name(format!(".{name}.{job_id}.bak"));
-            if let Err(e) = rightkit_fs::publish_file(destination, &backup) {
-                discard_staged(&tmps[index..]);
-                published.rollback();
-                if matches!(&e, rightkit_fs::FsError::Io { source, .. } if is_file_in_use_error(source))
-                {
-                    return Err(ExtractionError::other(
-                        rightkit_ingest_protocol::host::host()
-                            .text
-                            .existing_file_in_use,
-                    ));
-                }
-                return Err(ExtractionError::other(format!(
-                    "save downloaded media: {e}"
-                )));
-            }
-            Some(backup)
-        } else {
-            None
-        };
-        if let Err(e) = rightkit_fs::publish_replacing(tmp, destination) {
-            if let Some(backup) = &backup {
-                restore_backup(backup, destination);
-            }
-            discard_staged(&tmps[index..]);
-            published.rollback();
-            return Err(ExtractionError::other(format!(
-                "save downloaded media: {e}"
-            )));
-        }
-        published.placed.push((destination.clone(), backup));
-    }
-    Ok(published)
+/// The shared publish, with this app's persist gate and its sentence for a file that is in use.
+fn publish_media(staged: &StagedMedia, job_id: &str) -> Result<PublishedMedia, ExtractionError> {
+    let host = rightkit_ingest_protocol::host::host();
+    publish_staged_media(
+        staged,
+        job_id,
+        &persist_gate_closed,
+        host.text.existing_file_in_use,
+    )
 }
 
 fn persist_media_history(

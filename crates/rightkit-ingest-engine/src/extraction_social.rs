@@ -567,12 +567,8 @@ fn process_tiktok_slideshow(
         "tiktok-{}",
         tiktok_post_id(&job.input).unwrap_or_else(|| job.id.clone())
     ));
-    if slide_dir.exists() {
-        remove_dir_all_retrying(&slide_dir).map_err(|e| ExtractionError::other(e.to_string()))?;
-    }
-    std::fs::create_dir_all(&slide_dir).map_err(|e| ExtractionError::other(e.to_string()))?;
-    // Removes the slide folder on any cancel or failure below; kept on success.
-    let slide_guard = SlideDirGuard::new(slide_dir.clone());
+    // A cancel or failure below leaves the slides an earlier run saved.
+    let folder = SlideFolder::create(&slide_dir).map_err(folder_error)?;
 
     emit(
         sink,
@@ -587,7 +583,7 @@ fn process_tiktok_slideshow(
         if cancel_token.load(Ordering::SeqCst) {
             return Err(ExtractionError::cancelled());
         }
-        let dest_base = slide_dir.join(format!("slide_{:02}", i + 1));
+        let dest_base = folder.path().join(format!("slide_{:02}", i + 1));
         // Extension comes from the response Content-Type, not the URL —
         // signed CDN paths carry no reliable suffix.
         match download_slide_image(&crate::public_web::EnginePublicWeb, url, &dest_base) {
@@ -645,16 +641,18 @@ fn process_tiktok_slideshow(
             Some(crate::text().jobs.stage_saving),
             EmitOpts::default(),
         );
+        let saved = folder.publish().map_err(folder_error)?;
+        let slides = saved.placed(&slides);
         let written = write_image_outputs(
             &out_dir,
             job,
             show.caption.as_deref(),
-            &slide_dir,
+            saved.dir(),
             &slides,
             &[],
         );
         if written.is_ok() && !cancel_token.load(Ordering::SeqCst) && !persist_gate_closed() {
-            slide_guard.keep();
+            saved.keep();
         }
         return written;
     }
@@ -703,16 +701,17 @@ fn process_tiktok_slideshow(
         Some(crate::text().jobs.stage_saving),
         EmitOpts::default(),
     );
+    let saved = folder.publish().map_err(folder_error)?;
     let written = write_carousel_outputs(
         &out_dir,
         job,
         show.caption.as_deref(),
         &text,
-        &slide_dir,
+        saved.dir(),
         entitlements,
     );
     if written.is_ok() && !cancel_token.load(Ordering::SeqCst) && !persist_gate_closed() {
-        slide_guard.keep();
+        saved.keep();
     }
     written
 }

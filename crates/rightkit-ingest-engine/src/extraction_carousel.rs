@@ -30,6 +30,8 @@ pub(super) fn process_carousel(
     let shortcode =
         crate::browser::instagram_shortcode(&job.input).unwrap_or_else(|| job.id.clone());
     let slide_dir = out_dir.join(&shortcode);
+    // A cancel or failure below leaves the slides an earlier run saved.
+    let folder = SlideFolder::create(&slide_dir).map_err(folder_error)?;
     let profile_dir = instagram_profile_dir(auth);
     let cancelled = || cancel_token.load(Ordering::SeqCst);
     let progress = |pct: u8, msg: &str| {
@@ -53,7 +55,7 @@ pub(super) fn process_carousel(
             rightkit_media_fetch::carousel::scrape_carousel_originals_cancelable(
                 &env,
                 &job.input,
-                &slide_dir,
+                folder.path(),
                 profile_dir.as_deref(),
                 cancelled,
                 progress,
@@ -62,7 +64,7 @@ pub(super) fn process_carousel(
             rightkit_media_fetch::carousel::scrape_carousel_cancelable(
                 &env,
                 &job.input,
-                &slide_dir,
+                folder.path(),
                 profile_dir.as_deref(),
                 cancelled,
                 progress,
@@ -70,10 +72,6 @@ pub(super) fn process_carousel(
         }
     })
     .map_err(|error| carousel_err(error, &rightkit_ingest_protocol::host::host().text.fetch))?;
-    // The scrape swapped the new slides in. Armed from here, so a cancel, OCR
-    // failure or gated write below removes the new folder. A failed or cancelled
-    // scrape never reaches here, so the earlier slides survive it.
-    let slide_guard = SlideDirGuard::new(slide_dir.clone());
     if cancel_token.load(Ordering::SeqCst) {
         return Err(ExtractionError::cancelled());
     }
@@ -88,16 +86,17 @@ pub(super) fn process_carousel(
             Some(crate::text().jobs.stage_saving),
             EmitOpts::default(),
         );
+        let saved = folder.publish().map_err(folder_error)?;
         let written = write_image_outputs(
             &out_dir,
             job,
             out.caption.as_deref(),
-            &slide_dir,
-            &out.slides,
+            saved.dir(),
+            &saved.placed(&out.slides),
             &out.fallback,
         );
         if written.is_ok() && !cancel_token.load(Ordering::SeqCst) && !persist_gate_closed() {
-            slide_guard.keep();
+            saved.keep();
         }
         return written;
     }
@@ -150,18 +149,19 @@ pub(super) fn process_carousel(
         Some(crate::text().jobs.stage_saving),
         EmitOpts::default(),
     );
+    let saved = folder.publish().map_err(folder_error)?;
     let written = write_carousel_outputs(
         &out_dir,
         job,
         out.caption.as_deref(),
         &text,
-        &slide_dir,
+        saved.dir(),
         entitlements,
     );
     // Keep the folder only when the write was not gated: a cancel or remove
     // that landed during the write means persist discarded the outputs.
     if written.is_ok() && !cancel_token.load(Ordering::SeqCst) && !persist_gate_closed() {
-        slide_guard.keep();
+        saved.keep();
     }
     written
 }

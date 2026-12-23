@@ -142,54 +142,9 @@ impl SelectorMemory {
     }
 }
 
-/// Where a scrape writes before it replaces `slide_dir`: a sibling folder, so a
-/// cancelled or failed run never touches the slides already on disk.
-fn staging_dir_for(slide_dir: &Path) -> PathBuf {
-    let name = slide_dir
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    slide_dir.with_file_name(format!("{name}.staging"))
-}
-
-/// Runs `scrape` into a staging folder and swaps it in for `slide_dir` only on
-/// success. On any error the staging folder is removed and `slide_dir` keeps
-/// whatever it held (a cancelled re-run keeps the earlier slides). Returned
-/// slide paths point into `slide_dir`.
-fn run_staged(
-    slide_dir: &Path,
-    scrape: impl FnOnce(&Path) -> Result<CarouselOut, ScrapeErr>,
-) -> Result<CarouselOut, ScrapeErr> {
-    let staging = staging_dir_for(slide_dir);
-    // A leftover from an interrupted run is never trusted.
-    let _ = std::fs::remove_dir_all(&staging);
-    std::fs::create_dir_all(&staging).map_err(|e| ScrapeErr::Other(e.to_string()))?;
-    let out = match scrape(&staging) {
-        Ok(out) => out,
-        Err(err) => {
-            let _ = std::fs::remove_dir_all(&staging);
-            return Err(err);
-        }
-    };
-    if let Err(err) = rightkit_fs::publish_dir::publish_dir(&staging, slide_dir)
-        .map_err(|e| ScrapeErr::Other(e.to_string()))
-    {
-        let _ = std::fs::remove_dir_all(&staging);
-        return Err(err);
-    }
-    let slides = out
-        .slides
-        .iter()
-        .map(|p| slide_dir.join(p.file_name().unwrap_or_default()))
-        .collect();
-    Ok(CarouselOut {
-        slides,
-        caption: out.caption,
-        fallback: out.fallback,
-    })
-}
-
-/// Scrape a carousel post into `slide_dir`: one screenshot per slide plus the caption.
+/// Scrape a carousel post into the existing folder `slide_dir`: one screenshot per slide plus the
+/// caption. A scrape that fails can leave files there: give it a
+/// [`SlideFolder`](crate::slide_folder::SlideFolder), which keeps the images saved earlier.
 pub fn scrape_carousel_cancelable(
     env: &CarouselEnv<'_>,
     url: &str,
@@ -198,17 +153,15 @@ pub fn scrape_carousel_cancelable(
     should_cancel: impl Fn() -> bool + Copy,
     progress: impl FnMut(u8, &str),
 ) -> Result<CarouselOut, ScrapeErr> {
-    run_staged(slide_dir, |staging| {
-        scrape_into(
-            env,
-            url,
-            staging,
-            profile_dir,
-            false,
-            should_cancel,
-            progress,
-        )
-    })
+    scrape_into(
+        env,
+        url,
+        slide_dir,
+        profile_dir,
+        false,
+        should_cancel,
+        progress,
+    )
 }
 
 /// Image-download variant (#248): same scrape, but each slide is saved as the
@@ -222,17 +175,15 @@ pub fn scrape_carousel_originals_cancelable(
     should_cancel: impl Fn() -> bool + Copy,
     progress: impl FnMut(u8, &str),
 ) -> Result<CarouselOut, ScrapeErr> {
-    run_staged(slide_dir, |staging| {
-        scrape_into(
-            env,
-            url,
-            staging,
-            profile_dir,
-            true,
-            should_cancel,
-            progress,
-        )
-    })
+    scrape_into(
+        env,
+        url,
+        slide_dir,
+        profile_dir,
+        true,
+        should_cancel,
+        progress,
+    )
 }
 
 /// What the page shows for the slide currently on screen.
@@ -602,86 +553,6 @@ fn carousel_browser_config(host_pin: Option<HostPin>) -> BrowserConfig {
 mod tests {
     use super::*;
     use std::net::{IpAddr, Ipv4Addr};
-
-    fn earlier_slides(dir: &Path) {
-        std::fs::create_dir_all(dir).unwrap();
-        std::fs::write(dir.join("slide_01.png"), b"earlier").unwrap();
-    }
-
-    fn out_with(staging: &Path, names: &[&str]) -> CarouselOut {
-        CarouselOut {
-            slides: names.iter().map(|n| staging.join(n)).collect(),
-            caption: Some("caption".into()),
-            fallback: Vec::new(),
-        }
-    }
-
-    #[test]
-    fn cancelled_rerun_keeps_the_earlier_slides() {
-        let root = tempfile::tempdir().unwrap();
-        let slide_dir = root.path().join("ABC123");
-        earlier_slides(&slide_dir);
-
-        let result = run_staged(&slide_dir, |staging| {
-            std::fs::write(staging.join("slide_01.png"), b"partial").unwrap();
-            Err(ScrapeErr::Other("cancelled".into()))
-        });
-
-        assert!(result.is_err());
-        assert_eq!(
-            std::fs::read(slide_dir.join("slide_01.png")).unwrap(),
-            b"earlier",
-            "a cancelled re-run replaced the earlier slides"
-        );
-        assert!(!staging_dir_for(&slide_dir).exists(), "staging left behind");
-    }
-
-    #[test]
-    fn successful_rerun_swaps_in_the_new_slides_and_rebases_paths() {
-        let root = tempfile::tempdir().unwrap();
-        let slide_dir = root.path().join("ABC123");
-        earlier_slides(&slide_dir);
-
-        let out = run_staged(&slide_dir, |staging| {
-            std::fs::write(staging.join("slide_01.png"), b"fresh").unwrap();
-            std::fs::write(staging.join("slide_02.png"), b"fresh").unwrap();
-            Ok(out_with(staging, &["slide_01.png", "slide_02.png"]))
-        })
-        .expect("scrape");
-
-        assert_eq!(
-            std::fs::read(slide_dir.join("slide_01.png")).unwrap(),
-            b"fresh"
-        );
-        assert!(slide_dir.join("slide_02.png").exists());
-        assert!(!staging_dir_for(&slide_dir).exists(), "staging left behind");
-        assert_eq!(
-            out.slides,
-            vec![
-                slide_dir.join("slide_01.png"),
-                slide_dir.join("slide_02.png")
-            ]
-        );
-        assert_eq!(out.caption.as_deref(), Some("caption"));
-    }
-
-    #[test]
-    fn leftover_staging_from_an_interrupted_run_is_not_trusted() {
-        let root = tempfile::tempdir().unwrap();
-        let slide_dir = root.path().join("ABC123");
-        let staging = staging_dir_for(&slide_dir);
-        std::fs::create_dir_all(&staging).unwrap();
-        std::fs::write(staging.join("ghost.png"), b"stale").unwrap();
-
-        let out = run_staged(&slide_dir, |staging| {
-            std::fs::write(staging.join("slide_01.png"), b"fresh").unwrap();
-            Ok(out_with(staging, &["slide_01.png"]))
-        })
-        .expect("scrape");
-
-        assert!(!slide_dir.join("ghost.png").exists());
-        assert_eq!(out.slides, vec![slide_dir.join("slide_01.png")]);
-    }
 
     #[test]
     fn srcset_picks_the_widest_candidate() {
