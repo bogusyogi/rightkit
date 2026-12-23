@@ -2,7 +2,7 @@
 
 ## 0.4.0
 - A workspace search no longer panics when a snippet edge falls inside a non-ASCII character.
-- A rewind picks the prompt by message id (`messageId` and `historyRevision` from `GET /sessions/{id}/rewind/points`, both sent back with the point); without an id, text and time must match exactly one prompt, otherwise it is refused. Files are restored from the selected message's time; a files-only rewind of a prompt no longer in the history uses the time sent, as before.
+- A rewind picks the prompt by message id (`messageId` and `historyRevision` from `GET /sessions/{id}/rewind/points`, both sent back with the point); without an id, text and time must match exactly one prompt, otherwise it is refused. The conversation is cut only while the history is the one the prompt was selected in and no other prompt is waiting; otherwise nothing changes. Files are restored from the selected message's time; a files-only rewind of a prompt no longer in the history uses the time sent, as before.
 - The file watcher no longer reports files below a folder or file it could not read as removed, and then created.
 - A workspace search that could not read a folder or file says `truncated`.
 - A failing OS random source during a request (provider check, agent runtime, capability lease, driver start, CLI delegation) fails that request instead of ending the daemon.
