@@ -28,3 +28,58 @@ impl ProtocolEvent {
         self.durability() == EventDurability::DurableFact
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::event::AssistantMessagePhase;
+    use crate::TranscriptMessage;
+
+    #[test]
+    fn token_delta_and_resync_are_live_projections() {
+        assert_eq!(
+            ProtocolEvent::AssistantDelta {
+                session_id: "s".into(),
+                seq: 1,
+                created_at: "t".into(),
+                text: "x".into(),
+                is_reasoning: false,
+            }
+            .durability(),
+            EventDurability::LiveProjection
+        );
+        assert_eq!(
+            ProtocolEvent::StreamResyncRequired {
+                session_id: "s".into(),
+                seq: 2,
+                created_at: "t".into(),
+                after_seq: 0,
+                oldest_available_seq: 1,
+                high_water_mark: 1,
+            }
+            .durability(),
+            EventDurability::LiveProjection
+        );
+    }
+
+    #[test]
+    fn settled_assistant_message_is_durable_truth() {
+        let message = TranscriptMessage::Assistant {
+            id: "m".into(),
+            created_at: "t".into(),
+            content: "done".into(),
+            reasoning_content: None,
+            tool_calls: Vec::new(),
+            pinned: false,
+            origin: None,
+        };
+        assert!(ProtocolEvent::AssistantMessageCompleted {
+            session_id: "s".into(),
+            seq: 3,
+            created_at: "t".into(),
+            message,
+            phase: AssistantMessagePhase::Final,
+        }
+        .is_durable_fact());
+    }
+}
