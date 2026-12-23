@@ -197,8 +197,11 @@ fn opts(rev: &str) -> InstallOptions {
 }
 
 #[test]
-fn install_resume_extract_upgrade_rollback_uninstall() {
-    let fx = fixture();
+fn install_resume_extract_upgrade_uninstall() {
+    let mut fx = fixture();
+    // A file only revision 1 has: the upgrade must take it away.
+    let old_only = file("old.bin", format!("{}/v2.bin", fx.server.base), &fx.v2);
+    fx.spec.revisions[0].files.push(old_only);
     let tmp = tempfile::tempdir().unwrap();
     let store = local(Store::new(tmp.path(), "test-app"));
 
@@ -245,26 +248,48 @@ fn install_resume_extract_upgrade_rollback_uninstall() {
             .already_installed
     );
 
-    // Upgrade keeps v1 for rollback.
-    let up = store.install(&fx.spec, &opts("2"), |_| {}).unwrap();
+    // The store keeps one revision per model: an upgrade replaces v1 and cleans it up.
+    assert!(out.dir.join("old.bin").is_file());
+    let mut events = Vec::new();
+    let up = store
+        .install(&fx.spec, &opts("2"), |e| events.push(e))
+        .unwrap();
     assert_eq!(up.previous.as_deref(), Some("1@q4"));
+    assert!(events
+        .iter()
+        .any(|e| matches!(e, Event::Pruned { key } if key == "1@q4")));
+    assert!(
+        !up.dir.join("old.bin").exists(),
+        "revision 1's file is gone"
+    );
+    assert!(!tmp.path().join(".demo.previous-aside").exists());
     assert_eq!(
         std::fs::read(store.active_dir("demo").unwrap().join("model.bin")).unwrap(),
         fx.v2
     );
 
-    // Rollback flips the pointer; both revisions still verify.
-    assert_eq!(store.rollback("demo", None).unwrap(), "1@q4");
-    assert_eq!(
-        std::fs::read(store.active_dir("demo").unwrap().join("model.bin")).unwrap(),
-        fx.v1
-    );
     assert!(store.verify("demo", "2@q4", VerifyMode::Full));
+
+    // So there is nothing to roll back to, and a refused rollback changes nothing.
+    assert!(!store.verify("demo", "1@q4", VerifyMode::Presence));
+    for target in [None, Some("1@q4")] {
+        assert_eq!(
+            store.rollback("demo", target).unwrap_err().code,
+            ErrorCode::NoRollback,
+            "{target:?}"
+        );
+    }
+    assert_eq!(store.rollback("demo", Some("2@q4")).unwrap(), "2@q4");
+    assert_eq!(
+        store.uninstall_revision("demo", "1@q4").unwrap_err().code,
+        ErrorCode::NotFound
+    );
+    assert!(store.active_dir("demo").is_some());
 
     // A corrupted active revision is not served.
     std::fs::write(
         store
-            .revision_dir("demo", "1@q4")
+            .revision_dir("demo", "2@q4")
             .unwrap()
             .join("model.bin"),
         b"short",
@@ -272,14 +297,52 @@ fn install_resume_extract_upgrade_rollback_uninstall() {
     .unwrap();
     assert!(store.active_dir("demo").is_none());
 
-    store.uninstall_revision("demo", "1@q4").unwrap();
-    assert_eq!(
-        store.state("demo").unwrap().active.as_deref(),
-        Some("2@q4"),
-        "falls back to a verified revision"
-    );
-    store.uninstall("demo").unwrap();
+    // Removing the one revision removes the model.
+    store.uninstall_revision("demo", "2@q4").unwrap();
+    assert!(store.state("demo").unwrap().active.is_none());
     assert!(!store.model_dir("demo").unwrap().exists());
+}
+
+#[test]
+fn a_failed_upgrade_leaves_the_installed_revision_loadable() {
+    let mut fx = fixture();
+    let tmp = tempfile::tempdir().unwrap();
+    let store = local(Store::new(tmp.path(), "test-app"));
+    store.install(&fx.spec, &opts("1"), |_| {}).unwrap();
+    let still_loads = |label: &str| {
+        let dir = store.active_dir("demo").expect(label);
+        assert_eq!(
+            std::fs::read(dir.join("model.bin")).unwrap(),
+            fx.v1,
+            "{label}"
+        );
+        assert_eq!(
+            std::fs::read(dir.join("runtime.bin")).unwrap(),
+            fx.lib,
+            "{label}"
+        );
+        assert!(store.verify("demo", "1@q4", VerifyMode::Full), "{label}");
+    };
+
+    // The download itself fails: the server has no such file.
+    let good_url = std::mem::replace(
+        &mut fx.spec.revisions[1].files[0].url,
+        format!("{}/gone.bin", fx.server.base),
+    );
+    assert!(store.install(&fx.spec, &opts("2"), |_| {}).is_err());
+    still_loads("missing on the server");
+
+    // The bytes arrive but are not the pinned ones.
+    fx.spec.revisions[1].files[0].url = good_url;
+    let good_sha = fx.spec.revisions[1].files[0].sha256.replace("0".repeat(64));
+    let err = store.install(&fx.spec, &opts("2"), |_| {}).unwrap_err();
+    assert_eq!(err.code, ErrorCode::HashMismatch);
+    still_loads("wrong bytes");
+
+    // With the right file the same upgrade goes through.
+    fx.spec.revisions[1].files[0].sha256 = good_sha;
+    store.install(&fx.spec, &opts("2"), |_| {}).unwrap();
+    assert!(store.verify("demo", "2@q4", VerifyMode::Full));
 }
 
 #[test]
@@ -303,10 +366,9 @@ fn pause_keeps_partial_and_next_install_resumes() {
         store.state("demo").unwrap().active.is_none(),
         "nothing activated"
     );
-    let part = store
-        .model_dir("demo")
-        .unwrap()
-        .join(".staging/2@q4/model.bin.part");
+    let part = tmp
+        .path()
+        .join(".incoming/demo.staging/2@q4/model.bin.part");
     assert!(
         part.is_file() && part.metadata().unwrap().len() > 0,
         "partial kept"
@@ -340,11 +402,7 @@ fn cancel_discards_staging() {
     assert_eq!(err.code, ErrorCode::Cancelled);
     assert!(store.state("demo").unwrap().active.is_none());
     assert!(
-        !store
-            .model_dir("demo")
-            .unwrap()
-            .join(".staging/2@q4")
-            .exists(),
+        !tmp.path().join(".incoming/demo.staging/2@q4").exists(),
         "cancel discards staging and .part files"
     );
     assert!(store.paused("demo").unwrap().is_empty());
@@ -525,12 +583,12 @@ fn repair_swap_survives_a_kill_at_every_durable_step() {
             "{point:?}: revision directory must exist after recovery"
         );
         assert!(
-            !store.model_dir("demo").unwrap().join(".aside").exists(),
+            !tmp.path().join(".demo.previous-aside").exists(),
             "{point:?}: aside cleaned up"
         );
         let body = std::fs::read(dir.join("model.bin")).unwrap();
         match point {
-            CrashPoint::AfterAside | CrashPoint::AfterSwap => {
+            CrashPoint::AfterAside => {
                 assert!(restored, "{point:?}: previous revision restored");
                 assert_eq!(
                     body, bad,
@@ -538,7 +596,8 @@ fn repair_swap_survives_a_kill_at_every_durable_step() {
                 );
                 assert!(store.active_dir("demo").is_some());
             }
-            CrashPoint::AfterState => {
+            // The replacement brings its own manifest, so once swapped in it is complete.
+            CrashPoint::AfterSwap | CrashPoint::AfterState => {
                 assert!(!restored);
                 assert_eq!(body, fx.v1, "{point:?}: committed replacement kept");
                 assert!(store.verify("demo", "2@q4", VerifyMode::Full));
