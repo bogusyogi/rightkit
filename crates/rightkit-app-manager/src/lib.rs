@@ -14,6 +14,7 @@ pub mod apps;
 pub mod apps_windows;
 pub mod cli;
 mod host;
+pub mod permissions;
 #[cfg(unix)]
 pub mod process_control;
 pub mod subprocess;

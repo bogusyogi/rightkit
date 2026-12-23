@@ -2,6 +2,7 @@
 
 ## 0.3.0
 
+- New module `permissions`, from Prana: Full Disk Access state, grants left by removed apps and their reset (macOS), and the Windows notification and startup status. The host passes its home folder, bundle identifier and app path fragment. Not compiled.
 - Breaking: `updates::previous_package_verified` is removed.
 
 - An automatic upgrade first runs `winget download` for the installed version into a store the host names, and runs only when that installer is there, hashed, and of a kind Undo can run silently (msi, or an exe with a silent switch). New `apps_windows::rollback` (records, `restore`, `with_undo`). `updates::auto_update` takes the store and returns the upgrades that ran; `previous_package_verified` is gone.
