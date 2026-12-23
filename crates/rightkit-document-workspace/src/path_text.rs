@@ -6,22 +6,8 @@ use std::path::PathBuf;
 /// `path` by its text alone: whether it names a network or device location (two leading slashes
 /// in any mix), and its components with the Windows long-form prefix folded away.
 pub(crate) fn read_text(path: &str) -> (bool, Vec<String>) {
-    let mut text = path.replace('/', "\\");
-    if let Some(rest) = text.strip_prefix(r"\\?\") {
-        if rest
-            .get(..4)
-            .is_some_and(|p| p.eq_ignore_ascii_case("UNC\\"))
-        {
-            text = format!(r"\\{}", &rest[4..]);
-        // Only the exact long form: Windows would resolve a `..` in `//?/C:/../UNC/server`.
-        // A letter before the colon: `\\?\::{GUID}` names a shell place, not a drive.
-        } else if path.starts_with(r"\\?\")
-            && matches!(rest.as_bytes(), [drive, b':', ..] if drive.is_ascii_alphabetic())
-        {
-            text = rest.to_string();
-        }
-    }
-    let network = text.starts_with(r"\\") || text.starts_with(r"\??\");
+    let text = rightkit_fs::fold_path_text(path);
+    let network = rightkit_fs::is_network_text(&text);
     let parts = text.trim_end_matches('\\').split('\\').map(str::to_string);
     (network, parts.collect())
 }

@@ -27,7 +27,7 @@ use std::path::{Component, Path, PathBuf};
 
 use tauri::http::{header, Method, Request, Response, StatusCode};
 
-use crate::broker::{normalize_existing_file, path_to_string, PathBroker};
+use crate::broker::{links_stay_in, normalize_existing_file, path_to_string, PathBroker};
 use crate::error::ShellError;
 use crate::stream::{cors, empty, finish, method_gate_status, parse_range, ranged, read_range};
 
@@ -165,9 +165,16 @@ fn is_too_broad(dir: &Path) -> bool {
 }
 
 fn has_root_marker(dir: &Path, policy: &SitePolicy) -> bool {
-    ROOT_MARKERS.iter().any(|m| dir.join(m).exists())
-        || policy.root_markers.iter().any(|m| dir.join(m).exists())
-        || ROOT_MARKER_FILES.iter().any(|m| dir.join(m).is_file())
+    // A marker may be a link; one that leads to another computer is not looked at.
+    let marker = |name: &str| Some(dir.join(name)).filter(|path| links_stay_in(dir, path));
+    ROOT_MARKERS
+        .iter()
+        .copied()
+        .chain(policy.root_markers.iter().map(String::as_str))
+        .any(|m| marker(m).is_some_and(|path| path.exists()))
+        || ROOT_MARKER_FILES
+            .iter()
+            .any(|m| marker(m).is_some_and(|path| path.is_file()))
 }
 
 /// Infer the site root for a document: the nearest enclosing directory with a project marker,
@@ -295,10 +302,16 @@ pub fn resolve_in_root(root: &Path, rel: &str, policy: &SitePolicy) -> Result<Pa
     contained(root, &root.join(requested), policy)
 }
 
-/// Canonicalize `path` and require the real target to be under the real `root` and not denied.
+/// Canonicalize `path` and require the real target to be under the real `root` and not denied. A
+/// link to another computer is refused by its text: following it would already contact that computer.
 fn contained(root: &Path, path: &Path, policy: &SitePolicy) -> Result<PathBuf, ShellError> {
-    let target = std::fs::canonicalize(path)?;
     let root = std::fs::canonicalize(root)?;
+    if !links_stay_in(&root, path) {
+        return Err(ShellError::BrokerDenied(
+            "asset is outside the granted site root".into(),
+        ));
+    }
+    let target = std::fs::canonicalize(path)?;
     if !target.starts_with(&root) {
         return Err(ShellError::BrokerDenied(
             "asset is outside the granted site root".into(),
@@ -369,10 +382,12 @@ pub fn resolve_link_in_root(
     if !target.is_dir() {
         return Ok(target);
     }
+    let real_root = std::fs::canonicalize(root)?;
     let index = ["index.html", "index.htm"]
         .iter()
         .map(|name| target.join(name))
-        .find(|candidate| candidate.is_file())
+        // A link to another computer is not looked at here; `contained` refuses it.
+        .find(|candidate| !links_stay_in(&real_root, candidate) || candidate.is_file())
         .ok_or_else(|| ShellError::FileNotFound("linked folder has no index.html".into()))?;
     contained(root, &index, policy)
 }
@@ -1186,6 +1201,21 @@ mod resolution_tests {
                     .map(|r| r.0),
             );
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_to_another_computer_is_refused_before_it_is_followed() {
+        use std::os::unix::fs::symlink;
+        let t = tree();
+        // A link to a share is told apart by its text on every system.
+        symlink("//evil/share", t.pages.join("x")).unwrap();
+        symlink("//evil/share/index.html", t.pages.join("index.html")).unwrap();
+        let policy = SitePolicy::default();
+        // Following the link would answer with a not-found error instead.
+        denied(rel(&t, "x/a.png"));
+        denied(resolve_in_root(&t.root, "pages/x/a.png", &policy));
+        denied(resolve_link_in_root(&t.root, &t.pages, ".", &policy));
     }
 
     #[test]

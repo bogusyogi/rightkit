@@ -6,7 +6,32 @@
 use std::ffi::OsString;
 use std::path::{Component, Path, PathBuf};
 
-use crate::path_text::read_text;
+/// `path` by its text alone, for checks that run before the disk is asked: backslashes only, and the
+/// Windows long-form prefix of a drive or a share folded away.
+pub fn fold_path_text(path: &str) -> String {
+    let text = path.replace('/', "\\");
+    if let Some(rest) = text.strip_prefix(r"\\?\") {
+        if rest
+            .get(..4)
+            .is_some_and(|p| p.eq_ignore_ascii_case("UNC\\"))
+        {
+            return format!(r"\\{}", &rest[4..]);
+        }
+        // Only the exact long form: Windows would resolve a `..` in `//?/C:/../UNC/server`.
+        // A letter before the colon: `\\?\::{GUID}` names a shell place, not a drive.
+        if path.starts_with(r"\\?\")
+            && matches!(rest.as_bytes(), [drive, b':', ..] if drive.is_ascii_alphabetic())
+        {
+            return rest.to_string();
+        }
+    }
+    text
+}
+
+/// Whether a path, as [`fold_path_text`] gives it, names a network or device location.
+pub fn is_network_text(folded: &str) -> bool {
+    folded.starts_with(r"\\") || folded.starts_with(r"\??\")
+}
 
 /// More links on one path than any system follows.
 const MAX_LINKS: usize = 64;
@@ -21,7 +46,7 @@ const MAX_LINKS: usize = 64;
 /// `false` also for a chain of more than 64 links and, on Windows, for what this reading cannot
 /// follow surely: a stream (`name:stream`), a name that ends in a dot or space, and a relative link
 /// with `..` behind a name or behind another link.
-pub(crate) fn links_allowed(path: &Path, allowed: &dyn Fn(&str) -> bool) -> bool {
+pub fn links_allowed(path: &Path, allowed: &dyn Fn(&str) -> bool) -> bool {
     // Windows takes a `..` out of the text before it looks at the disk; `absolute` does the same.
     let Ok(path) = std::path::absolute(path) else {
         return true; // An empty path: nothing can be looked at.
@@ -94,12 +119,12 @@ fn unclear_link(target: &Path, behind_link: bool) -> bool {
 }
 
 /// Whether a link's target lies on the network. A junction may name a disk of this computer by its
-/// id, which [`read_text`] takes for a device.
+/// id, which [`is_network_text`] takes for a device.
 fn is_network(target: &str) -> bool {
     let volume = target
         .get(..11)
         .is_some_and(|start| start.eq_ignore_ascii_case(r"\\?\Volume{"));
-    read_text(target).0 && !volume
+    is_network_text(&fold_path_text(target)) && !volume
 }
 
 #[cfg(test)]

@@ -29,10 +29,10 @@ use crate::document_io::natural_cmp;
 use crate::documents::DocumentBackend;
 use crate::error::{broker_error, WorkspaceError};
 use crate::grants::PathGrants;
-use crate::links::links_allowed;
 use crate::path_text::{climbs, read_text, same_folder, text_below};
 use crate::store::Db;
 use crate::watch::WorkspaceWatcher;
+use rightkit_fs::links_allowed;
 
 /// Refuse, by text alone, a network folder the user has not opened a file in or below, pinned, or
 /// got from the system as their own.

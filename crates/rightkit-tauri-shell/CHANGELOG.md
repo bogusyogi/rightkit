@@ -2,6 +2,7 @@
 
 ## 0.8.23
 
+- Security: a link in a folder that leads to another computer is read, not followed, unless that place is open. `PathBroker` refuses it for files, write targets, streams and site assets, `site` refuses it for assets, links and index files, and such a link does not mark a site root. On Windows, following it contacts that server and can send it the user's login. Requires `rightkit-fs` 0.5.6.
 - Additive, moved from a host, not compiled: `daemon_rpc` (device registry, device link and competing results over a host's transport), `instance_claim`, and small helpers beside the state they read in `daemon_host`, `host`, `logs_commands`, `main_reveal`, `os_settings`, `platform_init`, `url_queue`, `window_state`, `windows` and `workspace_tools`. (bogusyogi/coderight#567)
 - Additive, moved from a host, not compiled: `command_policy` (default-deny command table checked against the calling window), `daemon_license`, `host::license_client_setup`, `host::setup_flag`, `main_reveal`, `startup_log` and `url_queue`.
 - Additive. `launch_handoff::SplashTokens::{show, dismiss}`: the reserve-and-settle protocol around a native splash call, moved from an app. Not compiled.
