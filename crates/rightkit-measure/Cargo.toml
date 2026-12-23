@@ -14,8 +14,8 @@ name = "rightkit_measure"
 path = "src/lib.rs"
 
 [dependencies]
-rightkit-daemon = { version = "0.9.10", path = "../rightkit-daemon", default-features = false }
-rightkit-logs = { version = "0.4.8", path = "../rightkit-logs" }
+rightkit-daemon = { version = "0.9.7", path = "../rightkit-daemon", default-features = false }
+rightkit-logs = { version = "0.4.7", path = "../rightkit-logs", default-features = false }
 rightkit-time = { version = "0.1.5", path = "../rightkit-time" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
