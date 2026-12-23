@@ -108,6 +108,14 @@
       "types": "./dist/hooks/useBackgroundTasks.d.ts",
       "import": "./dist/hooks/useBackgroundTasks.js"
     },
+    "./hooks/useConnectionSwitcher": {
+      "types": "./dist/hooks/useConnectionSwitcher.d.ts",
+      "import": "./dist/hooks/useConnectionSwitcher.js"
+    },
+    "./hooks/useProjectPicker": {
+      "types": "./dist/hooks/useProjectPicker.d.ts",
+      "import": "./dist/hooks/useProjectPicker.js"
+    },
     "./hooks/useSessionLifecycle": {
       "types": "./dist/hooks/useSessionLifecycle.d.ts",
       "import": "./dist/hooks/useSessionLifecycle.js"
