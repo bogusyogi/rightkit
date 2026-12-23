@@ -109,6 +109,16 @@ public final class ArtifactStore: ObservableObject {
         artifacts.first { $0.id == id }
     }
 
+    /// Artifacts whose title or source contains `query`, ignoring case; all of them for a blank query.
+    public func matching(_ query: String) -> [Artifact] {
+        let trimmed = query.trimmingCharacters(in: .whitespaces)
+        guard !trimmed.isEmpty else { return artifacts }
+        return artifacts.filter {
+            $0.title.localizedCaseInsensitiveContains(trimmed)
+                || $0.sourceInput.localizedCaseInsensitiveContains(trimmed)
+        }
+    }
+
     public func text(for artifact: Artifact) -> String {
         (try? String(contentsOf: textFileURL(for: artifact), encoding: .utf8)) ?? ""
     }

@@ -27,6 +27,17 @@ public struct WorkspaceBookmark: Codable, Equatable, Identifiable, Sendable {
         while value.count > 1 && value.hasSuffix("/") { value.removeLast() }
         return value
     }
+
+    /// Normalised roots in their given order, without blanks, repeats or ones already bookmarked.
+    public static func unremembered(_ roots: [String], in bookmarks: [WorkspaceBookmark]) -> [String] {
+        var seen = Set<String>()
+        let remembered = Set(bookmarks.map(\.root))
+        return roots.compactMap { raw in
+            let root = normalizeRoot(raw)
+            guard !root.isEmpty, !remembered.contains(root), seen.insert(root).inserted else { return nil }
+            return root
+        }
+    }
 }
 
 /// A title and workspace root for a new session; a blank title takes the host's default.
@@ -156,6 +167,11 @@ public final class WorkspaceBookmarkStore {
         guard let bookmark = record(root: root, name: name) else { return nil }
         setCurrent(bookmark)
         return bookmark
+    }
+
+    /// The root a blank field starts with: the current one, else the first offered, else blank.
+    public func startingRoot(among roots: [String] = []) -> String {
+        current()?.root ?? roots.first ?? ""
     }
 
     public func entries() -> [WorkspaceBookmark] { bookmarks() }

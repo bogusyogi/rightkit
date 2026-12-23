@@ -40,36 +40,67 @@ impl BlueprintOperation for NativeBlueprintOperation {
     ) -> Result<Value, BlueprintError> {
         let entered = Instant::now();
         crate::answer_label::begin_call();
-        let mut result = self.execute_unfitted(request, context)?;
+        let mut paging = None;
+        let mut result = self.execute_unfitted(request, context, &mut paging)?;
         let serialization_started = Instant::now();
-        if crate::answer_label::labelled(request.method) {
-            let coverage = crate::answer_label::take_coverage();
-            let scope = crate::answer_label::take_scope();
+        let labelled = crate::answer_label::labelled(request.method);
+        let coverage = labelled.then(crate::answer_label::take_coverage).flatten();
+        let scope = labelled.then(crate::answer_label::take_scope).flatten();
+        // The read-only inventory check (02.12) runs once, however often a page is re-cut.
+        let mut inventory: Option<Value> = None;
+        let mut attach = |result: &mut Value| -> Result<(), BlueprintError> {
+            if !labelled {
+                return Ok(());
+            }
             // Answer-time check (02.5): the cited files are re-hashed, read-only, before labelling.
             if !matches!(request.method, Operation::Status | Operation::DbStatus) {
                 if let Ok(root) = confined_root(request, context) {
-                    crate::answer_verify::attach(&mut result, &root);
-                    crate::staged_refresh::attach(&mut result, &store_path(&root));
+                    crate::answer_verify::attach(result, &root);
+                    crate::staged_refresh::attach(result, &store_path(&root));
                     // Read-only inventory check for reverse questions (02.12).
                     if crate::answer_label::reverse_dependent(request.method)
                         && request.input.get("inventoryCheck").and_then(Value::as_bool)
                             != Some(false)
                     {
-                        crate::inventory_check::attach(&mut result, &root, &store_path(&root));
+                        let check = inventory.get_or_insert_with(|| {
+                            let mut receipt = json!({});
+                            crate::inventory_check::attach(&mut receipt, &root, &store_path(&root));
+                            receipt["inventoryCheck"].take()
+                        });
+                        if let Value::Object(object) = result {
+                            object.insert("inventoryCheck".into(), check.clone());
+                        }
                     }
                 }
             }
-            crate::answer_label::attach_label(&mut result, request.method, coverage, scope);
+            crate::answer_label::attach_label(
+                result,
+                request.method,
+                coverage.clone(),
+                scope.clone(),
+            );
             // Fail-closed admission (02.11): a request that needs `exact` is refused without a
             // valid certificate.
-            crate::certificate::require_exact(&request.input, &result)?;
-        }
+            crate::certificate::require_exact(&request.input, result)
+        };
         // #554: a result that no operation fitted itself (doctor, findings, snapshots, document
         // truth, and any future one) is cut to the request's byte bound with `byte_ceiling`
         // omissions, never rejected as `blueprint_oversized`. The map export answers with a path
-        // and counts and is not cut.
-        if request.method != Operation::Export {
-            query::fit_any_result(&mut result, request, context);
+        // and counts and is not cut. A frontier answer is paged here, after its receipts are
+        // known, so nothing shortens a list behind its cursor's back.
+        match paging {
+            Some((paging_request, generation_id)) => query::deliver_page(
+                &mut result,
+                &paging_request,
+                request,
+                context,
+                &generation_id,
+                attach,
+            )?,
+            None if request.method == Operation::Export => attach(&mut result)?,
+            None => query::deliver_cursor_page(&mut result, request, context, attach, |shorter| {
+                self.execute_unfitted(shorter, context, &mut None)
+            })?,
         }
         if crate::answer_label::timed(request.method) {
             crate::answer_label::attach_timing(
@@ -91,6 +122,7 @@ impl NativeBlueprintOperation {
         &self,
         request: &BlueprintRequest,
         context: &RequestContext,
+        paging: &mut Option<(BlueprintRequest, String)>,
     ) -> Result<Value, BlueprintError> {
         context.check()?;
         if request.method == Operation::Changes {
@@ -107,7 +139,7 @@ impl NativeBlueprintOperation {
         }
         // A read that finds no readable generation while a build holds the lease is answered as
         // that build in flight, as `status` does, whichever window of the build it lands in.
-        match self.route(request, context, &root, &db_path) {
+        match self.route(request, context, &root, &db_path, paging) {
             Err(error) if reads_stored_generation(request.method) => {
                 Err(report_build_in_flight(&db_path, error))
             }
@@ -122,6 +154,7 @@ impl NativeBlueprintOperation {
         context: &RequestContext,
         root: &Path,
         db_path: &Path,
+        paging: &mut Option<(BlueprintRequest, String)>,
     ) -> Result<Value, BlueprintError> {
         match request.method {
             Operation::Doctor => doctor(request, root),
@@ -377,8 +410,11 @@ impl NativeBlueprintOperation {
                         .get("maxBytes")
                         .and_then(Value::as_u64)
                         .map_or(context.bounds.max_response_bytes, |bytes| bytes as usize);
-                    effective_request.input["maxBytes"] =
-                        json!(bound.saturating_sub(carried + attach_reserve));
+                    // Never under half the bound: a starved scan would pass over candidates
+                    // as too large. What is carried is cut instead.
+                    effective_request.input["maxBytes"] = json!(bound
+                        .saturating_sub(carried + attach_reserve)
+                        .max(bound / 2));
                 }
                 if matches!(
                     request.method,
@@ -444,12 +480,8 @@ impl NativeBlueprintOperation {
                 // without a re-fit the wrapped response exceeds its bound and
                 // the whole answer is rejected as `blueprint_oversized`.
                 if matches!(request.method, Operation::Impact | Operation::Expand) {
-                    query::page_envelope(
-                        &mut result,
-                        &effective_request,
-                        context,
-                        &generation.generation_id,
-                    )?;
+                    // Paged by the caller, once the receipts it attaches can be measured.
+                    *paging = Some((effective_request, generation.generation_id.clone()));
                 } else {
                     query::fit_to_request_bounds(&mut result, request, context);
                 }

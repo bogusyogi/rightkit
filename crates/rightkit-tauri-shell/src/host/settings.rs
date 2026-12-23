@@ -1043,6 +1043,23 @@ pub struct SettingsHostService {
 }
 
 impl SettingsHostService {
+    /// The service over the document at `path` under a schema that is only a version.
+    ///
+    /// # Errors
+    ///
+    /// The document could not be opened.
+    pub fn open_static(
+        path: std::path::PathBuf,
+        namespace: &str,
+        schema_version: u32,
+    ) -> Result<Self, StoreError> {
+        let document = Document::open_path(path, namespace)?;
+        Ok(Self::new(SettingsBridge::new(
+            document,
+            StaticSchema::new(schema_version),
+        )))
+    }
+
     pub fn new(bridge: SettingsBridge) -> Self {
         Self {
             bridge: Arc::new(bridge),

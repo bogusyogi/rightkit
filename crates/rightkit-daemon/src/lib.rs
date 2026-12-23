@@ -59,6 +59,7 @@ pub mod event_log;
 mod fail_limit;
 pub mod hang_dump;
 pub mod heartbeat;
+mod host_call;
 mod host_identity;
 mod incumbent;
 pub mod inflight;
@@ -119,6 +120,7 @@ pub use discovery::{
     discover_installed_cli_candidates, InstalledCliCandidate, InstalledCliCandidateState,
     InstalledCliDiscovery, InstalledCliProbeFailure,
 };
+pub use host_call::{call_sibling_host, discovery_bearer, SiblingCallError};
 pub use license_snapshot::{deliver_license_snapshot, SnapshotDeliveryError};
 pub use private::{
     exit_when_stdin_closes, watch_reader_eof, watch_stdin_eof, PrivateChild, PrivateSecret,
@@ -131,8 +133,9 @@ pub use discovery::{discover_apps, KNOWN_APPS};
 pub use error::{
     ConnectError, ServiceError, ERROR_BAD_CHUNK, ERROR_CONNECTION_CLOSED, ERROR_FORBIDDEN,
     ERROR_HOST_HANDOFF, ERROR_HOST_IDENTITY, ERROR_NOT_ALLOWED, ERROR_RATE_LIMITED,
-    ERROR_REQUEST_TOO_LARGE, ERROR_RESPONSE_TOO_LARGE, ERROR_REVISION_CONFLICT,
-    ERROR_SUITE_UNRESOLVED, ERROR_TIMEOUT, ERROR_UNAUTHENTICATED, ERROR_UNAVAILABLE,
+    ERROR_REQUEST_TOO_LARGE, ERROR_RESPONSE_TOO_LARGE, ERROR_RESULT_UNDELIVERED,
+    ERROR_REVISION_CONFLICT, ERROR_SUITE_UNRESOLVED, ERROR_TIMEOUT, ERROR_UNAUTHENTICATED,
+    ERROR_UNAVAILABLE,
 };
 pub use fail_limit::FailLimiter;
 pub use host_identity::{

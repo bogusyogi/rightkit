@@ -1,4 +1,4 @@
-import { systemLabels, type SystemLabels } from "./labels.js";
+import type { SystemLabels } from "./labels.js";
 import { getPlatform } from "@rightkit/platform-ui";
 import { formatBytes } from "@rightkit/settings-ui/core";
 import { systemHost } from "./host.js";
@@ -666,7 +666,7 @@ export function bytes(n: number | null | undefined): string {
 /** "136.3 GB more reclaimable by macOS" when it is at least 1 GB and 2% of the drive, else null. */
 export function reclaimableNote(
   v: { total_bytes: number | null; reclaimable_bytes?: number | null },
-  labels: Pick<SystemLabels["api"], "reclaimable"> = systemLabels.api,
+  labels: Pick<SystemLabels["api"], "reclaimable">,
 ): string | null {
   const r = v.reclaimable_bytes;
   if (r == null || v.total_bytes == null || v.total_bytes <= 0) return null;
@@ -682,7 +682,7 @@ export function isStale(secs: number): boolean {
 }
 
 /** "just now", "5 min ago", "2 h ago", or the date for anything older. */
-export function ago(secs: number, labels: Pick<SystemLabels["api"], "justNow" | "minutesAgo" | "hoursAgo"> = systemLabels.api, locale?: string): string {
+export function ago(secs: number, labels: Pick<SystemLabels["api"], "justNow" | "minutesAgo" | "hoursAgo">, locale?: string): string {
   const elapsed = Math.max(0, Date.now() / 1000 - secs);
   if (elapsed < 90) return labels.justNow;
   if (elapsed < 3600) return labels.minutesAgo(Math.round(elapsed / 60));

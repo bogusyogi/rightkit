@@ -1,0 +1,61 @@
+// Recording a global shortcut, and the shapes behind window habits: the window-move shortcuts by group and the apps
+// that quit when their last window closes.
+import { useState } from "react";
+import { useNativeShortcutCapture, type NativeShortcutCaptureOptions } from "@rightkit/react-shell/react";
+
+/** How the platform's modifiers and Backspace are recorded. */
+export type ShortcutModifiers = Pick<NativeShortcutCaptureOptions, "alt" | "meta" | "backspace">;
+
+export interface WindowShortcutState {
+  id: string;
+  title: string;
+  group: string;
+  groupTitle: string;
+  shortcut: string;
+  display: string;
+  default: string;
+  error: string;
+}
+
+export interface WindowManagementState {
+  enabled: boolean;
+  actions: WindowShortcutState[];
+}
+
+export interface AppReference {
+  id: string;
+  name: string;
+}
+
+/** `target` is what is being recorded for, or `null` while nothing is. */
+export function useChordRecorder<T>(modifiers: ShortcutModifiers, onRecord: (shortcut: string, target: T) => void) {
+  const [target, setTarget] = useState<T | null>(null);
+  useNativeShortcutCapture({
+    ...modifiers,
+    active: target !== null,
+    onRecord: (shortcut) => {
+      if (target !== null) onRecord(shortcut, target);
+      setTarget(null);
+    },
+    onCancel: () => setTarget(null),
+  });
+  return { target, setTarget };
+}
+
+/** The actions under their groups, in the order the host lists them. */
+export function groupWindowActions(actions: WindowShortcutState[]): [string, { title: string; items: WindowShortcutState[] }][] {
+  const groups = new Map<string, { title: string; items: WindowShortcutState[] }>();
+  for (const action of actions) {
+    const group = groups.get(action.group) ?? { title: action.groupTitle, items: [] };
+    group.items.push(action);
+    groups.set(action.group, group);
+  }
+  return [...groups.entries()];
+}
+
+/** What a shortcut's switch writes: off clears, on restores the default, and `null` means there is none, so record one. */
+export const switchedShortcut = (action: WindowShortcutState, on: boolean): string | null =>
+  !on ? "" : action.default || null;
+
+export const addableApps = (running: AppReference[], listed: AppReference[]): AppReference[] =>
+  running.filter((a) => !listed.some((l) => l.id === a.id));

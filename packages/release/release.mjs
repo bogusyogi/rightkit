@@ -131,6 +131,8 @@ const SWIFT_PRIVATE_JOBS = new Map([
   ["regenerate.yml", new Map([["regenerate", SWIFT_PRIVATE_ANY_PROFILE]])],
 ]);
 
+// The gate starts these three, always for one commit and its tree. A hand start without both would hand the credential to any ref.
+const SWIFT_PRIVATE_GATE_START_WORKFLOWS = new Set(["ci.yml", "qualification.yml", "swift-check.yml"]);
 const args = process.argv.slice(2);
 const opts = {
   config: defaultReleaseConfigFile(),
@@ -1455,6 +1457,31 @@ function workflowJobAt(source, index) {
   return job;
 }
 
+// Reads only the managed layout, two spaces a level; a trigger written in any other way counts as a hand start without the inputs.
+function startsOnlyInGateShape(blocks) {
+  if (blocks.length !== 1) return false;
+  const [head, ...rest] = blocks[0].split("\n");
+  const lines = rest.filter((line) => !/^[ \t]*(?:#.*)?$/.test(line));
+  const inline = /^on: (?:\[([a-z_, ]+)\]|([a-z_]+))$/.exec(head);
+  if (inline) return lines.length === 0 && !(inline[1] ?? inline[2]).split(/[, ]+/).includes("workflow_dispatch");
+  if (head !== "on:") return false;
+  const under = (from, indent) => {
+    const end = lines.findIndex((line, index) => index >= from && !line.startsWith(indent));
+    return lines.slice(from, end < 0 ? lines.length : end);
+  };
+  if (lines.some((line) => !/^  (?: |[a-z_]+:)/.test(line))) return false;
+  const at = lines.findIndex((line) => line.startsWith("  workflow_dispatch:"));
+  if (at < 0) return true;
+  if (lines[at] !== "  workflow_dispatch:" || lines[at + 1] !== "    inputs:") return false;
+  const inputs = under(at + 2, "      ");
+  return ["expected_sha", "expected_tree"].every((name) => {
+    const from = inputs.indexOf(`      ${name}:`);
+    if (from < 0) return false;
+    const end = inputs.findIndex((line, index) => index > from && /^ {6}\S/.test(line));
+    return inputs.slice(from + 1, end < 0 ? inputs.length : end).includes("        required: true");
+  });
+}
+
 function swiftPrivateSecretRefusal({ source, workflow, manifest, lanes, name, index }) {
   const refuse = (reason) => `secrets.${name}: ${reason}`;
   const entries = manifest?.swift?.privatePackages;
@@ -1480,6 +1507,9 @@ function swiftPrivateSecretRefusal({ source, workflow, manifest, lanes, name, in
   if (triggerBlocks.length === 0) return refuse(`${workflow} has no on: block to check its triggers`);
   const untrusted = /\b(pull_request_target|workflow_run)\b/.exec(triggerBlocks.join("\n"));
   if (untrusted) return refuse(`${workflow} is triggered by ${untrusted[1]}`);
+  if (SWIFT_PRIVATE_GATE_START_WORKFLOWS.has(workflow) && !startsOnlyInGateShape(triggerBlocks)) {
+    return refuse(`${workflow} has a workflow_dispatch trigger without the gate's required inputs expected_sha and expected_tree`);
+  }
   const job = workflowJobAt(source, index);
   if (!job) return refuse(`reference sits outside every job of ${workflow}`);
   const rule = jobs.get(job.name);

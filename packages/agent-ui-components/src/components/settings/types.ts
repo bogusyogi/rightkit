@@ -151,6 +151,18 @@ export function navItemForTab(tab: SettingsTab): SettingsNavItem {
   return found ?? SETTINGS_NAV_ITEMS[0];
 }
 
+/** The tab a `#settings=<tab>` hash names, or null when it names no known tab. */
+export function settingsTabFromHash(hash: string): SettingsTab | null {
+  const match = hash.replace(/^#/, "").match(/settings=([\w-]+)/);
+  if (!match) return null;
+  return SETTINGS_NAV_ITEMS.find((item) => item.tab === match[1])?.tab ?? null;
+}
+
+/** The deep link hash for a settings tab. */
+export function settingsTabHash(tab: string): string {
+  return `#settings=${tab}`;
+}
+
 export interface McpDraft {
   name: string;
   scope: McpServerScope;

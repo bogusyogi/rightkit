@@ -14,7 +14,6 @@ Coding-agent UI components: app frame, chat, composer, review, panels, delivery,
 |---|---|
 | `@rightkit/agent-ui-components` | Every module whose exported names do not collide (generated barrel). |
 | `@rightkit/agent-ui-components/<path>` | Any module under `src/` by path without extension, e.g. `@rightkit/agent-ui-components/appName`. |
-| `@rightkit/agent-ui-components/<path>.css` | Stylesheets shipped next to their components. |
 
 ## Depends on
 

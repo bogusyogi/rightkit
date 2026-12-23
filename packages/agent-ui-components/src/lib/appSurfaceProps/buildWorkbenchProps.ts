@@ -1,7 +1,7 @@
 import type { QuestionAnswers } from "@rightkit/agent-ui-core/lib/questionAnswers";
-import type WorkbenchContent from "../../components/WorkbenchContent.js";
-import type { Pane } from "../../components/WorkbenchContent.js";
-import type { RuntimeTab } from "@rightkit/agent-ui-workbench/components/RuntimePane";
+import type { WorkbenchContentProps } from "@rightkit/agent-ui-workbench/components/workbench/WorkbenchContentProps";
+import type { Pane } from "@rightkit/agent-ui-workbench/components/workbench/WorkbenchContentProps";
+import type { RuntimeTab } from "@rightkit/agent-ui-workbench/components/runtime/runtimePaneTypes";
 import type { SettingsTab } from "../../components/settings/types.js";
 import type { ScheduleDraft } from "@rightkit/agent-ui-core/hooks/runtime/useSchedulesRuntime";
 import type { WebhookTriggerDraft } from "@rightkit/agent-ui-core/hooks/runtime/useWebhookTriggersRuntime";
@@ -23,7 +23,7 @@ import type {
   ExecutionProcessRow,
 } from "@rightkit/agent-ui-core/lib/types";
 
-type WorkbenchProps = Parameters<typeof WorkbenchContent>[0];
+type WorkbenchProps = WorkbenchContentProps;
 
 interface PendingQuestion {
   questionId: string;

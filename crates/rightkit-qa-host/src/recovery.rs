@@ -45,6 +45,7 @@ struct Root {
 /// The journalled snapshot of one app's data and the way back to it.
 pub struct Recovery {
     folder: PathBuf,
+    flush: Flush,
 }
 
 fn beside(live: &Path, suffix: &str) -> PathBuf {
@@ -110,7 +111,16 @@ fn read_tree(root: &Path) -> Result<Tree, String> {
     Ok(tree)
 }
 
-fn copy(from: &Path, tree: &Tree, to: &Path) -> Result<(), String> {
+/// How a copied file is flushed to disk: `File::sync_all`, except where a test makes it fail.
+type Flush = fn(&fs::File) -> io::Result<()>;
+
+fn copy(
+    from: &Path,
+    tree: &Tree,
+    to: &Path,
+    writable: &fs::Permissions,
+    flush: Flush,
+) -> Result<(), String> {
     copy_tree(from, to, CopyOptions::new(true, true)).map_err(|e| e.to_string())?;
     for (name, entry) in tree {
         if !matches!(entry, Entry::File { .. }) {
@@ -119,12 +129,54 @@ fn copy(from: &Path, tree: &Tree, to: &Path) -> Result<(), String> {
         let (source, copy) = (from.join(name), to.join(name));
         let modified = fs::metadata(&source).and_then(|m| m.modified());
         let modified = modified.map_err(at(&source))?;
-        let file = fs::OpenOptions::new().append(true).open(&copy);
-        let file = file.map_err(at(&copy))?;
-        file.set_modified(modified).map_err(at(&copy))?;
-        file.sync_all().map_err(at(&copy))?;
+        stamp(&copy, modified, writable, flush).map_err(at(&copy))?;
     }
     Ok(())
+}
+
+/// Sets the modified time of a copied file and flushes it. The copy already has the source's
+/// permissions, so it can be read-only; Unix needs no write access for either step.
+#[cfg(not(windows))]
+fn stamp(
+    copy: &Path,
+    modified: SystemTime,
+    _writable: &fs::Permissions,
+    flush: Flush,
+) -> io::Result<()> {
+    let file = fs::File::open(copy)?;
+    file.set_modified(modified)?;
+    flush(&file)
+}
+
+/// Windows: the flush needs write access, which a file with the read-only attribute refuses. Such
+/// a copy is made writable for the two steps and then gets its own attributes back, also when a
+/// step fails. Changing attributes does not change the modified time. `copy` is never the
+/// original.
+#[cfg(windows)]
+fn stamp(
+    copy: &Path,
+    modified: SystemTime,
+    writable: &fs::Permissions,
+    flush: Flush,
+) -> io::Result<()> {
+    let own = fs::metadata(copy)?.permissions();
+    let read_only = own.readonly();
+    if read_only {
+        fs::set_permissions(copy, writable.clone())?;
+    }
+    let flushed = fs::OpenOptions::new()
+        .write(true)
+        .open(copy)
+        .and_then(|file| {
+            file.set_modified(modified)?;
+            flush(&file)
+        });
+    let put_back = if read_only {
+        fs::set_permissions(copy, own)
+    } else {
+        Ok(())
+    };
+    flushed.and(put_back)
 }
 
 fn differences(expected: &Tree, found: &Tree) -> Vec<String> {
@@ -141,7 +193,10 @@ fn move_folder(from: &Path, to: &Path) -> Result<(), String> {
 }
 
 fn remove(folder: &Path) -> Result<(), String> {
-    let inside = RemoveOptions::new().contents_only(true);
+    // Copied data keeps the Windows read-only attribute of its source.
+    let inside = RemoveOptions::new()
+        .contents_only(true)
+        .remove_read_only(true);
     let report = remove_tree(folder, &inside).map_err(|e| e.to_string())?;
     if report.retained > 0 {
         return Err(format!("{} could not be emptied", folder.display()));
@@ -161,7 +216,19 @@ fn forget(file: &Path) -> Result<(), String> {
 
 impl Recovery {
     pub fn new(folder: PathBuf) -> Self {
-        Self { folder }
+        Self {
+            folder,
+            flush: fs::File::sync_all,
+        }
+    }
+
+    /// The permissions of a file made now in the private folder, so a writable one.
+    fn writable(&self) -> Result<fs::Permissions, String> {
+        let path = self.folder.join("writable");
+        write_private_file(&path, b"").map_err(|e| e.to_string())?;
+        let permissions = fs::metadata(&path).map_err(at(&path))?.permissions();
+        forget(&path)?;
+        Ok(permissions)
     }
 
     pub fn pending(&self) -> bool {
@@ -246,6 +313,7 @@ impl Recovery {
         if self.pending() {
             return Err("an earlier session is not restored yet".to_string());
         }
+        let writable = self.writable()?;
         let mut roots = Vec::new();
         for root in live.iter().filter(|root| root.is_dir()) {
             let (held, working) = (held(root), working(root));
@@ -254,7 +322,7 @@ impl Recovery {
             }
             remove(&working)?;
             let tree = read_tree(root)?;
-            copy(root, &tree, &working)?;
+            copy(root, &tree, &working, &writable, self.flush)?;
             let changed = differences(&tree, &read_tree(&working)?);
             if !changed.is_empty() {
                 return Err(format!("the copy differs from the data: {changed:?}"));
@@ -541,6 +609,62 @@ mod tests {
         }
         for (file, text) in kept {
             assert_eq!(fs::read_to_string(file).unwrap(), text);
+        }
+    }
+
+    #[test]
+    fn a_read_only_file_is_snapshotted_and_restored_as_it_was() {
+        let root = tempfile::tempdir().unwrap();
+        let live = data(root.path());
+        fs::write(live.join("newest"), "5").unwrap();
+        let file = live.join("models/pack.idx");
+        fs::write(&file, b"packed").unwrap();
+        let modified = SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000_000);
+        let writer = fs::OpenOptions::new().write(true).open(&file).unwrap();
+        writer.set_modified(modified).unwrap();
+        drop(writer);
+        let mut permissions = fs::metadata(&file).unwrap().permissions();
+        permissions.set_readonly(true);
+        fs::set_permissions(&file, permissions.clone()).unwrap();
+        let unchanged = |file: &Path| {
+            let found = fs::metadata(file).unwrap();
+            assert_eq!(fs::read(file).unwrap(), b"packed");
+            assert_eq!(found.permissions(), permissions);
+            assert_eq!(found.modified().unwrap(), modified);
+        };
+        let recovery = recovery(root.path());
+        recovery
+            .snapshot(std::slice::from_ref(&live), "k".into(), &newest_in_file)
+            .unwrap();
+        // The session's copy, then the original set aside.
+        unchanged(&file);
+        unchanged(&held(&live).join("models/pack.idx"));
+        recovery.restore("k", false, &newest_in_file).unwrap();
+        unchanged(&file);
+        // The session's copy held nothing newer, so it is deleted, read-only file and all.
+        assert!(recovery.session_data().is_empty());
+    }
+
+    #[test]
+    fn a_read_only_copy_that_cannot_be_flushed_fails_the_snapshot() {
+        let root = tempfile::tempdir().unwrap();
+        let live = root.path().join("App");
+        fs::create_dir(&live).unwrap();
+        let file = live.join("pack.idx");
+        fs::write(&file, b"packed").unwrap();
+        let mut permissions = fs::metadata(&file).unwrap().permissions();
+        permissions.set_readonly(true);
+        fs::set_permissions(&file, permissions.clone()).unwrap();
+        let mut recovery = recovery(root.path());
+        // Stands in for a disk that refuses the flush.
+        recovery.flush = |_| Err(io::Error::other("flush refused"));
+        let failed = recovery
+            .snapshot(std::slice::from_ref(&live), "k".into(), &no_history)
+            .unwrap_err();
+        assert!(failed.contains("flush refused"), "{failed}");
+        assert!(!recovery.pending() && !held(&live).exists());
+        for found in [file, working(&live).join("pack.idx")] {
+            assert_eq!(fs::metadata(found).unwrap().permissions(), permissions);
         }
     }
 

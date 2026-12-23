@@ -27,7 +27,10 @@ pub(crate) fn profile_error_text(error: &EngineError) -> String {
 pub(crate) fn normalise_profile_url(url: &str) -> Result<String, String> {
     let trimmed = url.trim();
     if trimmed.is_empty() {
-        return Err("[profile_unsupported] paste a profile link".to_string());
+        return Err(format!(
+            "[profile_unsupported] {}",
+            crate::text().add.paste_profile_link
+        ));
     }
     Ok(trimmed.to_string())
 }

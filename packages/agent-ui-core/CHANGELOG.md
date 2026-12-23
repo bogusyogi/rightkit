@@ -2,6 +2,10 @@
 
 ## 0.2.0 (unpublished)
 
+- **Breaking:** the screens an app draws itself are gone, with their class, look and label props and their subpaths; the hooks, rules and types behind them stay. Lines below that announce such props no longer apply.
+- New subpath `components/commandPaletteItems`; new `isWaitingOnApproval`, `formatTurnCost`, `shownTokenCount`, `ringGeometry`, `quietProcessMs`, `projectBrandFor` and `toolListStatus`.
+- New `withSessionTitle`, `pendingDeleteTarget` and `closeShellWindowQuietly`.
+- New subpaths `lib/accounts/accountSignIn`, `lib/hostCall`, `lib/questionPreview`, `lib/remote/telegramUserName`, `lib/storedString` and `lib/worktrees/worktreeSession`; new `splitDeeplinkUrls`, `hasSessionUsage`, `noteApprovalEvent` and `noteSessionWorking`.
 - A refused link code shows the reason the licence owner gave, not "Something went wrong.": `licenseErrorMessage` reads the cause inside a `TauriCommandError`.
 - **Security, breaking:** `saveLspConfig` takes `{ servers, allowDiscovered }`, and each server says whether the user approved it. `useLspSettings` gains `allowLspServer` and `allowDiscoveredLsp`; Save approves only the rows the user added in the form, never a row read from `lsp.json`, and an `lsp.json` that changed since it was shown is shown again instead of being overwritten. New `lib/lspSettings` with these rules (bogusyogi/coderight#567).
 - **Breaking:** `CliAccountProfile` is snake_case and `roleRoutes` is required. These names are gone: `isAuthenticatedCli`, `CliProvidersSnapshot`, `CliModelEntry`, `SpawnRuntimeKind`, `ResumeStrategy`; the marketplace calls `getMarketplacePlugins`, `syncMarketplaceCatalog`, `installPluginFromMarketplace`; `classifyConnectionError`, `getDesktopRecoveryConfig` and `ComposerAgentMode`. Analytics consent is off by default.

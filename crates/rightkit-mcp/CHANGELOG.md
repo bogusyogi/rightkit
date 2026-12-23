@@ -2,6 +2,7 @@
 
 ## 0.11.0 (unpublished)
 
+- Additive, moved from a host, not compiled: `licence_or_host_daemon_secret_env_name`. (bogusyogi/coderight#567)
 - **Breaking:** requires `rightkit-agent-config` 0.2. The environment prefix, state folder and workspace trust rule are read from that copy; a host that sets them on 0.1 gets the defaults.
 - A stdio frame that is not valid UTF-8 is answered with `-32700` and serving goes on; under `StdioInputMode::FailFast` it still ends serving with `InvalidData`. Not compiled here.
 

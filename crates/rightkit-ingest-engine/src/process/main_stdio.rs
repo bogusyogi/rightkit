@@ -132,7 +132,10 @@ pub(super) fn run_stdio_mode() {
                         id,
                         EngineError::new(
                             "request_too_large",
-                            "request is too large to send to the engine",
+                            rightkit_ingest_protocol::host::host()
+                                .text
+                                .engine
+                                .request_too_large,
                         ),
                     ));
                 }

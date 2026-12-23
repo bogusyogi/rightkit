@@ -174,8 +174,8 @@ impl Queue {
         };
         if core.shared.enqueue(&uuid).is_err() {
             core.shared
-                .fail_row(&uuid, "queue worker is not running", false);
-            return Err("queue worker is not running".to_string());
+                .fail_row(&uuid, crate::text().queue.not_running, false);
+            return Err(crate::text().queue.not_running.to_string());
         }
         Ok(SubmitOutcome::Queued)
     }
@@ -221,7 +221,10 @@ impl Queue {
                     error = %e,
                     "history merge failed; output folder change refused"
                 );
-                format!("could not carry the library into the new output folder: {e}")
+                crate::text()
+                    .queue
+                    .library_not_moved
+                    .replace("{error}", &e.to_string())
             })?;
         }
 
@@ -260,11 +263,8 @@ impl Queue {
                 );
                 // Settled visibly, so it is terminal, announced once, and can be
                 // cancelled or removed.
-                core.shared.fail_row(
-                    &id,
-                    "could not start this job after restart; run it again",
-                    true,
-                );
+                core.shared
+                    .fail_row(&id, crate::text().queue.not_restarted, true);
             }
         }
     }
@@ -303,7 +303,7 @@ impl Queue {
     /// retry thread that still owes a write may hold the store a little longer.
     /// Lets a headless run delete its sqlite files while the process is alive.
     pub fn close(&mut self) {
-        let closed: Result<Core, String> = Err("the queue is closed".to_string());
+        let closed: Result<Core, String> = Err(crate::text().queue.closed.to_string());
         let Ok(core) = std::mem::replace(&mut self.core, closed) else {
             return;
         };
@@ -387,7 +387,7 @@ fn open_core(
             error = %e,
             "queue store could not be opened; the queue is unavailable"
         );
-        format!("queue store unavailable: {e}")
+        crate::text().queue.store_unavailable.replace("{error}", &e.to_string())
     })?;
     let store = Arc::new(store);
     // Journalled terminal writes first (bounded retry), so recovery and the
@@ -405,8 +405,12 @@ fn open_core(
         auth.clone(),
         entitlements.clone(),
     )?;
-    let pool = start_pool(&shared, JobLocks::new(locks_dir))
-        .map_err(|e| format!("queue worker is not running: {e}"))?;
+    let pool = start_pool(&shared, JobLocks::new(locks_dir)).map_err(|e| {
+        crate::text()
+            .queue
+            .not_started
+            .replace("{error}", &e.to_string())
+    })?;
     // Lock files a crash or an earlier version left behind (the runner removes a
     // job's own once it is stored as finished). A job that may still run keeps its.
     if let Err(e) = pool.runner().sweep_job_locks() {

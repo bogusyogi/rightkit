@@ -21,6 +21,11 @@ fn playback_error(message: impl Into<String>) -> EngineError {
     EngineError::new("playback", message)
 }
 
+/// A failure the user reads: the code, then the app's sentence.
+fn playback_refusal(code: &str, text: &str) -> EngineError {
+    playback_error(format!("{code}: {text}"))
+}
+
 /// Cancel the in-flight preparation with this id. Unknown ids are a no-op.
 pub fn cancel(request_id: &str) {
     PlaybackRegistry::shared().cancel(request_id);
@@ -36,16 +41,19 @@ pub fn prepare(
     cache_root: &Path,
 ) -> Result<PathBuf, EngineError> {
     if !PlaybackRegistry::valid_request_id(request_id) {
-        return Err(playback_error("PLAYBACK_REQUEST: invalid playback request"));
+        return Err(playback_refusal(
+            "PLAYBACK_REQUEST",
+            crate::text().files.playback_request_invalid,
+        ));
     }
     let row = crate::history::get_transcript_row(settings, id)
         .map_err(|e| EngineError::new("transcript", e))?;
-    let source = row
-        .media_path
-        .as_deref()
-        .ok_or_else(|| playback_error("PLAYBACK_MISSING: no saved media"))?;
-    let source = rightkit_fs::plain::canonicalize_plain(source)
-        .map_err(|_| playback_error("PLAYBACK_MISSING: saved media is no longer on disk"))?;
+    let source = row.media_path.as_deref().ok_or_else(|| {
+        playback_refusal("PLAYBACK_MISSING", crate::text().files.playback_no_media)
+    })?;
+    let source = rightkit_fs::plain::canonicalize_plain(source).map_err(|_| {
+        playback_refusal("PLAYBACK_MISSING", crate::text().files.playback_media_gone)
+    })?;
     let kind = if is_audio_media(
         &source,
         row.media_action.as_deref(),
@@ -132,12 +140,17 @@ fn bundled_ffmpeg_path(resource_dir: &Path) -> PathBuf {
 
 fn ffmpeg_error(error: MediaError) -> EngineError {
     match error {
-        MediaError::ArtifactNotFound => {
-            playback_error("PLAYBACK_RUNTIME: installed FFmpeg is missing")
-        }
-        other => playback_error(format!(
-            "PLAYBACK_RUNTIME: installed FFmpeg is not the verified build: {other}"
-        )),
+        MediaError::ArtifactNotFound => playback_refusal(
+            "PLAYBACK_RUNTIME",
+            crate::text().files.playback_ffmpeg_missing,
+        ),
+        other => playback_refusal(
+            "PLAYBACK_RUNTIME",
+            &crate::text()
+                .files
+                .playback_ffmpeg_unverified
+                .replace("{error}", &other.to_string()),
+        ),
     }
 }
 

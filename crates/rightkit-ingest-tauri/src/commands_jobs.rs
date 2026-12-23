@@ -88,7 +88,7 @@ fn submit_batch(
                     | Kind::MediaUrl
             )
         {
-            return Err("Audio/video download is only available for supported media links.".into());
+            return Err(crate::text().add.media_links_only.into());
         }
         jobs.push(JobInfo {
             id: format!("job-{base}-{i}"),
@@ -142,9 +142,10 @@ pub(super) fn normalize_job_inputs(inputs: Vec<String>) -> Result<Vec<String>, S
     // 64 KiB is a safe upper bound that still fits a couple dozen long URLs.
     const MAX_INPUT_BYTES: usize = 64 * 1024;
     if inputs.iter().map(|s| s.len()).sum::<usize>() > MAX_INPUT_BYTES {
-        return Err(format!(
-            "add_jobs rejected: total input exceeds {MAX_INPUT_BYTES} bytes"
-        ));
+        return Err(crate::text()
+            .add
+            .too_large
+            .replace("{bytes}", &MAX_INPUT_BYTES.to_string()));
     }
     // Reject path-traversal segments and oversized single strings before they
     // reach the engine. Valid inputs are short URLs or filesystem paths; a
@@ -152,10 +153,10 @@ pub(super) fn normalize_job_inputs(inputs: Vec<String>) -> Result<Vec<String>, S
     // asset scope, and >8 KiB per string is far beyond any legit URL or path.
     for s in &inputs {
         if s.contains("..\\") || s.contains("../") {
-            return Err("add_jobs rejected: input contains a path-traversal segment".into());
+            return Err(crate::text().add.path_leaves_folder.into());
         }
         if s.len() > 8 * 1024 {
-            return Err("add_jobs rejected: input exceeds 8 KiB".into());
+            return Err(crate::text().add.line_too_long.into());
         }
     }
 
@@ -248,7 +249,7 @@ pub fn add_pasted_image_with_submit(
 ) -> Result<Vec<JobInfo>, String> {
     let bytes = decode_base64(b64)?;
     if bytes.is_empty() {
-        return Err("empty image data".into());
+        return Err(crate::text().add.image_empty.into());
     }
     let safe_ext = safe_image_ext(ext);
     validate_pasted_image_bytes(&bytes, &safe_ext)?;
@@ -267,7 +268,7 @@ pub fn add_pasted_image_with_submit(
         input,
         stage: Stage::Queued,
         pct: 0,
-        title: Some("Pasted image".into()),
+        title: Some(crate::text().add.image_title.into()),
         error: None,
         error_kind: None,
         needs_auth: None,
@@ -298,16 +299,16 @@ pub(super) fn safe_image_ext(ext: &str) -> String {
 
 pub(super) fn validate_pasted_image_bytes(bytes: &[u8], ext: &str) -> Result<(), String> {
     if bytes.len() > MAX_PASTED_IMAGE_BYTES {
-        return Err(format!(
-            "pasted image is too large: {} bytes exceeds {} bytes",
-            bytes.len(),
-            MAX_PASTED_IMAGE_BYTES
-        ));
+        return Err(crate::text()
+            .add
+            .image_too_large
+            .replace("{bytes}", &bytes.len().to_string())
+            .replace("{limit}", &MAX_PASTED_IMAGE_BYTES.to_string()));
     }
     if image_magic_matches(bytes, ext) {
         Ok(())
     } else {
-        Err(format!("pasted image data does not match .{ext}"))
+        Err(crate::text().add.image_mismatch.replace("{type}", ext))
     }
 }
 

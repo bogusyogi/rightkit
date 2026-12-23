@@ -5,7 +5,7 @@ import type { SkillItem } from "@rightkit/agent-ui-core/lib/types";
 import type { ComposerCompletion } from "@rightkit/agent-ui-core/lib/composer/completionRanking";
 import { createSkillReference } from "@rightkit/agent-ui-core/lib/types/references";
 import { useReferenceStore } from "@rightkit/agent-ui-core/state/referenceStore";
-import type { PopoverItem } from "../../components/app/composerIsland/MentionPopover.js";
+import type { PopoverItem } from "../../components/app/composerBarHelpers.js";
 import { useComposerCompletions } from "../useComposerCompletions.js";
 
 /** Slash, mention and skill completion over the composer text: the items and what picking one does. */

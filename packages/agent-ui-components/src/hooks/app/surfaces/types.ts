@@ -9,7 +9,7 @@
 // canonical state ownership lives here.
 
 import type { Dispatch, SetStateAction } from "react";
-import type { RuntimeTab } from "@rightkit/agent-ui-workbench/components/RuntimePane";
+import type { RuntimeTab } from "@rightkit/agent-ui-workbench/components/runtime/runtimePaneTypes";
 import type { ExternalDriverKind } from "@rightkit/agent-ui-core/lib/types";
 import type { SettingsTab, ToolsetDraft } from "../../../components/settings/types.js";
 import type { useShellUiState } from "../../useShellUiState.js";

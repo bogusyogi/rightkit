@@ -3,7 +3,8 @@
 //! Starts the engine in-process, queues every input through the same queue the
 //! desktop app uses (normal library or explicit workspace), prints progress
 //! to stderr and one result line per job to stdout, then exits. Transcription
-//! runs in HeardRight; with no speech service a job fails "HeardRight required".
+//! runs in HeardRight; with no speech service a job fails with the host's
+//! `speech_unavailable`.
 
 use super::*;
 use serde::{Deserialize, Serialize};
@@ -13,28 +14,9 @@ use std::io::Read;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-fn usage() -> String {
-    let host = rightkit_ingest_protocol::host::host();
-    format!(
-        "\
-usage: {} <transcribe|extract> [options] <input>...
-
-  --batch <file>      read inputs from a file, one per line (# comments ok)
-  --out <dir>         copy finished transcripts or extracted media into <dir>
-  --workspace <dir>   absolute private settings, queue, transcripts & downloads root
-  --video-quality    extract: p720, p1080 (default), p2160 or source
-  --audio-quality    extract audio only: best or compact
-  --images           extract: save a post's images; a profile link saves its newest posts (Pro)
-  --limit <n>        with --images on a profile: newest n posts (default 50, max 200);
-                      with a playlist or channel link: first n videos (default 50, max 500)
-  --json              print one JSON object per finished job on stdout
-  --timeout-min <n>   stop waiting after n minutes (default 240)
-
-Results are also saved to the {} library. The headless CLI (transcribe & extract) requires Pro.
-Extract never loads ASR.
-exit codes: 0 all done, 1 some failed, 2 usage, 3 not Pro, 10 engine start failed",
-        host.engine_name, host.product
-    )
+/// The app's sentences for the command line.
+fn text() -> &'static rightkit_ingest_protocol::host::CliText {
+    &rightkit_ingest_protocol::host::host().text.cli
 }
 
 #[derive(Debug, PartialEq)]
@@ -157,7 +139,7 @@ fn workspace_flag(args: &[String]) -> WorkspaceFlag {
 
 /// Plain-text line for an input skipped because its URL is already queued.
 fn duplicate_skip_line(input: &str) -> String {
-    format!("already queued: {}", input.trim())
+    text().already_queued.replace("{input}", input.trim())
 }
 
 fn print_error(machine: bool, code: &'static str, message: impl Into<String>) {
@@ -231,14 +213,16 @@ pub(super) fn parse_args(args: &[String]) -> Result<CliArgs, String> {
             "--" => end_options = true,
             "--json" => json = true,
             "--out" => {
-                out = Some(PathBuf::from(it.next().ok_or("--out needs a directory")?));
+                out = Some(PathBuf::from(
+                    it.next().ok_or_else(|| text().out_needs_folder)?,
+                ));
             }
             "--workspace" => {
                 if workspace.is_some() {
-                    return Err("--workspace may be given only once".into());
+                    return Err(text().workspace_given_twice.into());
                 }
                 workspace = Some(workspace_path(
-                    it.next().ok_or("--workspace needs a directory")?,
+                    it.next().ok_or_else(|| text().workspace_needs_folder)?,
                 )?);
             }
             "--video-quality" => {
@@ -247,14 +231,14 @@ pub(super) fn parse_args(args: &[String]) -> Result<CliArgs, String> {
                     Some("p1080") => rightkit_ingest_protocol::VideoQuality::P1080,
                     Some("p2160") => rightkit_ingest_protocol::VideoQuality::P2160,
                     Some("source") => rightkit_ingest_protocol::VideoQuality::Source,
-                    _ => return Err("--video-quality needs p720, p1080, p2160 or source".into()),
+                    _ => return Err(text().video_quality_choices.into()),
                 });
             }
             "--audio-quality" => {
                 audio = Some(match it.next().map(String::as_str) {
                     Some("best") => rightkit_ingest_protocol::AudioQuality::Best,
                     Some("compact") => rightkit_ingest_protocol::AudioQuality::Compact,
-                    _ => return Err("--audio-quality needs best or compact".into()),
+                    _ => return Err(text().audio_quality_choices.into()),
                 });
             }
             "--images" => images = true,
@@ -263,11 +247,11 @@ pub(super) fn parse_args(args: &[String]) -> Result<CliArgs, String> {
                     it.next()
                         .and_then(|v| v.parse::<u32>().ok())
                         .filter(|n| *n > 0)
-                        .ok_or("--limit needs a positive number")?,
+                        .ok_or_else(|| text().limit_not_positive)?,
                 );
             }
             "--batch" => {
-                let file = it.next().ok_or("--batch needs a file")?;
+                let file = it.next().ok_or_else(|| text().batch_needs_file)?;
                 let text = std::fs::read_to_string(file)
                     .map_err(|e| format!("read batch file {file}: {e}"))?;
                 inputs.extend(
@@ -282,16 +266,19 @@ pub(super) fn parse_args(args: &[String]) -> Result<CliArgs, String> {
                     .next()
                     .and_then(|v| v.parse().ok())
                     .filter(|n| *n > 0)
-                    .ok_or("--timeout-min needs a positive number")?;
-                timeout = Duration::from_secs(n.checked_mul(60).ok_or("timeout is too large")?);
+                    .ok_or_else(|| text().timeout_not_positive)?;
+                timeout =
+                    Duration::from_secs(n.checked_mul(60).ok_or_else(|| text().timeout_too_large)?);
             }
             "-h" | "--help" => return Err(String::new()),
-            flag if flag.starts_with("--") => return Err(format!("unknown option {flag}")),
+            flag if flag.starts_with("--") => {
+                return Err(text().unknown_option.replace("{option}", flag))
+            }
             input => inputs.push(input.to_string()),
         }
     }
     if inputs.is_empty() {
-        return Err("no inputs given".to_string());
+        return Err(text().no_inputs.to_string());
     }
     Ok(CliArgs {
         inputs: inputs.into_iter().map(absolutize_local).collect(),
@@ -311,10 +298,10 @@ pub(super) fn parse_args(args: &[String]) -> Result<CliArgs, String> {
 fn workspace_path(value: &str) -> Result<PathBuf, String> {
     let path = PathBuf::from(value);
     if !path.is_absolute() {
-        return Err("workspace needs an absolute directory".into());
+        return Err(text().workspace_not_absolute.into());
     }
     if path.exists() && !path.is_dir() {
-        return Err("workspace is not a directory".into());
+        return Err(text().workspace_not_a_folder.into());
     }
     Ok(path)
 }
@@ -442,22 +429,29 @@ fn expand_profile_inputs(
                 if !source_auth {
                     return Err((
                         "license_required",
-                        format!(
-                            "profile image downloads require {} Pro",
-                            rightkit_ingest_protocol::host::host().product
-                        ),
+                        text().profile_images_need_pro.to_string(),
                     ));
                 }
+                let fetch = &rightkit_ingest_protocol::host::host().text.fetch;
                 let posts = pb::enumerate_posts(lister, input, pb::resolve_limit(limit), &|| false)
                     .map_err(|err| match err {
                         pb::ListErr::NeedsAuth(platform) => (
                             "needs_auth",
-                            format!("sign in to {platform} in the app, then retry"),
+                            text().sign_in_first.replace("{platform}", &platform),
                         ),
+                        pb::ListErr::NotAProfile => {
+                            ("profile_list", fetch.not_a_profile.to_string())
+                        }
+                        pb::ListErr::Unavailable => {
+                            ("profile_list", fetch.profile_unavailable.to_string())
+                        }
                         pb::ListErr::Other(message) => ("profile_list", message),
                     })?;
                 if posts.is_empty() {
-                    return Err(("profile_empty", format!("no image posts found on {input}")));
+                    return Err((
+                        "profile_empty",
+                        text().no_image_posts.replace("{input}", input),
+                    ));
                 }
                 out.extend(posts);
             }
@@ -481,15 +475,19 @@ fn expand_playlist_inputs(
             out.push(input.clone());
             continue;
         }
+        let fetch = &rightkit_ingest_protocol::host::host().text.fetch;
         let entries = pl::enumerate_entries(lister, input, pl::resolve_limit(limit), &|| false)
             .map_err(|err| match err {
+                pl::PlaylistErr::NotAPlaylist => {
+                    ("playlist_list", fetch.not_a_playlist.to_string())
+                }
                 pl::PlaylistErr::Failed(message) => ("playlist_list", message),
                 pl::PlaylistErr::Cancelled => {
-                    ("playlist_list", "listing was cancelled".to_string())
+                    ("playlist_list", fetch.playlist_cancelled.to_string())
                 }
             })?;
         if entries.is_empty() {
-            return Err(("playlist_empty", format!("no videos found in {input}")));
+            return Err(("playlist_empty", text().no_videos.replace("{input}", input)));
         }
         out.extend(entries);
     }
@@ -761,15 +759,9 @@ fn headless_pro_gate(
         return Ok(());
     }
     if command == "extract" {
-        Err(format!(
-            "headless extraction requires {} Pro",
-            rightkit_ingest_protocol::host::host().product
-        ))
+        Err(text().extract_needs_pro.to_string())
     } else {
-        Err(format!(
-            "headless transcription requires {} Pro",
-            rightkit_ingest_protocol::host::host().product
-        ))
+        Err(text().transcribe_needs_pro.to_string())
     }
 }
 
@@ -787,7 +779,7 @@ fn run_media_cli_with_options(
                 print_error(machine, "invalid_request", msg);
             }
             if !machine {
-                eprintln!("{}", usage());
+                eprintln!("{}", text().usage);
             }
             return 2;
         }
@@ -803,28 +795,20 @@ fn run_media_cli_with_options(
         print_error(
             machine,
             "unsupported_input",
-            "extract needs a downloadable media link",
+            text().extract_needs_media_link,
         );
         return 2;
     }
     if args.video.is_some() && args.audio.is_some() {
-        print_error(
-            machine,
-            "invalid_request",
-            "choose video quality or audio quality, not both",
-        );
+        print_error(machine, "invalid_request", text().one_quality_only);
         return 2;
     }
     if args.images && !extracting {
-        print_error(machine, "invalid_request", "--images belongs to extract");
+        print_error(machine, "invalid_request", text().images_need_extract);
         return 2;
     }
     if args.images && (args.video.is_some() || args.audio.is_some()) {
-        print_error(
-            machine,
-            "invalid_request",
-            "--images saves pictures; drop the video or audio quality option",
-        );
+        print_error(machine, "invalid_request", text().images_take_no_quality);
         return 2;
     }
     if args.limit.is_some()
@@ -834,19 +818,11 @@ fn run_media_cli_with_options(
             .iter()
             .any(|input| crate::playlist_batch::is_playlist_url(input))
     {
-        print_error(
-            machine,
-            "invalid_request",
-            "--limit belongs to --images or a playlist link",
-        );
+        print_error(machine, "invalid_request", text().limit_needs_a_list);
         return 2;
     }
     if !extracting && (args.video.is_some() || args.audio.is_some()) {
-        print_error(
-            machine,
-            "invalid_request",
-            "media quality options belong to extract",
-        );
+        print_error(machine, "invalid_request", text().quality_needs_extract);
         return 2;
     }
     if dry_run {
@@ -958,7 +934,10 @@ fn run_media_cli_with_options(
                 }
                 continue;
             }
-            let message = format!("could not queue {input}: {err}");
+            let message = text()
+                .not_queued
+                .replace("{input}", input)
+                .replace("{error}", &err);
             if aggregate {
                 result_records.push(serde_json::json!({
                     "input": input,
@@ -989,7 +968,7 @@ fn run_media_cli_with_options(
                             "input": input,
                             "id": id,
                             "ok": false,
-                            "error": {"code": "timeout", "message": format!("timeout: {input}")},
+                            "error": {"code": "timeout", "message": text().timed_out.replace("{input}", input)},
                             "words": [],
                         }));
                     }
@@ -997,7 +976,7 @@ fn run_media_cli_with_options(
                         &serde_json::json!({
                             "event": "error",
                             "code": "timeout",
-                            "message": format!("timeout: {input}"),
+                            "message": text().timed_out.replace("{input}", input),
                         }),
                         machine,
                     );
@@ -1062,7 +1041,7 @@ fn run_media_cli_with_options(
                                 failed += 1;
                                 timing_error = Some((
                                     "timing_export_unreadable",
-                                    "speech result has no authoritative timing export".to_string(),
+                                    text().timing_missing.to_string(),
                                 ));
                                 if machine {
                                     Some(Vec::new())
@@ -1101,7 +1080,7 @@ fn run_media_cli_with_options(
                             failed += 1;
                             timing_error = Some((
                                 "timing_export_unreadable",
-                                "completed transcript has no history row".to_string(),
+                                text().record_missing.to_string(),
                             ));
                             if machine {
                                 Some(Vec::new())
@@ -1120,10 +1099,7 @@ fn run_media_cli_with_options(
             };
             if ok && extracting && row.as_ref().and_then(|r| r.media_path.as_ref()).is_none() {
                 failed += 1;
-                timing_error = Some((
-                    "media_export_missing",
-                    "completed extraction has no saved media".into(),
-                ));
+                timing_error = Some(("media_export_missing", text().media_missing.into()));
             }
             let mut copy_error: Option<String> = None;
             let copied = match (&row, &args.out) {
@@ -1142,10 +1118,11 @@ fn run_media_cli_with_options(
                 // A failed job never gets a row; its own error is reported below.
                 (None, Some(out)) if ok => {
                     failed += 1;
-                    copy_error = Some(format!(
-                        "completed job has no history row for {}",
-                        out.display()
-                    ));
+                    copy_error = Some(
+                        text()
+                            .nothing_to_copy
+                            .replace("{folder}", &out.display().to_string()),
+                    );
                     Vec::new()
                 }
                 _ => Vec::new(),
@@ -1155,7 +1132,7 @@ fn run_media_cli_with_options(
                     "input": input,
                     "id": id,
                     "ok": ok && timing_error.is_none() && copy_error.is_none(),
-                    "error": copy_error.as_ref().map(|message| serde_json::json!({"code":"copy_failed","message":message})).or_else(|| timing_error.as_ref().map(|(code, message)| serde_json::json!({"code":code,"message":message}))).or_else(|| job.error.as_ref().map(|message| serde_json::json!({"code":failure_code,"message":message}))).or_else(|| (!ok).then(|| serde_json::json!({"code":failure_code,"message":format!("job ended in {:?}", job.stage)}))),
+                    "error": copy_error.as_ref().map(|message| serde_json::json!({"code":"copy_failed","message":message})).or_else(|| timing_error.as_ref().map(|(code, message)| serde_json::json!({"code":code,"message":message}))).or_else(|| job.error.as_ref().map(|message| serde_json::json!({"code":failure_code,"message":message}))).or_else(|| (!ok).then(|| serde_json::json!({"code":failure_code,"message":text().job_ended.replace("{stage}", &format!("{:?}", job.stage))}))),
                     "title": row.as_ref().and_then(|r| r.title.clone()),
                     "media_path": row.as_ref().and_then(|r| r.media_path.clone()),
                     "media_meta": row.as_ref().and_then(|r| r.media_meta.clone()),
@@ -1270,9 +1247,14 @@ fn run_doctor_cli(dry_run: bool, workspace: Option<&Path>) -> i32 {
 }
 
 fn request_args(request: JsonRequest) -> Result<(Vec<String>, bool), String> {
-    let command = request.command.as_deref().ok_or("request needs command")?;
+    let command = request
+        .command
+        .as_deref()
+        .ok_or_else(|| text().request_needs_command)?;
     if !matches!(command, "transcribe" | "extract") {
-        return Err(format!("unsupported request command {command}"));
+        return Err(text()
+            .request_command_unsupported
+            .replace("{command}", command));
     }
     let mut inputs = request.inputs.unwrap_or_default();
     if let Some(input) = request.input {
@@ -1294,7 +1276,7 @@ fn request_args(request: JsonRequest) -> Result<(Vec<String>, bool), String> {
                     | rightkit_ingest_protocol::MediaAction::Images
             )
         {
-            return Err("request media must use extract with download or images action".into());
+            return Err(text().request_media_unsupported.into());
         }
         if media.action == rightkit_ingest_protocol::MediaAction::Images {
             args.push("--images".into());
@@ -1363,7 +1345,7 @@ fn run_request(payload: &str, global_dry_run: bool) -> i32 {
             2
         }
         None => {
-            print_error(true, "invalid_request", "request needs command");
+            print_error(true, "invalid_request", text().request_needs_command);
             2
         }
     }
@@ -1383,15 +1365,11 @@ pub(super) fn run_cli(args: &[String]) -> i32 {
             .map(|(_, arg)| arg.as_str())
             .collect::<Vec<_>>();
         if !extra.is_empty() || args.iter().skip(index + 1).any(|arg| arg == "--request") {
-            print_error(
-                true,
-                "invalid_request",
-                "--request accepts one payload plus optional --dry-run",
-            );
+            print_error(true, "invalid_request", text().request_takes_one_payload);
             return 2;
         }
         let Some(source) = args.get(index + 1) else {
-            print_error(true, "invalid_request", "--request needs JSON or -");
+            print_error(true, "invalid_request", text().request_needs_payload);
             return 2;
         };
         let payload = if source == "-" {
@@ -1413,7 +1391,7 @@ pub(super) fn run_cli(args: &[String]) -> i32 {
         .cloned()
         .collect();
     let Some(command) = filtered.first().cloned() else {
-        print_error(true, "usage", "expected doctor, transcribe or extract");
+        print_error(true, "usage", text().expected_command);
         return 2;
     };
     filtered.remove(0);
@@ -1429,7 +1407,7 @@ pub(super) fn run_cli(args: &[String]) -> i32 {
                     }
                 },
                 _ => {
-                    print_error(true, "invalid_request", "doctor accepts --workspace <dir>");
+                    print_error(true, "invalid_request", text().doctor_takes_workspace_only);
                     return 2;
                 }
             };

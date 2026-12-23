@@ -8,7 +8,7 @@
 //! asked for with [`RESTART_FLAG`] before the app is stopped, then [`AGAIN_FLAG`] starts it on the
 //! same session data.
 use rightkit_agent_tools::ToolError;
-use rightkit_child_process::{AdoptedIdentity, OwnedChild, OwnedCommand, StartToken};
+use rightkit_child_process::{AdoptedIdentity, NoWindow, OwnedChild, OwnedCommand, StartToken};
 use rightkit_daemon::{read_live_record, stop_identity, Client, StopOptions, Suite};
 use rightkit_fs::private::write_private_text;
 use serde::{Deserialize, Serialize};
@@ -520,6 +520,7 @@ fn close(suite: &Suite, req: &Request) -> Result<Value, ToolError> {
         .arg(RESTORE_FLAG)
         .env_remove(TOKEN_ENV)
         .stdin(Stdio::null())
+        .no_window()
         .output()
         .map_err(|e| failed(format!("cannot start the restore: {e}")))?;
     let report = last_json(&String::from_utf8_lossy(&output.stdout)).unwrap_or_else(

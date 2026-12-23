@@ -33,6 +33,13 @@ public struct ProviderAccount: Codable, Identifiable, Equatable, Sendable {
     public var model: String
     public var authMode: AuthMode
 
+    /// `message` when this account or the requested model is one the host no longer runs, else nil.
+    public func refusal(
+        model requested: String, removedAccountID: String, removedModelID: String, message: String
+    ) -> String? {
+        id == removedAccountID || requested == removedModelID ? message : nil
+    }
+
     public var openCodeService: OpenCodeService? {
         guard let url = URL(string: baseURL), url.host == "opencode.ai" else { return nil }
         switch url.path.trimmingCharacters(in: CharacterSet(charactersIn: "/")) {

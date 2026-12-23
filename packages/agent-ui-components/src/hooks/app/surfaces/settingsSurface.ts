@@ -2,7 +2,7 @@
 // Pure forwarding into the host's settings pane builder; no effects.
 
 import { downloadSupportBundle } from "@rightkit/agent-ui-hooks/hooks/app/useAppSessionActions";
-import type { RuntimeTab } from "@rightkit/agent-ui-workbench/components/RuntimePane";
+import type { RuntimeTab } from "@rightkit/agent-ui-workbench/components/runtime/runtimePaneTypes";
 import type { SettingsTab } from "../../../components/settings/types.js";
 import type { AppSurfaceInputs } from "./types.js";
 

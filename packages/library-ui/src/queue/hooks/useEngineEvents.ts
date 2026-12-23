@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { DisplayJob, EngineLifecycleEvent, JobEvent } from "../contract.js";
 import { formatInvokeError } from "../lib/errorMessage.js";
 import { invoke, listen } from "../lib/ipc/index.js";
@@ -27,6 +27,8 @@ export function useEngineEvents(args: {
   beginSnapshot: () => number;
   /** Merges the subscribe snapshot, dropping it when a newer flight superseded it. */
   applySnapshot: (seq: number, persisted: DisplayJob[]) => void;
+  /** The app's sentence for a finished job, by its title or input. */
+  jobReady: (name: string | null) => string;
   /** Treat a subscription without a snapshot as a failed one: report it and read the queue
    *  with `get_jobs`. Off by default: the rows then wait for the next event or resync. */
   fallbackWithoutSnapshot?: boolean;
@@ -42,6 +44,10 @@ export function useEngineEvents(args: {
     applySnapshot,
     fallbackWithoutSnapshot = false,
   } = args;
+
+  // A ref, so new words never restart the subscription.
+  const jobReadyRef = useRef(args.jobReady);
+  jobReadyRef.current = args.jobReady;
 
   const [lifecycle, setLifecycle] = useState<EngineLifecycleEvent | null>(null);
 
@@ -70,7 +76,7 @@ export function useEngineEvents(args: {
         });
         if (ev.stage === "done") {
           const job = jobsRef.current.find((j) => j.id === ev.id);
-          void notifyReady(`${job?.title ?? job?.input ?? "Job"} is ready`);
+          void notifyReady(jobReadyRef.current(job?.title ?? job?.input ?? null));
         }
       },
       // Relabel a card mid-run (e.g. /p/ -> carousel).

@@ -1,0 +1,240 @@
+//! Pointer and key orders against a real WKWebView (rightkit#2968). The window is hidden and the app never takes the
+//! focus. Two tests hold the page or the main thread for 12 s, longer than an order may take.
+#[cfg(not(target_os = "macos"))]
+fn main() {}
+
+#[cfg(target_os = "macos")]
+fn main() {
+    mac::main()
+}
+
+#[cfg(target_os = "macos")]
+mod mac {
+    use rightkit_control::live::{eval, order};
+    use serde_json::{json, Value};
+    use std::panic::{catch_unwind, AssertUnwindSafe};
+    use std::time::{Duration, Instant};
+    use tauri::test::{mock_context, noop_assets};
+    use tauri::{WebviewUrl, WebviewWindow, WebviewWindowBuilder, Wry};
+
+    type Win = WebviewWindow<Wry>;
+    const NAMES: [&str; 8] = [
+        "keys_reach_the_page_by_name",
+        "keys_edit_a_text_field",
+        "a_click_is_confirmed_and_seen_once",
+        "a_click_the_page_hides_is_unconfirmed",
+        "a_click_that_navigates_is_unconfirmed_and_the_next_page_takes_orders",
+        "a_slow_page_after_the_click_is_unconfirmed_and_clicked_once",
+        "a_page_stalled_past_the_deadline_is_never_clicked",
+        "a_main_thread_stalled_past_the_deadline_never_clicks",
+    ];
+
+    fn sleep(ms: u64) {
+        std::thread::sleep(Duration::from_millis(ms));
+    }
+
+    /// A new document for every test, so none inherits what another left behind.
+    fn page(win: &Win) {
+        eval(win, "(function(){window.OLD=1;location.replace('about:blank?'+Math.random());return '1'})()").expect("reload");
+        until(
+            win,
+            "typeof window.OLD+' '+document.readyState",
+            "undefined complete",
+        );
+        fill(win);
+    }
+
+    fn fill(win: &Win) {
+        eval(
+            win,
+            "(function(){document.body.innerHTML='<textarea id=t style=\"position:fixed;left:0;top:200px;width:300px;height:80px\"></textarea><button id=b style=\"position:fixed;left:20px;top:20px;width:200px;height:100px\">go</button>';window.K=[];window.C=[0,0,0];addEventListener('keydown',function(e){K.push(e.key)});b.addEventListener('mousedown',function(){C[0]++});b.addEventListener('mouseup',function(){C[1]++});b.addEventListener('click',function(){C[2]++});return '1'})()",
+        )
+        .expect("page");
+    }
+
+    fn until(win: &Win, js: &str, want: &str) {
+        let end = Instant::now() + Duration::from_secs(5);
+        loop {
+            let got = eval(win, js).unwrap_or_else(|e| format!("error {e}"));
+            if got == want {
+                return;
+            }
+            assert!(Instant::now() < end, "{js}: ACTUAL {got} EXPECTED {want}");
+            sleep(20);
+        }
+    }
+
+    fn click(win: &Win) -> (Result<Value, String>, Duration) {
+        let start = Instant::now();
+        let reply = order(win, "click", json!({"x": 120, "y": 70}));
+        println!("    click: {reply:?} after {:?}", start.elapsed());
+        (reply, start.elapsed())
+    }
+
+    fn keys_reach_the_page_by_name(win: &Win) {
+        eval(
+            win,
+            "(function(){t.value='one two';t.focus();t.setSelectionRange(3,3);return '1'})()",
+        )
+        .unwrap();
+        let keys = [
+            ("up", "ArrowUp"),
+            ("down", "ArrowDown"),
+            ("left", "ArrowLeft"),
+            ("right", "ArrowRight"),
+            ("home", "Home"),
+            ("end", "End"),
+            ("pageup", "PageUp"),
+            ("pagedown", "PageDown"),
+            ("forwarddelete", "Delete"),
+            ("delete", "Backspace"),
+            ("f1", "F1"),
+            ("f5", "F5"),
+            ("f12", "F12"),
+            ("escape", "Escape"),
+            ("tab", "Tab"),
+        ];
+        for (key, _) in keys {
+            order(win, "key", json!({"key": key})).unwrap_or_else(|e| panic!("{key}: {e}"));
+        }
+        let want = keys.map(|(_, name)| name).join(",");
+        until(win, "K.join(',')", &want);
+    }
+
+    fn keys_edit_a_text_field(win: &Win) {
+        eval(win, "(function(){t.value='';t.focus();return '1'})()").unwrap();
+        order(win, "type", json!({"text": "abcd"})).unwrap();
+        until(win, "t.value", "abcd");
+        for key in ["left", "left", "forwarddelete"] {
+            order(win, "key", json!({"key": key})).unwrap();
+        }
+        until(win, "t.value+'|'+t.selectionStart", "abd|2");
+        order(win, "key", json!({"key": "delete"})).unwrap();
+        until(win, "t.value+'|'+t.selectionStart", "ad|1");
+        order(win, "key", json!({"key": "shift+right"})).unwrap();
+        until(win, "t.selectionStart+'-'+t.selectionEnd", "1-2");
+        order(win, "key", json!({"key": "cmd+left"})).unwrap();
+        until(win, "t.selectionStart+'-'+t.selectionEnd", "0-0");
+    }
+
+    fn a_click_is_confirmed_and_seen_once(win: &Win) {
+        let (reply, _) = click(win);
+        assert_eq!(reply.unwrap(), json!({"ok": true, "effect": "confirmed"}));
+        until(win, "C.join()", "1,1,1");
+    }
+
+    fn a_click_the_page_hides_is_unconfirmed(win: &Win) {
+        eval(win, "(function(){window.H=0;window.__hide=function(e){H++;e.stopImmediatePropagation()};addEventListener('mouseup',__hide,true);return '1'})()").unwrap();
+        let (reply, _) = click(win);
+        eval(
+            win,
+            "(function(){removeEventListener('mouseup',__hide,true);return '1'})()",
+        )
+        .unwrap();
+        assert_eq!(reply.unwrap(), json!({"ok": true, "effect": "unconfirmed"}));
+        until(win, "H+','+C[0]", "1,1");
+    }
+
+    fn a_click_that_navigates_is_unconfirmed_and_the_next_page_takes_orders(win: &Win) {
+        eval(win, "(function(){window.OLD=1;addEventListener('mouseup',function(e){e.stopImmediatePropagation();location.href='about:blank?next'},true);return '1'})()").unwrap();
+        let (reply, _) = click(win);
+        assert_eq!(reply.unwrap(), json!({"ok": true, "effect": "unconfirmed"}));
+        until(
+            win,
+            "typeof window.OLD+' '+document.readyState",
+            "undefined complete",
+        );
+        fill(win);
+        a_click_is_confirmed_and_seen_once(win);
+    }
+
+    fn a_slow_page_after_the_click_is_unconfirmed_and_clicked_once(win: &Win) {
+        eval(win, "(function(){b.addEventListener('mousedown',function(){var e=Date.now()+4000;while(Date.now()<e);});return '1'})()").unwrap();
+        let (reply, took) = click(win);
+        assert_eq!(reply.unwrap(), json!({"ok": true, "effect": "unconfirmed"}));
+        assert!(took < Duration::from_secs(10), "{took:?}");
+        until(win, "C.join()", "1,1,1");
+        sleep(500);
+        until(win, "C.join()", "1,1,1");
+    }
+
+    fn never_clicked(win: &Win, reply: Result<Value, String>, took: Duration) {
+        let error = reply.unwrap_err();
+        assert!(error.contains("was not dispatched"), "{error}");
+        assert!(took < Duration::from_secs(15), "{took:?}");
+        until(win, "C.join()", "0,0,0");
+        sleep(1500);
+        until(win, "C.join()", "0,0,0");
+    }
+
+    fn a_page_stalled_past_the_deadline_is_never_clicked(win: &Win) {
+        eval(win, "(function(){setTimeout(function(){var e=Date.now()+12000;while(Date.now()<e);},0);return '1'})()").unwrap();
+        sleep(200);
+        let (reply, took) = click(win);
+        never_clicked(win, reply, took);
+    }
+
+    fn a_main_thread_stalled_past_the_deadline_never_clicks(win: &Win) {
+        win.run_on_main_thread(|| sleep(12_000)).unwrap();
+        sleep(200);
+        let (reply, took) = click(win);
+        never_clicked(win, reply, took);
+    }
+
+    pub fn main() {
+        if std::env::args().any(|a| a == "--list") {
+            if !std::env::args().any(|a| a == "--ignored") {
+                NAMES.iter().for_each(|n| println!("{n}: test"));
+            }
+            return;
+        }
+        let mut app = tauri::Builder::<Wry>::new()
+            .build(mock_context(noop_assets()))
+            .expect("app");
+        app.set_activation_policy(tauri::ActivationPolicy::Prohibited);
+        let win = WebviewWindowBuilder::new(
+            &app,
+            "main",
+            WebviewUrl::External("about:blank".parse().unwrap()),
+        )
+        .inner_size(800.0, 600.0)
+        .visible(false)
+        .focused(false)
+        .incognito(true)
+        .build()
+        .expect("window");
+        std::thread::spawn(move || {
+            let tests: [fn(&Win); 8] = [
+                keys_reach_the_page_by_name,
+                keys_edit_a_text_field,
+                a_click_is_confirmed_and_seen_once,
+                a_click_the_page_hides_is_unconfirmed,
+                a_click_that_navigates_is_unconfirmed_and_the_next_page_takes_orders,
+                a_slow_page_after_the_click_is_unconfirmed_and_clicked_once,
+                a_page_stalled_past_the_deadline_is_never_clicked,
+                a_main_thread_stalled_past_the_deadline_never_clicks,
+            ];
+            println!("running {} tests", tests.len());
+            let mut failed = 0;
+            for (name, test) in NAMES.iter().zip(tests) {
+                let done = catch_unwind(AssertUnwindSafe(|| {
+                    order(&win, "focus", json!({})).expect("focus");
+                    page(&win);
+                    test(&win)
+                }));
+                println!(
+                    "test {name} ... {}",
+                    if done.is_ok() { "ok" } else { "FAILED" }
+                );
+                failed += usize::from(done.is_err());
+            }
+            println!(
+                "test result: {}. {} passed; {failed} failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s",
+                if failed == 0 { "ok" } else { "FAILED" },
+                tests.len() - failed
+            );
+            std::process::exit(if failed == 0 { 0 } else { 101 });
+        });
+        app.run(|_, _| {});
+    }
+}

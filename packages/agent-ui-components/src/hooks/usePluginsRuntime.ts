@@ -70,6 +70,32 @@ export function hasPluginUpdate(current: string, catalog: string): boolean {
   return comparePluginVersions(current, catalog) < 0;
 }
 
+/** How many installed plugins have a newer version in the catalog. */
+export function pluginUpdateCount(
+  plugins: readonly PluginManifest[],
+  catalog: readonly PluginMarketplaceEntry[],
+): number {
+  return catalog.filter((entry) => {
+    const installed = plugins.find((plugin) => plugin.id === entry.id);
+    return installed !== undefined && hasPluginUpdate(installed.version, entry.version);
+  }).length;
+}
+
+/** A local install needs a source and consent, with nothing else in flight. */
+export function pluginInstallBlocked(draft: PluginInstallDraft, pendingId: string | null): boolean {
+  return pendingId !== null || !draft.sourcePath.trim() || !draft.trustAccepted;
+}
+
+/** A catalog sync needs its URL, its pinned hash and consent. */
+export function marketplaceSyncBlocked(draft: PluginMarketplaceSyncDraft, pendingId: string | null): boolean {
+  return pendingId !== null || !draft.catalogUrl.trim() || !draft.expectedSha256.trim() || !draft.trustAccepted;
+}
+
+/** A catalog install needs consent. */
+export function marketplaceInstallBlocked(draft: PluginMarketplaceInstallDraft, pendingId: string | null): boolean {
+  return !draft.trustAccepted || pendingId !== null;
+}
+
 export function usePluginsRuntime({
   config,
   formatError,

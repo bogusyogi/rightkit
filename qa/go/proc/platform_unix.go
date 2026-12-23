@@ -109,10 +109,33 @@ func (c *Child) platformTreeMembers() ([]uint32, error) {
 
 func (c *Child) platformForceKill() error {
 	err := syscall.Kill(-int(c.groupID()), syscall.SIGKILL)
+	// macOS answers this for a group of which only the exited, uncollected child is left.
+	if errors.Is(err, syscall.EPERM) && c.aloneAndExited() {
+		return nil
+	}
 	if err != nil && !errors.Is(err, syscall.ESRCH) {
 		return err
 	}
 	return nil
+}
+
+// aloneAndExited reports an exited, uncollected child whose group has no other member. The caller
+// holds the lock.
+func (c *Child) aloneAndExited() bool {
+	exited, err := exitedNoReap(c.pid)
+	if err != nil || !exited {
+		return false
+	}
+	table, err := platformProcessTable()
+	if err != nil {
+		return false
+	}
+	for _, e := range table {
+		if e.PGID == c.groupID() && e.PID != c.pid {
+			return false
+		}
+	}
+	return true
 }
 
 func (c *Child) platformMaxRSS(state *os.ProcessState) OptU64 {

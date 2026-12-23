@@ -52,11 +52,3 @@ export function isPlaylistUrl(input: string): boolean {
       return false;
   }
 }
-
-/** The notice shown once a playlist is queued. */
-export function playlistQueuedNotice(response: Pick<PlaylistResponse, "accepted" | "rejected">): string {
-  const n = response.accepted;
-  const base = `Queued ${n} ${n === 1 ? "video" : "videos"}`;
-  const skipped = response.rejected.length;
-  return skipped > 0 ? `${base} (${skipped} skipped)` : base;
-}

@@ -37,6 +37,13 @@ public struct MobileCapabilityClient: Sendable {
     private let free: Free
     private let labels: Labels
 
+    /// Copies the executor's self-test reply and releases the host's string; nil when there is none.
+    public func selfTestReply(_ selfTest: () -> UnsafeMutablePointer<CChar>?) -> String? {
+        guard let pointer = selfTest() else { return nil }
+        defer { free(pointer) }
+        return String(cString: pointer)
+    }
+
     public init(catalog: @escaping Call, probe: @escaping Call, free: @escaping Free, labels: Labels) {
         self.catalogCall = catalog
         self.probeCall = probe

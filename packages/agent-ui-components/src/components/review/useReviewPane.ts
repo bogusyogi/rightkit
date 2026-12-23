@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { stagePaths } from "@rightkit/agent-ui-core/lib/daemon/delivery-environments-attention";
+import { stagePaths, unstagePaths } from "@rightkit/agent-ui-core/lib/daemon/delivery-environments-attention";
 import type { DaemonConfig } from "@rightkit/agent-ui-core/lib/types/settings-plugins";
 import {
   type ChangeEntry,
@@ -320,6 +320,28 @@ export function useReviewPane({
     toggleViewed,
     setSearch,
   };
+}
+
+/** Stages or unstages one changed file, then reloads its diff. A reverted entry is left alone. */
+export async function applyEntryStage(
+  config: DaemonConfig | null,
+  workspaceRoot: string | null,
+  entry: ChangeEntry,
+  stage: ChangeStage,
+  refreshDiff: (path: string) => unknown,
+): Promise<void> {
+  if (!config || !workspaceRoot || stage === "reverted") return;
+  try {
+    if (stage === "staged") {
+      await stagePaths(config, workspaceRoot, [entry.path]);
+    } else {
+      await unstagePaths(config, workspaceRoot, [entry.path]);
+    }
+    dispatch({ type: "stage/set", mutationId: entry.mutationId, stage });
+    await refreshDiff(entry.path);
+  } catch (err) {
+    dispatch({ type: "capture/fail", message: errorMessage(err) });
+  }
 }
 
 function errorMessage(err: unknown): string {

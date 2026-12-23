@@ -1,9 +1,7 @@
-//! End-to-end tests for `publish_download` on the real file system (and, on Windows, the real
-//! scanner).
+//! End-to-end tests for `publish_download` on the real file system. The block of a threat is in
+//! `publish_download_threat.rs`.
 #![cfg(feature = "fs")]
 
-#[cfg(windows)]
-use rightkit_fs::PublishDownloadError;
 use rightkit_fs::{publish_download, NameOptions};
 use std::path::{Path, PathBuf};
 use std::sync::Barrier;
@@ -99,27 +97,6 @@ fn a_missing_folder_is_an_error_and_is_not_created() {
     let d = dir("missing");
     let target = d.join("gone");
     assert!(publish_download(&target, "a.txt", b"1", &NameOptions::default()).is_err());
-    assert!(entries(&d).is_empty());
-    let _ = std::fs::remove_dir_all(&d);
-}
-
-/// The standard antivirus test string, in two halves so this source file is not flagged. Needs
-/// Microsoft Defender to be on; it raises a threat notice. If real-time protection stops the write
-/// before the scan, this fails with another error: the scan block is then unproven on that machine.
-#[cfg(windows)]
-#[test]
-fn a_threat_is_not_saved_and_leaves_nothing() {
-    let d = dir("threat");
-    let eicar = [
-        r"X5O!P%@AP[4\PZX54(P^)7CC)7}$EICAR-STANDARD-",
-        "ANTIVIRUS-TEST-FILE!$H+H*",
-    ]
-    .concat();
-    let saved = publish_download(&d, "eicar.com", eicar.as_bytes(), &NameOptions::default());
-    assert!(
-        matches!(saved, Err(PublishDownloadError::Blocked)),
-        "{saved:?}"
-    );
     assert!(entries(&d).is_empty());
     let _ = std::fs::remove_dir_all(&d);
 }

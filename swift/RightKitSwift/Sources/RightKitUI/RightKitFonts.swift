@@ -39,4 +39,44 @@ public enum RightKitFonts {
         }
     }
 }
+
+/// Registers bundled font files from their data and remembers each one's PostScript name.
+public final class RightKitGraphicsFontRegistry: @unchecked Sendable {
+    private let lock = NSLock()
+    private var registered = false
+    private var names: [String: String] = [:]
+
+    public init() {}
+
+    /// Runs once per registry; a missing or unreadable file is skipped.
+    public func register(resources: [String], withExtension fileExtension: String, in bundle: Bundle) {
+        lock.lock()
+        defer { lock.unlock() }
+        guard !registered else { return }
+
+        for resource in resources {
+            guard let url = bundle.url(forResource: resource, withExtension: fileExtension),
+                  let decoded = try? Data(contentsOf: url),
+                  let provider = CGDataProvider(data: decoded as CFData),
+                  let font = CGFont(provider)
+            else { continue }
+
+            var error: Unmanaged<CFError>?
+            let didRegister = CTFontManagerRegisterGraphicsFont(font, &error)
+            let alreadyRegistered = error
+                .map { CFErrorGetCode($0.takeRetainedValue()) == CTFontManagerError.alreadyRegistered.rawValue }
+                ?? false
+            if didRegister || alreadyRegistered {
+                names[resource] = font.postScriptName as String?
+            }
+        }
+        registered = true
+    }
+
+    public func name(for resource: String) -> String? {
+        lock.lock()
+        defer { lock.unlock() }
+        return names[resource]
+    }
+}
 #endif

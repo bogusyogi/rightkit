@@ -25,5 +25,12 @@ pub mod queue;
 pub mod runtime_paths;
 pub mod shell_config;
 pub mod startup;
+
+/// The app's sentences.
+pub(crate) fn text() -> &'static rightkit_ingest_protocol::host::IngestText {
+    #[cfg(test)]
+    test_support::install_for_tests();
+    &rightkit_ingest_protocol::host::host().text
+}
 #[cfg(test)]
 mod test_support;

@@ -4,6 +4,7 @@ import { useState } from "react";
 import { ActionDialog } from "@rightkit/react-shell/react";
 import Icon from "@rightkit/agent-ui-core/components/Icon";
 import usePersistentTerminal from "../hooks/usePersistentTerminal.js";
+import { selectTerminalProcess } from "../hooks/useTerminalPaneLayout.js";
 import type { DaemonConfig, ExecutionProcessRow } from "@rightkit/agent-ui-core/lib/types";
 import type { ProjectContext } from "@rightkit/agent-ui-core/lib/terminal/suggest/suggestionEngine";
 import { useTerminalOverlay } from "../hooks/useTerminalOverlay.js";
@@ -44,10 +45,7 @@ export function PersistentTerminal({
 }: PersistentTerminalProps) {
   const [stopCandidate, setStopCandidate] = useState<ExecutionProcessRow | null>(null);
   const terminal = usePersistentTerminal({ config, sessionId, workspaceRoot });
-  const selectedProcess =
-    terminal.processes.find((process) => process.id === terminal.selectedProcessId) ??
-    terminal.processes[0] ??
-    null;
+  const selectedProcess = selectTerminalProcess(terminal.processes, terminal.selectedProcessId);
 
   const { mounted, visible, style, suggestions, ghostSuggestion, ghostHostRef, addSelection } =
     useTerminalOverlay({

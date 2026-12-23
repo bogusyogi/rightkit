@@ -28,13 +28,29 @@ function preflight(t, manifest, workflows) {
   return output;
 }
 
-const triggered = (job) => `name: x\non:\n  workflow_dispatch:\npermissions:\n  contents: read\njobs:\n  ${job}:\n    runs-on: macos-15\n    steps:\n      - name: Configure private Swift package access\n        env:\n          RIGHT_GIT_PRIVATE_TOKEN_0: \${{ secrets.PRIVATE_SWIFT_READ }}\n        run: echo\n`;
+const input = (name, required = true) => `      ${name}:\n        type: string\n        required: ${required}\n`;
+const GATE_INPUTS = input("request_id") + input("expected_sha") + input("expected_tree");
+const triggered = (job, inputs = GATE_INPUTS) => `name: x\non:\n  workflow_dispatch:\n${inputs && `    inputs:\n${inputs}`}permissions:\n  contents: read\njobs:\n  ${job}:\n    runs-on: macos-15\n    steps:\n      - name: Configure private Swift package access\n        env:\n          RIGHT_GIT_PRIVATE_TOKEN_0: \${{ secrets.PRIVATE_SWIFT_READ }}\n        run: echo\n`;
 const swift = { privatePackages: [{ secret: "PRIVATE_SWIFT_READ" }] };
 
 test("ci, qualification and swift-check may hold the private Swift credential when dispatched", (t) => {
   const output = preflight(t, { swift, lanes: ["ci", "qualification", "swift-check"] },
     { "ci.yml": triggered("ci"), "qualification.yml": triggered("qualification"), "swift-check.yml": triggered("swift-check") });
   assert.doesNotMatch(output, /workflow_dispatch trigger|right-git managed|right-git-ci-only/, output);
+});
+
+test("a hand start without the gate's required commit and tree may not hold it", (t) => {
+  const ask = (inputs) => preflight(t, { swift, lanes: ["ci"] }, { "ci.yml": triggered("ci", inputs) });
+  const refused = /without the gate's required inputs expected_sha and expected_tree/;
+  assert.doesNotMatch(ask(GATE_INPUTS), refused);
+  for (const inputs of ["", input("expected_sha"), input("expected_sha") + input("expected_tree", false), input("expected_sha", false) + input("expected_tree")]) assert.match(ask(inputs), refused, inputs || "no inputs");
+  const nested = input("expected_sha", false).replace("type: string", "description: |\n          required: true") + input("expected_tree");
+  assert.match(ask(nested), refused, "a description is no requirement");
+  const rewritten = (on) => preflight(t, { swift, lanes: ["ci"] }, { "ci.yml": triggered("ci", "").replace("on:\n  workflow_dispatch:\n", on) });
+  const underCall = `on:\n  workflow_dispatch:\n  workflow_call:\n    inputs:\n${GATE_INPUTS}`;
+  for (const on of [underCall, "on: [push, workflow_dispatch]\n", "on: [push,\n  workflow_dispatch]\n", 'on:\n  "workflow_dispatch":\n']) assert.match(rewritten(on), refused, on);
+  assert.doesNotMatch(rewritten("on:\n  push:\n    branches: [main]\n"), refused);
+  assert.doesNotMatch(rewritten("on: [push, pull_request]\n"), refused);
 });
 
 test("no other workflow may hold it, dispatched or not", (t) => {

@@ -236,3 +236,28 @@ export function formatUsageDate(isoString: string): string {
     ? isoString
     : new Intl.DateTimeFormat(undefined, { dateStyle: "medium" }).format(date);
 }
+
+/** The share of a session's prompt tokens that came from the prompt cache, clamped to the prompt. */
+export function promptCacheShare(promptTokens: number, cacheReadTokens: number) {
+  const prompt = Math.max(0, promptTokens);
+  const cached = Math.min(prompt, Math.max(0, cacheReadTokens));
+  const share = prompt === 0 ? 0 : cached / prompt;
+  return { prompt, cached, share, percent: Math.round(share * 100) };
+}
+
+/** Whether a session has any usage figure or note to show. */
+export function hasSessionUsage(totalTokens: number, costUsd: number, note?: string | null): boolean {
+  return totalTokens > 0 || costUsd > 0 || Boolean(note);
+}
+
+/** Cost of one turn: finer decimals the smaller it is. */
+export function formatTurnCost(costUsd: number): string {
+  if (costUsd < 0.0001) return `$${costUsd.toFixed(6)}`;
+  if (costUsd < 1) return `$${costUsd.toFixed(4)}`;
+  return `$${costUsd.toFixed(2)}`;
+}
+
+/** The session total once there is usage, otherwise the context size. */
+export function shownTokenCount(hasUsage: boolean, totalTokens: number, contextTokens: number) {
+  return { sessionTotal: hasUsage, count: hasUsage ? totalTokens : contextTokens };
+}
