@@ -88,7 +88,7 @@ fn normal_mode_direct_insert_is_undoable() {
 #[test]
 fn direct_edits_join_the_active_vim_insert_transaction() {
     let mut composer = vim_composer("abc");
-    composer.enable_vim_in_insert_mode();
+    keys(&mut composer, "i");
     composer.handle_paste("ABC".to_owned());
     keys(&mut composer, "D");
     escape(&mut composer);

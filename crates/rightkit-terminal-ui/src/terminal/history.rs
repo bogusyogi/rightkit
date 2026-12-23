@@ -919,7 +919,7 @@ mod tests {
 
         // 0-based (7, 11) is 1-based row 12, column 8.
         assert!(
-            rendered(&out).ends_with("\x1b[12;8H"),
+            rendered(&out).ends_with("\x1b[12;8H\x1b[?2026l"),
             "expected a trailing cursor restore, got {:?}",
             rendered(&out)
         );

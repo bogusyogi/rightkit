@@ -446,11 +446,13 @@ mod tests {
     #[test]
     fn unfocused_turn_completion_notifies_and_focused_does_not() {
         let mut n = TerminalNotifier::new(NotifyMethod::Osc9, false, Path::new("/w/repo"));
+        n.program_status = false;
         n.set_focus(false);
         assert_eq!(run(&mut n, true, false), "");
         assert_eq!(run(&mut n, false, false), "\x1b]9;Agent finished\x07");
 
         let mut focused = TerminalNotifier::new(NotifyMethod::Osc9, false, Path::new("/w/repo"));
+        focused.program_status = false;
         focused.set_focus(true);
         run(&mut focused, true, false);
         assert_eq!(run(&mut focused, false, false), "");
@@ -459,12 +461,14 @@ mod tests {
     #[test]
     fn approval_prompt_notifies_once_and_off_is_silent() {
         let mut n = TerminalNotifier::new(NotifyMethod::Bel, false, Path::new("/w/repo"));
+        n.program_status = false;
         n.set_focus(false);
         run(&mut n, true, false);
         assert_eq!(run(&mut n, true, true), "\x07");
         assert_eq!(run(&mut n, true, true), "");
 
         let mut off = TerminalNotifier::new(NotifyMethod::Off, false, Path::new("/w/repo"));
+        off.program_status = false;
         off.set_focus(false);
         run(&mut off, true, false);
         assert_eq!(run(&mut off, false, false), "");

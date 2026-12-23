@@ -1000,6 +1000,7 @@ mod tests {
                     age: "3h ago".into(),
                     workspace: "myrepo".into(),
                     preview: "fix the resume picker".into(),
+                    ..Default::default()
                 },
             )]
             .into_iter()

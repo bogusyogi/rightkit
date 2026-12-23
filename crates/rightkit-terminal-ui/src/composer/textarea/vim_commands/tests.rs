@@ -1,8 +1,5 @@
 use super::super::TextArea;
 use super::VimAction;
-use crate::composer::keymap::KeyChordMatch;
-use crate::composer::keymap::KeyChordMatcher;
-use crate::composer::keymap::RuntimeKeymap;
 use crossterm::event::KeyCode;
 use crossterm::event::KeyEvent;
 use crossterm::event::KeyModifiers;
@@ -17,20 +14,13 @@ fn vim_textarea(text: &str, cursor: usize) -> TextArea {
 }
 
 fn keys(textarea: &mut TextArea, keys: &str) {
-    let keymap = RuntimeKeymap::defaults();
-    let mut matcher = KeyChordMatcher::default();
     for key in keys.chars() {
         let code = match key {
             '\n' => KeyCode::Enter,
             '\x1b' => KeyCode::Esc,
             ch => KeyCode::Char(ch),
         };
-        let event = KeyEvent::new(code, KeyModifiers::NONE);
-        match matcher.advance(event, &keymap.chords, textarea.keymap_contexts()) {
-            KeyChordMatch::PassThrough => textarea.input(event),
-            KeyChordMatch::Completed(event) => textarea.input(event),
-            KeyChordMatch::Pending(_) | KeyChordMatch::Cancelled | KeyChordMatch::Ignored => {}
-        }
+        textarea.input(KeyEvent::new(code, KeyModifiers::NONE));
     }
 }
 

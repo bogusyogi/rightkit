@@ -76,7 +76,7 @@ impl std::fmt::Debug for MemCreds {
 
 impl MemCreds {
     pub(crate) fn new() -> Self {
-        let ns = Namespace::new(super::service()).expect("fixed service");
+        let ns = Namespace::new(crate::credentials::service()).expect("fixed service");
         Self {
             store: Store::open(Config::new(ns).backend(Arc::new(MemBackend::default()))),
         }
