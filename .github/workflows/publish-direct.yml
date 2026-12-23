@@ -76,6 +76,8 @@ jobs:
             packages/release/adapter-env.mjs
             packages/release/adhoc-entitlements.mjs
             packages/release/admission-host.mjs
+            packages/release/gate-step-env.mjs
+            packages/release/mac-signed-policy.mjs
             packages/release/atomic-write.mjs
             packages/release/background-process.mjs
             packages/release/broker-client.mjs
