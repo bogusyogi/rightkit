@@ -1808,6 +1808,7 @@
         "./processHistory",
         "./styles.css",
         "./tauri",
+        "./views/Monitor",
         "./views/Storage",
         "./views/monitor.css",
         "./visible",

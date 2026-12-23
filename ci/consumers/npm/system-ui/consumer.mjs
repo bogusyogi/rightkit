@@ -8,7 +8,7 @@ const recipeId = 'system-ui-root-export-consumer';
 const result = { recipeId, schemaVersion: 1, ok: false, host: { platform: process.platform, arch: process.arch, node: process.version }, artifact: null, scenarios: [], errors: [], nativeHostQualified: false };
 const failure = error => ({ name: error?.name ?? 'Error', message: String(error?.message ?? error) });
 const required = name => { assert(process.env[name], `${name} is required`); return process.env[name]; };
-const surface = [".", "./activityLease", "./activityTimeline", "./api", "./chartGeometry", "./components/Chart", "./duplicateReview", "./healthReadings", "./host", "./metrics", "./package.json", "./processHistory", "./styles.css", "./tauri", "./views/Storage", "./views/monitor.css", "./visible", "./visiblePoll"];
+const surface = [".", "./activityLease", "./activityTimeline", "./api", "./chartGeometry", "./components/Chart", "./duplicateReview", "./healthReadings", "./host", "./metrics", "./package.json", "./processHistory", "./styles.css", "./tauri", "./views/Monitor", "./views/Storage", "./views/monitor.css", "./visible", "./visiblePoll"];
 const expected = ["useActivityLease", "isWindows", "api", "appsApi", "configureSystemHost", "systemHost", "Storage", "Cleanup", "Apps", "Activity", "Duplicates", "visibleInterval", "bytes"];
 
 try {
