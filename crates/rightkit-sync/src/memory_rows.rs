@@ -104,6 +104,14 @@ fn live(lines: &[Value]) -> HashSet<&str> {
         .collect()
 }
 
+/// Drops the book's copies of received rows when Membrane lost its memories. A copy that Membrane had
+/// refused would otherwise still be listed, and the lost ones beside it would count as deleted.
+fn forget_when_lost(book: &mut Book, lines: &[Value]) {
+    if lost(book, lines) {
+        book.received.clear();
+    }
+}
+
 /// Whether the book knows memories and Membrane has none of them any more.
 fn lost(book: &Book, lines: &[Value]) -> bool {
     let live = live(lines);
@@ -456,9 +464,7 @@ impl Rows for MemoryRows {
         let _held = hold_book();
         let mut lines = memory_lines(&self.0)?;
         let mut book = load_book(&self.0)?;
-        // The book's own copies of received rows are left out then, so that the engine sees that
-        // none of the rows listed before is left.
-        let lost = lost(&book, &lines);
+        forget_when_lost(&mut book, &lines);
         let retry: Vec<Row> = book
             .received
             .iter()
@@ -470,7 +476,7 @@ impl Rows for MemoryRows {
                 body: received.body.clone().into_bytes(),
             })
             .collect();
-        if !lost && !retry.is_empty() {
+        if !retry.is_empty() {
             take_in(&self.0, &mut book, &retry, &lines)?;
             lines = memory_lines(&self.0)?;
         }
@@ -553,7 +559,7 @@ impl Rows for MemoryRows {
                 },
             );
         }
-        for (id, received) in book.received.iter().filter(|_| !lost) {
+        for (id, received) in &book.received {
             rows.entry(id.clone()).or_insert_with(|| Row {
                 id: id.clone(),
                 created_ms: received.created_ms,
@@ -571,6 +577,7 @@ impl Rows for MemoryRows {
         let _held = hold_book();
         let mut book = load_book(&self.0)?;
         let lines = memory_lines(&self.0)?;
+        forget_when_lost(&mut book, &lines);
         take_in(&self.0, &mut book, rows, &lines)
     }
 
@@ -652,5 +659,20 @@ mod tests {
         assert!(!lost(&book, &[held("a")]));
         assert!(lost(&book, &[]));
         assert!(lost(&book, &[held("new")]));
+
+        let refused = Received {
+            memory: None,
+            folded: None,
+            copy: false,
+            refusals: 1,
+            created_ms: 1,
+            updated_ms: 1,
+            body: String::new(),
+        };
+        book.received.insert("r".to_string(), refused);
+        forget_when_lost(&mut book, &[held("a")]);
+        assert_eq!(book.received.len(), 1);
+        forget_when_lost(&mut book, &[]);
+        assert!(book.received.is_empty());
     }
 }
