@@ -16,12 +16,10 @@ fn request(control: &SessionControl) -> Value {
 
 #[test]
 fn launch_flags_carry_effort_and_thinking() {
-    let mut extras = ClaudeExtras {
-        effort: Some("high".into()),
-        max_thinking_tokens: Some(8000),
-        thinking_display: Some("summarized".into()),
-        ..ClaudeExtras::default()
-    };
+    let mut extras = ClaudeExtras::default();
+    extras.effort = Some("high".into());
+    extras.max_thinking_tokens = Some(8000);
+    extras.thinking_display = Some("summarized".into());
     let args = build_args_with(&ClaudeOptions::default(), &extras)
         .unwrap()
         .join(" ");

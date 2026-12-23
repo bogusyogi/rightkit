@@ -9,20 +9,18 @@ fn argv(extras: &ClaudeExtras) -> Result<String, String> {
 
 #[test]
 fn options_reach_argv() {
-    let extras = ClaudeExtras {
-        agents: Some(r#"{"reviewer":{"prompt":"review"}}"#.into()),
-        agent: Some("reviewer".into()),
-        betas: vec!["beta-1".into()],
-        sandbox: Some(r#"{"enabled":true}"#.into()),
-        setting_sources: Some(vec!["project".into()]),
-        plugin_dirs: vec!["plugins".into()],
-        continue_session: true,
-        no_session_persistence: true,
-        task_budget: Some(5000),
-        debug: true,
-        debug_file: Some("debug.log".into()),
-        ..ClaudeExtras::default()
-    };
+    let mut extras = ClaudeExtras::default();
+    extras.agents = Some(r#"{"reviewer":{"prompt":"review"}}"#.into());
+    extras.agent = Some("reviewer".into());
+    extras.betas = vec!["beta-1".into()];
+    extras.sandbox = Some(r#"{"enabled":true}"#.into());
+    extras.setting_sources = Some(vec!["project".into()]);
+    extras.plugin_dirs = vec!["plugins".into()];
+    extras.continue_session = true;
+    extras.no_session_persistence = true;
+    extras.task_budget = Some(5000);
+    extras.debug = true;
+    extras.debug_file = Some("debug.log".into());
     let args = argv(&extras).unwrap();
     for flag in [
         r#"--agents {"reviewer":{"prompt":"review"}}"#,

@@ -356,12 +356,14 @@ mod tests {
 
     #[test]
     fn the_settings_projection_reports_lists_by_length_only() {
-        let mut settings = rightkit_dictation_core::settings::SettingsBlob::default();
-        settings.replacements = Some(
-            [("secret phrase".to_string(), "secret text".to_string())]
-                .into_iter()
-                .collect(),
-        );
+        let settings = rightkit_dictation_core::settings::SettingsBlob {
+            replacements: Some(
+                [("secret phrase".to_string(), "secret text".to_string())]
+                    .into_iter()
+                    .collect(),
+            ),
+            ..Default::default()
+        };
         let report = settings_projection(&settings);
         assert_eq!(report["replacements_count"], 1);
         assert_eq!(report["snippets_count"], 0);
