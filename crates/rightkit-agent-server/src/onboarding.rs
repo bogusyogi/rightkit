@@ -803,3 +803,437 @@ async fn run_onboarding_with_native_auth<
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::VecDeque;
+    use rightkit_llm::agent_providers::{read_key, InMemoryKeyStore};
+
+    struct FakeNativeAuth {
+        result: Result<(), String>,
+        calls: Mutex<Vec<String>>,
+    }
+
+    #[async_trait::async_trait]
+    impl NativeAuthLogin for FakeNativeAuth {
+        async fn login(&self, provider: &str) -> Result<(), String> {
+            self.calls.lock().unwrap().push(provider.to_string());
+            self.result.clone()
+        }
+    }
+
+    /// Run an async onboarding flow on a throwaway current-thread runtime.
+    fn block_on<F: std::future::Future>(f: F) -> F::Output {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(f)
+    }
+
+    /// Scripted IO: the test supplies exact inputs; everything the flow writes
+    /// is captured so tests can assert a secret never reached output.
+    struct ScriptedIo {
+        script: VecDeque<String>,
+        out: String,
+    }
+    impl ScriptedIo {
+        fn new(inputs: Vec<&str>) -> Self {
+            Self {
+                script: inputs.into_iter().map(ToOwned::to_owned).collect(),
+                out: String::new(),
+            }
+        }
+    }
+    impl PromptIo for ScriptedIo {
+        fn write(&mut self, text: &str) {
+            self.out.push_str(text);
+        }
+        fn read_line(&mut self) -> Option<String> {
+            self.script.pop_front()
+        }
+    }
+
+    /// Fake readiness runner — never touches a real provider in tests.
+    struct ScriptedRunner(ReadinessResult);
+    #[async_trait::async_trait]
+    impl ReadinessRunner for ScriptedRunner {
+        async fn run(&self, _choice: &RouteChoice, _credential: &str) -> ReadinessResult {
+            self.0.clone()
+        }
+    }
+
+    /// Fake persister — records what would be written instead of touching disk.
+    struct RecordingPersister {
+        calls: Mutex<Vec<(String, String, String, String)>>,
+    }
+    impl Persister for RecordingPersister {
+        fn persist(
+            &self,
+            provider: &str,
+            model: &str,
+            base_url: &str,
+            display_name: &str,
+        ) -> Result<(), String> {
+            self.calls.lock().unwrap().push((
+                provider.into(),
+                model.into(),
+                base_url.into(),
+                display_name.into(),
+            ));
+            Ok(())
+        }
+    }
+
+    fn fresh_state() -> OnboardingState {
+        OnboardingState {
+            has_model: false,
+            has_route: false,
+            has_credential: false,
+        }
+    }
+
+    #[test]
+    fn shared_picker_is_catalog_backed_and_non_empty() {
+        let routes = shared_route_picker();
+        assert!(!routes.is_empty());
+        assert_eq!(routes[0].provider, "openrouter");
+        let openai = routes
+            .iter()
+            .find(|route| route.provider == "openai")
+            .unwrap();
+        assert!(openai.native_subscription);
+        // Every catalog-backed route carries a base URL and NO built-in
+        // model: the model is chosen in the TUI picker.
+        for r in &routes {
+            if r.provider != "custom" {
+                assert!(!r.base_url.is_empty());
+            }
+            assert!(r.model.is_empty(), "{} must not pin a model", r.provider);
+        }
+        // Custom is always offered last and present.
+        assert_eq!(routes.last().map(|r| r.provider.as_str()), Some("custom"));
+    }
+
+    #[test]
+    fn hidden_prompt_uses_hidden_io_channel() {
+        struct HiddenOnlyIo {
+            hidden_reads: usize,
+        }
+        impl PromptIo for HiddenOnlyIo {
+            fn write(&mut self, _text: &str) {}
+            fn read_line(&mut self) -> Option<String> {
+                panic!("secret prompt must not use ordinary read_line")
+            }
+            fn read_hidden_line(&mut self) -> Option<String> {
+                self.hidden_reads += 1;
+                Some("secret".into())
+            }
+        }
+        let mut io = HiddenOnlyIo { hidden_reads: 0 };
+        assert_eq!(ask_hidden(&mut io, "key"), Some("secret".into()));
+        assert_eq!(io.hidden_reads, 1);
+    }
+
+    #[test]
+    fn cancellation_after_invalid_route_is_non_destructive() {
+        let mut io = ScriptedIo::new(vec!["99"]); // invalid route => cancel
+        let backend = InMemoryKeyStore::new();
+        let outcome = block_on(run_onboarding(
+            &fresh_state(),
+            &backend,
+            &ScriptedRunner(ReadinessResult::Ok { reply: "OK".into() }),
+            &RecordingPersister {
+                calls: Mutex::new(Vec::new()),
+            },
+            &mut io,
+        ));
+        assert_eq!(outcome, OnboardOutcome::Cancelled);
+        // Nothing was persisted: no credential entry in the store, nothing recorded.
+        assert!(
+            read_key(&backend, "openrouter").is_none(),
+            "no credential may be written on cancel"
+        );
+    }
+
+    #[test]
+    fn overwrite_defaults_to_no_for_working_config() {
+        // route 1 (openrouter Direct) => prompts: route, model, credential,
+        // confirm. Blank confirm => default NO (working config).
+        let mut io = ScriptedIo::new(vec!["1", "test-model", "sk-secret-123", ""]); // blank confirm => default NO
+        let backend = InMemoryKeyStore::new();
+        let state = OnboardingState {
+            has_model: true,
+            has_route: true,
+            has_credential: true,
+        };
+        let persister = RecordingPersister {
+            calls: Mutex::new(Vec::new()),
+        };
+        let outcome = block_on(run_onboarding(
+            &state,
+            &backend,
+            &ScriptedRunner(ReadinessResult::Ok { reply: "OK".into() }),
+            &persister,
+            &mut io,
+        ));
+        assert_eq!(outcome, OnboardOutcome::Cancelled);
+        assert!(io.out.contains("Overwrite existing working configuration"));
+        assert!(persister.calls.lock().unwrap().is_empty());
+        assert!(read_key(&backend, "openrouter").is_none());
+    }
+
+    #[test]
+    fn readiness_failure_surfaces_provider_error_and_changes_nothing() {
+        // route/model/credential/confirm(accept).
+        let mut io = ScriptedIo::new(vec!["1", "test-model", "sk-secret-123", "", ""]);
+        let backend = InMemoryKeyStore::new();
+        let persister = RecordingPersister {
+            calls: Mutex::new(Vec::new()),
+        };
+        let outcome = block_on(run_onboarding(
+            &fresh_state(),
+            &backend,
+            &ScriptedRunner(ReadinessResult::ProviderError {
+                detail: "401 invalid api key".into(),
+            }),
+            &persister,
+            &mut io,
+        ));
+        assert_eq!(
+            outcome,
+            OnboardOutcome::Failed {
+                detail: "401 invalid api key".into()
+            }
+        );
+        // The provider's actual error is visible; nothing was persisted.
+        assert!(io.out.contains("401 invalid api key"));
+        assert!(persister.calls.lock().unwrap().is_empty());
+        assert!(read_key(&backend, "openrouter").is_none());
+    }
+
+    #[test]
+    fn success_persists_credential_and_config() {
+        // route/model/credential/confirm(accept).
+        let mut io = ScriptedIo::new(vec!["1", "test-model", "sk-secret-123", "", ""]);
+        let backend = InMemoryKeyStore::new();
+        let persister = RecordingPersister {
+            calls: Mutex::new(Vec::new()),
+        };
+        let outcome = block_on(run_onboarding(
+            &fresh_state(),
+            &backend,
+            &ScriptedRunner(ReadinessResult::Ok { reply: "OK".into() }),
+            &persister,
+            &mut io,
+        ));
+        // No built-in model: the model is the one the user typed.
+        let default_model = "test-model";
+        assert!(matches!(
+            outcome,
+            OnboardOutcome::Completed { provider, model }
+                if provider == "openrouter" && model == default_model
+        ));
+        // Credential stored, route+model persisted exactly once.
+        assert_eq!(
+            read_key(&backend, "openrouter").as_deref(),
+            Some("sk-secret-123")
+        );
+        let calls = persister.calls.lock().unwrap();
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0].0, "openrouter");
+        assert_eq!(calls[0].1, default_model);
+        assert_eq!(calls[0].2, "https://openrouter.ai/api/v1");
+    }
+
+    #[test]
+    fn openai_onboarding_logs_in_before_readiness_and_persists_subscription_route() {
+        let mut io = ScriptedIo::new(vec!["3", "test-model", ""]); // OpenAI, typed model, confirm
+        let backend = InMemoryKeyStore::new();
+        let persister = RecordingPersister {
+            calls: Mutex::new(Vec::new()),
+        };
+        let auth = FakeNativeAuth {
+            result: Ok(()),
+            calls: Mutex::new(Vec::new()),
+        };
+        let outcome = block_on(run_onboarding_with_native_auth(
+            &fresh_state(),
+            &backend,
+            &ScriptedRunner(ReadinessResult::Ok { reply: "OK".into() }),
+            &persister,
+            &auth,
+            &mut io,
+        ));
+        assert!(
+            matches!(outcome, OnboardOutcome::Completed { provider, .. } if provider == "openai")
+        );
+        assert_eq!(
+            auth.calls.lock().unwrap().as_slice(),
+            &["openai".to_string()]
+        );
+        assert!(read_key(&backend, "openai").is_none());
+        assert_eq!(persister.calls.lock().unwrap()[0].0, "openai");
+        assert!(!provider_route_config("openai", "m", "url", "OpenAI").api_key_required);
+    }
+
+    #[test]
+    fn failed_openai_login_does_not_run_readiness_or_persist_route() {
+        let mut io = ScriptedIo::new(vec!["3", "test-model", ""]);
+        let backend = InMemoryKeyStore::new();
+        let persister = RecordingPersister {
+            calls: Mutex::new(Vec::new()),
+        };
+        let auth = FakeNativeAuth {
+            result: Err("cancelled".into()),
+            calls: Mutex::new(Vec::new()),
+        };
+        let outcome = block_on(run_onboarding_with_native_auth(
+            &fresh_state(),
+            &backend,
+            &ScriptedRunner(ReadinessResult::Ok {
+                reply: "must not run".into(),
+            }),
+            &persister,
+            &auth,
+            &mut io,
+        ));
+        assert_eq!(
+            outcome,
+            OnboardOutcome::Failed {
+                detail: "cancelled".into()
+            }
+        );
+        assert!(persister.calls.lock().unwrap().is_empty());
+        assert!(read_key(&backend, "openai").is_none());
+    }
+
+    #[test]
+    fn credential_never_reaches_any_output_path() {
+        let secret = "sk-super-secret-token-987654";
+        // route/model/credential/confirm(accept) so the store path runs.
+        let mut io = ScriptedIo::new(vec!["1", "test-model", secret, "", ""]);
+        let backend = InMemoryKeyStore::new();
+        let persister = RecordingPersister {
+            calls: Mutex::new(Vec::new()),
+        };
+        let _ = block_on(run_onboarding(
+            &fresh_state(),
+            &backend,
+            &ScriptedRunner(ReadinessResult::Ok { reply: "OK".into() }),
+            &persister,
+            &mut io,
+        ));
+        // The value may be stored but must never appear in anything the user sees.
+        assert!(
+            !io.out.contains(secret),
+            "credential leaked into output: {}",
+            io.out
+        );
+        assert_eq!(
+            read_key(&backend, "openrouter").as_deref(),
+            Some(secret),
+            "value stored (that is intended) but never printed"
+        );
+    }
+
+    #[test]
+    fn empty_credential_cancels() {
+        let mut io = ScriptedIo::new(vec!["1", "test-model", ""]); // blank credential => cancel
+        let backend = InMemoryKeyStore::new();
+        let persister = RecordingPersister {
+            calls: Mutex::new(Vec::new()),
+        };
+        let outcome = block_on(run_onboarding(
+            &fresh_state(),
+            &backend,
+            &ScriptedRunner(ReadinessResult::Ok { reply: "OK".into() }),
+            &persister,
+            &mut io,
+        ));
+        assert_eq!(outcome, OnboardOutcome::Cancelled);
+        assert!(persister.calls.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn first_run_detection_uses_real_config_fields() {
+        // Empty config => needs onboarding.
+        let state = OnboardingState {
+            has_model: false,
+            has_route: false,
+            has_credential: false,
+        };
+        assert!(state.needs_onboarding());
+        // A fully-configured install does not.
+        let done = OnboardingState {
+            has_model: true,
+            has_route: true,
+            has_credential: true,
+        };
+        assert!(!done.needs_onboarding());
+        assert!(done.working());
+    }
+
+    /// Only a name the host's credential authority accepts as a route key counts as a
+    /// configured credential; any other environment variable a route names does not.
+    #[test]
+    fn route_api_key_env_refused_by_the_authority_is_not_a_credential() {
+        let _env_guard = crate::test_support::process_env_lock();
+        let var = "FIXTURE_UNRELATED_SECRET";
+        std::env::set_var(var, "present");
+        let mut config = HostConfig::default();
+        config.model.default_model = "env-model".into();
+        let backend = InMemoryKeyStore::new();
+        let baseline = detect_from_config(&backend, &config).has_credential;
+        config.provider_routes.insert(
+            "envroute".into(),
+            ProviderRouteConfig {
+                model: "env-model".into(),
+                api_key_env: Some(var.into()),
+                api_key_required: true,
+                ..Default::default()
+            },
+        );
+        let state = detect_from_config(&backend, &config);
+        std::env::remove_var(var);
+        assert_eq!(state.has_credential, baseline);
+    }
+
+    #[test]
+    fn credential_free_route_satisfies_only_its_selected_model() {
+        // detect_from_config reads the real keychain; settings tests write an
+        // openrouter key under the process env lock, so take it to keep the
+        // baseline stable across this test's reads.
+        let _env_guard = crate::test_support::process_env_lock();
+        let mut config = HostConfig::default();
+        config.model.default_model = "fixture-model".into();
+        let backend = InMemoryKeyStore::new();
+        let baseline = detect_from_config(&backend, &config).has_credential;
+        config.provider_routes.insert(
+            "fixture".into(),
+            ProviderRouteConfig {
+                model: "fixture-model".into(),
+                api_key_required: false,
+                ..Default::default()
+            },
+        );
+        assert!(detect_from_config(&backend, &config).working());
+        config.model.default_model = "other-model".into();
+        assert_eq!(
+            detect_from_config(&backend, &config).has_credential,
+            baseline
+        );
+        config.model.default_model = "fixture-model".into();
+        config
+            .provider_routes
+            .get_mut("fixture")
+            .unwrap()
+            .api_key_required = true;
+        assert_eq!(
+            detect_from_config(&backend, &config).has_credential,
+            baseline
+        );
+    }
+
+}

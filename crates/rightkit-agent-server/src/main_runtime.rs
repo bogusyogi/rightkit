@@ -59,3 +59,12 @@ include!("main_runtime_config.rs");
 #[cfg(test)]
 #[path = "main_runtime_vendor_initialize_tests.rs"]
 mod vendor_initialize_tests;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    include!("main_runtime_tests_1.rs");
+    include!("main_runtime_tests_2.rs");
+    include!("main_runtime_tests_3.rs");
+    include!("main_runtime_tests_4.rs");
+}

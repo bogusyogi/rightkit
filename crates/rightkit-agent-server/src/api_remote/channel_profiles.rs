@@ -169,3 +169,51 @@ fn apply_configured_channel_profile(
         channel.profile.trust = profile.trust.trim().to_string();
     }
 }
+
+#[cfg(test)]
+mod configured_profile_tests {
+    use super::*;
+
+    #[test]
+    fn remote_channels_apply_configured_channel_profile() {
+        let config: rightkit_agent_config::HostConfig = toml::from_str(
+            r#"
+[channel-profiles.telegram]
+toolset = "safe-research"
+delivery-policy = "operator-reviewed"
+trust = "remoteAgentUntrusted"
+"#,
+        )
+        .unwrap();
+        let mut channel = rightkit_bot_messaging::RemoteChannelDescriptor {
+            id: "telegram".to_string(),
+            kind: "chat".to_string(),
+            enabled: true,
+            configured: true,
+            profile: rightkit_bot_messaging::RemoteChannelProfile {
+                profile_id: "default".to_string(),
+                toolset: "telegram-remote".to_string(),
+                delivery_policy: "approval-required".to_string(),
+                trust: "remoteAgentUntrusted".to_string(),
+            },
+            status: rightkit_bot_messaging::RemoteChannelStatus {
+                state: "ready".to_string(),
+                configured: true,
+                binding_count: 0,
+                active_target_count: 0,
+                last_success_at: None,
+                last_error_at: None,
+                last_error: None,
+            },
+            recent_deliveries: Vec::new(),
+            notes: Vec::new(),
+        };
+
+        apply_configured_channel_profile(&mut channel, &config);
+
+        assert_eq!(channel.profile.profile_id, "telegram");
+        assert_eq!(channel.profile.toolset, "safe-research");
+        assert_eq!(channel.profile.delivery_policy, "operator-reviewed");
+        assert_eq!(channel.profile.trust, "remoteAgentUntrusted");
+    }
+}
