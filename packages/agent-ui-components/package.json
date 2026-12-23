@@ -96,6 +96,10 @@
       "types": "./dist/hooks/useComposerCompletions.d.ts",
       "import": "./dist/hooks/useComposerCompletions.js"
     },
+    "./hooks/useSkillsRuntime": {
+      "types": "./dist/hooks/useSkillsRuntime.d.ts",
+      "import": "./dist/hooks/useSkillsRuntime.js"
+    },
     "./hooks/useSessionLifecycle": {
       "types": "./dist/hooks/useSessionLifecycle.d.ts",
       "import": "./dist/hooks/useSessionLifecycle.js"
