@@ -1,7 +1,8 @@
-import { memo, useMemo, useState } from "react";
+import { memo, useMemo } from "react";
 
 import Icon from "@rightkit/agent-ui-core/components/Icon";
 import MarkdownText from "../MarkdownText.js";
+import { useDocumentPreview } from "./useDocumentPreview.js";
 import type { ReferenceObject } from "@rightkit/agent-ui-core/lib/types/references";
 
 // Document preview: rendered (Markdown) / source (raw) toggle for a
@@ -24,11 +25,7 @@ export interface DocumentPreviewProps {
 }
 
 function DocumentPreviewImpl({ reference, resolve, title }: DocumentPreviewProps) {
-  const [mode, setMode] = useState<"rendered" | "source">("rendered");
-  const [resolved, setResolved] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [loading, setLoading] = useState(false);
-
+  const { mode, resolved, error, loading, selectMode } = useDocumentPreview(reference, resolve);
   const displayTitle = title ?? reference.filename ?? reference.destination;
 
   const safeMarkdown = useMemo(() => {
@@ -36,39 +33,6 @@ function DocumentPreviewImpl({ reference, resolve, title }: DocumentPreviewProps
     // Naive sanitization — strip HTML-ish patterns before rendering as MD.
     return resolved.replace(/<\/?[a-zA-Z][^>]*>/g, "");
   }, [resolved]);
-
-  function ensureResolved() {
-    if (resolved !== null || !resolve) return;
-    setLoading(true);
-    setError(null);
-    try {
-      const result = resolve(reference);
-      if (result instanceof Promise) {
-        result
-          .then((value) => {
-            setResolved(value ?? "");
-            setLoading(false);
-          })
-          .catch((err: unknown) => {
-            setError(err instanceof Error ? err.message : "resolve failed");
-            setLoading(false);
-          });
-        return;
-      }
-      setResolved(result ?? "");
-      setLoading(false);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "resolve failed");
-      setLoading(false);
-    }
-  }
-
-  function selectMode(next: "rendered" | "source") {
-    setMode(next);
-    if (next === "rendered" || next === "source") {
-      ensureResolved();
-    }
-  }
 
   return (
     <section
