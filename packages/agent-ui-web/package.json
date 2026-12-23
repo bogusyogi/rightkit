@@ -1,7 +1,7 @@
 {
   "name": "@rightkit/agent-ui-web",
   "version": "0.2.0",
-  "description": "Browser client for a coding-agent daemon: transcript, input bar, diff, model and usage panels.",
+  "description": "Rules, state and daemon connection for a browser client of a coding-agent daemon. The host draws the screens.",
   "license": "MIT OR Apache-2.0",
   "type": "module",
   "main": "dist/index.js",
@@ -15,7 +15,6 @@
       "types": "./dist/appName.d.ts",
       "import": "./dist/appName.js"
     },
-    "./styles.css": "./dist/styles.css",
     "./package.json": "./package.json",
     "./components/diffParse": {
       "types": "./dist/components/diffParse.d.ts",

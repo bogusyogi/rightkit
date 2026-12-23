@@ -1,5 +1,5 @@
 import type { SettingsPaneProps, SettingsTab, ToolsetDraft } from "../../components/settings/types.js";
-import type { NewSessionControls } from "../../components/Sidebar.js";
+import type { NewSessionControls } from "../../components/sidebarTypes.js";
 import type {
   CoreSandboxSettings,
   DaemonConfig,

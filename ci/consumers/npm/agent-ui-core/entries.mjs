@@ -4,7 +4,6 @@ export const entries = {
   "./appName": {"values":["hostAppName","hostOption","setHostAppName","setHostOptions"],"types":["HostOptions"]},
   "./components/Icon": {"values":["default"],"types":["IconName"]},
   "./components/PaneLoading": {"values":["default"],"types":["PaneLoadingProps"]},
-  "./components/app/AppShellHeader": {"values":["default"]},
   "./components/app/types": {"values":[],"types":["AppShellHeaderProps"]},
   "./daemon-contract": {"file":[".","/","s","c","r","i","p","t","s","/","d","a","e","m","o","n","-","c","o","n","t","r","a","c","t","/","i","n","d","e","x",".","m","j","s"]},
   "./daemon-openapi-source": {"file":[".","/","s","r","c","/","l","i","b","/","g","e","n","e","r","a","t","e","d","/","d","a","e","m","o","n","-","o","p","e","n","a","p","i",".","t","s"]},
