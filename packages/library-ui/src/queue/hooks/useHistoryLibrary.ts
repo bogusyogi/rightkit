@@ -10,6 +10,7 @@ import {
   type HistorySort,
   type SourceFilter,
 } from "../lib/historyPage.js";
+import { formatInvokeError } from "../lib/errorMessage.js";
 import { createRequestGate } from "../lib/requestGate.js";
 import type { InvokeFn } from "../lib/transcriptLoad.js";
 
@@ -97,7 +98,7 @@ export function useHistoryLibrary({ invoke, pickFolder, pageSize, labels }: Hist
       })
       .catch((e) => {
         if (!gateRef.current.isCurrent(generation)) return;
-        setErr(String(e));
+        setErr(formatInvokeError(e));
         setRows([]);
         setHasMore(false);
         setTotal(null);
@@ -125,7 +126,7 @@ export function useHistoryLibrary({ invoke, pickFolder, pageSize, labels }: Hist
         setRows((current) => mergeHistoryRows(current, page.rows));
       })
       .catch((e) => {
-        if (gateRef.current.isCurrent(generation)) setErr(String(e));
+        if (gateRef.current.isCurrent(generation)) setErr(formatInvokeError(e));
       })
       .finally(() => {
         // A superseded page must not clear the flag a newer search or page request set.
@@ -184,7 +185,7 @@ export function useHistoryLibrary({ invoke, pickFolder, pageSize, labels }: Hist
           return n;
         });
       } catch (e) {
-        setErr(String(e));
+        setErr(formatInvokeError(e));
       } finally {
         setDeletingId(null);
       }
@@ -305,7 +306,7 @@ export function useHistoryLibrary({ invoke, pickFolder, pageSize, labels }: Hist
       );
       setSelectedIds(new Set());
     } catch (e) {
-      setErr(String(e));
+      setErr(formatInvokeError(e));
     }
   }, [selectedIds]);
 
