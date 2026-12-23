@@ -153,6 +153,31 @@ pub fn ask(
     }
 }
 
+/// Asks the owner to read one field and returns its value. [`ask`] refuses an answer that does not hold exactly one.
+pub fn read_one(
+    engine: &dyn Engine,
+    reference: Reference,
+    cancel: &AtomicBool,
+    wait: &dyn Fn(Duration),
+) -> Result<Zeroizing<String>, OwnerError> {
+    let request = Request {
+        action: Action::Read,
+        refs: vec![reference],
+        program: None,
+        args: Vec::new(),
+    };
+    ask(engine, request, cancel, wait)?
+        .into_iter()
+        .next()
+        .ok_or(OwnerError::CountMismatch)
+}
+
+/// Blocks the calling thread for `time`: the wait for a program that has nothing else to do while the owner decides.
+pub fn pause(time: Duration) {
+    let (_open, closed) = std::sync::mpsc::channel::<()>();
+    let _elapsed = closed.recv_timeout(time).is_err();
+}
+
 fn cancel_request(engine: &dyn Engine, id: &str) {
     // Best effort: a failed cancel leaves the engine to expire the request itself.
     let _ = engine.call("vault.owner.cancel", json!({ "request": id }));
@@ -291,6 +316,25 @@ mod tests {
         assert_eq!(
             script.params(0).and_then(|p| p.get("action").cloned()),
             Some(json!("read"))
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn read_one_asks_to_read_one_field_and_returns_it() -> TestResult {
+        let script = Script::new(vec![
+            reply(json!({"request": "req-6", "expires_in": 30})),
+            reply(json!({"state": "approved", "values": ["synthetic-one"]})),
+        ]);
+        let reference = two_refs().into_iter().next().ok_or("no reference")?;
+        let cancel = AtomicBool::new(false);
+        let value = read_one(&script, reference, &cancel, &pause)?;
+        assert_eq!(value.as_str(), "synthetic-one");
+        let sent = script.params(0).ok_or("no request sent")?;
+        assert_eq!(sent.get("action"), Some(&json!("read")));
+        assert_eq!(
+            sent.get("refs"),
+            Some(&json!([{"collection": null, "item": "one", "field": "password"}]))
         );
         Ok(())
     }

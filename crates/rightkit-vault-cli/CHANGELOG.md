@@ -2,6 +2,9 @@
 
 ## 0.2.1
 
+- With `client`: `run_cli` is the whole command program. The app passes its names, commands, engine, suite and waiting message.
+- `owner::read_one` asks for one field, and `owner::pause` is the wait a command program passes.
+- `run::run_profile` loads a profile, then connects and runs, and returns the exit code as a byte. `run_failure` maps its errors.
 - New feature `client`: the vault command-line grammar (`parse`, with the scheme and words passed in) and `ask`, which runs one call through the broker client of `rightkit-password-vault` and maps each owner outcome to its status and code. Off by default.
 
 ## 0.2.0

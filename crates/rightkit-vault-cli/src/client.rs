@@ -3,6 +3,7 @@
 
 use crate::inject::InjectError;
 use crate::owner::{Engine, EngineError, OwnerError};
+use crate::run::RunError;
 use rightkit_password_vault::client::{Status, VaultClient};
 use serde_json::Value;
 
@@ -60,6 +61,16 @@ pub fn inject_failure<E>(error: InjectError<E>) -> Result<Failure, E> {
     })
 }
 
+/// How a run that did not start is reported. `Err` hands back the refusal of the caller's `connect`.
+pub fn run_failure<E>(error: RunError<E>) -> Result<Failure, E> {
+    Ok(match error {
+        RunError::Unreadable => failure(Status::InvalidRequest, "file_not_read"),
+        RunError::Profile(_) => failure(Status::InvalidRequest, "invalid"),
+        RunError::Connect(refusal) => return Err(refusal),
+        RunError::Owner(error) => owner_failure(&error),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -106,6 +117,23 @@ mod tests {
         };
         assert_eq!(engine(12), failure(Status::Unavailable, "locked"));
         assert_eq!(engine(1), failure(Status::TransportFailure, "locked"));
+    }
+
+    #[test]
+    fn each_run_failure_has_one_status_and_code() {
+        assert_eq!(
+            run_failure::<u8>(RunError::Unreadable),
+            Ok(failure(Status::InvalidRequest, "file_not_read"))
+        );
+        assert_eq!(
+            run_failure::<u8>(RunError::Profile(crate::envfile::EnvError::TooLarge)),
+            Ok(failure(Status::InvalidRequest, "invalid"))
+        );
+        assert_eq!(
+            run_failure::<u8>(RunError::Owner(OwnerError::Denied)),
+            Ok(failure(Status::Denied, "denied"))
+        );
+        assert_eq!(run_failure(RunError::Connect(7)), Err(7));
     }
 
     #[test]

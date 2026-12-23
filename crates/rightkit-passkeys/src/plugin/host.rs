@@ -250,6 +250,69 @@ impl PluginState {
     }
 }
 
+/// The number a class id's text names, for a `const`: the 8-4-4-4-12 hexadecimal form without braces. Anything else
+/// panics, which in a `const` stops the build, so a program that derives its number from the text cannot disagree with it.
+pub const fn clsid_from_text(text: &str) -> u128 {
+    let mut rest = text.as_bytes();
+    assert!(rest.len() == 36, "a class id is 36 characters");
+    let mut at = 0_u32;
+    let mut number: u128 = 0;
+    while let [byte, tail @ ..] = rest {
+        if matches!(at, 8 | 13 | 18 | 23) {
+            assert!(*byte == b'-', "a class id has dashes at 8, 13, 18 and 23");
+        } else {
+            let digit = match *byte {
+                b'0'..=b'9' => *byte - b'0',
+                b'a'..=b'f' => *byte - b'a' + 10,
+                b'A'..=b'F' => *byte - b'A' + 10,
+                _ => 16,
+            };
+            assert!(digit < 16, "a class id is hexadecimal digits");
+            number = (number << 4) | digit as u128;
+        }
+        at += 1;
+        rest = tail;
+    }
+    number
+}
+
+/// What a provider program was started to do, read from its first argument.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProviderCommand {
+    /// `-PluginActivated`: the OS starts the COM server.
+    Activate,
+    /// `--register`, or no argument: a start from the Start menu or an alias has nothing else useful to do.
+    Register,
+    /// `--unregister`.
+    Unregister,
+    /// `--status`.
+    Status,
+    /// Anything else.
+    Unknown,
+}
+
+impl ProviderCommand {
+    pub fn from_argument(first: Option<&str>) -> Self {
+        match first {
+            Some("-PluginActivated") => ProviderCommand::Activate,
+            None | Some("--register") => ProviderCommand::Register,
+            Some("--unregister") => ProviderCommand::Unregister,
+            Some("--status") => ProviderCommand::Status,
+            Some(_) => ProviderCommand::Unknown,
+        }
+    }
+}
+
+impl RegisterError {
+    /// The provider program's exit code: 3 when this OS does not offer the API, 1 otherwise.
+    pub fn exit_code(self) -> u8 {
+        match self {
+            RegisterError::Unsupported => 3,
+            RegisterError::Refused(_) | RegisterError::BadResult => 1,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -400,6 +463,35 @@ mod tests {
         assert!(idle.recv_timeout(Duration::from_millis(200)).is_err());
         activity.lock_removed();
         assert!(idle.recv_timeout(Duration::from_secs(10)).is_ok());
+    }
+
+    #[test]
+    fn a_class_id_text_names_its_number() {
+        const NUMBER: u128 = clsid_from_text("00112233-4455-6677-8899-aAbBcCdDeEfF");
+        assert_eq!(NUMBER, 0x0011_2233_4455_6677_8899_aabb_ccdd_eeff);
+    }
+
+    #[test]
+    #[should_panic(expected = "dashes")]
+    fn a_class_id_without_its_dashes_is_refused() {
+        clsid_from_text("001122334455-6677-8899-aabbccddeeff0");
+    }
+
+    #[test]
+    fn the_argument_picks_the_command_and_an_error_its_exit_code() {
+        for (argument, command) in [
+            (Some("-PluginActivated"), ProviderCommand::Activate),
+            (None, ProviderCommand::Register),
+            (Some("--register"), ProviderCommand::Register),
+            (Some("--unregister"), ProviderCommand::Unregister),
+            (Some("--status"), ProviderCommand::Status),
+            (Some("--other"), ProviderCommand::Unknown),
+        ] {
+            assert_eq!(ProviderCommand::from_argument(argument), command);
+        }
+        assert_eq!(RegisterError::Unsupported.exit_code(), 3);
+        assert_eq!(RegisterError::Refused(-1).exit_code(), 1);
+        assert_eq!(RegisterError::BadResult.exit_code(), 1);
     }
 
     #[test]

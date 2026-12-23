@@ -18,10 +18,11 @@ path = "src/lib.rs"
 [features]
 default = []
 # The vault app's own command line: its grammar (`parse`) and `rightkit-password-vault`'s broker client behind `ask`.
-client = ["dep:rightkit-password-vault", "rightkit-password-vault/client"]
+client = ["dep:rightkit-daemon", "dep:rightkit-password-vault", "rightkit-password-vault/client"]
 
 [dependencies]
 rightkit-child-process = { version = "0.5.18", path = "../rightkit-child-process" }
+rightkit-daemon = { version = "0.9.5", path = "../rightkit-daemon", optional = true }
 rightkit-password-vault = { version = "0.3.4", path = "../rightkit-password-vault", default-features = false, optional = true }
 serde_json = "1"
 zeroize = "1.9"

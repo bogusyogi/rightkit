@@ -7,6 +7,7 @@
 - New headless controllers with their hooks: the vault session, the guard, unlock and create, one-time codes, the generator, search, pairing, join, workload enrollment, the item form, import and the request queues. The app supplies every word and draws every screen.
 - `reset` does nothing while `issue` or `pairFinish` is running, so a package or bundle is never lost. Disable Cancel meanwhile.
 - A reply that arrives after a lock is dropped, and a poll that changes nothing notifies nobody.
+- Tests: the save round trip through `createEngineCall`, a refused save's code, and the 30-second default clear time.
 
 ## 0.1.1
 
