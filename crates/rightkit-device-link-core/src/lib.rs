@@ -12,6 +12,7 @@
 //!   confirmations, then the host owner's explicit approval).
 //! * `join_token`: the one-line join token, a single-use secret the host keeps only a hash of,
 //!   proven inside the pairing transcript instead of a typed code.
+//! * `linux_install`: the Linux digest manifest and the guest's verified install command.
 //! * `chat_confirm`: phone confirmation of reserved chat actions and structured operation
 //!   approvals (digests, one-shot approval, audit).
 //! * `circle`: the device circle: a signed member list for a new device, signed introductions and
@@ -42,6 +43,7 @@ pub mod host;
 pub mod host_support;
 pub mod identity;
 pub mod join_token;
+pub mod linux_install;
 pub mod link;
 pub mod pairing;
 pub mod phone_outbox;
