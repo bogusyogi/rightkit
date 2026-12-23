@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.3.17
 
 - **Fixed: a name that resolves to several addresses is judged by the worst of them.** `NetworkPolicy::check` looked at the first address that is not public, so an allowed private address listed first hid a link-local or loopback one. The connection itself tested every address already.
 
