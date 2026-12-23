@@ -99,7 +99,7 @@ public final class LocalGitHistoryModel {
         _ = await perform(then: section) { try await git.deleteTag(name, workspace: root) }
     }
 
-    public func pushTag(_ name: String, then section: Section, token: () async throws -> String) async {
+    public func pushTag(_ name: String, then section: Section, token: @MainActor () async throws -> String) async {
         _ = await perform(then: section) {
             let token = try await token()
             try await git.pushTag(name, token: token, workspace: root)
@@ -107,7 +107,7 @@ public final class LocalGitHistoryModel {
         }
     }
 
-    private func perform(then section: Section, _ action: () async throws -> Void) async -> Bool {
+    private func perform(then section: Section, _ action: @MainActor () async throws -> Void) async -> Bool {
         isBusy = true
         error = nil
         pushedTag = nil

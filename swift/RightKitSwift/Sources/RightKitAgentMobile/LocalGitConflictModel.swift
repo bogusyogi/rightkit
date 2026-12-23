@@ -95,7 +95,7 @@ public final class LocalGitConflictModel {
         return error == nil
     }
 
-    private func perform(_ action: () async throws -> Void) async {
+    private func perform(_ action: @MainActor () async throws -> Void) async {
         isBusy = true
         error = nil
         outcome = nil
