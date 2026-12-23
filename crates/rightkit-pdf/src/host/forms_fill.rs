@@ -111,7 +111,7 @@ pub fn list_fields(bytes: &[u8]) -> Result<Vec<FormField>, FormsHostError> {
 }
 
 /// Fills the given fields and returns the new bytes, read back and checked. `options` is the
-/// caller's decision on XFA and signed files; the default refuses both.
+/// caller's decision on XFA-only and signed files; the default refuses both.
 pub fn fill(
     bytes: &[u8],
     inputs: &[FormFieldInput],

@@ -893,7 +893,7 @@
     "rightkit-ownership": "0.4.8",
     "rightkit-passkeys": "0.2.3",
     "rightkit-password-vault": "0.3.3",
-    "rightkit-pdf": "0.3.8",
+    "rightkit-pdf": "0.3.9",
     "rightkit-pipeline": "0.2.0",
     "rightkit-platform-rules": "0.1.1",
     "rightkit-playback": "0.3.2",
@@ -1166,7 +1166,7 @@
       "rightkit-ownership": "0.4.7",
       "rightkit-passkeys": "0.2.3",
       "rightkit-password-vault": "0.3.3",
-      "rightkit-pdf": "0.3.7",
+      "rightkit-pdf": "0.3.8",
       "rightkit-pipeline": "0.2.0",
       "rightkit-platform-rules": "0.1.1",
       "rightkit-playback": "0.3.2",
@@ -2298,7 +2298,8 @@
       "0.3.3",
       "0.3.5",
       "0.3.6",
-      "0.3.7"
+      "0.3.7",
+      "0.3.8"
     ],
     "rightkit-platform-rules": [
       "0.1.0"

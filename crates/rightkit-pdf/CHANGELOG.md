@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.9
+
+- Forms that hold an XFA copy beside ordinary fields, as most tax forms do, can now be filled. The fields are filled and the XFA copy is removed. A document marked `/NeedsRendering`, where the XFA part is the only real form, is still refused.
+- Comb fields (one character per box) can be filled.
+- `FormField` gained `label`, the form's own words for a field, and `widgets`, where it is drawn. Code that builds a `FormField` itself must set both.
+
 ## 0.3.8
 
 - Fixes a source-text edit that wrote an empty box. A simple font listed widths for letters its embedded subset does not hold, and the engine took a width as proof of a glyph. It now reads the font program (TrueType and compact fonts) or the descriptor's `/CharSet` (Type 1), and refuses such a letter with `MissingGlyphs`. A font whose glyphs cannot be read is not editable.
