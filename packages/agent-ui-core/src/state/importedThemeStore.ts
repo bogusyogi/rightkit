@@ -1,4 +1,3 @@
-// the host app-only feature (VS Code theme import, activation, persistence): @rightkit/theme 0.3.1 has no imported-theme module, so nothing here duplicates a published RightKit capability.
 import { ensureContrast as ensureContrastHex, luminance, mix as mixHex, prefersDark, readableOn } from "@rightkit/theme";
 import { create } from "zustand";
 import { hostOption } from "../appName.js";
@@ -10,6 +9,7 @@ import { hostOption } from "../appName.js";
  * therefore retint the accent chain and expose the converted palette through
  * `--cr-imported-*` variables instead of replacing the shell background.
  */
+import { removeStored, writeStored } from "../lib/failures.js";
 
 export type ThemeMode = "light" | "dark" | "system";
 export type RenderedThemeMode = "light" | "dark";
@@ -47,7 +47,6 @@ export interface MarketplaceThemeResult {
   themes: Array<{ label?: string; uiTheme?: string; contents: string }>;
 }
 
-// RightKit's colour maths returns upper-case hex; the stored and applied values stay lower-case as before.
 const mix = (from: string, to: string, amount: number): string => mixHex(from, to, amount).toLowerCase();
 const ensureContrast = (color: string, background: string, min: number): string =>
   ensureContrastHex(color, background, min).toLowerCase();
@@ -110,20 +109,12 @@ function readStoredThemes(): Record<string, ImportedTheme> {
 }
 
 function persistThemes(themes: Record<string, ImportedTheme>): void {
-  try {
-    storage()?.setItem(STORAGE_KEY, JSON.stringify(themes));
-  } catch {
-    // The in-memory store remains usable when storage is unavailable.
-  }
+  writeStored(STORAGE_KEY, JSON.stringify(themes));
 }
 
 function persistValue(key: string, value: string | null): void {
-  try {
-    if (value === null) storage()?.removeItem(key);
-    else storage()?.setItem(key, value);
-  } catch {
-    // Best effort, matching the donor's boot-time storage behavior.
-  }
+  if (value === null) removeStored(key);
+  else writeStored(key, value);
 }
 
 function readMode(): ThemeMode {
@@ -154,7 +145,6 @@ export function vscodeThemeSlug(name: string): string {
   return `vsc-${slug || "theme"}`;
 }
 
-/** VS Code theme files are commonly JSONC, so accept comments and trailing commas. */
 export function parseVscodeTheme(text: string): VscodeColorTheme {
   const stripped = text
     .replace(/\/\*[\s\S]*?\*\//g, "")
@@ -201,7 +191,6 @@ export function buildImportedThemeFromVscode(text: string, options: { label?: st
   return convertVscodeTheme(parseVscodeTheme(text), options.source ?? "vscode", options.label);
 }
 
-/** Donor-compatible name retained at the the host app seam. */
 export const installVscodeThemeFromText = (text: string, options?: { label?: string; source?: ImportedTheme["source"] }): ImportedTheme => {
   const theme = buildImportedThemeFromVscode(text, options);
   useImportedThemeStore.getState().install(theme);
@@ -232,7 +221,6 @@ export async function installVscodeThemeFromMarketplace(id: string, fetcher?: (i
 }
 
 export function renderedModeFor(colors: ImportedThemeColors, mode: ThemeMode): RenderedThemeMode {
-  // `prefersDark()` (@rightkit/theme) is the OS dark query; it is false without a window or matchMedia.
   const requested = mode === "system" ? (prefersDark() ? "dark" : "light") : mode;
   return luminance(colors.background) > 0.5 ? "light" : requested;
 }
@@ -245,7 +233,6 @@ const BRAND_RED_KEYS = ["--color-brand-red", "--color-brand-red-2"];
 const RETINT_KEYS = ["--color-accent", "--color-focus", "--color-on-accent"];
 const IMPORTED_COLOR_KEYS = Object.keys(DEFAULT_IMPORTED_COLORS);
 
-/** Paint only imported retint variables; the locked neutral base is untouched. */
 export function applyImportedTheme(theme: ImportedTheme | null, mode: ThemeMode): void {
   if (typeof document === "undefined") return;
   const root = document.documentElement;

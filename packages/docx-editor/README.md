@@ -22,21 +22,17 @@ DOCX editing pane over @eigenpal/docx-editor with a host-owned toolbar, find, pr
 
 ## Peer dependencies
 
-`react`
+`react`, `react-dom`
 
-## Host-owned toolbar patch
+## Editor adapter
 
-The pane renders its own toolbar through `DocxEditor`'s `renderToolbar` prop and
-`DocxHostToolbarContext` (typed in `documents/docx/eigenpalReact`). The published
-`@eigenpal/docx-editor-react@1.9.0` does not have that prop yet: the source change is carried in
-`patches/docx-editor-react-host-toolbar.patch` for an upstream pull request. Until it lands, the
-workspace root applies it through `patchedDependencies` in `pnpm-workspace.yaml`, keyed
-`@eigenpal/docx-editor-react@1.9.0` and pointing at `packages/docx-editor/patches/docx-editor-react-host-toolbar.patch`.
-That root entry is not yet registered; until it is, a host must apply the patch itself. Against the
-unpatched editor the prop is ignored and the editor shows its built-in toolbar.
+The React adapter is this package's own patched copy of `@eigenpal/docx-editor-react@1.9.0`
+(`src/upstream/eigenpal-docx-editor-react`, Apache-2.0; changes are listed in its `UPSTREAM.md`).
+The pane renders its own toolbar through its `renderToolbar` prop and `DocxHostToolbarContext`.
+A host needs no patch, alias or bundler rewrite, and does not install `@eigenpal/docx-editor-react`.
 
-`@rightkit/docx-editor/styles.css` imports the editor's own stylesheet, so a host imports this one
-file and does not import the editor's stylesheet separately.
+`@rightkit/docx-editor/styles.css` imports the adapter's stylesheet, so a host imports this one
+file and does not import an editor stylesheet separately.
 
 ## Product name
 

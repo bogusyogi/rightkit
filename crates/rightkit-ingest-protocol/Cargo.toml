@@ -1,0 +1,32 @@
+[package]
+name = "rightkit-ingest-protocol"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.98.0"
+description = "Wire types, paths, settings and host identity shared by the shell and the engine process of a desktop app that ingests web pages, social posts, documents, audio and video."
+license = "MIT OR Apache-2.0"
+readme = "README.md"
+repository = "https://github.com/bogusyogi/rightkit"
+keywords = ["ingestion", "sidecar", "protocol", "extraction", "desktop"]
+categories = ["encoding"]
+include = ["src/**", "README.md", "CHANGELOG.md", "LICENSE-MIT", "LICENSE-APACHE"]
+
+[lib]
+name = "rightkit_ingest_protocol"
+path = "src/lib.rs"
+
+[dependencies]
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+rightkit-app-settings = { version = "0.4.6", path = "../rightkit-app-settings" }
+rightkit-credentials = { version = "0.5.14", path = "../rightkit-credentials" }
+rightkit-sync = { version = "0.4.5", default-features = false, path = "../rightkit-sync" }
+rightkit-sidecar = { version = "0.3.4", path = "../rightkit-sidecar" }
+rightkit-ffmpeg = { version = "0.3.5", path = "../rightkit-ffmpeg" }
+rightkit-fs = { version = "0.5.5", default-features = false, features = ["app-dirs"], path = "../rightkit-fs" }
+rightkit-media-fetch = { version = "0.2.1", path = "../rightkit-media-fetch" }
+rightkit-library = { version = "0.3.1", path = "../rightkit-library" }
+
+[package.metadata.rightkit]
+continuous = false
+continuous_reason = "wire types, path and settings reads and a write-once host config: no thread, timer, listener or resident state."

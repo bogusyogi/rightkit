@@ -1,48 +1,48 @@
-// Which first-run gate a window renders: nothing until the settings are read, then setup, then the legal
-// re-acceptance, then the app. Imports only `react`.
-import { useCallback, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
-export type SetupGate = "loading" | "onboarding" | "legal" | "ready";
-export type SetupGateLegalVariant = "first-run" | "re-acceptance";
+export type SetupPhase = "reading" | "setup" | "done";
+export type SetupSurface = "legal" | "onboarding" | "app";
 
-/** What the host read from its settings. */
-export interface SetupGateReading {
-  onboarded: boolean;
-  /** The stored acceptance covers the current documents. */
-  legalAccepted: boolean;
-  /** Some earlier acceptance is stored, so a new one is a re-acceptance. */
-  priorAcceptance: boolean;
+export interface SetupGateOptions {
+  /** Whether the agreement is already accepted. A rejection counts as not accepted. */
+  accepted: () => Promise<boolean>;
+  setSurface: (surface: SetupSurface) => Promise<unknown>;
+  /** Records completion. A rejection does not keep the gate up. */
+  complete: () => Promise<unknown>;
 }
 
-/** `undefined` is "not read yet". Setup comes before the legal gate: setup has its own acceptance. */
-export function setupGate(onboarded: boolean | undefined, legalAccepted: boolean | undefined): SetupGate {
-  if (onboarded === undefined || legalAccepted === undefined) return "loading";
-  if (!onboarded) return "onboarding";
-  return legalAccepted ? "ready" : "legal";
-}
+/** First-run gate phases: render nothing while `reading`, onboarding in `setup`, the app when `done`. */
+export function useSetupGate(options: SetupGateOptions) {
+  const [phase, setPhase] = useState<SetupPhase>("reading");
+  const [legalDone, setLegalDone] = useState(false);
+  const optionsRef = useRef(options);
+  optionsRef.current = options;
 
-export function useSetupGate() {
-  const [onboarded, setOnboarded] = useState<boolean | undefined>(undefined);
-  const [legalAccepted, setLegalAccepted] = useState<boolean | undefined>(undefined);
-  const [legalVariant, setLegalVariant] = useState<SetupGateLegalVariant>("first-run");
-  const read = useCallback((reading: SetupGateReading) => {
-    setOnboarded(reading.onboarded);
-    setLegalVariant(reading.priorAcceptance ? "re-acceptance" : "first-run");
-    setLegalAccepted(reading.legalAccepted);
+  useEffect(() => {
+    let mounted = true;
+    // An unreadable receipt is no receipt: the gate shows.
+    optionsRef.current
+      .accepted()
+      .catch(() => false)
+      .then((accepted) => {
+        if (mounted) setPhase(accepted ? "done" : "setup");
+      });
+    return () => {
+      mounted = false;
+    };
   }, []);
-  /** Setup finished: it included the legal acceptance. */
-  const completeOnboarding = useCallback(() => {
-    setOnboarded(true);
-    setLegalAccepted(true);
-  }, []);
-  const acceptLegal = useCallback(() => setLegalAccepted(true), []);
-  return {
-    gate: setupGate(onboarded, legalAccepted),
-    onboarded,
-    legalAccepted,
-    legalVariant,
-    read,
-    completeOnboarding,
-    acceptLegal,
+
+  useEffect(() => {
+    if (phase === "reading") return;
+    const setupSurface = legalDone ? "onboarding" : "legal";
+    const surface = phase === "done" ? "app" : setupSurface;
+    void optionsRef.current.setSurface(surface).catch(() => undefined);
+  }, [phase, legalDone]);
+
+  const finish = async () => {
+    await optionsRef.current.complete().catch(() => undefined);
+    setPhase("done");
   };
+
+  return { phase, legalDone, onLegalAccepted: () => setLegalDone(true), finish };
 }

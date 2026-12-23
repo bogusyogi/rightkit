@@ -3201,7 +3201,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-job-queue"
-version = "0.6.4"
+version = "0.6.5"
 dependencies = [
  "rightkit-child-process",
  "rightkit-sidecar",
@@ -3264,7 +3264,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-roots"
-version = "0.3.4"
+version = "0.3.5"
 dependencies = [
  "getrandom 0.4.3",
  "rightkit-fs",

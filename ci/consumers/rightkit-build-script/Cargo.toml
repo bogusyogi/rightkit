@@ -1,0 +1,10 @@
+[package]
+name = "rightkit-build-script-registry-consumer"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[workspace]
+
+[dependencies]
+rightkit-build-script = { version = "=0.1.0" }

@@ -1,6 +1,10 @@
 # Changelog
 
 ## 0.8.3
+
+- `useSettingsController` and `createRevisionedSettings`: the headless logic of a settings page (revisioned save queue and conflict reload, account, runtime, sync and bridge actions); command names and wording are options. Additive.
+- `startLicenseBootstrap` and `useLicenseBootstrap`: the licence start-up sequence.
+- Model store types, `createSharedReport`, status reducers, `createStoredPrefs`. Additive.
 Additive; no export removed. Moved from HeardRight. (bogusyogi/heardright#349)
 
 - `createCommandSettingsBackend`: a settings backend over a host's own load and patch commands, with a changed event and an appearance-name mapping.

@@ -181,7 +181,8 @@
       "recipeId": "tauri-shell-installed-transport-consumer",
       "scenarios": 5,
       "surface": [
-        "."
+        ".",
+        "./test-support"
       ],
       "closure": {
         "install": {},
@@ -342,6 +343,7 @@
         "./dmg-build.mjs",
         "./door.mjs",
         "./engine-locator.mjs",
+        "./engine-sandbox.mjs",
         "./forbidden-literals.mjs",
         "./github-release.mjs",
         "./legal-contract.mjs",
@@ -364,7 +366,10 @@
         "./stage-binary.mjs",
         "./stage-sidecar.mjs",
         "./supply-chain-evidence.mjs",
-        "./tauri-bundle-marker.mjs"
+        "./tauri-bundle-marker.mjs",
+        "./web-csp.mjs",
+        "./web-dist-check.mjs",
+        "./web-static-site.mjs"
       ],
       "closure": {
         "install": {
@@ -613,7 +618,8 @@
       "scenarios": 10,
       "surface": [
         ".",
-        "./styles.css"
+        "./styles.css",
+        "./vite"
       ],
       "closure": {
         "install": {
@@ -625,7 +631,7 @@
       },
       "files": {
         "ci/consumers/npm/pdf-ui/README.md": "ebceb3da872e2c45869b5b7965d37d1371eb422ae8ace5c6933ab5cb1a9a998a",
-        "ci/consumers/npm/pdf-ui/consumer.mjs": "afcc249ab810e68c9667f404671cddd17de2aecd5d14b97c0f33cf44476bf87c",
+        "ci/consumers/npm/pdf-ui/consumer.mjs": "ea69683dc15d6e45f85051d9181ef4e2ac435ca6305342a5e348f2bb37ca21cf",
         "ci/consumers/npm/pdf-ui/package.json": "2af43b9ea982a2041e30873979bcacdfb71798ebb9abfa1c3184c08c24a867f6",
         "ci/consumers/npm/pdf-ui/provenance.mjs": "914e28c39f87c94fb8cc8fbcaf4d975791ec968efa065ac221621f5d2427516d",
         "scripts/ci/npm-recipe-consumer.mjs": "a0e235cbb1540000a57f1af3b603e5f81c6c14322ad481bf189c497d8358e98f"
@@ -680,7 +686,7 @@
           "@rightkit/platform-ui": "0.4.1",
           "react": "19.3.1",
           "react-dom": "19.3.1",
-          "@rightkit/theme": "0.3.5"
+          "@rightkit/theme": "0.3.6"
         },
         "declaredOnly": [
           "@tauri-apps/plugin-os"
@@ -689,7 +695,7 @@
       "files": {
         "ci/consumers/npm/react-shell/README.md": "d51b10ec9fcfceb2f58ad6ec3a9f3f3e902781d00650a5c2f6e66e99c14b0302",
         "ci/consumers/npm/react-shell/consumer.mjs": "be8b6929cda50ff7e48a3f5c397dd11abb97780a12837db3eb99e6cb28ee8f41",
-        "ci/consumers/npm/react-shell/package.json": "3df82294f58676d0ef720c8cd3cbfb488a0f6f88b282b277922b2d14d7eb4a14",
+        "ci/consumers/npm/react-shell/package.json": "401b21c4014d638b9121c370c77cb498c6a6efa5c28b6fbd4394fde168309a3b",
         "ci/consumers/npm/react-shell/provenance.mjs": "914e28c39f87c94fb8cc8fbcaf4d975791ec968efa065ac221621f5d2427516d",
         "scripts/ci/npm-recipe-consumer.mjs": "a0e235cbb1540000a57f1af3b603e5f81c6c14322ad481bf189c497d8358e98f"
       }
@@ -942,19 +948,19 @@
         "install": {
           "react": "19.3.1",
           "react-dom": "19.3.1",
-          "@rightkit/app-update": "0.4.11",
+          "@rightkit/app-update": "0.4.12",
           "@rightkit/ci": "0.3.2",
           "@rightkit/legal": "0.6.5",
           "@rightkit/legal-ui": "0.4.2",
-          "@rightkit/license": "0.3.6",
-          "@rightkit/logs": "0.1.9",
-          "@rightkit/onboarding": "0.6.16",
+          "@rightkit/license": "0.3.7",
+          "@rightkit/logs": "0.1.10",
+          "@rightkit/onboarding": "0.6.17",
           "@rightkit/outdated": "0.3.1",
           "@rightkit/platform-ui": "0.4.7",
           "@rightkit/react-shell": "0.9.3",
           "@rightkit/release": "0.6.52",
           "@rightkit/tauri-shell": "0.1.5",
-          "@rightkit/theme": "0.3.5"
+          "@rightkit/theme": "0.3.6"
         },
         "declaredOnly": [
           "@phosphor-icons/react",
@@ -967,7 +973,7 @@
       "files": {
         "ci/consumers/npm/agent-ui-core/README.md": "80128c86df54e0d298c40f89690e108d4c5fbf0ab0e43a064ad2df1aaf8bbde9",
         "ci/consumers/npm/agent-ui-core/consumer.mjs": "dbf03977682a09f7ff267b16bc0bf414c8ad38e14ee63be905156dcb6b116ca5",
-        "ci/consumers/npm/agent-ui-core/package.json": "79b0c423e6d0f00be6f3dbc3b93bfaf122a5f54761ba630304151b6808f6f27c",
+        "ci/consumers/npm/agent-ui-core/package.json": "dee3e87596aa2de44b144794500e3c7f5b322c73c6b059fe3a12e5addc321f7c",
         "ci/consumers/npm/agent-ui-core/provenance.mjs": "914e28c39f87c94fb8cc8fbcaf4d975791ec968efa065ac221621f5d2427516d",
         "scripts/ci/npm-recipe-consumer.mjs": "a0e235cbb1540000a57f1af3b603e5f81c6c14322ad481bf189c497d8358e98f"
       }
@@ -1343,21 +1349,21 @@
           "@rightkit/ci": "0.5.4",
           "@rightkit/doc-render": "0.2.2",
           "@rightkit/document-core": "0.3.7",
-          "@rightkit/docx-editor": "0.2.2",
+          "@rightkit/docx-editor": "0.2.3",
           "@rightkit/html-editor": "0.3.6",
-          "@rightkit/legal": "0.6.4",
+          "@rightkit/legal": "0.6.5",
           "@rightkit/legal-ui": "0.4.2",
           "@rightkit/license": "0.3.6",
           "@rightkit/logs": "0.1.9",
           "@rightkit/markdown-editor": "0.4.3",
           "@rightkit/media-ui": "0.3.13",
-          "@rightkit/onboarding": "0.6.16",
+          "@rightkit/onboarding": "0.6.17",
           "@rightkit/outdated": "0.3.1",
-          "@rightkit/pdf-ui": "0.3.2",
-          "@rightkit/platform-ui": "0.4.6",
-          "@rightkit/react-shell": "0.9.2",
+          "@rightkit/pdf-ui": "0.3.3",
+          "@rightkit/platform-ui": "0.4.7",
+          "@rightkit/react-shell": "0.9.3",
           "@rightkit/release": "0.6.118",
-          "@rightkit/settings-ui": "0.8.2",
+          "@rightkit/settings-ui": "0.8.3",
           "@rightkit/tauri-shell": "0.1.4",
           "@rightkit/theme": "0.3.5"
         },
@@ -1385,7 +1391,7 @@
       "files": {
         "ci/consumers/npm/document-workspace/README.md": "b42f51dec6c13e377372b9611a5af357e8baa15d9c89e7f7a314107ee49082b8",
         "ci/consumers/npm/document-workspace/consumer.mjs": "15828ba90bbadefb4611d85d0a4a24c5a19f5a4361ad1473bb7859622b227a41",
-        "ci/consumers/npm/document-workspace/package.json": "2cae361201878006c36d98d5f66b6abf9afce2ef12d18d0c648dc7515334ca94",
+        "ci/consumers/npm/document-workspace/package.json": "50f65c8a792c2fa3665dbdd9aef83ae726e5b58dd1e72fbacfa67929d756c89a",
         "ci/consumers/npm/document-workspace/provenance.mjs": "914e28c39f87c94fb8cc8fbcaf4d975791ec968efa065ac221621f5d2427516d",
         "scripts/ci/npm-recipe-consumer.mjs": "a0e235cbb1540000a57f1af3b603e5f81c6c14322ad481bf189c497d8358e98f"
       }
@@ -1414,16 +1420,18 @@
           "@rightkit/license": "0.3.6",
           "@rightkit/logs": "0.1.9",
           "@rightkit/pdf-ui": "0.3.2",
-          "@rightkit/platform-ui": "0.4.6",
+          "@rightkit/platform-ui": "0.4.7",
           "@rightkit/react-shell": "0.9.2",
           "@rightkit/settings-ui": "0.8.2",
           "@rightkit/tauri-shell": "0.1.4",
-          "@rightkit/theme": "0.3.5"
+          "@rightkit/theme": "0.3.6"
         },
         "declaredOnly": [
           "@eigenpal/docx-editor-core",
-          "@eigenpal/docx-editor-react",
+          "@eigenpal/docx-editor-i18n",
           "@phosphor-icons/react",
+          "@radix-ui/react-select",
+          "clsx",
           "jszip",
           "prosemirror-commands",
           "prosemirror-dropcursor",
@@ -1433,13 +1441,14 @@
           "prosemirror-state",
           "prosemirror-tables",
           "prosemirror-transform",
-          "prosemirror-view"
+          "prosemirror-view",
+          "sonner"
         ]
       },
       "files": {
         "ci/consumers/npm/docx-editor/README.md": "da82457027d747ab311651736729a08ab289c45746c720bdb7d66caa0c979cca",
-        "ci/consumers/npm/docx-editor/consumer.mjs": "be62e8ee0d2434c1bb0759ad85ade3cdd2bd42de8aad1ad288e9b127f244d24c",
-        "ci/consumers/npm/docx-editor/package.json": "7f48534e4c09691d899f47badbd2e71cd5261f63f84f8ae2f59a83c9aedea460",
+        "ci/consumers/npm/docx-editor/consumer.mjs": "209fa04a758735ff86072fd11f300681283e52363d3e2c47b22e9a077c8fc374",
+        "ci/consumers/npm/docx-editor/package.json": "f024ad505bc8924f8f1a70746c3e81b5aa599d4708c29a0cfff743abdb44ea70",
         "ci/consumers/npm/docx-editor/provenance.mjs": "914e28c39f87c94fb8cc8fbcaf4d975791ec968efa065ac221621f5d2427516d",
         "scripts/ci/npm-recipe-consumer.mjs": "a0e235cbb1540000a57f1af3b603e5f81c6c14322ad481bf189c497d8358e98f"
       }
@@ -1539,9 +1548,9 @@
           "react-dom": "19.3.1",
           "@rightkit/doc-render": "0.2.2",
           "@rightkit/media-ui": "0.3.13",
-          "@rightkit/platform-ui": "0.4.1",
-          "@rightkit/react-shell": "0.7.4",
-          "@rightkit/tauri-shell": "0.1.4",
+          "@rightkit/platform-ui": "0.4.7",
+          "@rightkit/react-shell": "0.9.3",
+          "@rightkit/tauri-shell": "0.1.5",
           "@rightkit/theme": "0.3.3"
         },
         "declaredOnly": [
@@ -1554,7 +1563,7 @@
       "files": {
         "ci/consumers/npm/library-ui/README.md": "3ba58ef3d084af9c401a1cf333eaa8cb84bf6fe7bbb672b2dfa4f94c7eaa24f9",
         "ci/consumers/npm/library-ui/consumer.mjs": "9c3421ad31bf85c65178686b246af182a2b8ae2ed7bbc2f14c20a9bf7d3d0d1f",
-        "ci/consumers/npm/library-ui/package.json": "06d2c1f6e7375f026acc8363699b3046c38449dd2342207f84ee6df662a5a0b0",
+        "ci/consumers/npm/library-ui/package.json": "405a2d65531363e8c3ed02939deab799c00b6d80c8ffbb39834182b4c1e07d6f",
         "ci/consumers/npm/library-ui/provenance.mjs": "914e28c39f87c94fb8cc8fbcaf4d975791ec968efa065ac221621f5d2427516d",
         "scripts/ci/npm-recipe-consumer.mjs": "a0e235cbb1540000a57f1af3b603e5f81c6c14322ad481bf189c497d8358e98f"
       }
@@ -1588,16 +1597,16 @@
           "@rightkit/ci": "0.3.2",
           "@rightkit/legal": "0.6.5",
           "@rightkit/legal-ui": "0.4.2",
-          "@rightkit/license": "0.3.6",
-          "@rightkit/logs": "0.1.9",
-          "@rightkit/onboarding": "0.6.16",
+          "@rightkit/license": "0.3.7",
+          "@rightkit/logs": "0.1.10",
+          "@rightkit/onboarding": "0.6.17",
           "@rightkit/outdated": "0.3.1",
-          "@rightkit/pdf-ui": "0.3.2",
+          "@rightkit/pdf-ui": "0.3.3",
           "@rightkit/platform-ui": "0.4.6",
           "@rightkit/react-shell": "0.9.2",
           "@rightkit/release": "0.6.52",
           "@rightkit/settings-ui": "0.8.2",
-          "@rightkit/theme": "0.3.5",
+          "@rightkit/theme": "0.3.6",
           "@rightkit/workspace-ui": "0.4.0"
         },
         "declaredOnly": [
@@ -1617,7 +1626,7 @@
       "files": {
         "ci/consumers/npm/mail-ui/README.md": "da9b407ebe5037e806b2e3b87372784a19fbb1da8dea3873ba059b85329e5b85",
         "ci/consumers/npm/mail-ui/consumer.mjs": "7c1665f827aa7ad1e8e21cac7d7f85de46b32777be648d4b11bc2d6c32d92236",
-        "ci/consumers/npm/mail-ui/package.json": "b464b63b8769f55fe14c6db5447bcfc5a9160d64a6c6a60fad6a0ee36a68a63f",
+        "ci/consumers/npm/mail-ui/package.json": "62eeceb73f59aeeab06ad805457f99e7acfe954ce1f62a1fb3b9d23b98bdd420",
         "ci/consumers/npm/mail-ui/provenance.mjs": "914e28c39f87c94fb8cc8fbcaf4d975791ec968efa065ac221621f5d2427516d",
         "scripts/ci/npm-recipe-consumer.mjs": "a0e235cbb1540000a57f1af3b603e5f81c6c14322ad481bf189c497d8358e98f"
       }
@@ -1914,7 +1923,9 @@
       "recipeId": "waitlist-worker-root-export-consumer",
       "scenarios": 2,
       "surface": [
-        "."
+        ".",
+        "./cors",
+        "./rate-limit"
       ],
       "closure": {
         "install": {},
@@ -1922,7 +1933,7 @@
       },
       "files": {
         "ci/consumers/npm/waitlist-worker/README.md": "b89bf7d56878bee57ae0a829465ed37fabfeb2d554479b24c2a0e3988a1bc995",
-        "ci/consumers/npm/waitlist-worker/consumer.mjs": "23137e5723473ca88b4f5abdaa0788c54d025e3c2bd491325e0a584a9ee77f2e",
+        "ci/consumers/npm/waitlist-worker/consumer.mjs": "10d7a66a3b2fd6568dcd549b0de85f7ee958d6af396cc266e45194f53497256a",
         "ci/consumers/npm/waitlist-worker/package.json": "5d382cbddfd5585e3ad9a0bcf1141c86e17e841590e68349f2e7ba69a68288fd",
         "ci/consumers/npm/waitlist-worker/provenance.mjs": "914e28c39f87c94fb8cc8fbcaf4d975791ec968efa065ac221621f5d2427516d",
         "scripts/ci/npm-recipe-consumer.mjs": "a0e235cbb1540000a57f1af3b603e5f81c6c14322ad481bf189c497d8358e98f"
@@ -2095,8 +2106,13 @@
       "recipeId": "vault-extension-core-rules-consumer",
       "scenarios": 4,
       "surface": [
-        "."
+        ".",
+        "./build"
       ],
+      "importClosures": {
+        ".": {},
+        "./build": {}
+      },
       "closure": {
         "install": {},
         "declaredOnly": []
@@ -2185,9 +2201,11 @@
       "pkId": "PK06",
       "id": "ci/consumers/rightkit-job-queue/src/main.rs",
       "files": {
-        "Cargo.toml": "feea439938b9761fd0636cad2aa3f8e285cb41eafe835aab4d609a6af0a43baa",
+        "Cargo.toml": "e66266ea8f286a10edb61579f1eae35650f225be0c24bd9f41e0f22b45e6e15a",
         "src/main.rs": "c55a5816820a8018a0f32724321c67f26c0dcfcf0f2cf3aad7d33cf26c61fe80"
-      }
+      },
+      "dependency": "rightkit-job-queue = { version = \"=0.6.5\", features = [\"supervisor\", \"input-file\"] }",
+      "aggregateSha256": "f09ef9b28deae4e9dd1bebf03ec34cd07ebd933247dfd503ca17bde944eb8546"
     },
     "rightkit-browser": {
       "pkId": "PK12",
@@ -2262,16 +2280,16 @@
     "rightkit-pdf": {
       "pkId": "PK08",
       "id": "ci/consumers/rightkit-pdf/src/main.rs",
-      "dependency": "rightkit-pdf = { version = \"=0.3.9\", features = [\"host\"] }",
+      "dependency": "rightkit-pdf = { version = \"=0.3.10\", features = [\"host\"] }",
       "extraDependencies": [],
       "gateEvidence": "no assets needed; temp directory only, removed on exit; no ffmpeg or PDFKit run off macOS (open answers Unsupported). The host feature compiles on every platform (objc2 deps are macOS-only target deps). Consider a PK17-4 gate row for feature host on macOS before it is claimed",
       "consumes": "PK08-6 names ViewRight pdf_adapter.rs:106 and mac_pdf_view.rs:103 as the PdfHost consumers (per the plan, not re-read here); rightkit-pdf public items used: write::Document (src/write.rs:238,283,357,363), inspect::page_graph_from_bytes (src/inspect.rs:335), compose::compose_candidate (src/compose.rs:146), save::stage_prepared_save (src/save.rs:290), save::PdfSaveTokenStore (src/save.rs:143), commit::commit_pdf_save (src/commit.rs:468), model::document_sha256 (src/model.rs:938), host::PdfHost::new (src/host/mod.rs:720), host::OpenRequest, NativeParent::detached (src/host/mod.rs:452)",
       "files": {
-        "Cargo.toml": "4c0ce9656989bafd9878a5f026c69ef6a38f03b097f3bda98335125d69eaf627",
+        "Cargo.toml": "cbb1769a680c771a1ed15c4e087d81ea24f0d14d9ea3342b822973a884edcb92",
         "README.md": "d62d1c7d2b029ffff2c676606b83395943f3c5f3af1bacc761a00a5450b186fb",
         "src/main.rs": "7f22b58ebe0a16f84a218d3b76f80d7c8a9cbffb3aa20f80d5ec37571b7d5fc1"
       },
-      "aggregateSha256": "ea9c5c52b199c2fdf3af28385e1c9fc4a8ab4dff481298964d0f0f32f48803a4"
+      "aggregateSha256": "4151eaddb8c3b87b43e72c7dc890b9dfc548d1a37c324510e23d1cc2edf68142"
     },
     "rightkit-overlay": {
       "pkId": "PK08",
@@ -2368,10 +2386,12 @@
       "pkId": "PK15",
       "id": "ci/consumers/rightkit-agent-tools/src/main.rs",
       "files": {
-        "Cargo.toml": "609ca47801fe14b4591efc26ab5e14097ca29ae48bc86e389e95d6b46c158c0d",
+        "Cargo.toml": "ecfa727d3793529d70096ea16efeac436795d2e60b895915ad83eccc183e21ab",
         "README.md": "aa7dbfb189d496b1407d4cac1a2404fcb167103e60f6fc5c1a3e22ab7c89fb3b",
         "src/main.rs": "246ff9cedf046c152af85101359688c37e1152696985b24b2f7b094963137c2d"
-      }
+      },
+      "dependency": "rightkit-agent-tools = { version = \"=0.4.11\", default-features = false }",
+      "aggregateSha256": "f56bdaa10bdfb8181766ed8dbf8b5909fcffb901e181ab82f307a1814b8f97fd"
     },
     "rightkit-tauri-shell": {
       "pkId": "PK08",
@@ -2475,7 +2495,7 @@
         }
       ],
       "files": {
-        "Cargo.toml": "3cfe1304d1414ec39c7d1c998b33758fd2a5c8fc25163ebaed22832ce36f0760",
+        "Cargo.toml": "dab143e3a03ee2eb574dc2453dc876fb8035171fe91033d17bbeff6d921c19ad",
         "README.md": "bd1826337aebd775d5a4c55cc14a144a0319c1a95f98e0d671c3ee576d603f2e",
         "src/main.rs": "5b993d0703b4f770c327d04248c450b989ccb6475eb7f115e65dd903cc7e8d28"
       },
@@ -2661,16 +2681,16 @@
     "rightkit-docs": {
       "pkId": "PK16",
       "id": "ci/consumers/rightkit-docs/src/main.rs",
-      "dependency": "rightkit-docs = { version = \"=0.1.8\", features = [\"passive-image\"] }",
+      "dependency": "rightkit-docs = { version = \"=0.1.9\", features = [\"passive-image\"] }",
       "extraDependencies": [],
       "gateEvidence": "no assets needed; deterministic, in-process; no ci/asset-gated.json entry needed",
       "consumes": "no app pins this version yet; publication unblocks adoption (recipe exercises the public API family named in its README)",
       "files": {
-        "Cargo.toml": "339f38c7adb02ae6ae64409a4461b47ad13f5b75ab7b6d7ec8754fc95d0b1c0d",
+        "Cargo.toml": "364eef421d608956065b84e5e78379f9ba4b541c0ae3c15d68fd4bd7c8b23ace",
         "README.md": "7a52692ebbd8dface04b6f3c0318f9a055221bc9eabb2d923bbc308dc1c70688",
         "src/main.rs": "4c675c6f52fc8a84fe516e3803bf1a916b0a0670126a46102defaa8087b2ade8"
       },
-      "aggregateSha256": "95b79f086e4ca57a1667f541dd78c6a82c3bcceb6da6cfebd2d18a97b50ec277"
+      "aggregateSha256": "772af59d5174ee84eda22ffbd9f2333753a85ff3a676c58efc5fb41f0e395318"
     },
     "rightkit-record": {
       "pkId": "PK17",
@@ -2910,10 +2930,12 @@
       "pkId": "PK36",
       "id": "ci/consumers/rightkit-identity/src/main.rs",
       "files": {
-        "Cargo.toml": "ffc7e96c12599336ff4e207145c89583f9630b679f6a5c1cdd55622b793304de",
+        "Cargo.toml": "828069feccd2aabbb5b5b9b2f92ac93dfa1ca298afa492cc682a100805120098",
         "README.md": "702a574eec8c823db2b077aafa5bf09a7da3e5a9f9a1c148d7bfec2db783c9e7",
         "src/main.rs": "9e336a7967ca7d397ddcaecd792de3778dbcc69c9f6569818d268ad0c4f024f3"
-      }
+      },
+      "dependency": "rightkit-identity = { version = \"=0.1.4\" }",
+      "aggregateSha256": "c611b379d891f5f549e2a378128e6d6f847976230578a7e25e8b38755c6ee3d4"
     },
     "rightkit-mcp": {
       "pkId": "PK37",
@@ -2928,10 +2950,12 @@
       "pkId": "PK18",
       "id": "ci/consumers/rightkit-ocr/src/main.rs",
       "files": {
-        "Cargo.toml": "50e15337d43f838464b467b3957a7faa797125a5dfb7ce5313e0798c677202a0",
+        "Cargo.toml": "a5d6974d3c92acafeee535388148502b7cc1b1e454a75061aab7314f7cc3e642",
         "README.md": "8dabc5ce1c514848df4e9905a92108514e22bed405a666dbf823be9a26585950",
         "src/main.rs": "b8225a68b1f985cf0f9d600d8ff4aa9049748bfd7160571b173956df67b11901"
-      }
+      },
+      "dependency": "rightkit-ocr = { version = \"=0.3.1\" }",
+      "aggregateSha256": "5fa9244436558831616225966c1f0994db0f446741eced55d1ad34e350f9cecb"
     },
     "rightkit-platform-rules": {
       "pkId": "PK38",
@@ -3399,11 +3423,12 @@
       "pkId": "PK93",
       "id": "ci/consumers/rightkit-document-workspace/src/main.rs",
       "files": {
-        "Cargo.toml": "1bec4fbf5b9fbc2a07f8feb463bd1de55d13bd43c73403674c46be16b12c92bd",
+        "Cargo.toml": "645a65ed3fbd3f84d1503651cf3d3fe94ccc5f6efddf70aece0b1561436ab523",
         "README.md": "5ede4146ed109cea16010d109b35430fbd8ca3b34e90e5539d78372f956c7fa8",
         "src/main.rs": "3d2631f7ac19447109b6ee3b58534719431df2d862f6585e0afd180728a65182"
       },
-      "aggregateSha256": "5488a82bb1436e03b2413bbcf6a6cb0314ca699914a5b8a88f4bb8b9203ef70c"
+      "aggregateSha256": "e5fe1118c12393c063fe860577523d09187a5fb8fda238d9ab37582968d6e064",
+      "dependency": "rightkit-document-workspace = { version = \"=0.3.4\" }"
     },
     "rightkit-evidence-contracts": {
       "pkId": "PK94",
@@ -3971,7 +3996,7 @@
       "pkId": "PK216",
       "id": "ci/consumers/rightkit-roots/src/main.rs",
       "files": {
-        "Cargo.toml": "34f729e28a4e19299a83948d16438c1c877e5e7b6f8661a28cee6d707a40351f",
+        "Cargo.toml": "f249c033b1c89b1292bab69e08a507ce988d9992427c0f3cbd61033ae88bae46",
         "README.md": "12b4b779080f18fb0a861dbb3d9d36024c55a81daf97c37404a97f4e8ea75dd5",
         "src/main.rs": "f03a9ef425aca03316582481fb87b64229d767481cd50f7a40520b9957b5f679"
       }
@@ -4499,6 +4524,33 @@
         "src/main.rs": "806d36c220d7c722e651b2ba6152b7e6631910fdc6c0fff196c4c6c103d6f337"
       }
     },
+    "rightkit-ingest-protocol": {
+      "pkId": "PK284",
+      "id": "ci/consumers/rightkit-ingest-protocol/src/main.rs",
+      "files": {
+        "Cargo.toml": "5ea9d89ff9a4237093afe54c6d5abbb4934b5f08e5df9eb165acd891173fb990",
+        "README.md": "f657bcc234a21a8e8b1572328bda6ad1952b9d30afffc39a298f3d9f85bea757",
+        "src/main.rs": "36eb4cd089ea28d3e513715489ceaee72d23ac7dde615643fac71bfef3e73154"
+      }
+    },
+    "rightkit-ingest-engine": {
+      "pkId": "PK285",
+      "id": "ci/consumers/rightkit-ingest-engine/src/main.rs",
+      "files": {
+        "Cargo.toml": "d99733fb4da83606f94fb1f2325bc4332fc9f99cfa1769d76b20a9c7824a3632",
+        "README.md": "45ec84aed419930b6d76c90f0487b6fcb6570c4452d971533aaae3b3b515caf0",
+        "src/main.rs": "8c955f290f8e158b72e3d523fe5faefaa48cbcf3d74b9e05396f3f2ad2e84193"
+      }
+    },
+    "rightkit-ingest-tauri": {
+      "pkId": "PK286",
+      "id": "ci/consumers/rightkit-ingest-tauri/src/main.rs",
+      "files": {
+        "Cargo.toml": "8c60adfaecd6f8780bee172aa4b6abddebcace783db93df3a3f6ae4d97e34e40",
+        "README.md": "c544bccdacea27cd6ac02a9a3c368410799b80207f17a3d11c4e3725d0405d85",
+        "src/main.rs": "a73ad61c5c5b70b32548aac8c78230ee632512a8ab2c60ab53f4f171017bf7a8"
+      }
+    },
     "rightkit-mail-engine": {
       "pkId": "PK275",
       "id": "ci/consumers/rightkit-mail-engine/src/main.rs",
@@ -4611,7 +4663,7 @@
       "pkId": "PK274",
       "id": "ci/consumers/rightkit-qa-host/src/main.rs",
       "files": {
-        "Cargo.toml": "32fb1f638c78c7a9c9bd44b019995ae8af55ce6cc0d5461b3bd7afd1197062bf",
+        "Cargo.toml": "fffcf98411a90f01f9ddb1fadfa687a6124c1efb43bb97e26461f16fe40cdda6",
         "README.md": "e8d050cacfd5e0edc252bc9a917fee848cf7488c10f575bb7b14e251350b507d",
         "src/main.rs": "46e5b1d3e21458ce57d0b52d3fb296793eb7a54d3d8b3621827724b414d52300"
       }
@@ -4668,6 +4720,24 @@
         "Cargo.toml": "3fadc8dc2b67643e9b880fcfd7cf2f20af0d40fcda756359d06040710488db5f",
         "README.md": "ac7ee24632a46c1e4bab1e90c8972554f5c77a121063bfc060bcc5e15c0e3787",
         "src/main.rs": "2d83af4445870202a4ccb8e81e1572f4b35708c0db4214dffcb0dadefb7ffc62"
+      }
+    },
+    "rightkit-build-script": {
+      "pkId": "PK282",
+      "id": "ci/consumers/rightkit-build-script/src/main.rs",
+      "files": {
+        "Cargo.toml": "6067fc0ea9db702001f037b8c8431c5567479eb7c1aead605134e3ad6f2f7c2a",
+        "README.md": "6c09d361836b910e64e1a3d44fb6abaa92804b335d24012aba9df26577b3d320",
+        "src/main.rs": "18a675c7e67bae60f0107eedb794ff16c7f9c7dccdc1965ce7acabe5c2c1afbb"
+      }
+    },
+    "rightkit-vault-provider-ffi": {
+      "pkId": "PK283",
+      "id": "ci/consumers/rightkit-vault-provider-ffi/src/main.rs",
+      "files": {
+        "Cargo.toml": "e2ce6e6b38f391da15d399ed6a9b3b116be2a6a7ab3153d6966d561fdf1b150f",
+        "README.md": "7e93955dc120f736492364b174b116fe4787f3a5f1e24d4af9b6020921c057a2",
+        "src/main.rs": "26542bd1ac3171e7863575d548663bdf4aace5e383a788b13f1b3c345048e072"
       }
     }
   }

@@ -1,11 +1,6 @@
 export type DriverKind =
   | "native"
-  | "codex"
   | "claude"
-  | "grok"
-  | "cursor"
-  | "cline"
-  | "commandcode"
   | (string & {});
 export type ExternalDriverKind = Exclude<DriverKind, "native">;
 
@@ -76,11 +71,6 @@ export interface DriverSessionStatus {
   sessionId: string;
   driverKind: DriverKind;
   authRequired: boolean;
-  /**
-   * `not_resumed` means the session exists in storage (e.g. restored from
-   * Recents) but has not been resumed into the daemon's in-memory session
-   * map yet — a calm, truthful state, not an error.
-   */
   lifecycle: "native" | "ready" | "authentication_required" | "not_resumed";
   drivers: DriverBindingStatus[];
 }
@@ -94,4 +84,24 @@ export interface DriverLease {
   tools: string[];
   capabilityToken: string;
   mcp: Record<string, unknown>;
+}
+
+export type DriverSessionQuery = "contextUsage" | "sessionCost" | "models" | "mcpStatus";
+
+export interface DriverModelReply {
+  bindingId: string;
+  model: string | null;
+}
+
+export interface DriverQueryReply {
+  bindingId: string;
+  query: DriverSessionQuery;
+  answer: unknown;
+}
+
+export interface ClaudeSessionUsage {
+  contextPercent?: number;
+  contextTokens?: number;
+  costUsd?: number;
+  costText?: string;
 }

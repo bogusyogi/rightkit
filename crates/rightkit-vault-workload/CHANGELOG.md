@@ -2,6 +2,8 @@
 
 ## 0.1.1
 
+- With `broker`: `broker::enroll_interactive` runs the whole enrolment with a person at a terminal, and `broker::cli::run` is the whole broker program. The app passes its names and every word a person reads.
+- `Verdict::as_str`.
 - New `broker::flags` and `broker::read_document`: the flag reader and the bounded document reader. A document over the limit is refused as too large; it is no longer cut short first.
 - Tests for enrolling a machine and erasing it on revocation.
 

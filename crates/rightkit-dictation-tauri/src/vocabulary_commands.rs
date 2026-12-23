@@ -107,7 +107,10 @@ mod persisted_store_tests {
     use rightkit_text_polish::vocabulary_store::{PersistedVocabulary, VocabularyHost};
 
     fn file() -> std::path::PathBuf {
-        std::env::temp_dir().join(format!("rk-vocabulary-commands-{}.json", std::process::id()))
+        std::env::temp_dir().join(format!(
+            "rk-vocabulary-commands-{}.json",
+            std::process::id()
+        ))
     }
 
     #[test]
@@ -118,7 +121,9 @@ mod persisted_store_tests {
             write: |path, bytes| std::fs::write(path, bytes),
         });
         let store: &dyn VocabularyCommandStore = &store;
-        let entry = store.add_with_aliases("Kubernetes", Vec::new()).expect("added");
+        let entry = store
+            .add_with_aliases("Kubernetes", Vec::new())
+            .expect("added");
         assert_eq!(store.remove(entry.id), Ok(true));
         assert_eq!(store.remove(entry.id), Ok(false));
         let _ = std::fs::remove_file(file());

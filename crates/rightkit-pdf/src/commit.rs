@@ -387,7 +387,7 @@ impl FileIdentity {
 
 /// `true` when `a` and `b` name the same file, by [`FileIdentity`]. When either identity cannot be
 /// established the answer is `true`: the source recheck then runs, which is the safe direction.
-fn same_file(a: &str, b: &str) -> bool {
+pub(crate) fn same_file(a: &str, b: &str) -> bool {
     match (
         FileIdentity::try_of(Path::new(a)),
         FileIdentity::try_of(Path::new(b)),

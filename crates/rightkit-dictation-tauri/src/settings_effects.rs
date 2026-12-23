@@ -121,9 +121,8 @@ mod tests {
             .expect("applied");
         assert_eq!(saved.values, Some(7));
         assert_eq!(saved.revision, "8");
-        let refused = apply_at_revision::<()>(json!({}), Some("x"), |_, _| {
-            panic!("must not apply")
-        });
+        let refused =
+            apply_at_revision::<()>(json!({}), Some("x"), |_, _| panic!("must not apply"));
         assert!(refused.is_err_and(|error| error.starts_with("revision_conflict: ")));
     }
 

@@ -36,8 +36,12 @@ export function useGoalManagement({
   }, []);
 
   const toggleGoalComposer = useCallback(() => {
+    if (!sessionId) {
+      onStatus("Send a first message, then set a goal");
+      return;
+    }
     setShowGoalComposer((visible) => !visible);
-  }, []);
+  }, [onStatus, sessionId]);
 
   const hydrateGoal = useCallback(async () => {
     if (!config || !sessionId) return;
@@ -63,8 +67,6 @@ export function useGoalManagement({
     void hydrateGoal();
   }, [hydrateGoal]);
 
-  // Apply a live GoalProgressUpdated event from the daemon (continuation /
-  // close). The daemon is authoritative for status + budget meter.
   const applyGoalEvent = useCallback(
     (event: ProtocolEvent) => {
       if (event.$kind !== "goalProgressUpdated" || event.sessionId !== sessionId) return;
@@ -102,30 +104,30 @@ export function useGoalManagement({
     try {
       await clearGoal(config, sessionId);
       setActiveGoal(null);
-    } catch {
-      // Best effort; local UI state is already cleared.
+    } catch (err) {
+      onStatus(formatError(err, "Clear goal failed"));
     }
-  }, [config, sessionId]);
+  }, [config, formatError, onStatus, sessionId]);
 
   const pauseGoal = useCallback(async () => {
     if (!config || !sessionId) return;
     try {
       await pauseGoalApi(config, sessionId);
       await hydrateGoal();
-    } catch {
-      // Best effort; local UI already reflects the pause.
+    } catch (err) {
+      onStatus(formatError(err, "Pause goal failed"));
     }
-  }, [config, hydrateGoal, sessionId]);
+  }, [config, formatError, hydrateGoal, onStatus, sessionId]);
 
   const resumeGoal = useCallback(async () => {
     if (!config || !sessionId) return;
     try {
       await resumeGoalApi(config, sessionId);
       await hydrateGoal();
-    } catch {
-      // Best effort.
+    } catch (err) {
+      onStatus(formatError(err, "Resume goal failed"));
     }
-  }, [config, hydrateGoal, sessionId]);
+  }, [config, formatError, hydrateGoal, onStatus, sessionId]);
 
   const editGoal = useCallback(
     async (text: string) => {
@@ -133,11 +135,11 @@ export function useGoalManagement({
       try {
         await editGoalApi(config, sessionId, { text });
         await hydrateGoal();
-      } catch {
-        // Best effort; keep the edited local card text visible.
+      } catch (err) {
+        onStatus(formatError(err, "Edit goal failed"));
       }
     },
-    [config, hydrateGoal, sessionId],
+    [config, formatError, hydrateGoal, onStatus, sessionId],
   );
 
   return {

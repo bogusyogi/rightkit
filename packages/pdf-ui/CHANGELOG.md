@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.3
+
+- `@rightkit/pdf-ui/vite`: `pdfjsWasmAssets({ wasmDir })` serves the pdf.js decoders under their exact names.
+
 ## 0.3.2
 
 - Changed: everyday patterns such as `\d+-\d+` and `\w+\s+\w+` are accepted. A repeat no longer counts towards the limit when the next character can never belong to it. Patterns that could freeze the page are still refused.

@@ -86,7 +86,6 @@ interface UseRecipesRuntimeParams {
   runtimeWorkspace: string;
   onStatus: (status: string) => void;
   formatError: (error: unknown, fallback: string) => string;
-  /** Cross-domain: refresh schedules after scheduling a recipe. */
   refreshSchedules: (workspaceOverride?: string) => Promise<unknown>;
 }
 
@@ -284,16 +283,6 @@ export function useRecipesRuntime({
         setRecipeParamsDraft(JSON.stringify(parsed.params, null, 2));
         setRenderedRecipe(null);
 
-        if (parsed.action === "run") {
-          const run = await runRecipe(config, parsed.recipeId, {
-            params: parsed.params,
-            workspaceRoot: runtimeWorkspace.trim() || undefined,
-          });
-          setRecipeRuns(await listRecipeRuns(config, parsed.recipeId));
-          onStatus(`Recipe deeplink run ${run.status}: ${run.id}`);
-          return;
-        }
-
         if (parsed.action === "render") {
           const rendered = await renderRecipe(config, {
             recipeId: parsed.recipeId,
@@ -312,7 +301,9 @@ export function useRecipesRuntime({
         onStatus(
           parsed.action === "schedule"
             ? "Recipe deeplink opened for scheduling."
-            : `Recipe deeplink opened: ${parsed.action}`,
+            : parsed.action === "run"
+              ? "Recipe deeplink opened: review the parameters and press Run to run it."
+              : `Recipe deeplink opened: ${parsed.action}`,
         );
       } catch (err) {
         onStatus(formatError(err, "Recipe deeplink failed"));

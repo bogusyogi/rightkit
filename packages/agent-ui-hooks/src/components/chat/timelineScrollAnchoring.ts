@@ -1,28 +1,5 @@
-// Anchored-turn scroll geometry for the chat timeline.
-//
-// The timeline has three mutually exclusive scroll modes:
-//
-//   • `following-end`      — stay pinned to the live edge as content grows.
-//   • `anchoring-new-turn` — the just-sent user message is parked near the TOP
-//     of the viewport and the reply streams into reserved space below it. The
-//     viewport does NOT move until the turn outgrows the usable viewport.
-//   • `free-scrolling`     — the user took over; nothing moves the scroll
-//     position until they opt back in.
-//
-// This module is pure geometry: it reads measurements from the virtualized
-// list and answers "how far, if at all, must we scroll to reveal the end of
-// the anchored turn". Keeping it free of DOM and React makes the mode machine
-// testable without a renderer.
-//
-// "Usable viewport" is the visible height minus the composer overlay (the
-// composer floats over the list) minus the anchor offset, so a turn is only
-// considered overflowing when it genuinely cannot be read.
-
 export type TimelineScrollMode = 'following-end' | 'anchoring-new-turn' | 'free-scrolling';
 
-// Distance from the top of the viewport at which an anchored user message
-// parks. Small enough to read as "at the top", large enough not to collide
-// with the timeline's top fade.
 export const CHAT_LIST_ANCHOR_OFFSET = 16;
 
 export interface TimelineListMeasurementState {
@@ -58,8 +35,6 @@ export const getRowBottom = (
     ) {
         return null;
     }
-    // Rows measured at zero height would make an anchored turn look empty and
-    // suppress the reveal scroll; treat them as one pixel tall instead.
     return top + Math.max(1, height);
 };
 
@@ -78,9 +53,6 @@ export const getAnchoredTurnMetrics = ({
 
     const boundedAnchorIndex = Math.max(0, Math.min(anchorIndex, state.data.length - 1));
     const anchorTop = state.positionAtIndex(boundedAnchorIndex);
-    // The LAST row bottom, not the content length: the reserved anchored end
-    // space lives past it, and targeting that reserved tail would scroll the
-    // real content off the top.
     const lastBottom = getRowBottom(state, state.data.length - 1);
     if (typeof anchorTop !== 'number' || !Number.isFinite(anchorTop) || lastBottom === null) {
         return null;
@@ -93,7 +65,6 @@ export const getAnchoredTurnMetrics = ({
     const turnHeight = Math.max(0, lastBottom - anchorTop);
     const visibleUsableBottom = state.scroll + usableViewportHeight;
     const targetScrollToRevealEnd = Math.max(0, lastBottom - usableViewportHeight);
-    // Never negative: revealing the end must not scroll the timeline backwards.
     const scrollDeltaToRevealEnd = Math.max(0, targetScrollToRevealEnd - state.scroll);
 
     return {
@@ -108,12 +79,6 @@ export const getAnchoredTurnMetrics = ({
     };
 };
 
-// "At the end" for follow purposes is a tight band, not the list's isNearEnd
-// (half a viewport): that band hid the scroll-to-bottom pill and re-armed
-// follow while the user had genuinely scrolled away, yanking them back on the
-// next stream chunk. Distance is measured against the full content length —
-// reserved anchored end space included — so a parked anchored turn counts as
-// the live edge.
 export const TIMELINE_FOLLOW_REARM_THRESHOLD_PX = 40;
 
 export const resolveTimelineIsAtEnd = (
@@ -143,8 +108,6 @@ export interface ChatListAnchoredEndSpace {
     readonly anchorOffset: number;
 }
 
-// Finds the anchored row from the BACK of the list: a retried or re-sent
-// message id can appear more than once, and the live one is always the last.
 export const resolveChatListAnchoredEndSpace = <Item, AnchorId>(
     items: readonly Item[],
     anchorId: AnchorId | null,

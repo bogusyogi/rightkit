@@ -11,5 +11,4 @@ export * from "./daemon/runtime-learning.js";
 export * from "./daemon/messages-stream-readiness.js";
 export * from "./daemon/workspace-files.js";
 export * from "./daemon/delivery-environments-attention.js";
-export * from "./daemon/workflows.js";
 export * from "./daemon/inference.js";

@@ -15,8 +15,8 @@ import type {
   ToolsetProfile,
 } from "../types.js";
 import { requestDaemonApi } from "../generated/daemon-openapi.js";
-import { invoke } from "../../host/tauriHost.js";
 import { IncompatibleDaemonError, isCompatibleDaemon } from "../connection/connectionErrorProjection.js";
+import { commands } from "../../host/commands.js";
 
 export interface WorkspaceMention {
   kind: "file" | "symbol";
@@ -34,7 +34,7 @@ export async function searchWorkspaceMentions(
   limit = 24,
 ): Promise<WorkspaceMention[]> {
   if (!workspaceRoot.trim()) return [];
-  return invoke<WorkspaceMention[]>("search_workspace_mentions", {
+  return commands.search_workspace_mentions({
     workspaceRoot,
     query,
     kind,
@@ -114,7 +114,6 @@ export interface SessionSearchHit {
   snippet: string;
 }
 
-/** Full-text search across past sessions' transcripts (cross-session recall). */
 export async function searchSessions(
   config: DaemonConfig,
   q: string,

@@ -34,7 +34,15 @@ export const EVENTS = {
   printError: 'rightkit-shell://print-error',
   /** A native file drop on the window (#995). Payload `{ paths, x, y }`: broker-granted paths and the drop position in logical (CSS) pixels. */
   drop: 'rightkit-shell://drop',
+  /** A host state snapshot (`emit_snapshot`, #746). Payload `{ seq, snapshot }`; `seq` rises by one per emit. */
+  snapshot: 'rightkit-shell://snapshot',
 } as const;
+
+/** Payload of `EVENTS.snapshot`: the host's state and its emit order. */
+export interface SnapshotEvent<T = unknown> {
+  seq: number;
+  snapshot: T;
+}
 
 /** A native file drop (#995). `paths` are granted by the host's path broker; `x` and `y` are CSS pixels of the window. */
 export interface DropEvent {
@@ -115,6 +123,14 @@ export interface PickFolderOptions {
   directory?: string;
 }
 export interface PickFileOptions extends PickFolderOptions {
+  /** None means any file. */
+  filters?: FileFilter[];
+}
+/** Options of the save picker. */
+export interface SavePathOptions {
+  title?: string;
+  /** Suggested file name or path. */
+  defaultPath?: string;
   /** None means any file. */
   filters?: FileFilter[];
 }
@@ -842,6 +858,12 @@ export function createShell(transport: ShellTransport = tauriTransport(), option
       },
       pickFolder: async (options: PickFolderOptions = {}): Promise<string | undefined> =>
         (await invoke<string | null>('rk_shell_pick_folder', { options })) ?? undefined,
+      /**
+       * The save picker of `tauri-plugin-dialog`, which the host must register and allow (`dialog:allow-save`). It grants
+       * nothing to the path broker: use it where native code outside the broker writes the file.
+       */
+      pickSave: async ({ title, defaultPath, filters }: SavePathOptions = {}): Promise<string | undefined> =>
+        (await invoke<string | null>('plugin:dialog|save', { options: { title, defaultPath, filters } })) ?? undefined,
     },
 
     paths: {
@@ -878,6 +900,21 @@ export function createShell(transport: ShellTransport = tauriTransport(), option
       return listen<unknown>(EVENTS.drop, (payload) => {
         const e = dropEvent(payload);
         if (e && e.paths.length > 0 && dropMatches(zone, e)) handler(e);
+      });
+    },
+
+    /**
+     * Host state snapshots (#746). The handler gets `{ seq, snapshot }`; an event whose `seq` is not higher
+     * than the last one this subscription delivered is dropped. Nothing is replayed on subscribe.
+     */
+    onSnapshot: async <T = unknown>(handler: (e: SnapshotEvent<T>) => void): Promise<Unlisten> => {
+      let last = 0;
+      return listen<unknown>(EVENTS.snapshot, (payload) => {
+        if (payload === null || typeof payload !== 'object') return;
+        const { seq, snapshot } = payload as Record<string, unknown>;
+        if (typeof seq !== 'number' || !(seq > last)) return;
+        last = seq;
+        handler({ seq, snapshot: snapshot as T });
       });
     },
 
@@ -1005,3 +1042,6 @@ export function createShell(transport: ShellTransport = tauriTransport(), option
 }
 
 export type Shell = ReturnType<typeof createShell>;
+
+export * from './concealedClipboard.js';
+export * from './pickers.js';

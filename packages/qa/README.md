@@ -17,6 +17,8 @@ Shared browser and QA primitives for Right Suite apps: run storage and evidence 
 | `@rightkit/qa/chrome` | Re-export of `@rightkit/qa-chrome` |
 | `@rightkit/qa/journeys` | End-to-end journeys standard (`docs/E2E-TESTING-STANDARD.md`): manifest reader, adapter protocol helpers, receipt validator, census, advisory gate. Also `journeys` from `@rightkit/qa`; CLI `rightkit-qa-journeys`. |
 
+`runBrowserJourneys` runs an app's browser journeys (dev server, browser, one page per journey, teardown, `results.json`); the browser launcher is passed in. `viteDevServerOptions` builds the `startDevServer` options for a Vite dev server.
+
 Dependency: `@rightkit/qa-chrome` (exact `0.1.10`).
 
 Peer dependencies: none.

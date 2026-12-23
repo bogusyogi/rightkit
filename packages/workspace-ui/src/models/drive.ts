@@ -220,11 +220,21 @@ function shelfLabel(shelf: DriveShelf, labels: DriveLabels): string {
   }[shelf];
 }
 
+/** Opens a link in the default browser; a failure is reported to the host. */
+export function useOpenLink(): (url: string) => void {
+  const { openExternal } = useWorkspaceClient();
+  const setErr = useWorkspaceHost().reportError;
+  return (url: string) => {
+    openExternal(url).catch((e) => setErr(String(e)));
+  };
+}
+
 /** The file grid. Call it once per grid; it loads the root on mount and on account change. */
 export function useDriveModel(o: WorkspaceModelOptions = {}) {
   const labels = useWorkspaceLabels(o.labels);
   const drive = useDriveActions(o);
-  const { listDriveFiles, driveStorageQuota, driveMove, driveShare, driveListPermissions, driveRevokePermission, openExternal } = useWorkspaceClient();
+  const { listDriveFiles, driveStorageQuota, driveMove, driveShare, driveListPermissions, driveRevokePermission } = useWorkspaceClient();
+  const openLink = useOpenLink();
   const setPref = useWorkspaceHost().savePreference;
   const setErr = useWorkspaceHost().reportError;
   const showUndo = useWorkspaceHost().notify;
@@ -385,10 +395,6 @@ export function useDriveModel(o: WorkspaceModelOptions = {}) {
         if (sameListing()) setErr(String(e));
       });
   }
-  function openLink(url: string) {
-    openExternal(url).catch((e) => setErr(String(e)));
-  }
-
   const preview = drivePreview && {
     file: drivePreview,
     title: drivePreview.name,

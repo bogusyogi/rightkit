@@ -6,11 +6,6 @@ export const HERMES_PATHS_MIME = "application/x-hermes-paths";
 export const MAX_STAGED_ATTACHMENTS = 8;
 export const MAX_STAGED_ATTACHMENT_BYTES = 20 * 1024 * 1024;
 
-/**
- * OpenCovibe's position-anchored paste-chip helpers. A block can stay out of
- * the visible prompt while its user-facing token remains at the cursor; send
- * integration expands the token in place and can append orphaned blocks.
- */
 const PASTE_TOKEN_RE = /\[[^[\]]*#(\d+) · [^[\]]*\]/g;
 
 export function buildPasteToken(label: string): string {
@@ -55,9 +50,7 @@ export function expandPasteTokens(
 }
 
 export interface DroppedFile {
-  /** Browser-native File handle. Absent for in-app drags. */
   file?: File;
-  /** Absolute filesystem path, or an in-app workspace-relative path. */
   path: string;
   isDirectory?: boolean;
   line?: number;
@@ -67,7 +60,6 @@ export interface DroppedFile {
 export type AttachmentStageKind = "file" | "image" | "audio" | "video" | "folder";
 export type AttachmentStageState = "ready" | "uploading" | "error" | "lost";
 
-/** Renderer-only attachment metadata. Bytes are deliberately not persisted. */
 export interface StagedAttachment {
   id: string;
   name: string;
@@ -85,8 +77,7 @@ export interface StagedAttachment {
 export interface UseAttachmentStagingOptions {
   workspaceRoot?: string;
   maxAttachments?: number;
-  onInsertInlineRefs?: (refs: string[]) => boolean | void;
-  /** Integration-owned upload/stage call. Return true when it accepted the drop. */
+  onInsertInlineRefs?: (refs: string[]) => boolean | undefined;
   onAttachDroppedItems?: (items: DroppedFile[]) => Promise<boolean> | boolean;
   onStatus?: (message: string) => void;
   requestMainFocus?: () => void;
@@ -184,7 +175,6 @@ function positiveInt(value: unknown): number | undefined {
   return typeof value === "number" && value > 0 ? Math.floor(value) : undefined;
 }
 
-/** Extract custom in-app paths and native files synchronously, like Hermes. */
 export function extractDroppedFiles(transfer: DataTransfer): DroppedFile[] {
   const result: DroppedFile[] = [];
   const seenPaths = new Set<string>();
@@ -231,7 +221,7 @@ export function extractDroppedFiles(transfer: DataTransfer): DroppedFile[] {
   if (items) {
     for (let index = 0; index < items.length; index += 1) {
       const item = items[index];
-      if (!item || item.kind !== "file") continue;
+      if (item?.kind !== "file") continue;
       let directory = false;
       try {
         const entry = (item as DataTransferItem & { webkitGetAsEntry?: () => { isDirectory?: boolean } | null }).webkitGetAsEntry?.();
@@ -250,7 +240,6 @@ export function extractDroppedFiles(transfer: DataTransfer): DroppedFile[] {
   return result;
 }
 
-/** File-bearing entries are OS/Finder drops; path-only entries are in-app refs. */
 export function partitionDroppedFiles(candidates: DroppedFile[]): {
   osDrops: DroppedFile[];
   inAppRefs: DroppedFile[];
@@ -294,15 +283,20 @@ export function droppedFileInlineRefs(candidates: DroppedFile[], workspaceRoot =
 
 export function toDaemonAttachments(attachments: readonly StagedAttachment[]): Attachment[] {
   return attachments
-    .filter((item) => item.kind === "image" && item.state === "ready" && item.data)
-    .map((item) => ({
-      type: "image" as const,
-      data: item.data!,
-      mimeType: item.mimeType,
-      id: item.id,
-      filename: item.name,
-      sizeBytes: item.size,
-    }));
+    .flatMap((item) =>
+      item.kind === "image" && item.state === "ready" && item.data
+        ? [
+            {
+              type: "image" as const,
+              data: item.data,
+              mimeType: item.mimeType,
+              id: item.id,
+              filename: item.name,
+              sizeBytes: item.size,
+            },
+          ]
+        : [],
+    );
 }
 
 export function useAttachmentStaging({

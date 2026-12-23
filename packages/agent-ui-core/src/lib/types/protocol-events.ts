@@ -10,6 +10,27 @@ import type {
 import type { AgentRosterRow, UserQuestion } from "./protocol-ops.js";
 import type { ReferenceMeta } from "./references.js";
 
+export type ApprovalFact = {
+  value: "yes" | "no" | "unknown";
+  reason: string;
+};
+
+export type ApprovalCardDetails = {
+  title?: string | null;
+  displayName?: string | null;
+  description?: string | null;
+  reason?: string | null;
+  suggestions?: unknown[];
+  defaultToNo?: boolean;
+};
+
+export type ApprovalEffects = {
+  changes: string[];
+  changesSummary: string;
+  leavesSandbox: ApprovalFact;
+  canBeUndone: ApprovalFact;
+};
+
 export type GoalStepV1 = {
   id: string;
   label: string;
@@ -38,7 +59,6 @@ export type GoalSnapshotV1 = {
   noProgressCount: number;
 };
 
-/** Typed, reaped terminal status of a shell child. */
 export type ShellExitStatus =
   | { state: "exited"; code: number }
   | { state: "signaled"; signal?: number | null }
@@ -97,6 +117,7 @@ export type ProtocolEvent =
       seq: number;
       createdAt: string;
       message: Extract<TranscriptMessage, { $kind: "assistant" }>;
+      phase: "interim" | "final";
     }
   | {
       $kind: "toolCallStarted";
@@ -149,6 +170,8 @@ export type ProtocolEvent =
       proposedChange?: string;
       policySource?: string;
       middlewareDecisions: MiddlewareDecisionEvidence[];
+      effects?: ApprovalEffects;
+      details?: ApprovalCardDetails | null;
     }
   | {
       $kind: "toolApprovalResolved";
@@ -157,6 +180,120 @@ export type ProtocolEvent =
       createdAt: string;
       toolCallId: string;
       approved: boolean;
+      reason?: "unattended" | "detached" | "cancelled" | "user";
+    }
+  | {
+      $kind: "toolApprovalReviewed";
+      sessionId: string;
+      seq: number;
+      createdAt: string;
+      toolCallId: string;
+      toolName: string;
+      correlationId: string;
+      verdict: string;
+      reason: string;
+      reviewerConfigured: boolean;
+    }
+  | {
+      $kind: "credentialRequested";
+      sessionId: string;
+      seq: number;
+      createdAt: string;
+      toolCallId: string;
+      provider: string;
+    }
+  | {
+      $kind: "credentialResolved";
+      sessionId: string;
+      seq: number;
+      createdAt: string;
+      toolCallId: string;
+      outcome: string;
+    }
+  | {
+      $kind: "mcpElicitationRequested";
+      sessionId: string;
+      seq: number;
+      createdAt: string;
+      request: unknown;
+    }
+  | {
+      $kind: "promptCacheBreak";
+      sessionId: string;
+      seq: number;
+      createdAt: string;
+      reason: string;
+      expected: boolean;
+      tokensLost: number;
+      estimatedCostLost?: number;
+      turn: number;
+      detail?: string;
+      previousCacheReadTokens?: number;
+      cacheReadTokens?: number;
+      cacheCreationTokens?: number;
+    }
+  | {
+      $kind: "providerRetrying";
+      sessionId: string;
+      seq: number;
+      createdAt: string;
+      provider: string;
+      reason: string;
+      attempt: number;
+      maxAttempts: number;
+      delayMs: number;
+    }
+  | {
+      $kind: "sessionCompactionStarted";
+      sessionId: string;
+      seq: number;
+      createdAt: string;
+      trigger?: string;
+      commandId?: string;
+    }
+  | {
+      $kind: "toolOutputDelta";
+      sessionId: string;
+      seq: number;
+      createdAt: string;
+      callId: string;
+      stream: string;
+      text: string;
+    }
+  | {
+      $kind: "toolArgumentsPartial";
+      sessionId: string;
+      seq: number;
+      createdAt: string;
+      callId: string;
+      name: string;
+      argumentsJson: string;
+    }
+  | {
+      $kind: "turnUsage";
+      sessionId: string;
+      seq: number;
+      createdAt: string;
+      inputTokens: number;
+      cachedInputTokens: number;
+      cacheCreationTokens?: number;
+      outputTokens: number;
+      reasoningTokens?: number;
+      contextWindow?: number;
+      contextUsedTokens?: number;
+      contextUsedPct?: number;
+      cacheHitPct?: number;
+      sessionCacheHitPct?: number;
+    }
+  | {
+      $kind: "toolPolicyEvent";
+      sessionId: string;
+      seq: number;
+      createdAt: string;
+      toolCallId: string;
+      policySource: string;
+      kind: "grant_installed" | "hook_block" | "sandbox_refusal";
+      cause: string;
     }
   | {
       $kind: "runInterrupted";
@@ -281,17 +418,13 @@ export type ProtocolEvent =
       seq: number;
       createdAt: string;
       provider: string;
-      /** Display label: the user's account label, else email, else profile id. */
       account: string;
-      /** Stable account id (`subscription/<provider>/<label>` or `api_key/<provider>/<slug>`). */
       accountId?: string | null;
       accountKind?: "subscription" | "api_key" | null;
-      /** Only when the vendor CLI reported one; never a label. */
       email?: string | null;
       organization?: string | null;
       status: string;
       rateLimitType?: string | null;
-      /** Unix seconds at which the window resets. */
       resetsAt?: number | null;
       utilization?: number | null;
       overageStatus?: string | null;
@@ -317,7 +450,6 @@ export type ProtocolEvent =
       models: string[];
     }
   | {
-      /** Live-only: the session's persistence latch tripped; in-flight tools were cancelled. */
       $kind: "persistenceFailed";
       sessionId: string;
       seq: number;
@@ -325,7 +457,6 @@ export type ProtocolEvent =
       reason: string;
     }
   | {
-      /** A hook failed without blocking; the turn went on. `error` is redacted and capped. */
       $kind: "hookError";
       sessionId: string;
       seq: number;
@@ -389,6 +520,19 @@ export type ProtocolEvent =
       taskTitle: string;
     }
   | {
+      $kind: "subAgentOutput";
+      sessionId: string;
+      seq: number;
+      createdAt: string;
+      subSessionId: string;
+      role: string;
+      toolCallId?: string;
+      outputKind: "text" | "toolCall" | "toolResult" | string;
+      text?: string;
+      toolName?: string;
+      childCallId?: string;
+    }
+  | {
       $kind: "subAgentCompleted";
       sessionId: string;
       seq: number;
@@ -415,12 +559,6 @@ export type ProtocolEvent =
       text: string;
       nonce?: string;
       trust?: TrustEnvelope;
-      /** Reference chips the user attached (images, files, links, generated
-       * docs, artifacts, change sets). **Metadata only** — image bytes travel
-       * in the engine delivery path and never in the events table; a restart
-       * rebuilds the chip strip from these records and the user re-attaches
-       * the bytes if they want to re-send. Optional so legacy senders (pre-D2)
-       * parse cleanly. */
       attachments?: ReferenceMeta[];
     }
   | {
@@ -496,7 +634,6 @@ export type ProtocolEvent =
       createdAt: string;
       agentRole: string;
       modelId: string;
-      /** "cheap" | "capable" */
       tier: string;
       reason: string;
       signalsDigest: string;
@@ -507,7 +644,6 @@ export type ProtocolEvent =
         fetchedAt: string;
         hash: string;
       };
-      /** Pre-call estimate — never an actual. Actuals reconcile via usageUpdated. */
       estCostUsd: number;
       schemaVersion: number;
     }

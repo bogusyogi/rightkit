@@ -915,6 +915,14 @@ Any app that ships more than the ffmpeg sidecar (MailRight: `mailright-engine`, 
 - **`ffmpeg` `resourceDir`:** `{ kind: "ffmpeg", resourceDir: "src-tauri/resources/runtime", ... }` stages `<resourceDir>/ffmpeg[.exe]` and `ffprobe[.exe]` (no target triple, not an externalBin; an already-staged file that matches its row is made executable) from the same approved rows, notices, `sources`, probe and universal lipo merge as the externalBin layout; `bundleDir` and `resourceDir` cannot be combined.
 - **`universal-apple-darwin` for `ffmpeg`, `onnxruntime` and `native-library` (#492):** each arch row is staged thin under `.right-release/slices/<triple>/` and the files are lipo-merged into `<stageDir>/<tool>-universal-apple-darwin` (onnxruntime, native-library and an ffmpeg `resourceDir` entry: into `resourceDir`), requiring both archs and every row approved (onnxruntime and native-library also accept `pinned`). A macOS `universal` native-library row is staged once and checked with `lipo -archs`, with no merge. For `ffmpeg`, `{arch}`, `{triple}` and `{stageDir}` in the `stage` command's arguments name the slice (it runs once per slice), `sources` need the per-arch form `{ ffmpeg: { aarch64: {...}, x86_64: {...} } }`, one source offer lists both slices, and the receipt rows carry `slices`. A merged file identical to the staged one is not rewritten.
 
+## Static web builds: policy, integrity and manifest
+
+For a Vite app. Every value is the app's; the package assembles, tags, hashes and checks.
+
+- `web-csp.mjs`: `contentSecurityPolicies({ directives, headerOnly, development })` returns the `meta`, `header` and `development` policies; `cspPlugin(policies)` writes the meta tag.
+- `web-static-site.mjs`: `staticSitePlugin({ app, version, commit, inputs, csp, headers })` adds SHA-384 `integrity` to index.html and emits `_headers` and `build-manifest.json`.
+- `node node_modules/@rightkit/release/web-dist-check.mjs --dist <dir>` checks `dist/` against the manifest, refuses inline script, third-party URLs, a missing policy or `frame-ancestors`, and writes `build-manifest.json.sha256`.
+
 ## Declared Rust audit, dist-scan and the Windows Swift toolchain
 
 - `right-release deps --audit` also runs `cargo audit` in every folder named by `deps.cargoWorkdirs` (app-relative, each must hold a `Cargo.lock`), through the managed cargo client (the RightKit broker on managed hosts; there is no bare-cargo fallback on a managed Mac), and fails when any workdir fails or cannot start. An app with no `deps.cargoWorkdirs` audits no Rust. Orthic-Labs/rightkit#674.

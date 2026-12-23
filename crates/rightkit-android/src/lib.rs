@@ -29,7 +29,10 @@ pub mod logcat;
 #[cfg(feature = "models")]
 pub mod models;
 pub mod paths;
+pub mod proof;
 pub mod toolchain;
+#[cfg(feature = "vault-jni")]
+pub mod vault_jni;
 
 pub use abi::{Abi, COMPILE_SDK, MIN_SDK, NDK_VERSION, SUPPORTED_ABIS};
 pub use context::{handle, AndroidContext, ContextHandle, ContextHandleExt, StaticContext};

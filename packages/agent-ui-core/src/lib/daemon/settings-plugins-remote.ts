@@ -6,9 +6,9 @@ import type {
   NotificationListResponse,
   OrchestrationSettings,
   PluginInstallResponse,
-  PluginListResponse,
   PluginMarketplaceListResponse,
   PluginMarketplaceSyncResponse,
+  PluginListResponse,
   RemoteChannelFanoutRequest,
   RemoteChannelFanoutResponse,
   RemoteChannelOutboundRequest,
@@ -25,8 +25,25 @@ import type {
   TelegramRemoteTest,
   TelegramRemoteUsers,
 } from "../types.js";
-import type { InferenceSelection } from "../types/inference.js";
 import { requestDaemonApi } from "../generated/daemon-openapi.js";
+
+export interface SaveOrchestrationSettingsBody {
+  workspaceRoot?: string;
+  primaryOrchestratorModelId?: string;
+  roleModelMode?: OrchestrationSettings["roleModelMode"];
+  modelOverrides?: Record<string, string>;
+  budget?: OrchestrationSettings["budget"];
+  benchmarks?: OrchestrationSettings["benchmarks"];
+  remote?: {
+    telegramToken?: string;
+    clearTelegramToken?: boolean;
+    telegramAllowedUsers?: number[];
+    webEnabled?: boolean;
+  };
+  routing?: Pick<OrchestrationSettings["routing"], "capabilityRouter" | "aggressiveness">;
+  keepDaemonResident?: boolean;
+  orchestration?: { conductorRouting: boolean };
+}
 
 export async function getOrchestrationSettings(
   config: DaemonConfig,
@@ -92,21 +109,7 @@ export async function deleteSettingsToolset(
 
 export async function saveOrchestrationSettings(
   config: DaemonConfig,
-  settings: Pick<
-    OrchestrationSettings,
-    "workspaceRoot" | "primarySelection" | "budget" | "benchmarks"
-  > & {
-    roleSelections?: Record<string, InferenceSelection>;
-    roleModelMode?: OrchestrationSettings["roleModelMode"];
-    remote?: {
-      telegramToken?: string;
-      clearTelegramToken?: boolean;
-      telegramAllowedUsers?: number[];
-      webEnabled?: boolean;
-    };
-    routing?: OrchestrationSettings["routing"];
-    keepDaemonResident?: boolean;
-  },
+  settings: SaveOrchestrationSettingsBody,
 ): Promise<void> {
   await requestDaemonApi(config, "putSettingsOrchestration", {
     body: settings,
@@ -142,49 +145,6 @@ export async function installPlugin(
       overwrite,
     },
   });
-}
-
-export async function listPluginMarketplace(
-  config: DaemonConfig,
-  query = "",
-): Promise<PluginMarketplaceListResponse> {
-  return requestDaemonApi<PluginMarketplaceListResponse>(config, "getPluginsMarketplace", {
-    query: { query: query.trim() || undefined },
-  });
-}
-
-export async function syncPluginMarketplace(
-  config: DaemonConfig,
-  body: {
-    catalogUrl: string;
-    expectedSha256: string;
-    trustAccepted: boolean;
-    requireSigned: boolean;
-    allowFileUrls: boolean;
-  },
-): Promise<PluginMarketplaceSyncResponse> {
-  return requestDaemonApi<PluginMarketplaceSyncResponse, typeof body>(
-    config,
-    "postPluginsMarketplaceSync",
-    { body },
-  );
-}
-
-export async function installMarketplacePlugin(
-  config: DaemonConfig,
-  pluginId: string,
-  body: {
-    trustAccepted: boolean;
-    expectedSha256?: string;
-    overwrite: boolean;
-    allowFileUrls: boolean;
-  },
-): Promise<PluginInstallResponse> {
-  return requestDaemonApi<PluginInstallResponse, typeof body>(
-    config,
-    "postPluginsMarketplaceByIdInstall",
-    { pathParams: { id: pluginId }, body },
-  );
 }
 
 export async function setPluginEnabled(
@@ -301,4 +261,47 @@ export async function dismissNotification(
     pathParams: { id },
     query: { workspaceRoot: workspaceRoot.trim() || undefined },
   });
+}
+
+export async function listPluginMarketplace(
+  config: DaemonConfig,
+  query = "",
+): Promise<PluginMarketplaceListResponse> {
+  return requestDaemonApi<PluginMarketplaceListResponse>(config, "getPluginsMarketplace", {
+    query: { query: query.trim() || undefined },
+  });
+}
+
+export async function syncPluginMarketplace(
+  config: DaemonConfig,
+  body: {
+    catalogUrl: string;
+    expectedSha256: string;
+    trustAccepted: boolean;
+    requireSigned: boolean;
+    allowFileUrls: boolean;
+  },
+): Promise<PluginMarketplaceSyncResponse> {
+  return requestDaemonApi<PluginMarketplaceSyncResponse, typeof body>(
+    config,
+    "postPluginsMarketplaceSync",
+    { body },
+  );
+}
+
+export async function installMarketplacePlugin(
+  config: DaemonConfig,
+  pluginId: string,
+  body: {
+    trustAccepted: boolean;
+    expectedSha256?: string;
+    overwrite: boolean;
+    allowFileUrls: boolean;
+  },
+): Promise<PluginInstallResponse> {
+  return requestDaemonApi<PluginInstallResponse, typeof body>(
+    config,
+    "postPluginsMarketplaceByIdInstall",
+    { pathParams: { id: pluginId }, body },
+  );
 }

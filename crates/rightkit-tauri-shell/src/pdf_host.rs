@@ -163,6 +163,25 @@ impl PdfHostService {
         Ok(Self::new(Arc::new(host), Arc::new(authority)))
     }
 
+    /// [`Self::create`], except that a native host that cannot start is replaced by the unsupported
+    /// host, so every command answers the typed `unsupported` error. `on_unavailable` receives the
+    /// reason. Fails only when the shell is not installed.
+    pub fn create_or_unsupported(
+        app: &AppHandle<Wry>,
+        config: HostConfig,
+        claim_key: impl Fn(&HostKey) -> bool + Send + Sync + 'static,
+        on_unavailable: impl FnOnce(&HostError),
+    ) -> Result<Self, HostError> {
+        Self::create(app, config, claim_key).or_else(|error| {
+            on_unavailable(&error);
+            let authority = BrokerAuthority::from_app(app)?;
+            Ok(Self::new(
+                Arc::new(PdfHost::unsupported()),
+                Arc::new(authority),
+            ))
+        })
+    }
+
     /// The native host.
     pub fn host(&self) -> &Arc<PdfHost> {
         &self.host

@@ -8,7 +8,7 @@ const recipeId = 'waitlist-worker-root-export-consumer';
 const result = { recipeId, schemaVersion: 1, ok: false, host: { platform: process.platform, arch: process.arch, node: process.version }, artifact: null, scenarios: [], errors: [], nativeHostQualified: false };
 const failure = error => ({ name: error?.name ?? 'Error', message: String(error?.message ?? error) });
 const required = name => { assert(process.env[name], `${name} is required`); return process.env[name]; };
-const surface = ["."];
+const surface = [".", "./cors", "./rate-limit"];
 const expected = ["createWaitlistWorker", "isValidEmail", "isOriginAllowed", "hashIp"];
 const store = () => { const map = new Map(); return { map, get: async key => map.get(key) ?? null, put: async (key, value) => { map.set(key, value); } }; };
 const broken = { get: async () => { throw new Error('store down'); }, put: async () => { throw new Error('store down'); } };

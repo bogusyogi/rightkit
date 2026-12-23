@@ -26,6 +26,8 @@ export interface VaultSessionOptions {
   readonly idleReason: string;
   /** End the exposure of anything shown or copied. Runs before the worker is terminated. */
   readonly beforeLock?: () => unknown;
+  /** Runs on every lock, after the vault worker is terminated: end whatever else holds a session, such as the enroll worker. */
+  readonly onLock?: () => unknown;
   /** The recovery that can be left unfinished across a restart. `end` closes its worker, once finished or on a lock. */
   readonly recovery?: { pending(): Promise<{ readonly pending: boolean }>; end(): void };
   /** Whether this browser can hold a vault. Defaults to workers, IndexedDB and WebCrypto being present. */
@@ -85,6 +87,11 @@ export function createVaultSession(options: VaultSessionOptions): VaultSession {
     }
     client.lock();
     if (recovering) options.recovery?.end();
+    try {
+      void options.onLock?.();
+    } catch {
+      // The page still has to show the locked phase.
+    }
     store.set({ phase: "locked", account: undefined, notice: reason, resume: undefined });
   };
 

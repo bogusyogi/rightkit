@@ -6,7 +6,8 @@
   "packageManager": "pnpm@12.29.0",
   "type": "module",
   "bin": {
-    "rightkit-qa-journeys": "dist/journeys/cli.js"
+    "rightkit-qa-journeys": "dist/journeys/cli.js",
+    "rightkit-qa-mac-associations": "dist/mac-associations/cli.js"
   },
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
@@ -37,6 +38,7 @@
   "sideEffects": false,
   "scripts": {
     "build": "tsc -p tsconfig.json",
+    "test": "tsc -p tsconfig.json && node --test test/browser-journeys.test.mjs",
     "prepack": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\" && pnpm run build",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "node --import ./ts-register.mjs --test test/ios.test.mjs"
@@ -61,6 +63,9 @@
     "publishCheck": {
       "binSmoke": {
         "rightkit-qa-journeys": [
+          "--help"
+        ],
+        "rightkit-qa-mac-associations": [
           "--help"
         ]
       }

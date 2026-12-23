@@ -817,7 +817,7 @@ body {
 }
 /* Only for keyboard users (Tab), and placed below the macOS traffic lights so it never covers
    them when the window gains focus at launch. */
-html[data-vr-keyboard] .vr-skip-link:focus-visible {
+html[data-keyboard-nav] .vr-skip-link:focus-visible {
   left: 8px;
   top: 44px;
   outline: 2px solid color-mix(in srgb, var(--copper) 40%, transparent);

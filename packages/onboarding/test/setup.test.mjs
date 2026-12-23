@@ -1,16 +1,16 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { setupGate } from "../dist/setup-gate.js";
+import { firstRunGate } from "../dist/first-run-gate.js";
 import { finishSetup } from "../dist/setup-finish.js";
 import { approximateDownloadMegabytes } from "../dist/model-size.js";
 import { PREVIEW_CHORD_NAMES, previewChordKey, setupStatusKind } from "../dist/setup-flow.js";
 
 test("gate: loading, setup before legal, then ready", () => {
-  assert.equal(setupGate(undefined, true), "loading");
-  assert.equal(setupGate(true, undefined), "loading");
-  assert.equal(setupGate(false, false), "onboarding");
-  assert.equal(setupGate(true, false), "legal");
-  assert.equal(setupGate(true, true), "ready");
+  assert.equal(firstRunGate(undefined, true), "loading");
+  assert.equal(firstRunGate(true, undefined), "loading");
+  assert.equal(firstRunGate(false, false), "onboarding");
+  assert.equal(firstRunGate(true, false), "legal");
+  assert.equal(firstRunGate(true, true), "ready");
 });
 
 function finishPort(overrides = {}) {

@@ -134,4 +134,4 @@ const check = useRecognitionCheck({ port, active: true, setError, processingLabe
 
 ## Setup gate, finish order and setup helpers (0.6.17)
 
-`useSetupGate` says which of loading, setup, legal re-acceptance or the app a window renders. `finishSetup(port)` runs the save, the side effects, hotkey registration and parking in order. `useApproximateDownloadMegabytes(read)`, `PREVIEW_CHORD_NAMES` and `setupStatusKind` serve the setup steps; every sentence stays with the app.
+`useFirstRunGate` says which of loading, setup, legal re-acceptance or the app a window renders. `finishSetup(port)` runs the save, the side effects, hotkey registration and parking in order. `useApproximateDownloadMegabytes(read)`, `PREVIEW_CHORD_NAMES` and `setupStatusKind` serve the setup steps; every sentence stays with the app.

@@ -22,6 +22,7 @@
     "./dmg-build.mjs": "./dmg-build.mjs",
     "./door.mjs": "./door.mjs",
     "./engine-locator.mjs": "./engine-locator.mjs",
+    "./engine-sandbox.mjs": "./engine-sandbox.mjs",
     "./forbidden-literals.mjs": "./forbidden-literals.mjs",
     "./github-release.mjs": "./github-release.mjs",
     "./legal-contract.mjs": "./legal-contract.mjs",
@@ -46,7 +47,10 @@
     "./stage-xcframework.mjs": "./stage-xcframework.mjs",
     "./installer-art.mjs": "./installer-art.mjs",
     "./supply-chain-evidence.mjs": "./supply-chain-evidence.mjs",
-    "./tauri-bundle-marker.mjs": "./tauri-bundle-marker.mjs"
+    "./tauri-bundle-marker.mjs": "./tauri-bundle-marker.mjs",
+    "./web-csp.mjs": "./web-csp.mjs",
+    "./web-dist-check.mjs": "./web-dist-check.mjs",
+    "./web-static-site.mjs": "./web-static-site.mjs"
   },
   "rightkit": {
     "publishCheck": {
@@ -70,6 +74,7 @@
     "gate",
     "templates",
     "*.mjs",
+    "*.d.mts",
     "*.json",
     "deny-default.toml",
     "*.sh",

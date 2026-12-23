@@ -172,3 +172,12 @@ function isHiddenInternalName(name: string) {
     normalized.startsWith("system_")
   );
 }
+
+export function firstRequestText(messages: readonly TranscriptMessage[]): string | null {
+  for (const message of messages) {
+    if (message.$kind === "user" && !isHiddenUserMessage(message.content)) {
+      return message.content.trim() || null;
+    }
+  }
+  return null;
+}

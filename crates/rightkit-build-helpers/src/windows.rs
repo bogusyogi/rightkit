@@ -70,7 +70,10 @@ mod tests {
 
     #[test]
     fn the_resource_script_uses_forward_slashes() {
-        let script = resource_script(Path::new(r"C:\app\app.manifest"), Path::new(r"C:\app\i.ico"));
+        let script = resource_script(
+            Path::new(r"C:\app\app.manifest"),
+            Path::new(r"C:\app\i.ico"),
+        );
         assert_eq!(
             script,
             "#define RT_MANIFEST 24\n1 RT_MANIFEST \"C:/app/app.manifest\"\n1 ICON \"C:/app/i.ico\"\n"

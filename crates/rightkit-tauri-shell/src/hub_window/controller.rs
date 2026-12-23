@@ -610,7 +610,9 @@ mod to_pill_tests {
             SUPPRESSED.fetch_add(1, Ordering::SeqCst);
         };
         assert_eq!(
-            to_pill_guard(false, "hub_morph_suppressed", sink, || panic!("must not run")),
+            to_pill_guard(false, "hub_morph_suppressed", sink, || panic!(
+                "must not run"
+            )),
             Ok(())
         );
         assert_eq!(SUPPRESSED.load(Ordering::SeqCst), 1);

@@ -13,6 +13,7 @@ import { invoke, listen, save as saveDialog } from "../lib/ipc/index.js";
 import { isTerminalStage } from "../lib/jobState.js";
 import { formatInvokeError } from "../lib/errorMessage.js";
 import { useFlash } from "../lib/flash.js";
+import { formatDetailDate, formatDuration } from "../lib/format.js";
 import { runTranscriptFileAction } from "../lib/transcriptActions.js";
 import { copyTextToClipboard } from "../lib/workbench.js";
 import { labelForSource, categoryForKind } from "../lib/jobDisplay.js";
@@ -1038,29 +1039,6 @@ export function Detail({
       </footer>
     </DetailShell>
   );
-}
-
-function formatDuration(seconds: number): string {
-  const total = Math.max(0, Math.floor(seconds));
-  const hours = Math.floor(total / 3600);
-  const minutes = Math.floor((total % 3600) / 60);
-  const secs = total % 60;
-  return hours
-    ? `${hours}:${String(minutes).padStart(2, "0")}:${String(secs).padStart(2, "0")}`
-    : `${minutes}:${String(secs).padStart(2, "0")}`;
-}
-
-function formatDetailDate(value: string): string | null {
-  const numeric = Number(value);
-  const date = new Date(
-    Number.isFinite(numeric) && numeric > 0 ? (numeric < 1e12 ? numeric * 1000 : numeric) : value,
-  );
-  if (Number.isNaN(date.getTime())) return null;
-  return new Intl.DateTimeFormat(undefined, {
-    year: "numeric",
-    month: "short",
-    day: "numeric",
-  }).format(date);
 }
 
 function DesktopTranscript({

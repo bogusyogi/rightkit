@@ -276,7 +276,10 @@ mod tests {
     fn a_fresh_core_refuses_session_calls() {
         let core = DictationCore::unbound(PathBuf::from("files"));
         assert!(!core.is_model_loaded());
-        assert!(matches!(core.session_start(), Err(CoreError::ModelNotLoaded)));
+        assert!(matches!(
+            core.session_start(),
+            Err(CoreError::ModelNotLoaded)
+        ));
         assert!(matches!(core.push_pcm(vec![0]), Err(CoreError::NoSession)));
         assert!(matches!(core.session_finish(), Err(CoreError::NoSession)));
     }

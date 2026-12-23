@@ -1,7 +1,14 @@
 # Changelog
 
+## 0.4.12 (unpublished)
+
+- `updateStatusText`. Additive.
+- `createLicensedUpdater` (manual check, then install with a licence refresh before a feature update) and `createTextRequestFetch` (a `fetch` over a native text request command). Additive.
+
 ## 0.4.11
 
+- `tauriUpdateCheck`: the host `check` of `createAutoUpdateClient` over the Tauri updater plugin.
+- `createUpdateFlow`: check, last known good result, manual download fallback, install and relaunch in one flow.
 - `createNativeAutoUpdateClient`: `checkOnce()` during a download or install answers the busy message and changes nothing. In earlier versions it dropped the running update: the download finished, but the install never started and nothing said so.
 
 ## 0.4.10

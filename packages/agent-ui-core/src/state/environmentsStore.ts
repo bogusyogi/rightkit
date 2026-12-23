@@ -1,10 +1,3 @@
-// D4 — Environments store: typed Local / Worktree / SSH / WSL / configured
-// remote selection with setup state, latency, providers, and rerunnable
-// versioned setup scripts.
-//
-// Reuses existing worktree / notification / remote seams; does not touch
-// the generated client, or `AppBody`.
-
 import { create } from "zustand";
 
 import {
@@ -31,7 +24,6 @@ export type EnvironmentsStoreState = {
   list: EnvironmentListResponse | null;
   listPending: boolean;
   selectedId: string | null;
-  /** The supported route offered when the saved choice is unavailable. */
   fallbackId: string | null;
   testResults: Record<string, EnvironmentTestResult>;
   scripts: SetupScript[];
@@ -86,8 +78,6 @@ export type EnvironmentsStoreState = {
 function firstRuntimeSupportedEnvironment(
   environments: EnvironmentRecord[],
 ): EnvironmentRecord | null {
-  // Keep the store's user-facing fallback resilient if the daemon helper is
-  // unavailable during startup or a mocked/client boundary returns null.
   return (
     pickRuntimeSupportedEnvironment(environments) ??
     environments.find((environment) => environment.runtimeSupported) ??
@@ -136,7 +126,7 @@ export const useEnvironmentsStore = create<EnvironmentsStoreState>((set, get) =>
       const selectedId = list.selectedId ?? null;
       const selected = list.environments.find((environment) => environment.id === selectedId);
       const fallback =
-        !selected || !selected.runtimeSupported
+        !selected?.runtimeSupported
           ? firstRuntimeSupportedEnvironment(list.environments)
           : null;
       set({
@@ -158,7 +148,7 @@ export const useEnvironmentsStore = create<EnvironmentsStoreState>((set, get) =>
       const list = get().list;
       const selected = list?.environments.find((environment) => environment.id === result.environmentId);
       const fallback =
-        !selected || !selected.runtimeSupported
+        !selected?.runtimeSupported
           ? firstRuntimeSupportedEnvironment(list?.environments ?? [])
           : null;
       set({

@@ -3,6 +3,7 @@
  * A lock drops everything held and runs the host's own drop, and a reply asked for before the drop is not kept.
  */
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import type { SecretClipboard } from "./clipboard.js";
 import { errorText, isLocked } from "./engine.js";
 import type { SyncStatus } from "./sync.js";
 import type { CapturedLogin, Collection, ItemSummary, VaultClient, VaultStatus } from "./vault.js";
@@ -18,6 +19,8 @@ export interface VaultSessionSources {
   syncStatus: () => Promise<SyncStatus>;
   /** Runs every time the window drops what it holds: take a copied secret off the clipboard, close overlays. */
   onDrop: () => void;
+  /** The window's secret clipboard. A secret it copied is cleared on every drop, before `onDrop` runs. */
+  clipboard?: Pick<SecretClipboard, "clearIfOurs">;
   /** Whether the window is on screen. Defaults to the page's visibility. */
   visible?: () => boolean;
 }
@@ -40,7 +43,20 @@ const EMPTY = { collections: [], items: [], captures: [], pending: 0, syncStatus
 const ignore = () => undefined;
 const pageVisible = () => document.visibilityState === "visible";
 
-export function createVaultSession({ vault, approvals, syncStatus, onDrop, visible = pageVisible }: VaultSessionSources) {
+/** What the window shows: nothing but the error, the wait, the unlock screen or the vault. */
+export type VaultPhase = "error" | "loading" | "locked" | "open";
+
+export function vaultPhase({ status, error }: Pick<VaultSessionState, "status" | "error">): VaultPhase {
+  if (error) return "error";
+  if (!status) return "loading";
+  return status.unlocked ? "open" : "locked";
+}
+
+/** The captured login to ask about now: the oldest, and only while unlocked. */
+export const activeCapture = ({ status, captures }: Pick<VaultSessionState, "status" | "captures">): CapturedLogin | undefined =>
+  status?.unlocked === true ? captures[0] : undefined;
+
+export function createVaultSession({ vault, approvals, syncStatus, onDrop, clipboard, visible = pageVisible }: VaultSessionSources) {
   let state: VaultSessionState = { ...EMPTY, status: undefined, error: "", lockError: "" };
   const listeners = new Set<() => void>();
   let running = false;
@@ -61,6 +77,7 @@ export function createVaultSession({ vault, approvals, syncStatus, onDrop, visib
   const drop = () => {
     epoch += 1;
     set(EMPTY);
+    void clipboard?.clearIfOurs();
     onDrop();
   };
 
@@ -185,5 +202,5 @@ export function useVaultSession({ enabled, ...sources }: VaultSessionSources & {
   const state = useSyncExternalStore(session.subscribe, session.getState);
   useEffect(() => (enabled ? session.start() : undefined), [session, enabled]);
   const { refresh, lock, locked, dismissCapture } = session;
-  return { ...state, refresh, lock, locked, dismissCapture };
+  return { ...state, phase: vaultPhase(state), activeCapture: activeCapture(state), refresh, lock, locked, dismissCapture };
 }

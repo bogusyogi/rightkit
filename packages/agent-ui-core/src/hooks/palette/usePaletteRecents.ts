@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 
+import { writeStored } from "../../lib/failures.js";
+
 const STORAGE_KEY = "cr-palette-recent-v1";
 const MAX_RECENTS = 5;
 
@@ -28,14 +30,9 @@ function readRecents(): PaletteRecent[] {
 }
 
 function persistRecents(recents: PaletteRecent[]) {
-  try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(recents.slice(0, MAX_RECENTS)));
-  } catch {
-    /* ignore — recents stay in-memory for this session */
-  }
+  writeStored(STORAGE_KEY, JSON.stringify(recents.slice(0, MAX_RECENTS)));
 }
 
-/** Persist the last 5 palette launches in localStorage; most-recent first. */
 export function usePaletteRecents() {
   const [recents, setRecents] = useState<PaletteRecent[]>(() => readRecents());
 

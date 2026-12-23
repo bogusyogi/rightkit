@@ -9,7 +9,21 @@ import { ENROLL_LIMITS, type PairStep } from "./types.js";
 
 const WAITING: readonly PairStep[] = ["waiting_offer", "compare", "waiting_draft", "waiting_bundle"];
 
+/** Which form or notice the page shows. */
+export type PairingScreen = "start" | "failed" | "compare" | "ready" | "waiting";
+
+export interface PairingFields {
+  readonly invitation: string;
+  readonly code: string;
+  readonly password: string;
+  readonly secretKey: string;
+}
+
 export interface PairingState {
+  readonly screen: PairingScreen;
+  readonly fields: PairingFields;
+  /** The fields of this screen are complete enough to submit. */
+  readonly ready: boolean;
   readonly status: EnrollStatus | undefined;
   readonly step: PairStep;
   readonly busy: boolean;
@@ -36,11 +50,31 @@ export interface Pairing extends Observable<PairingState> {
   readonly finish: (password: string, secretKey: string) => Promise<boolean>;
   readonly cancel: () => void;
   readonly startOver: () => void;
+  readonly set: (name: keyof PairingFields, value: string) => void;
+  /** Run the step this screen's fields are for, and drop what was typed once it succeeds. */
+  readonly submit: () => Promise<void>;
+  /** Leave the flow: drop what was typed and end the enroll worker, which discards every session. */
+  readonly leave: () => void;
+}
+
+const EMPTY: PairingFields = { invitation: "", code: "", password: "", secretKey: "" };
+
+function screenOf(step: PairStep, status: EnrollStatus | undefined): PairingScreen {
+  // A failed step with nothing to report goes back to the start form.
+  if (step === "idle" || (step === "failed" && !status?.pair.error)) return "start";
+  if (step === "failed" || step === "compare" || step === "ready") return step;
+  return "waiting";
+}
+
+function complete(screen: PairingScreen, f: PairingFields): boolean {
+  if (screen === "start") return f.invitation.trim() !== "";
+  if (screen === "compare") return f.code.replace(/\D/g, "").length === ENROLL_LIMITS.codeDigits;
+  return screen === "ready" && f.password !== "" && f.secretKey.trim() !== "";
 }
 
 export function createPairing(options: PairingOptions): Pairing {
   const { client, session, describe } = options;
-  const store = createStore<PairingState>({ status: undefined, step: "idle", busy: false, error: "" });
+  const store = createStore<PairingState>({ screen: "start", fields: EMPTY, ready: false, status: undefined, step: "idle", busy: false, error: "" });
   let watching = false;
   let polling = false;
   let timer: ReturnType<typeof setInterval> | undefined;
@@ -60,8 +94,14 @@ export function createPairing(options: PairingOptions): Pairing {
       timer = undefined;
     }
   };
+  const fill = (patch: Partial<PairingFields>): void => {
+    const now = store.getState();
+    const fields = { ...now.fields, ...patch };
+    store.set({ fields, ready: complete(now.screen, fields) });
+  };
   function show(status: EnrollStatus): void {
-    store.set({ status, step: status.pair.step });
+    const screen = screenOf(status.pair.step, status);
+    store.set({ status, step: status.pair.step, screen, ready: complete(screen, store.getState().fields) });
     schedule();
   }
 
@@ -93,9 +133,25 @@ export function createPairing(options: PairingOptions): Pairing {
     }
   };
 
-  return {
+  const flow: Pairing = {
     getState: store.getState,
     subscribe: store.subscribe,
+    set: (name, value) => fill({ [name]: value }),
+    async submit() {
+      const { screen, fields, ready, busy } = store.getState();
+      if (!ready || busy) return;
+      if (screen === "start") {
+        if (await flow.begin(fields.invitation)) fill({ invitation: "" });
+      } else if (screen === "compare") {
+        if (await flow.confirm(fields.code)) fill({ code: "" });
+      } else if (await flow.finish(fields.password, fields.secretKey)) {
+        fill({ password: "", secretKey: "" });
+      }
+    },
+    leave() {
+      fill(EMPTY);
+      client.stop();
+    },
     watch() {
       watching = true;
       schedule();
@@ -119,11 +175,14 @@ export function createPairing(options: PairingOptions): Pairing {
         client.stop();
       }),
     cancel() {
+      fill(EMPTY);
       void client.call("pair_cancel", {}).catch(() => undefined);
     },
     startOver() {
+      fill(EMPTY);
       void client.call("pair_cancel", {}).then(show, () => undefined);
       store.set({ error: "" });
     },
   };
+  return flow;
 }

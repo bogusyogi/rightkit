@@ -23,6 +23,7 @@ import {
   tabAgreesWithTop,
   validCaptureFields,
 } from "./frames.js";
+import { POPUP_MESSAGES } from "./popup.js";
 import { type HostPort, HostClient } from "./host.js";
 import { type LockEvent, type LockState, type Operation, INITIAL, banner, guard, mustPurge, next } from "./lockdown.js";
 import { type PageReport, parsePageReport } from "./login.js";
@@ -334,26 +335,26 @@ export function startBackground(api: BackgroundBrowser, options: BackgroundOptio
     const message = raw as Record<string, unknown>;
     if (typeof message.type !== "string") throw new Refusal("bad_message");
     switch (message.type) {
-      case "popup:state":
+      case POPUP_MESSAGES.state:
         if (!fromPopup(sender)) throw new Refusal("bad_sender");
         return popupState(message.tabId as number);
-      case "popup:fill":
+      case POPUP_MESSAGES.fill:
         if (!fromPopup(sender)) throw new Refusal("bad_sender");
         await fillLogin(wire, message.tabId as number, message.itemId);
         return {};
-      case "popup:card":
+      case POPUP_MESSAGES.card:
         if (!fromPopup(sender)) throw new Refusal("bad_sender");
         await fillCard(wire, message.tabId as number, message.itemId, message.withCode);
         return {};
-      case "popup:address":
+      case POPUP_MESSAGES.address:
         if (!fromPopup(sender)) throw new Refusal("bad_sender");
         await fillAddress(wire, message.tabId as number, message.itemId, message.addressId);
         return {};
-      case "popup:save":
+      case POPUP_MESSAGES.save:
         if (!fromPopup(sender)) throw new Refusal("bad_sender");
         await saveCaptured(message.tabId as number, message.updateId);
         return {};
-      case "popup:dismiss":
+      case POPUP_MESSAGES.dismiss:
         if (!fromPopup(sender)) throw new Refusal("bad_sender");
         if (typeof message.tabId === "number" && pending.drop(message.tabId)) clearBadge(message.tabId);
         return {};

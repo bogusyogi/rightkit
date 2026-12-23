@@ -1,8 +1,10 @@
 # Changelog
 
-## 0.6.17
+## 0.6.17 (unpublished)
 
-- `useSetupGate`/`setupGate`, `finishSetup`, `useApproximateDownloadMegabytes`/`approximateDownloadMegabytes`, `PREVIEW_CHORD_NAMES` and `setupStatusKind`. Moved from HeardRight; additive.
+- `isSetupComplete`, `readStartupGate` and `useStartupGate`: what a startup shows from the stored progress and licensing; a failed read is its own phase. Additive.
+- `useSetupGate`, `createSessionOnboardingSettings`, `legalReceiptAccepted`. Additive.
+- `useFirstRunGate`/`firstRunGate`, `finishSetup`, `useApproximateDownloadMegabytes`/`approximateDownloadMegabytes`, `PREVIEW_CHORD_NAMES` and `setupStatusKind`. Moved from HeardRight; additive.
 
 ## 0.6.16
 

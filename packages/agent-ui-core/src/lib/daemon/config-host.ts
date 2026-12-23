@@ -1,8 +1,8 @@
 import type { DaemonConfig, ExecutionNetworkDefault } from "../types.js";
 import { requestDaemonApi } from "../generated/daemon-openapi.js";
-import { invoke } from "../../host/tauriHost.js";
 import { isTauriHost } from "./messages-stream-readiness.js";
 import { QA_BUILD } from "../../qaBuild.js";
+import { commands } from "../../host/commands.js";
 
 export interface SaveExecutionNetworkProfileRequest {
   name?: string;
@@ -32,21 +32,11 @@ export interface Attachment {
   type: "image";
   data: string;
   mimeType: string;
-  /** Optional id for cross-store pairing with `ReferenceObject` (D2). The
-   * desktop composer writes a UUID when attaching so the legacy image
-   * thumbnail UI and the new chip-strip reference can be removed in lock-step.
-   * Older in-flight attachments that pre-date D2 have no id — the chip strip
-   * renders the metadata-only entry without a paired remove, which is the
-   * safe degradation. */
-  id?: string;
-  /** Optional filename for chip-strip display; defaults to the legacy
-   * "image" label. */
+  id: string;
   filename?: string;
-  /** Optional size in bytes for chip-strip display. */
   sizeBytes?: number;
 }
 
-/** Browser-host persistence key for the user-entered daemon connection (persisted by the connection hook). */
 export const DAEMON_CONFIG_KEY = "coderight.daemon";
 
 /**
@@ -66,24 +56,15 @@ export function daemonConfigFromEnv(): DaemonConfig | null {
 }
 
 export async function startDaemon(): Promise<DaemonConfig> {
-  const info = await invoke<{
-    url: string;
-    token: string;
-    databasePath: string;
-  }>("start_daemon");
+  const info = await commands.start_daemon();
   return { url: info.url, token: info.token };
 }
 
 export async function restartDaemon(): Promise<DaemonConfig> {
-  const info = await invoke<{
-    url: string;
-    token: string;
-    databasePath: string;
-  }>("restart_daemon");
+  const info = await commands.restart_daemon();
   return { url: info.url, token: info.token };
 }
 
-/** @deprecated CLI providers use native login via `loginCliProvider`. */
 export async function getProviderKeyStatus(
   config: DaemonConfig,
   provider = "openrouter",
@@ -93,7 +74,6 @@ export async function getProviderKeyStatus(
   });
 }
 
-/** @deprecated API-key persistence is rejected by the CLI-only runtime. */
 export async function saveProviderKey(
   config: DaemonConfig,
   provider: string,
@@ -109,7 +89,6 @@ export async function saveProviderKey(
   );
 }
 
-/** @deprecated CLI logout removes a managed profile instead of an API key. */
 export async function removeProviderKey(
   config: DaemonConfig,
   provider: string,
@@ -120,7 +99,7 @@ export async function removeProviderKey(
 }
 
 export async function listCliAccountProfiles(provider: string): Promise<CliAccountProfileView[]> {
-  return invoke<CliAccountProfileView[]>("list_cli_account_profiles", { provider });
+  return commands.list_cli_account_profiles({ provider });
 }
 
 export async function loginCliProvider(
@@ -132,16 +111,16 @@ export async function loginCliProvider(
   status: "started" | "signed_in" | "failed";
   observedAt: string;
 }> {
-  return invoke("login_cli_provider", { provider, label });
+  return commands.login_cli_provider({ provider, label });
 }
 export async function getSystemUsername(): Promise<string> {
-  return invoke<string>("get_username");
+  return commands.get_username();
 }
 
 export async function getGitBranches(
   workspaceRoot: string,
 ): Promise<{ current: string; branches: string[] }> {
-  return invoke("get_git_branches", { workspaceRoot });
+  return commands.get_git_branches({ workspaceRoot });
 }
 
 export async function switchGitBranch(
@@ -155,5 +134,5 @@ export async function switchGitBranch(
   branches: string[];
   message: string;
 }> {
-  return invoke("switch_git_branch", { workspaceRoot, branch, allowDirty });
+  return commands.switch_git_branch({ workspaceRoot, branch, allowDirty });
 }

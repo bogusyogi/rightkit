@@ -19,8 +19,6 @@ export type UserQuestion = {
   multiSelect: boolean;
 };
 
-// ── Command operations (Ops) ────────────────────────────────────────────────
-
 export type Op =
   | {
       $kind: "submitUserMessage";

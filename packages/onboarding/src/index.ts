@@ -57,8 +57,8 @@ export {
   setupStepProgressLabel,
 } from "./setup-flow.js";
 export type { SetupStatusKind } from "./setup-flow.js";
-export { setupGate, useSetupGate } from "./setup-gate.js";
-export type { SetupGate, SetupGateLegalVariant, SetupGateReading } from "./setup-gate.js";
+export { firstRunGate, useFirstRunGate } from "./first-run-gate.js";
+export type { FirstRunGate, FirstRunLegalVariant, FirstRunReading } from "./first-run-gate.js";
 export { finishSetup } from "./setup-finish.js";
 export type { SetupFinishPort } from "./setup-finish.js";
 export { approximateDownloadMegabytes, useApproximateDownloadMegabytes } from "./model-size.js";
@@ -108,3 +108,8 @@ export type {
   LegalReceiptGateStatus,
   UseLegalReceiptGateOptions,
 } from "./legal-gate.js";
+export { isSetupComplete, readStartupGate, useStartupGate } from "./startupGate.js";
+export type { StartupGatePhase, StartupGateSources, SetupRequirements } from "./startupGate.js";
+export * from "./receipt-acceptance.js";
+export * from "./session-settings.js";
+export * from "./setup-gate.js";

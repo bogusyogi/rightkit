@@ -1,9 +1,16 @@
 # Changelog
 ## 0.6.120-rc.36
 
+- Added, from a desktop app's scripts (rightkit#1471):
+  - `right-release license-notices text`: the plain-text notice of bundled components from the app's JSON manifest and vendored licence texts (config `legal.textNotices`). A missing text writes nothing.
+  - `right-release runtime-stage prepare|binary` (config `runtimeStage`): platform preparation steps, a pinned one-folder program, and a vendored program verified against its pin.
+  - `right-release mac-bundle-verify` (config `macBundleChecks`): contents and architecture of a `.app`, and the updater archive's signature, ticket, Gatekeeper answer and minisign signature.
+  - `@rightkit/release/engine-sandbox.mjs`: `sandboxOsRoots` and `engineDataDirArgs` for checks that start an app's engine.
+- Added: `web-csp.mjs`, `web-static-site.mjs` and `web-dist-check.mjs` for a static web build: the Content-Security-Policy (meta, header, dev) and its Vite plugin; SHA-384 integrity, `_headers` and `build-manifest.json`; and the check of a built `dist/` against that manifest. The app passes every directive and header value (#2521).
+- Added: `templates/nsis-in-place-upgrade.nsi`, Tauri's NSIS installer template with the RightKit in-place upgrade rule, so an app's `bundle.windows.nsis.template` names it under `node_modules/@rightkit/release` instead of keeping a copy. It belongs to the Tauri CLI 2.12 line. Moved from an app.
+- Fixed: the NSIS upgrade contract accepts a template named under `node_modules/@rightkit/release/templates` before the app's `node_modules` is installed, reading the running tool's own copy. An installed package that lacks the file is still refused.
 - Added: `stage-xcframework` takes `--features`, `--require-symbol` and `--source` (a source digest in the receipt), and `--check` refuses a framework whose sources changed.
 - Added: `installer-art.mjs` `rgbaToBmp24` writes the 24-bit BMP the Windows installer art needs from rendered RGBA pixels.
-
 - Fixed: a RightKit pin is judged as of the commit, for three days, and then as of now. A newer version counts once it is 24 hours old, and that was read off the clock: a version that reached 24 hours while a build stood in line refused the commit that preflight had passed (CodeRight and ViewRight, 23 December 2026).
 - Fixed: a lockfile that Git checked out with Windows line endings is no longer refused as changed (ViewRight and MailRight, 22 December 2026). One whose content differs is refused as before.
 - Fixed: `right-release session-run` ended a command at its first line on stderr, so `gate build` never ran to its end in the desktop session of a Windows machine.

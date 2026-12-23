@@ -13,6 +13,8 @@
 //! [`DocumentBackend`] (format classification and document IO) and [`WorkspaceWatcher`] (OS
 //! watchers). It runs the functions on its blocking pool and keeps its IPC wrappers.
 
+#[cfg(feature = "docs-backend")]
+pub mod docs_backend;
 pub mod document_io;
 pub mod documents;
 pub mod error;
@@ -27,16 +29,22 @@ pub mod image_external;
 pub mod image_system_macos;
 #[cfg(windows)]
 pub mod image_system_windows;
+pub mod inline_assets;
+pub mod legacy_import;
 pub mod library;
 pub mod markdown_index;
 pub mod markdown_resources;
+#[cfg(feature = "remote-images")]
+pub mod remote_images;
 pub mod settings;
 pub mod store;
 pub mod watch;
 
+#[cfg(feature = "docs-backend")]
+pub use docs_backend::DocsBackend;
 pub use documents::{DocumentBackend, FileFingerprint, RawDocument, WriteDocumentResult};
 pub use error::{broker_error, WorkspaceError};
 pub use grants::{authorize_existing_for_read, PathGrants};
 pub use rightkit_db::Degraded;
 pub use store::{Db, FileEntry, PinEntry, ViewState};
-pub use watch::WorkspaceWatcher;
+pub use watch::{ExplorerWatchState, FileWatchState, WorkspaceWatcher};

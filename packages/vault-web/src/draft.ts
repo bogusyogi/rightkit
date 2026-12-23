@@ -6,9 +6,10 @@ import type { ItemDraft, ItemKind, ItemSummary } from "./types.js";
 
 export interface ItemDraftInput {
   /** The item being edited; absent when creating one. */
-  readonly item?: Pick<ItemSummary, "id" | "collection" | "fields" | "secretFields"> | undefined;
+  readonly item?: (Pick<ItemSummary, "id" | "collection" | "fields" | "secretFields"> & { readonly kind?: ItemKind }) | undefined;
   /** The collection of a new item. An edited item stays in its own. */
   readonly collection: string;
+  /** The kind of a new item. An edited item keeps its own. */
   readonly kind: ItemKind;
   readonly title: string;
   readonly username: string;
@@ -19,13 +20,14 @@ export interface ItemDraftInput {
 }
 
 export type ItemDraftResult =
-  /** A typed origin was refused, so nothing is to be saved. */
+  /** The title is empty or a typed origin was refused, so nothing is to be saved. */
   | { readonly ok: false }
   | { readonly ok: true; readonly draft: ItemDraft; readonly keepSecrets: string[] };
 
 export function buildItemDraft(input: ItemDraftInput): ItemDraftResult {
   const parsed = parseHttpsOrigins(input.origins);
-  if (parsed.bad) return { ok: false };
+  const title = input.title.trim();
+  if (parsed.bad || title === "") return { ok: false };
   const { item } = input;
   const secrets = Object.fromEntries(Object.entries(input.secrets).filter(([, value]) => value !== ""));
   const username = input.username.trim();
@@ -34,8 +36,8 @@ export function buildItemDraft(input: ItemDraftInput): ItemDraftResult {
     draft: {
       ...(item ? { id: item.id } : {}),
       collection: item?.collection ?? input.collection,
-      kind: input.kind,
-      title: input.title.trim(),
+      kind: item?.kind ?? input.kind,
+      title,
       ...(username !== "" ? { username } : {}),
       origins: parsed.origins,
       fields: item?.fields ?? {},

@@ -43,9 +43,6 @@ export function useMemoryFiles(config: DaemonConfig | null, workspaceRoot: strin
     setDraft((current) => current ?? file.response?.content ?? "");
     dirtyRef.current = true;
     if (workspaceMismatch) return;
-    // Refresh the authoritative response/fingerprint while leaving the local
-    // draft intact. A later Save now compares against the latest disk state
-    // instead of repeating the same stale-fingerprint conflict forever.
     await file.refresh();
   }, [file.refresh, file.response?.content, workspaceMismatch]);
   const save = useCallback(async () => {
