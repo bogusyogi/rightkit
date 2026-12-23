@@ -67,6 +67,7 @@ let package = Package(
         .library(name: "RightKitHelperProtocol", targets: ["RightKitHelperProtocol"]),
         .library(name: "RightKitSystem", targets: ["RightKitSystem"]),
         .library(name: "RightKitNotifications", targets: ["RightKitNotifications"]),
+        .library(name: "RightKitHealth", targets: ["RightKitHealth"]),
         .library(name: "RightKitAgentSessions", targets: ["RightKitAgentSessions"]),
         .library(name: "RightKitLauncher", targets: ["RightKitLauncher"]),
         .library(name: "RightKitClipboardStore", targets: ["RightKitClipboardStore"]),
@@ -220,6 +221,8 @@ let package = Package(
         .target(name: "RightKitHelperProtocol", path: "swift/RightKitSwift/Sources/RightKitHelperProtocol"),
         .testTarget(name: "RightKitHelperProtocolTests", dependencies: ["RightKitHelperProtocol"], path: "swift/RightKitSwift/Tests/RightKitHelperProtocolTests"),
         .target(name: "RightKitNotifications", path: "swift/RightKitSwift/Sources/RightKitNotifications"),
+        // Latest-value HealthKit reads, inert until the host allows them (iOS, watchOS). Its own target so only its users link HealthKit.
+        .target(name: "RightKitHealth", path: "swift/RightKitSwift/Sources/RightKitHealth"),
         .target(name: "RightKitSystem", path: "swift/RightKitSwift/Sources/RightKitSystem"),
         .testTarget(name: "RightKitSystemTests", dependencies: ["RightKitSystem"], path: "swift/RightKitSwift/Tests/RightKitSystemTests"),
         .target(name: "CRightKitEngine", path: "swift/RightKitSwift/Sources/CRightKitEngine"),

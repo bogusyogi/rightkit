@@ -7,7 +7,7 @@ description = "Document workspace store: recent files, pinned files and folders,
 license = "MIT OR Apache-2.0"
 readme = "README.md"
 repository = "https://github.com/bogusyogi/rightkit"
-include = ["src/**", "data/**", "README.md", "CHANGELOG.md", "LICENSE-MIT", "LICENSE-APACHE"]
+include = ["build.rs", "src/**", "data/**", "README.md", "CHANGELOG.md", "LICENSE-MIT", "LICENSE-APACHE"]
 
 [lib]
 name = "rightkit_document_workspace"
@@ -20,8 +20,26 @@ default = []
 remote-images = ["dep:rightkit-http", "dep:image", "dep:tokio", "dep:url"]
 # `docs-backend`: `DocsBackend`, the `DocumentBackend` over `rightkit_docs::files`.
 docs-backend = ["dep:rightkit-docs"]
+# `tauri_host` module: the Tauri commands over this crate, the path broker, watchers, native
+# dialogs, PDF editing, page OCR and HTML-preview reads. Brings Tauri and the shared shell.
+tauri-host = [
+    "docs-backend",
+    "remote-images",
+    "dep:tauri",
+    "dep:tauri-plugin-dialog",
+    "dep:rightkit-tauri-shell",
+    "dep:rightkit-logs",
+    "dep:rightkit-ocr",
+    "dep:rightkit-pdf",
+]
 
 [dependencies]
+tauri = { version = "2", optional = true }
+tauri-plugin-dialog = { version = "2", optional = true }
+rightkit-tauri-shell = { version = "0.8.23", default-features = false, features = ["wv2-0_39", "viewer"], path = "../rightkit-tauri-shell", optional = true }
+rightkit-logs = { version = "0.4.7", default-features = false, path = "../rightkit-logs", optional = true }
+rightkit-ocr = { version = "0.3.1", default-features = false, features = ["page"], path = "../rightkit-ocr", optional = true }
+rightkit-pdf = { version = "0.3.10", features = ["host", "forms", "redact"], path = "../rightkit-pdf", optional = true }
 dirs = "7.0.0"
 rightkit-docs = { version = "0.1.8", path = "../rightkit-docs", features = ["files"], optional = true }
 rightkit-file-watch = { version = "0.4.4", default-features = false, path = "../rightkit-file-watch" }
@@ -32,7 +50,7 @@ regex = { version = "1.13.1" }
 rightkit-db = { version = "0.5.3", features = ["bundled", "statement-cache"], path = "../rightkit-db" }
 rightkit-fs = { version = "0.5.0", default-features = false, features = ["fs", "digest", "app-dirs"], path = "../rightkit-fs" }
 rightkit-app-settings = { version = "0.4.0", path = "../rightkit-app-settings" }
-rightkit-child-process = { version = "0.5.7", path = "../rightkit-child-process" }
+rightkit-child-process = { version = "0.5.20", path = "../rightkit-child-process" }
 rightkit-crypto = { version = "0.1.0", path = "../rightkit-crypto" }
 serde_json = "1.0.154"
 base64 = "0.23"

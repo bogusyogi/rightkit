@@ -66,3 +66,34 @@ extension ComputerList {
         }
     }
 }
+
+extension ComputerFeed {
+    /// Applies each computer's path changes until cancelled. `reached` runs each time a path comes up.
+    public static func follow(
+        _ watched: [(feed: ComputerFeed, paths: AsyncStream<ComputerPath>)],
+        reached: @escaping @MainActor () async -> Void
+    ) async {
+        var tasks: [Task<Void, Never>] = []
+        for (feed, stream) in watched {
+            tasks.append(Task { @MainActor in
+                var connected = false
+                for await path in stream {
+                    feed.apply(path)
+                    let now = path == .nearby || path == .direct || path == .relayed || path == .online
+                    if now && !connected { Task { await reached() } }
+                    connected = now
+                }
+            })
+        }
+        await finishTogether(tasks)
+    }
+}
+
+/// Waits for every task; cancelling the caller cancels them all.
+func finishTogether(_ tasks: [Task<Void, Never>]) async {
+    await withTaskCancellationHandler {
+        for task in tasks { await task.value }
+    } onCancel: {
+        for task in tasks { task.cancel() }
+    }
+}

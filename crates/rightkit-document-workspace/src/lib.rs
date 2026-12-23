@@ -11,7 +11,9 @@
 //! settings document). The functions are synchronous and return [`WorkspaceError`]. The host
 //! supplies three seams: [`PathGrants`] (which paths the webview may read or write),
 //! [`DocumentBackend`] (format classification and document IO) and [`WorkspaceWatcher`] (OS
-//! watchers). It runs the functions on its blocking pool and keeps its IPC wrappers.
+//! watchers). A host runs the functions on its blocking pool behind its IPC layer; a Tauri host
+//! takes those wrappers, the broker adapter and the watchers from `tauri_host` (feature
+//! `tauri-host`).
 
 #[cfg(feature = "docs-backend")]
 pub mod docs_backend;
@@ -40,6 +42,8 @@ mod path_text;
 pub mod remote_images;
 pub mod settings;
 pub mod store;
+#[cfg(feature = "tauri-host")]
+pub mod tauri_host;
 pub mod watch;
 
 #[cfg(feature = "docs-backend")]
