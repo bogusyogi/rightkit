@@ -63,6 +63,17 @@ jobs:
         with:
           node-version: "26.15.0"
           registry-url: https://registry.npmjs.org
+          package-manager-cache: false
+      - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
+        with:
+          version: 12.29.0
+          package_json_file: package.json
+          run_install: false
+      # `npm publish` of the folder shipped no dist and left `workspace:` ranges in the manifest: pnpm packs it, after its build.
+      - name: Build and pack the package at this commit
+        env:
+          PACKAGE: ${{ inputs.package }}
+        run: bash scripts/ci/pack-npm.sh "$PACKAGE" "$RUNNER_TEMP/packed"
       - name: Publish with provenance and read it back
         working-directory: ${{ inputs.package }}
         env:
@@ -72,7 +83,9 @@ jobs:
           name=$(node -p "require('./package.json').name")
           version=$(node -p "require('./package.json').version")
           if npm view "$name@$version" version >/dev/null 2>&1; then echo "::error::$name@$version is already on npm"; exit 1; fi
-          npm publish --provenance --access public --ignore-scripts
+          # A prerelease goes under its own label (0.6.120-rc.34 under rc), never under latest.
+          tag=latest; [[ "$version" == *-* ]] && { tag="${version#*-}"; tag="${tag%%.*}"; }
+          npm publish --provenance --access public --ignore-scripts --tag "$tag" "$RUNNER_TEMP/packed/package.tgz"
           for _ in $(seq 1 40); do
             if npm view "$name@$version" version >/dev/null 2>&1; then echo "$name@$version published with provenance"; exit 0; fi
             sleep 15

@@ -1,6 +1,6 @@
 # RightKit CI
 
-**Local first; CI on request** (Adrian, 18 December 2026). Build, test and publish on the Mac or the Dell, and run CI only when he requests it. Use the Go `gate`: `gate fetch .`, `gate preflight .`, then `gate build . --workspace <crate>` for each crate named. When he requests CI, `gate ci . --workspace <crate>` compiles locally first and then watches the run; `gate remote .` skips the local compile and is only for a machine busy with other builds.
+**RightKit goes through CI, never the local Gate queue** (Adrian, 23 December 2026, OD-35). Build, test and publish through the workflows here, or from a cloud chat that compiles on Linux and publishes via CI. The local queue on the Mac and the Dell is for apps. This replaces the local-first rule of 18 December 2026; where a later section still says to build or publish locally, this line wins.
 
 `rightkit-host-gate`, `rightkit-gate` and `rustright cargo` are retired. Where a later section still names one, it describes the earlier gate; use the commands above.
 
@@ -307,13 +307,15 @@ After a publish, refresh the record of what the registries serve and commit it: 
 (`--check` reports drift without writing). It sets `registry` in `packages/release/rightkit-versions.json` and its byte copy
 from npm and crates.io; the record had been edited by hand and had fallen behind (it said `@rightkit/release` 0.6.104 at 0.6.118).
 
-**Current route (Adrian, 2026-11-03, rightkit#1471; either host since 2026-11-10, rightkit#1559): local, from the Mac or the Dell with that host's warm cache, no CI.** `right-release publish-local npm --package
+**Current route: CI (OD-35, 23 December 2026), by the two routes below.** The local route in this paragraph is kept as history.
+
+**Route until 23 December 2026 (Adrian, 2026-11-03, rightkit#1471; either host since 2026-11-10, rightkit#1559): local, from the Mac or the Dell with that host's warm cache, no CI.** `right-release publish-local npm --package
 @rightkit/<name> --commit <sha>` publishes a pushed commit's package after the gate's Class A passes on that commit, with npm
 provenance off (rightkit#1472): on the Mac with the Keychain token `npm-rightkit-publish`, on the Dell (gate 0.6.80 or later,
 rightkit#1714) with the account's own npm sign-in. Crates publish locally with `publish-local cargo` on either host. CI publishes
 only for a Linux-container origin (Adrian, 2026-11-25). The gate package `@rightkit/release` is published as the exact archive its
 acceptance run admitted (`publish-local npm --archive`, GATE-CONTRACT NN31). Credentials, steps and who does what:
-`docs/PUBLISHING-CREDENTIALS.md`. The CI routes below serve a Linux origin only.
+`docs/PUBLISHING-CREDENTIALS.md`. 
 
 Two CI routes, one uploader (`scripts/ci/upload.mjs`):
 
