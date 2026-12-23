@@ -300,6 +300,10 @@
       "types": "./dist/components/workbench/useQuestionCardKeys.d.ts",
       "import": "./dist/components/workbench/useQuestionCardKeys.js"
     },
+    "./components/runtime/specs/derivations": {
+      "types": "./dist/components/runtime/specs/derivations.d.ts",
+      "import": "./dist/components/runtime/specs/derivations.js"
+    },
     "./components/workbench/transcriptParsing": {
       "types": "./dist/components/workbench/transcriptParsing.d.ts",
       "import": "./dist/components/workbench/transcriptParsing.js"

@@ -1,0 +1,73 @@
+import type {
+  ConstitutionDecision,
+  FeatureSpec,
+  SessionSpecCompletion,
+  SpecChecklistResponse,
+  SpecClarifyResponse,
+  SpecImplementResponse,
+  SpecPlanResponse,
+} from "@rightkit/agent-ui-core/lib/types";
+
+export function selectSpecBinding(
+  specs: FeatureSpec[],
+  envelopeSpec: FeatureSpec | null | undefined,
+  selectedSpecId: string | null,
+  activeSessionSpecId: string | null,
+) {
+  const selected = envelopeSpec ?? specs.find((spec) => spec.id === selectedSpecId) ?? null;
+  return {
+    selected,
+    selectedIsBound: Boolean(selected && activeSessionSpecId === selected.id),
+    hasSessionBinding: Boolean(activeSessionSpecId),
+  };
+}
+
+export function specCompletionGate(completion: SessionSpecCompletion) {
+  const tone: "ready" | "warnings" | "blocked" = completion.canComplete
+    ? completion.warningCount > 0
+      ? "warnings"
+      : "ready"
+    : "blocked";
+  return {
+    tone,
+    findings: completion.canComplete ? completion.warnings.slice(0, 3) : completion.blockers,
+  };
+}
+
+export function constitutionVerdictCounts(decisions: ConstitutionDecision[]) {
+  return {
+    violations: decisions.filter((decision) => decision.verdict === "violation").length,
+    overrides: decisions.filter((decision) => decision.verdict === "overridden").length,
+  };
+}
+
+export function clarifyRows(clarify: SpecClarifyResponse) {
+  return clarify.questions.slice(0, 4).map((question) => ({
+    id: question.id,
+    label: question.sourceId,
+    detail: question.question,
+  }));
+}
+
+export function planRows(plan: SpecPlanResponse) {
+  return plan.tasks.slice(0, 5).map((task) => ({
+    id: task.id,
+    label: task.id,
+    detail: task.description,
+  }));
+}
+
+export function openChecklistRows(checklist: SpecChecklistResponse) {
+  return checklist.items
+    .filter((item) => item.status !== "done")
+    .slice(0, 5)
+    .map((item) => ({ id: item.id, label: item.status, detail: item.detail }));
+}
+
+export function implementRow(implement: SpecImplementResponse, emptyPromptDetail: string) {
+  return {
+    id: "implement",
+    label: implement.accepted ? "started" : implement.dryRun ? "dry-run" : "prepared",
+    detail: implement.prompt.split("\n").find(Boolean) ?? emptyPromptDetail,
+  };
+}

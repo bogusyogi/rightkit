@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.1.2
+- Add `components/runtime/specs/derivations`: spec selection and session binding, completion gate state, verdict counts and workflow rows.
 - Add `components/workbench/useQuestionCardKeys`: submit shortcut, Escape to cancel, cancel on an empty question set and the platform modifier label.
 - Add `components/workbench/useQuestionCardKeys`: submit shortcut, Escape to cancel, cancel on an empty question set and the platform modifier label.
 - Add `components/workbench/useToolApproval` (approve or deny over a host resolver, closed requests) and `editedFileTotals` in `transcriptParsing`.
