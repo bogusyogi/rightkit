@@ -4653,7 +4653,7 @@
       "pkId": "PK190",
       "id": "ci/consumers/rightkit-autostart/src/main.rs",
       "files": {
-        "Cargo.toml": "e71cb09a7762e0a78b595aa39a275a0dd0b8f52ec45d29a570c6baa429aa66c8",
+        "Cargo.toml": "96f39bc707721d5274a863c08f34c93cc0a6ed408dc6057ffd25d6fd2755db95",
         "README.md": "f179a715fefbf25684a4e174c39d80c7f850bfa91d9da7a8203cf09fe0e2e2f8",
         "src/main.rs": "34e67296baedde0707984ee0c299d9a9c4900493254b5359edf86c177975946e"
       }

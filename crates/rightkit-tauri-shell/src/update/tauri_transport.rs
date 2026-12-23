@@ -426,10 +426,14 @@ impl UpdateTransport for TauriUpdateTransport {
         if identity(&staged.bytes) != expected {
             return Err(TransportError::Verify);
         }
-        staged
-            .update
-            .install(&staged.bytes)
-            .map_err(|_| TransportError::Interrupted)
+        // On Windows the installer ends this process and starts the app again with its first arguments.
+        #[cfg(windows)]
+        crate::lifecycle::note_open_window(&self.app);
+        staged.update.install(&staged.bytes).map_err(|_| {
+            #[cfg(windows)]
+            crate::lifecycle::forget_open_window(&self.app);
+            TransportError::Interrupted
+        })
     }
 }
 

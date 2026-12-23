@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.2
+
+- Add `add_missing_args`: an own login entry that an older version wrote without arguments gets the configured ones (`--background`). An absent entry stays absent, and an entry that starts another program is left alone. (bogusyogi/mailright#81)
+- Fix (Windows): migrating a `tauri-plugin-autostart` entry whose name differs from the app id only in case no longer deletes the entry it has just written. (bogusyogi/mailright#81)
+
 ## 0.1.1
 
 - Logic moved from Pulse into this crate (bogusyogi/pulse#643): see the module docs for what each new module holds.
