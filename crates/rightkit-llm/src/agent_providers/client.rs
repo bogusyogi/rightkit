@@ -646,6 +646,28 @@ pub fn prepare_authorized_request(
     authority: Option<&RequestAuthorityBindingV1>,
     continuation: bool,
 ) -> Result<PreparedProviderRequestV1, ProviderError> {
+    prepare_rendered_request(
+        draft_body,
+        profile,
+        serializer_generation,
+        tool_catalog_generation,
+        authority,
+        continuation,
+        &Default::default(),
+    )
+}
+
+/// [`prepare_authorized_request`] with the texts tool emulation rendered (see `secret_mask`).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn prepare_rendered_request(
+    draft_body: serde_json::Value,
+    profile: CapacityProfileV1,
+    serializer_generation: u64,
+    tool_catalog_generation: Option<u64>,
+    authority: Option<&RequestAuthorityBindingV1>,
+    continuation: bool,
+    rendered: &std::collections::HashSet<String>,
+) -> Result<PreparedProviderRequestV1, ProviderError> {
     let draft_model = draft_body.get("model").cloned();
     let (mut body, identity, authorization_id) = if let Some(authority) = authority {
         let (identity, response) =
@@ -668,7 +690,7 @@ pub fn prepare_authorized_request(
         .into());
     }
     // After the authority: the context it adds is masked too.
-    crate::agent_providers::secret_mask::mask_request_secrets(&mut body);
+    crate::agent_providers::secret_mask::mask_unrendered_secrets(&mut body, rendered);
     let model_id = body
         .get("model")
         .and_then(serde_json::Value::as_str)
@@ -871,6 +893,8 @@ pub struct OpenAiCompatClient {
     /// OpenAI's `prompt_cache_retention` value (`in_memory` or `24h`), sent only on the first-party
     /// OpenAI route where it is documented. `None` (the default) sends nothing.
     prompt_cache_retention: Option<String>,
+    /// Texts that tool emulation wrote from masked messages; the last mask leaves them alone.
+    rendered: Arc<std::collections::HashSet<String>>,
 }
 
 /// Encrypted reasoning items of Responses turns, for replay with the turn's tool calls.
@@ -1084,6 +1108,7 @@ impl OpenAiCompatClient {
             semantic_progress_limit: None,
             compat: RouteCompat::default(),
             prompt_cache_retention: None,
+            rendered: Arc::default(),
         }
     }
 
@@ -1152,6 +1177,7 @@ impl OpenAiCompatClient {
             semantic_progress_limit: None,
             compat: RouteCompat::default(),
             prompt_cache_retention: None,
+            rendered: Arc::default(),
         }
     }
 

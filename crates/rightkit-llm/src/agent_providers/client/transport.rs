@@ -498,7 +498,10 @@ fn prepare_actual_chat_request(
         let generation = metadata.tool_catalog_generation;
         // Nothing to mask: the typed body is sent, so its bytes stay as they were.
         let (mut prepared, measured) =
-            if crate::agent_providers::secret_mask::mask_request_secrets(&mut draft_body) {
+            if crate::agent_providers::secret_mask::mask_unrendered_secrets(
+                &mut draft_body,
+                &client.rendered,
+            ) {
                 prepare_and_admit_chat_request(
                     &draft_body,
                     "application/json",
@@ -522,7 +525,7 @@ fn prepare_actual_chat_request(
         prepared.measured_tokens = Some(measured);
         return Ok(prepared);
     }
-    super::prepare_authorized_request(
+    super::prepare_rendered_request(
         draft_body,
         profile,
         CHAT_REQUEST_SERIALIZER_GENERATION_V1,
@@ -645,6 +648,9 @@ impl OpenAiCompatClient {
             let messages = emulation.rewrite_messages(wire_messages);
             let mut plain = self.clone();
             plain.compat.emulate_tool_calls = false;
+            plain.rendered = std::sync::Arc::new(
+                crate::agent_providers::secret_mask::rendered_texts(&messages),
+            );
             let mut turn =
                 Box::pin(plain.complete_with_tools_metadata(messages, Vec::new(), metadata))
                     .await?;
@@ -752,6 +758,9 @@ impl OpenAiCompatClient {
             let messages = emulation.rewrite_messages(wire_messages);
             let mut plain = self.clone();
             plain.compat.emulate_tool_calls = false;
+            plain.rendered = std::sync::Arc::new(
+                crate::agent_providers::secret_mask::rendered_texts(&messages),
+            );
             let mut inner =
                 Box::pin(plain.stream_with_tools_metadata(messages, Vec::new(), metadata)).await?;
             // The reply is read whole: a `$ command` line is only a call once the line is complete,
@@ -2467,6 +2476,7 @@ mod parser_effect_tests {
         let arguments = serde_json::json!({
             "password": "correct horse battery",
             "command": "export TOKEN=\"fakevalue1\"\nls",
+            "content": "API_KEY=\nDATABASE_URL=postgres",
         });
         let messages = vec![
             serde_json::json!({"role":"user","content":"go"}),
@@ -2485,6 +2495,10 @@ mod parser_effect_tests {
         let request = String::from_utf8(captured.await.unwrap()).unwrap();
         assert!(!request.contains("fakevalue1"), "{request}");
         assert!(!request.contains("correct horse"), "{request}");
+        assert!(
+            request.contains("DATABASE_URL=postgres"),
+            "an empty value does not take the next line with it: {request}"
+        );
     }
 
     #[test]

@@ -151,13 +151,34 @@ fn ends_with_bearer(prefix: &str) -> bool {
     b.len() >= 7 && b[b.len() - 7..].eq_ignore_ascii_case(b"bearer ")
 }
 
-/// The index after a quote at `i`, also one that is escaped, once or more (text inside JSON inside
-/// a string).
-fn after_quote(b: &[u8], mut i: usize) -> Option<usize> {
-    while i < b.len() && b[i] == b'\\' {
-        i += 1;
+/// A quote with the backslashes before it: none in plain text, one in JSON inside a string, three
+/// one level further in.
+#[derive(Clone, Copy)]
+struct Quote {
+    mark: u8,
+    escapes: usize,
+    end: usize,
+}
+
+impl Quote {
+    fn at(b: &[u8], start: usize) -> Option<Self> {
+        let mut i = start;
+        while i < b.len() && b[i] == b'\\' {
+            i += 1;
+        }
+        (i < b.len() && matches!(b[i], b'"' | b'\'')).then(|| Self {
+            mark: b[i],
+            escapes: i - start,
+            end: i + 1,
+        })
     }
-    (i < b.len() && matches!(b[i], b'"' | b'\'')).then_some(i + 1)
+
+    /// Whether `self` ends the value `open` began: the same mark at the same level (escaped
+    /// backslashes may stand before it), or any quote of a level further out.
+    fn closes(self, open: Self) -> bool {
+        self.escapes < open.escapes
+            || (self.mark == open.mark && self.escapes % (2 * (open.escapes + 1)) == open.escapes)
+    }
 }
 
 /// Byte span of the value in `NAME=value`, `NAME: value`, `"name": "value"`
@@ -165,8 +186,7 @@ fn after_quote(b: &[u8], mut i: usize) -> Option<usize> {
 fn assigned_value_span(s: &str, name_end: usize) -> Option<(usize, usize)> {
     let b = s.as_bytes();
     let n = b.len();
-    let mut i = name_end;
-    i = after_quote(b, i).unwrap_or(i);
+    let mut i = Quote::at(b, name_end).map_or(name_end, |quote| quote.end);
     while i < n && b[i] == b' ' {
         i += 1;
     }
@@ -177,16 +197,16 @@ fn assigned_value_span(s: &str, name_end: usize) -> Option<(usize, usize)> {
     while i < n && b[i] == b' ' {
         i += 1;
     }
-    i = after_quote(b, i).unwrap_or(i);
+    let open = Quote::at(b, i);
+    i = open.map_or(i, |quote| quote.end);
     let vs = i;
-    while i < n
-        && !b[i].is_ascii_whitespace()
-        && !matches!(b[i], b'"' | b'\'' | b',' | b';' | b'}' | b']')
-    {
-        if b[i] == b'\\' {
-            if after_quote(b, i).is_some() {
+    while i < n && !b[i].is_ascii_whitespace() && !matches!(b[i], b',' | b';' | b'}' | b']') {
+        if let Some(quote) = Quote::at(b, i) {
+            if open.is_none_or(|open| quote.closes(open)) {
                 break;
             }
+            i = quote.end;
+        } else if b[i] == b'\\' {
             while i < n && b[i] == b'\\' {
                 i += 1;
             }
@@ -306,9 +326,9 @@ pub fn find_secrets(text: &str) -> Vec<SecretSpan> {
 
 /// Whether `value`, stored under `name` in structured data (a JSON member), is a secret as a
 /// whole. The same names and limits as `NAME=value` in text; a value that already carries a
-/// placeholder is not one.
+/// placeholder is not one, and a placeholder that stands for a name says nothing about the value.
 pub fn is_secret_value(name: &str, value: &str) -> bool {
-    if value.contains(SECRET_PLACEHOLDER_OPEN) {
+    if name.contains(SECRET_PLACEHOLDER_OPEN) || value.contains(SECRET_PLACEHOLDER_OPEN) {
         return false;
     }
     if name_is_secretish(name) {
@@ -339,7 +359,8 @@ pub fn replace_secrets(text: &str, replace: &mut Replace<'_>) -> Option<String> 
 }
 
 /// Replace every secret in structured data: values under a secret name as a whole (see
-/// [`is_secret_value`]), the rest as text. `name` is the member `value` sits under, or empty.
+/// [`is_secret_value`]), the rest and the member names as text. A number under a secret name is
+/// replaced with the kind `NUMBER`. `name` is the member `value` sits under, or empty.
 /// Returns whether anything changed.
 pub fn replace_json_secrets(
     name: &str,
@@ -369,12 +390,37 @@ pub fn replace_json_secrets(
             replace_json_secrets(name, item, replace) | changed
         }),
         serde_json::Value::Object(members) => {
-            members.iter_mut().fold(false, |changed, (name, item)| {
+            let changed = members.iter_mut().fold(false, |changed, (name, item)| {
                 replace_json_secrets(name, item, replace) | changed
-            })
+            });
+            rename_members(members, &mut |name| replace_secrets(name, replace)) | changed
+        }
+        serde_json::Value::Number(number) if is_secret_value(name, &number.to_string()) => {
+            *value = serde_json::Value::String(replace("NUMBER", &number.to_string()));
+            true
         }
         _ => false,
     }
+}
+
+/// Rename the members `rename` returns a new name for, in place. Two that would get the same name
+/// both stay. Returns whether any was renamed.
+pub fn rename_members(
+    members: &mut serde_json::Map<String, serde_json::Value>,
+    rename: &mut dyn FnMut(&str) -> Option<String>,
+) -> bool {
+    let names: Vec<Option<String>> = members.keys().map(|name| rename(name)).collect();
+    if names.iter().all(Option::is_none) {
+        return false;
+    }
+    for ((old, value), new) in std::mem::take(members).into_iter().zip(names) {
+        let mut name = new.unwrap_or(old);
+        while members.contains_key(&name) {
+            name.push('_');
+        }
+        members.insert(name, value);
+    }
+    true
 }
 
 /// Replace every secret in a tool call's arguments, which are JSON in a string: the result is
@@ -535,6 +581,14 @@ mod tests {
             (
                 r#"TOKEN=\\\"fakevalue1\\\" x"#,
                 r#"TOKEN=\\\"[[CR_SECRET_ASSIGNED_REDACTED]]\\\" x"#,
+            ),
+            (
+                r#"password="abcdefg\"hij" x"#,
+                r#"password="[[CR_SECRET_ASSIGNED_REDACTED]]" x"#,
+            ),
+            (
+                r#"password="fakevalue\\" x"#,
+                r#"password="[[CR_SECRET_ASSIGNED_REDACTED]]\\" x"#,
             ),
             (
                 r#"{"cmd":"API_KEY=fakevalue1\" x"}"#,

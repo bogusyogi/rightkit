@@ -12,6 +12,7 @@
 
 use rightkit_agent_engine_protocol::secret_scan::{redacted_placeholder, replace_json_secrets};
 use serde_json::Value;
+use std::collections::HashSet;
 
 /// Body members that carry conversation text, across chat completions, Responses and Messages.
 const CONVERSATION: [&str; 4] = ["system", "instructions", "messages", "input"];
@@ -19,10 +20,19 @@ const CONVERSATION: [&str; 4] = ["system", "instructions", "messages", "input"];
 /// Mask every secret in the conversation part of a provider request body. Returns whether
 /// anything changed.
 pub fn mask_request_secrets(body: &mut Value) -> bool {
+    mask_unrendered_secrets(body, &HashSet::new())
+}
+
+/// [`mask_request_secrets`], but texts in `rendered` stay as they are. Tool emulation writes calls
+/// that were already masked as JSON inside text. Read again as text, an escaped line break looks
+/// like part of a value, and the mask would leave a placeholder nobody can restore. A text that
+/// was changed since, such as by a request authority, is not in the set and is read again.
+pub(crate) fn mask_unrendered_secrets(body: &mut Value, rendered: &HashSet<String>) -> bool {
     let mut changed = false;
     for slot in CONVERSATION {
         match body.get_mut(slot) {
-            Some(Value::Array(items)) => changed |= mask_message_secrets(items),
+            Some(Value::Array(items)) => changed |= mask_turns(items, rendered),
+            Some(other) if is_rendered(other, rendered) => {}
             Some(other) => changed |= mask_value("", other),
             None => {}
         }
@@ -33,12 +43,34 @@ pub fn mask_request_secrets(body: &mut Value) -> bool {
 /// [`mask_request_secrets`] for messages that are not in a body yet: tool emulation writes a
 /// call's arguments into text, where a value is harder to find than in the call.
 pub(crate) fn mask_message_secrets(messages: &mut [Value]) -> bool {
-    messages
-        .iter_mut()
-        .fold(false, |changed, message| mask_turn(message) | changed)
+    mask_turns(messages, &HashSet::new())
 }
 
-fn mask_turn(turn: &mut Value) -> bool {
+/// The texts of messages that tool emulation wrote from masked ones.
+pub(crate) fn rendered_texts(messages: &[Value]) -> HashSet<String> {
+    messages
+        .iter()
+        .filter_map(|message| message.get("content")?.as_str())
+        .map(str::to_string)
+        .collect()
+}
+
+/// A rendered text itself, or a content block that holds one.
+fn is_rendered(value: &Value, rendered: &HashSet<String>) -> bool {
+    !rendered.is_empty()
+        && value
+            .as_str()
+            .or_else(|| value.get("text")?.as_str())
+            .is_some_and(|text| rendered.contains(text))
+}
+
+fn mask_turns(turns: &mut [Value], rendered: &HashSet<String>) -> bool {
+    turns
+        .iter_mut()
+        .fold(false, |changed, turn| mask_turn(turn, rendered) | changed)
+}
+
+fn mask_turn(turn: &mut Value, rendered: &HashSet<String>) -> bool {
     let sealed = turn
         .get("encrypted_content")
         .and_then(Value::as_str)
@@ -53,11 +85,13 @@ fn mask_turn(turn: &mut Value) -> bool {
     let mut changed = false;
     for (name, value) in members {
         match value {
+            value if name == "content" && is_rendered(value, rendered) => {}
             // The provider signed its own thinking blocks and refuses a changed one. It wrote
             // them, so they tell it nothing new.
-            Value::Array(blocks) if assistant && name == "content" => {
+            Value::Array(blocks) if name == "content" => {
                 for block in blocks {
-                    if !is_kind(block, &["thinking", "redacted_thinking"]) {
+                    let signed = assistant && is_kind(block, &["thinking", "redacted_thinking"]);
+                    if !signed && !is_rendered(block, rendered) {
                         changed |= mask_value("", block);
                     }
                 }

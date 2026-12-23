@@ -26,11 +26,13 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use rightkit_agent_engine_protocol::secret_scan::{
-    replace_argument_secrets, replace_secrets, SECRET_PLACEHOLDER_CLOSE as PLACEHOLDER_CLOSE,
-    SECRET_PLACEHOLDER_OPEN as PLACEHOLDER_OPEN,
+    rename_members, replace_argument_secrets, replace_secrets,
+    SECRET_PLACEHOLDER_CLOSE as PLACEHOLDER_CLOSE, SECRET_PLACEHOLDER_OPEN as PLACEHOLDER_OPEN,
 };
 
 const MAX_PLACEHOLDER_LEN: usize = 64;
+/// The kind of a masked JSON number (see `secret_scan::replace_json_secrets`).
+const NUMBER: &str = "NUMBER";
 
 #[derive(Default)]
 struct State {
@@ -87,13 +89,19 @@ impl SecretRedactor {
     }
 
     fn placeholder(&self, kind: &str, value: &str) -> String {
+        // The same digits as a number and as a text are two placeholders: each comes back as it was.
+        let key = if kind == NUMBER {
+            format!("{NUMBER}\0{value}")
+        } else {
+            value.to_string()
+        };
         let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(p) = st.by_value.get(value) {
+        if let Some(p) = st.by_value.get(&key) {
             return p.clone();
         }
         st.counter += 1;
         let p = format!("{PLACEHOLDER_OPEN}{kind}_{}{PLACEHOLDER_CLOSE}", st.counter);
-        st.by_value.insert(value.to_string(), p.clone());
+        st.by_value.insert(key, p.clone());
         st.by_placeholder.insert(p.clone(), value.to_string());
         p
     }
@@ -164,12 +172,27 @@ impl SecretRedactor {
     pub fn restore_json(&self, text: &str) -> String {
         fn walk(redactor: &SecretRedactor, value: &mut serde_json::Value) {
             match value {
-                serde_json::Value::String(text) => *text = redactor.restore(text),
+                serde_json::Value::String(text) => {
+                    let restored = redactor.restore(text);
+                    let number = text
+                        .strip_prefix(PLACEHOLDER_OPEN)
+                        .is_some_and(|rest| rest.starts_with(NUMBER))
+                        .then(|| serde_json::from_str::<serde_json::Number>(&restored).ok())
+                        .flatten();
+                    *value = match number {
+                        Some(number) => serde_json::Value::Number(number),
+                        None => serde_json::Value::String(restored),
+                    };
+                }
                 serde_json::Value::Array(items) => {
                     items.iter_mut().for_each(|item| walk(redactor, item))
                 }
                 serde_json::Value::Object(members) => {
-                    members.values_mut().for_each(|item| walk(redactor, item))
+                    members.values_mut().for_each(|item| walk(redactor, item));
+                    rename_members(members, &mut |name| {
+                        name.contains(PLACEHOLDER_OPEN)
+                            .then(|| redactor.restore(name))
+                    });
                 }
                 _ => {}
             }
@@ -411,6 +434,9 @@ mod tests {
             "path": "/work/.env",
             "content": format!("TOKEN=\"fakevalue1\"\nPRIVATE_KEY=\"{pem}\"\n"),
             "password": "correct \"horse\" battery",
+            "pin_token": 84729384,
+            "same_token": "84729384",
+            "env": { (format!("sk-{}", "FAKE".repeat(8))): "a long plain value" },
         });
         let redactor = SecretRedactor::new();
         let sent = redactor.redact_messages(&[TranscriptMessage::Assistant {
@@ -426,7 +452,7 @@ mod tests {
             panic!("the message keeps its kind");
         };
         let masked = tool_calls[0].arguments_json.clone();
-        for secret in ["fakevalue1", "FAKEBODY", "horse"] {
+        for secret in ["fakevalue1", "FAKE", "horse", "84729384"] {
             assert!(!masked.contains(secret), "{masked}");
         }
 
