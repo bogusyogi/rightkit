@@ -87,18 +87,19 @@ pub(crate) fn authenticated_header() -> Option<axum::http::HeaderName> {
 pub(crate) type CredentialLife = tokio::sync::watch::Receiver<std::time::Instant>;
 
 /// Resolves when the credential is over: its entry is gone, its deadline is reached, or the
-/// computer's clock reaches `ends`. A deadline alone stands still while the computer sleeps, so
-/// `ends` is looked at every few seconds.
+/// computer's clock reaches `ends`. A deadline and a timer stand still while a Mac or Linux
+/// computer sleeps, so `ends` is looked at every few seconds.
 async fn ended(mut life: CredentialLife, ends: Option<SystemTime>) {
     const LOOK: Duration = Duration::from_secs(5);
     loop {
         let deadline = tokio::time::Instant::from_std(*life.borrow_and_update());
         let now = tokio::time::Instant::now();
-        if now >= deadline || ends.is_some_and(|ends| SystemTime::now() >= ends) {
+        let left = ends.map(|ends| ends.duration_since(SystemTime::now()).unwrap_or_default());
+        if now >= deadline || left == Some(Duration::ZERO) {
             return;
         }
-        let next = match ends {
-            Some(_) => deadline.min(now + LOOK),
+        let next = match left {
+            Some(left) => deadline.min(now + left.min(LOOK)),
             None => deadline,
         };
         tokio::select! {
@@ -648,15 +649,14 @@ mod ended_credential_tests {
         let lived = end.await.unwrap() - start;
         assert!(lived >= Duration::from_secs(120), "{lived:?}");
         assert!(lived < Duration::from_secs(121), "{lived:?}");
-        drop(deadline);
     }
 
     #[tokio::test]
     async fn the_computers_clock_ends_a_credential_whose_deadline_stood_still() {
         let later = std::time::Instant::now() + Duration::from_secs(3600);
         let (_deadline, life) = tokio::sync::watch::channel(later);
-        let past = std::time::SystemTime::now() - Duration::from_secs(1);
-        tokio::time::timeout(WAIT, ended(life, Some(past)))
+        let soon = std::time::SystemTime::now() + Duration::from_secs(1);
+        tokio::time::timeout(WAIT, ended(life, Some(soon)))
             .await
             .expect("over");
     }

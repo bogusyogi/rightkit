@@ -34,8 +34,8 @@ struct Share {
     token_hash: String,
     can_approve: bool,
     deadline: tokio::sync::watch::Sender<Instant>,
-    /// The same moment on the computer's clock. `deadline` stands still while the computer sleeps;
-    /// this one does not, and it can be set back. The first of the two ends the share.
+    /// The same moment on the computer's clock. `deadline` stands still while a Mac or Linux
+    /// computer sleeps; this one does not, and it can be set back. The first of the two ends the share.
     ends: SystemTime,
     expires_at: String,
     created_at: String,

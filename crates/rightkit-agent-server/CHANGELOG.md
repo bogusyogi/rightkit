@@ -6,7 +6,7 @@
 - The file watcher no longer reports files below a folder or file it could not read as removed, and then created.
 - A workspace search that could not read a folder or file says `truncated`.
 - A failing OS random source during a request (provider check, agent runtime, capability lease, driver start, CLI delegation) fails that request instead of ending the daemon.
-- Security: an answer still open when its guest link or web credential ends, by revocation or at the deadline, ends with it. Before, a guest with an open event stream went on reading the live session after the owner revoked the link. A guest link also ends at its `expiresAt` when the computer slept in between; before, the time asleep did not count. An answer cut this way fails instead of looking complete, except an event stream, which just ends. The page client stops following on a 401 and calls the optional `sink.ended(error)`.
+- Security: an answer still open when its guest link or web credential ends, by revocation or at the deadline, ends with it. Before, a guest with an open event stream went on reading the live session after the owner revoked the link. A guest link also ends at its `expiresAt` when the computer slept in between; before, the time a Mac or Linux computer was asleep did not count. An answer cut this way fails instead of looking complete, except an event stream, which just ends. The page client stops following on a 401 and calls the optional `sink.ended(error)`.
 - A command that ends on a closed pipe writes its journal line and closes its browsers first.
 
 - Additive, moved from a host, not compiled: `record_storage_op`. (bogusyogi/coderight#567)
