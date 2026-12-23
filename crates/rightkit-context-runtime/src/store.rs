@@ -9563,10 +9563,8 @@ impl MemoryStore {
                 scope,
                 tier: MemoryTier::Semantic,
             },
-            Provenance {
-                updated_at: &crate::time::now_iso(),
-                source_ids: &source_ids,
-            },
+            &crate::time::now_iso(),
+            &source_ids,
             Some(MemoryRecordMetadata {
                 artifact_family: "document_projection".into(),
                 producer: "ledger".into(),

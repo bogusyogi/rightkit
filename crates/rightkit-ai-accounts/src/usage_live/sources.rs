@@ -328,11 +328,14 @@ pub(super) fn tool_binary(stem: &str) -> Option<PathBuf> {
         .find(|path| path.is_file())
 }
 
+/// The host's log: an event name and its fields.
+type Log<'a> = dyn Fn(&str, &[(&str, &str)]) + 'a;
+
 /// `claude --print /usage`, run in `scratch`, under `profile`'s folder when one is given.
 pub(super) fn claude_usage_text(
     scratch: &Path,
     profile: Option<&Path>,
-    log: &dyn Fn(&str, &[(&str, &str)]),
+    log: &Log<'_>,
 ) -> Option<String> {
     let binary = tool_binary("claude")?;
     std::fs::create_dir_all(scratch).ok()?;

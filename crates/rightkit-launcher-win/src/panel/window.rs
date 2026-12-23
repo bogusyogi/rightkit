@@ -249,13 +249,13 @@ impl<H: ListHost> Panel<H> {
         let Some(dir) = self.dir() else {
             return;
         };
-        if std::fs::create_dir_all(&dir).is_ok() {
-            if let Err(error) = rightkit_fs::atomic_write(&dir.join(name), body.as_bytes()) {
-                self.host.log(
-                    "launcher_keep_failed",
-                    &[("name", name), ("error", &error.to_string())],
-                );
-            }
+        if std::fs::create_dir_all(&dir).is_ok()
+            && let Err(error) = rightkit_fs::atomic_write(&dir.join(name), body.as_bytes())
+        {
+            self.host.log(
+                "launcher_keep_failed",
+                &[("name", name), ("error", &error.to_string())],
+            );
         }
     }
 
@@ -306,11 +306,11 @@ impl<H: ListHost> Panel<H> {
             self.config.pinned.clone()
         };
         self.rates = None;
-        if switches.currency {
-            if let Some(dir) = self.dir() {
-                self.rates = rates::load(&dir);
-                rates::refresh_in_background(&dir);
-            }
+        if switches.currency
+            && let Some(dir) = self.dir()
+        {
+            self.rates = rates::load(&dir);
+            rates::refresh_in_background(&dir);
         }
     }
 
@@ -460,13 +460,13 @@ impl<H: ListHost> Panel<H> {
         if want == self.applied {
             return;
         }
-        if let (Some(keys), Some(old)) = (&self.keys, self.hot.take()) {
-            if let Err(error) = keys.unregister(&old) {
-                self.host.log(
-                    "launcher_hotkey_unregister_failed",
-                    &[("error", &format!("{error:?}"))],
-                );
-            }
+        if let (Some(keys), Some(old)) = (&self.keys, self.hot.take())
+            && let Err(error) = keys.unregister(&old)
+        {
+            self.host.log(
+                "launcher_hotkey_unregister_failed",
+                &[("error", &format!("{error:?}"))],
+            );
         }
         self.handle.hook_takes.store(false, Ordering::Relaxed);
         self.host.needs_hook(false);

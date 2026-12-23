@@ -453,7 +453,6 @@ fn changes_things(tool: &str) -> bool {
     )
 }
 
-
 fn need_path(call: &Call) -> Result<&str> {
     call.path
         .as_deref()

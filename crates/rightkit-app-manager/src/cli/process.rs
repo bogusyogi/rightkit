@@ -3,7 +3,9 @@
 
 #[cfg(windows)]
 use rightkit_system_monitor::ProcessInfo;
-use serde_json::{Value, json};
+use serde_json::Value;
+#[cfg(unix)]
+use serde_json::json;
 
 use super::CliFailure;
 #[cfg(any(unix, windows))]

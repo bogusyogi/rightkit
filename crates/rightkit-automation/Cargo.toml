@@ -32,7 +32,6 @@ offscreen-private-spi = []
 desktop-context = [
   "dep:windows-sys",
   "dep:rightkit-child-process",
-  "dep:serde_json",
   "dep:core-foundation",
   "dep:core-graphics",
   "dep:objc2",
@@ -45,7 +44,7 @@ rightkit-roots = { version = "0.3.0", path = "../rightkit-roots", optional = tru
 
 [target.'cfg(windows)'.dependencies]
 rightkit-child-process = { version = "0.5.14", path = "../rightkit-child-process", optional = true }
-serde_json = { version = "1", optional = true }
+serde_json = { version = "1" }
 windows = { version = "0.62", features = [
   "Win32_Foundation",
   "Win32_Globalization",

@@ -269,13 +269,16 @@ pub fn complete_join(
     Ok(record.device.device_id)
 }
 
+/// The outcome of a join, once there is one, and the signal that it arrived.
+type Done<E> = (Mutex<Option<Result<(), E>>>, Condvar);
+
 /// A join this computer runs: the code goes in through `code_tx`, the outcome comes out of `done`.
 pub struct JoinSlot<E> {
     pub pairing_id: Mutex<Option<String>>,
     pub host_device_id: Mutex<Option<String>>,
     pub code_tx: Mutex<Option<Sender<String>>>,
     pub cancelled: AtomicBool,
-    done: Arc<(Mutex<Option<Result<(), E>>>, Condvar)>,
+    done: Arc<Done<E>>,
 }
 
 impl<E: Clone> Default for JoinSlot<E> {

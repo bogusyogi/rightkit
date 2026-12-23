@@ -58,7 +58,7 @@ export function useOverviewReadings({ system, apps: appsClient }: OverviewClient
 
   useEffect(() => {
     let alive = true;
-    const once = <T,>(read: Promise<T>, set: (value: T | null) => void) =>
+    const once = <T,>(read: Promise<T>, set: (value: NoInfer<T> | null) => void) =>
       read.then(
         (value) => {
           if (alive) set(value);

@@ -89,13 +89,13 @@ impl HistoryWorker {
         if self.closed() {
             return;
         }
-        if let Some(enabled) = enabled {
-            if enabled != worker.wanted {
-                worker.wanted = enabled;
-                worker.pending = enabled;
-                if !enabled {
-                    self.history().pause();
-                }
+        if let Some(enabled) = enabled
+            && enabled != worker.wanted
+        {
+            worker.wanted = enabled;
+            worker.pending = enabled;
+            if !enabled {
+                self.history().pause();
             }
         }
         if self.done.swap(false, Ordering::AcqRel)

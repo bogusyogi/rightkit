@@ -354,6 +354,22 @@ pub fn settings_projection(
 mod tests {
     use super::*;
 
+    #[test]
+    fn the_settings_projection_reports_lists_by_length_only() {
+        let settings = rightkit_dictation_core::settings::SettingsBlob {
+            replacements: Some(
+                [("secret phrase".to_string(), "secret text".to_string())]
+                    .into_iter()
+                    .collect(),
+            ),
+            ..Default::default()
+        };
+        let report = settings_projection(&settings);
+        assert_eq!(report["replacements_count"], 1);
+        assert_eq!(report["snippets_count"], 0);
+        assert!(!report.to_string().contains("secret"));
+    }
+
     const EXAMPLE: Diagnostics = Diagnostics(DiagnosticsSpec {
         app_name: "Example",
         app_version: "1.2.3",

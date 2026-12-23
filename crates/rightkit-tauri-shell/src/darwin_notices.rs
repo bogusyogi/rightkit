@@ -31,7 +31,7 @@ pub fn watch<R: Runtime, T>(
     let mut visibility_posted: Option<Instant> = None;
     let mut was_visible = false;
     loop {
-        let mut timeout = if was_visible {
+        let mut timeout: i32 = if was_visible {
             500
         } else if app.get_webview_window(window).is_some() {
             1000

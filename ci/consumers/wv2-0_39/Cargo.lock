@@ -3084,6 +3084,7 @@ dependencies = [
 name = "rightkit-automation"
 version = "0.7.15"
 dependencies = [
+ "serde_json",
  "windows 0.62.2",
 ]
 
