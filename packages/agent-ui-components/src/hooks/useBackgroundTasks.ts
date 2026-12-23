@@ -1,0 +1,69 @@
+import type { SubAgentState } from "@rightkit/agent-ui-core/hooks/useSubAgents";
+import { useEffect, useMemo, useState } from "react";
+
+const LIVENESS_GRACE_MS = 5_000;
+
+export type AgentOutcome = "running" | "cancelled" | "succeeded" | "failed" | "finished";
+
+export function agentOutcome(agent: SubAgentState): AgentOutcome {
+  if (agent.status === "running") return "running";
+  if (agent.status === "cancelled") return "cancelled";
+  if (agent.success === true) return "succeeded";
+  return agent.success === false ? "failed" : "finished";
+}
+
+export function agentNeedsAttention(agent: SubAgentState): boolean {
+  return agent.status === "completed" && agent.success === false;
+}
+
+export function isAgentStale(agent: SubAgentState, now: number): boolean {
+  return (
+    agent.status === "running" &&
+    agent.lastUpdatedAt !== undefined &&
+    now - agent.lastUpdatedAt >= LIVENESS_GRACE_MS
+  );
+}
+
+export function agentElapsedSeconds(agent: SubAgentState, now: number): number {
+  const reported = agent.elapsedMs ?? 0;
+  const locallyElapsed = agent.status === "running" ? now - agent.startedAt : 0;
+  return Math.max(0, Math.floor(Math.max(reported, locallyElapsed) / 1000));
+}
+
+export function formatAgentTokens(value: number | undefined): string {
+  const n = value ?? 0;
+  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
+  if (n >= 1_000) return `${(n / 1_000).toFixed(1)}k`;
+  return String(n);
+}
+
+export function formatAgentElapsed(seconds: number): string {
+  if (seconds < 60) return `${seconds}s`;
+  const hours = Math.floor(seconds / 3600);
+  const minutes = Math.floor((seconds % 3600) / 60);
+  const tail = `${minutes}m ${String(seconds % 60).padStart(2, "0")}s`;
+  return hours > 0 ? `${hours}h ${tail}` : tail;
+}
+
+/** Running and finished split, row expansion and the clock that ticks while any agent runs. */
+export function useBackgroundTasks(agents: SubAgentState[]) {
+  const [showFinished, setShowFinished] = useState(false);
+  const [expandedAgents, setExpandedAgents] = useState<Set<string>>(() => new Set());
+  const [now, setNow] = useState(() => Date.now());
+  const running = useMemo(() => agents.filter((agent) => agent.status === "running"), [agents]);
+  useEffect(() => {
+    if (running.length === 0) return;
+    const timer = window.setInterval(() => setNow(Date.now()), 1_000);
+    return () => window.clearInterval(timer);
+  }, [running.length]);
+  const finished = useMemo(() => agents.filter((agent) => agent.status !== "running"), [agents]);
+  const toggleAgent = (id: string) => {
+    setExpandedAgents((current) => {
+      const next = new Set(current);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+  return { running, finished, showFinished, setShowFinished, expandedAgents, toggleAgent, now };
+}
