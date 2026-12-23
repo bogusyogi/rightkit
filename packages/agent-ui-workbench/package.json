@@ -332,6 +332,10 @@
       "types": "./dist/components/workbench/references/useReferenceChip.d.ts",
       "import": "./dist/components/workbench/references/useReferenceChip.js"
     },
+    "./components/workbench/calendarDay": {
+      "types": "./dist/components/workbench/calendarDay.d.ts",
+      "import": "./dist/components/workbench/calendarDay.js"
+    },
     "./components/workbench/transcriptParsing": {
       "types": "./dist/components/workbench/transcriptParsing.d.ts",
       "import": "./dist/components/workbench/transcriptParsing.js"

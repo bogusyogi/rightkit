@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.1.2
+- Add `components/workbench/calendarDay`: whole calendar days between two dates.
 - Add `components/workbench/references/useReferenceChip`: chip keyboard and action handlers.
 - Add `components/runtime/useLabViewPicker`: lab view visibility for a host tab picker.
 - Add `components/runtime/useTeamActions`: team run drafts and delete confirmation.
