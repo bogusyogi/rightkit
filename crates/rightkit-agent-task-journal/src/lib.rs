@@ -21,6 +21,8 @@
 
 pub mod breaker;
 pub mod claude_cli;
+#[cfg(feature = "drive-sync")]
+mod carrier;
 mod host;
 mod journal;
 mod link;
@@ -32,6 +34,8 @@ pub mod routes;
 mod schema;
 mod work_store;
 
+#[cfg(feature = "drive-sync")]
+pub use carrier::{Carrier, CarrierReport};
 pub use host::{FinishedTask, JournalHost, KindFacts, Lane, LogLevel, ToolChoice};
 pub use journal::{
     Executor, Journal, JournalService, RunCtl, RunState, TaskError, TaskInput, MAX_ATTEMPTS, TOPICS,
