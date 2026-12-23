@@ -8,7 +8,7 @@ use serde_json::Value;
 use crate::documents::{DocumentBackend, FileFingerprint, RawDocument, WriteDocumentResult};
 use crate::error::{broker_error, WorkspaceError};
 use crate::grants::{authorize_existing_for_read, PathGrants};
-use crate::path_text::{read_text, recorded_form, text_below};
+use crate::path_text::{links_allowed, read_text, recorded_form, text_below};
 use crate::store::Db;
 use crate::watch::WorkspaceWatcher;
 
@@ -139,8 +139,10 @@ pub fn refuse_opaque_origin(origin: Option<&str>) -> Result<(), WorkspaceError> 
 ///
 /// With `from`, that source document must already be granted and `target` must lie under its site
 /// root (else its folder), so a link never reaches outside the tree the document was granted.
-/// Without `from`, `target` is a path the user typed or pasted into the app's own window. In every
-/// case `target` must be an existing file that `policy.is_openable` accepts.
+/// Without `from`, `target` is a path the user typed or pasted into the app's own window; a network
+/// path is then refused by its text, since nothing vouches for its server. In every case `target`
+/// must be an existing file that `policy.is_openable` accepts, and a link on the way to it must not
+/// lead to a network place that is neither granted nor below the root.
 pub fn open_linked_document(
     grants: &dyn PathGrants,
     policy: &LinkedDocumentPolicy<'_>,
@@ -154,6 +156,12 @@ pub fn open_linked_document(
             "linked document is outside the source document's site root".into(),
         )
     };
+    let unopened = || {
+        WorkspaceError::BrokerDenied(
+            "this network file is not open; open it through the app first".into(),
+        )
+    };
+    let granted = |path: &str| grants.granted_at_or_above_by_text(path);
     let root = match from {
         Some(from) => {
             // Looking at a network path contacts its server: the grant is asked by text first.
@@ -161,6 +169,9 @@ pub fn open_linked_document(
                 grants
                     .require_granted_normalized(&recorded_form(from), "source document")
                     .map_err(broker_error)?;
+            }
+            if !links_allowed(Path::new(from), &granted) {
+                return Err(unopened());
             }
             let from = grants.normalize_existing_file(from).map_err(broker_error)?;
             grants
@@ -171,13 +182,27 @@ pub fn open_linked_document(
                 .ok_or_else(|| {
                     WorkspaceError::FileNotFound("source document has no parent directory".into())
                 })?;
-            if read_text(target).0 {
-                let rel = text_below(&grants.path_to_string(&root), target).ok_or_else(outside)?;
+            let shown = grants.path_to_string(&root);
+            let rel = text_below(&shown, target);
+            if read_text(target).0 && rel.is_none() {
+                return Err(outside());
+            }
+            if !links_allowed(Path::new(target), &|path| {
+                granted(path) || text_below(&shown, path).is_some()
+            }) {
+                return Err(outside());
+            }
+            if let (true, Some(rel)) = (read_text(target).0, rel) {
                 rightkit_fs::contain(&root, rel).map_err(|_| outside())?;
             }
             Some(root)
         }
-        None => None,
+        None => {
+            if read_text(target).0 || !links_allowed(Path::new(target), &granted) {
+                return Err(unopened());
+            }
+            None
+        }
     };
     let target_path = grants
         .normalize_existing_file(target)
@@ -253,7 +278,15 @@ pub fn list_sibling_images(
     // pointing at an image elsewhere on disk would get a grant.
     let dir_canon = std::fs::canonicalize(&dir)?;
     let mut images: Vec<std::path::PathBuf> = std::fs::read_dir(&dir)?
-        .filter_map(|entry| entry.ok().map(|e| e.path()))
+        .flatten()
+        .filter(|entry| {
+            // A link to a share that is not open is not followed.
+            entry.file_type().is_ok_and(|kind| {
+                !kind.is_symlink()
+                    || links_allowed(&entry.path(), &|p| grants.granted_at_or_above_by_text(p))
+            })
+        })
+        .map(|entry| entry.path())
         .filter(|p| p.is_file() && docs.format_of(&p.to_string_lossy()) == "image")
         .filter_map(|p| std::fs::canonicalize(&p).ok()) // resolve symlinks to their real target
         .filter(|c| c.starts_with(&dir_canon)) // drop anything whose real path escapes the folder
@@ -451,6 +484,42 @@ mod network_link_tests {
             assert!(!grants.looked.borrow().iter().any(|p| p == path), "{path}");
         }
         assert!(open(&grants, &from, &linked.to_string_lossy()).is_ok());
+    }
+
+    #[test]
+    fn without_a_source_only_a_local_document_opens() {
+        let dir = tempfile::tempdir().unwrap();
+        let typed = dir.path().join("a.md");
+        std::fs::write(&typed, "x").unwrap();
+        let grants = Grants {
+            granted: PathBuf::new(),
+            looked: RefCell::new(Vec::new()),
+        };
+        let policy = LinkedDocumentPolicy {
+            app_name: "App",
+            is_openable: &|_| true,
+            site_root: &|_| None,
+            grant: &|p| Ok(p.to_string_lossy().into_owned()),
+        };
+        let open = |target: &str| open_linked_document(&grants, &policy, None, None, target);
+        let mut refused = vec![
+            r"\\server\share\x.md".to_string(),
+            "//server/share/x.md".into(),
+        ];
+        #[cfg(unix)]
+        {
+            let link = dir.path().join("link.md");
+            std::os::unix::fs::symlink("//server/share/x.md", &link).unwrap();
+            refused.push(link.to_string_lossy().into_owned());
+        }
+        for target in refused {
+            assert!(
+                matches!(open(&target), Err(WorkspaceError::BrokerDenied(_))),
+                "{target}"
+            );
+        }
+        assert!(grants.looked.borrow().is_empty());
+        assert!(open(&typed.to_string_lossy()).is_ok());
     }
 
     #[test]

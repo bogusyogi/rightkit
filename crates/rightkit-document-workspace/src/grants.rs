@@ -3,7 +3,7 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::path_text::read_text;
+use crate::path_text::{links_allowed, read_text};
 
 /// Path grants as the host's broker exposes them. Every error is the broker's user-facing
 /// message; the workspace maps it with [`crate::broker_error`].
@@ -43,10 +43,11 @@ pub trait PathGrants {
     fn granted_at_or_above_by_text(&self, path: &str) -> bool;
 }
 
-/// Refuse, by text alone, a network path that nothing granted lies at or below: canonicalizing it
-/// would already contact its server.
+/// Refuse, by text alone, a network path that nothing granted lies at or below, and a path with a
+/// link that leads to one: canonicalizing it would already contact its server.
 pub(crate) fn require_granted_by_text(path: &str, grants: &dyn PathGrants) -> Result<(), String> {
-    if read_text(path).0 && !grants.granted_at_or_above_by_text(path) {
+    let granted = |path: &str| grants.granted_at_or_above_by_text(path);
+    if (read_text(path).0 && !granted(path)) || !links_allowed(Path::new(path), &granted) {
         return Err("path is not authorized; open it through the app first".into());
     }
     Ok(())

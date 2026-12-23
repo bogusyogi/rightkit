@@ -7,6 +7,8 @@
   - `toggle_pin_dir` pins a network folder only if it already passes; unpinning a stored pin goes by its text.
   - `authorize_existing_for_read` and `remote_images` refuse a network path that is not granted before the disk is asked.
   - `PathGrants` gains `granted_at_or_above_by_text`, without a default. A host on `rightkit-tauri-shell` 0.8.23 returns `PathBroker::granted_at_or_above_by_text(path)`.
+- Security: a link or junction in a local folder that leads to a network place is read, not followed, unless that place is open. The explorer lists it as `other`; opening, revealing, pinning, searching or reading through it is refused, as are linked documents, sibling images and an assets folder behind such a link.
+- **Breaking**, security: `open_linked_document` without a source document refuses a network path by its text. The user opens such a file with the app's own dialog.
 - Security: `open_linked_document` with a source document judges a network path by its text, before the disk is asked: the source must be granted and the target must lie below its site root. On Windows, looking at such a path contacts that server.
 - `inline_assets`: capped reads of images, styles and scripts for an inlined page; scripts need their own consent.
 - `remote_images` (feature `remote-images`): fetches a remote image only after consent for that document.

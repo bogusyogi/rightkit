@@ -17,7 +17,9 @@
 //! opened or revealed only when it lies directly in such a folder; a `..` is refused. A pinned
 //! folder (as the [`Db`] stores it) and the user's home, Desktop, Documents, Downloads and
 //! OneDrive folders, which an organisation may keep on a share, pass with all they hold. Local
-//! paths are not restricted, and what lies on a mapped drive keeps its drive spelling.
+//! paths are not restricted, and what lies on a mapped drive keeps its drive spelling. A link (or
+//! junction) to a network place is read, never followed, unless that place passes the same check:
+//! it is listed as `kind: "other"`, and neither opens nor reveals.
 
 use std::path::{Path, PathBuf};
 
@@ -27,7 +29,7 @@ use crate::document_io::natural_cmp;
 use crate::documents::DocumentBackend;
 use crate::error::{broker_error, WorkspaceError};
 use crate::grants::PathGrants;
-use crate::path_text::{climbs, read_text, same_folder, text_below};
+use crate::path_text::{climbs, links_allowed, read_text, same_folder, text_below};
 use crate::store::Db;
 use crate::watch::WorkspaceWatcher;
 
@@ -53,6 +55,35 @@ pub(crate) fn require_opened_folder(
         return Ok(());
     }
     Err(not_opened())
+}
+
+/// Refuse a path with a link on its way to a network place that is not open. Ask it before the path
+/// is resolved (see [`links_allowed`]).
+pub(crate) fn require_open_links(
+    db: &Db,
+    grants: &dyn PathGrants,
+    path: &str,
+) -> Result<(), WorkspaceError> {
+    if open_links(db, grants, Path::new(path)) {
+        return Ok(());
+    }
+    Err(not_opened())
+}
+
+fn open_links(db: &Db, grants: &dyn PathGrants, path: &Path) -> bool {
+    links_allowed(path, &|target| {
+        require_in_opened_folder(db, grants, target).is_ok()
+            // One of the user's own folders may itself be a link to where a share keeps it.
+            || within(&resolved(user_folders()), target)
+    })
+}
+
+fn resolved(folders: Vec<String>) -> Vec<String> {
+    folders
+        .iter()
+        .filter_map(|folder| std::fs::canonicalize(folder).ok())
+        .map(|folder| path_to_string(&folder))
+        .collect()
 }
 
 /// The user's own folders as the system names them, never as the page does.
@@ -407,6 +438,8 @@ struct RawEntry {
     canon: PathBuf,
     modified: Option<i64>,
     size: Option<i64>,
+    /// A link to a network place that is not open: `canon` is the link's own path.
+    closed_link: bool,
 }
 
 /// A `keep` value is one child NAME. Empty values, and values that could name a path (a
@@ -421,12 +454,14 @@ fn child_name(keep: Option<&str>) -> Option<&str> {
 /// cut). `keep` names one child that stays listed even when the cap would cut it (the
 /// sidebar passes the next segment of the file it is revealing). Entries whose canonical
 /// path escapes the listed directory — symlinks pointing outside it — are dropped here so
-/// nothing downstream can grant them (the `list_sibling_images` containment rule).
+/// nothing downstream can grant them (the `list_sibling_images` containment rule). A link that
+/// `open_link` refuses is kept without being followed.
 fn scan_dir_keeping(
     app_name: &str,
     dir: &str,
     cap: usize,
     keep: Option<&str>,
+    open_link: &dyn Fn(&Path) -> bool,
 ) -> Result<(Vec<RawEntry>, bool), WorkspaceError> {
     let canon_dir = std::fs::canonicalize(dir).map_err(|e| fs_io_error(app_name, dir, e))?;
     if !canon_dir.is_dir() {
@@ -438,6 +473,17 @@ fn scan_dir_keeping(
     for entry in read.flatten() {
         let name = entry.file_name().to_string_lossy().into_owned();
         if name.starts_with('.') || JUNK_NAMES.contains(&name.to_ascii_lowercase().as_str()) {
+            continue;
+        }
+        if entry.file_type().is_ok_and(|kind| kind.is_symlink()) && !open_link(&entry.path()) {
+            files.push(RawEntry {
+                name,
+                is_dir: false,
+                canon: entry.path(),
+                modified: None,
+                size: None,
+                closed_link: true,
+            });
             continue;
         }
         // Canonical containment: read_dir + canonicalize follow symlinks, so without
@@ -472,6 +518,7 @@ fn scan_dir_keeping(
             canon,
             modified,
             size: (!is_dir).then_some(meta.len() as i64),
+            closed_link: false,
         };
         if is_dir {
             dirs.push(raw);
@@ -510,6 +557,8 @@ fn finish_listing(
     for raw in raws {
         let kind = if raw.is_dir {
             "dir"
+        } else if raw.closed_link {
+            "other"
         } else {
             match docs.format_of(&path_to_string(&raw.canon)) {
                 "unknown" | "other" => "other",
@@ -546,8 +595,11 @@ pub fn explorer_list_dir(
     on_timing: &dyn Fn(&str),
 ) -> Result<ExplorerListing, WorkspaceError> {
     require_opened_folder(db, grants, dir)?;
+    require_open_links(db, grants, dir)?;
     let started = std::time::Instant::now();
-    let (raws, truncated) = scan_dir_keeping(app_name, dir, LIST_DIR_CAP, child_name(keep))?;
+    let open_link = |link: &Path| open_links(db, grants, link);
+    let (raws, truncated) =
+        scan_dir_keeping(app_name, dir, LIST_DIR_CAP, child_name(keep), &open_link)?;
     let listing = finish_listing(dir, raws, truncated, docs);
     on_timing(
         &serde_json::json!({
@@ -572,6 +624,7 @@ pub fn explorer_open_file(
     path: &str,
 ) -> Result<String, WorkspaceError> {
     require_in_opened_folder(db, grants, path)?;
+    require_open_links(db, grants, path)?;
     let canon = std::fs::canonicalize(path).map_err(|e| fs_io_error(app_name, path, e))?;
     if !canon.is_file() {
         return Err(WorkspaceError::FileNotFound(format!("not a file: {path}")));
@@ -595,6 +648,7 @@ pub fn explorer_watch_dir(
     dir: &str,
 ) -> Result<(), WorkspaceError> {
     require_opened_folder(db, grants, dir)?;
+    require_open_links(db, grants, dir)?;
     let canon = std::fs::canonicalize(dir).map_err(|e| fs_io_error(app_name, dir, e))?;
     if !canon.is_dir() {
         return Err(WorkspaceError::FileNotFound(format!("not a folder: {dir}")));
@@ -616,7 +670,8 @@ pub fn explorer_unwatch_dir(
     // it was armed: pass the raw string too so the entry is found either way. A network folder
     // that is not open (any more) is never looked at; its raw string still stops the watch.
     let mut keys = vec![dir.to_string()];
-    if require_opened_folder(db, grants, dir).is_ok() {
+    if require_opened_folder(db, grants, dir).is_ok() && require_open_links(db, grants, dir).is_ok()
+    {
         if let Ok(canon) = std::fs::canonicalize(dir) {
             keys.insert(0, path_to_string(&canon));
         }
@@ -635,6 +690,7 @@ pub fn explorer_reveal(
     path: &str,
 ) -> Result<(), WorkspaceError> {
     require_in_opened_folder(db, grants, path)?;
+    require_open_links(db, grants, path)?;
     let canon = std::fs::canonicalize(path).map_err(|e| fs_io_error(app_name, path, e))?;
     // Selects the item in its parent window (a folder too); the scope is the one path.
     let scope = rightkit_child_process::reveal::PathScope::new([&canon])
@@ -885,6 +941,36 @@ mod network_folder_tests {
         );
         assert_eq!(entry_path(r"\\server\share", "sub", real.clone()), real);
         assert_eq!(entry_path("/tmp", "sub", "/tmp/sub".into()), "/tmp/sub");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_to_an_unopened_share_is_listed_but_leads_nowhere() {
+        let temp = tempfile::tempdir().unwrap();
+        // The listing answers real paths, and macOS keeps its temporary folder behind a link.
+        let root = std::fs::canonicalize(temp.path()).unwrap();
+        std::os::unix::fs::symlink("//evil/share/x.md", root.join("x.md")).unwrap();
+        std::os::unix::fs::symlink("//evil/share", root.join("team")).unwrap();
+        let (_store, db) = store();
+        let grants = Grants(&[GRANTED]);
+        let text = |path: PathBuf| path.to_string_lossy().into_owned();
+        let dir = text(root.clone());
+        let listing = explorer_list_dir("App", &db, &grants, &Docs, &dir, None, &|_| {}).unwrap();
+        let rows: Vec<(&str, &str)> = listing
+            .entries
+            .iter()
+            .map(|e| (e.path.as_str(), e.kind.as_str()))
+            .collect();
+        let (team, file) = (text(root.join("team")), text(root.join("x.md")));
+        assert_eq!(rows, [(team.as_str(), "other"), (file.as_str(), "other")]);
+
+        let opened = explorer_open_file("App", &db, &grants, &Docs, &file);
+        assert!(denied(opened));
+        assert!(denied(explorer_reveal("App", &db, &grants, &team)));
+        let listed = explorer_list_dir("App", &db, &grants, &Docs, &team, None, &|_| {});
+        assert!(denied(listed));
+        assert!(denied(toggle_pin_dir(&db, &grants, "App", &team, "team")));
+        assert!(authorize_existing_for_read(&file, &grants).is_err());
     }
 
     #[test]

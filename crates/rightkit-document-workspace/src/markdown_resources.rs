@@ -2,7 +2,9 @@
 //! function is synchronous; the host runs them off its IPC thread.
 
 use crate::error::{broker_error, WorkspaceError};
+use crate::explorer::path_to_string;
 use crate::grants::PathGrants;
+use crate::path_text::{links_allowed, text_below};
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine};
 use rightkit_fs::atomic::create_dir_all_durable;
 use rightkit_fs::digest::sha256_bytes;
@@ -311,6 +313,12 @@ pub fn save_markdown_asset(
 
     let canonical_parent = canonicalize_plain(doc_parent)
         .map_err(|e| WorkspaceError::Io(format!("canonicalize document parent: {e}")))?;
+    // Nor is a link in that name followed to a share outside the document's folder.
+    let parent = path_to_string(&canonical_parent);
+    let inside = |target: &str| text_below(&parent, target).is_some();
+    if !links_allowed(&canonical_parent.join(&folder_name), &inside) {
+        return Err(escape_error(rightkit_fs::ContainError::Escapes));
+    }
     // The assets folder may not exist yet: resolve it leniently (the deepest existing ancestor is
     // followed through links and must stay inside the document's folder), create it, then resolve
     // it again strictly so nothing that was created can lead out.

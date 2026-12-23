@@ -3,7 +3,7 @@
 
 use crate::documents::DocumentBackend;
 use crate::error::{broker_error, WorkspaceError};
-use crate::explorer::{fs_io_error, require_opened_folder};
+use crate::explorer::{fs_io_error, require_open_links, require_opened_folder};
 use crate::grants::PathGrants;
 use crate::path_text::{read_text, same_folder};
 use crate::store::{Db, FileEntry, PinEntry};
@@ -121,6 +121,7 @@ pub fn toggle_pin_dir(
             .map_err(WorkspaceError::from);
     }
     require_opened_folder(db, grants, path)?;
+    require_open_links(db, grants, path)?;
     let canon = std::fs::canonicalize(path).map_err(|e| fs_io_error(app_name, path, e))?;
     if !canon.is_dir() {
         return Err(WorkspaceError::FileNotFound(format!(
