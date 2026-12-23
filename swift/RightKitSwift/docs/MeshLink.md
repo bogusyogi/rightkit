@@ -1,8 +1,9 @@
 # MeshLink public API
 
 For RightKit's leakage check before any commit. MeshLink is app-neutral: it contains no application
-names, no application protocol and no policy. Platform: iOS 18, Swift 6. Module `MeshLink`; native
-module `RightKitMeshFFI` (C header `rightkit_mesh_ffi.h`).
+names, no application protocol and no policy. Platform: iOS, Swift 6. Module `RightKitMeshLink`; C
+module `CRightKitMeshFFI` (header `rightkit_mesh_ffi.h`). The host links the static library of crate
+`rightkit-mesh-ffi` (its README, "Linking into a host").
 
 ## Swift
 

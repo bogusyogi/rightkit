@@ -72,3 +72,63 @@ pub fn remove_var(name: &str) -> Result<(), OtherThreads> {
     unsafe { std::env::remove_var(name) };
     Ok(())
 }
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::{OtherThreads, effective_uid, hostname, remove_var};
+    use std::process::Command;
+    use std::sync::mpsc;
+
+    fn command_stdout(program: &str, args: &[&str]) -> String {
+        let output = Command::new(program)
+            .args(args)
+            .output()
+            .unwrap_or_else(|error| panic!("{program} did not start: {error}"));
+        assert!(
+            output.status.success(),
+            "{program} exited with {}",
+            output.status
+        );
+        String::from_utf8(output.stdout).expect("command output is UTF-8")
+    }
+
+    #[test]
+    fn hostname_is_the_name_the_hostname_command_prints() {
+        let name = hostname().expect("gethostname succeeds");
+        assert!(!name.is_empty());
+        assert_eq!(name, command_stdout("hostname", &[]).trim());
+    }
+
+    #[test]
+    fn effective_uid_is_the_uid_that_id_reports_for_this_process() {
+        let reported: u32 = command_stdout("id", &["-u"])
+            .trim()
+            .parse()
+            .expect("id -u prints a number");
+        assert_eq!(effective_uid(), reported);
+    }
+
+    #[test]
+    fn remove_var_refuses_and_keeps_the_variable_while_another_thread_runs() {
+        // One name, used by this test alone.
+        const NAME: &str = "RIGHTKIT_SYS_F10_REMOVE_REFUSED";
+        // SAFETY: only this test sets or removes NAME, and no other test reads it.
+        unsafe { std::env::set_var(NAME, "kept") };
+        let (release, parked) = mpsc::channel::<()>();
+        let other = std::thread::spawn(move || {
+            let _ = parked.recv();
+        });
+        let outcome = remove_var(NAME);
+        drop(release);
+        other.join().expect("helper thread finishes");
+        let threads = match outcome {
+            Err(OtherThreads(Some(count))) => count,
+            Err(OtherThreads(None)) => panic!("this platform cannot count threads"),
+            Ok(()) => panic!("remove_var removed the variable while another thread ran"),
+        };
+        assert!(threads >= 2, "the count was {threads}");
+        assert_eq!(std::env::var(NAME).as_deref(), Ok("kept"));
+        // SAFETY: as above; this removes the variable this test set.
+        unsafe { std::env::remove_var(NAME) };
+    }
+}

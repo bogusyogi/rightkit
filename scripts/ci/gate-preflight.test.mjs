@@ -162,3 +162,36 @@ test("a manifest's package name is read from Cargo.toml and package.json, and an
   assert.equal(manifestName(dir, "package.json"), "@rightkit/x");
   assert.equal(manifestName(dir, "crates/missing/Cargo.toml"), null);
 });
+
+test("a named build does not execute a rule about another kind of unit, and a build without names executes it (OD-31)", async () => {
+  const { rulesFor } = await import("../preflight.mjs");
+  const ran = [];
+  const seen = {};
+  const rules = [
+    { id: "npm-surface", run: () => { ran.push("npm-surface"); return []; } },
+    { id: "consumer-recipe", run: () => { ran.push("consumer-recipe"); return []; } },
+    { id: "retired-alias", run: ({ files }) => { seen.scanner = files; return []; } },
+    { id: "undeclared", run: ({ files }) => { seen.undeclared = files; return []; } },
+  ];
+  const files = ["ax/main.go", "README.md", "ci/consumer-recipes.json", "crates/rightkit-sys/src/lib.rs", "crates/rightkit-env/src/lib.rs", "packages/theme/src/a.ts"];
+  const run = (selected) => { for (const rule of selected.rules) rule.run({ root: "/x", files }); };
+
+  let selected = rulesFor(rules, ["ax"]);
+  run(selected);
+  assert.deepEqual(ran, [], "neither record rule ran for a Go workspace");
+  assert.deepEqual(selected.skipped, ["npm-surface", "consumer-recipe"]);
+  assert.deepEqual(seen.scanner, ["ax/main.go", "README.md", "ci/consumer-recipes.json"], "a scanner reads the named folder and files of no unit");
+  assert.deepEqual(seen.undeclared, files, "a rule with no declaration still reads everything");
+
+  selected = rulesFor(rules, ["crates/rightkit-sys"]);
+  run(selected);
+  assert.deepEqual(ran, ["consumer-recipe"], "a named crate runs the crate record rule, not the npm one");
+  assert.deepEqual(seen.scanner, ["ax/main.go", "README.md", "ci/consumer-recipes.json", "crates/rightkit-sys/src/lib.rs"]);
+
+  ran.length = 0;
+  selected = rulesFor(rules, null);
+  run(selected);
+  assert.deepEqual(ran, ["npm-surface", "consumer-recipe"], "no names: every rule runs");
+  assert.deepEqual(seen.scanner, files);
+  assert.deepEqual(selected.skipped, []);
+});

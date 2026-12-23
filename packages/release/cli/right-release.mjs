@@ -239,7 +239,7 @@ Commands:
   pe digest <file> [--algorithm sha256|sha384|sha512] [--json] | pe imports <file> [--allow dll,...] [--allow-file <path>]  Signature-independent PE content digest; import-closure check
   icons ico|icns --out <file> --frame <PNG>... [--dir <folder>]  Pack hand-tuned per-size PNG frames into an ICO or ICNS
   init --name <Product Name> --id <reverse.dns.bundle.id> [--slug <lowercase>] [--dir <root>] [--dry-run]  Rename the desktop app template into a real app, in place
-  stage-xcframework --crate <dir> --targets <triple,...> --headers <dir> --out <Name.xcframework>  Build a Rust staticlib crate through the broker and assemble an iOS xcframework
+  stage-xcframework --crate <dir> --targets <triple,...> [--headers <dir>] --out <Name.xcframework>  Build a Rust staticlib crate through the broker and assemble an iOS xcframework
   install-channels --facts <facts.json> --out <dir> [--check | --approve <manifest sha256>]  Generate (--approve uploads the scripts) install.sh, install.ps1, the Homebrew cask and the winget manifests from the verified release facts
   linux-publish publish --app <slug> --out-dir <dir> --approve <manifest sha256> [--dry-run] | presign --app <slug> --version <v> --arch <x86_64|aarch64> [--expires <s>]  Private Linux R2 publication and one-artifact presigned URLs
   plugin-install --app <slug> --plugin-dir <installed plugin folder> [--version <v>] [--claude-root <dir>]...  Register the installed app's Claude plugin in every Claude config root and read the version back

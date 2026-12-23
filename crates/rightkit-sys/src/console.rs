@@ -37,3 +37,24 @@ pub fn free_console() -> bool {
     // SAFETY: no arguments; failing (no console) is harmless.
     unsafe { FreeConsole() != 0 }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::install_ctrl_handler;
+    use std::io;
+
+    fn decline(_kind: u32) -> bool {
+        false
+    }
+
+    // The handler is installed once per process, and this is the only test that installs one.
+    #[test]
+    fn a_second_control_handler_is_refused_as_already_exists() {
+        assert!(
+            install_ctrl_handler(decline).is_ok(),
+            "the first handler installs"
+        );
+        let second = install_ctrl_handler(decline).expect_err("the second install is refused");
+        assert_eq!(second.kind(), io::ErrorKind::AlreadyExists);
+    }
+}

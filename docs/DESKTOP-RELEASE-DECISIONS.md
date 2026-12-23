@@ -2,6 +2,15 @@
 
 This is the local operating contract for RightKit agents. It records required behavior. Verify implementation against real targets before claiming qualification. Owner source [OD-05, OD-10 & OD-18](https://github.com/bogusyogi/orthic/blob/9bea8ba99760b4058928c607274fd7f4c16c84aa/OWNER-DECISIONS.md#L49), [E2E standard D1–D11](E2E-TESTING-STANDARD.md) & [control ADR](design/ADR-0005-one-control-service-in-every-app.md).
 
+## QA architecture direction of 21 December 2026
+
+Adrian set a new desktop QA architecture on 21 December 2026. The authority is RightKit [`docs/design/SUITE-QA-ARCHITECTURE.md`](design/SUITE-QA-ARCHITECTURE.md), recorded as the OD-10 amendment in [`OWNER-DECISIONS.md`](https://github.com/bogusyogi/orthic/blob/master/OWNER-DECISIONS.md). It takes effect per app once the HeardRight pilot validates it. Until an app migrates, the sections below still govern that app.
+
+- Gate stays a build tool. It builds the shipped app and the thin `<app>-dev` entry point from one compile, proves the dev build recompiles no unchanged product crate & stores both hashes. It never admits, runs or judges QA.
+- The shipped app carries no QA code. An agent tests the dev entry point through `right-ctl` & judges the result. The app never grades itself.
+- QA & publication are independent. For a migrated app this replaces "Use the same production binary for personal use & background QA", the automatic PASS a publish needs & "Owner approval of each exact runner" below. Publication keeps Adrian's explicit approval & every signing, provenance & integrity check.
+- Production signing, notarization & every upload route refuse a build that contains the QA entry point.
+
 ## Build once, test independently, publish separately
 
 - RustRight Gate builds from the selected commit. Check repository, commit, platform, target, lockfiles, required test outcomes & artifact hashes before reuse. RightKit owns signing, packaging, installed QA & distribution. Apps consume published packages and own their journeys, state inventory & composition.
