@@ -54,15 +54,40 @@ const NEXT_CELL = /[ \t]*\|[ \t]*/y;
 const FIRST_ROW = /[ \t]*\|[ \t]*\n[ \t:|-]+\n[ \t]*\|[ \t]*/y;
 const NEXT_ROW = /[ \t]*\|[ \t]*\n[ \t]*\|[ \t]*/y;
 const TABLE_END = /[ \t]*\|\s*$/y;
-const EMPTY_TABLE_END = /[ \t]*\|[ \t]*\n[ \t:|-]+\s*$/y;
 
-/** The source before each value and after the last, or null when anything else stands there. */
+/** Characters the parser sets for plain typing, and what stands in the source for them. */
+const TYPED: Readonly<Record<string, readonly string[]>> = {
+  "\u2018": ["'"],
+  "\u2019": ["'"],
+  "\u201c": ['"'],
+  "\u201d": ['"'],
+  "\u2013": ["--"],
+  "\u2014": ["---", "--"],
+  "\u2026": ["..."],
+};
+
+/** Where `value` ends when it stands at `at`, or null. */
+function endOfValue(source: string, at: number, value: string): number | null {
+  let end = at;
+  for (const character of value) {
+    const typed = [character, ...(TYPED[character] ?? [])].find((s) => source.startsWith(s, end));
+    if (typed === undefined) return null;
+    end += typed.length;
+  }
+  return end;
+}
+
+/**
+ * The values as the source has them, with the source before each one and after the last. Null when
+ * anything but the block's syntax stands there.
+ */
 function syntaxAround(
   source: string,
   parts: readonly { before: RegExp; value: string }[],
   end: RegExp,
-): string[] | null {
+): { around: string[]; values: string[] } | null {
   const around: string[] = [];
+  const values: string[] = [];
   let at = 0;
   const take = (pattern: RegExp): boolean => {
     pattern.lastIndex = at;
@@ -73,10 +98,12 @@ function syntaxAround(
     return true;
   };
   for (const { before, value } of parts) {
-    if (!take(before) || !source.startsWith(value, at)) return null;
-    at += value.length;
+    const valueEnd = take(before) ? endOfValue(source, at, value) : null;
+    if (valueEnd === null) return null;
+    values.push(source.slice(at, valueEnd));
+    at = valueEnd;
   }
-  return take(end) ? around : null;
+  return take(end) ? { around, values } : null;
 }
 
 const fill = (around: readonly string[], values: readonly string[]): string =>
@@ -106,21 +133,23 @@ function plainText(nodes: readonly RootContent[]): string | null {
 export function faqForm(source: string): BlockForm<FaqForm> | null {
   const data = dataOf<FaqData>(source, "faq");
   if (!data) return null;
-  const items: FaqForm["items"] = [];
+  const parts: { before: RegExp; value: string }[] = [];
   for (const { question, answer } of data.items) {
     const text = plainText(answer);
-    if (text === null) return null;
-    items.push({ question, answer: text });
+    if (text === null || !oneLine([question])) return null;
+    parts.push({ before: parts.length === 0 ? QUESTION : NEXT_QUESTION, value: question });
+    parts.push({ before: ANSWER, value: text });
   }
-  if (!oneLine(items.map((item) => item.question))) return null;
-  const parts = items.flatMap((item, index) => [
-    { before: index === 0 ? QUESTION : NEXT_QUESTION, value: item.question },
-    { before: ANSWER, value: item.answer },
-  ]);
-  const around = syntaxAround(source, parts, END);
-  if (!around) return null;
+  const found = syntaxAround(source, parts, END);
+  if (!found) return null;
+  const { around, values } = found;
   return checked(source, {
-    value: { items },
+    value: {
+      items: data.items.map((_, index) => ({
+        question: values[index * 2],
+        answer: values[index * 2 + 1],
+      })),
+    },
     write: (next) =>
       fill(
         around,
@@ -132,15 +161,16 @@ export function faqForm(source: string): BlockForm<FaqForm> | null {
 export function stepperForm(source: string): BlockForm<StepperForm> | null {
   const data = dataOf<StepperData>(source, "stepper");
   if (!data || data.title === "") return null;
-  const { title, steps } = data;
-  if (!oneLine(title === null ? steps : [title, ...steps])) return null;
-  const list = steps.map((value, index) => ({
-    before: index === 0 && title === null ? FIRST_STEP : NEXT_STEP,
+  const list = data.steps.map((value, index) => ({
+    before: index === 0 && data.title === null ? FIRST_STEP : NEXT_STEP,
     value,
   }));
-  const parts = title === null ? list : [{ before: HEADING, value: title }, ...list];
-  const around = syntaxAround(source, parts, END);
-  if (!around) return null;
+  const parts = data.title === null ? list : [{ before: HEADING, value: data.title }, ...list];
+  const found = syntaxAround(source, parts, END);
+  if (!found || !oneLine(found.values)) return null;
+  const { around, values } = found;
+  const title = data.title === null ? null : values[0];
+  const steps = title === null ? values : values.slice(1);
   const listAround = title === null ? around : around.slice(1);
   return checked(source, {
     value: { title, steps },
@@ -163,10 +193,9 @@ export function comparisonForm(source: string): BlockForm<ComparisonForm> | null
     form.right.title,
     ...form.right.items,
   ];
-  if (!oneLine(valuesOf(data))) return null;
   const bullets = (items: readonly string[]) =>
     items.map((value) => ({ before: NEXT_BULLET, value }));
-  const around = syntaxAround(
+  const found = syntaxAround(
     source,
     [
       { before: HEADING, value: left.title },
@@ -176,9 +205,14 @@ export function comparisonForm(source: string): BlockForm<ComparisonForm> | null
     ],
     END,
   );
-  if (!around) return null;
+  if (!found || !oneLine(found.values)) return null;
+  const { around, values } = found;
+  const rightAt = 1 + left.items.length;
   return checked(source, {
-    value: { left, right },
+    value: {
+      left: { title: values[0], items: values.slice(1, rightAt) },
+      right: { title: values[rightAt], items: values.slice(rightAt + 1) },
+    },
     write: (next) => fill(around, valuesOf(next)),
   });
 }
@@ -186,18 +220,21 @@ export function comparisonForm(source: string): BlockForm<ComparisonForm> | null
 export function tableForm(source: string): BlockForm<TableForm> | null {
   const data = dataOf<RichTableData>(source, "richTable");
   if (!data) return null;
-  const { headers, rows } = data;
-  const parts = [
-    ...headers.map((value) => ({ before: NEXT_CELL, value })),
-    ...rows.flatMap((row, rowIndex) =>
-      row.map((value, index) => ({
-        before: index > 0 ? NEXT_CELL : rowIndex === 0 ? FIRST_ROW : NEXT_ROW,
-        value,
-      })),
-    ),
-  ];
-  const around = syntaxAround(source, parts, rows.length > 0 ? TABLE_END : EMPTY_TABLE_END);
-  if (!around) return null;
+  const lines = [data.headers, ...data.rows];
+  const parts = lines.flatMap((row, line) =>
+    row.map((value, index) => ({
+      before: index > 0 || line === 0 ? NEXT_CELL : line === 1 ? FIRST_ROW : NEXT_ROW,
+      value,
+    })),
+  );
+  const found = syntaxAround(source, parts, TABLE_END);
+  if (!found) return null;
+  const { around, values } = found;
+  let at = 0;
+  const [headers, ...rows] = lines.map((row) => {
+    at += row.length;
+    return values.slice(at - row.length, at);
+  });
   return checked(source, {
     value: { headers, rows },
     write: (next) => fill(around, [...next.headers, ...next.rows.flat()].map(escapeTableCell)),

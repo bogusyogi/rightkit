@@ -55,6 +55,13 @@ describe("a form writes the block back as it was, but for the edited value", () 
     expect(form?.write({ title: null, steps })).toBe("1. Install the app\n2. Start it\n3. Run it");
   });
 
+  it("keeps quotes, dashes and dots as they were typed", () => {
+    const source = "| Item | Note |\n| --- | --- |\n| Tea | don't \"wait\" -- go... |\n| Milk | 2 |";
+    const form = tableForm(source);
+    expect(form?.value.rows[0][1]).toBe("don't \"wait\" -- go...");
+    expect(form?.write(form.value)).toBe(source);
+  });
+
   it("adds a heading to a list that had none", () => {
     const form = stepperForm("1) Install the app\n2) Open it\n3) Run it");
     expect(form?.write({ ...form.value, title: "Setup" })).toBe(
