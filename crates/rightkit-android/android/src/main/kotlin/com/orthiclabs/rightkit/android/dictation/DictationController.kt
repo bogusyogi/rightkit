@@ -85,12 +85,16 @@ class DictationController(
         if (state.recording) stop()
     }
 
-    /** Ignored without the permission and while loading, recording or transcribing. */
+    /**
+     * Ignored without the permission and while recording or transcribing. While the model loads it
+     * starts nothing new; it only asks again for the recording [onStop] cancelled.
+     */
     fun start() {
         if (closed || !state.microphoneGranted) return
         if (state.stoppedBy != null) update(state.copy(stoppedBy = null))
-        if (state.recording || state.busy || state.status == DictationStatus.LoadingModel) return
+        if (state.recording || state.busy) return
         startWanted = true
+        if (state.status == DictationStatus.LoadingModel) return
         update(state.copy(status = DictationStatus.LoadingModel))
         worker.execute {
             val ready = runCatching { holder.ensureModel().sessionStart() }
