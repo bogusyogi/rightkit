@@ -1,0 +1,79 @@
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { listen } from "@rightkit/agent-ui-core/host/tauriHost";
+import type { RoomEvent, RoomSnapshot } from "./reviewRoom.js";
+
+/** The host's room commands. Pass a stable object: `refresh` follows its identity. */
+export interface ReviewRoomTransport {
+  status: () => Promise<RoomSnapshot | null>;
+  join: (joinUrl: string) => Promise<RoomSnapshot | null>;
+  say: (body: string) => Promise<unknown>;
+}
+
+/** Join, live refresh and speaking state of a review room. */
+export function useReviewRoom(transport: ReviewRoomTransport) {
+  const [joinLink, setJoinLink] = useState("");
+  const [snapshot, setSnapshot] = useState<RoomSnapshot | null>(null);
+  const [draft, setDraft] = useState("");
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const refresh = useCallback(async () => {
+    setSnapshot(await transport.status());
+  }, [transport]);
+
+  useEffect(() => {
+    let disposed = false;
+    let stopEvent: (() => void) | undefined;
+    let stopDisconnect: (() => void) | undefined;
+    void listen<RoomEvent>("agent-room-event", () => {
+      if (!disposed) void refresh().catch((reason) => setError(String(reason)));
+    }).then((stop) => {
+      stopEvent = stop;
+    });
+    void listen<string>("agent-room-disconnected", (event) => {
+      if (!disposed) setError(event.payload);
+    }).then((stop) => {
+      stopDisconnect = stop;
+    });
+    return () => {
+      disposed = true;
+      stopEvent?.();
+      stopDisconnect?.();
+    };
+  }, [refresh]);
+
+  const dispositionById = useMemo(
+    () => new Map((snapshot?.dispositions || []).map((item) => [item.disposition_id, item])),
+    [snapshot?.dispositions],
+  );
+
+  async function join() {
+    setPending(true);
+    setError(null);
+    try {
+      setSnapshot(await transport.join(joinLink));
+      setJoinLink("");
+    } catch (reason) {
+      setError(String(reason));
+    } finally {
+      setPending(false);
+    }
+  }
+
+  async function say() {
+    const body = draft.trim();
+    if (!body) return;
+    setPending(true);
+    setError(null);
+    try {
+      await transport.say(body);
+      setDraft("");
+      await refresh();
+    } catch (reason) {
+      setError(String(reason));
+    } finally {
+      setPending(false);
+    }
+  }
+
+  return { joinLink, setJoinLink, snapshot, draft, setDraft, pending, error, dispositionById, join, say };
+}

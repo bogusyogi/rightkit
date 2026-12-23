@@ -43,6 +43,26 @@
       "types": "./dist/components/runtime/TeamsRuntimePanel.d.ts",
       "import": "./dist/components/runtime/TeamsRuntimePanel.js"
     },
+    "./components/runtime/useWorkspaceFileViewer": {
+      "types": "./dist/components/runtime/useWorkspaceFileViewer.d.ts",
+      "import": "./dist/components/runtime/useWorkspaceFileViewer.js"
+    },
+    "./components/runtime/markdownArtifact": {
+      "types": "./dist/components/runtime/markdownArtifact.d.ts",
+      "import": "./dist/components/runtime/markdownArtifact.js"
+    },
+    "./components/workbench/references/referencePresentation": {
+      "types": "./dist/components/workbench/references/referencePresentation.d.ts",
+      "import": "./dist/components/workbench/references/referencePresentation.js"
+    },
+    "./components/workbench/references/useImageGallery": {
+      "types": "./dist/components/workbench/references/useImageGallery.d.ts",
+      "import": "./dist/components/workbench/references/useImageGallery.js"
+    },
+    "./components/workbench/references/useDocumentPreview": {
+      "types": "./dist/components/workbench/references/useDocumentPreview.d.ts",
+      "import": "./dist/components/workbench/references/useDocumentPreview.js"
+    },
     "./components/runtime/WorkspaceFileViewer": {
       "types": "./dist/components/runtime/WorkspaceFileViewer.d.ts",
       "import": "./dist/components/runtime/WorkspaceFileViewer.js"
@@ -163,6 +183,26 @@
     "./components/runtime/runtimeTabs": {
       "types": "./dist/components/runtime/runtimeTabs.d.ts",
       "import": "./dist/components/runtime/runtimeTabs.js"
+    },
+    "./components/runtime/useWebhookTriggers": {
+      "types": "./dist/components/runtime/useWebhookTriggers.d.ts",
+      "import": "./dist/components/runtime/useWebhookTriggers.js"
+    },
+    "./components/runtime/scheduleDraft": {
+      "types": "./dist/components/runtime/scheduleDraft.d.ts",
+      "import": "./dist/components/runtime/scheduleDraft.js"
+    },
+    "./components/runtime/specs/coverage": {
+      "types": "./dist/components/runtime/specs/coverage.d.ts",
+      "import": "./dist/components/runtime/specs/coverage.js"
+    },
+    "./components/runtime/useReviewRoom": {
+      "types": "./dist/components/runtime/useReviewRoom.d.ts",
+      "import": "./dist/components/runtime/useReviewRoom.js"
+    },
+    "./components/runtime/runtimeUtils": {
+      "types": "./dist/components/runtime/runtimeUtils.d.ts",
+      "import": "./dist/components/runtime/runtimeUtils.js"
     },
     "./components/runtime/specs/types": {
       "types": "./dist/components/runtime/specs/types.d.ts",

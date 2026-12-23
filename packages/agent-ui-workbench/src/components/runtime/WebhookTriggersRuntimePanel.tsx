@@ -1,20 +1,10 @@
 import { EmptyState } from "@rightkit/react-shell/react";
-import { useState } from "react";
 import type { WebhookTrigger, WebhookTriggerDeliveryAuditRow } from "@rightkit/agent-ui-core/lib/types";
+import { useWebhookTriggers, deliveryEndpoint, formatAuditTime } from "./useWebhookTriggers.js";
 import type { WebhookTriggerDraft } from "@rightkit/agent-ui-hooks/hooks/useRuntimeAggregates";
 import { ActionDialog, Checkbox, Select } from "@rightkit/react-shell/react";
 import Icon from "@rightkit/agent-ui-core/components/Icon";
 import { hostAppName, hostOption } from "../../appName.js";
-
-function deliveryEndpoint(daemonUrl: string, trigger: WebhookTrigger): string {
-  const base = daemonUrl.replace(/\/+$/, "");
-  return `${base}/triggers/${encodeURIComponent(trigger.id)}/deliver/${trigger.provider}`;
-}
-
-function formatAuditTime(value: string): string {
-  const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? value : date.toLocaleString();
-}
 
 export interface WebhookTriggersRuntimePanelProps {
   connected: boolean;
@@ -51,25 +41,8 @@ export default function WebhookTriggersRuntimePanel({
   onEnabled,
   onDelete,
 }: WebhookTriggersRuntimePanelProps) {
-  const [pendingDelete, setPendingDelete] = useState<string | null>(null);
-  const [copiedId, setCopiedId] = useState<string | null>(null);
-  const saving = pendingId === "create" || pendingId === `edit:${draft.editingId}`;
-  const canSave =
-    connected &&
-    draft.workspaceRoot.trim().length > 0 &&
-    draft.prompt.trim().length > 0 &&
-    (Boolean(draft.editingId) || draft.secretEnv.trim().length > 0) &&
-    !saving;
-
-  const copyEndpoint = async (trigger: WebhookTrigger) => {
-    try {
-      await navigator.clipboard.writeText(deliveryEndpoint(daemonUrl, trigger));
-      setCopiedId(trigger.id);
-      window.setTimeout(() => setCopiedId(null), 1600);
-    } catch {
-      setCopiedId(null);
-    }
-  };
+  const { pendingDelete, setPendingDelete, copiedId, saving, canSave, copyEndpoint } =
+    useWebhookTriggers({ connected, daemonUrl, pendingId, draft });
 
   return (
     <div className="flex-1 min-h-0 overflow-y-auto">
