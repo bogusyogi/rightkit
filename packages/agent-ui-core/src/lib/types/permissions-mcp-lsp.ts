@@ -170,6 +170,24 @@ export interface LspWorkspaceServer {
   serverArgs: string[];
 }
 
+/** One row of the settings form. `typed` marks a row the user added there; a row read from the
+ * workspace's `lsp.json` never carries it, also not after an edit. */
+export interface LspServerDraft extends LspWorkspaceServer {
+  typed?: boolean;
+}
+
+/** One entry of a save. Only `approved: true` lets the server start this program. */
+export interface LspServerSave extends LspWorkspaceServer {
+  approved: boolean;
+}
+
+export interface LspSettingsSave {
+  /** The new content of `lsp.json`; left out, the file stays as it is. */
+  servers?: LspServerSave[];
+  /** Allow, or stop allowing, language servers found on `PATH` in this workspace. */
+  allowDiscovered?: boolean;
+}
+
 export interface LspServerStatus {
   language: string;
   executable: string;
@@ -186,5 +204,8 @@ export interface LspStatusView {
   workspaceRoot: string;
   configPath: string;
   fallbackEnabled: boolean;
+  discoveredAllowed: boolean;
+  /** Why `lsp.json` could not be read; none of its entries is used then. */
+  configError?: string | null;
   servers: LspServerStatus[];
 }
