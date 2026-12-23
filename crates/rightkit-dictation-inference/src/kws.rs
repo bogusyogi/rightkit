@@ -3707,3 +3707,11 @@ mod tests {
         assert_eq!(confirm.stage, "fresh_confirm");
     }
 }
+
+#[cfg(test)]
+#[path = "kws_tests.rs"]
+mod cascade_tests;
+
+#[cfg(test)]
+#[path = "kws_rust_tests.rs"]
+mod rust_tests;

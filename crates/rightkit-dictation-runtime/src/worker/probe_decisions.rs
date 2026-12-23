@@ -743,3 +743,9 @@ where
         other => other,
     }
 }
+
+#[cfg(test)]
+mod writer_tests;
+
+#[cfg(test)]
+mod decision_clock_tests;

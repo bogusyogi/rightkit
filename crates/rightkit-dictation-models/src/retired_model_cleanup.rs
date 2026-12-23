@@ -445,3 +445,105 @@ pub fn reclaim_after_upgrade(app_version: &str, log_prefix: &str) {
     }
     remove_retired_model_leftovers();
 }
+
+#[cfg(test)]
+mod leftover_tests {
+    use super::remove_retired_model_leftovers_for_root;
+
+    #[test]
+    fn leftovers_of_a_gone_model_are_removed_and_a_present_model_is_left_alone() {
+        let root = tempfile::tempdir().expect("models root");
+        // macOS reaches its temp folder through a link, which the confined helpers refuse.
+        let models = if cfg!(unix) {
+            root.path().canonicalize().unwrap()
+        } else {
+            root.path().to_path_buf()
+        };
+        let models = models.as_path();
+        let target = tempfile::tempdir().expect("link target");
+        std::fs::write(models.join("gone.operation.lock"), b"").unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(target.path(), models.join(".gone.symlink-aside")).unwrap();
+        std::fs::create_dir(models.join("present")).unwrap();
+        std::fs::write(models.join("present.operation.lock"), b"").unwrap();
+
+        let removed = remove_retired_model_leftovers_for_root(models, &["gone", "present"]);
+
+        assert_eq!(removed, if cfg!(unix) { 2 } else { 1 });
+        assert!(!models.join("gone.operation.lock").exists());
+        assert!(models
+            .join(".gone.symlink-aside")
+            .symlink_metadata()
+            .is_err());
+        assert!(target.path().is_dir(), "the link's target is never touched");
+        assert!(
+            models.join("present.operation.lock").exists(),
+            "a present model keeps its lock"
+        );
+        assert_eq!(
+            remove_retired_model_leftovers_for_root(models, &["gone"]),
+            0,
+            "idempotent"
+        );
+    }
+}
+
+#[cfg(test)]
+mod replacement_tests {
+    use super::*;
+
+    #[test]
+    fn a_retired_selection_without_the_replacement_is_owed_a_download() {
+        assert!(retired_selection_pending(Some("parakeet-unified"), || {
+            false
+        }));
+    }
+
+    #[test]
+    fn a_retired_selection_with_the_replacement_is_owed_nothing() {
+        assert!(!retired_selection_pending(Some("parakeet-unified"), || {
+            true
+        }));
+        assert!(!retired_selection_pending(Some("parakeet-tdt"), || panic!(
+            "not asked"
+        )));
+        assert!(!retired_selection_pending(None, || panic!("not asked")));
+    }
+
+    #[test]
+    fn a_retired_tdt_revision_is_owed_the_replacement() {
+        let models = tempfile::tempdir().expect("models root");
+        #[cfg(not(target_os = "macos"))]
+        {
+            assert!(!windows_tdt_replacement_pending_for_root(models.path()));
+            let retired = models
+                .path()
+                .join(crate::model_paths::WINDOWS_TDT_OLDEST_SUBDIR);
+            std::fs::create_dir(&retired).expect("retired dir");
+            for file in [
+                "config.json",
+                "encoder-model.onnx",
+                "decoder_joint-model.onnx",
+                "vocab.txt",
+            ] {
+                std::fs::write(retired.join(file), b"x").expect("retired file");
+            }
+            assert!(windows_tdt_replacement_pending_for_root(models.path()));
+        }
+        #[cfg(target_os = "macos")]
+        {
+            assert!(!macos_tdt_replacement_pending_for_root(models.path()));
+            let retired = models
+                .path()
+                .join(crate::model_paths::MACOS_TDT_PREVIOUS_SUBDIR);
+            for stage in ["MelSpectrogram", "AudioEncoder", "TextDecoder", "Joint"] {
+                std::fs::create_dir_all(retired.join(format!("{stage}.mlmodelc")))
+                    .expect("retired stage");
+            }
+            for file in ["pipeline.json", "vocab.txt"] {
+                std::fs::write(retired.join(file), b"x").expect("retired file");
+            }
+            assert!(macos_tdt_replacement_pending_for_root(models.path()));
+        }
+    }
+}

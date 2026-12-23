@@ -2335,3 +2335,19 @@ pub(super) fn timed_tokens_to_file_words(tokens: &[TimedToken]) -> Vec<FileTimed
 pub(super) fn render_file_subtitles(words: &[FileTimedWord]) -> (String, String) {
     crate::subtitle_export::render_srt_vtt(words.iter().map(|w| (w.text.clone(), w.start, w.end)))
 }
+
+#[cfg(test)]
+#[path = "route_mismatch_tests.rs"]
+mod route_mismatch_tests;
+
+#[cfg(test)]
+#[path = "background_decode_policy_tests.rs"]
+mod background_decode_policy_tests;
+
+#[cfg(all(test, target_os = "windows"))]
+#[path = "runtime_alignment_tests.rs"]
+mod runtime_alignment_tests;
+
+#[cfg(test)]
+#[path = "scheduled_static_test_support.rs"]
+mod scheduled_static_test_support;

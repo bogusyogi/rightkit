@@ -354,3 +354,21 @@ pub fn models_base(hint: Option<&Path>) -> PathBuf {
         .map(|paths| paths.models_base.clone())
         .unwrap_or_else(|| crate::settings::app_data_root().join("models"))
 }
+
+#[cfg(test)]
+mod vocabulary_tests {
+    use super::context_bias_terms;
+
+    /// The ASR decoder's context bias must start with the exact shared
+    /// built-in product vocabulary (single source of truth), before any
+    /// user-saved terms.
+    #[test]
+    fn context_bias_terms_start_with_shared_built_in_terms() {
+        let built_in = crate::vocabulary::built_in_terms();
+        let bias_terms = context_bias_terms();
+        assert!(bias_terms.len() >= built_in.len());
+        for (expected, actual) in built_in.iter().zip(bias_terms.iter()) {
+            assert_eq!(expected, actual);
+        }
+    }
+}

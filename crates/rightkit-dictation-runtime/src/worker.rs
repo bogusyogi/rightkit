@@ -11,6 +11,8 @@ mod windows_lifecycle;
 mod worker_api;
 mod worker_clock;
 mod worker_main;
+#[cfg(test)]
+mod worker_tests;
 
 pub use unified_probe_lane::FileProgress;
 

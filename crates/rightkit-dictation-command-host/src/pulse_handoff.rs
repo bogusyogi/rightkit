@@ -637,3 +637,109 @@ pub fn task_speech_text(task_id: &str, cli_path: &Path, timeout: Duration) -> Op
         Some(text)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn record() -> HandoffRecord {
+        HandoffRecord {
+            utterance: Utterance {
+                schema_version: 1,
+                utterance_id: "u1".into(),
+                generation: 3,
+                session_id: "s1".into(),
+                wake_id: None,
+                transcript: "open the report".into(),
+                confidence: 0.9,
+            },
+            device: Device {
+                schema_version: 1,
+                device_id: "d1".into(),
+                platform: Platform::Mac,
+                display_name: None,
+            },
+            owner_id: "o1".into(),
+            mode: MODE_ADDRESSED_CONTROL.into(),
+            checks: Checks {
+                schema_version: 1,
+                r0: R0Check {
+                    outcome: R0Outcome::NoExactMatch,
+                    catalog_version: "c1".into(),
+                },
+                r1: R1Check {
+                    outcome: R1Outcome::UnresolvedAgentRequest,
+                    registry_version: "r1".into(),
+                },
+            },
+            context_refs: vec![],
+        }
+    }
+
+    #[test]
+    fn valid_record_passes_and_omits_empty_fields() {
+        let r = record();
+        assert!(r.validate().is_ok());
+        let v = serde_json::to_value(&r).unwrap();
+        assert!(v.get("context_refs").is_none());
+        assert!(v["utterance"].get("wake_id").is_none());
+    }
+
+    #[test]
+    fn validation_rejects() {
+        let mut r = record();
+        r.checks.r0.outcome = R0Outcome::ExactCatalogMatch;
+        assert!(r.validate().is_err());
+        let mut r = record();
+        r.checks.r1.outcome = R1Outcome::ResolvedLocal;
+        assert!(r.validate().is_err());
+        let mut r = record();
+        r.utterance.session_id.clear();
+        assert!(r.validate().is_err());
+        let mut r = record();
+        r.owner_id.clear();
+        assert!(r.validate().is_err());
+        let mut r = record();
+        r.utterance.transcript = "a".repeat(4097);
+        assert!(r.validate().is_err());
+        let mut r = record();
+        r.utterance.transcript = "a".repeat(4096);
+        assert!(r.validate().is_ok());
+        for c in [-0.1, 1.1, f64::NAN] {
+            let mut r = record();
+            r.utterance.confidence = c;
+            assert!(r.validate().is_err());
+        }
+        let mut r = record();
+        r.mode = "dictation".into();
+        assert!(r.validate().is_err());
+    }
+
+    #[test]
+    fn wake_id_optional_but_nonempty_when_present() {
+        let mut r = record();
+        r.utterance.wake_id = Some("w1".into());
+        assert!(r.validate().is_ok());
+        r.utterance.wake_id = Some(String::new());
+        assert!(r.validate().is_err());
+        let mut v = serde_json::to_value(record()).unwrap();
+        v["utterance"]["wake_id"] = serde_json::Value::Null;
+        let parsed: HandoffRecord = serde_json::from_value(v).unwrap();
+        assert!(parsed.utterance.wake_id.is_none());
+    }
+
+    #[test]
+    fn unknown_field_rejected() {
+        let mut v = serde_json::to_value(record()).unwrap();
+        v["extra"] = serde_json::json!(1);
+        assert!(serde_json::from_value::<HandoffRecord>(v).is_err());
+        let mut v = serde_json::to_value(record()).unwrap();
+        v["utterance"]["extra"] = serde_json::json!(1);
+        assert!(serde_json::from_value::<HandoffRecord>(v).is_err());
+    }
+
+    #[test]
+    fn key_format() {
+        assert_eq!(record().idempotency_key(), "voice:u1:3");
+    }
+}

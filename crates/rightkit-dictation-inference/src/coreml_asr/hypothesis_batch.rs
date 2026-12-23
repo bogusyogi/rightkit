@@ -325,3 +325,109 @@ impl CoreMlParakeet {
         Ok(maxima)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{decode_rows_tensor, joint_rows_tensor};
+
+    // Fake tensor model: per-row result depends on the row's token, state and
+    // its own position-free content, so any layout/padding error shows up.
+    fn fake_decoder(
+        pl: usize,
+        ph: usize,
+        b: usize,
+        ids: &[i32],
+        h: &[f32],
+        c: &[f32],
+    ) -> Result<super::Predictor, String> {
+        assert_eq!((ids.len(), h.len(), c.len()), (b, pl * b * ph, pl * b * ph));
+        let mut g = Vec::new();
+        for r in 0..b {
+            for j in 0..ph {
+                g.push(ids[r] as f32 + h[r * ph + j] + 0.5 * c[(b + r) * ph + j]);
+            }
+        }
+        let h2: Vec<f32> = h.iter().map(|x| x + 1.0).collect();
+        let c2: Vec<f32> = c.iter().map(|x| x * 2.0).collect();
+        Ok((g, h2, c2))
+    }
+
+    #[test]
+    fn tensor_batching_matches_per_row_for_fixed_padded_and_flexible() {
+        let (pl, ph) = (2usize, 3usize);
+        let hs: Vec<Vec<f32>> = (0..3)
+            .map(|i| (0..pl * ph).map(|j| (i * 10 + j) as f32).collect())
+            .collect();
+        let cs: Vec<Vec<f32>> = (0..3)
+            .map(|i| (0..pl * ph).map(|j| (i * 7 + j) as f32 * 0.5).collect())
+            .collect();
+        let rows: Vec<_> = (0..3)
+            .map(|i| (i as i32 + 5, hs[i].as_slice(), cs[i].as_slice()))
+            .collect();
+        let single: Vec<_> = rows
+            .iter()
+            .map(|r| {
+                decode_rows_tensor(std::slice::from_ref(r), 1, true, pl, ph, |b, i, h, c| {
+                    fake_decoder(pl, ph, b, i, h, c)
+                })
+                .unwrap()
+                .remove(0)
+            })
+            .collect();
+        for (n, flex, live) in [
+            (2, false, 1),
+            (2, false, 2),
+            (2, false, 3),
+            (4, true, 3),
+            (4, true, 1),
+        ] {
+            let mut calls = 0;
+            let got = decode_rows_tensor(&rows[..live], n, flex, pl, ph, |b, i, h, c| {
+                calls += 1;
+                fake_decoder(pl, ph, b, i, h, c)
+            })
+            .unwrap();
+            assert_eq!(calls, live.div_ceil(n));
+            assert_eq!(
+                got,
+                single[..live].to_vec(),
+                "n={n} flex={flex} live={live}"
+            );
+        }
+    }
+
+    #[test]
+    fn joint_tensor_batching_matches_per_row() {
+        let (ph, enc) = (3usize, 4usize);
+        let model = |b: usize, e: &[f32], g: &[f32]| -> Result<Vec<f32>, String> {
+            assert_eq!((e.len(), g.len()), (b * enc, b * ph));
+            Ok((0..b)
+                .flat_map(|r| {
+                    [
+                        e[r * enc..(r + 1) * enc].iter().sum::<f32>(),
+                        g[r * ph..(r + 1) * ph].iter().sum::<f32>(),
+                    ]
+                })
+                .collect())
+        };
+        let gs: Vec<Vec<f32>> = (0..3).map(|i| vec![i as f32 + 1.0; ph]).collect();
+        let es: Vec<Vec<f32>> = (0..3).map(|i| vec![i as f32 * 2.0 + 0.5; enc]).collect();
+        let rows: Vec<(&[f32], &[f32])> = (0..3)
+            .map(|i| (gs[i].as_slice(), es[i].as_slice()))
+            .collect();
+        let single: Vec<_> = rows
+            .iter()
+            .map(|r| {
+                joint_rows_tensor(std::slice::from_ref(r), 1, true, ph, enc, model)
+                    .unwrap()
+                    .remove(0)
+            })
+            .collect();
+        for (n, flex, live) in [(2, false, 1), (2, false, 3), (4, true, 3)] {
+            assert_eq!(
+                joint_rows_tensor(&rows[..live], n, flex, ph, enc, model).unwrap(),
+                single[..live].to_vec()
+            );
+        }
+    }
+}

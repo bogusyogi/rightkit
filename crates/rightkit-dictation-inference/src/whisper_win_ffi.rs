@@ -671,3 +671,253 @@ impl Drop for WhisperFfiEngine {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::{Mutex, OnceLock};
+
+    #[derive(Debug, Default)]
+    struct MockCall {
+        detect_language: bool,
+        language: String,
+    }
+
+    fn calls() -> &'static Mutex<Vec<MockCall>> {
+        static CALLS: OnceLock<Mutex<Vec<MockCall>>> = OnceLock::new();
+        CALLS.get_or_init(|| Mutex::new(Vec::new()))
+    }
+
+    unsafe extern "C" fn mock_free(_ctx: *mut WhisperContext) {}
+
+    unsafe extern "C" fn mock_default(_strategy: WhisperSamplingStrategy) -> WhisperFullParams {
+        // This test only exercises fields configured by transcribe_resolved;
+        // zeroed callback/layout fields match the C default for this mock.
+        unsafe { std::mem::zeroed() }
+    }
+
+    unsafe extern "C" fn mock_full(
+        _ctx: *mut WhisperContext,
+        params: WhisperFullParams,
+        _samples: *const c_float,
+        _n_samples: c_int,
+    ) -> c_int {
+        let language = if params.language.is_null() {
+            String::new()
+        } else {
+            unsafe { CStr::from_ptr(params.language) }
+                .to_string_lossy()
+                .into_owned()
+        };
+        calls().lock().unwrap().push(MockCall {
+            detect_language: params.detect_language,
+            language,
+        });
+        0
+    }
+
+    unsafe extern "C" fn mock_n_segments(_ctx: *mut WhisperContext) -> c_int {
+        1
+    }
+
+    unsafe extern "C" fn mock_segment_text(
+        _ctx: *mut WhisperContext,
+        _segment: c_int,
+    ) -> *const c_char {
+        c"mock transcript".as_ptr()
+    }
+
+    unsafe extern "C" fn mock_full_lang_id(_ctx: *mut WhisperContext) -> c_int {
+        7
+    }
+
+    unsafe extern "C" fn mock_lang_str(lang_id: c_int) -> *const c_char {
+        if lang_id == 7 {
+            c"fr".as_ptr()
+        } else {
+            std::ptr::null()
+        }
+    }
+
+    fn decode(
+        engine: &WhisperFfiEngine,
+        audio_ctx: c_int,
+        deadline: std::time::Instant,
+    ) -> Result<String, String> {
+        let quality = WinDecodeQuality {
+            audio_ctx,
+            ..WinDecodeQuality::default()
+        };
+        engine.transcribe(
+            &[0.0; 160],
+            "en",
+            deadline,
+            quality,
+            &Arc::new(AtomicBool::new(false)),
+        )
+    }
+
+    fn mock_engine() -> WhisperFfiEngine {
+        WhisperFfiEngine {
+            _lib: None,
+            free: mock_free,
+            default_params: mock_default,
+            full: mock_full,
+            n_segments: mock_n_segments,
+            segment_text: mock_segment_text,
+            full_lang_id: mock_full_lang_id,
+            lang_str: mock_lang_str,
+            timings: None,
+            ctx: std::ptr::dangling_mut::<WhisperContext>(),
+            threads: 1,
+        }
+    }
+
+    #[test]
+    fn audio_ctx_reaches_whisper_full_only_when_switched() {
+        static SEEN: Mutex<Vec<c_int>> = Mutex::new(Vec::new());
+        unsafe extern "C" fn record_full(
+            _ctx: *mut WhisperContext,
+            params: WhisperFullParams,
+            _samples: *const c_float,
+            _n_samples: c_int,
+        ) -> c_int {
+            SEEN.lock().unwrap().push(params.audio_ctx);
+            0
+        }
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(1);
+        let mut engine = mock_engine();
+        engine.full = record_full;
+        decode(&engine, 0, deadline).unwrap();
+        decode(&engine, 512, deadline).unwrap();
+        assert_eq!(*SEEN.lock().unwrap(), [0, 512]);
+    }
+
+    struct TimingTestState {
+        events: Mutex<Vec<&'static str>>,
+        result: std::sync::atomic::AtomicI32,
+    }
+
+    unsafe fn timing_test_state<'a>(ctx: *mut WhisperContext) -> &'a TimingTestState {
+        // Test engines borrow a live stack-owned state through their context.
+        unsafe { &*ctx.cast::<TimingTestState>() }
+    }
+
+    unsafe extern "C" fn mock_reset_timings(ctx: *mut WhisperContext) {
+        unsafe { timing_test_state(ctx) }
+            .events
+            .lock()
+            .unwrap()
+            .push("reset");
+    }
+
+    unsafe extern "C" fn mock_print_timings(ctx: *mut WhisperContext) {
+        unsafe { timing_test_state(ctx) }
+            .events
+            .lock()
+            .unwrap()
+            .push("print");
+    }
+
+    unsafe extern "C" fn mock_timed_full(
+        ctx: *mut WhisperContext,
+        _params: WhisperFullParams,
+        _samples: *const c_float,
+        _n_samples: c_int,
+    ) -> c_int {
+        let state = unsafe { timing_test_state(ctx) };
+        state.events.lock().unwrap().push("full");
+        state.result.load(Ordering::Relaxed)
+    }
+
+    fn timing_test_engine(
+        state: &TimingTestState,
+        timings: Option<NativeTimings>,
+    ) -> WhisperFfiEngine {
+        let mut engine = mock_engine();
+        engine.ctx = std::ptr::from_ref(state).cast_mut().cast();
+        engine.full = mock_timed_full;
+        engine.timings = timings;
+        engine
+    }
+
+    #[test]
+    fn timing_exports_must_exist_as_a_pair_or_decode_is_unchanged() {
+        for (reset, print) in [(false, false), (true, false), (false, true)] {
+            let timings = NativeTimings::pair(
+                reset.then_some(mock_reset_timings as FnContextTimings),
+                print.then_some(mock_print_timings as FnContextTimings),
+            );
+            assert!(timings.is_none());
+            let state = TimingTestState {
+                events: Mutex::new(Vec::new()),
+                result: std::sync::atomic::AtomicI32::new(0),
+            };
+            let engine = timing_test_engine(&state, timings);
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(1);
+            let text = decode(&engine, 0, deadline).unwrap();
+            assert_eq!(text, "mock transcript");
+            assert_eq!(*state.events.lock().unwrap(), ["full"]);
+        }
+    }
+
+    #[test]
+    fn production_timing_order_resets_each_call_and_skips_print_on_failure() {
+        let state = TimingTestState {
+            events: Mutex::new(Vec::new()),
+            result: std::sync::atomic::AtomicI32::new(7),
+        };
+        let engine = timing_test_engine(
+            &state,
+            NativeTimings::pair(Some(mock_reset_timings), Some(mock_print_timings)),
+        );
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(1);
+        assert!(decode(&engine, 0, deadline).is_err());
+        assert_eq!(*state.events.lock().unwrap(), ["reset", "full"]);
+        state.result.store(0, Ordering::Relaxed);
+        for _ in 0..2 {
+            assert_eq!(decode(&engine, 0, deadline).unwrap(), "mock transcript");
+        }
+        assert_eq!(
+            *state.events.lock().unwrap(),
+            ["reset", "full", "reset", "full", "print", "reset", "full", "print"]
+        );
+    }
+
+    #[test]
+    fn production_auto_entry_decodes_and_returns_resolved_language() {
+        calls().lock().unwrap().clear();
+        let engine = mock_engine();
+        let (text, lang_id) = engine
+            .transcribe_resolved(
+                &[0.0; 160],
+                "auto",
+                std::time::Instant::now() + std::time::Duration::from_secs(1),
+                WinDecodeQuality::default(),
+                &Arc::new(AtomicBool::new(false)),
+            )
+            .expect("mock production FFI decode");
+        assert_eq!(text, "mock transcript");
+        assert_eq!(lang_id, 7);
+        let recorded = calls().lock().unwrap();
+        assert_eq!(recorded.len(), 1);
+        assert_eq!(recorded[0].language, "auto");
+        assert!(!recorded[0].detect_language);
+        let locked = engine.language_code(lang_id).expect("resolved language");
+        assert_eq!(locked, "fr");
+        drop(recorded);
+        engine
+            .transcribe_resolved(
+                &[0.0; 160],
+                &locked,
+                std::time::Instant::now() + std::time::Duration::from_secs(1),
+                WinDecodeQuality::default(),
+                &Arc::new(AtomicBool::new(false)),
+            )
+            .expect("mock locked production FFI decode");
+        let recorded = calls().lock().unwrap();
+        assert_eq!(recorded.len(), 2);
+        assert_eq!(recorded[1].language, "fr");
+        assert!(!recorded[1].detect_language);
+    }
+}

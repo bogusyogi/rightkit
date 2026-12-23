@@ -14,6 +14,8 @@ use super::state::{PolishContext, Provider, ProviderSpec};
 use super::transport::may_try_next_provider;
 use super::wire::{compile_user_prompt, looks_secret, sanitize_context, TransformMode};
 
+mod more;
+
 const APP_PROMPT_VERSION: &str = APP_PROMPT_AI_VERSION;
 
 fn accept_output(input: &str, output: &str) -> bool {

@@ -28,7 +28,52 @@ pub mod focus {
 
 #[cfg(test)]
 mod test_support {
+    use std::path::PathBuf;
+    use std::sync::{Mutex, MutexGuard, OnceLock};
+
+    use rightkit_dictation_core::settings::SettingsBlob;
+
+    use crate::settings::{replace_runtime_config, L3Policy, L3_POLICY_KEY};
     use crate::vocabulary::{configure_product_terms, ProductTerms};
+
+    /// Serializes the tests that change process-global state: the pushed runtime config, the
+    /// provider keys, the payload ledger and the calibration route.
+    pub(crate) fn global_state() -> MutexGuard<'static, ()> {
+        static LOCK: Mutex<()> = Mutex::new(());
+        LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    /// Installs one temporary app data root for this test binary. A test that reads settings or
+    /// writes under the root calls this first, so it never resolves a real per-user folder.
+    pub(crate) fn data_root() -> PathBuf {
+        static ROOT: OnceLock<PathBuf> = OnceLock::new();
+        ROOT.get_or_init(|| {
+            let root = std::env::temp_dir().join(format!(
+                "rightkit-text-pipeline-test-{}",
+                std::process::id()
+            ));
+            let _ = std::fs::remove_dir_all(&root);
+            std::fs::create_dir_all(&root).expect("create test data root");
+            assert!(rightkit_dictation_core::app_paths::set_app_data_root(
+                root.clone()
+            ));
+            root
+        })
+        .clone()
+    }
+
+    /// Pushes a runtime config the way the native shell does.
+    pub(crate) fn push_config(is_pro: bool, policy: Option<L3Policy>) {
+        let mut blob = SettingsBlob {
+            is_pro: Some(is_pro),
+            ..Default::default()
+        };
+        if let Some(policy) = policy {
+            blob.extras
+                .insert(L3_POLICY_KEY.to_string(), policy.to_extra());
+        }
+        replace_runtime_config(blob);
+    }
 
     /// The fixture product vocabulary. Every test that depends on product terms installs it, so
     /// the process-global value is the same whichever test runs first.

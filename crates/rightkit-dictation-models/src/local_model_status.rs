@@ -202,6 +202,17 @@ mod tests {
     use super::*;
 
     #[test]
+    fn an_install_takes_the_release_of_the_canonical_backend() {
+        let releases = [current_release("Model")];
+        let spec = install_spec(" Parakeet-TDT ", &releases).expect("current release");
+        assert_eq!(spec.backend, BACKEND_CURRENT);
+        assert_eq!(spec.install_subdir, local_asr_subdir(BACKEND_CURRENT));
+        assert_eq!(spec.archive_top_level, spec.install_subdir);
+        assert_eq!(spec.route, ultra_model::ULTRA_ROUTE);
+        assert!(install_spec("parakeet-unified", &releases).is_none());
+    }
+
+    #[test]
     fn canonical_and_label() {
         assert_eq!(
             canonical_local_asr_backend(" Parakeet-TDT "),

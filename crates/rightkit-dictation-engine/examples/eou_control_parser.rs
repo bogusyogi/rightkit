@@ -36,3 +36,13 @@ fn main() {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::parse_line;
+
+    #[test]
+    fn retired_command_is_not_parsed() {
+        assert_eq!(parse_line("draft ready zephyr submit").unwrap(), "null");
+    }
+}

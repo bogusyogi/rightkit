@@ -762,3 +762,7 @@ pub fn enumerate_dml_adapters() -> Result<Vec<DmlAdapter>, String> {
 pub fn enumerate_dml_adapters() -> Result<Vec<DmlAdapter>, String> {
     Ok(Vec::new())
 }
+
+#[cfg(test)]
+#[path = "calibration_tests.rs"]
+mod tests;

@@ -328,3 +328,172 @@ fn sha256(data: &[u8]) -> [u8; 32] {
     }
     out
 }
+
+#[cfg(test)]
+mod device_id_hash_tests {
+    use super::device_id_hash;
+
+    #[test]
+    fn matches_fips_vectors() {
+        assert_eq!(
+            device_id_hash(""),
+            "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        );
+        assert_eq!(
+            device_id_hash("abc"),
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
+        assert_eq!(
+            device_id_hash("abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq"),
+            "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1"
+        );
+    }
+
+    #[test]
+    fn is_lowercase_hex_and_input_exact() {
+        let hash = device_id_hash("dev-1");
+        assert_eq!(hash.len(), 64);
+        assert!(hash
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)));
+        assert_ne!(hash, device_id_hash("Dev-1"));
+        assert_ne!(hash, device_id_hash("dev-1 "));
+        assert_ne!(hash, "dev-1");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::panic::{catch_unwind, AssertUnwindSafe};
+
+    #[derive(Default)]
+    struct TestStore(Mutex<Option<String>>);
+
+    impl SecureStore<String> for TestStore {
+        fn get(&self) -> Result<Option<String>, String> {
+            Ok(self.0.lock().unwrap().clone())
+        }
+
+        fn set(&self, value: &String) -> Result<(), String> {
+            *self.0.lock().unwrap() = Some(value.clone());
+            Ok(())
+        }
+
+        fn delete(&self) -> Result<(), String> {
+            *self.0.lock().unwrap() = None;
+            Ok(())
+        }
+
+        fn set_if_absent(&self, value: &String) -> Result<bool, String> {
+            // Check and store under the one lock every writer of this store takes.
+            let mut slot = self.0.lock().unwrap();
+            if slot.is_some() {
+                return Ok(false);
+            }
+            *slot = Some(value.clone());
+            Ok(true)
+        }
+    }
+
+    #[test]
+    fn device_creation_fails_closed_with_typed_rng_error() {
+        let service = DeviceService::new(TestStore::default());
+
+        let error = service
+            .get_or_create_with_rng(|_bytes| Err("rng unavailable"))
+            .unwrap_err();
+
+        assert_eq!(error.operation, StorageOperation::GenerateDeviceId);
+        assert_eq!(error.message, "rng unavailable");
+        assert_eq!(service.get().unwrap(), None);
+    }
+
+    #[test]
+    fn device_creation_fails_closed_when_creation_lock_is_poisoned() {
+        let service = DeviceService::new(TestStore::default());
+        let poisoned = catch_unwind(AssertUnwindSafe(|| {
+            let _guard = service.creation.lock().unwrap();
+            panic!("poison creation lock");
+        }));
+        assert!(poisoned.is_err());
+
+        let error = service.get_or_create().unwrap_err();
+
+        assert_eq!(error.operation, StorageOperation::DeviceLock);
+        assert_eq!(error.message, "device lock poisoned");
+        assert_eq!(service.get().unwrap(), None);
+    }
+
+    struct FileStore(std::path::PathBuf);
+
+    impl SecureStore<String> for FileStore {
+        fn get(&self) -> Result<Option<String>, String> {
+            match std::fs::read_to_string(&self.0) {
+                Ok(text) if text.is_empty() => Ok(None),
+                Ok(text) => Ok(Some(text)),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+                Err(error) => Err(error.to_string()),
+            }
+        }
+
+        fn set(&self, value: &String) -> Result<(), String> {
+            std::fs::write(&self.0, value).map_err(|error| error.to_string())
+        }
+
+        fn delete(&self) -> Result<(), String> {
+            std::fs::remove_file(&self.0).map_err(|error| error.to_string())
+        }
+
+        fn set_if_absent(&self, value: &String) -> Result<bool, String> {
+            // Atomic across processes: O_EXCL create, never check-then-set.
+            use std::io::Write as _;
+            match std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&self.0)
+            {
+                Ok(mut file) => file
+                    .write_all(value.as_bytes())
+                    .map(|()| true)
+                    .map_err(|error| error.to_string()),
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => Ok(false),
+                Err(error) => Err(error.to_string()),
+            }
+        }
+    }
+
+    #[test]
+    fn concurrent_creators_across_service_instances_agree_on_one_device_id() {
+        let dir = std::env::temp_dir().join(
+            format!(
+                "rightkit-tauri-device-{}-{:?}",
+                std::process::id(),
+                std::time::SystemTime::now()
+            )
+            .replace([' ', ':', '{', '}', '"'], "_"),
+        );
+        std::fs::create_dir_all(&dir).unwrap();
+        let (id_path, lock_path) = (dir.join("device-id"), dir.join("device-id.lock"));
+
+        // Separate services stand in for separate processes: each has its own
+        // in-process mutex, so only the file lock can serialize them.
+        let ids: Vec<String> = (0..8)
+            .map(|_| {
+                let (id_path, lock_path) = (id_path.clone(), lock_path.clone());
+                std::thread::spawn(move || {
+                    DeviceService::with_lock_file(FileStore(id_path), lock_path)
+                        .get_or_create()
+                        .unwrap()
+                })
+            })
+            .collect::<Vec<_>>()
+            .into_iter()
+            .map(|handle| handle.join().unwrap())
+            .collect();
+
+        assert!(ids.windows(2).all(|pair| pair[0] == pair[1]), "{ids:?}");
+        assert_eq!(std::fs::read_to_string(&id_path).unwrap(), ids[0]);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+}

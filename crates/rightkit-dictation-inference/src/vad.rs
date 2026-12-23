@@ -537,3 +537,7 @@ fn push_resource_candidates(paths: &mut Vec<PathBuf>, base: &Path, dir: &str, fi
     paths.push(base.join(dir).join(file));
     paths.push(base.join("resources").join(dir).join(file));
 }
+
+#[cfg(test)]
+#[path = "vad_tests.rs"]
+mod tests;

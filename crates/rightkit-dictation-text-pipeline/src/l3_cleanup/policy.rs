@@ -29,3 +29,76 @@ pub(crate) fn empty_roster_reason() -> &'static str {
         _ => "provider_state_unknown",
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::settings::{replace_runtime_config, L3Policy, L3_POLICY_KEY};
+    use crate::test_support::{global_state, push_config};
+    use rightkit_dictation_core::settings::SettingsBlob;
+
+    #[test]
+    fn pushed_policy_wins_over_the_environment_and_fails_closed_when_malformed() {
+        let _guard = global_state();
+        let keys = [
+            "RIGHTKIT_L3_CLEANUP",
+            "RIGHTKIT_L3_CLOUD_CONSENT",
+            "RIGHTKIT_L3_PROVIDER_STATE",
+        ];
+        let previous: Vec<_> = keys
+            .into_iter()
+            .map(|key| (key, std::env::var_os(key)))
+            .collect();
+        std::env::set_var("RIGHTKIT_L3_CLEANUP", "1");
+        std::env::set_var("RIGHTKIT_L3_CLOUD_CONSENT", "1");
+        std::env::set_var("RIGHTKIT_L3_PROVIDER_STATE", "ready");
+
+        // Nothing pushed: fail closed, whatever the environment says.
+        push_config(false, None);
+        assert!(!cleanup_enabled());
+        assert!(!cloud_consent());
+        assert_eq!(empty_roster_reason(), "provider_state_unknown");
+
+        // A pushed policy is authoritative, including "off".
+        push_config(
+            false,
+            Some(L3Policy {
+                cleanup_enabled: false,
+                cloud_consent: false,
+                provider_state: "groq_key_absent".to_string(),
+            }),
+        );
+        assert!(!cleanup_enabled());
+        assert!(!cloud_consent());
+        assert_eq!(empty_roster_reason(), "groq_key_absent");
+
+        push_config(
+            false,
+            Some(L3Policy {
+                cleanup_enabled: true,
+                cloud_consent: true,
+                provider_state: "ready".to_string(),
+            }),
+        );
+        assert!(cleanup_enabled());
+        assert!(cloud_consent());
+        assert_eq!(empty_roster_reason(), "eligible_roster_empty");
+
+        // A malformed value is "not pushed", never "enabled".
+        let mut blob = SettingsBlob::default();
+        blob.extras
+            .insert(L3_POLICY_KEY.to_string(), serde_json::json!("on"));
+        replace_runtime_config(blob);
+        assert!(!cleanup_enabled());
+        assert!(!cloud_consent());
+        assert_eq!(empty_roster_reason(), "provider_state_unknown");
+
+        push_config(false, None);
+        for (key, value) in previous {
+            match value {
+                Some(value) => std::env::set_var(key, value),
+                None => std::env::remove_var(key),
+            }
+        }
+    }
+}
