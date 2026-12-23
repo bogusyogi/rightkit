@@ -2,6 +2,8 @@
 
 ## 0.2.6
 
+- `circle_ledger::{WipeLedger, WipeRow}`: the held revocations and the state of each ordered wipe, taken over from the app that kept them. The serialised shape is unchanged; storage and retry timing stay with the host. Written, not compiled.
+
 - New binary `rightkit-mesh-admission`: the circle-only relay admission callback (`POST /admit`, allowlist and grant file, loopback only), taken over from the app that ran it. `rightkit-mesh-relay-admission` is unchanged. Written, not compiled.
 
 ## 0.2.5

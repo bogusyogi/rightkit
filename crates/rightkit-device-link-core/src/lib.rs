@@ -40,6 +40,7 @@ pub mod circle;
 pub mod host;
 pub mod host_support;
 pub mod identity;
+pub mod join_request;
 pub mod join_token;
 pub mod link;
 pub mod pairing;
@@ -49,6 +50,7 @@ pub mod policy;
 pub mod registry;
 pub mod relay_admit;
 pub mod transport;
+pub mod tunnel;
 pub mod wire;
 
 pub use identity::{
