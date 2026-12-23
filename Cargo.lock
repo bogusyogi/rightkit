@@ -13021,6 +13021,7 @@ dependencies = [
  "rightkit-device-link-types",
  "rightkit-fs",
  "rightkit-logs",
+ "rightkit-sidecar",
  "rightkit-sync-keys",
  "ring",
  "serde",

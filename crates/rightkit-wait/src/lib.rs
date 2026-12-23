@@ -1,7 +1,11 @@
 #![forbid(unsafe_code)]
 
+mod replace;
+
 use std::thread;
 use std::time::{Duration, Instant};
+
+pub use replace::{Alive, Replaceable, Stuck, Watch};
 
 #[derive(Clone, Copy, Debug)]
 pub struct Wait {
@@ -9,7 +13,7 @@ pub struct Wait {
 }
 
 #[must_use]
-pub fn named(what: &'static str) -> Wait {
+pub const fn named(what: &'static str) -> Wait {
     Wait { what }
 }
 

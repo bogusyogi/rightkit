@@ -33,7 +33,7 @@ default = ["fast-apple-datapath"]
 fast-apple-datapath = ["iroh/fast-apple-datapath"]
 # The device link (`rightkit_mesh::devicelink`, re-exporting `rightkit-device-link-core`): pairing, the paired-device registry, the device circle and per-request authorization,
 # transport-agnostic. Off by default; the phone (FFI) builds do not need it.
-devicelink = ["dep:rightkit-device-link-core", "dep:rightkit-device-link-types"]
+devicelink = ["dep:rightkit-device-link-core", "dep:rightkit-device-link-types", "dep:rightkit-sidecar"]
 # The circle's data key in the host's credential store (`circle_keys`): sealing, rotation and erasure.
 circle-keys = ["dep:rightkit-credentials", "dep:rightkit-sync-keys"]
 
@@ -63,3 +63,4 @@ rightkit-credentials = { version = "0.5.0", path = "../rightkit-credentials", op
 rightkit-sync-keys = { version = "0.1.0", path = "../rightkit-sync-keys", optional = true }
 rightkit-device-link-core = { version = "0.1.6", path = "../rightkit-device-link-core", optional = true }
 rightkit-device-link-types = { version = "0.1.5", path = "../rightkit-device-link-types", optional = true }
+rightkit-sidecar = { version = "0.3.4", path = "../rightkit-sidecar", optional = true }

@@ -88,3 +88,27 @@ impl MeshSettings {
         }
     }
 }
+/// What a running mesh was started with, to tell whether it can be kept.
+#[derive(Clone, Copy, Debug)]
+pub struct MeshShape<'a> {
+    pub relay: Option<&'a str>,
+    pub local: bool,
+    pub mailbox: Option<&'a str>,
+    pub accept: bool,
+}
+
+impl MeshShape<'_> {
+    /// Whether a mesh running as `self` serves `wanted`. Without `exact`, one that accepts also
+    /// serves a caller that only dials.
+    pub fn serves(&self, wanted: &MeshShape<'_>, exact: bool) -> bool {
+        let same_accept = if exact {
+            self.accept == wanted.accept
+        } else {
+            self.accept || !wanted.accept
+        };
+        self.relay == wanted.relay
+            && self.local == wanted.local
+            && self.mailbox == wanted.mailbox
+            && same_accept
+    }
+}

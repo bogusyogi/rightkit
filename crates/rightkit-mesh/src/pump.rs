@@ -11,6 +11,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use tokio::io::{AsyncWriteExt, DuplexStream};
 use tokio::runtime::Handle;
 
+use crate::endpoint::SyncMesh;
+use crate::error::MeshError;
+use crate::transfer::{Delivery, Offer};
+
 /// Bytes the pipe holds between the pump and the send.
 const PIPE_BYTES: usize = 256 * 1024;
 /// Bytes read from the file at a time.
@@ -64,4 +68,34 @@ pub fn pump_blocking(
         progress(done);
     }
     Ok(())
+}
+/// A bulk send that did not finish: the send's error and how the pump ended.
+#[derive(Debug)]
+pub struct BulkFailure {
+    pub error: MeshError,
+    pub pump: Result<(), PumpEnd>,
+}
+
+/// Send `offer.size` bytes of `data` to `peer`, pumping on a thread of its own. Blocks; call it
+/// from a thread outside the runtime.
+pub fn send_blocking(
+    mesh: &SyncMesh,
+    peer: &[u8; 32],
+    offer: Offer,
+    data: &mut (dyn Read + Send),
+    progress: &(dyn Fn(u64) + Sync),
+    cancel: &AtomicBool,
+) -> Result<Delivery, BulkFailure> {
+    let size = offer.size;
+    let (writer, reader) = bulk_pipe();
+    let runtime = mesh.handle();
+    std::thread::scope(|scope| {
+        let pump = scope.spawn(|| pump_blocking(data, size, writer, &runtime, progress, cancel));
+        let sent = mesh.block_on(mesh.mesh().send_bulk_until(peer, offer, reader, cancel));
+        let pump = pump.join().unwrap_or(Err(PumpEnd::Pipe));
+        match sent {
+            Ok(outcome) => Ok(outcome.delivery),
+            Err(error) => Err(BulkFailure { error, pump }),
+        }
+    })
 }

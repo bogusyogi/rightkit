@@ -1708,6 +1708,30 @@ impl SyncMesh {
         self.mesh.lan_addrs()
     }
 
+    /// Publish the LAN addresses in this endpoint's address lookup record, as a comma list
+    /// shorter than `max` bytes.
+    pub fn publish_lan_addrs(&self, max: usize) {
+        let mut text = String::new();
+        for addr in self.lan_addrs() {
+            let addr = addr.to_string();
+            if text.len() + addr.len() >= max {
+                break;
+            }
+            if !text.is_empty() {
+                text.push(',');
+            }
+            text.push_str(&addr);
+        }
+        let published = if text.is_empty() {
+            None
+        } else {
+            text.parse().ok()
+        };
+        self.mesh
+            .endpoint()
+            .set_user_data_for_address_lookup(published);
+    }
+
     /// See [`Mesh::note_addrs`].
     pub fn note_addrs(&self, peer: &[u8; 32], addrs: Vec<std::net::SocketAddr>) {
         self.mesh.note_addrs(peer, addrs);

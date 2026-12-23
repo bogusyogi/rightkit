@@ -10,6 +10,7 @@ use serde_json::Value;
 
 use crate::circle::CIRCLE_REVOKE_TTL_MS;
 use crate::host_support::OutboxEntry;
+use crate::link::DeviceLink;
 use crate::{DevicePlatform, PairedDevice, Registry};
 
 /// A fresh message is retried soon until it is this old.
@@ -213,5 +214,60 @@ pub fn told_of(registry: &Registry, except: &str) -> Vec<String> {
         .iter()
         .filter(|d| pushable(d) && d.device.device_id != except)
         .map(|d| d.device.device_id.clone())
+        .collect()
+}
+/// The host's protocol names of the four circle messages built when they are delivered.
+pub struct CircleMethods<'a> {
+    pub members: &'a str,
+    pub introduce: &'a str,
+    pub check_key: &'a str,
+    pub revoke: &'a str,
+}
+
+/// The message `entry` owes, built from the registry as it stands now; any other method sends what
+/// was signed when it was queued. `relay` is asked only for a member list.
+pub fn build(
+    link: &DeviceLink,
+    methods: &CircleMethods<'_>,
+    entry: &OutboxEntry,
+    relay: impl FnOnce() -> Option<String>,
+    now: u64,
+) -> Option<Value> {
+    let method = entry.method.as_str();
+    if method == methods.members {
+        link.make_member_list(&entry.recipient, relay().as_deref(), now)
+            .ok()
+            .and_then(|m| serde_json::to_value(&m).ok())
+    } else if method == methods.introduce {
+        link.make_introduction(&entry.subject, &entry.recipient, now)
+            .ok()
+            .and_then(|m| serde_json::to_value(&m).ok())
+    } else if method == methods.check_key {
+        link.make_check_key_update(&entry.recipient, now)
+            .ok()
+            .flatten()
+            .and_then(|m| serde_json::to_value(&m).ok())
+    } else if method == methods.revoke {
+        serde_json::to_value(link.make_circle_revoke(&entry.subject, &entry.recipient, now)).ok()
+    } else {
+        entry.signed.clone()
+    }
+}
+
+/// The signed removal of `target` for every member told of it: who, the message, when it lapses.
+pub fn revocations(
+    link: &DeviceLink,
+    registry: &Registry,
+    target: &str,
+    now: u64,
+) -> Vec<(String, Value, u64)> {
+    told_of(registry, target)
+        .into_iter()
+        .filter_map(|to| {
+            let message = link.make_circle_revoke(target, &to, now);
+            let expires = message.expires_at_ms;
+            let value = serde_json::to_value(&message).ok()?;
+            Some((to, value, expires))
+        })
         .collect()
 }
