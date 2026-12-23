@@ -214,7 +214,17 @@ export function useBrowser(prepare) {
       browser = await launchChromeForTesting({
         executablePath: found.path,
         profilePrefix: "rk-react-shell-cft-",
-        args: ["--disable-gpu", "--hide-scrollbars=false", "--window-size=1100,720"],
+        args: [
+          "--disable-gpu",
+          "--hide-scrollbars=false",
+          "--window-size=1100,720",
+          // No address but the loopback harness: Chrome's own update and sync traffic stays off too.
+          "--disable-background-networking",
+          "--disable-component-update",
+          "--disable-sync",
+          "--no-proxy-server",
+          "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1",
+        ],
       });
       ({ page: ctx.page, disconnect } = await attach(browser.port));
     } catch (error) {

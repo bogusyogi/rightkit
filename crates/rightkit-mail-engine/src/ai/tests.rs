@@ -79,7 +79,7 @@ fn test_client() -> Client {
     Client::new(ClientConfig {
         address_policy: AddressPolicy::default()
             .allow_if(vec!["127.0.0.1".into()], |ip| ip.is_loopback()),
-        ..client_config_for(ProxyMode::Environment)
+        ..client_config_for(ProxyMode::None)
     })
 }
 

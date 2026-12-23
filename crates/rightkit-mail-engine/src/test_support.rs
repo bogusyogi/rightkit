@@ -1,11 +1,13 @@
-//! Shared test harness. No real data folder, no OS credential store for the database key.
+//! Shared test harness. No real data folder and no OS credential store.
 //!
 //! Offers: [`install_host`] (a made-up app; its data folder is a temp folder and its database key
 //! is held in memory), [`locked_label`], [`app_state`], [`open_db`] (a migrated, encrypted
 //! temp database), [`plain_pool`] (a counted read pool over an empty temp file) and
 //! [`engine_ctx`] (an engine context over one writer connection and an event sink that drops).
 //!
-//! Named credentials (`credential_store`) still go to the OS: a test must not reach them.
+//! Named credentials (`credential_store`, the licence record, the device id, the log salt) are
+//! refused: [`install_host`] trips the credential guard before the host exists, and no path can
+//! open a store without a host.
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, Once, OnceLock};
@@ -243,11 +245,13 @@ fn config() -> MailHostConfig {
     }
 }
 
-/// Register the temp-folder store first, then the host: the product's own registration keeps the
-/// one already there.
+/// Trip the credential guard, register the temp-folder store, then the host: the product's own
+/// registration keeps the store already there.
 pub(crate) fn install_host() {
     static ONCE: Once = Once::new();
     ONCE.call_once(|| {
+        // Every `Store` opened from here on denies each operation without touching the OS.
+        std::env::set_var(rightkit_credentials::UNIVERSAL_GUARD_ENV, "1");
         let keys = MemoryKeys(Arc::new(Mutex::new(Slots {
             primary: Some(Key::new("dGVzdC1rZXktbm90LXNlY3JldA".to_string())),
             ..Slots::default()
