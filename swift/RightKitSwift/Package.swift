@@ -37,6 +37,7 @@ let package = Package(
         .library(name: "RightKitIngest", targets: ["RightKitIngest"]),
         .library(name: "RightKitCredentials", targets: ["RightKitCredentials"]),
         .library(name: "RightKitAccessibility", targets: ["RightKitAccessibility"]),
+        .library(name: "RightKitWindowControl", targets: ["RightKitWindowControl"]),
         .library(name: "RightKitHotkeys", targets: ["RightKitHotkeys"]),
         .library(name: "RightKitAudio", targets: ["RightKitAudio"]),
         .library(name: "RightKitTTS", targets: ["RightKitTTS"]),
@@ -143,6 +144,9 @@ let package = Package(
         .testTarget(name: "RightKitAccessibilityTests", dependencies: ["RightKitAccessibility"]),
         .target(name: "RightKitHotkeys"),
         .testTarget(name: "RightKitHotkeysTests", dependencies: ["RightKitHotkeys"]),
+        // Window placement commands, geometry and the zoom-button maximizer (macOS; the geometry is portable).
+        .target(name: "RightKitWindowControl", dependencies: ["RightKitAccessibility", "RightKitHotkeys", "RightKitOverlay"], swiftSettings: [.swiftLanguageMode(.v5)]),
+        .testTarget(name: "RightKitWindowControlTests", dependencies: ["RightKitWindowControl"], swiftSettings: [.swiftLanguageMode(.v5)]),
         .target(name: "RightKitAudio"),
         .testTarget(name: "RightKitAudioTests", dependencies: ["RightKitAudio"]),
         .target(name: "RightKitTTS", dependencies: ["RightKitAudio"]),

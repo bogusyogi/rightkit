@@ -23,6 +23,7 @@ Password-vault copies (#2521), capture exclusion and one-shot sound (#413), devi
 - RightKitIngestSync: `ProSyncModel` (Apple-sync switch, conflict count, resolve after licence and purchase actions); the target now depends on RightKitLicense. Additive.
 - RightKitIngest: `PhotosPickerItem.loadImportedMedia()` (iOS). Additive.
 - New product `RightKitPresentation`: `ResponseDocument`, `ResponsePlan`, `TextDocument` and `CompactText`, the display value model for response surfaces. Foundation only. Additive.
+- New product `RightKitWindowControl` (macOS): `RightKitWindowAction` with its groups, `RightKitWindowGeometry`, `RightKitWindowActions` (apply to the focused window, remember and restore frames) and `RightKitZoomButtonMaximizer`. Titles and default key bindings stay with the host. Additive.
 
 ## 0.12.0 - 2026-12-22
 
