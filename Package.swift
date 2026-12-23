@@ -218,7 +218,7 @@ let package = Package(
         .target(name: "RightKitToolHosts", path: "swift/RightKitSwift/Sources/RightKitToolHosts"),
         .target(name: "RightKitCloudProviders", dependencies: ["RightKitCredentials", "RightKitOAuth"], path: "swift/RightKitSwift/Sources/RightKitCloudProviders"),
         .target(name: "RightKitGitHub", dependencies: ["RightKitCredentials", "RightKitOAuth"], path: "swift/RightKitSwift/Sources/RightKitGitHub"),
-        .target(name: "RightKitAgentMobile", dependencies: ["RightKitAgentClient", "RightKitCloudProviders", "RightKitCredentials", "RightKitFS", "RightKitGitHub", "RightKitTranscriptContent"], path: "swift/RightKitSwift/Sources/RightKitAgentMobile"),
+        .target(name: "RightKitAgentMobile", dependencies: ["RightKitAgentClient", "RightKitCloudProviders", "RightKitCredentials", "RightKitFS", "RightKitGitHub", "RightKitStore", "RightKitTranscriptContent"], path: "swift/RightKitSwift/Sources/RightKitAgentMobile"),
         // File Provider over one folder: identifiers, containment, listing and the extension base class (iOS).
         .target(name: "RightKitFileProvider", path: "swift/RightKitSwift/Sources/RightKitFileProvider"),
         .testTarget(name: "RightKitFileProviderTests", dependencies: ["RightKitFileProvider"], path: "swift/RightKitSwift/Tests/RightKitFileProviderTests"),
