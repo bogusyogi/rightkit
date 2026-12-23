@@ -268,10 +268,7 @@ pub fn run_profile_images(
     if !entitlements.source_auth {
         return Err(EngineError::new(
             "license_required",
-            format!(
-                "Profile image downloads need {} Pro (they use your signed-in session).",
-                ctx.product
-            ),
+            ctx.text.profile_images_need_pro,
         ));
     }
     let limit = resolve_limit(limit);
@@ -581,7 +578,7 @@ mod tests {
 
     fn ctx() -> BatchContext<'static> {
         BatchContext {
-            product: "Product",
+            text: &crate::text::FetchText::FIELD_NAMES,
             new_id: &make_id,
         }
     }

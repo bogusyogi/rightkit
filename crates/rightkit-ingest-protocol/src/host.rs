@@ -6,6 +6,8 @@
 
 use std::sync::OnceLock;
 
+pub use rightkit_media_fetch::text::FetchText;
+
 /// The CloudKit names both ends of the sync share. The phone app declares the same ones.
 #[derive(Debug, Clone, Copy)]
 pub struct CloudNames {
@@ -61,6 +63,14 @@ pub struct IngestText {
     pub speech_unavailable: &'static str,
     /// The speech service failed; `{error}` is its error.
     pub speech_failed: &'static str,
+    /// The folder the speech service shares was not found; `{error}` is the reason.
+    pub speech_folder_unavailable: &'static str,
+    /// The stage line while speech waits or runs; `{position}` is the place in the queue.
+    pub speech_starting: &'static str,
+    pub speech_paused_for_dictation: &'static str,
+    pub speech_loading_model: &'static str,
+    pub speech_waiting: &'static str,
+    pub speech_running: &'static str,
     /// No browser that can hold a sign-in was found.
     pub no_sign_in_browser: &'static str,
     /// A second submit of an active link; `{input}` is the link.
@@ -70,6 +80,8 @@ pub struct IngestText {
     pub update_not_checked: &'static str,
     /// An install of an update that a later check replaced.
     pub update_check_stale: &'static str,
+    /// The sentences of the media downloads.
+    pub fetch: FetchText,
 }
 
 impl IngestText {
@@ -92,11 +104,18 @@ impl IngestText {
         existing_file_in_use: "existing_file_in_use",
         speech_unavailable: "speech_unavailable",
         speech_failed: "speech_failed: {error}",
+        speech_folder_unavailable: "speech_folder_unavailable: {error}",
+        speech_starting: "speech_starting",
+        speech_paused_for_dictation: "speech_paused_for_dictation: {position}",
+        speech_loading_model: "speech_loading_model",
+        speech_waiting: "speech_waiting: {position}",
+        speech_running: "speech_running",
         no_sign_in_browser: "no_sign_in_browser",
         already_queued: "already_queued: {input}",
         update_needs_pro: "update_needs_pro",
         update_not_checked: "update_not_checked",
         update_check_stale: "update_check_stale",
+        fetch: FetchText::FIELD_NAMES,
     };
 }
 

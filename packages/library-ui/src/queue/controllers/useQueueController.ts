@@ -15,7 +15,7 @@ export function useQueueController(args: {
   reportError: (message: string) => void;
   notify: (message: string | null) => void;
   onDetailRerun?: () => void;
-  labels?: QueueActionLabels;
+  labels: QueueActionLabels;
   /** Passed to `useEngineEvents`. */
   fallbackWithoutSnapshot?: boolean;
 }) {
@@ -41,7 +41,7 @@ export function useQueueController(args: {
       .catch((e) => reportError(formatInvokeError(e)));
   }, [visible, beginSnapshot, applySnapshot, reportError]);
 
-  const intake = useQueueIntake({ client, insertJobs, notify, reportError });
+  const intake = useQueueIntake({ client, insertJobs, notify, reportError, labels });
   const actions = useQueueActions({ client, store, notify, reportError, labels, onDetailRerun });
 
   // One identity: it is an effect dependency of useEngineEvents.

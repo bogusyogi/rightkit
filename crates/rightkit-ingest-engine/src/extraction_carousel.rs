@@ -68,7 +68,7 @@ pub(super) fn process_carousel(
             )
         }
     })
-    .map_err(carousel_err)?;
+    .map_err(|error| carousel_err(error, &rightkit_ingest_protocol::host::host().text.fetch))?;
     // The scrape swapped the new slides in. Armed from here, so a cancel, OCR
     // failure or gated write below removes the new folder. A failed or cancelled
     // scrape never reaches here, so the earlier slides survive it.
@@ -138,7 +138,8 @@ pub(super) fn process_carousel(
             "carousel: no caption or slide text extracted",
         ));
     }
-    if let Some(err) = carousel_text_gate(&text) {
+    if let Some(err) = carousel_text_gate(&text, &rightkit_ingest_protocol::host::host().text.fetch)
+    {
         return Err(err);
     }
 

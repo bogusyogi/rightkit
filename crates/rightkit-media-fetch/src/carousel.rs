@@ -38,6 +38,8 @@ const SCRAPE_TIMEOUT: Duration = Duration::from_secs(120);
 #[derive(Debug)]
 pub enum ScrapeErr {
     NeedsAuth(String),
+    /// Instagram answered with an error page; the value is its text.
+    Unavailable(String),
     Other(String),
 }
 
@@ -552,9 +554,7 @@ fn instagram_page_gate(text: &str) -> Option<ScrapeErr> {
     if lower.contains("people under 23 can't see this content")
         || lower.contains("this account has set limits on who can see their profile and content")
     {
-        return Some(ScrapeErr::Other(format!(
-            "Instagram content unavailable: {normalized}"
-        )));
+        return Some(ScrapeErr::Unavailable(normalized));
     }
     if lower.contains("sorry, this page isn't available")
         || lower.contains("this content isn't available")
@@ -562,9 +562,7 @@ fn instagram_page_gate(text: &str) -> Option<ScrapeErr> {
         || lower.contains("sorry, something went wrong")
         || lower.contains("we're working on getting this fixed as soon as we can")
     {
-        return Some(ScrapeErr::Other(format!(
-            "Instagram content unavailable: {normalized}"
-        )));
+        return Some(ScrapeErr::Unavailable(normalized));
     }
     None
 }

@@ -3988,9 +3988,9 @@
       "pkId": "PK105",
       "id": "ci/consumers/rightkit-media-fetch/src/main.rs",
       "files": {
-        "Cargo.toml": "6c3b82fcc645c7a6c4dca7a9eb2512ebd0fd09eae2c8097082d5c67e8c56431c",
-        "README.md": "3b2ea39feb88bb3ca57f10852d7ffa58680d143b14871805238b76fa5ed907da",
-        "src/main.rs": "c16027954c57f18bc731e3d14961c0eb7c534628156106f0cfe5aa4d1f69fc7d"
+        "Cargo.toml": "8cd9661d2923205d1816b51ad1706eeea1380597dff051bd92aa29ad8f448355",
+        "README.md": "b7d0fd4405aa61eff5e3e75ea567b0aee42216d1a971d99327bb15e40f48bc20",
+        "src/main.rs": "f9a471636d68f9a910f931cca0a0ec86b2addab453a71f21d542a54267cd3f3e"
       }
     },
     "rightkit-media-gen": {
