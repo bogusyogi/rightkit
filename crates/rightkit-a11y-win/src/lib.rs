@@ -104,6 +104,10 @@ impl Tree {
         self.items.len() - 1
     }
 
+    pub fn last_mut(&mut self) -> Option<&mut Element> {
+        self.items.last_mut()
+    }
+
     pub fn is_empty(&self) -> bool {
         self.items.is_empty()
     }
