@@ -385,78 +385,6 @@ fn windows_terminal_targets_are_recognized() {
     ));
 }
 
-#[cfg(test)]
-mod terminal_grid_attribution_tests {
-    use super::super::terminal_grid_insertion_attributable as grid;
-
-    const TRANSCRIPT: &str = "I need you to see what is wrong with delivery of paste in the terminal because it keeps failing and the popup still appears";
-
-    /// Claude Code's input box: the transcript wraps across rows, each row starts with a border glyph.
-    fn boxed(rows: &[&str]) -> String {
-        let mut out = String::from("\u{256D}\u{2500}\u{2500}\u{2500}\u{256E}\n");
-        for row in rows {
-            out.push_str("\u{2502} ");
-            out.push_str(row);
-            out.push_str(" \u{2502}\n");
-        }
-        out.push_str("\u{2570}\u{2500}\u{2500}\u{2500}\u{256F}\n  ? for shortcuts\n");
-        out
-    }
-
-    #[test]
-    fn a_wrapped_bordered_paste_is_attributable() {
-        let before = boxed(&[""]);
-        let after = boxed(&[
-            "I need you to see what is wrong with delivery of paste in the",
-            "terminal because it keeps failing and the popup still",
-            "appears",
-        ]);
-        assert!(grid(&before, &after, TRANSCRIPT));
-    }
-
-    #[test]
-    fn a_wrap_inside_a_word_is_attributable() {
-        let before = boxed(&[""]);
-        let after = boxed(&[
-            "I need you to see what is wrong with delivery of paste in the terminal because it keeps fai",
-            "ling and the popup still appears",
-        ]);
-        assert!(grid(&before, &after, TRANSCRIPT));
-    }
-
-    #[test]
-    fn an_unchanged_grid_is_not_attributable() {
-        let screen = boxed(&["some earlier text"]);
-        assert!(!grid(&screen, &screen, TRANSCRIPT));
-    }
-
-    #[test]
-    fn a_grid_that_changed_without_the_transcript_is_not_attributable() {
-        let before = boxed(&[""]);
-        let after = boxed(&["a spinner redrew and nothing was pasted"]);
-        assert!(!grid(&before, &after, TRANSCRIPT));
-    }
-
-    #[test]
-    fn the_transcript_already_on_screen_does_not_count_twice() {
-        let before = boxed(&[TRANSCRIPT]);
-        let after = format!("{before}\nspinner tick");
-        assert!(!grid(&before, &after, TRANSCRIPT));
-    }
-
-    #[test]
-    fn a_second_copy_is_attributable() {
-        let before = boxed(&[TRANSCRIPT]);
-        let after = format!("{before}{}", boxed(&[TRANSCRIPT]));
-        assert!(grid(&before, &after, TRANSCRIPT));
-    }
-
-    #[test]
-    fn an_empty_needle_is_never_attributable() {
-        assert!(!grid("a", "ab", "  \n "));
-    }
-}
-
 use super::*;
 
 #[test]
@@ -531,4 +459,76 @@ fn quiet_window_counts_from_last_receipt() {
         paste_restore_quiet_remaining(Some(now), later),
         std::time::Duration::ZERO
     );
+}
+
+#[cfg(test)]
+mod terminal_grid_attribution_tests {
+    use super::super::terminal_grid_insertion_attributable as grid;
+
+    const TRANSCRIPT: &str = "I need you to see what is wrong with delivery of paste in the terminal because it keeps failing and the popup still appears";
+
+    /// Claude Code's input box: the transcript wraps across rows, each row starts with a border glyph.
+    fn boxed(rows: &[&str]) -> String {
+        let mut out = String::from("\u{256D}\u{2500}\u{2500}\u{2500}\u{256E}\n");
+        for row in rows {
+            out.push_str("\u{2502} ");
+            out.push_str(row);
+            out.push_str(" \u{2502}\n");
+        }
+        out.push_str("\u{2570}\u{2500}\u{2500}\u{2500}\u{256F}\n  ? for shortcuts\n");
+        out
+    }
+
+    #[test]
+    fn a_wrapped_bordered_paste_is_attributable() {
+        let before = boxed(&[""]);
+        let after = boxed(&[
+            "I need you to see what is wrong with delivery of paste in the",
+            "terminal because it keeps failing and the popup still",
+            "appears",
+        ]);
+        assert!(grid(&before, &after, TRANSCRIPT));
+    }
+
+    #[test]
+    fn a_wrap_inside_a_word_is_attributable() {
+        let before = boxed(&[""]);
+        let after = boxed(&[
+            "I need you to see what is wrong with delivery of paste in the terminal because it keeps fai",
+            "ling and the popup still appears",
+        ]);
+        assert!(grid(&before, &after, TRANSCRIPT));
+    }
+
+    #[test]
+    fn an_unchanged_grid_is_not_attributable() {
+        let screen = boxed(&["some earlier text"]);
+        assert!(!grid(&screen, &screen, TRANSCRIPT));
+    }
+
+    #[test]
+    fn a_grid_that_changed_without_the_transcript_is_not_attributable() {
+        let before = boxed(&[""]);
+        let after = boxed(&["a spinner redrew and nothing was pasted"]);
+        assert!(!grid(&before, &after, TRANSCRIPT));
+    }
+
+    #[test]
+    fn the_transcript_already_on_screen_does_not_count_twice() {
+        let before = boxed(&[TRANSCRIPT]);
+        let after = format!("{before}\nspinner tick");
+        assert!(!grid(&before, &after, TRANSCRIPT));
+    }
+
+    #[test]
+    fn a_second_copy_is_attributable() {
+        let before = boxed(&[TRANSCRIPT]);
+        let after = format!("{before}{}", boxed(&[TRANSCRIPT]));
+        assert!(grid(&before, &after, TRANSCRIPT));
+    }
+
+    #[test]
+    fn an_empty_needle_is_never_attributable() {
+        assert!(!grid("a", "ab", "  \n "));
+    }
 }

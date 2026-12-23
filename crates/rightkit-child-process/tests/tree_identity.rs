@@ -82,8 +82,10 @@ fn wait_until_gone(pid: i32, within: Duration) -> bool {
 fn assert_survives(pid: i32, settle: Duration, why: &str) {
     thread::sleep(settle);
     let alive = is_running(pid);
-    // SAFETY: cleanup of this test's own sleeper.
-    unsafe { libc::kill(pid, libc::SIGKILL) };
+    if alive {
+        // SAFETY: cleanup of this test's own sleeper, seen alive just above.
+        unsafe { libc::kill(pid, libc::SIGKILL) };
+    }
     assert!(
         alive,
         "{why}: the group was signalled after the leader was reaped"
@@ -150,8 +152,10 @@ fn terminating_before_the_reap_kills_the_survivor_even_after_the_leader_exited()
     thread::sleep(Duration::from_millis(200));
     child.terminate_tree().expect("terminate");
     let gone = wait_until_gone(survivor, Duration::from_secs(5));
-    // SAFETY: cleanup only.
-    unsafe { libc::kill(survivor, libc::SIGKILL) };
+    if !gone {
+        // SAFETY: cleanup only, of a process that is still there.
+        unsafe { libc::kill(survivor, libc::SIGKILL) };
+    }
     assert!(
         gone,
         "an unreaped leader must still allow the group to be killed"
@@ -178,8 +182,10 @@ fn wait_or_kill_removes_a_straggler_that_ignores_term_after_the_leader_exits() {
         .expect("wait_or_kill");
     assert!(matches!(outcome, WaitOutcome::Exited(_)), "{outcome:?}");
     let gone = wait_until_gone(straggler, Duration::from_secs(2));
-    // SAFETY: cleanup only.
-    unsafe { libc::kill(straggler, libc::SIGKILL) };
+    if !gone {
+        // SAFETY: cleanup only, of a process that is still there.
+        unsafe { libc::kill(straggler, libc::SIGKILL) };
+    }
     assert!(gone, "the straggler outlived wait_or_kill");
     let _ = fs::remove_file(file);
 }
@@ -195,8 +201,10 @@ fn tree_grace_escalates_to_kill_for_a_straggler_after_the_leader_exits() {
         )
         .expect("terminate");
     let gone = wait_until_gone(straggler, Duration::from_secs(2));
-    // SAFETY: cleanup only.
-    unsafe { libc::kill(straggler, libc::SIGKILL) };
+    if !gone {
+        // SAFETY: cleanup only, of a process that is still there.
+        unsafe { libc::kill(straggler, libc::SIGKILL) };
+    }
     assert!(gone, "KILL after the grace must reach a straggler");
     let _ = fs::remove_file(file);
 }

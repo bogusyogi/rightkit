@@ -3,6 +3,10 @@
 
 #![cfg(windows)]
 
+mod common;
+
+use common::{real_user_stores_allowed, ProfileCleanup};
+use rightkit_sandbox::{EnvPolicy, NetworkPolicy, SandboxPolicy};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -14,6 +18,17 @@ fn scratch(name: &str) -> PathBuf {
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).unwrap();
     fs::canonicalize(&dir).unwrap()
+}
+
+/// Deletes the profile the program registers for these grants, however the test ends.
+fn cleanup(read_only: &Path, writable: &Path) -> ProfileCleanup {
+    ProfileCleanup::of(
+        &SandboxPolicy::new()
+            .network(NetworkPolicy::Deny)
+            .env(EnvPolicy::default())
+            .allow_read(read_only)
+            .allow_write(writable),
+    )
 }
 
 fn run_exec(read_only: &Path, writable: &Path, cwd: &Path, script: &str) -> Output {
@@ -34,6 +49,9 @@ fn run_exec(read_only: &Path, writable: &Path, cwd: &Path, script: &str) -> Outp
 
 #[test]
 fn write_into_writable_dir_succeeds() {
+    if !real_user_stores_allowed("write_into_writable_dir_succeeds") {
+        return;
+    }
     let base = scratch("rw");
     let ro = base.join("ro");
     let rw = base.join("rw");
@@ -41,6 +59,7 @@ fn write_into_writable_dir_succeeds() {
     fs::create_dir_all(&rw).unwrap();
     let ro = fs::canonicalize(&ro).unwrap();
     let rw = fs::canonicalize(&rw).unwrap();
+    let _cleanup = cleanup(&ro, &rw);
     let out = run_exec(&ro, &rw, &rw, "echo granted>allowed.txt");
     println!(
         "writable exit={:?}\nstdout={}\nstderr={}",
@@ -59,6 +78,9 @@ fn write_into_writable_dir_succeeds() {
 
 #[test]
 fn write_into_read_only_dir_is_denied() {
+    if !real_user_stores_allowed("write_into_read_only_dir_is_denied") {
+        return;
+    }
     let base = scratch("ro");
     let ro = base.join("ro");
     let rw = base.join("rw");
@@ -66,6 +88,7 @@ fn write_into_read_only_dir_is_denied() {
     fs::create_dir_all(&rw).unwrap();
     let ro = fs::canonicalize(&ro).unwrap();
     let rw = fs::canonicalize(&rw).unwrap();
+    let _cleanup = cleanup(&ro, &rw);
     let out = run_exec(&ro, &rw, &ro, "echo denied>blocked.txt");
     println!(
         "read-only exit={:?}\nstdout={}\nstderr={}",

@@ -1304,6 +1304,8 @@ mod tests {
             );
             std::thread::sleep(Duration::from_millis(20));
         }
+        // It is gone, so its number may be reused: `Drop` must not signal it.
+        let _ = std::fs::remove_file(&holder.0);
     }
 
     #[test]

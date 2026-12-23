@@ -239,6 +239,7 @@ mod tests {
 
     #[cfg(any(windows, target_os = "macos"))]
     #[test]
+    #[ignore = "asks the real system and display to stay awake"]
     fn acquire_and_release_round_trip() {
         let guard = PowerAssertion::acquire("rightkit power test", PowerKind::System).unwrap();
         drop(guard);

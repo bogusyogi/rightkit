@@ -4,6 +4,9 @@
 
 #![cfg(all(windows, feature = "pty"))]
 
+mod common;
+
+use common::{real_user_stores_allowed, ProfileCleanup};
 use rightkit_sandbox::{
     remove_unused_appcontainer_profiles, AppContainerProfile, EnvPolicy, PtyError, PtyReader,
     PtySize, ResourceAuthority, ResourceProfile, Sandbox, SandboxCommand, SandboxError,
@@ -143,9 +146,13 @@ async fn cancel(streamed: &mut StreamedPty) {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn confined_conpty_echo() {
+    if !real_user_stores_allowed("confined_conpty_echo") {
+        return;
+    }
     let _serial = SERIAL.lock().await;
     let scratch = Scratch::new("echo");
     let policy = write_policy(scratch.path());
+    let _cleanup = ProfileCleanup::of(&policy);
     let sandbox = sandbox(ResourceProfile::Expanded);
     let mut streamed = expect_spawned(sandbox.spawn_pty_stream(
         Some(&policy),
@@ -170,6 +177,9 @@ async fn confined_conpty_echo() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn confined_conpty_is_really_confined() {
+    if !real_user_stores_allowed("confined_conpty_is_really_confined") {
+        return;
+    }
     let _serial = SERIAL.lock().await;
     let scratch = Scratch::new("confined");
     let other = Scratch::new("other");
@@ -178,6 +188,7 @@ async fn confined_conpty_is_really_confined() {
     let secret_arg = secret.to_string_lossy().into_owned();
 
     let policy = write_policy(scratch.path());
+    let _cleanup = ProfileCleanup::of(&policy);
     let sandbox = sandbox(ResourceProfile::Expanded);
 
     let mut confined = expect_spawned(sandbox.spawn_pty_stream(
@@ -209,9 +220,13 @@ async fn confined_conpty_is_really_confined() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn conpty_stream_is_lossless_and_has_backpressure() {
+    if !real_user_stores_allowed("conpty_stream_is_lossless_and_has_backpressure") {
+        return;
+    }
     let _serial = SERIAL.lock().await;
     let scratch = Scratch::new("lossless");
     let policy = write_policy(scratch.path());
+    let _cleanup = ProfileCleanup::of(&policy);
     let sandbox = sandbox(ResourceProfile::Expanded);
     let mut streamed = expect_spawned(sandbox.spawn_pty_stream(
         Some(&policy),
@@ -291,9 +306,13 @@ fn has_powershell(names: &[String]) -> bool {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn cancel_kills_the_whole_confined_tree() {
+    if !real_user_stores_allowed("cancel_kills_the_whole_confined_tree") {
+        return;
+    }
     let _serial = SERIAL.lock().await;
     let scratch = Scratch::new("cancel");
     let policy = write_policy(scratch.path());
+    let _cleanup = ProfileCleanup::of(&policy);
     let sandbox = sandbox(ResourceProfile::Expanded);
     let mut streamed = expect_spawned(sandbox.spawn_pty_stream(
         Some(&policy),
@@ -337,9 +356,13 @@ async fn cancel_kills_the_whole_confined_tree() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn slot_released_on_drop() {
+    if !real_user_stores_allowed("slot_released_on_drop") {
+        return;
+    }
     let _serial = SERIAL.lock().await;
     let scratch = Scratch::new("slot");
     let policy = write_policy(scratch.path());
+    let _cleanup = ProfileCleanup::of(&policy);
     let sandbox = sandbox(ResourceProfile::Practical);
     let hold = || cmd_command(scratch.path(), &["/k"]);
 
@@ -358,6 +381,9 @@ async fn slot_released_on_drop() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn deny_read_is_refused_before_any_process() {
+    if !real_user_stores_allowed("deny_read_is_refused_before_any_process") {
+        return;
+    }
     let _serial = SERIAL.lock().await;
     let scratch = Scratch::new("deny");
     let sandbox = sandbox(ResourceProfile::Practical);
@@ -374,6 +400,7 @@ async fn deny_read_is_refused_before_any_process() {
 
     // No slot leaked: the single Practical slot is still free for the next spawn.
     let policy = write_policy(scratch.path());
+    let _cleanup = ProfileCleanup::of(&policy);
     let mut next = expect_spawned(sandbox.spawn_pty_stream(
         Some(&policy),
         cmd_command(scratch.path(), &["/k"]),
@@ -384,9 +411,13 @@ async fn deny_read_is_refused_before_any_process() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn profile_entry_point() {
+    if !real_user_stores_allowed("profile_entry_point") {
+        return;
+    }
     let _serial = SERIAL.lock().await;
     let scratch = Scratch::new("profile");
     let policy = write_policy(scratch.path());
+    let _cleanup = ProfileCleanup::of(&policy);
     let profile = AppContainerProfile::for_policy(&policy).expect("the container profile");
     let sandbox = sandbox(ResourceProfile::Expanded);
     let mut streamed = expect_spawned(sandbox.spawn_pty_stream_in_profile(
@@ -408,9 +439,13 @@ async fn profile_entry_point() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn resize_and_input() {
+    if !real_user_stores_allowed("resize_and_input") {
+        return;
+    }
     let _serial = SERIAL.lock().await;
     let scratch = Scratch::new("resize");
     let policy = write_policy(scratch.path());
+    let _cleanup = ProfileCleanup::of(&policy);
     let sandbox = sandbox(ResourceProfile::Expanded);
     let mut streamed = expect_spawned(sandbox.spawn_pty_stream(
         Some(&policy),
@@ -456,9 +491,13 @@ async fn resize_and_input() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn conpty_accepts_and_ignores_pixel_size() {
+    if !real_user_stores_allowed("conpty_accepts_and_ignores_pixel_size") {
+        return;
+    }
     let _serial = SERIAL.lock().await;
     let scratch = Scratch::new("pixels");
     let policy = write_policy(scratch.path());
+    let _cleanup = ProfileCleanup::of(&policy);
     let sandbox = sandbox(ResourceProfile::Expanded);
     let mut streamed = expect_spawned(sandbox.spawn_pty_stream(
         Some(&policy),
@@ -483,6 +522,7 @@ async fn conpty_accepts_and_ignores_pixel_size() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+#[ignore = "deletes every unused AppContainer profile of the real user"]
 async fn outside_a_tokio_runtime_no_profile_is_created() {
     let _serial = SERIAL.lock().await;
     let scratch = Scratch::new("no-runtime");

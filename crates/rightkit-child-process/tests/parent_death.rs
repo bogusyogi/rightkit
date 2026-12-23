@@ -262,7 +262,9 @@ fn untied_child_survives_its_parent_being_sigkilled() {
     // Longer than the tied path's grace, so a delayed kill would also show up here.
     thread::sleep(GONE_WITHIN);
     let survived = !is_gone(role.child_pid);
-    group_kill(role.child_pid);
+    if survived {
+        group_kill(role.child_pid);
+    }
     assert!(
         survived,
         "untied child {} died with its parent without the option",
