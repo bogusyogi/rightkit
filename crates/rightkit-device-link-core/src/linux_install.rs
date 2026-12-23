@@ -77,16 +77,19 @@ fn read_artifact(entry: &Value, url: Option<&Value>) -> Result<LinuxArtifact, St
     })
 }
 
-pub fn parse_manifest(manifest: &str, urls: &str) -> Result<LinuxOffer, String> {
+/// `app` is the name the manifest must carry.
+pub fn parse_manifest(manifest: &str, urls: &str, app: &str) -> Result<LinuxOffer, String> {
     if manifest.len() as u64 > MAX_MANIFEST_BYTES || urls.len() as u64 > MAX_MANIFEST_BYTES {
         return Err("the Linux digest manifest is too large".into());
     }
     let value: Value =
         serde_json::from_str(manifest).map_err(|_| "the Linux digest manifest is not JSON")?;
     if value.get("schema").and_then(Value::as_str) != Some("rightkit.linux-artifacts/1")
-        || value.get("app").and_then(Value::as_str) != Some("pulse")
+        || value.get("app").and_then(Value::as_str) != Some(app)
     {
-        return Err("the Linux digest manifest is not rightkit.linux-artifacts/1 for pulse".into());
+        return Err(format!(
+            "the Linux digest manifest is not rightkit.linux-artifacts/1 for {app}"
+        ));
     }
     let listed: &Map<String, Value> = value
         .get("artifacts")
