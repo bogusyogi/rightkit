@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Windows: `malware_scan` finds the Defender scanner in `C:\Program Files\Windows Defender` on a PC without the `Platform` folder. It stopped at the missing folder, so every scan there was `Unavailable`.
+- Add `publish_download_scanned` and `SavedDownload` (feature `fs`): the save also returns the scanner's verdict, so an app can say that a file was saved but not scanned. `publish_download` is unchanged. Additive.
 
 ## 0.5.6
 
