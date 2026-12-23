@@ -9,7 +9,7 @@ use rightkit_time::{unix_millis_now, Date};
 use serde_json::{json, Value};
 
 use crate::flow::{
-    apply_remote, date_after, entries_json, proposal_source, proposals_json, question_limit,
+    apply_remote, date_after, entries_json, holds, proposal_source, proposals_json, question_limit,
     questions_json, remove_by_target, review_date, review_days, set_outcome_name, stale_count,
     task_areas,
 };
@@ -199,22 +199,23 @@ impl Service<'_> {
         }
     }
 
-    /// The rows to sync; none while the profile may not be used.
+    /// The rows to sync. Refused while the profile may not be used: an empty list would say that the
+    /// owner deleted every entry.
     pub fn sync_rows(&self) -> Result<Vec<SyncRow>> {
-        if self.host.access().denied.is_some() {
-            return Ok(Vec::new());
-        }
+        self.host.access().require()?;
         Ok(profile_rows(&self.load()?))
     }
 
-    pub fn sync_apply(&self, rows: &[Vec<u8>]) -> Result<()> {
+    /// Lands rows from another computer. Says for each, in order, whether the profile holds it now, in
+    /// this version or a newer one.
+    pub fn sync_apply(&self, rows: &[Vec<u8>]) -> Result<Vec<bool>> {
         self.host.access().require()?;
         let _one = CHANGE.lock().unwrap_or_else(|e| e.into_inner());
         let mut state = self.load()?;
         if apply_remote(&mut state, rows) {
             self.save(&state)?;
         }
-        Ok(())
+        Ok(rows.iter().map(|body| holds(&state, body)).collect())
     }
 
     pub fn sync_remove(&self, derive: &dyn Fn(&str, &str) -> String, target: &str) -> Result<()> {
@@ -429,5 +430,54 @@ impl Service<'_> {
         state.reject(id, &owner).map_err(rejected)?;
         self.save(&state)?;
         Ok(json!({ "rejected": true }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// An app whose owner has switched the profile off.
+    struct Off;
+
+    impl Host for Off {
+        fn dir(&self) -> Option<PathBuf> {
+            None
+        }
+        fn access(&self) -> Access {
+            Access {
+                enabled: false,
+                switches: Switches::default(),
+                denied: Some(Refusal::new("profile_off", "the profile is off")),
+            }
+        }
+        fn request_approval(&self, _: &str, _: &str, _: &str) -> Result<String> {
+            Err(Refusal::new("unused", ""))
+        }
+        fn take_approval(&self, _: &str, _: &str, _: &str, _: &str) -> Result<()> {
+            Err(Refusal::new("unused", ""))
+        }
+        fn specialist_areas(&self, _: &str) -> Result<(Vec<String>, bool)> {
+            Err(Refusal::new("unused", ""))
+        }
+    }
+
+    #[test]
+    fn a_profile_that_is_off_does_not_tell_sync_that_it_is_empty() {
+        let service = Service {
+            host: &Off,
+            config: ServiceConfig {
+                approval_tool: "",
+                view_intro: "",
+                no_state_folder: "",
+                answer_labels: &[],
+                answer_refused: "",
+                reject_labels: &[],
+                reject_refused: "",
+                templates: &Vec::new,
+            },
+        };
+        let refused = service.sync_rows().expect_err("refused");
+        assert_eq!(refused.code, "profile_off");
     }
 }

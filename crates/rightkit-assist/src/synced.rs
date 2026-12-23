@@ -3,6 +3,7 @@ use std::path::PathBuf;
 
 use rightkit_sync::adapter::{Row, Rows};
 use rightkit_sync::families::item_id;
+use rightkit_sync::ApplyOutcome;
 
 use crate::facts::Fact;
 use crate::instruction::{merge_synced, StandingInstruction, SyncedRule};
@@ -33,15 +34,17 @@ impl<S: AssistStore + Send + Sync> Rows for FactRows<S> {
             .collect())
     }
 
-    fn put(&self, rows: &[Row]) -> Result<(), String> {
-        let incoming: Vec<Fact> = rows
-            .iter()
-            .filter_map(|row| serde_json::from_slice::<Fact>(&row.body).ok())
-            .collect();
+    fn put(&self, rows: &[Row]) -> Result<Vec<ApplyOutcome>, String> {
         self.0.update(|state| {
-            for fact in incoming {
-                state.facts.entry(fact.id.clone()).or_insert(fact);
-            }
+            rows.iter()
+                .map(|row| match serde_json::from_slice::<Fact>(&row.body) {
+                    Ok(fact) => {
+                        state.facts.entry(fact.id.clone()).or_insert(fact);
+                        ApplyOutcome::Applied
+                    }
+                    Err(_) => ApplyOutcome::Skipped("not a fact".to_string()),
+                })
+                .collect()
         })
     }
 
@@ -84,31 +87,42 @@ impl<S: AssistStore + Send + Sync> Rows for InstructionRows<S> {
             .collect())
     }
 
-    fn put(&self, rows: &[Row]) -> Result<(), String> {
-        let incoming: Vec<StandingInstruction> = rows
-            .iter()
-            .filter_map(|row| serde_json::from_slice::<StandingInstruction>(&row.body).ok())
-            .collect();
+    fn put(&self, rows: &[Row]) -> Result<Vec<ApplyOutcome>, String> {
         let mut conflicts = Vec::new();
+        let mut outcomes = Vec::with_capacity(rows.len());
         self.store.update(|state| {
-            for instruction in incoming {
+            for row in rows {
+                let Ok(instruction) = serde_json::from_slice::<StandingInstruction>(&row.body)
+                else {
+                    outcomes.push(ApplyOutcome::Skipped("not an instruction".to_string()));
+                    continue;
+                };
                 let id = instruction.id.clone();
                 match merge_synced(state.instructions.get(&id), instruction) {
                     SyncedRule::Take(rule) => {
-                        state.instructions.insert(id, rule);
+                        state.instructions.insert(id.clone(), rule);
                     }
                     SyncedRule::Keep => {}
                     SyncedRule::Conflict {
                         local_digest,
                         incoming_digest,
-                    } => conflicts.push((id, local_digest, incoming_digest)),
+                    } => conflicts.push((id.clone(), local_digest, incoming_digest)),
                 }
+                let held = state
+                    .instructions
+                    .get(&id)
+                    .is_some_and(|rule| !rule.builtin);
+                outcomes.push(if held {
+                    ApplyOutcome::Applied
+                } else {
+                    ApplyOutcome::Skipped("a built-in instruction does not travel".to_string())
+                });
             }
         })?;
         for (id, local_digest, incoming_digest) in conflicts {
             (self.conflict)(&id, &local_digest, &incoming_digest);
         }
-        Ok(())
+        Ok(outcomes)
     }
 
     fn remove(&self, id: &str) -> Result<(), String> {
@@ -145,11 +159,20 @@ impl Rows for CursorRows {
             .collect())
     }
 
-    fn put(&self, rows: &[Row]) -> Result<(), String> {
-        for row in rows {
-            poll::cursor_apply(&self.dir, &row.body, self.warn)?;
-        }
-        Ok(())
+    fn put(&self, rows: &[Row]) -> Result<Vec<ApplyOutcome>, String> {
+        rows.iter()
+            .map(|row| {
+                if serde_json::from_slice::<serde_json::Value>(&row.body).is_err() {
+                    return Ok(ApplyOutcome::Skipped("not a cursor".to_string()));
+                }
+                let mut unsaved = None;
+                poll::cursor_apply(&self.dir, &row.body, |event, message| {
+                    unsaved = Some(message.to_owned());
+                    (self.warn)(event, message);
+                })?;
+                Ok(unsaved.map_or(ApplyOutcome::Applied, ApplyOutcome::Deferred))
+            })
+            .collect()
     }
 
     fn remove(&self, _id: &str) -> Result<(), String> {

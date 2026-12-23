@@ -20,7 +20,7 @@ use crate::profile::MisfirePolicy;
 use crate::rows::{
     delete_row, get_row, list_rows, misfire_of, misfire_word, upsert_row, ScheduleRow,
 };
-use crate::runner::{claim_due, RunnerSchedule, TickOutcome};
+use crate::runner::{claim_due, RunnerError, RunnerSchedule, TickOutcome};
 use crate::time::next_due_epoch_minute_in_time_zone;
 use crate::timezone::normalize_time_zone;
 
@@ -349,23 +349,35 @@ pub fn remove(conn: &Connection, params: &Value) -> ServiceResult<Value> {
     Ok(json!({ "id": id, "removed": removed }))
 }
 
-/// Lands one row that arrived through the owner's own encrypted sync, when it is newer than the one held. A row this host cannot
-/// hold (the cap, a spec it refuses) is skipped, not an error. Reach this from the sync engine only: a row carries the owner's
-/// confirmation.
-pub fn apply_synced_row(conn: &Connection, row: &ScheduleRow) -> Result<(), String> {
+/// What [`apply_synced_row`] did with a row.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SyncedRow {
+    /// The schedule is held, in this version or a newer one.
+    Held,
+    /// There is no room for another schedule. Offer the row again later.
+    Full,
+    /// This host refuses the row, for the reason given, and always will.
+    Refused(String),
+}
+
+/// Lands one row that arrived through the owner's own encrypted sync, when it is newer than the one held. An `Err` is a database
+/// that could not be read or written. Reach this from the sync engine only: a row carries the owner's confirmation.
+pub fn apply_synced_row(conn: &Connection, row: &ScheduleRow) -> Result<SyncedRow, String> {
     match get_row(conn, &row.id).map_err(|e| e.to_string())? {
-        Some(local) if local.updated_ms >= row.updated_ms => return Ok(()),
+        Some(local) if local.updated_ms >= row.updated_ms => return Ok(SyncedRow::Held),
         Some(_) => {}
         None => {
             let held = list_rows(conn).map_err(|e| e.to_string())?.len();
             if held as i64 >= MAX_SCHEDULES {
-                return Ok(());
+                return Ok(SyncedRow::Full);
             }
         }
     }
-    // A row the library refuses (an invalid spec) is skipped, never retried forever.
-    let _ = upsert_row(conn, row);
-    Ok(())
+    match upsert_row(conn, row) {
+        Ok(_) => Ok(SyncedRow::Held),
+        Err(RunnerError::Spec(why)) => Ok(SyncedRow::Refused(why)),
+        Err(error) => Err(error.to_string()),
+    }
 }
 
 /// Asks the runner for the due minutes of every confirmed schedule. `None` when the confirmed list cannot be read (nothing is

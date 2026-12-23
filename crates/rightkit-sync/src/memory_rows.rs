@@ -2,6 +2,7 @@
 //! repository text), how a received one is pushed, and the book that keeps both sides idempotent.
 use crate::adapter::{Row, Rows};
 use crate::families::item_id;
+use crate::ApplyOutcome;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
@@ -542,11 +543,13 @@ impl Rows for MemoryRows {
         Ok(rows.into_values().collect())
     }
 
-    fn put(&self, rows: &[Row]) -> Result<(), String> {
+    /// Every row is kept in the book, also one Membrane refused, so every row is held.
+    fn put(&self, rows: &[Row]) -> Result<Vec<ApplyOutcome>, String> {
         let _held = hold_book();
         let mut book = load_book(&self.0)?;
         let lines = memory_lines(&self.0)?;
-        take_in(&self.0, &mut book, rows, &lines)
+        take_in(&self.0, &mut book, rows, &lines)?;
+        Ok(rows.iter().map(|_| ApplyOutcome::Applied).collect())
     }
 
     fn remove(&self, id: &str) -> Result<(), String> {

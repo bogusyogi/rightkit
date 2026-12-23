@@ -244,6 +244,20 @@ pub fn apply_remote(state: &mut ProfileState, rows: &[Vec<u8>]) -> bool {
     changed
 }
 
+/// Whether `state` has the entry, proposal or rejection the row `body` names.
+pub fn holds(state: &ProfileState, body: &[u8]) -> bool {
+    let Ok(value) = serde_json::from_slice::<Value>(body) else {
+        return false;
+    };
+    let key = value["key"].as_str().unwrap_or("");
+    match value["kind"].as_str() {
+        Some("entry") => state.entries.contains_key(key),
+        Some("proposal") => state.proposals.contains_key(key),
+        Some("rejection") => state.rejected.contains_key(key),
+        _ => false,
+    }
+}
+
 /// Removes the entry or proposal whose sync item id is `target`, where `derive(kind, key)` is how the sync layer names a
 /// row. Returns whether anything was removed.
 pub fn remove_by_target(

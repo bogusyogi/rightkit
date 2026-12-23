@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.2.7
+- `synced`: an Inbox row that cannot be read is reported as skipped, not as landed.
 - Additive: `inbox_api` (`list`, `get`, `dismiss`, `snooze`, `load`), the owner's Inbox reads and changes from a client's JSON params.
 - Additive: feature `sync`, module `synced` (`InboxRows`): the Inbox as a `rightkit-sync` family.
 

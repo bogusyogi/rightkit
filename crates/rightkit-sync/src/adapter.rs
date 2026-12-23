@@ -23,9 +23,12 @@ pub struct Row {
 pub trait Rows: Send + Sync {
     /// The number of this family's body layout.
     fn schema(&self) -> u32;
+    /// Every row held. A store that may not or cannot be read answers an error, never a short list: a row that is missing here
+    /// counts as deleted by the owner.
     fn all(&self) -> Result<Vec<Row>, String>;
-    /// Lands rows that came from another computer. Last-writer-wins and the family's own rules are applied here.
-    fn put(&self, rows: &[Row]) -> Result<(), String>;
+    /// Lands rows that came from another computer. Last-writer-wins and the family's own rules are applied here. One answer per
+    /// row, in order: `Applied` when the store holds the row now, in this version or a newer one.
+    fn put(&self, rows: &[Row]) -> Result<Vec<ApplyOutcome>, String>;
     /// Removes the row with sync item id `id` (a tombstone arrived). Idempotent.
     fn remove(&self, id: &str) -> Result<(), String>;
 }
@@ -83,7 +86,6 @@ impl<R: Rows> LocalStore<FamilyItem> for Adapter<R> {
                 body: item.body.clone(),
             })
             .collect();
-        self.rows.put(&rows).map_err(persistence)?;
-        Ok(items.iter().map(|_| ApplyOutcome::Applied).collect())
+        self.rows.put(&rows).map_err(persistence)
     }
 }

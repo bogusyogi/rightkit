@@ -1,6 +1,7 @@
 //! The Inbox as a sync family. Deliveries stay on the computer that made them.
 use rightkit_sync::adapter::{Row, Rows};
 use rightkit_sync::families::item_id;
+use rightkit_sync::ApplyOutcome;
 
 use crate::inbox::{merge_synced_items, synced_version, InboxItem, InboxStore};
 
@@ -28,12 +29,20 @@ impl<S: InboxStore + Send + Sync> Rows for InboxRows<S> {
             .collect())
     }
 
-    fn put(&self, rows: &[Row]) -> Result<(), String> {
-        let incoming: Vec<InboxItem> = rows
+    fn put(&self, rows: &[Row]) -> Result<Vec<ApplyOutcome>, String> {
+        let mut incoming: Vec<InboxItem> = Vec::new();
+        let outcomes = rows
             .iter()
-            .filter_map(|row| serde_json::from_slice::<InboxItem>(&row.body).ok())
+            .map(|row| match serde_json::from_slice(&row.body) {
+                Ok(item) => {
+                    incoming.push(item);
+                    ApplyOutcome::Applied
+                }
+                Err(_) => ApplyOutcome::Skipped("not an Inbox item".to_string()),
+            })
             .collect();
-        self.0.update(|items| merge_synced_items(items, incoming))
+        self.0.update(|items| merge_synced_items(items, incoming))?;
+        Ok(outcomes)
     }
 
     fn remove(&self, id: &str) -> Result<(), String> {

@@ -86,6 +86,10 @@ pub trait SyncHost: Send + Sync {
     fn copies(&self) -> Vec<Box<dyn LocalCopy>>;
     /// The families that sync, in pass order.
     fn families(&self) -> &'static [Family];
+    /// `false` while the owner has switched the family's data off: its pass is not run then.
+    fn may_sync(&self, _family: Family) -> bool {
+        true
+    }
     fn store(&self, family: Family, device: &str) -> Arc<dyn LocalStore<FamilyItem>>;
     /// A family's pass reached `Synced`.
     fn family_synced(&self, family: Family);
@@ -400,6 +404,9 @@ impl SyncRuntime {
         let mut last_error = None;
         let mut reached = false;
         for (family, engine) in run.engines.iter_mut() {
+            if !self.host.may_sync(*family) {
+                continue;
+            }
             let report = engine.run_pass();
             reached |= matches!(
                 report.outcome,

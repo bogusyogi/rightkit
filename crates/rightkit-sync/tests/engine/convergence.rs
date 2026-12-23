@@ -252,14 +252,56 @@ fn desktop_style_local_deletion_inference_writes_one_tombstone() {
     let zone = MemoryBackend::new();
     let (mut a, mut b) = (device(&zone, true), device(&zone, false));
     a.local.put("x", "v", 1, 1);
+    a.local.put("y", "v", 2, 2);
     a.pass();
     b.pass();
-    assert_eq!(b.local.len(), 1);
+    assert_eq!(b.local.len(), 2);
     a.local.0.lock().unwrap().remove("x"); // app deleted without telling the engine
     let r = a.pass();
     assert_eq!(r.tombstones_written, 1);
     b.pass();
-    assert_eq!(b.local.len(), 0);
+    assert_eq!(b.local.len(), 1);
+}
+
+#[test]
+fn a_store_that_lost_every_item_deletes_nothing_elsewhere() {
+    let zone = MemoryBackend::new();
+    let (mut a, mut b) = (device(&zone, true), device(&zone, true));
+    for id in ["x", "y"] {
+        a.local.put(id, "v", 1, 1);
+    }
+    a.pass();
+    b.pass();
+    a.local.0.lock().unwrap().clear();
+    assert_eq!(a.pass().tombstones_written, 0);
+    // A new item in the emptied store does not turn the lost ones into deletions later.
+    a.local.put("z", "v", 3, 3);
+    for _ in 0..2 {
+        assert_eq!(a.pass().tombstones_written, 0);
+        b.pass();
+    }
+    assert_eq!(b.local.len(), 3);
+    // Said explicitly, the deletion travels.
+    a.engine.note_deleted("x").unwrap();
+    a.pass();
+    b.pass();
+    assert_eq!(b.local.text("x"), None);
+    assert_eq!(b.local.len(), 2);
+}
+
+#[test]
+fn an_item_deleted_right_after_it_arrived_is_deleted_everywhere() {
+    let zone = MemoryBackend::new();
+    let (mut a, mut b) = (device(&zone, true), device(&zone, true));
+    a.local.put("x", "v", 1, 1);
+    a.local.put("y", "v", 2, 2);
+    a.pass();
+    b.pass();
+    b.local.0.lock().unwrap().remove("x");
+    assert_eq!(b.pass().tombstones_written, 1);
+    a.pass();
+    assert_eq!(a.local.text("x"), None);
+    assert_eq!(a.local.len(), 1);
 }
 
 /// Answers each unseen "Req" record with one "Resp" record and remembers the

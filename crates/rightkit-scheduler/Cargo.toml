@@ -21,7 +21,7 @@ sync = ["dep:rightkit-sync"]
 iana-full = ["dep:jiff"]
 
 [dependencies]
-rightkit-sync = { version = "0.4.6", path = "../rightkit-sync", default-features = false, features = ["cipher"], optional = true }
+rightkit-sync = { version = "0.4.7", path = "../rightkit-sync", default-features = false, features = ["cipher"], optional = true }
 rightkit-wait = { version = "0.1.0", path = "../rightkit-wait" }
 rightkit-agent-engine-protocol = { version = "0.5.0", path = "../rightkit-agent-engine-protocol" }
 serde = { version = "1", features = ["derive"] }

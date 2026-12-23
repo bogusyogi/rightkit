@@ -24,7 +24,12 @@ pub struct SyncConfig {
     pub ordered_new_publication: bool,
     /// Treat a known-published item that vanished from the local store as a
     /// local deletion (desktop). Apps with explicit `note_deleted` calls
-    /// (iOS) leave this off.
+    /// (iOS) leave this off. Only an item this store itself listed in an
+    /// earlier pass counts, and only against a complete listing: an error
+    /// fails the pass. When none of the listed items is left, the store is
+    /// taken for lost or emptied, not for deleted by the user: nothing is
+    /// inferred (event `local_deletions_held`), and only `note_deleted`
+    /// deletes those items elsewhere.
     pub infer_local_deletions: bool,
     /// When the signed-in account or scope differs from the one the ledger is bound to, pause
     /// instead of resetting the ledger and publishing local history into the new account. The
@@ -748,6 +753,9 @@ where
                             l.pending_apply.insert(id, server_rec);
                         })?;
                     }
+                    Some(ApplyOutcome::Skipped(why)) => self
+                        .observer
+                        .event("apply_skipped", &format!("{}: {why}", header.id)),
                     _ => rep.downloaded += 1,
                 }
             }
@@ -811,6 +819,7 @@ where
                     l.change_token = None;
                     l.remote_versions.clear();
                     l.aliases.clear();
+                    l.listed.clear();
                     l.pending_tombstones.clear();
                     l.has_synced = false;
                 })?;
@@ -1067,17 +1076,7 @@ where
             }
         }
         let infer = self.config.infer_local_deletions;
-        let mut gone_candidates: HashSet<String> = if infer {
-            let l = self.store.ledger();
-            l.remote_versions
-                .keys()
-                .filter(|id| !l.tombstones.contains_key(*id))
-                .filter(|id| !l.pending_apply.contains_key(*id))
-                .cloned()
-                .collect()
-        } else {
-            HashSet::new()
-        };
+        let mut seen: BTreeSet<String> = BTreeSet::new();
         let mut queued_unseen: HashSet<String> = self
             .store
             .ledger()
@@ -1094,9 +1093,6 @@ where
         let mut failed_uploads = 0usize;
         self.scan_local(|item| {
             let header = self.mapper.header(&item);
-            if infer {
-                gone_candidates.remove(&header.id);
-            }
             queued_unseen.remove(&header.id);
             let canon = canonical.get(&header.id);
             if let Some(RemoteEntry {
@@ -1111,6 +1107,9 @@ where
             if self.store.ledger().tombstones.contains_key(&header.id) {
                 rep.blocked_reuploads += 1;
                 return Ok(());
+            }
+            if infer {
+                seen.insert(header.id.clone());
             }
             if self.store.ledger().withheld.contains(&header.id) {
                 return Ok(());
@@ -1187,20 +1186,33 @@ where
         let mut uploads: Vec<Upload<M::Item>> =
             queue.heap.into_iter().map(|queued| queued.upload).collect();
 
-        // Inferred deletions (desktop): published item vanished locally.
+        // Inferred deletions (desktop): a published item this store listed before is gone from it.
         if infer {
-            let gone: Vec<String> = gone_candidates.into_iter().collect();
-            if !gone.is_empty() {
+            let l = self.store.ledger();
+            let mut gone: Vec<String> = l
+                .listed
+                .difference(&seen)
+                .filter(|id| l.remote_versions.contains_key(*id))
+                .filter(|id| !l.pending_apply.contains_key(*id))
+                .cloned()
+                .collect();
+            if !gone.is_empty() && l.listed.is_disjoint(&seen) {
+                self.observer
+                    .event("local_deletions_held", &gone.len().to_string());
+                gone.clear();
+            }
+            if l.listed != seen {
                 let now = self.clock.now_ms();
                 self.store.mutate(|l| {
-                    for id in gone {
-                        l.bury(&id, now);
-                        l.pending_tombstones.insert(id);
+                    for id in &gone {
+                        l.bury(id, now);
+                        l.pending_tombstones.insert(id.clone());
                     }
+                    l.listed = seen;
                 })?;
-                if !self.flush_tombstones(&canonical, generation, rep)? {
-                    pending.push("tombstones pending".into());
-                }
+            }
+            if !gone.is_empty() && !self.flush_tombstones(&canonical, generation, rep)? {
+                pending.push("tombstones pending".into());
             }
         }
 
@@ -1434,14 +1446,19 @@ where
                 ));
             }
             drop(items);
-            let mut applied_ids: Vec<String> = Vec::new();
+            let mut settled_ids: Vec<String> = Vec::new();
             let mut stash: Vec<(String, RawRecord)> = Vec::new();
             for (i, out) in decoded_at.into_iter().zip(outcomes) {
                 let p = &chunk[i];
                 match out {
                     ApplyOutcome::Applied => {
                         rep.downloaded += 1;
-                        applied_ids.push(p.id.clone());
+                        settled_ids.push(p.id.clone());
+                    }
+                    ApplyOutcome::Skipped(why) => {
+                        self.observer
+                            .event("apply_skipped", &format!("{}: {why}", p.id));
+                        settled_ids.push(p.id.clone());
                     }
                     ApplyOutcome::Deferred(why) => {
                         deferred += 1;
@@ -1458,12 +1475,12 @@ where
                 }
             }
             let touches_ledger = !stash.is_empty()
-                || applied_ids
+                || settled_ids
                     .iter()
                     .any(|id| self.store.ledger().pending_apply.contains_key(id));
             if touches_ledger {
                 self.store.mutate(|l| {
-                    for id in applied_ids {
+                    for id in settled_ids {
                         l.pending_apply.remove(&id);
                     }
                     for (id, rec) in stash {
@@ -1475,6 +1492,19 @@ where
         drop(plan);
         if deferred > 0 {
             pending.push(format!("{deferred} download(s) deferred"));
+        }
+        // List what has just landed, so that its deletion before the next pass is seen too. Without
+        // this second listing (an error) the next pass lists it.
+        let mut landed: Vec<String> = Vec::new();
+        if infer && rep.downloaded > 0 {
+            let listing = self.scan_local(|item| {
+                landed.push(self.mapper.header(&item).id);
+                Ok(())
+            });
+            if let Err(error) = listing {
+                landed.clear();
+                self.observer.event("relist_failed", &error.to_string());
+            }
         }
 
         // Remote versions + advance the token: only now, after everything
@@ -1505,6 +1535,11 @@ where
                 l.change_token = token;
             }
             l.has_synced = true;
+            for id in landed {
+                if !l.tombstones.contains_key(&id) {
+                    l.listed.insert(id);
+                }
+            }
             for f in flags {
                 l.flags.insert(f);
             }
