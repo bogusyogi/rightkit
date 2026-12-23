@@ -1255,3 +1255,559 @@ pub fn find_by_sha256(ctx: &Context, sha256: &str) -> GenResult<Option<String>> 
     }
     Ok(None)
 }
+
+#[cfg(test)]
+mod caller_tests {
+    use super::*;
+
+    fn scratch(label: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "rightkit-caller-lib-{label}-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn asset<'a>(caller: &'a crate::host::Caller) -> CallerAsset<'a> {
+        CallerAsset {
+            caller,
+            provider: "local-image",
+            model: "m",
+            job_id: "j1",
+            prompt: "a cat",
+            aspect: "1:1",
+            cost_usd: 0.0,
+        }
+    }
+
+    #[test]
+    fn registering_tags_the_entry_and_is_idempotent_per_caller() {
+        let root = scratch("register");
+        let ctx = Context::new(root.clone());
+        let post = crate::host::parse_caller("PostApp").unwrap();
+        let cut = crate::host::parse_caller("CutApp").unwrap();
+        let a = register_caller_asset(&ctx, b"png-bytes", "image/png", &asset(&post)).unwrap();
+        let again = register_caller_asset(&ctx, b"png-bytes", "image/png", &asset(&post)).unwrap();
+        assert_eq!(a.asset_id, again.asset_id);
+        assert_eq!(std::fs::read(&a.path).unwrap(), b"png-bytes");
+        assert!(a.path.starts_with(root.join("library")));
+        let tag: serde_json::Value = serde_json::from_slice(
+            &std::fs::read(
+                a.path
+                    .with_file_name(format!("{}.png.caller.json", a.asset_id)),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            (tag["caller"].as_str(), tag["label"].as_str()),
+            (Some("postapp"), Some("PostApp"))
+        );
+        let other = register_caller_asset(&ctx, b"png-bytes", "image/png", &asset(&cut)).unwrap();
+        assert_ne!(
+            a.asset_id, other.asset_id,
+            "another caller's identical bytes are a separate entry"
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_differing_file_in_the_entry_is_refused_not_overwritten() {
+        let root = scratch("conflict");
+        let ctx = Context::new(root.clone());
+        let post = crate::host::parse_caller("postapp").unwrap();
+        let a = register_caller_asset(&ctx, b"one", "image/png", &asset(&post)).unwrap();
+        std::fs::write(&a.path, b"tampered").unwrap();
+        let err = register_caller_asset(&ctx, b"one", "image/png", &asset(&post)).unwrap_err();
+        assert_eq!(err.code, "invalid_output");
+        assert_eq!(std::fs::read(&a.path).unwrap(), b"tampered");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn tagging_in_place_keeps_one_origin() {
+        let root = scratch("tag");
+        let file = root.join("x.png");
+        std::fs::write(&file, b"x").unwrap();
+        let post = crate::host::parse_caller("postapp").unwrap();
+        let cut = crate::host::parse_caller("cutapp").unwrap();
+        let tag = tag_in_place(&file, &post).unwrap();
+        assert!(tag.ends_with("x.png.caller.json"));
+        tag_in_place(&file, &post).unwrap();
+        assert_eq!(
+            tag_in_place(&file, &cut).unwrap_err().code,
+            "invalid_output"
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+}
+
+#[cfg(test)]
+mod lexical_tests {
+    use super::*;
+
+    fn under(root: &str, file: &str) -> bool {
+        lexically_gallery_output(Path::new(root), Path::new(file))
+    }
+
+    #[test]
+    fn a_doubled_or_trailing_separator_is_collapsed() {
+        assert!(under("/g//images/", "/g/images//c//j/f.png"));
+        assert!(under("/g/images", "/g/images/c/j/f.png/"));
+    }
+
+    #[test]
+    fn a_sibling_prefix_of_the_root_is_not_under_it() {
+        assert!(under("/g/images", "/g/images/c/j/f.png"), "control");
+        assert!(!under("/g/images", "/g/images-evil/c/j/f.png"));
+        assert!(!under("/g/images", "/g/images2/c/j/f.png"));
+        assert!(!under("/g/images", "/g/c/j/f.png"), "outside the root");
+        assert!(!under("/g/images", "/g/images/c/j"), "too shallow");
+        assert!(!under("/g/images", "/g/images/c/j/k/f.png"), "too deep");
+    }
+
+    #[test]
+    fn dot_components_and_hidden_tail_parts_are_refused() {
+        assert!(!under("/g/images", "/g/images/c/../j/f.png"));
+        assert!(!under("/g/images", "/g/images/./c/j/f.png"));
+        assert!(!under("/g/images", "/g/images/.hidden/j/f.png"));
+        assert!(!under("/g/images/..", "/g/images/../c/j/f.png"));
+        assert!(
+            !under("/", "/c/j/f.png"),
+            "a bare root is never a gallery root"
+        );
+    }
+
+    /// On Windows a verbatim prefix and either separator name the same place, in either direction, and case is ignored.
+    #[cfg(windows)]
+    #[test]
+    fn a_verbatim_prefix_pair_matches_on_windows() {
+        assert!(under(r"\\?\C:\Gallery", r"C:\gallery\c\j\f.png"));
+        assert!(under(r"C:\Gallery", r"\\?\c:\GALLERY\c\j\f.png"));
+        assert!(under(r"\\?\UNC\srv\share\g", r"\\srv\share\g\c\j\f.png"));
+        assert!(under(r"\\srv\share\g", r"\\?\UNC\srv\share\g\c\j\f.png"));
+        assert!(
+            !under(r"\\?\C:\Gallery", r"\\?\D:\gallery\c\j\f.png"),
+            "another drive"
+        );
+        assert!(
+            !under(r"\\?\C:\Gallery", r"C:\gallery-evil\c\j\f.png"),
+            "sibling prefix"
+        );
+        assert!(!under(r"C:\Gallery", r"C:\Gallery\c\..\j\f.png"), "dot-dot");
+    }
+
+    /// Elsewhere a backslash and a verbatim-looking prefix are file-name characters: one name outside the root stays
+    /// outside, and nothing is case-folded.
+    #[cfg(not(windows))]
+    #[test]
+    fn a_backslash_is_not_a_separator_off_windows() {
+        assert!(
+            !under("/Users/a/images", r"/Users/a/images\c\j\f.png"),
+            "one sibling name, not a nested path"
+        );
+        assert!(
+            !under("/Users/a/images", r"/Users/a/images/c\j/f.png"),
+            "two parts, not three"
+        );
+        assert_eq!(
+            lexical_parts(Path::new(r"/Users/a/images\c")),
+            Some(vec![
+                String::new(),
+                "Users".to_string(),
+                "a".to_string(),
+                r"images\c".to_string()
+            ])
+        );
+        // The verbatim-looking prefix is not stripped: `//?/C:/gallery` keeps all its parts.
+        assert_eq!(
+            lexical_parts(Path::new("//?/C:/gallery")),
+            Some(vec![
+                String::new(),
+                "?".to_string(),
+                "C:".to_string(),
+                "gallery".to_string()
+            ])
+        );
+        assert!(
+            !under("/Users/a/Images", "/users/a/images/c/j/f.png"),
+            "no case folding"
+        );
+    }
+
+    /// End to end through `may_drop_rows` with a root that does not exist: only a path really under it may drop rows.
+    #[cfg(not(windows))]
+    #[test]
+    fn may_drop_rows_for_a_missing_root_ignores_backslash_look_alikes() {
+        let base = std::env::temp_dir().join(format!("rightkit-lexical-{}", std::process::id()));
+        let root = base.join("images-never-created");
+        let inside = root.join("c").join("j").join("f.png");
+        assert!(
+            may_drop_rows(&root, &inside),
+            "control: really under the missing root"
+        );
+        let lookalike = PathBuf::from(format!(r"{}\c\j\f.png", root.display()));
+        assert!(
+            !may_drop_rows(&root, &lookalike),
+            "one sibling name is outside the root"
+        );
+        let _ = std::fs::remove_dir_all(&base);
+    }
+}
+
+#[cfg(test)]
+mod delete_tests {
+    use super::*;
+    use std::cell::RefCell;
+
+    fn scratch(label: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "rightkit-delete-lib-{label}-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    /// `<root>/library/<id>/{pair.json, file.bin}` paired with `<root>/images/c/j/out.png` (+ sidecar).
+    fn paired(root: &Path, id: &str) -> (Context, PathBuf, PathBuf, PathBuf) {
+        let ctx = Context::new(root.to_path_buf());
+        let images = root.join("images");
+        let job = images.join("c").join("j");
+        std::fs::create_dir_all(&job).unwrap();
+        let gallery = job.join("out.png");
+        std::fs::write(&gallery, b"png").unwrap();
+        std::fs::write(job.join("out.png.sidecar.json"), b"{}").unwrap();
+        let lib = ctx.library_dir().join(id);
+        std::fs::create_dir_all(&lib).unwrap();
+        std::fs::write(lib.join("file.bin"), b"x").unwrap();
+        let pair = serde_json::json!({ "source": gallery.to_string_lossy() });
+        std::fs::write(lib.join(PAIR_FILE), pair.to_string()).unwrap();
+        (ctx, images.canonicalize().unwrap(), gallery, lib)
+    }
+
+    #[test]
+    fn a_failing_row_drop_leaves_the_marker_and_a_repeat_delete_finishes() {
+        let root = scratch("forgetfail");
+        let (ctx, images, gallery, lib) = paired(&root, "asset-5");
+        let pair = read_pair(&lib).unwrap();
+        let failing = |_: &[String]| -> GenResult<()> {
+            Err(crate::GenError::new(
+                "store_failed",
+                "injected row drop failure",
+            ))
+        };
+        let err = remove_then_forget(&ctx, "asset-5", pair.as_ref(), None, &images, &failing)
+            .unwrap_err();
+        assert_eq!(err.code, "store_failed", "{err:?}");
+        // The gallery file is gone, the rows were not dropped, and the marker (with its folder) is still there.
+        assert!(!gallery.exists(), "the gallery side already went");
+        assert!(
+            lib.join(PAIR_FILE).is_file(),
+            "the marker stays until the rows are dropped"
+        );
+        assert!(
+            lib.join("file.bin").is_file(),
+            "the library folder is untouched"
+        );
+        // A repeat re-reads the marker, finds the paired path, drops the rows, then removes the folder.
+        let again = read_pair(&lib).unwrap();
+        let calls: RefCell<Vec<Vec<String>>> = RefCell::new(Vec::new());
+        let forget = |paths: &[String]| -> GenResult<()> {
+            calls.borrow_mut().push(paths.to_vec());
+            Ok(())
+        };
+        let removed =
+            remove_then_forget(&ctx, "asset-5", again.as_ref(), None, &images, &forget).unwrap();
+        assert_eq!(
+            removed,
+            Removed {
+                library: true,
+                gallery: false
+            },
+            "the gallery file was already gone"
+        );
+        assert_eq!(
+            calls.borrow().as_slice(),
+            &[vec![gallery.to_string_lossy().into_owned()]]
+        );
+        assert!(!lib.exists());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_repeat_after_the_gallery_is_gone_still_drops_the_rows_and_the_library() {
+        let root = scratch("galgone");
+        let (ctx, images, gallery, lib) = paired(&root, "asset-6");
+        let pair = read_pair(&lib).unwrap();
+        // The earlier attempt removed the whole job folder (no media left) and then stopped.
+        std::fs::remove_dir_all(gallery.parent().unwrap()).unwrap();
+        let calls: RefCell<Vec<Vec<String>>> = RefCell::new(Vec::new());
+        let forget = |paths: &[String]| -> GenResult<()> {
+            calls.borrow_mut().push(paths.to_vec());
+            Ok(())
+        };
+        let removed =
+            remove_then_forget(&ctx, "asset-6", pair.as_ref(), None, &images, &forget).unwrap();
+        assert_eq!(
+            removed,
+            Removed {
+                library: true,
+                gallery: false
+            }
+        );
+        assert_eq!(
+            calls.borrow().as_slice(),
+            &[vec![gallery.to_string_lossy().into_owned()]]
+        );
+        assert!(!lib.exists());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_marker_source_outside_the_gallery_root_drops_no_rows_and_removes_nothing_there() {
+        let root = scratch("outside");
+        let (ctx, images, _gallery, lib) = paired(&root, "asset-14");
+        // The marker now names a real file in an unrelated folder shaped like a gallery output.
+        let elsewhere = root.join("elsewhere").join("c").join("j");
+        std::fs::create_dir_all(&elsewhere).unwrap();
+        let foreign = elsewhere.join("out.png");
+        std::fs::write(&foreign, b"png").unwrap();
+        let pair = serde_json::json!({ "source": foreign.to_string_lossy() });
+        std::fs::write(lib.join(PAIR_FILE), pair.to_string()).unwrap();
+        let pair = read_pair(&lib).unwrap();
+        let seen: RefCell<Vec<Vec<String>>> = RefCell::new(Vec::new());
+        let forget = |paths: &[String]| -> GenResult<()> {
+            seen.borrow_mut().push(paths.to_vec());
+            Ok(())
+        };
+        let removed =
+            remove_then_forget(&ctx, "asset-14", pair.as_ref(), None, &images, &forget).unwrap();
+        assert_eq!(
+            removed,
+            Removed {
+                library: true,
+                gallery: false
+            }
+        );
+        assert_eq!(
+            seen.borrow().as_slice(),
+            &[Vec::<String>::new()],
+            "no row is dropped for a path outside the gallery root"
+        );
+        assert!(foreign.is_file(), "nothing outside the root is touched");
+        assert!(!is_gallery_output(&images, &foreign));
+        let dotdot = images
+            .join("c")
+            .join("..")
+            .join("..")
+            .join("elsewhere")
+            .join("c")
+            .join("out.png");
+        assert!(!is_gallery_output(&images, &dotdot));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn is_gallery_output_accepts_a_missing_folder_inside_the_root_only() {
+        let root = scratch("isgallery");
+        let images = root.join("images");
+        std::fs::create_dir_all(&images).unwrap();
+        let images = images.canonicalize().unwrap();
+        assert!(
+            is_gallery_output(&images, &images.join("c").join("j").join("out.png")),
+            "folder already gone, still inside"
+        );
+        assert!(
+            !is_gallery_output(&images, &images.join("c").join("out.png")),
+            "too shallow"
+        );
+        assert!(
+            !is_gallery_output(
+                &images,
+                &images.join("c").join("j").join("k").join("out.png")
+            ),
+            "too deep"
+        );
+        assert!(
+            !is_gallery_output(
+                &images,
+                &root.join("other").join("c").join("j").join("out.png")
+            ),
+            "outside the root"
+        );
+        assert!(
+            !is_gallery_output(
+                &root.join("no-such-root"),
+                &images.join("c").join("j").join("out.png")
+            ),
+            "root missing"
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// The gallery root as written in settings has been moved away: nothing can be canonicalized, so the rows are dropped
+    /// for a recorded source that is lexically under that root, and the marker still goes last.
+    #[test]
+    fn a_moved_gallery_root_still_drops_the_rows_of_a_source_under_it() {
+        let root = scratch("movedroot");
+        let (ctx, images, gallery, lib) = paired(&root, "asset-16");
+        let pair = read_pair(&lib).unwrap();
+        // The gallery folder is moved away: the root as written no longer exists, the recorded source names the old place.
+        let moved = root.join("images-moved");
+        std::fs::rename(&images, &moved).unwrap();
+        assert!(!images.exists() && moved.join("c").join("j").join("out.png").is_file());
+        let seen: RefCell<Vec<(Vec<String>, bool)>> = RefCell::new(Vec::new());
+        let forget = |paths: &[String]| -> GenResult<()> {
+            seen.borrow_mut()
+                .push((paths.to_vec(), lib.join(PAIR_FILE).is_file()));
+            Ok(())
+        };
+        let removed =
+            remove_then_forget(&ctx, "asset-16", pair.as_ref(), None, &images, &forget).unwrap();
+        assert_eq!(
+            removed,
+            Removed {
+                library: true,
+                gallery: false
+            },
+            "nothing is removed from the moved folder"
+        );
+        assert_eq!(
+            seen.borrow().as_slice(),
+            &[(vec![gallery.to_string_lossy().into_owned()], true)],
+            "the rows of the recorded path are dropped once, with the marker still there"
+        );
+        assert!(
+            moved.join("c").join("j").join("out.png").is_file(),
+            "the moved file is untouched"
+        );
+        assert!(!lib.exists(), "the marker goes last");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// With the root gone, a source that is not under it as written still drops no rows.
+    #[test]
+    fn a_missing_gallery_root_refuses_a_source_that_is_not_under_it() {
+        let root = scratch("missingroot");
+        let (ctx, images, _gallery, lib) = paired(&root, "asset-17");
+        let elsewhere = root.join("elsewhere").join("c").join("j").join("out.png");
+        std::fs::write(
+            lib.join(PAIR_FILE),
+            serde_json::json!({ "source": elsewhere.to_string_lossy() }).to_string(),
+        )
+        .unwrap();
+        let pair = read_pair(&lib).unwrap();
+        std::fs::remove_dir_all(&images).unwrap();
+        let seen: RefCell<Vec<Vec<String>>> = RefCell::new(Vec::new());
+        let forget = |paths: &[String]| -> GenResult<()> {
+            seen.borrow_mut().push(paths.to_vec());
+            Ok(())
+        };
+        remove_then_forget(&ctx, "asset-17", pair.as_ref(), None, &images, &forget).unwrap();
+        assert_eq!(
+            seen.borrow().as_slice(),
+            &[Vec::<String>::new()],
+            "no row is dropped for a path outside the root as written"
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn the_lexical_fallback_normalizes_separators_and_refuses_dotdot_and_wrong_shapes() {
+        let root = Path::new("/gal/images");
+        assert!(lexically_gallery_output(
+            root,
+            Path::new("/gal/images/c/j/out.png")
+        ));
+        assert!(
+            lexically_gallery_output(root, Path::new("/gal/images//c/j/out.png/")),
+            "doubled separators and a trailing one"
+        );
+        assert_eq!(
+            lexically_gallery_output(root, Path::new("/gal/images/c\\j/out.png")),
+            cfg!(windows),
+            "a backslash separates on Windows only"
+        );
+        assert!(
+            lexically_gallery_output(
+                Path::new("/gal/images/"),
+                Path::new("/gal/images/c/j/out.png")
+            ),
+            "trailing separator on the root"
+        );
+        assert_eq!(
+            lexically_gallery_output(
+                Path::new("C:\\Gal\\Images"),
+                Path::new("C:/Gal/Images/c/j/out.png")
+            ),
+            cfg!(windows),
+            "backslash root, slash file (Windows rules)"
+        );
+        assert_eq!(
+            lexically_gallery_output(
+                Path::new("\\\\?\\C:\\Gal\\Images"),
+                Path::new("C:\\Gal\\Images\\c\\j\\out.png")
+            ),
+            cfg!(windows),
+            "verbatim prefix (Windows rules)"
+        );
+        assert_eq!(
+            lexically_gallery_output(
+                Path::new("C:\\Gal\\Images"),
+                Path::new("c:\\gal\\images\\c\\j\\out.png")
+            ),
+            cfg!(windows),
+            "case is ignored on Windows only"
+        );
+        assert!(
+            !lexically_gallery_output(root, Path::new("/gal/images/c/../../elsewhere/c/out.png")),
+            "dotdot"
+        );
+        assert!(
+            !lexically_gallery_output(root, Path::new("/gal/images/c/j/../j/out.png")),
+            "dotdot inside"
+        );
+        assert!(
+            !lexically_gallery_output(root, Path::new("/gal/images/c/out.png")),
+            "too shallow"
+        );
+        assert!(
+            !lexically_gallery_output(root, Path::new("/gal/images/c/j/k/out.png")),
+            "too deep"
+        );
+        assert!(
+            !lexically_gallery_output(root, Path::new("/gal/images-other/c/j/out.png")),
+            "a sibling that shares a prefix"
+        );
+        assert!(
+            !lexically_gallery_output(root, Path::new("/gal/images/c/.j/out.png")),
+            "a dot-leading component"
+        );
+        assert!(
+            !lexically_gallery_output(Path::new("images"), Path::new("images/c/j/out.png")),
+            "relative paths are never trusted"
+        );
+        assert!(
+            !lexically_gallery_output(Path::new("/"), Path::new("/c/j/out.png")),
+            "a bare root"
+        );
+    }
+
+    #[test]
+    fn media_left_reports_media_and_treats_a_missing_folder_as_none() {
+        let root = scratch("media");
+        std::fs::write(root.join("a.json"), b"{}").unwrap();
+        assert!(!media_left(&root).unwrap(), "only sidecars left");
+        std::fs::write(root.join("a.png"), b"x").unwrap();
+        assert!(media_left(&root).unwrap());
+        assert!(
+            !media_left(&root.join("gone")).unwrap(),
+            "a folder that is already gone holds no media"
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+}
