@@ -104,7 +104,7 @@ pub fn crop_packed(png: &[u8], part: [f64; 4], max_edge: u32) -> Option<(u32, u3
     let mut row = vec![0u8; stride];
     for y in 0..out_h {
         let from_y = top + (u64::from(y) * u64::from(cut_h) / u64::from(out_h)) as u32;
-        for (x, pixel) in row.chunks_exact_mut(4).enumerate() {
+        for (x, pixel) in row.as_chunks_mut::<4>().0.iter_mut().enumerate() {
             let from_x = left + (x as u64 * u64::from(cut_w) / u64::from(out_w)) as u32;
             let from = (from_y as usize * width as usize + from_x as usize) * 4;
             pixel.copy_from_slice(&rgba[from..from + 4]);

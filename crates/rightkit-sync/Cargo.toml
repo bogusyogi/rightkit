@@ -82,3 +82,7 @@ name = "transcripts_migration"
 required-features = ["transcripts"]
 
 # One Cargo workspace and lock per crate (rightkit#1285).
+
+[dev-dependencies]
+# The host picks the SQLCipher provider. The crate's own tests link one, so `history-recovery` builds on its own.
+rightkit-db = { version = "0.5.11", path = "../rightkit-db", default-features = false, features = ["sqlcipher-libtomcrypt"] }
