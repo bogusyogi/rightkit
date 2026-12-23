@@ -1,6 +1,6 @@
 # @rightkit/hooks npm consumer (draft, npm.@rightkit/hooks)
 
-Packed-archive consumer for `@rightkit/hooks` 0.1.2 (workspace version). Recipe ID: `hooks-normalize-dispatch-bin-consumer`. The unit is installed only from the sealed `file:` archive. The reviewed closure has no dependencies: the package declares none and imports only Node built-ins.
+Packed-archive consumer for `@rightkit/hooks` (workspace version). Recipe ID: `hooks-normalize-dispatch-bin-consumer`. The unit is installed only from the sealed `file:` archive. The reviewed closure has no dependencies: the package declares none and imports only Node built-ins.
 
 Surface (exact `exports` keys): `.`, which resolves to `lib/runtime.mjs`. The package also ships the `rightkit-hooks` bin at `bin/rightkit-hooks.mjs`. The consumer runs the installed bin file with Node (`process.execPath`) and never uses a `.bin` shim, so it behaves the same under pnpm on Windows and macOS.
 

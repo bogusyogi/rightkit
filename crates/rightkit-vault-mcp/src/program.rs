@@ -16,9 +16,7 @@ use std::sync::Arc;
 
 use rightkit_daemon::{executable_name, HostExpectation, Suite};
 
-use crate::{
-    serve_stdio, AgentServerConfig, DaemonEngine, EngineOptions, SessionDeclaration,
-};
+use crate::{serve_stdio, AgentServerConfig, DaemonEngine, EngineOptions, SessionDeclaration};
 
 /// What one app's MCP server program is.
 pub struct Program<'a> {

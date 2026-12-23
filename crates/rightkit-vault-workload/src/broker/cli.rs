@@ -19,7 +19,7 @@ use std::process::ExitCode;
 
 use super::{
     apply_revocations, enroll_interactive, flags, read_document, standing, start, unix_now,
-    Enrolled, EnrollPrompts, Failure, Options, Report, Source, Standing, StateDir,
+    EnrollPrompts, Enrolled, Failure, Options, Report, Source, Standing, StateDir,
 };
 
 /// What one app's broker program is.
@@ -76,11 +76,7 @@ fn usage(program: &str) -> String {
     )
 }
 
-fn required(
-    map: &BTreeMap<String, String>,
-    name: &str,
-    program: &str,
-) -> Result<String, String> {
+fn required(map: &BTreeMap<String, String>, name: &str, program: &str) -> Result<String, String> {
     map.get(name)
         .cloned()
         .ok_or_else(|| format!("--{name} is required\n{}", usage(program)))
@@ -264,8 +260,14 @@ mod tests {
     fn only_an_https_revocation_address_is_taken() -> Result<(), String> {
         let state = std::env::temp_dir().join("rk-workload-cli-run");
         let state = state.to_str().ok_or("the temp path is not text")?;
-        let args = ["run", "--state-dir", state, "--revocation-url", "http://a.example/l"]
-            .map(str::to_string);
+        let args = [
+            "run",
+            "--state-dir",
+            state,
+            "--revocation-url",
+            "http://a.example/l",
+        ]
+        .map(str::to_string);
         assert_eq!(
             command(&args, "tv-broker").err(),
             Some(

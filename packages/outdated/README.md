@@ -4,9 +4,9 @@ Per-repo dependency updater. `right-update` compares every pinned dependency in 
 
 | Item | Value |
 |---|---|
-| Where it runs | Developer and CI hosts (Node 26.8+), inside a repository checkout |
+| Where it runs | Developer and CI hosts (Node 26.15+), inside a repository checkout |
 | Status | `check`, `apply`, `gate`, `land`, `discard`, `run` and `schedule` are implemented. Every command is exercised by the package tests; the Windows scheduler path and `rustright cargo update` are covered by injected-process tests only. |
-| Version | 0.2.0 |
+| Version | 0.3.2 |
 | License | MIT OR Apache-2.0 |
 
 ## Usage

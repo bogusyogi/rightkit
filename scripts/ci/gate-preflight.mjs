@@ -107,6 +107,14 @@ export function managedInputs(dir, env) {
   return { commit, parent, release };
 }
 
+/** The package name a Cargo.toml or package.json declares, or null when the file is absent. */
+export function manifestName(dir, file) {
+  let text;
+  try { text = read(dir, file); } catch { return null; }
+  if (file.endsWith("package.json")) { try { return JSON.parse(text).name ?? null; } catch { return null; } }
+  return /^\[package\][^\[]*?^name\s*=\s*"([^"]+)"/ms.exec(text)?.[1] ?? null;
+}
+
 const planRefusal = (error) => /\b(?:npm|Rust) global input\(s\) changed: [^\n]*/.exec(`${error?.stderr ?? ""}\n${error?.message ?? ""}`)?.[0] ?? null;
 /** A range that changes a shared input cannot be expanded into a CI dispatch. That stops a push, CI and publish; a build that named its workspaces dispatches nothing. */
 export const ciOnlyRefusal = (folders, error) => Boolean(folders?.length) && planRefusal(error) !== null;
@@ -142,8 +150,8 @@ async function managed() {
   for (const problem of problems) console.error(`preflight: ${problem}`);
   if (problems.length) return 1;
   console.log(`preflight: repository rules on ${commit}, base ${parent}`);
-  const folders = namedFolders(process.env.GATE_WORKSPACES, read(root, ".gate.toml"));
-  if (folders) console.log(`preflight: build named ${process.env.GATE_WORKSPACES.trim()}; unit rules cover ${folders.join(", ")}`);
+  const folders = namedFolders(process.env.GATE_WORKSPACES, read(root, ".gate.toml"), (file) => manifestName(root, file));
+  console.log(`preflight: build named ${(process.env.GATE_WORKSPACES ?? "").trim() || "no workspace"}; unit rules cover ${folders ? folders.join(", ") : "the whole repository"}`);
   const code = await main(["--commit", commit], { snapshot: root, folders });
   console.log("preflight: planning Windows and macOS commands and scanning their selected inputs");
   try {
