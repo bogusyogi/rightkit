@@ -145,3 +145,31 @@ export async function addAttachmentFiles(
     useReferenceStore.getState().addReferences(valid.map((v) => v.ref));
   }
 }
+
+export type MediaPreviewKind = "image" | "audio" | "video" | "file";
+
+export function getMediaPreviewKind(mime: string): MediaPreviewKind {
+  if (mime.startsWith("image/")) return "image";
+  if (mime.startsWith("audio/")) return "audio";
+  if (mime.startsWith("video/")) return "video";
+  return "file";
+}
+
+export function formatAttachmentSize(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+/** A paste carrying an image file goes to staging; anything else goes to the host. */
+export function routeComposerPaste<E extends { clipboardData: DataTransfer }>(
+  event: E,
+  stageImages: (event: E) => void,
+  otherwise: (event: E) => void,
+) {
+  const hasImage = Array.from(event.clipboardData.items).some(
+    (item) => item.kind === "file" && item.type.startsWith("image/"),
+  );
+  if (hasImage) stageImages(event);
+  else otherwise(event);
+}

@@ -160,6 +160,10 @@
       "types": "./dist/components/app/composerIsland/useActivityStack.d.ts",
       "import": "./dist/components/app/composerIsland/useActivityStack.js"
     },
+    "./components/app/composerIsland/MentionPopover": {
+      "types": "./dist/components/app/composerIsland/MentionPopover.d.ts",
+      "import": "./dist/components/app/composerIsland/MentionPopover.js"
+    },
     "./components/app/usageDerivations": {
       "types": "./dist/components/app/usageDerivations.d.ts",
       "import": "./dist/components/app/usageDerivations.js"
