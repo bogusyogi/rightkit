@@ -12372,7 +12372,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-mail"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "rightkit-search",
  "serde",
@@ -12394,7 +12394,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-mail-engine"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "dirs",
  "futures",
@@ -12448,7 +12448,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-mail-store"
-version = "0.3.3"
+version = "0.3.4"
 dependencies = [
  "base64 0.22.1",
  "getrandom 0.4.3",
@@ -12475,7 +12475,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-mail-tauri"
-version = "0.2.1"
+version = "0.2.3"
 dependencies = [
  "base64 0.23.1",
  "rightkit-app-lock",
@@ -13513,7 +13513,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-tauri-shell"
-version = "0.8.20"
+version = "0.8.22"
 dependencies = [
  "block2",
  "image",

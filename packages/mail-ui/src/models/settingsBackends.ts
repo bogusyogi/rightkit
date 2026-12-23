@@ -97,7 +97,7 @@ export function createMailSecrets({ service }: { service: string }) {
 }
 
 const SEMANTIC_MODEL_ID = "semantic-embedding";
-const POLL_MS = 4000;
+const POLL_MS = 1000;
 
 function errorText(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
@@ -109,6 +109,7 @@ function modelEntry(status: SemanticIndexStatus, modelId: string): ModelEntry {
     label: mailLabels().modelName,
     description: mailLabels().modelDescription,
   };
+  if (typeof status.installing === "number") return { ...base, state: "downloading", progress: status.installing };
   switch (status.state) {
     case "ready":
     case "indexing":
@@ -130,8 +131,9 @@ function modelEntry(status: SemanticIndexStatus, modelId: string): ModelEntry {
         : { ...base, state: "missing", fit: { kind: "unqualified", reasons: [mailLabels().modelNoSource] } };
     case "off":
     default:
-      // While the switch is off the status does not say whether the model is installed.
-      return { ...base, state: "missing" };
+      return status.model_installed
+        ? { ...base, state: "installed", active: false, removable: false }
+        : { ...base, state: "missing" };
   }
 }
 

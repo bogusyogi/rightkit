@@ -252,17 +252,16 @@ export function useSemanticSettings(options: { active?: boolean } = {}) {
   const [pollProblem, setPollProblem] = useState("");
   const [toggleProblem, setToggleProblem] = useState("");
 
-  // A successful reload clears the poll failure. It clears a toggle failure only on a later poll,
-  // so the immediate reload after a failed toggle keeps the error visible.
+  // A successful reload clears the poll failure. A toggle failure stays until the next toggle, so
+  // the reason the switch did not move can be read.
   const reload = useCallback(
-    async (afterToggle = false) => {
+    async () => {
       try {
         const [sw, st] = await Promise.all([semanticSwitch(), semanticIndexStatus()]);
         setEnabled(sw.enabled);
         setStatus(st);
         setMeaningReady(meaningAvailable(st));
         setPollProblem("");
-        if (!afterToggle) setToggleProblem("");
       } catch (e) {
         setPollProblem(errorText(e));
       }
@@ -293,7 +292,7 @@ export function useSemanticSettings(options: { active?: boolean } = {}) {
       } finally {
         setBusy(false);
       }
-      await reload(true);
+      await reload();
     },
   };
 }

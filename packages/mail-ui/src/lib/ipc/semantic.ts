@@ -23,6 +23,10 @@ export interface SemanticIndexStatus {
   error_code: string | null;
   /** A model install source exists in this build. */
   can_install: boolean;
+  /** The model is on this computer, whether or not the switch is on. */
+  model_installed?: boolean;
+  /** 0..1 while the model is being installed. */
+  installing?: number | null;
   indexed: number;
   total: number;
   accounts: SemanticAccountProgress[];

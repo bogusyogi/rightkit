@@ -1247,6 +1247,10 @@ pub(crate) fn install(cfg: ShellBuilder) -> TauriPlugin<Wry> {
     if let Some(script) = platform_init_script() {
         plugin = plugin.js_init_script(script);
     }
+    // Before Tauri's own drag script sees the press (window capture phase).
+    if cfg!(target_os = "macos") {
+        plugin = plugin.js_init_script(include_str!("titlebar_zoom.js").to_string());
+    }
     if harden_webviews {
         plugin = match script_scope {
             HardeningScript::AllFrames => {
