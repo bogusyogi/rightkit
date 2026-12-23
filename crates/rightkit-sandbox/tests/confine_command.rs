@@ -27,6 +27,14 @@ fn can_confine() -> bool {
 }
 
 #[test]
+fn an_invalid_policy_never_reaches_a_spawn() {
+    let mut cmd = Command::new("/bin/true");
+    let error = confine_command(&mut cmd, &SandboxPolicy::new().allow_read("relative"))
+        .expect_err("relative path");
+    assert_eq!(error.kind(), std::io::ErrorKind::InvalidInput);
+}
+
+#[test]
 fn a_caller_owned_command_is_confined_to_the_write_root() {
     if !can_confine() {
         println!("skipped: this host has no filesystem confinement (no Landlock)");

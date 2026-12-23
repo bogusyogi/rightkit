@@ -4497,4 +4497,122 @@ mod tests {
         assert!(!lease_registry().lock().unwrap().contains_key(&key));
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    const SWEEP_CHILD: &str = "RIGHTKIT_SANDBOX_PROFILE_SWEEP_CHILD";
+
+    #[test]
+    fn normalize_final_path_strips_verbatim_prefixes() {
+        assert_eq!(normalize_final_path(r"\\?\C:\a\b.txt"), r"C:\a\b.txt");
+        assert_eq!(
+            normalize_final_path(r"\\?\UNC\srv\share\a.txt"),
+            r"\\srv\share\a.txt"
+        );
+        assert_eq!(normalize_final_path(r"C:\plain"), r"C:\plain");
+        assert_eq!(normalize_final_path(r"\\srv\share"), r"\\srv\share");
+    }
+
+    #[test]
+    fn junction_aliases_its_target() {
+        let base = std::env::temp_dir().join(format!("rk-junction-{}", std::process::id()));
+        let target = base.join("target");
+        std::fs::create_dir_all(&target).unwrap();
+        std::fs::write(target.join("f.txt"), "through").unwrap();
+        let link = base.join("link");
+        create_junction(&link, &plain_path(&std::fs::canonicalize(&target).unwrap())).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(link.join("f.txt")).unwrap(),
+            "through"
+        );
+        std::fs::remove_dir(&link).unwrap();
+        std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[test]
+    fn the_profile_key_is_the_old_grant_key_until_a_deny_or_loopback_is_added() {
+        let grants = vec![
+            (PathBuf::from(r"D:\work"), true),
+            (PathBuf::from(r"C:\tools"), false),
+        ];
+        let old = profile_key(&grants, &[], false);
+        assert_eq!(
+            old,
+            vec![r"r:c:\tools".to_string(), r"w:d:\work".to_string()]
+        );
+        let denied = profile_key(&grants, &[PathBuf::from(r"D:\work\secrets")], false);
+        let loopback = profile_key(&grants, &[], true);
+        assert_ne!(denied, old, "a different deny set is a different container");
+        assert_ne!(loopback, old, "a loopback-exempt container is its own SID");
+        assert_ne!(profile_name(&denied), profile_name(&old));
+        assert_ne!(profile_name(&loopback), profile_name(&old));
+        // Order of the inputs does not matter.
+        let mut reversed = grants.clone();
+        reversed.reverse();
+        assert_eq!(profile_key(&reversed, &[], false), old);
+    }
+
+    /// The documented order is the ancestor sweep first, then profile removal. The other order
+    /// is harmless: the sweep after a removal fails nothing and removes nothing it does not own.
+    /// What it cannot do is clean up after the deleted profile, which the docs say.
+    #[test]
+    fn sweeping_ancestor_entries_after_removing_profiles_is_harmless() {
+        if !real_user_stores_allowed(
+            "sweeping_ancestor_entries_after_removing_profiles_is_harmless",
+        ) {
+            return;
+        }
+        let _alone = one_sweep_test_at_a_time();
+        let name = scratch_profile("order");
+        let _cleanup = Profiles(vec![name.clone()]);
+        let _ = ContainerProfile::ensure(&name).unwrap();
+        let dir = std::env::temp_dir().join(format!("rk-profile-order-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        remove_unused_appcontainer_profiles().unwrap();
+        assert!(!registered(&name));
+        let swept = sweep_stale_appcontainer_ancestor_aces(&dir);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(swept.unwrap(), 0);
+    }
+
+    /// Child half of the two-process test: inert unless driven.
+    #[test]
+    fn child_removes_unused_profiles() {
+        if std::env::var_os(SWEEP_CHILD).is_none() {
+            return;
+        }
+        remove_unused_appcontainer_profiles().expect("a concurrent sweep must not fail");
+    }
+
+    #[test]
+    fn two_processes_removing_at_once_do_not_fail() {
+        if !real_user_stores_allowed("two_processes_removing_at_once_do_not_fail") {
+            return;
+        }
+        let _alone = one_sweep_test_at_a_time();
+        let names: Vec<String> = (0..6)
+            .map(|i| scratch_profile(&format!("both{i}")))
+            .collect();
+        let _cleanup = Profiles(names.clone());
+        for name in &names {
+            let _ = ContainerProfile::ensure(name).unwrap();
+        }
+        let children: Vec<_> = (0..2)
+            .map(|_| {
+                std::process::Command::new(std::env::current_exe().unwrap())
+                    .args([
+                        "--exact",
+                        "windows_appcontainer::tests::child_removes_unused_profiles",
+                        "--nocapture",
+                    ])
+                    .env(SWEEP_CHILD, "1")
+                    .spawn()
+                    .unwrap()
+            })
+            .collect();
+        for mut child in children {
+            assert!(child.wait().unwrap().success(), "a sweeping process failed");
+        }
+        for name in &names {
+            assert!(!registered(name), "{name} is still registered");
+        }
+    }
 }
