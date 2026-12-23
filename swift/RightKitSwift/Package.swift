@@ -239,7 +239,7 @@ let package = Package(
         // and Last-Event-ID replay stream (rightkit#1120). Foundation/Darwin only.
         .target(name: "CRightKitDarwinNotify"),
         .target(name: "RightKitDaemonClient", dependencies: ["CRightKitDarwinNotify"]),
-        .target(name: "RightKitAgentClient", dependencies: ["RightKitApprovals", "RightKitDaemonClient"]),
+        .target(name: "RightKitAgentClient", dependencies: ["RightKitApprovals", "RightKitDaemonClient", "RightKitJobQueue", "RightKitStore"]),
         .testTarget(name: "RightKitAgentClientTests", dependencies: ["RightKitAgentClient"]),
         // Transcript export to Markdown and JSON, session package import, terminal escape stripping and message
         // link normalizing. Foundation; the export menu is iOS only.
