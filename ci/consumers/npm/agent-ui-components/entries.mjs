@@ -73,7 +73,7 @@ export const entries = {
   "./hooks/app/useWaitingFilter": {"values":["useWaitingFilter"]},
   "./hooks/composer/useComposerMenus": {"values":["useComposerMenus"]},
   "./hooks/composer/useComposerPicking": {"values":["useComposerPicking"]},
-  "./hooks/composer/useComposerSelection": {"values":["EFFORT_TIERS","accountModelGroups","catalogChoices","effortTier","modelMenuActions","orderPermissionModes","resolveModelSelection"],"types":["EffortTier"]},
+  "./hooks/composer/useComposerSelection": {"values":["EFFORT_TIERS","accountModelGroups","catalogChoices","effortTier","modelMenuActions","modelPromptKey","orderPermissionModes","resolveModelSelection"],"types":["EffortTier"]},
   "./hooks/composer/useComposerSubmit": {"values":["useComposerSubmit"],"types":["ComposerSendAction"]},
   "./hooks/composer/useElapsedSeconds": {"values":["useElapsedSeconds"]},
   "./hooks/composer/useMenuNavigation": {"values":["useMenuNavigation"]},
@@ -105,4 +105,7 @@ export const entries = {
   "./state/permissionsStore": {"values":["usePermissionsStore"],"types":["PermissionsStoreState"]},
   "./state/storeSelectors": {"values":["useComposerState","useDiagnosticsState","useExecutionState","useLocalModelState","useMcpState","usePermissionsState","useTelegramState"]},
   "./styles.css": {"file":"./dist/styles.css"},
+  "./hooks/connectionEditorSubmit": {"values":["canSubmitConnectionEditor"]},
+  "./components/panels/kebabMenuItems": {"values":["groupedMenuItems"],"types":["GroupedMenuEntry"]},
+  "./components/bots/botsTriggers": {"values":["removeTrigger","toggleTriggerPaused"]},
 };

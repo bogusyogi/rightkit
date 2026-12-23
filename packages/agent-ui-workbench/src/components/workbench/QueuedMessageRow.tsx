@@ -2,7 +2,7 @@ import { useState } from "react";
 import Icon from "@rightkit/agent-ui-core/components/Icon";
 import type { QueuedMessage } from "@rightkit/agent-ui-hooks/hooks/useQueuedMessages";
 import ReferenceChipStrip from "./references/ReferenceChipStrip.js";
-import { performReferenceAction } from "./references/referenceActions.js";
+import { performReferenceActionById } from "./references/referenceActions.js";
 
 export default function QueuedMessageRow({
   msg,
@@ -117,10 +117,7 @@ export default function QueuedMessageRow({
           references={msg.references ?? []}
           compact={false}
           ariaLabel="Queued references"
-          onAction={(id, action) => {
-            const reference = msg.references?.find((item) => item.id === id);
-            if (reference) void performReferenceAction(reference, action);
-          }}
+          onAction={(id, action) => void performReferenceActionById(msg.references, id, action)}
         />
       ) : null}
     </div>

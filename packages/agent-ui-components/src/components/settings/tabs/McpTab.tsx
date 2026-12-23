@@ -10,6 +10,10 @@ import type {
 } from "@rightkit/agent-ui-core/lib/types";
 import type { McpDraft } from "../types.js";
 import { diagnosticsCardStatusClass, OfflinePanel } from "@rightkit/agent-ui-settings/components/settings/tabs/shared";
+import {
+  mcpMutationOptInTone,
+  mcpReadOnlyToolsTone,
+} from "@rightkit/agent-ui-settings/components/settings/helpers";
 
 function defaultMcpTrustPreset(type: McpServerType): string {
   return type === "stdio" ? "local_process" : "local_dev";
@@ -150,13 +154,13 @@ export default function McpTab({
           <RemoteStatusCard
             title="Read-only tools"
             value={`${serverModeStatus.readOnlyToolCount} tools`}
-            status={serverModeStatus.readOnlyToolCount > 0 ? "pass" : "warn"}
+            status={mcpReadOnlyToolsTone(serverModeStatus.readOnlyToolCount)}
             detail={serverModeStatus.readOnlyTools.slice(0, 5).join(", ")}
           />
           <RemoteStatusCard
             title="Mutation opt-in"
             value={`${serverModeStatus.mutatingToolCount} tools`}
-            status={serverModeStatus.mutatingRequiresOptIn ? "pass" : "block"}
+            status={mcpMutationOptInTone(serverModeStatus.mutatingRequiresOptIn)}
             detail={serverModeStatus.mutatingCommand}
           />
         </div>

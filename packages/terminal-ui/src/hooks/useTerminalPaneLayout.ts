@@ -36,6 +36,14 @@ function persistPaneWidth(storageKey: string, width: number) {
   writeStored(storageKey, String(Math.round(width)));
 }
 
+/** The selected process, or the first one when the selection is unknown. */
+export function selectTerminalProcess<T extends { id: string }>(
+  processes: readonly T[],
+  selectedProcessId: string | null,
+): T | null {
+  return processes.find((process) => process.id === selectedProcessId) ?? processes[0] ?? null;
+}
+
 /** Resizable process list: persisted width, selection, stop confirmation and output scroll. */
 export function useTerminalPaneLayout({
   storageKey,
@@ -46,8 +54,7 @@ export function useTerminalPaneLayout({
   processes: ExecutionProcessRow[];
   selectedProcessId: string | null;
 }) {
-  const selectedProcess =
-    processes.find((process) => process.id === selectedProcessId) ?? processes[0] ?? null;
+  const selectedProcess = selectTerminalProcess(processes, selectedProcessId);
   const outputRef = useRef<HTMLPreElement>(null);
   const [stopCandidate, setStopCandidate] = useState<ExecutionProcessRow | null>(null);
 

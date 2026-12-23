@@ -236,3 +236,16 @@ export function formatUsageDate(isoString: string): string {
     ? isoString
     : new Intl.DateTimeFormat(undefined, { dateStyle: "medium" }).format(date);
 }
+
+/** The share of a session's prompt tokens that came from the prompt cache, clamped to the prompt. */
+export function promptCacheShare(promptTokens: number, cacheReadTokens: number) {
+  const prompt = Math.max(0, promptTokens);
+  const cached = Math.min(prompt, Math.max(0, cacheReadTokens));
+  const share = prompt === 0 ? 0 : cached / prompt;
+  return { prompt, cached, share, percent: Math.round(share * 100) };
+}
+
+/** Whether a session has any usage figure or note to show. */
+export function hasSessionUsage(totalTokens: number, costUsd: number, note?: string | null): boolean {
+  return totalTokens > 0 || costUsd > 0 || Boolean(note);
+}
