@@ -601,6 +601,10 @@
       "types": "./dist/lib/crashSubsystem.d.ts",
       "import": "./dist/lib/crashSubsystem.js"
     },
+    "./lib/theme/createPaletteTheme": {
+      "types": "./dist/lib/theme/createPaletteTheme.d.ts",
+      "import": "./dist/lib/theme/createPaletteTheme.js"
+    },
     "./lib/generated/daemon-openapi": {
       "types": "./dist/lib/generated/daemon-openapi.d.ts",
       "import": "./dist/lib/generated/daemon-openapi.js"

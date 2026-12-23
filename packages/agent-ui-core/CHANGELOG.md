@@ -2,6 +2,7 @@
 
 ## 0.1.5
 
+- New `lib/theme/createPaletteTheme`: a host passes its own palettes and storage keys and gets the theme and palette stores; `state/themeStore` is built on it.
 - `lib/bootProbation` and `lib/logs` are exported under their own subpaths.
 - New `lib/runRoles` (run steps, phases and verdict; all wording through `RunWording`) and `lib/sessionGroups` (sessions by folder, forks nested under their parent).
 - Each `lib/types/*` module is exported under its own subpath.
