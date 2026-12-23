@@ -1817,6 +1817,7 @@
         "./views/Cleanup",
         "./views/DriveHealth",
         "./views/Duplicates",
+        "./views/Monitor",
         "./views/Storage",
         "./views/monitor.css",
         "./visible",
