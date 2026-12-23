@@ -421,3 +421,6 @@ pub fn engine_main(host: IngestHostConfig, speech_role: HostRole) {
     run_stdio_mode();
     crate::logging::release();
 }
+
+#[cfg(test)]
+mod tests;

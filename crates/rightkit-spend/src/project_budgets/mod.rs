@@ -901,3 +901,52 @@ impl Store {
         Ok(json!({ "audit": rows }))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const CONFIG: ProjectBudgets = ProjectBudgets {
+        actor: "host",
+        route: "host.budget",
+        seal_service: "host.budget-seal",
+        seal_account: "budget-seal-v1",
+        seal_domain: b"host.budget.seal.v1",
+        approval_tool: "budget.approve",
+        product: "Host",
+        command: "host budget",
+    };
+
+    #[test]
+    fn a_created_budget_is_listed_audited_and_not_approved() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = Store::open_at(&dir.path().join("budgets.sqlite3"), CONFIG).unwrap();
+        let made = store.create("web", "25.50", "usd").unwrap();
+        assert_eq!(made["limit"], "25.50");
+        assert_eq!(made["currency"], "USD");
+        assert_eq!(made["approved"], false);
+        let listed = store.list().unwrap();
+        assert_eq!(listed["budgets"][0]["id"], made["id"]);
+        let log = store.audit_log(None, 10).unwrap();
+        assert_eq!(log["audit"][0]["action"], "create");
+    }
+
+    #[test]
+    fn bad_input_is_refused_with_its_code() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = Store::open_at(&dir.path().join("budgets.sqlite3"), CONFIG).unwrap();
+        assert_eq!(
+            store.create("a b", "1", "USD").unwrap_err().code,
+            "bad_project"
+        );
+        assert_eq!(
+            store.create("web", "0", "USD").unwrap_err().code,
+            "bad_amount"
+        );
+        assert_eq!(
+            store.create("web", "1", "US").unwrap_err().code,
+            "bad_currency"
+        );
+        assert_eq!(store.show("bud_none").unwrap_err().code, "unknown_budget");
+    }
+}

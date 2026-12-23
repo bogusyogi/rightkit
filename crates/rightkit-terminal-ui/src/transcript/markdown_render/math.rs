@@ -305,3 +305,9 @@ fn escaped(input: &str, offset: usize) -> bool {
         % 2
         == 1
 }
+
+#[cfg(test)]
+mod math_tests;
+
+#[cfg(test)]
+mod math_display_tests;

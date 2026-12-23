@@ -193,3 +193,194 @@ pub(crate) fn is_common_env_var(name: &str) -> bool {
             | "XDG_CONFIG_HOME"
     )
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn encode_history_mentions_links_bound_mentions_in_order() {
+        let text = "$figma then $sample then $figma then $other";
+        let encoded = encode_history_mentions(
+            text,
+            &[
+                LinkedMention {
+                    sigil: '$',
+                    mention: "figma".to_string(),
+                    path: "app://figma-app".to_string(),
+                },
+                LinkedMention {
+                    sigil: '$',
+                    mention: "sample".to_string(),
+                    path: "plugin://sample@test".to_string(),
+                },
+                LinkedMention {
+                    sigil: '$',
+                    mention: "figma".to_string(),
+                    path: "/tmp/figma/SKILL.md".to_string(),
+                },
+            ],
+        );
+        assert_eq!(
+            encoded,
+            "[$figma](app://figma-app) then [$sample](plugin://sample@test) then [$figma](/tmp/figma/SKILL.md) then $other"
+        );
+    }
+
+    #[test]
+    fn encode_history_mentions_links_dollar_mentions_after_punctuation() {
+        let encoded = encode_history_mentions(
+            "($figma)",
+            &[LinkedMention {
+                sigil: '$',
+                mention: "figma".to_string(),
+                path: "app://figma".to_string(),
+            }],
+        );
+        assert_eq!(encoded, "([$figma](app://figma))");
+    }
+
+    #[test]
+    fn encode_history_mentions_links_dollar_mentions_with_path_like_suffixes() {
+        let mention = LinkedMention {
+            sigil: '$',
+            mention: "figma".to_string(),
+            path: "app://figma".to_string(),
+        };
+
+        assert_eq!(
+            encode_history_mentions("$figma/docs", std::slice::from_ref(&mention)),
+            "[$figma](app://figma)/docs"
+        );
+        assert_eq!(
+            encode_history_mentions("$figma.suffix", std::slice::from_ref(&mention)),
+            "[$figma](app://figma).suffix"
+        );
+        assert_eq!(
+            encode_history_mentions("$figma\\docs", &[mention]),
+            "[$figma](app://figma)\\docs"
+        );
+    }
+
+    #[test]
+    fn encode_history_mentions_preserves_at_sigils() {
+        let text = "@figma then @sample then $other";
+        let encoded = encode_history_mentions(
+            text,
+            &[
+                LinkedMention {
+                    sigil: '@',
+                    mention: "figma".to_string(),
+                    path: "/tmp/figma/SKILL.md".to_string(),
+                },
+                LinkedMention {
+                    sigil: '@',
+                    mention: "sample".to_string(),
+                    path: "plugin://sample@test".to_string(),
+                },
+            ],
+        );
+        assert_eq!(
+            encoded,
+            "[@figma](/tmp/figma/SKILL.md) then [@sample](plugin://sample@test) then $other"
+        );
+    }
+
+    #[test]
+    fn encode_history_mentions_links_both_sigils_for_same_name() {
+        let text = "@figma then $figma";
+        let encoded = encode_history_mentions(
+            text,
+            &[
+                LinkedMention {
+                    sigil: '@',
+                    mention: "figma".to_string(),
+                    path: "plugin://figma@test".to_string(),
+                },
+                LinkedMention {
+                    sigil: '$',
+                    mention: "figma".to_string(),
+                    path: "app://figma".to_string(),
+                },
+            ],
+        );
+        assert_eq!(
+            encoded,
+            "[@figma](plugin://figma@test) then [$figma](app://figma)"
+        );
+    }
+
+    #[test]
+    fn encode_history_mentions_does_not_let_at_token_steal_later_tool_binding() {
+        let text = "@figma then $figma";
+        let encoded = encode_history_mentions(
+            text,
+            &[LinkedMention {
+                sigil: '$',
+                mention: "figma".to_string(),
+                path: "app://figma-app".to_string(),
+            }],
+        );
+        assert_eq!(encoded, "@figma then [$figma](app://figma-app)");
+    }
+
+    #[test]
+    fn encode_history_mentions_links_at_mentions_after_unicode_whitespace() {
+        // Fix coverage: full-width space should remain a valid plaintext boundary for `@` links.
+        let text = "foo　@sample";
+        let encoded = encode_history_mentions(
+            text,
+            &[LinkedMention {
+                sigil: '@',
+                mention: "sample".to_string(),
+                path: "plugin://sample@test".to_string(),
+            }],
+        );
+        assert_eq!(encoded, "foo　[@sample](plugin://sample@test)");
+    }
+
+    #[test]
+    fn encode_history_mentions_links_sentence_ending_at_mentions() {
+        let text = "Please ask @figma.";
+        let encoded = encode_history_mentions(
+            text,
+            &[LinkedMention {
+                sigil: '@',
+                mention: "figma".to_string(),
+                path: "/tmp/figma/SKILL.md".to_string(),
+            }],
+        );
+        assert_eq!(encoded, "Please ask [@figma](/tmp/figma/SKILL.md).");
+    }
+
+    #[test]
+    fn encode_history_mentions_links_parenthesized_at_mentions() {
+        let text = "Please ask (@figma)";
+        let encoded = encode_history_mentions(
+            text,
+            &[LinkedMention {
+                sigil: '@',
+                mention: "figma".to_string(),
+                path: "plugin://figma@test".to_string(),
+            }],
+        );
+        assert_eq!(encoded, "Please ask ([@figma](plugin://figma@test))");
+    }
+
+    #[test]
+    fn encode_history_mentions_skips_embedded_at_substrings() {
+        let text = "foo@sample.com npx @sample/pkg then @sample";
+        let encoded = encode_history_mentions(
+            text,
+            &[LinkedMention {
+                sigil: '@',
+                mention: "sample".to_string(),
+                path: "plugin://sample@test".to_string(),
+            }],
+        );
+        assert_eq!(
+            encoded,
+            "foo@sample.com npx @sample/pkg then [@sample](plugin://sample@test)"
+        );
+    }
+}

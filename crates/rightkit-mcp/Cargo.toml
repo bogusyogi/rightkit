@@ -92,3 +92,7 @@ agent_mcp = ["rightkit-fs/lock", "rightkit-fs/json", "rightkit-fs/transaction", 
 name = "example_server"
 
 # One Cargo workspace and lock per crate (rightkit#1285).
+
+[dev-dependencies]
+tempfile = "3"
+tokio = { version = "1", features = ["full"] }

@@ -228,3 +228,9 @@ fn first_match(results: &[SearchResult], queried_email: &str) -> Option<ContactC
 // ---------------------------------------------------------------------------
 // Recipient autocomplete — compose To/Cc/Bcc search
 // ---------------------------------------------------------------------------
+
+#[cfg(test)]
+mod recipient_tests;
+
+#[cfg(test)]
+mod tests;

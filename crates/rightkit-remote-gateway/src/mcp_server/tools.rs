@@ -1322,3 +1322,28 @@ pub fn utility_admit<'a>(
         .decide(name, None, &caller)
         .map_err(|refusal| invalid(format!("{}: {}", refusal.code, refusal.message)))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const WORDS: Words = Words {
+        app: "Host",
+        cli: "host",
+    };
+
+    #[test]
+    fn every_tool_is_offered_with_the_host_words_and_all_four_annotations() {
+        assert_eq!(exposed().len(), TABLE.len());
+        for spec in TABLE.iter() {
+            let listed = serde_json::to_string(&spec.listed(WORDS)).unwrap();
+            assert!(!listed.contains("{app}"), "{}", spec.name);
+            assert!(!listed.contains("{cli}"), "{}", spec.name);
+            let annotations = spec.descriptor(WORDS).annotations;
+            assert!(annotations.read_only.is_some(), "{}", spec.name);
+            assert!(annotations.destructive.is_some(), "{}", spec.name);
+            assert!(annotations.idempotent.is_some(), "{}", spec.name);
+            assert!(annotations.open_world.is_some(), "{}", spec.name);
+        }
+    }
+}
