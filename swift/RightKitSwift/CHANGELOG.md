@@ -1,6 +1,7 @@
 # RightKitSwift changelog
 
 ## 0.13.1 - 2026-12-23
+- RightKitAgentMobile, moved from a host app: `AgentSessionStore`, `AgentSessionRecord`, `AgentSessionUsage`, `QueuedInstruction`, `AgentInstructionQueue` and `AgentInstructionOrigin`, generic over the host's `AgentSessionMessage` and `AgentSessionUsageTotals`, in the same stored JSON form. The host supplies the wording. Written, not compiled. Additive.
 - RightKitAgentMobile, moved from a host app: `LocalRuntime`, `LocalRuntimeBridge`, `LocalEngineHost`, `LocalRuntimeLifetimeCoordinator`, `LocalSessionJournal`, `LocalDeferredInboxBridge`, `LocalTeamFleetBridge` and their value types, `LocalSessionRecap`, `LocalSessionGoal`, `LocalSessionSearchIndex` (the host maps its records to sources) and `LocalHandoffStore` (the host words each failure); `LocalGitConflictModel`, `LocalGitSourceModel`, `LocalGitHistoryModel`, `LocalGitBranchModel` and `LocalGitCloneModel` (the host words each outcome). The host passes a `LocalAgentEngine` of its C functions. The target now depends on RightKitCloudProviders and RightKitTranscriptContent. Written, not compiled. Additive.
 - RightKitTTS: `PlaybackController.stitched(pipeline:session:)` plays a whole request as one crossfaded buffer and takes the audio session only once audio exists. Additive.
 - RightKitStore, moved from a host app: `WorkspaceBookmark`, `WorkspaceBookmarkStore` and `WorkspaceSessionDraft`. The host supplies the storage root, defaults keys and default title. Additive.
