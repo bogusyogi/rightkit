@@ -1,0 +1,151 @@
+import Foundation
+import Observation
+
+public struct PromptTemplate: Identifiable, Codable, Hashable, Sendable {
+    public let id: UUID
+    public var command: String
+    public var title: String
+    public var body: String
+    public var updatedAt: Date
+
+    public init(id: UUID = UUID(), command: String, title: String, body: String, updatedAt: Date = Date()) {
+        self.id = id
+        self.command = Self.normalizeCommand(command)
+        self.title = title
+        self.body = body
+        self.updatedAt = updatedAt
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(UUID.self, forKey: .id)
+        command = try container.decode(String.self, forKey: .command)
+        title = try container.decode(String.self, forKey: .title)
+        body = try container.decode(String.self, forKey: .body)
+        updatedAt = try container.decodeIfPresent(Date.self, forKey: .updatedAt)
+            ?? Date(timeIntervalSince1970: 0)
+    }
+
+    public static func normalizeCommand(_ raw: String) -> String {
+        raw.lowercased()
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .filter { !$0.isWhitespace }
+    }
+}
+
+/// Slash-command prompt templates persisted in `UserDefaults`, with tombstones for sync.
+@MainActor
+@Observable
+public final class PromptTemplateStore {
+    public private(set) var templates: [PromptTemplate]
+
+    public private(set) var tombstones: [UUID: Date]
+
+    @ObservationIgnored public var onLocalChange: (@MainActor () -> Void)?
+
+    private let defaultsKey: String
+    private let tombstonesKey: String
+    private let userDefaults: UserDefaults
+    private let now: @Sendable () -> Date
+
+    public init(
+        defaultsKey: String,
+        tombstonesKey: String,
+        seedTemplates: [PromptTemplate] = [],
+        userDefaults: UserDefaults = .standard,
+        now: @escaping @Sendable () -> Date = { Date() }
+    ) {
+        self.defaultsKey = defaultsKey
+        self.tombstonesKey = tombstonesKey
+        self.userDefaults = userDefaults
+        self.now = now
+        if let data = userDefaults.data(forKey: defaultsKey),
+           let decoded = try? JSONDecoder().decode([PromptTemplate].self, from: data) {
+            self.templates = decoded
+        } else {
+            self.templates = seedTemplates
+        }
+        if let data = userDefaults.data(forKey: tombstonesKey),
+           let decoded = try? JSONDecoder().decode([String: Date].self, from: data) {
+            self.tombstones = Dictionary(uniqueKeysWithValues: decoded.compactMap { key, date in
+                UUID(uuidString: key).map { ($0, date) }
+            })
+        } else {
+            self.tombstones = [:]
+        }
+    }
+
+    public func matching(_ query: String) -> [PromptTemplate] {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !trimmed.isEmpty else { return templates }
+        return templates.filter {
+            $0.command.contains(trimmed) || $0.title.lowercased().contains(trimmed)
+        }
+    }
+
+    public func resolveSlashCommand(_ text: String) -> PromptTemplate? {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.hasPrefix("/") else { return nil }
+        let command = PromptTemplate.normalizeCommand(String(trimmed.dropFirst()))
+        guard !command.isEmpty else { return nil }
+        return templates.first { $0.command == command }
+    }
+
+    @discardableResult
+    public func add(command: String, title: String, body: String) -> PromptTemplate? {
+        let normalized = PromptTemplate.normalizeCommand(command)
+        guard !normalized.isEmpty, !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              !templates.contains(where: { $0.command == normalized })
+        else {
+            return nil
+        }
+        let template = PromptTemplate(command: normalized, title: title, body: body, updatedAt: now())
+        templates.insert(template, at: 0)
+        persist()
+        onLocalChange?()
+        return template
+    }
+
+    public func remove(_ id: PromptTemplate.ID) {
+        templates.removeAll { $0.id == id }
+        tombstones[id] = now()
+        persist()
+        onLocalChange?()
+    }
+
+    public func update(_ template: PromptTemplate) {
+        guard let index = templates.firstIndex(where: { $0.id == template.id }) else { return }
+        var stamped = template
+        stamped.updatedAt = max(now(), templates[index].updatedAt.addingTimeInterval(0.001))
+        templates[index] = stamped
+        persist()
+        onLocalChange?()
+    }
+
+    func applyRemote(upserts: [PromptTemplate], deletedIDs: Set<UUID>) {
+        for id in deletedIDs {
+            templates.removeAll { $0.id == id }
+            tombstones[id] = tombstones[id] ?? now()
+        }
+        for remote in upserts where tombstones[remote.id] == nil {
+            if let index = templates.firstIndex(where: { $0.id == remote.id }) {
+                guard templates[index].updatedAt < remote.updatedAt else { continue }
+                templates[index] = remote
+            } else {
+                templates.append(remote)
+            }
+        }
+        persist()
+    }
+
+    private func persist() {
+        if let data = try? JSONEncoder().encode(templates) {
+            userDefaults.set(data, forKey: defaultsKey)
+        }
+        if let data = try? JSONEncoder().encode(
+            Dictionary(uniqueKeysWithValues: tombstones.map { ($0.key.uuidString, $0.value) })
+        ) {
+            userDefaults.set(data, forKey: tombstonesKey)
+        }
+    }
+}
