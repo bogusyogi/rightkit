@@ -46,7 +46,6 @@
     "react-dom": "^19.3.1"
   },
   "devDependencies": {
-    "@rightkit/ax": "link:../packages/ax",
     "@rightkit/build-control-policy": "link:../packages/build-control-policy",
     "@rightkit/ci": "link:../packages/ci",
     "@rightkit/hooks": "link:../packages/hooks",

@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1,
+  "specVersion": "1.1.0",
+  "source": "https://agent-plugins.org/schemas/1.1.0/",
+  "note": "Invariant I4: these hashes pin the vendored schemas below. A spec upgrade is an explicit versioned change (edit the schema file, recompute the hash, bump specVersion) — right-ax never fetches schemas at runtime.",
+  "files": {
+    "plugin.schema.json": "sha256:58edf739f599ba05c7faa4d62eca1895131d12bbf95b22ada92d76a0d70968e3",
+    "mcp.schema.json": "sha256:e6df2f35a1869744fd86d48ade283d876071350ea9db940ea2c62433b7581784",
+    "hooks.schema.json": "sha256:604acda43b2d4e5c8e0ee66842b8413649bc69711741516599bc1a70e7a13371"
+  }
+}

@@ -257,9 +257,6 @@ importers:
         specifier: ^19.3.1
         version: 19.3.1(react@19.3.1)
     devDependencies:
-      '@rightkit/ax':
-        specifier: link:../packages/ax
-        version: link:../packages/ax
       '@rightkit/build-control-policy':
         specifier: link:../packages/build-control-policy
         version: link:../packages/build-control-policy
