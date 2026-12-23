@@ -109,6 +109,12 @@ cmd = "node --test packages/release/gate-admission-stored.test.mjs packages/rele
 reads = ["packages/release", "scripts", ".gate.toml", "!packages/release/rightkit-versions.json", "!packages/release/CHANGELOG.md"]
 
 [[check]]
+id = "license-vector-contract"
+kind = "node"
+cmd = "node --test swift/contracts/contracts.test.mjs"
+reads = ["swift/contracts", "swift/RightKitSwift/Tests/RightKitLicenseTests/Contracts", "crates/rightkit-license/test-vectors", "packages/license/test-vectors"]
+
+[[check]]
 id = "mesh-ffi-header"
 kind = "node"
 cmd = "node scripts/mesh-ffi-header.mjs"
