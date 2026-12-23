@@ -1,10 +1,6 @@
 import { memo, type ReactNode } from "react";
-import {
-  useQueueBoardFilter,
-  type QueueCategoryFilter as CategoryFilter,
-  type QueueFilterKey as FilterKey,
-} from "../controllers/useQueueBoardFilter.js";
-import type { JobInfo, Kind } from "../contract.js";
+import { useQueueBoardFilter } from "../controllers/useQueueBoardFilter.js";
+import type { JobInfo } from "../contract.js";
 import { buttonClass, panelClass } from "../../ui.js";
 import { EmptyState, cx } from "@rightkit/react-shell/react";
 import { JobCard } from "./JobCard.js";
@@ -261,7 +257,7 @@ export function QueueBoard({
                         <span className="font-mono text-[10px]">({catJobs.length})</span>
                       </div>
                       <ul className="m-0 list-none p-0">
-                        {catJobs.map((job, index) => (
+                        {catJobs.map((job) => (
                           <JobCard
                             key={job.id}
                             job={job}
@@ -280,7 +276,7 @@ export function QueueBoard({
                     </li>
                   );
                 })
-              : visible.map((job, index) => (
+              : visible.map((job) => (
                   <JobCard
                     key={job.id}
                     job={job}

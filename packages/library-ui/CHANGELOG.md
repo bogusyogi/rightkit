@@ -6,6 +6,7 @@
 
 - `./queue`: the queue's logic as headless hooks and functions, with the engine calls injected by the host: `useQueueController` (`QueueClient`), `useQueueStore`, `useQueueIntake`, `useQueueActions`, `usePasteBarController`, `useJobSignIn`, `useQueueBoardFilter`, `useWorkbenchSelection`, `useWorkbenchPreview`, `useWorkspaceController`, `badgeTone` and the workspace list rules (`workspaceSources`). The package's queue components use the same hooks.
 - `useEngineEvents`: option `fallbackWithoutSnapshot` (default off) treats a subscription without a snapshot as failed and reads the queue with `get_jobs`.
+- `./queue`: the transcript reader's logic as `useTranscriptDetailController` (`TranscriptDetailClient`, `TranscriptDetailLabels`), with `transcriptExportOptions`, `transcriptSaveName`, `srtToVtt`, `isHttpUrl`, `formatDuration` and `formatDetailDate`.
 
 ## 0.2.6
 
