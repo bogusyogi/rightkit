@@ -441,15 +441,23 @@ mod tests {
         );
         // Should be danger (brand spoof)
         assert_eq!(report.level, "danger");
-        // At minimum: brand spoof + Reply-To mismatch + shortened link + http link
-        assert!(
-            report.findings.len() >= 2,
-            "expected >= 2 findings, got {}",
-            report.findings.len()
+        let found: Vec<(&str, &str)> = report
+            .findings
+            .iter()
+            .map(|f| (f.level.as_str(), f.message.as_str()))
+            .collect();
+        assert_eq!(
+            found,
+            [
+                ("warn", "Reply-To domain differs from sender"),
+                (
+                    "danger",
+                    "Sender name claims paypal but the address domain doesn't match"
+                ),
+                ("warn", "Shortened link hides its destination"),
+                ("warn", "Insecure http link"),
+            ]
         );
-        // At least one danger finding must be present
-        let has_danger = report.findings.iter().any(|f| f.level == "danger");
-        assert!(has_danger, "expected at least one danger finding");
     }
 
     #[test]
