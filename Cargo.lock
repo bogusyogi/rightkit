@@ -11125,7 +11125,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-clipboard-history"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "rightkit-automation",
  "rightkit-child-process",
@@ -11578,7 +11578,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-desktop-tweaks"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "rightkit-automation",
  "rightkit-hotkeys",
@@ -11968,6 +11968,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "rightkit-elevated-service"
+version = "0.1.0"
+dependencies = [
+ "rightkit-crypto",
+ "rightkit-daemon",
+ "rightkit-fs",
+ "serde_json",
+ "windows 0.62.2",
+]
+
+[[package]]
 name = "rightkit-email-alias"
 version = "0.1.0"
 dependencies = [
@@ -12004,6 +12015,10 @@ dependencies = [
  "serde",
  "serde_json",
 ]
+
+[[package]]
+name = "rightkit-env"
+version = "0.1.0"
 
 [[package]]
 name = "rightkit-evidence"
@@ -12243,14 +12258,16 @@ dependencies = [
 
 [[package]]
 name = "rightkit-hooks"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "async-trait",
  "regex",
  "rightkit-agent-engine-protocol",
  "rightkit-child-process",
+ "rightkit-env",
  "rightkit-llm",
  "rightkit-sandbox",
+ "rightkit-sys",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
@@ -12712,6 +12729,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "rightkit-measure"
+version = "0.1.0"
+dependencies = [
+ "rightkit-daemon",
+ "rightkit-logs",
+ "rightkit-time",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "rightkit-media-control"
 version = "0.1.3"
 dependencies = [
@@ -12873,7 +12901,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-memory-store"
-version = "0.2.5"
+version = "0.2.6"
 dependencies = [
  "libc 0.2.191",
  "rightkit-context-protocol",
@@ -13684,6 +13712,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "rightkit-sys"
+version = "0.1.0"
+dependencies = [
+ "libc 0.2.191",
+ "windows 0.62.2",
+]
+
+[[package]]
 name = "rightkit-sysmem"
 version = "0.1.0"
 
@@ -14161,6 +14197,13 @@ name = "rightkit-voice-commands"
 version = "0.1.3"
 dependencies = [
  "serde",
+]
+
+[[package]]
+name = "rightkit-wait"
+version = "0.1.0"
+dependencies = [
+ "tokio",
 ]
 
 [[package]]
