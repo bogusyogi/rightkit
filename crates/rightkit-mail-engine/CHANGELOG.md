@@ -2,6 +2,7 @@
 
 ## 0.2.0 (unpublished)
 
+- Fix: connecting or reconnecting an account, a sync and a mailbox action fail without changing anything when their audit record cannot be written. A message Gmail has already sent stays `sent`; there the failure goes to the performance log. (bogusyogi/mailright#81)
 - **Breaking:** requires `rightkit-mail-store` 0.4 and `rightkit-google-apis` 0.3. The engine registers the mail store's host, so a caller must use the same `rightkit-mail-store`; with 0.3 beside it, that copy has no host.
 - `maintenance.semantic_model_status` also answers `metered`, asked only while the model is missing, so an app can hold an automatic download. `maintenance.install_semantic_model` does not look at it.
 - Requires `rightkit-llm` 0.9.0.

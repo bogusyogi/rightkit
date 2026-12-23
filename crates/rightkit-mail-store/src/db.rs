@@ -451,11 +451,12 @@ pub fn count_accounts(conn: &Connection) -> Result<i64, String> {
 pub use rightkit_search::values::now_ms;
 /// Run `work` inside a write transaction that reserves the writer slot up front
 /// (`rightkit_db::write_txn_unchecked`), rolling back on error.
-fn in_txn(conn: &Connection, work: impl FnOnce() -> Result<(), String>) -> Result<(), String> {
+fn in_txn<T>(conn: &Connection, work: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
     let tx = rightkit_db::write_txn_unchecked(conn).map_err(|e| format!("begin: {e}"))?;
     // An error returns before `commit`; dropping `tx` rolls the transaction back.
-    work()?;
-    tx.commit().map_err(|e| format!("commit: {e}"))
+    let done = work()?;
+    tx.commit().map_err(|e| format!("commit: {e}"))?;
+    Ok(done)
 }
 /// The labels to store for a fetched message. `MUTED` is local only, so Google's labels never carry
 /// it: a message of a muted thread, stored or new, gets it again. Google's `INBOX` is dropped only
