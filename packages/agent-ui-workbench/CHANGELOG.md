@@ -1,6 +1,8 @@
 # Changelog
 
 ## 0.1.2
+- Add `components/workbench/useToolApproval` (approve or deny over a host resolver, closed requests) and `editedFileTotals` in `transcriptParsing`.
+- Add `components/workbench/useCopyState`: clipboard write with timed copied and failed flags.
 - Add `components/workbench/runPlacement`.
 - Add `components/workbench/useResultSummary`.
 - Add `components/workbench/useCompetingResults`.
