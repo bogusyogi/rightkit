@@ -50,13 +50,15 @@ import { PdfSignatureDialog } from "./notes/PdfSignatureDialog.js";
 import { PdfMarkupOverlay } from "./notes/PdfMarkupOverlay.js";
 import { buildSelectionMarkups, queueMarkupCommands } from "./notes/textMarkup.js";
 import { PdfPageOrganizer } from "./pages/PdfPageOrganizer.js";
+import { labelFormFields } from "./forms/pdfFormLabels.js";
+import { PdfFormOverlay } from "./forms/PdfFormOverlay.js";
 import { PdfFormPanel } from "./forms/PdfFormPanel.js";
+import { usePdfFormDrafts } from "./forms/usePdfFormDrafts.js";
 import {
   listPdfFormFields,
   prepareFormFillSave,
   saveStagedPdfForm,
   type PdfFormField,
-  type PdfFormFieldInput,
 } from "./forms/pdfFormsBridge.js";
 import { describePdfError } from "./forms/pdfStagedSave.js";
 import { PdfRedactBar } from "./redact/PdfRedactBar.js";
@@ -186,7 +188,31 @@ function islandPdfBounds(island: PdfTextIsland): PdfRect {
   return { x: minX, y: minY, width: maxX - minX, height: maxY - minY };
 }
 
+/** How far text keeps from the page edge and the next words when an edit makes it longer. */
+const EDIT_ROOM_MARGIN_PT = 18;
+
+/** Room an edited line may fill: its own box, and the empty space after it up to the next text on
+ *  that line or the page margin. Only for upright text; anything else keeps its own box. */
+function islandEditRoom(island: PdfTextIsland, graph: PdfPageGraph): PdfRect {
+  const own = islandPdfBounds(island);
+  const [startX, startY, endX, endY] = island.baseline;
+  if (graph.rotation !== 0 || Math.abs(endY - startY) > 0.5 || endX <= startX) return own;
+  const ownRight = own.x + own.width;
+  let right = Math.max(graph.cropBox[0], graph.cropBox[2]) - EDIT_ROOM_MARGIN_PT;
+  for (const other of graph.islands) {
+    if (other === island || other.quads.length === 0) continue;
+    const box = islandPdfBounds(other);
+    const sameLine = box.y < own.y + own.height && box.y + box.height > own.y;
+    if (sameLine && box.x + box.width > ownRight + 0.5) right = Math.min(right, box.x - own.height / 4);
+  }
+  return { ...own, width: Math.max(own.width, right - own.x) };
+}
+
 /** Screen box of a black-out area on this page, in CSS pixels relative to the page slot. */
+/** About 6 cm, the width of a signature on paper. */
+const SIGNATURE_WIDTH_PT = 170;
+const FORM_NOT_SAVED = "Save or discard the form values first.";
+
 function redactCssBox(area: RedactArea, viewport: PageViewport): CssBox {
   const box = pdfRectToViewport(area.rect, viewport);
   return { id: area.id, left: box.x, top: box.y, width: box.width, height: box.height };
@@ -299,6 +325,7 @@ export function PdfViewer({
   // graph (cached per page so repeated clicks on an already-inspected page skip the round trip),
   // and the in-memory candidate document/pages committed-but-unsaved edits render from.
   const viewportsRef = useRef<Map<number, PageViewport>>(new Map());
+  const [, setViewportRevision] = useState(0);
   const pageGraphsRef = useRef<Map<number, PdfPageGraph>>(new Map());
   // Bumped wherever pageGraphsRef is cleared, so an inspection requested before that clear cannot
   // write a pre-save/pre-switch graph back into the cache or into a draft (handlePageClick).
@@ -355,6 +382,15 @@ export function PdfViewer({
   const [viewerProblem, setViewerProblem] = useState<string | null>(null);
   const [notesRevision, setNotesRevision] = useState(0);
   const [formFields, setFormFields] = useState<PdfFormField[]>([]);
+  const formDrafts = usePdfFormDrafts(formFields);
+  const formDirty = formDrafts.changed.length > 0;
+  // Save (Cmd+S, or on closing the tab) while form values are waiting: saves the form.
+  const formSavePlanRef = useRef<(() => Promise<PdfSavePlan>) | null>(null);
+  const registerSavePlan = useCallback(
+    (plan: (() => Promise<PdfSavePlan>) | null) =>
+      registerPdfSavePlan?.(plan && (() => (formSavePlanRef.current ?? plan)())),
+    [registerPdfSavePlan],
+  );
   const [redactAreas, setRedactAreas] = useState<RedactArea[]>([]);
   const [redactedName, setRedactedName] = useState<string | null>(null);
   const [searchReport, setSearchReport] = useState<PdfSearchableReport | null>(null);
@@ -541,7 +577,7 @@ export function PdfViewer({
     previewPagesRef,
     pendingReloadRerenderPagesRef,
     replaceDocument,
-    registerPdfSavePlan,
+    registerPdfSavePlan: registerPdfSavePlan && registerSavePlan,
     setSaveLocked,
   });
 
@@ -555,7 +591,7 @@ export function PdfViewer({
   // ---------------------------------------------------------------------------------------------
 
   const handlePageClick = useCallback(
-    async (page: number, pdfX: number, pdfY: number) => {
+    async (page: number, pdfX: number, pdfY: number, onPageText: boolean) => {
       setOcrCorrectionError(null);
       handleCommitDraft(); // §3.2 "Clicking another page target commits active valid draft"
       let graph = pageGraphsRef.current.get(page);
@@ -606,17 +642,19 @@ export function PdfViewer({
           rect: bounds,
           text: hitEditable.text,
           appearance: hitEditable.appearance,
-          // Conservative default: no expansion beyond the island's own painted box. True available
-          // space (including verified empty neighboring page area, §8) is backend-validated at
-          // Save time regardless — this only affects the live overflow hint, not correctness.
-          availableBounds: bounds,
+          availableBounds: islandEditRoom(hitEditable, graph),
         });
         return;
       }
       const hitUneditable = graph.islands.some(
         (island) => !island.editable && island.quads.some((q) => quadContainsPoint(q, pdfX, pdfY)),
       );
-      if (hitUneditable) return; // "Unsupported content remains viewable & unchanged" (§3.2)
+      // Text the engine did not list (inside a reused form, say) is still text on the page: a new
+      // box must not open on top of it.
+      if (hitUneditable || onPageText) {
+        toast("This text can’t be edited in this PDF.", "info");
+        return; // "Unsupported content remains viewable & unchanged" (§3.2)
+      }
       editSession.startAddTextDraft({
         id: crypto.randomUUID(),
         page,
@@ -651,7 +689,17 @@ export function PdfViewer({
       const [pdfX, pdfY] = viewport.convertToPdfPoint(e.clientX - rect.left, e.clientY - rect.top);
       e.preventDefault();
       e.stopPropagation();
-      void handlePageClick(page, pdfX, pdfY);
+      const onPageText = Array.from(slot.querySelectorAll(".textLayer span")).some((span) => {
+        if (!span.textContent?.trim() || span.childElementCount > 0) return false;
+        const box = span.getBoundingClientRect();
+        return (
+          e.clientX >= box.left &&
+          e.clientX <= box.right &&
+          e.clientY >= box.top &&
+          e.clientY <= box.bottom
+        );
+      });
+      void handlePageClick(page, pdfX, pdfY, onPageText);
     };
     root.addEventListener("click", onClick, true);
     return () => root.removeEventListener("click", onClick, true);
@@ -660,6 +708,7 @@ export function PdfViewer({
   const setTextEditActive = useCallback(
     (next: boolean) => {
       if (next) {
+        if (formDirty) return setWriteError(FORM_NOT_SAVED);
         if (!pdfEditor.ensureReady()) return;
         editSession.enterEditMode();
         editSession.setTool("selectText");
@@ -671,20 +720,21 @@ export function PdfViewer({
         editSession.exitEditMode();
       }
     },
-    [editSession, handleCommitDraft, pdfEditor],
+    [editSession, formDirty, handleCommitDraft, pdfEditor],
   );
 
   // Leaving edit-text mode is the reverse exclusion: picking an annotation tool while mid source
   // edit commits & exits, matching the old pdfTextEdit <-> pdfEditor mutual-exclusion contract.
   const handleSetAnnotationMode = useCallback(
     (mode: Parameters<typeof pdfEditor.setMode>[0]) => {
+      if (mode !== "none" && formDirty) return setWriteError(FORM_NOT_SAVED);
       if (mode !== "none" && editSession.session.mode === "edit") {
         handleCommitDraft();
         editSession.exitEditMode();
       }
       pdfEditor.setMode(mode);
     },
-    [editSession, handleCommitDraft, pdfEditor],
+    [editSession, formDirty, handleCommitDraft, pdfEditor],
   );
 
   // Wave 2 Read mode: drop every active edit surface — annotation mode back to "none", and the
@@ -796,8 +846,8 @@ export function PdfViewer({
   }, [scale, rotation, editSession]);
 
   useEffect(() => {
-    onDirtyChange?.(pdfEditor.dirty || editSession.dirty);
-  }, [editSession.dirty, pdfEditor.dirty, onDirtyChange]);
+    onDirtyChange?.(pdfEditor.dirty || editSession.dirty || formDirty);
+  }, [editSession.dirty, pdfEditor.dirty, formDirty, onDirtyChange]);
 
   useEffect(() => {
     if (!registerPdfSave) return;
@@ -837,6 +887,8 @@ export function PdfViewer({
 
   const openSidePanel = useCallback(
     (kind: PdfSidePanelKind) => {
+      if (formDirty) return setWriteError(FORM_NOT_SAVED);
+      if (kind === "forms" && editSession.session.mode === "edit") setTextEditActive(false);
       setWriteError(null);
       setPanelSha(null);
       setSidePanel((current) => (current === kind ? null : kind));
@@ -846,14 +898,18 @@ export function PdfViewer({
         );
       }
     },
-    [currentSha],
+    [currentSha, editSession.session.mode, formDirty, setTextEditActive],
   );
 
+  useEffect(() => {
+    if (!formDirty) setWriteError((message) => (message === FORM_NOT_SAVED ? null : message));
+  }, [formDirty]);
   const closeSidePanel = useCallback(() => {
+    if (formDirty) return setWriteError(FORM_NOT_SAVED);
     setSidePanel(null);
     setWriteError(null);
     setPanelSha(null);
-  }, []);
+  }, [formDirty]);
 
   // Black-out areas only live while their panel is open.
   useEffect(() => {
@@ -867,19 +923,19 @@ export function PdfViewer({
     if (sidePanel === null) return;
     const onKey = (event: KeyboardEvent) => {
       if (event.key === "Escape" && !event.defaultPrevented && !signatureOpen && !presenting) {
-        setSidePanel(null);
+        closeSidePanel();
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [sidePanel, signatureOpen, presenting]);
+  }, [closeSidePanel, sidePanel, signatureOpen, presenting]);
 
   // Fillable fields decide whether "Fill form" is offered. An unreadable file offers nothing.
   useEffect(() => {
     let live = true;
     setFormFields([]);
-    if (readOnly) return;
-    listPdfFormFields(documentPath).then(
+    if (readOnly || !pdfDoc) return;
+    listPdfFormFields(documentPath).then((fields) => labelFormFields(fields, pdfDoc)).then(
       (fields) => {
         if (live) setFormFields(fields);
       },
@@ -890,7 +946,7 @@ export function PdfViewer({
     return () => {
       live = false;
     };
-  }, [documentPath, readOnly, notesRevision]);
+  }, [documentPath, pdfDoc, readOnly, notesRevision]);
 
   // Reload the saved revision from disk after one of this viewer's own saves (see usePdfSavePlan).
   const reloadAfterOwnSave = async (result: PdfCommitResult): Promise<void> => {
@@ -960,14 +1016,36 @@ export function PdfViewer({
     }
   };
 
-  const saveForm = async (inputs: PdfFormFieldInput[]) => {
-    const ok = await runWrite(async () => {
-      const sha = panelSha ?? (await currentSha());
-      const staged = await prepareFormFillSave(documentPath, sha, inputs);
+  const saveForm = async () => {
+    await runWrite(async () => {
+      const sha = await currentSha();
+      const staged = await prepareFormFillSave(documentPath, sha, formDrafts.changed);
       return saveStagedPdfForm(staged.token);
     });
-    if (ok) closeSidePanel();
   };
+
+  formSavePlanRef.current = !formDirty || pendingEdits
+    ? null
+    : async () => {
+        const sha = await currentSha();
+        const staged = await prepareFormFillSave(documentPath, sha, formDrafts.changed);
+        return {
+          commit: async (targetPath) => {
+            const result = await saveStagedPdfForm(staged.token, targetPath);
+            await reloadAfterOwnSave(result);
+            return result;
+          },
+          didCommit: async () => {},
+        };
+      };
+
+  /** One kind of unsaved change at a time: a save writes either the form or the edits. */
+  const unlessFormWaits =
+    <Args extends unknown[]>(run: (...args: Args) => void) =>
+    (...args: Args) => {
+      if (formDirty) setWriteError(FORM_NOT_SAVED);
+      else run(...args);
+    };
 
   const addRedactArea = (page: number, rect: PdfUserRect) => {
     if (redactAreas.length >= MAX_REDACT_AREAS) {
@@ -1113,7 +1191,7 @@ export function PdfViewer({
       case "stamp":
         // A cold editor may still be rendering this page when its image picker completes.
         void pdfEditor
-          .addImageStamp(initialEditingAction.file, 15000)
+          .addImageStamp(initialEditingAction.file, { layerWaitMs: 15000 })
           .then((added) => {
             if (!added) {
               const message =
@@ -1406,7 +1484,12 @@ export function PdfViewer({
         }
         const pageRotation = viewportRotation(page.rotate, rotation);
         const viewport = page.getViewport({ scale, rotation: pageRotation });
+        const known = viewportsRef.current.get(n);
         viewportsRef.current.set(n, viewport);
+        // Boxes drawn over the page are placed with this viewport, so they follow a zoom or a turn.
+        if (known?.scale !== viewport.scale || known.rotation !== viewport.rotation) {
+          setViewportRevision((revision) => revision + 1);
+        }
         slot.style.width = `${viewport.width}px`;
         slot.style.height = `${viewport.height}px`;
         slot.style.setProperty("--scale-factor", String(scale));
@@ -1952,12 +2035,16 @@ export function PdfViewer({
           onSetEditorMode={readOnly ? undefined : handleSetAnnotationMode}
           freeTextSize={pdfEditor.freeTextSize}
           onFreeTextSizeChange={pdfEditor.setFreeTextSize}
-          onAddImageStamp={pdfEditor.addImageStamp}
+          onAddImageStamp={async (file) => {
+            if (!formDirty) return pdfEditor.addImageStamp(file);
+            setWriteError(FORM_NOT_SAVED);
+            return false;
+          }}
           sidePanel={sidePanel}
           onToggleSidePanel={openSidePanel}
           onPresent={() => setPresenting(true)}
-          onMarkSelection={readOnly ? undefined : markSelection}
-          onOpenSignature={readOnly ? undefined : () => setSignatureOpen(true)}
+          onMarkSelection={readOnly ? undefined : unlessFormWaits(markSelection)}
+          onOpenSignature={readOnly ? undefined : unlessFormWaits(() => setSignatureOpen(true))}
           hasFormFields={formFields.length > 0}
           textEditActive={editSession.session.mode === "edit"}
           onToggleTextEdit={
@@ -2012,7 +2099,6 @@ export function PdfViewer({
                     if (ok) closeSidePanel();
                   });
                 }}
-                onClose={closeSidePanel}
               />
             )}
             {sidePanel === "forms" && !pendingEdits && panelSha !== null && (
@@ -2022,10 +2108,10 @@ export function PdfViewer({
                 <PdfFormPanel
                   key={documentPath}
                   fields={formFields}
+                  drafts={formDrafts}
                   busy={writeBusy}
                   error={writeError}
-                  onSave={(inputs) => void saveForm(inputs)}
-                  onClose={closeSidePanel}
+                  onSave={() => void saveForm()}
                 />
               )
             )}
@@ -2042,7 +2128,6 @@ export function PdfViewer({
                   savedName={redactedName}
                   onRemove={(id) => setRedactAreas((previous) => previous.filter((area) => area.id !== id))}
                   onConfirm={() => void confirmRedact()}
-                  onClose={closeSidePanel}
                 />
               </>
             )}
@@ -2144,6 +2229,32 @@ export function PdfViewer({
             );
           })}
 
+        {/* Form boxes on the pages in view while "Fill form" is open. */}
+        {sidePanel === "forms" &&
+          !pendingEdits &&
+          [current - 1, current, current + 1].map((page) => {
+            const slot = slotRefs.current.get(page);
+            const viewport = viewportsRef.current.get(page);
+            if (!slot || !viewport) return null;
+            return createPortal(
+              <PdfFormOverlay
+                key={`form-${page}`}
+                pageNumber={page}
+                fields={formFields}
+                drafts={formDrafts}
+                toCssRect={([left, bottom, right, top]) =>
+                  pdfRectToViewport(
+                    { x: left, y: bottom, width: right - left, height: top - bottom },
+                    viewport,
+                  )
+                }
+                scale={viewport.scale}
+                disabled={writeBusy}
+              />,
+              slot,
+            );
+          })}
+
         {presenting && pdfDoc && (
           <PdfPresentation
             pdf={pdfDoc}
@@ -2157,7 +2268,7 @@ export function PdfViewer({
 
         {signatureOpen && (
           <PdfSignatureDialog
-            onPlace={(file) => pdfEditor.addImageStamp(file)}
+            onPlace={(file) => pdfEditor.addImageStamp(file, { width: SIGNATURE_WIDTH_PT })}
             onClose={() => setSignatureOpen(false)}
           />
         )}

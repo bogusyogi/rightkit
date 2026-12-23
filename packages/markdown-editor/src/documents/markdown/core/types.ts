@@ -108,6 +108,8 @@ export interface MarkdownAppliedCommand {
    * commands from the same origin class.
    */
   readonly origin: MarkdownChangeOrigin;
+  /** Where the cursor stood before the edit; undo puts it back there. */
+  readonly selectionBefore?: { readonly anchor: number; readonly head: number };
   /** Optional label describing what kind of edit this is. */
   readonly label: MarkdownHistoryLabel;
   /**

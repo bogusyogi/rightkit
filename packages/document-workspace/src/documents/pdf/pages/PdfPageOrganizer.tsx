@@ -34,7 +34,6 @@ export interface PdfPageOrganizerProps {
   pickSplitTarget: (suggestedName: string) => Promise<string | null>;
   /** Called after a same-file save so the host can reload the document from disk. */
   onSaved: (result: PdfCommitResult) => void;
-  onClose: () => void;
 }
 
 function baseName(path: string): string {
@@ -58,7 +57,6 @@ export function PdfPageOrganizer({
   pickMergeSource,
   pickSplitTarget,
   onSaved,
-  onClose,
 }: PdfPageOrganizerProps) {
   const [draft, setDraft] = useState<DraftLayout>(() => initialDraft(pageCount));
   const [mergeOn, setMergeOn] = useState(false);
@@ -188,16 +186,7 @@ export function PdfPageOrganizer({
 
   let position = 0;
   return (
-    <section aria-labelledby="pdf-page-organizer-title" className="flex flex-col gap-4 p-4">
-      <header className="flex items-center justify-between gap-2">
-        <h2 id="pdf-page-organizer-title" className="text-paper font-semibold">
-          Organise pages
-        </h2>
-        <button type="button" className="vr-press vr-focus text-muted hover:text-paper" onClick={onClose}>
-          Close
-        </button>
-      </header>
-
+    <section aria-label="Pages" className="flex flex-col gap-4 pt-1">
       <p className="text-muted text-sm">
         {kept} of {pageCount} {pageCount === 1 ? "page" : "pages"} kept. Changes are saved only when
         you choose Save changes.
@@ -213,60 +202,64 @@ export function PdfPageOrganizer({
           return (
             <li
               key={entry.page}
-              className={`flex flex-wrap items-center gap-2 text-sm ${entry.kept ? "text-paper" : "text-muted line-through"}`}
+              className={`flex items-center gap-3 rounded-lg p-1 text-sm ${entry.kept ? "text-paper" : "text-muted"}`}
             >
               {pdf ? (
-                <PdfPageThumb pdf={pdf} pageNumber={entry.page} turnDegrees={entry.degrees} />
+                <span className={entry.kept ? "shrink-0" : "shrink-0 opacity-40"}>
+                  <PdfPageThumb pdf={pdf} pageNumber={entry.page} turnDegrees={entry.degrees} />
+                </span>
               ) : null}
-              <span className="min-w-[10rem]">
-                {label}
-                {turned}
-              </span>
-              <button
-                type="button"
-                className="vr-press vr-focus text-muted hover:text-paper disabled:opacity-50"
-                aria-label={`Move page ${entry.page} up`}
-                disabled={busy || index === 0}
-                onClick={() => edit(moveEntry(draft, index, -1))}
-              >
-                Up
-              </button>
-              <button
-                type="button"
-                className="vr-press vr-focus text-muted hover:text-paper disabled:opacity-50"
-                aria-label={`Move page ${entry.page} down`}
-                disabled={busy || index === draft.pages.length - 1}
-                onClick={() => edit(moveEntry(draft, index, 1))}
-              >
-                Down
-              </button>
-              <button
-                type="button"
-                className="vr-press vr-focus text-muted hover:text-paper disabled:opacity-50"
-                aria-label={`Turn page ${entry.page} clockwise`}
-                disabled={busy || !entry.kept}
-                onClick={() => edit(turnEntry(draft, index, 1))}
-              >
-                Turn clockwise
-              </button>
-              <button
-                type="button"
-                className="vr-press vr-focus text-muted hover:text-paper disabled:opacity-50"
-                aria-label={`Turn page ${entry.page} anticlockwise`}
-                disabled={busy || !entry.kept}
-                onClick={() => edit(turnEntry(draft, index, -1))}
-              >
-                Turn anticlockwise
-              </button>
-              <button
-                type="button"
-                className="vr-press vr-focus text-muted hover:text-paper disabled:opacity-50"
-                aria-label={entry.kept ? `Delete page ${entry.page}` : `Restore page ${entry.page}`}
-                disabled={busy || (entry.kept && kept === 1)}
-                onClick={() => edit(setEntryKept(draft, index, !entry.kept))}
-              >
-                {entry.kept ? "Delete" : "Restore"}
-              </button>
+              <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-2">
+                <span className={entry.kept ? "w-full" : "w-full line-through"}>
+                  {label}
+                  {turned}
+                </span>
+                <button
+                  type="button"
+                  className="vr-press vr-focus text-muted hover:text-paper disabled:opacity-50"
+                  aria-label={`Move page ${entry.page} up`}
+                  disabled={busy || index === 0}
+                  onClick={() => edit(moveEntry(draft, index, -1))}
+                >
+                  Up
+                </button>
+                <button
+                  type="button"
+                  className="vr-press vr-focus text-muted hover:text-paper disabled:opacity-50"
+                  aria-label={`Move page ${entry.page} down`}
+                  disabled={busy || index === draft.pages.length - 1}
+                  onClick={() => edit(moveEntry(draft, index, 1))}
+                >
+                  Down
+                </button>
+                <button
+                  type="button"
+                  className="vr-press vr-focus text-muted hover:text-paper disabled:opacity-50"
+                  aria-label={`Turn page ${entry.page} clockwise`}
+                  disabled={busy || !entry.kept}
+                  onClick={() => edit(turnEntry(draft, index, 1))}
+                >
+                  Turn right
+                </button>
+                <button
+                  type="button"
+                  className="vr-press vr-focus text-muted hover:text-paper disabled:opacity-50"
+                  aria-label={`Turn page ${entry.page} anticlockwise`}
+                  disabled={busy || !entry.kept}
+                  onClick={() => edit(turnEntry(draft, index, -1))}
+                >
+                  Turn left
+                </button>
+                <button
+                  type="button"
+                  className="vr-press vr-focus text-muted hover:text-paper disabled:opacity-50"
+                  aria-label={entry.kept ? `Delete page ${entry.page}` : `Restore page ${entry.page}`}
+                  disabled={busy || (entry.kept && kept === 1)}
+                  onClick={() => edit(setEntryKept(draft, index, !entry.kept))}
+                >
+                  {entry.kept ? "Delete" : "Restore"}
+                </button>
+              </div>
             </li>
           );
         })}
@@ -327,10 +320,15 @@ export function PdfPageOrganizer({
         </button>
       </div>
 
-      <div className="flex items-center gap-3">
+      {/* Stays in view, however long the list of pages is. */}
+      <div
+        className="sticky -bottom-3 -mx-3 -mb-3 flex items-center justify-between gap-3 border-t px-3 py-3"
+        style={{ background: "var(--surface)", borderColor: "var(--line)" }}
+      >
         <button
           type="button"
-          className="vr-press vr-focus text-paper font-semibold disabled:opacity-50"
+          className="vr-press vr-focus rounded-md px-3.5 py-1.5 text-sm font-semibold disabled:opacity-40"
+          style={{ background: "var(--paper)", color: "var(--ink)" }}
           disabled={busy || !changed}
           onClick={saveChanges}
         >

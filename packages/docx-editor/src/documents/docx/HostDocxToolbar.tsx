@@ -573,26 +573,28 @@ export function HostDocxToolbar({
             )}
             {/* Zoom group. */}
             {(onToggleOutline || !readOnly) && <Sep />}
-            <TBtn label="−" title="Zoom out" onRun={cmd.zoomOut} round />
-            <button
-              type="button"
-              title="Reset zoom"
-              aria-label={`Reset zoom (currently ${Math.round(context.zoom * 100)} percent)`}
-              onMouseDown={(e) => {
-                e.preventDefault();
-                cmd.resetZoom();
-              }}
-              onClick={(e) => {
-                // Pointer clicks already ran via mousedown (detail > 0); keyboard/programmatic
-                // activation reports detail === 0 and must still reset.
-                if (e.detail > 0) return;
-                cmd.resetZoom();
-              }}
-              className="w-12 flex-shrink-0 text-center font-mono tabular-nums text-muted-2 hover:text-paper"
-            >
-              {Math.round(context.zoom * 100)}%
-            </button>
-            <TBtn label="+" title="Zoom in" onRun={cmd.zoomIn} round />
+            <Group>
+              <TBtn label="−" title="Zoom out" onRun={cmd.zoomOut} round />
+              <button
+                type="button"
+                title="Reset zoom"
+                aria-label={`Reset zoom (currently ${Math.round(context.zoom * 100)} percent)`}
+                onMouseDown={(e) => {
+                  e.preventDefault();
+                  cmd.resetZoom();
+                }}
+                onClick={(e) => {
+                  // Pointer clicks already ran via mousedown (detail > 0); keyboard/programmatic
+                  // activation reports detail === 0 and must still reset.
+                  if (e.detail > 0) return;
+                  cmd.resetZoom();
+                }}
+                className="w-12 flex-shrink-0 text-center font-mono tabular-nums text-muted-2 hover:text-paper"
+              >
+                {Math.round(context.zoom * 100)}%
+              </button>
+              <TBtn label="+" title="Zoom in" onRun={cmd.zoomIn} round />
+            </Group>
             {/* Wave 2: Experimental chip at the end of the bar (per the redesign mockup). */}
             {!readOnly && (
               <span

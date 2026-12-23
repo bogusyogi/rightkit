@@ -1,5 +1,46 @@
 # Changelog
 
+## 0.3.26
+
+- A form box beside a paragraph is named by the words above it, not by the paragraph.
+
+## 0.3.25
+
+- A form field whose printed name runs over several lines is called by the whole name.
+- `Save or discard the form values first` goes away once the form is saved.
+- The bar with `Save changes` in the Pages panel covers the list behind it.
+
+## 0.3.24
+
+- Form boxes and black-out marks follow the page when its size on screen changes. Before, a mark drawn right after the panel opened could land beside the place that was dragged.
+- A form field without a name of its own is called by the words printed beside it.
+- A placed signature is about as wide as one on paper, not three quarters of the page.
+- The Pages panel keeps `Save changes` in view and sets each page's buttons beside its picture.
+- The delete button of a selected highlight or picture can be seen.
+
+## 0.3.23
+
+- PDF forms are filled on the page itself, over the printed fields, as well as in the side list. Fields go by the form's own words. Values are saved by the normal Save or by `Save form`, and closing the panel with unsaved values asks first. Needs `rightkit-pdf` 0.3.9 in the host.
+- Radio buttons without listed options show their choices.
+- The signature pad is white with black ink in every theme and as wide as its dialog.
+- The Fill form, Black out and Pages panels have one title and one Close.
+
+## 0.3.22
+
+- A refused PDF edit is taken back once. Before, the edit made just before it could be undone too.
+- Messages at the bottom of the window show in full, on a solid background.
+
+## 0.3.21
+
+- An edited PDF line can grow into the empty space after it, up to the next text on that line or the page margin. Before, any longer text was refused.
+- Clicking PDF text that cannot be read for editing says so. Before, an empty text box opened on top of it.
+
+## 0.3.20
+
+- Saving an edited PDF line that contains a ligature such as "ﬁ" works. The check after the save compared it letter by letter and refused a good file.
+- Clicking text in a PDF that cannot be edited says so.
+- Lines set in TeX fonts are edited in a serif face, bold where the page is bold.
+
 ## 0.3.19
 
 - While you edit a line of a PDF, its words show at their real size. In files that state the text size as 1 and scale it on the page they were too small to see.

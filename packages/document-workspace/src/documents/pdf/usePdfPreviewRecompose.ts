@@ -46,6 +46,7 @@ export function usePdfPreviewRecompose({
   const onRefusedRef = useRef(onRefused);
   onRefusedRef.current = onRefused;
   const composedCountRef = useRef(0);
+  const refusedCommandsRef = useRef<unknown>(null);
   const onPublish = editSession.onPublish;
   // Mirrors editSession.session.sourceCommands on every render. `publish()` (from commitDraft, or
   // from the addCommands `post` above on undo/redo) fires SYNCHRONOUSLY inside the same call that
@@ -218,8 +219,12 @@ export function usePdfPreviewRecompose({
           if (
             isCurrent() &&
             previewSeqRef.current === seq &&
-            commands.length > composedCountRef.current
+            commands.length > composedCountRef.current &&
+            refusedCommandsRef.current !== commands
           ) {
+            // Taking the edit back publishes again before React has the shorter list. Answering that
+            // round too would take back the good edit before it.
+            refusedCommandsRef.current = commands;
             onRefusedRef.current(error);
           }
           throw error;

@@ -27,6 +27,8 @@ export interface MarkdownInsertTemplate {
   readonly snippet: string;
   /** Cursor offset within the snippet after insertion. */
   readonly cursorOffset: number;
+  /** Example words that are selected after insertion, so typing replaces them. */
+  readonly placeholder?: string;
 }
 
 const HEADING_SNIPPET = "## Heading\n";
@@ -47,24 +49,28 @@ const FOOTNOTE_SNIPPET = "Reference[^1].\n\n[^1]: Footnote body.\n";
 export const MARKDOWN_INSERT_TEMPLATES: readonly MarkdownInsertTemplate[] = [
   {
     kind: "heading",
+    placeholder: "Heading",
     label: "Heading",
     snippet: HEADING_SNIPPET,
     cursorOffset: HEADING_SNIPPET.indexOf("Heading"),
   },
   {
     kind: "bulleted-list",
+    placeholder: "Item one",
     label: "Bulleted list",
     snippet: BULLETED_LIST_SNIPPET,
     cursorOffset: BULLETED_LIST_SNIPPET.indexOf("Item one"),
   },
   {
     kind: "numbered-list",
+    placeholder: "Item one",
     label: "Numbered list",
     snippet: NUMBERED_LIST_SNIPPET,
     cursorOffset: NUMBERED_LIST_SNIPPET.indexOf("Item one"),
   },
   {
     kind: "quote",
+    placeholder: "Quote",
     label: "Quote",
     snippet: QUOTE_SNIPPET,
     cursorOffset: QUOTE_SNIPPET.indexOf("Quote"),
@@ -108,12 +114,14 @@ export const MARKDOWN_INSERT_TEMPLATES: readonly MarkdownInsertTemplate[] = [
   { kind: "math-inline", label: "Math inline", snippet: MATH_INLINE_SNIPPET, cursorOffset: 1 },
   {
     kind: "task-list",
+    placeholder: "task 1",
     label: "Task list",
     snippet: TASK_LIST_SNIPPET,
     cursorOffset: TASK_LIST_SNIPPET.indexOf("task 1"),
   },
   {
     kind: "footnote",
+    placeholder: "Reference",
     label: "Footnote",
     snippet: FOOTNOTE_SNIPPET,
     cursorOffset: FOOTNOTE_SNIPPET.indexOf("[^"),

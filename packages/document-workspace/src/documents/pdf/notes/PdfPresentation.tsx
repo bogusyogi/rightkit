@@ -186,7 +186,7 @@ export function PdfPresentation({ pdf, startPage, onExit }: PdfPresentationProps
       />
       <div
         className="absolute bottom-3 flex items-center gap-2 rounded-full px-2 py-1"
-        style={{ background: "rgb(0 0 0 / 0.72)" }}
+        style={{ background: "#1f1f23", border: "1px solid #3a3a40" }}
       >
         <button
           type="button"

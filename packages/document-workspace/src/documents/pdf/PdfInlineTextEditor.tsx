@@ -99,8 +99,8 @@ export function pdfFontToCss(
   const trimmed = family.trim().replace(/^[A-Z]{6}\+/, "");
   const [rawBase, ...suffixParts] = trimmed.split(/[-,]/);
   const styleText = `${suffixParts.join(" ")} ${rawBase}`.toLowerCase();
-  const bold = /bold|black|heavy|semibold|demibold/.test(styleText);
-  const italic = /italic|oblique/.test(styleText);
+  const bold = /bold|black|heavy|semibold|demibold|\bdemi\b|\bmedi\b|\bcmb/.test(styleText);
+  const italic = /ital|oblique|\bcmti/.test(styleText);
   // Split CamelCase / digits so "SourceSerif4" becomes a name a CSS lookup can match ("Source
   // Serif 4") when that font is installed or bundled.
   const base = rawBase
@@ -112,7 +112,7 @@ export function pdfFontToCss(
   let generic = "sans-serif";
   if (/courier|mono|consol|menlo|monaco/.test(lower)) generic = "monospace";
   else if (
-    /times|serif|georgia|garamond|book|roman|cambria|palatino|minion|baskerville|caslon/.test(
+    /times|serif|georgia|garamond|book|roman|nimbusrom|palladio|cambria|palatino|minion|baskerville|caslon|^cm(b|r|cs|ti)/.test(
       lower,
     ) &&
     !/sans/.test(lower)

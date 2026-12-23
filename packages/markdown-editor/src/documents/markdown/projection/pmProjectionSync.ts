@@ -39,6 +39,7 @@ export function commitPmTransactionToCore(
     timestampMs?: number;
     expectedRevision?: number;
     isolateHistory?: boolean;
+    selectionBefore?: MarkdownCommand["selectionBefore"];
   },
 ): MarkdownCommitSummary {
   carryBlockSources(before, after);
@@ -58,6 +59,7 @@ export function commitPmTransactionToCore(
     coalesceKey: meta.coalesceKey,
     isolateHistory: meta.isolateHistory,
     timestampMs: meta.timestampMs,
+    selectionBefore: meta.selectionBefore,
     expectedRevision: meta.expectedRevision,
   });
 }

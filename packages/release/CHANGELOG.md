@@ -1,4 +1,8 @@
 # Changelog
+## 0.6.120-rc.33
+
+- Changed: `right-release before-compile`, and so every app's preflight, asks every rule `package` asks of a commit. It asked four of them, so an app compiled for its whole build and was then refused for a commit message, fake data in a test or an unadopted lint table (Prana, RightPass). An app with such findings is refused at preflight from this version; it could not be packaged before it either.
+
 ## 0.6.120-rc.32
 
 - Fixed: the installer step of a Mac package honours `devtools-policy.json` as every other scan does. ViewRight, the one app allowed to inspect the content it opens, was signed and notarized and then refused at the DMG. Every other app is refused as before, and `right-release dmg build` has no option for it.

@@ -56,7 +56,7 @@ export interface PdfEditorState {
   /** Add an image stamp editor on the current page from a picked file (drag-drop or file picker).
    *  No-op if no editor layer is currently registered for the visible page (e.g. before first
    *  render). Returns false when the add could not be performed. */
-  addImageStamp: (file: File, layerWaitMs?: number) => Promise<boolean>;
+  addImageStamp: (file: File, options?: ImageStampOptions) => Promise<boolean>;
   /** True once the UI manager is constructed for this document. */
   ready: boolean;
   uiManagerRef: MutableRefObject<AnyUIManager | null>;
@@ -64,6 +64,35 @@ export interface PdfEditorState {
    *  editors and existing ones stay correctly positioned as the user zooms/rotates/scrolls. Cheap
    *  no-op when no document/editor is loaded. */
   syncViewState: (state: { scale: number; rotation: number; page: number }) => void;
+}
+
+export interface ImageStampOptions {
+  /** Width on the page in PDF points. Without it pdf.js uses one point per pixel. */
+  width?: number;
+  layerWaitMs?: number;
+}
+
+/** Sets the size of the stamp just pasted. pdf.js keeps a size that is set before its picture has
+ *  loaded, and one that has loaded already is resized in place. */
+async function sizeNewestStamp(
+  uiManager: AnyUIManager,
+  pageIndex: number,
+  file: File,
+  width: number,
+): Promise<void> {
+  const bitmap = await createImageBitmap(file);
+  const ratio = bitmap.height / bitmap.width;
+  bitmap.close();
+  const editor = [...uiManager.getEditors(pageIndex)].at(-1);
+  if (!editor) return;
+  const [pageWidth, pageHeight] = editor.pageDimensions;
+  const loaded = Boolean(editor.width);
+  editor.width = Math.min(0.75, width / pageWidth);
+  editor.height = (editor.width * pageWidth * ratio) / pageHeight;
+  if (loaded) {
+    editor.setDims();
+    editor.center();
+  }
 }
 
 /**
@@ -364,7 +393,10 @@ export function usePdfEditor({
   }, []);
 
   const addImageStamp = useCallback(
-    async (file: File, layerWaitMs = IMAGE_STAMP_LAYER_WAIT_MS): Promise<boolean> => {
+    async (
+      file: File,
+      { width, layerWaitMs = IMAGE_STAMP_LAYER_WAIT_MS }: ImageStampOptions = {},
+    ): Promise<boolean> => {
       if (!ensureReady()) return false;
       const uiManager = uiManagerRef.current;
       if (!uiManager) return false;
@@ -377,6 +409,7 @@ export function usePdfEditor({
       if (!layer) return false;
       await uiManager.updateMode(modeToAnnotationEditorType("stamp"));
       await layer.pasteEditor({ mode: modeToAnnotationEditorType("stamp") }, { bitmapFile: file });
+      if (width) await sizeNewestStamp(uiManager, layer.pageIndex, file, width);
       setModeState("stamp");
       return true;
     },
