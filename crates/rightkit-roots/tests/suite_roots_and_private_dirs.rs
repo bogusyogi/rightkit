@@ -2,6 +2,7 @@
 //! without parent steps, a scratch suite is removed with its last copy, and every directory the
 //! suite says is private is owner-only.
 
+#[cfg(unix)]
 use std::fs;
 use std::path::PathBuf;
 

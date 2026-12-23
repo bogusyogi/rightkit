@@ -107,6 +107,18 @@ fn answer(mut stream: TcpStream, config: Arc<rustls::ServerConfig>) -> Option<Se
     })
 }
 
+/// Sends this process's requests to the fixture. Called before the first other thread starts.
+fn use_as_proxy(port: u16) {
+    let proxy = format!("http://127.0.0.1:{port}");
+    for name in ["HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"] {
+        std::env::set_var(name, &proxy);
+    }
+    for name in ["NO_PROXY", "no_proxy", "ALL_PROXY", "all_proxy"] {
+        std::env::set_var(name, "");
+    }
+    std::env::remove_var("REQUEST_METHOD");
+}
+
 fn serve() -> (u16, Receiver<Seen>) {
     let config = rustls::ServerConfig::builder_with_provider(Arc::new(
         rustls::crypto::ring::default_provider(),
@@ -122,6 +134,7 @@ fn serve() -> (u16, Receiver<Seen>) {
     let config = Arc::new(config);
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
+    use_as_proxy(port);
     let (send, receive) = mpsc::channel();
     std::thread::spawn(move || {
         for stream in listener.incoming().flatten() {
@@ -256,14 +269,6 @@ fn check(app: &tauri::App<Wry>, endpoint: &str) -> (UpdateErrorCode, Vec<String>
 
 fn main() {
     let (port, seen) = serve();
-    let proxy = format!("http://127.0.0.1:{port}");
-    for name in ["HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"] {
-        std::env::set_var(name, &proxy);
-    }
-    for name in ["NO_PROXY", "no_proxy", "ALL_PROXY", "all_proxy"] {
-        std::env::set_var(name, "");
-    }
-    std::env::remove_var("REQUEST_METHOD");
 
     control(port, &seen);
     let app = app();

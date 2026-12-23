@@ -34,7 +34,8 @@ fn child_process_takes_the_writer_lock_of_the_shared_root() {
     let _lock = root
         .lock_writer()
         .expect("the child takes the free writer lock");
-    println!("LOCKED {}", root.root().display());
+    // On a line of its own: libtest prints `test NAME ... ` without ending the line.
+    println!("\nLOCKED {}", root.root().display());
     // Held until the parent kills this process.
     std::thread::sleep(Duration::from_secs(60));
 }
