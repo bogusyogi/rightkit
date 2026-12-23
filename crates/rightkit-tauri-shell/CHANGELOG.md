@@ -12,6 +12,8 @@
 - Additive. Feature `quick-fill`: `quick_fill::plugin`, the Windows global-hotkey fill over the engine sidecar; the app gives the chord, the item cap and the words.
 - Additive. Feature `license`: `host::{LicenseRegistration, registered_license_client, registered_http_client}`. The feature now brings in `rightkit-device` and `rightkit-http`.
 - Requires `rightkit-clipboard` 0.1.1.
+- Additive. Feature `agent-room` (off by default): `agent_room`, the `agent_room_*` Tauri commands, moved from an app; the host manages `AgentRoomConfig` to set its user agent and request id prefix. Not compiled here.
+- Additive. Feature `workspace-tools` (off by default): `workspace_tools`, the `get_git_branches`, `switch_git_branch` and `search_workspace_mentions` Tauri commands, moved from an app. Not compiled here.
 - A repeated `rk_shell_force_close` queues one close, so the close hook is not asked again (#1685).
 - Tests: `tests/close_approval.rs` (real windows, a close approval stays with its window; bogusyogi/rightkit#1685) and `tests/update_busy.rs` (feature `update`, install deferred while busy; bogusyogi/rightkit#1019).
 - Additive. Feature `daemon-stream` (off by default): `daemon_stream`, the `stream_transport_*` Tauri commands over `rightkit_daemon::loopback::session_stream`, moved from CodeRight; the host passes event and thread names. Needs the `rightkit-daemon` release with feature `app-client`. Not compiled or run.

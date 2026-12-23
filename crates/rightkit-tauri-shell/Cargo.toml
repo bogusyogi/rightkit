@@ -59,6 +59,10 @@ pro-bridge = ["license", "dep:rightkit-credentials"]
 app-lock = ["host-services", "dep:rightkit-credentials", "rightkit-credentials/os-auth"]
 # `daemon_stream`: Tauri commands that forward a loopback daemon's session events to the webview.
 daemon-stream = ["rightkit-daemon/app-client"]
+# `workspace_tools`: git branch list and switch, and file and symbol mention search commands.
+workspace-tools = []
+# `agent_room`: pair with or join a loopback review room and forward its event stream to the webview.
+agent-room = ["rightkit-daemon/app-client", "dep:rightkit-http", "dep:futures-util", "dep:url"]
 # Authenticated macOS menu-helper & Shortcuts action transport; host supplies identities & actions.
 menubar-helper = []
 # PNG and desktop-wallpaper pixels for a natively painted surface (`image_pixels`).
@@ -100,6 +104,8 @@ tokio = { version = "1", optional = true, features = ["macros", "time"] }
 # The release-status read builds its own client before any updater check has installed the ring provider.
 rustls = { version = "0.23", optional = true, default-features = false, features = ["ring", "std"] }
 url = { version = "2", optional = true }
+rightkit-http = { version = "0.4.2", path = "../rightkit-http", default-features = false, features = ["async"], optional = true }
+futures-util = { version = "0.3", optional = true }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"], optional = true }
 
 [target.'cfg(target_os = "macos")'.dependencies]

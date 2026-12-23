@@ -1,0 +1,447 @@
+//! Workspace commands for the webview: list and switch git branches, and search a workspace for
+//! file and symbol mentions.
+
+use std::path::Path;
+
+use serde::Serialize;
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GitInfo {
+    current: String,
+    branches: Vec<String>,
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GitSwitchResult {
+    switched: bool,
+    dirty: bool,
+    current: String,
+    branches: Vec<String>,
+    message: String,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkspaceMention {
+    kind: String,
+    label: String,
+    detail: String,
+    insert_text: String,
+    path: String,
+    line: Option<usize>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum WorkspaceMentionKind {
+    File,
+    Symbol,
+    All,
+}
+
+#[tauri::command]
+pub fn search_workspace_mentions(
+    workspace_root: String,
+    query: String,
+    kind: Option<String>,
+    limit: Option<usize>,
+) -> Result<Vec<WorkspaceMention>, String> {
+    let root = std::fs::canonicalize(workspace_root.trim())
+        .map_err(|e| format!("workspace not found: {e}"))?;
+    if !root.is_dir() {
+        return Err("workspace root is not a directory".to_string());
+    }
+
+    let kind = parse_workspace_mention_kind(kind.as_deref());
+    let query = normalize_mention_query(&query);
+    let limit = limit.unwrap_or(24).clamp(1, 80);
+    let mut mentions = Vec::new();
+    collect_workspace_mentions(&root, &root, &query, kind, limit, &mut mentions);
+    mentions.sort_by(|a, b| {
+        mention_score(a, &query)
+            .cmp(&mention_score(b, &query))
+            .then_with(|| a.kind.cmp(&b.kind))
+            .then_with(|| a.path.cmp(&b.path))
+            .then_with(|| a.line.cmp(&b.line))
+    });
+    mentions.truncate(limit);
+    Ok(mentions)
+}
+
+#[tauri::command]
+pub fn get_git_branches(workspace_root: String) -> GitInfo {
+    git_info(&workspace_root)
+}
+
+const GIT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
+
+const GIT_WRITE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30 * 60);
+
+fn run_git_raw(
+    workspace_root: &str,
+    args: &[&str],
+    timeout: std::time::Duration,
+) -> std::io::Result<rightkit_child_process::RunOutput> {
+    let argv = ["-C", workspace_root]
+        .into_iter()
+        .chain(args.iter().copied());
+    let options = rightkit_child_process::RunOptions::new(timeout)
+        .stdout_cap(usize::MAX)
+        .stderr_cap(usize::MAX);
+    rightkit_child_process::run("git", argv, &options)
+}
+
+fn run_git(workspace_root: &str, args: &[&str]) -> String {
+    run_git_raw(workspace_root, args, GIT_TIMEOUT)
+        .map(|output| String::from_utf8_lossy(&output.stdout.bytes).into_owned())
+        .unwrap_or_default()
+}
+
+fn run_git_checked(
+    workspace_root: &str,
+    args: &[&str],
+    timeout: std::time::Duration,
+) -> Result<String, String> {
+    let output = run_git_raw(workspace_root, args, timeout)
+        .map_err(|e| format!("git failed to run: {e}"))?;
+    if output.timed_out {
+        return Err(format!("git timed out after {}s", timeout.as_secs()));
+    }
+    if output.status.success() {
+        Ok(String::from_utf8_lossy(&output.stdout.bytes).into_owned())
+    } else {
+        let stderr = String::from_utf8_lossy(&output.stderr.bytes)
+            .trim()
+            .to_string();
+        Err(if stderr.is_empty() {
+            format!("git exited with status {}", output.status)
+        } else {
+            stderr
+        })
+    }
+}
+
+fn git_info(workspace_root: &str) -> GitInfo {
+    let branches = run_git(
+        workspace_root,
+        &["branch", "--list", "--format=%(refname:short)"],
+    )
+    .lines()
+    .filter(|l| !l.is_empty())
+    .map(String::from)
+    .collect::<Vec<_>>();
+
+    let current = run_git(workspace_root, &["branch", "--show-current"])
+        .trim()
+        .to_string();
+
+    GitInfo { current, branches }
+}
+
+fn git_worktree_dirty(workspace_root: &str) -> Result<bool, String> {
+    Ok(
+        !run_git_checked(workspace_root, &["status", "--porcelain"], GIT_TIMEOUT)?
+            .trim()
+            .is_empty(),
+    )
+}
+
+#[tauri::command]
+pub fn switch_git_branch(
+    workspace_root: String,
+    branch: String,
+    allow_dirty: bool,
+) -> Result<GitSwitchResult, String> {
+    let target = branch.trim();
+    if target.is_empty() {
+        return Err("branch cannot be empty".to_string());
+    }
+
+    let before = git_info(&workspace_root);
+    if !before.branches.iter().any(|candidate| candidate == target) {
+        return Err(format!("branch not found: {target}"));
+    }
+
+    let dirty = git_worktree_dirty(&workspace_root)?;
+    if dirty && !allow_dirty {
+        return Ok(GitSwitchResult {
+            switched: false,
+            dirty,
+            current: before.current,
+            branches: before.branches,
+            message: "worktree has uncommitted changes".to_string(),
+        });
+    }
+
+    run_git_checked(
+        &workspace_root,
+        &["switch", "--", target],
+        GIT_WRITE_TIMEOUT,
+    )?;
+    let after = git_info(&workspace_root);
+    Ok(GitSwitchResult {
+        switched: true,
+        dirty,
+        current: after.current,
+        branches: after.branches,
+        message: format!("switched to {target}"),
+    })
+}
+
+fn parse_workspace_mention_kind(kind: Option<&str>) -> WorkspaceMentionKind {
+    match kind
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .unwrap_or("all")
+        .to_ascii_lowercase()
+        .as_str()
+    {
+        "file" | "files" => WorkspaceMentionKind::File,
+        "symbol" | "symbols" => WorkspaceMentionKind::Symbol,
+        _ => WorkspaceMentionKind::All,
+    }
+}
+
+fn normalize_mention_query(query: &str) -> String {
+    let mut value = query.trim();
+    for prefix in [
+        "@file:", "@file", "file:", "file", "@symbol:", "@symbol", "symbol:", "symbol",
+    ] {
+        if let Some(rest) = value.strip_prefix(prefix) {
+            value = rest;
+            break;
+        }
+    }
+    value
+        .trim_start_matches(|c: char| c == ':' || c.is_whitespace())
+        .to_ascii_lowercase()
+}
+
+fn collect_workspace_mentions(
+    root: &Path,
+    dir: &Path,
+    query: &str,
+    kind: WorkspaceMentionKind,
+    limit: usize,
+    mentions: &mut Vec<WorkspaceMention>,
+) {
+    if mentions.len() >= limit.saturating_mul(4) {
+        return;
+    }
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    let mut entries = entries.flatten().collect::<Vec<_>>();
+    entries.sort_by_key(|entry| entry.path());
+    for entry in entries {
+        let path = entry.path();
+        let Ok(file_type) = entry.file_type() else {
+            continue;
+        };
+        if file_type.is_dir() {
+            if should_skip_workspace_dir(&path) {
+                continue;
+            }
+            collect_workspace_mentions(root, &path, query, kind, limit, mentions);
+            continue;
+        }
+        if !file_type.is_file() {
+            continue;
+        }
+        let Some(relative) = relative_workspace_path(root, &path) else {
+            continue;
+        };
+        let relative_lower = relative.to_ascii_lowercase();
+        if matches!(kind, WorkspaceMentionKind::File | WorkspaceMentionKind::All)
+            && mention_matches(&relative_lower, query)
+        {
+            let label = path
+                .file_name()
+                .and_then(|name| name.to_str())
+                .unwrap_or(&relative)
+                .to_string();
+            mentions.push(WorkspaceMention {
+                kind: "file".to_string(),
+                label,
+                detail: relative.clone(),
+                insert_text: format!("@file:{relative}"),
+                path: relative.clone(),
+                line: None,
+            });
+        }
+        if matches!(
+            kind,
+            WorkspaceMentionKind::Symbol | WorkspaceMentionKind::All
+        ) && is_symbol_candidate_file(&path)
+        {
+            collect_symbol_mentions(&path, &relative, query, mentions);
+        }
+        if mentions.len() >= limit.saturating_mul(4) {
+            return;
+        }
+    }
+}
+
+fn relative_workspace_path(root: &Path, path: &Path) -> Option<String> {
+    let relative = path.strip_prefix(root).ok()?;
+    Some(relative.to_string_lossy().replace('\\', "/"))
+}
+
+fn should_skip_workspace_dir(path: &Path) -> bool {
+    let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
+        return false;
+    };
+    matches!(
+        name,
+        ".git"
+            | ".hg"
+            | ".svn"
+            | ".cache"
+            | ".next"
+            | ".nuxt"
+            | ".tauri"
+            | "node_modules"
+            | "target"
+            | "dist"
+            | "build"
+            | "coverage"
+            | "vendor"
+    )
+}
+
+fn mention_matches(candidate: &str, query: &str) -> bool {
+    query.is_empty() || candidate.contains(query)
+}
+
+fn mention_score(mention: &WorkspaceMention, query: &str) -> usize {
+    if query.is_empty() {
+        return mention.path.matches('/').count();
+    }
+    let label = mention.label.to_ascii_lowercase();
+    let path = mention.path.to_ascii_lowercase();
+    if label == query {
+        0
+    } else if label.starts_with(query) {
+        1
+    } else if path.starts_with(query) {
+        2
+    } else if label.contains(query) {
+        3
+    } else {
+        4 + path.matches('/').count()
+    }
+}
+
+fn is_symbol_candidate_file(path: &Path) -> bool {
+    matches!(
+        path.extension().and_then(|ext| ext.to_str()),
+        Some(
+            "rs" | "ts"
+                | "tsx"
+                | "js"
+                | "jsx"
+                | "mjs"
+                | "cjs"
+                | "py"
+                | "go"
+                | "java"
+                | "kt"
+                | "swift"
+        )
+    )
+}
+
+fn collect_symbol_mentions(
+    path: &Path,
+    relative: &str,
+    query: &str,
+    mentions: &mut Vec<WorkspaceMention>,
+) {
+    const MAX_SYMBOL_FILE_BYTES: u64 = 512 * 1024;
+    let Ok(metadata) = std::fs::metadata(path) else {
+        return;
+    };
+    if metadata.len() > MAX_SYMBOL_FILE_BYTES {
+        return;
+    }
+    let Ok(content) = std::fs::read_to_string(path) else {
+        return;
+    };
+    for (index, line) in content.lines().enumerate() {
+        let Some(symbol) = extract_symbol_name(line) else {
+            continue;
+        };
+        if !mention_matches(&symbol.to_ascii_lowercase(), query)
+            && !mention_matches(&relative.to_ascii_lowercase(), query)
+        {
+            continue;
+        }
+        let line_number = index + 1;
+        mentions.push(WorkspaceMention {
+            kind: "symbol".to_string(),
+            label: symbol.clone(),
+            detail: format!("{relative}:{line_number}"),
+            insert_text: format!("@symbol:{symbol}({relative}:{line_number})"),
+            path: relative.to_string(),
+            line: Some(line_number),
+        });
+    }
+}
+
+fn extract_symbol_name(line: &str) -> Option<String> {
+    let trimmed = line.trim_start();
+    if trimmed.starts_with("//") || trimmed.starts_with('#') || trimmed.starts_with('*') {
+        return None;
+    }
+    for prefix in [
+        "pub async fn ",
+        "pub fn ",
+        "async fn ",
+        "fn ",
+        "pub struct ",
+        "struct ",
+        "pub enum ",
+        "enum ",
+        "pub trait ",
+        "trait ",
+        "export async function ",
+        "export function ",
+        "async function ",
+        "function ",
+        "export class ",
+        "class ",
+        "export interface ",
+        "interface ",
+        "export type ",
+        "type ",
+        "def ",
+        "async def ",
+        "func ",
+    ] {
+        if let Some(rest) = trimmed.strip_prefix(prefix) {
+            return first_identifier(rest);
+        }
+    }
+    for prefix in ["export const ", "const ", "let ", "var "] {
+        if let Some(rest) = trimmed.strip_prefix(prefix) {
+            if rest.contains("=>") || rest.contains("function") {
+                return first_identifier(rest);
+            }
+        }
+    }
+    None
+}
+
+fn first_identifier(input: &str) -> Option<String> {
+    let ident = input
+        .trim_start()
+        .chars()
+        .take_while(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '$')
+        .collect::<String>();
+    if ident.is_empty() {
+        None
+    } else {
+        Some(ident)
+    }
+}

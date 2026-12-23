@@ -407,3 +407,7 @@ New in 0.5.1, protocol minor 5. Additive and version-negotiated: a client uses t
 | `ServiceEnvelope::capabilities_with_conversation(request_id, trace_id, engines, extra, &[ConversationEngineInfo])`, `conversation_engines()` | Host builder and reader. An empty list gives the same frame as `capabilities_with`. |
 
 Event text travels on the same current-user-only connection as transcripts. A subscriber must treat `partial` and `final` text as the user's words.
+
+## Dictation (feature `dictation`)
+
+`dictation::Dictation::new(os_has_host, suite_root, folder, events, new_recorder)` runs one push-to-talk session at a time: `start`, `stop(progress)`, `cancel`, `sweep_at_launch`. `with_request_prefix` sets the request id prefix. `RecordingFolder::system(name)` is the owner-only recording folder, `CpalRecorder::new(thread_name)` the microphone recorder, `VoiceEvents` the event sink and `VoiceCode` the failure code. `Availability` is `hidden`, `needs_host` or `ready`.
