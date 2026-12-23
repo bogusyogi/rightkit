@@ -4,6 +4,7 @@ import { spawnSync } from "node:child_process";
 import { readdirSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { realHost } from "../test-support/real-host.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 function discover(dir = "") {
@@ -19,6 +20,9 @@ const files = discover().sort();
 const [required, ...options] = process.argv.slice(2);
 if (!files.includes(required)) throw new Error(`missing required release test: ${required}`);
 console.log(`[release] ${files.length} test files`);
-const result = spawnSync(process.execPath, ["--test", ...options, ...files.map((file) => "./" + file)], { cwd: root, stdio: "inherit", windowsHide: true });
+// No test reaches the live build broker by accident: the guard is preloaded into the runner and every test process.
+// RIGHTKIT_TEST_REAL_HOST=1 leaves the preload out (files that import the guard themselves still have it).
+const guard = realHost ? [] : ["--import", "./test-support/broker-guard.mjs"];
+const result = spawnSync(process.execPath, [...guard, "--test", ...options, ...files.map((file) => "./" + file)], { cwd: root, stdio: "inherit", windowsHide: true });
 if (result.error) throw result.error;
 process.exitCode = result.status ?? 1;
