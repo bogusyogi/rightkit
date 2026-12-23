@@ -36,7 +36,7 @@ public final class ProviderAccountStore {
         defaultsKey: String,
         unlockReason: @escaping (ProviderAccount) -> String,
         defaults: UserDefaults = .standard,
-        secrets: SecretStore = SecretStore()
+        secrets: SecretStore
     ) {
         self.defaultsKey = defaultsKey
         self.unlockReason = unlockReason

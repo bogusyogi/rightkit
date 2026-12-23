@@ -1,6 +1,7 @@
 # RightKitSwift changelog
 
 ## 0.13.1 - 2026-12-23
+- **Breaking**: RightKitLLM `ProviderAccountStore` and `WebSearchCredentialStore` need `secrets:`; the default never compiled, because `SecretStore` needs the app's own Keychain service name. Pass `SecretStore(service:)` with the service the app already uses, or its stored keys are not found.
 - Moved from a host app (iOS), additive, written, not compiled: RightKitAgentMobile `AgentSessionScreenModel` (start, resume, reconfigure, fork, drafts, links, callbacks, model selection, diff walkthrough) with `AgentSessionScreenHost`, `AgentSessionScreenLabels`, `AgentSessionLaunch`, `AgentSessionLink`, `AgentSessionLinkActions` and `AgentModelRouting` (the host passes its stores, engine functions and wording). RightKitAgentMobile now also depends on RightKitIntents and RightKitLLM.
 - Moved from a host app (iOS), additive, written, not compiled: RightKitAgentClient `PushWakePayload.computerID(in:)`.
 - Moved from a host app (iOS), additive, written, not compiled: new product RightKitAgentMeshLink with `MeshLinkTransport` and `MeshLinkTransportHost` (the host passes its state directory, Keychain service, ALPNs, URI schemes and sentence).
