@@ -2,6 +2,7 @@
 
 ## 0.3.0
 
+- CoreML array functions come from `rightkit-asr`: a shape that disagrees with the data is an error and a write past the end panics, instead of writing outside the array. Needs the `rightkit-asr` release that exports them.
 - Breaking: `TriggerAudioCut` gains a variant, so an exhaustive match adds an arm. `TriggerAudioCut::EmptyPreCommand`, and trigger audio is cut from the first voiced sample. Requires `rightkit-asr` 0.6.0.
 
 ## 0.2.5

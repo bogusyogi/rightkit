@@ -25,7 +25,7 @@ use objc2_core_ml::{
 };
 use objc2_foundation::{NSDictionary, NSString, NSURL};
 
-use super::multiarray::{ml_f16, ml_f32, ml_i32};
+use super::{ml_f16, ml_f32, ml_i32};
 
 unsafe extern "C" {
     fn rightkit_dictation_coreml_feature_batch(
