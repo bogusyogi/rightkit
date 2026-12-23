@@ -27,10 +27,11 @@ fn sleeps_running(pids: &Path) -> Vec<u32> {
         .split_inclusive('\n')
         .filter_map(|line| line.strip_suffix('\n')?.parse().ok())
         .filter(|pid: &u32| {
-            Command::new("ps")
+            let ps = Command::new("ps")
                 .args(["-ww", "-o", "args=", "-p", &pid.to_string()])
                 .output()
-                .is_ok_and(|ps| String::from_utf8_lossy(&ps.stdout).trim() == "sleep 300")
+                .expect("ps runs");
+            String::from_utf8_lossy(&ps.stdout).trim() == "sleep 300"
         })
         .collect()
 }
