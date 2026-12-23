@@ -149,35 +149,43 @@ test("fake signer receives codesign invocations inside-out with the matrix appli
   const f = pulseFixture(t);
   const { entries, nestedCode } = validateMacSigningConfig(pulseSign(), { root: f.root });
   const plan = planMacSigning({ entries: entries.map((entry) => ({ ...entry, file: path.join(f.root, entry.file) })), nestedCode });
-  const calls = [];
   const identity = "Developer ID Application: Fake (TEAM123456)";
-  const inspect = (cmd, args) => {
-    calls.push([cmd, ...args]);
-    return args[0] === "--verify" ? "valid on disk\nsatisfies its designated requirement" : `Authority=${identity}\nTimestamp=Oct 11 2026`;
-  };
-  const records = signMacosEntries([...plan.nested, ...plan.top], {
-    identity, signOne: (args) => { calls.push(["codesign", ...args]); return { status: 0 }; }, inspect,
-    evidence: () => ({ sha256: "0".repeat(64), sizeBytes: 0 }), hashFile: () => "e".repeat(64),
-  });
-  const signs = calls.filter((call) => call[1] === "--force");
-  const order = signs.map((call) => path.relative(f.app, call.at(-1)));
+  const all = [...plan.nested, ...plan.top];
+  const signs = all.map((entry) => macCodesignArgs({ ...entry, identity }));
+  const order = signs.map((args) => path.relative(f.app, args.at(-1)));
   assert.equal(order.at(-1), "", "the app is signed last");
   assert.ok(order.indexOf("Contents/PlugIns/PulseFinder.appex/Contents/MacOS/PulseFinder") < order.indexOf("Contents/PlugIns/PulseFinder.appex"));
   assert.ok(order.indexOf("Contents/Frameworks/Core.framework/Versions/A/Core") < order.indexOf("Contents/Frameworks/Core.framework"));
   // Helpers: hardened runtime, no entitlements. Appex: its own entitlements. App: the app entitlements.
-  const helper = signs.find((call) => call.at(-1).endsWith("Helpers/smartctl"));
-  assert.deepEqual(helper, ["codesign", "--force", "--options", "runtime", "--timestamp", "--sign", identity, helper.at(-1)]);
-  const appex = signs.find((call) => call.at(-1).endsWith("PulseFinder.appex"));
-  assert.deepEqual(appex.slice(0, 7), ["codesign", "--force", "--options", "runtime", "--timestamp", "--sign", identity]);
-  assert.deepEqual(appex.slice(7, 9), ["--entitlements", path.join(f.root, "mac/FinderExtension/PulseFinder.entitlements")]);
-  const app = signs.at(-1);
-  assert.deepEqual(app.slice(7, 9), ["--entitlements", path.join(f.root, "release/entitlements.plist")]);
-  assert.equal(signs.filter((call) => call.includes("--entitlements")).length, 2, "only the app and the appex carry entitlements");
+  const helper = signs.find((args) => args.at(-1).endsWith("Helpers/smartctl"));
+  assert.deepEqual(helper, ["--force", "--options", "runtime", "--timestamp", "--sign", identity, helper.at(-1)]);
+  const appex = signs.find((args) => args.at(-1).endsWith("PulseFinder.appex"));
+  assert.deepEqual(appex.slice(0, 6), ["--force", "--options", "runtime", "--timestamp", "--sign", identity]);
+  assert.deepEqual(appex.slice(6, 8), ["--entitlements", path.join(f.root, "mac/FinderExtension/PulseFinder.entitlements")]);
+  assert.deepEqual(signs.at(-1).slice(6, 8), ["--entitlements", path.join(f.root, "release/entitlements.plist")]);
+  assert.equal(signs.filter((args) => args.includes("--entitlements")).length, 2, "only the app and the appex carry entitlements");
+
+  // The signer itself, over the entries with no signed policy to read back from a real signature (c9b4185c6).
+  const bare = plan.nested.filter((entry) => !entry.entitlements && !entry.file.endsWith(".app"));
+  assert.ok(bare.length >= 5);
+  const calls = [];
+  const inspect = (cmd, args) => {
+    calls.push([cmd, ...args]);
+    return args[0] === "--verify" ? "valid on disk\nsatisfies its designated requirement" : `Authority=${identity}\nTimestamp=Oct 11 2026`;
+  };
+  const records = signMacosEntries(bare, {
+    identity, signOne: (args) => { calls.push(["codesign", ...args]); return { status: 0 }; }, inspect,
+    evidence: () => ({ sha256: "0".repeat(64), sizeBytes: 0 }), hashFile: () => "e".repeat(64),
+  });
+  assert.deepEqual(calls.filter((call) => call[1] === "--force").map((call) => call.slice(1)), bare.map((entry) => macCodesignArgs({ ...entry, identity })));
   // Each sign is followed by its verify + display before the next sign starts.
-  assert.deepEqual(calls.slice(0, 3).map((call) => call[1]), ["--force", "--verify", "-dvv"]);
-  // Receipt records and the plan agree.
-  assert.deepEqual(matrixReceiptProblems(records, [...plan.nested, ...plan.top], () => "e".repeat(64)), []);
-  assert.match(matrixReceiptProblems(records, [...plan.nested, ...plan.top], () => "f".repeat(64)).join("\n"), /entitlements digest does not match/);
+  assert.deepEqual(calls.slice(0, 4).map((call) => call[1]), ["--force", "--verify", "-dvv", "--force"]);
+  assert.deepEqual(matrixReceiptProblems(records, bare, () => "e".repeat(64)), []);
+  // A receipt whose entitlements digest differs from the planned file is a problem.
+  const finder = plan.nested.find((entry) => entry.entitlements);
+  const receipt = [{ file: finder.file, codesignOptions: "runtime", entitlements: { file: finder.entitlements, sha256: "e".repeat(64) } }];
+  assert.deepEqual(matrixReceiptProblems(receipt, [finder], () => "e".repeat(64)), []);
+  assert.match(matrixReceiptProblems(receipt, [finder], () => "f".repeat(64)).join("\n"), /entitlements digest does not match/);
 });
 
 test("a failing codesign or verification stops the sequence", () => {
@@ -214,7 +222,9 @@ test("codesign identifier validation refuses spaces, a leading dash and other ch
 
 test("signMacosEntries applies a bundle-relative identifier map or matcher, and refuses an invalid one before signing", () => {
   const identity = "Developer ID Application: Fake (TEAM123456)";
-  const entries = [{ file: "/b/App.app/Contents/MacOS/engine", options: [] }, { file: "/b/App.app/Contents/MacOS/other", options: [] }, { file: "/b/App.app", options: [] }];
+  // Disk images: an identifier on them needs no policy read back from a real signature (c9b4185c6).
+  const bundle = "/b/App.dmg";
+  const entries = [{ file: `${bundle}/engine.dmg`, options: [] }, { file: `${bundle}/other.dmg`, options: [] }, { file: bundle, options: [] }];
   const run = (extra) => {
     const calls = [];
     const inspect = (cmd, args) => (args[0] === "--verify" ? "valid on disk\nsatisfies its designated requirement"
@@ -222,18 +232,18 @@ test("signMacosEntries applies a bundle-relative identifier map or matcher, and 
     const records = signMacosEntries(entries, { identity, signOne: (args) => { calls.push(args); return { status: 0 }; }, inspect, evidence: () => ({}), ...extra });
     return { calls, records };
   };
-  const mapped = run({ bundle: "/b/App.app", identifiers: { "Contents/MacOS/engine": "app.example.engine", ".": "app.example" } });
+  const mapped = run({ bundle, identifiers: { "engine.dmg": "app.example.engine", ".": "app.example" } });
   assert.deepEqual(mapped.calls[0], ["--force", "--options", "runtime", "--timestamp", "--identifier", "app.example.engine", "--sign", identity, entries[0].file]);
   assert.deepEqual(mapped.calls[1], ["--force", "--options", "runtime", "--timestamp", "--sign", identity, entries[1].file]);
-  assert.deepEqual(mapped.calls[2], ["--force", "--options", "runtime", "--timestamp", "--identifier", "app.example", "--sign", identity, "/b/App.app"]);
+  assert.deepEqual(mapped.calls[2], ["--force", "--options", "runtime", "--timestamp", "--identifier", "app.example", "--sign", identity, bundle]);
   assert.equal(mapped.records[0].identifier, "app.example.engine");
   assert.equal("identifier" in mapped.records[1], false);
-  const matched = run({ bundle: "/b/App.app", identifiers: (relative) => (relative.endsWith("/engine") ? "app.example.engine" : undefined) });
+  const matched = run({ bundle, identifiers: (relative) => (relative === "engine.dmg" ? "app.example.engine" : undefined) });
   assert.deepEqual(matched.calls[0].slice(4, 6), ["--identifier", "app.example.engine"]);
   assert.equal(matched.calls.filter((call) => call.includes("--identifier")).length, 1);
   const signed = [];
   assert.throws(() => signMacosEntries(entries, { identity, signOne: (args) => { signed.push(args); return { status: 0 }; }, inspect: () => "", evidence: () => ({}),
-    bundle: "/b/App.app", identifiers: { "Contents/MacOS/other": "bad id" } }), /identifier for Contents\/MacOS\/other/);
+    bundle, identifiers: { "other.dmg": "bad id" } }), /identifier for other\.dmg/);
   assert.deepEqual(signed, [], "nothing is signed when an identifier is invalid");
   const noMap = run({});
   assert.ok(noMap.calls.every((call) => !call.includes("--identifier")));

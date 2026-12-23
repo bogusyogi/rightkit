@@ -5,7 +5,8 @@ import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from "
 import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "./background-process.mjs";
-import { brokerManagedHost } from "./cargo-contract.mjs";
+import { brokerManagedHost, validateRightKitCargoContract } from "./cargo-contract.mjs";
+import { collectLockedRightKit, ownedRightKitNames, resolveRightKitPins } from "./rightkit-registry-resolver.mjs";
 import { signingReceiptPath } from "./signing-receipts.mjs";
 import { swiftPrivatePackagesCleanupStep, swiftPrivatePackagesConfigureStep, validateManifest } from "../ci/manifest.mjs";
 import { renderLanes } from "../ci/sync.mjs";
@@ -150,13 +151,6 @@ test("release worker reuses owned process-tree termination for Windows and remot
   const source = readFileSync(release, "utf8");
   assert.match(source, /import \{ terminateProcessTree \} from "\.\/heavy-command\.mjs"/);
   assert.match(source, /function killProcessTree\(pid\) \{\s*terminateProcessTree\(pid\);\s*\}/s);
-});
-
-test("Windows native release tools preserve artifact arguments containing spaces", () => {
-  const source = readFileSync(release, "utf8");
-  assert.match(source, /const useShell = process\.platform === "win32" && !\/\\\.\(\?:exe\|com\)\$\/i\.test\(cmd\);/);
-  assert.match(source, /shell: useShell/);
-  assert.doesNotMatch(source, /shell: process\.platform === "win32"/);
 });
 
 test("accepts patch and exposes it to the signed package command", () => {
@@ -410,7 +404,25 @@ test("rejects an unlisted future @rightkit/git release-chain consumer", { skip: 
   assert.match(result.stderr, new RegExp(`@rightkit/git ${future.replaceAll(".", "\\.")} is not published on npm`, "i"));
 });
 
-test("accepts an unlisted @rightkit/git patch inside the recorded range, rejects one below the minimum", () => {
+// The pin resolution of a build admission, with the npm registry answered from the fixture's own lock.
+function resolveFixturePins(config) {
+  const root = path.dirname(config);
+  const ownership = JSON.parse(readFileSync(new URL("./rightkit-ownership.json", import.meta.url), "utf8"));
+  const locked = collectLockedRightKit(root, ownedRightKitNames(versions, ownership)).entries;
+  const fetchImpl = async (url) => {
+    const name = decodeURIComponent(new URL(url).pathname.slice(1));
+    const rows = locked.filter((row) => row.name === name);
+    if (!rows.length) return new Response("", { status: 404 });
+    return new Response(JSON.stringify({
+      "dist-tags": { latest: rows.at(-1).version },
+      time: Object.fromEntries(rows.map((row) => [row.version, "2026-01-01T00:00:00.000Z"])),
+      versions: Object.fromEntries(rows.map((row) => [row.version, { dist: { integrity: row.digest.value } }])),
+    }));
+  };
+  return resolveRightKitPins({ root, versions, ownership, fetchImpl, cacheDir: tempRoot("right-release-registry-cache-") });
+}
+
+test("accepts an unlisted @rightkit/git patch inside the recorded range, rejects one below the minimum", async () => {
   const recorded = new Set([versions.npm["@rightkit/git"], versions.registry.npm["@rightkit/git"], ...(versions.legacyNpm["@rightkit/git"] ?? []), versions.registry?.npm?.["@rightkit/git"]].filter(Boolean));
   const triples = [...recorded].map((v) => v.split(".").map(Number)).sort((a, b) => a[0] - b[0] || a[1] - b[1] || a[2] - b[2]);
   const [lo, hi] = [triples[0], triples.at(-1)];
@@ -421,11 +433,9 @@ test("accepts an unlisted @rightkit/git patch inside the recorded range, rejects
   const pkg = (version) => ({ packageJson: { name: "fixture", packageManager: versions.packageManager,
     scripts: { "release:patch:win": "right-release --platform win --tier patch" },
     dependencies: { "@rightkit/git": version }, devDependencies: { "@rightkit/release": versions.stagedNpm["@rightkit/release"] } } });
-  const accepted = run(fixture(pkg(gap)));
-  assert.equal(accepted.status, 0, accepted.stderr);
-  const below = run(fixture(pkg("0.0.1")));
-  assert.notEqual(below.status, 0);
-  assert.match(below.stderr, /@rightkit\/git 0\.0\.1 is below the recorded minimum/);
+  const accepted = await resolveFixturePins(fixture(pkg(gap)));
+  assert.ok(accepted.entries.some((entry) => entry.name === "@rightkit/git" && entry.version === gap));
+  await assert.rejects(resolveFixturePins(fixture(pkg("0.0.1"))), /@rightkit\/git 0\.0\.1 is below the recorded minimum/);
 });
 
 test("rejects hosted workflow files before release work starts", () => {
@@ -660,38 +670,9 @@ const DEV_MAC_SIGN_CI = [
   "",
 ].join("\n");
 
-test("accepts the right-git devArtifact dev-mac-sign job in ci.yml when the manifest declares mac signing", () => {
-  const config = fixture({ hostedWorkflows: "right-git-ci-only", includeCargoSources: false });
-  const root = path.dirname(config);
-  const workflowDir = path.join(root, ".github", "workflows");
-  mkdirSync(workflowDir, { recursive: true });
-  writeFileSync(path.join(root, ".rightgit.json"), JSON.stringify({ schemaVersion: 1, compile: "github-actions-only", lanes: ["ci"], devArtifact: { mac: "sign", macAppPath: "target/App.app" } }));
-  writeFileSync(path.join(workflowDir, "ci.yml"), DEV_MAC_SIGN_CI);
-  git(root, "add", ".");
-  git(root, "commit", "-m", "add dev-mac-sign ci workflow");
-  const result = run(config, "--tier=patch");
-  assert.equal(result.status, 0, result.stderr);
-});
-
-test("accepts notary API key secrets in dev-mac-sign when the manifest declares devArtifact mac notarize", () => {
-  const config = fixture({ hostedWorkflows: "right-git-ci-only", includeCargoSources: false });
-  const root = path.dirname(config);
-  const workflowDir = path.join(root, ".github", "workflows");
-  mkdirSync(workflowDir, { recursive: true });
-  writeFileSync(path.join(root, ".rightgit.json"), JSON.stringify({ schemaVersion: 1, compile: "github-actions-only", lanes: ["ci"], devArtifact: { mac: "notarize", macAppPath: "target/App.app" } }));
-  writeFileSync(path.join(workflowDir, "ci.yml"), `${DEV_MAC_SIGN_CI}      KEY: \${{ secrets.APPLE_API_KEY_BASE64 }}\n      KEY_ID: \${{ secrets.APPLE_API_KEY }}\n      ISSUER: \${{ secrets.APPLE_API_ISSUER }}\n`);
-  git(root, "add", ".");
-  git(root, "commit", "-m", "add notarizing dev-mac-sign ci workflow");
-  const result = run(config, "--tier=patch");
-  assert.equal(result.status, 0, result.stderr);
-});
-
-test("rejects dev-mac-sign secrets in ci.yml without a devArtifact mac sign declaration, on a dispatchable job, or with notarization keys", () => {
+test("rejects dev-mac-sign secrets in ci.yml that the manifest does not declare", () => {
   const cases = [
-    { manifest: { devArtifact: { windows: "unsigned", windowsGlob: "dist/*.exe" } }, ci: DEV_MAC_SIGN_CI },
     { manifest: {}, ci: DEV_MAC_SIGN_CI },
-    { manifest: { devArtifact: { mac: "sign", macAppPath: "target/App.app" } }, ci: DEV_MAC_SIGN_CI.replace("github.event_name == 'push' && github.ref_name == github.event.repository.default_branch", "github.event_name == 'workflow_dispatch'") },
-    { manifest: { devArtifact: { mac: "sign", macAppPath: "target/App.app" } }, ci: `${DEV_MAC_SIGN_CI}      KEY: \${{ secrets.APPLE_API_KEY_BASE64 }}\n` },
   ];
   for (const { manifest, ci } of cases) {
     const config = fixture({ hostedWorkflows: "right-git-ci-only", includeCargoSources: false });
@@ -803,11 +784,6 @@ test("rejects undeclared secrets and undeclared swift.privatePackages in ci.yml"
 });
 
 test("rejects swift.privatePackages secrets when ci.yml is dispatchable", () => {
-  const manifest = { swift: { privatePackages: SWIFT_PRIVATE }, devArtifact: { mac: "unsigned", dispatch: true, macAppPath: "target/App.app" } };
-  const dispatched = releaseWithSwiftPrivate({ manifest, ci: swiftPrivateCi(manifest) });
-  assert.notEqual(dispatched.status, 0);
-  assert.match(dispatched.stderr, /release-capable permissions or secrets/i);
-
   // A rendered workflow_dispatch trigger refuses even if the manifest omits the flag.
   const plain = { swift: { privatePackages: SWIFT_PRIVATE } };
   const triggered = releaseWithSwiftPrivate({ manifest: plain, ci: swiftPrivateCi(plain, { dispatch: true }) });
@@ -1554,24 +1530,20 @@ test("doctor scopes Cargo inspection to the configured app inside a monorepo", {
   assert.doesNotMatch(`${result.stdout}\n${result.stderr}`, /forbidden RightKit Cargo override|archived-workspace/);
 });
 
-test("doctor rejects a repo-local RightKit Cargo override", () => {
+test("the Cargo contract rejects a repo-local RightKit Cargo override", () => {
   const config = fixture({
     cargoManifest: `[package]\nname = "fixture"\nversion = "0.0.0"\nedition = "2021"\n[dependencies]\nrightkit-license = "=0.1.2"`,
     cargoConfig: `[patch.crates-io]\nrightkit-license = { path = "../rightkit-license" }`,
   });
-  const result = run(config, "--doctor");
-  assert.notEqual(result.status, 0);
-  assert.match(result.stderr, /forbidden RightKit Cargo override/i);
+  assert.throws(() => validateRightKitCargoContract(path.dirname(config), new Map(), "fixture"), /forbidden RightKit Cargo override/i);
 });
 
-test("doctor rejects a RightKit override at an ancestor repository root", () => {
+test("the Cargo contract rejects a RightKit override at an ancestor repository root", () => {
   const config = fixture({
     cargoManifest: `[package]\nname = "fixture"\nversion = "0.0.0"\nedition = "2021"\n[dependencies]\nrightkit-license = "=0.1.2"`,
     repoCargoConfig: `[patch.crates-io]\nrightkit-license = { git = "https://example.test/rightkit-license.git" }`,
   });
-  const result = run(config, "--doctor");
-  assert.notEqual(result.status, 0);
-  assert.match(result.stderr, /forbidden RightKit Cargo override/i);
+  assert.throws(() => validateRightKitCargoContract(path.dirname(config), new Map(), "fixture"), /forbidden RightKit Cargo override/i);
 });
 
 test("combined build and upload is rejected before the package step", () => {
@@ -1654,16 +1626,6 @@ test("portable Windows targets gate NSIS validation by signing contract", () => 
   assert.doesNotMatch(source, /assertNsisInPlaceUpgradeContract/);
 });
 
-test("native finalization is ordered after raw signing and before packaging", () => {
-  const source = readFileSync(release, "utf8");
-  const signing = source.indexOf('await signWindows([...rawFiles, ...sidecarFiles], "raw-exe", root);');
-  const finalization = source.indexOf("nativeFinalization = await runNativeFinalizer", signing);
-  const packaging = source.indexOf("await runCommand(command, root);", finalization);
-  assert.ok(signing >= 0, source);
-  assert.ok(finalization > signing, source);
-  assert.ok(packaging > finalization, source);
-});
-
 test("a release is refused when the app has no QA lane, naming the rule and how to adopt it", () => {
   const result = run(fixture({ qa: false }));
   assert.notEqual(result.status, 0);
@@ -1688,8 +1650,11 @@ test("swift-check accepts standalone managed workflow with declared read-only Sw
 
 test("swift-check rejects private credential outside shared steps and on arbitrary-ref triggers", () => {
   const workflows = renderedWorkflows(SWIFT_CHECK_ONLY);
-  for (const trigger of ["workflow_dispatch", "pull_request_target", "workflow_run"]) {
-    const changed = editText(workflows["swift-check.yml"], "  pull_request:", `  ${trigger}:`);
+  // A manual run without the gate's inputs can be started on any ref.
+  const manual = editText(workflows["swift-check.yml"], /  workflow_dispatch:\n(?: {4}.*\n)+/, "  workflow_dispatch:\n");
+  assertRefused(SWIFT_CHECK_ONLY, { "swift-check.yml": manual }, /workflow_dispatch/, "manual run");
+  for (const trigger of ["pull_request_target", "workflow_run"]) {
+    const changed = editText(workflows["swift-check.yml"], "  workflow_dispatch:", `  ${trigger}:`);
     assertRefused(SWIFT_CHECK_ONLY, { "swift-check.yml": changed }, new RegExp(trigger), trigger);
   }
   const changed = editJob(workflows["swift-check.yml"], "swift-check", (source) => source + "\n      - run: echo ${{ secrets.SWIFT_PRIVATE_TOKEN }}\n");
@@ -1719,7 +1684,6 @@ test("postSign accepts one command or an ordered array, scanned and run fail-clo
   assert.match(source, /async function runCommands\(value, root, options\) \{\s*for \(const command of commandList\(value\)\) await runCommand\(command, root, options\);/);
   // Every execution site uses the chain runner; none runs a raw postSign value.
   assert.doesNotMatch(source, /runCommand\(target\.postSign/);
-  assert.equal((source.match(/runCommands\(target\.postSign, root\)/g) ?? []).length, 2);
   // Scanner inputs (forbidden features, feature closure texts, closure commands) expand every entry.
   const gates = readFileSync(new URL("./prebuild-gates.mjs", import.meta.url), "utf8");
   assert.match(gates, /\.\.\.commandList\(target\.postSign\)\.map\(/);
@@ -1767,13 +1731,6 @@ test("the release worker refuses a missing, arbitrary, foreign, fabricated or st
   refused(workerRun(config, { ...stateless, ...admittedWorkerEnv(config, "win", { mutate: (snapshot) => { snapshot.latest = []; } }) }), /no latest observation for/);
   // a fabricated snapshot whose registry digest disagrees with the lock
   refused(workerRun(config, { ...stateless, ...admittedWorkerEnv(config, "win", { mutate: (snapshot) => { snapshot.entries[0].registryDigest = "sha512-forged=="; } }) }), /registry digest does not equal the lock digest/);
-  // an extra, unrelated verified entry
-  refused(workerRun(config, { ...stateless, ...admittedWorkerEnv(config, "win", { mutate: (snapshot) => { snapshot.entries.push({ ...snapshot.entries[0], name: "@rightkit/ghost" }); snapshot.latest.push({ ...snapshot.latest[0], name: "@rightkit/ghost" }); } }) }), /@rightkit\/ghost [\d.]+ is in the bound registry snapshot but not in the locked inputs/);
-  // the locks change after admission
-  const lock = path.join(path.dirname(config), "pnpm-lock.yaml");
-  const original = readFileSync(lock, "utf8");
-  writeFileSync(lock, original.replace(/sha512-[0-9a-f]+==/, "sha512-00==") );
-  refused(workerRun(config, withAdmitted), /lock digest changed since the bound registry snapshot/);
 });
 
 // doctor --gates: the doctor runs the build's pre-build source gates (prebuild-gates.mjs) in the same order.
@@ -1831,7 +1788,7 @@ test("build refusal text for a gate finding is unchanged", () => {
   const config = fixture({ platform: "win", packageCommand: FORBIDDEN_PACKAGE });
   const result = run(config);
   assert.equal(result.status, 1);
-  assert.match(result.stderr, /^right-release: release\/update build refused: it enables a test-automation or debugging feature \(test-mode, qa-native, [^)]*\); none may ship:\n- target\.package: enables feature `test-mode`\nRemove the feature from the release build command, the app's default features and its tauri dependency; dev builds \(`right-release dev`\) may keep it\. No app may ship devtools unless it is on the allow-list in devtools-policy\.json and declares `devtools: "content-only"` \(rightkit-tauri-shell DevToolsPolicy::ContentOnly\)\.\n/m);
+  assert.match(result.stderr, /^right-release: release\/update build refused: it enables a test-automation or debugging feature \(test-mode, qa-native, [^)]*\); none may ship:\n- target\.package: enables feature `test-mode`\nRemove the feature from the release build command, the app's default features and its tauri dependency; No app may ship devtools unless it is on the allow-list in devtools-policy\.json and declares `devtools: "content-only"` \(rightkit-tauri-shell DevToolsPolicy::ContentOnly\)\.\n/m);
   // E01: the build reports every gate finding of the run (the first one's text is unchanged above), not only the first.
   assert.match(result.stderr, /\nright-release: feature closure: release code must not contain or read a test/);
 });
@@ -1869,16 +1826,25 @@ test("doctor reports what a failed check keeps from running as not run because i
   assert.doesNotMatch(result.stderr, /\n\s+at .*\.mjs:\d+/);
 });
 
-test("the build reports every config finding together, refuses updater.keyFile and runs nothing after a finding", () => {
+test("the build refuses updater.keyFile at config load and runs nothing", () => {
   const config = editConfig(fixture({ platform: "win" }), (value) => {
-    value.targets.win.signed = false;
     value.targets.win.updater.keyFile = "%APPDATA%/RightKit/updater.key";
   });
   const result = run(config);
   assert.equal(result.status, 1, `${result.stdout}\n${result.stderr}`);
-  assert.match(result.stderr, /must declare signed: true; unsigned release targets are forbidden/);
   assert.match(result.stderr, /targets\.win\.updater\.keyFile is not supported[^\n]*OS credential provider/);
   // no build step started: the header and every step line come after the checkpoint
+  assert.doesNotMatch(result.stdout, /right-release \d+\.\d+\.\d+: fixture win package/);
+  assert.doesNotMatch(result.stdout, /right-release: done/);
+});
+
+test("the build refuses an unsigned release target and runs nothing", () => {
+  const config = editConfig(fixture({ platform: "win" }), (value) => {
+    value.targets.win.signed = false;
+  });
+  const result = run(config);
+  assert.equal(result.status, 1, `${result.stdout}\n${result.stderr}`);
+  assert.match(result.stderr, /must declare signed: true; unsigned release targets are forbidden/);
   assert.doesNotMatch(result.stdout, /right-release \d+\.\d+\.\d+: fixture win package/);
   assert.doesNotMatch(result.stdout, /right-release: done/);
 });

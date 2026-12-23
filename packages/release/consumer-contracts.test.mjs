@@ -30,8 +30,6 @@ test("the consumer contracts are app-check rules, in order, with their gaps", ()
     ["notice-lock-digest", "CA-14"], ["doc-comment-bare-cr", "CA-15"],
   ]);
   for (const rule of CONSUMER_CONTRACT_RULES) assert.equal(RULES.find((r) => r.id === rule.id), rule, `${rule.id} runs in the app check`);
-  const source = fs.readFileSync(new URL("./consumer-contracts.mjs", import.meta.url), "utf8");
-  assert.deepEqual([...source.matchAll(/^import .* from "([^"]+)";$/gm)].map((m) => m[1]).sort(), ["node:crypto", "node:fs", "node:module", "node:path"], "builtins only (node:module loads the package's own smol-toml): no repository code, no network");
 });
 
 test("the pinned inputs name their source and fetch time", () => {

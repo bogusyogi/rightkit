@@ -26,7 +26,8 @@ const quiet = (run) => {
 
 test("a clean app yields no finding and keeps the return shape", () => {
   const result = quiet(() => evaluatePrebuildGates({ root: appRoot(), config: { app: "x" }, target: {}, platform: "linux", strict: false }));
-  assert.deepEqual(Object.keys(result).sort(), ["devtoolsAllowance", "findings", "inventoryText", "treeText"]);
+  assert.deepEqual(Object.keys(result).sort(), ["devtoolsAllowance", "findings", "inventoryText", "presenceAccepted", "treeText"]);
+  assert.deepEqual(result.presenceAccepted, []);
   assert.deepEqual(result.findings, []);
   assert.equal(result.inventoryText, null);
   assert.equal(result.devtoolsAllowance.mode, "denied");

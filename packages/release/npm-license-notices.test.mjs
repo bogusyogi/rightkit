@@ -34,7 +34,7 @@ test("renderNpmNotices uses packaged license files, labelled fallbacks, and esca
   assert.equal(out.packageCount, 3);
   assert.equal(out.fallbackCount, 2);
   assert.match(out.html, /<title>Demo &lt;App&gt; npm third-party licenses<\/title>/);
-  assert.match(out.html, /Demo &lt;App&gt; 1\.2\.3; inputs: pnpm-lock\.yaml sha256=abc; generated-by=right-release license-notices npm/);
+  assert.match(out.html, /Demo &lt;App&gt;; inputs: pnpm-lock\.yaml sha256=abc; generated-by=right-release license-notices npm/);
   assert.match(out.html, /<h2>alpha 2\.0\.0, 2\.1\.0<\/h2><p>Declared license: MIT<\/p><h3>LICENSE<\/h3><pre>Copyright &lt;alpha&gt; &amp; co<\/pre>/);
   assert.match(out.html, /<h3>NOTICE\.txt<\/h3><pre>notice text<\/pre>/);
   assert.ok(!out.html.includes("README.md"));
@@ -82,7 +82,7 @@ test("generateNpmNotices writes the page from pnpm output, records the lock hash
     assert.equal(written.packageCount, 1);
     const html = readFileSync(path.join(dir, "legal", "N.html"), "utf8");
     const lockHash = createHash("sha256").update("lock: 1\n").digest("hex");
-    assert.ok(html.includes(`App 4.5.6; inputs: pnpm-lock.yaml sha256=${lockHash}`));
+    assert.ok(html.includes(`App; inputs: pnpm-lock.yaml deps-sha256=${lockHash}`));
     assert.ok(html.includes("alpha license"));
     assert.ok(!html.includes("@rightkit/x"));
     assert.equal(generateNpmNotices({ appRoot: dir, config, spawnSyncFn, check: true }).upToDate, true);

@@ -5,7 +5,7 @@ import { spawnSync } from "./background-process.mjs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { admitInstalledQa, appOfReleaseId } from "./release-qa-audit.mjs";
+import { admitInstalledQa, appOfReleaseId, reportInstalledQa } from "./release-qa-audit.mjs";
 import { installedDirNames, runQa } from "./release-qa-command.mjs";
 import { criticalJourneyIds, hardenQaReceipt, validateJourneysReceipt } from "./release-qa-hardening.mjs";
 import {
@@ -27,13 +27,18 @@ function withRepo(body) {
   try { return body(root, releaseIdOf(root)); } finally { rmSync(root, { recursive: true, force: true }); }
 }
 
-// Run one admission in warn mode (expects a recorded refusal) and in refuse mode (expects a throw).
-function refusedBoth(root, releaseId, pattern, platform = "mac") {
+// Admission refuses in both modes; refuse mode adds the policy context. The publishers ask reportInstalledQa, which reports the
+// same reason and never throws.
+function refusedInWarn(opts, hooks, pattern) {
+  assert.throws(() => admitQa(opts, hooks), (error) => error instanceof QaAdmissionError && pattern.test(error.message) && !/policy refuse since/.test(error.message));
   const lines = [];
-  const warned = admitQa(gateOpts(root, releaseId, platform), { warn: (line) => lines.push(line), policy: policyWith() });
-  assert.equal(warned.status, "rejected");
-  assert.match(warned.reason, pattern);
+  const reported = reportInstalledQa({ ...opts, manifest: manifestOf(opts.repoRoot, opts.releaseId) }, { provider: "test", log: (line) => lines.push(line), ...hooks });
+  assert.equal(reported.passed, false);
+  assert.match(reported.problem, pattern);
   assert.equal(lines.length, 1);
+}
+function refusedBoth(root, releaseId, pattern, platform = "mac") {
+  refusedInWarn(gateOpts(root, releaseId, platform), { warn: noWarn, policy: policyWith() }, pattern);
   assert.throws(() => admitQa(gateOpts(root, releaseId, platform), { warn: noWarn, policy: policyWith({ apps: REFUSE }) }),
     (error) => error instanceof QaAdmissionError && pattern.test(error.message) && /policy refuse since 2026-10-24 by adrian/.test(error.message));
 }
@@ -61,20 +66,13 @@ test("an unapproved or unlisted runner digest is refused", () => withRepo((root,
   writeHardenedReceipt(root, { releaseId, runnerSha: OTHER_RUNNER_SHA, spawn: accepting });
   refusedBoth(root, releaseId, /runner sha256 9{16} is not an approved runner/);
   // An empty approved list approves nothing.
-  const lines = [];
-  const empty = admitQa(gateOpts(root, releaseId), { warn: (line) => lines.push(line), policy: policyWith({ approvedRunners: [] }) });
-  assert.equal(empty.status, "rejected");
-  assert.match(empty.reason, /no rightkit-qa runner digest is approved/);
+  refusedInWarn(gateOpts(root, releaseId), { warn: noWarn, policy: policyWith({ approvedRunners: [] }) }, /no rightkit-qa runner digest is approved/);
 }));
 
 test("C4-01: a runner approved only for another platform is refused; no platform or the matching platform passes", () => withRepo((root, releaseId) => {
   const only = (platform) => policyWith({ approvedRunners: [{ sha256: RUNNER_SHA, version: "0.8.0", platform }] });
   writeHardenedReceipt(root, { releaseId });
-  const lines = [];
-  const warned = admitQa(gateOpts(root, releaseId), { warn: (line) => lines.push(line), policy: only("win") });
-  assert.equal(warned.status, "rejected");
-  assert.match(warned.reason, /rightkit-qa runner sha256 e{16} is approved only for win, this is mac/);
-  assert.equal(lines.length, 1);
+  refusedInWarn(gateOpts(root, releaseId), { warn: noWarn, policy: only("win") }, /rightkit-qa runner sha256 e{16} is approved only for win, this is mac/);
   assert.throws(() => admitQa(gateOpts(root, releaseId), { warn: noWarn, policy: policyWith({ apps: REFUSE, approvedRunners: only("win").policy.approvedRunners }) }),
     (error) => error instanceof QaAdmissionError && /approved only for win, this is mac/.test(error.message));
   const passes = (policy) => admitQa(gateOpts(root, releaseId), { warn: noWarn, policy }).status;
@@ -84,13 +82,11 @@ test("C4-01: a runner approved only for another platform is refused; no platform
   assert.equal(passes(both), "passed");
   // The same runner sealing a windows release needs a windows approval.
   writeHardenedReceipt(root, { releaseId, platform: "win" });
-  const winWarned = admitQa(gateOpts(root, releaseId, "win"), { warn: () => {}, policy: only("mac") });
-  assert.equal(winWarned.status, "rejected");
-  assert.match(winWarned.reason, /approved only for mac, this is win/);
+  refusedInWarn(gateOpts(root, releaseId, "win"), { warn: noWarn, policy: only("mac") }, /approved only for mac, this is win/);
   assert.equal(admitQa(gateOpts(root, releaseId, "win"), { warn: noWarn, policy: only("win") }).status, "passed");
 }));
 
-test("one skipped release-critical journey is refused in refuse mode and warned in warn mode", () => withRepo((root, releaseId) => {
+test("one skipped release-critical journey is refused in warn and in refuse mode, and reported to the publisher", () => withRepo((root, releaseId) => {
   // The run side already seals a failed receipt when a critical journey is not passed.
   const { validation } = writeHardenedReceipt(root, { releaseId, statuses: { "J-002": "skipped" } });
   assert.equal(validation.ok, false);
@@ -182,7 +178,7 @@ test("criticalJourneyIds reads the manifest per platform; hardenQaReceipt is exp
 test("the floor maps `journey` to all release-critical journeys passed", () => {
   const { floor } = loadQaFloor(here);
   assert.deepEqual(validateQaFloor(floor), []);
-  assert.deepEqual(floor.journeys, { floorId: "journey", receiptSchema: "rightkit.journeys.receipt/1", rule: "all-release-critical-passed" });
+  assert.deepEqual(floor.journeys, { floorId: "journey", receiptSchema: "rightkit.journeys.receipt/2", rule: "all-release-critical-passed" });
   assert.match(validateQaFloor({ ...floor, journeys: { ...floor.journeys, rule: "one-matching-check" } }).join(";"), /all-release-critical-passed/);
   assert.match(validateQaFloor({ ...floor, journeys: { ...floor.journeys, floorId: "other" } }).join(";"), /floorId/);
   // With qa.journeys the evidence-check mapping for `journey` is not required; without it it still is.
@@ -251,11 +247,8 @@ test("policy errors from the admit wrappers are never swallowed as warnings", ()
   } finally { rmSync(dir, { recursive: true, force: true }); }
 }));
 
-test("an app absent from the policy is warn; the missing-receipt refusal is a throw only in refuse mode", () => withRepo((root, releaseId) => {
-  const lines = [];
-  const missing = admitQa(gateOpts(root, releaseId), { warn: (line) => lines.push(line), policy: policyWith() });
-  assert.equal(missing.status, "missing");
-  assert.equal(lines.length, 1);
+test("an app absent from the policy is warn; a missing receipt is refused in both modes and only reported to the publisher", () => withRepo((root, releaseId) => {
+  refusedBoth(root, releaseId, /no installed QA receipt/);
   assert.throws(() => admitQa(gateOpts(root, releaseId), { warn: noWarn, policy: policyWith({ apps: REFUSE }) }), /QA admission refused for demo .*no installed QA receipt/s);
   assert.equal(appOfReleaseId("demo-1.0.0-abcd1234"), "demo");
   assert.equal(appOfReleaseId("my-app-2.10.3-beta.1-abcd1234"), "my-app");

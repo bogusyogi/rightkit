@@ -22,6 +22,7 @@ function makeWorkspace(base, label, versions) {
   fs.mkdirSync(path.join(root, "crates"), { recursive: true });
   fs.mkdirSync(path.join(root, "packages", "build-control-policy", "src"), { recursive: true });
   fs.mkdirSync(release, { recursive: true });
+  fs.mkdirSync(path.join(root, "crates", "rightkit-ownership", "src"), { recursive: true });
   fs.writeFileSync(path.join(release, "rightkit-versions.json"), `${JSON.stringify(versions, null, 2)}\n`);
   fs.writeFileSync(path.join(release, "rightkit-ownership.json"), '{"capabilities":[]}\n');
   for (const name of ["rightkit-drift.mjs", "background-process.mjs", "ownership-source.mjs", "ownership-availability.mjs", "ownership-dependency-allowlist.mjs"]) fs.writeFileSync(path.join(release, name), "export {};\n");

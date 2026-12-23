@@ -104,8 +104,6 @@ test("release gate runs outside dry-run fallback & before skippable app checks",
   const build = readFileSync(new URL("./release.mjs", import.meta.url), "utf8");
   assert.ok(build.indexOf("evaluatePrebuildGates({ root,") > 0);
   assert.ok(build.indexOf("evaluatePrebuildGates({ root,") < build.indexOf("await runConfiguredChecks("));
-  const dev = readFileSync(new URL("./development.mjs", import.meta.url), "utf8");
-  assert.ok(!dev.includes("assertReleaseDependencies"));
 });
 
 

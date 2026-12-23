@@ -17,5 +17,5 @@ test("loads the release token from an explicit protected-file path", async () =>
 });
 
 test("uses the portable Windows token location", () => {
-  assert.equal(defaultWindowsReleaseTokenFile({ APPDATA: "C:\\Users\\fixture\\AppData\\Roaming" }), path.join("C:\\Users\\fixture\\AppData\\Roaming", "RightKit", "rightapps-release.token"));
+  assert.equal(defaultWindowsReleaseTokenFile({ APPDATA: "C:\\Users\\fixture\\AppData\\Roaming" }), path.win32.join("C:\\Users\\fixture\\AppData\\Roaming", "RightKit", "rightapps-release.token"));
 });

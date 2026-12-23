@@ -1,6 +1,11 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import os from "node:os";
 import path from "node:path";
-import test from "node:test";
+import test, { after } from "node:test";
+import { spawnSync } from "./background-process.mjs";
+import { needsRealHost } from "./test-support/real-host.mjs";
 import {
   buildAndEmbedNativeHelpers, buildEmbedSignNativeHelpers, helperInfoPlist, nativeHelperEntitlementMap, nativeHelperNestedCode,
   nativeHelpersFromConfig, planNativeHelperSigning, signNativeHelpers, validateNativeHelpers,
@@ -9,7 +14,10 @@ import { planMacSigning } from "./mac-signing-matrix.mjs";
 
 const macOnly = process.platform === "win32" ? "a macOS bundle flow through POSIX paths; it runs on Linux and macOS" : false;
 
-const ROOT = "/rk-helpers/app";
+// Signing a helper .app ends in a read-back with the real plutil, lipo and codesign, which needs really signed bundles on disk.
+const SIGNS = { skip: process.platform === "darwin" ? needsRealHost("ad hoc signs scratch helper bundles and reads them back with this Mac's codesign, lipo and plutil") : "the signed-policy read-back needs macOS tools" };
+const ROOT = SIGNS.skip ? "/rk-helpers/app" : realpathSync(mkdtempSync(path.join(os.tmpdir(), "rightkit-helpers-")));
+if (!SIGNS.skip) after(() => rmSync(ROOT, { recursive: true, force: true }));
 const APP = `${ROOT}/dist/Demo.app`;
 const BIN = "/rk-helpers/scratch/pkg/.build/apple/Products/Release";
 const LOGIN = "Contents/Library/LoginItems";
@@ -95,7 +103,7 @@ test("validation is strict: unknown keys, absolute and escaping paths, wrong kin
 
 test("signing configuration derived from the list: nestedCode per embed, entitlement map, config lookup", () => {
   const helpers = validateNativeHelpers([menu(), cloud()]);
-  assert.deepEqual(nativeHelperNestedCode(helpers), { [`${LOGIN}/MenuBar.app`]: {}, [`${LOGIN}/CloudHelper.app`]: { entitlements: "src-tauri/cloud.plist" } });
+  assert.deepEqual(nativeHelperNestedCode(helpers), { [`${LOGIN}/MenuBar.app`]: { identifier: "com.example.statusbar" }, [`${LOGIN}/CloudHelper.app`]: { identifier: "com.example.next", entitlements: "src-tauri/cloud.plist" } });
   assert.deepEqual(nativeHelperEntitlementMap(helpers), { [`${LOGIN}/CloudHelper.app`]: "src-tauri/cloud.plist" });
   assert.equal(nativeHelpersFromConfig({}), undefined);
   assert.equal(nativeHelpersFromConfig({ targets: { mac: { macPackage: { nativeHelpers: [menu()] } } } }).length, 1);
@@ -188,7 +196,18 @@ test("App Intents metadata runs appintentsmetadataprocessor on the SwiftPM const
   assert.throws(() => buildAndEmbedNativeHelpers({ appRoot: ROOT, app: APP, helpers: [helper], version: "1.0.0", env: {}, spawn, fs, replaceExisting: true }), { code: "NATIVE_HELPERS_APPINTENTS_FAILED" });
 });
 
-test("helpers are signed inside-out with their own entitlements and the hardened runtime, then the app, then verified", { skip: macOnly }, () => {
+test("helpers are signed inside-out with their own entitlements and the hardened runtime, then the app, then verified", SIGNS, () => {
+  const real = (file, args) => { const result = spawnSync(file, args, { encoding: "utf8" }); assert.equal(result.status, 0, result.stderr); };
+  const cloudPlist = `${ROOT}/src-tauri/cloud.plist`;
+  mkdirSync(path.dirname(cloudPlist), { recursive: true });
+  writeFileSync(cloudPlist, '<plist version="1.0"><dict><key>com.apple.security.cs.allow-jit</key><true/></dict></plist>');
+  for (const [name, executable, bundleId, entitlements] of [["MenuBar", "MenuBar", "com.example.statusbar"], ["CloudHelper", "CloudHelper", "com.example.next", cloudPlist]]) {
+    const bundle = `${APP}/${LOGIN}/${name}.app`;
+    mkdirSync(`${bundle}/Contents/MacOS`, { recursive: true });
+    writeFileSync(`${bundle}/Contents/Info.plist`, `<plist version="1.0"><dict><key>CFBundleExecutable</key><string>${executable}</string><key>CFBundleIdentifier</key><string>${bundleId}</string></dict></plist>`);
+    real("/usr/bin/lipo", ["/usr/bin/true", "-thin", "x86_64", "-output", `${bundle}/Contents/MacOS/${executable}`]);
+    real("/usr/bin/codesign", ["--force", "--options", "runtime", ...(entitlements ? ["--entitlements", entitlements] : []), "--sign", "-", bundle]);
+  }
   const { fs } = memoryFs(baseExisting);
   const { spawn, calls } = fakeSpawn();
   const codesign = [];
@@ -200,7 +219,7 @@ test("helpers are signed inside-out with their own entitlements and the hardened
   const result = buildEmbedSignNativeHelpers({
     appRoot: ROOT, app: APP, helpers: [menu(), cloud(), tool()], version: "1.2.3", env: {}, fs,
     spawn: (cmd, args, options) => { order.push(cmd === "codesign" ? "codesign-verify" : args.includes("--show-bin-path") ? "bin" : cmd); return spawn(cmd, args, options); },
-    signing: { identity: "Developer ID Application: Demo", signOne: (args) => { order.push("sign"); return signOne(args); }, inspect, discover, evidence: () => ({}), hashFile: () => "h" },
+    signing: { identity: "Developer ID Application: Demo", signOne: (args) => { order.push("sign"); return signOne(args); }, inspect, discover, evidence: () => ({}), hashFile: (file) => (existsSync(file) ? createHash("sha256").update(readFileSync(file)).digest("hex") : "h") },
     signApp: () => order.push("sign-app"),
   });
   assert.equal(order.filter((step) => step === "swift").length, 3);

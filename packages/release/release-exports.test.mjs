@@ -245,7 +245,8 @@ const isolatedCheckout = process.env.RIGHTKIT_ISOLATED_CHECKOUT === "1" || proce
 const checkoutSkip = (dir) => {
   if (process.env.RIGHTKIT_REQUIRE_ASSETS === "1") return false;
   if (isolatedCheckout) return `${dir} is not scanned in an isolated checkout`;
-  return existsSync(path.join(workspace, dir)) ? false : `${dir} is not checked out beside rightkit`;
+  // A repository, not merely a folder of that name: a scratch parent holds working folders named like the products.
+  return existsSync(path.join(workspace, dir, ".git")) ? false : `${dir} is not checked out beside rightkit`;
 };
 const knownReadsNotExported = new Set(pathRows.filter((row) => !row.exported).map((row) => row.subpath));
 const CHECKOUTS = ["coderight", "cutright", "genright", "heardright", "mailright", "postright", "pulse", "scraperight", "viewright", "sellright", "legion", "orthic-labs/ember"];

@@ -3,40 +3,17 @@
 // is refused with RK_BROKER_CLIENT_UNRESOLVED and never falls back to a shell. POSIX is unchanged. Every test here is a data test of the real
 // production functions with constructed inputs (a recording spawn, shim text); none is broker evidence.
 import "./test-support/broker-guard.mjs";
-// build-ownership.mjs first: it, managed-cargo, the target shim and snapshot-broker import one another, and this order is the one that loads.
-import "./build-ownership.mjs";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { AGENT_SHIM_MARKER, BROKER_CLIENT_UNRESOLVED, brokerClientInvocation, locateBrokerClient, parseAgentShim, resolveBrokerClient, spawnBrokerClient, withoutAgentShimEnv } from "./broker-client.mjs";
-import { brokerSection, carryBrokerCargo, createSnapshotBroker, receiptSync } from "./snapshot-broker.mjs";
-import { isCallHandleOf } from "./snapshot-request.mjs";
 
 const EXE = "D:\\.rustright\\runtime\\rustright.exe";
 const SHIM = (exe = EXE) => `@echo off\r\nrem ${AGENT_SHIM_MARKER}\r\nsetlocal\r\nset "RUSTRIGHT_MANAGED_AGENT_SHIM="\r\nset "RIGHTKIT_MANAGED_AGENT_SHIM="\r\n"${exe}" %*\r\nexit /b %ERRORLEVEL%\r\n`;
 const tmp = (t) => { const d = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "rk-bc-"))); t.after(() => fs.rmSync(d, { recursive: true, force: true })); return d; };
 const shimFile = (t, text) => { const f = path.join(tmp(t), "rustright.cmd"); fs.writeFileSync(f, text); return f; };
-const COMMIT = "c".repeat(40);
-const TREE = "e".repeat(40);
-const HANDLE = "own-7";
-/** The ownership hook of a gate that holds a build ownership: asserts the call's sub-handle shape (the real rule) and records it. */
-const subHandleStub = (handle) => (callHandle) => {
-  assert.ok(isCallHandleOf(callHandle, handle), `a broker submit is recorded for a carried request's sub-handle <handle>#<id>, not ${JSON.stringify(callHandle ?? null)}`);
-  return { handle, broker: { submitted: true, handles: [callHandle] } };
-};
-/** Plain directories a carried call reads (a checkout and a snapshot with one Cargo workspace, a data and a control root) and inert pins. No broker, no client. */
-function hostRoots(t) {
-  const root = tmp(t);
-  const checkout = path.join(root, "checkout"); const dataRoot = path.join(root, "data"); const controlRoot = path.join(root, "control");
-  const snapshot = path.join(dataRoot, "snapshots", "0123456789abcdef");
-  for (const base of [checkout, snapshot]) { fs.mkdirSync(path.join(base, "crates", "a", "src"), { recursive: true }); fs.writeFileSync(path.join(base, "Cargo.toml"), '[workspace]\nmembers = ["crates/a"]\n'); fs.writeFileSync(path.join(base, "crates", "a", "Cargo.toml"), '[package]\nname = "a"\nversion = "0.1.0"\n'); fs.writeFileSync(path.join(base, "crates", "a", "src", "lib.rs"), "\n"); }
-  fs.mkdirSync(controlRoot, { recursive: true });
-  const pins = { publicKey: `04${"0".repeat(128)}`, keyId: "k".repeat(64), host: "host-1", brokerDigest: "b".repeat(64) };
-  const wsRoot = path.join(dataRoot, "rightkit-build-control", "ws");
-  return { root, checkout, dataRoot, controlRoot, snapshot, pins, wsRoot, commit: { sha: COMMIT, tree: TREE }, snapshotRef: { path: snapshot, expectedTree: TREE } };
-}
 const refused = (fn) => assert.throws(fn, (e) => e.code === BROKER_CLIENT_UNRESOLVED);
 
 test("data: shim parsing: the installed shim yields its quoted exe (CRLF or LF); a missing marker, a different shape and an unsafe exe are refused", () => {
@@ -96,39 +73,7 @@ test("data: POSIX is unchanged: the client is spawned as given with the caller's
   for (const c of calls) { assert.equal(c.options, options, "the options object is passed through untouched"); assert.equal("shell" in c.options, false); }
 });
 
-test("data: the carried map carries the exe: a win32 broker built with the .cmd shim hands brokerSection (the map) the resolved .exe, and a refused shim builds no broker", (t) => {
-  const fx = hostRoots(t);
-  const own = { handle: "h", markBrokerSubmit: subHandleStub("h") };
-  const make = (client) => createSnapshotBroker({ env: { RIGHTKIT_DATA_ROOT: fx.dataRoot, RIGHTKIT_CONTROL_ROOT: fx.controlRoot }, platform: "win32", checkout: fx.checkout, commit: fx.commit, snapshot: fx.snapshotRef, ownership: own, client, gateFile: path.join(fx.root, "x", "rightkit-gate.mjs"), loadPins: () => ({ ...fx.pins, source: "enrolled" }) });
-  const sb = make(shimFile(t, SHIM()));
-  assert.equal(sb.client, EXE);
-  assert.equal(brokerSection(sb).client, EXE, "the map section the children read names the exe, never the .cmd");
-  assert.equal(brokerSection(sb).platform, "win32");
-  assert.throws(() => make(shimFile(t, SHIM().replace(AGENT_SHIM_MARKER, "nope"))), (e) => e.code === BROKER_CLIENT_UNRESOLVED);
-  assert.throws(() => make("rustright"), /by absolute path/);
-});
 
-test("data: a carried call and a receipt read start the exe directly on win32; a carried call whose client shim is refused is unverified RK_BROKER_CLIENT_UNRESOLVED and starts nothing", (t) => {
-  const fx = hostRoots(t);
-  const snapshotRoot = fs.realpathSync.native(fx.snapshot);
-  const base = brokerSection({ controlRoot: fx.controlRoot, commit: fx.commit, snapshot: fx.snapshotRef, handle: HANDLE, pins: fx.pins, checkout: fx.checkout, outputRoots: [fx.wsRoot], platform: "win32", client: EXE });
-  const calls = [];
-  const spawn = (file, args, options) => { calls.push({ file, args, options }); return { status: 0, stdout: "", stderr: "" }; };
-  const env = { PATH: process.env.PATH, RUSTRIGHT_CALLING_GATE: "/gate/bin/rightkit-gate.mjs", RIGHTKIT_MANAGED_AGENT_SHIM: "1" };
-  const carry = (client) => carryBrokerCargo({ words: ["build", "--locked"], cwd: path.join(snapshotRoot, "crates", "a"), env, section: { ...base, markSend: subHandleStub(HANDLE), client, platform: "win32" }, workspace: snapshotRoot, checkoutWorkspace: fx.checkout, record: () => {}, err: () => {}, stdio: "capture", spawn });
-  const good = carry(shimFile(t, SHIM()));
-  assert.equal(good.outcome.status, "unverified", "the recording spawn prints no receipt");
-  assert.equal(calls[0].file, EXE);
-  assert.deepEqual(calls[0].args.slice(0, 3), ["cargo", "build", "--locked"]);
-  assert.equal(calls[0].options.shell, false);
-  assert.equal(calls[0].options.env.RIGHTKIT_MANAGED_AGENT_SHIM, undefined);
-  assert.ok(calls.every((c) => c.file === EXE), "the receipt read starts the exe too");
-  const before = calls.length;
-  const bad = carry(shimFile(t, SHIM().replace(AGENT_SHIM_MARKER, "nope")));
-  assert.equal(bad.outcome.code, BROKER_CLIENT_UNRESOLVED);
-  assert.equal(calls.length, before, "nothing was started");
-  assert.throws(() => receiptSync({ client: shimFile(t, "@echo off\r\n"), requestId: "x", env: {}, spawn, platform: "win32" }), (e) => e.code === "receipt");
-});
 
 test("data: [M6] locateBrokerClient and brokerClientInvocation: POSIX keeps the bare name; win32 finds the shim with `where` and starts its .exe with no shell; anything but `rustright` is unchanged; a foreign shim is refused", () => {
   assert.equal(locateBrokerClient({ platform: "darwin" }), "rustright");

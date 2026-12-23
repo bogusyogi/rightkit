@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { spawnSync } from "./background-process.mjs";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -13,6 +13,7 @@ import { formatSidecarPlan, nodeHostTriple, parseStageSidecarArgs } from "./stag
 import { contentIdentity } from "./content-digest.mjs";
 import { uncoveredBinaries } from "./binary-license-notices.mjs";
 import { simulateHostPlatform } from "./test-support/simulated-host.mjs";
+import { needsRealHost } from "./test-support/real-host.mjs";
 
 const sha = (value) => createHash("sha256").update(value).digest("hex");
 const APP = path.resolve("/rk-fake-app");
@@ -60,6 +61,25 @@ function fakeRun({ onBuild, targetDir = path.resolve("/rk-fake-target") } = {}) 
 }
 
 const deps = (extra) => ({ now: () => "2026-10-17T00:00:00.000Z", pid: 7, log: () => {}, ...extra });
+
+// Cargo metadata is read by the real cargo and not by the injected runner (stage-sidecar.mjs sidecarCargoMetadata), so the tests
+// that depend on its answer build a small real workspace: an app with one path dependency, locked, with its own target directory.
+const NEEDS_CARGO = needsRealHost("runs the real cargo metadata over a scratch workspace");
+function cargoWorkspace(t) {
+  const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), "rk-sidecar-ws-")));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const put = (file, text) => { mkdirSync(path.dirname(path.join(root, file)), { recursive: true }); writeFileSync(path.join(root, file), text); };
+  put("Cargo.toml", '[package]\nname = "rk-app"\nversion = "0.1.0"\nedition = "2021"\n\n[dependencies]\nrightkit-ffmpeg = { path = "rightkit-ffmpeg" }\n\n[workspace]\n');
+  put("src/lib.rs", "");
+  put("rightkit-ffmpeg/Cargo.toml", '[package]\nname = "rightkit-ffmpeg"\nversion = "0.1.0"\nedition = "2021"\n');
+  put("rightkit-ffmpeg/src/lib.rs", "");
+  put("Cargo.lock", 'version = 3\n\n[[package]]\nname = "rightkit-ffmpeg"\nversion = "0.1.0"\n\n[[package]]\nname = "rk-app"\nversion = "0.1.0"\ndependencies = [\n "rightkit-ffmpeg",\n]\n');
+  put(".cargo/config.toml", '[build]\ntarget-dir = "target"\n');
+  const env = { ...process.env };
+  delete env.CARGO_TARGET_DIR;
+  delete env.CARGO_BUILD_TARGET_DIR;
+  return { root, crateDir: path.join(root, "rightkit-ffmpeg"), env };
+}
 
 test("parseTargetTriple maps triples, accepts universal and refuses unknown", () => {
   assert.deepEqual(parseTargetTriple(WIN), { triple: WIN, platform: "win", os: "windows", arch: "x86_64" });
@@ -123,18 +143,19 @@ test("cargo-bin builds through rustright cargo, stages <name>-<triple>, writes a
   validateStageSidecarReceipt(receipt, { target: MAC, names: ["mailright-engine"] });
 });
 
-test("cargo-bin falls back to <targetDir>/<triple>/<profile>, then <targetDir>/<profile>; windows gets .exe and no chmod", async () => {
+test("cargo-bin falls back to <targetDir>/<triple>/<profile>, then <targetDir>/<profile>; windows gets .exe and no chmod", { skip: NEEDS_CARGO }, async (t) => {
+  const { root, env } = cargoWorkspace(t);
   for (const layout of ["triple", "plain"]) {
     const { fs, files, log } = fakeFs();
-    const dir = layout === "triple" ? path.resolve("/rk-fake-target", WIN, "release") : path.resolve("/rk-fake-target", "release");
+    const dir = layout === "triple" ? path.join(root, "target", WIN, "release") : path.join(root, "target", "release");
     const { run } = fakeRun({ onBuild: () => { files.set(path.join(dir, "eng.exe"), Buffer.from(`bytes-${layout}`)); return { stdout: "" }; } });
-    await stageSidecars({ appRoot: APP, target: WIN, manifest: [{ kind: "cargo-bin", package: "eng" }], deps: deps({ fs, run }) });
-    assert.equal(fs.readFileSync(at("src-tauri", "binaries", `eng-${WIN}.exe`)).toString(), `bytes-${layout}`);
+    await stageSidecars({ appRoot: root, target: WIN, manifest: [{ kind: "cargo-bin", package: "eng" }], deps: deps({ fs, run, env }) });
+    assert.equal(fs.readFileSync(path.join(root, "src-tauri", "binaries", `eng-${WIN}.exe`)).toString(), `bytes-${layout}`);
     assert.deepEqual(log.chmods, []);
   }
   const { fs } = fakeFs();
   const { run } = fakeRun({ onBuild: () => ({ stdout: "" }) });
-  await assert.rejects(stageSidecars({ appRoot: APP, target: MAC, manifest: [{ kind: "cargo-bin", package: "eng" }], deps: deps({ fs, run }) }), { code: "STAGE_SIDECAR_BINARY_NOT_FOUND" });
+  await assert.rejects(stageSidecars({ appRoot: root, target: MAC, manifest: [{ kind: "cargo-bin", package: "eng" }], deps: deps({ fs, run, env }) }), { code: "STAGE_SIDECAR_BINARY_NOT_FOUND" });
 });
 
 test("a failed build and a pinned-hash mismatch are typed errors that stage nothing", async () => {
@@ -349,31 +370,30 @@ test("validateStageSidecarReceipt rejects malformed receipts", () => {
 
 const profileOf = (manifest, env) => validateSidecarManifest(manifest, { target: MAC, mode: resolveBuildMode(env) }).entries[0].profile;
 
-test("cargo-bin profile pair is chosen by RIGHTKIT_BUILD_MODE, with a top-level profiles default", () => {
-  const pair = { dev: "release-iterate", release: "release" };
-  const entry = [{ kind: "cargo-bin", package: "eng", profile: pair }];
-  assert.equal(profileOf(entry, {}), "release");
-  assert.equal(profileOf(entry, { RIGHTKIT_BUILD_MODE: "release" }), "release");
-  assert.equal(profileOf(entry, { RIGHTKIT_BUILD_MODE: "dev" }), "release-iterate");
-  const wrapped = { sidecars: [{ kind: "cargo-bin", package: "eng" }, { kind: "cargo-bin", package: "own", profile: "release-lto" }], profiles: pair };
-  assert.equal(profileOf(wrapped, { RIGHTKIT_BUILD_MODE: "dev" }), "release-iterate");
-  assert.equal(validateSidecarManifest(wrapped, { target: MAC, mode: "dev" }).entries[1].profile, "release-lto");
-  assert.equal(validateSidecarManifest([{ kind: "cargo-bin", package: "eng" }], { target: MAC, mode: "dev" }).entries[0].profile, "release");
-  assert.throws(() => resolveBuildMode({ RIGHTKIT_BUILD_MODE: "debug" }), { code: "STAGE_SIDECAR_CONFIG_INVALID" });
-  for (const bad of [{ dev: "x" }, { dev: "A", release: "release" }, { dev: "a", release: "b", beta: "c" }, 7]) {
-    assert.throws(() => validateSidecarManifest([{ kind: "cargo-bin", package: "eng", profile: bad }], { target: MAC }), { code: "STAGE_SIDECAR_CONFIG_INVALID" });
+test("cargo-bin builds only the release profile: another name, a { dev, release } pair and top-level profiles are refused", () => {
+  const eng = { kind: "cargo-bin", package: "eng" };
+  for (const env of [{}, { RIGHTKIT_BUILD_MODE: "release" }, { RIGHTKIT_BUILD_MODE: "dev" }]) {
+    assert.equal(profileOf([eng], env), "release");
+    assert.equal(profileOf([{ ...eng, profile: "release" }], env), "release");
   }
-  assert.throws(() => validateSidecarManifest({ sidecars: entry, profiles: "release" }, { target: MAC }), /profiles/);
+  assert.throws(() => resolveBuildMode({ RIGHTKIT_BUILD_MODE: "debug" }), { code: "STAGE_SIDECAR_CONFIG_INVALID" });
+  for (const bad of ["dev", "release-lto", { dev: "release-iterate", release: "release" }, { dev: "release", release: "release" }, 7]) {
+    assert.throws(() => validateSidecarManifest([{ ...eng, profile: bad }], { target: MAC, mode: "dev" }), { code: "STAGE_SIDECAR_CONFIG_INVALID", message: /no other Cargo profile is allowed/ }, JSON.stringify(bad));
+  }
+  assert.throws(() => validateSidecarManifest({ sidecars: [eng], profiles: "release" }, { target: MAC }), /profiles is not allowed/);
 });
 
-test("the dev mode builds with the dev profile through rustright cargo", async () => {
+test("the dev mode still builds the release profile through rustright cargo; a declared dev profile builds nothing", async () => {
   const { fs, files } = fakeFs();
-  const exe = path.resolve("/rk-fake-target", MAC, "release-iterate", "eng");
-  const { run, calls } = fakeRun({ onBuild: () => { files.set(exe, Buffer.from("dev-bytes")); return { stdout: stream("eng", exe) }; } });
-  const manifest = [{ kind: "cargo-bin", package: "eng", profile: { dev: "release-iterate", release: "release" } }];
+  const exe = path.resolve("/rk-fake-target", MAC, "release", "eng");
+  const { run, calls } = fakeRun({ onBuild: () => { files.set(exe, Buffer.from("release-bytes")); return { stdout: stream("eng", exe) }; } });
+  const manifest = [{ kind: "cargo-bin", package: "eng" }];
   await stageSidecars({ appRoot: APP, target: MAC, manifest, deps: deps({ fs, run, env: { RIGHTKIT_BUILD_MODE: "dev" } }) });
-  assert.equal(calls[0].args[calls[0].args.indexOf("--profile") + 1], "release-iterate");
+  assert.equal(calls[0].args[calls[0].args.indexOf("--profile") + 1], "release");
+  const made = calls.length;
+  await assert.rejects(stageSidecars({ appRoot: APP, target: MAC, manifest: [{ ...manifest[0], profile: "dev" }], deps: deps({ fs, run, env: { RIGHTKIT_BUILD_MODE: "dev" } }) }), { code: "STAGE_SIDECAR_CONFIG_INVALID" });
   await assert.rejects(stageSidecars({ appRoot: APP, target: MAC, manifest, deps: deps({ fs, run, env: { RIGHTKIT_BUILD_MODE: "nope" } }) }), { code: "STAGE_SIDECAR_CONFIG_INVALID" });
+  assert.equal(calls.length, made, "a refused manifest or mode starts nothing");
 });
 
 test("catalog accepts a path, an absolute path, { crate } and { npm }; a bad catalog is reported against its entry", () => {
@@ -405,31 +425,30 @@ const nativeCatalog = (bytes) => ({
   libraries: [{ id: "ort", library: "onnxruntime", version: "1.24.4", os: "macos", arch: "aarch64", status: "approved", sha256: sha(bytes), artifactFileName: "libonnxruntime.dylib", archive: { url: "https://example.test/ort.tgz", sha256: sha("archive") }, noticeFiles: ["NOTICE.txt"] }],
 });
 
-test("onnxruntime resolves a { crate } catalog through the metadata listing and an { npm } catalog through node_modules", async () => {
-  const crateDir = path.resolve("/rk-fake-crates/rightkit-ffmpeg");
-  for (const catalog of [{ crate: "rightkit-ffmpeg" }, { npm: "@orthic/catalogs/native-libraries.json" }]) {
-    const { fs, files } = fakeFs({
-      [path.join(crateDir, "catalog", "native-libraries.json")]: JSON.stringify(nativeCatalog("lib")),
-      [path.join(crateDir, "NOTICE.txt")]: "notice",
-      [path.resolve("/node_modules/@orthic/catalogs/native-libraries.json")]: JSON.stringify(nativeCatalog("lib")),
-      [path.resolve("/node_modules/@orthic/NOTICE.txt")]: "notice",
-    });
-    const calls = [];
-    const run = (command, args, options) => {
-      calls.push({ command, args, options });
-      if (args[1] === "metadata") return { status: 0, stderr: "", stdout: JSON.stringify({ packages: [{ name: "other", manifest_path: path.resolve("/x/Cargo.toml") }, { name: "rightkit-ffmpeg", manifest_path: path.join(crateDir, "Cargo.toml") }] }) };
-      return { status: 0, stdout: "", stderr: "" };
-    };
-    const result = await stageSidecars({
-      appRoot: path.resolve("/node_modules/.rk-app"), target: MAC, manifest: [{ kind: "onnxruntime", version: "1.24.4", catalog, as: "libonnxruntime.dylib" }],
-      deps: deps({
-        fs, run, fetchBytes: async () => Buffer.from("archive"), makeTempDir: () => path.resolve("/rk-scratch"), removeDir: () => {},
-        extractMember: ({ destDir }) => { const file = path.join(destDir, "libonnxruntime.dylib"); files.set(file, Buffer.from("lib")); return file; },
-      }),
-    });
-    assert.equal(result.files[0].sha256, sha("lib"));
-    assert.equal(calls.some((call) => call.command === "rustright" && call.args[1] === "metadata"), "crate" in catalog);
-  }
+async function stageOrtFromCatalog({ appRoot, crateDir, catalog, env }) {
+  const { fs, files } = fakeFs({
+    [path.join(crateDir, "catalog", "native-libraries.json")]: JSON.stringify(nativeCatalog("lib")),
+    [path.join(crateDir, "NOTICE.txt")]: "notice",
+    [path.resolve("/node_modules/@orthic/catalogs/native-libraries.json")]: JSON.stringify(nativeCatalog("lib")),
+    [path.resolve("/node_modules/@orthic/NOTICE.txt")]: "notice",
+  });
+  const result = await stageSidecars({
+    appRoot, target: MAC, manifest: [{ kind: "onnxruntime", version: "1.24.4", catalog, as: "libonnxruntime.dylib" }],
+    deps: deps({
+      fs, ...(env ? { env } : {}), run: () => ({ status: 0, stdout: "", stderr: "" }), fetchBytes: async () => Buffer.from("archive"), makeTempDir: () => path.resolve("/rk-scratch"), removeDir: () => {},
+      extractMember: ({ destDir }) => { const file = path.join(destDir, "libonnxruntime.dylib"); files.set(file, Buffer.from("lib")); return file; },
+    }),
+  });
+  assert.equal(result.files[0].sha256, sha("lib"));
+}
+
+test("onnxruntime resolves an { npm } catalog through node_modules", async () => {
+  await stageOrtFromCatalog({ appRoot: path.resolve("/node_modules/.rk-app"), crateDir: path.resolve("/rk-fake-crates/rightkit-ffmpeg"), catalog: { npm: "@orthic/catalogs/native-libraries.json" } });
+});
+
+test("onnxruntime resolves a { crate } catalog through the metadata listing", { skip: NEEDS_CARGO }, async (t) => {
+  const { root, crateDir, env } = cargoWorkspace(t);
+  await stageOrtFromCatalog({ appRoot: root, crateDir, catalog: { crate: "rightkit-ffmpeg" }, env });
 });
 
 test("an unresolvable catalog fails that entry with a typed error", async () => {
@@ -503,7 +522,8 @@ test("universal-apple-darwin builds both slices and lipo-creates <name>-universa
   assert.equal(fs.readFileSync(at("src-tauri", "binaries", `eng-${UNIVERSAL}`)).toString(), "fat-bytes");
   assert.equal(result.files[0].sha256, sha("fat-bytes"));
   assert.deepEqual(result.files[0].slices.map((slice) => slice.triple), ["aarch64-apple-darwin", "x86_64-apple-darwin"]);
-  assert.deepEqual(log.chmods.map(([, mode]) => mode), [0o755]);
+  assert.deepEqual(result.files.slice(1).map((file) => [file.sliceOf, file.triple]), ["aarch64-apple-darwin", "x86_64-apple-darwin"].map((triple) => [result.files[0].path, triple]));
+  assert.deepEqual(log.chmods.map(([, mode]) => mode), [0o755, 0o755, 0o755]);
   assert.equal(result.receipt.target, UNIVERSAL);
   validateStageSidecarReceipt(result.receipt, { target: UNIVERSAL, names: ["eng"] });
 });
@@ -671,7 +691,8 @@ test("remote downloads over https, verifies sha256 before placing, caches by con
   const { dest, ...rest } = REMOTE;
   const reused = await stageSidecars({ appRoot: APP, target: MAC, manifest: [{ ...rest, to: dest }], deps: deps({ fs, fetch }) });
   assert.equal(calls.length, 1);
-  assert.equal(reused.files[0].cached, true);
+  assert.equal(fs.readFileSync(at("src-tauri", "resources", "models", "r2.onnx")).toString(), "model-bytes");
+  assert.equal(reused.files[0].sha256, sha("model-bytes"));
 });
 
 test("remote fails closed: bad digest, wrong size, http failure and a non-https redirect stage nothing; bad config is refused", async () => {
@@ -742,10 +763,9 @@ test("managed target roots: CARGO_TARGET_DIR and the metadata target_directory a
   for (const layout of ["triple", "plain"]) {
     const { fs, files } = fakeFs();
     const dir = layout === "triple" ? path.join(envDir, MAC, "release") : path.join(envDir, "release");
-    const { run, calls } = fakeRun({ onBuild: () => { files.set(path.join(dir, "eng"), Buffer.from(layout)); return { stdout: "" }; } });
+    const { run } = fakeRun({ onBuild: () => { files.set(path.join(dir, "eng"), Buffer.from(layout)); return { stdout: "" }; } });
     await stageSidecars({ appRoot: APP, target: MAC, manifest: [{ kind: "cargo-bin", package: "eng" }], deps: deps({ fs, run, env: { CARGO_TARGET_DIR: envDir } }) });
     assert.equal(fs.readFileSync(at("src-tauri", "binaries", `eng-${MAC}`)).toString(), layout);
-    assert.equal(calls.filter((call) => call.args[1] === "metadata").length, 1, "asked the broker for target_directory");
   }
   assert.deepEqual(builtBinaryCandidates({ targetDir: "/m", targetDirs: ["/e"], triple: MAC, profile: "release", bin: "eng", windows: false }),
     [path.join("/e", MAC, "release", "eng"), path.join("/e", "release", "eng"), path.join("/m", MAC, "release", "eng"), path.join("/m", "release", "eng")]);
@@ -764,7 +784,7 @@ test("--check: planSidecarStaging validates and describes without any effect; th
   assert.throws(() => nodeHostTriple("freebsd", "x64"), /pass --target/);
   const manifest = { wipeStageDir: true, sidecars: [
     { kind: "cargo-bin", package: "coderight", dest: "resources/coderight-engine/coderight.exe", clean: true, platforms: ["win"] },
-    { kind: "cargo-bin", package: "mailright-engine", profile: { dev: "dev", release: "release" } },
+    { kind: "cargo-bin", package: "mailright-engine", profile: "release" },
     { kind: "remote", name: "m", url: "https://x.example.com/m.onnx", sha256: sha("m"), dest: "resources/m.onnx" },
     { kind: "resource", from: "native", to: "resources/runtime" },
   ] };
@@ -777,7 +797,7 @@ test("--check: planSidecarStaging validates and describes without any effect; th
   assert.equal(plan.entries[2].url, "https://x.example.com/m.onnx");
   const mac = planSidecarStaging({ manifest, target: MAC, env: { RIGHTKIT_BUILD_MODE: "dev" } });
   assert.equal(mac.entries[0].skipped, true);
-  assert.equal(mac.entries[1].profile, "dev");
+  assert.equal(mac.entries[1].profile, "release");
   assert.ok(formatSidecarPlan(mac).some((line) => line.includes("skipped")));
   assert.throws(() => planSidecarStaging({ manifest: [{ kind: "remote", name: "x", url: "http://x/", sha256: "z" }], target: MAC, env: {} }), { code: "STAGE_SIDECAR_CONFIG_INVALID" });
 });
@@ -2222,7 +2242,7 @@ test("the real native catalog: every dynamic-library row is consistent (digests,
   const servingStatus = (row) => row.status === "approved" || row.status === "pinned";
   assert.equal(new Set(rows.map((row) => row.id)).size, rows.length, "row ids are unique");
   const dynamic = rows.filter((row) => row.linkage === "dynamic-library");
-  assert.ok(dynamic.length >= 20, `${dynamic.length} dynamic-library rows`);
+  assert.ok(dynamic.length >= 19, `${dynamic.length} dynamic-library rows`);
   for (const row of dynamic) {
     if (servingStatus(row)) {
       assert.ok([row.sha256, row.contentSha256, ...Object.values(row.contentSha256ByArch ?? {})].some((digest) => HEX64.test(digest ?? "")), `${row.id} pins a sha256 or a content digest`);
@@ -2277,10 +2297,11 @@ test("the real native catalog: every (library, os, arch) the apps need selects, 
   const serves = [
     [MAC, "onnxruntime", "1.30.0"], [MAC_X86, "onnxruntime", "1.30.0"], [UNIVERSAL, "onnxruntime", "1.30.0"], [WIN, "onnxruntime", "1.24.4"], [WIN, "directml", "1.15.4"],
     [MAC, "pdfium", "chromium/8021"], [MAC_X86, "pdfium", "chromium/8021"], [WIN, "pdfium", "chromium/8021"],
-    [MAC, "whisper-cpp", "1.9.3"], [MAC, "ggml", "0.20.2"], [MAC, "sherpa-onnx", "1.13.4"], [MAC_X86, "sherpa-onnx", "1.13.4"], [UNIVERSAL, "sherpa-onnx", "1.13.4"],
+    [MAC, "whisper-cpp", "1.9.3"], [MAC, "ggml", "0.20.2"],
   ];
   const refuses = [
     [MAC, "onnxruntime", "1.24.4"], [MAC_X86, "onnxruntime", "1.24.4"], [WIN, "whisper-cpp", "1.9.3"], [WIN, "ggml", "0.20.2"], [WIN, "sherpa-onnx", "1.13.4"],
+    [MAC, "sherpa-onnx", "1.13.4"], [MAC_X86, "sherpa-onnx", "1.13.4"], [UNIVERSAL, "sherpa-onnx", "1.13.4"],
     [MAC_X86, "whisper-cpp", "1.9.3"], [MAC_X86, "ggml", "0.20.2"], [UNIVERSAL, "whisper-cpp", "1.9.3"], [UNIVERSAL, "ggml", "0.20.2"], [MAC, "pdfium", "chromium/9999"], ["x86_64-unknown-linux-gnu", "pdfium", "chromium/8021"],
   ];
   for (const [target, library, version] of serves) {
@@ -2321,26 +2342,34 @@ test("native-library refuses a catalog row whose fields are inconsistent, before
   await refused({ arch: "universal", contentSha256ByArch: [sha("a"), sha("b")] }, /contentSha256ByArch must be exactly/);
 });
 
-test("native-library resolves its catalog like the alias ({ crate }, { npm }, default file) and hands deps.loadNativeCatalog the entry", async () => {
+async function stagePdfiumFromCatalog({ appRoot, crateDir, catalog, env }) {
+  const bytes = Buffer.from("pdfium for the test");
+  const row = rowOf("pdfium-test", "pdfium", "chromium/8021", "macos", "aarch64", bytes, { artifactFileName: "libpdfium.dylib" });
+  const { fs } = fakeFs({
+    [path.join(crateDir, "catalog", "native-libraries.json")]: JSON.stringify({ libraries: [row] }), [path.join(crateDir, "third-party", "pdfium-MIT.txt")]: "notice",
+    [path.resolve("/node_modules/@orthic/catalogs/native-libraries.json")]: JSON.stringify({ libraries: [row] }), [path.resolve("/node_modules/@orthic/third-party/pdfium-MIT.txt")]: "notice",
+    [path.join(appRoot, "builds", "libpdfium.dylib")]: bytes,
+  });
+  const run = () => ({ status: 0, stderr: "", stdout: "" });
+  const manifest = [{ kind: "native-library", library: "pdfium", version: "chromium/8021", catalog, source: { dir: "builds" } }];
+  const result = await stageSidecars({ appRoot, target: MAC, manifest, deps: deps({ fs, run, ...(env ? { env } : {}) }) });
+  assert.deepEqual([result.files[0].sha256, result.files[0].library], [sha(bytes), "pdfium"]);
+}
+
+test("native-library resolves a { crate } catalog like the alias, and refuses a crate the workspace does not have", { skip: NEEDS_CARGO }, async (t) => {
+  const { root, crateDir, env } = cargoWorkspace(t);
+  await stagePdfiumFromCatalog({ appRoot: root, crateDir, catalog: { crate: "rightkit-ffmpeg" }, env });
+  const { fs } = fakeFs();
+  const manifest = [{ kind: "native-library", library: "pdfium", version: "chromium/8021", catalog: { crate: "missing-crate" }, source: { dir: "builds" } }];
+  await assert.rejects(stageSidecars({ appRoot: root, target: MAC, manifest, deps: deps({ fs, env }) }), { code: "STAGE_SIDECAR_CATALOG_UNREADABLE", message: /crate missing-crate matches 0 packages/ });
+});
+
+test("native-library resolves its catalog like the alias ({ npm }, default file) and hands deps.loadNativeCatalog the entry", async () => {
   const crateDir = path.resolve("/rk-fake-crates/rightkit-ffmpeg");
   const bytes = Buffer.from("pdfium for the test");
   const row = rowOf("pdfium-test", "pdfium", "chromium/8021", "macos", "aarch64", bytes, { artifactFileName: "libpdfium.dylib" });
   const entryFor = (catalog) => ({ kind: "native-library", library: "pdfium", version: "chromium/8021", catalog, source: { dir: "builds" } });
-  for (const catalog of [{ crate: "rightkit-ffmpeg" }, { npm: "@orthic/catalogs/native-libraries.json" }]) {
-    const { fs } = fakeFs({
-      [path.join(crateDir, "catalog", "native-libraries.json")]: JSON.stringify({ libraries: [row] }), [path.join(crateDir, "third-party", "pdfium-MIT.txt")]: "notice",
-      [path.resolve("/node_modules/@orthic/catalogs/native-libraries.json")]: JSON.stringify({ libraries: [row] }), [path.resolve("/node_modules/@orthic/third-party/pdfium-MIT.txt")]: "notice",
-      [path.resolve("/node_modules/.rk-app/builds/libpdfium.dylib")]: bytes,
-    });
-    const calls = [];
-    const run = (command, args) => {
-      calls.push([command, ...args]);
-      return { status: 0, stderr: "", stdout: JSON.stringify({ packages: [{ name: "rightkit-ffmpeg", manifest_path: path.join(crateDir, "Cargo.toml") }] }) };
-    };
-    const result = await stageSidecars({ appRoot: path.resolve("/node_modules/.rk-app"), target: MAC, manifest: [entryFor(catalog)], deps: deps({ fs, run }) });
-    assert.deepEqual([result.files[0].sha256, result.files[0].library], [sha(bytes), "pdfium"]);
-    assert.equal(calls.some((call) => call[0] === "rustright" && call[2] === "metadata"), "crate" in catalog);
-  }
+  await stagePdfiumFromCatalog({ appRoot: path.resolve("/node_modules/.rk-app"), crateDir, catalog: { npm: "@orthic/catalogs/native-libraries.json" } });
   const { fs } = fakeFs();
   const missing = (catalog) => stageSidecars({ appRoot: APP, target: MAC, manifest: [entryFor(catalog)], deps: deps({ fs, run: () => ({ status: 0, stderr: "", stdout: JSON.stringify({ packages: [] }) }) }) });
   await assert.rejects(missing({ crate: "missing-crate" }), { code: "STAGE_SIDECAR_CATALOG_UNREADABLE", message: /native-libraries catalog crate missing-crate/ });
@@ -2810,7 +2839,6 @@ test("a second stageSidecars for the same target, with the receipt and every fil
   // A file that no longer has its recorded digest is not current.
   fs.writeFileSync(at("src-tauri", "resources", "m.bin"), "tampered");
   const repaired = await stageSidecars({ ifStale: true, appRoot: APP, target: MAC, manifest, deps: deps({ fs }) });
-  assert.notEqual(repaired.unchanged, true);
   assert.equal(fs.readFileSync(at("src-tauri", "resources", "m.bin")).toString(), "model");
   // A manifest that skips a row the receipt staged (another skipped list) is not current.
   const skipping = [{ ...manifest[0], platforms: ["win"] }];

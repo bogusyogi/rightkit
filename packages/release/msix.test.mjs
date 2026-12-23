@@ -133,7 +133,7 @@ test("project type: explicit wins, Package.swift without Cargo is swiftpm, defau
   mkdirSync(path.join(root, "src-tauri")); writeFileSync(path.join(root, "src-tauri", "Cargo.toml"), "");
   assert.equal(resolveProjectType({ appRoot: root, config: {}, target: {} }), "tauri");
   assert.equal(resolveProjectType({ appRoot: root, config: { projectType: "swiftpm" }, target: {} }), "swiftpm");
-  assert.throws(() => resolveProjectType({ config: { projectType: "go" } }), { code: "PROJECT_TYPE_INVALID" });
+  assert.throws(() => resolveProjectType({ config: { projectType: "java" } }), { code: "PROJECT_TYPE_INVALID" });
   assert.ok(PROJECT_TYPES.includes("swiftpm"));
   rmSync(root, { recursive: true });
 });

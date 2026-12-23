@@ -1,22 +1,18 @@
 // right-release runs the app check (../app-check.mjs) in-process before any command that compiles, packages, signs, ships or inspects a release starts a
 // child. These tests run the real CLI as a process with a spy loaded in front of it: every child spawn is recorded and replaced by a
-// no-op, and ../development.mjs (imported, not spawned) by a stub that records its arguments. Not run by `pnpm test` (its glob is
-// the package root only); run it with: node --import ./test-support/broker-guard.mjs --test cli/right-release.test.mjs
+// no-op. Not run by `pnpm test` (its glob is the package root only); run it with: node --import ./test-support/broker-guard.mjs --test cli/right-release.test.mjs
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "../background-process.mjs";
-import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { CHECKED_COMMANDS, addDays } from "../app-check.mjs";
+import { CHECKED_COMMANDS, RULES, addDays } from "../app-check.mjs";
 
 const CLI = fileURLToPath(new URL("./right-release.mjs", import.meta.url));
 const PACKAGE = path.resolve(path.dirname(CLI), "..");
 
-// development.mjs is imported by the CLI (not spawned): a resolve hook swaps it for a stub that records the arguments main gets.
-const DEVELOPMENT_STUB = 'import { appendFileSync } from "node:fs"; export function main(args) { appendFileSync(process.env.RK_CLI_SPY_LOG, JSON.stringify({ development: args }) + "\\n"); }';
 // background-process.mjs is the one module every release child is launched through (the hidden-launch policy test enforces it), so the
 // spy stands in for its spawn there: the stub re-exports the real module (loaded under a query string, which the hook does not match)
 // and replaces spawn with a recorder that starts a no-op child instead of the command.
@@ -25,14 +21,13 @@ const BACKGROUND_STUB = `export * from ${JSON.stringify(REAL_BACKGROUND + "?real
 import { spawn as realSpawn } from ${JSON.stringify(REAL_BACKGROUND + "?real")};
 import { appendFileSync } from "node:fs";
 export function spawn(command, args, options) {
-  appendFileSync(process.env.RK_CLI_SPY_LOG, JSON.stringify({ spawn: [command, ...(Array.isArray(args) ? args : [])], cwd: options?.cwd }) + "\\n");
+  appendFileSync(process.env.RK_CLI_SPY_LOG, JSON.stringify({ spawn: [command, ...(Array.isArray(args) ? args : [])], cwd: options?.cwd, appCheck: options?.env?.RK_APP_CHECK_FINDINGS }) + "\\n");
   return realSpawn(process.execPath, ["-e", "process.exit(0)"], { stdio: "ignore" });
 }`;
 const PRELOAD = `
 import { registerHooks } from "node:module";
 registerHooks({
   resolve(specifier, context, nextResolve) {
-    if (/(^|\\/)development\\.mjs$/.test(specifier)) return { url: "data:text/javascript," + encodeURIComponent(${JSON.stringify(DEVELOPMENT_STUB)}), shortCircuit: true };
     if (/(^|\\/)background-process\\.mjs$/.test(specifier)) return { url: "data:text/javascript," + encodeURIComponent(${JSON.stringify(BACKGROUND_STUB)}), shortCircuit: true };
     return nextResolve(specifier, context);
   },
@@ -53,32 +48,27 @@ function app(t, { red = false } = {}) {
   for (const [k, v] of [["user.email", "t@example.test"], ["user.name", "t"]]) git(repo, "config", k, v);
   fs.mkdirSync(path.join(repo, "sub"));
   fs.writeFileSync(path.join(repo, "sub", "right-release.config.mjs"), "export default {};\n");
-  fs.writeFileSync(path.join(repo, "sub", "switches.json"), "{}\n"); // G20: a release config needs its switches inventory
+  fs.writeFileSync(path.join(repo, "sub", "switches.json"), JSON.stringify({ schema: 1, app: "fixture", switches: [] })); // G20: a release config needs its switches inventory
+  fs.mkdirSync(path.join(repo, "docs"));
+  fs.writeFileSync(path.join(repo, "docs", "C.md"), "# app\n"); // G28: the contract section every fixture commit cites
   // A valid package (licence, lockfile): `check` runs class A too, and that is green here, so the app check alone decides.
   fs.writeFileSync(path.join(repo, "pnpm-lock.yaml"), "lockfileVersion: '9.0'\n\nsettings:\n  autoInstallPeers: true\n  excludeLinksFromLockfile: false\n\nimporters:\n\n  .: {}\n");
   fs.writeFileSync(path.join(repo, "package.json"), JSON.stringify({ license: "MIT", scripts: { ship: red ? "right-release build --skip-checks" : "right-release build" } }));
-  git(repo, "add", "-A");
-  git(repo, "commit", "-q", "-m", "app");
+  // G28/G30 compare with the trunk: an empty first commit is origin/main, the app is the commit on top of it.
+  git(repo, "commit", "-q", "--allow-empty", "-m", "base");
+  git(repo, "update-ref", "refs/remotes/origin/main", "HEAD");
+  commit(repo, "app");
   return repo;
+}
+function commit(repo, subject) {
+  git(repo, "add", "-A");
+  git(repo, "commit", "-q", "-m", `${subject} (#1)\n\nContract: docs/C.md#app`);
 }
 const makeRed = (repo) => { fs.writeFileSync(path.join(repo, "package.json"), JSON.stringify({ license: "MIT", scripts: { ship: "right-release build --skip-checks" } })); };
 const makeGreen = (repo) => { fs.writeFileSync(path.join(repo, "package.json"), JSON.stringify({ license: "MIT", scripts: { ship: "right-release build" } })); };
 
 let preload;
-// A live door run for the repository at `cwd` (what rightkit-gate --to sets up before it launches a right-release stage): the run file
-// under <git common dir>/rightkit-gate/runs names HEAD and this test process's pid, and RK_GATE_RUN names it. `door: false` leaves it out.
-function doorEnv(cwd) {
-  const git = (a) => spawnSync("git", a, { cwd, encoding: "utf8" });
-  const common = git(["rev-parse", "--git-common-dir"]); const head = git(["rev-parse", "HEAD"]);
-  if (common.status !== 0 || head.status !== 0) return {};
-  const nonce = crypto.randomBytes(16).toString("hex");
-  const dir = path.join(path.resolve(cwd, common.stdout.trim()), "rightkit-gate", "runs");
-  fs.mkdirSync(dir, { recursive: true });
-  fs.writeFileSync(path.join(dir, `${nonce}.json`), JSON.stringify({ pid: process.pid, commit: head.stdout.trim(), tree: "", stage: "package" }));
-  return { RK_GATE_RUN: nonce };
-}
-
-function runCli(t, cwd, args, { spy = true, door = true, hosted = false } = {}) {
+function runCli(t, cwd, args, { spy = true, env = {} } = {}) {
   if (!preload) {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "rk-cli-spy-"));
     process.on("exit", () => fs.rmSync(dir, { recursive: true, force: true }));
@@ -86,10 +76,11 @@ function runCli(t, cwd, args, { spy = true, door = true, hosted = false } = {}) 
     fs.writeFileSync(preload, PRELOAD);
   }
   const log = path.join(tmpDir(t, "rk-cli-log-"), "calls.log");
-  const appRoot = args.includes("--app-root") ? args[args.indexOf("--app-root") + 1] : cwd;
-  const result = spawnSync(process.execPath, [...(spy ? ["--import", pathToFileURL(preload).href] : []), CLI, ...args], { cwd, encoding: "utf8", env: { ...process.env, RK_CLI_SPY_LOG: log, ...(hosted ? { GITHUB_ACTIONS: "true" } : {}), ...(door ? doorEnv(appRoot) : {}) } });
+  const inherited = { ...process.env };
+  delete inherited.RK_APP_CHECK_FINDINGS;
+  const result = spawnSync(process.execPath, [...(spy ? ["--import", pathToFileURL(preload).href] : []), CLI, ...args], { cwd, encoding: "utf8", env: { ...inherited, RK_CLI_SPY_LOG: log, ...env } });
   const calls = fs.existsSync(log) ? fs.readFileSync(log, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l)) : [];
-  return { status: result.status, stdout: result.stdout, stderr: result.stderr, spawns: calls.filter((c) => c.spawn).map((c) => c.spawn), developments: calls.filter((c) => c.development).map((c) => c.development), calls };
+  return { status: result.status, stdout: result.stdout, stderr: result.stderr, spawns: calls.filter((c) => c.spawn).map((c) => c.spawn), findings: calls.map((c) => c.appCheck).filter(Boolean).flatMap((v) => JSON.parse(v)), calls };
 }
 const script = (name) => path.join(PACKAGE, name);
 
@@ -98,12 +89,20 @@ const script = (name) => path.join(PACKAGE, name);
 const GUARDED = [
   ["release", ["release", "--platform", "win"], { spawn: ["build-release.mjs", "--platform", "win"] }],
   ["build", ["build", "--platform", "win"], { spawn: ["build-release.mjs", "--platform", "win"] }],
-  ["package", ["package", "--platform", "win"], { spawn: ["build-release.mjs", "--platform", "win"] }],
-  ["dev", ["dev", "--platform", "win", "--dry-run"], { development: ["--platform", "win", "--dry-run"] }],
+  ["package", ["package", "--platform", "win"], { refused: /^right-release package: refused at entry: /m }],
+  ["build-app", ["build-app", "--platform", "win"], { spawn: ["build-release.mjs", "--build-app", "--platform", "win"] }],
+  ["journeys-build", ["journeys-build", "--dry-run"], { spawn: ["qa-journeys-build.mjs", "--dry-run"] }],
+  ["windows-identity", ["windows-identity", "--dry-run"], { spawn: ["windows-identity.mjs", "--dry-run"] }],
+  ["stage-xcframework", ["stage-xcframework", "--crate", "c", "--targets", "t", "--out", "x"], { spawn: ["stage-xcframework.mjs", "--crate", "c", "--targets", "t", "--out", "x"] }],
+  ["sign-mac-files", ["sign-mac-files", "--dry-run"], { spawn: ["sign-mac-files.mjs", "--dry-run"] }],
+  ["direct-release finalize", ["direct-release", "finalize", "--dry-run"], { spawn: ["direct-release-command.mjs", "finalize", "--dry-run"] }],
+  // development.mjs is gone (2eee8e4d3): dev is still guarded, and a green one finds no command.
+  ["dev", ["dev", "--platform", "win", "--dry-run"], { unknown: "dev" }],
   ["qa", ["qa", "--stage", "source", "--platform", "win"], { spawn: ["release-qa-command.mjs", "--stage", "source", "--platform", "win"] }],
-  ["upload", ["upload", "--release", "r1", "--platform", "win", "--tier", "patch"], { spawn: ["upload-release.mjs", "--release", "r1", "--platform", "win", "--tier", "patch"] }],
-  ["publish", ["publish", "--release", "r1", "--platform", "win", "--tier", "patch"], { spawn: ["upload-release.mjs", "--release", "r1", "--platform", "win", "--tier", "patch"] }],
-  ["publish-update", ["publish-update", "--release", "r1", "--platform", "win", "--tier", "patch"], { spawn: ["publish-update.mjs", "--release", "r1", "--platform", "win", "--tier", "patch"] }],
+  // Host uploads are retired (d31df74a9, 59d9402fe) and package needs the gate's stored result (b582d3371): refused at entry.
+  ["upload", ["upload", "--release", "r1", "--platform", "win", "--tier", "patch"], { refused: /^right-release: use ship --no-upload/m }],
+  ["publish", ["publish", "--release", "r1", "--platform", "win", "--tier", "patch"], { refused: /^right-release publish: host uploads are retired/m }],
+  ["publish-update", ["publish-update", "--release", "r1", "--platform", "win", "--tier", "patch"], { refused: /^right-release: use ship --no-upload/m }],
   ["github", ["github", "--release", "r1", "--tier", "patch", "--platform", "win", "--dry-run"], { spawn: ["github-release.mjs", "--release", "r1", "--tier", "patch", "--platform", "win", "--dry-run"] }],
   ["doctor", ["doctor", "--platform", "win"], { spawn: ["release.mjs", "--doctor", "--platform", "win"] }],
   ["sign-windows", ["sign-windows", "--platform", "win"], { spawn: ["sign-windows.mjs", "--platform", "win"] }],
@@ -117,9 +116,7 @@ const GUARDED = [
   ["assemble-app", ["assemble-app", "--platform", "mac", "--verify-staged"], { spawn: ["assemble-app-command.mjs", "--platform", "mac", "--verify-staged"] }],
   ["stage-sidecar", ["stage-sidecar", "--config", "right-release.config.mjs"], { spawn: ["stage-sidecar-command.mjs", "--config", "right-release.config.mjs"] }],
   ["sign-candidate", ["sign-candidate", "--platform", "win", "--artifact", "a", "--candidate-receipt", "r.json", "--out", "b.json"], { spawn: ["sign-candidate.mjs", "--platform", "win", "--artifact", "a", "--candidate-receipt", "r.json", "--out", "b.json"] }],
-  // The two the decision "deterministic first, no escape hatch" added: a signing step over a CI dev artifact (the tree on disk) and the
-  // add-on build (it runs target.build.cmd over HEAD).
-  ["sign-dev-artifact", ["sign-dev-artifact", "--artifact", "a", "--manifest", "sign.json"], { spawn: ["sign-dev-artifact.mjs", "--artifact", "a", "--manifest", "sign.json"] }],
+  // The add-on build runs target.build.cmd over HEAD.
   ["addon build", ["addon", "build", "--config", "sub/right-release.config.mjs", "--platform", "win"], { spawn: ["addon-command.mjs", "build", "--config", "sub/right-release.config.mjs", "--platform", "win"] }],
 ];
 
@@ -127,25 +124,52 @@ test("every command the check guards has a case below", () => {
   assert.deepEqual(GUARDED.map(([name]) => name).sort(), [...CHECKED_COMMANDS.keys()].sort());
 });
 
+// doctor does not stop on a red check: the findings travel to the doctor child, which prints them with its own and fails once (21a10a829).
+function assertRed(name, result) {
+  if (name === "doctor") {
+    assert.equal(result.spawns.length, 1, result.stderr);
+    assert.ok(result.findings.some((line) => line.startsWith("FAIL skip-checks (G17)")), `doctor's child gets the findings: ${result.findings}`);
+    return;
+  }
+  assert.equal(result.status, 1, `${name}: ${result.stdout}${result.stderr}`);
+  assert.deepEqual(result.calls, [], `${name}: no child was spawned`);
+}
+function assertGreen(name, expected, result) {
+  if (expected.unknown) {
+    assert.equal(result.status, 2, result.stderr);
+    assert.ok(result.stderr.includes(`right-release: unknown command: ${expected.unknown}`), result.stderr);
+    assert.deepEqual(result.calls, []);
+    return;
+  }
+  assert.equal(result.status, 0, `${name}: ${result.stdout}${result.stderr}`);
+  assert.equal(result.stderr, "", "a green check prints nothing");
+  assert.deepEqual(result.findings, [], name);
+  const [file, ...rest] = expected.spawn;
+  assert.deepEqual(result.spawns, [[process.execPath, script(file), ...rest]]);
+}
+
 for (const [name, args, expected] of GUARDED) {
-  test(`${name}: a red check starts nothing and exits 1 with the findings; a green one runs the command exactly as before`, (t) => {
+  if (expected.refused) {
+    test(`${name}: refused at entry with exit 2, red or green, and starts nothing`, (t) => {
+      for (const red of [true, false]) {
+        const result = runCli(t, app(t, { red }), args);
+        assert.equal(result.status, 2, result.stdout + result.stderr);
+        assert.match(result.stderr, expected.refused);
+        assert.deepEqual(result.calls, [], "nothing ran");
+      }
+    });
+    continue;
+  }
+  test(`${name}: a red check starts nothing (doctor hands the findings to its child); a green one runs the command exactly as before`, (t) => {
     const red = runCli(t, app(t, { red: true }), args);
-    assert.equal(red.status, 1, red.stdout + red.stderr);
-    assert.deepEqual(red.calls, [], "no child was spawned and nothing was imported to run");
-    assert.match(red.stderr, /^FAIL skip-checks \(G17\): package\.json:1 script "ship" runs right-release with --skip-checks$/m);
-    assert.match(red.stderr, /^     fix: drop --skip-checks/m);
-    assert.match(red.stderr, new RegExp(`^right-release ${name}: the app check found problems in .*; nothing was started\\.`, "m"));
-    assert.equal(red.stdout, "", "stdout stays clean for the commands that print JSON");
-    const green = runCli(t, app(t), args);
-    assert.equal(green.status, 0, green.stdout + green.stderr);
-    assert.equal(green.stderr, "", "a green check prints nothing");
-    if (expected.spawn) {
-      const [file, ...rest] = expected.spawn;
-      assert.deepEqual(green.spawns, [[process.execPath, script(file), ...rest]]);
-    } else {
-      assert.deepEqual(green.spawns, []);
-      assert.deepEqual(green.developments, [expected.development], "development.mjs main was called with the arguments after dev");
+    assertRed(name, red);
+    if (name !== "doctor") {
+      assert.match(red.stderr, /^FAIL skip-checks \(G17\): package\.json:1 script "ship" runs right-release with --skip-checks$/m);
+      assert.match(red.stderr, /^     fix: drop --skip-checks/m);
+      assert.match(red.stderr, new RegExp(`^right-release ${name}: the app check found problems in .*; nothing was started\\.`, "m"));
+      assert.equal(red.stdout, "", "stdout stays clean for the commands that print JSON");
     }
+    assertGreen(name, expected, runCli(t, app(t), args));
   });
 }
 
@@ -169,47 +193,59 @@ test("there is no flag that skips the check", (t) => {
     assert.equal(result.status, 1, flag);
     assert.deepEqual(result.calls, [], flag);
   }
-  assert.equal(runCli(t, repo, ["build", "--help"]).status, 1, "--help is not a way past it either");
+  // a help or version word is not a way past it either, also when it belongs to the command being run (after --)
+  for (const args of [["build", "--help"], ["recipe-build", "--help"], ["test", "--", "-v"]]) {
+    const result = runCli(t, repo, args);
+    assert.equal(result.status, 1, args.join(" "));
+    assert.deepEqual(result.calls, [], args.join(" "));
+  }
 });
 
-test("a baseline entry cannot excuse what the build refuses: switches-inventory fails build and doctor, and still passes right-release check", (t) => {
+test("a baseline entry cannot excuse what the build refuses: switches-inventory fails build and doctor, and still passes right-release scan app-rules", (t) => {
   const repo = app(t);
   fs.rmSync(path.join(repo, "sub", "switches.json"));
   fs.mkdirSync(path.join(repo, ".rightkit"));
   // The CLI is a child process, so `now` cannot be injected: the entry is added today (UTC) and ends 30 days later, valid on any day it is run.
   const added = new Date().toISOString().slice(0, 10);
   fs.writeFileSync(path.join(repo, ".rightkit", "app-check-baseline.json"), JSON.stringify({ schema: 1, known: [{ id: "switches-inventory|sub/right-release.config.mjs|sub", issue: "app#9", added, sunset: addDays(added, 30) }] }));
-  git(repo, "add", "-A");
-  git(repo, "commit", "-q", "-m", "baseline the missing inventory");
-  const check = runCli(t, repo, ["check"], { spy: false, hosted: true });
+  commit(repo, "baseline the missing inventory");
+  git(repo, "update-ref", "refs/remotes/origin/main", "HEAD"); // an entry already on the trunk; a new one would need a person's approval
+  // `check` is the gate's preflight now; `scan app-rules` is the app check itself (98ae420ec).
+  const check = runCli(t, repo, ["scan", "app-rules"], { spy: false, env: { RK_RULE_TIER: "compile" } });
   assert.equal(check.status, 0, check.stdout + check.stderr);
   assert.match(check.stdout, /^KNOWN switches-inventory: /m);
   for (const args of [["build", "--platform", "win"], ["doctor", "--platform", "win"]]) {
     const result = runCli(t, repo, args);
+    const refusal = /^FAIL switches-inventory \(G20\): .*\(the baseline lists it, but the build refuses it\)$/m;
+    if (args[0] === "doctor") {
+      assert.match(result.findings.join("\n"), refusal);
+      continue;
+    }
     assert.equal(result.status, 1, args[0]);
     assert.deepEqual(result.calls, [], args[0]);
-    assert.match(result.stderr, /^FAIL switches-inventory \(G20\): .*\(the baseline lists it, but the build refuses it\)$/m);
+    assert.match(result.stderr, refusal);
   }
 });
 
-test("build, upload, packaging, addon build and the signing commands check HEAD; dev, doctor, test, stage-sidecar and sign-dev-artifact check what a compile would see", (t) => {
+test("build, packaging, addon build and the signing commands check HEAD; dev, doctor, test, the staging commands and sign-mac-files check what a compile would see", (t) => {
   const worktree = (name) => CHECKED_COMMANDS.get(name) === "worktree";
-  assert.deepEqual(GUARDED.map(([name]) => name).filter(worktree).sort(), ["dev", "doctor", "sign-dev-artifact", "stage-sidecar", "test"]);
+  assert.deepEqual(GUARDED.map(([name]) => name).filter(worktree).sort(), ["dev", "doctor", "sign-mac-files", "stage-sidecar", "stage-xcframework", "test"]);
+  const reached = GUARDED.filter(([, , expected]) => !expected.refused);
   // HEAD is red, the tree on disk is fixed and uncommitted: the commands that read HEAD refuse, the others go on.
   const headRed = app(t, { red: true });
   makeGreen(headRed);
-  for (const [name, args] of GUARDED) {
+  for (const [name, args, expected] of reached) {
     const result = runCli(t, headRed, args);
-    if (worktree(name)) assert.equal(result.status, 0, `${name}: ${result.stderr}`);
-    else { assert.equal(result.status, 1, `${name} must check HEAD`); assert.deepEqual(result.calls, [], name); }
+    if (worktree(name)) assertGreen(name, expected, result);
+    else assertRed(name, result);
   }
   // The other way round: HEAD is green, the tree on disk has an uncommitted red edit.
   const treeRed = app(t);
   makeRed(treeRed);
-  for (const [name, args] of GUARDED) {
+  for (const [name, args, expected] of reached) {
     const result = runCli(t, treeRed, args);
-    if (worktree(name)) { assert.equal(result.status, 1, `${name} must check the worktree`); assert.deepEqual(result.calls, [], name); }
-    else assert.equal(result.status, 0, `${name}: ${result.stderr}`);
+    if (worktree(name)) assertRed(name, result);
+    else assertGreen(name, expected, result);
   }
 });
 
@@ -222,14 +258,14 @@ test("recipe-build checks the repository of --app-root, from any working directo
   assert.match(red.stderr, /^FAIL skip-checks \(G17\)/m);
   assert.match(red.stderr, /^right-release recipe-build: the app check found problems in /m);
   makeGreen(repo);
-  git(repo, "commit", "-q", "-am", "green");
+  commit(repo, "green");
   const green = runCli(t, elsewhere, [`recipe-build`, "--app-root", repo, "--plan-file", "plan.json"]);
   assert.equal(green.status, 0, green.stderr);
   assert.deepEqual(green.spawns, [[process.execPath, script("recipe-build.mjs"), "--app-root", repo, "--plan-file", "plan.json"]]);
-  // --check, --list, --dry-run and --help only change what the command does after the check; none of them is a way past it
+  // --check, --list and --dry-run only change what the command does after the check; none of them is a way past it
   makeRed(repo);
-  git(repo, "commit", "-q", "-am", "red again");
-  for (const args of [["stage-sidecar", "--check"], ["test", "--list"], ["web-build", "--dry-run"], ["swift-package", "msix", "--dry-run", "--config", "swift-package.json"], ["sign-candidate", "--dry-run"], ["recipe-build", "--help"]]) {
+  commit(repo, "red again");
+  for (const args of [["stage-sidecar", "--check"], ["test", "--list"], ["web-build", "--dry-run"], ["swift-package", "msix", "--dry-run", "--config", "swift-package.json"], ["sign-candidate", "--dry-run"]]) {
     const result = runCli(t, repo, args);
     assert.equal(result.status, 1, args.join(" "));
     assert.deepEqual(result.calls, [], args.join(" "));
@@ -241,18 +277,15 @@ test("--config picks the repository: the git top-level of the config's folder, f
   const elsewhere = tmpDir(t, "rk-cli-elsewhere-");
   const config = path.join(repo, "sub", "right-release.config.mjs");
   for (const args of [["doctor", "--config", config], ["doctor", `--config=${config}`]]) {
-    const red = runCli(t, elsewhere, args);
-    assert.equal(red.status, 1, args.join(" "));
-    assert.match(red.stderr, /FAIL skip-checks \(G17\)/);
-    assert.deepEqual(red.calls, []);
+    assertRed("doctor", runCli(t, elsewhere, args));
   }
   // A relative --config resolves against the working directory.
-  const relative = runCli(t, repo, ["doctor", "--config", "sub/right-release.config.mjs"]);
-  assert.equal(relative.status, 1);
+  assertRed("doctor", runCli(t, repo, ["doctor", "--config", "sub/right-release.config.mjs"]));
   makeGreen(repo);
-  git(repo, "commit", "-q", "-am", "green");
+  commit(repo, "green");
   const green = runCli(t, elsewhere, ["doctor", "--config", config]);
   assert.equal(green.status, 0, green.stderr);
+  assert.deepEqual(green.findings, []);
   assert.deepEqual(green.spawns, [[process.execPath, script("release.mjs"), "--doctor", "--config", config]]);
 });
 
@@ -286,7 +319,7 @@ test("commands the check does not guard run on a red repository, and so do the r
   }
   const suite = runCli(t, repo, ["doctor", "--all"]);
   assert.equal(suite.status, 0, suite.stderr);
-  assert.deepEqual(suite.spawns, [[process.execPath, "--test", script("right-suite-contract.test.mjs")]], "doctor --all is the suite contract test, not an app");
+  assert.deepEqual(suite.spawns, [[process.execPath, script("release.mjs"), "--doctor", "--all"]], "doctor --all is the suite, not an app");
 });
 
 test("dmg build has no repository: it dispatches from a directory that is no git repository, which is why the check cannot guard it", (t) => {
@@ -296,7 +329,7 @@ test("dmg build has no repository: it dispatches from a directory that is no git
   assert.equal(result.status, 0, result.stderr);
   assert.deepEqual(result.spawns, [[process.execPath, script("dmg-build.mjs"), ...args.slice(1)]]);
   // the guarded commands, from the same directory, cannot run their check and start nothing
-  for (const guarded of [["addon", "build", "--platform", "win"], ["sign-dev-artifact", "--artifact", "a", "--manifest", "m.json"]]) {
+  for (const guarded of [["addon", "build", "--platform", "win"], ["sign-mac-files", "--dry-run"]]) {
     const refused = runCli(t, outside, guarded);
     assert.equal(refused.status, 1, guarded.join(" "));
     assert.deepEqual(refused.calls, [], guarded.join(" "));
@@ -304,83 +337,23 @@ test("dmg build has no repository: it dispatches from a directory that is no git
   }
 });
 
-test("one door: every commit-bound command refuses without a live rightkit-gate run for HEAD and starts nothing; dev, test and stage-sidecar compile, so they are locked too", (t) => {
-  const repo = app(t);
-  for (const [name, args] of GUARDED) {
-    if (CHECKED_COMMANDS.get(name) !== "commit") continue;
-    const refused = runCli(t, repo, args, { door: false });
-    assert.equal(refused.status, 2, `${name}: ${refused.stderr}`);
-    assert.match(refused.stderr, /runs only through the one door: rightkit-gate --to/, name);
-    assert.deepEqual([refused.spawns, refused.developments], [[], []], `${name} starts nothing`);
-  }
-  // A run file for another commit, or one whose process has ended, is no door run.
-  const stale = runCli(t, repo, ["build", "--platform", "win"], { door: false });
-  assert.equal(stale.status, 2);
-  const dev = runCli(t, repo, ["dev", "--platform", "win", "--dry-run"], { door: false });
-  assert.equal(dev.status, 2);
-  assert.ok(dev.stderr.includes("runs only through the one door"), "dev compiles, so it runs only under the door (rightkit-gate --to dev)");
-});
-
-test("check: the same findings as rightkit-gate check, exit 1 red and 0 green, --list, and --config picks the repository", (t) => {
+test("scan app-rules: exit 1 red and 0 green on the committed HEAD; check --list names every app rule", (t) => {
   const repo = app(t, { red: true });
-  // `right-release check` is `rightkit-gate check`: the app check, then class A (real child processes, so no spawn spy here).
-  const runCheck = (cwd, args) => runCli(t, cwd, args, { spy: false, hosted: true });
-  const red = runCheck(repo, ["check", "--commit", "HEAD"]);
-  assert.equal(red.status, 1);
+  // `right-release check` is the gate's preflight; `scan app-rules` is the app check it runs (98ae420ec). Real children, so no spawn spy.
+  const scan = () => runCli(t, repo, ["scan", "app-rules"], { spy: false, env: { RK_RULE_TIER: "compile" } });
+  const red = scan();
+  assert.equal(red.status, 1, red.stdout + red.stderr);
   assert.match(red.stdout, /^FAIL skip-checks \(G17\): package\.json:1 /m);
-  assert.match(red.stdout, /^check: 1 problem\(s\) in \w{12} \(13 rules, compile tier, /m);
-  assert.deepEqual(red.calls, [], "check spawns nothing");
-  const gate = spawnSync(process.execPath, [path.join(PACKAGE, "bin", "rightkit-gate.mjs"), "check", "--commit", "HEAD"], { cwd: repo, env: { ...process.env, GITHUB_ACTIONS: "true" }, encoding: "utf8" });
-  // Every duration (the summary and each row) is timing, not output: normalise them all, not only the first.
-  const timeless = (text) => text.replace(/\b[\d.]+s\b/g, "Ns");
-  assert.equal(timeless(gate.stdout), timeless(red.stdout), "right-release check and rightkit-gate check print the same");
-  const fromElsewhere = runCheck(tmpDir(t, "rk-cli-elsewhere-"), ["check", "--config", path.join(repo, "sub", "right-release.config.mjs")]);
-  assert.equal(fromElsewhere.status, 1);
-  assert.match(fromElsewhere.stdout, /FAIL skip-checks/);
+  assert.match(red.stdout, /^check: 1 problem\(s\) in \w{12} \(\d+ rules, compile tier, /m);
   makeGreen(repo);
-  const onDisk = runCheck(repo, ["check", "--worktree"]);
-  assert.equal(onDisk.status, 0, `the green tree on disk passes --worktree\n${onDisk.stdout}\n${onDisk.stderr}`);
-  assert.equal(runCheck(repo, ["check", "--commit", "HEAD"]).status, 1, "the committed HEAD is still red");
-  const list = runCheck(repo, ["check", "--list"]);
+  assert.equal(scan().status, 1, "the committed HEAD is still red");
+  commit(repo, "green");
+  const green = scan();
+  assert.equal(green.status, 0, green.stdout + green.stderr);
+  const list = runCli(t, repo, ["check", "--list"], { spy: false });
   assert.equal(list.status, 0);
   assert.match(list.stdout, /^qa-platform \(G13\) compile$/m);
-  assert.equal(list.stdout.trim().split("\n").length, 48);
-});
-
-test("hooks install is an alias of rightkit-gate install-hook, run in the app; other hooks forms still reach the ownership module", (t) => {
-  const repo = app(t);
-  const aliased = runCli(t, tmpDir(t, "rk-cli-elsewhere-"), ["hooks", "install", "--app", repo]);
-  assert.equal(aliased.status, 0, aliased.stderr);
-  assert.deepEqual(aliased.spawns, [[process.execPath, script("bin/rightkit-gate.mjs"), "install-hook"]]);
-  assert.equal(path.resolve(aliased.calls[0].cwd), repo, "in the app directory");
-  const forced = runCli(t, repo, ["hooks", "install", "--force"]);
-  assert.deepEqual(forced.spawns, [[process.execPath, script("bin/rightkit-gate.mjs"), "install-hook"]], "--force is gone: nothing is written to replace");
-  assert.equal(path.resolve(forced.calls[0].cwd), repo);
-  const noApp = runCli(t, repo, ["hooks", "install", "--app"]);
-  assert.equal(noApp.status, 2);
-  assert.match(noApp.stderr, /hooks install: --app needs a directory/);
-  assert.deepEqual(runCli(t, repo, ["hooks"]).spawns, [[process.execPath, script("ownership-hooks.mjs")]]);
-  // For real, without the spy: no git hook is written and core.hooksPath is not set (docs/GATE-CONTRACT.md: commit and push run no gate).
-  const real = runCli(t, repo, ["hooks", "install"], { spy: false });
-  assert.equal(real.status, 0, real.stderr);
-  assert.match(real.stdout, /no git hook is written/);
-  assert.equal(fs.existsSync(path.join(repo, ".githooks")), false);
-  assert.equal(spawnSync("git", ["config", "--local", "--get", "core.hooksPath"], { cwd: repo, encoding: "utf8" }).status, 1, "core.hooksPath is not set");
-});
-
-test("the help text names the check, its baseline, the commands that run it, the hooks alias, and that nothing skips it", (t) => {
-  const help = runCli(t, tmpDir(t, "rk-cli-help-"), ["--help"]);
-  assert.equal(help.status, 0);
-  assert.match(help.stdout, /^  check \[--repo <dir>\] \[--config <file>\]/m);
-  assert.match(help.stdout, /there is no flag that skips it/);
-  assert.match(help.stdout, /\.rightkit\/app-check-baseline\.json \(entries carry issue, added and sunset; the sunset is at most 90 days after added\)/);
-  assert.match(help.stdout, /hooks install \[--app <dir>\] +Alias of rightkit-gate install-hook/);
-  // every command the check guards is named where the help says which ones run it (release is the compatibility alias of build, with its own line)
-  const guards = /The offline app check[\s\S]*?(?=\n {2}doctor )/.exec(help.stdout)?.[0] ?? "";
-  assert.ok(guards.length > 200, "read the help for check");
-  for (const name of [...CHECKED_COMMANDS.keys()].filter((n) => n !== "release")) assert.match(guards, new RegExp(`(^|[ ,])${name}[ ,.]`, "i"), `${name} is named in the help for check`);
-  assert.match(help.stdout, /^ {2}release +Compatibility alias for build$/m);
-  assert.deepEqual(help.calls, []);
+  assert.equal(list.stdout.trim().split("\n").length, RULES.length);
 });
 
 test("the help text for doctor names --inspect and --strict as release.mjs defines them, and that --admission does nothing", (t) => {

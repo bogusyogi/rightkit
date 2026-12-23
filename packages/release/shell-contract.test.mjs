@@ -39,10 +39,10 @@ const win = (extra = {}) => ({ label: "main", title: "App", ...extra });
 const conf = (windows, security) => ({ productName: "App", app: { windows, ...(security === undefined ? {} : { security }) } });
 const GOOD_CSP = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self' ipc: http://ipc.localhost; frame-ancestors 'none'";
 
-test("the nine rules, in order, each with its gap id", () => {
+test("the eleven rules, in order, each with its gap id", () => {
   assert.deepEqual(SHELL_CONTRACT_RULES.map((r) => `${r.id}:${r.gap}`), [
     "shell-window-hidden:SC-R1", "shell-plugin-order:SC-R2", "shell-handler:SC-R3", "shell-csp:SC-R4", "shell-grants:SC-R5",
-    "qa-window-label:SC-R6", "devtools-declaration:SC-R7", "shell-lifecycle-external:SC-R8", "legal-receipt-native:SC-R9",
+    "qa-window-label:SC-R6", "devtools-declaration:SC-R7", "shell-lifecycle-external:SC-R8", "legal-receipt-native:SC-R9", "autostart-owner:SC-R10", "tauri-contract:SC-R11",
   ]);
   assert.ok(Object.isFrozen(SHELL_CONTRACT_RULES));
 });
@@ -355,7 +355,7 @@ test("R3: an installed copy of the package, with no tauri-shell source beside it
   // The layout apps run: node_modules/@rightkit/release holds these files and nothing from packages/tauri-shell.
   const installed = fs.mkdtempSync(path.join(os.tmpdir(), "rk-shell-installed-"));
   t.after(() => fs.rmSync(installed, { recursive: true, force: true }));
-  for (const file of ["shell-contract.mjs", "shell-contract-bridge.json", "devtools-policy.json"]) fs.copyFileSync(new URL(`./${file}`, import.meta.url), path.join(installed, file));
+  for (const file of ["shell-contract.mjs", "shell-contract-bridge.json", "devtools-policy.json", "run-files.mjs"]) fs.copyFileSync(new URL(`./${file}`, import.meta.url), path.join(installed, file));
   assert.equal(fs.existsSync(path.join(installed, "..", "tauri-shell")), false);
   const copy = await import(`${pathToFileURL(path.join(installed, "shell-contract.mjs")).href}?installed`);
   const rule = copy.SHELL_CONTRACT_RULES.find((r) => r.id === "shell-handler");

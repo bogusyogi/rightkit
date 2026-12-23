@@ -164,7 +164,7 @@ test("the archive command carries the configured team, automatic provisioning an
   assert.ok(!exported.includes("-archivePath") && !exported.includes("-exportPath"), "the export reads the managed archive and writes the managed export directory");
 });
 
-test("the argv the recipe sends is exactly what the real native door and the broker's grammar admit (xcodegen, archive, export), with the managed roles the receipt will name", () => {
+test("the argv the recipe sends is exactly what the real native door admits (xcodegen, archive, export), with the managed roles the receipt will name", () => {
   const root = tempRoot("rk-ios-door-");
   mkdirSync(path.join(root, ".right-release"), { recursive: true });
   const spec = validateIosPackageConfig(baseSpec({ extraBuildSettings: { HR_FLAG: "1" } }));
@@ -181,11 +181,6 @@ test("the argv the recipe sends is exactly what the real native door and the bro
   const state = nativeStateDir(path.join(root, "out"), "xcodebuild", "");
   assert.deepEqual(nativeManagedOutputs("xcodebuild", archive.native.args, { state }).outputs.map((entry) => entry.role), ["derived-data", "archive"]);
   assert.deepEqual(nativeManagedOutputs("xcodebuild", exported.native.args, { state }).outputs.map((entry) => entry.role), ["archive", "export"]);
-  // The old spellings the broker owns are refused by the real door, never sent.
-  for (const owned of [["-archivePath", "/x/A.xcarchive"], ["-derivedDataPath", "/x/dd"], ["-resultBundlePath", "/x/r.xcresult"]]) {
-    assert.throws(() => runner.plan("xcodebuild", [...archiveArgv(spec, { root, buildNumber: "2026101801" }), ...owned], { cwd: root }), (error) => error.code === "RK_BUILD_LAUNCH_REFUSED" && error.reason === "RK_NATIVE_TOOL_REFUSED", owned[0]);
-  }
-  assert.throws(() => runner.plan("xcodebuild", ["-exportArchive", "-exportPath", "/x/e", "-exportOptionsPlist", optionsFile], { cwd: root }), (error) => error.reason === "RK_NATIVE_TOOL_REFUSED");
 });
 
 test("version identity: one version across app, appex and Watch, no unresolved $(...), the recipe's build number", () => {
@@ -503,7 +498,6 @@ test("the full run executes the steps in order and writes a receipt over the fin
   assert.deepEqual(receipt.native.archive.outputs.map((entry) => entry.role), ["derived-data", "archive"]);
   assert.deepEqual(receipt.native.export.outputs, [{ role: "archive", path: f.managedArchive }, { role: "export", path: f.managedExport }]);
   assert.equal(receipt.native.archive.adapter, "rightkit-xcodebuild");
-  assert.equal(receipt.native.archive.capability, "adapter:rightkit-xcodebuild");
   assert.equal(receipt.native.archive.outputsSource, "receipt");
   assert.match(receipt.native.export.requestId, /^job-\d+$/);
   assert.equal(readFileSync(f.ipa, "utf8"), readFileSync(path.join(f.managedExport, "Pulse.ipa"), "utf8"), "the IPA is a verified copy of the managed export");
@@ -543,15 +537,6 @@ test("no native runner, no spawn: a missing runner is refused before any command
   // A full run leaves the direct runner with the non-compiling steps only (the fixture's direct runner fails any xcodegen/xcodebuild call that is not a version query).
   await runIosPackageRecipe(f.deps);
   assert.ok(f.calls.filter((call) => call.via === "direct" && ["xcodegen", "xcodebuild"].includes(call.cmd)).every((call) => ["-version", "--version"].includes(call.args[0])));
-});
-
-test("a missing broker capability refuses BEFORE the first launch: nothing generated, archived or exported, and the typed capability is named", async () => {
-  const f = fixture({ brokerCapabilities: ["adapter:rightkit-xcodegen"] });
-  await rejects(runIosPackageRecipe(f.deps), "IOS_PACKAGE_NATIVE_REFUSED", /RK_NATIVE_CAPABILITY_MISSING[^]*adapter:rightkit-xcodebuild/);
-  assert.equal(f.standIn.launched.length, 0, "not even xcodegen was launched");
-  assert.ok(!f.calls.some((call) => call.via === "native"));
-  assert.ok(!existsSync(f.ipa) && !existsSync(f.receipt));
-  assert.ok(!existsSync(path.join(f.root, "ios", "Pulse.xcodeproj")));
 });
 
 test("an argv the real grammar refuses is refused before any launch with no generic spawn to fall back to (a trust list whose skip flags the broker does not register)", async () => {

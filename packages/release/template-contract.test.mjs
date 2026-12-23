@@ -30,7 +30,7 @@ import { loadTrustedExternal } from "./ownership-approval.mjs";
 import { enrollScanTool } from "./scan-tool-enrolment.mjs";
 import { tempRoot } from "./test-support/temp-roots.mjs";
 import { managedEnv } from "./test-support/fixture.mjs";
-import { NEEDS_MAC_SESSION } from "./test-support/real-host.mjs";
+import { NEEDS_MAC_SESSION, needsRealHost } from "./test-support/real-host.mjs";
 import { collectPreflight, preflightFailures } from "./preflight.mjs";
 import { resolveNativeCargoLayout } from "./native-cargo-layout.mjs";
 import { resolveProjectType } from "./project-type.mjs";
@@ -124,16 +124,10 @@ test("the pipeline scan finds nothing (M24) and the source switch walk finds no 
   assert.deepEqual(sourceSwitchFindings({ sourceRoot: root, inventoryText }).map((f) => `${f.rule} ${f.file} ${f.reason}`), []);
 });
 
-test("the QA read of the engine path is compiled out of every build without qa-native, and says so in switches.json", () => {
-  const lib = read("src-tauri", "src", "lib.rs");
-  const inventory = readJson("switches.json").switches;
-  const engineBin = inventory.find((s) => s.name === "RIGHTAPP_ENGINE_BIN");
-  assert.equal(engineBin?.compiledOut, "feature:qa-native");
-  assert.match(lib, /#\[cfg\(feature = "qa-native"\)\]\s*fn engine_override\(\) -> Option<PathBuf> \{\s*std::env::var_os\("RIGHTAPP_ENGINE_BIN"\)/, "the environment read must sit behind the qa-native cfg");
-  assert.match(lib, /#\[cfg\(not\(feature = "qa-native"\)\)\]\s*fn engine_override\(\) -> Option<PathBuf> \{\s*None/, "a build without qa-native has a fixed None");
-  const manifest = read("src-tauri", "Cargo.toml");
-  assert.match(manifest, /^default = \[\]/m, "qa-native and custom-protocol are never default features");
-  assert.match(manifest, /rightkit-qa = \{[^}]*optional = true/, "rightkit-qa is an optional dependency, present only with qa-native");
+test("the one build carries no QA override of the engine path: no qa-native feature, no RIGHTAPP_ENGINE_BIN read", () => {
+  assert.doesNotMatch(read("src-tauri", "src", "lib.rs"), /qa-native|RIGHTAPP_ENGINE_BIN/);
+  assert.equal(readJson("switches.json").switches.some((s) => s.name === "RIGHTAPP_ENGINE_BIN"), false);
+  assert.doesNotMatch(read("src-tauri", "Cargo.toml"), /qa-native/);
 });
 
 test("the Cargo workspace keeps the RightKit Cargo contract: no override or source replacement, and the single dev profile", () => {
@@ -217,7 +211,7 @@ function enrolHostCargoScanTools(dataRoot) {
     enrollScanTool({ dataRoot, platform: process.platform, tool, path: file, sha256: createHash("sha256").update(readFileSync(file)).digest("hex"), version });
   }
 }
-test("`rightkit-gate check` and RightKit's own preflight pass on the instance with an empty baseline and no finding", { skip: brokerManagedHost(process.env) && "the class A cargo scans need the live broker on this managed host; CI runs it" }, (t) => {
+test("`rightkit-gate check` and RightKit's own preflight pass on the instance with an empty baseline and no finding", { skip: (brokerManagedHost(process.env) && "the class A cargo scans need the live broker on this managed host; CI runs it") || needsRealHost("runs the installed RustRight gate and the real cargo scans") }, (t) => {
   const dataRoot = realpathSync(mkdtempSync(path.join(os.tmpdir(), "rk-template-scan-tools-")));
   t.after(() => rmSync(dataRoot, { recursive: true, force: true }));
   enrolHostCargoScanTools(dataRoot);
@@ -389,61 +383,10 @@ test("the template's manifests agree on the app's identity, sidecar, dev port, p
   assert.deepEqual(manifestDisagreements(instance()), [], "init left the renamed instance with manifests that disagree");
 });
 
-test("the template commits no git hook: `prepare` runs `rightkit-gate install-hook`, which retires hooks and writes none", () => {
-  assert.equal(readJson("package.json").scripts.prepare, "rightkit-gate install-hook");
+test("the template tracks no git hook directory", () => {
   for (const dir of [".githooks", ".husky", "githooks"]) assert.equal(existsSync(path.join(TEMPLATE, dir)), false, `${dir} would carry a git hook the template must not ship`);
   const tracked = git(REPO, "ls-files", "desktop-app-template");
   if (tracked.status === 0 && tracked.stdout.trim()) assert.doesNotMatch(tracked.stdout, /(^|\/)(?:\.githooks|\.husky|githooks)\//m, "no tracked hook file");
-  const tree = git(REPO, "ls-files", "-s", "desktop-app-template/package.json");
-  if (tree.status === 0 && tree.stdout.trim()) assert.match(tree.stdout, /^100644 /, "package.json is a plain file");
-});
-
-test("the README warns that `prepare` acts on the enclosing repository, because the template lives inside RightKit's", () => {
-  // `rightkit-gate install-hook` resolves the git toplevel. Inside the RightKit repository that is RightKit itself: it would register the agent
-  // hook in RightKit's .claude/settings.json and edit RightKit's local hook configuration.
-  const readme = read("README.md");
-  assert.match(readme, /pnpm install --ignore-scripts/);
-  assert.match(readme, /never run\s+`rightkit-gate install-hook` from this directory/);
-});
-
-test("the README names the release the template waits for exactly while the pin is older than this tree's", () => {
-  // The pin is the latest published release. 0.6.5 has `check` but loads only right-release.config.mjs (it was published without the
-  // loader); the JSON config (M24) is loaded by every command from this tree's version. The README says so while the pin lags, and must
-  // stop saying it the day the pin catches up.
-  const pinned = readJson("package.json").devDependencies["@rightkit/release"];
-  const treeVersion = JSON.parse(readFileSync(path.join(here, "package.json"), "utf8")).version;
-  const stated = read("README.md").includes("**Pin sequencing.**");
-  assert.equal(stated, pinned !== treeVersion, pinned === treeVersion
-    ? "the pin is this tree's release: delete the 'Pin sequencing' paragraph from the template README"
-    : `the template pins @rightkit/release ${pinned}, older than this tree's ${treeVersion}: the README must say which release its commands need`);
-  if (stated) {
-    const paragraph = /\*\*Pin sequencing\.\*\*[\s\S]*?\n\n/.exec(read("README.md"))?.[0] ?? "";
-    assert.ok(paragraph.includes(pinned), `the Pin sequencing paragraph must name the pin ${pinned}`);
-    assert.ok(paragraph.includes(treeVersion), `the Pin sequencing paragraph must name the release its commands wait for, ${treeVersion}`);
-  }
-});
-
-// 0.6.5 was published (2026-10-25, publish run 40145700832) without the JSON release config loader; 0.6.6 is the first release that has it.
-// Every place that says which release loads it names that one, and the changelog files the lane under it, never under a published heading.
-const JSON_CONFIG_FIRST_RELEASE = "0.6.6";
-test("the JSON release config loader is stated as shipping in the first release that has it, not in the published 0.6.5", () => {
-  const treeVersion = JSON.parse(readFileSync(path.join(here, "package.json"), "utf8")).version;
-  const cmp = (a, b) => { const [x, y] = [a, b].map((v) => v.split(".").map(Number)); return x[0] - y[0] || x[1] - y[1] || x[2] - y[2]; };
-  assert.ok(cmp(treeVersion, JSON_CONFIG_FIRST_RELEASE) >= 0, `this tree (${treeVersion}) is behind the release that carries the loader`);
-  const sections = readFileSync(path.join(here, "CHANGELOG.md"), "utf8").split(/^## /m).slice(1);
-  const bullet = "**Every command loads `right-release.config.json` (M24)";
-  const holding = sections.filter((section) => section.includes(bullet)).map((section) => section.split("\n", 1)[0]);
-  assert.equal(holding.length, 1, `the loader is changelogged once, found under: ${holding.join(" | ")}`);
-  assert.ok(holding[0].startsWith(`${JSON_CONFIG_FIRST_RELEASE} `), `the loader bullet sits under "${holding[0]}", not under ${JSON_CONFIG_FIRST_RELEASE}`);
-  const published = sections.filter((section) => /^\d+\.\d+\.\d+ \(\d{4}-\d{2}-\d{2}/.test(section));
-  for (const section of published) assert.ok(!section.includes("right-release.config.json"), `the published "${section.split("\n", 1)[0]}" section claims the JSON config loader`);
-  // The template README and the pipeline document: whichever release they name as loading the JSON config is the first one.
-  const claims = [
-    ["desktop-app-template/README.md", read("README.md")],
-    ["docs/PIPELINE-ARCHITECTURE.md", readFileSync(path.join(REPO, "docs", "PIPELINE-ARCHITECTURE.md"), "utf8")],
-  ].flatMap(([file, body]) => [...body.matchAll(/loaded by every command from (\d+\.\d+\.\d+)|from (\d+\.\d+\.\d+) every command loads a JSON config/g)].map((m) => [file, m[1] ?? m[2]]));
-  assert.ok(claims.length >= 2, "the README and the pipeline document each say which release loads the JSON config");
-  for (const [file, version] of claims) assert.equal(version, JSON_CONFIG_FIRST_RELEASE, `${file} says the JSON config loads from ${version}`);
 });
 
 test("the template is gated for real: no fixture entry, no baseline entry, and its own advisory policy that mirrors RightKit's exceptions", () => {
@@ -452,23 +395,19 @@ test("the template is gated for real: no fixture entry, no baseline entry, and i
   const baseline = JSON.parse(readFileSync(path.join(REPO, "ci", "app-check-baseline.json"), "utf8"));
   const templateEntries = Object.values(baseline.known).flat().filter((id) => id.includes("desktop-app-template"));
   assert.deepEqual(templateEntries, [], "the template carries no baseline entry");
-  // rightkit#1285: RightKit's exceptions live in each crate workspace's own ledger (crates/<x>/.rightkit/advisory-exceptions.json); the template's ignores must be reviewed in one of them.
-  const known = new Map();
-  for (const crate of readdirSync(path.join(REPO, "crates"))) {
-    const file = path.join(REPO, "crates", crate, ".rightkit", "advisory-exceptions.json");
-    if (existsSync(file)) for (const e of JSON.parse(readFileSync(file, "utf8")).exceptions ?? []) known.set(e.id, e);
-  }
+  // rightkit#1505: one workspace, one ledger at the repository root; the template's ignores must be reviewed in it.
+  const known = new Set(JSON.parse(readFileSync(path.join(REPO, ".rightkit", "advisory-exceptions.json"), "utf8")).exceptions.map((e) => e.id));
   const deny = read("deny.toml");
   const audit = read(".cargo", "audit.toml");
   const denyIds = [...deny.matchAll(/\{ id = "(RUSTSEC-\d{4}-\d{4})"/g)].map((m) => m[1]);
   const auditIds = [...audit.matchAll(/"(RUSTSEC-\d{4}-\d{4})"/g)].map((m) => m[1]);
   assert.deepEqual(auditIds, denyIds, "deny.toml [advisories].ignore and .cargo/audit.toml must list the same IDs in the same order");
-  for (const id of denyIds) assert.ok(known.has(id), `${id} is ignored in the template but has no entry in any crates/<x>/.rightkit/advisory-exceptions.json (owner, evidence, reviewBy)`);
+  for (const id of denyIds) assert.ok(known.has(id), `${id} is ignored in the template but has no entry in .rightkit/advisory-exceptions.json (owner, evidence, reviewBy)`);
   assert.match(deny, /private = \{ ignore = true \}/, "the app's own crates are private and carry no licence field");
   assert.match(deny, /^yanked = "deny"$/m);
   assert.match(deny, /^unknown-registry = "deny"$/m);
-  // Same permissive licence list as RightKit's crate policy (one identical crates/<x>/deny.toml per crate, no root policy): widening it in one place must widen it in the other.
-  const rootAllow = /allow = \[([^\]]+)\]/.exec(readFileSync(path.join(REPO, "crates", "rightkit-fs", "deny.toml"), "utf8"))[1].replace(/\s+/g, "");
+  // Same permissive licence list as RightKit's root policy: widening it in one place must widen it in the other.
+  const rootAllow = /allow = \[([^\]]+)\]/.exec(readFileSync(path.join(REPO, "deny.toml"), "utf8"))[1].replace(/\s+/g, "");
   assert.equal(/allow = \[([^\]]+)\]/.exec(deny)[1].replace(/\s+/g, ""), rootAllow);
 });
 

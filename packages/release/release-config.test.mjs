@@ -30,7 +30,7 @@ test("updater.keyFile is refused with the field named and the OS credential prov
 });
 
 test("every target that sets updater.keyFile is listed, whatever the value", () => {
-  const config = { schema: 1, app: "demo", targets: { win: { updater: { keyFile: "a" } }, mac: { updater: { keyFile: null } }, linux: { updater: { artifacts: [] } } } };
+  const config = { schema: 1, app: "demo", targets: { win: { updater: { keyFile: "a" } }, mac: { updater: { keyFile: null } } } };
   const problems = releaseConfigFieldProblems(config);
   assert.deepEqual(problems.map((problem) => problem.pointer), ["/targets/win/updater/keyFile", "/targets/mac/updater/keyFile"]);
   assert.ok(problems.every((problem) => problem.name === "updater-key-file" && /OS credential provider/.test(problem.detail)));
@@ -141,11 +141,11 @@ test("defaultReleaseConfigFile picks right-release.config.json when it exists an
 test("importReleaseConfig loads a JSON config strictly and returns the expanded config", async () => {
   const root = appDir({
     "src-tauri/tauri.conf.json": { version: "1.2.3" },
-    [RELEASE_CONFIG_FILE]: { schema: 1, app: "demo", version: { $fromJson: { file: "src-tauri/tauri.conf.json", pointer: "/version" } }, targets: { mac: { artifact: "target/{{app}}-{{version}}.dmg" } } },
+    [RELEASE_CONFIG_FILE]: { schema: 1, app: "demo", version: { $fromJson: { file: "src-tauri/tauri.conf.json", pointer: "/version" } }, targets: { mac: { artifacts: ["target/{{app}}-{{version}}.dmg"] } } },
   });
   const config = await importReleaseConfig(path.join(root, RELEASE_CONFIG_FILE));
   assert.equal(config.version, "1.2.3");
-  assert.equal(config.targets.mac.artifact, "target/demo-1.2.3.dmg");
+  assert.equal(config.targets.mac.artifacts[0], "target/demo-1.2.3.dmg");
   assert.deepEqual(await importReleaseConfig(path.join(root, RELEASE_CONFIG_FILE), { query: "ignored=1", lenient: true }), config, "the legacy-only options change nothing for a JSON config");
 });
 
@@ -183,7 +183,7 @@ test("importReleaseConfig still imports a legacy .mjs module, with its cache-bus
 
 // Every command resolves its default config through defaultReleaseConfigFile. A literal default sends a JSON-only app to a missing .mjs.
 const COMMAND_MODULES = [
-  "release.mjs", "build-release.mjs", "development.mjs", "upload-release.mjs", "github-upload-gate.mjs", "android-play-upload.mjs", "ios-upload.mjs",
+  "release.mjs", "build-release.mjs", "upload-release.mjs", "github-upload-gate.mjs", "android-play-upload.mjs", "ios-upload.mjs",
   "github-release.mjs", "publish-update.mjs", "release-qa-command.mjs", "command-spec.mjs", "test-command.mjs", "web-build.mjs",
   "npm-license-notices.mjs", "cargo-license-notices.mjs", "binary-license-notices.mjs", "deps.mjs", "release-dependencies-command.mjs",
   "stage-sidecar-command.mjs", "cache-command.mjs", "mirror-root-artifact.mjs", "apple-profile-create.mjs", "apple-profile-renew.mjs", "cargo-profile-contract.mjs",

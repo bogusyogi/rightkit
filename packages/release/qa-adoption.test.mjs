@@ -23,7 +23,7 @@ test("an app with no QA lane is refused, naming the rule and how to adopt", () =
   const result = evaluate(root);
   assert.equal(result.refusals.length, 1);
   assert.match(result.refusals[0], /RightKit QA is mandatory for every Orthic Labs app, and Demo has no QA lane/);
-  assert.match(result.refusals[0], /add @rightkit\/qa to devDependencies/);
+  assert.match(result.refusals[0], /add rightkit-qa-host/);
   assert.match(result.refusals[0], /an app cannot opt out/);
   assert.throws(() => assertQaAdoption({ appRoot: root, app: "Demo" }, { versions: VERSIONS, ...noExemption }), /QA adoption contract failed:\n- RightKit QA is mandatory/);
 });

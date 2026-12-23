@@ -1186,7 +1186,7 @@ test("committed policy: the agent-volume roots have writers on both hosts, .righ
     assert.equal(w("build-control-targets").capBytes, 250_000_000_000, `${platform} the whole RustRight build budget`);
   }
   assert.equal(on("mac").find((w) => w.id === "build-control-sccache").capBytes, 55_000_000_000);
-  assert.equal(on("win").find((w) => w.id === "win-sccache").capBytes, 55_000_000_000);
+  assert.equal(on("win").find((w) => w.id === "win-sccache").capBytes, 64_424_509_440);
   assert.equal(on("win").find((w) => w.id === "build-control-targets").path, "D:\\.rightkit-managed\\rightkit-build-control");
   // planSweep dedupes units by first writer: the 1-day rows must come before win-temp, which uses the default window
   const winTemp = writers.findIndex((w) => w.id === "win-temp");
@@ -1770,7 +1770,8 @@ function lightFixture({ freeBytes = 5000 } = {}) {
   file(path.join(root, "scratch", "idle", "f"), 10, AGE(2));
   file(path.join(root, "scratch", "fresh", "f"), 10);
   const base = path.join(root, "hold");
-  file(path.join(base, "2020-01-01", "x"), 10, OLD);
+  // dated before the clock the purge tests inject (2026-10-15), not only before the real one
+  file(path.join(base, "2020-01-01", "x"), 10, Date.parse("2026-09-15T12:00:00Z"));
   writeFileSync(path.join(base, HOLDING_MARKER), "");
   const forbidden = () => { throw new Error("the light pass must not do this"); };
   const lines = [];

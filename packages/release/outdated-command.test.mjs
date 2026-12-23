@@ -4,7 +4,7 @@
 // @rightkit/release alone. The refusal for a stale pin therefore names `pnpm exec right-release update run`; these tests build the
 // installed layouts (npm-flat and pnpm virtual store) around the real CLI and prove the updater's bin is found and run from there.
 import assert from "node:assert/strict";
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tempRoot } from "./test-support/temp-roots.mjs";
 import os from "node:os";
 import path from "node:path";
@@ -43,7 +43,8 @@ function cliFiles() {
 }
 const CLI_FILES = cliFiles();
 function installRelease(dir) {
-  for (const file of CLI_FILES) { mkdirSync(path.dirname(path.join(dir, file)), { recursive: true }); cpSync(path.join(here, file), path.join(dir, file)); }
+  // The CLI also reads JSON files beside its modules at run time; the published package ships every one (package.json files: "*.json").
+  for (const file of [...CLI_FILES, ...readdirSync(here).filter((name) => name.endsWith(".json") && name !== "package.json")]) { mkdirSync(path.dirname(path.join(dir, file)), { recursive: true }); cpSync(path.join(here, file), path.join(dir, file)); }
   write(path.join(dir, "package.json"), JSON.stringify({ name: "@rightkit/release", version: "9.9.9", type: "module", bin: { "right-release": "cli/right-release.mjs" } }));
 }
 // A stand-in updater: prints its argv, cwd and the marker, and exits with the code its first argument asks for.

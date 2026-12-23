@@ -356,7 +356,6 @@ test("engine-record-store finds the call outside tests and the licence crate, an
     "crates/rightkit-license-extra/src/a.rs|from_record_store",
     "engine/bins/app/src/license.rs|from_record_store",
     "src-tauri/src/pro_gate.rs|from_record_store",
-    "src/engine.ts|from_record_store",
   ]);
   assert.match(findings.find((f) => f.file === "src-tauri/src/pro_gate.rs").problem, /^src-tauri\/src\/pro_gate\.rs:2,6 calls from_record_store: the engine reads the owner's record store itself$/);
   assert.match(findings[0].fix, /rightkit_credentials::handoff.*"Helpers, sidecars and CLIs"/);

@@ -7,6 +7,10 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { main, trustCompare } from "./ownership-command.mjs";
 import { assertCommittedCheckoutClean } from "./committed-source.mjs";
+import { needsRealHost } from "./test-support/real-host.mjs";
+
+// The product names /usr/bin/git by path; on a Mac that is Apple's forwarder, which the closed setting refuses to start.
+const NATIVE_GIT = { skip: process.platform === "darwin" && needsRealHost("runs /usr/bin/git, which the ownership command names by path") };
 
 const releaseRoot = path.dirname(fileURLToPath(import.meta.url));
 const repositoryRoot = path.resolve(releaseRoot, "..", "..", "..");
@@ -66,7 +70,7 @@ test("ownership CLI --advisory-when-pending is accepted and ignored: only real f
   assert.equal(await run({ ok: false }), 1);
 });
 
-test("published ownership command runs without development sibling packages & refuses pending trust with a warning", () => {
+test("published ownership command runs without development sibling packages & refuses pending trust with a warning", NATIVE_GIT, () => {
   const temp = mkdtempSync(path.join(os.tmpdir(), "right-release-ownership-pack-"));
   try {
     const packageRoot = path.join(temp, "package");
@@ -230,7 +234,7 @@ const commandOptions = (overrides) => ({
 const scanResult = (violations, coverage = []) => ({ rows: [], covered: [], problems: [], coverage, metadata: {}, violations });
 const advisory = (file, name) => ({ fingerprint: "log.println", capability: "logging", package: "rightkit-log", tier: "advise", file, line: 2, text: name });
 
-test("a dirty protected checkout refuses by naming clean-checkout and its first ten paths, on stderr and in JSON", async () => {
+test("a dirty protected checkout refuses by naming clean-checkout and its first ten paths, on stderr and in JSON", NATIVE_GIT, async () => {
   const temp = mkdtempSync(path.join(os.tmpdir(), "right-release-dirty-"));
   try {
     const init = spawnSync("git", ["-C", temp, "init", "-q"], { encoding: "utf8", windowsHide: true });

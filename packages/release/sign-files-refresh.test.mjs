@@ -1,12 +1,14 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { sha256TreeV1 } from "./sign-files-refresh.mjs";
+import { spawnSync } from "./background-process.mjs";
+import { applyRefresh, planRefresh, sha256TreeV1 } from "./sign-files-refresh.mjs";
+import { needsRealHost } from "./test-support/real-host.mjs";
 import { fileEvidence } from "./macos-file-evidence.mjs";
-import { signMacFiles } from "./sign-mac-files.mjs";
+import { readMacRefreshPlan, readMacSignManifest, signMacFiles } from "./sign-mac-files.mjs";
 
 const IDENTITY = "Developer ID Application: Orthic Labs (6KLGD3LLKF)";
 const TEAM = "6KLGD3LLKF";
@@ -41,13 +43,16 @@ function treeDigest(root) {
 }
 
 // A fixture shaped like the Legion macOS installer artifact: a wrapper .app holding the portable release as its payload.
-function prepare({ provenance, portableCoreSha256, metadataInsideWrapper = false } = {}) {
+function prepare({ provenance, portableCoreSha256, metadataInsideWrapper = false, machO = false } = {}) {
   const root = mkdtempSync(path.join(os.tmpdir(), "sign-files-refresh-"));
   const artifact = path.join(root, "artifact");
   const at = (relative) => path.join(artifact, ...relative.split("/"));
   const put = (relative, text) => { mkdirSync(path.dirname(at(relative)), { recursive: true }); writeFileSync(at(relative), text); };
-  for (const name of NAMES) put(`${PAYLOAD}/bin/${name}`, `unsigned ${name}`);
-  put(`${APP}/Contents/MacOS/Legion Installer`, "installer executable");
+  // A real Mach-O for real codesign: a copy of the system's `true`, which signing with --force re-signs.
+  const executable = (relative, text) => { put(relative, text); if (machO) { copyFileSync("/usr/bin/true", at(relative)); chmodSync(at(relative), 0o755); } };
+  for (const name of NAMES) executable(`${PAYLOAD}/bin/${name}`, `unsigned ${name}`);
+  executable(`${APP}/Contents/MacOS/Legion Installer`, "installer executable");
+  if (machO) put(`${APP}/Contents/Info.plist`, `<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0"><dict><key>CFBundleExecutable</key><string>Legion Installer</string><key>CFBundleIdentifier</key><string>${WRAPPER_IDENTIFIER}</string><key>CFBundlePackageType</key><string>APPL</string></dict></plist>\n`);
   put(`${PAYLOAD}/plugin/skills/demo/SKILL.md`, "a skill\n");
   put(`${PAYLOAD}/plugin/rightax-portable-core.json`, jsonText({ schemaVersion: 1, publicFiles: ["release-binding.json"] }));
   const unsigned = sha(readFileSync(at(`${PAYLOAD}/bin/legion`)));
@@ -115,17 +120,26 @@ function fakes(p) {
 }
 
 const run = (p, f = fakes(p), extra = {}) => signMacFiles({ artifact: p.artifact, manifestPath: p.manifest, evidencePath: p.evidence, platform: "darwin", ...f, ...extra });
+// The refresh step alone, on the plan signMacFiles builds from the same manifest. The signing around it reads the policy back
+// from real signed files, so the refusals are exercised here; the plan must leave the wrapper to be signed after the refresh.
+function refreshOnly(p) {
+  const entries = readMacSignManifest(p.manifest, p.artifact);
+  const plan = readMacRefreshPlan(p.manifest, p.artifact);
+  const split = planRefresh(entries, plan.operations, p.metadata);
+  assert.ok(split.after.some((entry) => path.basename(entry.file) === APP), "the wrapper is signed only after the refresh");
+  assert.ok(!split.before.some((entry) => path.basename(entry.file) === APP));
+  return applyRefresh(plan.operations, plan.root);
+}
 const cleanup = (p) => rmSync(p.root, { recursive: true, force: true });
 const read = (p, relative) => JSON.parse(readFileSync(p.at(`${PAYLOAD}/${relative}`), "utf8"));
 const text = (p, relative) => readFileSync(p.at(`${PAYLOAD}/${relative}`), "utf8");
 
-test("refresh recomputes the Legion-shaped metadata from signed bytes, signs the wrapper last and seals the final bytes", () => {
-  const p = prepare();
+test("refresh recomputes the Legion-shaped metadata from signed bytes, signs the wrapper last and seals the final bytes", { skip: process.platform !== "darwin" ? "macOS codesign" : needsRealHost("signs throwaway Mach-O files with the provisioned Developer ID identity, using the keychain and Apple's timestamp server") }, () => {
+  const p = prepare({ machO: true });
   try {
     const original = { release: read(p, "share/legion/release.json"), binding: read(p, "plugin/release-binding.json"), composition: read(p, "share/legion/composition.json") };
-    const f = fakes(p);
-    const result = run(p, f);
-    assert.deepEqual(f.state.signed, [...NAMES, APP], "nested binaries first, the wrapper last");
+    const result = signMacFiles({ artifact: p.artifact, manifestPath: p.manifest, evidencePath: p.evidence, platform: "darwin" });
+    assert.deepEqual(result.files.map((file) => file.path), [...NAMES.map((name) => `${PAYLOAD}/bin/${name}`), APP], "nested binaries first, the wrapper last");
     assert.deepEqual(result.files.map((file) => file.identifier), [...NAMES.map((name) => IDENTIFIERS[name]), WRAPPER_IDENTIFIER]);
 
     const signedLegion = sha(readFileSync(p.at(`${PAYLOAD}/bin/legion`)));
@@ -151,8 +165,9 @@ test("refresh recomputes the Legion-shaped metadata from signed bytes, signs the
     assert.deepEqual(Object.keys(release), Object.keys(original.release));
     assert.deepEqual(Object.keys(binding), Object.keys(original.binding));
 
-    // The wrapper was sealed over the final bytes: nothing it contains changed after it was signed.
-    assert.deepEqual(f.state.sealed, { "share/legion/release.json": text(p, "share/legion/release.json"), "share/legion/composition.json": text(p, "share/legion/composition.json"), "plugin/release-binding.json": text(p, "plugin/release-binding.json") });
+    // The wrapper was sealed over the final bytes: a change to anything it contains after it was signed breaks this.
+    const sealed = spawnSync("/usr/bin/codesign", ["--verify", "--deep", "--strict", p.at(APP)], { encoding: "utf8" });
+    assert.equal(sealed.status, 0, sealed.stderr);
 
     // payload.json records the final bytes, including the refreshed files and the signed wrapper.
     const metadata = JSON.parse(readFileSync(p.metadata, "utf8"));
@@ -184,9 +199,7 @@ test("sha256-tree-v1 matches the independent statement of the algorithm and is o
 test("a provenance that is not a recomputable locator (a signed attestation) stops signing before the wrapper", () => {
   const p = prepare({ provenance: "rightkit-release://attested/abc123" });
   try {
-    const f = fakes(p);
-    assert.throws(() => run(p, f), (error) => error.code === "SIGN_MAC_FILES_REFRESH_UNRECOMPUTABLE" && /rightkit-release:\/\/attested\/abc123/.test(error.message));
-    assert.ok(!f.state.signed.includes(APP), "the wrapper is not signed");
+    assert.throws(() => refreshOnly(p), (error) => error.code === "SIGN_MAC_FILES_REFRESH_UNRECOMPUTABLE" && /rightkit-release:\/\/attested\/abc123/.test(error.message));
     assert.equal(read(p, "share/legion/release.json").runtime.provenance, "rightkit-release://attested/abc123");
   } finally { cleanup(p); }
 });
@@ -194,15 +207,14 @@ test("a provenance that is not a recomputable locator (a signed attestation) sto
 test("currentMatches requires the original locator prefix, and format is applied exactly as given", () => {
   const wrong = prepare({ provenance: "local-build://macos-arm64/abc" });
   try {
-    const f = fakes(wrong);
-    assert.throws(() => run(wrong, f), (error) => error.code === "SIGN_MAC_FILES_REFRESH_UNRECOMPUTABLE" && /macos-arm64/.test(error.message), "another architecture token is not rewritten");
-    assert.ok(!f.state.signed.includes(APP));
+    assert.throws(() => refreshOnly(wrong), (error) => error.code === "SIGN_MAC_FILES_REFRESH_UNRECOMPUTABLE" && /macos-arm64/.test(error.message), "another architecture token is not rewritten");
   } finally { cleanup(wrong); }
   const p = prepare();
   try {
     const exact = "local-build://macos-aarch64/{value}";
     p.writeManifest({ refresh: p.ops().map((op) => (op.format ? { ...op, format: exact } : op)) });
-    run(p);
+    appendFileSync(p.at(`${PAYLOAD}/bin/legion`), "\nSIGNED");
+    refreshOnly(p);
     assert.equal(read(p, "share/legion/release.json").runtime.provenance, `local-build://macos-aarch64/${sha(readFileSync(p.at(`${PAYLOAD}/bin/legion`)))}`);
   } finally { cleanup(p); }
 });
@@ -210,9 +222,7 @@ test("currentMatches requires the original locator prefix, and format is applied
 test("a portable core digest that does not match fails verification instead of being rewritten", () => {
   const p = prepare({ portableCoreSha256: "0".repeat(64) });
   try {
-    const f = fakes(p);
-    assert.throws(() => run(p, f), (error) => error.code === "SIGN_MAC_FILES_REFRESH_VERIFY_FAILED");
-    assert.ok(!f.state.signed.includes(APP));
+    assert.throws(() => refreshOnly(p), (error) => error.code === "SIGN_MAC_FILES_REFRESH_VERIFY_FAILED");
     assert.equal(read(p, "share/legion/release.json").portableCoreSha256, "0".repeat(64));
   } finally { cleanup(p); }
 });
@@ -307,14 +317,12 @@ test("refresh refuses malformed operations, missing pointers and JSON it would h
     p.writeManifest({ refresh: [] });
     assert.throws(() => run(p), (error) => error.code === "SIGN_MAC_FILES_REFRESH_INVALID");
   } finally { cleanup(p); }
-  // These fail while the refresh runs, after the nested binaries are signed, so each starts from a fresh artifact.
+  // These fail while the refresh runs, so each starts from a fresh artifact.
   for (const [pointer, code] of [["/doesNotExist", "SIGN_MAC_FILES_REFRESH_POINTER_MISSING"], ["/schemaVersion", "SIGN_MAC_FILES_REFRESH_POINTER_INVALID"]]) {
     const r = prepare();
     try {
       r.writeManifest({ refresh: [{ ...r.ops()[0], pointer }] });
-      const f = fakes(r);
-      assert.throws(() => run(r, f), (error) => error.code === code, pointer);
-      assert.ok(!f.state.signed.includes(APP));
+      assert.throws(() => refreshOnly(r), (error) => error.code === code, pointer);
     } finally { cleanup(r); }
   }
   const q = prepare();
@@ -322,11 +330,7 @@ test("refresh refuses malformed operations, missing pointers and JSON it would h
     // Compact JSON would be reformatted by this tool's writer, so the refresh refuses it.
     const file = q.at(`${PAYLOAD}/plugin/release-binding.json`);
     writeFileSync(file, JSON.stringify(JSON.parse(readFileSync(file, "utf8"))));
-    const record = JSON.parse(readFileSync(q.metadata, "utf8"));
-    // The wrapper tree hash covers the rewritten file too: re-record every entry so only the format check can refuse.
-    for (const item of record.files) item.sha256 = fileEvidence(q.at(item.path)).sha256;
-    writeFileSync(q.metadata, JSON.stringify(record));
-    assert.throws(() => run(q), (error) => error.code === "SIGN_MAC_FILES_REFRESH_JSON_FORMAT");
+    assert.throws(() => refreshOnly(q), (error) => error.code === "SIGN_MAC_FILES_REFRESH_JSON_FORMAT");
   } finally { cleanup(q); }
 });
 

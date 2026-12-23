@@ -1,6 +1,6 @@
 // Consumer source contracts (CA-04, CA-07, CA-08). Every negative is SellRight's own bytes at the commit that failed (verbatim, or a
 // verbatim excerpt where the file is long), every repair is the bytes or tree that went green, and every positive control is a
-// legitimate shape the rule must keep accepting. The early-invocation tests run the shared entry points: `rightkit-gate check` and the
+// legitimate shape the rule must keep accepting. The early-invocation tests run the shared entry points: the app check's `main` and the
 // right-release guard that refuses before any build command starts.
 import assert from "node:assert/strict";
 import { spawnSync } from "./background-process.mjs";
@@ -8,12 +8,9 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { fileURLToPath } from "node:url";
-import { RULES, guardCommand } from "./app-check.mjs";
+import { RULES, guardCommand, main as appCheckMain } from "./app-check.mjs";
 import { CONSUMER_SOURCE_RULES, caddyBlocks, commandInputs, shellCommands, yamlEntries } from "./consumer-source-contracts.mjs";
-import { PARTIAL_EXIT } from "./bin/rightkit-gate.mjs";
 
-const PACKAGE = path.dirname(fileURLToPath(import.meta.url));
 const rule = (id) => CONSUMER_SOURCE_RULES.find((r) => r.id === id);
 
 /** Writes `tree` ({ path: text }) to a temp root and runs rule `id` over it; `extra` lists tracked paths that need no bytes. */
@@ -367,7 +364,7 @@ test("caddy-global-options (CA-08) positive controls: a default, a literal addre
 });
 
 // ---- early invocation ----------------------------------------------------------------------------------------------------------
-test("the consumer rules are app-check rules: rightkit-gate check reports them and right-release refuses a build before it starts", (t) => {
+test("the consumer rules are app-check rules: the app check reports them and right-release refuses a build before it starts", async (t) => {
   for (const r of CONSUMER_SOURCE_RULES) assert.equal(RULES.find((x) => x.id === r.id), r, `${r.id} is in RULES`);
   const repo = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "rk-consumer-gate-")));
   t.after(() => fs.rmSync(repo, { recursive: true, force: true }));
@@ -377,9 +374,14 @@ test("the consumer rules are app-check rules: rightkit-gate check reports them a
   fs.writeFileSync(path.join(repo, ".github/workflows/codeql.yml"), codeql(V4390, V4383));
   git("add", "-A"); git("commit", "-q", "-m", "dependabot #263");
   // The consumer contracts are release tier (app-check.mjs TIERS): the release tier reports them, and the shipping commands refuse on them.
-  const gate = spawnSync(process.execPath, [path.join(PACKAGE, "bin", "rightkit-gate.mjs"), "check", "--repo", repo, "--commit", "HEAD", "--rule-tier", "release"], { env: { ...process.env, GITHUB_ACTIONS: "true" }, encoding: "utf8" });
-  assert.equal(gate.status, 1, gate.stderr);
-  assert.match(gate.stdout, /^FAIL workflow-action-pair \(CA-04\): \.github\/workflows\/codeql\.yml:20 job analyze runs github\/codeql-action\/analyze@24c54180a607 \(v4\.38\.3\) but github\/codeql-action\/init@6f2ac81f5cd8 \(v4\.39\.0\)/m);
+  const check = async (...args) => {
+    const lines = [];
+    const code = await appCheckMain(["--repo", repo, "--commit", "HEAD", ...args], { out: (l) => lines.push(l), err: (l) => lines.push(l) });
+    return { code, text: lines.join("\n") };
+  };
+  const reported = await check("--rule-tier", "release");
+  assert.equal(reported.code, 1, reported.text);
+  assert.match(reported.text, /^FAIL workflow-action-pair \(CA-04\): \.github\/workflows\/codeql\.yml:20 job analyze runs github\/codeql-action\/analyze@24c54180a607 \(v4\.38\.3\) but github\/codeql-action\/init@6f2ac81f5cd8 \(v4\.39\.0\)/m);
   assert.equal(guardCommand({ args: ["build"], cwd: repo }), null, "build owes the compile tier: a consumer-contract finding does not stop it");
   const refused = guardCommand({ args: ["release"], cwd: repo });
   assert.equal(refused?.exitCode, 1);
@@ -387,6 +389,6 @@ test("the consumer rules are app-check rules: rightkit-gate check reports them a
   assert.match(refused.lines.at(-1), /^right-release release: the app check found problems in .*; nothing was started/);
   fs.writeFileSync(path.join(repo, ".github/workflows/codeql.yml"), codeql(V4390, V4390));
   git("commit", "-q", "-am", "bump both");
-  const green = spawnSync(process.execPath, [path.join(PACKAGE, "bin", "rightkit-gate.mjs"), "check", "--repo", repo, "--commit", "HEAD", "--only", CONSUMER_SOURCE_RULES.map((r) => r.id).join(",")], { encoding: "utf8" });
-  assert.equal(green.status, PARTIAL_EXIT, green.stdout + green.stderr);
+  const green = await check("--only", CONSUMER_SOURCE_RULES.map((r) => r.id).join(","));
+  assert.equal(green.code, 0, green.text);
 });

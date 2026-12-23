@@ -201,14 +201,16 @@ test("5.25 what the guard leaves alone: reads, the rest of the managed root, cas
 
 test("5.25 the real roots are the host's fixed managed root (Mac, Dell), never a throwaway root; no real root on Linux", () => {
   assert.deepEqual(realManagedRoots({ platform: "linux", env: {}, home: "/home/a" }), []);
-  assert.ok(realManagedRoots({ platform: "darwin", env: {}, home: "/Users/a" }).includes("/Volumes/D/.rightkit-managed"));
-  assert.ok(realManagedRoots({ platform: "win32", env: {}, home: "C:\\Users\\a" }).includes("D:\\.rightkit-managed"));
+  // The data root is .rustright now (4a566ab1f); the gate root and the legacy root, .rightkit-managed, still hold real state and stay guarded.
+  for (const root of ["/Volumes/D/.rustright", "/Volumes/D/.rightkit-managed"]) assert.ok(realManagedRoots({ platform: "darwin", env: {}, home: "/Users/a" }).includes(root), root);
+  for (const root of ["D:\\.rustright", "D:\\.rightkit-managed"]) assert.ok(realManagedRoots({ platform: "win32", env: {}, home: "C:\\Users\\a" }).includes(root), root);
+  const both = ["/Volumes/D/.rightkit-managed", "/Volumes/D/.rustright"];
   // A data root the environment names counts when it is real, and never when it is this guard's own throwaway root or a temp directory.
   const viaEnv = realManagedRoots({ platform: "darwin", env: { RIGHTKIT_DATA_ROOT: "/Volumes/E/.rightkit-managed" }, home: "/Users/a" });
   assert.ok(viaEnv.includes("/Volumes/E/.rightkit-managed") && viaEnv.includes("/Volumes/D/.rightkit-managed"));
   const throwaway = path.join(os.tmpdir(), "rightkit-release-test-root-abc");
-  assert.deepEqual(realManagedRoots({ platform: "darwin", env: { RIGHTKIT_DATA_ROOT: throwaway, RIGHTKIT_GUARD_DATA_ROOT: throwaway }, home: "/Users/a" }), ["/Volumes/D/.rightkit-managed"]);
-  assert.deepEqual(realManagedRoots({ platform: "darwin", env: { RIGHTKIT_DATA_ROOT: path.join(os.tmpdir(), "any") }, home: "/Users/a" }), ["/Volumes/D/.rightkit-managed"]);
+  assert.deepEqual(realManagedRoots({ platform: "darwin", env: { RIGHTKIT_DATA_ROOT: throwaway, RIGHTKIT_GUARD_DATA_ROOT: throwaway }, home: "/Users/a" }).sort(), both);
+  assert.deepEqual(realManagedRoots({ platform: "darwin", env: { RIGHTKIT_DATA_ROOT: path.join(os.tmpdir(), "any") }, home: "/Users/a" }).sort(), both);
 });
 
 const realRoot = process.platform === "darwin" ? "/Volumes/D/.rightkit-managed" : process.platform === "win32" ? "D:\\.rightkit-managed" : null;

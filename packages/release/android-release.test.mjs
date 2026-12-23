@@ -323,7 +323,7 @@ test("a receipt no longer matches a changed bundle", async (t) => {
 
 // ---- RA-08: the signing file's lifetime and the door's verdict on its handoff --------------------------------------------------------------------
 // Real host descriptions of createNativeRunner (build-launch.mjs), never an executor: `plan` maps and spawns nothing. A direct Linux host has no broker (its own Gradle gets the path);
-// a Mac host is a broker route, where bundle<Variant>Release is refused by the grammar and the signing file has no capability yet (native-signing-file-v1; the signed phase is OPEN and off).
+// a Mac host is a broker route, where the signing file has no capability yet (native-signing-file-v1; the signed phase is OPEN and off).
 const directHost = (root) => createNativeRunner({ cwd: root, env: { PATH: "/usr/bin" }, platform: "linux", exists: () => false, which: () => [], readFile: () => "" });
 const brokerHost = (root) => {
   const env = { PATH: "/usr/bin", HOME: "/Users/rk" };
@@ -336,7 +336,7 @@ test("release lane: the broker route refuses the signed phase before any secret 
   let read = false;
   const { run, record } = runner(ws, targetConfig(ws));
   await assert.rejects(run({ native: brokerHost(ws.root), credentialStore: { read: () => { read = true; return "x"; } } }),
-    (error) => error.code === "RK_NATIVE_TOOL_REFUSED" && /bundleRelease/.test(error.message) && /no secret was read and no signing file was written/.test(error.message) && !error.message.includes(PASSWORD));
+    (error) => error.code === "RK_NATIVE_SIGNING_FILE_UNSUPPORTED" && /signing-properties file handoff/.test(error.message) && /no secret was read and no signing file was written/.test(error.message) && !error.message.includes(PASSWORD));
   assert.equal(read, false);
   assert.equal(record.gradleCalls.length, 0);
   assert.equal(readdirSync(ws.scratch).length, 0, "no signing directory, not even the probe path, was created");
@@ -362,7 +362,7 @@ test("release lane dry run on a broker route reports the door's refusal and stil
   const result = await run({ dryRun: true, native: brokerHost(ws.root), credentialStore: { read: () => { read = true; return "x"; } }, runGradle: async () => {} });
   assert.equal(result.dryRun, true);
   assert.equal(read, false);
-  assert.ok(record.logs.some((line) => /dry-run: the door refuses this Gradle step.*RK_NATIVE_TOOL_REFUSED/.test(line)));
+  assert.ok(record.logs.some((line) => /dry-run: the door refuses this Gradle step.*RK_NATIVE_SIGNING_FILE_UNSUPPORTED/.test(line)));
   assert.equal(readdirSync(ws.scratch).length, 0);
 });
 

@@ -7,13 +7,14 @@ import test from "node:test";
 
 import { verifyStandaloneClones } from "./standalone-clone-verify.mjs";
 import { scratchHome } from "./test-support/scratch-env.mjs";
+import { needsRealHost } from "./test-support/real-host.mjs";
 
 function run(command, args, cwd) {
   const result = spawnSync(command, args, { cwd, encoding: "utf8", windowsHide: true });
   assert.equal(result.status, 0, `${command} ${args.join(" ")}\n${result.stderr}`);
 }
 
-test("standalone verifier clones, installs, doctors from a nested app root, and removes only its own temp tree", async (t) => {
+test("standalone verifier clones, installs, doctors from a nested app root, and removes only its own temp tree", { skip: needsRealHost("clones a scratch app and installs it with the real pnpm") }, async (t) => {
   const fixtureRoot = mkdtempSync(path.join(tmpdir(), "rightkit-standalone-fixture-"));
   t.after(() => rmSync(fixtureRoot, { recursive: true, force: true }));
   const source = path.join(fixtureRoot, "source");

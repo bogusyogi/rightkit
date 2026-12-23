@@ -10,26 +10,26 @@ import { loadVector } from './test-support/vectors.mjs';
 import { managedRuntimeClient, resolveLinuxBrokerRoute, runCargoSync } from './managed-cargo.mjs';
 
 const options = { platform: 'darwin', home: '/Users/test', env: {} };
-test('Mac control is internal & bulk data remains external; Windows keeps one root', () => {
-  const roots = resolveManagedRoots(options);
-  assert.equal(roots.controlRoot, '/Users/test/Library/Application Support/RightKit/build-control');
-  assert.equal(roots.dataRoot, '/Volumes/D/.rightkit-managed');
+test('Mac control is internal & bulk data remains external; Windows control is per user & data stays on D:', () => {
+  const roots = resolveManagedRoots({ ...options, layout: 'rustright' });
+  assert.equal(roots.controlRoot, '/Users/test/Library/Application Support/RustRight/build-control');
+  assert.equal(roots.dataRoot, '/Volumes/D/.rustright');
   assert.equal(roots.agentPolicy, `${roots.controlRoot}/agent-policy`);
-  const windows = resolveManagedRoots({ platform: 'win32', env: {} });
-  assert.equal(windows.controlRoot, 'D:\\.rightkit-managed');
-  assert.equal(windows.dataRoot, windows.controlRoot);
+  const windows = resolveManagedRoots({ platform: 'win32', home: 'C:\\Users\\t', env: {}, layout: 'rustright' });
+  assert.equal(windows.controlRoot, 'C:\\Users\\t\\AppData\\Local\\RustRight\\build-control');
+  assert.equal(windows.dataRoot, 'D:\\.rustright');
   assert.equal(windows.socket, null);
-  assert.equal(windows.runtimeCurrent, 'D:\\.rightkit-managed\\runtime', 'GB-63: the one fixed live runtime directory (the shared fixtures), no runtime-current link');
-  assert.equal(resolveManagedRoots({ ...options, env: { RIGHTKIT_MANAGED_ROOT: '/data' } }).controlRoot, roots.controlRoot);
+  assert.equal(windows.runtimeCurrent, `${windows.controlRoot}\\runtime`, 'GB-63: the one fixed live runtime directory (the shared fixtures), no runtime-current link');
+  assert.equal(resolveManagedRoots({ ...options, layout: 'rustright', env: { RIGHTKIT_MANAGED_ROOT: '/data' } }).controlRoot, roots.controlRoot);
 });
 
-test('socket discovery prefers internal, then legacy, with explicit endpoint authoritative', () => {
-  const roots = resolveManagedRoots(options); const seen = [];
+test('socket discovery prefers the current root, then the roots before the rename, with explicit endpoint authoritative', () => {
+  const roots = resolveManagedRoots({ ...options, layout: 'rustright' }); const seen = [];
   assert.equal(discoverBrokerSocket({}, { ...options, exists: (p) => { seen.push(p); return true; } }), roots.socket);
   assert.deepEqual(seen, [roots.socket]);
   seen.length = 0;
   assert.equal(discoverBrokerSocket({}, { ...options, exists: (p) => { seen.push(p); return p.startsWith(roots.legacyRoot); } }), `${roots.legacyRoot}/broker.sock`);
-  assert.deepEqual(seen, [roots.socket, `${roots.legacyRoot}/broker.sock`]);
+  assert.deepEqual(seen, [roots.socket, '/Volumes/D/.rustright/broker.sock', '/Users/test/Library/Application Support/RightKit/build-control/broker.sock', `${roots.legacyRoot}/broker.sock`]);
   assert.equal(discoverBrokerSocket({ RIGHTKIT_BUILD_BROKER_SOCKET: '/explicit' }, { ...options, exists: () => { throw new Error('must not inspect filesystem'); } }), '/explicit');
 });
 
@@ -50,9 +50,9 @@ test('Mac native client survives broker-managed HOME & retains broker endpoint',
   const exists = (file) => file === client || file === env.RIGHTKIT_BUILD_BROKER_SOCKET;
   assert.equal(managedRuntimeClient(env, 'darwin', exists), client);
   let call;
-  runCargoSync(['metadata', '--no-deps'], { env }, { platform: 'darwin', exists, spawn: (...args) => { call = args; return { status: 0 }; } });
+  runCargoSync(['check', '--no-deps'], { env }, { platform: 'darwin', exists, spawn: (...args) => { call = args; return { status: 0 }; } });
   assert.equal(call[0], client);
-  assert.deepEqual(call[1], ['cargo', 'metadata', '--no-deps']);
+  assert.deepEqual(call[1], ['cargo', 'check', '--no-deps']);
   assert.equal(call[2].env.RIGHTKIT_BUILD_BROKER_SOCKET, '/broker.sock');
   assert.equal(call[2].env.HOME, '/managed/build-home');
 });
@@ -65,26 +65,26 @@ test('native install lookup retains explicit Mac HOME & Windows drive layout', (
 });
 test('Mac managed Cargo never falls through to cargo; missing client or socket is typed', () => {
   const spawn = () => { throw new Error('direct cargo must not run'); };
-  assert.equal(runCargoSync(['metadata'], { env: {} }, { platform: 'darwin', exists: () => false, spawn }).error.code, 'RK_BROKER_UNAVAILABLE');
-  assert.equal(runCargoSync(['metadata'], { env: {} }, { platform: 'darwin', exists: (p) => p.endsWith('rustright'), spawn }).error.code, 'RK_BROKER_UNAVAILABLE');
-  assert.equal(runCargoSync(['metadata'], { env: { GITHUB_ACTIONS: 'true' } }, { platform: 'darwin', exists: () => false, spawn: (command) => ({ command }) }).command, 'cargo', 'hosted GitHub runner uses direct cargo');
-  assert.equal(runCargoSync(['metadata'], { env: { GITHUB_ACTIONS: 'true', RIGHTKIT_BUILD_BROKER_SOCKET: '/x' } }, { platform: 'darwin', exists: () => false, spawn }).error.code, 'RK_BROKER_UNAVAILABLE', 'managed host never falls back');
+  assert.equal(runCargoSync(['check'], { env: {} }, { platform: 'darwin', exists: () => false, spawn }).error.code, 'RK_BROKER_UNAVAILABLE');
+  assert.equal(runCargoSync(['check'], { env: {} }, { platform: 'darwin', exists: (p) => p.endsWith('rustright'), spawn }).error.code, 'RK_BROKER_UNAVAILABLE');
+  assert.equal(runCargoSync(['check'], { env: { GITHUB_ACTIONS: 'true' } }, { platform: 'darwin', exists: () => false, spawn: (command) => ({ command }) }).command, 'cargo', 'hosted GitHub runner uses direct cargo');
+  assert.equal(runCargoSync(['check'], { env: { GITHUB_ACTIONS: 'true', RIGHTKIT_BUILD_BROKER_SOCKET: '/x' } }, { platform: 'darwin', exists: () => false, spawn }).error.code, 'RK_BROKER_UNAVAILABLE', 'managed host never falls back');
   let call;
   const env = { RIGHTKIT_CONTROL_ROOT: '/internal', RIGHTKIT_BUILD_BROKER_SOCKET: '/explicit' };
-  runCargoSync(['metadata'], { env }, { platform: 'darwin', exists: () => true, spawn: (...args) => { call = args; return { status: 0 }; } });
+  runCargoSync(['check'], { env }, { platform: 'darwin', exists: () => true, spawn: (...args) => { call = args; return { status: 0 }; } });
   assert.equal(call[0], path.posix.join(process.env.HOME ?? '', 'Library/Application Support/RustRight/runtime/rustright'), 'GB-63: the live runtime at its final RustRight path is selected first');
   assert.equal(call[2].env.RIGHTKIT_BUILD_BROKER_SOCKET, '/explicit');
   assert.equal(runCargoSync([], { env: {} }, { platform: 'win32', exists: () => false, spawn: (command) => ({ command }) }).command, 'cargo');
 });
 
 // Shared root-resolution contract with RustRight (docs/contracts/managed-roots.md): the vector is RustRight's, pinned in test-support/vectors/vectors-source.json.
-// The `localappdata` cases are the post-cutover Windows default and stay skipped here until the coordinated flip.
-test("managed roots match the RustRight shared fixtures (legacy Windows default); `runtimeCurrent` is <control>/runtime", () => {
+// Each case states its own layout and Windows control default, so both the legacy and the current layout are held to the vector.
+test("managed roots match the RustRight shared fixtures in both layouts; `runtimeCurrent` is <control>/runtime", () => {
   const fixtures = loadVector("managed-roots.fixtures.json");
-  const cases = fixtures.cases.filter((c) => c.input.windowsControlDefault === "legacy");
-  assert.ok(cases.length >= 10);
-  for (const c of cases) {
-    const roots = resolveManagedRoots({ platform: c.input.platform, home: c.input.home, env: c.input.env });
+  assert.ok(fixtures.cases.length >= 30);
+  for (const c of fixtures.cases) {
+    const { platform, home, env, layout, windowsControlDefault } = c.input;
+    const roots = resolveManagedRoots({ platform, home, env, layout, windowsControlDefault });
     const actual = Object.fromEntries(Object.keys(c.expected).map((key) => [key, roots[key] ?? null]));
     assert.deepEqual(actual, c.expected, c.name);
   }
@@ -99,7 +99,7 @@ test("[GB-63] one resolver: RUSTRIGHT_* names beat their legacy RIGHTKIT_* spell
   assert.equal(roots({ RUSTRIGHT_MANAGED_ROOT: "/m1", RIGHTKIT_DATA_ROOT: "/d2" }).dataRoot, "/d2", "the kinds are tried in order (data, managed, external), each with its current name before its legacy one, as RustRight's resolver does");
   assert.equal(roots({}).runtimeRoot, "/Users/test/Library/Application Support/RustRight");
   assert.equal(roots({ RUSTRIGHT_RUNTIME_ROOT: "/lab/runtime-root" }).liveRuntime, "/lab/runtime-root/runtime");
-  assert.equal(resolveManagedRoots({ platform: "win32", home: "C:\\Users\\t", env: {} }).liveRuntime, "D:\\.rustright\\runtime");
+  assert.equal(resolveManagedRoots({ platform: "win32", home: "C:\\Users\\t", env: {} }).liveRuntime, "C:\\Users\\t\\AppData\\Local\\RustRight\\runtime");
 });
 
 test("[GB-63] the installed client is selected in one order: the live runtime, then <control>/runtime, then the legacy runtime-current link last; PATH decoys play no part; a Windows client is the native .exe", () => {
@@ -153,20 +153,20 @@ test('the gate runs root is the managed data root on Mac and Windows and a per-a
 test('[RA-18] a Linux or other host with no named data root defaults to the account state directory, never the Mac volume; a named root resolves exactly as the shared fixtures say', () => {
   for (const platform of ['linux', 'freebsd']) {
     const roots = resolveManagedRoots({ platform, home: '/home/test', env: {} });
-    assert.equal(roots.dataRoot, '/home/test/.local/state/rightkit');
+    assert.equal(roots.dataRoot, '/home/test/.local/state/rustright');
     assert.equal(roots.controlRoot, roots.dataRoot, 'control equals data off Mac, as RustRight resolves it');
-    assert.equal(roots.socket, '/home/test/.local/state/rightkit/broker.sock');
-    assert.equal(roots.runtimeCurrent, '/home/test/.local/state/rightkit/runtime');
-    assert.equal(roots.liveRuntime, '/home/test/.local/state/rightkit/runtime', 'no runtime root of its own off Mac and Windows: the control root');
+    assert.equal(roots.socket, '/home/test/.local/state/rustright/broker.sock');
+    assert.equal(roots.runtimeCurrent, '/home/test/.local/state/rustright/runtime');
+    assert.equal(roots.liveRuntime, '/home/test/.local/state/rustright/runtime', 'no runtime root of its own off Mac and Windows: the control root');
     assert.equal(roots.legacyRoot, '/Volumes/D/.rightkit-managed', 'the shared fixtures pin legacyRoot on every platform; it is a name, not a default');
     for (const value of Object.values(roots)) assert.ok(!String(value).startsWith('/Volumes') || value === roots.legacyRoot, String(value));
-    assert.equal(gateRunsRoot({ platform, env: {}, home: '/home/test' }), `${roots.dataRoot}/runs`, 'the runs root is the data root\'s: one answer');
+    assert.equal(gateRunsRoot({ platform, env: {}, home: '/home/test' }), '/home/test/.local/state/rightkit/runs', 'the runs root is the gate root\'s, which keeps its earlier place');
   }
   const named = resolveManagedRoots({ platform: 'linux', home: '/home/test', env: { RUSTRIGHT_DATA_ROOT: '/srv/rk', RUSTRIGHT_CONTROL_ROOT: '/srv/ctl' } });
   assert.deepEqual([named.dataRoot, named.controlRoot, named.socket], ['/srv/rk', '/srv/ctl', '/srv/ctl/broker.sock']);
   // The managed platforms keep their defaults.
-  assert.equal(resolveManagedRoots({ platform: 'darwin', home: '/Users/test', env: {} }).dataRoot, '/Volumes/D/.rightkit-managed');
-  assert.equal(resolveManagedRoots({ platform: 'win32', home: 'C:\\Users\\t', env: {} }).dataRoot, 'D:\\.rightkit-managed');
+  assert.equal(resolveManagedRoots({ platform: 'darwin', home: '/Users/test', env: {}, layout: 'rustright' }).dataRoot, '/Volumes/D/.rustright');
+  assert.equal(resolveManagedRoots({ platform: 'win32', home: 'C:\\Users\\t', env: {}, layout: 'rustright' }).dataRoot, 'D:\\.rustright');
 });
 
 // The declared Linux route, over real files, a real symlink and a real unix socket: the lookup answers with the client the gate's executor drives, or with none.

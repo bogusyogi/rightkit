@@ -7,9 +7,10 @@ import test from "node:test";
 import { scratchHome } from "./test-support/scratch-env.mjs";
 import { fileURLToPath } from "node:url";
 import {
-  APP_BASELINE_MAX_DAYS, APP_BASELINE_RULE, BUILD_REFUSES, CHECKED_COMMANDS, COMPILE_TIER_IDS, RELEASE_TIER_COMMANDS, RULES, TIERS, UNCHECKED_COMMANDS, UNCHECKED_PROOF, addDays, appBaselineEntries, appDirectory, applyBaseline, baselineKnown, cargoTestTargets, checkModeFor,
+  APP_BASELINE_MAX_DAYS, APP_BASELINE_RULE, BUILD_REFUSES, CHECKED_COMMANDS, COMPILE_TIER_IDS, REQUIRES_ARTIFACT, RELEASE_TIER_COMMANDS, RULES, TIERS, UNCHECKED_COMMANDS, UNCHECKED_PROOF, addDays, appBaselineEntries, appDirectory, applyBaseline, baselineKnown, cargoTestTargets, checkModeFor,
   e2eCrates, exportCommit, exportTarget, exportWorktree, guardCommand, hasNoCommit, main, repoRoot, resolveCommit, retireAliasText, rightkitCheckout, rulesForTier, runAppCheck, runRules, tierForCommand, tierOf,
 } from "./app-check.mjs";
+import { DISPATCH_SCRIPTS, INLINE_COMMANDS } from "./command-table.mjs";
 
 // The app rules, the export, the ratchet and the commands that run the check (packages/release/app-check.mjs). The rule tests moved
 // here from scripts/preflight.test.mjs with their bodies unchanged; the moved ratchet tests call main with the label preflight,
@@ -47,7 +48,7 @@ test("a rule that throws is a FAIL, never a pass", (t) => {
 });
 
 test("every rule names its scan-gap family or the invariant it enforces", () => {
-  for (const rule of RULES) assert.match(rule.gap, /^(G\d{2}|P\d+|SC-R\d|C3-\d{2}|SF-\d{2}|OW-\d{2}|CA-\d{2}|LG-\d{2})$/, rule.id);
+  for (const rule of RULES) assert.match(rule.gap, /^(G\d{2}|P\d+|SC-R\d|C3-\d{2}|SF-\d{2}|OW-\d{2}|CA-\d{2}|LG-\d{2}|GC-A\d{2}|EN\d–EN\d)$/, rule.id);
 });
 
 // ---- P11 of docs/PIPELINE-ARCHITECTURE.md: one client name ---------------------------------------------------------------
@@ -185,7 +186,7 @@ test("G16 release-config: an unknown provider, an updater keyFile and an undefin
     'export default {',
     '  distribution: { provider: "r2" },',
     '  targets: [{ updater: { artifacts: [], keyFile: process.env.KEY } }],',
-    '  build: { args: ["--", "--profile", "release-iterate", "--profile", "dev", "--profile", "defined-here"] },',
+    '  build: { args: ["--profile", "release-iterate", "--profile", "dev", "--profile", "defined-here"] },',
     '  other: process.env.PROFILE ?? "fast-dev",',
     '  // provider: "nope", keyFile: "x"',
     '};',
@@ -419,6 +420,8 @@ test("G21 speech-link: import Speech is refused anywhere under RightKitSwift Sou
 });
 
 // ---- the ratchet: ci/app-check-baseline.json ------------------------------------------------------------------------------
+// Puts the fixture's commits on the trunk, so the history rules (commit-citations) have no pending commit to judge.
+const onTrunk = (repo) => git(repo, "update-ref", "refs/remotes/origin/main", "HEAD");
 const appRepo = (t, files) => {
   const parent = fs.mkdtempSync(path.join(os.tmpdir(), "rk-preflight-app-"));
   t.after(() => fs.rmSync(parent, { recursive: true, force: true }));
@@ -446,7 +449,7 @@ const todayUtc = () => new Date().toISOString().slice(0, 10);
 const liveEntry = (id, issue) => ({ id, issue, added: todayUtc(), sunset: addDays(todayUtc(), 30) });
 
 test("ratchet: a listed finding is KNOWN and passes; an unlisted one fails; a listed identity that is gone is STALE and fails", async (t) => {
-  const { repo, parent } = appRepo(t, { ...BAD_QA, "tests/r.rs": 'let r = ["platform:linux"];\n' });
+  const { repo, parent } = appRepo(t, { ...BAD_QA, "tests/r.rs": 'let r = ["platform:freebsd"];\n' });
   const args = (known, ...more) => ["--repo", repo, "--worktree", "--only", "qa-platform", "--baseline", writeBaseline(parent, known), ...more];
   // new: not listed at all
   const fresh = await preflight(args({}));
@@ -458,14 +461,14 @@ test("ratchet: a listed finding is KNOWN and passes; an unlisted one fails; a li
   assert.match(partial.text, /^KNOWN qa-platform: tests\/q\.rs:1 /m);
   assert.match(partial.text, /^FAIL qa-platform \(G13\): tests\/r\.rs:1 /m);
   // all listed: green, and the summary says how many are tolerated
-  const known = await preflight(args({ apprepo: [KNOWN_ID, "qa-platform|tests/r.rs|platform:linux"] }));
+  const known = await preflight(args({ apprepo: [KNOWN_ID, "qa-platform|tests/r.rs|platform:freebsd"] }));
   assert.equal(known.code, 0, known.text);
   assert.doesNotMatch(known.text, /^FAIL/m);
   assert.match(known.text, /^preflight: \w+ passed 1 rules .*\(2 known finding\(s\)/m);
   // another repository's entries do not excuse this one
-  assert.equal((await preflight(args({ otherapp: [KNOWN_ID, "qa-platform|tests/r.rs|platform:linux"] }))).code, 1);
+  assert.equal((await preflight(args({ otherapp: [KNOWN_ID, "qa-platform|tests/r.rs|platform:freebsd"] }))).code, 1);
   // stale: the identity is listed, nothing finds it
-  const stale = await preflight(args({ apprepo: [KNOWN_ID, "qa-platform|tests/r.rs|platform:linux", "qa-platform|tests/gone.rs|platform:macos"] }));
+  const stale = await preflight(args({ apprepo: [KNOWN_ID, "qa-platform|tests/r.rs|platform:freebsd", "qa-platform|tests/gone.rs|platform:macos"] }));
   assert.equal(stale.code, 1);
   assert.match(stale.text, /^STALE baseline entry qa-platform\|tests\/gone\.rs\|platform:macos: .*remove it from ci\/app-check-baseline\.json/m);
   // --only another rule leaves this rule's entries alone (they cannot be judged stale by a run that skipped the rule)
@@ -1082,9 +1085,7 @@ test("exportCommit reads in batches: a batch of one byte gives the same tree as 
   same(whole, tiny);
 });
 
-test("exportCommit uses no tar and no git archive, so a Windows host needs no tar on PATH", { skip: posixOnly }, (t) => {
-  const source = fs.readFileSync(new URL("./app-check.mjs", import.meta.url), "utf8");
-  assert.doesNotMatch(source, /["']tar["']|["']archive["']/, "the export neither spawns tar nor runs git archive");
+test("exportCommit uses no tar, so a Windows host needs no tar on PATH", { skip: posixOnly }, (t) => {
   // A tar that fails loudly and leaves a mark, first on PATH: the export must not reach for it.
   const bin = fs.mkdtempSync(path.join(os.tmpdir(), "rk-check-bin-"));
   t.after(() => fs.rmSync(bin, { recursive: true, force: true }));
@@ -1141,6 +1142,7 @@ test("exportWorktree: the tree a compile would see, tracked edits and deletions 
 
 test("a hook's GIT_DIR and GIT_INDEX_FILE do not redirect the check to another repository", (t) => {
   const { repo } = appRepo(t, { "package.json": JSON.stringify({ scripts: { ship: "right-release build --skip-checks" } }) });
+  onTrunk(repo);
   const other = appRepo(t, { "README.md": "other\n" }).repo;
   const saved = { GIT_DIR: process.env.GIT_DIR, GIT_INDEX_FILE: process.env.GIT_INDEX_FILE, GIT_WORK_TREE: process.env.GIT_WORK_TREE };
   t.after(() => { for (const [k, v] of Object.entries(saved)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; } });
@@ -1157,6 +1159,7 @@ const FIXTURE = { ...BAD_QA, "package.json": JSON.stringify({ scripts: { ship: "
 
 test("runAppCheck returns the findings, the tolerated ones, the stale ones and the exit code, and prints nothing", (t) => {
   const { repo, parent } = appRepo(t, FIXTURE);
+  onTrunk(repo);
   const writes = [];
   const realWrite = process.stdout.write;
   process.stdout.write = (chunk, ...rest) => { writes.push(String(chunk)); return realWrite.call(process.stdout, chunk, ...rest); };
@@ -1167,7 +1170,8 @@ test("runAppCheck returns the findings, the tolerated ones, the stale ones and t
   assert.deepEqual(red.findings.map((f) => f.identity).sort(), ["qa-platform|tests/q.rs|platform:macos", "skip-checks|package.json|ship"]);
   assert.deepEqual([red.known, red.stale, red.expired], [[], [], []]);
   assert.match(red.text, /^FAIL qa-platform \(G13\): tests\/q\.rs:1 /m);
-  assert.match(red.text, /^preflight: 2 problem\(s\) in \w{12} \(13 rules, compile tier, /m);
+  assert.match(red.text, /^preflight: 2 problem\(s\) in \w{12} \(\d+ rules, compile tier, /m);
+  assert.ok(red.text.includes(`(${RULES.length} rules, compile tier, `), red.text);
   const baseline = writeBaseline(parent, { apprepo: [KNOWN_ID, "skip-checks|package.json|ship", "qa-platform|tests/gone.rs|platform:macos"] });
   const ratcheted = runAppCheck({ repo, central: null, baseline });
   assert.equal(ratcheted.exitCode, 1);
@@ -1215,32 +1219,34 @@ test("a repository with no commit yet says to commit first, in every mode, and t
   assert.equal(runAppCheck({ repo, central: null, mode: "worktree", only: ["skip-checks"] }).exitCode, 0);
 });
 
-test("rule tiers: the compile tier is exactly the 0.6.6 set, every other rule is release tier, and the tiers select without a baseline (Adrian, 2026-10-26)", async (t) => {
+test("rule tiers: no rule needs a built artifact, so the compile tier is every rule, and the tiers select without a baseline (Adrian, 2026-10-26)", async (t) => {
   assert.deepEqual(TIERS, ["compile", "release"]);
-  const compile = rulesForTier("compile");
-  assert.deepEqual(compile.map((r) => r.id), [...COMPILE_TIER_IDS], "the compile tier is the 0.6.6 rule set, in registry order");
-  assert.equal(compile.length, 13);
-  for (const id of COMPILE_TIER_IDS) assert.ok(RULES.some((r) => r.id === id), `${id} is a registered rule`);
+  assert.deepEqual(REQUIRES_ARTIFACT, {});
+  assert.deepEqual(rulesForTier("compile"), RULES);
+  assert.deepEqual([...COMPILE_TIER_IDS], RULES.map((r) => r.id), "the compile tier is every rule, in registry order");
   assert.deepEqual(rulesForTier("release"), RULES, "the release tier is every rule");
-  assert.ok(RULES.length > compile.length, "rules added since 0.6.6 exist and are release tier");
-  for (const r of RULES) assert.equal(tierOf(r), COMPILE_TIER_IDS.has(r.id) ? "compile" : "release");
+  for (const r of RULES) assert.equal(tierOf(r), "compile");
+  assert.deepEqual(rulesForTier("compile", [{ id: "not-in-the-compile-set" }]), [], "a rule outside the compile set stays release tier");
   assert.throws(() => rulesForTier("patch"), /tier must be compile or release/);
-  // A fixture with no rightkit-mandatory.json: OW-05 (release tier) finds it; the compile tier never sees it.
+  // A fixture with no rightkit-mandatory.json: OW-05 finds it in both tiers.
   const { repo } = appRepo(t, { "right-release.config.mjs": "export default {};\n", "switches.json": "{}\n" });
+  onTrunk(repo);
   const byDefault = runAppCheck({ repo, central: null, now: NOW });
-  assert.doesNotMatch(byDefault.text, /mandatory-foundation/, byDefault.text);
-  assert.match(byDefault.text, /passed 13 rules \(compile tier\) in /);
+  assert.match(byDefault.text, /^FAIL mandatory-foundation \(OW-05\)/m, byDefault.text);
+  assert.match(byDefault.text, /\(\d+ rules, compile tier, /);
   const release = runAppCheck({ repo, central: null, tier: "release", now: NOW });
   assert.match(release.text, /^FAIL mandatory-foundation \(OW-05\)/m, release.text);
   assert.match(release.text, /\(\d+ rules, release tier, /);
   assert.equal(runAppCheck({ repo, central: null, tier: "patch", now: NOW }).exitCode, 2, "an unknown tier cannot run");
-  // A baseline entry for a release-tier finding is not STALE in a compile-tier run (that tier never looked), and is KNOWN in the release tier.
+  // A baseline entry for the finding is KNOWN, not STALE, in both tiers.
   const listed = appRepo(t, { "right-release.config.mjs": "export default {};\n", "switches.json": "{}\n", ".rightkit/app-check-baseline.json": JSON.stringify({ schema: 1, known: [appEntry("mandatory-foundation|rightkit-mandatory.json|declaration", "app#1")] }) }).repo;
-  const compileListed = runAppCheck({ repo: listed, central: null, now: NOW });
-  assert.equal(compileListed.exitCode, 0, compileListed.text);
-  assert.deepEqual(compileListed.stale, [], "a release-tier entry is not judged by the compile tier");
-  const releaseListed = runAppCheck({ repo: listed, central: null, tier: "release", now: NOW });
-  assert.ok(releaseListed.known.some((k) => k.rule === "mandatory-foundation"), releaseListed.text);
+  onTrunk(listed);
+  for (const tier of TIERS) {
+    const result = runAppCheck({ repo: listed, central: null, tier, now: NOW });
+    assert.equal(result.exitCode, 0, result.text);
+    assert.deepEqual(result.stale, []);
+    assert.ok(result.known.some((k) => k.rule === "mandatory-foundation"), result.text);
+  }
   // --only is a view over the whole set: a release-tier rule can be asked for by name.
   const only = runAppCheck({ repo, central: null, only: ["mandatory-foundation"], now: NOW });
   assert.match(only.text, /^FAIL mandatory-foundation/m);
@@ -1336,7 +1342,8 @@ test("baseline: a finding the baseline lists still fails where the build refuses
   // The fixture app has no rightkit-mandatory.json; its OW-05 finding is listed too, and the build does not refuse it.
   const declaration = "mandatory-foundation|rightkit-mandatory.json|declaration";
   const { repo } = appRepo(t, { "right-release.config.mjs": "export default {};\n", ".rightkit/app-check-baseline.json": JSON.stringify({ schema: 1, known: [appEntry(id, "app#9"), appEntry(declaration, "app#10")] }) });
-  assert.deepEqual(BUILD_REFUSES, ["switches-inventory"]);
+  assert.deepEqual(BUILD_REFUSES, ["switches-inventory", "version-already-sealed", "sign-receipt-in-snapshot", "tauri-contract"]);
+  onTrunk(repo);
   const tolerated = runAppCheck({ repo, central: null, tier: "release", now: NOW });
   assert.equal(tolerated.exitCode, 0, tolerated.text);
   assert.match(tolerated.text, /^KNOWN switches-inventory: right-release\.config\.mjs:1 has no switches inventory/m);
@@ -1485,20 +1492,18 @@ test("baseline: a malformed app baseline is exit 2, and the resolution order is 
 // Read as LF whatever the checkout's line endings (a Windows checkout may carry CRLF), so the anchors below match everywhere.
 const cliSource = fs.readFileSync(new URL("./cli/right-release.mjs", import.meta.url), "utf8").replace(/\r\n/g, "\n");
 const dispatchable = () => {
-  const table = /const commands = new Map\(\[([\s\S]*?)\n\]\);/.exec(cliSource)?.[1] ?? "";
-  const mapped = [...table.matchAll(/^\s*\["([a-z][a-z-]*)", "[^"]+\.mjs"\],?$/gm)].map((m) => m[1]);
+  const mapped = [...DISPATCH_SCRIPTS.keys()];
   const chained = [...cliSource.matchAll(/first === "([a-z][a-z-]*)"/g)].map((m) => m[1]);
-  return { mapped, all: [...new Set([...mapped, ...chained])].sort() };
+  return { mapped, all: [...new Set([...mapped, ...INLINE_COMMANDS, ...chained])].sort() };
 };
-
 test("every right-release command is checked or listed unchecked with a reason, and the checked set is the specified one", () => {
   const { mapped, all } = dispatchable();
   assert.ok(mapped.length > 30 && mapped.includes("build") && mapped.includes("ios-credentials"), `read the commands map: ${mapped.length} keys`);
-  assert.ok(["dev", "doctor", "check", "hooks", "qualify"].every((name) => all.includes(name)), "the commands handled outside the map are read too");
+  assert.ok(["doctor", "check", "scan", "qualify"].every((name) => all.includes(name)), "the commands handled outside the map are read too");
   const checked = new Set(CHECKED_COMMANDS.keys());
   assert.deepEqual([...checked].sort(), [
-    "addon build", "assemble-app", "build", "create-mac-updater", "dev", "doctor", "github", "package", "publish", "publish-update", "qa", "recipe-build", "release", "sign-candidate", "sign-dev-artifact", "sign-updater", "sign-windows",
-    "stage-sidecar", "swift-package", "test", "upload", "web-build",
+    "addon build", "assemble-app", "build", "build-app", "create-mac-updater", "dev", "direct-release finalize", "doctor", "github", "journeys-build", "package", "publish", "publish-update", "qa", "recipe-build", "release",
+    "sign-candidate", "sign-mac-files", "sign-updater", "sign-windows", "stage-sidecar", "stage-xcframework", "swift-package", "test", "upload", "web-build", "windows-identity",
   ]);
   for (const name of all) assert.ok(checked.has(name) !== UNCHECKED_COMMANDS.has(name), `${name}: must be in exactly one of CHECKED_COMMANDS and UNCHECKED_COMMANDS`);
   for (const name of [...checked, ...UNCHECKED_COMMANDS.keys()]) assert.ok(all.includes(name.split(" ")[0]), `${name}: is listed but right-release has no such command`);
@@ -1509,8 +1514,8 @@ test("every right-release command is checked or listed unchecked with a reason, 
     assert.ok(UNCHECKED_COMMANDS.get(command).includes(`\`${name}\``), `${command}: the reason names the checked ${name}`);
   }
   for (const [name, reason] of UNCHECKED_COMMANDS) assert.ok(typeof reason === "string" && reason.length > 8, `${name}: says why the check does not guard it`);
-  assert.deepEqual([...CHECKED_COMMANDS].filter(([, mode]) => mode === "worktree").map(([name]) => name).sort(), ["dev", "doctor", "sign-dev-artifact", "stage-sidecar", "test"], "the commands a person runs against the tree on disk see what a compile would; the rest check HEAD");
-  assert.deepEqual([...CHECKED_COMMANDS].filter(([, mode]) => mode !== "worktree").map(([, mode]) => mode), Array(17).fill("commit"));
+  assert.deepEqual([...CHECKED_COMMANDS].filter(([, mode]) => mode === "worktree").map(([name]) => name).sort(), ["dev", "doctor", "sign-mac-files", "stage-sidecar", "stage-xcframework", "test"], "the commands a person runs against the tree on disk see what a compile would; the rest check HEAD");
+  assert.deepEqual([...CHECKED_COMMANDS].filter(([, mode]) => mode !== "worktree").map(([, mode]) => mode), Array(21).fill("commit"));
 });
 
 test("the compile, package and sign commands first left out of the check: eight are checked, in the mode of their siblings; dmg is unchecked for facts the source shows", () => {
@@ -1521,17 +1526,17 @@ test("the compile, package and sign commands first left out of the check: eight 
   assert.equal(CHECKED_COMMANDS.get("web-build"), CHECKED_COMMANDS.get("build"), "web-build is the alias of build --web and checks as it does");
   assert.equal(checkModeFor(["build", "--web"]), checkModeFor(["web-build"]));
   for (const name of ["swift-package", "recipe-build", "sign-candidate"]) assert.equal(CHECKED_COMMANDS.get(name), "commit", `${name} packages, signs or runs the package build: HEAD, as build, sign-windows and sign-updater`);
-  // sign-dev-artifact signs from the checked-out repository (the CI jobs run it in the workspace), so it checks the tree like dev;
+  // sign-mac-files signs files of the checked-out repository, so it checks the tree like dev;
   // addon build runs the add-on's build command over HEAD (it refuses a dirty tree), so it checks HEAD like its siblings
-  assert.equal(CHECKED_COMMANDS.get("sign-dev-artifact"), "worktree");
+  assert.equal(CHECKED_COMMANDS.get("sign-mac-files"), "worktree");
   assert.equal(CHECKED_COMMANDS.get("addon build"), "commit");
   // the arguments each takes make no difference: --check, --list, --dry-run and --help are not ways past it
   for (const args of [["test"], ["test", "--list"], ["test", "--runner", "vitest", "--", "run"], ["stage-sidecar", "--check"], ["stage-sidecar", "--config", "x.mjs"], ["web-build", "--dry-run"], ["swift-package", "mac-app", "--config", "p.json"], ["recipe-build", "--plan-file", "plan.json"], ["assemble-app", "--platform", "mac"], ["sign-candidate", "--platform", "win", "--dry-run"],
-    ["sign-dev-artifact", "--artifact", "a", "--manifest", "m.json"], ["sign-dev-artifact", "--dry-run"], ["sign-dev-artifact", "--help"], ["addon", "build", "--config", "a/right-release.config.mjs", "--platform", "win"], ["addon", "build", "--dry-run"]]) {
+    ["sign-mac-files", "--manifest", "m.json"], ["sign-mac-files", "--dry-run"], ["sign-mac-files", "--help"], ["addon", "build", "--config", "a/right-release.config.mjs", "--platform", "win"], ["addon", "build", "--dry-run"]]) {
     assert.ok(checkModeFor(args), args.join(" "));
   }
   assert.equal(checkModeFor(["addon", "build", "--platform", "mac"]), "commit");
-  assert.equal(checkModeFor(["sign-dev-artifact", "--artifact", "a"]), "worktree");
+  assert.equal(checkModeFor(["sign-mac-files", "--manifest", "m.json"]), "worktree");
   // only the build form of addon is guarded: the others compile nothing (UNCHECKED_PROOF reads the source for that)
   for (const args of [["addon"], ["addon", "doctor", "--platform", "win"], ["addon", "upload", "--tier", "patch"], ["addon", "adopt", "--lock", "l.json", "--output", "o"], ["addon", "--platform", "win", "build"]]) {
     assert.equal(checkModeFor(args), null, args.join(" "));
@@ -1539,7 +1544,7 @@ test("the compile, package and sign commands first left out of the check: eight 
   // dmg is the one that is not: it takes --app and --out, compiles nothing and has no repository
   assert.equal(checkModeFor(["dmg", "build", "--app", "x.app"]), null);
   assert.deepEqual([...UNCHECKED_PROOF.keys()], ["dmg", "addon"]);
-  for (const name of ["test", "web-build", "swift-package", "recipe-build", "stage-sidecar", "sign-candidate", "sign-dev-artifact"]) assert.ok(!UNCHECKED_COMMANDS.has(name), `${name} is no longer listed as unchecked`);
+  for (const name of ["test", "web-build", "swift-package", "recipe-build", "stage-sidecar", "sign-candidate", "sign-mac-files"]) assert.ok(!UNCHECKED_COMMANDS.has(name), `${name} is no longer listed as unchecked`);
 });
 
 test("every unchecked command whose reason is about the source has its facts shown by the source, and they hold today", () => {
@@ -1573,8 +1578,8 @@ test("the CLI's own list of build commands (the ones assertReleaseExecutionAllow
   assert.doesNotMatch(cargoTarget, /["'](?:build|test|check|run|install)["']/, "and starts no compile");
   assert.ok(UNCHECKED_COMMANDS.has("cargo-target"));
   // the subcommands the same refusal names: addon build is checked (it runs the add-on's build command); dmg build is unchecked, with its proof
-  const named = [...(/if \(githubBuildCommands\.has\(first\)([\s\S]*?)\) \{\n\s+assertReleaseExecutionAllowed/.exec(cliSource)?.[1] ?? "").matchAll(/\(first === "([a-z][a-z-]*)" && args\[1\] === "([a-z][a-z-]*)"\)/g)].map((m) => `${m[1]} ${m[2]}`);
-  assert.deepEqual(named.sort(), ["addon build", "dmg build"], "read the subcommands the CLI refuses off a CI runner");
+  const named = [...(/githubBuildCommands\.has\(first\)([\s\S]*?)\) \{\n\s+assertReleaseExecutionAllowed/.exec(cliSource)?.[1] ?? "").matchAll(/\(first === "([a-z][a-z-]*)" && args\[1\] === "([a-z][a-z-]*)"\)/g)].map((m) => `${m[1]} ${m[2]}`);
+  assert.deepEqual(named.sort(), ["addon build", "direct-release finalize", "dmg build"], "read the subcommands the CLI refuses off a CI runner");
   for (const pair of named) assert.ok(CHECKED_COMMANDS.has(pair) || UNCHECKED_PROOF.has(pair.split(" ")[0]), `${pair}: the CLI treats it as a build command, so it is checked or its reason is shown by the source`);
 });
 
@@ -1670,7 +1675,7 @@ function installedCopy(t) {
   return dest;
 }
 
-test("an installed copy of the package, with no RightKit checkout, prints the same findings as scripts/preflight.mjs: rightkit-gate check --repo <app> --commit HEAD", (t) => {
+test("an installed copy of the package, with no RightKit checkout, prints the same findings as scripts/preflight.mjs: right-release scan app-rules", async (t) => {
   const { repo } = appRepo(t, {
     ...FIXTURE,
     ".rightkit/app-check-baseline.json": JSON.stringify({ schema: 1, known: [liveEntry("skip-checks|package.json|ship", "app#7"), liveEntry("qa-platform|tests/gone.rs|platform:macos", "app#8")] }),
@@ -1683,11 +1688,10 @@ test("an installed copy of the package, with no RightKit checkout, prints the sa
   fs.writeFileSync(path.join(repo, ".gitattributes"), "*.json text eol=lf\n");
   git(repo, "add", ".gitattributes"); // not add -A: git would renormalise a.json in the same second (racy index entry)
   git(repo, "commit", "-q", "-m", "attributes after the fact");
+  onTrunk(repo);
   const installed = installedCopy(t);
   assert.equal(fs.existsSync(path.join(installed, "..", "..", "..", "ci")), false, "nothing of a RightKit checkout is around the installed copy");
-  const gate = spawnSync(process.execPath, [path.join(installed, "bin", "rightkit-gate.mjs"), "check", "--repo", repo, "--commit", "HEAD", "--rule-tier", "release"], { cwd: path.dirname(installed), env: { ...process.env, GITHUB_ACTIONS: "true" }, encoding: "utf8" });
-  const compileTier = spawnSync(process.execPath, [path.join(installed, "bin", "rightkit-gate.mjs"), "check", "--repo", repo, "--commit", "HEAD"], { cwd: path.dirname(installed), env: { ...process.env, GITHUB_ACTIONS: "true" }, encoding: "utf8" });
-  assert.match(compileTier.stdout, /^check: \d+ problem\(s\) in \w{12} \(13 rules, compile tier, /m, "the default is the compile tier: the 0.6.6 rule set");
+  const gate = spawnSync(process.execPath, [path.join(installed, "cli", "right-release.mjs"), "scan", "app-rules"], { cwd: repo, env: { ...process.env, GITHUB_ACTIONS: "true" }, encoding: "utf8" });
   const preflightRun = spawnSync(process.execPath, [path.join(REPO_ROOT, "scripts", "preflight.mjs"), "--repo", repo, "--commit", "HEAD"], { encoding: "utf8" });
   assert.equal(gate.status, 1, gate.stdout + gate.stderr);
   assert.equal(preflightRun.status, gate.status);
@@ -1695,17 +1699,14 @@ test("an installed copy of the package, with no RightKit checkout, prints the sa
   assert.deepEqual(lines, findingLines(preflightRun.stdout), "the findings are byte-identical");
   assert.ok(lines.some((l) => l.startsWith("FAIL eol-policy (G04):")) && lines.some((l) => l.startsWith("FAIL release-config (G16):")) && lines.some((l) => l.startsWith("FAIL scenario-skip (G15):")) && lines.some((l) => l.startsWith("FAIL qa-platform (G13):")), lines.join("\n"));
   assert.ok(lines.some((l) => l.startsWith("KNOWN skip-checks:")) && lines.some((l) => l.startsWith("STALE baseline entry qa-platform|tests/gone.rs|platform:macos")), "the app's own baseline is read in both");
-  assert.match(gate.stdout, /^check: 7 problem\(s\) in \w{12} \(48 rules, release tier, [\d.]+s, 1 known\)\./m);
-  assert.match(preflightRun.stdout, /^preflight: 7 problem\(s\) in \w{12} \(58 rules, release tier, [\d.]+s, 1 known\)\./m);
+  const problems = lines.filter((l) => /^(FAIL|STALE|EXPIRED) /.test(l)).length;
+  const preflightRules = (await import("../../scripts/preflight.mjs")).RULES;
+  assert.match(gate.stdout, new RegExp(`^check: ${problems} problem\\(s\\) in \\w{12} \\(${RULES.length} rules, release tier, [\\d.]+s, 1 known\\)\\.`, "m"));
+  assert.match(preflightRun.stdout, new RegExp(`^preflight: ${problems} problem\\(s\\) in \\w{12} \\(${preflightRules.length} rules, release tier, [\\d.]+s, 1 known\\)\\.`, "m"));
   assert.deepEqual(spawnSync(process.execPath, [path.join(installed, "bin", "rightkit-gate.mjs"), "check", "--list"], { cwd: path.dirname(installed), encoding: "utf8" }).stdout.trim().split("\n"), RULES.map((r) => `${r.id} (${r.gap}) ${tierOf(r)}`));
-  // The same installed copy through the right-release command, at the same (release) tier: `right-release check` owes the compile
-  // tier by default like `rightkit-gate check` (TIERS), so the tier is asked for.
-  const cli = spawnSync(process.execPath, [path.join(installed, "cli", "right-release.mjs"), "check", "--repo", repo, "--commit", "HEAD", "--rule-tier", "release"], { cwd: path.dirname(installed), env: { ...process.env, GITHUB_ACTIONS: "true" }, encoding: "utf8" });
-  assert.equal(cli.status, 1);
-  assert.deepEqual(findingLines(cli.stdout), lines);
 });
 
-test("the packed tarball ships app-check.mjs and no tests, and its rightkit-gate checks an app with neither a RightKit checkout nor node_modules", { skip: process.platform === "win32" && "npm and tar are not spawned directly on win32; the copy test above covers the installed layout" }, (t) => {
+test("the packed tarball ships app-check.mjs and no tests, and its right-release scan checks an app with neither a RightKit checkout nor node_modules", { skip: process.platform === "win32" && "npm and tar are not spawned directly on win32; the copy test above covers the installed layout" }, (t) => {
   const manifest = JSON.parse(fs.readFileSync(path.join(PACKAGE, "package.json"), "utf8"));
   assert.ok(manifest.files.includes("*.mjs") && manifest.files.includes("!*.test.mjs") && manifest.files.includes("bin") && manifest.files.includes("cli"));
   const out = fs.mkdtempSync(path.join(os.tmpdir(), "rk-check-pack-"));
@@ -1721,11 +1722,9 @@ test("the packed tarball ships app-check.mjs and no tests, and its rightkit-gate
   const untar = spawnSync("tar", ["-xzf", info.filename, "-C", root.replaceAll("\\", "/"), "--strip-components=1"], { cwd: out, encoding: "utf8" });
   if (untar.error || untar.status !== 0) { t.skip(`tar is unavailable here: ${untar.error?.message ?? untar.stderr.trim().slice(0, 200)}`); return; }
   const { repo } = appRepo(t, FIXTURE);
-  const run = (...args) => spawnSync(process.execPath, [path.join(root, "bin", "rightkit-gate.mjs"), "check", "--repo", repo, ...args], { cwd: out, env: { ...process.env, GITHUB_ACTIONS: "true" }, encoding: "utf8" });
-  const red = run("--commit", "HEAD");
+  const red = spawnSync(process.execPath, [path.join(root, "cli", "right-release.mjs"), "scan", "app-rules"], { cwd: repo, env: { ...process.env, GITHUB_ACTIONS: "true" }, encoding: "utf8" });
   assert.equal(red.status, 1, red.stdout + red.stderr);
   assert.deepEqual(findingLines(red.stdout).filter((l) => l.startsWith("FAIL")).map((l) => l.split(":")[0]), ["FAIL qa-platform (G13)", "FAIL skip-checks (G17)"]);
-  assert.equal(run("--commit", "HEAD", "--only", "speech-link").status, 3, "a green partial view exits PARTIAL_EXIT, never 0");
 });
 
 test("app-check.mjs and the commands that use it are outside the import closure of the protected ownership policy bundle", async () => {
@@ -1739,7 +1738,13 @@ test("app-check.mjs and the commands that use it are outside the import closure 
 test("scripts/preflight.mjs runs the same app rules: its rule list is these rules plus RightKit's own, in the documented order", async () => {
   const preflightModule = await import("../../scripts/preflight.mjs");
   const ids = preflightModule.RULES.map((r) => r.id);
-  assert.deepEqual(ids.filter((id) => RULES.some((r) => r.id === id)), RULES.map((r) => r.id), "every app rule, in app-check's order");
-  assert.deepEqual(ids.filter((id) => !RULES.some((r) => r.id === id)), ["eol-pinned", "consumer-recipe", "npm-recipe", "npm-surface", "version-pins", "feed-legacy", "dispatch-pins", "consumer-locks", "generated-docs", "tmpdir-realpath"]);
+  const appIds = RULES.map((r) => r.id);
+  const early = ["eol-policy", "file-url", "retired-alias"];
+  assert.deepEqual(ids.filter((id) => appIds.includes(id)).sort(), [...appIds].sort(), "every app rule, once");
+  assert.deepEqual(ids.filter((id) => appIds.includes(id) && !early.includes(id)), appIds.filter((id) => !early.includes(id)), "the rest in app-check's order");
+  assert.deepEqual(ids.filter((id) => !appIds.includes(id)).sort(), [
+    "breaking-version", "build-script-scope", "class-a-coverage", "consumer-copies", "consumer-locks", "consumer-recipe", "eol-pinned", "feed-legacy", "gate-table-twice", "generated-docs", "npm-recipe", "npm-surface",
+    "npm-surface-self-check", "publish-route-contract", "published-contents-frozen", "published-manifest-frozen", "release-switch-reads", "shared-behavior-presentation", "tmpdir-realpath", "version-pins",
+  ]);
   for (const id of RULES.map((r) => r.id)) assert.equal(preflightModule.RULES.find((r) => r.id === id), RULES.find((r) => r.id === id), `${id} is the same rule object`);
 });

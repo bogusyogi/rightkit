@@ -59,7 +59,7 @@ test("data: appendLedger refuses to follow a link at the ledger file", { skip: p
 
 test("data: readLedger keeps the latest record of each call and reports every call that is not a completed success", (t) => {
   const dir = scratch(t); const token = scanTokenOf("cargo-deny");
-  assert.deepEqual(readLedger(dir, token), { entries: [], problems: [] }, "no file: no calls");
+  assert.deepEqual(readLedger(dir, token), { entries: [], problems: [], malformed: 0 }, "no file: no calls");
   appendLedger(dir, token, call("a", "pending")); appendLedger(dir, token, call("a", "ran", { exit: 0 }));
   appendLedger(dir, token, call("b", "pending")); appendLedger(dir, token, call("b", "verified"));
   let read = readLedger(dir, token);
@@ -120,6 +120,7 @@ const memoryFs = (files) => {
   return { exists: (p) => all.has(norm(p)) || [...all.keys()].some((k) => k.startsWith(`${norm(p)}/`)), readFile: (p) => { const v = all.get(norm(p)); if (v === undefined) throw new Error(`ENOENT ${p}`); return v; }, realpath: (p) => p };
 };
 const FILES = {
+  "Cargo.toml": '[workspace]\nmembers = ["crates/foo"]\n',
   "crates/foo/Cargo.toml": 'edition = "2024"\nversion = "1.2.3"\nlicense = "MIT"\n', "crates/foo/CHANGELOG.md": "## 1.2.3\n- x\n", "crates/foo/src/lib.rs": "pub fn f() {}\n", "Cargo.lock": "version = 4\n",
   "ci/advisory-exceptions.json": JSON.stringify({ schema: 1, exceptions: [] }), "deny.toml": '[advisories]\nunmaintained = "workspace"\nyanked = "deny"\nignore = []\n', ".cargo/audit.toml": "[advisories]\nignore = []\n",
 };

@@ -4,8 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { fileURLToPath } from "node:url";
-import { RULES, runRules } from "./app-check.mjs";
+import { RULES, runAppCheck, runRules } from "./app-check.mjs";
 import { canonicalJson, readDeclaration, safeRelative, SOURCE_CLOSURE_RULES, sourceClosure, transformedDigest } from "./source-closure-rules.mjs";
 import { spawnSync } from "./background-process.mjs";
 
@@ -85,7 +84,6 @@ test("source-closure: an unsafe or malformed source is a finding and is never re
   assert.match(found[0].problem, /unsafe path or malformed digest: \.\.\/outside\.txt, scripts\/ci\/audit-qualification-records\.py/);
 });
 
-const GATE = path.join(path.dirname(fileURLToPath(import.meta.url)), "bin", "rightkit-gate.mjs");
 const MOBILE_ID = "legion-provider-registry/without-qualification-metadata/v1";
 // A record sealed the way Legion's mobile producer seals providers.json (audit-mobile-native-enrollment.py:74-89): benchmark without
 // status, qualificationDigest and qualification.
@@ -101,19 +99,19 @@ const gateCheck = (t, files) => {
   const { root } = tree(t, files);
   const git = (...a) => spawnSync("git", a, { cwd: root, encoding: "utf8" });
   git("init", "-q"); git("add", "-A"); git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "fixture");
-  return spawnSync(process.execPath, [GATE, "check", "--repo", root, "--commit", "HEAD", "--only", "source-closure"], { encoding: "utf8" });
+  return runAppCheck({ repo: root, commit: "HEAD", only: ["source-closure"] });
 };
 
-test("source-closure: red, through rightkit-gate check: a mutated source declared normalised with only a reason keeps its old digest and is refused", (t) => {
+test("source-closure: red, through the committed app check: a mutated source declared normalised with only a reason keeps its old digest and is refused", (t) => {
   const mutated = { ...V1, "src/registry/providers.json": providers({ providers: [{ id: "b", benchmark: { status: "qualified", requiredForCleanClaim: true } }] }) };
   const declaration = declare([{ file: INDEX, where: { family: "code-mobile-sdk" }, paths: ["src/registry/providers.json"], reason: "the producer digests a projection of providers.json" }]);
   const run = gateCheck(t, { ...mutated, ".rightkit/source-closures.json": declaration, [INDEX]: index([mobile(V1)]) });
-  assert.equal(run.status, 1, run.stdout + run.stderr);
-  assert.match(run.stdout, /FAIL source-closure \(SF-01\): \.rightkit\/source-closures\.json normalized #0: transform must name an approved RightKit identity .*a repository never supplies its own transform or pointers/);
-  assert.match(run.stdout, /FAIL source-closure \(SF-01\): qualification\/provider-accuracy\/index\.json code\.mobile \(\/entries\/0\): sealed source closure stale\/incomplete: 1 source\(s\) changed since the record was sealed: src\/registry\/providers\.json/);
+  assert.equal(run.exitCode, 1, `${run.text}\n${run.errText}`);
+  assert.match(run.text, /FAIL source-closure \(SF-01\): \.rightkit\/source-closures\.json normalized #0: transform must name an approved RightKit identity .*a repository never supplies its own transform or pointers/);
+  assert.match(run.text, /FAIL source-closure \(SF-01\): qualification\/provider-accuracy\/index\.json code\.mobile \(\/entries\/0\): sealed source closure stale\/incomplete: 1 source\(s\) changed since the record was sealed: src\/registry\/providers\.json/);
 });
 
-test("source-closure: red, through rightkit-gate check: repository-chosen json-drop pointers cannot drop a new consumed field", (t) => {
+test("source-closure: red, through the committed app check: repository-chosen json-drop pointers cannot drop a new consumed field", (t) => {
   // The audit counterexample on d45185a (exit 0 there): seal {"id":"p"}, add a field, declare json-drop of that field.
   const sources = { "src/p.json": sha(canonicalJson({ id: "p" })) };
   const run = gateCheck(t, {
@@ -121,9 +119,9 @@ test("source-closure: red, through rightkit-gate check: repository-chosen json-d
     "index.json": { entries: [{ provider: "p", family: "f", sourceClosure: seal(sources) }] },
     ".rightkit/source-closures.json": declare([{ file: "index.json", paths: ["src/p.json"], transform: { kind: "json-drop", drop: ["/newConsumedField"] }, reason: "the producer ignores this field entirely" }]),
   });
-  assert.equal(run.status, 1, run.stdout + run.stderr);
-  assert.match(run.stdout, /FAIL source-closure \(SF-01\): \.rightkit\/source-closures\.json normalized #0: transform must name an approved RightKit identity/);
-  assert.match(run.stdout, /FAIL source-closure \(SF-01\): index\.json p \(\/entries\/0\): sealed source closure stale\/incomplete: 1 source\(s\) changed since the record was sealed: src\/p\.json/);
+  assert.equal(run.exitCode, 1, `${run.text}\n${run.errText}`);
+  assert.match(run.text, /FAIL source-closure \(SF-01\): \.rightkit\/source-closures\.json normalized #0: transform must name an approved RightKit identity/);
+  assert.match(run.text, /FAIL source-closure \(SF-01\): index\.json p \(\/entries\/0\): sealed source closure stale\/incomplete: 1 source\(s\) changed since the record was sealed: src\/p\.json/);
 });
 
 test("source-closure: red: an approved identity never excuses a deleted source", (t) => {

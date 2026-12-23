@@ -10,7 +10,7 @@ import {
   verifyMacBundle, verifyReleaseBinding, verifyWindowsPayload, writeReleaseBinding, resolveNestedApp,
 } from "./assembled-app.mjs";
 import { assembleApp, nsisArguments, parseAssembleArgs } from "./assemble-app-command.mjs";
-import { validateDevelopmentConfig } from "./development.mjs";
+import { resolveAssembledInstall } from "./install-assembled-app.mjs";
 
 const sha = (text) => createHash("sha256").update(text).digest("hex");
 const TRIPLE = "aarch64-apple-darwin";
@@ -257,19 +257,19 @@ test("Windows validation refuses duplicate (case-insensitive) targets and a miss
   assert.equal(validateWindowsAssembly(winSpec()).stagingOutput, "dist/staging/windows/Demo");
 });
 
-test("development validation accepts assembled-app and checks the assembly with the install keys", () => {
+test("development install resolution accepts assembled-app and checks the assembly with the install keys", () => {
   const config = { assembly: { mac: macSpec() }, development: { targets: { mac: { build: [{ cmd: "node", args: ["x"] }], install: { kind: "assembled-app", destination: "/Applications/Demo.app", identifiers: { ".": "com.example.demo" }, verifyBinaries: ["Contents/MacOS/Demo"] } } } } };
-  assert.doesNotThrow(() => validateDevelopmentConfig(config, "mac", { root: "/work" }));
+  assert.doesNotThrow(() => resolveAssembledInstall({ config: config, platform: "mac" }));
   const wrongPath = structuredClone(config); wrongPath.development.targets.mac.install.destination = "/Applications/Other.app";
-  assert.throws(() => validateDevelopmentConfig(wrongPath, "mac", { root: "/work" }), /production install path/);
+  assert.throws(() => resolveAssembledInstall({ config: wrongPath, platform: "mac" }), /production install path/);
   const noAssembly = structuredClone(config); delete noAssembly.assembly;
-  assert.throws(() => validateDevelopmentConfig(noAssembly, "mac", { root: "/work" }), /no assembly\.mac/);
+  assert.throws(() => resolveAssembledInstall({ config: noAssembly, platform: "mac" }), /declares no assembly\.mac/);
   const extra = structuredClone(config); extra.development.targets.mac.install.signing = "-";
-  assert.throws(() => validateDevelopmentConfig(extra, "mac", { root: "/work" }), /unknown key\(s\): signing/);
+  assert.throws(() => resolveAssembledInstall({ config: extra, platform: "mac" }), /unknown key\(s\): signing/);
   const winConfig = { assembly: { win: winSpec() }, development: { targets: { win: { build: [{ cmd: "node", args: ["x"] }], install: { kind: "assembled-app", installDirectory: "%LOCALAPPDATA%/Programs/Demo", stop: { scheduledTask: "Demo agent", process: "Demo.exe" }, restart: { scheduledTask: true, launch: "Demo.exe" } } } } } };
-  assert.doesNotThrow(() => validateDevelopmentConfig(winConfig, "win", { root: "C:/work" }));
+  assert.doesNotThrow(() => resolveAssembledInstall({ config: winConfig, platform: "win" }));
   winConfig.development.targets.win.install.restart.launch = "../x.exe";
-  assert.throws(() => validateDevelopmentConfig(winConfig, "win", { root: "C:/work" }), /contained/);
+  assert.throws(() => resolveAssembledInstall({ config: winConfig, platform: "win" }), /contained/);
 });
 
 test("assemble-app arguments", () => {

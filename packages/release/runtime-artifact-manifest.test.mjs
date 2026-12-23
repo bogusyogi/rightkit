@@ -17,7 +17,7 @@ const evidenceDigest = "b".repeat(64);
 
 test("runtime artifact app registry includes existing Suite and QTS consumers", () => {
   assert.deepEqual([...RIGHT_SUITE_APP_KEYS].sort(), [
-    "coderight", "genright", "heardright", "mailright", "scraperight", "screenright", "viewright", "voiceright",
+    "coderight", "ember", "genright", "heardright", "mailright", "pulse", "scraperight", "screenright", "viewright", "voiceright",
   ]);
 });
 

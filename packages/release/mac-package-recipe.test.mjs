@@ -1,12 +1,19 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
-import test from 'node:test';
+import test, { after } from 'node:test';
+import { spawnSync } from './background-process.mjs';
+import { needsRealHost } from './test-support/real-host.mjs';
 import {
   globToRegExp, MacPackageRecipeError, runMacPackageRecipe, validateMacPackageConfig, validateMacPackageTarget,
 } from './mac-package-recipe.mjs';
 
 const IDENTITY = 'Developer ID Application: Orthic Labs (TEAM123456)';
-const appRoot = path.resolve('/work/demo');
+// Signing the app ends in a read-back with the real plutil, lipo and codesign, which needs a really signed .app on disk.
+const SIGNS = { skip: process.platform === 'darwin' ? needsRealHost("ad hoc signs a scratch app and reads it back with this Mac's codesign, lipo and plutil") : 'the signed-policy read-back needs macOS tools' };
+const appRoot = SIGNS.skip ? path.resolve('/work/demo') : realpathSync(mkdtempSync(path.join(os.tmpdir(), 'rightkit-mac-recipe-')));
 const app = path.join(appRoot, 'build', 'Demo.app');
 const dmg = path.join(appRoot, 'build', 'Demo_1.0.0_universal.dmg');
 const updater = `${app}.tar.gz`;
@@ -15,6 +22,17 @@ const framework = path.join(app, 'Contents', 'Frameworks', 'Lib.framework');
 const helper = path.join(app, 'Contents', 'Helpers', 'tool');
 const entitlements = path.join(appRoot, 'entitlements.plist');
 const background = path.join(appRoot, 'dmg-bg.png');
+
+if (!SIGNS.skip) {
+  after(() => rmSync(appRoot, { recursive: true, force: true }));
+  const ok = (file, args) => { const result = spawnSync(file, args, { encoding: 'utf8' }); assert.equal(result.status, 0, result.stderr); };
+  const binary = path.join(app, 'Contents', 'MacOS', 'Demo');
+  mkdirSync(path.dirname(binary), { recursive: true });
+  writeFileSync(path.join(app, 'Contents', 'Info.plist'), '<plist version="1.0"><dict><key>CFBundleExecutable</key><string>Demo</string><key>CFBundleIdentifier</key><string>app.demo</string></dict></plist>');
+  writeFileSync(entitlements, '<plist version="1.0"><dict><key>com.apple.security.cs.allow-jit</key><true/></dict></plist>');
+  ok('/usr/bin/lipo', ['/usr/bin/true', '-thin', 'x86_64', '-output', binary]);
+  ok('/usr/bin/codesign', ['--force', '--options', 'runtime', '--entitlements', entitlements, '--sign', '-', app]);
+}
 
 const macPackage = (over = {}) => ({
   universal: true,
@@ -43,7 +61,7 @@ function harness({ target = targetFor(), failAt, thin = [], accept = 'Accepted',
     discover: () => nestedFound,
     listFiles: () => globHits,
     evidence: () => ({ sha256: '0', sizeBytes: 1 }),
-    hashFile: () => '0',
+    hashFile: (file) => (existsSync(file) ? createHash('sha256').update(readFileSync(file)).digest('hex') : '0'),
     fs: {
       existsSync: (file) => existing.has(file),
       statSync: (file) => ({ isFile: () => file !== framework }),
@@ -143,7 +161,7 @@ test('globToRegExp: * stays in a segment, ** spans segments, ? is one character'
   assert.ok(globToRegExp('Contents/Frameworks/**').test('Contents/Frameworks/x/y'));
 });
 
-test('full run: lipo check, nested (deepest first), app, DMG, DMG sign, notarize+staple, then updater', () => {
+test('full run: lipo check, nested (deepest first), app, DMG, DMG sign, notarize+staple, then updater', SIGNS, () => {
   const h = harness();
   const result = h.run();
   assert.deepEqual(result.steps, ['universal', 'sign-nested', 'sign-app', 'dmg', 'sign-dmg', 'notarize', 'updater']);
@@ -155,7 +173,7 @@ test('full run: lipo check, nested (deepest first), app, DMG, DMG sign, notarize
   assert.equal(result.receipt.notarization.status, 'Accepted');
 });
 
-test('nested code is signed deepest first and without entitlements; the app gets runtime and entitlements; the DMG gets neither runtime nor entitlements', () => {
+test('nested code is signed deepest first and without entitlements; the app gets runtime and entitlements; the DMG gets neither runtime nor entitlements', SIGNS, () => {
   const h = harness();
   h.run();
   const argsFor = (name) => h.calls.sign.find((args) => path.basename(args.at(-1)) === name);
@@ -176,7 +194,7 @@ test('nested code is signed deepest first and without entitlements; the app gets
   assert.deepEqual(dmgArgs, ['--force', '--timestamp', '--sign', IDENTITY, dmg]);
 });
 
-test('DMG options, notarize options and updater commands carry the configured values', () => {
+test('DMG options, notarize options and updater commands carry the configured values', SIGNS, () => {
   const h = harness();
   h.run();
   assert.deepEqual(h.calls.dmg, { app, out: dmg, volname: 'Demo', background, window: [660, 400], appPosition: [158, 231], applicationsPosition: [492, 231] });
@@ -191,7 +209,7 @@ test('DMG options, notarize options and updater commands carry the configured va
   assert.deepEqual(h.calls.signUpdater.options.env, {});
 });
 
-test('notarize:false and updater:false skip those steps and never call them', () => {
+test('notarize:false and updater:false skip those steps and never call them', SIGNS, () => {
   const target = targetFor({ macPackage: macPackage({ notarize: false, updater: false, universal: false }) });
   const h = harness({ target });
   const result = h.run();
@@ -203,12 +221,12 @@ test('notarize:false and updater:false skip those steps and never call them', ()
   assert.ok(!h.events.some((event) => event.startsWith('lipo:')));
 });
 
-test('an app with no nested code skips the nested step', () => {
+test('an app with no nested code skips the nested step', SIGNS, () => {
   const h = harness({ nestedFound: [] });
   assert.deepEqual(h.run().steps, ['universal', 'sign-app', 'dmg', 'sign-dmg', 'notarize', 'updater']);
 });
 
-test('nested globs add files, de-duplicate against discovery and still sign deepest first', () => {
+test('nested globs add files, de-duplicate against discovery and still sign deepest first', SIGNS, () => {
   const dylib = path.join(app, 'Contents', 'Frameworks', 'extra', 'deep', 'libz.dylib');
   const target = targetFor({ macPackage: macPackage({ nested: ['Contents/Frameworks/**/*.dylib'] }) });
   const h = harness({ target, globHits: ['Contents/Frameworks/extra/deep/libz.dylib', 'Contents/Helpers/tool'], nestedFound: [framework, frameworkBin, helper] });
@@ -276,21 +294,22 @@ test('an identity lookup failure is a typed signing error and nothing is signed'
   assert.ok(!h.events.some((event) => event.startsWith('sign:')));
 });
 
-test('a DMG build failure removes the DMG and never notarizes', () => {
+test('a DMG build failure removes the DMG and never notarizes', SIGNS, () => {
   const h = harness({ failAt: 'dmg' });
   assert.throws(() => h.run(), (error) => error.code === 'MAC_PACKAGE_DMG_FAILED' && /dmg exploded/.test(error.message) && error.cause instanceof Error);
   assert.ok(!h.events.includes('notarize'));
   assert.ok(!h.existing.has(dmg));
 });
 
-test('a DMG signing failure removes the unsigned DMG and never notarizes', () => {
+test('a DMG signing failure removes the unsigned DMG and never notarizes', SIGNS, () => {
   const h = harness({ failAt: 'sign:Demo_1.0.0_universal.dmg' });
   assert.throws(() => h.run(), (error) => error.code === 'MAC_PACKAGE_SIGN_FAILED');
+  assert.ok(h.events.includes('dmg'), 'the failure is the DMG signature, after the DMG was built');
   assert.ok(!h.events.includes('notarize'));
   assert.ok(!h.existing.has(dmg));
 });
 
-test('a notarization failure removes the DMG and never builds the updater', () => {
+test('a notarization failure removes the DMG and never builds the updater', SIGNS, () => {
   const h = harness({ failAt: 'notarize' });
   assert.throws(() => h.run(), (error) => error.code === 'MAC_PACKAGE_NOTARIZE_FAILED' && /notarize exploded/.test(error.message));
   assert.ok(!h.events.includes('run:tar'));
@@ -298,27 +317,27 @@ test('a notarization failure removes the DMG and never builds the updater', () =
   assert.ok(!h.existing.has(dmg));
 });
 
-test('a receipt that is not Accepted fails the run', () => {
+test('a receipt that is not Accepted fails the run', SIGNS, () => {
   const h = harness({ accept: 'Invalid' });
   assert.throws(() => h.run(), (error) => error.code === 'MAC_PACKAGE_NOTARIZE_FAILED' && /Accepted/.test(error.message));
   assert.ok(!h.existing.has(dmg));
 });
 
-test('an updater tar failure removes both the DMG and the half-built updater', () => {
+test('an updater tar failure removes both the DMG and the half-built updater', SIGNS, () => {
   const h = harness({ failAt: 'tar' });
   assert.throws(() => h.run(), (error) => error.code === 'MAC_PACKAGE_UPDATER_FAILED');
   assert.ok(!h.events.includes('updater-sign'));
   assert.ok(!h.existing.has(dmg));
 });
 
-test('an updater signing failure removes the DMG and the tarball', () => {
+test('an updater signing failure removes the DMG and the tarball', SIGNS, () => {
   const h = harness({ failAt: 'updater-sign' });
   assert.throws(() => h.run(), (error) => error.code === 'MAC_PACKAGE_UPDATER_FAILED' && /updater signing/.test(error.message));
   assert.ok(!h.existing.has(dmg));
   assert.ok(!h.existing.has(updater));
 });
 
-test('an updater signer that leaves no .sig fails closed', () => {
+test('an updater signer that leaves no .sig fails closed', SIGNS, () => {
   const h = harness();
   h.deps.signUpdater = () => {};
   assert.throws(() => h.run(), (error) => error.code === 'MAC_PACKAGE_INPUT_MISSING' && /updater artifact not found/.test(error.message));

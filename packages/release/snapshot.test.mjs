@@ -12,10 +12,7 @@ import path from "node:path";
 import test from "node:test";
 import { spawn, spawnSync } from "./background-process.mjs";
 import { SnapshotError, hostManagedRootFor, keyPath, neutralIgnored, repoKey, repositoryOf, requireManagedRoot, resolveCommit, treeEntries, snapshotCommand, snapshotRoot, snapshotTree, syncSnapshot, verifySnapshot, acquireSnapshotLock } from "./snapshot.mjs";
-import { holderFile, ownershipFile, readHolder } from "./build-ownership.mjs";
 import { HOST_CONFIG_SCHEMA, hostConfigFile, readSnapshotRootConfig } from "./snapshot-root-config.mjs";
-import { main, classAEnvironmentDigest, installedDependencyDigest } from "./bin/rightkit-gate.mjs";
-import { commitFiles } from "./snapshot-check.mjs";
 import { SEALED_ATTRIBUTES, SEALED_GIT, createSealedGitDir, sealedConfigArgs, sealedEnv } from "./snapshot-git.mjs";
 import { pathToFileURL } from "node:url";
 
@@ -74,8 +71,6 @@ function fixture(t, files = { "Cargo.toml": "[workspace]\n", "src/lib.rs": "pub 
   git(repo, "init", "-q", "-b", "main");
   write(repo, files);
   const commit = commitAll(repo);
-  // Each fixture's root has a parent of its own, so the owner record derived beside it (ownershipFile beside: root, per repository key) is its own too:
-  // one test's kept or stale record can never make a later test busy.
   const root = path.join(tmp(t, "rk-snap-own-"), "root");
   fs.mkdirSync(root, { mode: 0o700 });
   return { repo, root, commit, dir: path.join(root, repoKey(keyPath(repo))) };
@@ -153,10 +148,6 @@ test("§1 root: no environment variable relocates the Mac/Dell root; the one-tim
   const configFile = noConfig(t);
   assert.equal(snapshotRoot({ platform: "linux", env: { RIGHTKIT_SNAPSHOT_TEST_RUN: "zzz", XDG_STATE_HOME: "/s" }, home: "/home/a", configFile }), "/s/rightkit/snapshots");
   assert.equal(snapshotRoot({ platform: "linux", env: { RIGHTKIT_SNAPSHOT_TEST_RUN: "zzz", RIGHTKIT_SNAPSHOT_ROOT: "/data/snaps" }, home: "/home/a", configFile: hostConfig(t, { snapshotRoot: "/data/real" }) }), "/data/real");
-  // And the owner record, per repository key, follows the same fixed path.
-  const owner = (env) => ownershipFile({ platform: "darwin", env, home: "/Users/a", repository: "0123456789abcdef" });
-  assert.equal(owner({ RIGHTKIT_SNAPSHOT_TEST_RUN: "zzz" }), owner({}));
-  assert.equal(owner({}), "/Volumes/D/.rightkit-managed/build-ownership/0123456789abcdef/owner.json");
 });
 
 test("§1 root durability: a sibling named like `..x` is inside scratch or temp, not outside (a path is outside only as `..` or `..<sep>…`)", (t) => {
@@ -212,17 +203,15 @@ test("snapshot CLI: an injected snapshotRoot is the root, and the environment is
   const f = fixture(t);
   const out = [], err = [];
   const env = { ...process.env, RIGHTKIT_SNAPSHOT_ROOT: "/Volumes/D/scratch/never", RIGHTKIT_SNAPSHOT_TEST_RUN: "x/../y" };
-  const code = snapshotCommand({ cwd: f.repo, env, platform: process.platform, snapshotRoot: f.root, out: (m) => out.push(m), err: (m) => err.push(m), acquireOwnership: (q) => { assert.equal(q.snapshot, f.dir); assert.equal(q.file, path.join(path.dirname(f.root), "build-ownership", repoKey(keyPath(f.repo)), "owner.json")); return { handle: "h", joined: false, reclaimed: null, release: () => ({ released: true }) }; } }, ["--commit", f.commit, "--json"]);
+  const code = snapshotCommand({ cwd: f.repo, env, platform: process.platform, snapshotRoot: f.root, out: (m) => out.push(m), err: (m) => err.push(m) }, ["--commit", f.commit, "--json"]);
   assert.equal(code, 0, err.join("\n"));
   assert.equal(JSON.parse(out.at(-1)).path, f.dir);
   // Without the injection the root is the host's: on Linux the host configuration file's (here a scratch root: refused before anything
   // runs); the environment variable of the same name names nothing.
   const refused = [];
-  assert.equal(snapshotCommand({ cwd: f.repo, env, platform: "linux", home: "/home/a", configFile: hostConfig(t, { snapshotRoot: "/Volumes/D/scratch/never" }), out: () => {}, err: (m) => refused.push(m), acquireOwnership: () => { throw new Error("must not acquire"); } }, ["--commit", f.commit]), 2);
+  assert.equal(snapshotCommand({ cwd: f.repo, env, platform: "linux", home: "/home/a", configFile: hostConfig(t, { snapshotRoot: "/Volumes/D/scratch/never" }), out: () => {}, err: (m) => refused.push(m) }, ["--commit", f.commit]), 2);
   assert.match(refused.join("\n"), /gate host configuration.*scratch root/);
-  const ignored = [];
-  assert.equal(snapshotCommand({ cwd: f.repo, env, platform: "linux", home: "/home/a", configFile: noConfig(t), snapshotRoot: undefined, out: () => {}, err: (m) => ignored.push(m), acquireOwnership: () => { throw new Error("stop here: the root was resolved without the variable"); } }, ["--commit", f.commit]), 2);
-  assert.doesNotMatch(ignored.join("\n"), /scratch root/, "RIGHTKIT_SNAPSHOT_ROOT was not read");
+  assert.equal(snapshotRoot({ platform: "linux", env: { ...env, XDG_STATE_HOME: "" }, home: "/home/a", configFile: noConfig(t) }), "/home/a/.local/state/rightkit/snapshots", "RIGHTKIT_SNAPSHOT_ROOT was not read");
 });
 
 test("§1 commit-only build & E1: the snapshot is the commit's tree; a dirty checkout neither blocks nor leaks; the checkout is untouched", (t) => {
@@ -487,33 +476,6 @@ test("§1 gate-written .git/config: only the config-only origin file is allowed 
   assert.equal(fs.existsSync(path.join(f.dir, ".git")), false);
 });
 
-// Review item5-r1 finding 8: the success exit hid a kept ownership record.
-test("snapshot CLI: a sync whose build ownership release keeps the record exits 1 with an explicit line; a released one exits 0", (t) => {
-  const f = fixture(t);
-  const env = process.env;
-  const run = (release) => {
-    const out = [], err = [];
-    const code = snapshotCommand({ cwd: f.repo, env, snapshotRoot: f.root, platform: process.platform, out: (m) => out.push(m), err: (m) => err.push(m), acquireOwnership: () => ({ handle: "h-keep", joined: false, reclaimed: null, release }) }, ["--commit", f.commit, "--json"]);
-    return { code, out, err };
-  };
-  const kept = run(() => ({ released: false, why: "survivor still reads snapshot" }));
-  assert.equal(kept.code, 1);
-  assert.match(kept.err.join("\n"), /build ownership h-keep kept: survivor still reads snapshot/);
-  const released = run(() => ({ released: true }));
-  assert.equal(released.code, 0, released.err.join("\n"));
-  assert.deepEqual(released.err, []);
-  // A joined ownership (the caller's own, held by an outer gate) is not this command's to release: still exit 0.
-  const out = [], err = [];
-  assert.equal(snapshotCommand({ cwd: f.repo, env, snapshotRoot: f.root, platform: process.platform, out: (m) => out.push(m), err: (m) => err.push(m), acquireOwnership: () => ({ handle: "h-outer", joined: true, reclaimed: null, release: () => ({ released: false, why: "joined" }) }) }, ["--commit", f.commit]), 0, err.join("\n"));
-  // A failed sync keeps its own nonzero code even when the release also keeps the record.
-  fs.mkdirSync(f.root, { recursive: true });
-  fs.writeFileSync(path.join(f.root, `${repoKey(keyPath(f.repo))}.lock`), JSON.stringify({ pid: process.pid, host: os.hostname(), startedAt: "now" }));
-  const failedOut = [];
-  assert.equal(snapshotCommand({ cwd: f.repo, env, snapshotRoot: f.root, platform: process.platform, out: () => {}, err: (m) => failedOut.push(m), acquireOwnership: () => ({ handle: "h-keep", joined: false, reclaimed: null, release: () => ({ released: false, why: "kept" }) }) }, ["--commit", f.commit]), 1);
-  assert.match(failedOut.join("\n"), /snapshot busy/);
-  assert.match(failedOut.join("\n"), /kept: kept/);
-});
-
 test("E6 modes: a changed exec bit refuses; a mode-only commit fixes the mode without rewriting bytes (Windows: the mode is the tree's, the disk holds none)", (t) => {
   const f = fixture(t);
   write(f.repo, { "run.sh": "#!/bin/sh\n" });
@@ -605,21 +567,21 @@ test("exclusion: a live holder makes a second sync busy; a dead holder's lock is
   release();
 });
 
-test("CLI: rightkit-gate snapshot syncs and --verify checks; exit 0 match, 1 mismatch, 2 usage", async (t) => {
+test("CLI: snapshotCommand syncs and --verify checks; exit 0 match, 1 mismatch, 2 usage", async (t) => {
   const f = fixture(t);
   const root = f.root;
   const out = [], err = [];
   const io = { cwd: f.repo, env: process.env, snapshotRoot: root, out: (m) => out.push(m), err: (m) => err.push(m) };
-  assert.equal(await main(["snapshot", "--commit", f.commit, "--json"], io), 0, err.join("\n"));
+  assert.equal(await snapshotCommand(io, ["--commit", f.commit, "--json"]), 0, err.join("\n"));
   const r = JSON.parse(out.at(-1));
   assert.equal(r.path, path.join(root, repoKey(keyPath(f.repo))));
   assert.equal(r.tree, git(f.repo, "rev-parse", `${f.commit}^{tree}`));
-  assert.equal(await main(["snapshot", "--verify"], io), 0, err.join("\n"));
+  assert.equal(await snapshotCommand(io, ["--verify"]), 0, err.join("\n"));
   fs.appendFileSync(path.join(r.path, "README.md"), "tampered\n");
-  assert.equal(await main(["snapshot", "--verify"], io), 1);
+  assert.equal(await snapshotCommand(io, ["--verify"]), 1);
   assert.match(err.at(-1), /snapshot mismatch/);
-  assert.equal(await main(["snapshot", "--worktree"], io), 2);
-  assert.equal(await main(["snapshot", "--commit"], io), 2);
+  assert.equal(await snapshotCommand(io, ["--worktree"]), 2);
+  assert.equal(await snapshotCommand(io, ["--commit"]), 2);
 });
 
 // Oracle step-1 review counterexamples: a link chain that `path.resolve` collapses lexically but the OS follows out of the
@@ -861,7 +823,7 @@ test("5.05 a commit with a gitlink is refused with a named reason before any wri
   syncSnapshot({ checkout: f.repo, rev: f.commit, root: f.root });
   const before = { names: fs.readdirSync(f.root).sort(), mtimes: mtimes(f.dir), state: fs.readFileSync(`${f.dir}.state.json`, "utf8") };
   const err = [];
-  assert.equal(snapshotCommand({ cwd: f.repo, env: process.env, platform: process.platform, snapshotRoot: f.root, out: () => {}, err: (m) => err.push(m), acquireOwnership: () => ({ handle: "h", joined: false, reclaimed: null, release: () => ({ released: true }) }) }, ["--commit", withGitlink]), 1);
+  assert.equal(snapshotCommand({ cwd: f.repo, env: process.env, platform: process.platform, snapshotRoot: f.root, out: () => {}, err: (m) => err.push(m) }, ["--commit", withGitlink]), 1);
   assert.match(err.join("\n"), /snapshot refused \(gitlink\)/);
   assert.deepEqual({ names: fs.readdirSync(f.root).sort(), mtimes: mtimes(f.dir), state: fs.readFileSync(`${f.dir}.state.json`, "utf8") }, before);
   verifySnapshot({ checkout: f.repo, rev: f.commit, root: f.root });
@@ -925,9 +887,8 @@ test("5.08 snapshot --verify exits 0 on a fresh sync and 1 for each tamper: a by
   commitAll(f.repo, "run.sh");
   const c = canLink ? commitLink(f.repo, "src/alias.rs", "lib.rs") : git(f.repo, "rev-parse", "HEAD");
   const out = [], err = [];
-  // Build ownership is not this test's subject (rows 5.19 to 5.21 are): a stub keeps a build-ownership hold out of the verdict.
-  const io = { cwd: f.repo, env: process.env, snapshotRoot: f.root, out: (m) => out.push(m), err: (m) => err.push(m), acquireOwnership: () => ({ handle: "h", joined: false, reclaimed: null, release: () => ({ released: true }) }) };
-  const cli = (...a) => { out.length = 0; err.length = 0; return main(["snapshot", ...a], io); };
+  const io = { cwd: f.repo, env: process.env, snapshotRoot: f.root, out: (m) => out.push(m), err: (m) => err.push(m) };
+  const cli = (...a) => { out.length = 0; err.length = 0; return snapshotCommand(io, a); };
   assert.equal(await cli("--commit", c), 0, err.join("\n"));
   assert.equal(await cli("--verify", "--commit", c), 0, err.join("\n"));
   const cases = [
@@ -997,59 +958,12 @@ test("5.09 .git/config is allowed only byte-equal to what the gate writes for th
   refusesPath(f, ".git");
 });
 
-test("5.09 the installed dependency environment is bound by the recorded digest: a changed byte, a planted file, a deleted file and a retargeted link refuse at the end verify", (t) => {
-  const f = dependencyFixture(t);
-  syncSnapshot({ checkout: f.repo, rev: f.commit, root: f.root });
-  write(f.dir, { "node_modules/.pnpm/dep@1.0.0/node_modules/dep/index.js": "module.exports = 1;\n", "node_modules/.modules.yaml": "layoutVersion: 5\n" });
-  if (canLink) fs.symlinkSync(path.join(f.dir, "node_modules", ".pnpm", "dep@1.0.0", "node_modules", "dep"), path.join(f.dir, "node_modules", "dep"), dirLinkType);
-  const files = commitFiles(f.repo, f.commit).files;
-  // The binding is the gate's installed-dependency digest (classAEnvironmentDigest hashes it with the gate and tool identity).
-  const compute = ({ dir }) => crypto.createHash("sha256").update(installedDependencyDigest({ root: dir, files })).digest("hex");
-  const environment = { expected: compute({ dir: f.dir }), compute };
-  const verify = () => verifySnapshot({ checkout: f.repo, rev: f.commit, root: f.root, environment });
-  assert.equal(verify().env, environment.expected, "an unchanged install verifies");
-  const dep = path.join(f.dir, "node_modules", ".pnpm", "dep@1.0.0", "node_modules", "dep", "index.js");
-  const tamper = [
-    ["a dependency byte changed after install", () => fs.appendFileSync(dep, "// tampered\n"), () => fs.writeFileSync(dep, "module.exports = 1;\n")],
-    ["a planted node_modules/evil/index.js", () => write(f.dir, { "node_modules/evil/index.js": "evil\n" }), () => fs.rmSync(path.join(f.dir, "node_modules", "evil"), { recursive: true })],
-    ["a deleted dependency file", () => fs.rmSync(dep), () => fs.writeFileSync(dep, "module.exports = 1;\n")],
-    ["a changed install state", () => fs.appendFileSync(path.join(f.dir, "node_modules", ".modules.yaml"), "x: 1\n"), () => fs.writeFileSync(path.join(f.dir, "node_modules", ".modules.yaml"), "layoutVersion: 5\n")],
-  ];
-  for (const [name, plant, restore] of tamper) {
-    plant();
-    assert.throws(verify, (e) => e instanceof SnapshotError && e.code === "mismatch" && /installed environment .* changed/.test(e.message), name);
-    restore();
-    assert.equal(verify().commit, f.commit, `${name}: restored`);
-  }
-  // The digest is required to be a digest, and a computation that fails refuses (never passes).
-  assert.throws(() => verifySnapshot({ checkout: f.repo, rev: f.commit, root: f.root, environment: { expected: "x", compute } }), (e) => e.code === "error");
-  assert.throws(() => verifySnapshot({ checkout: f.repo, rev: f.commit, root: f.root, environment: { expected: environment.expected, compute: () => { throw new Error("cannot hash"); } } }), (e) => e.code === "error" && /cannot hash/.test(e.message));
-});
-
-test("5.09 snapshot --verify --env <digest> through the gate: the real environment digest of the install, exit 0; a changed dependency byte, exit 1; usage errors, exit 2", async (t) => {
-  const f = dependencyFixture(t);
-  syncSnapshot({ checkout: f.repo, rev: f.commit, root: f.root });
-  write(f.dir, { "node_modules/.pnpm/dep@1.0.0/node_modules/dep/index.js": "module.exports = 1;\n" });
-  // pnpm's version is faked: the digest's identity inputs are the node version, the gate's own files and the installed bytes.
-  const spawnPnpm = (cmd, args, opts = {}) => (cmd === "pnpm" ? { status: 0, stdout: "11.25.0\n", stderr: "" } : spawnSync(cmd, args, { encoding: "utf8", ...opts }));
-  const out = [], err = [];
-  const io = { cwd: f.repo, env: process.env, snapshotRoot: f.root, spawn: spawnPnpm, out: (m) => out.push(m), err: (m) => err.push(m) };
-  const digest = classAEnvironmentDigest({ root: f.dir, files: commitFiles(f.repo, f.commit).files, spawn: spawnPnpm });
-  assert.equal(await main(["snapshot", "--verify", "--commit", f.commit, "--env", digest], io), 0, err.join("\n"));
-  fs.appendFileSync(path.join(f.dir, "node_modules", ".pnpm", "dep@1.0.0", "node_modules", "dep", "index.js"), "// tampered\n");
-  err.length = 0;
-  assert.equal(await main(["snapshot", "--verify", "--commit", f.commit, "--env", digest], io), 1);
-  assert.match(err.join("\n"), /snapshot mismatch: .*installed environment .* changed/);
-  assert.equal(await main(["snapshot", "--verify", "--env", "nothex"], io), 2);
-  assert.equal(await main(["snapshot", "--commit", f.commit, "--env", digest], io), 2, "--env only checks");
-});
-
 // Row 5.12: a failed, unknown-commit or interrupted sync never yields a snapshot reported as a commit it is not.
 test("5.12 an unknown revision refuses with exit 1 before any write: the snapshot's bytes, mtimes and the root's listing are unchanged, for sync and for verify", async (t) => {
   const f = fixture(t);
   const out = [], err = [];
-  const io = { cwd: f.repo, env: process.env, snapshotRoot: f.root, out: (m) => out.push(m), err: (m) => err.push(m), acquireOwnership: () => ({ handle: "h", joined: false, reclaimed: null, release: () => ({ released: true }) }) };
-  const cli = (...a) => { out.length = 0; err.length = 0; return main(["snapshot", ...a], io); };
+  const io = { cwd: f.repo, env: process.env, snapshotRoot: f.root, out: (m) => out.push(m), err: (m) => err.push(m) };
+  const cli = (...a) => { out.length = 0; err.length = 0; return snapshotCommand(io, a); };
   const bad = ["0123456789abcdef0123456789abcdef01234567", "no-such-branch", `${f.commit}~50`, git(f.repo, "rev-parse", `${f.commit}^{tree}`), "-x"];
   // No snapshot yet: nothing is created at all.
   for (const rev of bad) assert.equal(await cli("--commit", rev), 1, `${rev}: ${err.join("\n")}`);
@@ -1070,41 +984,29 @@ test("5.12 an unknown revision refuses with exit 1 before any write: the snapsho
 });
 
 /** A gate process of its own that syncs `rev` and kills itself (SIGKILL; TerminateProcess on Windows) after its `killAfter`-th rename into the snapshot. */
-async function killedSync(t, { repo, rev, root, dir, killAfter, ownershipFile: file = null }) {
+async function killedSync(t, { repo, rev, root, dir, killAfter }) {
   const work = tmp(t, "rk-snap-kill-");
   const ready = path.join(work, "ready");
   const driver = path.join(work, "driver.mjs");
   fs.writeFileSync(driver, `
 import fs from "node:fs";
 import path from "node:path";
-const { spawn } = await import("node:child" + "_process");
 const a = JSON.parse(process.env.RK_L5S_ARGS);
 const { syncSnapshot } = await import(a.snapshot);
-if (a.file) {
-  const { acquireBuildOwnership } = await import(a.ownership);
-  acquireBuildOwnership({ file: a.file, stage: "snapshot", snapshot: a.dir, env: process.env });
-  const child = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore" });
-  child.unref();
-  fs.writeFileSync(a.ready + ".child", String(child.pid));
-}
 let renames = 0;
 const rename = fs.renameSync;
 fs.renameSync = (from, to) => { const r = rename(from, to); if (String(to).startsWith(a.dir + path.sep) && ++renames === a.killAfter) { fs.writeFileSync(a.ready, String(process.pid)); process.kill(process.pid, "SIGKILL"); } return r; };
 syncSnapshot({ checkout: a.checkout, rev: a.rev, root: a.root });
 fs.writeFileSync(a.ready + ".completed", "the sync finished before it could be killed");
 `);
-  const env = { ...process.env, NODE_OPTIONS: "", RK_L5S_ARGS: JSON.stringify({ snapshot: pathToFileURL(path.resolve("snapshot.mjs")).href, ownership: pathToFileURL(path.resolve("build-ownership.mjs")).href, file, checkout: repo, rev, root, dir, killAfter, ready }) };
+  const env = { ...process.env, NODE_OPTIONS: "", RK_L5S_ARGS: JSON.stringify({ snapshot: pathToFileURL(path.resolve("snapshot.mjs")).href, checkout: repo, rev, root, dir, killAfter, ready }) };
   delete env.RIGHTKIT_BUILD_OWNERSHIP; delete env.RIGHTKIT_BUILD_OWNERSHIP_FILE;
   const child = spawn(process.execPath, [driver], { env, stdio: ["ignore", "ignore", "inherit"], detached: process.platform !== "win32" });
   await new Promise((res) => child.on("exit", res));
   assert.equal(fs.existsSync(`${ready}.completed`), false, "the sync was killed in its write phase, not after it");
   assert.equal(fs.existsSync(ready), true, "the kill point was reached");
-  const sleeper = fs.existsSync(`${ready}.child`) ? Number(fs.readFileSync(`${ready}.child`, "utf8")) : null;
-  if (sleeper) t.after(() => { try { process.kill(sleeper, "SIGKILL"); } catch { /* gone */ } });
-  return { gate: Number(fs.readFileSync(ready, "utf8")), sleeper };
+  return { gate: Number(fs.readFileSync(ready, "utf8")) };
 }
-const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
-async function untilGone(pid, ms = 20_000) { const end = Date.now() + ms; while (alive(pid)) { if (Date.now() > end) throw new Error(`pid ${pid} survived`); await new Promise((r) => setTimeout(r, 50)); } }
 
 test("5.12 a sync killed in its write phase leaves a snapshot that --verify refuses for the old commit and for the new one; the next sync converges and verifies", async (t) => {
   const f = fixture(t, { "Cargo.toml": "[workspace]\n", "a.rs": "a1\n", "b.rs": "b1\n", "c.rs": "c1\n", "d.rs": "d1\n", ".gitignore": "target/\n" });
@@ -1117,7 +1019,7 @@ test("5.12 a sync killed in its write phase leaves a snapshot that --verify refu
   fs.writeFileSync(path.join(`${f.dir}.staging`, "dead-sync", "0"), "half");
   await killedSync(t, { repo: f.repo, rev: second, root: f.root, dir: f.dir, killAfter: 2 });
   const out = [], err = [];
-  const cli = (...a) => { out.length = 0; err.length = 0; return main(["snapshot", ...a], { cwd: f.repo, env: process.env, snapshotRoot: f.root, out: (m) => out.push(m), err: (m) => err.push(m), acquireOwnership: () => ({ handle: "h", joined: false, reclaimed: null, release: () => ({ released: true }) }) }); };
+  const cli = (...a) => { out.length = 0; err.length = 0; return snapshotCommand({ cwd: f.repo, env: process.env, snapshotRoot: f.root, out: (m) => out.push(m), err: (m) => err.push(m) }, a); };
   assert.equal(await cli("--verify", "--commit", first), 1, `old commit: ${err.join("\n")}`);
   assert.match(err.join("\n"), /snapshot mismatch/);
   assert.equal(await cli("--verify", "--commit", second), 1, `new commit: ${err.join("\n")}`);
@@ -1129,67 +1031,6 @@ test("5.12 a sync killed in its write phase leaves a snapshot that --verify refu
   assert.equal(await cli("--verify", "--commit", second), 0, err.join("\n"));
   assert.equal(fs.existsSync(`${f.dir}.staging`), false, "the dead sync's staging directory is gone");
   assert.equal(fs.existsSync(`${f.dir}.lock`), false, "the dead sync's lock was reclaimed and released");
-});
-
-test("5.12 the killed gate's ownership stays held while its recorded child survives: a second sync is busy, the snapshot stays partial, and it syncs once the child is gone", { timeout: 180_000 }, async (t) => {
-  const f = fixture(t, { "Cargo.toml": "[workspace]\n", "a.rs": "a1\n", "b.rs": "b1\n", "c.rs": "c1\n", ".gitignore": "target/\n" });
-  const first = f.commit;
-  write(f.repo, { "a.rs": "a2\n", "b.rs": "b2\n", "c.rs": "c2\n" });
-  const second = commitAll(f.repo, "all change");
-  syncSnapshot({ checkout: f.repo, rev: first, root: f.root });
-  const file = ownershipFile({ platform: process.platform, beside: f.root, repository: repoKey(keyPath(f.repo)) });
-  const killed = await killedSync(t, { repo: f.repo, rev: second, root: f.root, dir: f.dir, killAfter: 2, ownershipFile: file });
-  const handle = JSON.parse(fs.readFileSync(file, "utf8")).handle;
-  assert.ok(handle, "the killed gate's owner record is still there");
-  // `replay`: the step's ownership judges the host from the RECORDED real-Mac process table (test-support/mac-process-table.mjs, built
-  // by the ownership lane, signed/item5-sage-decisions-2.md D1) instead of the live host's, overlaid with the step's own process chain:
-  // the killed gate and its sleeper are absent from the table, so they are gone, and no unrelated live daemon can decide the verdict.
-  const stepWith = (replay, ...args) => {
-    const work = tmp(t, "rk-snap-step-");
-    const driver = path.join(work, "step.mjs");
-    fs.writeFileSync(driver, `
-const { snapshotCommand } = await import(${JSON.stringify(pathToFileURL(path.resolve("snapshot.mjs")).href)});
-const lines = [];
-let acquireOwnership;
-if (${JSON.stringify(replay)}) {
-  const { acquireBuildOwnership } = await import(${JSON.stringify(pathToFileURL(path.resolve("build-ownership.mjs")).href)});
-  const { macTableProbe } = await import(${JSON.stringify(pathToFileURL(path.resolve("test-support", "mac-process-table.mjs")).href)});
-  const probe = macTableProbe({ own: [process.pid, process.ppid] });
-  acquireOwnership = (q) => acquireBuildOwnership({ ...q, probe });
-}
-const code = snapshotCommand({ cwd: ${JSON.stringify(f.repo)}, env: process.env, platform: process.platform, snapshotRoot: ${JSON.stringify(f.root)}, out: (m) => lines.push(m), err: (m) => lines.push(m), ...(acquireOwnership ? { acquireOwnership } : {}) }, ${JSON.stringify(args)});
-console.log(JSON.stringify({ code, lines }));
-process.exit(0);
-`);
-    const env = { ...process.env, NODE_OPTIONS: "" }; delete env.RIGHTKIT_BUILD_OWNERSHIP; delete env.RIGHTKIT_BUILD_OWNERSHIP_FILE;
-    const r = spawnSync(process.execPath, [driver], { env, encoding: "utf8", timeout: 120_000 });
-    try { return JSON.parse(String(r.stdout).trim().split(/\r?\n/).pop()); } catch { return { code: null, lines: [r.stdout, r.stderr] }; }
-  };
-  const step = (...args) => stepWith(false, ...args);
-  const verifiesAs = (rev) => { try { verifySnapshot({ checkout: f.repo, rev, root: f.root }); return true; } catch (e) { return e.code === "mismatch" ? false : Promise.reject(e); } };
-  if (process.platform === "win32") {
-    // Every member of the dead gate's job died with it (the G1 fixture): the record drains, and the next sync reclaims it.
-    const end = Date.now() + 60_000;
-    while (readHolder(holderFile(file, handle))?.state !== "drained") { if (Date.now() > end) throw new Error("the killed gate's job never drained"); await new Promise((r) => setTimeout(r, 200)); }
-  } else {
-    assert.ok(alive(killed.sleeper), "the gate's recorded child outlived it");
-    const busy = step("--commit", second, "--json");
-    assert.equal(busy.code, 1, `busy, not synced: ${JSON.stringify(busy)}`);
-    assert.match(busy.lines.join("\n"), /snapshot busy: build ownership .* is gone but/);
-    assert.equal(verifiesAs(first), false, "the snapshot is partial: not the old commit");
-    assert.equal(verifiesAs(second), false, "the snapshot is partial: not the new commit");
-    process.kill(killed.sleeper, "SIGKILL");
-    await untilGone(killed.sleeper);
-  }
-  // The "syncs once the child is gone" half: exit 0 AND a clean release, one outcome only. On the Mac the host's judgement comes from the
-  // recorded process table (a test that passes on two outcomes is not evidence); the busy half above stays native.
-  const synced = stepWith(process.platform === "darwin", "--commit", second, "--json");
-  assert.equal(synced.code, 0, JSON.stringify(synced));
-  assert.doesNotMatch(synced.lines.join("\n"), /kept:/, "the release was clean");
-  const r = JSON.parse(synced.lines.find((l) => l.startsWith("{")));
-  assert.equal(r.commit, second);
-  assert.equal(r.ownership.reclaimed.from, handle, "the sync reclaimed the dead gate's ownership with the proof");
-  assert.equal(verifySnapshot({ checkout: f.repo, rev: second, root: f.root }).commit, second);
 });
 
 // Row 5.13: the sync never touches the primary checkout.
@@ -1229,7 +1070,7 @@ test("5.13 the sync never touches the checkout: HEAD, index, status, stash, refs
   assert.equal(r.commit, older);
   syncSnapshot({ checkout: f.repo, rev: older, root: f.root });
   verifySnapshot({ checkout: f.repo, rev: older, root: f.root });
-  assert.equal(snapshotCommand({ cwd: f.repo, env: process.env, platform: process.platform, snapshotRoot: f.root, out: () => {}, err: () => {}, acquireOwnership: () => ({ handle: "h", joined: false, reclaimed: null, release: () => ({ released: true }) }) }, ["--commit", older]), 0);
+  assert.equal(snapshotCommand({ cwd: f.repo, env: process.env, platform: process.platform, snapshotRoot: f.root, out: () => {}, err: () => {} }, ["--commit", older]), 0);
   assert.deepEqual(checkoutState(f.repo), before);
   // The assertion can see a change: each double touches the checkout the way a clone, worktree, branch or stash would.
   const doubles = {
@@ -1250,7 +1091,7 @@ test("5.13 the sync never touches the checkout: HEAD, index, status, stash, refs
 // Row 5.15: the gate never creates the managed root, and on the Mac the managed root is on another device than `/`.
 // A fixture's managed root is a temporary directory on the boot volume; the Mac device rule is injected away except where it is the subject.
 const managedVolume = (p) => (p === "/" ? 1n : 2n);
-test("5.15 an absent managed root refuses with a named reason and nothing exists afterwards; sync, verify and the CLI (which takes no ownership first)", (t) => {
+test("5.15 an absent managed root refuses with a named reason and nothing exists afterwards; sync, verify and the CLI", (t) => {
   const f = fixture(t);
   const parent = tmp(t, "rk-snap-parent-");
   const managed = path.join(parent, ".rightkit-managed");
@@ -1260,7 +1101,7 @@ test("5.15 an absent managed root refuses with a named reason and nothing exists
   refuses(() => verifySnapshot({ checkout: f.repo, rev: f.commit, root, managedRoot: managed, device: managedVolume }), "managed-root-missing");
   assert.deepEqual(fs.readdirSync(parent), [], "nothing was created, not the managed root, not snapshots");
   const err = [];
-  assert.equal(snapshotCommand({ cwd: f.repo, env: process.env, platform: process.platform, snapshotRoot: root, managedRoot: managed, device: managedVolume, out: () => {}, err: (m) => err.push(m), acquireOwnership: () => { throw new Error("ownership must not be taken first: it creates directories"); } }, ["--commit", f.commit]), 1);
+  assert.equal(snapshotCommand({ cwd: f.repo, env: process.env, platform: process.platform, snapshotRoot: root, managedRoot: managed, device: managedVolume, out: () => {}, err: (m) => err.push(m) }, ["--commit", f.commit]), 1);
   assert.match(err.join("\n"), /snapshot refused \(managed-root-missing\)/);
   assert.deepEqual(fs.readdirSync(parent), []);
   // A managed root that is a file or a link is not a managed root either.
@@ -1358,7 +1199,7 @@ test("5.16 native Linux root: a configured root is honoured by the CLI; with no 
   const f = fixture(t);
   const home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "rk-l5s-root-test-")));
   t.after(() => fs.rmSync(home, { recursive: true, force: true }));
-  const run = (o) => { const out = [], err = []; const code = snapshotCommand({ cwd: f.repo, platform: "linux", out: (m) => out.push(m), err: (m) => err.push(m), acquireOwnership: () => ({ handle: "h", joined: false, reclaimed: null, release: () => ({ released: true }) }), ...o }, ["--commit", f.commit, "--json"]); return { code, out, err }; };
+  const run = (o) => { const out = [], err = []; const code = snapshotCommand({ cwd: f.repo, platform: "linux", out: (m) => out.push(m), err: (m) => err.push(m), ...o }, ["--commit", f.commit, "--json"]); return { code, out, err }; };
   const key = repoKey(keyPath(f.repo));
   const configured = path.join(home, "configured-snaps");
   let r = run({ env: { ...process.env, RIGHTKIT_SNAPSHOT_ROOT: path.join(home, "hostile") }, home, configFile: hostConfig(t, { snapshotRoot: configured }) });
@@ -1431,7 +1272,7 @@ test("5.22 an existing root that grants group or other any access is refused by 
     assert.throws(() => syncSnapshot({ checkout: f.repo, rev: f.commit, root: f.root }), (e) => e instanceof SnapshotError && e.code === "refused" && e.reason === "root-open-mode" && e.message.includes(`0${label}`), `sync at ${label}`);
     assert.throws(() => verifySnapshot({ checkout: f.repo, rev: f.commit, root: f.root }), (e) => e.reason === "root-open-mode", `verify at ${label}`);
     const err = [];
-    assert.equal(snapshotCommand({ cwd: f.repo, env: process.env, platform: process.platform, snapshotRoot: f.root, out: () => {}, err: (m) => err.push(m), acquireOwnership: () => { throw new Error("must not acquire"); } }, ["--commit", f.commit]), 1, `CLI at ${label}`);
+    assert.equal(snapshotCommand({ cwd: f.repo, env: process.env, platform: process.platform, snapshotRoot: f.root, out: () => {}, err: (m) => err.push(m) }, ["--commit", f.commit]), 1, `CLI at ${label}`);
     assert.match(err.join("\n"), /snapshot refused \(root-open-mode\)/);
     assert.equal(snapshotCommand({ cwd: f.repo, env: process.env, platform: process.platform, snapshotRoot: f.root, out: () => {}, err: () => {} }, ["--verify", "--commit", f.commit]), 1, `CLI verify at ${label}`);
   }
@@ -1681,9 +1522,9 @@ test("5.09d the CLI `snapshot --verify` has no ledger: it still refuses an added
   stageOutputs(f.dir);
   const out = [], err = [];
   const io = { cwd: f.repo, env: process.env, snapshotRoot: f.root, out: (m) => out.push(m), err: (m) => err.push(m) };
-  assert.equal(await main(["snapshot", "--verify", "--commit", f.commit], io), 1);
+  assert.equal(await snapshotCommand(io, ["--verify", "--commit", f.commit]), 1);
   assert.match(err.join("\n"), /snapshot mismatch: .*src-tauri\/binaries is not in the commit's tree/);
-  assert.equal(await main(["snapshot", "--verify", "--commit", f.commit, "--ledger", "x"], io), 2, "no flag turns the CLI's verify into an admitting one");
+  assert.equal(await snapshotCommand(io, ["--verify", "--commit", f.commit, "--ledger", "x"]), 2, "no flag turns the CLI's verify into an admitting one");
   assert.equal(endVerify(f).commit, f.commit);
 });
 
@@ -1759,19 +1600,19 @@ test("D3 sealed identity: no filter driver, eol conversion, attribute file, hook
       assert.equal(verifySnapshot({ checkout: f.repo, rev: f.commit, root: f.root }).tree, expected, variant);
       // The CLI: sync and --verify.
       const out = [], err = [];
-      const io = { cwd: f.repo, env: process.env, snapshotRoot: f.root, out: (m) => out.push(m), err: (m) => err.push(m), acquireOwnership: () => ({ handle: "h", joined: false, reclaimed: null, release: () => ({ released: true }) }) };
-      assert.equal(await main(["snapshot", "--commit", f.commit], io), 0, `${variant}: ${err.join("\n")}`);
-      assert.equal(await main(["snapshot", "--verify", "--commit", f.commit], io), 0, `${variant}: ${err.join("\n")}`);
+      const io = { cwd: f.repo, env: process.env, snapshotRoot: f.root, out: (m) => out.push(m), err: (m) => err.push(m) };
+      assert.equal(await snapshotCommand(io, ["--commit", f.commit]), 0, `${variant}: ${err.join("\n")}`);
+      assert.equal(await snapshotCommand(io, ["--verify", "--commit", f.commit]), 0, `${variant}: ${err.join("\n")}`);
       assert.equal(fs.existsSync(marker), false, `${variant}: neither the filter nor the hook ever ran`);
       // The masked tamper: the filter would rewrite hellp to hello, hiding a one-byte change; CRLF would be folded to LF by autocrlf.
       if (variant !== "none") {
         fs.writeFileSync(path.join(f.dir, "a.txt"), "hellp\n");
         assert.throws(() => verifySnapshot({ checkout: f.repo, rev: f.commit, root: f.root }), (e) => e.code === "mismatch", `${variant}: the one-byte tamper is detected`);
-        assert.equal(await main(["snapshot", "--verify", "--commit", f.commit], io), 1, `${variant}: CLI exit 1 for the one-byte tamper`);
+        assert.equal(await snapshotCommand(io, ["--verify", "--commit", f.commit]), 1, `${variant}: CLI exit 1 for the one-byte tamper`);
         fs.writeFileSync(path.join(f.dir, "a.txt"), "hello\n");
         fs.writeFileSync(path.join(f.dir, "lf.txt"), "one\r\ntwo\r\n");
         assert.throws(() => verifySnapshot({ checkout: f.repo, rev: f.commit, root: f.root }), (e) => e.code === "mismatch", `${variant}: the LF-to-CRLF tamper is detected`);
-        assert.equal(await main(["snapshot", "--verify", "--commit", f.commit], io), 1);
+        assert.equal(await snapshotCommand(io, ["--verify", "--commit", f.commit]), 1);
         assert.equal(fs.existsSync(marker), false, `${variant}: still nothing ran`);
       } else assert.equal(verifySnapshot({ checkout: f.repo, rev: f.commit, root: f.root }).tree, expected, "positive control: a clean checkout agrees");
     });

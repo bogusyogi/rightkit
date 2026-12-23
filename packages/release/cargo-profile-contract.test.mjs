@@ -27,13 +27,11 @@ function appFixture(files) {
 const withApp = (files, body) => { const root = appFixture(files); try { return body(root); } finally { rmSync(root, { recursive: true, force: true }); } };
 const rules = (findings) => findings.map(({ rule }) => rule);
 
-test("the template defines the dev table, the dependency table and release panic", () => {
+test("the template defines one release profile: unwind panics and stripped symbols, nothing else", () => {
   const loaded = loadCargoProfileTemplate();
-  assert.equal(loaded.dev.panic, "unwind");
-  assert.equal(loaded.dev.opt_level, undefined);
-  assert.equal(loaded.dev["opt-level"], 1);
-  assert.equal(loaded.devPackageStar["codegen-units"], 16);
+  assert.deepEqual(loaded.release, { panic: "unwind", strip: "symbols" });
   assert.equal(loaded.releasePanic, "unwind");
+  assert.equal(loaded.releaseStrip, "symbols");
 });
 
 test("a workspace root that carries the template verbatim has no findings", () => {
@@ -43,9 +41,12 @@ test("a workspace root that carries the template verbatim has no findings", () =
   });
 });
 
-test("keeping the app's other release keys is allowed when panic is unwind", () => {
+test("an app's own release keys are refused even when panic is unwind (K10, K17)", () => {
   withApp({ "Cargo.toml": `${WORKSPACE}${template.replace('[profile.release]\npanic = "unwind"', '[profile.release]\nopt-level = "s"\nlto = "thin"\npanic = "unwind"')}` }, (root) => {
-    assert.deepEqual(scanCargoProfileContract(root), []);
+    const findings = scanCargoProfileContract(root);
+    assert.deepEqual(rules(findings), ["profile-release-override", "profile-release-override"]);
+    assert.match(findings[0].message, /sets opt-level = "s"/);
+    assert.match(findings[1].message, /sets lto = "thin"/);
   });
 });
 
@@ -71,32 +72,30 @@ debug = "line-tables-only"
   withApp({ "Cargo.toml": legacy }, (root) => {
     const findings = scanCargoProfileContract(root);
     const found = new Set(rules(findings));
-    for (const rule of ["profile-key", "profile-extra", "profile-missing", "panic", "retired-profile"]) assert.ok(found.has(rule), `${rule} expected in ${JSON.stringify(rules(findings))}`);
+    for (const rule of ["profile-extra", "panic", "strip", "retired-profile"]) assert.ok(found.has(rule), `${rule} expected in ${JSON.stringify(rules(findings))}`);
     const text = formatCargoProfileFindings(findings, "legacy").join("\n");
-    assert.match(text, /\[profile\.dev\] is missing panic = "unwind"/);
-    assert.match(text, /\[profile\.dev\] is missing opt-level = 1/);
+    assert.match(text, /\[profile\.dev\] is not allowed/);
+    assert.match(text, /\[profile\.release\] strip must be "symbols"/);
     assert.match(text, /\[profile\.release\] panic must be "unwind" \(found "abort"\)/);
     assert.match(text, /\[profile\.release-iterate\] is retired/);
-    assert.match(text, /\[profile\.dev\.package\."\*"\] is missing/);
-    assert.match(text, /\[profile\.test\] overrides are not allowed/);
+    assert.match(text, /\[profile\.test\] is not allowed/);
     assert.throws(() => assertCargoProfileContract(root, "legacy"), /legacy breaks the RightKit Cargo profile contract/);
   });
 });
 
-test("extra keys, extra dev subtables and a profile inheriting release-iterate are flagged", () => {
+test("a dev table, any other profile and a profile inheriting release-iterate are flagged", () => {
   const manifest = {
     profile: {
-      dev: { "opt-level": 1, debug: "line-tables-only", strip: "none", "debug-assertions": true, "overflow-checks": true, lto: "off", panic: "unwind", incremental: true, "codegen-units": 256, rpath: false, split_debuginfo: "x", "build-override": { debug: false }, package: { "*": { incremental: false, "codegen-units": 16, debug: false }, foo: { "opt-level": 3 } } },
-      release: { panic: "unwind" },
+      dev: { "opt-level": 1, package: { "*": { debug: false } } },
+      release: { panic: "unwind", strip: "symbols" },
       custom: { inherits: "release-iterate" },
     },
   };
-  const messages = checkManifestProfiles(manifest, loadCargoProfileTemplate(), "Cargo.toml").map(({ message }) => message);
-  assert.ok(messages.some((m) => /\[profile\.dev\] has split_debuginfo/.test(m)));
-  assert.ok(messages.some((m) => /\[profile\.dev\.build-override\] is not in the template/.test(m)));
-  assert.ok(messages.some((m) => /\[profile\.dev\.package\."foo"\]/.test(m)));
-  assert.ok(messages.some((m) => /\[profile\.dev\.package\."\*"\] has debug/.test(m)));
-  assert.ok(messages.some((m) => /\[profile\.custom\] inherits the retired release-iterate/.test(m)));
+  const findings = checkManifestProfiles(manifest, loadCargoProfileTemplate(), "Cargo.toml");
+  assert.deepEqual(rules(findings), ["profile-extra", "profile-extra", "retired-profile"]);
+  assert.match(findings[0].message, /\[profile\.dev\] is not allowed/);
+  assert.match(findings[1].message, /\[profile\.custom\] is not allowed/);
+  assert.match(findings[2].message, /\[profile\.custom\] inherits the retired release-iterate/);
 });
 
 test("a non-compliant sibling shipping workspace fails even when a compliant workspace is shallower", () => {
@@ -188,7 +187,7 @@ test("cargoProfileExempt in a JSON config must be an array of strings naming a d
 
 test("an app without [workspace] is checked at its shallowest manifest", () => {
   withApp({ "src-tauri/Cargo.toml": '[package]\nname = "app"\nversion = "0.0.0"\n' }, (root) => {
-    assert.ok(rules(scanCargoProfileContract(root)).includes("profile-missing"));
+    assert.deepEqual(rules(scanCargoProfileContract(root)), ["panic", "strip"]);
   });
 });
 

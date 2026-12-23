@@ -7,9 +7,36 @@ import test from "node:test";
 import { executeSigningRequest } from "./rightkit-signing-agent.mjs";
 import { spawnSync } from "./background-process.mjs";
 import { MacosDevelopmentSigningError, resolveMacosDevelopmentSigning, signMacosDevelopmentBundle } from "./development-signing.mjs";
+import { needsRealHost } from "./test-support/real-host.mjs";
 
 // Not run on Windows: development signing runs on macOS.
-const WINDOWS_SKIP = process.platform === "win32" ? "development signing runs on macOS" : false;
+// Signing reads the signed policy back with the real plutil, lipo and codesign. A test that reaches the read-back signs its
+// scratch bundle for real, ad hoc, in place of the Developer ID key.
+const SIGNS = { skip: process.platform === "darwin" ? needsRealHost("signs scratch bundles with this Mac's codesign, lipo and plutil") : "the signed-policy read-back needs macOS tools" };
+const tool = (file, args) => spawnSync(file, args, { encoding: "utf8" });
+let thinBytes;
+function thinMachO() {
+  if (thinBytes) return thinBytes;
+  const dir = mkdtempSync(path.join(os.tmpdir(), "rightkit-dev-sign-macho-"));
+  try {
+    const result = tool("/usr/bin/lipo", ["/usr/bin/true", "-thin", "x86_64", "-output", path.join(dir, "true")]);
+    assert.equal(result.status, 0, result.stderr);
+    return thinBytes = readFileSync(path.join(dir, "true"));
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+}
+const xmlPlist = (json) => `<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict>${Object.entries(JSON.parse(json)).map(([key, value]) => `<key>${key}</key><string>${value}</string>`).join("")}</dict></plist>`;
+function adhocSign(args, root) {
+  const real = args.filter((arg) => !arg.startsWith("--timestamp"));
+  real[real.indexOf("--sign") + 1] = "-";
+  const at = real.indexOf("--entitlements") + 1;
+  if (at) {
+    const xml = path.join(root, "signing-entitlements.plist");
+    const converted = tool("/usr/bin/plutil", ["-convert", "xml1", "-o", xml, real[at]]);
+    if (converted.status !== 0) return converted;
+    real[at] = xml;
+  }
+  return tool("/usr/bin/codesign", real);
+}
 
 // Public, self-signed fixture certificates only; no private signing material.
 const developmentCertificate = "MIIDfTCCAmWgAwIBAgIUSdJGaBUVphuaRHDPPHdfv6wuYqcwDQYJKoZIhvcNAQELBQAwTjE3MDUGA1UEAwwuQXBwbGUgRGV2ZWxvcG1lbnQ6IEFkcmlhbiBEJ3NvdXphICg4NzU3S0w5ODlSKTETMBEGA1UECwwKODc1N0tMOTg5UjAeFw0yNjEwMDgwNjQ3MTFaFw0zNjEwMDUwNjQ3MTFaME4xNzA1BgNVBAMMLkFwcGxlIERldmVsb3BtZW50OiBBZHJpYW4gRCdzb3V6YSAoODc1N0tMOTg5UikxEzARBgNVBAsMCjg3NTdLTDk4OVIwggEiMA0GCSqGSIb3DQEBAQUAA4IBDwAwggEKAoIBAQDPkONHjVz4oJf4U8YeYUrL9wXVmUUOeh5yrsVsXxqWypQw1l0Fl9/fRHpTJ7DNxUc56Vpm39LNnRXeCJcOEN7V7baUedWNQYSDXjyDEvoHX1g4BUmswRGblNvjS17qLItO8H3LfovGFSlVTfsjgp/liH0vHx1msRxLUKpdsqFy29phk33RqBQJm28aaLglfaiTCkYKT9FcTmq0x+bhOK7hFIp059hqaIT06VKcXJ4Abmwiu7krL2Ni2m812NdPz4bSJim6890V9bXCnpH4A/1Goxp2a3KmpGtp/USZhtqgo+Vi2i6kVEmazOVtVWi3p1ee4iPYEWwGxhLaiH0pg2vfAgMBAAGjUzBRMB0GA1UdDgQWBBTg8C9vvsB3ZTVzuvZVJHPhMwA4lTAfBgNVHSMEGDAWgBTg8C9vvsB3ZTVzuvZVJHPhMwA4lTAPBgNVHRMBAf8EBTADAQH/MA0GCSqGSIb3DQEBCwUAA4IBAQDAxnLum9vCtTt939b8blQkec/qr3yv7yHkWIeCOnZU3cjKuzwOtavKeCrG3fmIIDYJlr6scAq77ua+Z6NDrQ13hrm99rUSJgQn6A0TXfbazKFcI5SlO11ZnHTN1XYjV9hxO3BMZSueUs3GBA+tofZ6s/rjk2WTTBUFNqmEUkhkF8f/YoWleIZFPdB6fofSEdqmLb5CBp5FVgWnb+MqkTtk3BkSx2KGNXOQUIGMCdch0gwuzA4fjDR572TrZc2/DBX9yO1W2im5RoLt6zmf/ZLguQQHBQLCm4TEcrHxou8DbSTPTb/hIuyDYi1uCoIEoxsiZ561QacFRQMMMi2CGfaA";
@@ -19,11 +46,16 @@ const releaseIdentity = "Developer ID Application: Adrian D'souza (6KLGD3LLKF)";
 const sha1 = (data) => createHash("sha1").update(Buffer.from(data, "base64")).digest("hex").toUpperCase();
 const identities = `1) ${sha1(developmentCertificate)} "${developmentIdentity}"\n2) ${sha1(releaseCertificate)} "${releaseIdentity}"`;
 
-function fixture(t, { profile = null, mac = {}, team = "6KLGD3LLKF", signingFailure = null, listing = identities } = {}) {
+function fixture(t, { profile = null, mac = {}, team = "6KLGD3LLKF", signingFailure = null, listing = identities, signed = false } = {}) {
   const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), "rightkit-dev-sign-test-")));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const bundle = path.join(root, "bundle/Fixture.app");
-  const write = (file, contents) => { mkdirSync(path.dirname(file), { recursive: true }); writeFileSync(file, contents); };
+  const write = (file, contents) => {
+    mkdirSync(path.dirname(file), { recursive: true });
+    if (signed && Buffer.isBuffer(contents)) contents = thinMachO();
+    if (signed && path.basename(file) === "Info.plist") contents = xmlPlist(contents);
+    writeFileSync(file, contents);
+  };
   // The fake plutil returns file content verbatim for `-convert json`, so fixture plists are JSON (real plutil reads either format).
   write(path.join(bundle, "Contents/Info.plist"), JSON.stringify({ CFBundleExecutable: "fixture", CFBundleIdentifier: "app.fixture" }));
   write(path.join(bundle, "Contents/MacOS/fixture"), Buffer.from("cffaedfe00000000", "hex"));
@@ -38,8 +70,12 @@ function fixture(t, { profile = null, mac = {}, team = "6KLGD3LLKF", signingFail
     if (command === "security" && args[0] === "find-identity") return { status: 0, stdout: listing };
     if (command === "security" && args[0] === "cms") return { status: 0, stdout: "mock CMS plist" };
     if (command === "python3") return { status: 0, stdout: JSON.stringify(profile) };
-    if (command === "plutil") return { status: 0, stdout: args[1] === "json" ? readFileSync(args.at(-1), "utf8") : "" };
+    if (command === "plutil") {
+      if (args[1] !== "json") return { status: 0, stdout: "" };
+      return signed ? tool("/usr/bin/plutil", args) : { status: 0, stdout: readFileSync(args.at(-1), "utf8") };
+    }
     if (command === "codesign" && args.includes("--sign") && signingFailure) return signingFailure;
+    if (command === "codesign" && args.includes("--sign") && signed) return adhocSign(args, root);
     if (command === "codesign" && args.includes("--verbose=4")) return { status: 0, stderr: `Authority=${releaseIdentity}\nTeamIdentifier=${team}\n` };
     if (command === "codesign" && args.includes("-r-")) return { status: 0, stdout: `designated => identifier "app.fixture" and anchor apple generic and certificate leaf[subject.OU] = "${team}"\n` };
     return { status: 0, stdout: "", stderr: "" };
@@ -138,9 +174,9 @@ test("a CI runner without the opt-in still requires a Keychain identity and neve
   assert.equal(f.calls.filter((call) => call.command === "codesign").length, 0);
 });
 
-test("ci-adhoc on a CI runner signs ad hoc without Keychain, verifies, skips Team/requirement checks and marks the receipt", (t) => {
+test("ci-adhoc on a CI runner signs ad hoc without Keychain, verifies, skips Team/requirement checks and marks the receipt", SIGNS, (t) => {
   for (const via of ["config", "env"]) {
-    const f = fixture(t, { listing: "0 valid identities found", profile: profile(), mac: { provisioningProfile: "profile.provisionprofile" } });
+    const f = fixture(t, { listing: "0 valid identities found", profile: profile(), mac: { provisioningProfile: "profile.provisionprofile" }, signed: true });
     const options = via === "config" ? { ...f, descriptor: { ...f.descriptor, signing: "ci-adhoc" }, env: ciEnv } : { ...f, env: { ...ciEnv, RIGHTKIT_DEV_SIGNING: "ci-adhoc" } };
     const result = signMacosDevelopmentBundle({ ...options, run: adhocRun(f) });
     assert.ok(!f.calls.some((call) => call.command === "security"), "no Keychain lookup");
@@ -158,8 +194,8 @@ test("ci-adhoc on a CI runner signs ad hoc without Keychain, verifies, skips Tea
   }
 });
 
-test("ci-adhoc applies only ad hoc safe entitlements and refuses a non-adhoc result", (t) => {
-  const f = fixture(t);
+test("ci-adhoc applies only ad hoc safe entitlements and refuses a non-adhoc result", SIGNS, (t) => {
+  const f = fixture(t, { signed: true });
   const parentEntitlements = [];
   const run = (command, args, options) => {
     if (command === "codesign" && args.includes("--sign") && args.at(-1) === f.bundle) parentEntitlements.push(JSON.parse(readFileSync(args[args.indexOf("--entitlements") + 1], "utf8")));
@@ -170,8 +206,8 @@ test("ci-adhoc applies only ad hoc safe entitlements and refuses a non-adhoc res
   assert.throws(() => signMacosDevelopmentBundle({ ...f, env: { ...ciEnv, RIGHTKIT_DEV_SIGNING: "ci-adhoc" } }), (error) => error.code === "DEV_MAC_SIGNATURE_INVALID");
 });
 
-test("profile embedding precedes inside-out nested code and parent sealing; no deep signing or ad hoc", { skip: WINDOWS_SKIP }, (t) => {
-  const f = fixture(t, { profile: profile(releaseCertificate, "6KLGD3LLKF"), mac: { provisioningProfile: "profile.provisionprofile" } });
+test("profile embedding precedes inside-out nested code and parent sealing; no deep signing or ad hoc", SIGNS, (t) => {
+  const f = fixture(t, { profile: profile(releaseCertificate, "6KLGD3LLKF"), mac: { provisioningProfile: "profile.provisionprofile" }, signed: true });
   const helper = path.join(f.bundle, "Contents/Library/LoginItems/Helper.app");
   const framework = path.join(helper, "Contents/Frameworks/Nested.framework");
   const dylib = path.join(framework, "Versions/A/libNested.dylib");
@@ -183,7 +219,11 @@ test("profile embedding precedes inside-out nested code and parent sealing; no d
   f.write(sidecar, Buffer.from("cffaedfe00000000", "hex"));
   chmodSync(sidecar, 0o755);
   f.write(path.join(f.bundle, "Contents/Resources/model.bin"), "not code");
-  if (process.platform !== "win32") symlinkSync(dylib, path.join(framework, "libNested.dylib"));
+  // A real framework layout with relative links, which codesign can seal.
+  f.write(path.join(framework, "Versions/A/Resources/Info.plist"), JSON.stringify({ CFBundleExecutable: "libNested.dylib", CFBundleIdentifier: "app.fixture.nested" }));
+  symlinkSync("A", path.join(framework, "Versions/Current"));
+  symlinkSync("Versions/Current/libNested.dylib", path.join(framework, "libNested.dylib"));
+  symlinkSync("Versions/Current/Resources", path.join(framework, "Resources"));
   const run = (command, args, options) => {
     if (command === "codesign" && args.includes("--sign")) assert.equal(readFileSync(path.join(f.bundle, "Contents/embedded.provisionprofile"), "utf8"), "profile bytes");
     if (command === "codesign" && args.includes("--sign") && args.at(-1) === sidecar) assert.deepEqual(JSON.parse(readFileSync(args[args.indexOf("--entitlements") + 1], "utf8")), { "com.apple.security.cs.allow-jit": true });
@@ -211,20 +251,20 @@ test("exit 36 fails with typed actionable key error and never retries ad hoc", (
   assert.equal(f.calls.filter((call) => call.command === "codesign" && call.args.includes("--sign")).length, 1);
 });
 
-test("cdhash-bound designated requirement refuses installation", (t) => {
-  const f = fixture(t);
+test("cdhash-bound designated requirement refuses installation", SIGNS, (t) => {
+  const f = fixture(t, { signed: true });
   const run = (command, args, options) => command === "codesign" && args.includes("-r-") ? { status: 0, stdout: 'designated => cdhash H"abcdef"\n' } : f.run(command, args, options);
   assert.throws(() => signMacosDevelopmentBundle({ ...f, run }), (error) => error.code === "DEV_MAC_SIGNING_UNSTABLE_REQUIREMENT");
 });
 
-test("designated requirement is reported on a verified signing", (t) => {
-  const f = fixture(t);
+test("designated requirement is reported on a verified signing", SIGNS, (t) => {
+  const f = fixture(t, { signed: true });
   assert.match(signMacosDevelopmentBundle(f).designatedRequirement, /^identifier "app\.fixture" and anchor apple generic/);
 });
 
-test("Team mismatch and missing TeamIdentifier refuse installation", (t) => {
+test("Team mismatch and missing TeamIdentifier refuse installation", SIGNS, (t) => {
   for (const team of ["WRONGTEAM", "not set"]) {
-    const f = fixture(t, { team });
+    const f = fixture(t, { team, signed: true });
     assert.throws(() => signMacosDevelopmentBundle(f), (error) => error.code === "DEV_MAC_SIGNING_TEAM_MISMATCH");
   }
 });
@@ -235,8 +275,8 @@ test("configured missing profile fails without signing", (t) => {
   assert.equal(f.calls.length, 0);
 });
 
-test("nested helper and sidecar use existing named entitlement variants", (t) => {
-  const f = fixture(t);
+test("nested helper and sidecar use existing named entitlement variants", SIGNS, (t) => {
+  const f = fixture(t, { signed: true });
   const credentials = path.join(f.bundle, "Contents/Library/LoginItems/FixtureAppleCredentials.app");
   f.write(path.join(credentials, "Contents/Info.plist"), JSON.stringify({ CFBundleExecutable: "credentials", CFBundleIdentifier: "app.fixture" }));
   f.write(path.join(credentials, "Contents/MacOS/credentials"), Buffer.from("cffaedfe00000000", "hex"));
@@ -251,26 +291,28 @@ test("nested helper and sidecar use existing named entitlement variants", (t) =>
   }
 });
 
-test("existing nested entitlements are preserved when no file variant applies", (t) => {
-  const f = fixture(t);
+test("existing nested entitlements are preserved when no file variant applies", SIGNS, (t) => {
+  const f = fixture(t, { signed: true });
   const sidecar = path.join(f.bundle, "Contents/MacOS/tool");
   f.write(sidecar, Buffer.from("cffaedfe00000000", "hex"));
+  f.write(path.join(f.root, "existing.plist"), '<plist version="1.0"><dict><key>existing</key><true/></dict></plist>');
+  assert.equal(tool("/usr/bin/codesign", ["--force", "--sign", "-", "--entitlements", path.join(f.root, "existing.plist"), sidecar]).status, 0);
   signMacosDevelopmentBundle({ ...f, run: (command, args, options) => {
     const result = f.run(command, args, options);
-    return command === "codesign" && args.includes("--entitlements") ? { status: 0, stdout: '<plist><dict><key>existing</key><true/></dict></plist>' } : result;
+    return command === "codesign" && args[0] === "--display" && args.includes("--entitlements") ? tool("/usr/bin/codesign", args) : result;
   } });
   const sign = f.calls.find((call) => call.command === "codesign" && call.args.includes("--sign") && call.args.at(-1) === sidecar);
   assert.ok(sign.args.includes("--preserve-metadata=entitlements"));
 });
 
-test("Tauri files mapping embeds profile without a separate provisioning setting", (t) => {
-  const f = fixture(t, { profile: profile(releaseCertificate, "6KLGD3LLKF"), mac: { files: { "embedded.provisionprofile": "profile.provisionprofile" } } });
+test("Tauri files mapping embeds profile without a separate provisioning setting", SIGNS, (t) => {
+  const f = fixture(t, { profile: profile(releaseCertificate, "6KLGD3LLKF"), mac: { files: { "embedded.provisionprofile": "profile.provisionprofile" } }, signed: true });
   signMacosDevelopmentBundle(f);
   assert.equal(readFileSync(path.join(f.bundle, "Contents/embedded.provisionprofile"), "utf8"), "profile bytes");
 });
 
-test("SSH development signing keeps inside-out plan inside agent & verifies Team from SSH", (t) => {
-  const f = fixture(t);
+test("SSH development signing keeps inside-out plan inside agent & verifies Team from SSH", SIGNS, (t) => {
+  const f = fixture(t, { signed: true });
   const sidecar = path.join(f.bundle, "Contents/MacOS/tool");
   f.write(sidecar, Buffer.from("cffaedfe00000000", "hex"));
   const agentCalls = [];
@@ -278,7 +320,7 @@ test("SSH development signing keeps inside-out plan inside agent & verifies Team
     if (command === "codesign") assert.ok(!args.includes("--sign"), "SSH must never sign directly");
     return f.run(command, args, options);
   };
-  const sessionOptions = { allowedRoots: [f.root, os.tmpdir()], request(plan) {
+  const sessionOptions = { home: f.root, allowedRoots: [f.root, os.tmpdir()], request(plan) {
     return executeSigningRequest(plan, { home: f.root, environmentPath: "/usr/bin", run(cmd, argv, opts) {
       assert.equal(cmd, "/usr/bin/codesign");
       agentCalls.push(argv);
@@ -296,8 +338,8 @@ test("SSH development signing keeps inside-out plan inside agent & verifies Team
 
 // ---- per-binary identifiers, timestamp, per-path entitlements, identity assertions (bogusyogi/rightkit#345) ----
 const MACHO = Buffer.from("cffaedfe00000000", "hex");
-function engineFixture(t) {
-  const f = fixture(t);
+function engineFixture(t, { signed = true } = {}) {
+  const f = fixture(t, { signed });
   f.write(path.join(f.bundle, "Contents/MacOS/fixture-engine"), MACHO);
   f.write(path.join(f.bundle, "Contents/MacOS/fixture-engine-helper"), MACHO);
   f.write(path.join(f.bundle, "Contents/Resources/runtime/yt-dlp"), MACHO);
@@ -321,7 +363,7 @@ const dvvRun = (f, reports, fallback) => (command, args, options) => {
   return f.run(command, args, options);
 };
 
-test("nothing declared: no --identifier, no --timestamp and no extra calls (existing apps are unchanged)", (t) => {
+test("nothing declared: no --identifier, no --timestamp and no extra calls (existing apps are unchanged)", SIGNS, (t) => {
   const f = engineFixture(t);
   const result = signMacosDevelopmentBundle(f);
   for (const call of signCalls(f)) assert.ok(!call.args.includes("--identifier") && !call.args.includes("--timestamp") && !call.args.includes("--timestamp=none"));
@@ -329,7 +371,7 @@ test("nothing declared: no --identifier, no --timestamp and no extra calls (exis
   assert.equal(result.assertedIdentities, undefined);
 });
 
-test("identifiers map an exact path or glob to --identifier; an exact key beats a glob; the parent keeps its Info.plist identifier", (t) => {
+test("identifiers map an exact path or glob to --identifier; an exact key beats a glob; the parent keeps its Info.plist identifier", SIGNS, (t) => {
   const f = engineFixture(t);
   signMacosDevelopmentBundle(withDescriptor(f, { identifiers: { "Contents/MacOS/fixture-engine*": "app.fixture.engine", "Contents/MacOS/fixture-engine": "app.fixture.engine.exact" } }));
   assert.equal(valueAfter(signArgs(f, path.join(f.bundle, "Contents/MacOS/fixture-engine")), "--identifier"), "app.fixture.engine.exact");
@@ -340,7 +382,7 @@ test("identifiers map an exact path or glob to --identifier; an exact key beats 
   assert.equal(valueAfter(signCalls(f).at(-1).args, "--identifier"), "app.fixture");
 });
 
-test("identifierTemplate names the remaining plain Mach-O files like ScrapeRight (<bundleId>.runtime.<relpath>) and GenRight (<basename>)", (t) => {
+test("identifierTemplate names the remaining plain Mach-O files like ScrapeRight (<bundleId>.runtime.<relpath>) and GenRight (<basename>)", SIGNS, (t) => {
   const f = engineFixture(t);
   signMacosDevelopmentBundle(withDescriptor(f, { identifiers: { "Contents/MacOS/fixture-engine*": "app.fixture.engine" }, identifierTemplate: "<bundleId>.runtime.<relpath>" }));
   assert.equal(valueAfter(signArgs(f, path.join(f.bundle, "Contents/MacOS/fixture-engine")), "--identifier"), "app.fixture.engine");
@@ -357,14 +399,14 @@ test("identifierTemplate names the remaining plain Mach-O files like ScrapeRight
   assert.equal(valueAfter(signArgs(f, path.join(f.bundle, "Contents/Resources/runtime/yt-dlp")), "--identifier"), "app.fixture.rt.yt-dlp");
 });
 
-test("install.timestamp adds --timestamp to every dev signing call and is otherwise absent", (t) => {
+test("install.timestamp adds --timestamp to every dev signing call and is otherwise absent", SIGNS, (t) => {
   const f = engineFixture(t);
   signMacosDevelopmentBundle(withDescriptor(f, { timestamp: true }));
   const calls = signCalls(f);
   assert.ok(calls.length >= 5 && calls.every((call) => call.args.includes("--timestamp") && call.args.indexOf("--timestamp") < call.args.indexOf("--sign")));
 });
 
-test("per-path entitlements apply to the declared paths, beat a <main>-<suffix>.plist variant, and leave other files alone", (t) => {
+test("per-path entitlements apply to the declared paths, beat a <main>-<suffix>.plist variant, and leave other files alone", SIGNS, (t) => {
   const f = engineFixture(t);
   f.write(path.join(f.root, "src-tauri/entitlements-engine.plist"), JSON.stringify({ "com.apple.security.cs.allow-jit": true }));
   f.write(path.join(f.root, "src-tauri/custom.plist"), JSON.stringify({ "com.apple.security.cs.allow-unsigned-executable-memory": true }));
@@ -389,7 +431,7 @@ test("per-path entitlements apply to the declared paths, beat a <main>-<suffix>.
   assert.equal(valueAfter(signArgs(f, f.bundle), "--entitlements"), path.join(f.root, "src-tauri/custom.plist"));
 });
 
-test("install.assert reads codesign -dvv (stderr), checks identifier, Team and authority, and accepts globs", (t) => {
+test("install.assert reads codesign -dvv (stderr), checks identifier, Team and authority, and accepts globs", SIGNS, (t) => {
   const f = engineFixture(t);
   const reports = {
     ".": codesignReport({ identifier: "app.fixture" }),
@@ -406,7 +448,7 @@ test("install.assert reads codesign -dvv (stderr), checks identifier, Team and a
   assert.ok(f.calls.filter((call) => call.args[0] === "-dvv").every((call) => call.command === "codesign"));
 });
 
-test("install.assert fails closed on a wrong identifier, Team or authority, and on a glob that matches nothing", (t) => {
+test("install.assert fails closed on a wrong identifier, Team or authority, and on a glob that matches nothing", SIGNS, (t) => {
   const f = engineFixture(t);
   const good = { ".": codesignReport({ identifier: "app.fixture" }), "Contents/MacOS/fixture-engine": codesignReport({ identifier: "app.fixture.engine" }) };
   const failing = (assertions, reports = good) => assert.throws(() => signMacosDevelopmentBundle({ ...withDescriptor(f, { assert: assertions }), run: dvvRun(f, reports) }), (error) => error.code === "DEV_MAC_SIGNING_ASSERT_FAILED" && /Refusing dev installation/.test(error.message));
@@ -417,7 +459,7 @@ test("install.assert fails closed on a wrong identifier, Team or authority, and 
   failing([{ path: "Contents/MacOS/fixture-engine", identifier: "app.fixture.engine" }], { ...good, "Contents/MacOS/fixture-engine": "" });
 });
 
-test("assertTeamSignedNested requires every Mach-O, bundled dylibs included, to carry the app's TeamIdentifier", (t) => {
+test("assertTeamSignedNested requires every Mach-O, bundled dylibs included, to carry the app's TeamIdentifier", SIGNS, (t) => {
   const f = engineFixture(t);
   f.write(path.join(f.bundle, "Contents/Frameworks/libonnxruntime.1.2.dylib"), MACHO);
   f.write(path.join(f.bundle, "Contents/Resources/model.bin"), "not code");
@@ -431,7 +473,7 @@ test("assertTeamSignedNested requires every Mach-O, bundled dylibs included, to 
 });
 
 test("malformed per-binary signing settings are refused before any signing call", (t) => {
-  const f = engineFixture(t);
+  const f = engineFixture(t, { signed: false });
   const bad = [
     { identifiers: { "Contents/MacOS/x": "-evil" } },
     { identifiers: { "../x": "app.x" } },

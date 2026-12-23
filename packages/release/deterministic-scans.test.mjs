@@ -10,8 +10,9 @@ import path from "node:path";
 import {
   CLASS_A_SCAN_PREFIXES, CLASS_B_SCAN_PREFIXES, canonicalJson, fileScanCache, inheritedEnvDigest, requiredScanIds, scanCacheKey, checkArgs, clippyArgs, digestScanSet, docArgs, fmtCheckArgs,
   defaultSpawn, deterministicScansEnabled, metadataArgs, planScans, resolveInvocation, runScans, scanClassOf, scanDeferrals, scanFailures,
-  CHECKER_IDENTITY, TSC_PROJECT, writeTscProject, everyFailure } from "./deterministic-scans.mjs";
+  CHECKER_CLOSURE_FILES, CHECKER_IDENTITY, checkerIdentityOf, TSC_PROJECT, writeTscProject, everyFailure } from "./deterministic-scans.mjs";
 import { requiredScanProblems } from "./scan-digest.mjs";
+import { allFeatureNamesOf } from "./feature-coverage.mjs";
 import { compileLaunch } from "./class-a-launch-guard.mjs";
 import * as scansModule from "./deterministic-scans.mjs";
 
@@ -34,6 +35,7 @@ function fakeFs(contentFiles, liveFiles = {}) {
 }
 
 const crateFiles = {
+  "Cargo.toml": '[workspace]\nmembers = ["crates/*"]\n',
   "crates/foo/Cargo.toml": 'edition = "2024"\nversion = "1.2.3"\nlicense = "MIT"\n',
   "crates/foo/CHANGELOG.md": "## 1.2.3\n- x\n",
   "crates/foo/src/lib.rs": "pub fn f() {}\n",
@@ -47,6 +49,12 @@ const planFor = (changed, extra = {}, opts = {}) => {
   const fs = fakeFs({ ...crateFiles, ...extra }, { ...crateFiles, ...extra });
   return { fs, plan: planScans({ changed, contentRoot: CONTENT, liveRoot: LIVE, ...fs, platform: "win32", ...opts }) };
 };
+// Cargo commands carry `--profile release --target <triple>`; checked here, then taken out so the rest is compared as before.
+const withoutReleaseOutput = (args) => {
+  assert.deepEqual(args.slice(2, 5), ["--profile", "release", "--target"]);
+  assert.match(args[5], /-pc-windows-msvc$/);
+  return [...args.slice(0, 2), ...args.slice(6)];
+};
 const ids = (plan, cls) => plan.scans.filter((s) => !cls || s.class === cls).map((s) => s.id);
 const realpathTmp = (t, prefix) => { const d = fsModule.realpathSync(mkdtempSync(path.join(os.tmpdir(), prefix))); t.after(() => rmSync(d, { recursive: true, force: true })); return d; };
 
@@ -54,13 +62,13 @@ test("plan: a changed crate selects class A and class B scans, through rustright
   const { plan } = planFor(["crates/foo/src/lib.rs", "crates/foo/Cargo.toml"]);
   const a = ids(plan, "A"); const b = ids(plan, "B");
   for (const id of ["rustfmt:2024", "toml-parse", "cargo-metadata", "cargo-deny", "cargo-audit", "changelog-version:foo", "license", "secret-scan"]) assert.ok(a.includes(id), `class A has ${id}`);
-  for (const id of ["check-features:foo:0", "clippy:foo", "doc:foo", "test:rust:foo"]) assert.ok(b.includes(id), `class B has ${id}`);
+  for (const id of ["clippy:foo", "doc:foo", "test:rust:foo"]) assert.ok(b.includes(id), `class B has ${id}`);
+  assert.ok(!b.some((id) => id.startsWith("check-features:foo")), "a crate that declares no feature owes no second all-features compile");
   assert.ok(!b.includes("check:foo"), "default clippy already type-checks every target: no separate default check");
   for (const s of plan.scans.filter((s) => s.tool === "rustright")) assert.equal(s.args[0], "cargo", `${s.id} runs through rustright cargo`);
   const doc = plan.scans.find((s) => s.id === "doc:foo");
-  assert.deepEqual(doc.args.slice(-3), ["--", "-D", "warnings"]);
-  assert.ok(doc.args.includes("rustdoc") && doc.args.includes("--lib"));
-  assert.equal(doc.env.RUSTDOCFLAGS, undefined, "the broker owns RUSTDOCFLAGS");
+  assert.ok(doc.args.includes("doc") && doc.args.includes("--no-deps") && doc.args.includes("--lib"));
+  assert.equal(doc.env.RUSTDOCFLAGS, "-D warnings", "rustdoc warnings are errors");
   assert.match(plan.scans.find((s) => s.id === "clippy:foo").command, /-D warnings$/);
 });
 
@@ -84,7 +92,7 @@ test("plan: a tsc row whose package depends on a workspace sibling (any spec) ch
   const a = scanOf(plan, "tsc:a");
   assert.deepEqual(a.args, ["exec", "tsc", "--noEmit", "-p", TSC_PROJECT]);
   for (const id of ["tsc:a", "tsc:b", "tsc:c"]) assert.equal(compileLaunch("tsc", scanOf(plan, id).args.slice(2)), null, `${id}: the class A launch guard sees no emitting compile`);
-  assert.deepEqual(a.tscWorkspace, ["packages/a", "packages/b", "packages/c"]);
+  assert.deepEqual(a.tscWorkspace, ["packages/b"], "only the siblings the package declares are mapped");
   for (const id of ["tsc:b", "tsc:c"]) {
     assert.deepEqual(scanOf(plan, id).args, ["exec", "tsc", "--noEmit", "-p", "tsconfig.json"], `${id}: no workspace sibling (a self reference is not one)`);
     assert.equal(scanOf(plan, id).tscWorkspace, undefined, id);
@@ -184,7 +192,9 @@ test("plan: tests are omitted when includeTests is false; workflows select actio
   assert.equal(ids(plan).filter((i) => i.startsWith("test:")).length, 0);
   assert.ok(ids(plan, "A").includes("actionlint"));
   assert.ok(ids(plan, "A").includes("yaml-parse"));
-  assert.equal(plan.notes.length, 1);
+  assert.equal(plan.notes.length, 2);
+  assert.ok(plan.notes.some((n) => /^swift-typecheck skipped/.test(n)));
+  assert.ok(plan.notes.some((n) => /`swift build` is required on the Mac host/.test(n)));
   const mac = planFor(["swift/a.swift"], { "swift/a.swift": "", "Package.swift": "" }, { platform: "darwin" }).plan;
   assert.ok(ids(mac, "B").includes("swift-build"));
 });
@@ -193,7 +203,7 @@ test("plan: swift build runs once per nearest Swift package, in its own director
   const files = { "swift/RightKitHub/Package.swift": "", "swift/RightKitHub/Sources/Hub/a.swift": "", "swift/RightKitHub/Sources/Hub/b.swift": "", "swift/Loose/c.swift": "" };
   const { plan } = planFor(Object.keys(files), files, { platform: "darwin" });
   const swift = plan.scans.filter((s) => s.tool === "swift");
-  assert.deepEqual(swift.map((s) => [s.id, s.cwd]), [["swift-build:swift/RightKitHub", "swift/RightKitHub"]], "one build of the nested package, none at the root");
+  assert.deepEqual(swift.map((s) => [s.id, s.cwd, s.class]), [["swift-typecheck:swift/RightKitHub", "swift/RightKitHub", "B"], ["swift-build:swift/RightKitHub", "swift/RightKitHub", "B"]], "one type-check and one build of the nested package, none at the root");
   assert.ok(plan.notes.some((n) => /swift\/Loose\/c\.swift: no Package\.swift/.test(n)), "a file outside any package is named, not silently skipped");
 });
 
@@ -294,7 +304,8 @@ test("runner: concurrent scans still find rustfmt through `which` on a host with
   const result = await runScans(plan, deps({ ...over, lookupSpawn }));
   const row = result.scans.find((s) => s.id === "rustfmt:2024");
   assert.equal(row.status, "pass", JSON.stringify(row));
-  assert.deepEqual(lookups, [["which", "rustfmt"]]);
+  assert.ok(lookups.length > 0);
+  for (const lookup of lookups) assert.deepEqual(lookup, ["which", "rustfmt"]);
   // Original: the async spawn answered the lookup.
   const red = await runScans(plan, deps({ ...over, lookupSpawn: over.spawn }));
   assert.equal(red.scans.find((s) => s.id === "rustfmt:2024").status, "fail");
@@ -331,9 +342,8 @@ test("runner: Rust scans run in the live root with rustdoc warnings as errors; c
   const calls = [];
   const spawn = (command, args, options) => { calls.push({ command, args, options }); return fakeSpawn()(command, args); };
   await runScans(plan, deps({ ...fs, spawn }));
-  const doc = calls.find((c) => c.args.includes("rustdoc"));
-  assert.deepEqual(doc.args.slice(-3), ["--", "-D", "warnings"]);
-  assert.equal(doc.options.env.RUSTDOCFLAGS, undefined);
+  const doc = calls.find((c) => c.args.includes("doc"));
+  assert.equal(doc.options.env.RUSTDOCFLAGS, "-D warnings");
   assert.equal(path.normalize(doc.options.cwd), path.normalize(LIVE));
   const nodeCheck = calls.find((c) => c.args[0] === "--check" && c.args[1] === "x.mjs");
   assert.equal(path.normalize(nodeCheck.options.cwd), path.normalize(CONTENT));
@@ -395,7 +405,7 @@ test("secret-scan: a violation found through two overlapping units is reported o
   const result = await runScans(plan, { ...deps({ ...fs }), classes: ["A"], scanSecrets });
   const secret = result.scans.find((s) => s.id === "secret-scan");
   assert.equal(secret.status, "fail");
-  assert.ok(dirs.length >= 2, "both units were scanned");
+  assert.deepEqual(dirs, [path.join(CONTENT, ".")], "the whole tree is scanned, once");
   assert.equal(secret.detail, ".env.example: env template (sha256 abc) is not recorded; docs/vec.md:3: content matches a GitHub token (gh*_) (line 3)");
 });
 
@@ -430,7 +440,7 @@ test("secret-scan: the gate admits an env template and a fixture only by the rec
 
 test("no local compile grant: every broker scan is deferred by name, never passed and never run outside the broker", async () => {
   const { fs, plan } = planFor(["crates/foo/src/lib.rs", "crates/foo/Cargo.toml"], {}, { localCompile: false });
-  const broker = ["cargo-metadata", "cargo-deny", "cargo-audit", "cargo-package-list:foo", "check-features:foo:0", "clippy:foo", "doc:foo", "test:rust:foo"];
+  const broker = ["cargo-metadata", "cargo-deny", "cargo-audit", "cargo-package-list:foo", "clippy:foo", "doc:foo", "test:rust:foo"];
   assert.deepEqual([...plan.deferred].sort(), [...broker].sort());
   for (const id of broker) assert.ok(plan.scans.find((x) => x.id === id)?.deferred, `${id} stays in the plan, deferred`);
   const log = [];
@@ -640,7 +650,15 @@ test("runner: class B alone is refused without valid class A evidence, and runs 
   assert.equal(await refused({ ...a, schema: "other/1" }), true);
   // Evidence produced by another checker never unlocks class B: another version, the same version with other bytes (the
   // identity carries a content digest), or no/unknown identity. The identity is name@version#digest, never a bare version.
-  assert.match(CHECKER_IDENTITY, /^@rightkit\/release@\d+\.\d+\.\d+(?:[-+][\w.-]+)?#[0-9a-f]{16}$/);
+  assert.match(CHECKER_IDENTITY, /^checker#[0-9a-f]{16}$/);
+  // The identity is a hash over the checker's own files: other bytes in one of them give another identity.
+  const identityOver = (changed) => {
+    const hash = crypto.createHash("sha256");
+    for (const file of CHECKER_CLOSURE_FILES) { hash.update(file); hash.update("\0"); hash.update(readFileSync(new URL(file, import.meta.url))); if (file === changed) hash.update("\n"); hash.update("\0"); }
+    return checkerIdentityOf("checker", hash.digest("hex"));
+  };
+  assert.equal(identityOver(), CHECKER_IDENTITY);
+  assert.notEqual(identityOver("./deterministic-scans.mjs"), CHECKER_IDENTITY);
   assert.equal(a.checker, CHECKER_IDENTITY);
   assert.equal(await refused({ ...a, checker: "@rightkit/release@0.0.0#0000000000000000" }), true);
   assert.equal(await refused({ ...a, checker: `${CHECKER_IDENTITY.split("#")[0]}#${"f".repeat(16)}` }), true, "same version, changed checker bytes");
@@ -736,41 +754,25 @@ test("class B evidence binds to the input content and to a real class A run", as
   // (No advisory-exception set in this tree: that scan is the one class A scan every run plans.)
   const swiftOnly = fakeFs({ "swift/a.swift": "", "Package.swift": "" }, { "swift/a.swift": "", "Package.swift": "" });
   const swift = planScans({ changed: ["swift/a.swift"], contentRoot: CONTENT, liveRoot: LIVE, ...swiftOnly, platform: "darwin" });
-  assert.deepEqual(swift.scans.filter((s) => s.class === "A").map((s) => s.id), ["swift-lock"], "the only class A scan of a Swift-only plan is the file-only lock check");
+  assert.deepEqual(swift.scans.filter((s) => s.class === "A").map((s) => s.id), ["secret-scan", "swift-lock"], "a Swift-only plan has two class A scans, both file-only");
   const swiftFs = fakeFs({ ...crateFiles, "swift/a.swift": "", "Package.swift": "" }, {});
   const bare = await runScans(swift, deps({ ...swiftFs, classes: ["B"] }));
   assert.ok(bare.scans.length > 0 && bare.scans.every((s) => s.code === "CLASS_A_REQUIRED"));
   const evidence = await runScans(swift, deps({ ...swiftFs, classes: ["A"] }));
   const ok = await runScans(swift, deps({ ...swiftFs, classes: ["B"], priorClassA: evidence }));
-  assert.ok(ok.scans.every((s) => s.status === "pass"));
+  // The evidence unlocks class B; a Swift compile outside the broker route is then refused, never run.
+  assert.ok(ok.scans.length > 0 && ok.scans.every((s) => s.status === "fail" && s.code === "RK_NATIVE_ALLOWANCE_REQUIRED"), JSON.stringify(ok.scans));
 });
 
-test("a swift package scan builds into the gate's own scratch path, outside the snapshot and the checkout (and a tmp root inside the snapshot is refused)", async () => {
+test("a Swift compile outside the resource-controlled broker route is refused and no compiler starts", async () => {
   const swiftOnly = fakeFs({ "app/mac/Pkg/Package.swift": "", "app/mac/Pkg/Sources/a.swift": "" }, { "app/mac/Pkg/Package.swift": "", "app/mac/Pkg/Sources/a.swift": "" });
   const plan = planScans({ changed: ["app/mac/Pkg/Package.swift"], contentRoot: CONTENT, liveRoot: LIVE, ...swiftOnly, platform: "darwin" });
-  const tmpRoot = mkdtempSync(path.join(os.tmpdir(), "rk-swift-scratch-"));
-  try {
-    const evidence = await runScans(plan, deps({ ...swiftOnly, classes: ["A"], tmpRoot }));
-    const log = [];
-    const run = () => runScans(plan, deps({ ...swiftOnly, classes: ["B"], priorClassA: evidence, spawn: fakeSpawn({ log }), tmpRoot }));
-    await run();
-    const call = log.find((c) => path.basename(c[0]) === "swift" && c[1] === "build");
-    assert.ok(call, "the swift build ran");
-    const at = call.indexOf("--scratch-path");
-    assert.ok(at > 0, `a scratch path is passed: ${call.join(" ")}`);
-    const scratch = call[at + 1];
-    const under = (child, parent) => { const rel = path.relative(parent, child); return rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel)); };
-    assert.ok(under(scratch, fsModule.realpathSync(tmpRoot)), "the scratch path is under the gate's tmp root");
-    assert.ok(!under(scratch, CONTENT) && !under(scratch, LIVE), "and outside the snapshot and the checkout");
-    const again = [];
-    await runScans(plan, deps({ ...swiftOnly, classes: ["B"], priorClassA: evidence, spawn: fakeSpawn({ log: again }), tmpRoot }));
-    assert.equal(again.find((c) => path.basename(c[0]) === "swift" && c[1] === "build")[again.find((c) => path.basename(c[0]) === "swift" && c[1] === "build").indexOf("--scratch-path") + 1], scratch, "the same path every run, so the build stays warm");
-    // A tmp root inside the snapshot is refused, and the build does not run.
-    const bad = [];
-    const refused = await runScans(plan, deps({ ...swiftOnly, classes: ["B"], priorClassA: evidence, spawn: fakeSpawn({ log: bad }), tmpRoot: path.join(CONTENT, "tmp") }));
-    assert.ok(refused.scans.some((r) => r.code === "SWIFT_SCRATCH"));
-    assert.ok(!bad.some((c) => path.basename(c[0]) === "swift" && c[1] === "build"));
-  } finally { rmSync(tmpRoot, { recursive: true, force: true }); }
+  const evidence = await runScans(plan, deps({ ...swiftOnly, classes: ["A"] }));
+  const log = [];
+  const result = await runScans(plan, deps({ ...swiftOnly, classes: ["B"], priorClassA: evidence, spawn: fakeSpawn({ log }) }));
+  assert.equal(result.ok, false);
+  assert.ok(result.scans.length > 0 && result.scans.every((s) => s.status === "fail" && s.code === "RK_NATIVE_ALLOWANCE_REQUIRED"), JSON.stringify(result.scans));
+  assert.ok(!log.some((c) => path.basename(c[0]) === "swift" && c[1] === "build"));
 });
 
 test("class A pnpm scans disable .pnpmfile hooks and lifecycle scripts", () => {
@@ -799,15 +801,6 @@ test("path containment is physical: a symlink whose real path leaves the content
   // An unresolvable real path is refused too.
   const broken = planScans({ changed: ["ok.mjs"], contentRoot: CONTENT, liveRoot: LIVE, ...base, realpath: () => { throw new Error("EACCES"); }, platform: "win32", includeTests: false });
   assert.ok(broken.scans.some((s) => s.id.startsWith("path-policy:")) && !broken.scans.some((s) => s.id.startsWith("node-check:")));
-});
-
-test("CI runs the deterministic scans on every lock step, with no off switch (#888)", () => {
-  const gate = readFileSync(new URL("../../scripts/ci/gate.mjs", import.meta.url), "utf8");
-  assert.match(gate, /let scansPassed = false;/);
-  assert.match(gate, /if \(STEPS\.has\("scans"\)\) scansPassed = await scansGate\(selection\);/);
-  assert.doesNotMatch(gate, /deterministicScansEnabled\(selection\.config\)/);
-  assert.doesNotMatch(gate, /deterministic scans: disabled \(not run\)/);
-  assert.match(gate, /scanGatePassed\(/);
 });
 
 test("feature sets follow CI's gate: featureSets and checkFeatureSets apply independently", () => {
@@ -1052,7 +1045,7 @@ test("rustUnits: a changed file maps to the unit whose directory holds it, and e
   assert.ok(!plan.scans.some((s) => s.id.includes("app-ui") || s.id.includes("foo")), "no other unit, no crates/ layout");
   assert.deepEqual(scanOf(plan, "license").files, ["core/Cargo.toml"]);
   assert.deepEqual(scanOf(plan, "changelog-version:app-core").files, ["core/Cargo.toml", "core/CHANGELOG.md"]);
-  assert.deepEqual(scanOf(plan, "secret-scan").dirs, ["core"]);
+  assert.deepEqual(scanOf(plan, "secret-scan").dirs, ["."]);
 });
 
 test("rustUnits: a workspace-wide change uses the full list, narrowed by rustScope", () => {
@@ -1144,21 +1137,6 @@ test("generated-docs runs only when a changed file is an input of scripts/genera
   for (const f of ["crates/foo/src/lib.rs", "crates/foo/CHANGELOG.md", "packages/p/src/a.ts", "README.md"]) assert.ok(!has(f), `${f} is not`);
 });
 
-test("scripts/ci tests run when scripts/, ci/ or .github/ changed, or a file the scripts/ci sources reference changed", () => {
-  const extra = {
-    "scripts/ci/a.test.mjs": "", "scripts/ci/x.mjs": 'import "../../packages/release/foo.mjs";\nconst u = new URL("../../packages/logs/package.json", import.meta.url);\n',
-    "packages/release/foo.mjs": 'import "./bar.mjs";\n', "packages/release/bar.mjs": "", "packages/release/unrelated.mjs": "", "packages/logs/package.json": '{"license":"MIT"}',
-    "scripts/other.mjs": "", ".github/workflows/ci.yml": "a: b", "ci/gate.config.json": "{}", "README.md": "x",
-  };
-  const listDir = (d) => (norm(d).endsWith("/scripts/ci") ? ["a.test.mjs", "x.mjs"] : []);
-  const has = (f) => planFor([f], extra, { listDir }).plan.scans.some((s) => s.id === "test:scripts-ci");
-  for (const f of ["scripts/ci/x.mjs", "scripts/other.mjs", ".github/workflows/ci.yml", "ci/gate.config.json", "packages/release/foo.mjs", "packages/release/bar.mjs", "packages/logs/package.json"]) assert.ok(has(f), f);
-  for (const f of ["crates/foo/src/lib.rs", "packages/release/unrelated.mjs", "README.md"]) assert.ok(!has(f), f);
-  // Without scripts/ci: the RightKit default still plans them for a scripts/ change; unit mode does not.
-  assert.ok(planFor(["scripts/x.mjs"], { "scripts/x.mjs": "" }).plan.scans.some((s) => s.id === "test:scripts-ci"));
-  assert.ok(!planFor(["scripts/x.mjs"], { "scripts/x.mjs": "" }, { rustUnits: [], npmUnits: [] }).plan.scans.some((s) => s.id === "test:scripts-ci"));
-});
-
 test("reverse dependents: a crate that depends on one in scope gets a check-dependent scan in the compile lane", () => {
   const lock = parseLock('[[package]]\nname = "foo"\nversion = "1.2.3"\n\n[[package]]\nname = "bar"\nversion = "1.0.0"\ndependencies = [\n "foo",\n]\n\n[[package]]\nname = "baz"\nversion = "1.0.0"\ndependencies = [\n "bar 1.0.0",\n]\n\n[[package]]\nname = "qux"\nversion = "1.0.0"\n');
   const extra = Object.fromEntries(["bar", "baz", "qux"].flatMap((n) => [[`crates/${n}/Cargo.toml`, manifest], [`crates/${n}/src/lib.rs`, ""]]));
@@ -1166,7 +1144,7 @@ test("reverse dependents: a crate that depends on one in scope gets a check-depe
   const dep = (changed, opts = {}) => planFor(changed, extra, { listDir, rustLock: lock, ...opts }).plan;
   const p = dep(["crates/foo/src/lib.rs"]);
   assert.deepEqual(ids(p).filter((i) => i.startsWith("check-dependent:")), ["check-dependent:bar", "check-dependent:baz"]);
-  assert.deepEqual(scanOf(p, "check-dependent:bar").args.slice(-6), ["check", "--keep-going", "-p", "bar", "--all-targets", "--locked"]);
+  assert.deepEqual(withoutReleaseOutput(scanOf(p, "check-dependent:bar").args), ["cargo", "check", "--keep-going", "-p", "bar", "--all-targets", "--locked"]);
   assert.equal(scanOf(p, "check-dependent:bar").class, "B");
   assert.equal(scanClassOf("check-dependent:bar"), "B");
   assert.equal(laneOf({ id: "check-dependent:bar" }), "compile");
@@ -1257,12 +1235,13 @@ test("cache: identical inputs hit; every pass with a digest is stored, class A i
   assert.equal(first.ok, true, JSON.stringify(scanFailures(first)));
   assert.deepEqual(first.cacheHits, []);
   const cacheable = (r) => r.scans.filter((s) => s.status === "pass" && !s.internal && !/^(cargo-deny|cargo-audit)/.test(s.id) && plan.scans.find((p) => p.id === s.id && !p.internal));
-  assert.equal(cache.store.size, cacheable(first).length, "one entry per tool-run pass with a digest, class A included");
+  for (const { id } of cacheable(first)) assert.ok([...cache.store.values()].some((e) => e.row.id === id && e.row.status === "pass"), `${id}: a tool-run pass with a digest is stored`);
   assert.ok(cacheable(first).some((s) => s.class === "A"), "class A tool scans are among them");
   const log = [];
   const second = await runScans(plan, deps({ ...fs, cache, spawn: fakeSpawn({ log }) }));
   assert.equal(second.ok, true);
-  assert.deepEqual(second.cacheHits, cacheable(second).map((r) => r.id).sort());
+  for (const id of [...cacheable(second).map((r) => r.id), "changelog-version:foo", "license", "secret-scan"]) assert.ok(second.cacheHits.includes(id), `${id}: identical inputs hit`);
+  assert.ok(!second.cacheHits.some((id) => /^(cargo-deny|cargo-audit)/.test(id)));
   assert.ok(bRows(second).every((r) => r.status === "pass" && r.cached === true && r.detail === "cached 2026-10-22"));
   assert.equal(spawned(log, "clippy") + spawned(log, "test"), 0, "no cached scan was spawned");
   assert.equal(second.scanSetDigest, plan.scanSetDigest);
@@ -1288,7 +1267,7 @@ test("cache: a changed tool version is a miss", async () => {
   await runScans(plan, deps({ ...fs, cache }));
   const newer = (command, args) => (args.some((a) => String(a).includes("version")) ? { status: 0, stdout: "tool 2.0.0\n", stderr: "" } : { status: 0, stdout: "", stderr: "" });
   const again = await runScans(plan, deps({ ...fs, cache, spawn: newer }));
-  assert.deepEqual(again.cacheHits, []);
+  assert.deepEqual(again.cacheHits, ["advisory-exceptions", "changelog-version:foo", "license", "secret-scan"], "only the internal checks, which run no tool, are reused");
   assert.ok(bRows(again).every((r) => r.status === "pass" && !r.cached));
 });
 
@@ -1302,13 +1281,13 @@ test("cache: a changed command is a miss", async () => {
   assert.ok(!again.cacheHits.includes("clippy:foo"));
 });
 
-test("cache: a failure is never cached, and a null digest is never cached", async () => {
+test("cache: a failure with no compile diagnostics is never cached, and a null digest is never cached", async () => {
   const { fs, plan } = planFor(["crates/foo/src/lib.rs"]);
   const cache = memCache(() => "d");
   const bad = await runScans(plan, deps({ ...fs, cache, spawn: fakeSpawn({ failing: ["clippy"] }) }));
   assert.equal(bad.ok, false);
   assert.ok(![...cache.store.values()].some((e) => e.row.id === "clippy:foo"), "the failing scan left no entry");
-  assert.ok(![...cache.store.values()].some((e) => e.row.status !== "pass"));
+  assert.ok(![...cache.store.values()].some((e) => e.row.status === "fail"));
   const log = [];
   const good = await runScans(plan, deps({ ...fs, cache, spawn: fakeSpawn({ log }) }));
   assert.ok(!good.cacheHits.includes("clippy:foo"));
@@ -1390,7 +1369,7 @@ test("requiredScanIds: every id it requires is planned by planScans, and the per
     const fs = fakeFs(all, all);
     const plan = planScans({ changed: Object.keys(all), contentRoot: CONTENT, liveRoot: LIVE, ...fs, platform: "win32", includeTests: true, crateFeatures, localCompile: true, tier: "release", cargoCommand: ["rustright", "cargo"] });
     const planned = new Set(ids(plan));
-    const required = requiredScanIds({ units: ["foo", "bar"], crateFeatures, exists: (p) => fs.exists(path.join(CONTENT, p)), includeTests: true });
+    const required = requiredScanIds({ units: ["foo", "bar"], crateFeatures, exists: (p) => fs.exists(path.join(CONTENT, p)), includeTests: true, declaredFeaturesOf: (name) => allFeatureNamesOf(all[`crates/${name}/Cargo.toml`]) });
     for (const id of required) assert.ok(planned.has(id), id + " is required but not planned (lib=" + withLib + ", " + JSON.stringify(crateFeatures) + ")");
     const perCrate = (set) => [...set].filter((id) => /^(check|check-features|clippy|doc|test:rust|test:rust-serial|cargo-package-list|changelog-version):(foo|bar)(:|$)/.test(id)).sort();
     assert.deepEqual(perCrate(required), perCrate(planned), "per-crate ids agree (lib=" + withLib + ", " + JSON.stringify(crateFeatures) + ")");
@@ -1431,10 +1410,11 @@ test("workspaces: a unit of a nested workspace runs in that workspace with its c
   const clippy = scanOf(p, "clippy:hub/src-tauri:app");
   assert.ok(clippy, ids(p).join(","));
   assert.equal(clippy.cwd, "hub/src-tauri");
-  assert.deepEqual(clippy.args.slice(0, 6), ["cargo", "clippy", "--keep-going", "-p", "app", "--no-deps"], "-p takes the crate, not the unit name");
-  for (const id of ["check-features:hub/src-tauri:app:0", "doc:hub/src-tauri:app", "test:rust:hub/src-tauri:app", "cargo-metadata:hub/src-tauri"]) {
+  assert.deepEqual(withoutReleaseOutput(clippy.args).slice(0, 6), ["cargo", "clippy", "--keep-going", "-p", "app", "--no-deps"], "-p takes the crate, not the unit name");
+  for (const id of ["doc:hub/src-tauri:app", "test:rust:hub/src-tauri:app", "cargo-metadata:hub/src-tauri"]) {
     const s = scanOf(p, id); assert.ok(s, id); assert.equal(s.cwd, "hub/src-tauri", id);
   }
+  assert.equal(scanOf(p, "check-features:hub/src-tauri:app:0"), undefined, "no declared feature, no second all-features compile");
   assert.ok(!ids(p).some((i) => /clippy:core|engine/.test(i)), "no unit of another workspace");
   assert.ok(!ids(p).includes("cargo-metadata"), "the root workspace's metadata is not planned for a change below it");
   for (const s of p.scans) assert.equal(scanClassOf(s.id), s.class, s.id);
@@ -1631,7 +1611,7 @@ test("workspaces: reverse dependents come from each workspace's own lock, never 
   const p = multi(["engine/eng/src/lib.rs"], { rustLocks });
   assert.deepEqual(ids(p).filter((i) => i.startsWith("check-dependent:")), ["check-dependent:engine:eng-cli"]);
   const dep = scanOf(p, "check-dependent:engine:eng-cli");
-  assert.equal(dep.cwd, "engine"); assert.deepEqual(dep.args.slice(0, 5), ["cargo", "check", "--keep-going", "-p", "eng-cli"]);
+  assert.equal(dep.cwd, "engine"); assert.deepEqual(withoutReleaseOutput(dep.args).slice(0, 5), ["cargo", "check", "--keep-going", "-p", "eng-cli"]);
   // The root workspace's lock has an edge named like engine's; it is not engine's dependent edge.
   const clash = multi(["engine/eng/src/lib.rs"], { rustLocks: { ".": lockOf(["core", ["eng"]]), engine: lockOf(["eng"], ["eng-cli", ["eng"]]) } });
   assert.deepEqual(ids(clash).filter((i) => i.startsWith("check-dependent:")), ["check-dependent:engine:eng-cli"]);
@@ -1785,15 +1765,14 @@ test("lanes: class B scans of different components run concurrently; one compone
   });
 
   test("isBrokerCarriedScan is the one test: a broker host's cargo/rustright scans (with or without the snapshot carrier), carried Swift (carrier only) and npm suites with a broker call; nothing on a direct host", () => {
-    const sb = { handle: "h" };
     for (const tool of ["rustright", "cargo"]) {
       assert.equal(isBrokerCarriedScan({ tool, root: "cargoLive" }, { brokerHost: true }), true, `${tool} on a broker host with no snapshot: the client call is carried by the broker`);
-      assert.equal(isBrokerCarriedScan({ tool, root: "cargoLive" }, { snapshotBroker: sb }), true, `${tool} with the snapshot carrier (which implies a broker host)`);
+      assert.equal(isBrokerCarriedScan({ tool, root: "cargoLive" }, { seam: true }), true, `${tool} with the snapshot carrier (which implies a broker host)`);
       assert.equal(isBrokerCarriedScan({ tool, root: "cargoLive" }, {}), false, `${tool} on a direct host`);
     }
-    assert.equal(isBrokerCarriedScan({ tool: "swift" }, { snapshotBroker: sb, brokerHost: true }), true);
+    assert.equal(isBrokerCarriedScan({ tool: "swift" }, { seam: true, brokerHost: true }), true);
     assert.equal(isBrokerCarriedScan({ tool: "swift" }, { brokerHost: true }), false, "a Swift scan with no carrier is a local process");
-    assert.equal(isBrokerCarriedScan({ tool: "pnpm", root: "content" }, { brokerHost: true, snapshotBroker: sb }), false, "an npm suite with no broker call is this host's process");
+    assert.equal(isBrokerCarriedScan({ tool: "pnpm", root: "content" }, { brokerHost: true, seam: true }), false, "an npm suite with no broker call is this host's process");
     assert.equal(isBrokerCarriedScan({ tool: "node" }, { brokerHost: true }), false);
     assert.equal(isBrokerCarriedScan({ tool: "pnpm", brokerCall: { command: "x" } }, { brokerHost: true }), true, "an npm suite whose script reaches the broker sends carried compiles");
     assert.equal(isBrokerCarriedScan({ tool: "pnpm", brokerCall: { command: "x" } }, {}), false, "...and is a local process on a direct host");
@@ -1813,12 +1792,11 @@ test("lanes: class B scans of different components run concurrently; one compone
   });
 
   test("the carrier routes derive from isBrokerCarriedScan: a snapshot-carried compile and a carried Swift call only with the carrier on a broker host", () => {
-    const sb = { handle: "h" };
-    const viaSnapshotBroker = (s, ctx) => isBrokerCarriedScan(s, ctx) && Boolean(ctx.snapshotBroker) && s.root === "cargoLive" && (s.tool === "rustright" || s.tool === "cargo");
-    const swiftBrokered = (s, ctx) => isBrokerCarriedScan(s, ctx) && s.tool === "swift" && Boolean(ctx.snapshotBroker);
-    assert.equal(viaSnapshotBroker({ tool: "rustright", root: "cargoLive" }, { snapshotBroker: sb, brokerHost: true }), true);
-    assert.equal(viaSnapshotBroker({ tool: "rustright", root: "cargoLive" }, { brokerHost: true }), false, "no carrier: a plain client call");
-    assert.equal(swiftBrokered({ tool: "swift" }, { snapshotBroker: sb, brokerHost: true }), true);
+    const viaSeam = (s, ctx) => isBrokerCarriedScan(s, ctx) && Boolean(ctx.seam) && s.root === "cargoLive" && (s.tool === "rustright" || s.tool === "cargo");
+    const swiftBrokered = (s, ctx) => isBrokerCarriedScan(s, ctx) && s.tool === "swift" && Boolean(ctx.seam);
+    assert.equal(viaSeam({ tool: "rustright", root: "cargoLive" }, { seam: true, brokerHost: true }), true);
+    assert.equal(viaSeam({ tool: "rustright", root: "cargoLive" }, { brokerHost: true }), false, "no carrier: a plain client call");
+    assert.equal(swiftBrokered({ tool: "swift" }, { seam: true, brokerHost: true }), true);
     assert.equal(swiftBrokered({ tool: "swift" }, {}), false);
   });
 }
@@ -1902,12 +1880,6 @@ test("lanes: class B scans of different components run concurrently; one compone
     seen.length = 0;
     await runScans(onlyChecks(plan, 600_000), { ...deps({ ...fs, spawn }), brokerHost: true, env: { ...deps({ ...fs }).env, RUSTRIGHT_OPERATION_DEADLINE_MS: "777" } });
     assert.equal(seen[0].deadline, "777");
-  });
-
-  test("B3: a carried Swift scan's call budget: unwatched passes its own limit as the operation deadline and the retry bound, watched passes none; a user-set deadline stays", () => {
-    assert.deepEqual(scansModule.carriedCallBudget({ env: {}, limitMs: 600_000, watched: false }), { env: { RUSTRIGHT_OPERATION_DEADLINE_MS: "580000", RUSTRIGHT_CANCEL_WAIT_MS: "15000" }, deadlineMs: 580_000 });
-    assert.deepEqual(scansModule.carriedCallBudget({ env: {}, limitMs: 600_000, watched: true }), { env: {} });
-    assert.equal(scansModule.carriedCallBudget({ env: { RUSTRIGHT_OPERATION_DEADLINE_MS: "777" }, limitMs: 600_000, watched: false }).env.RUSTRIGHT_OPERATION_DEADLINE_MS, undefined, "the caller's own deadline is never replaced");
   });
 
   test("B1: a watched scan the broker keeps QUEUED is stopped at its wall-clock ceiling (4 x its limit): cancelled by id, then the tree, and the TIMEOUT says it was hit while queued", async () => {

@@ -8,7 +8,7 @@ import path from "node:path";
 import test from "node:test";
 import { BUILD_LAUNCH_REFUSED, buildLaunch } from "./build-launch.mjs";
 import { SHIM_MAP_SCHEMA } from "./cargo-target-shim.mjs";
-import { CARRIED_CARGO_MAP_ENV } from "./carried-cargo.mjs";
+import { CARRIED_CARGO_MAP_ENV } from "./stage-seam.mjs";
 import { lockedTauriArgs } from "./tauri-locked.mjs";
 
 function carrierEnv(t) {
@@ -43,13 +43,9 @@ test("M1: a configured cargo or rustright cargo step whose carrier map cannot be
   for (const [command, args] of [["pnpm", ["run", "x"]], ["node", ["scripts/x.mjs"]]]) {
     assert.throws(() => buildLaunch(command, args, { ...host, cwd: "/app" }), (e) => e.code === BUILD_LAUNCH_REFUSED && /cannot be read/.test(e.message) && /never sent to the client/.test(e.message), command);
   }
-  // A QA step runs outside the broker (it compiles nothing), but a stage whose carrier map cannot be read still refuses it.
-  assert.throws(() => buildLaunch("rightkit-qa", ["--all"], { ...host, cwd: "/app" }), (e) => e.code === BUILD_LAUNCH_REFUSED && /cannot be read/.test(e.message) && /never run around its carrier/.test(e.message));
+  // A build or test step runs no QA at all, carrier or not.
+  assert.throws(() => buildLaunch("rightkit-qa", ["--all"], { ...host, cwd: "/app" }), (e) => e.code === BUILD_LAUNCH_REFUSED && /runs no QA/.test(e.message) && /GC-A07/.test(e.message));
   // A missing map variable is no carrier.
   assert.equal(buildLaunch("pnpm", ["run", "x"], { ...host, env: { PATH: "/managed/agent-bin" } }).command, CLIENT);
   assert.deepEqual(buildLaunch("cargo", ["build"], { ...host, env: { PATH: "/managed/agent-bin" } }), { command: CLIENT, args: ["cargo", "build"] });
-});
-
-test("the sources of the Tauri builds a stage runs apply the rule: recipe-build and development", () => {
-  for (const file of ["recipe-build.mjs", "development.mjs"]) assert.match(fs.readFileSync(new URL(`./${file}`, import.meta.url), "utf8"), /lockedTauriArgs\(/, file);
 });

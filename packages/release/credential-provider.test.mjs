@@ -5,13 +5,12 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
-import { CredentialProviderError, enrollCredentialProvider, main, resolveCredentialProvider, updaterCredentialProvider } from "./credential-provider.mjs";
+import { CREDENTIAL_PROVIDER_INSTALL as INSTALL, CredentialProviderError, enrollCredentialProvider, main, resolveCredentialProvider, updaterCredentialProvider } from "./credential-provider.mjs";
 import { execWithUpdaterCredential, protectedSecretStoreCommand } from "./protected-credentials.mjs";
 import { tempRoot } from "./test-support/temp-roots.mjs";
 import { runUnitTool } from "./tool-build.mjs";
 
 const IS_CLI = { status: 1, stdout: '{"ok":false,"error":"invalid --namespace: required"}\n', stderr: "" };
-const INSTALL = "rightkit-gate --to tool --unit cargo:rightkit-credentials";
 const sha = (text) => crypto.createHash("sha256").update(text).digest("hex");
 
 function fixture({ platform = "mac", hostPlatform = platform === "win" ? "win32" : "darwin", answer = IS_CLI } = {}) {
@@ -133,7 +132,7 @@ test("execWithUpdaterCredential runs the enrolled provider on a managed host and
   assert.equal(calls[2][0], "/explicit/provider");
   fs.writeFileSync(r.providerFile, "tampered");
   assert.throws(() => execWithUpdaterCredential(process.execPath, [], { env: { RUSTRIGHT_DATA_ROOT: f.dataRoot }, hostPlatform: "darwin", run }), /changed after enrolment/);
-  assert.throws(() => execWithUpdaterCredential(process.execPath, [], { env: { RUSTRIGHT_DATA_ROOT: tempRoot("cred-none-") }, hostPlatform: "win32", run }), new RegExp(INSTALL));
+  assert.throws(() => execWithUpdaterCredential(process.execPath, [], { env: { RUSTRIGHT_DATA_ROOT: tempRoot("cred-none-") }, hostPlatform: "win32", run }), new RegExp(INSTALL.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
   assert.equal(calls.length, 3, "nothing launched after a refusal");
 });
 

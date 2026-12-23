@@ -11,12 +11,8 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { spawnSync } from "./background-process.mjs";
 import { BrokerPinsError, PINS_SCHEMA, enrollBrokerPins, loadBrokerPins, main, pinsFile, readEnrolledPins, readGateRevisionPins, validatePins } from "./broker-pins.mjs";
-import { createSnapshotBroker } from "./snapshot-broker.mjs";
-import { startRealBroker } from "./test-support/real-broker.mjs";
-import { needsRealHost } from "./test-support/real-host.mjs";
-const NEEDS_BROKER = needsRealHost("starts an isolated instance of the installed RustRight broker");
 import { loadVector } from "./test-support/vectors.mjs";
-import { signedBytes, verifyProvenance } from "./provenance-verify.mjs";
+import { signedBytes, verifyProvenanceSignature } from "./receipt-signature.mjs";
 
 /** A real P-256 broker key and the pins an enrollment of it records (the key RustRight's attestation signs with). */
 function keyPair() {
@@ -25,7 +21,6 @@ function keyPair() {
   const sec1 = Buffer.concat([Buffer.from([4]), Buffer.from(jwk.x, "base64url"), Buffer.from(jwk.y, "base64url")]).toString("hex");
   return { privateKey, pins: { publicKey: sec1, keyId: crypto.createHash("sha256").update(Buffer.from(sec1, "hex")).digest("hex"), host: "host-1", brokerDigest: "b".repeat(64) } };
 }
-const subHandleStub = (handle) => (callHandle) => ({ handle, broker: { submitted: true, handles: [callHandle] } });
 
 const POSIX = process.platform === "win32" ? "POSIX file modes" : false;
 const tmp = (t) => { const d = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "rk-pins-"))); t.after(() => fs.rmSync(d, { recursive: true, force: true })); return d; };
@@ -189,7 +184,7 @@ test("[7.21] linux has no gate-revision fallback unless ci/rk-pipeline.json carr
   assert.throws(() => loadBrokerPins({ dataRoot: fresh, platform: "linux", gateFile: withLinux.gateFile, checkout: app.root }), (e) => e.code === "RK_BROKER_PINS_MISSING");
 });
 
-test("[7.21] the enrolled record wins over the fallback; nothing in the environment, a flag or the receipt can supply a pin", { skip: NEEDS_BROKER },async (t) => {
+test("[7.21] the enrolled record wins over the fallback; nothing in the environment, a flag or the receipt can supply a pin", (t) => {
   const dataRoot = tmp(t); const mine = keyPair().pins; const enrolled = keyPair().pins;
   const { root, gateFile } = rightkitRepo(t, { darwin: mine, win32: mine });
   enrollBrokerPins({ dataRoot, platform: "darwin", ...enrolled });
@@ -200,26 +195,12 @@ test("[7.21] the enrolled record wins over the fallback; nothing in the environm
   t.after(() => { for (const n of names) { if (saved[n] === undefined) delete process.env[n]; else process.env[n] = saved[n]; } });
   for (const n of names) process.env[n] = JSON.stringify({ publicKey: "04", keyId: "x" });
   assert.deepEqual(loadBrokerPins({ dataRoot, platform: "darwin", gateFile, checkout: root }), before, "no environment variable changes the pins");
-  // The production factory has no pin parameter at all: pins handed to it are ignored, and a missing record refuses the compile.
-  const rb = await startRealBroker({ name: "broker-pins" });
-  t.after(() => rb.stop());
-  const checkout = tmp(t); const snapshotDir = tmp(t); const commit = { sha: "c".repeat(40), tree: "e".repeat(40) };
-  const hostPins = keyPair().pins;
-  const own = { handle: "h", markBrokerSubmit: subHandleStub("h") };
-  const make = (extra = {}) => createSnapshotBroker({ env: { RIGHTKIT_DATA_ROOT: rb.dataRoot, RIGHTKIT_CONTROL_ROOT: rb.controlRoot }, platform: platformKey, checkout, commit, snapshot: { path: snapshotDir, expectedTree: commit.tree }, ownership: own, client: rb.clientPath, gateFile: path.join(checkout, "x", "rightkit-gate.mjs"), ...extra });
-  assert.throws(() => make({ pins: enrolled }), (e) => e.code === "RK_BROKER_PINS_MISSING", "an app repository with no enrollment compiles nothing; a pins argument does not help");
-  enrollBrokerPins({ dataRoot: rb.dataRoot, platform: platformKey, ...hostPins });
-  const sb = make({ pins: enrolled });
-  assert.equal(sb.pins.keyId, hostPins.keyId, "the enrolled record decides, whatever was passed");
-  assert.equal(sb.pinsSource, "enrolled"); assert.deepEqual(sb.outputRoots, [path.join(rb.dataRoot, "rightkit-build-control", "ws")]);
-  assert.equal(sb.checkout, fs.realpathSync.native(checkout)); assert.equal(sb.handle, "h");
-  assert.throws(() => make({ ownership: null }), /build ownership/); assert.throws(() => make({ client: "rustright" }), /by absolute path/);
 });
 
 test("[7.21] data: a receipt is checked against the enrolled pins only: another key, another broker digest, another host, a pin offered by the receipt, and a legacy receipt are each refused", (t) => {
   const vector = loadVector("receipt-vectors.v1.json"); // RustRight's own production-signed receipt and its pins (rustright-protocol tests/receipt_vectors.rs)
   const receipt = structuredClone(vector.cases.find((c) => c.name === "a successful signed result").receipt);
-  const verify = (r, pins) => verifyProvenance(structuredClone(r), pins, vector.expected);
+  const verify = (r, pins) => verifyProvenanceSignature(structuredClone(r), pins, vector.expected.jobId);
   const resign = (r, { key, mutate = () => {}, keyId = r.provenance.signature.keyId }) => {
     const out = structuredClone(r); const p = out.provenance.payload; p.keyId = keyId; mutate(p);
     out.provenance.signature = { alg: "ES256", keyId, value: crypto.sign("sha256", signedBytes(p), { key, dsaEncoding: "ieee-p1363" }).toString("hex") };

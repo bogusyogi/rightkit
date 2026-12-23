@@ -5,6 +5,20 @@ import { join } from "node:path";
 import { spawnSync } from "./background-process.mjs";
 import test from "node:test";
 import { materializeHardeningEvidence } from "./hardening-evidence.mjs";
+import { hardeningAllowanceRules, parseHardeningBlocklist } from "./hardening-blocklist.mjs";
+
+// The real rules are private to each release machine; these stand in, through the same parser and the scanner's --blocklist.
+const BLOCKLIST = JSON.stringify({
+  schemaVersion: 1,
+  kind: "rightkit-hardening-blocklist",
+  content: [{ id: "system-prompt-marker", pattern: "system[_ -]?prompt", flags: "i", message: "system prompt marker leaked", allowExact: "system_prompt" }],
+});
+const rules = hardeningAllowanceRules(parseHardeningBlocklist(BLOCKLIST));
+function blocklistIn(dir) {
+  const file = join(dir, "hardening-blocklist.json");
+  writeFileSync(file, BLOCKLIST);
+  return ["--blocklist", file];
+}
 
 test("exact artifact-bound schema token allowance suppresses only declared false positive", () => {
   const root = mkdtempSync(join(tmpdir(), "rightrelease-hardening-"));
@@ -16,6 +30,7 @@ test("exact artifact-bound schema token allowance suppresses only declared false
   materializeHardeningEvidence({
     root,
     outputPath: evidencePath,
+    rules,
     allowances: [{
       file: artifact,
       rule: "system-prompt-marker",
@@ -25,12 +40,12 @@ test("exact artifact-bound schema token allowance suppresses only declared false
     }],
   });
   const scanner = join(import.meta.dirname, "hardeningscan.mjs");
-  const allowed = spawnSync(process.execPath, [scanner, "--allow-evidence", evidencePath, artifact], { cwd: root, encoding: "utf8" });
+  const allowed = spawnSync(process.execPath, [scanner, ...blocklistIn(root), "--allow-evidence", evidencePath, artifact], { cwd: root, encoding: "utf8" });
   assert.equal(allowed.status, 0, allowed.stderr);
   const stale = JSON.parse(readFileSync(evidencePath, "utf8"));
   stale.allowances[0].artifactSha256 = "0".repeat(64);
   writeFileSync(evidencePath, JSON.stringify(stale));
-  const rejected = spawnSync(process.execPath, [scanner, "--allow-evidence", evidencePath, artifact], { cwd: root, encoding: "utf8" });
+  const rejected = spawnSync(process.execPath, [scanner, ...blocklistIn(root), "--allow-evidence", evidencePath, artifact], { cwd: root, encoding: "utf8" });
   assert.equal(rejected.status, 1);
   assert.match(rejected.stderr, /system prompt marker leaked/);
 });
@@ -44,6 +59,7 @@ test("allowance requires narrow known token and source evidence", () => {
   assert.throws(() => materializeHardeningEvidence({
     root,
     outputPath: join(root, "evidence.json"),
+    rules,
     allowances: [{ file: artifact, rule: "system-prompt-marker", exact: "SYSTEM_PROMPT", sourceEvidence: "x.rs:1", rationale: "legitimate enum value" }],
   }), /exact token/);
 });
@@ -58,12 +74,13 @@ test("scanner rejects crafted unknown allowance", () => {
   const receipt = materializeHardeningEvidence({
     root,
     outputPath: evidence,
+    rules,
     allowances: [{ file: artifact, rule: "system-prompt-marker", exact: "system_prompt", sourceEvidence: "x.rs:1", rationale: "serialized enum value" }],
   });
   receipt.allowances[0].rule = "secret-env-name";
   writeFileSync(evidence, JSON.stringify(receipt));
   const scanner = join(import.meta.dirname, "hardeningscan.mjs");
-  const rejected = spawnSync(process.execPath, [scanner, "--allow-evidence", evidence, artifact], { cwd: root, encoding: "utf8" });
+  const rejected = spawnSync(process.execPath, [scanner, ...blocklistIn(root), "--allow-evidence", evidence, artifact], { cwd: root, encoding: "utf8" });
   assert.equal(rejected.status, 1);
   assert.match(rejected.stderr, /invalid hardening allowance/);
 });
@@ -81,7 +98,7 @@ test("hardeningscan without --allow-evidence keeps the first artifact path", () 
   const dir = mkdtempSync(join(tmpdir(), "hardeningscan-args-"));
   const artifact = join(dir, "artifact.txt");
   writeFileSync(artifact, "clean text artifact\n");
-  const scan = spawnSync(process.execPath, [join(import.meta.dirname, "hardeningscan.mjs"), artifact], { cwd: dir, encoding: "utf8" });
+  const scan = spawnSync(process.execPath, [join(import.meta.dirname, "hardeningscan.mjs"), ...blocklistIn(dir), artifact], { cwd: dir, encoding: "utf8" });
   assert.equal(scan.status, 0, scan.stderr);
   assert.match(scan.stdout + scan.stderr, /hardeningscan: clean/);
 });

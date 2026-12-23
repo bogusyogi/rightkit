@@ -5,8 +5,6 @@ import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
 import { tempRoot } from "./test-support/temp-roots.mjs";
-import { carriedShapeDecision, classifyCargoArgv } from "./cargo-shapes.mjs";
-import { carriedRequestOf } from "./snapshot-request.mjs";
 import { enrollQaRunner, resolveManagedQaRunner } from "./qa-runner.mjs";
 import { TOOL_UNITS, ToolBuildError, builtToolBinary, pinnedTargetDir, runUnitTool, toolBuildArgs, toolPlan } from "./tool-build.mjs";
 
@@ -16,15 +14,8 @@ const noModeBits = process.platform === "win32" ? "a Windows file system holds n
 const commit = "a".repeat(40), tree = "b".repeat(40);
 const SHA = /^[0-9a-f]{64}$/;
 
-test("the build argv is the one shape the broker admits as a compile and a carried call sends unchanged", () => {
-  const argv = toolBuildArgs("rightkit-qa");
-  assert.deepEqual(argv, ["build", "--release", "--locked", "--bin", "rightkit-qa"]);
-  const row = classifyCargoArgv(argv);
-  assert.equal(row.refused, undefined);
-  assert.equal(row.compile, true);
-  assert.deepEqual(carriedShapeDecision(argv), { ok: true, argv, compile: true });
-  assert.deepEqual(carriedRequestOf(argv, "crates/rightkit-qa"), { argv, cwd: "crates/rightkit-qa" }, "no argument is added or dropped, and --locked is not doubled");
-  assert.equal(classifyCargoArgv(["install", "--path", "."]).refused.code, "RK_COMMAND_DENIED", "cargo install stays denied: this route is the sanctioned alternative");
+test("the build argv is a release, locked build of the one named bin", () => {
+  assert.deepEqual(toolBuildArgs("rightkit-qa"), ["build", "--release", "--locked", "--bin", "rightkit-qa"]);
 });
 
 test("toolPlan: only a registered unit on a Mac or Windows host has a plan, and each refusal is typed", () => {

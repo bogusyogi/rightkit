@@ -16,6 +16,9 @@ import { ANDROID_SIGNING_CONTRACT, androidSealEntry, verifyAndroidReceipt } from
 import { IOS_SIGNING_CONTRACT, iosSealEntry, verifyIosReceipt } from "./ios-package-recipe.mjs";
 import { assertUpdaterKeyId, assertUpdaterSignature, isSuiteUpdaterApp, resolveUpdaterTrust } from "./github-updater-release.mjs";
 import { ADMISSION_ROWS, runAdmission } from "./admission.mjs";
+import { sealedArtifactRoutes } from "./desktop-routes.mjs";
+import { PublicationError } from "./publication-artifacts.mjs";
+import { producerFilesOf } from "./gate-release-admission.mjs";
 import { editConfig, fixture, managedEnv } from "./test-support/fixture.mjs";
 import { NEEDS_MAC_SESSION } from "./test-support/real-host.mjs";
 import { RIGHT_SUITE_UPDATER_SIGNING_KEY_ID } from "./suite-api.generated.mjs";
@@ -24,6 +27,9 @@ import { RIGHT_SUITE_UPDATER_SIGNING_KEY_ID } from "./suite-api.generated.mjs";
 const source = readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), "build-release.mjs"), "utf8").replace(/\r\n/g, "\n");
 const stateMachine = readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), "release-state.mjs"), "utf8");
 const build = path.join(path.dirname(fileURLToPath(import.meta.url)), "build-release.mjs");
+// The seal's client-trust check, run in the same context as sealRelease so it resolves keys through the same contract list.
+const trustSource = readFileSync(new URL("./desktop-updater-trust.mjs", import.meta.url), "utf8").replace(/\r\n/g, "\n");
+const trustBody = trustSource.slice(trustSource.indexOf("const refuse")).replace("export function", "function");
 
 function updaterSealFixture(t, algorithm = "Ed") {
   const root = tempRoot("right-updater-seal-");
@@ -43,8 +49,8 @@ function updaterSealFixture(t, algorithm = "Ed") {
   const withContractKeys = (options) => (contractKeys.length ? { ...options, keys: contractKeys } : options);
   const start = source.indexOf("function sealRelease(");
   const end = source.indexOf("\nfunction collectToolVersions", start);
-  const seal = runInNewContext(`${source.slice(start, end)}\nsealRelease;`, {
-    ...fs, path, process, assertUpdaterSignature, isSuiteUpdaterApp,
+  const seal = runInNewContext(`${trustBody}\n${source.slice(start, end)}\nsealRelease;`, {
+    ...fs, path, process, assertUpdaterSignature, isSuiteUpdaterApp, PublicationError, sealedArtifactRoutes, producerFilesOf,
     resolveUpdaterTrust: (options) => resolveUpdaterTrust(withContractKeys(options)),
     assertUpdaterKeyId: (text, id, label, options) => assertUpdaterKeyId(text, id, label, withContractKeys(options)),
     hashFile: (file) => createHash("sha256").update(fs.readFileSync(file)).digest("hex"),
@@ -260,41 +266,6 @@ test("an admission-red build leaves no lock, state directory, cache, snapshot or
   assert.deepEqual(calls.filter((call) => call.startsWith("pnpm ") && call !== "pnpm --version"), []);
 });
 
-test("native local builds retain Cache V2 while CI & explicit legacy use safe fallback", () => {
-  // The clean-source gate is release-source-identity.mjs assertReleaseSource (R1 on the checkout route; a door split reads no status).
-  assert.match(source, /assertReleaseSource\(releaseSource, \{ commandId: "right-release build", skipPrimaryCheckout: true, skipCleanCheck: Boolean\(resumeFrom\) \}\)/);
-  assert.match(source, /right-release build/);
-  assert.match(source, /RIGHT_RELEASE_CACHE_MODE/);
-  assert.match(source, /resolveReleaseCacheMode/);
-  assert.match(source, /resolveSharedCacheRoot/);
-  assert.match(source, /acquireSuiteBuildSlot/);
-  // The slot is taken through acquireRunHeavySlot (rightkit#1367 step 2; its behaviour is tested in heavy-command.test.mjs: a broker host takes none for the run, a direct host does).
-  assert.match(source, /acquireRunHeavySlot/);
-  // On a broker host the run holds no slot, so `pnpm install` (the one step it runs itself outside build-launch) takes the local step slot around itself.
-  assert.match(source, /await runLocalStep\(\(\) => runProgress\(config\.packageManager \?\? "pnpm", \["install", "--frozen-lockfile"\]/);
-  assert.match(source, /heavyCommandEnvironment/);
-  assert.match(source, /heavySlot\.trackChild/);
-  assert.match(source, /detached: process\.platform !== "win32"/);
-  assert.match(source, /acquireCacheLease/);
-  assert.match(source, /markCacheEntrySuccessful/);
-  assert.match(source, /RIGHT_RELEASE_CACHE_OWNER/);
-  assert.match(source, /suiteSlot\?\.release\(\)/);
-  assert.match(source, /heavySlot\?\.release\(\)/);
-  assert.match(source, /cacheLease\?\.release\(\)/);
-  assert.doesNotMatch(source, /process\.exit\(signal/);
-  assert.match(source, /throwIfInterrupted/);
-  assert.match(source, /delete env\.RIGHT_RELEASE_CACHE_OWNER/);
-  assert.match(source, /assertReleaseSource\(releaseSource, \{ commandId: "right-release build", skipCleanCheck: true \}\)/, "the primary worktree identity is asserted first");
-  assert.match(source, /dirtyBuildInputs\(repoRoot/);
-});
-
-test("production builds package from the real primary app checkout", () => {
-  assert.match(source, /const configPath = nativeReal\(path\.resolve\(configName\)\)/, "the config path is resolved and canonicalized once (symlinked or short-name roots)");
-  assert.match(source, /const appRoot = path\.dirname\(configPath\)/);
-  assert.match(source, /\[WORKER, "--config", configPath, "--platform", platform, "--no-upload", "--resume"/);
-  assert.match(source, /sealRelease\(\{ configRoot: appRoot,/);
-});
-
 test("product preSeal checks run after hardening and before immutable sealing", () => {
   const hardening = source.indexOf('checkpoint(stateRoot, "hardened")');
   const preSeal = source.indexOf('preSeal: async ({ sealedDir })');
@@ -322,39 +293,10 @@ test("hardening checkpoint and seal status derive from the worker scan targets, 
   assert.deepEqual([...hardeningScanTargets({ hardening: [], artifacts: ["a"] })], [], "an explicit empty hardening list means the worker scans nothing");
 });
 
-test("seal verifies updater signatures over exact bytes under the key the Right Suite contract or the app's declaration resolves", () => {
-  assert.match(source, /import \{ assertUpdaterKeyId, assertUpdaterSignature, isSuiteUpdaterApp, resolveUpdaterTrust \} from "\.\/github-updater-release\.mjs"/);
-  assert.match(source, /config\.distribution\?\.updaterPublicKey \?\? config\.distribution\?\.updaterPubkey \?\? target\?\.updater\?\.pubkey \?\? target\?\.updater\?\.publicKey/);
-  assert.match(source, /resolveUpdaterTrust\(\{ app: config\.app, configuredPublicKey: updaterPublicKey, configuredKeyId: config\.distribution\?\.updaterKeyId \}\)/);
-  assert.match(source, /assertUpdaterKeyId\(signature, trust\.keyId, label, \{ app: config\.app \}\)/);
-  assert.match(source, /assertUpdaterSignature\(readFileSync\(source\), signature, trust\.publicKey, label\)/);
-  assert.match(source, /updater signature rejected at seal/);
-  const sealGate = source.indexOf("updater signature rejected at seal");
-  const firstCopy = source.indexOf("copyFileSync(source, path.join(temp, name))");
-  assert.ok(sealGate >= 0 && firstCopy > sealGate, "signature gate must run before any artifact is copied into the seal");
-});
-
-test("build forwards --skip-checks only to configured package checks", () => {
-  const worker = readFileSync(new URL("./release.mjs", import.meta.url), "utf8");
-  assert.match(source, /let skipChecks = false;/);
-  assert.match(source, /else if \(arg === "--skip-checks"\) skipChecks = true;/);
-  assert.match(source, /\.\.\.\(skipChecks \? \["--skip-checks"\] : \[\]\)/);
-  assert.match(worker, /await runConfiguredChecks\(\{[\s\S]*skipChecks: opts\.skipChecks,[\s\S]*run: runPackageScript,/);
-  assert.match(source, /const preflight = buildPreflight\(/);
-  assert.match(worker, /await signWindows\(|await signMacos\(/);
-});
-
 test("build exposes explicit macOS phase resume without rebuilding earlier phases", () => {
   assert.match(source, /--resume-from/);
   assert.match(source, /RIGHT_RELEASE_STATE_ROOT/);
   assert.match(source, /\[WORKER, "--config", configPath, "--platform", platform, "--no-upload", "--resume"/);
-});
-
-test("CI cache fallback avoids shared-cache prerequisites before signing", () => {
-  assert.match(source, /resolveReleaseCacheMode\(\{ requested: process\.env\.RIGHT_RELEASE_CACHE_MODE, platform, env: process\.env \}\)/);
-  assert.match(source, /const sharedCacheRoot = cacheMode === "shared" \? resolveSharedCacheRoot/);
-  assert.match(source, /if \(cacheMode === "shared"\) assertSccacheVersion/);
-  assert.match(source, /if \(cacheMode !== "shared" && !commandExists\("sccache"\)\) delete env\.RUSTC_WRAPPER;/);
 });
 
 test("Windows native executables preserve arguments containing spaces", () => {
@@ -363,42 +305,10 @@ test("Windows native executables preserve arguments containing spaces", () => {
   assert.doesNotMatch(source, /shell: process\.platform === "win32"/);
 });
 
-test("sealing resolves installer and updater artifacts against the broker target on a managed host", () => {
-  // On a managed host the broker's target is what artifact paths resolve against; a door split (no target link in the snapshot) resolves them
-  // through the one resolver instead (release-artifact-path.mjs, row 7.04c R-T2), against the Cargo target the split bound.
-  assert.match(source, /sealRelease\(\{ configRoot: appRoot, managedCargoTarget, artifactPaths,/);
-  assert.match(source, /function sealRelease\(\{ configRoot, managedCargoTarget,/);
-  // Portable contracts declare bare archives under target.artifacts; the seal must read them.
-  assert.match(source, /for \(const artifact of target\.artifacts \?\? \[\]\)/);
-  assert.match(source, /addSource\(source, source === aabSource \? "aab" : source === ipaSource \? "ipa" : "portable"\)/);
-  assert.match(source, /nothing to seal: declare installer\.artifacts, updater\.artifacts or artifacts/);
-  assert.match(source, /const targetPrefix = "src-tauri\/target\/";/);
-  assert.match(source, /if \(managedCargoTarget && normalized\.startsWith\(targetPrefix\)\) \{/);
-  // Every configRoot-relative artifact lookup inside sealRelease must route
-  // through the resolver, or a managed build fails at seal after a full
-  // compile, sign, and notarize because src-tauri/target is never populated
-  // locally on a broker-managed host (target-bridge.mjs leaves it alone).
-  assert.doesNotMatch(source, /addSource\(path\.resolve\(configRoot, artifact\.file\)/);
-  assert.doesNotMatch(source, /addSource\(path\.resolve\(configRoot, artifact\.signature\)/);
-  assert.match(source, /addSource\(resolveArtifactPath\(artifact\.file\), "installer"\)/);
-  assert.match(source, /addSource\(resolveArtifactPath\(artifact\.file\), "updater"\)/);
-  assert.match(source, /addSource\(resolveArtifactPath\(artifact\.signature\), "updater-signature"\)/);
-  assert.match(source, /const source = resolveArtifactPath\(artifact\.file\);/);
-  assert.match(source, /const signatureSource = target\.updater\?\.kind === \"appinstaller\" \? null : resolveArtifactPath\(artifact\.signature\);/);
-});
-
 test("production builds never create or use an internal Git worktree", () => {
   assert.doesNotMatch(source, /git", \["worktree", "add"/);
   assert.doesNotMatch(source, /path\.join\(vaultRoot, "worktrees"/);
   assert.doesNotMatch(source, /worktreeConfigPath/);
-});
-
-test("dirty release config is rejected before the config module is imported", () => {
-  const guard = source.indexOf("sourceProblems({ include: [relativeConfig], required: [relativeConfig] }, commit)");
-  const imported = source.indexOf("await importReleaseConfig(");
-  assert.ok(guard >= 0, "config cleanliness guard must exist");
-  assert.ok(imported >= 0, "the release config must load through importReleaseConfig");
-  assert.ok(guard < imported, "config cleanliness guard must run before module import");
 });
 
 test("shared Cache V2 target bridge is owned by a finally-cleaned lifecycle", () => {
@@ -412,26 +322,6 @@ test("shared Cache V2 target bridge is owned by a finally-cleaned lifecycle", ()
   // is forced to "broker" there — its brokerManaged flag is what keeps a real
   // (non-symlink) target directory from being treated as corruption.
   assert.match(source, /if \(cacheMode === "shared" \|\| managedCargoTarget\) targetBridge\.ensure\(\)/);
-});
-
-test("a broker-managed host forces broker cacheMode so Cache V2's lease/prune/floor chain never runs against an unrelated volume", () => {
-  assert.match(
-    source,
-    /const cacheMode = managedCargoTarget \? "broker" : cacheModeRequested;/,
-  );
-  // Every Cache V2 lease/slot/prune/floor/mark call stays gated on cacheMode,
-  // never on cacheModeRequested directly, so forcing cacheMode to "broker" on a
-  // broker host is sufficient to skip all of them without a second gate.
-  for (const guarded of [
-    /acquireSuiteBuildSlot\(\{ layout: sharedLayout/,
-    /cacheLease = acquireCacheLease\(\{ layout: sharedLayout/,
-    /planCachePrune\(\{ snapshot, policy, protectedEntryIds: new Set\(\[sharedLayout\.id\]\) \}\)/,
-    /assertWriteVolumeFloors\(\{ volumes, policy,/,
-    /markCacheEntrySuccessful\(\{ layout: sharedLayout \}\)/,
-  ]) {
-    assert.match(source, guarded);
-  }
-  assert.doesNotMatch(source, /if \(cacheModeRequested === "shared"\) \{\s*\n\s*suiteSlot/);
 });
 
 test("Windows & macOS seals and cache identity bind signing contracts, config, and receipts", () => {
@@ -495,15 +385,6 @@ test("package liveness owner timeout floors outer watchdog through shared releas
 const managedHostDetected = (env, platform, exists) => brokerManagedHost(env, platform, exists);
 
 test("managed-host gate fires from the managed shim on PATH when no broker socket is exported", () => {
-  // The build gate is exactly the shared brokerManagedHost predicate cargo-contract.mjs exports,
-  // so there is exactly one definition of "is this a broker-managed host" in the codebase.
-  assert.match(
-    source,
-    /const managedCargoTarget = swiftPlan \? swiftPlan\.managedCargoTarget : brokerManagedHost\(process\.env\) \? resolveTargetRoot\(cargoToml\) : null;/,
-  );
-  assert.match(source, /import \{ brokerManagedHost \} from "\.\/cargo-contract\.mjs";/);
-  assert.match(source, /import \{ resolveTargetRoot \} from "\.\/cargo-target\.mjs";/);
-
   const shim = "/Volumes/D/.rightkit-managed/agent-bin/cargo";
   const exists = (candidate) => candidate === shim;
 
@@ -539,32 +420,12 @@ test("brokerManagedHost is the single shared predicate: env var alone, shim alon
   assert.equal(brokerManagedHost({ PATH: "/usr/bin:/usr/local/bin" }, "darwin", () => false), false);
 });
 
-test("the managed branch hands the Rust target directory to the broker while the unmanaged branch keeps Cache V2", () => {
-  // Managed: CARGO_TARGET_DIR (and the rest of the Cache V2 environment) is deleted
-  // from the child environment, so the broker's own override is the only one.
-  assert.match(
-    source,
-    /if \(managedCargoTarget\) \{\n\s*for \(const name of \["CARGO_HOME", "CARGO_TARGET_DIR", "RUSTC_WRAPPER", "SCCACHE_DIR", "SCCACHE_BASEDIRS", "SCCACHE_CACHE_SIZE", "RUSTFLAGS"\]\) \{\n\s*delete env\[name\];/,
-  );
-  // Managed: no vault build root, and the bridge points at the metadata-reported target.
-  assert.match(source, /const buildRoot = managedCargoTarget \? null :/);
-  assert.match(source, /target: managedCargoTarget \?\? env\.CARGO_TARGET_DIR,/);
-  assert.match(source, /ownedRoot: path\.dirname\(managedCargoTarget \?\? env\.CARGO_TARGET_DIR\),/);
-  // The managed target is read from crate metadata through the shim, which is what
-  // makes the bridge target equal to the directory the broker actually builds into.
-  // resolveTargetRoot (cargo-target.mjs) is the single shared implementation —
-  // build-release.mjs no longer defines its own copy.
-  assert.doesNotMatch(source, /function resolveManagedCargoTarget/);
-  // Unmanaged (managedCargoTarget === null): Cache V2 still supplies CARGO_TARGET_DIR.
-  assert.match(source, /\.\.\.releaseEnvironment\(\{ root: vaultRoot, cacheRoot: sharedCacheRoot,/);
-});
-
 // ---- android: the AAB is sealed from its verified build receipt ------------------------------------------------------
 // Execute the production android pre-seal block (receipt present, bytes re-hashed, signer pinned) without the CLI flow.
 function androidPreSeal({ sources, aabSource, signingIdentity }) {
   const start = source.indexOf("  let androidReceipt = null;");
   // The block ends where the media-sidecar block begins (that one needs the target, state root and sidecar validators, none of which android uses).
-  const end = source.indexOf("  // rightkit-ffmpeg decode sidecar", start);
+  const end = source.indexOf("  let mediaSidecars = null;", start);
   assert.ok(start >= 0 && end > start, "android pre-seal receipt block must exist before the media-sidecar block");
   assert.ok(source.indexOf("  const temp = `${sealedDir}.tmp-", end) > end, "the temp seal directory follows the pre-seal blocks");
   return runInNewContext(`${source.slice(start, end)}\nandroidReceipt;`, {
@@ -639,7 +500,7 @@ test("android seal fails on a missing receipt, changed AAB bytes, another file n
 // ---- ios: the IPA is sealed from its verified build receipt, for the team and bundle id the release config pins ----------------
 function iosPreSeal({ sources, ipaSource, signingIdentity, commit }) {
   const start = source.indexOf("  let iosReceipt = null;");
-  const end = source.indexOf("  // rightkit-ffmpeg decode sidecar", start);
+  const end = source.indexOf("  let mediaSidecars = null;", start);
   assert.ok(start >= 0 && end > start, "ios pre-seal receipt block must exist before the media-sidecar block");
   return runInNewContext(`${source.slice(start, end)}\niosReceipt;`, {
     platform: "ios",

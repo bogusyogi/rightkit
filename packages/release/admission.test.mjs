@@ -5,6 +5,8 @@ import assert from "node:assert/strict";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import test from "node:test";
+import { rootCertificates } from "node:tls";
+import { X509Certificate } from "node:crypto";
 import { ADMISSION_ROWS, TIERS, describeRegistryError, formatAdmission, formatNotRun, runAdmission } from "./admission.mjs";
 import { spawnSync } from "./background-process.mjs";
 import { ManagedHostEnvSecretError } from "./managed-host-secrets.mjs";
@@ -353,7 +355,8 @@ test("host-secret-env: the signing secrets are not taken from the shell, whateve
 
 test("host-updater-credential: a Mac or Windows host resolves the ENROLLED provider (record + sha256), never PATH", async () => {
   const target = { updater: { artifacts: [{ file: "a.exe" }] } };
-  const host = (hostPlatform, dataRoot) => ({ hostPlatform, env: { PATH: "/bin", RUSTRIGHT_DATA_ROOT: dataRoot }, spawn: () => ({ status: 0, stdout: "", stderr: "" }) });
+  // On Windows the row also asks the enrolled provider whether the updater key is stored; this is the provider's answer.
+  const host = (hostPlatform, dataRoot, present = true) => ({ hostPlatform, env: { PATH: "/bin", RUSTRIGHT_DATA_ROOT: dataRoot }, spawn: () => ({ status: 0, stdout: JSON.stringify({ present }), stderr: "" }) });
   const enrolled = (platform, hostPlatform) => {
     const dataRoot = tempRoot("admission-cred-");
     const binary = path.join(dataRoot, "built"); writeFileSync(binary, "bytes", { mode: 0o755 });
@@ -363,6 +366,11 @@ test("host-updater-credential: a Mac or Windows host resolves the ENROLLED provi
   for (const [platform, hostPlatform] of [["win", "win32"], ["mac", "darwin"]]) {
     const dataRoot = enrolled(platform, hostPlatform);
     assert.deepEqual((await unit("host-updater-credential", { platform, target, ...host(hostPlatform, dataRoot) })).details, [], `${platform}: enrolled`);
+    if (platform === "win") {
+      const unstored = (await unit("host-updater-credential", { platform, target, ...host(hostPlatform, dataRoot, false) })).details;
+      assert.equal(unstored.length, 1);
+      assert.match(unstored[0], /the updater signing key is not in this host's credential store/);
+    }
     // an executable of that name on PATH changes nothing: the enrolment is the only source
     const bare = tempRoot("admission-cred-bare-");
     const absent = await unit("host-updater-credential", { platform, target, ...host(hostPlatform, bare) });
@@ -378,14 +386,18 @@ test("host-updater-credential: a Mac or Windows host resolves the ENROLLED provi
 
 test("host-signing-win: signtool, the Azure Artifact Signing dlib and the account that signs, read as sign-windows.mjs reads them", async () => {
   const nsis = { signingContract: "windows-raw-exe-authenticode-before-nsis-v1" };
+  // The signer is a service principal read offline: a made-up PEM built from a long-lived public certificate and a key header.
+  const certificate = rootCertificates.find((pem) => Date.parse(new X509Certificate(pem).validTo) - Date.now() > 365 * 86_400_000);
+  const signerPem = `${certificate}\n-----BEGIN PRIVATE KEY-----\nmade-up\n-----END PRIVATE KEY-----\n`;
+  const PEM_PATH = "C:\\azure\\signer.pem";
   const host = ({ files = [], env = {}, user = {} } = {}) => ({
     hostPlatform: "win32",
     env,
-    fs: { existsSync: (file) => files.includes(file), readFileSync: () => "", readdirSync: () => [] },
+    fs: { existsSync: (file) => file === PEM_PATH || files.includes(file), readFileSync: (file) => (file === PEM_PATH ? signerPem : ""), readdirSync: () => [] },
     // one PowerShell start answers every name, as name=value lines
     spawn: () => ({ status: 0, stdout: `${Object.entries(user).map(([name, value]) => `${name}=${value}`).join("\r\n")}\r\n`, stderr: "" }),
   });
-  const configured = { AZURE_SIGNTOOL_PATH: "C:\\sdk\\signtool.exe", AZURE_CODESIGN_DLIB_PATH: "C:\\azure\\dlib.dll", AZURE_ARTIFACT_SIGNING_ENDPOINT: "https://e", AZURE_ARTIFACT_SIGNING_ACCOUNT: "a", AZURE_ARTIFACT_SIGNING_PROFILE: "p" };
+  const configured = { AZURE_SIGNTOOL_PATH: "C:\\sdk\\signtool.exe", AZURE_CODESIGN_DLIB_PATH: "C:\\azure\\dlib.dll", AZURE_ARTIFACT_SIGNING_ENDPOINT: "https://e", AZURE_ARTIFACT_SIGNING_ACCOUNT: "a", AZURE_ARTIFACT_SIGNING_PROFILE: "p", AZURE_TENANT_ID: "made-up-tenant", AZURE_CLIENT_ID: "made-up-client", AZURE_CLIENT_CERTIFICATE_PATH: PEM_PATH };
   const files = ["C:\\sdk\\signtool.exe", "C:\\azure\\dlib.dll"];
   assert.deepEqual((await unit("host-signing-win", { target: nsis, ...host({ files, env: configured }) })).details, []);
   assert.deepEqual((await unit("host-signing-win", { target: nsis, ...host({ env: configured }) })).details, [
@@ -393,6 +405,9 @@ test("host-signing-win: signtool, the Azure Artifact Signing dlib and the accoun
     "Azure.CodeSigning.Dlib.dll not found; set AZURE_CODESIGN_DLIB_PATH or install Azure Artifact Signing Client Tools",
   ]);
   assert.deepEqual((await unit("host-signing-win", { target: nsis, ...host({ files, env: { ...configured, AZURE_ARTIFACT_SIGNING_PROFILE: "" } }) })).details, ["set AZURE_ARTIFACT_SIGNING_ENDPOINT, AZURE_ARTIFACT_SIGNING_ACCOUNT, and AZURE_ARTIFACT_SIGNING_PROFILE"]);
+  const unsigned = (await unit("host-signing-win", { target: nsis, ...host({ files, env: { ...configured, AZURE_TENANT_ID: "" } }) })).details;
+  assert.equal(unsigned.length, 1);
+  assert.match(unsigned[0], /^AZURE_TENANT_ID is not set/);
   // the user-scope environment is read when the process environment does not have the name
   const { AZURE_ARTIFACT_SIGNING_PROFILE: profile, ...withoutProfile } = configured;
   assert.deepEqual((await unit("host-signing-win", { target: nsis, ...host({ files, env: withoutProfile, user: { AZURE_ARTIFACT_SIGNING_PROFILE: profile } }) })).details, []);

@@ -2,13 +2,20 @@
 // failure at ANY step leaves the previous valid file readable, the new content wholly present or wholly absent, no temp file behind, and a typed error.
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { ATOMIC_WRITE_FAILED, AtomicWriteError, writeFileAtomic } from "./atomic-write.mjs";
 import { spawnSync } from "./background-process.mjs";
 import { QA_RECEIPT_SCHEMA, readQaReceipt, writeQaReceipt } from "./release-qa-receipt.mjs";
 import { RECEIPT_SCHEMA, readReceipt, receiptKey, writeReceipt } from "./gate-stages.mjs";
-import { tmpDir } from "./test-support/door-fixture.mjs";
+
+/** A fresh directory that is removed when the test ends. */
+function tmpDir(t, prefix) {
+  const dir = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), prefix)));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  return dir;
+}
 
 /** A node:fs whose named function fails once it is called (after `after` successful calls). */
 const failing = (name, { after = 0, error = new Error(`injected ${name} failure (ENOSPC)`) } = {}) => {

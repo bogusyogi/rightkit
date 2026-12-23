@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { mkdtempSync, writeFileSync, rmSync, mkdirSync, readFileSync, readdirSync, symlinkSync } from "node:fs";
+import { existsSync, mkdtempSync, writeFileSync, rmSync, mkdirSync, readFileSync, readdirSync, symlinkSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -419,11 +419,12 @@ test("secret scan: every expression is linear; a 1 MB line of adversarial input 
 });
 
 test("secret scan: the shapes of SECRET_PATTERNS each carry a label", (t) => {
-  const root = tree(t, { "a.txt": SHAPES.pem(), "b.txt": SHAPES.akia(), "c.txt": SHAPES.ghp(), "d.txt": SHAPES.npm() });
+  // A header alone is not a key (58c7893b3): the key data follows it.
+  const root = tree(t, { "a.txt": `${SHAPES.pem()}\n${"A".repeat(64)}\n`, "b.txt": SHAPES.akia(), "c.txt": SHAPES.ghp(), "d.txt": SHAPES.npm() });
   const out = gate(root);
   assert.equal(out.length, 4);
   for (const v of out) assert.doesNotMatch(v, /undefined/);
-  assert.deepEqual(out.map((v) => /content matches (.*?) \(line 1\)/.exec(v)[1]), ["a PEM private key header", "an AWS access key id (AKIA)", "a GitHub token (gh*_)", "an npm token (npm_)"]);
+  assert.deepEqual(out.map((v) => /content matches (.*?) \(line 1\)/.exec(v)[1]), ["a PEM private key", "an AWS access key id (AKIA)", "a GitHub token (gh*_)", "an npm token (npm_)"]);
 });
 
 test("secret scan detects credentials beside NUL bytes while accepting benign binary assets", (t) => {
@@ -625,7 +626,14 @@ test("release source never accesses Cargo credential files or registry token env
       const file = path.join(dir, entry.name);
       if (entry.isDirectory() && !["node_modules", "fixtures", "test"].includes(entry.name)) inspect(file);
       else if (entry.isFile() && /\.(?:mjs|js|ts|py|sh|ps1)$/.test(entry.name) && !/\.test\./.test(entry.name)) {
-        assert.doesNotMatch(readFileSync(file, "utf8"), forbidden, path.relative(root, file));
+        let source = readFileSync(file, "utf8");
+        // publish-local cargo hands the Keychain's crates.io token to cargo publish in its environment (a42ea2042): that one
+        // assignment is allowed, and the token is never interpolated into an argument, a message or a log line.
+        if (path.relative(root, file) === "publish-local-cargo.mjs") {
+          assert.doesNotMatch(source, /\$\{token\}/);
+          source = source.replace("Object.assign(publishEnv, { CARGO_REGISTRY_TOKEN: token,", "");
+        }
+        assert.doesNotMatch(source, forbidden, path.relative(root, file));
       }
     }
   };
@@ -841,7 +849,7 @@ test("from-evidence refuses a batch receipt that lints only some feature sets of
   const config = { rust: { [fx.name]: entry } };
   writeFileSync(path.join(fx.root, "ci", "gate.config.json"), JSON.stringify(config));
   const planned = localTestPlan({ kind: "cargo", unit: fx.name, dir: `crates/${fx.name}`, config, batch: true, platform: "win32" });
-  const check = (name, command, extra = {}) => ({ name, command, ok: true, commit, tree: commit, ...extra });
+  const check = (name, command, extra = {}) => ({ name, command, ok: true, commit, tree: commit, workspace: `crates/${fx.name}`, ...extra });
   const lint = (features = []) => check("clippy", `cargo clippy -p ${fx.name} --message-format=json-render-diagnostics --no-deps --all-targets${features.length ? ` ${features.join(" ")}` : ""} -- -D warnings`, { crates: [fx.name] });
   const run = fx.evidence.runs[0];
   run.steps = [
@@ -849,12 +857,26 @@ test("from-evidence refuses a batch receipt that lints only some feature sets of
     { command: `cargo package --locked -p ${fx.name}`, ok: true },
   ];
   assert.equal(run.steps.some((row) => / clippy /.test(row.command)), false, "a batch run records no per-crate clippy step");
-  run.batch = { id: "batch-1", commit, tree: commit, crates: [fx.name], checks: [
+  // The receipt names the crate's Cargo workspace, which the gate reads from the committed manifests (fa48d81b3, #1505).
+  const unit = `crates/${fx.name}`;
+  const manifest = path.join(fx.root, unit, "Cargo.toml");
+  writeFileSync(manifest, `${readFileSync(manifest, "utf8")}[workspace]\n`);
+  fx.deps.enforceGate = (options) => {
+    const result = checkPublicationGate({ ...options, git: (args) => {
+      if (args[0] === "rev-parse") return args.includes("--show-toplevel") ? fx.root : commit;
+      if (args[0] === "ls-tree") return existsSync(path.join(fx.root, args.at(-1))) ? args.at(-1) : "";
+      if (args[0] === "show") return readFileSync(path.join(fx.root, args[1].slice(commit.length + 1)), "utf8");
+      return "";
+    } });
+    if (!result.ok) throw new Error(`publication gate not satisfied: ${result.missing.join("; ")}`);
+    return result;
+  };
+  run.batch = { id: "batch-1", commit, tree: commit, crates: [fx.name], workspaces: { [fx.name]: unit }, checks: [
     check("fmt", "cargo fmt --all --check"), check("secret-scan", `scanCrateForSecrets crates/${fx.name}`, { crates: [fx.name] }), lint(),
   ] };
   fx.save();
   // A 0.4.0 batch receipt: clippy ran on the first feature set only. The gate still accepts it; replay must not.
-  await assert.rejects(runCargoPublish(fx.options, fx.execute, fx.deps), /missing batch clippy for feature set: --features async/);
+  await assert.rejects(runCargoPublish(fx.options, fx.execute, fx.deps), /missing batch clippy feature\/target coverage: --features async/);
   assert.equal(fx.commands.length, 0);
   run.batch.checks.push(lint(["--features", "async"])); fx.save();
   await runCargoPublish(fx.options, fx.execute, fx.deps);

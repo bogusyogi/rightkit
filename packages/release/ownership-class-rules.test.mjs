@@ -58,7 +58,7 @@ test("mandatory-foundation: a foundation owner the app does not use fails, with 
   const found = run("mandatory-foundation", t, app({ drop: ["rightkit-db", "@rightkit/logs"] }));
   assert.deepEqual(found.map((f) => f.identity).sort(), ["mandatory-foundation|rightkit-mandatory.json|@rightkit/logs", "mandatory-foundation|rightkit-mandatory.json|rightkit-db"]);
   const db = found.find((f) => f.subject === "rightkit-db");
-  assert.match(db.problem, /profile "desktop" requires the foundation owner rightkit-db \(cargo, row M9\) and the app does not use it/);
+  assert.match(db.problem, /profile "desktop" requires the foundation owner rightkit-db \(cargo, row M9\) and lacks a qualifying runtime dependency declaration/);
   assert.match(db.fix, /notApplicable in rightkit-mandatory.json/);
 });
 
@@ -82,7 +82,7 @@ test("mandatory-foundation: original negative: an unratified not-applicable reas
 test("mandatory-foundation: borrowing another app's ruling, or rewording a ruling, does not excuse the row", (t) => {
   const borrowed = run("mandatory-foundation", t, app({ drop: ["rightkit-db"], declaration: { app: "viewright", profile: "desktop", notApplicable: { M9: EMBER_M9 } } }));
   assert.deepEqual(borrowed.map((f) => f.subject).sort(), ["notApplicable:M9", "rightkit-db"]);
-  assert.match(borrowed.find((f) => f.subject === "notApplicable:M9").problem, /appAmendments has no entry for "viewright"/);
+  assert.match(borrowed.find((f) => f.subject === "notApplicable:M9").problem, /appAmendments\.viewright \(profile desktop\) has no ruling for M9/);
   const reworded = run("mandatory-foundation", t, app({ drop: ["rightkit-db"], declaration: { app: "ember", profile: "desktop", notApplicable: { M9: `${EMBER_M9} Also no cache.` } } }));
   assert.match(reworded.find((f) => f.subject === "notApplicable:M9").problem, /has no ruling for M9 with this reason verbatim/);
   const unruledRow = run("mandatory-foundation", t, app({ drop: ["rightkit-http"], declaration: { app: "ember", profile: "desktop", notApplicable: { M17: "Ember downloads nothing at all, ever." } } }));

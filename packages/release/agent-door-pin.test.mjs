@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { agentDoorViolation, claudeHookDecision } from "../build-control-policy/src/index.mjs";
-import { claudeDoorDecision, doorDenial } from "./door-policy.mjs";
 
 const GATE = "D:/.rightkit-managed/trusted-gates/abc/node_modules/@rightkit/release/bin/rightkit-gate.mjs";
 const OTHER = "D:/somewhere/else/rightkit-gate.mjs";
@@ -91,45 +90,3 @@ for (const platform of ["win32", "darwin"]) {
     assert.equal(inspect("rightkit-host-gate --help").decision, "allow");
   });
 }
-
-test("the agent hook gives all four current routes and never recommends a retired command", () => {
-  for (const violation of ["cargo build", "cargo clippy", "right-release dev", "right-release test", "tauri dev", "right-release qa", "right-release upload", "right-release publish", "right-release build", "tauri build", "xcodebuild archive", "gradle assembleRelease"]) {
-    const text = doorDenial(violation);
-    for (const stage of ["preflight", "compile", "ci", "ci-only"]) {
-      const command = `rightkit-gate --to ${stage}`;
-      assert.ok(text.includes(command), violation);
-      assert.deepEqual(claudeDoorDecision({ tool_input: { command } }), {});
-      assert.equal(claudeDoorDecision({ tool_input: { command: command + " && cargo build" } }, { platform: "darwin" }).hookSpecificOutput.permissionDecision, "deny");
-    }
-    assert.doesNotMatch(text, /--to (dev|test|qualify|release|package|check)\b|--platform|rustright cargo/, violation);
-    assert.match(text, /public/i);
-  }
-});
-
-test("plain cargo passes the hook in a Linux cloud container and nowhere else (O3, D12)", () => {
-  const cloud = { platform: "linux", env: { CLAUDE_CODE_REMOTE: "true" } };
-  const ask = (command, host) => claudeDoorDecision({ tool_input: { command } }, host)?.hookSpecificOutput?.permissionDecision ?? "allow";
-  for (const command of ["cargo check -p rightkit-fs", "cargo test -p rightkit-fs", "cargo clippy --all-targets -- -D warnings", "cargo build --release", "cd crates/x && cargo t"]) {
-    assert.equal(ask(command, cloud), "allow", `${command}: allowed in a Linux cloud container`);
-    assert.equal(ask(command, { platform: "linux", env: {} }), "deny", `${command}: refused on a Linux machine that is not a cloud container`);
-    assert.equal(ask(command, { platform: "darwin", env: { CLAUDE_CODE_REMOTE: "true" } }), "deny", `${command}: refused on the Mac`);
-    assert.equal(ask(command, { platform: "win32", env: { CLAUDE_CODE_REMOTE: "true" } }), "deny", `${command}: refused on Windows`);
-  }
-  for (const command of ["cargo run", "cargo install cargo-audit", "cargo tauri build", "cargo doc", "cargo bench", "pnpm build", "right-release build", "vite build"]) {
-    assert.equal(ask(command, cloud), "deny", `${command}: still refused in a Linux cloud container`);
-  }
-  assert.equal(ask("cargo test && cargo tauri build", cloud), "deny", "a refused command beside an allowed one stays refused");
-});
-
-test("the sign half is admitted for the app's agent: package for mac|win and installed QA; every other form and release command stays behind the door", () => {
-  const allowed = ["pnpm exec right-release package --platform mac --config right-release.config.mjs", "pnpm --dir app exec right-release package --platform=win", "right-release qa --stage installed --platform mac"];
-  for (const command of allowed) {
-    assert.equal(agentDoorViolation(command, {}), null, command);
-    assert.deepEqual(claudeDoorDecision({ tool_input: { command } }), {}, command);
-  }
-  const refused = ["pnpm exec right-release package", "pnpm exec right-release package --platform ios", "pnpm exec right-release package --platform android", "pnpm exec right-release build --platform mac"];
-  for (const command of refused) assert.equal(claudeDoorDecision({ tool_input: { command } }).hookSpecificOutput?.permissionDecision, "deny", command);
-  for (const command of ["pnpm exec right-release qa --stage e2e", "pnpm exec right-release qa", "pnpm exec right-release upload --platform mac", "pnpm exec right-release publish cargo"]) {
-    assert.equal(claudeDoorDecision({ tool_input: { command } }).hookSpecificOutput?.permissionDecision, "deny", command);
-  }
-});

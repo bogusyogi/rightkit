@@ -1051,6 +1051,27 @@ file = "src/lib.rs"
 holds = ["thread", "memory"]
 scale = "one reader thread and one channel per connection; buffered frames grow with unread responses"
 release = "Drop"
+
+[[package.metadata.rightkit.resources]]
+api = "CpalRecorder"
+file = "src/dictation/capture.rs"
+holds = ["thread", "memory"]
+scale = "one capture thread per recording; samples grow with the recording up to the ten minute limit"
+release = "stop, cancel or Drop"
+
+[[package.metadata.rightkit.resources]]
+api = "transcribe_via_running_host"
+file = "src/route.rs"
+holds = ["thread"]
+scale = "one worker thread per transcribe call"
+release = "the worker ends with its one request"
+
+[[package.metadata.rightkit.resources]]
+api = "watch_sessions"
+file = "src/session_watch.rs"
+holds = ["thread", "memory"]
+scale = "one watch thread and one reader thread per watcher"
+release = "SessionWatcher::stop or Drop"
 `;
 function realWithExample(crateName, example) {
   const dir = path.join(REAL, crateName);

@@ -3,7 +3,6 @@ import "./test-support/broker-guard.mjs";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { BROKER_ONLY_FIELDS, DIRECT_ORIGIN_REFUSED, DIRECT_ORIGIN_SCHEMA, buildDirectOrigin, candidateIdentity, directStageEvidence, reconcileClaim, verifyDirectOrigin } from "./direct-origin.mjs";
-import { declaredLinuxTargets, pendingCandidate, resumeCandidate, runtimeCompatible, selectLinuxQualifier } from "./linux-qualifier.mjs";
 
 const commit = "a".repeat(40), tree = "b".repeat(40), artifactSha256 = "c".repeat(64), contentSha256 = "d".repeat(64), policyDigest = "e".repeat(64);
 const unit = { kind: "npm", name: "@rightkit/demo", version: "1.2.3" };
@@ -77,46 +76,3 @@ test("[GB-29] the same candidate JOINS an existing claim; a different candidate 
 const dell = { host: "dell", runtime: { kind: "wsl2", os: "linux", arch: "x86_64", libc: "glibc", available: true } };
 const mac = { host: "mac", runtime: { kind: "vm", os: "linux", arch: "aarch64", libc: "glibc", available: true } };
 const declared = (...targets) => ({ targets: { linux: targets } });
-
-test("[GB-29] the private Linux qualifier exists only where a manifest declares a Linux target, is hosted on the Mac or Dell and never on CI", () => {
-  assert.deepEqual(declaredLinuxTargets({}), []);
-  assert.deepEqual(declaredLinuxTargets({ targets: { android: {} } }), [], "another target never implies Linux");
-  assert.equal(selectLinuxQualifier({ config: {}, hosts: [dell, mac] }).state, "NOT_APPLICABLE");
-  const one = selectLinuxQualifier({ config: declared({ arch: "x86_64", libc: "glibc" }), hosts: [mac, dell] });
-  assert.equal(one.state, "QUALIFIER"); assert.deepEqual(one.assignments.map((a) => [a.host, a.runtime.kind]), [["dell", "wsl2"]]);
-  const both = selectLinuxQualifier({ config: declared({ arch: "x86_64" }, { arch: "aarch64" }), hosts: [mac, dell] });
-  assert.deepEqual(both.assignments.map((a) => a.host), ["dell", "mac"]);
-  // Negative: an incompatible architecture or libc, an unavailable runtime, a CI host or no host at all leaves the candidate WAITING.
-  for (const [config, hosts, pattern] of [
-    [declared({ arch: "aarch64" }), [dell], /no hosted Linux runtime of dell:x86_64 is compatible with aarch64/],
-    [declared({ arch: "x86_64", libc: "musl" }), [dell], /compatible with x86_64\/musl/],
-    [declared({ arch: "x86_64" }), [{ host: "dell", runtime: { ...dell.runtime, available: false } }], /dell:x86_64 \(unavailable\)/],
-    [declared({ arch: "x86_64" }), [{ host: "ci", runtime: dell.runtime }], /no Mac or Dell hosted Linux runtime is registered/],
-    [declared({ arch: "x86_64" }), [], /no Mac or Dell hosted Linux runtime is registered/],
-  ]) { const r = selectLinuxQualifier({ config, hosts }); assert.equal(r.state, "WAITING"); assert.match(r.missing[0].reason, pattern); }
-  assert.throws(() => declaredLinuxTargets(declared({ arch: "riscv" })), /targets\.linux\[0\]/);
-  assert.equal(runtimeCompatible({ ...dell.runtime, os: "darwin" }, { arch: "x86_64" }), false);
-});
-
-test("[GB-29] a pending Linux candidate resumes only on evidence that binds the same candidate, the exact sealed bytes, the pinned policy and every expected check; a refusal leaves it WAITING", () => {
-  const target = { os: "linux", arch: "x86_64", libc: "glibc" };
-  const pending = pendingCandidate({ candidate: "5".repeat(64), artifactSha256, target, policyDigest });
-  const evidence = (over = {}) => ({ candidate: pending.candidate, artifactSha256, host: "dell", runtime: { kind: "wsl2", os: "linux", arch: "x86_64", libc: "glibc" }, policyDigest, expectedChecks: ["boot", "headless"], checks: [{ id: "boot", result: "pass" }, { id: "headless", result: "pass" }], ...over });
-  const ok = resumeCandidate(pending, evidence());
-  assert.equal(ok.state, "QUALIFIED"); assert.equal(ok.host, "dell");
-  assert.equal(pending.state, "WAITING", "the pending record is never mutated");
-  const bad = (over, pattern) => assert.throws(() => resumeCandidate(pending, evidence(over)), (e) => /RK_LINUX_QUALIFIER_REFUSED/.test(e.message) && pattern.test(e.message), JSON.stringify(Object.keys(over)));
-  bad({ candidate: "6".repeat(64) }, /another candidate/);
-  bad({ artifactSha256: "7".repeat(64) }, /exact sealed bytes are qualified, never a rebuild/);
-  bad({ rebuilt: true }, /rebuilt the bytes/);
-  bad({ host: "ci" }, /not the Mac or the Dell/);
-  bad({ runtime: { kind: "vm", os: "linux", arch: "aarch64" } }, /not compatible with the declared target/);
-  bad({ policyDigest: "8".repeat(64) }, /another policy/);
-  bad({ expectedChecks: [] }, /empty mandatory suite/);
-  bad({ checks: [{ id: "boot", result: "pass" }] }, /headless was not executed/);
-  bad({ checks: [{ id: "boot", result: "pass" }, { id: "headless", result: "skipped" }] }, /headless is skipped/);
-  bad({ checks: [{ id: "boot", result: "pass" }, { id: "headless", result: "fail" }] }, /headless is fail/);
-  bad({ checks: [{ id: "boot", result: "pass" }, { id: "headless", result: "pass" }, { id: "extra", result: "pass" }] }, /does not expect/);
-  assert.throws(() => resumeCandidate({ ...pending, state: "QUALIFIED" }, evidence()), /only a pending/);
-  assert.throws(() => pendingCandidate({ candidate: "x", artifactSha256, policyDigest, target }), /names its candidate identity/);
-});

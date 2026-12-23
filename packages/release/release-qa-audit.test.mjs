@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { spawnSync } from "./background-process.mjs";
 import {
-  admitInstalledQa, auditMain, auditQa, formatAuditTable, installedQaRecordPath,
+  admitInstalledQa, auditMain, auditQa, formatAuditTable, installedQaRecordPath, reportInstalledQa,
 } from "./release-qa-audit.mjs";
 import { fileURLToPath } from "node:url";
 import { policyWith } from "./release-qa-fixtures.mjs";
@@ -39,19 +39,18 @@ test("installed QA still throws non-refusal errors", () => {
   assert.throws(() => admitInstalledQa({ ...gateOpts(null), repoRoot: undefined, manifest: { releaseId: "demo-1.0.0-abcd1234", commit: "x", files: [] } }, { provider: "r2", warn: () => assert.fail("must not warn") }), TypeError);
 });
 
-test("installed QA refusal warns, records qa-installed.json, and does not throw", () => {
+test("installed QA refusal is reported and does not throw", () => {
   const root = repo();
   try {
     const lines = [];
     const manifest = { releaseId: "demo-1.0.0-abcd1234", commit: "x", files: [] };
-    const record = admitInstalledQa({ repoRoot: root, manifest, platform: "mac", configName: "right-release.config.mjs", releaseConfigSha256: SHA("d"), credentialStore: refusingKey },
-      { provider: "r2", warn: (line) => lines.push(line), now: () => new Date("2026-10-10T01:02:03.000Z") });
-    assert.equal(record.status, "missing");
+    const report = reportInstalledQa({ repoRoot: root, manifest, platform: "mac", configName: "right-release.config.mjs", releaseConfigSha256: SHA("d"), credentialStore: refusingKey, sealedPackageSha256: [SHA("e")] },
+      { provider: "r2", log: (line) => lines.push(line) });
+    assert.equal(report.passed, false);
+    assert.match(report.problem, /no installed QA receipt/);
     assert.equal(lines.length, 1);
-    assert.match(lines[0], /QA warning: no installed QA receipt.*recorded as QA missing for audit\. Run: right-release qa --stage installed --platform mac --release demo-1.0.0-abcd1234/);
-    const file = installedQaRecordPath({ repoRoot: root, releaseId: manifest.releaseId, platform: "mac" });
-    assert.ok(file.endsWith(path.join("state", "demo-1.0.0-abcd1234", "mac", "qa-installed.json")));
-    assert.deepEqual(JSON.parse(readFileSync(file, "utf8")), { status: "missing", reason: record.reason, checkedAt: "2026-10-10T01:02:03.000Z", provider: "r2" });
+    assert.match(lines[0], /installed QA: not passed \(.*no installed QA receipt.*\); publication does not depend on it/);
+    assert.equal(existsSync(installedQaRecordPath({ repoRoot: root, releaseId: manifest.releaseId, platform: "mac" })), false, "a refused receipt leaves no passed record");
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
@@ -120,10 +119,9 @@ test("right-release qa audit is wired through the CLI", () => {
 // C4-22 (GATE-CONTRACT GC-A07: installed is the only admission): the installed stage reads its own entry, else the app-level mode.
 const stagedPolicy = (stages) => policyWith({ apps: { demo: { stages } } });
 const refuseEntry = { mode: "refuse", since: "2026-10-24", set_by: "adrian" };
-const warnEntry = { mode: "warn", since: "2026-10-24", set_by: "adrian" };
 const installedOpts = (root) => ({ repoRoot: root, manifest: { releaseId: "demo-1.0.0-abcd1234", commit: "x", files: [] }, platform: "mac", configName: "right-release.config.mjs", releaseConfigSha256: SHA("d"), credentialStore: refusingKey });
 
-test("C4-22: installed refuse refuses publication; an app-level refuse governs it and a stage entry relaxes it", () => {
+test("C4-22: installed refuse refuses publication, and an app-level refuse governs it", () => {
   const root = repo();
   try {
     const policy = stagedPolicy({ installed: refuseEntry });
@@ -131,13 +129,5 @@ test("C4-22: installed refuse refuses publication; an app-level refuse governs i
       (error) => error instanceof QaAdmissionError && /QA admission refused for demo \(policy refuse since 2026-10-24 by adrian\): no installed QA receipt/.test(error.message));
     const both = policyWith({ apps: { demo: refuseEntry } });
     assert.throws(() => admitInstalledQa(installedOpts(root), { provider: "r2", warn: () => assert.fail("must not warn"), policy: both }), QaAdmissionError);
-    const relaxed = policyWith({ apps: { demo: { ...refuseEntry, stages: { installed: warnEntry } } } });
-    const lines = [];
-    const record = admitInstalledQa(installedOpts(root), { provider: "r2", warn: (line) => lines.push(line), policy: relaxed, now: () => new Date("2026-10-10T01:02:03.000Z") });
-    assert.equal(record.status, "missing");
-    assert.equal(lines.length, 1);
-    assert.match(lines[0], /QA warning: no installed QA receipt.*recorded as QA missing for audit/);
-    const file = installedQaRecordPath({ repoRoot: root, releaseId: "demo-1.0.0-abcd1234", platform: "mac" });
-    assert.deepEqual(JSON.parse(readFileSync(file, "utf8")), { status: "missing", reason: record.reason, checkedAt: "2026-10-10T01:02:03.000Z", provider: "r2" });
   } finally { rmSync(root, { recursive: true, force: true }); }
 });

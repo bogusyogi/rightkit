@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import path from "node:path";
 import test from "node:test";
 import { cargoAboutArgs, generateCargoNotices, parseCargoNoticeArgs, resolveCargoNoticeOptions } from "./cargo-license-notices.mjs";
@@ -19,16 +20,19 @@ test("options are validated and the cargo about argument list is exact", () => {
 });
 
 test("generate writes the normalised stdout and --check compares it", () => {
-  const files = new Map([[key("legal", "about.hbs"), "t"], [key("legal", "about.toml"), "c"], [key("src-tauri", "Cargo.toml"), "m"]]);
+  const files = new Map([[key("legal", "about.hbs"), "t"], [key("legal", "about.toml"), "c"], [key("src-tauri", "Cargo.toml"), "m"], [key("src-tauri", "Cargo.lock"), "version = 3\n"]]);
   const seen = {};
-  const deps = { exists: (f) => files.has(path.normalize(f)), readText: (f) => files.get(path.normalize(f)), writeText: (f, t) => files.set(path.normalize(f), t), run: (args, options) => { seen.args = args; seen.options = options; return { status: 0, stdout: "<html>\r\nlicenses\r\n\r\n" }; } };
-  const written = generateCargoNotices({ appRoot: APP, config: config(), ...deps });
-  assert.equal(files.get(key("legal", "CARGO.html")), "<html>\nlicenses\n");
+  const deps = { exists: (f) => files.has(path.normalize(f)), readText: (f) => files.get(path.normalize(f)), readBytes: (f) => Buffer.from(files.get(path.normalize(f))), writeText: (f, t) => files.set(path.normalize(f), t), run: (args, options) => { seen.args = args; seen.options = options; return { status: 0, stdout: "<html>\r\nlicenses\r\n\r\n" }; } };
+  const app = { ...config(), app: "demo" };
+  const written = generateCargoNotices({ appRoot: APP, config: app, ...deps });
+  // A lock with no third-party package is recorded by the digest of its whole text.
+  const digest = createHash("sha256").update("version = 3\n").digest("hex");
+  assert.equal(files.get(key("legal", "CARGO.html")), `<html>\nlicenses\n<p>Build provenance: demo; inputs: src-tauri/Cargo.lock deps-sha256=${digest}; generated-by=right-release license-notices cargo</p>\n`);
   assert.equal(seen.options.cwd, APP);
   assert.equal(written.upToDate, true);
-  assert.equal(generateCargoNotices({ appRoot: APP, config: config(), check: true, ...deps }).upToDate, true);
+  assert.equal(generateCargoNotices({ appRoot: APP, config: app, check: true, ...deps }).upToDate, true);
   files.set(key("legal", "CARGO.html"), "old");
-  assert.equal(generateCargoNotices({ appRoot: APP, config: config(), check: true, ...deps }).upToDate, false);
+  assert.equal(generateCargoNotices({ appRoot: APP, config: app, check: true, ...deps }).upToDate, false);
 });
 
 test("generate fails closed: missing inputs, a failing or absent cargo about, empty output", () => {

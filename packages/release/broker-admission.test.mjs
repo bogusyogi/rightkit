@@ -5,7 +5,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { QUEUED_CEILING_FACTOR, STATUS_POLL_CONCURRENCY, brokerStateOf, createBrokerLive, createRunClock, createStatusPoller, requestIdsOf, watchBrokerAdmission } from "./broker-admission.mjs";
+import { STATUS_POLL_CONCURRENCY, brokerStateOf, createBrokerLive, createRunClock, createStatusPoller, requestIdsOf, watchBrokerAdmission } from "./broker-admission.mjs";
 
 /** A manual clock: `advance(ms)` moves time and fires the timers that fall due, in order. */
 function manualTime() {
@@ -161,29 +161,16 @@ test("start schedules passes on the injected timer until stop, and stop leaves n
   assert.equal(time.pending(), 0);
 });
 
-test("run clock ceiling: a wall-clock bound of limit x QUEUED_CEILING_FACTOR fires once while the scan sits queued, and never after expiry or stop (fake clock)", () => {
-  assert.equal(QUEUED_CEILING_FACTOR, 4);
-  const time = manualTime(); const fired = []; let expired = 0;
-  const clock = createRunClock({ limitMs: 100, onExpire: () => { expired += 1; }, ceilingMs: 100 * QUEUED_CEILING_FACTOR, onCeiling: () => fired.push(time.now()), ...time });
+test("run clock: time queued at the broker never ends a scan, however long it lasts (G05b, no wall-clock ceiling)", () => {
+  const time = manualTime();
+  let expired = 0;
+  const clock = createRunClock({ limitMs: 100, onExpire: () => { expired += 1; }, ...time });
   clock.pause();
-  time.advance(399);
-  assert.deepEqual(fired, [], "just under four times the limit: still waiting");
-  time.advance(1);
-  assert.deepEqual(fired, [1_400], "the ceiling fired at four times the limit, in wall-clock time, with the stopwatch paused throughout");
-  assert.equal(clock.ceilingHit, true); assert.equal(clock.expired, true); assert.equal(expired, 0, "the run limit itself never expired: the scan never ran");
-  assert.equal(clock.queuedMs, 400);
-  time.advance(10_000);
-  assert.equal(fired.length, 1, "fires once");
-  assert.equal(time.pending(), 0);
-  // A scan that ends first, or expires first, never trips the ceiling.
-  const t2 = manualTime(); let hit2 = 0;
-  const c2 = createRunClock({ limitMs: 100, onExpire: () => {}, ceilingMs: 400, onCeiling: () => { hit2 += 1; }, ...t2 });
-  t2.advance(100); t2.advance(1_000);
-  assert.equal(hit2, 0, "an expired run limit cancels the ceiling: one cancel only"); assert.equal(c2.ceilingHit, false);
-  const t3 = manualTime(); let hit3 = 0;
-  const c3 = createRunClock({ limitMs: 100, onExpire: () => {}, ceilingMs: 400, onCeiling: () => { hit3 += 1; }, ...t3 });
-  c3.pause(); c3.stop(); t3.advance(1_000);
-  assert.equal(hit3, 0); assert.equal(t3.pending(), 0, "stop leaves no timer behind");
+  time.advance(10_000_000);
+  assert.equal(expired, 0); assert.equal(clock.expired, false); assert.equal(clock.ceilingHit, false);
+  assert.equal(clock.queuedMs, 10_000_000);
+  clock.resume(); time.advance(100);
+  assert.equal(expired, 1, "the whole run limit is still there after the queue");
 });
 
 test("one shared status poller: N watched scans cause at most STATUS_POLL_CONCURRENCY reads in flight, the first read after 1 s, then one pass every 5 s (fake clock)", async (t) => {

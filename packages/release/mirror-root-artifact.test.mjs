@@ -7,8 +7,8 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 import fs from "node:fs";
 
-// macOS: /private/tmp is the real path behind /tmp. Elsewhere: the system temp directory in its real, long form.
-const TEST_TMP = process.platform === "darwin" ? "/private/tmp" : fs.realpathSync.native(os.tmpdir());
+// The system temp directory in its real, long form (on macOS the /private path behind /var or /tmp).
+const TEST_TMP = fs.realpathSync.native(os.tmpdir());
 
 const helper = fileURLToPath(new URL("./mirror-root-artifact.mjs", import.meta.url));
 

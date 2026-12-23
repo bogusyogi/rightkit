@@ -5,7 +5,7 @@ import test from "node:test";
 import { assertNoForbiddenBuildFeatures, buildFeatureIssues } from "./qa-build-features.mjs";
 import { expandRecipeBuildCommands } from "./recipe-build.mjs";
 import { commandTokens } from "./release-switch-scan.mjs";
-import { expandMacPackageTarget, expandPackageRecipeTarget, expandWinPackageTarget, PackageRecipeTargetError } from "./package-recipe-targets.mjs";
+import { DEFAULT_WIN_TIMEOUT_MS, expandMacPackageTarget, expandPackageRecipeTarget, expandWinPackageTarget, PackageRecipeTargetError } from "./package-recipe-targets.mjs";
 import { parseStageSidecarArgs } from "./stage-sidecar-command.mjs";
 import { packageCommandOptional } from "./project-type.mjs";
 import { swiftMacDmgPlan } from "./swift-mac-dmg.mjs";
@@ -30,8 +30,8 @@ test("winPackage expands to the two-phase NSIS hooks release.mjs already gates",
   assert.deepEqual(plan.steps[0].args.slice(0, 4), ["exec", "tauri", "build", "--no-bundle"]);
   assert.deepEqual(plan.cleanup, { remove: ["src-tauri/target/x86_64-pc-windows-msvc/release/demo.exe", "src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/Demo_1.0.0_x64-setup.exe"] });
   assert.deepEqual(plan.stability, { files: ["src-tauri/target/x86_64-pc-windows-msvc/release/demo.exe"] });
-  assert.equal(out.prePackage.timeoutMs, 20 * 60 * 1000);
-  assert.equal(out.package.timeoutMs, 20 * 60 * 1000);
+  assert.equal(out.prePackage.timeoutMs, DEFAULT_WIN_TIMEOUT_MS);
+  assert.equal(out.package.timeoutMs, DEFAULT_WIN_TIMEOUT_MS);
   assert.deepEqual(out.package.args.slice(0, 5), ["exec", "tauri", "bundle", "--bundles", "nsis"]);
   assert.equal(JSON.parse(out.package.args.at(-1)).bundle.createUpdaterArtifacts, false);
   assert.equal(out.prePackage.env.TAURI_SIGNING_PRIVATE_KEY, "");
@@ -101,7 +101,7 @@ test("stage-sidecar defaults to right-release.config.json when the app directory
 });
 
 test("stage-sidecar CLI arguments", () => {
-  assert.deepEqual(parseStageSidecarArgs(["--target", "aarch64-apple-darwin", "--json"]), { config: "right-release.config.mjs", target: "aarch64-apple-darwin", json: true, check: false, ifStale: false });
+  assert.deepEqual(parseStageSidecarArgs(["--target", "aarch64-apple-darwin", "--json"]), { config: "right-release.config.mjs", target: "aarch64-apple-darwin", json: true, check: false, ifStale: false, prebuildOnly: false });
   assert.equal(parseStageSidecarArgs(["--target", "universal-apple-darwin", "--if-stale"]).ifStale, true, "only a Mac package recipe's prepare step asks for the no-op");
   assert.throws(() => parseStageSidecarArgs(["--target"]), /needs a value/);
   assert.throws(() => parseStageSidecarArgs(["--bogus"]), /unknown/);
@@ -118,10 +118,10 @@ const planOf = (command) => {
 
 test("winPackage profile and tauriConfig reach both Tauri phases; prepare wraps prePackage in recipe-build", () => {
   const direct = expandWinPackageTarget(winTarget({ winPackage: { installer: "nsis", productName: "Demo", updater: true, profile: "release-iterate", tauriConfig: "src-tauri/tauri.bundle.json" } }), { appRoot, config: {} });
-  assert.deepEqual(planOf(direct.prePackage).steps[0].args.slice(-5), ["--config", "src-tauri/tauri.bundle.json", "--", "--profile", "release-iterate"]);
-  assert.deepEqual(direct.package.args.slice(-2), ["--profile", "release-iterate"]);
+  assert.deepEqual(planOf(direct.prePackage).steps[0].args.slice(-6), ["--config", "src-tauri/tauri.bundle.json", "--", "--profile", "release-iterate", "--locked"]);
+  assert.equal(direct.package.args.includes("--profile"), false, "tauri bundle runs no Cargo and refuses the Cargo profile");
   assert.ok(direct.package.args.includes("src-tauri/tauri.bundle.json"));
-  assert.equal(JSON.parse(direct.package.args[direct.package.args.indexOf("--profile") - 2]).bundle.createUpdaterArtifacts, false);
+  assert.equal(JSON.parse(direct.package.args.at(-1)).bundle.createUpdaterArtifacts, false);
   assert.equal(direct.winPackage, undefined);
 
   const prepare = [{ cmd: "node", args: ["scripts/stage-ffmpeg.mjs"] }, { cmd: "right-release", args: ["stage-sidecar"], cwd: "." }];
@@ -156,7 +156,7 @@ test("macPackage profile, tauriConfig, prepare and postBuild run in order throug
   const steps = planOf(out.prePackage).steps;
   assert.deepEqual(steps.map((step) => step.phase), ["prepare", "build", "postBuild"]);
   const build = steps[1].args;
-  assert.deepEqual(build.slice(-3), ["--", "--profile", "release-iterate"]);
+  assert.deepEqual(build.slice(-4), ["--", "--profile", "release-iterate", "--locked"]);
   assert.ok(build.includes("--no-sign") && build.includes("universal-apple-darwin"));
   assert.equal(build[build.indexOf("--config") + 1], "src-tauri/tauri.mac.json");
   assert.ok(build.indexOf("--features") < build.indexOf("--"), "Cargo flags go after --, Tauri flags before");
@@ -166,7 +166,7 @@ test("macPackage profile, tauriConfig, prepare and postBuild run in order throug
   // Without prepare/postBuild the direct Tauri command is kept, now with the profile.
   const plain = expandMacPackageTarget(macTarget({ macPackage: { profile: "release-iterate" } }), { appRoot });
   assert.equal(plain.prePackage.cmd, "pnpm");
-  assert.deepEqual(plain.prePackage.args.slice(-3), ["--", "--profile", "release-iterate"]);
+  assert.deepEqual(plain.prePackage.args.slice(-4), ["--", "--profile", "release-iterate", "--locked"]);
   assert.throws(() => expandMacPackageTarget(macTarget({ macPackage: { postBuild: [{ args: [] }] } }), { appRoot }), /cmd must be/);
   assert.throws(() => expandMacPackageTarget(macTarget({ macPackage: { profile: "X" } }), { appRoot }), /Cargo profile/);
 });
@@ -202,12 +202,12 @@ test("winPackage jobs, timeoutMs and cleanStale", () => {
   const cfg = { appRoot, config: {}, env: {} };
   const out = expandWinPackageTarget(spec({ jobs: 4, profile: "release-iterate", timeoutMs: 600000, cleanStale: false }), cfg);
   const plan = planOf(out.prePackage);
-  assert.deepEqual(plan.steps[0].args.slice(-5), ["--", "--profile", "release-iterate", "--jobs", "4"]);
+  assert.deepEqual(plan.steps[0].args.slice(-6), ["--", "--profile", "release-iterate", "--jobs", "4", "--locked"]);
   assert.equal(plan.cleanup, undefined);
   assert.deepEqual(plan.stability.files, out.sign.prePackageFiles);
   assert.equal(out.prePackage.timeoutMs, 600000);
   assert.equal(out.package.timeoutMs, 600000);
-  assert.deepEqual(planOf(expandWinPackageTarget(spec({ jobs: 2 }), cfg).prePackage).steps[0].args.slice(-3), ["--", "--jobs", "2"]);
+  assert.deepEqual(planOf(expandWinPackageTarget(spec({ jobs: 2 }), cfg).prePackage).steps[0].args.slice(-4), ["--", "--jobs", "2", "--locked"]);
   assert.throws(() => expandWinPackageTarget(spec({ jobs: 0 }), cfg), /jobs must be a positive integer/);
   assert.throws(() => expandWinPackageTarget(spec({ jobs: 1.5 }), cfg), /jobs/);
   assert.throws(() => expandWinPackageTarget(spec({ timeoutMs: -1 }), cfg), /timeoutMs/);
@@ -371,7 +371,7 @@ test("managed target outside the app: winPackage plans verified copies, declared
   const bundle = planOf(out.package);
   assert.deepEqual(bundle.steps.map((step) => [step.phase, step.args.slice(0, 3)]), [["build", ["exec", "tauri", "bundle"]]]);
   assert.deepEqual(bundle.stage, { pre: [{ from: raw, to: realRaw }], verify: [{ app: raw, real: realRaw }], resolve: { manifest: path.join(appRoot, "src-tauri", "Cargo.toml"), expected: targetDir }, post: [{ from: realInstaller, to: installer, fresh: true }] });
-  assert.equal(out.package.timeoutMs, 20 * 60 * 1000);
+  assert.equal(out.package.timeoutMs, DEFAULT_WIN_TIMEOUT_MS);
   assert.equal(out.package.env.TAURI_SIGNING_PRIVATE_KEY, "");
   // The scan sees the bundle step through the wrapper.
   assert.ok(expandRecipeBuildCommands(out.package, { root: appRoot }).length >= 2);
@@ -439,7 +439,7 @@ test("macPackage.nativeHelpers builds and embeds after the app build and derives
   assert.equal(plan.nativeHelpers.configuration, "release");
   assert.equal(plan.nativeHelpers.forceArch, undefined);
   assert.deepEqual(plan.nativeHelpers.helpers.map((helper) => helper.name), ["menu", "cloud"]);
-  assert.deepEqual(out.sign.nestedCode, { "Contents/Library/LoginItems/Menu.app": {}, "Contents/Library/LoginItems/Cloud.app": { entitlements: "src-tauri/cloud.plist" } });
+  assert.deepEqual(out.sign.nestedCode, { "Contents/Library/LoginItems/Menu.app": { identifier: "com.example.menu" }, "Contents/Library/LoginItems/Cloud.app": { identifier: "com.example.next", entitlements: "src-tauri/cloud.plist" } });
   assert.deepEqual(out.sign.identifiers, { "Contents/MacOS/x": "com.example.x" }, "other sign keys are kept");
   assert.equal(out.macPackage, undefined);
   // Explicit nestedCode entries for other paths are kept; redeclaring a helper path is refused.

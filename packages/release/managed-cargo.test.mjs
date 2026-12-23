@@ -147,7 +147,7 @@ test("data: the no-broker marker means nothing outside a live gate run", () => {
   assert.equal(gateNoBroker({ RK_GATE_RUN: "run-1" }), false, "a door run with no exception keeps the broker");
   assert.equal(gateNoBroker({ [NO_BROKER_ENV]: "x", RK_GATE_RUN: "run-1" }), true);
   const calls = [];
-  runCargoSync(["metadata"], { env: { [NO_BROKER_ENV]: "x", HOME: "/Users/x" } }, { platform: "darwin", exists: () => true, spawn: (c, a) => { calls.push([c, ...a]); return { status: 0, stdout: "", stderr: "" }; } });
+  runCargoSync(["check"], { env: { [NO_BROKER_ENV]: "x", HOME: "/Users/x" } }, { platform: "darwin", exists: () => true, spawn: (c, a) => { calls.push([c, ...a]); return { status: 0, stdout: "", stderr: "" }; } });
   assert.notEqual(calls[0]?.[0], "cargo", "outside a door run the Mac keeps the installed client route");
 });
 

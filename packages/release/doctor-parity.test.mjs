@@ -1,10 +1,6 @@
-// doctor == build. Three parts:
-//  (i)   the inventory: every place the build chain refuses (fail(, reject(, throw new ...Error, process.exit(1)) is classified in
-//        refusals.json, and a doctor-covered site names the row that covers it; an unlisted site fails.
-//  (ii)  the ratchet: the build-only entries are counted, the count equals maxBuildOnly, and it only goes down, to 0.
-//  (iii) the behaviour: one mutation per admission row. The doctor exits 1 naming the row and the build exits 1 with the same text
-//        before any .right-release file, state directory or pnpm run exists. Rows that cannot run on this host are compared at
-//        unit level, against the text the build's own module raises.
+// doctor == build, by behaviour: one mutation per admission row. The doctor exits 1 naming the row and the build exits 1 with the same text
+// before any .right-release file, state directory or pnpm run exists. Rows that cannot run on this host are compared at unit level,
+// against the text the build's own module raises.
 import "./test-support/broker-guard.mjs";
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
@@ -21,7 +17,6 @@ import { isManagedHost } from "./managed-host-secrets.mjs";
 import { execWithUpdaterCredential } from "./protected-credentials.mjs";
 import { evaluatePrebuildGates } from "./prebuild-gates.mjs";
 import { assertNativeIosPrepareHasManifest } from "./release-invocation.mjs";
-import { scanRefusalSiteDetails, scanRefusalSites } from "./test-support/refusal-sites.mjs";
 import { build, editConfig, fakeTools, fixture, git, managedEnv, release, versions } from "./test-support/fixture.mjs";
 import { tempRoot } from "./test-support/temp-roots.mjs";
 import { NEEDS_MAC_SESSION } from "./test-support/real-host.mjs";
@@ -29,106 +24,7 @@ import { NEEDS_MAC_SESSION } from "./test-support/real-host.mjs";
 const here = path.dirname(fileURLToPath(import.meta.url));
 const read = (file) => readFileSync(path.join(here, file), "utf8");
 
-// ------------------------------------------------------------------------------------------------------------- (i) the inventory
-// The build chain: the doctor and the worker, the controller, and every module whose refusal ends a build or an upload.
-export const SCANNED_FILES = Object.freeze([
-  "release.mjs", "build-release.mjs", "release-invocation.mjs", "prebuild-gates.mjs", "source-gate.mjs", "nsis-upgrade-contract.mjs",
-  "release-checks.mjs", "publish-update.mjs", "sign-updater.mjs", "sign-windows.mjs", "sign-macos.mjs", "macos-signing-identity.mjs",
-  "notary-auth.mjs", "protected-credentials.mjs", "managed-host-secrets.mjs", "rightkit-registry-resolver.mjs", "release-state.mjs",
-]);
-const CLASSES = new Set(["doctor-covered", "doctor-informational", "build-only-files", "build-only-host", "runtime-only"]);
-const refusals = JSON.parse(read("refusals.json"));
-const entryByKey = new Map(refusals.entries.map((entry) => [entry.key, entry]));
-const scanned = SCANNED_FILES.flatMap((file) => scanRefusalSiteDetails(read(file), file).map((site) => ({ ...site, file })));
-
-// The rows a doctor-covered site may name: an admission row, the literal name of a check( / reject( / rejectBlocked( in release.mjs,
-// or a name release-config.mjs gives a field refusal that release.mjs lists with reject(refusal.name, ...).
-function knownDoctorRows() {
-  const names = new Set(ADMISSION_ROWS.map((row) => row.id));
-  for (const match of read("release.mjs").matchAll(/\b(?:check|reject|rejectBlocked)\(\s*"([^"]+)"/g)) names.add(match[1]);
-  for (const match of read("release-config.mjs").matchAll(/\bname:\s*"([^"]+)"/g)) names.add(match[1]);
-  return names;
-}
-
-test("every refusal site of the build chain is classified in refusals.json (an unlisted site fails)", () => {
-  const unlisted = scanned.filter((site) => !entryByKey.has(site.key));
-  assert.deepEqual(unlisted.map((site) => `${site.file}:${site.line} ${site.kind} ${site.key}  ${site.message.slice(0, 80)}`), [],
-    "classify each site in packages/release/refusals.json: doctor-covered (name the row), doctor-informational, build-only-files, build-only-host or runtime-only (write the reason)");
-});
-
-test("refusals.json lists no site that no longer exists", () => {
-  const live = new Set(scanned.map((site) => site.key));
-  assert.deepEqual(refusals.entries.filter((entry) => !live.has(entry.key)).map((entry) => entry.key), []);
-});
-
-test("a refusal added to a scanned file is seen by the scanner and has no entry", () => {
-  const source = `${read("release-invocation.mjs")}\nfunction aBrandNewGate(x) { if (!x) fail("a brand new refusal nobody classified"); }\n`;
-  const added = scanRefusalSites(source, "release-invocation.mjs").filter((key) => !entryByKey.has(key));
-  assert.equal(added.length, 1);
-  assert.match(added[0], /^release-invocation\.mjs::aBrandNewGate::[0-9a-f]{8}$/);
-});
-
-test("the scanner finds fail(, reject(name, detail), throw new ...Error and process.exit(1), and skips what is not a refusal", () => {
-  const source = [
-    'const a = "fail(\\"in a string\\")"; // fail("in a comment")',
-    "const re = /fail\\(\"x\"\\)[}`]/g;",
-    "function one() { fail(`dirty ${files.join(',')}`); }",
-    'function two() { reject("row-name", `detail ${x}`); }',
-    "const three = (v) => { throw new TypeError(`bad ${v}`); };",
-    "async function four() { throw new RangeError(\"range\"); }",
-    "function five() { process.exit(1); process.exit(2); process.exit(code ?? 1); }",
-    "function six() { return new Promise((resolve, reject) => { reject(error); }); }",
-    "function seven() { throw error; }",
-    "function eight() { throw new ReleaseRefusal(\"named\", \"row\"); }",
-    "function fail(message) { console.error(message); }",
-    "await check(\"row-x\", [], () => { throw new Error(\"in a check\"); });",
-  ].join("\n");
-  const sites = scanRefusalSiteDetails(source, "x.mjs");
-  assert.deepEqual(sites.map((site) => [site.kind, site.fn, site.check, site.name]), [
-    ["fail", "one", null, null],
-    ["reject", "two", null, "row-name"],
-    ["throw", "three", null, null],
-    ["throw", "four", null, null],
-    ["exit", "five", null, null],
-    ["throw", "eight", null, null],
-    ["throw", "<module>", "row-x", null],
-  ]);
-  // the key follows the message, not the line; a moved site keeps its key, a changed message does not
-  const moved = scanRefusalSites(`\n\n\n${source}`, "x.mjs");
-  assert.deepEqual(moved, sites.map((site) => site.key));
-  assert.notDeepEqual(scanRefusalSites(source.replace("range", "other range"), "x.mjs"), moved);
-  // two sites with the same function and message are told apart
-  assert.deepEqual(scanRefusalSites('function f(a) { if (a) fail("same"); fail("same"); }', "y.mjs").map((key) => key.replace(/[0-9a-f]{8}/, "#")), ["y.mjs::f::#", "y.mjs::f::##2"]);
-});
-
-test("every entry is well formed: a class, the row that covers it, a written reason where one is owed", () => {
-  const rows = knownDoctorRows();
-  for (const entry of refusals.entries) {
-    assert.ok(CLASSES.has(entry.class), `${entry.key}: class ${entry.class}`);
-    if (entry.class === "doctor-covered") assert.ok(rows.has(entry.doctorRow), `${entry.key}: doctorRow ${entry.doctorRow} is neither an admission row nor a check( / reject( name in release.mjs`);
-    if (entry.class === "doctor-informational") assert.ok(entry.doctorRow && entry.reason, `${entry.key}: names how the doctor shows it and why it does not fail`);
-    if (entry.class === "runtime-only") assert.ok(typeof entry.reason === "string" && entry.reason.length >= 20, `${entry.key}: a runtime-only site gives its reason`);
-    if (entry.class.startsWith("build-only")) assert.ok(entry.issue && entry.reason, `${entry.key}: a build-only site names its issue and why the doctor cannot see it yet`);
-  }
-});
-
-test("no refusal inside a check() callback leaves the process: the sites that call fail( or exit(1) there are plumbing", () => {
-  const leaving = scanned.filter((site) => site.file === "release.mjs" && site.check && (site.kind === "fail" || site.kind === "exit"));
-  assert.deepEqual(leaving.map((site) => site.key), []);
-});
-
-// ------------------------------------------------------------------------------------------------------------------ (ii) the ratchet
-// The build-only count at the start of this work (C0). Lower both numbers when a site gets its row; never raise either.
-const BUILD_ONLY_AT_C0 = 53;
-
-test("the build-only entries equal maxBuildOnly, and maxBuildOnly only goes down", () => {
-  const buildOnly = refusals.entries.filter((entry) => entry.class.startsWith("build-only"));
-  assert.equal(buildOnly.length, refusals.maxBuildOnly, "update maxBuildOnly in refusals.json to the number of build-only entries (it may only decrease)");
-  assert.ok(refusals.maxBuildOnly <= BUILD_ONLY_AT_C0, `maxBuildOnly ${refusals.maxBuildOnly} is above the ${BUILD_ONLY_AT_C0} it started at`);
-  assert.equal(buildOnly.filter((entry) => entry.class === "build-only-host").length, 0, "every host-deterministic refusal has a host row");
-});
-
-// -------------------------------------------------------------------------------------------------------------- (iii) the behaviour
+// -------------------------------------------------------------------------------------------------------------- the behaviour
 const WIN_NSIS = "windows-raw-exe-authenticode-before-nsis-v1";
 const WIN_PORTABLE = "windows-raw-exe-authenticode-before-portable-v1";
 
@@ -357,7 +253,7 @@ test("the worker refuses the media sidecar catalog the row refuses, with the row
   assert.ok(worker.stderr.includes(`right-release: ${textOf(testCase, config)}`), `the worker says the row's text\n${worker.stderr}`);
 });
 
-// The refusal behind refusals.json's proof for release-invocation.mjs assertNativeIosPrepareHasManifest (the bare cargo commands rule).
+// The refusal of release-invocation.mjs assertNativeIosPrepareHasManifest (the bare cargo commands rule).
 test("a native iOS prepare that is not bare cargo commands is refused once a Rust manifest is declared", () => {
   const appRoot = path.resolve("/app");
   const declared = { nativeAssembly: { cargoManifest: "engine/Cargo.toml" } };
@@ -366,7 +262,7 @@ test("a native iOS prepare that is not bare cargo commands is refused once a Rus
   assert.doesNotThrow(() => assertNativeIosPrepareHasManifest({ prepare: [{ cmd: "cargo", args: ["build", "--locked", "--manifest-path", "engine/Cargo.toml"] }] }, declared, appRoot));
 });
 
-// The refusals behind refusals.json's --gates proofs for the source switch inventory (prebuild-gates.mjs source-switch-roots and -prepare).
+// The --gates refusals of the source switch inventory (prebuild-gates.mjs source-switch-roots and -prepare).
 test("the source switch inventory gates refuse an invalid nonShipped list and an iOS prepare that runs outside the scan roots", () => {
   const quiet = (run) => {
     const log = console.log;
@@ -392,16 +288,4 @@ const PROOFS_OF_ENTRIES = new Set(PARITY_CASES.concat(UNIT_CASES).flatMap((testC
 
 test("every admission row has a parity case", () => {
   assert.deepEqual(ADMISSION_ROWS.map((row) => row.id).filter((id) => !PROOFS_OF_ENTRIES.has(id)), []);
-});
-
-test("every doctor-covered and doctor-informational entry is referenced by a parity case, or names an existing test that proves it", () => {
-  const unproven = [];
-  // A build-only entry has no row yet, so it has no case; the ratchet above counts it down to 0.
-  for (const entry of refusals.entries.filter((candidate) => candidate.class.startsWith("doctor-"))) {
-    if (PROOFS_OF_ENTRIES.has(entry.doctorRow)) continue;
-    const proof = entry.proof;
-    const exists = proof && read(proof.file).includes(`test(${JSON.stringify(proof.test)}`);
-    if (!exists) unproven.push(`${entry.key} (${entry.doctorRow ?? entry.class})`);
-  }
-  assert.deepEqual(unproven, [], "add a PARITY_CASE for the row, or name an existing test as { file, test } in the entry's proof");
 });

@@ -5,33 +5,32 @@ import path from "node:path";
 import test from "node:test";
 import { spawnSync } from "./background-process.mjs";
 import { doorRefusal } from "./door.mjs";
-import { RUN_ENV, endRun, startRun } from "./gate-stages.mjs";
 
 function repo(t) {
   const dir = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "rk-door-")));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const git = (...a) => { const r = spawnSync("git", a, { cwd: dir, encoding: "utf8" }); assert.equal(r.status, 0, r.stderr); return r.stdout.trim(); };
   git("init", "-q"); git("-c", "user.email=t@example.test", "-c", "user.name=t", "-c", "commit.gpgsign=false", "commit", "-q", "--allow-empty", "-m", "one");
-  return { dir, git, commonDir: path.resolve(dir, git("rev-parse", "--git-common-dir")), head: git("rev-parse", "HEAD") };
+  return { dir, git, head: git("rev-parse", "HEAD") };
 }
 
-test("a build step launched by a live door run for HEAD proceeds", (t) => {
+// Stands in for `gate stored`: it holds exactly one commit.
+const holding = (held, asked = []) => (query) => { asked.push(query); return query.commit === held ? { ok: true } : { ok: false, problems: ["nothing stored for this commit"] }; };
+
+test("a build step proceeds when the gate has stored HEAD at the stage it needs", (t) => {
   const r = repo(t);
-  const run = startRun({ commonDir: r.commonDir, commit: r.head, tree: "t", stage: "package" });
-  t.after(() => endRun(run));
-  assert.equal(doorRefusal({ cwd: r.dir, env: run.env, command: "scripts/release/mac-payload.mjs" }), null);
+  const asked = [];
+  assert.equal(doorRefusal({ cwd: r.dir, env: {}, command: "scripts/release/mac-payload.mjs", readStored: holding(r.head, asked) }), null);
+  assert.deepEqual(asked.map(({ commit, to, requireOutputs, repo: from }) => ({ commit, to, requireOutputs, from })), [{ commit: r.head, to: "preflight", requireOutputs: false, from: r.dir }]);
 });
 
-test("a build step run by hand, by an ended run, or for another commit is refused", (t) => {
+test("a build step is refused for a commit the gate has not stored, or for uncommitted changes to tracked files", (t) => {
   const r = repo(t);
-  assert.match(doorRefusal({ cwd: r.dir, env: {}, command: "scripts/release/mac-payload.mjs" }), /scripts\/release\/mac-payload\.mjs runs only through the one door/);
-  const other = startRun({ commonDir: r.commonDir, commit: "0".repeat(40), tree: "t", stage: "package" });
-  t.after(() => endRun(other));
-  assert.match(doorRefusal({ cwd: r.dir, env: other.env }), /the door run is for 000000000000/);
-  const ended = startRun({ commonDir: r.commonDir, commit: r.head, tree: "t", stage: "package" });
-  t.after(() => endRun(ended));
-  assert.match(doorRefusal({ cwd: r.dir, env: ended.env, alive: () => false }), /has ended/);
-  assert.match(doorRefusal({ cwd: r.dir, env: { [RUN_ENV]: "f".repeat(32) } }), /names no live door run/);
+  const readStored = holding("0".repeat(40));
+  assert.match(doorRefusal({ cwd: r.dir, env: {}, command: "scripts/release/mac-payload.mjs", readStored }), /scripts\/release\/mac-payload\.mjs needs the gate to have stored commit [0-9a-f]{40} at stage preflight or stronger \(nothing stored for this commit\)/);
+  fs.writeFileSync(path.join(r.dir, "tracked.txt"), "one");
+  r.git("add", "tracked.txt");
+  assert.match(doorRefusal({ cwd: r.dir, env: {}, command: "step", readStored: () => assert.fail("a dirty tree is refused before the gate is asked") }), /step admits only a clean tracked tree/);
 });
 
 test("outside a git checkout a build step is refused", (t) => {

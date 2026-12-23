@@ -35,9 +35,6 @@ const SAMPLES = {
   "ort.api.init": "ort::init()",
   "overlay-win.api.update-layered-window": "unsafe { UpdateLayeredWindow(hwnd, std::ptr::null_mut(), &destination, &size, surface.dc(), &source, 0, &blend, ULW_ALPHA) != 0 }",
   "browser.source.chrome-discovery": 'let path = r"C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe";',
-  "control.api.cgevent-post": "unsafe { CGEventPostToPid(pid, event) };",
-  "control.api.ax-element": "let app = unsafe { AXUIElementCreateApplication(pid) };",
-  "control.api.sendinput": "let sent = unsafe { SendInput(&inputs, size_of::<INPUT>() as i32) };",
   "mcp.protocol.initialized": 'self.notify("notifications/initialized", json!({})).await?;',
   ...Object.fromEntries(Object.entries(FINGERPRINT_SAMPLES).map(([id, { positive }]) => [id, positive[0]])),
 };
@@ -45,9 +42,6 @@ const SAMPLES = {
 // Removed catalog patterns stay removed; these fixtures exercise cache/provenance.
 const SAMPLE_OWNERS = {
   "browser.source.chrome-discovery": "rightkit-browser",
-  "control.api.cgevent-post": "rightkit-qa-driver",
-  "control.api.ax-element": "rightkit-qa-driver",
-  "control.api.sendinput": "rightkit-qa-driver",
   "mcp.protocol.initialized": "rightkit-mcp",
   "oauth.endpoint.github": "rightkit-oauth",
   "oauth.endpoint.google": "rightkit-oauth",

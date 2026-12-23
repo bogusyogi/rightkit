@@ -23,6 +23,10 @@ import {
 } from "./release-source-identity.mjs";
 import { SourceSplitError } from "./source-split.mjs";
 import { tempRoot } from "./test-support/temp-roots.mjs";
+import { needsRealHost } from "./test-support/real-host.mjs";
+
+// The product names /usr/bin/git by path; on a Mac that is Apple's forwarder, which the closed setting refuses to start.
+const NATIVE_GIT = { skip: process.platform === "darwin" && needsRealHost("runs /usr/bin/git, which committed source names by path") };
 
 const git = (cwd, ...args) => {
   const r = spawnSync("git", ["-C", cwd, ...args], { encoding: "utf8" });
@@ -81,7 +85,7 @@ function recorder() {
 
 // ---- resolve: the two shapes, and the refusals --------------------------------------------------------------------------------------
 
-test("[7.04] in a split the source is the selected commit and its tree from the object database: a dirty checkout with HEAD ahead changes nothing, and no status, HEAD or branch is read", () => {
+test("[7.04] in a split the source is the selected commit and its tree from the object database: a dirty checkout with HEAD ahead changes nothing, and no status, HEAD or branch is read", NATIVE_GIT, () => {
   const fx = fixture();
   assert.notEqual(fx.head, fx.commit, "the fixture's HEAD is not the selected commit");
   const rec = recorder();
@@ -136,7 +140,7 @@ test("[7.04] R2: a split that cannot be proven is refused with RK_SOURCE_SPLIT a
   }
 });
 
-test("[7.04] R3: the tree is re-derived from the object database; a forged tree or a commit the checkout does not hold is refused", () => {
+test("[7.04] R3: the tree is re-derived from the object database; a forged tree or a commit the checkout does not hold is refused", NATIVE_GIT, () => {
   const fx = fixture();
   fx.writeRun({ tree: fx.tree }, { tree: git(fx.checkout, "rev-parse", `${fx.head}^{tree}`) });
   assert.throws(() => resolveReleaseSource({ cwd: fx.snapshot, env: fx.env }), (e) => e instanceof SourceSplitError && /object database says/.test(e.message) && /\(R3\)/.test(e.message), "another commit's tree");
@@ -148,7 +152,7 @@ test("[7.04] R3: the tree is re-derived from the object database; a forged tree 
   assert.equal(resolveReleaseSource({ cwd: fx.snapshot, env: fx.env }).tree, fx.tree, "the honest run is accepted");
 });
 
-test("[7.04] a hand-built source carries no identity; a source whose run ended is refused when it is asserted again", () => {
+test("[7.04] a hand-built source carries no identity; a source whose run ended is refused when it is asserted again", NATIVE_GIT, () => {
   const fx = fixture();
   const forged = Object.freeze({ mode: "snapshot", commit: fx.commit, tree: fx.tree, checkout: fx.checkout, checkoutAppRoot: fx.checkout, snapshot: fx.snapshot, appRoot: fx.snapshot, commonDir: path.join(fx.checkout, ".git") });
   assert.throws(() => assertReleaseSource(forged, { commandId: "x" }), /not resolved by resolveReleaseSource/);
@@ -176,7 +180,7 @@ test("[7.04] R1/R2: the primary-worktree identity stays in a split, the branch-a
 
 // ---- R4, R5 ---------------------------------------------------------------------------------------------------------------------
 
-test("[7.04] R4: a record for another commit or tree than the selected one is refused, a record for it is accepted", () => {
+test("[7.04] R4: a record for another commit or tree than the selected one is refused, a record for it is accepted", NATIVE_GIT, () => {
   const fx = fixture();
   const source = resolveReleaseSource({ cwd: fx.snapshot, env: fx.env });
   assert.doesNotThrow(() => assertBindsSource(source, { commit: fx.commit }, "the sealed release"));
@@ -187,7 +191,7 @@ test("[7.04] R4: a record for another commit or tree than the selected one is re
   assert.throws(() => assertBindsSource(source, null, "a resumed build"), /is missing/);
 });
 
-test("[7.04] R5: a config, input or QA file outside the snapshot is refused, symlinks included; the checkout route proves no containment", () => {
+test("[7.04] R5: a config, input or QA file outside the snapshot is refused, symlinks included; the checkout route proves no containment", NATIVE_GIT, () => {
   const fx = fixture();
   const source = resolveReleaseSource({ cwd: fx.snapshot, env: fx.env });
   assert.doesNotThrow(() => assertInsideSource(source, path.join(fx.snapshot, "right-release.config.mjs"), "the release config"));
@@ -204,7 +208,7 @@ test("[7.04] R5: a config, input or QA file outside the snapshot is refused, sym
   assert.doesNotThrow(() => assertInsideSource(checkoutSource, path.join(fx.checkout, "anything"), "x"), "the checkout route is untouched");
 });
 
-test("[7.04] the QA identity of a split is the selected commit, its tree and the origin's repository identity, read without HEAD", () => {
+test("[7.04] the QA identity of a split is the selected commit, its tree and the origin's repository identity, read without HEAD", NATIVE_GIT, () => {
   const fx = fixture();
   const rec = recorder();
   const source = resolveReleaseSource({ cwd: fx.snapshot, env: fx.env });
@@ -216,7 +220,7 @@ test("[7.04] the QA identity of a split is the selected commit, its tree and the
 
 // ---- committed-source: the selected commit, never HEAD -------------------------------------------------------------------------
 
-test("[7.04] acquireCommittedSource reads the selected commit's blobs when asked and HEAD otherwise; only a full object id of a commit is accepted", () => {
+test("[7.04] acquireCommittedSource reads the selected commit's blobs when asked and HEAD otherwise; only a full object id of a commit is accepted", NATIVE_GIT, () => {
   const fx = fixture();
   const selected = acquireCommittedSource(fx.checkout, { commit: fx.commit });
   assert.equal(selected.commit, fx.commit); assert.equal(selected.tree, fx.tree);
@@ -247,7 +251,7 @@ const catalog = (fx) => {
   return file;
 };
 
-test("[7.04] ownership evidence in a split is the selected commit's committed source: a dirty checkout and a HEAD ahead of it are irrelevant, and its binding is verified against the same commit", () => {
+test("[7.04] ownership evidence in a split is the selected commit's committed source: a dirty checkout and a HEAD ahead of it are irrelevant, and its binding is verified against the same commit", NATIVE_GIT, () => {
   const fx = fixture();
   const source = resolveReleaseSource({ cwd: fx.snapshot, env: fx.env });
   const options = { scanRoot: fx.snapshot, manifestPath: catalog(fx), trustLoader: trusted(), requireCleanCheckout: true };
@@ -266,7 +270,7 @@ test("[7.04] ownership evidence in a split is the selected commit's committed so
   assert.match(verifyOwnershipEvidenceForTest(headEvidence.evidence, fx.checkout, { ...options, releaseSource: source }).reason, /ownership evidence (commit|tree|contentDigest) changed after build/, "R4: the evidence commit differs from the split commit");
 });
 
-test("[7.04] ownership evidence refuses a hand-built source, another git root, and a host that can only give advisory evidence", () => {
+test("[7.04] ownership evidence refuses a hand-built source, another git root, and a host that can only give advisory evidence", NATIVE_GIT, () => {
   const fx = fixture();
   const options = { scanRoot: fx.snapshot, manifestPath: catalog(fx), trustLoader: trusted() };
   const source = resolveReleaseSource({ cwd: fx.snapshot, env: fx.env });
@@ -276,7 +280,7 @@ test("[7.04] ownership evidence refuses a hand-built source, another git root, a
   assert.throws(() => createCommittedOwnershipEvidenceForTest(fx.checkout, { ...pending, releaseSource: source }), /needs the committed-source scan/, "fail closed: no advisory scan of a mutable tree in a split");
 });
 
-test("[7.04] preflight ownership: the factory receives the source, and evidence for another commit than the selected one is refused whatever produced it", () => {
+test("[7.04] preflight ownership: the factory receives the source, and evidence for another commit than the selected one is refused whatever produced it", NATIVE_GIT, () => {
   const fx = fixture();
   const source = resolveReleaseSource({ cwd: fx.snapshot, env: fx.env });
   const evidence = (commit, tree) => ({ ok: true, evidence: { commit, tree }, result: { covered: [] }, floor: { ok: true } });
@@ -304,7 +308,7 @@ const passingEvidence = () => ({ schemaVersion: 4, runId: "r1", status: "passed"
   { name: "app.launch", status: "passed" }, { name: "journey.open-doc", status: "passed" }, { name: "journey.save", status: "passed" },
 ] });
 
-test("[7.04] qa --stage installed from a split seals the selected commit's receipt: config and QA plan come from the snapshot, HEAD ahead and a dirty checkout change nothing, and no status or HEAD is read", async () => {
+test("[7.04] qa --stage installed from a split seals the selected commit's receipt: config and QA plan come from the snapshot, HEAD ahead and a dirty checkout change nothing, and no status or HEAD is read", NATIVE_GIT, async () => {
   const fx = fixture();
   const evidenceFile = path.join(fx.dir, "evidence.json"); fs.writeFileSync(evidenceFile, JSON.stringify(passingEvidence()));
   const rec = recorder();
@@ -330,7 +334,7 @@ test("[7.04] qa --stage installed from a split seals the selected commit's recei
   assert.throws(() => assertInstalledQaAdmission(admission), /receipt is for commit .*, current commit is/, "the checkout's HEAD is not the selected commit");
 });
 
-test("[7.04] qa under a split refuses a config outside the snapshot (R5), a split it cannot prove (R2), and a QA plan or runner that leaves the snapshot, starting no runner; R1: a dirty checkout without a split is still refused", async () => {
+test("[7.04] qa under a split refuses a config outside the snapshot (R5), a split it cannot prove (R2), and a QA plan or runner that leaves the snapshot, starting no runner; R1: a dirty checkout without a split is still refused", NATIVE_GIT, async () => {
   const fx = fixture();
   const noRunner = () => { assert.fail("no runner may start"); };
   const base = { verifySealedRelease: sealedStub(fx), env: { ...process.env, ...fx.env }, quiet: true, credentialStore: store, policyBundleDigest: "b".repeat(64), spawnRunner: noRunner };
@@ -353,7 +357,7 @@ test("[7.04] qa under a split refuses a config outside the snapshot (R5), a spli
 
 const IOS_DISTRIBUTION = { provider: "app-store-connect", appId: "6806854037", bundleId: "app.heardright.ios.native", groups: "all" };
 
-test("[7.04] the mobile upload's authorize takes split identity: with HEAD ahead and the checkout dirty it passes the identity gate and goes on to the sealed release; an unprovable split and a config outside the snapshot are refused first", async () => {
+test("[7.04] the mobile upload's authorize takes split identity: with HEAD ahead and the checkout dirty it passes the identity gate and goes on to the sealed release; an unprovable split and a config outside the snapshot are refused first", NATIVE_GIT, async () => {
   const { authorizeIosUpload } = await import("./ios-upload.mjs");
   const { authorizePlayUpload } = await import("./android-play-upload.mjs");
   const fx = fixture();

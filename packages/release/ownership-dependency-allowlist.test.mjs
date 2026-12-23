@@ -211,7 +211,7 @@ test("scan: with no protected trust copy only the shipped proposal applies, advi
     assert.equal(advisory.violations.some((f) => f.tier === "block"), false);
     assert.deepEqual(notAllowlisted(checkApp(stranger, catalog, { trust: unsynced, shippedAllowlist: allowlist })), []);
     assert.equal(dependencyAllowlistPolicy(unsynced.trust, IDENTITY, { shipped: allowlist }).source, "shipped-proposal");
-    assert.equal(dependencyAllowlistPolicy(trustState().trust, IDENTITY, { shipped: allowlist }).source, "protected-trust");
+    assert.equal(dependencyAllowlistPolicy(trustState().trust, IDENTITY, { shipped: allowlist }).source, "protected-trust+shipped");
     assert.equal(dependencyAllowlistPolicy(trustState().trust, "https://github.com/org/unregistered", { shipped: null }), null);
   } finally { rmSync(root, { recursive: true, force: true }); rmSync(stranger, { recursive: true, force: true }); }
 });

@@ -127,7 +127,9 @@ test("buildFeatureIssues checks a declared cargoManifest in a non-standard direc
   mkdirSync(join(root, "engine", "app"), { recursive: true });
   writeFileSync(join(root, "engine", "app", "Cargo.toml"), manifest('default = ["test-mode"]\ntest-mode = []', 'tauri = "2"'));
   const found = buildFeatureIssues({ root, commands: [], cargoManifest: "engine/app/Cargo.toml" });
-  assert.deepEqual(found, ["engine/app/Cargo.toml: default feature set reaches `test-mode`"]);
+  assert.equal(found.length, 2, found.join("\n"));
+  assert.match(found[0], /^engine\/app\/Cargo\.toml: declares feature `test-mode` /);
+  assert.equal(found[1], "engine/app/Cargo.toml: default feature set reaches `test-mode`");
   assert.throws(() => assertNoForbiddenBuildFeatures({ root, commands: [], cargoManifest: "engine/app/Cargo.toml", tier: "release" }), /release build refused[\s\S]*test-mode/);
   assert.deepEqual(buildFeatureIssues({ root, commands: [], manifest: "engine/app/Cargo.toml" }), found);
 });

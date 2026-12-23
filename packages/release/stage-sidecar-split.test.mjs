@@ -153,23 +153,28 @@ test("[7.05a ffmpeg / genright macOS thin] the verified ffmpeg and its notices l
   const bytes = Buffer.from("ffmpeg-decode-macos");
   const fx = ffmpegFixture(dir, { rows: [{ id: "ffmpeg-decode-macos-arm64", tool: "ffmpeg", variant: "decode", os: "macos", arch: "aarch64", bytes }] });
   const calls = [];
-  const targetDir = path.join(dir, "checkout-target");
+  // The target directory is asked of Cargo directly (a707d4914), so it cannot come from the step runner. A scratch managed-host config names
+  // the Cargo of this run: node itself, preloaded to answer `metadata` as a workspace in the snapshot would.
+  const host = path.join(dir, "managed-host"); fs.mkdirSync(host);
+  const answer = path.join(host, "answer.cjs");
+  fs.writeFileSync(answer, `require("node:fs").writeSync(1, ${JSON.stringify(JSON.stringify({ target_directory: path.join(dir, "snapshot", "target") }))}); process.exit(0);\n`);
+  fs.writeFileSync(path.join(host, "config.json"), JSON.stringify({ tools: [{ id: "cargo", path: process.execPath }] }));
+  const env = { RUSTRIGHT_CONTROL_ROOT: host, RUSTRIGHT_DATA_ROOT: host, NODE_OPTIONS: `--require ${JSON.stringify(answer)}` };
   const run = (command, args, options) => {
     calls.push({ command, args, options });
-    if (command === "rustright" && args[0] === "cargo" && args[1] === "metadata") return { status: 0, stdout: JSON.stringify({ target_directory: targetDir }), stderr: "" };
     if (command === "rustright" && args[0] === "cargo" && args[1] === "run") { fs.mkdirSync(path.join(options.cwd, "src-tauri", "binaries"), { recursive: true }); fs.writeFileSync(path.join(options.cwd, "src-tauri", "binaries", `ffmpeg-${MAC}`), bytes); }
     return { status: 0, stdout: "", stderr: "" };
   };
   const result = await stageSidecars({
     appRoot: snapshot, cacheRoot: checkout, target: MAC,
     manifest: [{ kind: "ffmpeg", variant: "decode", tools: ["ffmpeg"], catalog: { crate: "rightkit-ffmpeg" }, notices: NOTICES, stage: { cmd: "rustright", args: ["cargo", "run", "-p", "studio", "--example", "stage-ffmpeg"] } }],
-    deps: base({ run, loadMediaCatalog: () => ({ catalog: fx.catalog, crateDir: fx.crateDir, crateVersion: "0.9.0" }) }),
+    deps: base({ env, run, loadMediaCatalog: () => ({ catalog: fx.catalog, crateDir: fx.crateDir, crateVersion: "0.9.0" }) }),
   });
   assert.equal(result.files[0].path, `src-tauri/binaries/ffmpeg-${MAC}`);
   assertAttributed(snapshot, result, "ffmpeg mac thin");
   const stageRun = calls.find((c) => c.args[1] === "run");
   assert.equal(stageRun.options.cwd, snapshot, "the stage command runs in the snapshot");
-  assert.equal(stageRun.options.env.CARGO_TARGET_DIR, targetDir, "with Cargo's output pinned to the checkout's target directory");
+  assert.equal(stageRun.options.env.CARGO_TARGET_DIR, path.join(dir, "checkout", "target"), "with Cargo's output pinned to the checkout's target directory");
   assert.ok(!fs.existsSync(path.join(snapshot, "target")));
 });
 

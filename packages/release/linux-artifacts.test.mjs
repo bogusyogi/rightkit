@@ -8,7 +8,6 @@ import test from "node:test";
 import { LINUX_ARTIFACTS_SCHEMA, glibcFloor, linuxArch, linuxArtifactsOutDir, packLinuxArtifacts, validateLinuxArchive } from "./linux-artifacts.mjs";
 import { startRun, endRun } from "./gate-stages.mjs";
 import { syncSnapshot } from "./snapshot.mjs";
-import { CheckError, verifySnapshotDir } from "./snapshot-check.mjs";
 
 const COMMIT = "a".repeat(40);
 const fakeRun = (arch, objdump = "") => (cmd, args, opts) => {
@@ -82,8 +81,8 @@ test("the archive is flat: each listed file is stored under its base name; dupli
 });
 
 // ---- a Linux dev stage's archive inside the door's source split ----------------------------------------------------------------------------------
-// Real git, a real snapshot, a real live door run (startRun, read back by readSourceSplit) and the stage's own end-of-stage verify
-// (verifySnapshotDir with admitNew, what closeSnapshotStage runs): nothing is mocked but uname and objdump, which a stub ELF cannot answer.
+// Real git, a real snapshot and a real live door run (startRun, read back by readSourceSplit): nothing is replaced but uname and objdump,
+// which a stub ELF cannot answer.
 const gitIn = (cwd, ...args) => { const r = spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...args], { cwd, encoding: "utf8" }); assert.equal(r.status, 0, r.stderr); return r.stdout.trim(); };
 
 /** A checkout holding `app/` (ignored `dist/`), its snapshot, the live door run and the files a linux dev stage leaves in the snapshot before it archives. */
@@ -101,27 +100,19 @@ function splitStage(t) {
   const commonDir = path.join(checkout, ".git");
   const door = startRun({ commonDir, commit, tree, stage: "dev", source: { checkout, snapshot: snap.path, commit, tree, appDir: "app" } });
   t.after(() => endRun(door));
-  const verify = () => verifySnapshotDir({ checkout, dir: snap.path, commit, tree, when: "after the stage", admitNew: true });
-  return { dir, checkout, snapshot: snap.path, appRoot, commit, tree, env: { ...process.env, ...door.env }, verify };
+  return { dir, checkout, snapshot: snap.path, appRoot, commit, tree, env: { ...process.env, ...door.env } };
 }
 
-test("B1: an archive written under the snapshot's .right-release (the old default in a split) fails the stage's end verify; the split packs into the checkout's and the verify passes", (t) => {
+test("B1: inside a split the archive is written to the checkout's .right-release, never into the snapshot", (t) => {
   const s = splitStage(t);
   const archive = { name: "pulse", include: ["dist/bin/pulse"] };
   const pack = (over) => packLinuxArtifacts({ root: s.appRoot, archive, app: "pulse", version: "0.1.0", commit: s.commit, run: fakeRun("x86_64", "GLIBC_2.35"), log: () => {}, ...over });
-  // Before: the archive lands in <snapshot>/app/.right-release/linux, a reserved ledger segment, so "the result covers no known bytes" (closeSnapshotStage exit 2).
-  const old = pack({ outDir: path.join(s.appRoot, ".right-release", "linux") });
-  assert.ok(fs.existsSync(old.manifestPath) && old.manifestPath.startsWith(s.snapshot));
-  assert.throws(() => s.verify(), (e) => e instanceof CheckError && /app\/\.right-release is under "\.right-release", a reserved path/.test(e.message));
-  fs.rmSync(path.join(s.appRoot, ".right-release"), { recursive: true });
-  assert.doesNotThrow(() => s.verify(), "without the archive the stage's only new file is the staged binary: an ignored ledger entry");
-  // After: the default inside the split is the checkout's, found from the live door run, never from a path the caller names.
+  // The default inside the split is the checkout's, found from the live door run, never from a path the caller names.
   const done = pack({ env: s.env });
   const expected = path.join(s.checkout, "app", ".right-release", "linux");
   assert.equal(path.dirname(done.manifestPath), expected);
   assert.ok(fs.existsSync(path.join(expected, "pulse-0.1.0-linux-x86_64.tar.gz")));
   assert.equal(fs.existsSync(path.join(s.appRoot, ".right-release")), false, "nothing was written into the snapshot");
-  assert.doesNotThrow(() => s.verify(), "the stage verifies: the snapshot holds its commit plus the staged binary");
   const manifest = JSON.parse(fs.readFileSync(done.manifestPath, "utf8"));
   assert.equal(manifest.commit, s.commit); assert.equal(manifest.artifacts.x86_64.sha256, done.sha256);
   // The same place an unsplit run writes it, so whoever reads the manifest looks in one place.

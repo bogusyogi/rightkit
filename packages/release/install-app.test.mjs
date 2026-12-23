@@ -139,7 +139,7 @@ test("happy path replaces, trashes old, quits with SIGTERM, relaunches hidden be
   assert.ok(!fs.existsSync(path.join(h.dest, "Fixture.app.previous")));
   assert.deepEqual(h.events.map((e) => e.event), ["start", "verified", "quit", "swap-fallback", "replaced", "relaunched", "done"]);
   const open = h.calls.find((c) => c[0] === "/usr/bin/open");
-  assert.deepEqual(open, ["/usr/bin/open", "-g", "-j", path.join(h.dest, "Fixture.app")], "relaunch by the installed path, never by bundle id (rightkit#1225)");
+  assert.deepEqual(open, ["/usr/bin/open", "-g", "-j", "--env", `HOME=${os.userInfo().homedir}`, path.join(h.dest, "Fixture.app")], "relaunch by the installed path, never by bundle id (rightkit#1225)");
   assert.ok(h.calls.some((c) => c[0].endsWith("hdiutil") && c[1] === "detach"));
   assert.ok(!h.calls.some((c) => /osascript/.test(c[0])));
 });

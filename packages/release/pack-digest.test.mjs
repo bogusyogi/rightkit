@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import zlib from "node:zlib";
 import { createHash } from "node:crypto";
-import { CONTENT_DIGEST_DOMAIN, exclusionsFor, npmContentDigest, rowsJson } from "./pack-digest.mjs";
+import { CONTENT_DIGEST_DOMAIN, exclusionsFor, npmContentDigest } from "./pack-digest.mjs";
+import { canonicalJson } from "./receipt-signature.mjs";
 
 const sha256 = (data) => createHash("sha256").update(data).digest("hex");
 
@@ -29,8 +30,8 @@ function tgz(files) {
   return zlib.gzipSync(Buffer.concat(parts));
 }
 
-test("rowsJson writes rows as the exact-archive digest has always encoded them", () => {
-  assert.equal(rowsJson([["a\"b\\c\n", "file", true, "00"], ["p", "directory", false, "ff"]]), '[["a\\"b\\\\c\\u000a","file",true,"00"],["p","directory",false,"ff"]]');
+test("canonicalJson writes rows as the exact-archive digest has always encoded them", () => {
+  assert.equal(canonicalJson([["a\"b\\c\n", "file", true, "00"], ["p", "directory", false, "ff"]]), '[["a\\"b\\\\c\\u000a","file",true,"00"],["p","directory",false,"ff"]]');
 });
 
 test("the content digest is the SHA-256 of the domain line and the sorted rows, byte for byte", () => {
@@ -39,7 +40,7 @@ test("the content digest is the SHA-256 of the domain line and the sorted rows, 
     ["package/a.sh", "file", true, sha256("#!/bin/sh\n")],
     ["package/b.txt", "file", false, sha256("bee")],
   ];
-  const want = sha256(`${CONTENT_DIGEST_DOMAIN}\n${rowsJson(rows)}`);
+  const want = sha256(`${CONTENT_DIGEST_DOMAIN}\n${canonicalJson(rows)}`);
   const got = npmContentDigest(archive);
   assert.equal(got.contentSha256, want);
   assert.equal(got.entries, 2);

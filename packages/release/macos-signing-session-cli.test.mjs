@@ -21,6 +21,9 @@ import * as fs from 'node:fs';
 import os from 'node:os';
 import { executeSigningRequest } from '${fileURLToPath(new URL('./rightkit-signing-agent.mjs', import.meta.url))}';
 Object.defineProperty(process, 'platform', { value: 'darwin' });
+// The child's home is the scratch folder, so no signing-agent config of this computer is read.
+const realUserInfo = os.userInfo;
+os.userInfo = (...args) => ({ ...realUserInfo.apply(os, args), homedir: ${JSON.stringify(root)} });
 const calls = [];
 let gui = false;
 childProcess.spawnSync = (command, args, options) => {
@@ -38,6 +41,9 @@ childProcess.spawnSync = (command, args, options) => {
   }
   if (command.endsWith('security') && args[0] === 'find-generic-password') return { status: 0, stdout: 'FAKE-CLI-SECRET', stderr: '' };
   if (command.endsWith('codesign') && args[0] === '--verify') return { status: 0, stderr: 'valid on disk\\nsatisfies its designated requirement' };
+  if (command === '/usr/bin/plutil' && args[0] === '-extract') return { status: 0, stdout: args[1] === 'CFBundleExecutable' ? 'fixture' : 'app.fixture' };
+  if (command === '/usr/bin/lipo') return { status: 0, stdout: 'arm64' };
+  if (command === '/usr/bin/codesign' && args[0] === '--display') return { status: 0, stdout: '', stderr: 'Identifier=app.fixture\\n' };
   if (command.endsWith('codesign') && args[0] === '-dvv') return { status: 0, stderr: 'Authority=Developer ID Application: Fixture (TEAM)\\nTeamIdentifier=TEAM\\nTimestamp=fixture' };
   if (command === 'pnpm') {
     fs.writeFileSync(args.at(-1) + '.sig', 'fixture signature');

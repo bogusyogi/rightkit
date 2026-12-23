@@ -1,9 +1,8 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { fileURLToPath } from "node:url";
 import { spawnSync } from "./background-process.mjs";
 import { createCommittedOwnershipEvidenceForTest, verifyOwnershipEvidenceForTest } from "./ownership-evidence.mjs";
 import { iosOwnershipScope, normalizeScopeRoots, preflightOwnershipScope, projectYmlLocalPackagePaths } from "./ownership-scope.mjs";
@@ -213,14 +212,4 @@ test("doctor and build assemble an identical ownership scope; non-iOS stays whol
     assert.deepEqual(fromDoctor, iosOwnershipScope({ repoRoot: root, appRoot: root, target: raw, nativeAssembly: config.nativeAssembly }));
     assert.equal(preflightOwnershipScope({ repoRoot: root, appRoot: root, platform: "mac", target: raw, nativeAssembly: config.nativeAssembly }), null);
   } finally { rmSync(root, { recursive: true, force: true }); }
-});
-
-test("doctor and build both route collectPreflight's ownershipScope through the one shared helper (rightkit#927; written, not run)", () => {
-  const dir = path.dirname(fileURLToPath(import.meta.url));
-  for (const [file, call] of [["release.mjs", /(?:const )?ownershipScope = preflightOwnershipScope\(\{ repoRoot, appRoot: root, platform, target: projectTarget, nativeAssembly: config\.nativeAssembly \}\);/], ["build-release.mjs", /const ownershipScope = preflightOwnershipScope\(\{ repoRoot: sourceRoot, appRoot, platform, target, nativeAssembly: config\?\.nativeAssembly \}\);/]]) {
-    const text = readFileSync(path.join(dir, file), "utf8");
-    assert.match(text, call, file);
-    assert.match(text, /collectPreflight\(\{\s*platform,\s*ownershipScope,/, file);
-    if (file === "build-release.mjs") assert.doesNotMatch(text, /iosOwnershipScope\(/, `${file} must not assemble the scope itself`);
-  }
 });

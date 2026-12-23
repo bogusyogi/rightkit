@@ -12,15 +12,18 @@ import { execFileSync } from './background-process.mjs';
 import { checkPublicationGate, provenGateSteps, publishGatedTarball } from './publication-gate.mjs';
 import { startRun, endRun } from './gate-stages.mjs';
 import { mintTestCapability } from './test-support/publish-capability-fixture.mjs';
-import { LOCAL_WIN32_HOST_POLICY_REASON, LocalPublishError, batchCargoExecute, batchClippyInvocations, checkCrateLayers, consumerRows, deriveCrateLayers, hostScratchRoot, localTestPlan, parseCrateLayers, parseLocalPublishArgs, runLocalPublishUploadEngine as runLocalPublish, compileLocalUnit, packageLocalUnit, qualifyLocalUnit, closeLocalUnit, localUnitCompileRequests } from './local-publish.mjs';
+import { LOCAL_WIN32_HOST_POLICY_REASON, LocalPublishError, batchCargoExecute, batchClippyInvocations, checkCrateLayers, npmBuildClosureArgs, consumerRows, deriveCrateLayers, hostScratchRoot, localTestPlan, parseCrateLayers, parseLocalPublishArgs, runLocalPublishUploadEngine as runLocalPublish, compileLocalUnit, packageLocalUnit, qualifyLocalUnit, closeLocalUnit, localUnitCompileRequests } from './local-publish.mjs';
 import { runCargoAsync, spawnCollect } from './managed-cargo.mjs';
 import { tgzOf } from '../../scripts/ci/test-support/tgz.mjs';
 import { npmContentDigest } from './pack-digest.mjs';
+import { hostTarget } from './cross-targets.mjs';
 const DEMO_TGZ = tgzOf([{ path: 'package/package.json', data: '{"name":"@rightkit/demo"}' }, { path: 'package/index.mjs', data: 'export {};\n' }]);
 const RELEASE_ENTRIES = [{ path: 'package/package.json', data: '{}' }, { path: 'package/bin/darwin/rightkit-swap', data: 'signed-helper', mode: 0o755 }, { path: 'package/bin/darwin/rightkit-swap.sign.json', data: '{"schema":1}' }];
 const RELEASE_TGZ = tgzOf(RELEASE_ENTRIES);
 
 const HEAD = 'a'.repeat(40);
+// Every compiling Cargo call builds the one release output for this host (GC-A07/A15).
+const ONE = (platform = 'darwin') => `--profile release --target ${hostTarget(platform, process.arch)}`;
 const LIBTEST = 'test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out\n';
 const TOKEN = 'npm_' + 'FAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKE';
 const results = await import(pathToFileURL(path.resolve(import.meta.dirname, '../../scripts/ci/test-results.mjs')).href);
@@ -48,6 +51,7 @@ function harness(root, kind, over = {}) {
     arch: 'arm64',
     now: () => '2026-10-14T00:00:00.000Z',
     localBuildGranted: () => true,
+    tmpdir: tempRoot('rk-local-publish-scratch-'),
     git: (args) => (args[0] === 'rev-parse' ? HEAD : ''),
     registryHas: async () => false,
     readCargoPackage: () => ({ name: 'rightkit-demo', version: '1.2.3' }),
@@ -101,7 +105,7 @@ test('argument parsing demands --local and a well-formed unit', () => {
 test('refuses without the local-build grant, off the Mac, on a dirty tree and for a published version', async () => {
   const root = workspace();
   await refused(harness(root, 'npm', { localBuildGranted: () => false }).run(), /local-build grant/);
-  await refused(harness(root, 'npm', { platform: 'linux' }).run(), /Mac only/);
+  await refused(harness(root, 'npm', { platform: 'linux' }).run(), /uploads only through publish-local npm; on linux it qualifies/);
   await refused(harness(root, 'npm', { git: (args) => (args[0] === 'rev-parse' ? HEAD : ' M packages/demo/index.js') }).run(), /not clean/);
   await refused(harness(root, 'npm', { git: () => null }).run(), /cannot resolve HEAD/);
   await refused(harness(root, 'npm', { registryHas: async () => true }).run(), /already on the npm registry/);
@@ -132,12 +136,11 @@ test('failed gate output preserves stdout test names before long stderr', async 
   assert.equal(fs.existsSync(path.join(root, 'release-evidence')), false);
 });
 
-test('refuses when no test executed, or a skip outside an asset-gated unit', async () => {
+test('refuses a skip outside an asset-gated unit', async () => {
   const root = workspace();
-  const quiet = harness(root, 'npm', { run: (command, args) => { if (args.includes('--pack-destination')) throw new Error('must not pack'); return { status: 0, stdout: '', stderr: '' }; } });
-  await refused(quiet.run(), /not qualified: required test command .* executed no test \(0 skipped, 0 ignored; no runner summary reported a positive passed count\)/s);
   const skipping = harness(root, 'npm', { run: (command, args) => ({ status: 0, stdout: args.includes('test') ? `${LIBTEST}SKIP needs chrome\n` : '', stderr: '' }) });
   await refused(skipping.run(), /skipped/);
+  assert.deepEqual(skipping.published, []);
   assert.equal(fs.existsSync(path.join(root, 'release-evidence')), false);
 });
 
@@ -157,7 +160,8 @@ test('the test plan mirrors scripts/ci/gate.mjs (feature sets, serial run, clipp
   assert.ok(plan.steps.filter((s) => s.args[0] === 'doc').every((s) => s.env?.RUSTDOCFLAGS === '-D warnings' && s.test === false), 'rustdoc runs with -D warnings, as the CI shards and native verify do');
   assert.deepEqual(plan.featureLabels, ['--all-features', '--features async']);
   assert.throws(() => localTestPlan({ kind: 'cargo', unit: 'rightkit-demo', dir: 'x', config: { rust: { 'rightkit-demo': { os: ['windows'] } } } }), /restricted to windows/);
-  assert.throws(() => localTestPlan({ kind: 'npm', unit: '@rightkit/demo', dir: 'packages/demo', manifest: { scripts: {} } }), /no test script/);
+  // End-to-end tests only (8811af2d2): a package without a test script plans its build alone.
+  assert.deepEqual(localTestPlan({ kind: 'npm', unit: '@rightkit/demo', dir: 'packages/demo', manifest: { scripts: {} } }).steps, [{ command: 'pnpm', args: npmBuildClosureArgs('@rightkit/demo'), test: false }]);
 });
 
 test('the plan compiles every feature: --all-features by default, explicit sets for exclusive features, none when already tested', () => {
@@ -254,7 +258,7 @@ test('consumerRows: a cargo publish runs the row with the same evidence recordin
   const h = harness(root, 'cargo');
   const result = await h.run();
   const call = h.calls.find((c) => c.args.includes('--manifest-path'));
-  assert.deepEqual([call.command, call.args.join(' ')], ['cargo', expected.slice('cargo '.length)]);
+  assert.deepEqual([call.command, call.args.join(' ')], ['cargo', expected.slice('cargo '.length).replace('check ', 'check --profile release ')]);
   const evidence = JSON.parse(fs.readFileSync(result.evidencePath, 'utf8'));
   assert.ok(evidence.runs[0].steps.some((step) => step.command === expected && step.ok === true && step.executed === undefined));
   assert.match(evidence.runs[0].command, /cargo check --manifest-path ci\/consumers\/wv2-0_39\/Cargo\.toml --locked --target x86_64-pc-windows-msvc/);
@@ -316,7 +320,7 @@ test('npm: writes schema-valid darwin-only evidence the gate accepts and publish
   // Each pnpm step goes through the one door (build-launch.mjs): a rightkit-pnpm broker job on a managed host, direct elsewhere.
   const { buildLaunch } = await import('./build-launch.mjs');
   const door = (args) => { const t = buildLaunch('pnpm', args, { exists: fs.existsSync }); return `${path.basename(t.command)} ${t.args.join(' ')}`; };
-  assert.deepEqual(h.calls.map((c) => `${path.basename(c.command)} ${c.args.join(' ')}`).slice(0, 2), [door(['-r', '--workspace-concurrency=1', 'run', 'build']), door(['--dir', 'packages/demo', 'run', 'test'])]);
+  assert.deepEqual(h.calls.map((c) => `${path.basename(c.command)} ${c.args.join(' ')}`).slice(0, 2), [door(npmBuildClosureArgs('@rightkit/demo')), door(['--dir', 'packages/demo', 'run', 'test'])]);
   assert.equal(h.envs[0].RIGHTKIT_REQUIRE_ASSETS, '1');
   const evidence = JSON.parse(fs.readFileSync(result.evidencePath, 'utf8'));
   assert.equal(result.evidencePath, path.join(root, 'release-evidence', 'gate', 'npm-rightkit-demo.json'));
@@ -371,9 +375,9 @@ test('cargo: the same gate and publish flow run on the evidence it wrote', async
   const h = harness(root, 'cargo');
   const result = await h.run();
   assert.deepEqual(h.calls.map((c) => c.args.join(' ')), [
-    'test -p rightkit-demo --message-format=json-render-diagnostics --all-features --no-fail-fast -- --show-output',
-    'clippy -p rightkit-demo --message-format=json-render-diagnostics --no-deps --all-targets --all-features -- -D warnings',
-    'doc -p rightkit-demo --message-format=json-render-diagnostics --no-deps --all-features',
+    `test ${ONE()} -p rightkit-demo --message-format=json-render-diagnostics --all-features --no-fail-fast -- --show-output`,
+    `clippy ${ONE()} -p rightkit-demo --message-format=json-render-diagnostics --no-deps --all-targets --all-features -- -D warnings`,
+    `doc ${ONE()} -p rightkit-demo --message-format=json-render-diagnostics --no-deps --all-features`,
     'package --locked --no-verify -p rightkit-demo',
     'metadata --offline --format-version 1 --no-deps',
   ]);
@@ -440,7 +444,7 @@ test('crates files and --crates parse; layers are checked or derived from the in
   assert.throws(() => parseLocalPublishArgs('npm', ['--local', '--crates', 'a']), /unknown publish npm --local option/);
 });
 
-test('clippy for a batch keeps every per-crate flag: one invocation per crate and feature set', () => {
+test('clippy for a batch keeps every per-crate flag: only crates of one workspace with the same feature-free arguments share an invocation', () => {
   const features = { 'rightkit-a': [], 'rightkit-b': ['--all-features'], 'rightkit-c': ['--features', 'x'], 'rightkit-d': ['--features', 'x'], 'rightkit-e': [] };
   const invocations = batchClippyInvocations(Object.keys(features), { featuresOf: (unit) => features[unit], assetGatedOf: (unit) => unit === 'rightkit-e' });
   assert.deepEqual(invocations.map((i) => i.args.join(' ')), [
@@ -450,24 +454,36 @@ test('clippy for a batch keeps every per-crate flag: one invocation per crate an
     'clippy -p rightkit-d --message-format=json-render-diagnostics --no-deps --all-targets --features x -- -D warnings',
     'clippy -p rightkit-e --message-format=json-render-diagnostics --no-deps --all-targets -- -D warnings',
   ]);
-  // Every feature set of a crate is linted, one invocation per crate and set (each crate is its own Cargo workspace, #1285); duplicates collapse.
+  // Every feature set of a crate is linted; duplicates collapse, and crates group only where no feature is named by hand (fa48d81b3, #1505).
   const sets = { 'rightkit-a': [[], ['--features', 'x']], 'rightkit-b': [[], ['--all-features']], 'rightkit-c': [['--features', 'x'], ['--features', 'x']] };
   const perSet = batchClippyInvocations(Object.keys(sets), { featureSetsOf: (unit) => sets[unit] });
   assert.deepEqual(perSet.map((i) => i.args.join(' ')), [
-    'clippy -p rightkit-a --message-format=json-render-diagnostics --no-deps --all-targets -- -D warnings',
+    'clippy -p rightkit-a -p rightkit-b --message-format=json-render-diagnostics --no-deps --all-targets -- -D warnings',
     'clippy -p rightkit-a --message-format=json-render-diagnostics --no-deps --all-targets --features x -- -D warnings',
-    'clippy -p rightkit-b --message-format=json-render-diagnostics --no-deps --all-targets -- -D warnings',
     'clippy -p rightkit-b --message-format=json-render-diagnostics --no-deps --all-targets --all-features -- -D warnings',
     'clippy -p rightkit-c --message-format=json-render-diagnostics --no-deps --all-targets --features x -- -D warnings',
   ]);
-  assert.ok(perSet.every((i) => i.crates.length === 1), 'an invocation never names two crates');
+  assert.deepEqual(perSet.map((i) => i.crates), [['rightkit-a', 'rightkit-b'], ['rightkit-a'], ['rightkit-b'], ['rightkit-c']]);
   const shared = batchClippyInvocations(['rightkit-a', 'rightkit-f'], {});
   assert.deepEqual(shared.map((i) => i.args.join(' ')), [
-    'clippy -p rightkit-a --message-format=json-render-diagnostics --no-deps --all-targets -- -D warnings',
-    'clippy -p rightkit-f --message-format=json-render-diagnostics --no-deps --all-targets -- -D warnings',
+    'clippy -p rightkit-a -p rightkit-f --message-format=json-render-diagnostics --no-deps --all-targets -- -D warnings',
   ]);
+  const apart = batchClippyInvocations(['rightkit-a', 'rightkit-f'], { workspaceOf: (unit) => `crates/${unit}` });
+  assert.deepEqual(apart.map((i) => [i.workspace, i.crates]), [['crates/rightkit-a', ['rightkit-a']], ['crates/rightkit-f', ['rightkit-f']]]);
   assert.deepEqual(localTestPlan({ kind: 'cargo', unit: 'rightkit-a', dir: 'crates/rightkit-a', config: {}, batch: true }).steps.map((s) => s.args[0]), ['test', 'check', 'doc', 'doc']);
 });
+
+// The committed manifests of the batch: each crate is its own Cargo workspace (#1285), with no root or crates/ manifest.
+const committedManifest = (file) => {
+  const crate = /^crates\/([a-z0-9-]+)\/Cargo\.toml$/.exec(file)?.[1];
+  return crate ? `[package]\nname = "${crate}"\nversion = "1.0.0"\n\n[workspace]\n` : null;
+};
+const gitForBatch = (args) => {
+  if (args[0] === 'rev-parse') return args[1] === 'HEAD' ? HEAD : TREE;
+  if (args[0] === 'ls-tree') return committedManifest(args.at(-1)) === null ? '' : args.at(-1);
+  if (args[0] === 'show') return committedManifest(args[1].slice(args[1].indexOf(':') + 1));
+  return '';
+};
 
 function batchHarness(names, { flags = [], listArgs, over = {}, gateConfig = {}, testOutput = LIBTEST } = {}) {
   const root = tempRoot('rk-local-batch-test-');
@@ -476,7 +492,7 @@ function batchHarness(names, { flags = [], listArgs, over = {}, gateConfig = {},
   fs.writeFileSync(path.join(root, 'ci', 'gate.config.json'), JSON.stringify(gateConfig));
   fs.writeFileSync(path.join(root, 'ci', 'asset-gated.json'), '{}');
   const calls = []; const cwds = []; const events = []; const logs = []; const recorded = [];
-  const gitFor = (args) => (args[0] === 'rev-parse' ? (args[1] === 'HEAD' ? HEAD : TREE) : '');
+  const gitFor = gitForBatch;
   const state = { active: 0, max: 0 };
   const deps = {
     requireDoor: () => ({}),
@@ -518,7 +534,6 @@ function batchHarness(names, { flags = [], listArgs, over = {}, gateConfig = {},
 }
 
 const NAMES = ['rightkit-a', 'rightkit-b', 'rightkit-c'];
-const gitForBatch = (args) => (args[0] === 'rev-parse' ? (args[1] === 'HEAD' ? HEAD : TREE) : '');
 const evidencePathOf = (root, name) => path.join(root, 'release-evidence', 'gate', `cargo-${name}.json`);
 
 test('batch: fmt, clippy and the secret scan run once before any publish; every crate keeps its own tests, check, evidence and publish', async () => {
@@ -528,12 +543,12 @@ test('batch: fmt, clippy and the secret scan run once before any publish; every 
   assert.equal(h.calls[0], 'cargo fmt --all --check');
   // One recorded fmt check, run once in each crate's own Cargo workspace (#1285).
   assert.equal(h.calls.filter((c) => c.includes(' fmt ')).length, NAMES.length);
-  assert.deepEqual(h.calls.filter((c) => c.includes(' clippy ')), NAMES.map((name) => `cargo clippy -p ${name} --message-format=json-render-diagnostics --no-deps --all-targets -- -D warnings`));
+  assert.deepEqual(h.calls.filter((c) => c.includes(' clippy ')), NAMES.map((name) => `cargo clippy ${ONE()} -p ${name} --message-format=json-render-diagnostics --no-deps --all-targets -- -D warnings`));
   assert.deepEqual(h.cwds.filter((entry) => /^cargo (fmt|clippy) /.test(entry.call)).map((entry) => path.relative(h.root, entry.cwd)), [...NAMES, ...NAMES].map((name) => path.join('crates', name)));
   assert.ok(h.logs.findIndex((line) => /batch layer 1\/2/.test(line)) > h.logs.findIndex((line) => /batch secret-scan/.test(line)));
   for (const name of NAMES) {
-    assert.equal(h.calls.filter((c) => c.startsWith(`cargo test -p ${name} `)).length, 1);
-    assert.equal(h.calls.filter((c) => c === `cargo check -p ${name} --message-format=json-render-diagnostics --all-targets --all-features`).length, 1);
+    assert.equal(h.calls.filter((c) => c.startsWith(`cargo test ${ONE()} -p ${name} `)).length, 1);
+    assert.equal(h.calls.filter((c) => c === `cargo check ${ONE()} -p ${name} --message-format=json-render-diagnostics --all-targets --all-features`).length, 1);
     assert.equal(h.calls.filter((c) => c.startsWith('cargo package') && c.includes(`-p ${name}`)).length, 1);
     const evidence = JSON.parse(fs.readFileSync(evidencePathOf(h.root, name), 'utf8'));
     const run = evidence.runs[0];
@@ -622,7 +637,8 @@ test('batch: a crate failure stops the next layer, lets the running sibling fini
     over: { runCargoPublish: async (options) => { if (options.crate === 'rightkit-a') throw new Error('upload refused'); return { name: options.crate, version: '1.0.0' }; } },
   });
   await refused(h.run(), /batch stopped in layer 1\/2; published so far: rightkit-b@1\.0\.0\n- rightkit-a: upload refused/);
-  assert.equal(h.calls.some((c) => c.startsWith('cargo test -p rightkit-c ')), false, 'layer 2 never started');
+  assert.equal(h.calls.some((c) => c.startsWith(`cargo test ${ONE()} -p rightkit-c `)), false, 'layer 2 never started');
+  assert.equal(h.calls.some((c) => c.startsWith(`cargo test ${ONE()} -p rightkit-a `)), true, 'layer 1 did test');
 });
 
 test('batch: ignored tests are refused unless the unit is named in --allow-ignored-units', async () => {
@@ -725,12 +741,12 @@ test('win32: refused without the grant, for npm (Keychain token and signed helpe
   const cargoRoot = workspace({ kind: 'cargo' });
   await refused(harness(cargoRoot, 'cargo', { platform: 'win32', localBuildGranted: () => false }).run(), /local-build grant/);
   await refused(harness(cargoRoot, 'cargo', { platform: 'freebsd' }).run(), /darwin-only.*win32-only.*linux-direct.*this host is freebsd/);
-  await refused(harness(workspace(), 'npm', { platform: 'linux' }).run(), /npm --local needs the macOS Keychain npm token and runs on the Mac only.*this host is linux/);
+  await refused(harness(workspace(), 'npm', { platform: 'linux' }).run(), /uploads only through publish-local npm; on linux it qualifies/);
   await refused(harness(cargoRoot, 'cargo', { platform: 'linux' }).run(), /Linux direct origin qualifies only \(--qualify-only\)/);
   assert.equal(fs.existsSync(path.join(cargoRoot, 'release-evidence')), false);
   const npmRoot = workspace();
   const npm = harness(npmRoot, 'npm', { platform: 'win32' });
-  await refused(npm.run(), /npm --local needs the macOS Keychain npm token and runs on the Mac only.*this host is win32/);
+  await refused(npm.run(), /uploads only through publish-local npm; on win32 it qualifies/);
   assert.deepEqual(npm.calls, []);
   assert.deepEqual(npm.published, []);
   assert.equal(fs.existsSync(path.join(npmRoot, 'release-evidence')), false);
@@ -838,7 +854,7 @@ test('a Linux direct origin qualifies npm packages (no upload, no Keychain), @ri
   assert.equal(JSON.parse(fs.readFileSync(result.evidencePath, 'utf8')).hostPolicy, 'linux-direct');
   assert.deepEqual(h.published, []);
   // Only --qualify-only reaches Linux: an upload (no --qualify-only) is still the Mac's.
-  await refused(harness(root, 'npm', { platform: 'linux' }).run(), /Mac only.*this host is linux/);
+  await refused(harness(root, 'npm', { platform: 'linux' }).run(), /uploads only through publish-local npm; on linux it qualifies/);
 });
 
 test('a Linux direct origin qualifies @rightkit/release without building or signing the swap helper', async () => {
@@ -1028,7 +1044,11 @@ test('single-crate qualify-only with --jobs: cargo gets --jobs after the subcomm
   for (const sub of ['test', 'clippy', 'check', 'package']) {
     const calls = h.calls.filter(({ command, args }) => command === 'cargo' && args[0] === sub);
     assert.ok(calls.length > 0, sub);
-    for (const { args } of calls) assert.deepEqual(args.slice(1, 3), ['--jobs', '3']);
+    for (const { args } of calls) {
+      const at = args.indexOf('--jobs'); const separator = args.indexOf('--');
+      assert.ok(at > 0 && args.lastIndexOf('--jobs') === at && (separator < 0 || at < separator), args.join(' '));
+      assert.equal(args[at + 1], '3');
+    }
   }
   for (const sub of ['fmt', 'metadata']) for (const { args } of h.calls.filter(({ command, args: a }) => command === 'cargo' && a[0] === sub)) assert.equal(args.includes('--jobs'), false);
   const evidence = JSON.parse(fs.readFileSync(result.evidencePath, 'utf8'));
@@ -1058,7 +1078,7 @@ test('on a managed host every pnpm step is its rightkit-pnpm broker job, matchin
   const manifest = JSON.parse(fs.readFileSync(path.join(import.meta.dirname, 'package.json'), 'utf8'));
   const rows = expectedStageCommands({ kind: 'npm', unit: '@rightkit/release', config, manifest, platform: 'darwin' });
   const managed = { env: { PATH: '/managed/agent-bin' }, platform: 'darwin', exists: (p) => p === '/managed/agent-bin/rustright', which: (c) => (c === 'rustright' ? ['/managed/agent-bin/rustright'] : []) };
-  const compileSteps = [['-r', '--workspace-concurrency=1', 'run', 'build'], ['--dir', 'packages/release', 'run', 'test']];
+  const compileSteps = [npmBuildClosureArgs('@rightkit/release'), ['--dir', 'packages/release', 'run', 'test']];
   // @rightkit/release ships the signed swap helper, written into its own directory of the snapshot, so it packs from there: a RELATIVE --dir.
   const packStep = ['--dir', 'packages/release', 'pack', '--pack-destination', '/Volumes/D/scratch/rk-local-publish-x/pack'];
   for (const [stage, steps] of [['compile', compileSteps], ['package', [packStep]]]) {

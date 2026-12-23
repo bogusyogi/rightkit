@@ -8,8 +8,7 @@ import test from "node:test";
 import { unmanagedEnv } from "./test-support/unmanaged-env.mjs";
 import { scratchHome, withoutCredentials } from "./test-support/scratch-env.mjs";
 import { digestBytes } from "./publication-artifacts.mjs";
-import { runLargeUpload } from "./upload-large.mjs";
-import { createCredentialStore } from "./protected-credentials.mjs";
+import { uploadVerifiedR2File } from "./r2-verified-upload.mjs";
 import { readFileSync } from "node:fs";
 
 const uploader = fileURLToPath(new URL("./upload-large.mjs", import.meta.url));
@@ -94,31 +93,46 @@ for (const entry of ["upload-large", "pub-upload"]) {
     const result = spawnSync(process.execPath, [path.join(path.dirname(uploader), `${entry}.mjs`), fixtureFile(), "fixture/file", "public"], { encoding: "utf8", env: { ...childEnv, RIGHT_RELEASE_UPLOAD_DRY_RUN: "1" } });
     assert.notEqual(result.status, 0); assert.match(result.stderr, /seal or hash evidence is required/);
   });
-  for (const mode of ["mismatch", "swap", "happy", "missing readback", "wrong readback"]) {
-    test(`${entry}: ${mode} with bounded-file transport mocks`, () => {
-      const file = fixtureFile(), evidence = evidenceFor(file), calls = [];
-      if (mode === "mismatch") writeFileSync(file, "tampered");
-      let remote;
-      const run = (_cmd, args) => {
-        calls.push(args);
-        if (args[0] === "--version") return { status: 0 };
-        if (args.includes("put")) {
-          if (mode === "swap") writeFileSync(file, "swapped during upload");
-          remote = readFileSync(file); return { status: 0 };
-        }
-        if (args.includes("get")) {
-          if (mode === "missing readback") return { status: 1 };
-          writeFileSync(args[args.indexOf("--file") + 1], mode === "wrong readback" ? "wrong" : remote);
-          return { status: 0 };
-        }
-        throw new Error(`unexpected call ${args}`);
-      };
-      const credentialStore = createCredentialStore({ env: {}, platform: "darwin", readKeychain: () => "fake-store-token" });
-      const invoke = () => runLargeUpload([file, "fixture/file", "private", "--evidence", evidence], { run, env: {}, credentialStore });
-      if (mode === "happy") { assert.equal(invoke().sha256, digestBytes(Buffer.from("artifact"))); assert.equal(calls.length, 3); }
-      else { assert.throws(invoke, mode === "mismatch" ? /HASH_MISMATCH/ : /remote key rightapps-updates\/fixture\/file/); }
-      if (mode === "mismatch") assert.equal(calls.length, 0);
-      assert.equal(calls.some((args) => args.includes("delete")), false);
-    });
-  }
+}
+
+// The R2 service stood in for at the network edge: token verification, the S3 PUT and the GET that reads it back.
+function fakeR2({ file, mode }) {
+  const requests = [];
+  let stored;
+  const fetchImpl = async (url, { method = "GET", body } = {}) => {
+    requests.push({ method, url: String(url) });
+    if (String(url).startsWith("https://api.cloudflare.com/")) return Response.json({ success: true, result: { id: "fake-key-id", status: "active" } });
+    if (method === "PUT") {
+      stored = Buffer.from(body);
+      if (mode === "swap") writeFileSync(file, "swapped during upload");
+      return new Response(null, { status: 200 });
+    }
+    if (method === "GET") {
+      if (mode === "missing readback") return new Response("<Error><Code>NoSuchKey</Code></Error>", { status: 404 });
+      return new Response(mode === "wrong readback" ? "wrong" : stored);
+    }
+    throw new Error(`unexpected request ${method} ${url}`);
+  };
+  return { fetchImpl, requests, stored: () => stored };
+}
+
+for (const mode of ["mismatch", "swap", "happy", "missing readback", "wrong readback"]) {
+  test(`verified R2 upload: ${mode}`, async () => {
+    const file = fixtureFile();
+    const evidence = { sha256: digestBytes(readFileSync(file)) };
+    if (mode === "mismatch") writeFileSync(file, "tampered");
+    const r2 = fakeR2({ file, mode });
+    const upload = uploadVerifiedR2File(file, evidence, "fixture/file", "private", { env: { CLOUDFLARE_API_TOKEN: "fake-token" }, fetchImpl: r2.fetchImpl, sleep: async () => {} });
+    if (mode === "mismatch") {
+      await assert.rejects(upload, (error) => error.code === "PUBLICATION_HASH_MISMATCH");
+      assert.equal(r2.requests.length, 0);
+    } else if (mode === "happy" || mode === "swap") {
+      assert.equal((await upload).sha256, digestBytes(Buffer.from("artifact")));
+      assert.equal(r2.stored().toString(), "artifact", "only the verified bytes are sent");
+      assert.deepEqual(r2.requests.filter((request) => !request.url.startsWith("https://api.cloudflare.com/")).map((request) => request.method), ["PUT", "GET"]);
+    } else {
+      await assert.rejects(upload, (error) => error.code === "PUBLICATION_REMOTE_MISMATCH" && /remote key rightapps-updates\/fixture\/file/.test(error.message));
+    }
+    assert.equal(r2.requests.some((request) => request.method === "DELETE"), false);
+  });
 }

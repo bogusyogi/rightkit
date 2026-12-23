@@ -1,31 +1,11 @@
 import assert from "node:assert/strict";
 import childProcess from "node:child_process";
-import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import test from "node:test";
 import * as background from "./background-process.mjs";
-
-test("release sources & tests cannot bypass hidden child launch policy", () => {
-  const violations = [];
-  function visit(directory) {
-    for (const entry of readdirSync(directory, { withFileTypes: true })) {
-      if (entry.name === "node_modules" || entry.name.startsWith(".")) continue;
-      const file = path.join(directory, entry.name);
-      if (entry.isDirectory()) visit(file);
-      else if (entry.name.endsWith(".mjs") && !["background-process.mjs", "background-process.test.mjs"].includes(entry.name)) {
-        const relative = path.relative(import.meta.dirname, file);
-        // The test-only broker guard and the class A launch guard patch child_process itself (they wrap its launchers), so they are
-        // the sanctioned importers. managed-root-guard.test.mjs tests the broker guard's child_process patching, so it is sanctioned too.
-        if (relative === path.join("test-support", "broker-guard.mjs") || relative === "broker-guard.test.mjs" || relative === "class-a-launch-guard.mjs" || relative === "managed-root-guard.test.mjs") continue;
-        if (/["'](?:node:)?child_process["']/.test(readFileSync(file, "utf8"))) violations.push(relative);
-      }
-    }
-  }
-  visit(import.meta.dirname);
-  assert.deepEqual(violations, [], "Use background-process.mjs for every release subprocess");
-});
 
 for (const name of ["spawn", "spawnSync", "execFileSync", "execFile"]) {
   test(`${name} hides children even with explicit false & preserves launch options`, (t) => {

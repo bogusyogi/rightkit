@@ -7,6 +7,8 @@ import test from "node:test";
 import { spawnSync } from "./background-process.mjs";
 import { applyRegistryLatest, compareVersions, recordPublished, registryLatest, rightkitPublishables, stageVersion, syncConsumerCopies, syncRightkitVersions } from "./rightkit-sync.mjs";
 
+const indexLine = (name, vers) => `${JSON.stringify({ name, vers, yanked: false })}\n`;
+
 test("versions compare numerically, not lexically", () => {
   assert.ok(compareVersions("0.2.10", "0.2.9") > 0);
   assert.equal(compareVersions("0.1.0", "0.1.0"), 0);
@@ -51,15 +53,16 @@ test("publishables skip private crates and packages; registry lookups use both r
     const publishables = rightkitPublishables(root);
     assert.deepEqual(publishables, { crates: ["rightkit-a"], packages: ["@rightkit/p"] });
     const seen = [];
-    const fetchImpl = async (url) => { seen.push(url); return url.includes("crates.io") ? { ok: true, status: 200, json: async () => ({ crate: { max_stable_version: "0.1.0" } }) } : { ok: false, status: 404 }; };
+    const fetchImpl = async (url) => { seen.push(url); return url.includes("crates.io") ? { ok: true, status: 200, text: async () => indexLine("rightkit-a", "0.1.0") } : { ok: false, status: 404 }; };
     assert.deepEqual(await registryLatest(publishables, { fetchImpl }), [{ registry: "cargo", name: "rightkit-a", version: "0.1.0" }, { registry: "npm", name: "@rightkit/p", version: null }]);
-    assert.deepEqual(seen.sort(), ["https://crates.io/api/v1/crates/rightkit-a", "https://registry.npmjs.org/@rightkit%2fp"]);
+    assert.deepEqual(seen.sort(), ["https://index.crates.io/ri/gh/rightkit-a", "https://registry.npmjs.org/@rightkit%2fp"]);
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 
 test("consumer copies are byte-exact and only rewritten when they differ", async () => {
   const root = await realpath(await mkdtemp(path.join(tmpdir(), "rk-sync-copies-"))); try {
     for (const dir of ["release", "build-control-policy/src"]) await mkdir(path.join(root, "packages", dir), { recursive: true });
+    await mkdir(path.join(root, "crates", "rightkit-ownership", "src"), { recursive: true });
     await writeFile(path.join(root, "packages", "release", "rightkit-ownership.json"), '{"capabilities":[]}\n');
     await writeFile(path.join(root, "packages", "release", "rightkit-versions.json"), '{"schema":2}\n');
     await writeFile(path.join(root, "packages", "release", "ownership-repositories.json"), '{"repositories":[]}\n');
@@ -69,7 +72,8 @@ test("consumer copies are byte-exact and only rewritten when they differ", async
     await writeFile(path.join(root, "packages", "release", "ownership-availability.mjs"), "export {};\n");
     await writeFile(path.join(root, "packages", "release", "ownership-dependency-allowlist.json"), '{"schema":1}\n');
     await writeFile(path.join(root, "packages", "release", "ownership-dependency-allowlist.mjs"), "export {};\n");
-    assert.equal(syncConsumerCopies(root).length, 10);
+    assert.equal(syncConsumerCopies(root).length, 11);
+    assert.equal(await readFile(path.join(root, "crates", "rightkit-ownership", "src", "ownership-repositories.json"), "utf8"), '{"repositories":[]}\n');
     assert.equal(await readFile(path.join(root, "packages", "build-control-policy", "src", "ownership-session-versions.json"), "utf8"), '{"schema":2}\n');
     assert.deepEqual(syncConsumerCopies(root), []);
   } finally { await rm(root, { recursive: true, force: true }); }
@@ -100,9 +104,11 @@ test("the registry block records what the registries serve, independent of stagi
 
 const noFetch = async () => { throw new Error("unexpected registry request"); };
 const latestFetch = (registry, version) => async (url) => {
-  assert.ok(url.startsWith(registry === "npm" ? "https://registry.npmjs.org/" : "https://crates.io/api/v1/crates/"));
-  return version === null ? { ok: false, status: 404 }
-    : { ok: true, status: 200, json: async () => registry === "npm" ? { "dist-tags": { latest: version } } : { crate: { max_stable_version: version } } };
+  assert.ok(url.startsWith(registry === "npm" ? "https://registry.npmjs.org/" : "https://index.crates.io/"));
+  if (version === null) return { ok: false, status: 404 };
+  return registry === "npm"
+    ? { ok: true, status: 200, json: async () => ({ "dist-tags": { latest: version } }) }
+    : { ok: true, status: 200, text: async () => indexLine(url.split("/").at(-1), version) };
 };
 
 async function syncFixture(context, versions) {
@@ -110,7 +116,7 @@ async function syncFixture(context, versions) {
   const root = await realpath(await mkdtemp(path.join(tmpdir(), "rk-stage-")));
   context.after(() => rm(root, { recursive: true, force: true }));
   for (const dir of ["release", "build-control-policy/src"]) await mkdir(path.join(root, "packages", dir), { recursive: true });
-  await mkdir(path.join(root, "crates"));
+  await mkdir(path.join(root, "crates", "rightkit-ownership", "src"), { recursive: true });
   const release = path.join(root, "packages", "release");
   const file = path.join(release, "rightkit-versions.json");
   await writeFile(file, `${JSON.stringify(versions, null, 2)}\n`);
@@ -295,7 +301,9 @@ test("stage CLI dispatches npm & cargo staging, rejects malformed args & downgra
     registry: { npm: { "@rightkit/release": "0.2.9" }, cargo: { "rightkit-tauri-shell": "0.2.9" } },
   });
   const script = path.join(options.root, "packages", "release", "rightkit-sync.mjs");
-  await writeFile(script, await readFile(new URL("./rightkit-sync.mjs", import.meta.url)));
+  // The copy resolves its own table and copy targets from the fixture; its one sibling import stays the shipped module.
+  const source = await readFile(new URL("./rightkit-sync.mjs", import.meta.url), "utf8");
+  await writeFile(script, source.replace('"./cargo-registry-readback.mjs"', JSON.stringify(new URL("./cargo-registry-readback.mjs", import.meta.url).href)));
   const run = (...args) => spawnSync(process.execPath, [script, ...args], { cwd: options.root, encoding: "utf8", timeout: 5_000 });
   for (const [registry, name, stagedKey, legacyKey] of [["npm", "@rightkit/release", "stagedNpm", "legacyNpm"], ["cargo", "rightkit-tauri-shell", "stagedCargo", "legacyCargo"]]) {
     const result = run("stage", registry, name, "0.2.10");

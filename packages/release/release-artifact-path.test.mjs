@@ -20,6 +20,8 @@ import { spawnSync } from "./background-process.mjs";
 import { resolveNativeCargoLayout } from "./native-cargo-layout.mjs";
 import { expandMacPackageTarget, expandWinPackageTarget } from "./package-recipe-targets.mjs";
 import { collectPreflight } from "./preflight.mjs";
+import { sealedArtifactRoutes } from "./desktop-routes.mjs";
+import { producerFilesOf } from "./gate-release-admission.mjs";
 import {
   ArtifactPathError, SPLIT_TARGET_DRIFT_CODE, SPLIT_TARGET_PATH_CODE, SPLIT_TARGET_UNRESOLVED_CODE, assertSplitCommandPaths, boundTargetsEvidence,
   crossCheckBoundTargets, findTargetPrefixedPath, isRightKitEntry, releaseCommandSteps, resolveArtifactPath, resolveArtifactWritePath, splitArtifactContext,
@@ -331,7 +333,12 @@ test("[N5/R-T5] the preflight in a split replaces the target-bridge check with t
   assert.match(checks.find((check) => check.name === "split-target").detail, /bound-target/);
   put(w.snapshot, "src-tauri/target/debug/planted");
   const planted = collectPreflight({ platform: "mac", appRoot: w.snapshot, repoRoot: w.checkout, nativeLayout: w.nativeLayout, splitTargets: w.ctx, rust: true, bridge: true, findSdkTool: () => null, env: { PATH: "" } }).find((check) => check.name === "split-target");
-  assert.notEqual(planted.status, "ok"); assert.match(planted.detail, /RK_SPLIT_TARGET_PATH: .*src-tauri[\\/]target[\\/]? exists in the snapshot/);
+  assert.notEqual(planted.status, "ok"); assert.match(planted.detail, /RK_SPLIT_TARGET_PATH: .*src-tauri[\\/]target[\\/]? is in the commit or not ignored/);
+  // An ignored leftover is what every build after a package finds (a807618ab): it does not stop the build.
+  assert.equal(spawnSync("git", ["init", "-q"], { cwd: w.snapshot }).status, 0);
+  put(w.snapshot, ".gitignore", "src-tauri/target/\n");
+  const ignored = collectPreflight({ platform: "mac", appRoot: w.snapshot, repoRoot: w.checkout, nativeLayout: w.nativeLayout, splitTargets: w.ctx, rust: true, bridge: true, findSdkTool: () => null, env: { PATH: "" } }).find((check) => check.name === "split-target");
+  assert.equal(ignored.status, "ok", ignored.detail);
   const checkoutRoute = collectPreflight({ platform: "mac", appRoot: w.snapshot, repoRoot: w.checkout, nativeLayout: w.nativeLayout, rust: true, bridge: true, findSdkTool: () => null, env: { PATH: "" } }).map((check) => check.name);
   assert.ok(checkoutRoute.includes("target-bridge") && !checkoutRoute.includes("split-target"), "N10: the checkout route keeps its bridge check exactly");
 });
@@ -348,7 +355,7 @@ function sealer(w, copies) {
     hashFile: (file) => require_sha(fs.readFileSync(file)), copyFileSync: (from, to) => { copies.push([from, to]); fs.copyFileSync(from, to); },
     writeJson: (file, value) => fs.writeFileSync(file, JSON.stringify(value)), fail: (message) => { throw new Error(message); },
     resolveArtifactDir: () => w.artifactDir, materializeArtifacts: () => {}, completeArtifactLease: () => {}, retainArtifacts: () => ({ removed: [] }),
-    resolveDevtoolsAllowance: () => ({ mode: "denied" }), devtoolsEvidence: (value) => value,
+    resolveDevtoolsAllowance: () => ({ mode: "denied" }), devtoolsEvidence: (value) => value, sealedArtifactRoutes, producerFilesOf,
   });
 }
 const require_sha = (bytes) => createHash("sha256").update(bytes).digest("hex");
@@ -503,16 +510,3 @@ test("[N7 real] a split build refused before it builds creates no link or juncti
 });
 
 // ---- E. wiring present in every file the decision names (source form) ----------------------------------------------------------------------------
-
-test("[7.04c] every caller the decision lists takes the one resolver (source form): release.mjs, sealRelease, the recipe mapper and plan validation, win-package-recipe, create-mac-updater, sign-updater, mirror-root-artifact, preflight", () => {
-  const read = (file) => fs.readFileSync(path.join(HERE, file), "utf8").replace(/\r\n/g, "\n");
-  assert.match(read("release.mjs"), /return resolveArtifactPath\(declared, artifactContext\(\)\)/);
-  assert.match(read("release.mjs"), /assertSplitCommandPaths\(releaseCommandSteps\(\{ target, config, root \}\), artifactContext\(\)\)/);
-  for (const direct of ["path.resolve(root, target.msix.stageDir)", "target.sign.prePackageFiles.map((p) => path.resolve(root, p))", "const rawFile = path.resolve(root, target.sign.prePackageFiles[0])"]) assert.ok(!read("release.mjs").includes(direct), `release.mjs resolves ${direct} through the resolver`);
-  assert.match(read("build-release.mjs"), /resolveSplitArtifactPath\(file, artifactPaths\)/);
-  assert.match(read("package-recipe-targets.mjs"), /isSplitArtifactEnv\(env\)\) return splitTargetRootMapper/);
-  assert.match(read("recipe-build.mjs"), /boundTargets/);
-  assert.match(read("win-package-recipe.mjs"), /resolveArtifactPath\(relative\.startsWith/);
-  for (const file of ["create-mac-updater.mjs", "sign-updater.mjs", "mirror-root-artifact.mjs"]) assert.match(read(file), /release-artifact-path\.mjs/, file);
-  assert.match(read("preflight.mjs"), /splitTargets\?\.mode === "split"/);
-});

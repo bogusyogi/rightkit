@@ -5,6 +5,10 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { clearGitListedInventoryCacheForTests, gitListedInventory } from "./ownership-git-inventory.mjs";
+import { needsRealHost } from "./test-support/real-host.mjs";
+
+// The product names /usr/bin/git by path; on a Mac that is Apple's forwarder, which the closed setting refuses to start.
+const NATIVE_GIT = { skip: process.platform === "darwin" && needsRealHost("runs /usr/bin/git, which the ownership inventory names by path") };
 
 function fixture() {
   const root = mkdtempSync(path.join(os.tmpdir(), "ownership-inventory-"));
@@ -13,7 +17,7 @@ function fixture() {
   return { root, git, close: () => rmSync(root, { recursive: true, force: true }) };
 }
 
-test("Git-listed inventory bounds scope, hashes mutations, reports gaps & reuses clean blobs", async () => {
+test("Git-listed inventory bounds scope, hashes mutations, reports gaps & reuses clean blobs", NATIVE_GIT, async () => {
   clearGitListedInventoryCacheForTests();
   const f = fixture();
   try {
@@ -54,7 +58,7 @@ test("Git-listed inventory bounds scope, hashes mutations, reports gaps & reuses
   } finally { f.close(); clearGitListedInventoryCacheForTests(); }
 });
 
-test("file-size limits skip clean & dirty reads with typed coverage", () => {
+test("file-size limits skip clean & dirty reads with typed coverage", NATIVE_GIT, () => {
   clearGitListedInventoryCacheForTests();
   const f = fixture();
   try {
@@ -70,7 +74,7 @@ test("file-size limits skip clean & dirty reads with typed coverage", () => {
   } finally { f.close(); clearGitListedInventoryCacheForTests(); }
 });
 
-test("nested app roots keep listing & dirty paths app-relative", () => {
+test("nested app roots keep listing & dirty paths app-relative", NATIVE_GIT, () => {
   clearGitListedInventoryCacheForTests();
   const f = fixture();
   try {
@@ -97,7 +101,7 @@ test("nested app roots keep listing & dirty paths app-relative", () => {
   } finally { f.close(); clearGitListedInventoryCacheForTests(); }
 });
 
-test("clean irrelevant regular files retain Git-listed path records without loaded bytes", () => {
+test("clean irrelevant regular files retain Git-listed path records without loaded bytes", NATIVE_GIT, () => {
   clearGitListedInventoryCacheForTests();
   const f = fixture();
   try {
@@ -113,7 +117,7 @@ test("clean irrelevant regular files retain Git-listed path records without load
   } finally { f.close(); clearGitListedInventoryCacheForTests(); }
 });
 
-test("dirty irrelevant deletions and type changes still produce coverage", () => {
+test("dirty irrelevant deletions and type changes still produce coverage", NATIVE_GIT, () => {
   clearGitListedInventoryCacheForTests();
   const f = fixture();
   try {
@@ -129,7 +133,7 @@ test("dirty irrelevant deletions and type changes still produce coverage", () =>
   } finally { f.close(); clearGitListedInventoryCacheForTests(); }
 });
 
-test("protected paths remain relevant even when the caller relevance filter rejects them", () => {
+test("protected paths remain relevant even when the caller relevance filter rejects them", NATIVE_GIT, () => {
   clearGitListedInventoryCacheForTests();
   const f = fixture();
   try {
@@ -148,7 +152,7 @@ const stamp = (file, seconds) => utimesSync(file, seconds, seconds);
 const ago = (seconds) => Math.floor(Date.now() / 1000) - seconds;
 const digestOf = (root, rel) => gitListedInventory(root, { relevant: () => true }).files.find((x) => x.rel === rel).digest;
 
-test("a dirty input is reused only while its size & mtime are unchanged", () => {
+test("a dirty input is reused only while its size & mtime are unchanged", NATIVE_GIT, () => {
   clearGitListedInventoryCacheForTests();
   const f = fixture();
   try {
@@ -173,7 +177,7 @@ test("a dirty input is reused only while its size & mtime are unchanged", () => 
   } finally { f.close(); clearGitListedInventoryCacheForTests(); }
 });
 
-test("a dirty input modified inside the racy window is never kept", () => {
+test("a dirty input modified inside the racy window is never kept", NATIVE_GIT, () => {
   clearGitListedInventoryCacheForTests();
   const f = fixture();
   try {
@@ -186,7 +190,7 @@ test("a dirty input modified inside the racy window is never kept", () => {
   } finally { f.close(); clearGitListedInventoryCacheForTests(); }
 });
 
-test("reuse never serves a deleted or replaced input and clean blobs keep their Git digest", () => {
+test("reuse never serves a deleted or replaced input and clean blobs keep their Git digest", NATIVE_GIT, () => {
   clearGitListedInventoryCacheForTests();
   const f = fixture();
   try {

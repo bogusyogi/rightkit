@@ -15,13 +15,19 @@ import { NATIVE_ADAPTERS, nativeManagedOutputs, nativeStateDir } from "./native-
 import { IOS_RECEIPT_NAME, IOS_SIGNING_CONTRACT, runIosPackageRecipe, validateIosPackageConfig, verifyIosReceipt, iosSealEntry } from "./ios-package-recipe.mjs";
 import { releaseEnvironment, verifySealedRelease } from "./release-state.mjs";
 import { verifyPublicationRelease } from "./publication-artifacts.mjs";
-import { beginArtifactLease, resolveArtifactDir, materializeArtifacts, completeArtifactLease, retainArtifacts } from "./artifact-storage.mjs";
+import { beginArtifactLease, resolveArtifactDir, materializeArtifacts, completeArtifactLease, retainArtifacts, managedArtifactCandidate, markerPath, readArtifactMarker } from "./artifact-storage.mjs";
 import { devtoolsEvidence, resolveDevtoolsAllowance } from "./devtools-policy.mjs";
 import { MEDIA_SIDECAR_RECEIPT_NAME, validateMediaSidecarConfig, validateMediaSidecarReceipt, windowsSidecarSigningProblems } from "./media-sidecar.mjs";
 import { validateNotarizationReceipt } from "./macos-notarization.mjs";
 import { androidSealEntry, verifyAndroidReceipt } from "./android-release.mjs";
 import { assertUpdaterKeyId, assertUpdaterSignature, isSuiteUpdaterApp, resolveUpdaterTrust } from "./github-updater-release.mjs";
 import { runInNewContext } from "node:vm";
+import { sealedArtifactRoutes } from "./desktop-routes.mjs";
+import { ArtifactPathError, boundTargetsEvidence, resolveArtifactPath as resolveSplitArtifactPath } from "./release-artifact-path.mjs";
+import { underGateStep } from "./gate-step-env.mjs";
+import { gateAdmissionRecord, producerFilesOf, readGateStored } from "./gate-release-admission.mjs";
+import { desktopUpdaterTrust } from "./desktop-updater-trust.mjs";
+import { needsRealHost } from "./test-support/real-host.mjs";
 import { featureClosureFindings, resolveFeatureClosure } from "./release-switch-scan.mjs";
 import { assertNoForbiddenBuildFeatures, resolveCargoManifestPath } from "./qa-build-features.mjs";
 import { nativeCargoDeclared, resolveNativeCargoLayout } from "./native-cargo-layout.mjs";
@@ -167,7 +173,7 @@ test("a desktop target with no src-tauri still fails on the missing Cargo manife
   assert.throws(() => inputsOf(app, { signed: true }), /native Cargo manifest missing/);
 });
 
-test("build --dry-run for the cargoless iOS app succeeds without touching the tree", () => {
+test("build --dry-run for the cargoless iOS app succeeds without touching the tree", { skip: needsRealHost("asks the installed RustRight gate") }, () => {
   const app = iosApp();
   const result = spawnSync(process.execPath, [buildScript, "--config", "right-release.config.mjs", "--platform", "ios", "--dry-run"], { cwd: app.root, encoding: "utf8" });
   assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
@@ -801,7 +807,9 @@ function productionFunctions() {
     renameSync: (...a) => nodeFs.renameSync(...a), chmodSync: (...a) => nodeFs.chmodSync(...a),
     resolveArtifactDir, materializeArtifacts, completeArtifactLease, retainArtifacts, devtoolsEvidence, resolveDevtoolsAllowance,
     MEDIA_SIDECAR_RECEIPT_NAME, validateMediaSidecarConfig, validateMediaSidecarReceipt, windowsSidecarSigningProblems, validateNotarizationReceipt,
-    verifyAndroidReceipt, androidSealEntry, verifyIosReceipt, iosSealEntry, assertUpdaterSignature, assertUpdaterKeyId, isSuiteUpdaterApp, resolveUpdaterTrust,
+    verifyAndroidReceipt, androidSealEntry, verifyIosReceipt, iosSealEntry, assertUpdaterSignature, assertUpdaterKeyId, isSuiteUpdaterApp, resolveUpdaterTrust, sealedArtifactRoutes,
+    ArtifactPathError, boundTargetsEvidence, resolveSplitArtifactPath, underGateStep, gateAdmissionRecord, producerFilesOf, readGateStored, desktopUpdaterTrust,
+    managedArtifactCandidate, markerPath, readArtifactMarker,
     fail: (message) => { throw new Error(message); },
   };
   return runInNewContext(`${names.map(take).join("\n")}\n({ ${names.join(", ")} })`, context);
@@ -921,7 +929,7 @@ test("native iOS: a nativeAssembly Rust lock in a sibling directory is admitted 
   assert.deepEqual(inventory, [path.join(engine, "Cargo.lock")]);
   const fetchImpl = async (url) => {
     const u = new URL(url);
-    if (u.host === "index.crates.io") return new Response([{ name: "rightkit-foo", vers: "0.2.0", cksum: sum, yanked: false }].map((r) => JSON.stringify(r)).join("\n"));
+    if (u.host === "index.crates.io") return new Response([{ name: "rightkit-foo", vers: "0.2.0", cksum: sum, yanked: false, pubtime: "2020-01-01T00:00:00Z" }].map((r) => JSON.stringify(r)).join("\n"));
     return new Response(JSON.stringify({ crate: { max_stable_version: "0.2.0" } }));
   };
   const versions = { schema: 2, cargo: { "rightkit-foo": "0.1.0" }, registry: { cargo: { "rightkit-foo": "0.1.0" } } };

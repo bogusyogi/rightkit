@@ -36,6 +36,8 @@ test("stageSourceVersions lists a release's own version in the feed it ships, ke
     const policy = path.join(root, "packages", "build-control-policy", "src");
     mkdirSync(release, { recursive: true });
     mkdirSync(policy, { recursive: true });
+    const crate = path.join(root, "crates", "rightkit-ownership", "src");
+    mkdirSync(crate, { recursive: true });
     for (const file of ["rightkit-ownership.json", "ownership-repositories.json", "rightkit-drift.mjs", "background-process.mjs", "ownership-dependency-allowlist.json", "ownership-dependency-allowlist.mjs", "ownership-source.mjs", "ownership-availability.mjs"]) cpSync(path.join(here, file), path.join(release, file));
     const feedFile = path.join(release, "rightkit-versions.json");
     const stale = { npm: {}, stagedNpm: { "@rightkit/release": "0.2.10" }, legacyNpm: {}, registry: { npm: { "@rightkit/release": "0.2.10" }, cargo: {} } };
@@ -43,6 +45,7 @@ test("stageSourceVersions lists a release's own version in the feed it ships, ke
     assert.ok(!allowedFor(readJson(feedFile), "@rightkit/release").has("0.2.11"));
     stageSourceVersions([{ registry: "npm", name: "@rightkit/release", version: "0.2.11" }], { file: feedFile, root, log: () => {} });
     const allowed = allowedFor(readJson(feedFile), "@rightkit/release");
+    assert.equal(readFileSync(path.join(crate, "ownership-repositories.json"), "utf8"), readFileSync(path.join(release, "ownership-repositories.json"), "utf8"), "the crate carries a byte copy of the trust list");
     assert.ok(allowed.has("0.2.11"), "own version is listed");
     assert.ok(allowed.has("0.2.10"), "the published pin stays allowed");
     // Never lowers a staged version.

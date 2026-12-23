@@ -51,7 +51,7 @@ test("[GB-08] unit receipt read starts the installed .exe with the exact argv, s
   assert.deepEqual(started, ["where"], "the unresolvable shim was never started");
 });
 
-test("[GB-08] adoption refresh (rightkit-drift, the SessionStart hook's copy too) starts rustright.exe with shell false on Windows and refuses an unresolvable client before starting it", async (t) => {
+test("[GB-08] adoption refresh (rightkit-drift, the SessionStart hook's copy too) runs one gate lock on Windows; a rustright launch there is the .exe with shell false and an unresolvable client is refused", async (t) => {
   const root = await mkdtemp(path.join(os.tmpdir(), "rk-gb08-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   await mkdir(path.join(root, "src-tauri"), { recursive: true });
@@ -61,12 +61,9 @@ test("[GB-08] adoption refresh (rightkit-drift, the SessionStart hook's copy too
   const calls = [];
   const spawn = (file, args, options) => { calls.push({ file, args, options }); return file === "where" ? { status: 0, stdout: `${CMD}\r\n`, stderr: "" } : { status: 0, stdout: "", stderr: "" }; };
   applyRightkitAdoption(root, versions, { includeBreaking: true, runOptions: { platform: "win32", spawn, readFile: () => SHIM } });
-  const started = calls.filter((c) => c.file !== "where");
-  assert.equal(started.length, 1);
-  assert.equal(started[0].file, SHIM_EXE, "the shim's target .exe, never rustright.cmd or the bare name");
-  assert.deepEqual(started[0].args, ["cargo", "metadata", "--format-version", "1", "--manifest-path", path.join(root, "src-tauri", "Cargo.toml")]);
-  assert.equal(started[0].options.shell, false);
-  assert.equal(started[0].options.windowsHide, true);
+  // The refresh is one `gate lock .`; no cargo metadata and no RustRight client is started for it.
+  assert.deepEqual(calls.map((c) => [c.file, c.args]), [["gate", ["lock", "."]]]);
+  assert.equal(calls[0].options.windowsHide, true);
   assert.deepEqual(launchOf("pnpm", ["install"], { platform: "win32" }), { command: "pnpm", args: ["install"], shell: true }, "a non-RustRight command keeps its launch");
   assert.deepEqual(launchOf("rustright", ["x"], { platform: "linux" }), { command: "rustright", args: ["x"], shell: false });
   assert.throws(() => launchOf("rustright", ["x"], { platform: "win32", spawn: () => ({ status: 0, stdout: `${CMD}\r\n` }), readFile: () => "@echo off\r\nrustright.exe %*\r\n" }), /RK_BROKER_CLIENT_UNRESOLVED/);

@@ -160,7 +160,7 @@ test("R2 add-on publish: managed hosts refuse the environment Cloudflare token b
   }
 });
 
-test("large upload: managed hosts refuse the environment Cloudflare token before the uploader runs", (t) => {
+test("large upload: managed hosts refuse the environment Cloudflare token before the uploader runs", async (t) => {
   simulateHostPlatform(t, "darwin");
   const dir = tempDir(t);
   const file = path.join(dir, "Artifact.exe");
@@ -170,7 +170,7 @@ test("large upload: managed hosts refuse the environment Cloudflare token before
   const calls = [];
   const run = (command, args) => { calls.push([command, args]); return { status: 0 }; };
   for (const RIGHT_RELEASE_UPLOAD_DRY_RUN of ["1", undefined]) {
-    assert.throws(() => runLargeUpload([file, "fixture/updates/windows/current/Artifact.exe", "public", "--evidence", evidence], {
+    await assert.rejects(() => runLargeUpload([file, "fixture/updates/windows/current/Artifact.exe", "public", "--evidence", evidence], {
       run,
       env: { ...SOCKET_ENV, CLOUDFLARE_API_TOKEN: "fake-token-value", RIGHT_RELEASE_UPLOAD_DRY_RUN },
       credentialStore: noStore(),

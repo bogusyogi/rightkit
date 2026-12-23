@@ -38,10 +38,12 @@ function fixture() {
 }
 
 const qa = { version: "1", config: "rightkit-qa.toml", checks: { "smoke.launch": ["app.launch"], journey: ["journey.*"] } };
-const passingEvidence = () => ({ schemaVersion: 4, runId: "r1", status: "passed", finishedAt: "2026-10-09T00:00:00Z", checks: [
+const passingEvidence = () => ({ schemaVersion: 4, runId: "r1", status: "passed", finishedAt: "2026-10-09T00:00:00Z", identity: { launched: [{ name: "demo", sha256: "1".repeat(64) }] }, checks: [
   { name: "app.launch", status: "passed" }, { name: "journey.open-doc", status: "passed" }, { name: "journey.save", status: "passed" },
 ] });
 const floorFixture = () => loadQaFloor(here);
+const APP_EXECUTABLES = [{ name: "demo", sha256: SHA("1") }];
+const testedApp = (artifact) => ({ artifact: artifact.name, artifactSha256: artifact.sha256, sealed: APP_EXECUTABLES, installed: APP_EXECUTABLES, after: APP_EXECUTABLES, launched: APP_EXECUTABLES });
 
 function receiptFor(root, { stage = "installed", evidence = passingEvidence(), artifacts = [{ name: "demo.dmg", sha256: SHA("a"), sizeBytes: 3 }], bundle = BUNDLE, runnerName = "rightkit-qa", key = KEY } = {}) {
   const { floor, digest } = floorFixture();
@@ -52,6 +54,7 @@ function receiptFor(root, { stage = "installed", evidence = passingEvidence(), a
     releaseConfigSha256: SHA("d"), qa, floor, floorDigest: digest, policyBundleDigest: bundle,
     runner: { basename: runnerName, path: "/x/rightkit-qa", sha256: SHA("e") }, evidence, evidenceSha256: SHA("f"), required,
     artifacts: stage === "installed" ? artifacts : [],
+    tested: stage === "installed" && artifacts.length ? testedApp(artifacts[0]) : null,
   }), key);
   writeQaReceipt(qaReceiptPath({ repoRoot: root, releaseId: "demo-1.0.0-abcd1234", platform: "mac", stage }), receipt);
   return receipt;
@@ -163,6 +166,8 @@ test("right-release qa writes the receipt through the runner path and fails clos
       return runQa({ stage: "installed", platform: "mac", releaseIdArg: "demo-1.0.0-abcd1234", configPath: path.join(root, "right-release.config.mjs"), deps: {
         verifySealedRelease: () => ({ sealedDir: root, manifest: { commit: sourceIdentity(root).commit, files: [{ name: "demo.dmg", sha256: SHA("a"), sizeBytes: 3 }] } }),
         skipPrimaryCheckout: true, quiet: true, credentialStore: store, policyBundleDigest: BUNDLE, runnerFile: path.join(root, "rightkit-qa"),
+        // The sealed DMG is three bytes of nothing: what mounting it would have found is handed in.
+        prepareInstalled: () => ({ kind: "dmg", artifact: "demo.dmg", artifactSha256: SHA("a"), sealed: APP_EXECUTABLES, env: {}, cleanup: () => {} }),
         spawnRunner: () => ({ status, stdout: `[qa] 3 passed, 0 failed, 0 skipped; evidence ${evidenceFile}\n`, stderr: "" }),
       } });
     };
@@ -204,25 +209,8 @@ test("QA floor is part of the protected policy bundle: changing it changes the b
   assert.ok(qaFloorDigest && digest);
 });
 
-test("receipt key comes from the protected store; the CI env fallback is limited to hosted CI", () => {
+test("receipt key comes from the protected store only; no environment fallback, hosted CI included", () => {
   const missing = { read() { throw new ProtectedSecretMissingError("qa-receipt-key", null); } };
   assert.throws(() => resolveQaReceiptKey({ env: { RIGHTKIT_QA_RECEIPT_KEY: "x" }, credentialStore: missing }), ProtectedSecretMissingError);
-  assert.equal(resolveQaReceiptKey({ env: { GITHUB_ACTIONS: "true", RIGHTKIT_QA_RECEIPT_KEY: "ci-key" }, credentialStore: missing }), "ci-key");
-});
-
-test("dev lanes never reach the upload gate (install-app --dev, development lane); no manifest flag skips it", () => {
-  for (const file of ["install-app.mjs", "development.mjs", "portable-development.mjs", "development-signing.mjs"]) {
-    const source = readFileSync(path.join(here, file), "utf8");
-    assert.doesNotMatch(source, /assertInstalledQaAdmission|admitInstalledQa|upload-release|publish-update/, `${file} must stay outside the release QA gate`);
-  }
-  const gateSource = readFileSync(path.join(here, "release-qa-receipt.mjs"), "utf8");
-  assert.doesNotMatch(gateSource, /manifest\.kind|manifest\.dev|process\.env\.RIGHT_RELEASE_(?:SKIP|DEV)/);
-  // Releases are never blocked: callers go through the warn-and-record wrappers, not the throwing gates directly.
-  for (const file of ["upload-release.mjs", "publish-update.mjs", "github-release.mjs"]) {
-    const source = readFileSync(path.join(here, file), "utf8");
-    assert.match(source, /admitInstalledQa/, `${file} must record installed QA`);
-    assert.doesNotMatch(source, /assertInstalledQaAdmission|QA_ADMISSION_REFUSED/, `${file} must not block on QA`);
-  }
-  const build = readFileSync(path.join(here, "build-release.mjs"), "utf8");
-  assert.doesNotMatch(build, /admitSourceQa|assertSourceQaAdmission|QA_ADMISSION_REFUSED/, "the build stage runs no QA admission (GATE-CONTRACT GC-A07)");
+  assert.throws(() => resolveQaReceiptKey({ env: { GITHUB_ACTIONS: "true", RIGHTKIT_QA_RECEIPT_KEY: "ci-key" }, credentialStore: missing }), ProtectedSecretMissingError);
 });

@@ -6,19 +6,19 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { RULES, runAppCheck } from "./app-check.mjs";
 import { findRustfmt } from "./deterministic-scans.mjs";
-import { PARTIAL_EXIT } from "./bin/rightkit-gate.mjs";
 import { ANCHORS, LEGION_SEMANTIC_RULES, ledgerCovers, ledgerEntries, legacySkipped, retirementLedgerFor, rustStrList, tokenLines } from "./legion-semantic-contracts.mjs";
 import { FIXTURE_IDENTITY, HISTORICAL_DELETIONS, LEDGER_HEAD, PRE_BASELINE_FILE, legionHistory, writeFiles } from "./fixtures/legion-semantic/history.mjs";
 
-// Legion's historical catalog and provenance failures (Orthic-Labs/legion), each replayed through the real entrypoint,
-// `rightkit-gate check` (bin/rightkit-gate.mjs), on a committed fixture repository: the original failure (red), its repair (green)
-// and a legitimate case the contract must keep passing.
+// Legion's historical catalog and provenance failures (Orthic-Labs/legion), each replayed through the app check
+// (app-check.mjs runAppCheck, the gate's `app-rules` step) on a committed fixture repository: the original failure (red), its
+// repair (green) and a legitimate case the contract must keep passing.
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const GATE = path.join(HERE, "bin", "rightkit-gate.mjs");
+const CLI = path.join(HERE, "cli", "right-release.mjs");
 const FIXTURES = path.join(HERE, "fixtures", "legion-semantic");
 const fixture = (rel) => fs.readFileSync(path.join(FIXTURES, rel), "utf8");
 const env = () => Object.fromEntries(Object.entries({ ...process.env, ...FIXTURE_IDENTITY }).filter(([k]) => !/^GIT_(DIR|WORK_TREE|INDEX_FILE)$/.test(k)));
@@ -48,12 +48,12 @@ function commitChange(dir, { write = {}, remove = [], message = "change" }) {
   sh(dir, ["add", "-A"]);
   sh(dir, ["commit", "-q", "-m", message]);
 }
-/** `rightkit-gate check --repo <dir> --commit HEAD --only <rule>`: exit code and lines. */
+/** The app check of `dir` at HEAD with only `rule`: exit code and lines. */
 function check(dir, rule) {
-  const r = spawnSync(process.execPath, [GATE, "check", "--repo", dir, "--commit", "HEAD", "--only", rule], { encoding: "utf8", env: env() });
-  return { status: r.status, out: r.stdout, err: r.stderr, fails: r.stdout.split("\n").filter((l) => l.startsWith("FAIL ")) };
+  const r = runAppCheck({ repo: dir, commit: "HEAD", only: [rule], tier: "compile" });
+  return { status: r.exitCode, out: r.text, err: r.errText, fails: r.lines.filter((l) => l.startsWith("FAIL ")) };
 }
-const green = (r) => { assert.equal(r.status, PARTIAL_EXIT, r.out + r.err); assert.match(r.out, /^check: \w{12} passed 1 rules \(selected\) in/m); };
+const green = (r) => { assert.equal(r.status, 0, r.out + r.err); assert.match(r.out, /^check: \w{12} passed 1 rules \(selected\) in/m); };
 
 test("legion semantic contracts: four LG rules, registered in the app check after the shell contract, anchored to Legion's own files", () => {
   assert.deepEqual(LEGION_SEMANTIC_RULES.map((r) => [r.id, r.gap]), [["legion-schema-projection", "LG-02"], ["legion-legacy-tokens", "LG-03"], ["legion-retirement-ledger", "LG-04"], ["legion-authority-body", "LG-05"]]);
@@ -93,7 +93,9 @@ test("LG-02 negative: attributes outside the checked commit (an uncommitted .git
   fs.mkdirSync(path.join(home, "git"));
   fs.writeFileSync(path.join(home, "git", "attributes"), "* -text\n");
   writeFiles(dir, { ".gitattributes": "* -text\n" }); // on disk, never committed
-  const r = spawnSync(process.execPath, [GATE, "check", "--repo", dir, "--commit", "HEAD", "--only", "legion-schema-projection"], { encoding: "utf8", env: { ...env(), XDG_CONFIG_HOME: home } });
+  // A child process, so the global attributes file is in the environment the check's own git reads.
+  const script = `const { main } = await import(${JSON.stringify(pathToFileURL(path.join(HERE, "app-check.mjs")).href)}); process.exit(await main(process.argv.slice(1)));`;
+  const r = spawnSync(process.execPath, ["--input-type=module", "-e", script, "--", "--repo", dir, "--commit", "HEAD", "--only", "legion-schema-projection"], { encoding: "utf8", env: { ...env(), XDG_CONFIG_HOME: home } });
   assert.equal(r.status, 1, r.stdout + r.stderr);
   assert.equal(r.stdout.split("\n").filter((l) => l.startsWith("FAIL ")).length, 3);
 });
@@ -212,10 +214,10 @@ test("LG-03 negative: an evidence look-alike outside the ratified prefix and a l
 // ---- contract 4: retirement ledger (job 119412709257/288 at 3c11aa76) --------------------------------------------------------------
 // FIXTURE SEAM. Legion's baseline c1d80c9d190e0f45dfd630d4d65e8bed748381ce is not in any history this test can hold (the original
 // object is not reproduced, and no prefix-colliding stand-in is made). The red, repair and positive replays below therefore run
-// runAppCheck (the function `rightkit-gate check` calls, same export, baseline, ratchet and report) with the LG-04 rule bound to the
+// runAppCheck (the function check() above calls, same export, baseline, ratchet and report) with the LG-04 rule bound to the
 // fixture's own baseline through retirementLedgerFor(); they are fixture-seam evidence, not production-entrypoint evidence. The
 // shipped rule stays bound to the full id c1d80c9d190e0f45dfd630d4d65e8bed748381ce; the two negatives after these run the
-// real bin against that production binding. The eight deleted paths are the job's; their contents are stand-ins.
+// shipped rules against that production binding. The eight deleted paths are the job's; their contents are stand-ins.
 function seamCheck(dir, baseline) {
   const rules = [{ id: "legion-retirement-ledger", gap: "LG-04", run: retirementLedgerFor(baseline) }];
   const r = runAppCheck({ repo: dir, rules, central: null });
@@ -347,7 +349,8 @@ test("LG-05 negative: a card that points at doctrine/ outside its method, and a 
 // ---- contract 1: canonical regeneration (job 120769862741/762 at 7d9a8a35) --------------------------------------------------------
 // Legion's regeneration produced one change: rustfmt re-wrapped a line of engine/crates/legion-audit/src/source_cache.rs. That half of
 // canonical regeneration is the existing class A `rustfmt:<edition>` scan of the gate (deterministic-scans.mjs), which the gate
-// runs right after `rightkit-gate check`; its generator half (`legion-dev generate-*`) is class B. Replayed through the real gate.
+// runs as its own step, `right-release scan rustfmt:<edition>`; its generator half (`legion-dev generate-*`) is class B.
+// Replayed through that command.
 // A rustfmt the gate under test can RUN with the environment these tests hand it: the rustup proxy on PATH answers "not
 // runnable" under a HOME without rustup (the broker's), and the gate then fails closed, which is right for the gate and
 // wrong as a fixture. Verified here, or the rustfmt cases skip on this host.
@@ -365,21 +368,19 @@ const LEGION_CARGO = {
   "engine/crates/legion-audit/Cargo.toml": '[package]\nname = "legion-audit"\nversion = "0.1.0"\nedition.workspace = true\nlicense.workspace = true\n\n[lib]\npath = "src/source_cache.rs"\n',
 };
 function gate(dir) {
-  const head = sh(dir, ["rev-parse", "HEAD"]);
   const e = env();
   delete e.CI; delete e.GITHUB_ACTIONS;
-  // Hermetic: the gate finds rustfmt through $RUSTFMT, the rustup toolchains under HOME, then PATH. The test already located
+  // Hermetic: the scan finds rustfmt through $RUSTFMT, the rustup toolchains under HOME, then PATH. The test already located
   // one on this host; hand it over so a HOME without rustup (the broker's) does not silently leave the scan out.
   if (RUSTFMT) e.RUSTFMT = RUSTFMT;
-  // The full gate writes under its home: a scratch one. The toolchain the handed-over rustfmt may proxy to stays readable.
+  // The scan writes under its home: a scratch one. The toolchain the handed-over rustfmt may proxy to stays readable.
   e.RUSTUP_HOME ??= path.join(os.homedir(), ".rustup");
   Object.assign(e, scratchHome());
-  const r =spawnSync(process.execPath, [GATE, "--base", "base", "--no-cache"], { cwd: dir, encoding: "utf8", env: e, input: `refs/heads/legion-fixture ${head} refs/heads/legion-fixture ${"0".repeat(40)}\n` });
+  const r = spawnSync(process.execPath, [CLI, "scan", "rustfmt:2021"], { cwd: dir, encoding: "utf8", env: e });
   return { ...r, text: `${r.stdout}${r.stderr}` };
 }
 function rustRepo(t, source, tag) {
   const dir = repoWith(t, { ...LEGION_CARGO, "engine/crates/legion-audit/src/source_cache.rs": "pub fn placeholder() {}\n" }, tag);
-  sh(dir, ["branch", "base"]);
   commitChange(dir, { write: { "engine/crates/legion-audit/src/source_cache.rs": source } });
   return dir;
 }
@@ -390,17 +391,18 @@ const REWRAPPED = "                return Ok(if cfg!(windows) {\n               
 test("canonical regeneration original negative: 7d9a8a35's unformatted line fails the gate's rustfmt scan before any compile", { skip: RUSTFMT ? false : "no rustfmt on this host" }, (t) => {
   assert.ok(ORIGINAL.includes(ONE_LINE));
   const r = gate(rustRepo(t, ORIGINAL, "fmt-red"));
-  assert.notEqual(r.status, 0, r.text);
-  assert.match(r.text, /\] fail +rustfmt:2021 /);
+  assert.equal(r.status, 1, r.text);
+  assert.match(r.text, /^FAIL rustfmt:2021: /m);
 });
 
 test("canonical regeneration repair: the patch Legion's regeneration printed passes rustfmt", { skip: RUSTFMT ? false : "no rustfmt on this host" }, (t) => {
   const r = gate(rustRepo(t, ORIGINAL.replace(ONE_LINE, REWRAPPED), "fmt-green"));
-  assert.match(r.text, /\] pass +rustfmt:2021 /, r.text);
-  assert.doesNotMatch(r.text, /fail +rustfmt/);
+  assert.equal(r.status, 0, r.text);
+  assert.match(r.text, /^scan rustfmt:2021: 1 row\(s\) pass/m);
 });
 
 test("canonical regeneration positive control: generated Rust (`@generated`) keeps its own formatting", { skip: RUSTFMT ? false : "no rustfmt on this host" }, (t) => {
   const r = gate(rustRepo(t, `// @generated by a code generator\n${ORIGINAL}`, "fmt-pos"));
-  assert.doesNotMatch(r.text, /rustfmt:2021/, r.text);
+  assert.equal(r.status, 0, r.text);
+  assert.match(r.text, /^scan rustfmt:2021: nothing to check/m);
 });

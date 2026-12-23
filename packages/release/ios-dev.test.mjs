@@ -280,16 +280,15 @@ test("UI test journeys: uiTests validates strictly and generates build-for-testi
 });
 
 // ---- running the generated commands through the production native runner -----------------------------------------------------
-// `realRunner` is the REAL production runner on a Mac host description: planning (the door, the adapter grammar, the capability check) and every refusal are the real code and launch nothing. Only the broker's
+// `realRunner` is the REAL production runner on a Mac host description: planning (the door and the adapter launch) and every refusal are the real code and launch nothing. Only the broker's
 // EXECUTION is stood in for in `standIn`, with the output roles computed by the real grammar (what a carrier reads back from a signed receipt). It is a unit seam, never Mac evidence.
 const MAC_ENV = { PATH: "/usr/bin", HOME: "/Users/rk" };
 const MAC_CLIENT = managedRuntimeClient(MAC_ENV, "darwin", () => true);
-const realRunner = (cwd, brokerCapabilities) => createNativeRunner({
+const realRunner = (cwd) => createNativeRunner({
   cwd, env: MAC_ENV, platform: "darwin", exists: (p) => p === MAC_CLIENT, which: (c) => (c === "rustright" ? ["/elsewhere/on/path/rustright"] : []), readFile: () => "",
-  ...(brokerCapabilities ? { brokerCapabilities } : {}),
 });
-function standIn({ cwd, brokerCapabilities, execute = () => ({ status: 0 }), outputDir = path.join(cwd, "broker-output") }) {
-  const real = realRunner(cwd, brokerCapabilities);
+function standIn({ cwd, execute = () => ({ status: 0 }), outputDir = path.join(cwd, "broker-output") }) {
+  const real = realRunner(cwd);
   const launched = [];
   let jobs = 0;
   return {
@@ -308,7 +307,7 @@ function standIn({ cwd, brokerCapabilities, execute = () => ({ status: 0 }), out
       launched.push({ command, args: [...sent] });
       const raw = execute({ command, args: [...sent], byRole });
       const ok = raw.status === 0;
-      return { ok, status: raw.status, signal: null, stdout: raw.stdout ?? "", stderr: raw.stderr ?? "", error: null, refusal: null, tool, adapter: NATIVE_ADAPTERS[tool].adapter, capability: NATIVE_ADAPTERS[tool].capability, argv: [...sent], carried: true, relativeCwd: "", requestId: jobId, outputDir, outputs: ok ? { ok: true, source: "receipt", state, outputs: mapped.outputs, byRole } : null, nestedChildren: null };
+      return { ok, status: raw.status, signal: null, stdout: raw.stdout ?? "", stderr: raw.stderr ?? "", error: null, refusal: null, tool, adapter: NATIVE_ADAPTERS[tool].adapter, argv: [...sent], carried: true, relativeCwd: "", requestId: jobId, outputDir, outputs: ok ? { ok: true, source: "receipt", state, outputs: mapped.outputs, byRole } : null, nestedChildren: null };
     },
   };
 }
@@ -328,8 +327,8 @@ test("the dev build and the UI test journeys are admitted by the real native doo
   const [build, test] = iosUiTestCommands(dev, { root: dir, destinationId: DEVICE_ID }).map((command) => runner.plan(command.cmd, command.args, { cwd: dir }).native.args);
   assert.deepEqual(nativeManagedOutputs("xcodebuild", build, { state }).outputs.map((entry) => entry.role), ["derived-data", "result-bundle"], "build-for-testing is a test-mode call: the same managed DerivedData the test call reuses, and its own run-unique bundle");
   assert.deepEqual(nativeManagedOutputs("xcodebuild", test, { state, jobId: "job-9" }).outputs.map((entry) => entry.role), ["derived-data", "result-bundle"]);
-  // the owned spellings the old generator emitted are refused by the real door
-  assert.throws(() => runner.plan("xcodebuild", [...iosUiTestCommands(dev, { root: dir, destinationId: DEVICE_ID })[1].args, "-resultBundlePath", "/x/r.xcresult"], { cwd: dir }), (error) => error.code === "RK_BUILD_LAUNCH_REFUSED" && error.reason === "RK_NATIVE_TOOL_REFUSED");
+  // a path outside the step's directory is refused by the real door
+  assert.throws(() => runner.plan("xcodebuild", ["-project", "/x/Other.xcodeproj", "-scheme", "Pulse", "build"], { cwd: dir }), (error) => error.code === "RK_BUILD_LAUNCH_REFUSED" && error.reason === "RK_NATIVE_TOOL_REFUSED");
 });
 
 test("runIosDevelopmentCommands runs xcodegen and xcodebuild only as native adapter jobs, in order, and returns the managed derived-data and result-bundle read back from the outputs", () => {
@@ -354,20 +353,16 @@ test("runIosDevelopmentCommands runs xcodegen and xcodebuild only as native adap
   assert.deepEqual(seen, ["node"]);
 });
 
-test("a missing runner, an unadvertised capability and a refused argv stop the whole sequence before the FIRST launch (no spawn fallback)", () => {
+test("a missing runner and a refused argv stop the whole sequence before the FIRST launch (no spawn fallback)", () => {
   const dir = tempRoot("rk-ios-dev-run-");
   const dev = validateIosDevelopment(base({ install: simulator() }), { root: dir });
   const commands = iosDevelopmentBuildCommands(dev, { root: dir, destinationId: SIM_UDID });
   coded("DEV_IOS_NATIVE_REQUIRED", () => runIosDevelopmentCommands(commands, { root: dir, log: () => {} }));
   coded("DEV_IOS_NATIVE_REQUIRED", () => runIosDevelopmentCommands(commands, { native: { run: () => ({}) }, root: dir, log: () => {} }));
-  // xcodegen is advertised, xcodebuild is not: planning every native command first means xcodegen is not launched either.
-  const noBuild = standIn({ cwd: dir, brokerCapabilities: ["adapter:rightkit-xcodegen"] });
-  assert.throws(() => runIosDevelopmentCommands(commands, { native: noBuild, root: dir, log: () => {} }), (error) => error instanceof IosDevelopmentError && error.code === "DEV_IOS_NATIVE_REFUSED" && /RK_NATIVE_CAPABILITY_MISSING[^]*adapter:rightkit-xcodebuild/.test(error.message));
-  assert.equal(noBuild.launched.length, 0);
-  // an argv with no managed form (an owned output) is refused by the real door before anything runs
-  const owned = standIn({ cwd: dir });
-  assert.throws(() => runIosDevelopmentCommands([...commands.slice(0, 1), { ...commands[1], args: [...commands[1].args, "-derivedDataPath", "/x/dd"] }], { native: owned, root: dir, log: () => {} }), (error) => error.code === "DEV_IOS_NATIVE_REFUSED" && /RK_NATIVE_TOOL_REFUSED/.test(error.message));
-  assert.equal(owned.launched.length, 0);
+  // The second command names a project outside the step's directory: planning every native command first means xcodegen is not launched either.
+  const outside = standIn({ cwd: dir });
+  assert.throws(() => runIosDevelopmentCommands([commands[0], { ...commands[1], args: [...commands[1].args, "-project", "/x/Other.xcodeproj"] }], { native: outside, root: dir, log: () => {} }), (error) => error instanceof IosDevelopmentError && error.code === "DEV_IOS_NATIVE_REFUSED" && /RK_NATIVE_TOOL_REFUSED/.test(error.message));
+  assert.equal(outside.launched.length, 0);
   // a failing call is a typed build failure with its output tail; a refusal at run time is carried through
   const failing = standIn({ cwd: dir, execute: ({ command }) => (command === "xcodebuild" ? { status: 65, stderr: "** BUILD FAILED **" } : { status: 0 }) });
   assert.throws(() => runIosDevelopmentCommands(commands, { native: failing, root: dir, log: () => {} }), (error) => error.code === "DEV_IOS_BUILD_FAILED" && /BUILD FAILED/.test(error.message) && /\(65\)/.test(error.message));

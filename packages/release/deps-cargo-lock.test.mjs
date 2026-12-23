@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, unlinkSync, w
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { CARRIED_CARGO_MAP_ENV } from "./carried-cargo.mjs";
+import { CARRIED_CARGO_MAP_ENV } from "./stage-seam.mjs";
 import { CHECKOUT_ENV } from "./gate-stages.mjs";
 import { cargoUpdateArgv, parsePins, runCargoLockCommand, updateCargoLock } from "./deps-cargo-lock.mjs";
 

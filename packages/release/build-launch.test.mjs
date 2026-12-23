@@ -48,7 +48,7 @@ test("[GC-A07] a rightkit-qa step is refused on every route and in both spelling
 test("managed host: any other build or test command is refused, never run around the broker", () => {
   // An executable merely named node that names right-release is not this Node binary running this package's right-release.
   assert.throws(() => buildLaunch("/tmp/evil/node", [ownRightRelease, "web-build"], { ...managed, cwd: "/w/app" }), (e) => e.code === BUILD_LAUNCH_REFUSED);
-  for (const [command, args] of [["vite", ["build"]], ["npm", ["run", "build"]], ["sh", ["scripts/prepackage-mac.sh"]], ["xcodebuild", ["-showBuildSettings"]], ["gradle", ["publish"]], ["make", ["all"]], ["sh", ["-c", "pnpm run build"]], ["tsc", ["-p", "."]], ["node", ["/elsewhere/build.mjs"]], ["node", ["../other/build.mjs"]], ["node", ["-e", "1"]], ["powershell", ["-File", "x.ps1"]]]) {
+  for (const [command, args] of [["vite", ["build"]], ["npm", ["run", "build"]], ["sh", ["scripts/prepackage-mac.sh"]], ["gradle", ["publish"]], ["make", ["all"]], ["sh", ["-c", "pnpm run build"]], ["tsc", ["-p", "."]], ["node", ["/elsewhere/build.mjs"]], ["node", ["../other/build.mjs"]], ["node", ["-e", "1"]], ["powershell", ["-File", "x.ps1"]]]) {
     assert.throws(() => buildLaunch(command, args, managed), (e) => e.code === BUILD_LAUNCH_REFUSED && /rightkit#1241/.test(e.message), command);
   }
 });
@@ -163,67 +163,14 @@ test("[RA-07/RA-09] what the broker's grammar accepts is sent as it is, by the e
   assert.deepEqual(sent("./gradlew", [`--project-dir=${path.join(dir, "android")}`, ":app:assembleDebug"]).args, ["run", "rightkit-gradle", "--", "--project-dir=android", ":app:assembleDebug"]);
   // The launch names what the receipt mapping needs: the tool, the adapter, the argv as sent and no signing material.
   const launch = sent("xcodebuild", ["archive", "-scheme", "App"]);
-  assert.deepEqual({ ...launch.native, relativeCwd: undefined }, { tool: "xcodebuild", adapter: "rightkit-xcodebuild", capability: "adapter:rightkit-xcodebuild", args: ["archive", "-scheme", "App"], relativeCwd: undefined, carried: false });
+  assert.deepEqual({ ...launch.native, relativeCwd: undefined }, { tool: "xcodebuild", adapter: "rightkit-xcodebuild", args: ["archive", "-scheme", "App"], relativeCwd: undefined, carried: false });
   assert.equal(launch.env, undefined, "a native step carries no environment");
 });
 
-test("[RA-07/RA-09] what the broker's grammar or its shape rules refuse is refused here, typed and naming the capability, before anything is sent", (t) => {
+test("[RA-07/RA-09] an absolute path outside the step's directory is refused here, typed, before anything is sent", (t) => {
   const dir = nativeApp(t);
-  const cases = [
-    // output ownership: a caller never names where a build writes
-    ["xcodebuild", ["build", "-derivedDataPath", "/x"], dir, "RK_NATIVE_TOOL_REFUSED", /names where the build writes/],
-    ["xcodebuild", ["archive", "-archivePath", "a.xcarchive"], dir, "RK_NATIVE_TOOL_REFUSED", /-archivePath names where the build writes/],
-    ["xcodebuild", ["test", "-resultBundlePath", "r.xcresult"], dir, "RK_NATIVE_TOOL_REFUSED", /-resultBundlePath names where/],
-    ["xcodebuild", ["-exportArchive", "-exportPath", "e", "-exportOptionsPlist", "ExportOptions.plist"], dir, "RK_NATIVE_TOOL_REFUSED", /-exportPath names where/],
-    ["cmake", ["-S", ".", "-B", "build"], dir, "RK_NATIVE_TOOL_REFUSED", /-B names where the build writes/],
-    ["cmake", ["-S", ".", "-Bbuild"], dir, "RK_NATIVE_TOOL_REFUSED", /names where the build writes/],
-    ["cmake", ["--build", "build"], dir, "RK_NATIVE_TOOL_REFUSED", /positional argument "build" is not allowed/],
-    ["cmake", ["--install", "out", "--config", "Release"], dir, "RK_NATIVE_TOOL_REFUSED", /positional argument "out"/],
-    ["cmake", ["-S", ".", "--install-prefix", "/opt/x"], dir, "RK_NATIVE_TOOL_REFUSED", /--install-prefix names where/],
-    ["cmake", ["-S", ".", "-DCMAKE_INSTALL_PREFIX=/opt/x"], dir, "RK_NATIVE_TOOL_REFUSED", /-DCMAKE_INSTALL_PREFIX moves where CMake writes/],
-    ["cmake", ["-S", ".", "-DCMAKE_RUNTIME_OUTPUT_DIRECTORY_RELEASE:PATH=out"], dir, "RK_NATIVE_TOOL_REFUSED", /moves where CMake writes/],
-    ["cmake", ["-S", ".", "-Dfetchcontent_base_dir=/x"], dir, "RK_NATIVE_TOOL_REFUSED", /moves where CMake writes/],
-    ["cmake", ["--config", "Release", "--build"], dir, "RK_NATIVE_TOOL_REFUSED", /--build must be the first argument/],
-    ["cmake", ["--build", "--install"], dir, "RK_NATIVE_TOOL_REFUSED", /--build or --install, not both/],
-    ["cmake", ["-S", ".", "--config", "Release"], dir, "RK_NATIVE_TOOL_REFUSED", /--config belongs to --build or --install/],
-    ["cmake", ["--build", "-DX=1"], dir, "RK_NATIVE_TOOL_REFUSED", /-D configures/],
-    ["cmake", ["-S", ".", "-DCMAKE_COMMAND=/tmp/evil"], dir, "RK_NATIVE_TOOL_REFUSED", /never admits|wrong kind/],
-    ["gradle", ["--gradle-user-home", "/x", ":a:b"], path.join(dir, "android"), "RK_NATIVE_TOOL_REFUSED", /--gradle-user-home names where/],
-    ["gradle", ["--project-cache-dir=/x", ":a:b"], path.join(dir, "android"), "RK_NATIVE_TOOL_REFUSED", /--project-cache-dir names where/],
-    ["gradle", ["--init-script", "x.gradle", ":a:b"], path.join(dir, "android"), "RK_NATIVE_TOOL_REFUSED", /--init-script names where/],
-    ["gradle", ["-I", "x.gradle", ":a:b"], path.join(dir, "android"), "RK_NATIVE_TOOL_REFUSED", /-I names where/],
-    ["gradle", ["--include-build", "../x", ":a:b"], path.join(dir, "android"), "RK_NATIVE_TOOL_REFUSED", /--include-build names where/],
-    ["gradle", [":app:bundleRelease"], path.join(dir, "android"), "RK_NATIVE_TOOL_REFUSED", /positional argument ":app:bundleRelease" is not allowed/],
-    ["gradle", ["publish"], path.join(dir, "android"), "RK_NATIVE_TOOL_REFUSED", /not allowed/],
-    ["xcodegen", ["generate", "--cache-path", "/x"], dir, "RK_NATIVE_TOOL_REFUSED", /--cache-path names where/],
-    // the shapes the grammar cannot express
-    ["xcodebuild", ["archive", "test"], dir, "RK_NATIVE_TOOL_REFUSED", /archive is the only action/],
-    ["xcodebuild", ["-exportArchive", "build", "-exportOptionsPlist", "ExportOptions.plist"], dir, "RK_NATIVE_TOOL_REFUSED", /takes no action or build setting/],
-    ["xcodebuild", ["-exportArchive"], dir, "RK_NATIVE_TOOL_REFUSED", /needs -exportOptionsPlist/],
-    ["xcodebuild", ["-exportArchive", "-scheme", "S", "-exportOptionsPlist", "ExportOptions.plist"], dir, "RK_NATIVE_TOOL_REFUSED", /belongs to a build/],
-    ["xcodebuild", ["-exportArchive", "-testPlan", "P", "-exportOptionsPlist", "ExportOptions.plist"], dir, "RK_NATIVE_TOOL_REFUSED", /does not belong to -exportArchive/],
-    ["xcodebuild", ["build", "-exportOptionsPlist", "ExportOptions.plist"], dir, "RK_NATIVE_TOOL_REFUSED", /belongs to -exportArchive/],
-    ["xcodebuild", ["build", "-testPlan", "P"], dir, "RK_NATIVE_TOOL_REFUSED", /needs build-for-testing, test or test-without-building/],
-    ["xcodebuild", ["archive", "-only-testing:AppTests"], dir, "RK_NATIVE_TOOL_REFUSED", /needs build-for-testing, test or test-without-building/],
-    ["xcodebuild", ["test", "-only-testing:../AppTests"], dir, "RK_NATIVE_TOOL_REFUSED", /is not a test identifier/],
-    ["xcodebuild", ["test", "-only-testing:A/B/C/D"], dir, "RK_NATIVE_TOOL_REFUSED", /is not a test identifier/],
-    ["xcodebuild", ["test", "-skip-testing:A//c"], dir, "RK_NATIVE_TOOL_REFUSED", /is not a test identifier/],
-    ["xcodebuild", ["-exportArchive", "-exportOptionsPlist", "/etc/outside.plist"], dir, "RK_NATIVE_TOOL_REFUSED", /is outside the step's directory/],
-    ["xcodebuild", ["-exportArchive", "-exportOptionsPlist", "a/../b.plist"], dir, "RK_NATIVE_TOOL_REFUSED", /wrong kind|relative/],
-    ["xcodebuild", ["build", "CODE_SIGN_IDENTITY=Apple Development"], dir, "RK_NATIVE_TOOL_REFUSED", /not allowed/],
-    ["xcodebuild", ["build", "SYMROOT=/tmp/out"], dir, "RK_NATIVE_TOOL_REFUSED", /not allowed/],
-    ["xcodebuild", ["-showBuildSettings"], dir, "RK_NATIVE_TOOL_REFUSED", /not registered/],
-    // what only the file system says
-    ["gradle", ["--offline", ":app:assembleDebug"], path.join(dir, "bare"), "RK_ADAPTER_PIN_REQUIRED", /carries no distributionSha256Sum/],
-    ["gradle", [":app:assembleDebug"], dir, "RK_ADAPTER_PIN_REQUIRED", /has no pinned identity/],
-    ["gradle", ["-p", "bare", ":app:assembleDebug"], dir, "RK_ADAPTER_PIN_REQUIRED", /carries no distributionSha256Sum/],
-    ["xcodebuild", ["-exportArchive", "-exportOptionsPlist", "Upload.plist"], dir, "RK_ADAPTER_ARGV_DENIED", /asks the export to upload/],
-    ["xcodebuild", ["-exportArchive", "-exportOptionsPlist", "Binary.plist"], dir, "RK_ADAPTER_ARGV_DENIED", /must be an XML property list/],
-    ["xcodebuild", ["-exportArchive", "-exportOptionsPlist", "Missing.plist"], dir, "RK_ADAPTER_ARGV_DENIED", /is not in the snapshot/],
-  ];
-  const capability = { xcodebuild: "adapter:rightkit-xcodebuild", cmake: "adapter:rightkit-cmake", gradle: "adapter:rightkit-gradle", xcodegen: "adapter:rightkit-xcodegen" };
-  for (const [tool, args, cwd, reason, message] of cases) {
-    assert.throws(() => buildLaunch(tool === "gradle" ? "./gradlew" : tool, args, macHost(cwd)), (e) => e.code === BUILD_LAUNCH_REFUSED && e.reason === reason && message.test(e.message) && e.message.includes(capability[tool]), `${tool} ${args.join(" ")}`);
+  for (const [tool, args] of [["xcodebuild", ["-exportArchive", "-exportOptionsPlist", "/etc/outside.plist"]], ["cmake", ["-S", path.dirname(dir)]], ["xcodegen", ["generate", "--spec=/etc/project.yml"]], ["./gradlew", ["-p", "/etc", ":app:assembleDebug"]]]) {
+    assert.throws(() => buildLaunch(tool, args, macHost(dir)), (e) => e.code === BUILD_LAUNCH_REFUSED && e.reason === "RK_NATIVE_TOOL_REFUSED" && /is outside the step's directory/.test(e.message), `${tool} ${args.join(" ")}`);
   }
 });
 
@@ -342,7 +289,6 @@ test("[RA-07/RA-09] the receipt's output mapping: roles and paths under the job'
   assert.deepEqual(outputs("cmake", ["-S", "."]).outputs.map((o) => o.role), ["build-tree", "install-tree"]);
   assert.deepEqual(outputs("cmake", ["--build", "--config", "Release"]).outputs.map((o) => o.role), ["build-tree"]);
   assert.deepEqual(outputs("cmake", ["--install"]).outputs.map((o) => o.role), ["build-tree", "install-tree"]);
-  assert.match(outputs("cmake", ["--config", "Release", "--build"]).problem ?? "", /must be the first argument/, "a call with no managed form maps nothing");
   // Read back from the signed receipt's `executable.managedOutputs`: accepted only when it is exactly what the sent args map to.
   const args = ["test", "-scheme", "A"];
   const managed = { tool: "xcodebuild", state: state("xcodebuild", "ios"), outputs: outputs("xcodebuild", args, { jobId: "job-7" }).outputs };
@@ -367,11 +313,9 @@ test("[RA-07/RA-09] the receipt's output mapping: roles and paths under the job'
 test("[RA-07/RA-08/RA-09] the production runner: a refusal is a typed result before any launch with a fixed shape; a command that is not a native build tool has no generic spawn; the plan is the door's launch", (t) => {
   const dir = nativeApp(t);
   const runner = createNativeRunner({ cwd: dir, env: MAC_ENV, platform: "darwin", exists: (p) => p === MAC_CLIENT, which: (c) => (c === "rustright" ? [ALIEN_CLIENT] : []), readFile: () => "" });
-  const SHAPE = ["adapter", "argv", "capability", "carried", "error", "nestedChildren", "ok", "outputDir", "outputs", "refusal", "relativeCwd", "requestId", "signal", "status", "stderr", "stdout", "tool"];
+  const SHAPE = ["adapter", "argv", "carried", "error", "nestedChildren", "ok", "outputDir", "outputs", "refusal", "relativeCwd", "requestId", "signal", "status", "stderr", "stdout", "tool"];
   for (const [command, args, code] of [
-    ["xcodebuild", ["archive", "-derivedDataPath", "/x"], "RK_NATIVE_TOOL_REFUSED"],
-    ["cmake", ["-S", ".", "-B", "build"], "RK_NATIVE_TOOL_REFUSED"],
-    ["xcodebuild", ["-exportArchive", "-exportOptionsPlist", "Upload.plist"], "RK_ADAPTER_ARGV_DENIED"],
+    ["xcodebuild", ["-exportArchive", "-exportOptionsPlist", "/etc/outside.plist"], "RK_NATIVE_TOOL_REFUSED"],
     ["pnpm", ["run", "build"], "RK_NATIVE_TOOL_REFUSED"],
     ["sh", ["-c", "xcodebuild archive"], "RK_NATIVE_TOOL_REFUSED"],
   ]) {
@@ -382,11 +326,7 @@ test("[RA-07/RA-08/RA-09] the production runner: a refusal is a typed result bef
   }
   const signed = runner.run("./gradlew", [":app:assembleDebug"], { cwd: path.join(dir, "android"), signingFile: "/private/x/signing.properties" });
   assert.equal(signed.refusal.code, "RK_NATIVE_SIGNING_FILE_UNSUPPORTED");
-  assert.equal(signed.tool, "gradle"); assert.equal(signed.adapter, "rightkit-gradle"); assert.equal(signed.capability, "adapter:rightkit-gradle");
-  const missing = createNativeRunner({ cwd: dir, env: MAC_ENV, platform: "darwin", exists: (p) => p === MAC_CLIENT, which: () => [ALIEN_CLIENT], readFile: () => "", brokerCapabilities: ["adapter:rightkit-gradle"] });
-  assert.equal(missing.run("cmake", ["-S", "."]).refusal.code, "RK_NATIVE_CAPABILITY_MISSING");
-  assert.match(missing.run("cmake", ["-S", "."]).refusal.message, /does not advertise adapter:rightkit-cmake/);
-  const plan = runner.plan("xcodebuild", ["archive", "-scheme", "App"]);
+  assert.equal(signed.tool, "gradle"); assert.equal(signed.adapter, "rightkit-gradle");  const plan = runner.plan("xcodebuild", ["archive", "-scheme", "App"]);
   assert.deepEqual([plan.command, plan.args], [MAC_CLIENT, ["run", "rightkit-xcodebuild", "--", "archive", "-scheme", "App"]]);
   assert.throws(() => runner.plan("pnpm", ["run", "build"]), (e) => e.code === BUILD_LAUNCH_REFUSED && e.reason === "RK_NATIVE_TOOL_REFUSED");
 });

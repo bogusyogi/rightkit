@@ -373,7 +373,7 @@ test("does not forward signing or RightApps credentials into the Wrangler upload
 });
 
 for (const mode of ["unsealed", "mismatch", "swap", "happy"]) {
-  test(`model promote: ${mode} uses production upload boundary with mocked transport`, async () => {
+  test(`model promote: ${mode} uses the production upload boundary against a stand-in R2`, async (t) => {
     const root = mkdtempSync(path.join(os.tmpdir(), "rightkit-model-byte-test-"));
     try {
       const input = request(), bytes = Buffer.from("model fixture"), proof = Buffer.from("evaluation");
@@ -384,25 +384,29 @@ for (const mode of ["unsealed", "mismatch", "swap", "happy"]) {
       if (mode === "unsealed") delete input.config.artifact.sha256;
       if (mode === "mismatch") writeFileSync(input.artifactFile, "tampered");
       const events = [], remote = new Map();
+      // The pointer still goes up through `run`; the object goes up in process, to the S3 route over fetch (239ac8f5e).
       const run = (_command, args, options) => {
-        const key = args[args.indexOf("put") + 1] ?? args[args.indexOf("get") + 1];
-        if (args.includes("put")) {
-          events.push("put");
-          if (args.includes("--pipe")) remote.set(key, Buffer.from(options.input));
-          else {
-            if (mode === "swap") writeFileSync(input.artifactFile, "swapped during transport");
-            remote.set(key, readFileSync(args[args.indexOf("--file") + 1]));
-          }
-          return { status: 0 };
-        }
-        if (args.includes("get")) {
-          events.push("get");
-          const target = args[args.indexOf("get") + 1];
-          writeFileSync(args[args.indexOf("--file") + 1], remote.get(target)); return { status: 0 };
-        }
-        throw new Error(`unexpected ${args}`);
+        if (!args.includes("put") || !args.includes("--pipe")) throw new Error(`unexpected ${args}`);
+        events.push("put");
+        remote.set(args[args.indexOf("put") + 1], Buffer.from(options.input));
+        return { status: 0 };
       };
-      const deps = { upload: (args) => defaultUpload(args, { run }), register: async () => events.push("register") };
+      const fetchImpl = async (url, { method = "GET", body } = {}) => {
+        const { hostname, pathname } = new URL(url);
+        if (hostname === "api.cloudflare.com") return new Response(JSON.stringify({ success: true, result: { id: "stand-in-key", status: "active" } }));
+        assert.ok(hostname.endsWith(".r2.cloudflarestorage.com"), url);
+        if (method === "PUT") {
+          events.push("put");
+          remote.set(pathname, mode === "swap" ? Buffer.from("other bytes!!") : Buffer.from(body));
+          return new Response("");
+        }
+        events.push("get");
+        return new Response(remote.get(pathname));
+      };
+      const hadToken = Object.hasOwn(process.env, "CLOUDFLARE_API_TOKEN"), token = process.env.CLOUDFLARE_API_TOKEN;
+      t.after(() => { if (hadToken) process.env.CLOUDFLARE_API_TOKEN = token; else delete process.env.CLOUDFLARE_API_TOKEN; });
+      process.env.CLOUDFLARE_API_TOKEN = "stand-in-token";
+      const deps = { upload: (args) => defaultUpload(args, { run, fetchImpl }), register: async () => events.push("register") };
       if (mode === "happy") {
         await promoteRuntimeArtifact(input, deps);
         assert.deepEqual(events, ["put", "get", "register", "put"]);

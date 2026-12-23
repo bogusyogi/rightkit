@@ -7,8 +7,8 @@ import { DEFAULT_STORAGE_THRESHOLD_BYTES, findInstallerCopyScripts, findLargeRep
 import fs from "node:fs";
 import os from "node:os";
 
-// macOS: /private/tmp is the real path behind /tmp. Elsewhere: the system temp directory in its real, long form.
-const TEST_TMP = process.platform === "darwin" ? "/private/tmp" : fs.realpathSync.native(os.tmpdir());
+// The system temp directory in its real, long form.
+const TEST_TMP = fs.realpathSync.native(os.tmpdir());
 
 test("doctor reports installer-copy scripts without blocking", () => {
   const root = mkdtempSync(path.join(TEST_TMP, "rightkit-installer-doctor-"));

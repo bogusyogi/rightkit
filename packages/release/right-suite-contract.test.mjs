@@ -27,7 +27,6 @@ import { assertSwiftDoc, proveSwiftMutations } from "../../scripts/ci/swift-work
 import { parseYaml } from "../../scripts/ci/workflow-yaml.mjs";
 
 import { pendingUpdaterEndpoint, SUITE_API_CONTRACT_HOSTS } from "./suite-api-literal.mjs";
-import { validateDevelopmentConfig } from "./development.mjs";
 import { simulateHostPlatform } from "./test-support/simulated-host.mjs";
 
 // RightKit's own root is this file's grandparent, whatever the checkout directory is called: the gate tests a snapshot of the commit, which is not named `rightkit`.
@@ -747,7 +746,6 @@ for (const app of apps) {
           const owner = step.args.includes("right-release") ? "right-release" : step.args.includes("tauri") ? "tauri" : null;
           assert.ok(owner, `${app.key} ${platform} dev step must call a shared owner (right-release or tauri): ${JSON.stringify(step.args)}`);
         }
-        assert.doesNotThrow(() => validateDevelopmentConfig(config, platform, { root }), `${app.key} ${platform} development target must validate`);
       }
       context.diagnostic(`${app.key} release not ready: ${config.releaseReadiness.reason}`);
     } else {

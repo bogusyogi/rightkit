@@ -6,6 +6,10 @@ import test from "node:test";
 import { spawnSync } from "./background-process.mjs";
 import { MANIFEST_FILE, scanApp } from "./ownership.mjs";
 import { FINGERPRINT_SAMPLES } from "./fixtures/ownership/source-fingerprint-samples.mjs";
+import { needsRealHost } from "./test-support/real-host.mjs";
+
+// The product names /usr/bin/git by path; on a Mac that is Apple's forwarder, which the closed setting refuses to start.
+const NATIVE_GIT = { skip: process.platform === "darwin" && needsRealHost("runs /usr/bin/git, which the ownership key authority names by path") };
 
 const catalog = JSON.parse(readFileSync(path.join(import.meta.dirname, MANIFEST_FILE), "utf8"));
 const sourceFingerprints = catalog.capabilities.flatMap((c) => c.fingerprints.filter((f) => f.type === "source").map((f) => ({ ...f, owner: c.package })));
@@ -36,7 +40,7 @@ const samplesRepo = (kind) => {
   return { root: repo(files), expected };
 };
 
-test("added source fingerprints find hand-written reimplementations through the real scanner", () => {
+test("added source fingerprints find hand-written reimplementations through the real scanner", NATIVE_GIT, () => {
   const { root, expected } = samplesRepo("positive");
   try {
     const found = scanApp(root, catalog);
@@ -44,7 +48,7 @@ test("added source fingerprints find hand-written reimplementations through the 
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
-test("added source fingerprints ignore normal RightKit usage, comments, literals and unrelated code", () => {
+test("added source fingerprints ignore normal RightKit usage, comments, literals and unrelated code", NATIVE_GIT, () => {
   const { root, expected } = samplesRepo("negative");
   try {
     const found = scanApp(root, catalog);
@@ -52,7 +56,7 @@ test("added source fingerprints ignore normal RightKit usage, comments, literals
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
-test("source fingerprints stay quiet in extensions they do not declare", () => {
+test("source fingerprints stay quiet in extensions they do not declare", NATIVE_GIT, () => {
   const files = {}; const expected = [];
   for (const f of sampled) {
     const other = [".rs", ".ts", ".swift", ".py"].find((ext) => !f.extensions.includes(ext));
@@ -67,7 +71,7 @@ test("source fingerprints stay quiet in extensions they do not declare", () => {
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
-test("added dependency fingerprints are found only as direct manifest dependencies", () => {
+test("added dependency fingerprints are found only as direct manifest dependencies", NATIVE_GIT, () => {
   const deps = catalog.capabilities.flatMap((c) => c.fingerprints.filter((f) => f.type === "dependency" && /^(?:fsindex|jobs|license|logs|search|keychain|app-shell|onboarding|theme|qa-chrome|release)\./.test(f.id)).map((f) => ({ ...f, owner: c.package })));
   assert.ok(deps.length >= 40);
   for (const f of deps) assert.equal(f.tier, "advise", f.id);

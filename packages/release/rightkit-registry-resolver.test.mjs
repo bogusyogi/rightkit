@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { assertPublishedRightKitCargoDependencies } from "./cargo-contract.mjs";
+import { DISPATCH_SCRIPTS } from "./command-table.mjs";
 import {
   FIX, RightKitRegistryError, SNAPSHOT_FILE, assertManifestRegistryEvidence, evaluateRightKitFreshness, loadAdmittedSnapshot, loadSnapshot,
   prepareRightKitResolution, registryManifestFields, resolveRightKitPins, rightKitLockInventory, snapshotDigest, verifiedVersionMaps, writeAdmissionRecord,
@@ -48,7 +49,7 @@ function app(t, { cargo = [], npm = [] }) {
 function registry(state) {
   const calls = [];
   const json = (body, status = 200) => new Response(typeof body === "string" ? body : JSON.stringify(body), { status });
-  const fetchImpl = async (url) => {
+  const fetchImpl = async (url, init) => {
     calls.push(String(url));
     if (state.down) throw new Error("ECONNREFUSED");
     const u = new URL(url);
@@ -58,11 +59,12 @@ function registry(state) {
       return rows ? json(rows.map((row) => JSON.stringify(row)).join("\n")) : json("", 404);
     }
     if (u.host === "crates.io") {
-      if (state.apiDown) return json("", 503);
-      const name = u.pathname.split("/").at(-1);
-      return state.latest?.cargo?.[name] ? json({ crate: { max_stable_version: state.latest.cargo[name] } }) : json("", 404);
+      const [name, leaf] = u.pathname.split("/").slice(-2);
+      return leaf === "owners" && state.owners?.[name] ? json({ users: state.owners[name].map((login) => ({ kind: "user", login })) }) : json("", 404);
     }
     if (u.host === "registry.npmjs.org") {
+      // The latest-version lookup reads the full packument; lock verification reads the abbreviated one.
+      if (state.fullDocDown && init?.headers?.accept === "application/json") return json("", 503);
       const doc = state.npm?.[decodeURIComponent(u.pathname.slice(1))];
       return doc ? json(doc) : json("", 404);
     }
@@ -70,8 +72,9 @@ function registry(state) {
   };
   return { fetchImpl, calls };
 }
-const cargoRow = (version, cksum, extra = {}) => ({ name: "rightkit-foo", vers: version, cksum, yanked: false, ...extra });
-const npmDoc = (versions, latest, deprecated) => ({ "dist-tags": { latest }, versions: Object.fromEntries(Object.entries(versions).map(([v, integrity]) => [v, { dist: { integrity }, ...(deprecated?.[v] ? { deprecated: deprecated[v] } : {}) }])) });
+const PUBLISHED = "2026-10-01T00:00:00Z"; // more than the 24-hour settle before every test clock
+const cargoRow = (version, cksum, extra = {}) => ({ name: "rightkit-foo", vers: version, cksum, yanked: false, pubtime: PUBLISHED, ...extra });
+const npmDoc = (versions, latest, deprecated) => ({ "dist-tags": { latest }, time: Object.fromEntries(Object.keys(versions).map((v) => [v, PUBLISHED])), versions: Object.fromEntries(Object.entries(versions).map(([v, integrity]) => [v, { dist: { integrity }, ...(deprecated?.[v] ? { deprecated: deprecated[v] } : {}) }])) });
 const opts = (root, reg, extra = {}) => ({ root, versions: bundled, ownership, fetchImpl: reg.fetchImpl, sleep: NO_SLEEP, cacheDir: null, attempts: 2, now: () => Date.parse("2026-10-23T12:00:00Z"), warn() {}, ...extra });
 const rejects = (promise, pattern, code) => assert.rejects(promise, (error) => {
   assert.ok(error instanceof RightKitRegistryError, String(error));
@@ -92,11 +95,11 @@ async function admit(t, root, reg, extra = {}) {
 }
 const worker = (root, reg, boundSnapshot, extra = {}) => prepareRightKitResolution({ ...opts(root, reg, extra), boundSnapshot, reuse: true, admission: true });
 const lockedFoo = (version = "0.2.0", checksum = CK("2")) => ({ cargo: [{ name: "rightkit-foo", version, checksum }] });
-const fooRegistry = (extra = {}) => registry({ cargo: { "rightkit-foo": [cargoRow("0.2.0", CK("2"))] }, latest: { cargo: { "rightkit-foo": "0.2.0" } }, ...extra });
+const fooRegistry = (extra = {}) => registry({ cargo: { "rightkit-foo": [cargoRow("0.2.0", CK("2"))] }, ...extra });
 
 test("a newly published exact version absent from the bundled file resolves with an unchanged resolver package", async (t) => {
   const root = app(t, { cargo: [{ name: "rightkit-foo", version: "0.9.0", checksum: CK("a") }], npm: [{ name: "@rightkit/bar", version: "0.7.0", integrity: INTEGRITY("b") }] });
-  const reg = registry({ cargo: { "rightkit-foo": [cargoRow("0.1.0", CK("1")), cargoRow("0.9.0", CK("a"))] }, npm: { "@rightkit/bar": npmDoc({ "0.4.1": INTEGRITY("1"), "0.7.0": INTEGRITY("b") }, "0.7.0") }, latest: { cargo: { "rightkit-foo": "0.9.0" } } });
+  const reg = registry({ cargo: { "rightkit-foo": [cargoRow("0.1.0", CK("1")), cargoRow("0.9.0", CK("a"))] }, npm: { "@rightkit/bar": npmDoc({ "0.4.1": INTEGRITY("1"), "0.7.0": INTEGRITY("b") }, "0.7.0") } });
   const snapshot = await resolveRightKitPins(opts(root, reg));
   assert.deepEqual(snapshot.entries.map((e) => `${e.ecosystem}:${e.name}@${e.version}`), ["cargo:rightkit-foo@0.9.0", "npm:@rightkit/bar@0.7.0"]);
   assert.equal(snapshot.entries[0].registryDigest, CK("a"));
@@ -121,7 +124,7 @@ test("npm and Cargo are symmetric: both allow-lists carry the registry maps and 
     ["digest", (s) => { s.cargo["rightkit-foo"][0].cksum = CK("f"); s.npm["@rightkit/bar"].versions["0.4.1"].dist.integrity = INTEGRITY("f"); }, /checksum mismatch[\s\S]*integrity mismatch/],
   ]) {
     const root = app(t, { cargo: [{ name: "rightkit-foo", version: "0.1.0", checksum: CK("1") }], npm: [{ name: "@rightkit/bar", version: "0.4.1", integrity: INTEGRITY("1") }] });
-    const state = { cargo: { "rightkit-foo": [cargoRow("0.1.0", CK("1"))] }, npm: { "@rightkit/bar": npmDoc({ "0.4.1": INTEGRITY("1") }, "0.4.1") }, latest: { cargo: { "rightkit-foo": "0.1.0" } } };
+    const state = { cargo: { "rightkit-foo": [cargoRow("0.1.0", CK("1"))] }, npm: { "@rightkit/bar": npmDoc({ "0.4.1": INTEGRITY("1") }, "0.4.1") } };
     mutate(state);
     await rejects(resolveRightKitPins(opts(root, registry(state))), pattern, "refused");
     assert.ok(label);
@@ -130,13 +133,12 @@ test("npm and Cargo are symmetric: both allow-lists carry the registry maps and 
 
 test("a publication between admission and seal leaves the frozen snapshot unchanged and is never re-checked", async (t) => {
   const root = app(t, lockedFoo());
-  const state = { cargo: { "rightkit-foo": [cargoRow("0.2.0", CK("2"))] }, latest: { cargo: { "rightkit-foo": "0.2.0" } } };
+  const state = { cargo: { "rightkit-foo": [cargoRow("0.2.0", CK("2"))] } };
   const reg = registry(state);
   const admitted = await admit(t, root, reg);
   assert.equal(admitted.resolution.source, "resolved");
   const before = readFileSync(admitted.file, "utf8");
-  state.latest.cargo["rightkit-foo"] = "0.5.0"; // published after admission: the pin is now behind latest
-  state.cargo["rightkit-foo"].push(cargoRow("0.5.0", CK("5")));
+  state.cargo["rightkit-foo"].push(cargoRow("0.5.0", CK("5"))); // published after admission: the pin is now behind latest
   const calls = reg.calls.length;
   const bound = loadAdmittedSnapshot(admitted.stateRoot, IDENT);
   const sealed = await worker(root, reg, bound);
@@ -163,7 +165,6 @@ test("admission refuses a stale pin even when .rightkit/update.json holds it; th
   const write = (policy) => writeFileSync(path.join(root, ".rightkit", "update.json"), JSON.stringify({ schemaVersion: 1, sources: [], policy: { default: "auto-land", ...policy } }));
   const reg = registry({
     cargo: { "rightkit-foo": [cargoRow("0.2.0", CK("2"))] }, npm: { "@rightkit/bar": npmDoc({ "0.4.1": INTEGRITY("1"), "0.5.0": INTEGRITY("5") }, "0.5.0") },
-    latest: { cargo: { "rightkit-foo": "0.2.0" } },
   });
   write({ held: ["@rightkit/bar"] });
   await assert.rejects(prepareRightKitResolution({ ...opts(root, reg), admission: true }), (error) => error.code === "stale-pin"
@@ -179,7 +180,7 @@ test("admission refuses a stale pin even when .rightkit/update.json holds it; th
   assert.match(doctor.freshness.tasks[0], /migration lane task, not current and not permission to seal/);
   // Unheld and equal-to-latest pins are not tasks.
   write({});
-  const equal = await prepareRightKitResolution({ ...opts(root, registry({ cargo: { "rightkit-foo": [cargoRow("0.2.0", CK("2"))] }, npm: { "@rightkit/bar": npmDoc({ "0.4.1": INTEGRITY("1") }, "0.4.1") }, latest: { cargo: { "rightkit-foo": "0.2.0" } } })), admission: true });
+  const equal = await prepareRightKitResolution({ ...opts(root, registry({ cargo: { "rightkit-foo": [cargoRow("0.2.0", CK("2"))] }, npm: { "@rightkit/bar": npmDoc({ "0.4.1": INTEGRITY("1") }, "0.4.1") } })), admission: true });
   assert.deepEqual(equal.freshness, { refusals: [], newer: [], tasks: [], warnings: [], notes: [] });
 });
 
@@ -193,9 +194,8 @@ test("the stale-pin remedy names a command this package ships, backed by a depen
   // `pnpm exec right-release <subcommand> ...`: the subcommand is one the CLI dispatches, to a module that exists.
   const [, , bin, subcommand, ...rest] = command.split(" ");
   assert.equal(bin, "right-release");
-  const cli = readFileSync(path.join(here, "cli", "right-release.mjs"), "utf8");
-  const module = new RegExp(`\\["${subcommand}", "([^"]+)"\\]`).exec(cli)?.[1];
-  assert.equal(module, "outdated-command.mjs", `right-release ${subcommand} is not wired in cli/right-release.mjs`);
+  assert.equal(DISPATCH_SCRIPTS.get(subcommand), "outdated-command.mjs", `right-release ${subcommand} is not wired in command-table.mjs`);
+  assert.ok(existsSync(path.join(here, "outdated-command.mjs")));
   assert.ok(Object.hasOwn(JSON.parse(readFileSync(path.join(here, "package.json"), "utf8")).bin, bin), `${bin} is a bin of this package`);
   assert.deepEqual(rest, ["run"]);
   // The updater the command runs is a pinned dependency of this package, and it is the package that ships right-update.
@@ -213,7 +213,7 @@ test("the built-in right-update held pattern (sign|secur|licen|credential) is no
   writeFileSync(path.join(root, ".git"), "");
   mkdirSync(path.join(root, ".rightkit"));
   writeFileSync(path.join(root, ".rightkit", "update.json"), JSON.stringify({ schemaVersion: 1, sources: [], policy: { default: "auto-land" } }));
-  const reg = registry({ cargo: { "rightkit-license": [{ name: "rightkit-license", vers: "0.1.2", cksum: CK("3"), yanked: false }, { name: "rightkit-license", vers: "0.2.0", cksum: CK("4"), yanked: false }] }, latest: { cargo: { "rightkit-license": "0.2.0" } } });
+  const reg = registry({ cargo: { "rightkit-license": [{ name: "rightkit-license", vers: "0.1.2", cksum: CK("3"), yanked: false, pubtime: PUBLISHED }, { name: "rightkit-license", vers: "0.2.0", cksum: CK("4"), yanked: false, pubtime: PUBLISHED }] } });
   const result = await prepareRightKitResolution({ ...opts(root, reg, { ownership: own }), versions: { ...bundled, cargo: { ...bundled.cargo, "rightkit-license": "0.1.2" } } });
   assert.deepEqual(result.freshness.tasks, []);
   assert.equal(result.freshness.newer.length, 1);
@@ -295,27 +295,20 @@ test("sealed manifests require versioned registry evidence; only a named pre-0.6
 
 // ----------------------------------------------------------------------------------------------- finding 5: latest observations
 
-test("the latest row is always the live registry state; a withdrawn previous latest needs no cache deletion and a stale answer is a recoverable conflict", async (t) => {
+test("the latest row is always the live registry state; a withdrawn previous latest needs no cache deletion", async (t) => {
   const cacheDir = path.join(tempDir(t), "cache");
   const root = app(t, lockedFoo());
-  const state = { cargo: { "rightkit-foo": [cargoRow("0.2.0", CK("2")), cargoRow("0.4.0", CK("4"))] }, latest: { cargo: { "rightkit-foo": "0.4.0" } } };
+  const state = { cargo: { "rightkit-foo": [cargoRow("0.2.0", CK("2")), cargoRow("0.4.0", CK("4"))] } };
   const cacheFile = path.join(cacheDir, "latest", "cargo", "rightkit-foo.json");
   let snapshot = await resolveRightKitPins(opts(root, registry(state), { cacheDir }));
   assert.equal(snapshot.latest[0].latest, "0.4.0");
   assert.equal(JSON.parse(readFileSync(cacheFile, "utf8")).highWater.version, "0.4.0");
-  // The registry answers lower while 0.4.0 is still published: stale or out of order. Never downgrade silently.
-  state.latest.cargo["rightkit-foo"] = "0.3.0";
-  state.cargo["rightkit-foo"].push(cargoRow("0.3.0", CK("3")));
-  snapshot = await resolveRightKitPins(opts(root, registry(state), { cacheDir }));
-  assert.equal(snapshot.latest[0].latest, "0.3.0", "reported as the live answer, not max(previous, live)");
-  assert.equal(snapshot.latest[0].via, "live");
-  assert.deepEqual(snapshot.latest[0].conflict, { highWater: "0.4.0" });
-  assert.equal(JSON.parse(readFileSync(cacheFile, "utf8")).highWater.version, "0.4.0");
-  await assert.rejects(resolveRightKitPins(opts(root, registry(state), { cacheDir, requireLiveLatest: true })), (error) => error.recoverable === true && error.code === "eligibility-conflict" && /0\.4\.0 .*is still published/.test(error.message) && /no cache deletion is needed/.test(error.message));
   // 0.4.0 is yanked: a withdrawal. The live state wins on its own and the mark follows it; nothing is deleted by hand.
+  state.cargo["rightkit-foo"].push(cargoRow("0.3.0", CK("3")));
   state.cargo["rightkit-foo"].find((row) => row.vers === "0.4.0").yanked = true;
   snapshot = await resolveRightKitPins(opts(root, registry(state), { cacheDir, requireLiveLatest: true }));
-  assert.equal(snapshot.latest[0].latest, "0.3.0");
+  assert.equal(snapshot.latest[0].latest, "0.3.0", "reported as the live answer, not max(previous, live)");
+  assert.equal(snapshot.latest[0].via, "live");
   assert.deepEqual(snapshot.latest[0].withdrawn.version, "0.4.0");
   assert.equal(JSON.parse(readFileSync(cacheFile, "utf8")).highWater.version, "0.3.0");
   assert.match(evaluateRightKitFreshness(snapshot, null).notes.join("\n"), /previously observed latest 0\.4\.0 was withdrawn; the live registry state \(0\.3\.0\) is used/);
@@ -323,13 +316,13 @@ test("the latest row is always the live registry state; a withdrawn previous lat
 
 test("freshness outage at admission is a recoverable failure even with a cached latest; outside admission the cache is used with its age", async (t) => {
   const cacheDir = path.join(tempDir(t), "cache");
-  const root = app(t, lockedFoo());
-  const state = { cargo: { "rightkit-foo": [cargoRow("0.2.0", CK("2"))] }, latest: { cargo: { "rightkit-foo": "0.2.0" } }, apiDown: true };
+  const root = app(t, { npm: [{ name: "@rightkit/bar", version: "0.4.1", integrity: INTEGRITY("1") }] });
+  const state = { npm: { "@rightkit/bar": npmDoc({ "0.4.1": INTEGRITY("1") }, "0.4.1") }, fullDocDown: true };
   await assert.rejects(resolveRightKitPins(opts(root, registry(state), { cacheDir })), (error) => error.recoverable === true && /no cached latest observation/.test(error.message));
   await assert.rejects(prepareRightKitResolution({ ...opts(root, registry(state), { cacheDir }), admission: true }), (error) => error.recoverable === true && error.code === "registry-outage" && /freshness cannot be established at admission/.test(error.message));
-  state.apiDown = false;
+  state.fullDocDown = false;
   await resolveRightKitPins(opts(root, registry(state), { cacheDir }));
-  state.apiDown = true;
+  state.fullDocDown = true;
   const later = Date.parse("2026-10-23T12:00:00Z") + 5 * 3600 * 1000;
   await assert.rejects(prepareRightKitResolution({ ...opts(root, registry(state), { cacheDir, now: () => later }), admission: true }), (error) => error.recoverable === true && /last-observed, not current/.test(error.message));
   const snapshot = await resolveRightKitPins(opts(root, registry(state), { cacheDir, now: () => later }));
@@ -337,7 +330,7 @@ test("freshness outage at admission is a recoverable failure even with a cached 
   assert.equal(snapshot.latest[0].ageMs, 5 * 3600 * 1000);
   assert.match(evaluateRightKitFreshness(snapshot, null).notes[0], /taken from cache, 5 hours old/);
   const verdict = evaluateRightKitFreshness({ ...snapshot, latest: [{ ...snapshot.latest[0], latest: "0.9.0" }] }, null);
-  assert.match(verdict.newer[0], /pinned 0\.2\.0 -> latest 0\.9\.0 \(latest from cached observation .* 5 hours old; last-observed, not current\)/);
+  assert.match(verdict.newer[0], /pinned 0\.4\.1 -> latest 0\.9\.0 \(latest from cached observation .* 5 hours old; last-observed, not current\)/);
 });
 
 // ----------------------------------------------------------------------------------------------- ruling 4: no offline override
@@ -345,7 +338,7 @@ test("freshness outage at admission is a recoverable failure even with a cached 
 test("there is no offline override: a registry outage fails fresh admission even with a primed cache and the old environment switch", async (t) => {
   const cacheDir = path.join(tempDir(t), "cache");
   const root = app(t, lockedFoo());
-  const state = { cargo: { "rightkit-foo": [cargoRow("0.2.0", CK("2"))] }, latest: { cargo: { "rightkit-foo": "0.2.0" } } };
+  const state = { cargo: { "rightkit-foo": [cargoRow("0.2.0", CK("2"))] } };
   await resolveRightKitPins(opts(root, registry(state), { cacheDir }));
   state.down = true;
   process.env.RIGHT_RELEASE_RIGHTKIT_OFFLINE = "1";
@@ -518,10 +511,13 @@ test("the canonical lock inventory brings a sibling-directory Rust lock under ad
 
 // ----------------------------------------------------------------------------------------------- unchanged contracts
 
-test("unknown and prefix-only names, and non-canonical sources, are refused before any network call", async (t) => {
-  const reg = registry({});
+test("a crate someone else owns is refused, the @rightkit scope is trusted, and non-canonical sources are refused before any network call", async (t) => {
+  const stranger = registry({ owners: { "rightkit-imposter": ["someone-else"] } });
   let root = app(t, { cargo: [{ name: "rightkit-imposter", version: "1.0.0", checksum: CK("1") }], npm: [{ name: "@rightkit/imposter", version: "1.0.0", integrity: INTEGRITY("1") }] });
-  await rejects(resolveRightKitPins(opts(root, reg)), /rightkit-imposter 1\.0\.0[\s\S]*prefix alone does not establish ownership[\s\S]*@rightkit\/imposter/);
+  await assert.rejects(resolveRightKitPins(opts(root, stranger)), (error) => error instanceof RightKitRegistryError
+    && /rightkit-imposter 1\.0\.0[\s\S]*prefix alone does not establish ownership/.test(error.message) && !error.message.includes("@rightkit/imposter"));
+  assert.deepEqual(stranger.calls, ["https://crates.io/api/v1/crates/rightkit-imposter/owners"], "only ownership is asked; nothing is resolved");
+  const reg = registry({});
   root = app(t, { cargo: [{ name: "rightkit-foo", version: "0.1.0", source: null }, { name: "rightkit-foo", version: "0.1.1", source: "git+https://example.com/x#abc", checksum: CK("1") }, { name: "rightkit-foo", version: "0.1.2", source: SOURCE }], npm: [{ name: "@rightkit/bar", version: "0.4.1", resolution: "tarball: 'https://example.com/b.tgz', integrity: sha512-xx==" }, { name: "@rightkit/bar", version: "0.4.2", resolution: "directory: ../b, type: directory" }] });
   await rejects(resolveRightKitPins(opts(root, reg)), /does not resolve from the canonical crates\.io registry[\s\S]*has no checksum in the lock[\s\S]*does not resolve from the canonical npm registry/);
   assert.equal(reg.calls.length, 0);
@@ -573,7 +569,7 @@ test("DOCUMENTED LIMITATION: a fully consistent forged record that matches the a
   // What IS caught is inconsistency with this release or the locks (see the tests above).
 });
 
-test("an npm latest tag moved lower on purpose is followed; a derived crates.io answer lower than a published version stays a conflict", async (t) => {
+test("an npm latest tag moved lower on purpose is followed", async (t) => {
   const cacheDir = path.join(tempDir(t), "cache");
   const root = app(t, { npm: [{ name: "@rightkit/bar", version: "0.4.1", integrity: INTEGRITY("1") }] });
   const state = { npm: { "@rightkit/bar": npmDoc({ "0.4.1": INTEGRITY("1"), "0.5.0": INTEGRITY("5") }, "0.5.0") } };

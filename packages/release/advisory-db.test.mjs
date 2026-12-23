@@ -11,7 +11,8 @@ const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), "rk-advdb-test-"));
 
 // A fake git: records calls; `fetch` writes a marker so the temp dir is a recognisable checkout; rev-parse answers `head`.
 function fakeGit({ head = COMMIT, failStep = null, calls = [] } = {}) {
-  const git = (args, { cwd }) => {
+  const git = (argv, { cwd }) => {
+    const args = argv[0] === "-C" ? argv.slice(2) : argv; // git -C <dir> <command>
     calls.push({ args, cwd });
     if (args[0] === failStep) return { status: 128, stdout: "", stderr: "fatal: unable to access (503)" };
     if (args[0] === "checkout") fs.writeFileSync(path.join(cwd, "marker"), "x");
@@ -51,7 +52,7 @@ test("ensureAdvisoryDb: a present checkout at another commit is replaced, never 
   const cacheRoot = tmp(); const dest = path.join(cacheRoot, "advisory-db", COMMIT);
   fs.mkdirSync(dest, { recursive: true }); fs.writeFileSync(path.join(dest, "stale"), "x");
   const calls = [];
-  const got = ensureAdvisoryDb({ cacheRoot, pin: PIN, git: (args, o) => (args[0] === "rev-parse" && fs.existsSync(path.join(o.cwd, "stale")) ? { status: 0, stdout: `${"c".repeat(40)}\n`, stderr: "" } : fakeGit({ calls })(args, o)) });
+  const got = ensureAdvisoryDb({ cacheRoot, pin: PIN, git: (args, o) => (args.includes("rev-parse") && fs.existsSync(path.join(o.cwd, "stale")) ? { status: 0, stdout: `${"c".repeat(40)}\n`, stderr: "" } : fakeGit({ calls })(args, o)) });
   assert.equal(got, dest);
   assert.ok(!fs.existsSync(path.join(dest, "stale")));
   assert.ok(fs.existsSync(path.join(dest, "marker")));

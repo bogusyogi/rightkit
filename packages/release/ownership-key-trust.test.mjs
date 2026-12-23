@@ -278,15 +278,27 @@ test("seeded ownership-repositories.json validates; the default policy carries n
   const policy = JSON.parse(readFileSync(new URL("./ownership-default-policy.json", import.meta.url), "utf8"));
   assert.equal(validateTrustRegistry({ ...policy, repositories: seeded.repositories }).ok, true);
   assert.deepEqual(policy.repositories, []);
-  assert.equal(seeded.repositories.length, 16);
-  assert.deepEqual(seeded.repositories.slice(9).map((x) => [x.repositoryIdentity, x.visibility]), [
+  // Every repository the default install trusts, by name: one added or dropped without a decision shows here.
+  assert.deepEqual(seeded.repositories.map((x) => [x.repositoryIdentity, x.visibility]), [
+    ["https://github.com/bogusyogi/coderight", "private"],
+    ["https://github.com/bogusyogi/cutright", "private"],
+    ["https://github.com/bogusyogi/genright", "private"],
+    ["https://github.com/bogusyogi/heardright", "private"],
+    ["https://github.com/bogusyogi/mailright", "private"],
+    ["https://github.com/bogusyogi/rightsites", "private"],
+    ["https://github.com/bogusyogi/scraperight", "private"],
+    ["https://github.com/bogusyogi/viewright", "private"],
+    ["https://github.com/bogusyogi/voiceright", "private"],
     ["https://github.com/bogusyogi/postright", "private"],
     ["https://github.com/orthic-labs/cockpit", "public"],
     ["https://github.com/orthic-labs/legion", "public"],
     ["https://github.com/bogusyogi/workright", "private"],
+    ["https://github.com/orthic-labs/playright", "public"],
     ["https://github.com/orthic-labs/sellright", "public"],
-    ["https://github.com/bogusyogi/pulse", "private"],
+    ["https://github.com/bogusyogi/prana", "private"],
+    ["https://github.com/bogusyogi/rightpass", "public"],
     ["https://github.com/bogusyogi/swiftright", "private"],
+    ["https://github.com/bogusyogi/rightkit", "private"],
   ]);
   assert.equal(seeded.repositories.some((x) => /rightsuite/.test(x.repositoryIdentity)), false);
   // First install from the default policy yields exactly the committed registry entries.

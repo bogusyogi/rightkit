@@ -268,7 +268,7 @@ test("rehashLegalManifest leaves a manifest whose digests already match byte for
   assert.equal(JSON.parse(moved.text).documents[1].sha256, "x");
 });
 
-test("init prints the steps no command can do, including the host registration and trust-refresh a person runs", () => {
+test("init prints the steps no command can do, including the host registration a person runs", () => {
   const root = fixture();
   const lines = [];
   runInitCommand(["--name", "Heard Right", "--id", "app.orthiclabs.heardright", "--dir", root], { stdout: (l) => lines.push(l), stderr: () => {} });
@@ -276,7 +276,6 @@ test("init prints the steps no command can do, including the host registration a
   assert.match(text, /^next:$/m);
   for (const step of NEXT_STEPS) assert.ok(text.includes(step), step);
   assert.match(text, /ownership-repositories\.json/);
-  assert.match(text, /right-release ownership trust-refresh/);
   const dry = [];
   runInitCommand(["--name", "Heard Right", "--id", "app.orthiclabs.heardright", "--dir", fixture(), "--dry-run"], { stdout: (l) => dry.push(l), stderr: () => {} });
   assert.ok(!dry.join("\n").includes("next:"), "a dry run prints no next steps");

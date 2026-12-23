@@ -85,10 +85,13 @@ test("hardeningscan fails an artifact that carries the marker and passes one tha
   writeFileSync(bad, withMarker(PE));
   writeFileSync(good, without(PE));
   const scanner = join(import.meta.dirname, "hardeningscan.mjs");
-  const failed = spawnSync(process.execPath, [scanner, bad], { cwd: root, encoding: "utf8" });
+  // The scan is mandatory only with a blocklist (53c9f6092): a made-up rule that neither file carries.
+  const blocklist = join(root, "blocklist.json");
+  writeFileSync(blocklist, JSON.stringify({ schemaVersion: 1, kind: "rightkit-hardening-blocklist", content: [{ id: "made-up-marker", pattern: "EXAMPLE_PROMPT", message: "prompt marker leaked" }] }));
+  const failed = spawnSync(process.execPath, [scanner, "--blocklist", blocklist, bad], { cwd: root, encoding: "utf8" });
   assert.equal(failed.status, 1);
   assert.match(failed.stderr, /QA control server shipped/);
-  const passed = spawnSync(process.execPath, [scanner, good], { cwd: root, encoding: "utf8" });
+  const passed = spawnSync(process.execPath, [scanner, "--blocklist", blocklist, good], { cwd: root, encoding: "utf8" });
   assert.equal(passed.status, 0, passed.stderr);
 });
 
@@ -305,6 +308,12 @@ const BAD_BUNDLES = {
   "qa-build-flag": 'const on=import.meta.env.VITE_MAILRIGHT_QA==="1";',
   "license-testing-sentinel": 'const s="RIGHTKIT_LICENSE_TESTING_DO_NOT_SHIP";',
   "license-testing-entry": 'import("@rightkit/license/testing")',
+  "web-qa-marker": 'const s="RIGHTKIT-QA-WEB-COMPILED";',
+  "web-qa-define": "if(__RIGHTKIT_QA__)install()",
+  "web-qa-retired VITE_VIEWRIGHT_BROWSER_QA": "import.meta.env.VITE_VIEWRIGHT_BROWSER_QA",
+  "web-qa-retired VITE_RIGHTKIT_BROWSER_QA": "import.meta.env.VITE_RIGHTKIT_BROWSER_QA",
+  "web-qa-retired VITE_RIGHTKIT_QA": "import.meta.env.VITE_RIGHTKIT_QA",
+  "web-qa-retired __RIGHTKIT_MOCK__": "if(__RIGHTKIT_MOCK__)install()",
 };
 
 test("web bundle scan: known-good bundle passes, every known-bad marker fails", () => {
@@ -319,7 +328,8 @@ test("web bundle scan: known-good bundle passes, every known-bad marker fails", 
     const bad = join(root, `bad-${id}`); mkdirSync(join(bad, "assets"), { recursive: true });
     writeFileSync(join(bad, "assets", "index.js"), GOOD_BUNDLE + body);
     const findings = scanWebBundle([bad]).findings;
-    assert.deepEqual(findings.map((f) => f.marker), [id], id);
+    // A retired VITE_*_QA name is also an app build flag, so both rules report it.
+    assert.deepEqual(findings.map((f) => f.marker), id.startsWith("web-qa-retired VITE_") ? ["qa-build-flag", id] : [id], id);
     assert.throws(() => assertNoWebBundleMocks([bad], "release"), /browser-QA mocks or test-mode markers/);
   }
 });

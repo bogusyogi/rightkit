@@ -240,36 +240,36 @@ function fakeWrangler() {
   return { calls, run };
 }
 
-test("large upload: the protected token reaches only the Wrangler child environment", (t) => {
+test("large upload: the protected token reaches only the Wrangler child environment", async (t) => {
   const { file, evidence } = uploadFixture(t);
   const wrangler = fakeWrangler();
   const callerEnv = { CLOUDFLARE_ACCOUNT_ID: "fake-account" };
-  runLargeUpload([file, "fixture/file", "private", "--evidence", evidence], { run: wrangler.run, env: callerEnv, credentialStore: darwinStore({ "rightkit-cloudflare-api-token": "fake-store-token" }) });
+  await runLargeUpload([file, "fixture/file", "private", "--evidence", evidence], { run: wrangler.run, env: callerEnv, credentialStore: darwinStore({ "rightkit-cloudflare-api-token": "fake-store-token" }) });
   const put = wrangler.calls.find((call) => call.args.includes("put"));
   assert.equal(put.env.CLOUDFLARE_API_TOKEN, "fake-store-token");
   assert.equal(callerEnv.CLOUDFLARE_API_TOKEN, undefined, "the caller's environment object is never mutated");
 });
 
-test("large upload: unmanaged hosts fall back to the environment token when the store is empty", (t) => {
+test("large upload: unmanaged hosts fall back to the environment token when the store is empty", async (t) => {
   const { file, evidence } = uploadFixture(t);
   const wrangler = fakeWrangler();
-  runLargeUpload([file, "fixture/file", "public", "--evidence", evidence], { run: wrangler.run, env: { CLOUDFLARE_API_TOKEN: "fake-env-token" }, credentialStore: emptyDarwinStore() });
+  await runLargeUpload([file, "fixture/file", "public", "--evidence", evidence], { run: wrangler.run, env: { CLOUDFLARE_API_TOKEN: "fake-env-token" }, credentialStore: emptyDarwinStore() });
   assert.equal(wrangler.calls.find((call) => call.args.includes("put")).env.CLOUDFLARE_API_TOKEN, "fake-env-token");
 });
 
-test("large upload: a real upload with no token fails with the store command before any Wrangler call", (t) => {
+test("large upload: a real upload with no token fails with the store command before any Wrangler call", async (t) => {
   const { file, evidence } = uploadFixture(t);
   const wrangler = fakeWrangler();
-  assert.throws(() => runLargeUpload([file, "fixture/file", "public", "--evidence", evidence], { run: wrangler.run, env: {}, credentialStore: emptyDarwinStore() }), MISSING);
+  await assert.rejects(() => runLargeUpload([file, "fixture/file", "public", "--evidence", evidence], { run: wrangler.run, env: {}, credentialStore: emptyDarwinStore() }), MISSING);
   assert.equal(wrangler.calls.length, 0);
 });
 
-test("large upload: dry runs need no token on unmanaged hosts; managed hosts still refuse the environment token", (t) => {
+test("large upload: dry runs need no token on unmanaged hosts; managed hosts still refuse the environment token", async (t) => {
   simulateHostPlatform(t, "darwin");
   const { file, evidence } = uploadFixture(t);
   const wrangler = fakeWrangler();
   const dry = { RIGHT_RELEASE_UPLOAD_DRY_RUN: "1" };
-  assert.equal(runLargeUpload([file, "fixture/file", "public", "--evidence", evidence], { run: wrangler.run, env: dry, credentialStore: emptyDarwinStore() }).sha256, digestBytes(Buffer.from("artifact")));
-  assert.throws(() => runLargeUpload([file, "fixture/file", "public", "--evidence", evidence], { run: wrangler.run, env: { ...dry, ...SOCKET_ENV, CLOUDFLARE_API_TOKEN: "fake-env-token" }, credentialStore: emptyDarwinStore() }), REFUSED);
+  assert.equal((await runLargeUpload([file, "fixture/file", "public", "--evidence", evidence], { run: wrangler.run, env: dry, credentialStore: emptyDarwinStore() })).sha256, digestBytes(Buffer.from("artifact")));
+  await assert.rejects(() => runLargeUpload([file, "fixture/file", "public", "--evidence", evidence], { run: wrangler.run, env: { ...dry, ...SOCKET_ENV, CLOUDFLARE_API_TOKEN: "fake-env-token" }, credentialStore: emptyDarwinStore() }), REFUSED);
   assert.equal(wrangler.calls.filter((call) => call.args.includes("put")).length, 0);
 });

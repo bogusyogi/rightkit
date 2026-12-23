@@ -63,7 +63,7 @@ test("authorization refuses a missing tier, release or platform before it touche
   const base = { tier: "patch", releaseId: "cutright-1.2.3-abcdef12", platform: "win", cwd };
   await assert.rejects(authorizeGitHubUpload({ ...base, tier: undefined }), /^Error: tier is required \(patch\|update\)$/);
   await assert.rejects(authorizeGitHubUpload({ ...base, tier: "minor" }), /^Error: tier is required \(patch\|update\)$/);
-  await assert.rejects(authorizeGitHubUpload({ ...base, releaseId: "" }), /^Error: --release is required$/);
+  await assert.rejects(authorizeGitHubUpload({ ...base, releaseId: "" }), /^Error: --release <sealed-id> is required$/);
   await assert.rejects(authorizeGitHubUpload({ ...base, platform: "linux" }), /^Error: --platform must be win or mac$/);
 });
 
@@ -81,17 +81,22 @@ test("refused configs never reach the network, and an accepted one reaches it on
     const repo = resolveGitHubDistribution(config, requestedRepo);
     const plan = prepareGitHubRelease({ repoRoot: fx.root, releaseId: fx.releaseId, platform: "win", repo });
     const calls = [];
+    // The sealed installer is a fixture, so the platform signature check is answered here; a dry run must still ask for it.
+    const trust = [];
+    const trustCommandRunner = (_command, args) => { trust.push(args); return { status: 0, stdout: "", stderr: "" }; };
     const run = (_command, args, options = {}) => {
       calls.push(args);
       if (args[0] === "repo") return JSON.stringify({ visibility: "PUBLIC" });
       if (args[0] === "release" && args[1] === "view") return options.allowFailure ? { ok: false } : "";
       throw new Error(`unexpected mutation: ${args.join(" ")}`);
     };
-    return { result: publishGitHubRelease(plan, { repo, dryRun: true, run }), calls };
+    return { result: publishGitHubRelease(plan, { repo, dryRun: true, run, trustCommandRunner }), calls, trust };
   };
   assert.throws(() => attempt({ distribution: { provider: "r2-rightapps", repository: "Orthic-Labs/CutRight" } }, ""), /distribution\.provider must be github-releases/);
   assert.throws(() => attempt(GITHUB, "Someone-Else/Elsewhere"), /--repo must match/);
   const accepted = attempt(GITHUB, "");
   assert.equal(accepted.result.status, "would-create");
+  assert.equal(accepted.trust.length, 1);
+  assert.ok(accepted.trust[0].includes("--verify-only"), accepted.trust[0].join(" "));
   assert.deepEqual(accepted.calls.map((args) => args.slice(0, 2).join(" ")), ["repo view", "release view"]);
 });

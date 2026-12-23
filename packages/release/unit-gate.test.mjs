@@ -5,7 +5,6 @@ import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { tempRoot } from "./test-support/temp-roots.mjs";
-import { qualificationNonce } from "./provenance-verify.mjs";
 import { AGENT_SHIM_MARKER } from "./broker-client.mjs";
 import { readBrokerReceipt, releaseUnit, resolveUnit, runUnitGate, trustedCoordinator, writeQualification } from "./unit-gate.mjs";
 
@@ -171,8 +170,6 @@ test("release stage: the gate owns pre-flight, broker dispatch, the wait and the
   // Producer and consumer share one definition.
   const { SUCCESSFUL_PUBLICATION_OUTCOMES, PUBLISHED_BY_EARLIER_ATTEMPT } = await import("./publication-outcomes.mjs");
   assert.deepEqual([...SUCCESSFUL_PUBLICATION_OUTCOMES], ["published", "published-by-earlier-attempt"]);
-  const uploader = fs.readFileSync(new URL("../../scripts/ci/upload.mjs", import.meta.url), "utf8");
-  assert.match(uploader, /outcome: PUBLISHED_BY_EARLIER_ATTEMPT, publishedBy: "earlier-attempt"/, "the uploader writes the shared name");
   assert.equal(PUBLISHED_BY_EARLIER_ATTEMPT, "published-by-earlier-attempt");
 });
 
@@ -185,28 +182,6 @@ test("unit selection requires grant and canonical matching publishable manifest"
   assert.throws(() => resolveUnit("npm:../demo", root, { granted: () => true }));
   fs.writeFileSync(path.join(dir, "package.json"), JSON.stringify({ name: "@rightkit/other", version: unit.version }));
   assert.throws(() => resolveUnit("npm:@rightkit/demo", root, { granted: () => true }));
-});
-
-test("`--unit` after `--` belongs to right-release, not the gate: an app's dev run is not read as a unit run", async (t) => {
-  const { main } = await import("./bin/rightkit-gate.mjs");
-  const { mkdtempSync, rmSync, writeFileSync } = await import("node:fs");
-  const os = await import("node:os");
-  const { spawnSync } = await import("./background-process.mjs");
-  const repo = mkdtempSync(path.join(os.tmpdir(), "rk-unit-sep-"));
-  t.after(() => rmSync(repo, { recursive: true, force: true }));
-  const git = (...a) => spawnSync("git", a, { cwd: repo, encoding: "utf8" });
-  git("init", "-q", "-b", "main"); git("config", "user.email", "t@example.invalid"); git("config", "user.name", "t");
-  writeFileSync(path.join(repo, "README.md"), "x\n"); git("add", "-A"); git("commit", "-q", "-m", "fixture");
-  const io = (sink) => ({ err: (l) => sink.push(l), out: () => {}, cwd: repo });
-  // Before the separator: the gate's flag; a malformed unit run is refused as one.
-  const unitErr = [];
-  assert.equal(await main(["--to", "dev", "--unit", "x", "--extra"], io(unitErr)), 2);
-  assert.ok(unitErr.some((l) => /unit stages take only/.test(l)), unitErr.join("\n"));
-  // After the separator: right-release's argument; the ordinary --to path runs and refuses for its own reasons, never as a unit run.
-  const devErr = [];
-  const code = await main(["--to", "dev", "--", "--unit", "x"], io(devErr));
-  assert.ok(!devErr.some((l) => /unit stages take only|--unit requires --to/.test(l)), devErr.join("\n"));
-  assert.notEqual(code, 2, devErr.join("\n"));
 });
 
 test("writeQualification binds the passed local stages and the one artifact sha256 into <bundle>/qualification.json; a missing stage refuses", async (t) => {
@@ -258,30 +233,26 @@ test("writeQualification binds the passed local stages and the one artifact sha2
   void t;
 });
 
-test("a release run sends each compile and package broker job a nonce bound to commit, tree, unit and stage, fetches those jobs' signed receipts and embeds them in the qualification", async () => {
+test("a release run fetches each compile and package broker job's signed receipt and embeds them in the qualification; a missing one refuses", async () => {
   const s = setup();
-  const envs = {}; const carriers = [];
-  const nonce = (stage) => qualificationNonce({ commit, tree, unit: `${unit.kind}:${unit.name}`, stage });
+  const carriers = [];
   const stageCommands = () => ({ compile: [{ kind: "cargo", argvs: [["fmt"]] }, { kind: "cargo", argvs: [["test"]] }], package: [{ kind: "adapter", adapter: "rightkit-pnpm", argvs: [["pack"]] }] });
   const requests = { "c-1": { kind: "cargo", requestedArgv: ["fmt"] }, "c-2": { kind: "cargo", requestedArgv: ["test"] }, "p-1": { kind: "adapter", adapter: "rightkit-pnpm", requestedArgv: ["pack"] }, "x-1": { kind: "cargo", requestedArgv: ["metadata"] } };
   const fetched = [];
   const fetchReceipt = (id) => { fetched.push(id); return { id, provenance: { schema: "rustright.provenance.v1", payload: { jobId: id, request: requests[id] }, signature: { alg: "ES256", keyId: "k", value: "ab" } } }; };
   let ids = ["c-1", "c-2", "c-1"];
-  s.owner.compileLocalUnit = async (_kind, _args, { env }) => { envs.compile = env.RIGHTKIT_ATTEST_STAGE_NONCE; carriers.push(...Object.keys(env).filter((k) => /^(RUSTRIGHT|RIGHTKIT)_(ATTEST_NONCE|SNAPSHOT_REQUEST|REQUEST_ID_FILE)$/.test(k))); return {}; };
+  s.owner.compileLocalUnit = async (_kind, _args, { env }) => { carriers.push(...Object.keys(env).filter((k) => /^(RUSTRIGHT|RIGHTKIT)_(ATTEST_NONCE|SNAPSHOT_REQUEST|REQUEST_ID_FILE)$/.test(k))); return {}; };
   s.owner.localUnitCompileRequests = () => ids;
   const packaged = { ...unit, commit, artifactFile: s.artifactFile, artifactSha256: createHash("sha256").update("artifact").digest("hex"), contentSha256: "c".repeat(64) };
-  s.owner.packageLocalUnit = async (_state, { env }) => { envs.package = env.RIGHTKIT_ATTEST_STAGE_NONCE; return { ...packaged, brokerRequests: ["p-1"] }; };
-  s.owner.qualifyLocalUnit = async (_state, { env }) => { envs.qualify = env.RIGHTKIT_ATTEST_STAGE_NONCE; carriers.push(...Object.keys(env).filter((k) => /^(RUSTRIGHT|RIGHTKIT)_(ATTEST_NONCE|SNAPSHOT_REQUEST|REQUEST_ID_FILE)$/.test(k))); return { ...packaged, qualifiedOnly: true, evidencePath: "gate.json" }; };
+  s.owner.packageLocalUnit = async (_state, { env }) => { return { ...packaged, brokerRequests: ["p-1"] }; };
+  s.owner.qualifyLocalUnit = async (_state, { env }) => { carriers.push(...Object.keys(env).filter((k) => /^(RUSTRIGHT|RIGHTKIT)_(ATTEST_NONCE|SNAPSHOT_REQUEST|REQUEST_ID_FILE)$/.test(k))); return { ...packaged, qualifiedOnly: true, evidencePath: "gate.json" }; };
   fs.writeFileSync(s.artifactFile, "artifact");
   let written;
   const releaser = async ({ qualification }) => { written = JSON.parse(fs.readFileSync(qualification, "utf8")); return { registry: "npm" }; };
-  const run = (over = {}) => runUnitGate({ ...s.args, executor: { kind: "broker" }, verifyReceipts: () => {}, to: "release", fetchReceipt, stageCommands, releaser, ...over });
+  const run = (over = {}) => runUnitGate({ ...s.args, executor: { kind: "broker" }, to: "release", fetchReceipt, stageCommands, releaser, ...over });
   assert.equal(await run(), 0);
-  assert.equal(envs.compile, nonce("compile")); assert.equal(envs.package, nonce("package"));
-  assert.deepEqual(carriers, [], "the stage env carries the stage nonce only in RIGHTKIT_ATTEST_STAGE_NONCE: no carrier variable (RUSTRIGHT_ATTEST_NONCE and the rest) is set for the stage's calls");
+  assert.deepEqual(carriers, [], "no carrier variable (RUSTRIGHT_ATTEST_NONCE and the rest) is set for the stage's calls");
   assert.equal(written.contentSha256, "c".repeat(64), "the qualification carries the archive's content digest");
-  assert.notEqual(envs.compile, envs.package);
-  assert.match(envs.compile, /^[0-9a-f]{64}$/);
   assert.deepEqual(fetched, ["c-1", "c-2", "p-1"], "duplicates collapse; one fetch per job");
   assert.deepEqual(written.stages.compile.receipts.map((r) => r.id), ["c-1", "c-2"]);
   assert.deepEqual(written.stages.package.receipts.map((r) => r.id), ["p-1"]);
@@ -303,14 +274,12 @@ test("a release run sends each compile and package broker job a nonce bound to c
   ids = []; errs.length = 0;
   assert.equal(await run({ releaser: async () => assert.fail("not released"), err: (l) => errs.push(l) }), 1);
   assert.match(errs.join("\n"), /compile stage's cargo fmt has no broker job receipt/);
-  // A run that does not reach qualify sets no nonce and fetches nothing: what the stages do is unchanged.
-  Object.keys(envs).forEach((k) => delete envs[k]); fetched.length = 0;
+  // A run that does not reach qualify fetches nothing.
+  fetched.length = 0;
   assert.equal(await runUnitGate({ ...s.args, executor: { kind: "broker" }, to: "package", fetchReceipt, stageCommands }), 0);
-  assert.deepEqual([envs.compile, envs.package, envs.qualify], [undefined, undefined, undefined]);
   assert.deepEqual(fetched, []);
-  // A direct host sets none either, whatever the target.
+  // A direct host fetches none either.
   assert.equal(await runUnitGate({ ...s.args, to: "qualify", fetchReceipt, stageCommands }), 0);
-  assert.deepEqual([envs.compile, envs.package, envs.qualify], [undefined, undefined, undefined]);
   assert.deepEqual(fetched, []);
 });
 
@@ -323,7 +292,7 @@ test("[GB-07] the gate's default release runs the in-gate coordinator entry it l
   s.owner.packageLocalUnit = async () => ({ ...packaged, brokerRequests: ["p-1"] });
   s.owner.qualifyLocalUnit = async () => ({ ...packaged, qualifiedOnly: true, evidencePath: "gate.json" });
   const errs = [];
-  const run = (over = {}) => runUnitGate({ ...s.args, executor: { kind: "broker" }, verifyReceipts: () => {}, to: "release", fetchReceipt, stageCommands, err: (l) => errs.push(l), ...over });
+  const run = (over = {}) => runUnitGate({ ...s.args, executor: { kind: "broker" }, to: "release", fetchReceipt, stageCommands, err: (l) => errs.push(l), ...over });
   // The default route loads the entry through loadPipeline and hands it to releaseUnit, which runs the canary step in this process over the explicit root and commit.
   const entries = [];
   const pipeline = { coordinator: { file: path.resolve(HERE, "..", "..", "scripts", "ci", "rk-pipeline.mjs"), sha256: "a".repeat(64) }, runPipeline: async (call) => { entries.push(call); return { status: 1, stdout: "", stderr: "rk-pipeline: boom\n" }; } };
@@ -485,56 +454,27 @@ function brokerRun() {
   const packaged = { ...unit, commit, artifactFile: s.artifactFile, artifactSha256: createHash("sha256").update("artifact").digest("hex"), contentSha256: "c".repeat(64) };
   s.owner.packageLocalUnit = async (_s, { env }) => { envs.package = env; return { ...packaged, brokerRequests: ["p-1"] }; };
   s.owner.qualifyLocalUnit = async (_s, { env }) => { envs.qualify = env; return { ...packaged, qualifiedOnly: true, evidencePath: "gate.json" }; };
-  const errs = [], outs = [], verified = [], released = [];
-  const run = (over = {}) => runUnitGate({ ...s.args, executor: { kind: "broker" }, fetchReceipt, stageCommands, out: (l) => outs.push(l), err: (l) => errs.push(l), releaser: async () => { released.push(1); return { registry: "npm" }; }, selfGit: () => assert.fail("the stub verifier reads no git"),
-    verifyReceipts: (text, o) => { verified.push({ q: JSON.parse(text), ...o }); }, ...over });
-  return { s, run, envs, errs, outs, verified, released };
+  const errs = [], outs = [], released = [];
+  const run = (over = {}) => runUnitGate({ ...s.args, executor: { kind: "broker" }, fetchReceipt, stageCommands, out: (l) => outs.push(l), err: (l) => errs.push(l), releaser: async () => { released.push(1); return { registry: "npm" }; }, ...over });
+  return { s, run, envs, errs, outs, released };
 }
 
-test("`--to qualify` on a broker host attests the stages, writes the qualification beside the artifact and verifies it locally; it dispatches nothing", async () => {
+test("`--to qualify` on a broker host writes the qualification with the stages' broker receipts beside the artifact; it dispatches nothing", async () => {
   const h = brokerRun();
   assert.equal(await h.run({ to: "qualify" }), 0, h.errs.join("\n"));
   assert.deepEqual(h.released, [], "no releaser: this is the no-upload route");
-  assert.equal(h.envs.compile.RIGHTKIT_ATTEST_STAGE_NONCE, qualificationNonce({ commit, tree, unit: `${unit.kind}:${unit.name}`, stage: "compile" }), "attested without release");
-  assert.equal(h.envs.package.RIGHTKIT_ATTEST_STAGE_NONCE, qualificationNonce({ commit, tree, unit: `${unit.kind}:${unit.name}`, stage: "package" }));
-  assert.equal(h.envs.qualify.RIGHTKIT_ATTEST_STAGE_NONCE, undefined, "the qualify stage runs no broker job");
   for (const stage of ["compile", "package", "qualify"]) assert.ok(!Object.keys(h.envs[stage]).some((k) => /^(RUSTRIGHT|RIGHTKIT)_(ATTEST_NONCE|SNAPSHOT_REQUEST)$/.test(k)), `${stage}: no carrier variable`);
-  assert.equal(h.verified.length, 1);
-  assert.equal(h.verified[0].sha, commit, "verified against the dispatched commit");
-  assert.equal(h.verified[0].q.contentSha256, "c".repeat(64));
-  assert.deepEqual(h.verified[0].q.stages.compile.receipts.map((r) => r.id), ["c-1"]);
-  assert.deepEqual(h.verified[0].q.stages.package.receipts.map((r) => r.id), ["p-1"]);
   const file = path.join(path.dirname(h.s.artifactFile), "qualification.json");
-  assert.equal(JSON.parse(fs.readFileSync(file, "utf8")).contentSha256, "c".repeat(64), "the qualification is written beside the artifact");
-  assert.match(h.outs.join("\n"), /qualification .*qualification\.json verified locally; nothing was dispatched/);
-  // A target short of qualify attests nothing and writes nothing.
+  const written = JSON.parse(fs.readFileSync(file, "utf8"));
+  assert.equal(written.commit, commit);
+  assert.equal(written.contentSha256, "c".repeat(64), "the qualification is written beside the artifact");
+  assert.deepEqual(written.stages.compile.receipts.map((r) => r.id), ["c-1"]);
+  assert.deepEqual(written.stages.package.receipts.map((r) => r.id), ["p-1"]);
+  assert.match(h.outs.join("\n"), /qualification .*qualification\.json written; nothing was dispatched/);
+  // A target short of qualify writes nothing.
   const none = brokerRun();
   assert.equal(await none.run({ to: "package" }), 0);
-  assert.equal(none.envs.compile.RIGHTKIT_ATTEST_STAGE_NONCE, undefined); assert.deepEqual(none.verified, []);
-});
-
-test("a qualification the hosted admission would refuse stops the run before the releaser (--to release) and fails the run (--to qualify); the default verifier is the real one", async () => {
-  const bad = (text, o) => { void text; void o; throw new Error("publication admission refused: package receipt 1 (job p-1) does not verify against the enrolled pins at aaaaaaaaaaaa: signature: signature does not verify"); };
-  const rel = brokerRun();
-  assert.equal(await rel.run({ to: "release", verifyReceipts: bad }), 1);
-  assert.deepEqual(rel.released, [], "nothing is dispatched");
-  assert.match(rel.errs.join("\n"), /local check of the qualification's signed broker receipts failed; the hosted admission would refuse it, so nothing is dispatched: package receipt 1 \(job p-1\) does not verify/);
-  assert.doesNotMatch(rel.errs.join("\n"), /publication admission refused:/);
-  const q = brokerRun();
-  assert.equal(await q.run({ to: "qualify", verifyReceipts: bad }), 1);
-  assert.match(q.errs.join("\n"), /local check of the qualification's signed broker receipts failed/);
-  assert.equal(q.s.reports.at(-1).stages.qualify.ok, false);
-  // And with no stub: the real verifier runs against the commit's own files (git reads are injected), and an unsigned receipt does not pass it.
-  const real = brokerRun();
-  const gitAt = (...args) => {
-    if (args[0] === "rev-parse") return `${tree}\n`;
-    if (args[1] === `${commit}:ci/rk-pipeline.json`) return JSON.stringify({ attestation: { darwin: { publicKey: "04".padEnd(130, "0"), keyId: "k".repeat(64), host: "enrolled.local", brokerDigest: "d".repeat(64) } } });
-    throw new Error(`unexpected git ${args.join(" ")}`);
-  };
-  const errs = [];
-  assert.equal(await runUnitGate({ ...real.s.args, executor: { kind: "broker" }, to: "release", fetchReceipt: (id) => ({ id, provenance: { schema: "rustright.provenance.v1", payload: { jobId: id, request: id === "c-1" ? { kind: "cargo", requestedArgv: ["fmt"] } : { kind: "adapter", adapter: "rightkit-pnpm", requestedArgv: ["pack"] } }, signature: { alg: "ES256", keyId: "k", value: "ab" } } }),
-    stageCommands: () => ({ compile: [{ kind: "cargo", argvs: [["fmt"]] }], package: [{ kind: "adapter", adapter: "rightkit-pnpm", argvs: [["pack"]] }] }), selfGit: gitAt, releaser: async () => assert.fail("not released"), err: (l) => errs.push(l) }), 1);
-  assert.match(errs.join("\n"), /local check of the qualification's signed broker receipts failed.*which ci\/rk-pipeline\.json does not enroll/);
+  assert.equal(fs.existsSync(path.join(path.dirname(none.s.artifactFile), "qualification.json")), false);
 });
 
 test("[GB-07] unit release refuses to start the coordinator from a primary checkout whose coordinator or release code is not exactly the qualified commit's bytes (modified tracked file, untracked file under scripts/ci or packages/release); a clean checkout at the commit proceeds", async () => {

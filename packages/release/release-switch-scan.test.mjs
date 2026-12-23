@@ -17,11 +17,10 @@ const filler = (n) => Buffer.alloc(n, 0x90);
 const tmp = () => mkdtempSync(join(tmpdir(), "rk-switch-scan-"));
 const ids = (findings) => findings.map((f) => f.rule);
 
-test("the marker matches the Rust constant and the registry", () => {
+// The Rust side of the marker is gone (8811af2d2: no test mode); the scanner and its registry still refuse a binary that carries it.
+test("the marker matches the registry", () => {
   assert.equal(TEST_MODE_MARKER, "RIGHTKIT-TEST-MODE-COMPILED");
   assert.equal(REGISTRY.testModeMarker, TEST_MODE_MARKER);
-  const rust = readFileSync(new URL("../../crates/rightkit-daemon/src/mode.rs", import.meta.url), "utf8");
-  assert.ok(rust.includes(`"${TEST_MODE_MARKER}"`), "mode.rs TEST_MODE_MARKER_TEXT must match");
 });
 
 test("the registry lists the spec's initial deny names with valid classes", () => {
@@ -47,9 +46,12 @@ test("N6 source layer: a release build with test-mode on is refused in every for
   // The existing source-layer scanners agree (right-release already calls these).
   assert.ok(commandFeatureIssues({ cmd: "cargo", args: ["build", "--features", "test-mode"] }, { label: "prePackage" }).length > 0);
   const manifest = fixture("app/Cargo.toml");
-  assert.deepEqual(cargoManifestIssues(manifest, "fixture"), []);
+  // Declaring the feature is itself refused (c77dfdd23), even while nothing enables it.
+  const declared = cargoManifestIssues(manifest, "fixture");
+  assert.equal(declared.length, 1, declared.join("\n"));
+  assert.match(declared[0], /declares feature `test-mode`/);
   const enabledByDefault = manifest.replace('default = []', 'default = ["test-mode"]');
-  assert.ok(cargoManifestIssues(enabledByDefault, "fixture").some((i) => /test-mode/.test(i)));
+  assert.ok(cargoManifestIssues(enabledByDefault, "fixture").some((i) => /default feature set reaches `test-mode`/.test(i)));
   const dep = `${manifest}\n[dependencies]\nrightkit-daemon = { version = "0.1", features = ["test-mode"] }\n`;
   assert.ok(cargoManifestIssues(dep, "fixture").some((i) => /rightkit-daemon.*test-mode/.test(i)));
 });
@@ -293,8 +295,10 @@ test("closure: identical feature combinations run cargo tree once; feature order
   assert.equal(split.trees.length, 2);
 });
 
-// M7 lane E: rightkit-daemon `remote` is refused in a release graph unless the app declares releaseSwitches.remoteHost: true.
-const REMOTE_TREE = 'app v0.0.0 (/work/app)\n└── rightkit-daemon v0.2.0 (/work/rightkit/crates/rightkit-daemon)\n    ├── rightkit-daemon feature "link"\n    └── rightkit-daemon feature "remote"\n';
+// M7 lane E: the daemon's `remote` is refused in a release graph unless the app declares releaseSwitches.remoteHost: true.
+// The remote host lives in its own crate (627d08aeb); the loopback feature stays on rightkit-daemon.
+const remoteFixture = (name) => fixture(name).replaceAll('rightkit-daemon feature "remote"', 'rightkit-daemon-remote feature "remote"');
+const REMOTE_TREE = 'app v0.0.0 (/work/app)\n└── rightkit-daemon-remote v0.2.0 (/work/rightkit/crates/rightkit-daemon-remote)\n    ├── rightkit-daemon-remote feature "link"\n    └── rightkit-daemon-remote feature "remote"\n';
 const LINK_ONLY_TREE = 'app v0.0.0 (/work/app)\n└── rightkit-daemon v0.2.0 (/work/rightkit/crates/rightkit-daemon)\n    └── rightkit-daemon feature "link"\n';
 const OTHER_CRATE_TREE = 'app v0.0.0 (/work/app)\n└── other-crate v1.0.0\n    └── other-crate feature "remote"\n';
 
@@ -328,7 +332,7 @@ test("releaseSwitchFindings applies the remote check through the feature-closure
 // releaseSwitches.remoteLoopback), distinct from `remote-feature-undeclared` (releaseSwitches.remoteHost, unchanged).
 test("loopback feature is refused without remoteLoopback, whether or not it implies remote; remoteLoopback allows only the loopback", () => {
   for (const name of ["tree-remote-loopback-implied.txt", "tree-remote-loopback-separate.txt"]) {
-    const tree = fixture(`${name}`);
+    const tree = remoteFixture(name);
     assert.deepEqual(ids(remoteLoopbackFindings(tree)), ["remote-loopback-undeclared"], name);
     assert.deepEqual(ids(remoteLoopbackFindings(tree, { remoteLoopback: false })), ["remote-loopback-undeclared"], name);
     assert.deepEqual(remoteLoopbackFindings(tree, { remoteLoopback: true }), [], name);
@@ -345,7 +349,7 @@ test("loopback feature is refused without remoteLoopback, whether or not it impl
 });
 
 test("a desktop app with remote is still refused; remoteLoopback does not excuse remote, remoteHost does", () => {
-  const tree = fixture("tree-remote-direct.txt");
+  const tree = remoteFixture("tree-remote-direct.txt");
   assert.deepEqual(ids(remoteServiceFindings(tree)), ["remote-feature-undeclared"]);
   assert.deepEqual(remoteLoopbackFindings(tree), []);
   assert.deepEqual(ids(releaseSwitchFindings({ treeText: tree, remoteLoopback: true, requireBinary: false }).findings), ["remote-feature-undeclared"]);
@@ -353,7 +357,7 @@ test("a desktop app with remote is still refused; remoteLoopback does not excuse
 });
 
 test("remote requested directly next to the loopback feature still needs remoteHost; each declaration covers only its own feature", () => {
-  const tree = fixture("tree-remote-and-loopback.txt");
+  const tree = remoteFixture("tree-remote-and-loopback.txt");
   assert.deepEqual(ids(releaseSwitchFindings({ treeText: tree, requireBinary: false }).findings).sort(), ["remote-feature-undeclared", "remote-loopback-undeclared"]);
   assert.deepEqual(ids(releaseSwitchFindings({ treeText: tree, remoteLoopback: true, requireBinary: false }).findings), ["remote-feature-undeclared"]);
   assert.deepEqual(ids(releaseSwitchFindings({ treeText: tree, remoteHost: true, requireBinary: false }).findings), ["remote-loopback-undeclared"]);
@@ -361,17 +365,17 @@ test("remote requested directly next to the loopback feature still needs remoteH
 });
 
 test("remote reached through testing is not excused by sitting beside the loopback feature", () => {
-  const tree = fixture("tree-remote-via-testing.txt");
+  const tree = remoteFixture("tree-remote-via-testing.txt");
   assert.deepEqual(ids(remoteServiceFindings(tree)), ["remote-feature-undeclared"]);
   const all = ids(releaseSwitchFindings({ treeText: tree, remoteLoopback: true, requireBinary: false }).findings).sort();
   assert.deepEqual(all, ["forbidden-feature testing", "remote-feature-undeclared"]);
 });
 
 test("a tree without parent structure fails closed: remote under the loopback feature counts as direct", () => {
-  const flat = 'rightkit-daemon feature "remote-loopback"\nrightkit-daemon feature "remote"\n';
+  const flat = 'rightkit-daemon feature "remote-loopback"\nrightkit-daemon-remote feature "remote"\n';
   assert.deepEqual(ids(remoteServiceFindings(flat)), ["remote-feature-undeclared"]);
   assert.deepEqual(ids(remoteLoopbackFindings(flat)), ["remote-loopback-undeclared"]);
-  const ascii = 'app v0.0.0 (/work/app)\n`-- rightkit-daemon v0.3.1 (/work/rightkit/crates/rightkit-daemon)\n    `-- rightkit-daemon feature "remote-loopback"\n        `-- rightkit-daemon feature "remote"\n';
+  const ascii = 'app v0.0.0 (/work/app)\n`-- rightkit-daemon v0.3.1 (/work/rightkit/crates/rightkit-daemon)\n    `-- rightkit-daemon feature "remote-loopback"\n        `-- rightkit-daemon-remote feature "remote"\n';
   assert.deepEqual(remoteServiceFindings(ascii), [], "ascii charset keeps the four-column indent");
   assert.deepEqual(ids(remoteLoopbackFindings(ascii)), ["remote-loopback-undeclared"]);
 });
@@ -382,7 +386,7 @@ test("remoteLoopback that is not a boolean fails closed, and other crates' remot
   assert.throws(() => remoteLoopbackFindings(tree, { remoteLoopback: null }), /must be true or false/);
   assert.deepEqual(remoteLoopbackFindings('app v0.0.0 (/work/app)\nother-crate feature "remote-loopback"\n'), []);
   assert.deepEqual(remoteLoopbackFindings(fixture("tree-clean.txt")), []);
-  assert.deepEqual(remoteLoopbackFindings(fixture("tree-remote-direct.txt")), []);
+  assert.deepEqual(remoteLoopbackFindings(remoteFixture("tree-remote-direct.txt")), []);
 });
 
 // M23: one registry feature vocabulary. The closure list gains the M23 names and the applicable

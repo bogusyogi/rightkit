@@ -1,7 +1,7 @@
 // ADR-0001 item 10, C4-01 and C4-22: platform-bound runner approvals (`approve-runner`) and per-stage admission modes.
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -10,6 +10,7 @@ import {
   ADMISSION_STAGES, admissionModeFor, approvedRunnerDigests, approveRunner, checkPolicyTransition, loadAdmissionPolicy, main, POLICY_OWNER,
   QA_ADMISSION_POLICY_FILE, QA_POLICY_BASELINE_REF_ENV, QaPolicyError, setAdmissionMode, validateAdmissionPolicy,
 } from "./release-qa-policy.mjs";
+import { needsRealHost } from "./test-support/real-host.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const SHA = (c) => c.repeat(64);
@@ -39,46 +40,41 @@ function withDir(body, policy = EMPTY) {
   } finally { rmSync(dir, { recursive: true, force: true }); }
 }
 
+// Without `host` no call gets as far as owner authentication; the tests that do pass one run only with the real-host switch.
 const approve = (ctx, overrides = {}) => approveRunner({
-  runner: ctx.runner, version: VERSION, platform: "win", setBy: POLICY_OWNER, dir: ctx.dir, now: NOW, spawn: reports(VERSION), versionsFile: ctx.versionsFile, ...overrides,
+  runner: ctx.runner, version: VERSION, platform: "win", expectedSha256: RUNNER_SHA, dir: ctx.dir, now: NOW, spawn: reports(VERSION), versionsFile: ctx.versionsFile, ...overrides,
 });
 const neverRuns = () => assert.fail("the runner must not be executed");
+const NO_HOST = /New runner approvals require --host and native owner authentication/;
+const OWNER_PROMPT = needsRealHost("asks this computer's owner to authenticate the runner approval");
+const hostOf = (ctx) => ({ file: path.join(ctx.dir, "host-approvals.json"), key: "test approval key" });
 
-test("approve-runner appends a platform-bound entry that loadAdmissionPolicy accepts and approvedRunnerDigests lists", () => withDir((ctx) => {
+test("approve-runner --host records a platform-bound approval that loadAdmissionPolicy lists, once per platform", { skip: OWNER_PROMPT }, () => withDir((ctx) => {
+  const host = hostOf(ctx);
   const calls = [];
-  const entry = approve(ctx, { note: "qualified on the Dell", spawn: (...args) => { calls.push(args); return reports(VERSION)(); } });
-  assert.deepEqual(entry, { sha256: RUNNER_SHA, version: VERSION, platform: "win", set_by: "adrian", since: "2026-10-24", note: "qualified on the Dell" });
+  const entry = approve(ctx, { host, note: "qualified on the Dell", spawn: (...args) => { calls.push(args); return reports(VERSION)(); } });
+  assert.deepEqual(entry, { sha256: RUNNER_SHA, version: VERSION, platform: "win", set_by: "adrian", since: "2026-10-24", note: "qualified on the Dell", source: "host" });
   // The file that was digested is the file that ran: an absolute path, no PATH lookup.
   assert.equal(calls.length, 1);
   assert.equal(calls[0][0], path.resolve(ctx.runner));
   assert.deepEqual(calls[0][1], ["--version"]);
   assert.equal(calls[0][2].windowsHide, true);
-  assert.deepEqual(ctx.read().approvedRunners, [entry]);
-  const loaded = loadAdmissionPolicy({ dir: ctx.dir, baseline: false });
-  assert.ok(approvedRunnerDigests(loaded.policy).includes(RUNNER_SHA));
+  assert.deepEqual(ctx.read().approvedRunners, [], "the package policy is not written");
+  const bytes = readFileSync(host.file, "utf8");
+  approve(ctx, { host, note: "again" });
+  assert.equal(readFileSync(host.file, "utf8"), bytes, "re-approving adds nothing");
+  approve(ctx, { host, platform: "mac" });
+  const loaded = loadAdmissionPolicy({ dir: ctx.dir, baseline: false, host });
+  assert.deepEqual(approvedRunnerDigests(loaded.policy), [RUNNER_SHA, RUNNER_SHA]);
   assert.deepEqual(validateAdmissionPolicy(loaded.policy), []);
-  assert.ok(readFileSync(ctx.policyFile, "utf8").endsWith("}\n"));
-  // No note, no `note` key.
-  withDir((other) => assert.equal("note" in approve(other), false));
 }));
 
-test("approve-runner: re-approving adds no duplicate; another platform adds an entry; entries stay sorted", () => withDir((ctx) => {
-  const first = approve(ctx);
-  const bytes = readFileSync(ctx.policyFile, "utf8");
-  assert.deepEqual(approve(ctx, { now: () => new Date("2027-01-01T00:00:00Z"), note: "again" }), first, "the existing entry is returned unchanged");
-  assert.equal(readFileSync(ctx.policyFile, "utf8"), bytes, "and the file is not rewritten");
-  const mac = approve(ctx, { platform: "mac" });
-  assert.deepEqual(ctx.read().approvedRunners.map((entry) => entry.platform), ["mac", "win"]);
-  assert.equal(ctx.read().approvedRunners.filter((entry) => entry.sha256 === RUNNER_SHA).length, 2);
-  assert.equal(mac.platform, "mac");
-  // Entries sort by sha256, then platform, whatever order they were written in.
-  ctx.write(policyOf({}, [{ sha256: SHA("f") }, { sha256: SHA("0"), platform: "win" }, { sha256: SHA("0"), platform: "mac" }]));
-  approve(ctx, { platform: "win" });
-  const written = ctx.read().approvedRunners;
-  assert.equal(written.length, 4);
-  const byShaThenPlatform = (a, b) => (a.sha256 === b.sha256 ? (a.platform ?? "").localeCompare(b.platform ?? "") : a.sha256 < b.sha256 ? -1 : 1);
-  assert.deepEqual(written, [...written].sort(byShaThenPlatform));
-  assert.deepEqual(written.slice(0, 2).map((entry) => [entry.sha256, entry.platform]), [[SHA("0"), "mac"], [SHA("0"), "win"]]);
+test("approve-runner refuses without --host, a reviewed digest that differs or is missing, and a revoked runner", () => withDir((ctx) => {
+  assert.throws(() => approve(ctx, { spawn: neverRuns }), NO_HOST);
+  assert.throws(() => approve(ctx, { expectedSha256: undefined, spawn: neverRuns }), /requires --sha256/);
+  assert.throws(() => approve(ctx, { expectedSha256: SHA("0"), spawn: neverRuns }), /differs from the reviewed binary/);
+  ctx.write({ ...EMPTY, revokedRunners: [RUNNER_SHA] });
+  assert.throws(() => approve(ctx, { host: hostOf(ctx), spawn: neverRuns }), /Cannot approve a revoked runner/);
 }));
 
 test("approve-runner refuses a version the registry feed does not publish, and never runs the file", () => withDir((ctx) => {
@@ -93,30 +89,29 @@ test("approve-runner refuses a version the registry feed does not publish, and n
   assert.equal(readFileSync(ctx.policyFile, "utf8"), before);
 }));
 
-test("approve-runner refuses when the runner's --version output does not match", () => withDir((ctx) => {
-  const before = readFileSync(ctx.policyFile, "utf8");
+test("approve-runner refuses when the runner's --version output does not match", { skip: OWNER_PROMPT }, () => withDir((ctx) => {
+  const host = hostOf(ctx);
+  const run = (spawn) => approve(ctx, { host, spawn });
   const said = (stdout, status = 0) => () => ({ status, stdout, stderr: "" });
-  assert.throws(() => approve(ctx, { spawn: reports("0.8.0") }), (error) => error instanceof QaPolicyError && /reported "rightkit-qa 0\.8\.0".*expected "rightkit-qa 0\.9\.0"/.test(error.message));
-  assert.throws(() => approve(ctx, { spawn: said("rightkit-qa 0.9.0 extra\n") }), /expected "rightkit-qa 0\.9\.0"/);
-  assert.throws(() => approve(ctx, { spawn: said("some-other-tool 0.9.0\n") }), /expected "rightkit-qa 0\.9\.0"/);
-  assert.throws(() => approve(ctx, { spawn: said("rightkit-qa 0.9.0\n", 1) }), /\(exit 1\)/);
-  assert.throws(() => approve(ctx, { spawn: () => ({ status: null, stdout: "", error: new Error("spawn EACCES") }) }), /spawn EACCES/);
-  assert.throws(() => approve(ctx, { spawn: () => undefined }), /expected "rightkit-qa 0\.9\.0"/);
-  assert.equal(readFileSync(ctx.policyFile, "utf8"), before);
+  assert.throws(() => run(reports("0.8.0")), (error) => error instanceof QaPolicyError && /reported "rightkit-qa 0\.8\.0".*expected "rightkit-qa 0\.9\.0"/.test(error.message));
+  assert.throws(() => run(said("rightkit-qa 0.9.0 extra\n")), /expected "rightkit-qa 0\.9\.0"/);
+  assert.throws(() => run(said("some-other-tool 0.9.0\n")), /expected "rightkit-qa 0\.9\.0"/);
+  assert.throws(() => run(said("rightkit-qa 0.9.0\n", 1)), /\(exit 1\)/);
+  assert.throws(() => run(() => ({ status: null, stdout: "", error: new Error("spawn EACCES") })), /spawn EACCES/);
+  assert.throws(() => run(() => undefined), /expected "rightkit-qa 0\.9\.0"/);
+  assert.equal(existsSync(host.file), false);
   // Output with surrounding whitespace is the same output.
-  assert.equal(approve(ctx, { spawn: said("  rightkit-qa 0.9.0\r\n") }).version, VERSION);
+  assert.equal(run(said("  rightkit-qa 0.9.0\r\n")).version, VERSION);
 }));
 
-test("approve-runner refuses a runner that changes while its version is checked", () => withDir((ctx) => {
-  assert.throws(() => approve(ctx, { spawn: () => { writeFileSync(ctx.runner, "swapped"); return reports(VERSION)(); } }), /changed while its version was being checked/);
-  assert.deepEqual(ctx.read().approvedRunners, []);
+test("approve-runner refuses a runner that changes while its version is checked", { skip: OWNER_PROMPT }, () => withDir((ctx) => {
+  const host = hostOf(ctx);
+  assert.throws(() => approve(ctx, { host, spawn: () => { writeFileSync(ctx.runner, "swapped"); return reports(VERSION)(); } }), /changed while its version was being checked/);
+  assert.equal(existsSync(host.file), false);
 }));
 
-test("approve-runner refuses a set_by other than adrian, an unknown platform, bad arguments and a missing runner file", () => withDir((ctx) => {
+test("approve-runner refuses an unknown platform, bad arguments and a missing runner file", () => withDir((ctx) => {
   const before = readFileSync(ctx.policyFile, "utf8");
-  for (const setBy of ["automation", "Adrian", "someone-else", "", undefined]) {
-    assert.throws(() => approve(ctx, { setBy, spawn: neverRuns }), (error) => error instanceof QaPolicyError && /only adrian may approve one/.test(error.message), String(setBy));
-  }
   for (const platform of ["linux", "macos", "windows", "MAC", "", undefined]) {
     assert.throws(() => approve(ctx, { platform, spawn: neverRuns }), /platform must be mac or win/, String(platform));
   }
@@ -133,22 +128,19 @@ test("the shipped feed publishes rightkit-qa under registry.cargo, which is what
   assert.match(feed.registry?.cargo?.["rightkit-qa"] ?? "", /^\d+\.\d+\.\d+/);
 });
 
-test("runner approvals: a hand-added entry without set_by adrian is refused against the baseline", () => withDir((ctx) => {
+test("runner approvals: a hand-added entry is refused against the baseline, whoever it says set it", () => withDir((ctx) => {
   const baseline = JSON.stringify(policyOf({}, [{ sha256: SHA("1"), version: "0.8.0" }]));
   const load = () => loadAdmissionPolicy({ dir: ctx.dir, baseline });
   const old = { sha256: SHA("1"), version: "0.8.0" };
   const added = (extra) => policyOf({}, [old, { sha256: SHA("2"), version: "0.9.0", platform: "mac", since: "2026-10-24", ...extra }]);
-  ctx.write(added({ set_by: "automation" }));
-  assert.throws(load, (error) => error instanceof QaPolicyError && /weakens its baseline.*approvedRunners: runner 2{16} \(mac\) is new with set_by "automation"/.test(error.message));
-  ctx.write(added({}));
-  assert.throws(load, /is new with set_by null/);
-  ctx.write(added({ set_by: "Adrian" }));
-  assert.throws(load, /only adrian may approve a runner/);
-  ctx.write(added({ set_by: "adrian" }));
-  assert.equal(load().baseline, "supplied");
+  const ENROLL = /weakens its baseline.*enroll new runners with approve-runner --host using native owner authentication/;
+  for (const extra of [{ set_by: "automation" }, {}, { set_by: "Adrian" }, { set_by: "adrian" }]) {
+    ctx.write(added(extra));
+    assert.throws(load, (error) => error instanceof QaPolicyError && ENROLL.test(error.message), JSON.stringify(extra));
+  }
   // The same digest for a platform the baseline did not approve it for is a new approval too.
   ctx.write(policyOf({}, [old, { ...old, platform: "win", set_by: "automation" }]));
-  assert.throws(load, /runner 1{16} \(win\) is new/);
+  assert.throws(load, ENROLL);
   // An entry the baseline already holds (even a legacy one with no set_by) is not new; removing one is allowed.
   ctx.write(policyOf({}, [old]));
   assert.equal(load().baseline, "supplied");
@@ -334,22 +326,19 @@ test("main: show, set (with and without --stage), approve-runner, usage and fail
   assert.match(err[0], /stage must be installed/);
   assert.ok(ctx.read().apps.demo.stages, "the stages survived");
 
-  const approveArgs = ["approve-runner", "--runner", ctx.runner, "--version", VERSION, "--platform", "mac", "--set-by", "adrian", "--note", "dell"];
-  assert.equal(run(approveArgs), 0);
-  assert.equal(out[0], `qa runner approved: ${RUNNER_SHA} rightkit-qa ${VERSION} (mac, since 2026-10-24, set_by adrian)`);
-  assert.deepEqual(ctx.read().approvedRunners.map((entry) => [entry.platform, entry.note]), [["mac", "dell"]]);
-  assert.equal(run(approveArgs), 0, "approving again succeeds without a second entry");
-  assert.equal(ctx.read().approvedRunners.length, 1);
-  assert.equal(run(approveArgs.map((arg) => (arg === "adrian" ? "automation" : arg))), 1);
-  assert.match(err[0], /only adrian may approve one/);
-  assert.equal(run(approveArgs, { spawn: reports("0.8.0") }), 1);
-  assert.match(err[0], /expected "rightkit-qa 0\.9\.0"/);
-  assert.equal(run(approveArgs.map((arg) => (arg === "mac" ? "linux" : arg))), 1);
+  const approveArgs = ["approve-runner", "--runner", ctx.runner, "--version", VERSION, "--platform", "mac", "--note", "dell"];
+  assert.equal(run(approveArgs, { spawn: neverRuns }), 1);
+  assert.match(err[0], /requires --sha256/);
+  const reviewed = [...approveArgs, "--sha256", RUNNER_SHA];
+  assert.equal(run(reviewed, { spawn: neverRuns }), 1);
+  assert.match(err[0], NO_HOST);
+  assert.equal(run(reviewed.map((arg) => (arg === "mac" ? "linux" : arg)), { spawn: neverRuns }), 1);
   assert.match(err[0], /platform must be mac or win/);
   assert.equal(run(["approve-runner"]), 1);
+  assert.deepEqual(ctx.read().approvedRunners, []);
 
   assert.equal(run([]), 2);
-  assert.match(err[0], /^usage: release-qa-policy\.mjs show\n.*set --app <app> --mode warn\|refuse --set-by <name> \[--stage installed\]\n.*approve-runner --runner <file> --version <v> --platform mac\|win --set-by <name> \[--note <text>\]$/s);
+  assert.match(err[0], /^usage: release-qa-policy\.mjs show [^\n]*\n.*set --repo <checkout> --app <app> --mode warn\|refuse --set-by <name> \[--stage installed\]\n.*approve-runner --host --runner <file> --version <v> --platform mac\|win --sha256 <reviewed-digest> \[--note <text>\]\n/s);
   assert.equal(run(["bogus"]), 2);
   assert.equal(run(["bogus"], { program: "right-release qa policy" }), 2);
   assert.match(err[0], /^usage: right-release qa policy show/);
@@ -361,8 +350,7 @@ test("main: show, set (with and without --stage), approve-runner, usage and fail
 
 test("approve-runner accepts the version RightKit has staged for publication (stagedCargo), and still only that one", () => withDir((ctx) => {
   writeFileSync(ctx.versionsFile, JSON.stringify({ schema: 2, registry: { cargo: { "rightkit-qa": "0.9.0" } }, stagedCargo: { "rightkit-qa": "0.10.0" } }));
-  const entry = approve(ctx, { version: "0.10.0", spawn: reports("0.10.0") });
-  assert.equal(entry.version, "0.10.0");
-  assert.equal(entry.sha256, RUNNER_SHA);
+  // The staged version passes the version gate and is stopped only by the next one (no --host here).
+  assert.throws(() => approve(ctx, { version: "0.10.0", spawn: neverRuns }), NO_HOST);
   assert.throws(() => approve(ctx, { version: "0.11.0", spawn: neverRuns }), /not the published version/);
 }));

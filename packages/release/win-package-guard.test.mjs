@@ -14,7 +14,7 @@ const target = () => ({ signingContract: "windows-raw-exe-authenticode-before-ns
 test("[GB-28] the helper with real effects refuses before any compile when no live door run launched it; the fakes a test injects and a dry run start nothing real", () => {
   const appRoot = tempRoot("rk-gb28-");
   const started = [];
-  assert.throws(() => runWinPackageRecipe({ appRoot, config: {}, target: target(), deps: { env: { PATH: "x" } } }), (e) => e instanceof WinPackageConfigError && /win-package-recipe runs only through the one door|one door/.test(e.message));
+  assert.throws(() => runWinPackageRecipe({ appRoot, config: {}, target: target(), deps: { env: { PATH: "x" } } }), (e) => e instanceof WinPackageConfigError && /win-package-recipe runs only in a git checkout with a commit, once the gate has stored that commit at stage compile/.test(e.message));
   // A door run that exists is accepted (the seam stands in for doorRefusal).
   const reached = [];
   assert.throws(() => runWinPackageRecipe({ appRoot, config: {}, target: target(), deps: { env: { PATH: "x" }, doorRefusal: () => null, log: () => {}, signWindows: () => { throw new Error("stop here"); }, patchMarker: () => ({}), fs: { existsSync: () => true, readFileSync: () => Buffer.from(""), rmSync() {}, mkdirSync() {} } } }), (e) => { reached.push(e.message); return !(e instanceof WinPackageConfigError); });

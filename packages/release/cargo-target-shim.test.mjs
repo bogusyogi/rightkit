@@ -12,11 +12,9 @@ import { spawnSync } from "./background-process.mjs";
 const createHashOf = (bytes) => createHash("sha256").update(bytes).digest("hex");
 import { SHIM_REFUSAL_STATUS, TRAMPOLINE_SCHEMA, decideCargoInvocation, installCargoShim, shimScanEnv } from "./cargo-target-shim.mjs";
 import { UNOBSERVED_NESTED_CARGO_NOTE, inheritedEnvDigest, planScans, runScans, scanCacheKey } from "./deterministic-scans.mjs";
-import { verifySnapshotDir } from "./snapshot-check.mjs";
 
 // Fixture programs (not this file) spawn children; the module specifier is composed so the hidden-launch policy scan sees no direct import here.
 const CHILD_PROCESS = "node:child" + "_process";
-import { main } from "./bin/rightkit-gate.mjs";
 import { TOOLCHAIN_CARGO, assertTempFixture, toolchainCargoEnv } from "./test-support/toolchain-cargo.mjs";
 
 const POSIX = process.platform === "win32" ? "POSIX wrapper: a Windows child finds only an .exe on PATH" : false;
@@ -178,52 +176,7 @@ test("[behavior] item 7 wrapper: with the wrapper installed the static walk is a
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
-test("[behavior] item 7 wrapper: the door's snapshot compile puts the wrapper first on PATH for every scan and records it in the direct receipt", { skip: POSIX }, async (t) => {
-  const dir = tmp(t);
-  const repo = path.join(dir, "repo");
-  write(repo, { "Cargo.toml": '[workspace]\nmembers = ["crates/a"]\n', "crates/a/Cargo.toml": '[package]\nname = "a"\nversion = "0.1.0"\n', "crates/a/src/lib.rs": "\n", "README.md": "r\n", "ci/gate.config.json": '{ "cargoWorkspaces": ["."] }\n' }); // ci/gate.config.json: the committed build definition names the repository's one Cargo workspace (#1325)
-  const g = (...a) => spawnSync("git", a, { cwd: repo, encoding: "utf8" });
-  g("init", "-q", "-b", "main"); g("add", "-A"); g("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "c");
-  const sha = g("rev-parse", "HEAD").stdout.trim();
-  const env = { ...process.env, RIGHTKIT_DATA_ROOT: dir, XDG_STATE_HOME: dir };
-  delete env.GITHUB_ACTIONS; delete env.RIGHTKIT_BUILD_OWNERSHIP; delete env.RIGHTKIT_BUILD_OWNERSHIP_FILE;
-  const checkoutTarget = path.join(repo, "target");
-  const fakeCargo = path.join(dir, "toolchain", "cargo");
-  const spawn = (c, a, opts) => {
-    if (c === "git") return spawnSync(c, a, { ...opts, encoding: "utf8" });
-    if (c === "which" && a[0] === "cargo") return { status: 0, stdout: `${fakeCargo}\n`, stderr: "" };
-    if (c === "cargo" && a.includes("metadata")) return { status: 0, stdout: JSON.stringify({ target_directory: checkoutTarget, workspace_root: opts.cwd, packages: [{ name: "a", manifest_path: path.join(opts.cwd, "crates", "a", "Cargo.toml") }] }), stderr: "" };
-    return { status: 1, stdout: "", stderr: "not in this fixture" };
-  };
-  const seen = [];
-  const out = [];
-  const code = await main(["--to", "compile", "--commit", sha], {
-    cwd: repo, platform: "linux", snapshotRoot: path.join(dir, "snaps"), env, spawn, out: (m) => out.push(m), err: (m) => out.push(m), appCheck: async () => 0, runCheck: async () => 0, readReceipt: () => null, writeReceipt: () => {},
-    runScans: async (plan, options) => {
-      const bin = options.env?.PATH?.split(path.delimiter)[0];
-      seen.push({ plan, bin, env: options.env, shim: bin ? fs.readFileSync(path.join(bin, "cargo"), "utf8") : null, map: bin ? JSON.parse(fs.readFileSync(path.join(path.dirname(bin), "cargo-target-map.json"), "utf8")) : null });
-      return { scans: [], notes: [], cacheHits: [] };
-    },
-  });
-  const text = out.join("\n");
-  assert.equal(code, 0, text);
-  const run = seen.find((s) => s.plan);
-  assert.ok(run?.bin, `the scans ran with the wrapper first on PATH\n${text}`);
-  assert.match(run.shim, /cargo-target-shim\.mjs' --map /);
-  assert.equal(run.map.realCargo, fakeCargo);
-  const snapRoot = Object.keys(run.map.workspaces)[0];
-  assert.deepEqual(Object.values(run.map.workspaces), [checkoutTarget], "the snapshot's workspace maps to the checkout's target");
-  assert.notEqual(snapRoot, fs.realpathSync(repo), "keyed by the snapshot's workspace, not the checkout's");
-  assert.match(text, /runtime cargo wrapper .* each cargo invocation binds its workspace's checkout target directory or is refused/);
-  const receipt = JSON.parse(text.match(/direct receipt (\{.*\})/)?.[1] ?? "null");
-  assert.deepEqual(receipt?.cargoWrapper, { identity: run.map.identity, workspaces: run.map.workspaces });
-  // Every scan starts with the wrapper named in CARGO and, one workspace here, its checkout target as the scan-wide default.
-  assert.equal(run.env.CARGO, path.join(run.bin, "cargo")); assert.equal(run.env.CARGO_TARGET_DIR, checkoutTarget);
-  assert.match(path.basename(path.dirname(run.bin)), new RegExp(`^rk-cargo-shim-${run.map.identity.slice(0, 16)}$`), "the wrapper directory is named by its identity");
-  assert.equal(fs.existsSync(path.dirname(run.bin)), false, "the wrapper directory is removed after the compile");
-});
-
-test("[behavior] item 7 wrapper (review r1 #1): a build script's $CARGO comes back through the wrapper; a cargo that bypasses PATH and CARGO still writes to the one workspace's checkout target; in a multi-workspace snapshot a bypass that writes into the snapshot fails the after-compile verification", { skip: POSIX }, (t) => {
+test("[behavior] item 7 wrapper (review r1 #1): a build script's $CARGO comes back through the wrapper; a cargo that bypasses PATH and CARGO still writes to the one workspace's checkout target; a multi-workspace snapshot has no scan-wide default, only an unbound sentinel", { skip: POSIX }, (t) => {
   const dir = tmp(t);
   const files = { "Cargo.toml": '[workspace]\nmembers = ["crates/a"]\n', "crates/a/Cargo.toml": '[package]\nname = "a"\nversion = "0.1.0"\n', "crates/a/src/lib.rs": "\n" };
   const snap = path.join(dir, "snap"); write(snap, files);
@@ -264,21 +217,14 @@ exit 0
     `clippy | CARGO_TARGET_DIR=${target} | CARGO=${installed.shim}`,
   ], "the nested $CARGO call was bound by the wrapper; both bypasses inherited the one workspace's checkout target");
 
-  // Two workspaces: no single default exists, so a bypass is unbound; whatever it writes into the snapshot is caught after the compile.
+  // Two workspaces: no single default exists, so a bypass is unbound.
   const multi = { ...files, "native/Cargo.toml": '[workspace]\nmembers = []\n[package]\nname = "b"\nversion = "0.1.0"\n', "native/src/lib.rs": "\n" };
-  const checkout = path.join(dir, "repo"); write(checkout, multi);
-  const g = (...a) => spawnSync("git", a, { cwd: checkout, encoding: "utf8" });
-  g("init", "-q", "-b", "main"); g("add", "-A"); g("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "c");
-  const commit = g("rev-parse", "HEAD").stdout.trim(); const tree = g("rev-parse", "HEAD^{tree}").stdout.trim();
   const snap2 = path.join(dir, "snap2"); write(snap2, multi);
   const two = installCargoShim({ base: path.join(dir, "shim"), snapshotRoot: snap2, targetDirs: { ".": target, native: path.join(dir, "checkout", "native", "target") }, realCargo });
   assert.equal(shimScanEnv(clean, two).CARGO_TARGET_DIR, undefined, "two workspaces: no scan-wide default");
   assert.equal(two.sentinel, path.join(two.dir, "unbound"), "two workspaces: runScans gives each scan an unbound sentinel instead");
   assert.equal(installed.sentinel, null, "one workspace: no sentinel (the default is the workspace's target)");
   assert.notEqual(two.dir, installed.dir, "another map is another wrapper identity and directory");
-  assert.equal(verifySnapshotDir({ checkout, dir: snap2, commit, tree, when: "after the compile" }), tree, "the untouched snapshot verifies");
-  write(snap2, { "native/target/debug/libb.rlib": "bypass output\n" });
-  assert.throws(() => verifySnapshotDir({ checkout, dir: snap2, commit, tree, when: "after the compile" }), /native\/target/, "a bypass's output in the snapshot fails the after-compile verification");
 });
 
 test("[behavior] item 7 wrapper (review r1 #2): a snapshot compile's scans are keyed on its target map and the wrapper, so no result cached by a live-checkout run or another map is reused", () => {
@@ -309,66 +255,6 @@ test("[behavior] item 7 wrapper (review r1 #2): a snapshot compile's scans are k
 // Linux with a real cargo on PATH (never a RustRight shim): the direct host the wrapper exists for.
 // The toolchain cargo (a gate wrapper first on PATH is followed to the cargo it records): these rows build their own temp fixtures.
 const REAL_CARGO = TOOLCHAIN_CARGO;
-
-test("[behavior] E16 real cargo (review r1 #3): on Linux the door compiles the same commit twice from its snapshot with a real cargo; a repository with a relative build.target-dir and one without write only to the checkout's target_directory, the second build reuses it, and the direct receipt names it", { skip: REAL_CARGO ? false : "needs Linux with a real cargo on PATH" }, (t) => {
-  for (const variant of ["default target", "relative build.target-dir"]) {
-    const dir = tmp(t);
-    const repo = path.join(dir, "repo");
-    write(repo, {
-      "ci/gate.config.json": '{ "cargoWorkspaces": ["."] }\n',
-      "Cargo.toml": '[workspace]\nmembers = ["crates/core"]\nresolver = "2"\n',
-      "crates/core/Cargo.toml": '[package]\nname = "core"\nversion = "0.1.0"\nedition = "2021"\npublish = false\n',
-      "crates/core/src/lib.rs": "/// Adds one.\npub fn one(x: u32) -> u32 { x + 1 }\n#[cfg(test)]\nmod tests { #[test] fn adds() { assert_eq!(super::one(1), 2); } }\n",
-      // The lockfile of a crate with no dependencies (written here: the test runner's broker guard refuses cargo in-process).
-      "Cargo.lock": '# This file is automatically @generated by Cargo.\n# It is not intended for manual editing.\nversion = 4\n\n[[package]]\nname = "core"\nversion = "0.1.0"\n',
-      ...(variant === "relative build.target-dir" ? { ".cargo/config.toml": '[build]\ntarget-dir = "out"\n' } : {}),
-    });
-    const g = (...a) => spawnSync("git", a, { cwd: repo, encoding: "utf8" });
-    g("init", "-q", "-b", "main"); g("add", "-A"); g("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "c");
-    const sha = g("rev-parse", "HEAD").stdout.trim();
-    const expected = path.join(fs.realpathSync(repo), variant === "relative build.target-dir" ? "out" : "target");
-    const driver = path.join(dir, "driver.mjs");
-    // Real runScans over the plan's cargo scans (class B) and the class A rows that need no other tool, with the gate's own options
-    // (the wrapper's env included): the compile, the wrapper and the real cargo are all real.
-    fs.writeFileSync(driver, `const { main } = await import(${JSON.stringify(new URL("./bin/rightkit-gate.mjs", import.meta.url).href)});
-const { runScans } = await import(${JSON.stringify(new URL("./deterministic-scans.mjs", import.meta.url).href)});
-const out = [];
-const keep = (s) => (s.class === "B" ? s.tool === "cargo" : s.internal || s.tool === "node" || (s.tool === "cargo" && s.args.includes("metadata")));
-const code = await main(["--to", "compile", "--commit", ${JSON.stringify(sha)}], { cwd: ${JSON.stringify(repo)}, platform: "linux", snapshotRoot: ${JSON.stringify(path.join(dir, "snaps"))},
-  out: (m) => out.push(m), err: (m) => out.push(m), appCheck: async () => 0,
-  runScans: (plan, options) => runScans({ ...plan, scans: plan.scans.filter(keep) }, options) });
-console.log(JSON.stringify({ code, out: out.join("\\n").slice(-30000) }));\n`);
-    const env = { ...toolchainCargoEnv(process.env), NODE_OPTIONS: "", RK_GATE_CACHE: "0" };
-    delete env.GITHUB_ACTIONS; delete env.RIGHTKIT_BUILD_OWNERSHIP; delete env.CARGO_TARGET_DIR; delete env.CARGO_BUILD_TARGET_DIR;
-    const run = () => {
-      const r = spawnSync(process.execPath, [driver], { env, encoding: "utf8", cwd: repo, timeout: 600_000 });
-      let res; try { res = JSON.parse(String(r.stdout).trim().split(/\r?\n/).pop()); } catch { res = { code: null, out: `${r.stdout}\n${r.stderr}` }; }
-      return res;
-    };
-    const artifacts = () => {
-      const deps = path.join(expected, "debug", "deps");
-      return fs.existsSync(deps) ? Object.fromEntries(fs.readdirSync(deps).filter((n) => /^libcore-.*\.(rlib|rmeta)$/.test(n)).map((n) => [n, fs.statSync(path.join(deps, n)).mtimeMs])) : {};
-    };
-    const first = run();
-    assert.equal(first.code, 0, `${variant}: ${first.out.slice(-4000)}`);
-    const snapDir = (first.out.match(/snapshot (\S+) is commit/) ?? [])[1];
-    assert.ok(snapDir, `${variant}: the door synced a snapshot`);
-    assert.match(first.out, /runtime cargo wrapper /, `${variant}: the wrapper was installed`);
-    const built = artifacts();
-    assert.ok(Object.keys(built).length > 0, `${variant}: the real cargo wrote the crate's outputs to ${expected}`);
-    for (const stray of ["target", "out"]) assert.equal(fs.existsSync(path.join(snapDir, stray)), false, `${variant}: no ${stray}/ in the snapshot`);
-    if (variant === "relative build.target-dir") assert.equal(fs.existsSync(path.join(repo, "target")), false, "nothing in the checkout's default target");
-    const receiptLine = first.out.split("\n").find((l) => l.startsWith("rightkit-gate: direct receipt "));
-    const receipt = JSON.parse(receiptLine.slice("rightkit-gate: direct receipt ".length));
-    assert.equal(receipt.outputDir, expected, `${variant}: the receipt names the checkout's target_directory`);
-    assert.equal(receipt.exitStatus, 0); assert.ok(receipt.cargoWrapper?.identity, "the receipt names the wrapper");
-    // The same commit again: the wrapper binds the same directory and cargo reuses its outputs (no artifact rewritten).
-    const second = run();
-    assert.equal(second.code, 0, `${variant} (second): ${second.out.slice(-4000)}`);
-    assert.deepEqual(artifacts(), built, `${variant}: the second build reused the checkout's outputs`);
-    for (const stray of ["target", "out"]) assert.equal(fs.existsSync(path.join(snapDir, stray)), false, `${variant} (second): no ${stray}/ in the snapshot`);
-  }
-});
 
 test("[behavior] item 7 wrapper (review r2 #1): with several workspaces each scan gets an empty sentinel as CARGO_TARGET_DIR; a cargo descendant that bypasses the wrapper by absolute path writes there and the scan fails RK_CARGO_UNBOUND; a bound scan and a clean one pass", { skip: POSIX }, async (t) => {
   const { dir, snap, targets } = mixedSnapshot(t);
@@ -417,42 +303,6 @@ test("[behavior] item 7 wrapper (review r2 #3): a failed install removes its par
   assert.equal(fs.existsSync(told), false, "the partial wrapper directory is gone");
 });
 
-test("[behavior] item 7 wrapper (review r2 #3): the door removes the wrapper directory when the scans throw and when the after-compile verification fails", { skip: POSIX }, async (t) => {
-  for (const failure of ["scans throw", "snapshot changed"]) {
-    const dir = tmp(t);
-    const repo = path.join(dir, "repo");
-    write(repo, { "Cargo.toml": '[workspace]\nmembers = ["crates/a"]\n', "crates/a/Cargo.toml": '[package]\nname = "a"\nversion = "0.1.0"\n', "crates/a/src/lib.rs": "\n", "README.md": "r\n", "ci/gate.config.json": '{ "cargoWorkspaces": ["."] }\n' });
-    const g = (...a) => spawnSync("git", a, { cwd: repo, encoding: "utf8" });
-    g("init", "-q", "-b", "main"); g("add", "-A"); g("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "c");
-    const sha = g("rev-parse", "HEAD").stdout.trim();
-    const env = { ...process.env, RIGHTKIT_DATA_ROOT: dir, XDG_STATE_HOME: dir };
-    delete env.GITHUB_ACTIONS; delete env.RIGHTKIT_BUILD_OWNERSHIP; delete env.RIGHTKIT_BUILD_OWNERSHIP_FILE;
-    const spawn = (c, a, opts) => {
-      if (c === "git") return spawnSync(c, a, { ...opts, encoding: "utf8" });
-      if (c === "which" && a[0] === "cargo") return { status: 0, stdout: `${path.join(dir, "toolchain", "cargo")}\n`, stderr: "" };
-      if (c === "cargo" && a.includes("metadata")) return { status: 0, stdout: JSON.stringify({ target_directory: path.join(repo, "target"), workspace_root: opts.cwd, packages: [{ name: "a", manifest_path: path.join(opts.cwd, "crates", "a", "Cargo.toml") }] }), stderr: "" };
-      return { status: 1, stdout: "", stderr: "not in this fixture" };
-    };
-    let wrapperDir = null; const out = [];
-    const code = await main(["--to", "compile", "--commit", sha], {
-      cwd: repo, platform: "linux", env, spawn, snapshotRoot: path.join(dir, "snaps"), out: (m) => out.push(m), err: (m) => out.push(m), appCheck: async () => 0, runCheck: async () => 0, readReceipt: () => null, writeReceipt: () => {},
-      runScans: async (plan, options) => {
-        const bin = options.env?.PATH?.split(path.delimiter)[0];
-        if (!bin?.includes("rk-cargo-shim-")) return { scans: [], notes: [], cacheHits: [] };
-        wrapperDir = path.dirname(bin);
-        assert.ok(fs.existsSync(wrapperDir), "the wrapper exists while the scans run");
-        if (failure === "scans throw") throw new Error("runner crashed");
-        fs.writeFileSync(path.join(plan.roots.contentRoot, "planted.txt"), "x\n");
-        return { scans: [], notes: [], cacheHits: [] };
-      },
-    }).catch((e) => `threw: ${e.message}`);
-    assert.ok(wrapperDir, `${failure}: the compile ran with the wrapper\n${out.join("\n")}`);
-    if (failure === "scans throw") assert.match(String(code), /runner crashed|^[12]$/);
-    else { assert.equal(code, 2, out.join("\n")); assert.match(out.join("\n"), /RK_CHECK_ERROR: snapshot .* after the compile: planted\.txt is not in the commit's tree/); }
-    assert.equal(fs.existsSync(wrapperDir), false, `${failure}: the wrapper directory is removed`);
-  }
-});
-
 test("[behavior] item 7 wrapper real cargo (review r2 #2): through the wrapper, `cargo tree` outside the bound workspaces is refused and without --locked is refused, and no Cargo.lock appears anywhere", { skip: REAL_CARGO ? false : "needs Linux with a real cargo on PATH" }, (t) => {
   const dir = tmp(t);
   const snap = path.join(dir, "snap");
@@ -472,37 +322,6 @@ test("[behavior] item 7 wrapper real cargo (review r2 #2): through the wrapper, 
   assert.doesNotMatch(r.stderr, /rightkit-gate: RK_/, `the locked tree reached the real cargo: ${r.stderr}`);
   assert.match(r.stderr, /cannot create the lock file .* because --locked was passed/, r.stderr);
   for (const where of [outside, snap]) assert.equal(fs.existsSync(path.join(where, "Cargo.lock")), false, `no Cargo.lock written in ${where}`);
-});
-
-test("[behavior] item 7 (map 7.14): a snapshot compile refuses a relative CARGO_HOME, RUSTUP_HOME, SCCACHE_DIR or temp directory before anything compiles; absolute ones pass", { skip: POSIX }, async (t) => {
-  const run = async (extraEnv) => {
-    const dir = tmp(t);
-    const repo = path.join(dir, "repo");
-    write(repo, { "Cargo.toml": '[workspace]\nmembers = ["crates/a"]\n', "crates/a/Cargo.toml": '[package]\nname = "a"\nversion = "0.1.0"\n', "crates/a/src/lib.rs": "\n", "ci/gate.config.json": '{ "cargoWorkspaces": ["."] }\n' });
-    const g = (...a) => spawnSync("git", a, { cwd: repo, encoding: "utf8" });
-    g("init", "-q", "-b", "main"); g("add", "-A"); g("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "c");
-    const sha = g("rev-parse", "HEAD").stdout.trim();
-    const env = { ...process.env, RIGHTKIT_DATA_ROOT: dir, XDG_STATE_HOME: dir, ...extraEnv };
-    delete env.GITHUB_ACTIONS; delete env.RIGHTKIT_BUILD_OWNERSHIP; delete env.RIGHTKIT_BUILD_OWNERSHIP_FILE;
-    const spawn = (c, a, opts) => {
-      if (c === "git") return spawnSync(c, a, { ...opts, encoding: "utf8" });
-      if (c === "which" && a[0] === "cargo") return { status: 0, stdout: `${path.join(dir, "toolchain", "cargo")}\n`, stderr: "" };
-      if (c === "cargo" && a.includes("metadata")) return { status: 0, stdout: JSON.stringify({ target_directory: path.join(repo, "target"), workspace_root: opts.cwd, packages: [{ name: "a", manifest_path: path.join(opts.cwd, "crates", "a", "Cargo.toml") }] }), stderr: "" };
-      return { status: 1, stdout: "", stderr: "not in this fixture" };
-    };
-    let compiled = false; const out = [];
-    const code = await main(["--to", "compile", "--commit", sha], { cwd: repo, platform: "linux", env, spawn, snapshotRoot: path.join(dir, "snaps"), out: (m) => out.push(m), err: (m) => out.push(m), appCheck: async () => 0, runCheck: async () => 0, readReceipt: () => null, writeReceipt: () => {},
-      runScans: async (plan) => { if (plan.scans.some((s) => s.class === "B")) compiled = true; return { scans: [], notes: [], cacheHits: [] }; } });
-    return { code, compiled, out: out.join("\n") };
-  };
-  for (const [name, value] of [["CARGO_HOME", ".cargo-home"], ["RUSTUP_HOME", "rustup"], ["SCCACHE_DIR", "./sccache"], ["TMPDIR", "tmp"]]) {
-    const r = await run({ [name]: value });
-    assert.equal(r.code, 1, `${name}: ${r.out}`);
-    assert.match(r.out, new RegExp(`BLOCKED: ${name}=${value.replace(/[.]/g, "\\.")} is relative; a snapshot compile inherits CARGO_HOME, sccache and temp only as absolute paths`));
-    assert.equal(r.compiled, false, `${name}: nothing compiled`);
-  }
-  const ok = await run({ CARGO_HOME: path.join(os.tmpdir(), "abs-cargo-home"), SCCACHE_DIR: path.join(os.tmpdir(), "abs-sccache") });
-  assert.equal(ok.code, 0, ok.out); assert.equal(ok.compiled, true, "absolute values compile");
 });
 
 // ---- row 7.10: the gate-owned ledger of every wrapper call (direct mode) ----

@@ -1,13 +1,15 @@
 import "./test-support/broker-guard.mjs";
 import { tempRoot } from "./test-support/temp-roots.mjs";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "./background-process.mjs";
 import { fileURLToPath } from "node:url";
 import vm from "node:vm";
 import test from "node:test";
+import { COMMAND_TABLE, DISPATCH_SCRIPTS } from "./command-table.mjs";
+import { desktopPublicationCheckout, desktopPublisher } from "./desktop-publication.mjs";
 
 const root = path.dirname(fileURLToPath(import.meta.url));
 const cli = path.join(root, "cli", "right-release.mjs");
@@ -19,9 +21,8 @@ const publishUpdate = path.join(root, "publish-update.mjs");
 const signWindows = path.join(root, "sign-windows.mjs");
 
 test("CLI routes build and release only to the build state machine", () => {
-  const source = readFileSync(cli, "utf8");
-  assert.match(source, /\["build",\s*"build-release\.mjs"\]/);
-  assert.match(source, /\["release",\s*"build-release\.mjs"\]/);
+  assert.equal(DISPATCH_SCRIPTS.get("build"), "build-release.mjs");
+  assert.equal(DISPATCH_SCRIPTS.get("release"), "build-release.mjs");
 });
 
 test("CLI advertises build-only --skip-checks", () => {
@@ -30,15 +31,8 @@ test("CLI advertises build-only --skip-checks", () => {
 });
 
 test("CLI routes upload and legacy publish only to the upload state machine", () => {
-  const source = readFileSync(cli, "utf8");
-  assert.match(source, /\["upload",\s*"upload-release\.mjs"\]/);
-  assert.match(source, /\["publish",\s*"upload-release\.mjs"\]/);
-  // Anchor to the actual `publish` routing branch, not the earlier
-  // `assertReleaseExecutionAllowed` gate condition (also spelled
-  // `first === "publish"`, a few lines above `run("release.mjs", ...)` for
-  // the unrelated `--version` branch) — a loose match on the bare condition
-  // text produced a false positive there.
-  assert.doesNotMatch(source, /\}\s*else if \(first === "publish"\) \{[\s\S]{0,500}run\("release\.mjs"/);
+  assert.equal(DISPATCH_SCRIPTS.get("upload"), "upload-release.mjs");
+  assert.equal(COMMAND_TABLE.publish[0], "upload-release.mjs");
 });
 
 test("upload dry-run cannot write a provider-bound verified marker", () => {
@@ -71,15 +65,32 @@ test("build enforces primary-checkout and build-input cleanliness guards", () =>
   assert.match(source, /dirty files can change the packaged app/i);
 });
 
-test("upload enforces the same primary-checkout vault", () => {
-  // The checks moved into the gate that `right-release github --release` also runs; upload must still call it.
-  const source = readFileSync(upload, "utf8");
-  const gate = readFileSync(uploadGate, "utf8");
-  assert.match(source, /await authorizeGitHubUpload\(/);
-  assert.match(gate, /assertPrimaryReleaseCheckout\(repoRoot\)/);
-  assert.match(gate, /assertCleanSource\(/);
-  assert.match(gate, /sealed release was built from a different commit than the current checkout/);
-  assert.match(gate, /verifyOwnershipEvidence\(/);
+const desktopHost = { darwin: "mac", win32: "win" }[process.platform];
+
+test("upload enforces the same primary-checkout vault", { skip: desktopHost ? false : "desktop publication runs only on a mac or win host" }, () => {
+  const base = tempRoot("right-upload-checkout-");
+  const primary = path.join(base, "primary");
+  const linked = path.join(base, "linked");
+  mkdirSync(primary);
+  const git = (...args) => {
+    const result = spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", ...args], { cwd: primary, encoding: "utf8", windowsHide: true });
+    assert.equal(result.status, 0, result.stderr);
+    return result.stdout.trim();
+  };
+  git("init", "-q", "-b", "main");
+  writeFileSync(path.join(primary, "right-release.config.json"), "{}\n");
+  git("add", "-A");
+  git("commit", "-q", "-m", "fixture");
+  const releaseId = `fixture-1.0.0-${git("rev-parse", "HEAD").slice(0, 8)}`;
+  const checkout = (cwd) => desktopPublicationCheckout({ cwd, configName: "right-release.config.json", releaseId, platform: desktopHost, tier: "patch" });
+  assert.equal(checkout(primary).releaseId, releaseId);
+  writeFileSync(path.join(primary, "untracked.txt"), "dirty\n");
+  assert.throws(() => checkout(primary), /requires a clean working tree/);
+  rmSync(path.join(primary, "untracked.txt"));
+  git("worktree", "add", "-q", "-b", "side", linked);
+  assert.throws(() => checkout(linked), /primary Git worktree/);
+  assert.match(readFileSync(upload, "utf8"), /await authorizeGitHubUpload\(/);
+  assert.match(readFileSync(uploadGate, "utf8"), /sealed release was built from a different commit than the current checkout/);
 });
 
 test("upload requires an explicit patch or update tier before reading a release", () => {
@@ -195,9 +206,10 @@ test("github --addon refuses --tier and --config instead of ignoring them", () =
 });
 
 test("publish-update accepts only explicit r2-rightapps or github-releases distribution", () => {
+  for (const distribution of [{ provider: "s3" }, {}]) {
+    assert.throws(() => desktopPublisher({ distribution }), /distribution\.provider must be r2-rightapps or github-releases/);
+  }
   const source = readFileSync(publishUpdate, "utf8");
-  assert.match(source, /provider !== "r2-rightapps" && provider !== "github-releases"/);
-  assert.match(source, /distribution\.provider must be r2-rightapps or github-releases/);
   // One signing path: the github lane reuses the sealed signatures and builds no signer or key of its own.
   assert.doesNotMatch(source, /tauri signer|TAURI_SIGNING_PRIVATE_KEY/);
 });

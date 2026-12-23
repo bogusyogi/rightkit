@@ -12,6 +12,7 @@ import { codesignShimScript, macosCodesignEnvironment } from "./codesign-environ
 import { validateSigningRequest, executeSigningRequest, signingAgentPaths, defaultSigningRoots, MAX_FRAME } from "./rightkit-signing-agent.mjs";
 import { installSigningAgent } from "./signing-agent-install.mjs";
 import { productionBuildEnv } from "./production-mode.mjs";
+import { settleBuildEnvironment } from "./gate-step-env.mjs";
 
 // Not run on Windows: the codesign shim runs on macOS.
 const WINDOWS_SKIP = process.platform === "win32" ? "the codesign shim runs on macOS" : false;
@@ -164,7 +165,7 @@ test("release worker injects PATH after command env overrides before spawning pr
   const start = source.indexOf("function run(cmd, runArgs, cwd"), end = source.indexOf("function ", start + 9);
   const calls = [];
   const context = { process: { platform: "darwin", env: { PATH: "/cargo-shims:/usr/bin", SSH_CONNECTION: "fixture", RIGHTKIT_MANAGED_ROOT: f.managed } },
-    opts: { dryRun: false }, Date, console: { log() {} }, macosCodesignEnvironment: (env) => macosCodesignEnvironment(env, { platform: "darwin" }), productionBuildEnv,
+    opts: { dryRun: false }, windowsTauriBundle: () => null, Date, console: { log() {} }, macosCodesignEnvironment: (env) => macosCodesignEnvironment(env, { platform: "darwin" }), productionBuildEnv,
     spawn(command, argv, options) { calls.push({ command, argv, options }); const child = new EventEmitter(); queueMicrotask(() => child.emit("exit", 0)); return child; } };
   runInNewContext(`${source.slice(start, end)};globalThis.launch = run;`, context);
   for (const phase of ["build", "prePackage", "package"]) await context.launch("tool", [phase], f.cwd, { PATH: "/command/bin:/cargo-shims:/usr/bin", CI: "false", TAURI_BUNDLER_DMG_IGNORE_CI: "true" });
@@ -180,9 +181,10 @@ test("release worker injects PATH after command env overrides before spawning pr
 
 test("build runner injects shim into environment inherited by release worker", { skip: WINDOWS_SKIP }, (t) => {
   const f = fixture(t), source = fs.readFileSync(new URL("./build-release.mjs", import.meta.url), "utf8");
-  const start = source.indexOf("  const pathPrefix = buildPathPrefix"), end = source.indexOf("  if (managedCargoTarget)", start);
+  const start = source.indexOf("  const pathPrefix = "), end = source.indexOf("  if (signOnly) {", source.indexOf("settleBuildEnvironment(swiftPlan", start));
+  assert.ok(start >= 0 && end > start, "the slice of build-release.mjs that settles the child environment");
   const context = { process: { env: { PATH: "/cargo-shims:/usr/bin", SSH_CONNECTION: "fixture", RIGHTKIT_MANAGED_ROOT: f.managed } },
-    swiftPlan: null, buildPathPrefix: () => "", platform: "mac", macosCodesignEnvironment: (env) => macosCodesignEnvironment(env, { platform: "darwin" }), heavyCommandEnvironment: (env) => env,
+    swiftPlan: null, signOnly: false, brokerTarget: false, settleBuildEnvironment, commandExists: () => false, buildPathPrefix: () => "", platform: "mac", macosCodesignEnvironment: (env) => macosCodesignEnvironment(env, { platform: "darwin" }), heavyCommandEnvironment: (env) => env,
     releaseEnvironment: () => ({}), vaultRoot: f.home, sharedCacheRoot: f.home, cacheIdentity: { architecture: "arm64" },
     config: { app: "fixture", version: "1" }, cacheKey: "fixture", appRoot: f.cwd, cacheMode: "legacy", layout: { repoRoot: f.cwd, appRoot: f.cwd },
     splitSource: false, resolveManagedRoot: () => f.managed, resolveArtifactDir: () => f.managed, path };

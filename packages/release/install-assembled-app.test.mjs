@@ -24,7 +24,7 @@ function workspace(t) {
     return file;
   };
   const receipt = (target, rows) => {
-    const files = rows.map(({ name, content }) => { put(`dist/stage/${name}`, content); return { kind: "cargo-bin", name, profile: "dev", path: `dist/stage/${name}`, sha256: sha(content), sizeBytes: content.length }; });
+    const files = rows.map(({ name, content }) => { put(`dist/stage/${name}`, content); return { kind: "cargo-bin", name, profile: "release", path: `dist/stage/${name}`, sha256: sha(content), sizeBytes: content.length }; });
     put("dist/stage/stage-sidecar.json", JSON.stringify({ schema: 1, contract: "rightkit-stage-sidecar-v1", target, files }));
   };
   return { root, put, receipt };
