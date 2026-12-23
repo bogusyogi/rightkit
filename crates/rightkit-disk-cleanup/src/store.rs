@@ -19,8 +19,9 @@ use std::{
 
 /// Current (and only writable) snapshot schema version.
 pub const SCHEMA_VERSION: u32 = 1;
-/// Largest snapshot file that will be written or read.
-pub const MAX_SNAPSHOT_BYTES: u64 = 64 * 1024 * 1024;
+/// Largest snapshot file that will be written or read. A scan at the default limit of 100,000
+/// entries takes about 700 bytes an entry, so it must hold well over 70 MB.
+pub const MAX_SNAPSHOT_BYTES: u64 = 128 * 1024 * 1024;
 /// Largest number of snapshot candidates `history` will examine.
 pub const MAX_SNAPSHOTS: usize = 1000;
 /// Largest number of directory entries retained during one history scan.
@@ -382,7 +383,7 @@ pub fn save(directory: &Path, snapshot: &Snapshot) -> io::Result<PathBuf> {
 pub const KEEP_SNAPSHOTS: usize = 20;
 
 /// Remove the oldest scan snapshots beyond `keep` (newest by id, which carries its creation
-/// time). Only complete `scan-*.json` files with a valid id are touched; temp files and any
+/// time), and those too old to fit in [`MAX_AGGREGATE_READ_BYTES`], which no history read reaches. Only complete `scan-*.json` files with a valid id are touched; temp files and any
 /// other name are left alone. Removal is descriptor-relative like every other operation here;
 /// a file already gone is skipped. Returns how many were removed. Callers may ignore a failure:
 /// a leftover old snapshot is only disk use.
@@ -405,7 +406,16 @@ pub fn prune(directory: &Path, keep: usize) -> io::Result<usize> {
         })
         .collect();
     names.sort();
-    let excess = names.len().saturating_sub(keep);
+    let mut kept = 0;
+    let mut bytes = 0u64;
+    for name in names.iter().rev().take(keep) {
+        bytes = bytes.saturating_add(dir.stat(name).map_err(fs_io)?.map_or(0, |stat| stat.size));
+        if kept > 0 && bytes > MAX_AGGREGATE_READ_BYTES {
+            break;
+        }
+        kept += 1;
+    }
+    let excess = names.len() - kept;
     let mut removed = 0;
     for name in names.iter().take(excess) {
         if dir.remove(name).map_err(fs_io)? {
@@ -546,7 +556,8 @@ pub fn history_report_with_budget(directory: &Path, budget: u64) -> io::Result<H
     }
     let mut remaining = budget;
     let mut exhausted = false;
-    for name in names {
+    // Newest first, so a spent budget leaves out the oldest snapshots, never the latest.
+    for name in names.into_iter().rev() {
         let skip = |reason: &str| SkippedSnapshot {
             file: name.clone(),
             reason: reason.to_owned(),

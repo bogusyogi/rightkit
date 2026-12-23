@@ -1,11 +1,21 @@
+import inspect
+
 import torch
 import torch.nn as nn
+
+
+def require_parameters(function, expected, owner):
+    actual = list(inspect.signature(function).parameters)
+    missing = [name for name in expected if name not in actual]
+    if missing:
+        raise RuntimeError(f"{owner} signature {actual} lacks {missing}; the installed NeMo does not match the pinned version")
 
 
 class EncoderWrap(nn.Module):
     """mel features (1, n_mel, T) -> encoded (1, D, T//8). Static T."""
     def __init__(self, model):
         super().__init__()
+        require_parameters(model.encoder.forward, ("audio_signal", "length"), "ConformerEncoder.forward")
         self.encoder = model.encoder
 
     def prepare_static_trace(self, mel, length):
@@ -18,7 +28,6 @@ class EncoderWrap(nn.Module):
             print(f"[trace] fixed RelPositionalEncoding length={static_len}")
 
     def forward(self, mel, length):
-        # VERIFY: NeMo ConformerEncoder.forward(audio_signal, length) -> (encoded, encoded_len)
         encoded, encoded_len = self.encoder(audio_signal=mel, length=length)
         return encoded  # (1, D, T')
 
@@ -54,11 +63,11 @@ class DecoderWrap(nn.Module):
     Stateful, exactly like SW's TextDecoder (state_1/state_2)."""
     def __init__(self, model):
         super().__init__()
+        require_parameters(model.decoder.predict, ("y", "state", "add_sos", "batch_size"), "RNNTDecoder.predict")
         self.decoder = model.decoder
 
     def forward(self, token, h, c):
         # token: (1,1) int32 ; h,c: (num_layers, 1, hidden)
-        # VERIFY: NeMo RNNTDecoder.predict(y, state, add_sos, batch_size).
         # `predict` embeds `token`, runs the LSTM from (h,c), returns (g, new_state).
         g, (h2, c2) = self.decoder.predict(token.long(), [h, c], add_sos=False, batch_size=1)
         return g, h2, c2  # g: (1,1,D)
@@ -69,14 +78,13 @@ class JointWrap(nn.Module):
     TDT: returns (token_logits, duration_logits). RNN-T: token_logits only."""
     def __init__(self, model, is_tdt):
         super().__init__()
+        require_parameters(model.joint.joint, ("f", "g"), "RNNTJoint.joint")
         self.joint = model.joint
         self.is_tdt = is_tdt
 
     def forward(self, enc_step, dec_step):
-        # VERIFY: NeMo RNNTJoint.joint(f, g) expects (B, T, 1, D) / (B, 1, U, D);
-        # we feed single steps (T=U=1). For TDT the last `num_durations` logits are
-        # the duration head -- splitting is done host-side in coreml_bench.py, OR
-        # here if joint already separates them.
+        # For TDT the last `num_durations` logits are the duration head; coreml_bench.py
+        # splits them host-side.
         # NeMo RNNTJoint.joint expects f=[B,T,H1], g=[B,U,H2] (rank-3). Single step T=U=1.
         out = self.joint.joint(enc_step.unsqueeze(1), dec_step.unsqueeze(1))
         return out  # (1,1,1, vocab+1)
@@ -87,9 +95,9 @@ class MelWrap(nn.Module):
     STFT/FFT can be finicky in CoreML; --skip-mel does it host-side instead."""
     def __init__(self, model):
         super().__init__()
+        require_parameters(model.preprocessor.forward, ("input_signal", "length"), "AudioToMelSpectrogramPreprocessor.forward")
         self.preprocessor = model.preprocessor
 
     def forward(self, audio, length):
-        # VERIFY: AudioToMelSpectrogramPreprocessor(input_signal, length) -> (feat, feat_len)
         feat, feat_len = self.preprocessor(input_signal=audio, length=length)
         return feat

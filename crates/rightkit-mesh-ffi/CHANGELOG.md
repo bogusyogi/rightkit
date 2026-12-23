@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- The phone checks the relay of a scanned QR against the owner-signed token grant and refuses a different one with `invalid_relay` (prana#457). The saved in-flight pairing gains `qr_relay`.
+- A phone applies a removal of any age that expires within 30 days of its clock. Not compiled here.
+- A finished pairing keeps the relay the computer sends in its enrolment (`PairEnrol::relay`), over the one the QR named. Not compiled here.
 - Lockfile: `iroh-mdns-address-lookup` 0.6.0 -> 0.6.1 with the mesh crate's pin (#1572). No source difference from the Pulse copy remained.
 
 ## 0.1.0 (unpublished)

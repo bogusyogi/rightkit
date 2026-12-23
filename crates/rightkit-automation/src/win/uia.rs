@@ -974,10 +974,10 @@ pub fn read_node(el: &El) -> Option<RawNode> {
     let mut value = None;
     if let Some(v) = el.pattern::<IUIAutomationValuePattern>(UIA_ValuePatternId) {
         if !secure {
-            value = unsafe { v.CurrentValue() }
-                .ok()
-                .map(|x| x.to_string())
-                .filter(|x| !x.is_empty());
+            match unsafe { v.CurrentValue() } {
+                Ok(x) => value = Some(x.to_string()).filter(|x| !x.is_empty()),
+                Err(_) => caps.push("value_unreadable".into()),
+            }
         }
         if !b(unsafe { v.CurrentIsReadOnly() }).unwrap_or(true) {
             caps.push("set_value".into());

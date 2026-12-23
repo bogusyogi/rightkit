@@ -214,15 +214,33 @@ pub type NamedSnapshotRow = (String, String, String, String, String, i64);
 /// Read the named snapshots of a store about to be set aside. Best effort: a store that cannot
 /// be opened or has no such table yields none, and the rebuild proceeds.
 pub fn read_named_snapshots(path: &Path) -> Vec<NamedSnapshotRow> {
-    let Ok(conn) = open_store_read_only(path) else {
-        return Vec::new();
-    };
-    let Ok(mut statement) = conn.prepare(
+    open_store_read_only(path)
+        .and_then(|conn| Ok(query_named_snapshots(&conn)?))
+        .map(|rows| rows.into_iter().filter_map(Result::ok).collect())
+        .unwrap_or_default()
+}
+
+pub(crate) fn checkpoint_store(path: &Path) -> Result<bool, StoreError> {
+    let mut options = rightkit_db::DbOptions::new(path);
+    options.busy_timeout = Duration::from_secs(5);
+    let conn = options.open_existing_writer().map_err(db_error)?;
+    let busy: i64 = conn.query_row("PRAGMA wal_checkpoint(FULL)", [], |row| row.get(0))?;
+    Ok(busy == 0)
+}
+
+pub(crate) fn try_read_named_snapshots(path: &Path) -> Result<Vec<NamedSnapshotRow>, StoreError> {
+    let conn = open_store_read_only(path)?;
+    let rows = query_named_snapshots(&conn)?;
+    Ok(rows.into_iter().collect::<Result<_, _>>()?)
+}
+
+fn query_named_snapshots(
+    conn: &Connection,
+) -> rusqlite::Result<Vec<rusqlite::Result<NamedSnapshotRow>>> {
+    let mut statement = conn.prepare(
         "SELECT name,repo_root,generation_id,manifest_digest,identity_json,created_ms FROM named_snapshot ORDER BY name",
-    ) else {
-        return Vec::new();
-    };
-    let Ok(rows) = statement.query_map([], |row| {
+    )?;
+    let rows = statement.query_map([], |row| {
         Ok((
             row.get::<_, String>(0)?,
             row.get::<_, String>(1)?,
@@ -231,10 +249,8 @@ pub fn read_named_snapshots(path: &Path) -> Vec<NamedSnapshotRow> {
             row.get::<_, String>(4)?,
             row.get::<_, i64>(5)?,
         ))
-    }) else {
-        return Vec::new();
-    };
-    rows.filter_map(Result::ok).collect()
+    })?;
+    Ok(rows.collect())
 }
 
 /// Write named snapshots read from a replaced store into the new one. A name already present

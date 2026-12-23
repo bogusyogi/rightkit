@@ -1,5 +1,8 @@
 #!/usr/bin/env node
 import { invokedDirectly } from "./invoked-directly.mjs";
+import { resolveCloudflareApiToken } from "./protected-credentials.mjs";
+import { PublicationError } from "./publication-artifacts.mjs";
+import { uploadVerifiedR2File } from "./r2-verified-upload.mjs";
 import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import path from "node:path";
@@ -73,6 +76,7 @@ export function validateChannelFacts(facts) {
     if (!arches.length) fail("linux declares no architecture (x86_64, aarch64)");
     for (const arch of arches) { artifact(facts.linux[arch], `linux.${arch}`); if (!/\.tar\.gz$/.test(facts.linux[arch].url)) fail(`linux.${arch}.url must be a .tar.gz`); }
     checked(facts.linux.binary, BINARY, "linux.binary");
+    if (facts.linux.installer !== undefined) checked(facts.linux.installer, BINARY, "linux.installer");
   }
   return Object.freeze(facts);
 }
@@ -125,17 +129,30 @@ export function renderInstallSh(facts) {
       "    ;;",
     );
   }
-  if (linux) {
+  const linuxDownload = linux ? [
+    '    case "$ARCH" in',
+    ...LINUX_ARCHES.filter((arch) => linux[arch]).map((arch) => `      ${arch}) URL='${linux[arch].url}'; SHA='${linux[arch].sha256}' ;;`),
+    '      *) die "unsupported architecture $ARCH" ;;',
+    "    esac",
+    '    fetch "$URL" "$TMP/app.tar.gz"; verify_sha "$TMP/app.tar.gz" "$SHA"',
+  ] : [];
+  if (linux?.installer) {
+    lines.push(
+      "  Linux)",
+      '    SHARE="${XDG_DATA_HOME:-$HOME/.local/share}/$SLUG"',
+      '    if [ "$UNINSTALL" = 1 ]; then [ -f "$SHARE/uninstall.sh" ] || die "no uninstaller at $SHARE/uninstall.sh"; shift; sh "$SHARE/uninstall.sh" "$@"; exit $?; fi',
+      ...linuxDownload,
+      `    tar -xzOf "$TMP/app.tar.gz" '${linux.installer}' > "$TMP/installer.sh" || die "${linux.installer} is not in the archive"`,
+      '    sh "$TMP/installer.sh" --sha256 "$SHA" "$@" "$TMP/app.tar.gz" || die "install failed"',
+      "    ;;",
+    );
+  } else if (linux) {
     lines.push(
       "  Linux)",
       `    BINARY='${linux.binary}'`,
       '    SHARE="${XDG_DATA_HOME:-$HOME/.local/share}/$SLUG"; BIN="$HOME/.local/bin"',
       '    if [ "$UNINSTALL" = 1 ]; then rm -rf "$SHARE" "$BIN/$BINARY"; printf "%s removed\\n" "$APP"; exit 0; fi',
-      '    case "$ARCH" in',
-      ...LINUX_ARCHES.filter((arch) => linux[arch]).map((arch) => `      ${arch}) URL='${linux[arch].url}'; SHA='${linux[arch].sha256}' ;;`),
-      '      *) die "unsupported architecture $ARCH" ;;',
-      "    esac",
-      '    fetch "$URL" "$TMP/app.tar.gz"; verify_sha "$TMP/app.tar.gz" "$SHA"',
+      ...linuxDownload,
       '    rm -rf "$SHARE.new"; mkdir -p "$SHARE.new" "$BIN"',
       '    tar -xzf "$TMP/app.tar.gz" -C "$SHARE.new" || die "extract failed"',
       '    [ -x "$SHARE.new/$BINARY" ] || die "$BINARY is not in the archive"',
@@ -255,17 +272,40 @@ export function writeInstallChannels(rawFacts, out, { check = false, fs = { mkdi
   return { out: root, files: Object.keys(files), differing };
 }
 
-export function main(argv = process.argv.slice(2)) {
-  let factsFile; let out; let check = false;
+export async function publishInstallScripts(rawFacts, out, { approve, env = process.env, credentialStore, upload = uploadVerifiedR2File, log = (line) => console.log(line) } = {}) {
+  const { files } = renderInstallChannels(rawFacts);
+  const planned = ["install.sh", "install.ps1", "install-channels.json"].filter((name) => files[name] !== undefined).map((name) => {
+    const file = path.join(path.resolve(out), name);
+    if (readFileSync(file, "utf8") !== files[name]) fail(`${name} differs from the facts. Nothing was uploaded`);
+    return { file, evidence: { sha256: createHash("sha256").update(files[name]).digest("hex"), sizeBytes: Buffer.byteLength(files[name]) }, key: `${rawFacts.app}/install/${name}` };
+  });
+  const manifest = planned.at(-1).evidence.sha256;
+  if (approve !== manifest) fail(`--approve must be the sha256 of the install-channels.json Adrian named; this one is ${manifest}. Nothing was uploaded`);
+  const uploadEnv = { ...env, CLOUDFLARE_API_TOKEN: resolveCloudflareApiToken({ env, credentialStore, required: true }) };
+  for (const item of planned) {
+    await upload(item.file, item.evidence, item.key, "public", { env: uploadEnv });
+    log(`right-release install-channels: public ${item.key} uploaded and read back`);
+  }
+  return planned.map((item) => item.key);
+}
+
+export async function main(argv = process.argv.slice(2)) {
+  let factsFile; let out; let check = false; let approve;
   for (let i = 0; i < argv.length; i += 1) {
     if (argv[i] === "--facts" && argv[i + 1]) { factsFile = argv[i + 1]; i += 1; }
     else if (argv[i] === "--out" && argv[i + 1]) { out = argv[i + 1]; i += 1; }
     else if (argv[i] === "--check") check = true;
-    else { console.error(`right-release install-channels: unknown or incomplete argument ${argv[i]}\nusage: right-release install-channels --facts <facts.json> --out <dir> [--check]`); return 2; }
+    else if (argv[i] === "--approve" && argv[i + 1]) { approve = argv[i + 1]; i += 1; }
+    else { console.error(`right-release install-channels: unknown or incomplete argument ${argv[i]}\nusage: right-release install-channels --facts <facts.json> --out <dir> [--check | --approve <manifest sha256>]`); return 2; }
   }
-  if (!factsFile || !out) { console.error("usage: right-release install-channels --facts <facts.json> --out <dir> [--check]"); return 2; }
+  if (!factsFile || !out) { console.error("usage: right-release install-channels --facts <facts.json> --out <dir> [--check | --approve <manifest sha256>]"); return 2; }
   try {
-    const result = writeInstallChannels(JSON.parse(readFileSync(path.resolve(factsFile), "utf8")), out, { check });
+    const facts = JSON.parse(readFileSync(path.resolve(factsFile), "utf8"));
+    if (approve !== undefined && !check) {
+      await publishInstallScripts(facts, out, { approve });
+      return 0;
+    }
+    const result = writeInstallChannels(facts, out, { check });
     if (check) {
       if (result.differing.length) { console.error(`right-release install-channels: ${result.differing.length} file(s) differ from the facts: ${result.differing.join(", ")}`); return 1; }
       console.log(`right-release install-channels: ${result.files.length} file(s) match`);
@@ -273,7 +313,7 @@ export function main(argv = process.argv.slice(2)) {
     }
     console.log(`right-release install-channels: wrote ${result.files.length} file(s) to ${result.out}${result.differing.length ? ` (${result.differing.length} changed)` : " (all unchanged)"}`);
     return 0;
-  } catch (error) { console.error(`right-release install-channels: ${error.message}`); return error instanceof InstallChannelsError ? 1 : 2; }
+  } catch (error) { console.error(`right-release install-channels: ${error.message}`); return error instanceof InstallChannelsError || error instanceof PublicationError ? 1 : 2; }
 }
 
-if (invokedDirectly(import.meta.url)) process.exitCode = main();
+if (invokedDirectly(import.meta.url)) main().then((code) => { process.exitCode = code; });

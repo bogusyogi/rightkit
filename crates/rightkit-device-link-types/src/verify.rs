@@ -726,7 +726,7 @@ pub fn verify_revokes(
         let window_ok = message.expires_at_ms > now
             && message.issued_at_ms <= now.saturating_add(CLOCK_SKEW_MS)
             && message.expires_at_ms >= message.issued_at_ms
-            && message.expires_at_ms - message.issued_at_ms <= REVOKE_TTL_MS;
+            && message.expires_at_ms <= now.saturating_add(REVOKE_TTL_MS + CLOCK_SKEW_MS);
         if message.schema_version != schema_version
             || message.recipient_device_id != me
             || message.issuer_device_id != issuer.device_id

@@ -29,6 +29,14 @@ impl Usage {
         count / (1.0 + days / 14.0)
     }
 
+    /// Key and record bytes held in memory: a lower bound that leaves out the map's own nodes.
+    pub fn held_bytes(&self) -> usize {
+        self.records
+            .keys()
+            .map(|key| key.len() + std::mem::size_of::<(f64, f64)>())
+            .sum()
+    }
+
     /// Points added to a fuzzy score, at most 80.
     pub fn bonus(&self, key: &str, now: f64) -> i32 {
         match self.records.get(key) {

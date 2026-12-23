@@ -7,6 +7,10 @@
 - Breaking: `SystemClient` requires `dropScanItem(path)` (`tauriSystemClient()` implements it as `scan_drop`). `ago` and `reclaimableNote` take optional labels. The `ESTIMATE` and `trashFreesNothing` exports are gone (`storage.estimate`, `storage.trashFreesNothing`), `upTo` takes the labels first, and `isWarning` comes from `./healthReadings` only.
 - `ScanStatus.interrupted`, `InterruptedScan`, `CleanupFinding.needs_admin` and the `"undo"` update state are typed. Views are exported as `./views/*`.
 
+## 0.2.3
+
+- `AppUpdate.state` gains `"undo"`, the row `rightkit-app-manager` 0.2.6 reports for an automatic upgrade that can be put back.
+
 ## 0.2.2
 
 - Added three presentation-neutral entries moved from Pulse's hub (`./chartGeometry`, `./healthReadings`, `./duplicateReview`): chart geometry and drive-health readings as pure functions, and a duplicate-review controller bound to the host client it was created with (retains pending operations across remounts, rejects stale Home replies, applies confirmed moves and requires a new scan after an uncertain move result). The product screens, copy and palette stay with the host.

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.0
+
+- Breaking: `updates::previous_package_verified` is removed.
+
+- An automatic upgrade first runs `winget download` for the installed version into a store the host names, and runs only when that installer is there, hashed, and of a kind Undo can run silently (msi, or an exe with a silent switch). New `apps_windows::rollback` (records, `restore`, `with_undo`). `updates::auto_update` takes the store and returns the upgrades that ran; `previous_package_verified` is gone.
+
 ## 0.2.5
 
 - Logic moved from Pulse into this crate (bogusyogi/pulse#643): see the module docs for what each new module holds.

@@ -449,6 +449,11 @@ open class RightKitOverlayPanel: NSPanel {
     /// `resignKey()` through AppKit (`orderOut`, or make another window key) if the host needs that.
     public var allowsKey: Bool
 
+    public var excludesFromCapture: Bool {
+        get { sharingType == .none }
+        set { sharingType = newValue ? .none : .readOnly }
+    }
+
     public init(contentRect: NSRect, kind: RightKitOverlayKind = .pill, configuration: RightKitOverlayPanelConfiguration) {
         overlayKind = kind
         self.configuration = configuration

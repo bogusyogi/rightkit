@@ -10,10 +10,11 @@
 // context pays that cost once per process.
 #![cfg(target_os = "windows")]
 
-use crate::whisper_win_ffi::WhisperFfiEngine;
+use crate::whisper_win_ffi::{WhisperFfiEngine, WinDecodeQuality};
 use rightkit_child_process::{run_command_capture, CaptureOptions, OwnedCommand};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 const SAMPLE_RATE: u32 = 16_000;
@@ -35,6 +36,7 @@ const WHISPER_CLI_STDERR_CAP: usize = 1024 * 1024;
 /// bad. A single failure still falls back to CLI for that call only, since a
 /// transient Vulkan hiccup should not demote the whole session.
 const WHISPER_FFI_MAX_CONSECUTIVE_FAILURES: u32 = 2;
+const DECODE_CANCELLED: &str = "Windows Whisper decode cancelled";
 const WHISPER_LANGUAGES: &[&str] = &[
     "en", "zh", "de", "es", "ru", "ko", "fr", "ja", "pt", "tr", "pl", "ca", "nl", "ar", "sv", "it",
     "id", "hi", "fi", "vi", "he", "uk", "el", "ms", "cs", "ro", "da", "hu", "ta", "no", "th", "ur",
@@ -73,6 +75,8 @@ pub struct WhisperWin {
     /// calls are serialized on the worker thread already; the lock makes
     /// lazy init race-safe if that ever changes.
     ffi: Mutex<FfiState>,
+    decode: Mutex<WinDecodeQuality>,
+    cancel: Arc<AtomicBool>,
     /// Consecutive FFI decode failures; reset on success.
     ffi_consecutive_failures: std::sync::atomic::AtomicU32,
 }
@@ -103,8 +107,24 @@ impl WhisperWin {
             model,
             dll_dir,
             ffi: Mutex::new(FfiState::Untried),
+            decode: Mutex::new(WinDecodeQuality::default()),
+            cancel: Arc::default(),
             ffi_consecutive_failures: std::sync::atomic::AtomicU32::new(0),
         })
+    }
+
+    pub fn set_decode_quality(&self, quality: WinDecodeQuality) -> Result<(), String> {
+        quality.validate()?;
+        *self.decode.lock().unwrap_or_else(|e| e.into_inner()) = quality;
+        Ok(())
+    }
+
+    pub fn set_cancel(&mut self, cancel: Arc<AtomicBool>) {
+        self.cancel = cancel;
+    }
+
+    pub fn decode_quality(&self) -> WinDecodeQuality {
+        *self.decode.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     /// Transcribe 16 kHz mono f32 samples (already `condition_for_asr`-processed
@@ -126,6 +146,10 @@ impl WhisperWin {
         samples: &[f32],
         lang: &str,
     ) -> Result<(String, Option<i32>), String> {
+        if self.cancel.load(Ordering::Acquire) {
+            return Err(DECODE_CANCELLED.to_string());
+        }
+        let quality = self.decode_quality();
         let mut guard = self.ffi.lock().unwrap_or_else(|e| e.into_inner());
 
         if matches!(*guard, FfiState::Untried) {
@@ -147,7 +171,7 @@ impl WhisperWin {
         let deadline = Instant::now() + decode_timeout(samples);
         if let FfiState::Ready(engine) = &*guard {
             let started = Instant::now();
-            match engine.transcribe_resolved(samples, lang, deadline) {
+            match engine.transcribe_resolved(samples, lang, deadline, quality, &self.cancel) {
                 Ok((text, resolved_lang)) => {
                     self.ffi_consecutive_failures
                         .store(0, std::sync::atomic::Ordering::Relaxed);
@@ -159,6 +183,10 @@ impl WhisperWin {
                         text.len()
                     );
                     return Ok((text, Some(resolved_lang)));
+                }
+                Err(e) if self.cancel.load(Ordering::Acquire) => {
+                    tracing::info!("Windows Whisper decode stopped for the final: {e}");
+                    return Err(DECODE_CANCELLED.to_string());
                 }
                 Err(e) => {
                     tracing::error!("Windows Whisper FFI decode failed, falling back to CLI: {e}");
@@ -180,7 +208,7 @@ impl WhisperWin {
         // An aborted FFI decode must not hand an already-expired deadline to
         // CLI fallback. Give fallback its own bounded decode budget.
         let fallback_deadline = Instant::now() + decode_timeout(samples);
-        self.transcribe_lang_cli(samples, lang, fallback_deadline)
+        self.transcribe_lang_cli(samples, lang, fallback_deadline, quality)
     }
 
     /// Use a previously resolved whisper.cpp language id for subsequent
@@ -217,6 +245,7 @@ impl WhisperWin {
         samples: &[f32],
         lang: &str,
         deadline: Instant,
+        quality: WinDecodeQuality,
     ) -> Result<(String, Option<i32>), String> {
         let started = Instant::now();
         let wav_path = write_temp_wav(samples)?;
@@ -228,6 +257,11 @@ impl WhisperWin {
         // RightKit OwnedCommand hides the console window on Windows (the engine
         // sidecar has no console, so a plain spawn would flash one per utterance)
         // and owns the child's process tree.
+        if quality.beam_size <= 1 {
+            tracing::warn!(
+                "Windows Whisper CLI fallback passes no -bs for greedy; whisper-cli default search applies"
+            );
+        }
         let mut owned = OwnedCommand::new(&self.cli);
         owned
             .command_mut()
@@ -242,6 +276,18 @@ impl WhisperWin {
             .arg(&json_base)
             .arg("-f")
             .arg(&wav_path);
+        if quality.audio_ctx > 0 {
+            owned
+                .command_mut()
+                .arg("-ac")
+                .arg(quality.audio_ctx.to_string());
+        }
+        if quality.beam_size > 1 {
+            owned
+                .command_mut()
+                .arg("-bs")
+                .arg(quality.beam_size.to_string());
+        }
         // The owner's capture runner drains both pipes on their own threads (a child that fills a
         // pipe buffer cannot deadlock), enforces the deadline by terminating and reaping the whole
         // tree, and bounds its own cleanup.
@@ -275,6 +321,8 @@ impl WhisperWin {
             .and_then(|json| parse_whisper_cli_language(&json))
             .and_then(whisper_language_id);
         tracing::info!(
+            beam_size = quality.beam_size,
+            audio_ctx = quality.audio_ctx,
             "Windows Whisper transcribe: lang={} samples={} secs={:.1} ms={} chars={}",
             lang,
             samples.len(),

@@ -1305,6 +1305,7 @@ pub fn device_challenge_admit(op: &str, admission: Option<Admission>) -> Result<
                     "expiresAt": g.expires_at_ms,
                     "memberClass": g.member_class,
                     "leaseExpiresAt": g.lease_expires_at_ms,
+                    "relay": g.relay,
                 }))
                 .collect::<Vec<_>>(),
         });

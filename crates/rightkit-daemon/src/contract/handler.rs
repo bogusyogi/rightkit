@@ -7,6 +7,7 @@ use crate::peer::PeerIdentity;
 use serde_json::Value;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use zeroize::Zeroizing;
 
 /// Sends an `event` frame for the request being handled.
 pub type Emit = Arc<dyn Fn(Value) + Send + Sync>;
@@ -173,6 +174,19 @@ pub trait Handler: Send + Sync + 'static {
         params: &Value,
         emit: &Emit,
     ) -> Result<Value, ServiceError>;
+    /// Serve one allowlisted request whose payload is secret bytes (`Client::call_secret`),
+    /// which arrive in a buffer that is wiped when dropped.
+    fn call_secret(
+        &self,
+        _cx: &CallContext,
+        method: &str,
+        _secret: Zeroizing<Vec<u8>>,
+    ) -> Result<Value, ServiceError> {
+        Err(ServiceError::new(
+            "bad_request",
+            format!("{method} takes no secret bytes"),
+        ))
+    }
     /// A takeover was accepted: stop starting new steps, finish at a boundary.
     fn on_handoff(&self) {}
     /// A connection closed (also fired mid-request when the peer drops).

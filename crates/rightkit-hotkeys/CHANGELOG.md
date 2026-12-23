@@ -1,6 +1,10 @@
 # Changelog
 
 
+## 0.1.10
+
+- `windows::hub::check_alive`: finds a low-level hook that stopped receiving events and reinstalls it, for a host to call on a slow timer. Not compiled here.
+
 ## 0.1.9
 - Accept owned chord text for configurable tap and hold shortcuts. A host with its own cancel shortcut can release Ctrl+Escape without disabling push-to-talk.
 

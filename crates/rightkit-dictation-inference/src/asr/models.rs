@@ -106,6 +106,16 @@ pub(crate) fn configured_backend() -> String {
         .to_ascii_lowercase()
 }
 
+#[cfg(not(target_os = "macos"))]
+pub fn onnx_model_dir(models_dir: &Path) -> PathBuf {
+    let candidate = models_dir.join(model_subdir_for(&configured_backend()));
+    if candidate.is_dir() || !models_dir.join("config.json").is_file() {
+        candidate
+    } else {
+        models_dir.to_path_buf()
+    }
+}
+
 // Only the ONNX model-dir loader calls this, and that is gated off macOS. Its
 // `_alias` sibling below is additionally exercised by tests on every platform.
 #[cfg(not(target_os = "macos"))]

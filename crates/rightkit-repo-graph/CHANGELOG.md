@@ -1,11 +1,22 @@
 # Changelog
 
+## 0.5.0
+
+- Per-symbol surface digests (02.1): `files.surface_symbols` holds one digest per symbol, and a refresh of a file whose surface changed re-resolves by name only the symbols whose digest changed, appeared or went. A change to a re-export or macro, and a file with no stored digests, still names the whole file.
+- Breaking: store schema version 4; an older store is set aside and rebuilt on first use. `surface_hash::diff` takes the stored symbol digests as a new second argument, `SurfaceSnapshot` has the field `symbols`, and `FileDelta` has the field `surface_symbols`.
+- A batched first build that reaches its deadline now keeps its completed batches in `refresh-progress/` and the next build applies them again, as a large refresh already did (Prana #635). Before, every build of a large tree started from nothing. The saved progress is capped as before, and each batched build adds a line to `refresh-attempts.jsonl`.
+
 ## 0.4.5
 
 - Acceptance test: a `.js` import specifier resolves to its `.ts` source for BP002, and only a specifier with no source is reported (rightkit#1839, `tests/findings_bound.rs`).
 - Acceptance tests: a first build reads `building` before its seed and `missing` once the builder is killed (rightkit#2500, `tests/construction_queue.rs`); secret and `.blueprintignore` excluded files are not stored and `answerLabel.scope` reports counts only (rightkit#2045, `tests/secret_and_excluded_scope.rs`).
 - Fixed (RightKit #2045): the working-tree overlay a stale or one-shot answer carries now applies `.blueprintignore`, so a changed excluded file adds no diff text, path or omission. `graph_manifest` and the freshness overlay no longer list a changed secret or excluded file, and neither the freshness overlay nor the worktree fingerprint opens one, so later edits to one already changed no longer mark the graph stale; the first change to a clean one still does. A tree already holding such a changed file gets a different fingerprint once. Test: `tests/dirty_overlay_scope.rs`.
 - Surface hash per definition name (work order 02.1, RightKit #2076): `files.surface_hash` now stores one digest per name plus one for re-exports, macro lines and unnamed symbols (`surface-v2`). A change to one definition looks up only that name in other files' raw references; files with edges into the changed file are re-resolved as before. A stored `surface-v1` hash counts as changed for the whole file once.
+
+- The full scan and the single-file refresh carry the text of `.tf`, `.tfvars` and Dockerfile files, so the Terraform and Dockerfile extractors see the same text on both paths (Prana #827). Not compiled.
+- Set-aside stores are deleted. After a build publishes a complete generation and `graph.db` is fully checkpointed, the `graph.db.replaced-<ms>` stores beside it and their `-wal`, `-shm` and `-journal` files are removed. `graph_dir::prune_orphaned_graphs` removes the same leftovers of a crashed swap from every graph that stays, the kept one included, under the construction lease and on the same conditions; a busy checkpoint keeps the stores for a later prune. A set-aside store that cannot be read, has a newer schema, or holds a named snapshot `graph.db` lacks, stays. The prune's lease does not count as a build for `status` or a refresh.
+- A deleted tree's graph is pruned. A full build records the repository's volume in `volume.id` beside `graph.db` (Windows volume serial; macOS volume UUID, from `stat` and `diskutil`). A root that is not found while its nearest existing ancestor is on the recorded volume is pruned even when its parent is gone; a different volume keeps it. Graphs without a record, so every graph built before this version until its next full build, and other systems keep the old rule that the parent must exist. A stored root holding U+FFFD is kept. The seven-day wait is unchanged. An empty `-wal` file, which a read-only open creates, no longer counts as a write.
+- A prune that cannot rename or delete a directory logs `blueprint store.prune_failed`; a later prune retries the `.pruning-*` directory.
 
 ## 0.4.4
 

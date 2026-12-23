@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.2
+
+- Dependency requirements raised to the versions published with this release.
+
 ## 0.2.1
 
 - Logic moved from Pulse into this crate (bogusyogi/pulse#643): see the module docs for what each new module holds.

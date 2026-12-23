@@ -7,4 +7,4 @@ publish = false
 [workspace]
 
 [dependencies]
-rightkit-google-identity = { version = "=0.3.0" }
+rightkit-google-identity = { version = "=0.4.0" }

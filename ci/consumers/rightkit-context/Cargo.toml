@@ -8,6 +8,6 @@ publish = false
 
 [dependencies]
 rightkit-context = { version = "=0.2.2" }
-rightkit-context-runtime = { version = "=0.1.9" }
+rightkit-context-runtime = { version = "=0.1.11" }
 serde_json = { version = "1" }
 

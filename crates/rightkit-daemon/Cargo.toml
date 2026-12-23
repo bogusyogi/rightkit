@@ -20,6 +20,7 @@ rightkit-child-process = { version = "0.5.7", path = "../rightkit-child-process"
 rightkit-roots = { version = "0.3.0", path = "../rightkit-roots" }
 # Private per-run child service (`private`): constant-time secret check and the secret itself.
 subtle = "2.6"
+zeroize = "1.9"
 getrandom = "0.4"
 # LAN service discovery (`lan-discovery`): multicast DNS announce and browse.
 mdns-sd = { version = "0.13", optional = true }

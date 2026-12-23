@@ -27,6 +27,10 @@ pub fn install_settings_provider(provider: fn() -> TelemetrySettings) -> bool {
     let installed = SETTINGS_PROVIDER.set(provider).is_ok();
     if installed {
         spawn_legacy_telemetry_cleanup();
+        telemetry_writer::strip_logged_content(
+            telemetry::log_path(),
+            app_paths::app_data_file(".probe-mismatch-strip-v1"),
+        );
         feedback::configure_feedback_app_version(host_app_version);
     }
     // A fresh provider may report a different consent state — drop the

@@ -140,8 +140,10 @@ pub const REDEMPTION_DELIVERY_ALLOWANCE_MS: u64 = 0;
 
 /// A circle message is valid for this long after it is issued. The sender retries inside it.
 pub const CIRCLE_MESSAGE_TTL_MS: u64 = 10 * 60 * 1000;
-/// A removal is valid this long: a member that is offline for weeks still gets it from the sender's
-/// outbox. It only removes trust, and a replay of one changes nothing (a revoked record is terminal).
+/// A signed removal is valid this long from the revocation, or, once that has nearly passed, from
+/// when it was signed. A sender signs a fresh one, dated at the revocation, for every delivery, so a
+/// member offline for longer still gets it. It only removes
+/// trust, and a replay of one changes nothing (a revoked record is terminal).
 pub const CIRCLE_REVOKE_TTL_MS: u64 = 30 * 24 * 60 * 60 * 1000;
 /// Most members one list may carry, and most bodies one endorsement batch may carry.
 pub const CIRCLE_MAX_MEMBERS: usize = 32;
@@ -234,6 +236,9 @@ impl CheckShape for TokenGrant {
         lower_hex::<32>(&self.secret_hash)?;
         if !clean_id(&self.admitter_device_id) {
             return Err(LinkError::Malformed("grant admitter"));
+        }
+        if self.relay.len() > 256 || !self.relay.bytes().all(|b| b.is_ascii_graphic()) {
+            return Err(LinkError::Malformed("grant relay"));
         }
         let scoped = match self.member_class.as_str() {
             MEMBER_CLASS_MEMBER => self.lease_expires_at_ms == 0,
@@ -555,6 +560,17 @@ fn check_member(member: &CircleMember) -> Result<(), LinkError> {
         }
     }
     Ok(())
+}
+
+/// A removal keeps the window every released receiver accepts (30 days from the revocation) while
+/// that still leaves time to deliver it; an older one is valid from the signing time.
+fn revoke_expiry_ms(issued_at_ms: u64, now_ms: u64) -> u64 {
+    let original = issued_at_ms.saturating_add(CIRCLE_REVOKE_TTL_MS);
+    if original > now_ms.saturating_add(CIRCLE_MESSAGE_TTL_MS) {
+        original
+    } else {
+        now_ms.saturating_add(CIRCLE_REVOKE_TTL_MS)
+    }
 }
 
 fn check_version(version: u32) -> Result<(), LinkError> {
@@ -1383,6 +1399,7 @@ impl DeviceLink {
         target_device_id: &str,
         recipient_device_id: &str,
         issued_at_ms: u64,
+        now_ms: u64,
     ) -> CircleRevoke {
         let mut message = CircleRevoke {
             schema_version: DEVICE_LINK_SCHEMA_VERSION,
@@ -1390,7 +1407,7 @@ impl DeviceLink {
             recipient_device_id: recipient_device_id.to_string(),
             target_device_id: target_device_id.to_string(),
             issued_at_ms,
-            expires_at_ms: issued_at_ms.saturating_add(CIRCLE_REVOKE_TTL_MS),
+            expires_at_ms: revoke_expiry_ms(issued_at_ms, now_ms),
             signature: String::new(),
         };
         message.signature = self.identity().sign(&message.signing_input());
@@ -1404,12 +1421,19 @@ impl DeviceLink {
         recipient_device_id: &str,
         now_ms: u64,
     ) -> CircleRevoke {
-        self.sign_revoke(target_device_id, recipient_device_id, now_ms)
+        let revoked_at_ms = match self.device(target_device_id) {
+            Ok(Some(PairedDevice {
+                state: PairedState::Revoked { at_ms, .. },
+                ..
+            })) => at_ms,
+            _ => now_ms,
+        };
+        self.sign_revoke(target_device_id, recipient_device_id, revoked_at_ms, now_ms)
     }
 
     /// The removals this computer holds for `recipient_device_id`, signed fresh and dated at each
     /// revocation (so a record the recipient added later is not touched): one per device this
-    /// computer revoked within the removal window, newest first. A phone, which accepts no inbound
+    /// computer revoked, members before guests, newest first. A phone, which accepts no inbound
     /// stream, receives these in the reply to its pull and applies them under the same scoping as
     /// [`Self::apply_circle_revoke`].
     pub fn make_circle_revokes_for(
@@ -1419,24 +1443,22 @@ impl DeviceLink {
     ) -> Result<Vec<CircleRevoke>, LinkError> {
         self.tick(now_ms)?;
         let registry = self.registry()?;
-        let mut revoked: Vec<(u64, &str)> = registry
+        let mut revoked: Vec<(bool, u64, &str)> = registry
             .devices
             .iter()
             .filter(|d| d.device.device_id != recipient_device_id)
             .filter_map(|d| match &d.state {
-                PairedState::Revoked { at_ms, .. }
-                    if at_ms.saturating_add(CIRCLE_REVOKE_TTL_MS) > now_ms =>
-                {
-                    Some((*at_ms, d.device.device_id.as_str()))
+                PairedState::Revoked { at_ms, .. } => {
+                    Some((d.guest.is_some(), *at_ms, d.device.device_id.as_str()))
                 }
                 _ => None,
             })
             .collect();
-        revoked.sort_by_key(|a| std::cmp::Reverse(a.0));
+        revoked.sort_by_key(|a| (a.0, std::cmp::Reverse(a.1)));
         revoked.truncate(CIRCLE_MAX_MEMBERS);
         Ok(revoked
             .into_iter()
-            .map(|(at_ms, id)| self.sign_revoke(id, recipient_device_id, at_ms))
+            .map(|(_, at_ms, id)| self.sign_revoke(id, recipient_device_id, at_ms, now_ms))
             .collect())
     }
 
@@ -1666,7 +1688,12 @@ impl DeviceLink {
             channel_peer_device_id,
             &message.issuer_device_id,
             &message.recipient_device_id,
-            (message.issued_at_ms, message.expires_at_ms),
+            (
+                message
+                    .issued_at_ms
+                    .max(message.expires_at_ms.saturating_sub(CIRCLE_REVOKE_TTL_MS)),
+                message.expires_at_ms,
+            ),
             &message.signing_input(),
             &message.signature,
             now_ms,

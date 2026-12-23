@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.6
+
+- `layout::CellView` gains `turn` and `pressed_in`, so a host can press a ring in and turn it once while its source refreshes. A host that builds a cell adds both (`0` and `false` at rest).
+- `card::Row::Session` gains `waiting`: a session waiting on the person draws the Mac's half ring and its status in the watch colour. A host that builds the row adds the field, and one that names every field in a match adds it or `..`.
+
 ## 0.2.5
 
 Additive.
