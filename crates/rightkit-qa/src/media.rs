@@ -656,18 +656,49 @@ pub fn write_test_png(path: &Path, width: u32, height: u32) -> Result<PathBuf> {
 
 /// Write RGB8 pixels as a PNG.
 pub fn write_png_rgb(path: &Path, width: u32, height: u32, rgb: &[u8]) -> Result<()> {
+    let bytes = encode_png_rgb(width, height, rgb)?;
     if let Some(p) = path.parent() {
         fs::create_dir_all(p)?;
     }
-    let file = fs::File::create(path)?;
-    let mut enc = png::Encoder::new(std::io::BufWriter::new(file), width, height);
+    fs::write(path, bytes)?;
+    Ok(())
+}
+
+/// Encode RGB8 pixels (`width * height * 3` bytes, row by row) as PNG bytes, the bytes
+/// [`write_png_rgb`] writes to a file.
+pub fn encode_png_rgb(width: u32, height: u32, rgb: &[u8]) -> Result<Vec<u8>> {
+    let mut out = Vec::new();
+    let mut enc = png::Encoder::new(&mut out, width, height);
     enc.set_color(png::ColorType::Rgb);
     enc.set_depth(png::BitDepth::Eight);
     let e = |e: png::EncodingError| crate::util::Error(format!("PNG encode: {e}"));
     let mut w = enc.write_header().map_err(e)?;
     w.write_image_data(rgb).map_err(e)?;
     w.finish().map_err(e)?;
-    Ok(())
+    Ok(out)
+}
+
+#[cfg(test)]
+mod encode_tests {
+    use super::*;
+
+    #[test]
+    fn encoded_rgb_decodes_to_the_same_pixels_with_full_alpha() {
+        let rgb: Vec<u8> = (0..(3 * 2 * 3)).map(|i| (i * 7) as u8).collect();
+        let bytes = encode_png_rgb(3, 2, &rgb).expect("encode");
+        let (w, h, rgba) = decode_png_bytes(&bytes).expect("decode");
+        assert_eq!((w, h), (3, 2));
+        let expected: Vec<u8> = rgb
+            .chunks(3)
+            .flat_map(|p| [p[0], p[1], p[2], 255])
+            .collect();
+        assert_eq!(rgba, expected);
+    }
+
+    #[test]
+    fn a_short_pixel_buffer_is_refused() {
+        assert!(encode_png_rgb(3, 2, &[0u8; 5]).is_err());
+    }
 }
 
 /// Find a tool: the settings key (path) first, then `PATH`, then common install directories

@@ -36,6 +36,11 @@ pub trait QaApp: 'static {
     /// The time of the newest user work in a copy of a data root, or `None` when the root holds
     /// none or it cannot be read. The session's copy is deleted only when this is not newer.
     fn newest_work(root: &Path) -> Option<i64>;
+    /// Asked once when a new session starts, before the instance is held for it. A refusal stops the
+    /// session. The guard and the restore never ask, so a recovery is not blocked by it.
+    fn ready() -> Result<(), String> {
+        Ok(())
+    }
     fn hold_single_instance() -> Result<Self::Instance, String>;
 }
 

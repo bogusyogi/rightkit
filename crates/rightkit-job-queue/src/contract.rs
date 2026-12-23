@@ -978,6 +978,29 @@ fn print(out: &mut dyn Write, v: &Value) {
     let _ = out.flush();
 }
 
+/// The exit code of a finished CLI call whose runner answered `runner`. The runner answers 1 for
+/// every refusal; a contract may separate a refusal the caller can fix (2) from a result nobody
+/// knows (3). `printed` is the JSON the call wrote, and its `error.code` picks the class. A runner
+/// code other than 1 is returned unchanged, and a code in neither list stays 1.
+pub fn exit_code_for(
+    runner: i32,
+    printed: &[u8],
+    refusal_codes: &[&str],
+    unknown_codes: &[&str],
+) -> i32 {
+    if runner != 1 {
+        return runner;
+    }
+    let code = serde_json::from_slice::<Value>(printed)
+        .ok()
+        .and_then(|value| value["error"]["code"].as_str().map(str::to_string));
+    match code.as_deref() {
+        Some(code) if refusal_codes.contains(&code) => 2,
+        Some(code) if unknown_codes.contains(&code) => 3,
+        _ => 1,
+    }
+}
+
 /// Run one CLI invocation. `stdin` is read only for `--input -` (an unclosed
 /// pipe attached by a caller must never block a plain command). Returns the exit code.
 pub fn run_cli(
@@ -1162,4 +1185,51 @@ fn method_help_line(meta: &Value) -> Option<String> {
     meta.as_str()
         .or_else(|| meta.get("help").and_then(Value::as_str))
         .map(str::to_string)
+}
+
+#[cfg(test)]
+mod exit_code_tests {
+    use super::exit_code_for;
+
+    const REFUSALS: &[&str] = &["bad_input", "not_found", "unsupported", "locked"];
+    const UNKNOWN: &[&str] = &["unreachable", "unknown"];
+
+    fn exit(runner: i32, printed: &str) -> i32 {
+        exit_code_for(runner, printed.as_bytes(), REFUSALS, UNKNOWN)
+    }
+
+    #[test]
+    fn refusal_codes_exit_2() {
+        for code in REFUSALS {
+            let printed = format!(r#"{{"error":{{"code":"{code}","message":"m"}}}}"#);
+            assert_eq!(exit(1, &printed), 2, "code {code}");
+        }
+    }
+
+    #[test]
+    fn unknown_codes_exit_3() {
+        assert_eq!(
+            exit(1, r#"{"error":{"code":"unreachable","message":"m"}}"#),
+            3
+        );
+        assert_eq!(exit(1, r#"{"error":{"code":"unknown","message":"m"}}"#), 3);
+    }
+
+    #[test]
+    fn other_or_missing_codes_stay_1() {
+        assert_eq!(exit(1, r#"{"error":{"code":"internal","message":"m"}}"#), 1);
+        assert_eq!(exit(1, r#"{"error":{"message":"no code"}}"#), 1);
+        assert_eq!(exit(1, "not json"), 1);
+        assert_eq!(exit(1, ""), 1);
+    }
+
+    #[test]
+    fn other_runner_codes_pass_through() {
+        assert_eq!(
+            exit(0, r#"{"error":{"code":"bad_input","message":"m"}}"#),
+            0
+        );
+        assert_eq!(exit(2, "not json"), 2);
+        assert_eq!(exit(3, "not json"), 3);
+    }
 }

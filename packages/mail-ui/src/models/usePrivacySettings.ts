@@ -31,6 +31,9 @@ import { reportFailure } from "../lib/reportFailure.js";
 import { mailLabels } from "../lib/host.js";
 import { showDialog } from "../hooks/dialog.js";
 
+/** How a status row is coloured: fine, needs attention, or not set up. */
+export type StatusTone = "ok" | "warn" | "idle";
+
 export function usePrivacySettings() {
   const [appLockChanging, setAppLockChanging] = useState(false);
   const appLock = useAppStore((s) => s.appLock);
@@ -82,6 +85,11 @@ export function usePrivacySettings() {
   }
 
   const unavailable = appLock?.state === "unavailable";
+  const lockStatus = appLock?.enabled
+    ? unavailable
+      ? ("unavailable" as const)
+      : ("protected" as const)
+    : ("off" as const);
   return {
     proFeatures: {
       on: showPro,
@@ -103,6 +111,8 @@ export function usePrivacySettings() {
         }),
       senderRules: Object.keys(senderImageTrust).length,
       domainRules: Object.keys(domainImageTrust).length,
+      /** Attention when remote images show by default. */
+      tone: (imagePolicy ? "warn" : "ok") as StatusTone,
       clearCache: () =>
         clearImageCache()
           .then((n) => showUndo(mailLabels().imageCacheCleared(n), [], ""))
@@ -116,6 +126,7 @@ export function usePrivacySettings() {
     },
     trackers: {
       blocked: blockTrackers,
+      tone: (blockTrackers ? "ok" : "warn") as StatusTone,
       setBlocked: (on: boolean) =>
         saveSetting({
           key: "block_trackers",
@@ -133,11 +144,9 @@ export function usePrivacySettings() {
       changing: appLockChanging,
       /** Why it cannot be used, when the platform says. */
       unavailableReason: unavailable && appLock?.reason ? appLock.reason : null,
-      status: appLock?.enabled
-        ? unavailable
-          ? ("unavailable" as const)
-          : ("protected" as const)
-        : ("off" as const),
+      status: lockStatus,
+      /** Protected is ok, unavailable is a warning, and off is idle. */
+      tone: (lockStatus === "protected" ? "ok" : unavailable ? "warn" : "idle") as StatusTone,
       /** The platform cannot prompt, whether or not the lock is on. */
       unavailable,
       canLockNow: !!appLock?.enabled && appLock.state === "unlocked",
@@ -148,10 +157,17 @@ export function usePrivacySettings() {
       setAutoLockMinutes: chooseAutoLock,
     },
     database: !health ? ("checking" as const) : health.encrypted ? ("encrypted" as const) : ("not-encrypted" as const),
+    /** Checking is idle, encrypted is ok, and not encrypted is a warning. */
+    databaseTone: (!health ? "idle" : health.encrypted ? "ok" : "warn") as StatusTone,
     /** Where tokens and keys are kept, by platform name. */
     credentialStore: credentialStoreName(),
   };
 }
+
+/** `complete`: every message has its body. `downloading`: the background download runs. `paused`: it is stopped. */
+export type ArchiveState = "complete" | "downloading" | "paused";
+/** The one toggle that applies to the archive; null once it is complete. */
+export type ArchiveAction = "pause" | "resume" | null;
 
 /** Null until the database path is known. */
 export function useLocalDataSettings() {
@@ -224,6 +240,12 @@ export function useLocalDataSettings() {
                 : 0,
             complete: archiveProg.full_archive,
             downloading: archiveProg.active,
+            state: (archiveProg.full_archive
+              ? "complete"
+              : archiveProg.active
+                ? "downloading"
+                : "paused") as ArchiveState,
+            action: (archiveProg.full_archive ? null : archiveProg.active ? "pause" : "resume") as ArchiveAction,
             busy: archiveBusy,
             /** Pauses or resumes; there is nothing to toggle once complete. */
             toggle: toggleArchive,

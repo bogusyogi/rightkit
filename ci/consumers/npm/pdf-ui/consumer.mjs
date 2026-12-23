@@ -57,7 +57,7 @@ try {
 
   await run('export-surface-exact-and-pinned-pdfjs-dependency', async () => {
     assert.deepEqual(Object.keys(ui).sort(), surface);
-    assert.deepEqual(Object.keys(manifest.exports), ['.', './styles.css']);
+    assert.deepEqual(Object.keys(manifest.exports), ['.', './vite', './styles.css']);
     assert.deepEqual(Object.keys(manifest.dependencies), ['pdfjs-dist']);
     assert.deepEqual(Object.keys(manifest.peerDependencies), ['react']);
     assert.deepEqual(manifest.sideEffects, ['*.css']);

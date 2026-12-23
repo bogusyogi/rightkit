@@ -503,6 +503,23 @@ impl SettingsBridge {
         }
     }
 
+    /// [`SettingsBridge::new`] after the one-time [`import_legacy_settings`] of an older store.
+    ///
+    /// `legacy` is what reading that store gave: `Ok(None)` when it holds nothing, `Err` when it
+    /// could not be read. In the second case, while `document` holds nothing, the bridge is
+    /// read-only: a first write would create a document that hides the older settings for good,
+    /// because the import runs only while there is none. The next launch tries again. A failed
+    /// import is an error and the app must not go on without the bridge it asked for.
+    pub fn with_legacy_import(
+        document: Document,
+        schema: impl SettingsSchema + 'static,
+        legacy: Result<Option<Map<String, Value>>, String>,
+    ) -> Result<Self, String> {
+        let hold_back = legacy.is_err() && document.get().map_or(true, |stored| stored.is_none());
+        import_legacy_settings(&document, schema.schema_version(), legacy.ok().flatten())?;
+        Ok(Self::new(document, schema).read_only(hold_back))
+    }
+
     /// Refuse every mutation (`patch`, `reset`) with `read_only`, leaving reads and subscriptions
     /// working. For a build or mode that must not change the settings file.
     pub fn read_only(mut self, yes: bool) -> Self {
@@ -934,6 +951,89 @@ fn changed_keys(before: &Map<String, Value>, after: &Map<String, Value>) -> Vec<
     keys.into_iter().cloned().collect()
 }
 
+/// The one-time import of an older settings object: its fields become the top-level keys of
+/// `document`, stored under `version`, only when the document holds nothing yet. The check and the
+/// write are one step inside the store's write lock ([`Document::import_if_missing`]), so it happens
+/// once and a document that exists is never overwritten. What was written is read back and must
+/// equal `legacy`. `None` or an empty object writes nothing. The older store is the app's to read;
+/// nothing here changes it. Returns whether a document was written.
+pub fn import_legacy_settings(
+    document: &Document,
+    version: u32,
+    legacy: Option<Map<String, Value>>,
+) -> Result<bool, String> {
+    let Some(legacy) = legacy.filter(|settings| !settings.is_empty()) else {
+        return Ok(false);
+    };
+    let expected = Value::Object(legacy.clone());
+    let wrote = document
+        .import_if_missing(version, || Ok(Some(Value::Object(legacy))))
+        .map_err(|e| format!("importing the older settings failed: {e}"))?;
+    if wrote {
+        let stored = document
+            .get()
+            .map_err(|e| format!("reading the imported settings back failed: {e}"))?;
+        if stored.map(|state| state.value) != Some(expected) {
+            return Err("the imported settings did not read back equal".into());
+        }
+    }
+    Ok(wrote)
+}
+
+/// A boolean setting that is on unless the stored value is `false`, such as a diagnostics opt-out,
+/// read where no bridge exists yet. `fallback` answers from the older store while the new document
+/// holds nothing.
+#[derive(Clone, Copy, Debug)]
+pub struct DefaultOnSetting {
+    key: &'static str,
+}
+
+impl DefaultOnSetting {
+    pub const fn new(key: &'static str) -> Self {
+        Self { key }
+    }
+
+    /// The choice stored in `document`, or `None` when nothing is stored yet.
+    pub fn stored(&self, document: &Document) -> Result<Option<bool>, String> {
+        let stored = document.get().map_err(|e| e.to_string())?;
+        Ok(stored.map(|state| {
+            state
+                .value
+                .get(self.key)
+                .and_then(Value::as_bool)
+                .unwrap_or(true)
+        }))
+    }
+
+    /// The choice for a reader that runs before the app opens its settings: on when the document
+    /// cannot be opened (`None`) or read.
+    pub fn persisted(&self, document: Option<&Document>, fallback: impl FnOnce() -> bool) -> bool {
+        document.is_none_or(|document| self.choice(document, fallback))
+    }
+
+    /// The choice applied at startup: off when the document cannot be opened (`None`), on when it
+    /// cannot be read.
+    pub fn startup(&self, document: Option<&Document>, fallback: impl FnOnce() -> bool) -> bool {
+        document.is_some_and(|document| self.choice(document, fallback))
+    }
+
+    /// Hand the stored choice to `apply`, for a settings subscriber. A document that cannot be
+    /// opened or read, or that holds nothing, leaves things as they are.
+    pub fn apply(&self, document: Option<&Document>, apply: impl FnOnce(bool)) {
+        if let Some(Ok(Some(enabled))) = document.map(|document| self.stored(document)) {
+            apply(enabled);
+        }
+    }
+
+    fn choice(&self, document: &Document, fallback: impl FnOnce() -> bool) -> bool {
+        match self.stored(document) {
+            Ok(Some(enabled)) => enabled,
+            Ok(None) => fallback(),
+            Err(_) => true,
+        }
+    }
+}
+
 /// The registered settings service: the bridge plus the windows subscribed to its events.
 pub struct SettingsHostService {
     bridge: Arc<SettingsBridge>,
@@ -1105,4 +1205,115 @@ pub async fn rightkit_settings_unsubscribe(webview: Webview<Wry>) -> Result<(), 
     let service = settings_service(&webview, "subscribe")?;
     service.unsubscribe_window(webview.label());
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+    use std::path::Path;
+
+    const VERSION: u32 = 1;
+
+    fn open(folder: &Path) -> Document {
+        Document::open_path(folder.join("settings.json"), "example").expect("open")
+    }
+
+    fn legacy(value: Value) -> Option<Map<String, Value>> {
+        value.as_object().cloned()
+    }
+
+    fn launch(folder: &Path, old: Result<Option<Map<String, Value>>, String>) -> SettingsBridge {
+        SettingsBridge::with_legacy_import(open(folder), StaticSchema::new(VERSION), old)
+            .expect("bridge")
+    }
+
+    #[test]
+    fn the_older_settings_are_imported_once_and_never_again() {
+        let folder = tempfile::tempdir().expect("folder");
+        let old = json!({"theme": "dark", "nested": {"a": 1}, "unknown": 5});
+        let bridge = launch(folder.path(), Ok(legacy(old.clone())));
+        assert_eq!(bridge.get().expect("get").values, old);
+
+        bridge
+            .patch(&json!({"theme": "light"}), None)
+            .expect("patch");
+        let again = launch(folder.path(), Ok(legacy(old)));
+        assert_eq!(again.get().expect("get").values["theme"], "light");
+        assert!(!import_legacy_settings(
+            &open(folder.path()),
+            VERSION,
+            legacy(json!({"theme": "x"}))
+        )
+        .expect("import"));
+        assert_eq!(again.get().expect("get").values["theme"], "light");
+    }
+
+    #[test]
+    fn a_reset_to_an_empty_document_does_not_bring_old_values_back() {
+        let folder = tempfile::tempdir().expect("folder");
+        let old = json!({"theme": "dark"});
+        launch(folder.path(), Ok(legacy(old.clone())))
+            .reset(&["theme".to_string()], None)
+            .expect("reset");
+        let again = launch(folder.path(), Ok(legacy(old)));
+        assert_eq!(again.get().expect("get").values, json!({}));
+    }
+
+    #[test]
+    fn nothing_to_import_writes_nothing() {
+        let folder = tempfile::tempdir().expect("folder");
+        for old in [None, legacy(json!({}))] {
+            assert!(!import_legacy_settings(&open(folder.path()), VERSION, old).expect("import"));
+        }
+        assert!(open(folder.path()).get().expect("get").is_none());
+    }
+
+    #[test]
+    fn an_unreadable_older_store_holds_writes_back_until_it_is_imported() {
+        let folder = tempfile::tempdir().expect("folder");
+        let held = launch(folder.path(), Err("locked".into()));
+        let refused = held.patch(&json!({"theme": "light"}), None);
+        assert_eq!(refused.expect_err("read only").code(), "read_only");
+        assert!(open(folder.path()).get().expect("get").is_none());
+
+        let next = launch(folder.path(), Ok(legacy(json!({"theme": "dark"}))));
+        assert_eq!(next.get().expect("get").values["theme"], "dark");
+        // Once the new document exists, an unreadable older store no longer matters.
+        let later = launch(folder.path(), Err("locked".into()));
+        later
+            .patch(&json!({"theme": "light"}), None)
+            .expect("writable");
+    }
+
+    #[test]
+    fn a_default_on_setting_reads_the_document_then_the_fallback() {
+        let folder = tempfile::tempdir().expect("folder");
+        let flag = DefaultOnSetting::new("diagnostics");
+        let document = open(folder.path());
+        assert_eq!(flag.stored(&document), Ok(None));
+        assert!(!flag.persisted(Some(&document), || false));
+        assert!(!flag.startup(Some(&document), || false));
+        flag.apply(Some(&document), |_| panic!("nothing stored"));
+
+        document
+            .put(VERSION, json!({"diagnostics": false}), None)
+            .expect("put");
+        assert!(!flag.persisted(Some(&document), || true));
+        assert!(!flag.startup(Some(&document), || true));
+        let mut applied = None;
+        flag.apply(Some(&document), |enabled| applied = Some(enabled));
+        assert_eq!(applied, Some(false));
+
+        document.put(VERSION, json!({}), None).expect("put");
+        assert!(flag.startup(Some(&document), || false));
+    }
+
+    #[test]
+    fn a_document_that_cannot_be_opened_is_on_when_persisted_and_off_at_startup() {
+        let flag = DefaultOnSetting::new("diagnostics");
+        assert!(flag.persisted(None, || false));
+        assert!(!flag.startup(None, || true));
+        flag.apply(None, |_| panic!("no document"));
+    }
 }

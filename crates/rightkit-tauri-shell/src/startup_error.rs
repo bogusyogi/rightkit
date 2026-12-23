@@ -4,6 +4,11 @@
 //! The dialog is the platform's own: `MessageBoxW` on Windows, `display alert` through `osascript` on
 //! macOS. Its text is passed as separate arguments, never spliced into a script, so a message with
 //! quotes or AppleScript cannot change what runs. Elsewhere the message goes to stderr.
+//!
+//! With [`StartupErrorOptions::give_up_after`] the dialog also closes itself, so an unattended launch
+//! cannot hang on it.
+
+use std::time::Duration;
 
 /// The macOS dialog [`show_with`] draws.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -23,6 +28,7 @@ pub struct StartupErrorOptions {
     windows_foreground: bool,
     stderr_prefix: String,
     failure_note: bool,
+    time_limit: Option<Duration>,
 }
 
 impl StartupErrorOptions {
@@ -60,6 +66,20 @@ impl StartupErrorOptions {
         self.failure_note = on;
         self
     }
+
+    /// Close the dialog by itself after `limit` (whole seconds, rounded up, at least one). The
+    /// message is then always printed to stderr first, as `<stderr_prefix><message>`, and a dialog
+    /// that cannot be shown prints `<stderr_prefix>the alert was not shown (<error>)`.
+    ///
+    /// Each platform's own time limit is used, so no deadline kills the process under the user:
+    /// `giving up after` through `osascript` on macOS, a `WScript.Shell` popup through PowerShell
+    /// on Windows (text in environment variables, never on the command line) and `zenity
+    /// --timeout` elsewhere. The dialog is an owned child of `rightkit-child-process`.
+    #[must_use]
+    pub fn give_up_after(mut self, limit: Duration) -> Self {
+        self.time_limit = Some(limit);
+        self
+    }
 }
 
 /// Show a blocking, modal error dialog with `title` and `message`. Returns once the person dismisses
@@ -70,6 +90,10 @@ pub fn show(title: &str, message: &str) {
 
 /// [`show`] with the dialog style and stderr text chosen through [`StartupErrorOptions`].
 pub fn show_with(title: &str, message: &str, options: &StartupErrorOptions) {
+    if let Some(limit) = options.time_limit {
+        show_timed(title, message, options, limit);
+        return;
+    }
     #[cfg(windows)]
     show_windows(title, message, options);
     #[cfg(target_os = "macos")]
@@ -118,18 +142,7 @@ fn show_windows(title: &str, message: &str, options: &StartupErrorOptions) {
 #[cfg(target_os = "macos")]
 fn show_macos(title: &str, message: &str, options: &StartupErrorOptions) {
     // The script is fixed; the two strings travel as argv, so no text reaches the script source.
-    let (script, first, second) = match options.macos_dialog {
-        MacosDialog::AlertCritical => (
-            "display alert (item 1 of argv) message (item 2 of argv) as critical",
-            title,
-            message,
-        ),
-        MacosDialog::DialogStop => (
-            "display dialog (item 1 of argv) with title (item 2 of argv) buttons {\"OK\"} default button \"OK\" with icon stop",
-            message,
-            title,
-        ),
-    };
+    let (script, first, second) = macos_script(title, message, options);
     let status = std::process::Command::new("/usr/bin/osascript")
         .args([
             "-e",
@@ -151,6 +164,133 @@ fn show_macos(title: &str, message: &str, options: &StartupErrorOptions) {
         } else {
             eprintln!("{prefix}{title}: {message}");
         }
+    }
+}
+
+/// Which desktop's alert [`timed_alert`] builds.
+#[derive(Clone, Copy)]
+enum Desktop {
+    Mac,
+    Windows,
+    Other,
+}
+
+const THIS_DESKTOP: Desktop = if cfg!(windows) {
+    Desktop::Windows
+} else if cfg!(target_os = "macos") {
+    Desktop::Mac
+} else {
+    Desktop::Other
+};
+
+const MESSAGE_ENV: &str = "RIGHTKIT_STARTUP_ERROR_MESSAGE";
+const TITLE_ENV: &str = "RIGHTKIT_STARTUP_ERROR_TITLE";
+
+/// The command of one self-closing alert.
+struct TimedAlert {
+    program: &'static str,
+    args: Vec<String>,
+    env: Vec<(&'static str, String)>,
+}
+
+fn timed_alert(
+    desktop: Desktop,
+    title: &str,
+    message: &str,
+    options: &StartupErrorOptions,
+    limit: Duration,
+) -> TimedAlert {
+    // Zero means "never close" to the popup, so the limit is at least one second.
+    let seconds = limit
+        .as_secs()
+        .saturating_add(u64::from(limit.subsec_nanos() > 0))
+        .clamp(1, i32::MAX as u64);
+    let owned = |args: &[&str]| args.iter().map(|a| (*a).to_string()).collect::<Vec<_>>();
+    match desktop {
+        Desktop::Mac => {
+            let (script, first, second) = macos_script(title, message, options);
+            let script = format!("{script} giving up after {seconds}");
+            TimedAlert {
+                program: "/usr/bin/osascript",
+                args: owned(&[
+                    "-e",
+                    "on run argv",
+                    "-e",
+                    &script,
+                    "-e",
+                    "end run",
+                    "--",
+                    first,
+                    second,
+                ]),
+                env: Vec::new(),
+            }
+        }
+        Desktop::Windows => {
+            // 16 is the stop icon; 0x10000 is MB_SETFOREGROUND.
+            let kind = if options.windows_foreground {
+                16 | 0x10000
+            } else {
+                16
+            };
+            let script = format!(
+                "(New-Object -ComObject WScript.Shell).Popup($env:{MESSAGE_ENV}, {seconds}, $env:{TITLE_ENV}, {kind}) | Out-Null"
+            );
+            TimedAlert {
+                program: "powershell.exe",
+                args: owned(&["-NoProfile", "-NonInteractive", "-Command", &script]),
+                env: vec![
+                    (MESSAGE_ENV, message.to_string()),
+                    (TITLE_ENV, title.to_string()),
+                ],
+            }
+        }
+        Desktop::Other => TimedAlert {
+            program: "zenity",
+            args: owned(&[
+                "--error",
+                "--no-markup",
+                &format!("--title={title}"),
+                &format!("--timeout={seconds}"),
+                "--text",
+                message,
+            ]),
+            env: Vec::new(),
+        },
+    }
+}
+
+fn show_timed(title: &str, message: &str, options: &StartupErrorOptions, limit: Duration) {
+    let prefix = &options.stderr_prefix;
+    eprintln!("{prefix}{message}");
+    let plan = timed_alert(THIS_DESKTOP, title, message, options, limit);
+    let mut alert = rightkit_child_process::OwnedCommand::new(plan.program);
+    if cfg!(windows) {
+        alert.windows_hide();
+    }
+    alert.command_mut().args(&plan.args).envs(plan.env);
+    if let Err(error) = alert.spawn().and_then(|mut child| child.wait()) {
+        eprintln!("{prefix}the alert was not shown ({error})");
+    }
+}
+
+/// The fixed AppleScript of a dialog and the two argv strings it reads, in order.
+fn macos_script<'a>(
+    title: &'a str,
+    message: &'a str,
+    options: &StartupErrorOptions,
+) -> (&'static str, &'a str, &'a str) {
+    match options.macos_dialog {
+        MacosDialog::AlertCritical => (
+            "display alert (item 1 of argv) message (item 2 of argv) as critical",
+            title,
+            message,
+        ),
+        MacosDialog::DialogStop => (
+            "display dialog (item 1 of argv) with title (item 2 of argv) buttons {\"OK\"} default button \"OK\" with icon stop",
+            message,
+            title,
+        ),
     }
 }
 
@@ -262,4 +402,94 @@ fn wm_seticon<R: tauri::Runtime>(
         SendMessageW(hwnd.cast(), WM_SETICON, ICON_BIG, big as isize);
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const HOSTILE: &str = "it failed\" & (do shell script \"id\") & \"'; calc; '";
+
+    fn minutes() -> Duration {
+        Duration::from_secs(120)
+    }
+
+    #[test]
+    fn a_time_limit_is_off_unless_asked_for() {
+        assert_eq!(StartupErrorOptions::new().time_limit, None);
+        assert_eq!(
+            StartupErrorOptions::new()
+                .give_up_after(minutes())
+                .time_limit,
+            Some(minutes())
+        );
+    }
+
+    #[test]
+    fn the_mac_alert_gives_up_and_keeps_text_out_of_the_script() {
+        let plan = timed_alert(
+            Desktop::Mac,
+            "Cannot start",
+            HOSTILE,
+            &StartupErrorOptions::new(),
+            minutes(),
+        );
+        assert_eq!(plan.program, "/usr/bin/osascript");
+        assert_eq!(
+            plan.args[3],
+            "display alert (item 1 of argv) message (item 2 of argv) as critical giving up after 120"
+        );
+        assert_eq!(plan.args[6..], ["--", "Cannot start", HOSTILE]);
+    }
+
+    #[test]
+    fn the_windows_popup_gives_up_and_keeps_text_out_of_the_command_line() {
+        let plan = timed_alert(
+            Desktop::Windows,
+            HOSTILE,
+            HOSTILE,
+            &StartupErrorOptions::new(),
+            minutes(),
+        );
+        assert!(plan.args.iter().all(|arg| !arg.contains("it failed")));
+        assert!(plan.args[3].contains(", 120, "));
+        assert!(plan.args[3].ends_with(", 16) | Out-Null"));
+        assert_eq!(
+            plan.env,
+            [
+                (MESSAGE_ENV, HOSTILE.to_string()),
+                (TITLE_ENV, HOSTILE.to_string())
+            ]
+        );
+    }
+
+    #[test]
+    fn zenity_gives_up_without_markup() {
+        let plan = timed_alert(
+            Desktop::Other,
+            "Cannot start",
+            "<b>no</b>",
+            &StartupErrorOptions::new(),
+            minutes(),
+        );
+        assert_eq!(
+            plan.args,
+            [
+                "--error",
+                "--no-markup",
+                "--title=Cannot start",
+                "--timeout=120",
+                "--text",
+                "<b>no</b>"
+            ]
+        );
+    }
+
+    #[test]
+    fn a_limit_under_a_second_never_means_forever() {
+        for limit in [Duration::ZERO, Duration::from_millis(1)] {
+            let plan = timed_alert(Desktop::Other, "t", "m", &StartupErrorOptions::new(), limit);
+            assert_eq!(plan.args[3], "--timeout=1");
+        }
+    }
 }

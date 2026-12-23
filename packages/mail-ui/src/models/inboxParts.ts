@@ -2,7 +2,8 @@
 // state, folder banner. useInboxModel composes them; a host that keeps its own state may call them.
 import { setPref } from "../lib/preferences.js";
 import { syncAll, deleteDrafts, addAccount } from "../lib/ipc.js";
-import { type ActionScope, type ThreadAction, getListToolbarActions, invokeAction, SNOOZE_PRESETS } from "../lib/folderActions.js";
+import { type ActionScope, type ThreadAction, getListToolbarActions, invokeAction, parseSnoozeTime, SNOOZE_PRESETS } from "../lib/folderActions.js";
+import { snoozeProblem } from "./useBulkLabels.js";
 import { CATEGORY_TABS, type Folder } from "../lib/mail.js";
 import type { BulkAction } from "../store/types.js";
 import { clickTrace } from "../lib/telemetry.js";
@@ -101,6 +102,12 @@ export function inboxToolbarModel(i: InboxToolbarInput) {
             openPicker: () => i.setListSnoozeOpen(true),
             closePicker: () => i.setListSnoozeOpen(false),
             at: (untilMs: number) => i.snoozeRows(selectedRefs, untilMs),
+            /** Parse a picked date-time and snooze the selection, or pass why it cannot be used to `report`. */
+            submitPicker(value: string, report: (message: string) => void) {
+              const time = parseSnoozeTime(value);
+              if ("problem" in time) report(snoozeProblem(time.problem));
+              else i.snoozeRows(selectedRefs, time.at);
+            },
           }
         : null,
     selection: {

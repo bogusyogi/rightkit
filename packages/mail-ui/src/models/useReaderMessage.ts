@@ -3,7 +3,7 @@
 import { useMemo, useState, type MouseEvent } from "react";
 import { authBadge } from "../lib/auth.js";
 import { recipientEntries } from "../lib/composeSession.js";
-import { emailDomain } from "../lib/imageTrust.js";
+import { emailDomain, trackerNoteFor } from "../lib/imageTrust.js";
 import { relativeTimeFrom } from "@rightkit/platform-ui";
 import { colorFor, initialOf, findMeetLink } from "../lib/mail.js";
 import { htmlToText, rewriteCids, rewriteRemoteImgs } from "../lib/html.js";
@@ -77,6 +77,7 @@ export function useReaderMessage(m: ThreadMessage, index: number) {
     () => (open && m.is_html ? rewriteRemoteImgs(rewriteCids(m.body, inline), remote) : null),
     [open, m.is_html, m.body, inline, remote],
   );
+  const blockedTrackers = showImages ? (remoteImgBlockedCount[m.message_id] ?? 0) : 0;
   return {
     open,
     collapsible,
@@ -110,6 +111,10 @@ export function useReaderMessage(m: ThreadMessage, index: number) {
               card: senderCard.card,
               initial: initialOf(senderCard.card?.display_name || m.from_addr),
               color: colorFor(m.from_addr),
+              /** The card's name, else the message's sender name, else its address. */
+              name: senderCard.card?.display_name || m.from_name || m.from_addr,
+              /** The card's address, else the message's. */
+              email: senderCard.card?.email || m.from_addr,
             }
           : null,
       toggle: () => openSenderCard(m.from_addr),
@@ -138,7 +143,9 @@ export function useReaderMessage(m: ThreadMessage, index: number) {
         : null,
     text: m.is_html ? null : m.body,
     /** Remote images the tracker blocklist stopped; 0 while images are hidden. */
-    blockedTrackers: showImages ? (remoteImgBlockedCount[m.message_id] ?? 0) : 0,
+    blockedTrackers,
+    /** "N trackers blocked" while images are shown and some were stopped; null otherwise. */
+    trackerNote: trackerNoteFor(blockedTrackers > 0, blockedTrackers),
     attachments: (msgAttach[m.message_id] ?? []).map((a) => ({
       id: a.attachment_id,
       filename: a.filename,

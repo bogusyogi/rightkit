@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.4
+
+- `build_script::set_env_from_file`: a build script sets a compile-time variable from a file.
+
 ## 0.1.3
 
 - Released with the `rightkit-fs` 0.5 dependency already on main (the published previous version still required `rightkit-fs` ^0.4, so consumers carried two `rightkit-fs` versions; bogusyogi/pulse#643).

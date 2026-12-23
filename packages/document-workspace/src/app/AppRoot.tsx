@@ -186,6 +186,17 @@ export function AppRoot() {
     };
   }, [initial]);
 
+  // Keyboard users get the focus-visible chrome (the skip link, styled under `html[data-keyboard-nav]`). The
+  // first Tab sets the flag and it stays set. macOS focuses the skip link when the window activates, so it
+  // only shows once Tab has actually been pressed.
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Tab") document.documentElement.dataset.keyboardNav = "1";
+    };
+    window.addEventListener("keydown", onKeyDown, { capture: true });
+    return () => window.removeEventListener("keydown", onKeyDown, { capture: true });
+  }, []);
+
   // Configure native state before reveal. The gate is fixed at the host's size; accepted/current
   // workspace launches with normal controls and maximized geometry. useReadyShow runs this once, so
   // it awaits the same read the render uses.
