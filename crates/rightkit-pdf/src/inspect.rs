@@ -40,6 +40,8 @@
 //! editable and fails at compose time with `PdfEditError::MissingGlyphs` naming the characters.
 #![cfg_attr(not(feature = "edit"), allow(dead_code))]
 
+pub mod text;
+
 use std::cell::Cell;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::rc::Rc;
@@ -369,7 +371,7 @@ pub fn walk_page_graph(
 
     let stream_ids = page_content_stream_ids(doc, page_id)?;
     let fonts = resolve_page_fonts(doc, page_id);
-    let ext_gstates = page_ext_gstates(doc, page_dict);
+    let ext_gstates = ext_gstates(doc, page_resources(doc, page_dict));
 
     let mut glyphs: Vec<PositionedGlyph> = Vec::new();
     let mut painted_bounds: Vec<PaintedBoundsEntry> = Vec::new();
@@ -427,20 +429,20 @@ pub fn walk_page_graph(
     })
 }
 
-/// The page's `/Resources /ExtGState` entries, each mapped to whether it carries a `/Font`
-/// (which switches the text font without a `Tf`). Resources are inherited like any page
-/// attribute, through the bounded [`resolve_inherited`].
-fn page_ext_gstates(doc: &Document, page_dict: &Dictionary) -> HashMap<Vec<u8>, bool> {
-    let mut out = HashMap::new();
-    let Some(resources) = resolve_inherited(doc, page_dict, b"Resources")
+/// The page's `/Resources`, inherited like any page attribute, through the bounded
+/// [`resolve_inherited`].
+fn page_resources<'a>(doc: &'a Document, page_dict: &'a Dictionary) -> Option<&'a Dictionary> {
+    resolve_inherited(doc, page_dict, b"Resources")
         .and_then(|o| deref_obj(doc, o))
         .and_then(|o| o.as_dict().ok())
-    else {
-        return out;
-    };
+}
+
+/// The `/ExtGState` entries of `resources`, each mapped to whether it carries a `/Font`
+/// (which switches the text font without a `Tf`).
+fn ext_gstates(doc: &Document, resources: Option<&Dictionary>) -> HashMap<Vec<u8>, bool> {
+    let mut out = HashMap::new();
     let Some(states) = resources
-        .get(b"ExtGState")
-        .ok()
+        .and_then(|r| r.get(b"ExtGState").ok())
         .and_then(|o| deref_obj(doc, o))
         .and_then(|o| o.as_dict().ok())
     else {
@@ -1390,13 +1392,22 @@ fn parent_chain_is_bounded(doc: &Document, page_id: ObjectId) -> bool {
 }
 
 fn resolve_page_fonts(doc: &Document, page_id: ObjectId) -> HashMap<Vec<u8>, Rc<BuiltFont>> {
-    let mut out = HashMap::new();
     if !parent_chain_is_bounded(doc, page_id) {
-        return out; // no fonts: every show operator becomes a typed unresolved-font island
+        // no fonts: every show operator becomes a typed unresolved-font island
+        return HashMap::new();
     }
-    let Ok(fonts) = doc.get_page_fonts(page_id) else {
-        return out;
-    };
+    match doc.get_page_fonts(page_id) {
+        Ok(fonts) => build_fonts(doc, fonts),
+        Err(_) => HashMap::new(),
+    }
+}
+
+/// Builds the fonts of one set of resources, under one work budget.
+fn build_fonts(
+    doc: &Document,
+    fonts: BTreeMap<Vec<u8>, &Dictionary>,
+) -> HashMap<Vec<u8>, Rc<BuiltFont>> {
+    let mut out = HashMap::new();
     let budget = SharedDecodeBudget::new();
     let mut work = FontWork::new();
 
