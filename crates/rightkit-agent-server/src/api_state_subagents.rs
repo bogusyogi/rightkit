@@ -1367,7 +1367,9 @@ pub(crate) async fn prepare_subagent_workspace(
     if let Some(reason) = refusal {
         return Err(format!("failed to create sub-agent worktree: {reason}"));
     }
-    let _one_at_a_time = WORKTREE_ADD.lock().await;
+    // A git that hangs must not hold up every later sub-agent: after a minute, go on without the turn.
+    let turn = std::time::Duration::from_secs(60);
+    let _one_at_a_time = tokio::time::timeout(turn, WORKTREE_ADD.lock()).await.ok();
     if interchangeable {
         let process_adapter =
             crate::main_runtime::governed_child_process_launcher().map_err(|error| {
