@@ -109,6 +109,12 @@ cmd = "node --test packages/release/gate-admission-stored.test.mjs packages/rele
 reads = ["packages/release", "scripts", ".gate.toml", "!packages/release/rightkit-versions.json", "!packages/release/CHANGELOG.md"]
 
 [[check]]
+id = "ownership-approval-contracts"
+kind = "node"
+cmd = "node --test ownership-approval/adapters/package-manifest.test.mjs ownership-approval/adapters/runtime-environment.test.mjs ownership-approval/adapters/receipt.test.mjs ownership-approval/adapters/public-check-producer.test.mjs ownership-approval/adapters/windows-acl.test.mjs ownership-approval/install-trust.test.mjs ownership-approval/prepare-enrollment.test.mjs"
+reads = ["ownership-approval", "packages/release"]
+
+[[check]]
 id = "mesh-ffi-header"
 kind = "node"
 cmd = "node scripts/mesh-ffi-header.mjs"
@@ -165,7 +171,7 @@ features = "host"
 features = "grants-sqlite"
 # The demo set builds the same right-ctl program as the default set: its test runs here, then the default program is put back.
 extra_build = [
-  "cargo test -p rightkit-agent-tools --locked --release --features demo --test demo_cli",
+  "cargo test -p rightkit-agent-tools --locked --release --features demo --lib --test demo_cli",
   "cargo build -p rightkit-agent-tools --locked --release",
 ]
 
@@ -270,7 +276,7 @@ features = "agent_hooks-host-env"
 features = "commands"
 
 [workspace.rightkit-job-queue]
-features = "serve,input-file"
+features = "contract,crash,doctor,ffi,input-file,serve,service,store,supervisor"
 
 [workspace.rightkit-llm]
 features = "agent_providers"
@@ -323,7 +329,7 @@ features = "project-budgets"
 features = "cli-run,tool-broker"
 
 [workspace.rightkit-tauri-shell]
-features = "background-update,companion,crash,daemon-host,host-services,image-pixels,logs,quick-fill,resident-attach,update,license,menubar-helper"
+features = "app-lock,background-update,companion,crash,daemon-host,host-services,image-pixels,license,logs,menubar-helper,overlay,pdf-host,qa-probes,quick-fill,resident-attach,update,update-license"
 
 # Its two desktop tests are ignored by default; this keeps them compiling and leaves the program to run by hand.
 [workspace.rightkit-overlay-win]
@@ -798,6 +804,22 @@ package = [
   { systems = ["macos", "linux"], cmd = "pnpm pack --out \"$GATE_TARGET_DIR/rightkit-library-ui.tgz\"", outputs = ["rightkit-library-ui.tgz"] },
 ]
 
+[workspace.legal-ui]
+dir = "packages/legal-ui"
+kind = "node"
+extra_reads = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"]
+setup = [
+  { cmd = "pnpm install --frozen-lockfile --ignore-scripts --offline", reads = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"] },
+  # Its workspace dependencies only, in pnpm's order; their dist is ignored by git.
+  { cmd = "pnpm --filter \"@rightkit/legal-ui^...\" run build", reads = ["packages"] },
+]
+build = ["pnpm run build"]
+tests = ["node --test test/*.test.mjs"]
+package = [
+  { systems = ["windows"], cmd = "pnpm pack --out \"%GATE_TARGET_DIR%\\rightkit-legal-ui.tgz\"", outputs = ["rightkit-legal-ui.tgz"] },
+  { systems = ["macos", "linux"], cmd = "pnpm pack --out \"$GATE_TARGET_DIR/rightkit-legal-ui.tgz\"", outputs = ["rightkit-legal-ui.tgz"] },
+]
+
 [workspace.onboarding]
 dir = "packages/onboarding"
 kind = "node"
@@ -945,3 +967,16 @@ package = [
   { systems = ["windows"], cmd = "pnpm pack --out \"%GATE_TARGET_DIR%\\rightkit-release.tgz\" && pnpm --dir ../ci pack --out \"%GATE_TARGET_DIR%\\rightkit-ci.tgz\"", outputs = ["rightkit-release.tgz", "rightkit-ci.tgz"] },
   { systems = ["macos", "linux"], cmd = "pnpm pack --out \"$GATE_TARGET_DIR/rightkit-release.tgz\" && pnpm --dir ../ci pack --out \"$GATE_TARGET_DIR/rightkit-ci.tgz\"", outputs = ["rightkit-release.tgz", "rightkit-ci.tgz"] },
 ]
+
+# Their tests sit in source files behind these features.
+[workspace.rightkit-autoedit]
+features = "engine-commands"
+
+[workspace.rightkit-compose]
+features = "native,still-finish"
+
+[workspace.rightkit-search]
+features = "filename-index"
+
+[workspace.rightkit-typeset]
+features = "latex,embedded-fonts"

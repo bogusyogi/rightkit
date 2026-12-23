@@ -151,3 +151,50 @@ pub struct FrameRequest {
     pub key: FrameKey,
     pub deadline: FrameDeadline,
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::native::snapshot::SnapshotIdentity;
+
+    fn identity(rev: u64) -> SnapshotIdentity {
+        SnapshotIdentity {
+            project: "proj".into(),
+            revision: rev,
+            timeline_blake3: format!("hash{rev}"),
+        }
+    }
+
+    fn key(rev: u64, frame: i64) -> FrameKey {
+        FrameKey {
+            identity: identity(rev),
+            frame,
+            width: 1920,
+            height: 1080,
+            quality_scale: 1.0,
+        }
+    }
+
+    #[test]
+    fn export_and_full_preview_share_frame_identity() {
+        // An export frame (full quality, delivery size) and a full-quality preview
+        // request at the same revision/frame resolve to the same cache key.
+        let preview = key(3, 42);
+        let export = FrameKey {
+            identity: identity(3),
+            frame: 42,
+            width: 1920,
+            height: 1080,
+            quality_scale: 1.0,
+        };
+        assert_eq!(preview.cache_key(), export.cache_key());
+        // A scaled preview is a different frame.
+        let scrub = FrameKey {
+            quality_scale: 0.5,
+            width: 960,
+            height: 540,
+            ..preview.clone()
+        };
+        assert_ne!(scrub.cache_key(), preview.cache_key());
+    }
+}

@@ -616,7 +616,10 @@ pub fn host_owner<R: Runtime>(
 
 #[cfg(test)]
 mod tests {
-    use super::readable_storage_key;
+    use super::{
+        configured_window_label, created_window_labels, declared_window_label, effect_kind,
+        readable_storage_key, EffectKind, OWNER_METHODS,
+    };
     use serde_json::json;
 
     const READABLE: &[&str] = &["settings.panel", "onboarding.done"];
@@ -647,5 +650,63 @@ mod tests {
             let e = readable_storage_key(READABLE, &params).unwrap_err();
             assert_eq!(e.code, "bad_request", "{params}");
         }
+    }
+
+    #[test]
+    fn a_blank_window_label_counts_as_unset_and_the_name_is_trimmed() {
+        assert_eq!(configured_window_label(Some(" b ")).as_deref(), Some("b"));
+        assert_eq!(configured_window_label(Some("  ")), None);
+        assert_eq!(configured_window_label(Some("")), None);
+        assert_eq!(configured_window_label(None), None);
+    }
+
+    #[test]
+    fn declared_window_is_the_label_when_nothing_names_one() {
+        assert_eq!(declared_window_label(None, &["hub"]), "hub");
+        assert_eq!(declared_window_label(None, &["hub", "main"]), "main");
+        assert_eq!(declared_window_label(None, &["main", "hub"]), "main");
+        assert_eq!(declared_window_label(None, &["hub", "settings"]), "hub");
+        assert_eq!(declared_window_label(None, &[]), "main");
+    }
+
+    #[test]
+    fn a_named_label_wins_over_the_declared_windows() {
+        assert_eq!(declared_window_label(Some("tray"), &["hub"]), "tray");
+        assert_eq!(
+            declared_window_label(Some("tray"), &["main", "hub"]),
+            "tray"
+        );
+        assert_eq!(declared_window_label(Some("tray"), &[]), "tray");
+    }
+
+    #[test]
+    fn effectful_methods_are_classified() {
+        for m in ["click", "move", "drag", "pointer", "wheel", "key", "type"] {
+            assert_eq!(effect_kind(m), Some(EffectKind::Input), "{m}");
+        }
+        assert_eq!(effect_kind("wait"), Some(EffectKind::Script));
+        assert_eq!(effect_kind("screenshot"), Some(EffectKind::Capture));
+        assert_eq!(effect_kind("set_viewport"), Some(EffectKind::Command));
+        assert_eq!(effect_kind("focus"), Some(EffectKind::Command));
+        // a batch gates each step itself, so the batch is listed but is no effect of its own
+        assert!(OWNER_METHODS.contains(&"batch"));
+        assert_eq!(effect_kind("batch"), None);
+        for m in ["health", "dom", "ax", "lease_status", "lease_acquire"] {
+            assert_eq!(effect_kind(m), None, "{m}");
+        }
+    }
+
+    #[test]
+    fn declared_labels_leave_out_windows_the_config_does_not_create() {
+        let declared = created_window_labels([
+            ("main", false),
+            ("hub", true),
+            ("about", false),
+            ("log", true),
+        ]);
+        assert_eq!(declared, ["hub", "log"]);
+        // A config whose only `main` is not created binds the created window, not `main`.
+        assert_eq!(declared_window_label(None, &declared), "hub");
+        assert!(created_window_labels([("main", false)]).is_empty());
     }
 }

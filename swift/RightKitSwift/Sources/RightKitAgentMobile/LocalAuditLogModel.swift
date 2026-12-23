@@ -9,11 +9,15 @@ public final class LocalAuditLogModel {
     public private(set) var didLoad = false
     public private(set) var loadError: String?
 
-    public init() {}
+    private let runtime: LocalRuntimeBridge
+
+    public init(runtime: LocalRuntimeBridge) {
+        self.runtime = runtime
+    }
 
     public func load(storageDir: String, sessionId: String) async {
         do {
-            var decoded = try await LocalRuntimeBridge.shared.readAuditLog(
+            var decoded = try await runtime.readAuditLog(
                 storageDir: storageDir, sessionId: sessionId)
             for position in decoded.indices { decoded[position].index = position }
             events = decoded

@@ -86,3 +86,47 @@ impl Tool for TimeTool {
 }
 
 // ── Unix timestamp → naive datetime components (UTC) ──────────────────────
+
+#[cfg(test)]
+mod tool_tests {
+    use super::*;
+    use crate::context::ToolContext;
+    use crate::tool_trait::Tool;
+    use rightkit_agent_policy::{PermissionMode, WorkspaceTrust};
+
+    fn ctx() -> ToolContext {
+        ToolContext::new("test", "/tmp", PermissionMode::Ask, WorkspaceTrust::Trusted)
+    }
+
+    #[tokio::test]
+    async fn convert_utc_instant_to_tokyo() {
+        let result = TimeTool
+            .execute(
+                serde_json::json!({
+                    "operation": "convert",
+                    "datetime": "2026-06-02T09:00:00Z",
+                    "to_timezone": "Asia/Tokyo"
+                }),
+                &ctx(),
+            )
+            .await;
+        assert!(!result.is_error, "{}", result.content);
+        assert!(result.content.contains("18:00:00")); // UTC+9
+    }
+
+    #[tokio::test]
+    async fn diff_reports_days_hours_and_minutes() {
+        let result = TimeTool
+            .execute(
+                serde_json::json!({
+                    "operation": "diff",
+                    "start": "2026-06-02T00:00:00Z",
+                    "end": "2026-06-03T06:30:00Z"
+                }),
+                &ctx(),
+            )
+            .await;
+        assert!(!result.is_error, "{}", result.content);
+        assert!(result.content.contains("1d 6h 30m"));
+    }
+}

@@ -353,3 +353,47 @@ impl FrameScorer for Silero {
         Ok(score)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn spinning_modes_map_to_the_runtime_flag_or_leave_it_unset() {
+        assert_eq!(spinning_setting(Spinning::Off), Some(false));
+        assert_eq!(spinning_setting(Spinning::On), Some(true));
+        assert_eq!(spinning_setting(Spinning::RuntimeDefault), None);
+    }
+
+    #[test]
+    fn own_thread_pool_defaults_on_and_some_false_makes_no_call() {
+        let options = SileroOptions::default();
+        assert_eq!(options.own_thread_pool, None);
+        assert!(own_pool_enabled(&options));
+        let runtime_pool = SileroOptions {
+            own_thread_pool: Some(false),
+            ..SileroOptions::default()
+        };
+        assert!(!own_pool_enabled(&runtime_pool));
+        let explicit = SileroOptions {
+            own_thread_pool: Some(true),
+            ..SileroOptions::default()
+        };
+        assert!(own_pool_enabled(&explicit));
+    }
+}
+
+#[cfg(test)]
+mod provider_support_tests {
+    use super::ExecutionProvider::{CoreMl, Cpu, DirectMl};
+
+    #[test]
+    fn android_like_targets_host_only_the_cpu_provider() {
+        // Neither Apple nor Windows: Android, Linux.
+        assert!(Cpu.supported_on(false, false));
+        assert!(!CoreMl.supported_on(false, false));
+        assert!(!DirectMl.supported_on(false, false));
+        assert!(CoreMl.supported_on(true, false) && !DirectMl.supported_on(true, false));
+        assert!(DirectMl.supported_on(false, true) && !CoreMl.supported_on(false, true));
+    }
+}

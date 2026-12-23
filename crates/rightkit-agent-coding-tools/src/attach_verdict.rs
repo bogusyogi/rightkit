@@ -123,3 +123,126 @@ impl AttachVerdictTool {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::artifact_crud::ArtifactCreateTool;
+    use crate::finalize_artifact::FinalizeArtifactTool;
+    use rightkit_agent_policy::{PermissionMode, WorkspaceTrust};
+    use std::path::{Path, PathBuf};
+    use tempfile::tempdir;
+
+    /// Writes a workspace-trust store recording `workspace` with `label`.
+    fn trust_store_file(dir: &Path, workspace: &Path, label: &str) -> PathBuf {
+        let key = rightkit_agent_config::workspace_trust::workspace_trust_key(
+            &workspace.to_string_lossy(),
+        );
+        let path = dir.join("workspace-trust.json");
+        let body = json!({"projects": {key: {"trust": label}}});
+        std::fs::write(&path, body.to_string()).unwrap();
+        path
+    }
+
+    async fn create_artifact(ctx: &ToolContext) -> String {
+        let created = ArtifactCreateTool
+            .execute(
+                json!({"path": "notes/a.md", "kind": "markdown", "content": "hello"}),
+                ctx,
+            )
+            .await;
+        assert!(!created.is_error, "{}", created.content);
+        let value: Value = serde_json::from_str(&created.content).unwrap();
+        value["id"].as_str().unwrap().to_string()
+    }
+
+    #[tokio::test]
+    async fn trusted_workspace_attaches_verdict_and_finalizes() {
+        let ws = tempdir().unwrap();
+        let state = tempdir().unwrap();
+        let store = trust_store_file(state.path(), ws.path(), "trusted");
+        let ctx = ToolContext::new(
+            "s1",
+            ws.path(),
+            PermissionMode::Bypass,
+            WorkspaceTrust::Trusted,
+        );
+        let id = create_artifact(&ctx).await;
+
+        let attached = AttachVerdictTool.execute_with_trust_path(
+            json!({"artifact_id": id, "verdict": "approved", "reasoning": "ok", "confidence": 0.9}),
+            &ctx,
+            &store,
+        );
+        assert!(!attached.is_error, "{}", attached.content);
+        let value: Value = serde_json::from_str(&attached.content).unwrap();
+        assert_eq!(value["verdict"]["passed"], true);
+        assert_eq!(value["shippable"], false);
+
+        let finalized =
+            FinalizeArtifactTool.execute_with_trust_path(json!({"artifact_id": id}), &ctx, &store);
+        assert!(!finalized.is_error, "{}", finalized.content);
+        assert!(
+            finalized.content.contains("shippable=true"),
+            "{}",
+            finalized.content
+        );
+    }
+
+    #[tokio::test]
+    async fn untrusted_workspace_refuses_both_tools() {
+        let ws = tempdir().unwrap();
+        let state = tempdir().unwrap();
+        let ctx = ToolContext::new(
+            "s1",
+            ws.path(),
+            PermissionMode::Bypass,
+            WorkspaceTrust::Trusted,
+        );
+        let id = create_artifact(&ctx).await;
+
+        // Explicitly untrusted, and absent from the store entirely: both refuse.
+        let untrusted = trust_store_file(state.path(), ws.path(), "untrusted");
+        let missing = state.path().join("absent.json");
+        for store in [&untrusted, &missing] {
+            let attached = AttachVerdictTool.execute_with_trust_path(
+                json!({"artifact_id": id, "verdict": "approved", "reasoning": "ok", "confidence": 0.9}),
+                &ctx,
+                store,
+            );
+            assert!(attached.is_error);
+            assert!(attached
+                .content
+                .starts_with("attach_verdict requires a trust store."));
+            let finalized = FinalizeArtifactTool.execute_with_trust_path(
+                json!({"artifact_id": id}),
+                &ctx,
+                store,
+            );
+            assert!(finalized.is_error);
+            assert!(finalized
+                .content
+                .starts_with("finalize_artifact requires a trust store."));
+        }
+    }
+
+    #[test]
+    fn attach_verdict_missing_id_returns_error() {
+        let ws = tempdir().unwrap();
+        let state = tempdir().unwrap();
+        let ctx = ToolContext::new(
+            "s1",
+            ws.path(),
+            PermissionMode::Bypass,
+            WorkspaceTrust::Trusted,
+        );
+        let store = state.path().join("absent.json");
+        let result = AttachVerdictTool.execute_with_trust_path(
+            json!({"verdict": "approved", "reasoning": "ok", "confidence": 1.0}),
+            &ctx,
+            &store,
+        );
+        assert!(result.is_error);
+        assert!(result.content.contains("artifact_id"));
+    }
+}

@@ -13,7 +13,7 @@ public final class WebSearchCredentialStore {
     private let unlockReason: String
     private let secrets: SecretStore
 
-    public init(unlockReason: String, secrets: SecretStore = SecretStore()) {
+    public init(unlockReason: String, secrets: SecretStore) {
         self.unlockReason = unlockReason
         self.secrets = secrets
         tinyFishConfigured = secrets.isStored(kind: .toolAPIKey, id: Self.tinyFishID)
