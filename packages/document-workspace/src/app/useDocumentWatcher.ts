@@ -382,6 +382,8 @@ export function useDocumentWatcher({
           // An export that started before this point holds the replaced content.
           noteReload(path);
           discardDocxExports(path);
+          // Saved image edits are already in the file; kept, they would be applied to it again.
+          clearImageEditSnapshot(path);
           if (discard) {
             for (const setDirty of [setDocxDirty, setPdfDirty])
               setDirty((paths) => {
@@ -390,7 +392,6 @@ export function useDocumentWatcher({
                 next.delete(path);
                 return next;
               });
-            clearImageEditSnapshot(path);
             clearImageDirty(path);
           }
           setOpenDocs((prev) =>
@@ -400,7 +401,7 @@ export function useDocumentWatcher({
                     ...withTabKey(loaded, d.tabKey),
                     reloadSeq:
                       (d.reloadSeq ?? 0) +
-                      (discard || d.format === "docx" || d.format === "pdf" ? 1 : 0),
+                      (discard || ["docx", "image", "pdf"].includes(d.format) ? 1 : 0),
                   }
                 : d,
             ),

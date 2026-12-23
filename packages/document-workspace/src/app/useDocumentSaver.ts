@@ -30,12 +30,14 @@ import {
 } from "@rightkit/document-core/state/tauriBridge";
 import { recordRecent } from "../state/library.js";
 import type { DocumentTabs } from "./useDocumentTabs.js";
+import { discardDocxExports, docxEditCount } from "@rightkit/docx-editor/documents/docx/docxExports";
 import {
+  clearImageEditSnapshot,
   defaultImageSaveName,
   editableImageOutputForPath,
   getImageEditSnapshot,
 } from "@rightkit/media-ui";
-import { clearDraft, clearFileDraft, reloadCount } from "./documentDrafts.js";
+import { clearDraft, clearFileDraft, noteReload, reloadCount } from "./documentDrafts.js";
 import { logEvent, logPerf, type DiagnosticEvent } from "@rightkit/document-core/state/diagnostics";
 import { pdfEditRefusal } from "../documents/pdf/pdfEditRefusal.js";
 import { toast } from "@rightkit/platform-ui/headless";
@@ -160,6 +162,8 @@ interface DocumentSaverDeps {
     expectedSourceSha256: string | undefined,
   ) => Promise<boolean>;
   releaseReplacedBackingPath: (oldPath: string, newPath: string) => void;
+  /** Whether a tab shows `path` and holds unsaved edits. */
+  hasOpenEdits: (path: string) => boolean;
   withTabKey: <T extends LoadedDocument>(doc: T, existingKey?: string) => T;
   blockDrafts?: BlockDraftRegistry;
 }
@@ -194,6 +198,7 @@ export function useDocumentSaver({
   clearImageDirty,
   writeImagePayload,
   releaseReplacedBackingPath,
+  hasOpenEdits,
   withTabKey,
   blockDrafts,
 }: DocumentSaverDeps) {
@@ -314,6 +319,40 @@ export function useDocumentSaver({
     [fingerprints],
   );
 
+  // Save As takes over the tab of a file that is open elsewhere. Not while that tab holds edits: they
+  // would be lost.
+  const targetHasOtherEdits = useCallback(
+    (doc: LoadedDocument, target: string): boolean => {
+      if (target === doc.path || !hasOpenEdits(target)) return false;
+      setError(notices().saveTargetHasEdits(baseName(target)));
+      return true;
+    },
+    [hasOpenEdits, setError],
+  );
+
+  // Put the saved copy in the tab of `doc`. A second tab of the same file goes, with what it kept.
+  const replaceTab = useCallback(
+    (doc: LoadedDocument, target: string, saved: LoadedDocument) => {
+      noteReload(target);
+      discardDocxExports(target);
+      clearImageEditSnapshot(target);
+      setOpenDocs((prev) =>
+        prev
+          .filter((d) => d.path === doc.path || d.path !== target)
+          .map((d) =>
+            d.path === doc.path
+              ? {
+                  ...withTabKey(saved, d.tabKey),
+                  // Saved image edits are in the file now, so the viewer starts anew on it.
+                  reloadSeq: (d.reloadSeq ?? 0) + (saved.format === "image" ? 1 : 0),
+                }
+              : d,
+          ),
+      );
+    },
+    [setOpenDocs, withTabKey],
+  );
+
   // Post-write bookkeeping for an in-place save: suppress the watcher echo and refresh the stored
   // fingerprint so a later activation doesn't mistake our write for an external change.
   const markSavedInPlace = useCallback(
@@ -339,16 +378,23 @@ export function useDocumentSaver({
         markSaved?: boolean;
         clearDirty?: () => void;
         toastSaved?: boolean;
+        /** Whether the copy still holds every edit; asked right before the tab is replaced. */
+        isLatest?: () => boolean;
+        sourceSha256?: string;
       } = {},
     ): Promise<string | null> => {
       const readableTarget = (await regrantSavedTarget(opts.regrantPath ?? target)) ?? target;
       if (opts.markSaved) markSelfSaved(readableTarget);
       const loaded = await readDocument(readableTarget);
+      if (opts.isLatest && !opts.isLatest()) {
+        // Edited since the copy was made: the tab stays as it is, with its unsaved mark.
+        if (target === doc.path) await refreshFingerprint(target, opts.sourceSha256);
+        toast(notices().savedNewerEditsRemain(baseName(target)), "success");
+        return null;
+      }
       if (loaded.fingerprint) fingerprints.current.set(target, loaded.fingerprint);
       releaseReplacedBackingPath(doc.path, target);
-      setOpenDocs((prev) =>
-        prev.map((d) => (d.path === doc.path ? withTabKey(loaded, d.tabKey) : d)),
-      );
+      replaceTab(doc, target, loaded);
       setViews((v) => ({ ...v, [target]: v[doc.path] ?? "preview" }));
       opts.clearDirty?.();
       setActivePath(target);
@@ -360,12 +406,12 @@ export function useDocumentSaver({
     [
       fingerprints,
       markSelfSaved,
+      refreshFingerprint,
       refreshLibrary,
       releaseReplacedBackingPath,
+      replaceTab,
       setActivePath,
-      setOpenDocs,
       setViews,
-      withTabKey,
     ],
   );
 
@@ -379,12 +425,23 @@ export function useDocumentSaver({
         return null;
       }
       const target = requested;
+      if (targetHasOtherEdits(doc, target)) return null;
+      const exportedEdit = getImageEditSnapshot(doc.path)?.edit;
+      const wasDirty = hasOpenEdits(doc.path);
+      // An unedited picture gets its first, empty edit when the full-size one loads for the export.
+      const isLatest = () =>
+        wasDirty
+          ? getImageEditSnapshot(doc.path)?.edit === exportedEdit
+          : !hasOpenEdits(doc.path);
       try {
         const payload = await imageSaver.current?.(output);
         if (!payload) return null;
-        await writeImagePayload(target, payload, undefined, await saveAsDigest(target));
+        await writeImagePayload(target, payload, isLatest, await saveAsDigest(target));
         incDiskWrites(1);
         return await finishSaveAsSwap(doc, target, {
+          isLatest,
+          // Stored by writeImagePayload.
+          sourceSha256: fingerprints.current.get(target)?.sourceSha256,
           clearDirty: () => clearImageDirty(doc.path),
         });
       } catch (e) {
@@ -395,8 +452,11 @@ export function useDocumentSaver({
     },
     [
       clearImageDirty,
+      fingerprints,
       finishSaveAsSwap,
       saveAsDigest,
+      targetHasOtherEdits,
+      hasOpenEdits,
       imageSaver,
       setConflict,
       setError,
@@ -689,6 +749,7 @@ export function useDocumentSaver({
     async (doc: LoadedDocument, buffer?: ArrayBuffer): Promise<string | null> => {
       // Save As may be reached from Close All/quit for a background DOCX tab. Read its path-owned
       // saver instead of whichever tab is active.
+      const editsBefore = docxEditCount(doc.path);
       const ab = buffer ?? (await (docxSaversRef.current.get(doc.path) ?? docxSaver.current)?.());
       if (!ab) return null;
       const target = await saveFileDialog(
@@ -697,12 +758,14 @@ export function useDocumentSaver({
           : baseName(doc.path),
         "docx",
       );
-      if (!target) return null;
+      if (!target || targetHasOtherEdits(doc, target)) return null;
       try {
-        await writeDocumentBytes(target, ab, await saveAsDigest(target));
+        const written = await writeDocumentBytes(target, ab, await saveAsDigest(target));
         incDiskWrites(1);
         return await finishSaveAsSwap(doc, target, {
           markSaved: true,
+          isLatest: () => docxEditCount(doc.path) === editsBefore,
+          sourceSha256: written.sourceSha256,
           clearDirty: () => dropPathFromSet(setDocxDirty, doc.path),
         });
       } catch (e) {
@@ -714,6 +777,7 @@ export function useDocumentSaver({
     [
       finishSaveAsSwap,
       saveAsDigest,
+      targetHasOtherEdits,
       setDocxDirty,
       docxSaver,
       docxSaversRef,
@@ -736,7 +800,7 @@ export function useDocumentSaver({
       if (doc.format === "image") return onImageSaveAs(doc);
       if (doc.format === "pdf") {
         const target = await saveFileDialog(baseName(doc.path), "pdf");
-        if (!target) return null;
+        if (!target || targetHasOtherEdits(doc, target)) return null;
         return performPdfSave(doc, performance.now(), { target });
       }
       const text = editsRef.current[doc.path] ?? doc.content;
@@ -749,7 +813,7 @@ export function useDocumentSaver({
           : baseName(doc.path),
         doc.format,
       );
-      if (!target) return null;
+      if (!target || targetHasOtherEdits(doc, target)) return null;
       try {
         const result = writeResult(await writeDocument(target, text, doc.encoding));
         const written = result.encoding;
@@ -765,9 +829,7 @@ export function useDocumentSaver({
           encoding: written,
           sourceSha256: result.sourceSha256,
         };
-        setOpenDocs((prev) =>
-          prev.map((d) => (d.path === doc.path ? withTabKey(newDoc, d.tabKey) : d)),
-        );
+        replaceTab(doc, target, newDoc);
         setViews((v) => ({ ...v, [target]: v[doc.path] ?? "preview" }));
         writeEdits((e) => {
           const n = { ...e };
@@ -795,11 +857,11 @@ export function useDocumentSaver({
       onDocxSaveAs,
       onImageSaveAs,
       editsRef,
-      setOpenDocs,
+      replaceTab,
+      targetHasOtherEdits,
       setViews,
       setActivePath,
       refreshFingerprint,
-      withTabKey,
       setError,
       performPdfSave,
     ],

@@ -8,7 +8,8 @@
   - `configureDocumentWorkspace` requires `notices`, the words of every message the hooks show; `settings` is gone, the host composes its own settings screen.
   - `./theme.css` is gone. `./styles.css` holds only the sheets of the packages the viewers use; the host styles the viewers' own class names.
 - The document viewers and editors stay components of this package.
-- Fixed: saving a Word document or an image, also with Save As over the open file, no longer replaces a version another program wrote since it was opened. The file stays, the edits stay in the tab, and the user is asked. Opening a file again whose Word, image or PDF tab has unsaved edits shows that tab. Needs the `rightkit-document-workspace` 0.4.0 crate.
+- Fixed: Save As over a file that another tab shows with unsaved edits is refused (new notice `saveTargetHasEdits`); without edits, that tab closes. Edits made while a Word or image copy is written stay in the tab, which keeps its file.
+- Fixed: saving a Word document or an image, also with Save As over the open file, no longer replaces a version another program wrote since it was opened. The file stays, the edits stay in the tab, and the user is asked. Opening a file again whose Word, image or PDF tab has unsaved edits shows that tab, and one that did not change keeps its viewer. An image changed on disk is shown anew, without the edits saved before. Needs the `rightkit-document-workspace` 0.4.0 crate.
 
 ## 0.3.27
 

@@ -327,6 +327,10 @@ export function useDocuments(deps: {
   });
   const { activate, open, openLiveUrl, openRecent, onOpenDialog, openImageSibling } = loader;
 
+  const hasOpenEdits = useCallback(
+    (path: string) => openDocsRef.current.some((doc) => doc.path === path && isDirty(doc)),
+    [isDirty],
+  );
   const saver = useDocumentSaver({
     editsRef,
     writeEdits,
@@ -349,6 +353,7 @@ export function useDocuments(deps: {
     clearImageDirty,
     writeImagePayload,
     releaseReplacedBackingPath,
+    hasOpenEdits,
     withTabKey,
     blockDrafts,
   });
@@ -398,7 +403,7 @@ export function useDocuments(deps: {
         !isDirty(doc)
       );
     },
-    [isDirty, openDocsRef],
+    [isDirty],
   );
   const onSaveFlushed = useCallback(
     async (doc: LoadedDocument, options?: { silent?: boolean }) => {

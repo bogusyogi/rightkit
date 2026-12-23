@@ -46,6 +46,8 @@ export interface WorkspaceNotices {
   saved: (fileName: string) => string;
   savedNewerEditsRemain: (fileName: string) => string;
   saveFailed: (reason: string) => string;
+  /** Save As names a file that another tab shows with unsaved edits. */
+  saveTargetHasEdits: (fileName: string) => string;
   imageCopyExtensions: string;
   pdfSerializeFailed: string;
   undecodableSaveRefused: string;

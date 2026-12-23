@@ -159,6 +159,7 @@ describe("lifecycle routes — shared block-draft contract", () => {
           clearImageDirty,
           writeImagePayload,
           releaseReplacedBackingPath,
+          hasOpenEdits: () => false,
           withTabKey,
           blockDrafts: registry,
         });
