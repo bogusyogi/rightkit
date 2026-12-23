@@ -42,6 +42,19 @@ export interface PdfFormField {
   editableCombo: boolean;
   maxLen: number | null;
   widgetCount: number;
+  /** The form's own words for the field, when it has any. */
+  label: string | null;
+  widgets: PdfFormWidget[];
+}
+
+/** Mirrors `FormWidget` in `forms.rs`: one place a field is drawn. */
+export interface PdfFormWidget {
+  /** From 1. */
+  page: number;
+  /** Left, bottom, right, top in PDF user space. */
+  rect: [number, number, number, number];
+  /** Buttons: the state this place stands for when it is on. */
+  state: string | null;
 }
 
 /** A value to write, sent to `host/forms_fill.rs` as `FormFieldInput`. */
@@ -87,7 +100,7 @@ export async function prepareFormFillSave(
   });
 }
 
-/** Writes a staged form fill to its source path. */
-export function saveStagedPdfForm(token: string): Promise<PdfCommitResult> {
-  return commitPdfSave(token);
+/** Writes a staged form fill to its source path, or to `targetPath` for Save As. */
+export function saveStagedPdfForm(token: string, targetPath?: string): Promise<PdfCommitResult> {
+  return commitPdfSave(token, targetPath);
 }

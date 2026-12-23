@@ -34,7 +34,6 @@ export interface PdfPageOrganizerProps {
   pickSplitTarget: (suggestedName: string) => Promise<string | null>;
   /** Called after a same-file save so the host can reload the document from disk. */
   onSaved: (result: PdfCommitResult) => void;
-  onClose: () => void;
 }
 
 function baseName(path: string): string {
@@ -58,7 +57,6 @@ export function PdfPageOrganizer({
   pickMergeSource,
   pickSplitTarget,
   onSaved,
-  onClose,
 }: PdfPageOrganizerProps) {
   const [draft, setDraft] = useState<DraftLayout>(() => initialDraft(pageCount));
   const [mergeOn, setMergeOn] = useState(false);
@@ -188,16 +186,7 @@ export function PdfPageOrganizer({
 
   let position = 0;
   return (
-    <section aria-labelledby="pdf-page-organizer-title" className="flex flex-col gap-4 p-4">
-      <header className="flex items-center justify-between gap-2">
-        <h2 id="pdf-page-organizer-title" className="text-paper font-semibold">
-          Organise pages
-        </h2>
-        <button type="button" className="vr-press vr-focus text-muted hover:text-paper" onClick={onClose}>
-          Close
-        </button>
-      </header>
-
+    <section aria-label="Pages" className="flex flex-col gap-4 pt-1">
       <p className="text-muted text-sm">
         {kept} of {pageCount} {pageCount === 1 ? "page" : "pages"} kept. Changes are saved only when
         you choose Save changes.
