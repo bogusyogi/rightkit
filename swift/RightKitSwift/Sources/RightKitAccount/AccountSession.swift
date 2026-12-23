@@ -20,6 +20,8 @@ public enum AccountSessionError: Error, Equatable, Sendable {
     case activeSubscription
     /// 422 from link-storekit: Apple refunded or revoked the purchase.
     case purchaseRevoked
+    /// This device holds no verified App Store purchase to link.
+    case noPurchaseToLink
     /// No answer from the server (offline, timeout, TLS).
     case network(String)
     /// The device-local session could not be saved (raw error text, no secrets).

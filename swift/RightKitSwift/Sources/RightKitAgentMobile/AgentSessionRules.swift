@@ -26,6 +26,33 @@ extension AgentConversationModel {
     }
 }
 
+extension AgentConversationModel {
+    /// A draft can be sent, or queued behind the running turn, once the engine is ready.
+    public func canSend(_ draft: String) -> Bool {
+        (state == .ready || state == .running)
+            && !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+}
+
+/// How composer text is put together before it is sent.
+public enum AgentComposerText {
+    /// The draft followed by the workspace paths attached to it, under the host's heading.
+    public static func message(_ draft: String, attachments: [String], heading: String) -> String {
+        guard !attachments.isEmpty else { return draft }
+        return draft + "\n\n\(heading)\n" + attachments.map { "- \($0)" }.joined(separator: "\n")
+    }
+
+    /// Adds a line of text to a draft, or starts the draft with it.
+    public static func appending(_ text: String, to draft: String) -> String {
+        draft.isEmpty ? text : draft + "\n" + text
+    }
+
+    /// A model id without its provider path.
+    public static func modelName(_ id: String) -> String {
+        id.split(separator: "/").last.map(String.init) ?? id
+    }
+}
+
 /// Copies files attached to a message into the workspace and returns their workspace-relative paths.
 public enum AgentAttachmentImport {
     public static let limit = 10
