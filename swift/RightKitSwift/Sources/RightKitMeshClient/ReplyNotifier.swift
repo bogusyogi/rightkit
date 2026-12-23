@@ -190,21 +190,13 @@ public final class ReplyNotifier: NSObject, UNUserNotificationCenterDelegate {
             let content = UNMutableNotificationContent()
             content.title = target.title
             content.subtitle = peerName(peer)
-            content.body = String(Self.firstLine(last.text).prefix(140))
+            content.body = String(ComputerFeed.firstLine(of: last.text).prefix(140))
             content.sound = .default
             content.userInfo = [keys.peer: peer.id, keys.chat: chat, keys.title: target.title]
             let request = UNNotificationRequest(
                 identifier: "\(keys.localIDPrefix)\(peer.id)-\(chat)", content: content, trigger: nil)
             try? await UNUserNotificationCenter.current().add(request)
         }
-    }
-
-    /// The first line with words in it, its runs of spaces made single.
-    private static func firstLine(_ text: String) -> String {
-        let line = text.split(whereSeparator: \.isNewline)
-            .map { $0.trimmingCharacters(in: .whitespaces) }
-            .first { !$0.isEmpty } ?? ""
-        return line.split(whereSeparator: \.isWhitespace).joined(separator: " ")
     }
 
     private nonisolated static func pushWaits(_ route: PushRoute, since: Date, keys: ReplyNotificationKeys) async -> Bool {

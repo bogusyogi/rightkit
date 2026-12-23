@@ -48,8 +48,6 @@ pub mod browser;
 pub mod budget;
 /// Run-time secret canaries and the fail-closed leak searches over files and the window.
 pub mod canary;
-/// Bookkeeping of a native-overlay visual journey: settle polling, stills, frame sequences, problems and the index file.
-pub mod capture_journey;
 pub mod check;
 /// `rightkit-qa install`, `exec` and `proc`: the commands consumer scripts call (rightkit#430).
 pub mod cli_tools;
@@ -61,8 +59,6 @@ pub mod control;
 pub mod credential_owner;
 /// Native-surface capture for visual journeys: window discovery, stills, frame sequences, pointer guard and PNG statistics.
 pub mod desktop_capture;
-/// Delivery journeys into other apps: target matrix, case receipt, pasteboard-evidence check and (macOS) the target drivers.
-pub mod desktop_delivery;
 /// macOS desktop facts and input (`osascript`, pasteboard, AX reads) for journeys that deliver into other apps.
 #[cfg(target_os = "macos")]
 pub mod desktop_mac;
@@ -84,13 +80,10 @@ pub mod disposable;
 #[cfg(feature = "control")]
 pub mod embedded;
 pub mod engine;
-/// Offset reads and line waits over a running app's event log.
-pub mod event_log;
 pub mod evidence;
 /// Synthetic logins and their browser-export CSV.
 pub mod fixtures;
 pub mod focus_watch;
-pub mod frametrace;
 pub mod guard;
 pub mod harness;
 pub mod http;
@@ -104,7 +97,6 @@ pub mod inplace;
 pub mod installed;
 /// Run a journey in the logged-on user's interactive session from a session-0 (SSH) process.
 pub mod interactive;
-pub mod journey;
 /// End-to-end journeys: `journeys.toml`, adapter protocol v1 and the `rightkit.journeys.receipt/1` validator.
 pub mod journeys;
 /// A journey session against the owner's real installed app: snapshot arming, run lock, state seeding, launch, relaunch and JS driving.
@@ -118,8 +110,6 @@ pub mod media;
 /// Play an owner's recording as an app's microphone input through a virtual loopback device.
 pub mod mic;
 pub mod mock;
-/// Journey helpers for the RightKit onboarding frame on a live app: step probes, the per-step comparer, rail and resume helpers.
-pub mod onboarding_qa;
 /// A real system drag and drop onto an app window, started outside the app (X11 XDND on Linux).
 pub mod os_drop;
 /// Journey helpers for native overlay windows the app reports itself: step report, hit-box and open/close waits.
@@ -129,14 +119,10 @@ pub mod owner_launch;
 /// The `ui_*` scenario steps on the owner door: native windows, `text` and `all` selectors, attribute filters.
 pub mod owner_steps;
 pub mod page;
-/// Page-audit probes and helpers for visual journeys on a live app: layout measurement, footer and tooltip geometry, hover and theme helpers.
-pub mod page_audit;
 pub mod pass_mint;
 pub mod plugin;
 pub mod pool;
 pub mod process;
-/// An assertion log for release-claim journeys (`Proof`).
-pub mod proof;
 pub mod retention;
 /// `rightkit-qa run-tests`: compile test binaries in the broker, run them outside it, write one receipt.
 pub mod run_tests;
@@ -148,13 +134,10 @@ pub mod signing;
 pub mod snapshot;
 /// The Android part of the snapshot: the app's private data dir through `run-as`.
 pub(crate) mod snapshot_android;
-/// Memory soak of running processes: idle and active phases, footprint budget, growth check (rightkit#894).
-pub mod soak;
 pub mod steps;
 pub mod storage;
 pub mod suite;
 pub mod supervise;
-pub mod tart;
 pub mod util;
 /// The vault window sequences; the app passes selectors and words.
 pub mod vault_screen;

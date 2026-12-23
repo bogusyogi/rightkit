@@ -2960,6 +2960,7 @@ name = "rightkit-app-settings"
 version = "0.4.7"
 dependencies = [
  "rightkit-fs",
+ "rightkit-wait",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
@@ -3023,15 +3024,18 @@ dependencies = [
  "core-foundation",
  "getrandom 0.4.3",
  "rightkit-child-process",
+ "rightkit-crypto",
  "rightkit-fs",
  "rightkit-roots",
  "rightkit-sidecar",
+ "rightkit-wait",
  "security-framework",
  "serde",
  "serde_json",
  "subtle",
  "windows 0.62.2",
  "windows-sys 0.61.2",
+ "zeroize",
 ]
 
 [[package]]
@@ -3174,6 +3178,10 @@ dependencies = [
 [[package]]
 name = "rightkit-time"
 version = "0.1.5"
+
+[[package]]
+name = "rightkit-wait"
+version = "0.1.0"
 
 [[package]]
 name = "ring"

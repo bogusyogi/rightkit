@@ -1,15 +1,15 @@
 # Changelog
 
-## 0.10.31
+## 0.11.0
+- Breaking: removed `capture_journey`, `desktop_delivery`, `event_log`, `frametrace`, `journey`, `onboarding_qa`, `page_audit`, `proof`, `soak` and `tart`. No app used them; QA is written in Go (`qa/go`). The unused script `qa/go/measure/channel_priority.py` went with them.
 - `Scenario::load` refuses a step with `always` or `when` and names the file and the step. Both were ignored: a restore step marked `always` did not run after a failure, and a `when` step ran every time (bogusyogi/prana#774).
 - More journey pieces moved out of an app, additive. Names, selectors and words come from the caller:
   - `app_driver::dom`: reads, presses, waits, page-text checks, ticking a drawn control, screenshots, pointer, palette command, control-layout and tooltip asserts, native window frames. `AppDriver::press` and `count` use it.
   - `app_driver::public_command`: one command on an app's public control door.
-  - `event_log`: offset reads and line waits over an app's event log.
   - `desktop_win`: `press_chord`, `focus_desktop`, `PasteTarget` and `play_wav_on_speakers`.
   - `desktop_capture::Rect`: `from_bounds`, `overlaps`, `inside`, `within_width`.
   - `app_driver`: `suite`, `connect_door`, `refused`, `run_token`. `owner_launch::PassHold`, `snapshot::image_is_running`, `desktop_win::hold_key`, `desktop_mac::play_audio`.
-  - `app_driver::dom`: palette activation, chosen and usable controls, attribute and text waits, sideways overflow, window pair sampling, report and capture files. `event_log::events` and `lines_with`; `desktop_capture` window lookups.
+  - `app_driver::dom`: palette activation, chosen and usable controls, attribute and text waits, sideways overflow, window pair sampling, report and capture files. `desktop_capture` window lookups.
   - `live_app`: `occurrences`, `word_after`, `package_version`, `readable_copy`.
   - `journeys::adapter::run_single`, `signing::selected_app_binary`, `owner_launch::pass_path`, `live_app::owner_recording`.
 - Removed before any release: the `step_plugin` module and the `step_plugin_fixture` example, with the dependency `rightkit-env`. Write a step plugin with the Go package `qa/go/stepplugin` (`Serve`, `Product`, `Plugin`). The runner side (the `plugin` module) stays.
