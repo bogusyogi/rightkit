@@ -12,6 +12,7 @@ pub mod app_manager;
 pub mod apps;
 #[cfg(windows)]
 pub mod apps_windows;
+pub mod cli;
 mod host;
 #[cfg(unix)]
 pub mod process_control;

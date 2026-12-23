@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.3
+
+- Additive, from Prana. The `service` module: the `profile.*` methods, sync rows and card text over an app's profile folder. The app implements `Host` (folder, switches, owner approval, specialist grants) and passes its wording, client labels and interview questions (`ServiceConfig`).
+
 ## 0.1.2
 
 - Prana (bogusyogi/rightkit#2055): `Profile::card_for_grant(granted_areas, switches)` builds the card from the default card areas plus the areas a grant names. `interview` gains the typed and voice interview filing (`AskedQuestion`, `Channel`, `Filed`, `VOICE_SOURCE_REF`): a typed answer is set by the owner, a voice answer is proposed for confirmation. `sync_row` carries the new rows.

@@ -10,6 +10,9 @@
 
 - New module `apps_windows::pinned_update`: downloads a release's installer and checks size, SHA-256, the host's publisher check on a write-denying handle and the signed version resource before it may run. Moved from Pulse's `windows/src/update.rs`. Adds the `windows` crate (`Win32_Storage_FileSystem`). Not compiled.
 
+## 0.2.6
+- Additive, from Prana. `cli::process`, the `quit` and `force-quit` commands (`ProcessCli`), and on Unix `cli::uninstall`, the `uninstall-plan` and `uninstall-apply` commands (`UninstallCli`). The app passes its command and product names, help text and printing. Needs `rightkit-disk-cleanup` 0.2.6.
+
 ## 0.2.5
 
 - Logic moved from Pulse into this crate (bogusyogi/pulse#643): see the module docs for what each new module holds.

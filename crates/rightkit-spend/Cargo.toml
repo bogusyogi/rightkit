@@ -15,15 +15,21 @@ include = ["src/**", "Cargo.toml", "README.md", "CHANGELOG.md", "LICENSE-MIT", "
 default = []
 # `SealKey::from_keychain`: the approved-budget seal key held in the OS credential store.
 keychain = ["dep:rightkit-credentials"]
+# `project_budgets`: per-project budgets the owner approves, their command, and the mandate journal.
+project-budgets = ["keychain", "dep:rightkit-approvals", "dep:rightkit-fs", "dep:serde_json"]
 
 [dependencies]
 rightkit-db = { version = "0.5.3", path = "../rightkit-db", default-features = false }
 rightkit-crypto = { version = "0.1.0", path = "../rightkit-crypto" }
 rightkit-credentials = { version = "0.5.0", path = "../rightkit-credentials", optional = true }
+rightkit-approvals = { version = "0.2.4", path = "../rightkit-approvals", default-features = false, optional = true }
+rightkit-fs = { version = "0.5.0", path = "../rightkit-fs", default-features = false, features = ["digest"], optional = true }
+serde_json = { version = "1", optional = true }
 thiserror = "2"
 zeroize = "1.9"
 
 [dev-dependencies]
+tempfile = "3"
 # The library leaves the SQLite backend to the application (`default-features = false` above). The test build links one itself, so
 # the crate's test build links on a host with no system SQLite (Windows: `LNK1181 sqlite3.lib`) and runs the same bundled version
 # everywhere. Dev-dependencies do not reach the published library's features.

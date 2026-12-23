@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.9.10
+- Additive. Feature `engine-cli` (off by default): the `engine_cli` module (from Prana), the `status`, `stop` and `restart` command for a supervised resident engine. The app passes the process name and flags, state directory, shutdown request, supervisor log names, restart route and help text (`EngineCli`).
 
 - Additive, moved from a host. `supervised_probe::SupervisedProbe` with `CanaryEvent`: the supervisor health probe (held connection, periodic fresh connect, launched-pid check, readiness call). `heartbeat::Heartbeat`: a liveness record rewritten on change or interval and removed on stop. Not compiled or run.
 
