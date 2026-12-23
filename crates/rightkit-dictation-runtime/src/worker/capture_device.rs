@@ -576,6 +576,7 @@ impl CaptureDevice {
         // reopen. Digital-zero PCM remains valid quiet/noise-gated input.
         // Repair does not delay recording-state activation or pill rendering.
         if capture_needs_reopen {
+            abandon_replaced_input(saved.as_deref(), self.route.as_ref());
             trace_recording_start(
                 session_id,
                 capture_health_outcome,
