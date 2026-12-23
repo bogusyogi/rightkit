@@ -49,3 +49,6 @@ pub(crate) mod mutate_gmail;
 pub(crate) mod send_gmail;
 pub(crate) mod service;
 pub(crate) mod trash_gmail;
+
+#[cfg(test)]
+mod gmail_adapter_tests;
