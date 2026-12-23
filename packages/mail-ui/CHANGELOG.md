@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.6
+
+- Fix: the semantic model page shows download progress, and shows the model as installed while meaning search is off. The reason meaning search could not be switched on stays on screen. (bogusyogi/mailright#61)
+
 ## 0.4.5
 
 - Fix: `LEGAL_MANIFEST_SHA256` covers the material documents, like the native receipt of `rightkit-mail-tauri` 0.2.0. The browser QA receipt matches again. (bogusyogi/mailright#70)

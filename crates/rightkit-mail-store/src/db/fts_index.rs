@@ -14,7 +14,7 @@
 //! only `message_search` and so the new index (via its triggers); the old
 //! index is read-only and stale until the last step swaps the new table in.
 
-use super::fts_text::{decode_snippet, html_to_text};
+use super::fts_text::{decode_snippet, html_to_text, is_markup};
 use rightkit_db::rusqlite::{params, Connection, OptionalExtension};
 
 const NEXT: &str = "fts_messages_next";
@@ -395,8 +395,22 @@ fn upsert_search_row(conn: &Connection, account_id: &str, message_id: &str) -> R
     Ok(())
 }
 
-/// Plain part if present, else the HTML part reduced to its visible text,
-/// else the snippet.
+/// Schema v24: reduce the indexed bodies that hold HTML source to their visible text. The triggers
+/// on `message_search` keep the index in step.
+pub(crate) fn reindex_markup_bodies(conn: &Connection) -> rightkit_db::rusqlite::Result<()> {
+    let rows: Vec<(i64, String)> = conn
+        .prepare("SELECT rowid, body FROM message_search WHERE instr(body, '</') > 0")?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<Result<_, _>>()?;
+    let mut update = conn.prepare("UPDATE message_search SET body = ?2 WHERE rowid = ?1")?;
+    for (rowid, body) in rows.iter().filter(|(_, body)| is_markup(body)) {
+        update.execute(params![rowid, html_to_text(body)])?;
+    }
+    Ok(())
+}
+
+/// Plain part if present (reduced to its visible text when it holds HTML source), else the HTML
+/// part reduced to its visible text, else the snippet.
 fn body_text(
     conn: &Connection,
     account_id: &str,
@@ -418,7 +432,12 @@ fn body_text(
         .map_err(|e| format!("read body for fts: {e}"))
     };
     if let Some(plain) = part("text/plain")?.filter(|b| !b.trim().is_empty()) {
-        return Ok(plain);
+        // Some senders put their HTML source in the plain part.
+        return Ok(if is_markup(&plain) {
+            html_to_text(&plain)
+        } else {
+            plain
+        });
     }
     if let Some(html) = part("text/html")? {
         let text = html_to_text(&html);

@@ -388,6 +388,11 @@ const MIGRATIONS: &[Migration] = &[
     ),
     Migration::code(22, "job-queue outbox and pending ops", v22_job_queue_tables),
     Migration::code(23, "attachment content ids", v23_attachment_content_id),
+    Migration::code(
+        24,
+        "visible text of HTML plain parts",
+        super::fts_index::reindex_markup_bodies,
+    ),
 ];
 
 /// Whether a newer build wrote this database: the stored version is above the newest step.

@@ -201,7 +201,9 @@ impl SearchTerms {
 /// typed `ParseError` when the query contains an unsupported operator or an
 /// unbalanced group instead of silently mistreating it as free text.
 pub fn parse_search_checked(q: &str) -> Result<SearchTerms, ParseError> {
-    let query = Query::parse(q, &syntax())?;
+    // macOS replaces typed quotes with curly ones; both mark a phrase.
+    let q = q.replace(['\u{201c}', '\u{201d}', '\u{201e}', '\u{201f}'], "\"");
+    let query = Query::parse(&q, &syntax())?;
     Ok(SearchTerms::from_query(&query, now_ms()))
 }
 

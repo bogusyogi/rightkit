@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.4
+
+- Fix: a message whose plain part holds HTML source is indexed by its visible text, not by its tags and attributes. Schema 24 corrects the messages already indexed. (bogusyogi/mailright#14)
+
 ## 0.3.3
 
 - Fix: previews no longer show codes such as `&#39;`. Gmail's preview text is decoded when a list, an open message or the search index reads it, so mail already stored is fixed too. (bogusyogi/mailright#70)
