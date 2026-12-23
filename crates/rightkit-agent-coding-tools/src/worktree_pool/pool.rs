@@ -181,6 +181,13 @@ impl WorktreePool {
     async fn create_one_async(&self) -> Result<WorktreeRecord> {
         let id = format!("pool-{}", uuid_like());
         let dest = self.pool_root.join(&id);
+        if self.process_launch_context.sandbox_required {
+            if let Some(reason) =
+                crate::repository_root::worktree_add_refusal(&self.source, &self.source, &dest)
+            {
+                anyhow::bail!(reason);
+            }
+        }
         let adapter: Arc<dyn ProcessLaunchAdapter> = self
             .process_launch_adapter
             .clone()
@@ -781,5 +788,44 @@ mod async_pool_tests {
             1,
             "released worktree rejoins the pool"
         );
+    }
+
+    /// The sandbox lets git write only inside the workspace. In a subfolder of a repository, and in
+    /// a linked worktree, the repository's data lies outside it: the pool says so and starts no git.
+    #[tokio::test]
+    async fn a_workspace_whose_git_data_lies_outside_is_refused_before_git_starts() {
+        let temp = TempDir::new().expect("temp dir");
+        let source = temp.path().join("source");
+        let sub = source.join("sub");
+        std::fs::create_dir_all(&sub).unwrap();
+        init_repo(&source);
+        std::fs::write(sub.join("file.txt"), "v1").unwrap();
+        commit_all(&source, "initial");
+        let linked = temp.path().join("linked");
+        git_in(
+            &source,
+            &[
+                "worktree",
+                "add",
+                "-q",
+                "--detach",
+                linked.to_str().unwrap(),
+            ],
+        );
+
+        for workspace in [&sub, &linked] {
+            let pool_root = workspace.join(STATE).join("pool");
+            let state_dir = workspace.join(STATE).join("pool-state");
+            let pool = WorktreePool::open(workspace, &pool_root, &state_dir).expect("open pool");
+            let error = pool.fill_async(1).await.expect_err("refused").to_string();
+            assert!(
+                error.starts_with("git cannot make a worktree for") && error.contains("sandbox"),
+                "{error}"
+            );
+            assert_eq!(std::fs::read_dir(&pool_root).unwrap().count(), 0);
+        }
+        // Only the linked worktree made above is registered.
+        let registered = std::fs::read_dir(source.join(".git/worktrees")).unwrap();
+        assert_eq!(registered.count(), 1);
     }
 }
