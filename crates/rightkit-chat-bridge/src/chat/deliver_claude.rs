@@ -163,9 +163,7 @@ pub(super) mod shim {
 pub fn sessions_dir() -> PathBuf {
     match std::env::var_os("CLAUDE_CONFIG_DIR").filter(|v| !v.is_empty()) {
         Some(dir) => PathBuf::from(dir).join("sessions"),
-        None => rightkit_app_host::account_home()
-            .join(".claude")
-            .join("sessions"),
+        None => crate::chat::account_home().join(".claude").join("sessions"),
     }
 }
 
@@ -225,7 +223,7 @@ pub fn sessions_dirs() -> Vec<(PathBuf, Option<String>)> {
     type Key = (PathBuf, PathBuf);
     type Dirs = Vec<(PathBuf, Option<String>)>;
     static CACHE: std::sync::Mutex<Option<(Key, Instant, Dirs)>> = std::sync::Mutex::new(None);
-    let key = (rightkit_app_host::account_home(), sessions_dir());
+    let key = (crate::chat::account_home(), sessions_dir());
     if let Ok(cache) = CACHE.lock()
         && let Some((cached, at, dirs)) = cache.as_ref()
         && *cached == key
@@ -242,7 +240,7 @@ pub fn sessions_dirs() -> Vec<(PathBuf, Option<String>)> {
 
 fn sessions_dirs_now() -> Vec<(PathBuf, Option<String>)> {
     let own = sessions_dir();
-    let account = rightkit_app_host::account_home();
+    let account = crate::chat::account_home();
     // An explicit `$CLAUDE_CONFIG_DIR` outside the account's profiles (a test fixture) names the one
     // Claude config this process works with. One inside `ClaudeProfiles` is a real second profile (the
     // Dell's Claude B), which must still see the account's other chats.
@@ -655,7 +653,7 @@ fn desktop_slot_roots(account: &Path) -> Vec<(PathBuf, Option<String>)> {
 /// `<profile>/AppData/Roaming/Claude` on Windows, with the profile's own `home` folder tried
 /// too). Only the default folder's Desktop takes the `claude://` link a wake uses.
 pub fn desktop_chat_roots() -> Vec<(PathBuf, Option<String>, bool)> {
-    let account = rightkit_app_host::account_home();
+    let account = crate::chat::account_home();
     let mut out: Vec<(PathBuf, Option<String>, bool)> = desktop_slot_roots(&account)
         .into_iter()
         .map(|(root, label)| {

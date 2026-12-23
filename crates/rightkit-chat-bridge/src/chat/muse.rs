@@ -53,7 +53,7 @@ pub fn muse_wake_command() -> Option<std::process::Command> {
 pub fn data_dir() -> PathBuf {
     match std::env::var_os("XDG_DATA_HOME").filter(|v| !v.is_empty()) {
         Some(dir) => PathBuf::from(dir).join("muse"),
-        None => rightkit_app_host::account_home()
+        None => crate::chat::account_home()
             .join(".local")
             .join("share")
             .join("muse"),

@@ -691,6 +691,24 @@ impl Service {
             &identity.key_der,
             &identity.fingerprint,
             on_event,
+            Ipv4Addr::UNSPECIFIED,
+        )
+    }
+
+    /// [`Service::start`] for this computer only: it listens on 127.0.0.1, and neither announces
+    /// itself nor looks for devices. For tests and tools that must not reach the network.
+    pub fn start_loopback(
+        config: Config,
+        identity: Identity,
+        on_event: Arc<dyn Fn(Event) + Send + Sync>,
+    ) -> Result<Service, Error> {
+        Service::start_with(
+            config,
+            &identity.cert_der,
+            &identity.key_der,
+            &identity.fingerprint,
+            on_event,
+            Ipv4Addr::LOCALHOST,
         )
     }
 
@@ -709,6 +727,7 @@ impl Service {
             identity.key_der(),
             identity.fingerprint(),
             on_event,
+            Ipv4Addr::UNSPECIFIED,
         )
     }
 
@@ -718,6 +737,7 @@ impl Service {
         key_der: &[u8],
         fingerprint: &str,
         on_event: Arc<dyn Fn(Event) + Send + Sync>,
+        address: Ipv4Addr,
     ) -> Result<Service, Error> {
         let tls = net::server_config_der(cert_der, key_der).map_err(|e| Error::Identity {
             detail: e.to_string(),
@@ -734,7 +754,7 @@ impl Service {
                 }
             }
         }
-        let listener = TcpListener::bind(("0.0.0.0", config.port)).map_err(|e| {
+        let listener = TcpListener::bind((address, config.port)).map_err(|e| {
             if e.kind() == std::io::ErrorKind::AddrInUse
                 || (cfg!(windows) && e.kind() == std::io::ErrorKind::PermissionDenied)
             {
@@ -804,7 +824,7 @@ impl Service {
                 detail: e.to_string(),
             })?;
         #[cfg(all(feature = "multicast", not(target_os = "ios")))]
-        {
+        if !address.is_loopback() {
             match discovery::listen(port) {
                 Ok(socket) => spawn_discovery(inner.clone(), socket),
                 Err(e) => lock(&inner.warnings).push(Error::DiscoveryUnavailable {
@@ -815,7 +835,11 @@ impl Service {
             spawn_scanner(inner.clone());
         }
         #[cfg(all(feature = "bonjour", target_os = "macos"))]
-        let bonjour = start_bonjour(&inner, &config, fingerprint);
+        let bonjour = if address.is_loopback() {
+            None
+        } else {
+            start_bonjour(&inner, &config, fingerprint)
+        };
         let service = Service {
             inner: inner.clone(),
             workers: Mutex::new(vec![acceptor]),
