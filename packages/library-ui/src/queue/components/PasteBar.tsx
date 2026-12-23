@@ -63,7 +63,6 @@ export function PasteBar({
     setVideoQuality,
     audioQuality,
     setAudioQuality,
-    source,
     effectiveVideoQuality,
     modeUnavailable,
     unavailable,

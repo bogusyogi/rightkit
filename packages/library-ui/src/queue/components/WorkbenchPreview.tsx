@@ -35,7 +35,6 @@ function WorkbenchPreviewImpl({
   onError,
 }: WorkbenchPreviewProps) {
   const {
-    ready,
     detail,
     loading,
     error: previewErr,
