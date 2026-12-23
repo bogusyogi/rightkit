@@ -377,7 +377,7 @@ mod tests {
     #[test]
     fn run_coordinator_rejects_unbound_reducer_command() {
         let conn = open_memory();
-        let run_id = "wfr-bound";
+        let run_id = "wfr_bound";
         seed_run(&conn, run_id);
         let writer = WorkflowJournalWriter::new(&conn);
         let snapshot = rightkit_workflow::control_plane::domain::LifecycleState {
@@ -566,6 +566,51 @@ mod tests {
             .is_err());
         assert!(repo.find_run(run_id).expect("run").is_some());
         assert_eq!(repo.replay_journal(run_id).expect("journal").len(), 1);
+
+        // A failure at the last write must undo the earlier ones.
+        conn.execute_batch("CREATE TEMP TRIGGER refuse_late_root BEFORE INSERT ON workflow_queue WHEN NEW.run_id='wfr_late' BEGIN SELECT RAISE(ABORT,'late root refused'); END;")
+            .expect("trigger");
+        let late = "wfr_late";
+        let err = writer
+            .admit_run_from_snapshot(
+                &snapshot,
+                &rightkit_workflow::control_plane::reducer::Command {
+                    run_id: rightkit_workflow::control_plane::domain::RunId::new(
+                        rightkit_workflow::control_plane::ids::Prefix::WorkflowRun,
+                        "late",
+                    ),
+                    ..reducer_command.clone()
+                },
+                &WorkflowRunRow {
+                    id: late.into(),
+                    ..run.clone()
+                },
+                &WorkflowCommandRow {
+                    run_id: late.into(),
+                    ..command.clone()
+                },
+                "{}",
+                &JournalAppend {
+                    run_id: late,
+                    event_kind: "run_started",
+                    node_id: None,
+                    payload_json: "{}",
+                    created_at: "now",
+                },
+                &ProjectionUpdate {
+                    run_id: late,
+                    run_phase: Some("running"),
+                    ..Default::default()
+                },
+                &WorkflowQueueRow {
+                    run_id: late.into(),
+                    ..root.clone()
+                },
+            )
+            .expect_err("the refused root must abort admission");
+        assert!(err.to_string().contains("late root refused"), "got: {err}");
+        assert!(repo.find_run(late).expect("run").is_none());
+        assert!(repo.replay_journal(late).expect("journal").is_empty());
     }
 
     #[test]
@@ -803,6 +848,20 @@ mod tests {
         };
         assert!(repo.claim_effect(&claim).expect("claim"));
         assert!(repo.claim_effect(&claim).expect("idempotent claim"));
+        assert!(!repo
+            .record_effect_outcome(&WorkflowEffectOutcome {
+                id: "wfe-runtime",
+                idempotency_key: "effect-key",
+                holder: "worker",
+                fence: 2,
+                state: "confirmed",
+                receipt_json: Some("{}"),
+                outcome_json: Some("{}"),
+                reconciliation_json: None,
+                failure_json: None,
+                updated_at: "done",
+            })
+            .expect("wrong fence outcome"));
         assert!(repo
             .record_effect_outcome(&WorkflowEffectOutcome {
                 id: "wfe-runtime",
@@ -860,6 +919,9 @@ mod tests {
             created_at: "now".into(),
             updated_at: "now".into(),
         };
+        assert!(!repo
+            .dead_letter_outbox("outbox-1", "worker", 2, "{}", "now", &attention)
+            .unwrap());
         assert!(repo
             .dead_letter_outbox("outbox-1", "worker", 1, "{}", "now", &attention)
             .unwrap());
@@ -980,6 +1042,19 @@ mod tests {
                 .expect_err("injected boundary must abort");
             assert!(matches!(err, StorageError::Serde(_)));
             let repo = WorkflowRepository::new(&conn);
+            // The command row itself must be gone too, so it records as new.
+            assert!(
+                repo.record_command(&WorkflowCommandRow {
+                    run_id: run_id.clone(),
+                    command_id: "cmd".into(),
+                    expected_revision: 0,
+                    command_kind: "start".into(),
+                    payload_json: "{}".into(),
+                    created_at: "later".into(),
+                })
+                .expect("record after rollback"),
+                "{boundary:?}"
+            );
             assert!(repo.replay_journal(&run_id).expect("journal").is_empty());
             assert_eq!(
                 repo.find_run(&run_id)
@@ -1183,6 +1258,19 @@ mod tests {
                 at: "2026-08-07T00:00:02Z",
             })
             .expect("current heartbeat"));
+        assert!(!repo
+            .complete_attempt(
+                &WorkflowAttemptUpdate {
+                    id: "wfa-fence",
+                    generation: 6,
+                    holder: "worker-a",
+                    at: "2026-08-07T00:00:03Z",
+                },
+                "succeeded",
+                Some("{}"),
+                None
+            )
+            .expect("stale completion"));
         assert!(repo
             .complete_attempt(
                 &WorkflowAttemptUpdate {

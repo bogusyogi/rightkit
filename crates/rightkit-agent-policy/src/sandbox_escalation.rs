@@ -310,6 +310,7 @@ mod tests {
         );
         assert!(!outcome.escalated);
         assert_eq!(outcome.tier, SandboxTier::Strict);
+        assert_eq!(outcome.rule_id, "sandbox-escalation:category-insufficient");
     }
 
     #[test]
@@ -321,6 +322,7 @@ mod tests {
             SandboxTier::Disabled,
         );
         assert!(!outcome.escalated);
+        assert_eq!(outcome.rule_id, "sandbox-escalation:unrecognized-denial");
     }
 
     #[test]
@@ -345,6 +347,7 @@ mod tests {
         );
         assert!(!outcome.escalated);
         assert_eq!(outcome.tier, SandboxTier::Disabled);
+        assert_eq!(outcome.rule_id, "sandbox-escalation:already-at-floor");
     }
 
     #[test]
@@ -395,20 +398,35 @@ mod tests {
 
     #[test]
     fn every_step_yields_a_distinct_attributable_rule_id() {
-        let escalated = evaluate_escalation(
-            SandboxTier::Strict,
-            "network",
-            TrustGateState::Trusted,
-            SandboxTier::Disabled,
+        use SandboxTier::{Disabled, Strict, WorkspaceWrite};
+        use TrustGateState::{Trusted, Unknown};
+        let ids: Vec<String> = [
+            (Strict, "network", Trusted, Disabled),
+            (Strict, "process-spawn", Trusted, Disabled),
+            (WorkspaceWrite, "filesystem", Trusted, Disabled),
+            (Strict, "unrecognized", Trusted, Disabled),
+            (Strict, "network", Unknown, Disabled),
+            (Disabled, "network", Trusted, Disabled),
+            (Strict, "other", Trusted, Disabled),
+            (Strict, "network", Trusted, Strict),
+        ]
+        .into_iter()
+        .map(|(tier, label, trust, ceiling)| {
+            evaluate_escalation(tier, label, trust, ceiling).rule_id
+        })
+        .collect();
+        assert_eq!(
+            ids,
+            [
+                "sandbox-escalation:network->landlock",
+                "sandbox-escalation:process-spawn->landlock",
+                "sandbox-escalation:filesystem->none",
+                "sandbox-escalation:unrecognized-denial",
+                "sandbox-escalation:blocked-by-trust-gate",
+                "sandbox-escalation:already-at-floor",
+                "sandbox-escalation:category-insufficient",
+                "sandbox-escalation:capped-by-ceiling",
+            ]
         );
-        assert_eq!(escalated.rule_id, "sandbox-escalation:network->landlock");
-
-        let blocked = evaluate_escalation(
-            SandboxTier::Strict,
-            "network",
-            TrustGateState::Unknown,
-            SandboxTier::Disabled,
-        );
-        assert_ne!(escalated.rule_id, blocked.rule_id);
     }
 }

@@ -256,7 +256,21 @@ mod tests {
                 b"{}",
             )
             .unwrap();
+        // Differs from the first by path only, and from the second by kind only.
+        let third = storage
+            .record_browser_artifact(
+                "s1",
+                "bs-1",
+                1,
+                "dom",
+                "browser/b.json",
+                "application/json",
+                b"{}",
+            )
+            .unwrap();
         assert_ne!(first.id, second.id);
-        assert_eq!(storage.list_artifacts("s1").unwrap().len(), 2);
+        assert_ne!(first.id, third.id);
+        assert_ne!(second.id, third.id);
+        assert_eq!(storage.list_artifacts("s1").unwrap().len(), 3);
     }
 }

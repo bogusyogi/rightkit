@@ -76,6 +76,7 @@ test("a handoff survives a later transcript load and is recovered from the roste
   const merged = mergeOrchestrationNotices([user], insertOrchestrationNotice([], spawn));
   assert.deepEqual(merged.map((m) => m.id), ["user-1", "orchestrator-subagent-child-1"]);
   const recovered = insertOrchestrationNoticeFromRoster([user], { subSessionId: "child-1", role: "researcher" }, spawn.createdAt);
+  assert.deepEqual(recovered.map((m) => m.id), ["user-1", "orchestrator-subagent-child-1"]);
   const deduplicated = insertOrchestrationNotice(recovered, spawn);
   assert.equal(deduplicated.length, 2);
   assert.ok(deduplicated[1].content.includes("Started the researcher"));

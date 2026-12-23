@@ -757,12 +757,19 @@ mod gated_tests {
         let pdp = PolicyDecisionPoint::new();
         let gate = WorkspaceTrustGate::new();
         let mut log = DecisionLog::new();
-        let req = PolicyRequest::new("Read");
+        let req = PolicyRequest::new("Read").with_attribute("note", "kept-out-of-the-log");
         pdp.evaluate_gated(&req, "token=abc123", &gate, &mut log, 1);
-        // The workspace id itself is stored verbatim under a safe key; the
-        // guarantee under test is that no forbidden-fragment key sneaks in.
-        for (key, _) in &log.entries()[0].context {
-            assert_eq!(key, "workspace");
+        let mut trusted = WorkspaceTrustGate::new();
+        trusted.record_decision("token=abc123", TrustGateState::Trusted);
+        pdp.evaluate_gated(&req, "token=abc123", &trusted, &mut log, 2);
+        // The workspace id itself is stored verbatim under a safe key; nothing
+        // else from the request may reach the log, on either path.
+        assert_eq!(log.len(), 2);
+        for entry in log.entries() {
+            assert_eq!(
+                entry.context,
+                vec![("workspace".to_string(), "token=abc123".to_string())]
+            );
         }
     }
 }
