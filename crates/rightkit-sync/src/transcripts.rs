@@ -843,3 +843,160 @@ pub fn error_is_terminal(error: &str) -> bool {
         .iter()
         .any(|marker| lower.contains(marker))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn logical(raw: &str) -> String {
+        TranscriptSyncProfile::default().logical_cloud_id(raw)
+    }
+
+    #[test]
+    fn only_hex_uuids_pass_through_unchanged() {
+        let real = "3F2504E0-4F89-11D3-9A0C-0305E82C3301";
+        assert_eq!(logical(real), real.to_ascii_lowercase());
+        assert_eq!(
+            logical(&format!("cloudkit-{real}")),
+            real.to_ascii_lowercase()
+        );
+
+        // Hyphens in the right places but non-hex elsewhere must be hashed.
+        let fake = "zzzzzzzz-zzzz-zzzz-zzzz-zzzzzzzzzzzz";
+        let hashed = logical(fake);
+        assert_ne!(hashed, fake);
+        assert_eq!(hashed, logical(fake), "hashing stays deterministic");
+        assert!(hashed.bytes().all(|b| b == b'-' || b.is_ascii_hexdigit()));
+    }
+
+    #[test]
+    fn local_delivery_ids_keep_their_hashed_identity() {
+        let id = "delivery-4242-1790000000000-7";
+        let hashed = logical(id);
+        assert_ne!(hashed, id);
+        assert_eq!(&hashed[14..15], "5", "version-5 shaped");
+    }
+
+    #[test]
+    fn mapper_round_trips_and_omits_empty_tags() {
+        let mapper = TranscriptMapper::new(TranscriptSyncProfile::default());
+        let item = CloudTranscript {
+            id: logical("delivery-1-2-3"),
+            text: "hello".into(),
+            raw_text: "hello raw".into(),
+            created_at_ms: 1_000,
+            updated_at_ms: 2_000,
+            source: "Mac".into(),
+            tags: vec!["a".into()],
+            folder: Some("f".into()),
+        };
+        let header = mapper.header(&item);
+        assert_eq!((header.created_at_ms, header.updated_at_ms), (1_000, 2_000));
+        let mut record = RawRecord::new("Transcript", &item.id);
+        record.set("id", FieldValue::Text(item.id.clone()));
+        record.set("createdAt", FieldValue::Date(1_000));
+        record.set("updatedAt", FieldValue::Date(2_000));
+        mapper.encode(&item, &mut record);
+        assert_eq!(mapper.decode(&record).unwrap(), item);
+
+        let mut no_tags = item.clone();
+        no_tags.tags.clear();
+        no_tags.folder = None;
+        mapper.encode(&no_tags, &mut record);
+        assert!(record.get("tags").is_none() && record.get("folder").is_none());
+    }
+
+    #[test]
+    fn mapper_normalises_legacy_ids_and_rejects_bodiless_records() {
+        let mapper = TranscriptMapper::new(TranscriptSyncProfile {
+            default_source: "Phone".to_string(),
+            ..TranscriptSyncProfile::default()
+        });
+        let mut legacy = RawRecord::new("Transcript", "delivery-9-9-9");
+        legacy.set("text", FieldValue::Text("t".into()));
+        legacy.set("rawText", FieldValue::Text("r".into()));
+        legacy.modified_ms = Some(5_000);
+        let item = mapper.decode(&legacy).unwrap();
+        assert_eq!(item.id, logical("delivery-9-9-9"));
+        assert_eq!(
+            (item.created_at_ms, item.updated_at_ms, item.source.as_str()),
+            (5_000, 5_000, "Phone")
+        );
+
+        legacy.fields.remove("text");
+        assert!(mapper.decode(&legacy).is_err());
+    }
+
+    #[test]
+    fn local_versions_advance_only_on_content_change_and_honour_seeds() {
+        let dir = std::env::temp_dir().join(format!(
+            "rightkit-sync-local-versions-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("v.json");
+        let mut versions = LocalVersions::load(&path);
+        assert_eq!(
+            versions.observe("a", "h1", 100, 900),
+            100,
+            "first sight = created time"
+        );
+        assert_eq!(versions.observe("a", "h1", 100, 950), 100);
+        assert_eq!(
+            versions.observe("a", "h2", 100, 1_000),
+            1_000,
+            "edit bumps the clock"
+        );
+        versions.seed("b", 777);
+        assert_eq!(
+            versions.observe("b", "hb", 5, 2_000),
+            777,
+            "ack seed keeps its version"
+        );
+        versions.save_if_dirty().unwrap();
+        let mut again = LocalVersions::load(&path);
+        assert_eq!(again.observe("a", "h2", 100, 3_000), 1_000);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn helper_environment_must_match_the_signed_entitlement() {
+        use CloudKitEnvironment::{Development, Production};
+        let xml = |env: &str| {
+            format!(
+                "<dict><key>com.apple.developer.icloud-container-environment</key><string>{env}</string></dict>"
+            )
+        };
+        assert_eq!(
+            parse_entitlement_environment(&xml("Development")),
+            Some(Development)
+        );
+        assert_eq!(
+            parse_entitlement_environment(&xml("Production")),
+            Some(Production)
+        );
+        assert_eq!(parse_entitlement_environment("<dict></dict>"), None);
+
+        assert!(check_helper_environment(Development, Some(Development)).is_ok());
+        assert!(check_helper_environment(Development, Some(Production)).is_err());
+        assert!(check_helper_environment(Development, None).is_err());
+        assert!(check_helper_environment(Production, Some(Development)).is_err());
+        assert!(check_helper_environment(Production, Some(Production)).is_ok());
+    }
+
+    #[test]
+    fn development_never_shares_state_files_or_the_production_observer() {
+        use CloudKitEnvironment::{Development, Production};
+        assert_eq!(
+            env_file_name("cloud-sync-ledger.json", Production),
+            "cloud-sync-ledger.json"
+        );
+        assert_eq!(
+            env_file_name("cloud-sync-ledger.json", Development),
+            "cloud-sync-ledger-dev.json"
+        );
+        assert!(native_observer_allowed(Production));
+        assert!(!native_observer_allowed(Development));
+    }
+}

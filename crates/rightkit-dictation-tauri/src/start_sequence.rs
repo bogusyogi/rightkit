@@ -318,4 +318,23 @@ mod tests {
         assert_eq!(some["target"]["process_name"], "Slack");
         assert_eq!(some["target"]["window_title"], "general");
     }
+
+    #[test]
+    fn send_hotkey_presses_enter_only_after_successful_paste() {
+        assert!(should_send_enter_after_stop(&AppState::Pasted {
+            delivery_id: "delivery-1".to_string(),
+            transcript: "Send this.".to_string(),
+            send_enter: true,
+        }));
+        assert!(!should_send_enter_after_stop(&AppState::CopiedFallback {
+            delivery_id: "delivery-2".to_string(),
+            transcript: "Keep this copied.".to_string(),
+            reason: rightkit_transcript_library::delivery::CopyFallbackReason::PasteFailed,
+            send_enter: true,
+        }));
+        assert!(!should_send_enter_after_stop(&AppState::Error {
+            message: "failed".to_string(),
+            last_transcript: Some("Do not send.".to_string()),
+        }));
+    }
 }

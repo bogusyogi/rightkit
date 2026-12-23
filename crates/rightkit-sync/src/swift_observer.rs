@@ -42,9 +42,8 @@ macro_rules! swift_native_observer {
     };
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "transcript-host"))]
 mod tests {
-    #![cfg(feature = "transcript-host")]
 
     use crate::transcript_host::NativeObserver;
     use std::sync::atomic::{AtomicI32, Ordering};

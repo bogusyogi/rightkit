@@ -269,4 +269,36 @@ mod tests {
         assert!(decode_snapshot_frame(&SecretString::new("abc".into())).is_err());
         assert!(decode_snapshot_frame(&SecretString::new(String::new())).is_err());
     }
+
+    #[test]
+    fn scrub_removes_every_ambient_key_variable() {
+        // Only inherited variables are removed, so a child of this test binary inherits all of them.
+        const CHILD: &str = "RIGHTKIT_SCRUB_TEST_CHILD";
+        if std::env::var_os(CHILD).is_none() {
+            let module = module_path!().split_once("::").unwrap().1;
+            let output = Command::new(std::env::current_exe().unwrap())
+                .arg(format!(
+                    "{module}::scrub_removes_every_ambient_key_variable"
+                ))
+                .arg("--exact")
+                .env(CHILD, "1")
+                .envs(AMBIENT_KEY_ENV.map(|name| (name, "test-value")))
+                .output()
+                .unwrap();
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            assert!(
+                output.status.success() && stdout.contains("1 passed"),
+                "{stdout}"
+            );
+            return;
+        }
+        let mut command = Command::new("true");
+        scrub_sidecar_env(&mut command);
+        for name in AMBIENT_KEY_ENV {
+            assert!(
+                command.get_envs().any(|(n, v)| n == name && v.is_none()),
+                "{name}"
+            );
+        }
+    }
 }

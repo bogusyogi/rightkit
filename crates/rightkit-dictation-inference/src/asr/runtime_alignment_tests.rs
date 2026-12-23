@@ -1,3 +1,5 @@
+#![cfg(target_os = "windows")]
+
 use super::{
     onnx_alignment_accepted, onnx_alignment_bounds, onnx_best_exact_candidate,
     onnx_exact_suffix_score,

@@ -187,9 +187,8 @@ pub(super) fn destructive_power_enabled() -> bool {
     false
 }
 
-#[cfg(test)]
+#[cfg(all(test, any(target_os = "windows", target_os = "macos")))]
 mod tests {
-    #![cfg(any(target_os = "windows", target_os = "macos"))]
 
     use super::*;
 

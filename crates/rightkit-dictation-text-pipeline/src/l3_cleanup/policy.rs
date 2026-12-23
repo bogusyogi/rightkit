@@ -37,6 +37,20 @@ mod tests {
     use crate::test_support::{global_state, push_config};
     use rightkit_dictation_core::settings::SettingsBlob;
 
+    /// Puts the process environment back when the test ends, also when an assertion fails.
+    struct Environment(Vec<(&'static str, Option<std::ffi::OsString>)>);
+
+    impl Drop for Environment {
+        fn drop(&mut self) {
+            for (key, value) in &self.0 {
+                match value {
+                    Some(value) => std::env::set_var(key, value),
+                    None => std::env::remove_var(key),
+                }
+            }
+        }
+    }
+
     #[test]
     fn pushed_policy_wins_over_the_environment_and_fails_closed_when_malformed() {
         let _guard = global_state();
@@ -45,10 +59,11 @@ mod tests {
             "RIGHTKIT_L3_CLOUD_CONSENT",
             "RIGHTKIT_L3_PROVIDER_STATE",
         ];
-        let previous: Vec<_> = keys
-            .into_iter()
-            .map(|key| (key, std::env::var_os(key)))
-            .collect();
+        let _environment = Environment(
+            keys.into_iter()
+                .map(|key| (key, std::env::var_os(key)))
+                .collect(),
+        );
         std::env::set_var("RIGHTKIT_L3_CLEANUP", "1");
         std::env::set_var("RIGHTKIT_L3_CLOUD_CONSENT", "1");
         std::env::set_var("RIGHTKIT_L3_PROVIDER_STATE", "ready");
@@ -94,11 +109,5 @@ mod tests {
         assert_eq!(empty_roster_reason(), "provider_state_unknown");
 
         push_config(false, None);
-        for (key, value) in previous {
-            match value {
-                Some(value) => std::env::set_var(key, value),
-                None => std::env::remove_var(key),
-            }
-        }
     }
 }

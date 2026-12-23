@@ -321,9 +321,8 @@ mod decoder_thread_tests {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "xnnpack"))]
 mod xnnpack_tests {
-    #![cfg(feature = "xnnpack")]
     use super::xnnpack_pool_threads;
 
     #[test]

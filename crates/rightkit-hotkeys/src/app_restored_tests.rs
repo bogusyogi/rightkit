@@ -108,3 +108,22 @@ fn deferred_cancel_preserves_exact_abort_cause() {
         Some((PttEnd::Cancel, Some(cause)))
     );
 }
+
+#[test]
+fn abort_telemetry_is_normalized_without_user_content() {
+    let line = crate::ptt::format_abort(
+        "macos",
+        PttAbortCause {
+            kind: PttAbortKind::KeyDown,
+            key_code: Some(8),
+            modifiers: PttModifiers(PttModifiers::CTRL),
+            joined: PttModifiers::default(),
+            phase: PttPhase::Arming,
+            swallowed: false,
+        },
+    );
+    assert_eq!(
+        line,
+        "platform=macos kind=key_down modifiers=ctrl:true,shift:false,alt:false,command_or_win:false,fn:false joined=ctrl:false,shift:false,alt:false,command_or_win:false,fn:false phase=arming swallowed=false"
+    );
+}

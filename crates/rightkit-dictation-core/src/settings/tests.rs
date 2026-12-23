@@ -584,3 +584,62 @@ fn launch_time_keys_need_an_engine_restart_and_others_do_not() {
     ));
     assert!(!patch_requires_engine_restart(&json!("asr_backend")));
 }
+
+#[test]
+fn patch_applies_valid_values() {
+    let mut blob = SettingsBlob::default();
+    apply_patch_to(
+        &mut blob,
+        &serde_json::json!({
+            "diagnostics_enabled": false,
+            "history_retention": "30_days",
+            "sound_effects_volume": 80,
+            "media_ducking_on": true,
+            "asr_backend": "parakeet-tdt",
+            "transcript_cleanup": "aggressive",
+            "ai_polish_enabled": true,
+            "ai_polish_mode": "app",
+            "app_theme": "ember-light",
+            "app_font": "hanken",
+            "pill_visibility": "recording_only",
+            "snippets": { "/email": "adrian@example.com" }
+        }),
+    )
+    .unwrap();
+    assert_eq!(blob.diagnostics_enabled, Some(false));
+    assert_eq!(blob.history_retention, Some(HistoryRetention::ThirtyDays));
+    assert_eq!(blob.sound_effects_volume, Some(80));
+    assert_eq!(blob.media_ducking_on, Some(true));
+    assert_eq!(blob.asr_backend.as_deref(), Some("parakeet-tdt"));
+    assert_eq!(blob.transcript_cleanup.as_deref(), Some("aggressive"));
+    assert_eq!(blob.ai_polish_enabled, Some(true));
+    assert_eq!(blob.ai_polish_mode.as_deref(), Some("app"));
+    assert_eq!(blob.app_theme.as_deref(), Some("ember-light"));
+    assert_eq!(blob.app_font.as_deref(), Some("hanken"));
+    assert_eq!(blob.pill_visibility.as_deref(), Some("recording_only"));
+    assert_eq!(
+        blob.snippets
+            .as_ref()
+            .and_then(|snippets| snippets.get("email"))
+            .map(String::as_str),
+        Some("adrian@example.com")
+    );
+}
+
+#[test]
+fn patch_accepts_recording_only_pill_visibility() {
+    let mut blob = SettingsBlob::default();
+    apply_patch_to(
+        &mut blob,
+        &serde_json::json!({ "pill_visibility": "recording_only" }),
+    )
+    .unwrap();
+    assert_eq!(blob.pill_visibility.as_deref(), Some("recording_only"));
+    // The legacy alias is migrated from stored settings and no longer accepted in a patch.
+    assert!(apply_patch_to(
+        &mut blob,
+        &serde_json::json!({ "pill_visibility": "during_dictation" }),
+    )
+    .is_err());
+    assert_eq!(blob.pill_visibility.as_deref(), Some("recording_only"));
+}

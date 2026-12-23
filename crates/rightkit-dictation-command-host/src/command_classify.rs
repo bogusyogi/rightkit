@@ -239,9 +239,8 @@ pub fn classify_tapped(
     classification
 }
 
-#[cfg(test)]
+#[cfg(all(test, any(target_os = "windows", target_os = "macos")))]
 mod tests {
-    #![cfg(any(target_os = "windows", target_os = "macos"))]
 
     use super::*;
 

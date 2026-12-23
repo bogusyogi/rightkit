@@ -921,6 +921,7 @@ pub fn expand_input_file(args: Vec<String>) -> Result<Vec<String>, (&'static str
 
 #[cfg(all(test, feature = "input-file"))]
 mod input_file_tests {
+
     use super::expand_input_file;
 
     #[test]

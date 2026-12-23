@@ -2344,7 +2344,7 @@ mod route_mismatch_tests;
 #[path = "background_decode_policy_tests.rs"]
 mod background_decode_policy_tests;
 
-#[cfg(all(test, target_os = "windows"))]
+#[cfg(test)]
 #[path = "runtime_alignment_tests.rs"]
 mod runtime_alignment_tests;
 

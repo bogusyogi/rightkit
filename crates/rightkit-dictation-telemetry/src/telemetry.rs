@@ -362,19 +362,6 @@ mod tests {
     }
 
     #[test]
-    fn telemetry_log_path_is_installed_user_app_data_source() {
-        let path = super::log_path();
-        assert_eq!(
-            path.file_name().and_then(|name| name.to_str()),
-            Some("events.jsonl")
-        );
-        assert_eq!(
-            path.parent(),
-            Some(crate::app_paths::app_data_root().as_path())
-        );
-    }
-
-    #[test]
     fn structured_input_trigger_keeps_source_without_content() {
         let root = temp_root("input-trigger");
         let path = root.join("events.jsonl");

@@ -823,4 +823,30 @@ mod tests {
             Err(CliError::Usage(_))
         ));
     }
+
+    #[test]
+    fn usage_errors_exit_two() {
+        for parts in [
+            &["transcribe"][..],
+            &["transcribe", "--format"],
+            &["transcribe", "a.opus", "--format", "mp3"],
+            &["transcribe", "a.opus", "--format=docx"],
+            &["transcribe", "a.opus", "--out"],
+            &["transcribe", "a.opus", "--out", "x", "--out", "y"],
+            &["transcribe", "a.opus", "--bogus"],
+            &["transcribe", "a.opus", "--out="],
+        ] {
+            let Err(error) = transcribe(parts) else {
+                panic!("{parts:?} parsed");
+            };
+            assert!(matches!(error, CliError::Usage(_)), "{parts:?}: {error:?}");
+            assert_eq!(error.exit_code(), EXIT_USAGE);
+        }
+        // Two inputs parse; without --out or --format json they are refused before any work.
+        let args = transcribe(&["transcribe", "a.opus", "b.opus"]).unwrap();
+        let inputs = collect_inputs(&args).unwrap();
+        let error = plan_outputs(&args, &inputs).unwrap_err();
+        assert!(matches!(error, CliError::Usage(_)), "{error:?}");
+        assert_eq!(error.exit_code(), EXIT_USAGE);
+    }
 }

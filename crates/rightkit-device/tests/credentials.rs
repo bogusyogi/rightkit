@@ -330,3 +330,47 @@ mod license_source {
         );
     }
 }
+
+#[test]
+fn malformed_accounts_and_values_fail_without_echoing_inputs_or_replacing() {
+    let backend = Arc::new(MemoryBackend::new());
+    let raw = store(backend.clone());
+    for account in ["".to_string(), "private\naccount".into(), "x".repeat(251)] {
+        let error = CredentialStore::new(raw.clone(), account).err().unwrap();
+        assert!(matches!(error, Error::Invalid { .. }));
+        assert!(!error.to_string().contains("private"));
+    }
+    let adapter = CredentialStore::new(raw.clone(), ACCOUNT).unwrap();
+    adapter.set(&"winner".into()).unwrap();
+    for value in ["", "private\nvalue", "private\0value"] {
+        for error in [
+            adapter.set(&value.into()).unwrap_err(),
+            adapter.set_if_absent(&value.into()).unwrap_err(),
+        ] {
+            assert!(!error.contains("private"));
+        }
+    }
+    assert_eq!(adapter.get().unwrap().as_deref(), Some("winner"));
+    let put = |value: Vec<u8>| {
+        // Simulate malformed legacy records, including empty bytes Store refuses to create.
+        backend
+            .set(
+                raw.namespace(),
+                ACCOUNT,
+                &Secret::from_bytes(value),
+                Interaction::NonInteractive,
+            )
+            .unwrap();
+    };
+    for value in [vec![0xff], b"private\nvalue".to_vec()] {
+        put(value);
+        let error = adapter.get().unwrap_err();
+        assert!(!error.contains("private"));
+        assert!(DeviceService::new(adapter.clone()).get_or_create().is_err());
+    }
+    // A blank record counts as no id, and is replaced by a new one.
+    put(Vec::new());
+    assert_eq!(adapter.get().unwrap(), None);
+    let id = DeviceService::new(adapter.clone()).get_or_create().unwrap();
+    assert_eq!(adapter.get().unwrap(), Some(id));
+}

@@ -5,17 +5,38 @@ use rightkit_context_runtime::background_review::{
 };
 use rightkit_context_runtime::{adapt_service, MemDb, MemoryStore};
 
+/// Puts the process environment back when the test ends, also when an assertion fails.
+struct Environment(Vec<(&'static str, Option<std::ffi::OsString>)>);
+
+impl Drop for Environment {
+    fn drop(&mut self) {
+        for (key, value) in &self.0 {
+            match value {
+                Some(value) => std::env::set_var(key, value),
+                None => std::env::remove_var(key),
+            }
+        }
+    }
+}
+
 #[test]
 fn no_environment_variable_moves_the_review_files() {
     let root = tempfile::tempdir().unwrap();
     let decoy = tempfile::tempdir().unwrap();
     let elsewhere = decoy.path().join("redirected");
-    for name in [
+    let names = [
         "RIGHTKIT_CONTEXT_BACKGROUND_REVIEW_CONFIG",
         "RIGHTKIT_CONTEXT_BACKGROUND_REVIEW_OBSERVATIONS",
         "RIGHTKIT_CONTEXT_BACKGROUND_REVIEW_PROPOSALS",
         "RIGHTKIT_CONTEXT_BACKGROUND_SEMANTIC_PROVIDER_ENDPOINT",
-    ] {
+    ];
+    let _environment = Environment(
+        names
+            .into_iter()
+            .map(|name| (name, std::env::var_os(name)))
+            .collect(),
+    );
+    for name in names {
         std::env::set_var(name, &elsewhere);
     }
 

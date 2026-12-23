@@ -117,9 +117,8 @@ pub fn platform_device_store(service: &str, account: &str) -> Result<PlatformDev
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "credentials"))]
 mod platform_store_tests {
-    #![cfg(feature = "credentials")]
 
     use super::*;
 

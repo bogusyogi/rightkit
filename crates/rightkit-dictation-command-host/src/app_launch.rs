@@ -657,9 +657,8 @@ fn score_match(q: &str, name: &str) -> i32 {
     0
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "macos"))]
 mod macos_tests {
-    #![cfg(target_os = "macos")]
 
     use super::*;
 
@@ -815,9 +814,8 @@ mod macos_tests {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "windows"))]
 mod windows_tests {
-    #![cfg(target_os = "windows")]
 
     use super::*;
 

@@ -269,4 +269,79 @@ mod tests {
         .join();
         assert!(lock(&queue).enqueue("a").schedule_drain);
     }
+
+    #[test]
+    fn repeated_start_stop_with_concurrent_engine_events_stays_ordered() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::sync::{mpsc, Arc};
+
+        const CYCLES: usize = 500;
+        // Room for every event: this checks ordering, not the drop-oldest bound.
+        let queue = Arc::new(Mutex::new(DispatchQueue::with_capacity(MAX_CAPACITY)));
+        let accepted = Arc::new(AtomicUsize::new(0));
+        let (schedule_tx, schedule_rx) = mpsc::channel();
+
+        let consumer_queue = Arc::clone(&queue);
+        let consumer = std::thread::spawn(move || {
+            let mut seen = Vec::new();
+            while schedule_rx.recv().is_ok() {
+                drain(&consumer_queue, |event| seen.push(event));
+            }
+            drain(&consumer_queue, |event| seen.push(event));
+            seen
+        });
+
+        let lifecycle_queue = Arc::clone(&queue);
+        let lifecycle_accepted = Arc::clone(&accepted);
+        let lifecycle_schedule = schedule_tx.clone();
+        let lifecycle = std::thread::spawn(move || {
+            for _ in 0..CYCLES {
+                for event in ["recording", "processing", "idle"] {
+                    let queued = lock(&lifecycle_queue).enqueue(event);
+                    lifecycle_accepted.fetch_add(1, Ordering::Relaxed);
+                    if queued.schedule_drain {
+                        lifecycle_schedule.send(()).unwrap();
+                    }
+                }
+            }
+        });
+
+        let engine_queue = Arc::clone(&queue);
+        let engine_accepted = Arc::clone(&accepted);
+        let engine_schedule = schedule_tx.clone();
+        let engine = std::thread::spawn(move || {
+            for _ in 0..CYCLES {
+                let voice = lock(&engine_queue).enqueue("voice");
+                engine_accepted.fetch_add(1, Ordering::Relaxed);
+                if voice.schedule_drain {
+                    engine_schedule.send(()).unwrap();
+                }
+
+                let status = lock(&engine_queue).enqueue("status");
+                engine_accepted.fetch_add(1, Ordering::Relaxed);
+                if status.schedule_drain {
+                    engine_schedule.send(()).unwrap();
+                }
+                std::thread::yield_now();
+
+                let restore = lock(&engine_queue).enqueue_if_current(status.generation, "idle");
+                if let Some(restore) = restore {
+                    engine_accepted.fetch_add(1, Ordering::Relaxed);
+                    if restore.schedule_drain {
+                        engine_schedule.send(()).unwrap();
+                    }
+                }
+            }
+        });
+
+        lifecycle.join().unwrap();
+        engine.join().unwrap();
+        drop(schedule_tx);
+
+        let seen = consumer.join().unwrap();
+        assert_eq!(seen.len(), accepted.load(Ordering::Relaxed));
+        assert!(seen
+            .windows(2)
+            .all(|events| events[0].generation < events[1].generation));
+    }
 }

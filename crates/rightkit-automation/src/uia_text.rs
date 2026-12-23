@@ -197,3 +197,16 @@ pub fn truncate_utf16(text: &str, max_units: usize) -> String {
     }
     text[..end].to_string()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn static_terminal_label_is_not_text_proof() {
+        assert!(is_static_terminal_label(
+            "Terminal 1 Toggle Screen Reader Accessibility Mode"
+        ));
+        assert!(!is_static_terminal_label("Terminal 1 draft"));
+    }
+}

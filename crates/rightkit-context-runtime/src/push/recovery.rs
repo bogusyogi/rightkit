@@ -1040,9 +1040,8 @@ pub fn minify_json(text: &str) -> Option<String> {
     Some(out)
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod symlink_guard {
-    #![cfg(unix)]
 
     use super::*;
 

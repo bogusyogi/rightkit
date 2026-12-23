@@ -3012,3 +3012,65 @@ fn next_second_boundary(start: Instant, now: Instant) -> Option<Instant> {
         .checked_add(Duration::from_secs(elapsed.saturating_add(1)))?
         .checked_add(PAD)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A hotkey start raises no foreground event, so a pill the topmost band buried would record
+    /// invisibly unless every visible state change lifts it again.
+    #[test]
+    fn visible_state_changes_reassert_topmost() {
+        for event in [
+            PillEvent::Starting,
+            PillEvent::Recording,
+            PillEvent::Processing { cancellable: false },
+            PillEvent::Success,
+            PillEvent::Status {
+                label: "Pasted".to_string(),
+            },
+            PillEvent::Error {
+                label: "Mic unavailable".to_string(),
+            },
+        ] {
+            assert!(reassert_on(&event, true), "{event:?}");
+            assert!(!reassert_on(&event, false), "{event:?} while hidden");
+        }
+    }
+
+    #[test]
+    fn hide_resting_sliver_and_voice_level_never_reassert() {
+        assert!(!reassert_on(&PillEvent::Hide, true));
+        assert!(!reassert_on(&PillEvent::Idle, true));
+        assert!(!reassert_on(&PillEvent::Voice { level: 0.5 }, true));
+    }
+
+    /// Transcripts on the clip card stay out of screen shares: exclude-from-capture first, the
+    /// older monitor-only affinity where Windows rejects it.
+    #[test]
+    fn capture_affinity_prefers_exclude_and_falls_back_to_monitor() {
+        let mut tried = Vec::new();
+        let accepted = apply_capture_affinity(
+            |affinity| {
+                tried.push(affinity);
+                true
+            },
+            0x11,
+            0x01,
+        );
+        assert_eq!((accepted, tried), (Some(0x11), vec![0x11]));
+
+        let mut tried = Vec::new();
+        let accepted = apply_capture_affinity(
+            |affinity| {
+                tried.push(affinity);
+                affinity == 0x01
+            },
+            0x11,
+            0x01,
+        );
+        assert_eq!((accepted, tried), (Some(0x01), vec![0x11, 0x01]));
+
+        assert_eq!(apply_capture_affinity(|_| false, 0x11, 0x01), None);
+    }
+}

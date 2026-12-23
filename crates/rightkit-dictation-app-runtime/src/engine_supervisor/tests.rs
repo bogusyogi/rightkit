@@ -1,6 +1,7 @@
 use super::protocol::frame_to_engine_event;
 use crate::delivery::{DeliveryOutcome, DeliveryRecord, TargetSnapshot};
 use crate::engine_process::EngineEvent;
+use rightkit_dictation_core::engine::SecretString;
 use rightkit_dictation_core::engine::{
     DiagnosticsPayload, EngineFrame, EnginePayload, EngineSchemaName,
 };
@@ -402,4 +403,28 @@ fn a_failed_key_delivery_retires_its_generation_and_the_next_start_redelivers() 
     assert!(supervisor.generation() > failed_generation);
     assert_eq!(spawns.load(Ordering::SeqCst), 2);
     supervisor.shutdown();
+}
+
+#[test]
+fn supervisor_config_debug_redacts_keys() {
+    let secrets = [
+        "test-groq-secret",
+        "test-nvidia-secret",
+        "test-router-secret",
+    ];
+    let [groq, nvidia, openrouter] = secrets.map(|secret| Some(SecretString::new(secret.into())));
+    let config = crate::SupervisorConfig {
+        groq_key: groq,
+        nvidia_key: nvidia,
+        openrouter_key: openrouter,
+        ..Default::default()
+    };
+    let rendered = format!("{config:?}");
+    for secret in secrets {
+        assert!(
+            !rendered.contains(secret),
+            "SupervisorConfig Debug leaked a key"
+        );
+    }
+    assert!(rendered.contains("<redacted>"));
 }

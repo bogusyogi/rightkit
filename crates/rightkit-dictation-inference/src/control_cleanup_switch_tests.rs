@@ -70,3 +70,32 @@ fn f5_alignment_off_returns_the_text_strip_without_aligning() {
     assert_eq!(calls, 1);
     assert_eq!(cleanup.method, "alignment_rejected");
 }
+
+#[test]
+fn f4_text_strip_off_leaves_a_trailing_zephyr_alone() {
+    let off = CutResolverSwitches {
+        residue_strip: false,
+        ..CutResolverSwitches::default()
+    };
+    // A bare wake word is not a literal command: the text strip leaves it, on or off.
+    for switches in [&CutResolverSwitches::default(), &off] {
+        let (cleanup, calls) = run("hello world zephyr", switches, false);
+        assert_eq!(calls, 1);
+        assert_eq!(cleanup.method, "alignment_rejected");
+        assert_eq!(cleanup.transcript.text, "hello world zephyr");
+    }
+
+    let (cleanup, calls) = run(
+        "hello world zephyr send",
+        &CutResolverSwitches::default(),
+        false,
+    );
+    assert_eq!(calls, 0);
+    assert_eq!(cleanup.method, "text_strip");
+    assert_eq!(cleanup.transcript.text, "hello world");
+
+    let (cleanup, calls) = run("hello world zephyr send", &off, false);
+    assert_eq!(calls, 1);
+    assert_eq!(cleanup.method, "alignment_rejected");
+    assert_eq!(cleanup.transcript.text, "hello world zephyr send");
+}

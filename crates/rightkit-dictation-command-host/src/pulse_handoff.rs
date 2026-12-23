@@ -742,4 +742,37 @@ mod tests {
     fn key_format() {
         assert_eq!(record().idempotency_key(), "voice:u1:3");
     }
+
+    #[test]
+    fn receipt_parsing() {
+        assert_eq!(
+            parse_receipt(
+                r#"{"receipt":"accepted","task_id":"t1","idempotency_key":"voice:u1:3","task_status":"leased"}"#
+            ),
+            Receipt::Accepted {
+                task_id: "t1".into(),
+                idempotency_key: "voice:u1:3".into(),
+                task_status: "leased".into()
+            }
+        );
+        assert_eq!(
+            parse_receipt(r#"{"status":"refused","reason":"nope"}"#),
+            Receipt::Refused {
+                reason: "nope".into()
+            }
+        );
+        assert_eq!(
+            parse_receipt(r#"{"status":"unreachable"}"#),
+            Receipt::Unreachable
+        );
+        assert_eq!(
+            parse_receipt(r#"{"status":"accepted","task_id":"t1","idempotency_key":"k"}"#),
+            Receipt::Unknown
+        );
+        assert_eq!(parse_receipt(r#"{"status":"not-built"}"#), Receipt::Unknown);
+        assert_eq!(parse_receipt(r#"{"status":"weird"}"#), Receipt::Unknown);
+        assert_eq!(parse_receipt(r#"{"receipt":"accepted"}"#), Receipt::Unknown);
+        assert_eq!(parse_receipt("garbage"), Receipt::Unknown);
+        assert_eq!(parse_receipt(""), Receipt::Unknown);
+    }
 }

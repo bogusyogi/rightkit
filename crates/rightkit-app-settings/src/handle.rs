@@ -310,3 +310,32 @@ impl<T: Serialize + DeserializeOwned + Default + Clone> StoreHandle<T> {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn settings_snapshot_revision_is_a_string_that_survives_json_numbers() {
+        let snapshot = RevisionedSnapshot {
+            values: (),
+            revision: u64::MAX.to_string(),
+        };
+        let value = serde_json::to_value(&snapshot).unwrap();
+        assert_eq!(value["revision"], serde_json::json!("18446744073709551615"));
+        assert_eq!(parse_revision("18446744073709551615"), Ok(u64::MAX));
+        // Above 2^53 a JS number would already have rounded it; the string keeps every digit.
+        assert_eq!(
+            parse_revision("9007199254740993"),
+            Ok(9_007_199_254_740_993)
+        );
+    }
+
+    #[test]
+    fn a_malformed_revision_is_a_conflict_not_no_expectation() {
+        let error = parse_revision("1.8e19").unwrap_err();
+        assert!(error.starts_with("revision_conflict"), "{error}");
+        assert!(parse_revision("").is_err());
+        assert!(parse_revision("-1").is_err());
+    }
+}

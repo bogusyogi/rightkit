@@ -945,6 +945,73 @@ mod tests {
             assert_eq!(out.method, "onnx_fast");
         }
     }
+
+    #[test]
+    fn word_straddling_boundary_is_the_command() {
+        // Field replay (Edge, Ultra): "Zachary Sen." with the exact boundary 40 ms into "Zachary".
+        let tokens = [
+            (" Che", 33.94, 34.1),
+            ("ck", 34.1, 34.34),
+            (" this", 34.34, 34.66),
+            (" out", 34.66, 34.98),
+            (".", 35.06, 35.38),
+            (" Z", 35.38, 35.54),
+            ("ach", 35.54, 35.7),
+            ("ary", 35.86, 36.02),
+            (" Sen", 36.18, 36.34),
+            (".", 36.66, 36.74),
+        ];
+        let full = TranscriptionResult {
+            text: "Check this out. Zachary Sen.".into(),
+            tokens: tokens
+                .iter()
+                .map(|(text, start, end)| TimedToken {
+                    text: (*text).into(),
+                    start: *start,
+                    end: *end,
+                })
+                .collect(),
+        };
+        let out = cleanup_confirmed_control(
+            full,
+            &vec![0.0; 37 * 16_000],
+            ControlIntent::Send,
+            35 * 16_000 + 5_000,
+            // The window starts 14 s before the end (23 s); the field boundary is absolute 35.42 s.
+            |_, _, _| {
+                Ok(Alignment {
+                    boundary_sec: 35.42 - 23.0,
+                    accepted: true,
+                    method: "onnx_forced_suffix",
+                    score: -6.2,
+                    joint_calls: 1,
+                })
+            },
+        );
+        assert_eq!(out.transcript.text, "Check this out.");
+    }
+
+    #[test]
+    fn misrecognized_command_keeps_preceding_speech() {
+        let out = cleanup_confirmed_control(
+            transcript(
+                "Keep this Zephyr sand",
+                &[
+                    ("Keep", 0.0),
+                    (" this", 0.4),
+                    (" Zephyr", 1.0),
+                    (" sand", 1.2),
+                ],
+            ),
+            &vec![0.0; 32_000],
+            ControlIntent::Send,
+            16_000,
+            |_, _, _| Err("forced alignment rejected command".into()),
+        );
+        // Only a literal "zephyr send" is stripped by text: nothing is cut without alignment.
+        assert_eq!(out.transcript.text, "Keep this Zephyr sand");
+        assert_eq!(out.method, "alignment_error");
+    }
 }
 
 #[cfg(test)]

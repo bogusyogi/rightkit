@@ -748,9 +748,8 @@ fn is_rightkit_dictation_pill_window(hwnd: windows_sys::Win32::Foundation::HWND)
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, any(target_os = "windows", target_os = "macos")))]
 mod tests {
-    #![cfg(any(target_os = "windows", target_os = "macos"))]
 
     use super::*;
 

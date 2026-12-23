@@ -33,8 +33,19 @@ fn serial() -> std::sync::MutexGuard<'static, ()> {
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
+/// Git with an empty global and system configuration (`config`), no signing and no hooks.
+fn isolated_git(config: &Path) -> std::process::Command {
+    let mut command = crate::hidden_command("git");
+    command
+        .env("GIT_CONFIG_GLOBAL", config)
+        .env("GIT_CONFIG_SYSTEM", config)
+        .args(["-c", "commit.gpgsign=false", "-c", "core.hooksPath="]);
+    command
+}
+
 fn git(root: &Path, args: &[&str]) {
-    let out = crate::hidden_command("git")
+    let config = tempfile::NamedTempFile::new().unwrap();
+    let out = isolated_git(config.path())
         .args(args)
         .current_dir(root)
         .output()
@@ -562,7 +573,8 @@ fn bug_build_leaves_user_working_tree_unchanged() {
     build(r);
     refresh(r);
     let after = worktree_digest(r);
-    let porcelain = crate::hidden_command("git")
+    let config = tempfile::NamedTempFile::new().unwrap();
+    let porcelain = isolated_git(config.path())
         .args(["status", "--porcelain", "--untracked-files=all"])
         .current_dir(r)
         .output()

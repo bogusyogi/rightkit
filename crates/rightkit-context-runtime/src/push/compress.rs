@@ -1103,9 +1103,8 @@ mod token_counter_tests {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "llmlingua-onnx"))]
 mod tests {
-    #![cfg(feature = "llmlingua-onnx")]
 
     use super::*;
 

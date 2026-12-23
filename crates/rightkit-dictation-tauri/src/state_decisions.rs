@@ -253,3 +253,74 @@ pub fn microphone_alert(state: &AppState) -> AlertSignal {
         _ => AlertSignal::Keep,
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn copied(transcript: &str, reason: CopyFallbackReason) -> AppState {
+        AppState::CopiedFallback {
+            delivery_id: "d3".to_string(),
+            transcript: transcript.to_string(),
+            reason,
+            send_enter: false,
+        }
+    }
+
+    #[test]
+    fn confirmed_paste_never_triggers_clipboard_recovery() {
+        let state = AppState::Pasted {
+            delivery_id: "d1".to_string(),
+            transcript: "hello world".to_string(),
+            send_enter: false,
+        };
+        assert_eq!(clipboard_recovery_transcript(&state), None);
+    }
+
+    #[test]
+    fn paste_sent_unconfirmed_triggers_clipboard_recovery() {
+        for reason in [
+            "paste_readback_unconfirmed",
+            "paste_receipt_unconfirmed",
+            "paste_readback_unavailable",
+        ] {
+            let state = AppState::PasteSentUnconfirmed {
+                delivery_id: "d2".to_string(),
+                transcript: "hello world".to_string(),
+                reason: reason.to_string(),
+            };
+            assert_eq!(
+                clipboard_recovery_transcript(&state),
+                Some("hello world"),
+                "{reason}"
+            );
+        }
+    }
+
+    #[test]
+    fn copied_fallback_triggers_clipboard_recovery() {
+        let state = copied("hello world", CopyFallbackReason::FocusChanged);
+        assert_eq!(clipboard_recovery_transcript(&state), Some("hello world"));
+    }
+
+    #[test]
+    fn empty_transcript_copied_fallback_does_not_trigger_clipboard_recovery() {
+        let state = copied("", CopyFallbackReason::EmptyTranscript);
+        assert_eq!(clipboard_recovery_transcript(&state), None);
+    }
+
+    #[test]
+    fn non_terminal_states_do_not_trigger_clipboard_recovery() {
+        for state in [
+            AppState::Armed,
+            AppState::Recording {
+                session_id: "s1".to_string(),
+            },
+            AppState::Cancelled {
+                transcript: "hello world".to_string(),
+            },
+        ] {
+            assert_eq!(clipboard_recovery_transcript(&state), None);
+        }
+    }
+}

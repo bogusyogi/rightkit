@@ -2201,6 +2201,7 @@ pub(crate) fn macos_sandbox_wrap_for_tier_with_grant(
 // confinement paths (the crate's own Landlock ruleset and `set_sandbox_policy_confinement`).
 #[cfg(all(test, target_os = "linux"))]
 mod exec_grant_tests {
+
     use super::*;
 
     // The confinement switch is process-wide; the tests that flip it run one at a time.

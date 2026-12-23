@@ -93,10 +93,14 @@ fn child_step() {
 }
 
 fn git(root: &Path, args: &[&str]) {
+    let config = tempfile::NamedTempFile::new().expect("empty git config");
     let status = std::process::Command::new("git")
+        .env("GIT_CONFIG_GLOBAL", config.path())
+        .env("GIT_CONFIG_SYSTEM", config.path())
         .arg("-C")
         .arg(root)
         .args(["-c", "user.name=rk", "-c", "user.email=rk@example.invalid"])
+        .args(["-c", "commit.gpgsign=false", "-c", "core.hooksPath="])
         .args(args)
         .status()
         .expect("run git");
