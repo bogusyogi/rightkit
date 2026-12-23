@@ -273,24 +273,19 @@ async fn redeem_openai_code(
 // `localhost`. An unset or unparsable value keeps the loopback default.
 async fn openai_callback(state: &str, cancel: CancelToken) -> Option<String> {
     let timeout = std::time::Duration::from_millis(COMMAND_CODE_AUTH_TIMEOUT_MS);
-    #[cfg_attr(
-        not(any(test, feature = "agent_providers-host-env")),
-        allow(unused_mut)
-    )]
-    let mut bind = CallbackBind::new(CallbackOptions {
+    let bind = CallbackBind::new(CallbackOptions {
         host: LoopbackHost::V4,
         port: OPENAI_CALLBACK_PORT,
         path: OPENAI_CALLBACK_PATH.into(),
     });
     #[cfg(feature = "agent_providers-host-env")]
+    let bind = match std::env::var(rightkit_agent_config::env_name("OAUTH_CALLBACK_HOST"))
+        .ok()
+        .and_then(|value| value.trim().parse::<std::net::IpAddr>().ok())
     {
-        if let Some(ip) = std::env::var(rightkit_agent_config::env_name("OAUTH_CALLBACK_HOST"))
-            .ok()
-            .and_then(|value| value.trim().parse::<std::net::IpAddr>().ok())
-        {
-            bind = bind.custom_bind_address(ip).redirect_host("localhost");
-        }
-    }
+        Some(ip) => bind.custom_bind_address(ip).redirect_host("localhost"),
+        None => bind,
+    };
     let listener = CallbackListener::bind_with(state, bind);
     openai_callback_from_bind(listener, timeout, cancel).await
 }

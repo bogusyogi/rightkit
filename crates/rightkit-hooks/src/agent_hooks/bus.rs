@@ -861,7 +861,6 @@ impl HookBus {
                 "last_assistant_message": last_assistant_message,
             }),
             "Completion denied by blocking Stop hook",
-            "Blocking Stop hook exited with error (exit 1)",
             // Rule 54: a blocking Stop hook that cannot run still proceeds, with an `Error`.
             false,
         )
@@ -891,7 +890,6 @@ impl HookBus {
             vec![("RIGHTKIT_HOOK_DIFF", diff.to_string())],
             serde_json::Value::Null,
             "Commit denied by PreCommit auditor gate",
-            "PreCommit hook exited with error (exit 1)",
             // Rule 54: an auditor gate that cannot run (timeout, cannot start) blocks the commit.
             // Exit 1 is the hook's own verdict and stays a non-blocking error.
             true,
@@ -908,10 +906,8 @@ impl HookBus {
         extras: Vec<(&'static str, String)>,
         fields: serde_json::Value,
         default_deny: &'static str,
-        default_error: &'static str,
         unrunnable_blocks: bool,
     ) -> HookOutcome {
-        let _ = default_error;
         let report = self
             .run_event_hooks_with_fields(event, session_id, None, None, &extras, &fields)
             .await;

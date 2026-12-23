@@ -5,6 +5,7 @@ use std::io::{Read, Write};
 use std::net::TcpListener;
 use std::thread;
 
+use rightkit_http::netpolicy::AddressPolicy;
 use rightkit_http::{Client, ClientConfig};
 use rightkit_oauth::{OAuthClient, OAuthConfig};
 
@@ -13,7 +14,12 @@ const REDIRECT: &str = "http://localhost:1455/auth/callback";
 
 fn client(token_url: String) -> OAuthClient {
     let config = OAuthConfig::new("client-1", "https://auth.example.com/authorize", token_url);
-    OAuthClient::new(config, Client::new(ClientConfig::default())).unwrap()
+    // The token server of this test runs on this machine; the default policy refuses it.
+    let http = ClientConfig {
+        address_policy: AddressPolicy::default().allow_loopback(),
+        ..ClientConfig::default()
+    };
+    OAuthClient::new(config, Client::new(http)).unwrap()
 }
 
 /// One request in, one token answer out; returns the request text.
