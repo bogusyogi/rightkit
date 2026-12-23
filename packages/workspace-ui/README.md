@@ -6,7 +6,7 @@ package holds no IPC, no store and no product name: the models run over a typed 
 | Item | Value |
 |---|---|
 | Where it runs | App webview UI (React) |
-| Version | 0.4.0 |
+| Version | 0.4.1 |
 | License | MIT OR Apache-2.0 |
 
 ## Entry points

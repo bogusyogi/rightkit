@@ -1,6 +1,6 @@
 {
   "name": "@rightkit/workspace-ui",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "description": "Headless calendar, contacts, drive, tasks and meeting models over a typed workspace client and state the host supplies. Screens belong to the app.",
   "license": "MIT OR Apache-2.0",
   "type": "module",
