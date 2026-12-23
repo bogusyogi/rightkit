@@ -61,6 +61,7 @@
     "typecheck:contracts": "tsc --ignoreConfig --noEmit --strict --target ES2022 --module NodeNext --moduleResolution NodeNext type-tests/contract.ts"
   },
   "devDependencies": {
+    "@rightkit/app-update": "workspace:*",
     "@types/react": "^19.3.0",
     "react": "^19.3.1",
     "typescript": "^7.0.2"
