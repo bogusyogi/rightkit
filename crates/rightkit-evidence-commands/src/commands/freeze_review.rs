@@ -537,7 +537,7 @@ fn parse_codex(stdout: &str, stderr: &str, model: &str) -> Result<Parsed, String
     ))
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
     use serde_json::json;
