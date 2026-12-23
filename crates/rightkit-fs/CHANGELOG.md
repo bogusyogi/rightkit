@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Windows: `malware_scan` finds the Defender scanner in `C:\Program Files\Windows Defender` on a PC without the `Platform` folder. It stopped at the missing folder, so every scan there was `Unavailable`.
+
 ## 0.5.6
 
 - Add `app_dirs::user_dirs::host_home` (feature `app-dirs`): the home the host process was given (`HOME`, on Windows then `USERPROFILE`), falling back to `user_dirs::home`. `account_home` is unchanged. Additive. (rightkit#1849)
