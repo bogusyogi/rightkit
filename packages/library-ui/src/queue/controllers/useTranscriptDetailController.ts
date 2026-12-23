@@ -124,6 +124,16 @@ export function transcriptViewState(detail: TranscriptDetail, tab: DetailTab = "
   };
 }
 
+/** Whether the timed lines are on when a record loads: the reader's preference, where there are any. */
+export function timestampsAtStart(detail: Pick<TranscriptDetail, "timed_text">, preferred = true): boolean {
+  return preferred && Boolean(detail.timed_text?.trim());
+}
+
+/** What Copy takes: the timed text only while its lines are visible and the reader wants them copied. */
+export function copyFormatFor(options: { visible: boolean; hasTimedText: boolean; keepTimestamps: boolean }): DetailTab {
+  return options.visible && options.hasTimedText && options.keepTimestamps ? "txtTime" : "txt";
+}
+
 /** Load, refetch, find, playback, copy, file actions and save-as of one transcript. */
 export function useTranscriptDetailController(args: {
   jobId: string;
@@ -133,6 +143,8 @@ export function useTranscriptDetailController(args: {
   labels: TranscriptDetailLabels;
   /** The running transcription of this saved download; the record is refetched when it ends. */
   attachAttemptId?: string;
+  /** The reader's preference for the timed lines of a record that has them. On when left out. */
+  initialShowTimestamps?: boolean;
   onError?: (message: string) => void;
   onRerun?: (input: string) => void;
 }) {
@@ -142,6 +154,8 @@ export function useTranscriptDetailController(args: {
   const { findShortcut: findShortcutLabel, saveFilterName, fallbackFileName } = labels;
   const client = useRef(args.client);
   client.current = args.client;
+  const preferTimestamps = useRef(args.initialShowTimestamps);
+  preferTimestamps.current = args.initialShowTimestamps;
 
   const [detail, setDetail] = useState<TranscriptDetail | null>(null);
   const [err, setErr] = useState<string | null>(null);
@@ -153,6 +167,14 @@ export function useTranscriptDetailController(args: {
   const [query, setQuery] = useState("");
   const [matchIndex, setMatchIndex] = useState(0);
   const [showTimestamps, setShowTimestamps] = useState(true);
+  // A preference saved while the record is open applies at once; the reader's own toggle stays
+  // until then.
+  const loadedDetail = useRef(detail);
+  loadedDetail.current = detail;
+  useEffect(() => {
+    if (loadedDetail.current)
+      setShowTimestamps(timestampsAtStart(loadedDetail.current, args.initialShowTimestamps));
+  }, [args.initialShowTimestamps]);
   // The host's player mounts on `mediaElRef`; timed lines seek it via `seekMediaTo`, and
   // `playheadS` drives the current-line highlight. `mediaBroken` is set when the WebView cannot
   // decode the file.
@@ -197,7 +219,7 @@ export function useTranscriptDetailController(args: {
           if (seq !== loadSeqRef.current) return;
           hasDetailRef.current = true;
           setDetail(loaded);
-          setShowTimestamps(Boolean(loaded.timed_text?.trim()));
+          setShowTimestamps(timestampsAtStart(loaded, preferTimestamps.current));
           setErr(null);
           setLoading(false);
         })
