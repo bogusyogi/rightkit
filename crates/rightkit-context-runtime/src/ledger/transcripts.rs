@@ -20,8 +20,13 @@
 //!   the same message seen on a second device only adds a `seen` row. Equal text never merges
 //!   distinct messages; branches stay distinct nodes.
 //! * **Absence is not deletion.** A missing or unreadable source marks its files `source_gone` and
-//!   keeps the history (invariant 23). Only an explicit erase deletes, and its tombstone lives in
-//!   the durable catalog (like `erasure.rs`), so a rebuild of the index cannot bring it back.
+//!   keeps the history (invariant 23). So does a source the manifest no longer lists: a host may
+//!   leave out a folder that was renamed or sits on a disk that is not mounted. It is reported as
+//!   unavailable, and its scope cannot be read until the manifest names it again; a host that
+//!   wants a missing folder's history searchable keeps listing it. Two things delete: an explicit
+//!   erase, whose tombstone lives in the durable catalog (like `erasure.rs`), so a rebuild of the
+//!   index cannot bring it back, and a source id in the manifest's `revoked` list (a device that
+//!   was unpaired or withdrew its history).
 //! * **Privacy.** Secret shapes are redacted and private reasoning, system instructions, account
 //!   ids and absolute paths never reach a row (see `transcript_parse`). Scope is mandatory on
 //!   every read: a hit can only come from a scope the caller names. Transcript text is evidence,
@@ -129,6 +134,10 @@ pub struct Manifest {
     pub enabled: bool,
     #[serde(default)]
     pub sources: Vec<Source>,
+    /// Source ids whose permission was withdrawn: what they contributed is deleted, also while the
+    /// lane is off. Wins over `sources`. A source that is only absent is never treated as revoked.
+    #[serde(default)]
+    pub revoked: Vec<String>,
 }
 
 pub fn manifest_path() -> PathBuf {
@@ -1171,15 +1180,27 @@ pub fn maintain(
         complete: true,
         ..Default::default()
     };
-    let Some(manifest) = manifest.filter(|m| m.enabled) else {
+    let Some(mut manifest) = manifest else {
         return Ok(report);
     };
+    if schema_present(&conn) {
+        for id in &manifest.revoked {
+            if has_rows(&conn, id)? {
+                remove_source_rows(&conn, id)?;
+            }
+        }
+    }
+    if !manifest.enabled {
+        return Ok(report);
+    }
+    let revoked = std::mem::take(&mut manifest.revoked);
+    manifest.sources.retain(|s| !revoked.contains(&s.id));
     report.enabled = true;
     ensure_schema(&conn)?;
     let denials = load_denials(catalog)?;
     let listed_ids: BTreeSet<&str> = manifest.sources.iter().map(|s| s.id.as_str()).collect();
-    // A source dropped from the manifest is no longer authorized: its history leaves the index.
-    let stale: Vec<String> = {
+    // Not listed says nothing about permission, so the history stays; it is only labelled.
+    let unlisted: Vec<String> = {
         let mut statement = conn
             .prepare("SELECT source_id FROM ledger_tx_sources")
             .map_err(|e| e.to_string())?;
@@ -1192,9 +1213,24 @@ pub fn maintain(
             .filter(|id| !listed_ids.contains(id.as_str()))
             .collect()
     };
-    for id in stale {
-        remove_source_rows(&conn, &id)?;
+    // An erase that failed after its denial was recorded is finished here, listed or not.
+    for id in &denials.sources {
+        if has_rows(&conn, id)? {
+            remove_source_rows(&conn, id)?;
+        }
     }
+    for id in unlisted.iter().filter(|id| !denials.sources.contains(*id)) {
+        conn.execute(
+            "UPDATE ledger_tx_sources SET status='source_unavailable',
+               detail='ledger_transcript_source_not_listed' WHERE source_id=?1",
+            [id],
+        )
+        .map_err(|e| e.to_string())?;
+    }
+    report.sources_unavailable += unlisted
+        .iter()
+        .filter(|id| !denials.sources.contains(*id))
+        .count();
     report.sources = manifest.sources.len();
     let mut tally = Tally::default();
     for source in &manifest.sources {
@@ -1209,7 +1245,6 @@ pub fn maintain(
         }
         if denials.sources.contains(&source.id) {
             report.sources_excluded += 1;
-            remove_source_rows(&conn, &source.id)?;
             continue;
         }
         match sync_source(&conn, source, &denials, budget, &mut tally, &mut report) {
@@ -1380,6 +1415,19 @@ fn sync_source(
 }
 
 // ---- erasure ----
+
+/// Whether anything a source contributed is still stored. The removal ends in a WAL checkpoint, so
+/// it is not repeated on every pass for an id that stays in the revoked list.
+fn has_rows(conn: &Connection, source_id: &str) -> Result<bool, String> {
+    conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM ledger_tx_sources WHERE source_id=?1)
+             OR EXISTS(SELECT 1 FROM ledger_tx_files WHERE source_id=?1)
+             OR EXISTS(SELECT 1 FROM ledger_tx_seen WHERE source_id=?1)",
+        [source_id],
+        |r| r.get(0),
+    )
+    .map_err(|e| e.to_string())
+}
 
 fn remove_source_rows(conn: &Connection, source_id: &str) -> Result<(), String> {
     conn.execute_batch("PRAGMA secure_delete=ON;")
@@ -1566,17 +1614,19 @@ pub struct TxResult {
 
 /// The current manifest must be on and name every scope asked for; checked on each read, against
 /// the file as it is now, never against what the index happens to hold. Off, absent, unreadable or
-/// not naming a scope all refuse (fail closed).
+/// not naming a scope all refuse (fail closed). A revoked source names nothing, also before the
+/// next pass has deleted what it left.
 pub fn authorize_scopes(manifest: &Path, scopes: &[String]) -> Result<(), String> {
     if scopes.is_empty() || scopes.iter().any(|s| !label_ok(s)) {
         return Err("ledger_transcript_scope_required".into());
     }
     match load_manifest(manifest)? {
         Some(m) if m.enabled => {
-            if scopes
-                .iter()
-                .all(|scope| m.sources.iter().any(|source| &source.scope == scope))
-            {
+            if scopes.iter().all(|scope| {
+                m.sources
+                    .iter()
+                    .any(|source| &source.scope == scope && !m.revoked.contains(&source.id))
+            }) {
                 Ok(())
             } else {
                 Err("ledger_transcript_scope_not_enrolled".into())
@@ -1838,7 +1888,10 @@ pub fn expand(
 // ---- status ----
 
 /// What the lane holds and how each source fared. An unavailable or empty source is reported as
-/// such, never as corruption; `enabled` mirrors the manifest.
+/// such, never as corruption; `enabled` mirrors the manifest. `revocationsPending` names the
+/// revoked sources whose rows are still stored, also while the lane is off; it is null when
+/// there is no manifest or it cannot be read. A host may forget a revocation only once a list
+/// that is not null no longer names it.
 pub fn status(db: &LedgerDb, manifest: &Path) -> Result<serde_json::Value, String> {
     let manifest = load_manifest(manifest);
     let (enabled, manifest_error) = match &manifest {
@@ -1846,18 +1899,33 @@ pub fn status(db: &LedgerDb, manifest: &Path) -> Result<serde_json::Value, Strin
         Ok(None) => (false, None),
         Err(e) => (false, Some(e.clone())),
     };
+    let conn = db.lock();
+    let pending = match &manifest {
+        Ok(Some(m)) if schema_present(&conn) => {
+            let mut pending = Vec::new();
+            for id in &m.revoked {
+                if has_rows(&conn, id)? {
+                    pending.push(id.as_str());
+                }
+            }
+            Some(pending)
+        }
+        Ok(Some(_)) => Some(Vec::new()),
+        Ok(None) | Err(_) => None,
+    };
     // Off, or a manifest that cannot be read: nothing stored is described (counts and sources are
     // history metadata too); the stored copy is kept until an explicit erase.
     if !enabled {
         return Ok(
             serde_json::json!({"enabled":false,"manifestError":manifest_error,
+            "revocationsPending":pending,
             "stored":false,"conversations":0,"messages":0,"sources":[]}),
         );
     }
-    let conn = db.lock();
     if !schema_present(&conn) {
         return Ok(
             serde_json::json!({"enabled":enabled,"manifestError":manifest_error,
+            "revocationsPending":pending,
             "stored":false,"conversations":0,"messages":0,"sources":[]}),
         );
     }
@@ -1887,6 +1955,7 @@ pub fn status(db: &LedgerDb, manifest: &Path) -> Result<serde_json::Value, Strin
         .map_err(|e| e.to_string())?;
     Ok(
         serde_json::json!({"enabled":enabled,"manifestError":manifest_error,"stored":true,
+        "revocationsPending":pending,
         "conversations":count("SELECT COUNT(*) FROM ledger_tx_conversations")?,
         "messages":count("SELECT COUNT(*) FROM ledger_tx_messages WHERE state='current'")?,
         "revisions":count("SELECT COUNT(*) FROM ledger_tx_messages")?,
@@ -2054,5 +2123,194 @@ mod archive_tests {
         let citation = &result.hits[0].citations[0];
         let manifest = load_manifest(&manifest_path).unwrap().unwrap();
         assert!(verify_citation(&manifest, "codex-a", citation).unwrap());
+    }
+
+    /// A store on disk, two Codex folders (`home`, and `peer-dell` from another computer) and the
+    /// manifest that names them.
+    struct Archive {
+        dir: tempfile::TempDir,
+        db: LedgerDb,
+        catalog: ContextCatalog,
+    }
+
+    impl Archive {
+        fn new() -> Self {
+            let dir = tempfile::tempdir().unwrap();
+            for (name, word) in [("home", "marmalade"), ("peer-dell", "quince")] {
+                let root = dir.path().join(name);
+                std::fs::create_dir_all(&root).unwrap();
+                let text = format!(
+                    "{}\n{}\n",
+                    serde_json::json!({"type":"session_meta","payload":{"id":format!("conv-{name}")}}),
+                    serde_json::json!({"type":"response_item","payload":{"type":"message","role":"user",
+                        "content":[{"type":"input_text","text":format!("where is the {word} ledger")}]}}),
+                );
+                std::fs::write(root.join(format!("rollout-conv-{name}.jsonl")), text).unwrap();
+            }
+            let db = LedgerDb::open(dir.path().join("ledger.db")).unwrap();
+            let catalog = ContextCatalog::open(dir.path().join("catalog.db")).unwrap();
+            Self { dir, db, catalog }
+        }
+        fn manifest(&self) -> PathBuf {
+            self.dir.path().join(MANIFEST_FILE)
+        }
+        fn list(&self, enabled: bool, names: &[&str], revoked: Option<&[&str]>) {
+            let sources: Vec<_> = names
+                .iter()
+                .map(|name| {
+                    serde_json::json!({"id":name,"device":"desk","provider":"codex",
+                        "root":self.dir.path().join(name),"scope":name})
+                })
+                .collect();
+            let mut manifest =
+                serde_json::json!({"schema":MANIFEST_SCHEMA,"enabled":enabled,"sources":sources});
+            if let Some(revoked) = revoked {
+                manifest["revoked"] = serde_json::json!(revoked);
+            }
+            std::fs::write(self.manifest(), serde_json::to_vec(&manifest).unwrap()).unwrap();
+        }
+        fn pass(&self) -> Result<SyncReport, String> {
+            let budget = WorkBudget::bounded(Duration::from_secs(30));
+            maintain(&self.db, &self.catalog, &self.manifest(), &budget)
+        }
+        fn find(&self, scope: &str, word: &str) -> Result<usize, String> {
+            let query = TxQuery {
+                scopes: vec![scope.into()],
+                text: word.into(),
+                limit: 5,
+                ..Default::default()
+            };
+            let budget = WorkBudget::bounded(Duration::from_secs(30));
+            search(&self.db, &self.manifest(), &query, &budget).map(|r| r.hits.len())
+        }
+        fn stored(&self, source: &str) -> (i64, i64) {
+            let conn = self.db.lock();
+            let seen = conn
+                .query_row(
+                    "SELECT COUNT(*) FROM ledger_tx_seen WHERE source_id=?1",
+                    [source],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            let messages = conn
+                .query_row("SELECT COUNT(*) FROM ledger_tx_messages", [], |r| r.get(0))
+                .unwrap();
+            (seen, messages)
+        }
+    }
+
+    #[test]
+    fn a_listed_source_whose_folder_is_gone_stays_searchable_and_comes_back() {
+        let a = Archive::new();
+        a.list(true, &["home", "peer-dell"], None);
+        a.pass().unwrap();
+        let (home, away) = (a.dir.path().join("home"), a.dir.path().join("away"));
+        std::fs::rename(&home, &away).unwrap();
+        let report = a.pass().unwrap();
+        assert_eq!(report.sources_unavailable, 1);
+        assert_eq!(a.find("home", "marmalade"), Ok(1));
+        std::fs::rename(&away, &home).unwrap();
+        let report = a.pass().unwrap();
+        assert_eq!((report.sources_unavailable, report.files_unchanged), (0, 2));
+        assert_eq!(a.find("home", "marmalade"), Ok(1));
+    }
+
+    #[test]
+    fn a_source_missing_from_the_manifest_is_kept_reported_and_readable_once_listed_again() {
+        let a = Archive::new();
+        a.list(true, &["home", "peer-dell"], None);
+        a.pass().unwrap();
+        for sources in [&["peer-dell"][..], &[][..]] {
+            a.list(true, sources, None);
+            let report = a.pass().unwrap();
+            assert_eq!(report.sources_unavailable, 2 - sources.len());
+            assert_eq!(a.stored("home"), (1, 2));
+            // Kept is not the same as readable: the manifest is what permits a read.
+            assert_eq!(
+                a.find("home", "marmalade"),
+                Err("ledger_transcript_scope_not_enrolled".into())
+            );
+        }
+        let status = status(&a.db, &a.manifest()).unwrap();
+        assert_eq!(status["sources"][0]["sourceId"], "home");
+        assert_eq!(status["sources"][0]["status"], "source_unavailable");
+        a.list(true, &["home", "peer-dell"], None);
+        let report = a.pass().unwrap();
+        assert_eq!((report.sources_unavailable, report.files_unchanged), (0, 2));
+        assert_eq!(a.find("home", "marmalade"), Ok(1));
+    }
+
+    #[test]
+    fn a_revoked_peer_is_deleted_and_nothing_else_is() {
+        for (enabled, listed) in [
+            (true, &["home"][..]),
+            (true, &["home", "peer-dell"][..]),
+            (false, &["home"][..]),
+        ] {
+            let a = Archive::new();
+            a.list(true, &["home", "peer-dell"], None);
+            a.pass().unwrap();
+            assert_eq!(a.stored("peer-dell"), (1, 2));
+            a.list(enabled, listed, Some(&["peer-dell", "not an id"]));
+            assert!(
+                a.find("peer-dell", "quince").is_err(),
+                "refused before the next pass deletes it"
+            );
+            let pending =
+                |a: &Archive| status(&a.db, &a.manifest()).unwrap()["revocationsPending"].clone();
+            assert_eq!(pending(&a), serde_json::json!(["peer-dell"]));
+            for _ in 0..2 {
+                a.pass().unwrap();
+                assert_eq!(a.stored("peer-dell"), (0, 1));
+                assert_eq!(a.stored("home"), (1, 1));
+                assert_eq!(pending(&a), serde_json::json!([]));
+            }
+            // Paired again: the mark is gone and the history is read anew.
+            a.list(true, &["home", "peer-dell"], None);
+            a.pass().unwrap();
+            assert_eq!(a.find("peer-dell", "quince"), Ok(1));
+        }
+    }
+
+    #[test]
+    fn an_erased_source_is_deleted_also_when_it_is_no_longer_listed() {
+        let a = Archive::new();
+        a.list(true, &["home", "peer-dell"], None);
+        a.pass().unwrap();
+        // The denial was recorded, the deletion did not run.
+        {
+            let conn = a.catalog.lock();
+            conn.execute_batch(CATALOG_SCHEMA).unwrap();
+            conn.execute(
+                "INSERT INTO ledger_tx_source_exclusions VALUES ('peer-dell',1)",
+                [],
+            )
+            .unwrap();
+        }
+        a.list(true, &["home"], None);
+        assert_eq!(a.pass().unwrap().sources_unavailable, 0);
+        assert_eq!(a.stored("peer-dell"), (0, 1));
+        assert_eq!(a.stored("home"), (1, 1));
+    }
+
+    #[test]
+    fn no_manifest_or_half_of_one_deletes_nothing() {
+        let a = Archive::new();
+        a.list(true, &["home", "peer-dell"], None);
+        a.pass().unwrap();
+        let whole = std::fs::read(a.manifest()).unwrap();
+        for broken in [&whole[..whole.len() / 2], &b""[..], &b"{}"[..]] {
+            std::fs::write(a.manifest(), broken).unwrap();
+            assert_eq!(
+                a.pass().err().as_deref(),
+                Some("ledger_transcript_manifest_invalid")
+            );
+            assert_eq!(a.stored("home"), (1, 2));
+        }
+        std::fs::remove_file(a.manifest()).unwrap();
+        assert!(!a.pass().unwrap().enabled);
+        let status = status(&a.db, &a.manifest()).unwrap();
+        assert!(status["revocationsPending"].is_null(), "nobody asked");
+        assert_eq!(a.stored("home"), (1, 2));
     }
 }
