@@ -33,6 +33,8 @@ pub mod background_update;
 pub mod boot;
 pub mod broker;
 pub mod caller_gate;
+#[cfg(feature = "cli-accounts")]
+pub mod cli_accounts;
 pub mod clipboard;
 pub mod close_policy;
 pub mod commands;
@@ -43,6 +45,8 @@ pub mod content_webview;
 pub mod crash_commands;
 #[cfg(feature = "crash")]
 pub mod crash_hang;
+#[cfg(feature = "daemon-host")]
+pub mod daemon_env;
 #[cfg(feature = "daemon-host")]
 pub mod daemon_host;
 #[cfg(feature = "daemon-stream")]
@@ -101,6 +105,7 @@ pub mod recovery;
 pub mod relaunch;
 pub mod run_support;
 pub mod save_pdf;
+pub mod script_actions;
 pub mod self_test;
 pub mod shortcut_routing;
 pub mod single_instance_host;

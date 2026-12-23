@@ -1,3 +1,4 @@
+import { canReviewSkillDraft } from "@rightkit/agent-ui-settings/components/settings/tabs/skills/skillViews";
 import { Checkbox } from "@rightkit/react-shell/react";
 import Icon from "@rightkit/agent-ui-core/components/Icon";
 import { SkillProvenanceReviewPanel } from "./SkillProvenanceReviewPanel.js";
@@ -74,9 +75,7 @@ export function SkillInstallFormPanel({
         <button
           type="button"
           className="inline-flex items-center gap-2 h-9 px-4 rounded-lg border border-line bg-transparent text-text-2 text-[13px] cursor-pointer hover:bg-panel-2 hover:text-text disabled:opacity-40"
-          disabled={
-            pendingId === "install:provenance" || !draft.sourceUrl.trim() || !draft.content.trim()
-          }
+          disabled={!canReviewSkillDraft(draft, pendingId)}
           onClick={onReviewDraftProvenance}
         >
           <Icon name="search" /> {pendingId === "install:provenance" ? "Reviewing" : "Review"}

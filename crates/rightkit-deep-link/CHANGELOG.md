@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.3
+
+- Add `Route`, `check_route`, `is_uuid_or_hex_id` and `is_slug`: validation of `<scheme>://<kind>/<id>` links against the host's list of kinds, moved from an app.
+
 ## 0.1.2
 
 - Add `scheme_owner` (read-only) and `unregister_scheme`, which removes only the calling executable's own registration.

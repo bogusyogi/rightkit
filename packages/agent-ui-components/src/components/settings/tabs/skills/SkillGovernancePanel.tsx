@@ -1,4 +1,4 @@
-import { proposalFacts } from "@rightkit/agent-ui-settings/components/settings/tabs/skills/skillViews";
+import { proposalFacts, latestVerdictFor, proposalCounts } from "@rightkit/agent-ui-settings/components/settings/tabs/skills/skillViews";
 import Icon from "@rightkit/agent-ui-core/components/Icon";
 import type {
   SkillBenchmarkVerdict,
@@ -149,11 +149,11 @@ function SkillGovernanceList({
         <SkillProposalStat label="Proposals" value={proposals.length} />
         <SkillProposalStat
           label="Benchmarked"
-          value={proposals.filter((p) => p.status === "benchmarked").length}
+          value={proposalCounts(proposals).benchmarked}
         />
         <SkillProposalStat
           label="Active"
-          value={proposals.filter((p) => p.status === "active").length}
+          value={proposalCounts(proposals).active}
         />
       </div>
       <div className="flex min-h-0 flex-col divide-y divide-line overflow-auto">
@@ -162,7 +162,7 @@ function SkillGovernanceList({
             <SkillGovernanceRow
               key={proposal.id}
               proposal={proposal}
-              latestVerdict={verdicts.filter((v) => v.proposalId === proposal.id).at(-1) ?? null}
+              latestVerdict={latestVerdictFor(verdicts, proposal.id)}
               selected={selectedProposal?.id === proposal.id}
               onSelect={onSelectProposal}
             />

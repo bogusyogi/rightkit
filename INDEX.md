@@ -8,7 +8,7 @@ Version columns: **Source** is the manifest version. **Published** is the latest
 
 Flags: `ok` means source, published and staged agree. `staged, not yet published` is in-flight work. `private` has no registry record by design. `MISMATCH` needs a release decision.
 
-Flagged mismatches: 1.
+Flagged mismatches: 2.
 
 The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `rustright`; its old `rightkit` alias is retired); it is not part of this inventory. `packages/build-control-policy` keeps the agent permission hooks.
 
@@ -114,7 +114,7 @@ The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `r
 | `rightkit-daemon-remote` | crates.io | 0.1.0 | 0.1.0 | 0.1.0 | ok | daemon-remote | Remote side of a Right Suite daemon: the daemon-api v1 HTTPS host for enrolled devices, the blocking rk-link/1 device client and the rk-relay/1 blind relay protocol. |
 | `rightkit-db` | crates.io | 0.5.13 | 0.5.13 | 0.5.13 | ok | sqlite-storage | Correct-by-default SQLite and SQLCipher connection bootstrap for Right Suite apps. |
 | `rightkit-decimal` | crates.io | 0.1.0 | 0.1.0 | 0.1.0 | ok | decimal-compare | Exact decimal owner: parse a decimal string, canonical form, total ordering and lt/le/eq/ge/gt comparison with no floats, bounded input, std only. |
-| `rightkit-deep-link` | crates.io | 0.1.2 | 0.1.2 | 0.1.2 | ok | deep-link | Deep-link queue without Tauri: scheme validation, argv extraction and a bounded queue that holds links until the app is ready to take them. |
+| `rightkit-deep-link` | crates.io | 0.1.3 | 0.1.2 | 0.1.2 | **MISMATCH staged 0.1.2 != source 0.1.3** | deep-link | Deep-link queue without Tauri: scheme validation, argv extraction and a bounded queue that holds links until the app is ready to take them. |
 | `rightkit-desktop-tweaks` | crates.io | 0.3.2 | 0.3.1 | 0.3.2 | staged, not yet published | desktop-tweaks | Desktop tweaks for Windows: Mac-style editing shortcuts (left Alt as Ctrl, terminal-aware) on the rightkit-hotkeys hook hub, with tagged key injection. |
 | `rightkit-device` | crates.io | 0.5.4 | 0.5.3 | 0.5.4 | staged, not yet published | tauri-host-adapters | Native host services for Right Suite Tauri license and device adapters. |
 | `rightkit-device-link` | crates.io | 0.1.0 | 0.1.0 | 0.1.0 | ok | device-link-reliable | Reliable ordered message delivery between linked devices over a relay: sequence numbers, cumulative ACK on handler accept, bounded fragments and buffers, replay after reconnect, skip markers, version fail-closed. Sans-IO, std only. |

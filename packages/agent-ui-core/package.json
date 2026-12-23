@@ -8,6 +8,7 @@
   "types": "dist/index.d.ts",
   "exports": {
     "./daemon-contract": "./scripts/daemon-contract/index.mjs",
+    "./daemon-openapi-source": "./src/lib/generated/daemon-openapi.ts",
     ".": {
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
@@ -600,6 +601,10 @@
       "types": "./dist/lib/crashSubsystem.d.ts",
       "import": "./dist/lib/crashSubsystem.js"
     },
+    "./lib/theme/createPaletteTheme": {
+      "types": "./dist/lib/theme/createPaletteTheme.d.ts",
+      "import": "./dist/lib/theme/createPaletteTheme.js"
+    },
     "./lib/generated/daemon-openapi": {
       "types": "./dist/lib/generated/daemon-openapi.d.ts",
       "import": "./dist/lib/generated/daemon-openapi.js"
@@ -668,6 +673,7 @@
   },
   "files": [
     "scripts/daemon-contract",
+    "src/lib/generated/daemon-openapi.ts",
     "dist",
     "README.md",
     "CHANGELOG.md",
@@ -710,7 +716,8 @@
   "scripts": {
     "build": "tsc -p tsconfig.json && node scripts/copy-assets.mjs",
     "prepack": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\" && pnpm run build",
-    "typecheck": "tsc -p tsconfig.json --noEmit"
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "pnpm --filter \"@rightkit/qa...\" run build && node ../../scripts/check-agent-ui.mjs agent-ui-core"
   },
   "publishConfig": {
     "registry": "https://registry.npmjs.org",

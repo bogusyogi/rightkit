@@ -2,6 +2,9 @@
 
 ## 0.1.5
 
+- Changed: `lib/cliProviders`, `lib/daemon/cli-providers` and `lib/types/cliProviders` use the server's `/cli-providers` wire shapes. `CliAccountProfile` is snake_case, `CliDelegationPolicy` has `roleRoutes`, card snapshots drop `profile` and list model ids, and `CliProvidersSnapshot`, `DaemonCliAttestation`, `HarnessAttestation`, `CliModelEntry`, `SpawnRuntimeKind`, `isAuthenticatedCli`, `CliBindingStatus` and `ResumeStrategy` are gone.
+- The agent-ui packages now run the shared accessibility, target-size and motion checks (`scripts/check-agent-ui.mjs`), including the `PaneErrorBoundary` alert rules.
+- New `lib/theme/createPaletteTheme`: a host passes its own palettes and storage keys and gets the theme and palette stores; `state/themeStore` is built on it.
 - `lib/bootProbation` and `lib/logs` are exported under their own subpaths.
 - New `lib/runRoles` (run steps, phases and verdict; all wording through `RunWording`) and `lib/sessionGroups` (sessions by folder, forks nested under their parent).
 - Each `lib/types/*` module is exported under its own subpath.
@@ -12,6 +15,7 @@
 - `Icon` draws suite glyphs, some of them Lucide shapes (ISC licence), and has new `IconName` values.
 - Behaviour: analytics consent is off by default; the default pane sizes changed and old saved defaults are migrated.
 - New exports: `firstRequestText`, `stripInterjectionEnvelope`.
+- The daemon contract generator takes `hostGatedExtras`, `setDeclaredDaemonRoutes` takes the routes to leave undeclared, and the generated client source is exported as `./daemon-openapi-source` for drift checks.
 - `@rightkit/agent-ui-core/daemon-contract`: the Node tools that generate the daemon OpenAPI client from `rightkit-agent-server`, scan its served routes and follow a host's daemon client barrels. The host passes its manifest, lockfile and option table paths.
 - `ProtocolEvent` gains `hookError` (`hookEvent`, optional `hook` and `toolCallId`, `error`): a hook failed without blocking and the turn went on. Matches `rightkit-agent-engine-protocol` 0.4.2.
 

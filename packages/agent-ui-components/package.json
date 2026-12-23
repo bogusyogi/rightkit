@@ -124,6 +124,54 @@
       "types": "./dist/components/bots/useBotsPane.d.ts",
       "import": "./dist/components/bots/useBotsPane.js"
     },
+    "./components/panels/useFilePalettes": {
+      "types": "./dist/components/panels/useFilePalettes.d.ts",
+      "import": "./dist/components/panels/useFilePalettes.js"
+    },
+    "./components/delivery/useDeliveryPanel": {
+      "types": "./dist/components/delivery/useDeliveryPanel.d.ts",
+      "import": "./dist/components/delivery/useDeliveryPanel.js"
+    },
+    "./components/environments/useEnvironmentsPanel": {
+      "types": "./dist/components/environments/useEnvironmentsPanel.d.ts",
+      "import": "./dist/components/environments/useEnvironmentsPanel.js"
+    },
+    "./components/useSidebarSessions": {
+      "types": "./dist/components/useSidebarSessions.d.ts",
+      "import": "./dist/components/useSidebarSessions.js"
+    },
+    "./components/review/useEditedFiles": {
+      "types": "./dist/components/review/useEditedFiles.d.ts",
+      "import": "./dist/components/review/useEditedFiles.js"
+    },
+    "./components/app/useLegalGate": {
+      "types": "./dist/components/app/useLegalGate.d.ts",
+      "import": "./dist/components/app/useLegalGate.js"
+    },
+    "./components/app/useAccountNotices": {
+      "types": "./dist/components/app/useAccountNotices.d.ts",
+      "import": "./dist/components/app/useAccountNotices.js"
+    },
+    "./components/app/composerIsland/useActivityStack": {
+      "types": "./dist/components/app/composerIsland/useActivityStack.d.ts",
+      "import": "./dist/components/app/composerIsland/useActivityStack.js"
+    },
+    "./components/app/usageDerivations": {
+      "types": "./dist/components/app/usageDerivations.d.ts",
+      "import": "./dist/components/app/usageDerivations.js"
+    },
+    "./components/run/runFacts": {
+      "types": "./dist/components/run/runFacts.d.ts",
+      "import": "./dist/components/run/runFacts.js"
+    },
+    "./components/run/useRunStrip": {
+      "types": "./dist/components/run/useRunStrip.d.ts",
+      "import": "./dist/components/run/useRunStrip.js"
+    },
+    "./components/run/useRunPanel": {
+      "types": "./dist/components/run/useRunPanel.d.ts",
+      "import": "./dist/components/run/useRunPanel.js"
+    },
     "./components/panels/useSearchPanel": {
       "types": "./dist/components/panels/useSearchPanel.d.ts",
       "import": "./dist/components/panels/useSearchPanel.js"
@@ -201,6 +249,26 @@
       "types": "./dist/hooks/useShellUiState.d.ts",
       "import": "./dist/hooks/useShellUiState.js"
     },
+    "./hooks/app/useCliAccountProfiles": {
+      "types": "./dist/hooks/app/useCliAccountProfiles.d.ts",
+      "import": "./dist/hooks/app/useCliAccountProfiles.js"
+    },
+    "./hooks/composer/useElapsedSeconds": {
+      "types": "./dist/hooks/composer/useElapsedSeconds.d.ts",
+      "import": "./dist/hooks/composer/useElapsedSeconds.js"
+    },
+    "./hooks/composer/useMenuNavigation": {
+      "types": "./dist/hooks/composer/useMenuNavigation.d.ts",
+      "import": "./dist/hooks/composer/useMenuNavigation.js"
+    },
+    "./lib/composer/attachmentFiles": {
+      "types": "./dist/lib/composer/attachmentFiles.d.ts",
+      "import": "./dist/lib/composer/attachmentFiles.js"
+    },
+    "./hooks/app/useDockSurfaces": {
+      "types": "./dist/hooks/app/useDockSurfaces.d.ts",
+      "import": "./dist/hooks/app/useDockSurfaces.js"
+    },
     "./hooks/useTemplateLibrary": {
       "types": "./dist/hooks/useTemplateLibrary.d.ts",
       "import": "./dist/hooks/useTemplateLibrary.js"
@@ -247,7 +315,8 @@
   "scripts": {
     "build": "tsc -p tsconfig.json && node scripts/copy-assets.mjs",
     "prepack": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\" && pnpm run build",
-    "typecheck": "tsc -p tsconfig.json --noEmit"
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "pnpm --filter \"@rightkit/qa...\" run build && node ../../scripts/check-agent-ui.mjs agent-ui-components"
   },
   "publishConfig": {
     "registry": "https://registry.npmjs.org",

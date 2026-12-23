@@ -1,33 +1,13 @@
+import { filterSkills } from "@rightkit/agent-ui-settings/components/settings/tabs/skills/skillViews";
 import { EmptyState } from "@rightkit/react-shell/react";
 import { useMemo, useState } from "react";
 import Icon from "@rightkit/agent-ui-core/components/Icon";
 import type { SkillItem } from "@rightkit/agent-ui-core/lib/types";
 import type { SkillListPanelProps } from "./types.js";
 
-export function SkillEffectsText(skill: SkillItem): string {
-  const effects = skill.effects;
-  const parts: (string | null)[] = [skill.disableModelInvocation ? "user-only" : null];
-  if (!effects) return parts.filter(Boolean).join(" · ");
-  parts.push(
-    effects.executionMode ? `mode ${effects.executionMode}` : null,
-    effects.allowedTools?.length ? `allow ${effects.allowedTools.join(",")}` : null,
-    effects.disallowedTools?.length ? `deny ${effects.disallowedTools.join(",")}` : null,
-    effects.prompt ? effects.prompt : null,
-  );
-  return parts.filter(Boolean).join(" · ");
-}
-
 export function SkillListPanel({ skills, selectedSlug, onSelect }: SkillListPanelProps) {
   const [query, setQuery] = useState("");
-  const visibleSkills = useMemo(() => {
-    const normalized = query.trim().toLowerCase();
-    if (!normalized) return skills;
-    return skills.filter((skill) =>
-      `${skill.name} ${skill.slug} ${skill.description} ${skill.trigger} ${skill.tags.join(" ")} ${skill.path}`
-        .toLowerCase()
-        .includes(normalized),
-    );
-  }, [skills, query]);
+  const visibleSkills = useMemo(() => filterSkills(skills, query), [skills, query]);
 
   return (
     <div className="flex flex-col border border-line rounded-xl overflow-hidden min-h-0">

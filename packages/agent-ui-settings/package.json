@@ -31,6 +31,14 @@
       "types": "./dist/components/settings/lsp/lspServers.d.ts",
       "import": "./dist/components/settings/lsp/lspServers.js"
     },
+    "./components/settings/tabs/remote/channelRules": {
+      "types": "./dist/components/settings/tabs/remote/channelRules.d.ts",
+      "import": "./dist/components/settings/tabs/remote/channelRules.js"
+    },
+    "./components/settings/marketplace/useMcpDiscover": {
+      "types": "./dist/components/settings/marketplace/useMcpDiscover.d.ts",
+      "import": "./dist/components/settings/marketplace/useMcpDiscover.js"
+    },
     "./components/settings/marketplace/useSkillMarketplaceSearch": {
       "types": "./dist/components/settings/marketplace/useSkillMarketplaceSearch.d.ts",
       "import": "./dist/components/settings/marketplace/useSkillMarketplaceSearch.js"
@@ -167,6 +175,10 @@
       "types": "./dist/hooks/useDirectConnections.d.ts",
       "import": "./dist/hooks/useDirectConnections.js"
     },
+    "./hooks/useProvidersTab": {
+      "types": "./dist/hooks/useProvidersTab.d.ts",
+      "import": "./dist/hooks/useProvidersTab.js"
+    },
     "./hooks/useApiKeyAccounts": {
       "types": "./dist/hooks/useApiKeyAccounts.d.ts",
       "import": "./dist/hooks/useApiKeyAccounts.js"
@@ -283,7 +295,8 @@
   "scripts": {
     "build": "tsc -p tsconfig.json && node scripts/copy-assets.mjs",
     "prepack": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\" && pnpm run build",
-    "typecheck": "tsc -p tsconfig.json --noEmit"
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "pnpm --filter \"@rightkit/qa...\" run build && node ../../scripts/check-agent-ui.mjs agent-ui-settings"
   },
   "publishConfig": {
     "registry": "https://registry.npmjs.org",

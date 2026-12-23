@@ -96,6 +96,114 @@ pub fn parse(raw: &str, schemes: &[String]) -> Option<DeepLink> {
     })
 }
 
+/// One accepted `<scheme>://<kind>/<id>` shape. The host owns the list.
+pub struct Route {
+    pub kind: &'static str,
+    pub id: fn(&str) -> bool,
+    /// Ends the refusal message after `<kind> id `, e.g. `is not uuid/hex`.
+    pub id_rule: &'static str,
+}
+
+/// Accept `url` only as `<scheme>://<kind>/<id>` with a listed kind and a valid id; a query or
+/// fragment is ignored. The error says why the link was refused.
+pub fn check_route(url: &str, scheme: &str, routes: &[Route]) -> Result<(), String> {
+    let rest = url
+        .strip_prefix(scheme)
+        .and_then(|rest| rest.strip_prefix("://"))
+        .ok_or("wrong scheme")?;
+    if rest.chars().any(char::is_control) {
+        return Err("control character in url".into());
+    }
+    let path = rest
+        .split(['?', '#'])
+        .next()
+        .unwrap_or("")
+        .trim_end_matches('/');
+    if path.is_empty() {
+        return Err("empty path".into());
+    }
+    let segments: Vec<&str> = path.split('/').collect();
+    if segments.len() != 2 {
+        return Err(format!("expected 2 path segments, got {}", segments.len()));
+    }
+    let (kind, id) = (segments[0], segments[1]);
+    let route = routes
+        .iter()
+        .find(|route| route.kind == kind)
+        .ok_or_else(|| format!("unknown deep-link kind: {kind:?}"))?;
+    if (route.id)(id) {
+        Ok(())
+    } else {
+        Err(format!("{kind} id {}: {id:?}", route.id_rule))
+    }
+}
+
+/// A hyphenated UUID, or 32 hex digits.
+pub fn is_uuid_or_hex_id(id: &str) -> bool {
+    let uuid = id.len() == 36
+        && id.chars().enumerate().all(|(i, c)| match i {
+            8 | 13 | 18 | 23 => c == '-',
+            _ => c.is_ascii_hexdigit(),
+        });
+    uuid || (id.len() == 32 && id.chars().all(|c| c.is_ascii_hexdigit()))
+}
+
+/// 1 to 64 of `a-z`, `0-9`, `-` and `_`.
+pub fn is_slug(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 64
+        && id
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_')
+}
+
+#[cfg(test)]
+mod route_tests {
+    use super::{check_route, is_slug, is_uuid_or_hex_id, Route};
+
+    const ROUTES: &[Route] = &[
+        Route {
+            kind: "session",
+            id: is_uuid_or_hex_id,
+            id_rule: "is not uuid/hex",
+        },
+        Route {
+            kind: "recipes",
+            id: is_slug,
+            id_rule: "is not a valid slug",
+        },
+    ];
+
+    #[test]
+    fn accepts_listed_kinds_with_valid_ids() {
+        for url in [
+            "app://session/0123e456-7890-abcd-ef01-23456789abcd",
+            "app://session/0123456789abcdef0123456789abcdef",
+            "app://session/0123456789abcdef0123456789abcdef/",
+            "app://recipes/code-review_2",
+            "app://recipes/code-review?x=1#top",
+        ] {
+            assert_eq!(check_route(url, "app", ROUTES), Ok(()), "{url}");
+        }
+    }
+
+    #[test]
+    fn refuses_everything_else() {
+        for url in [
+            "other://recipes/a",
+            "app://session/AAAA BBBB",
+            "app://session/..",
+            "app://session/x\0y",
+            "app://unsupported/abc",
+            "app://",
+            "app://session/abc/extra",
+            "app://recipes/Upper",
+        ] {
+            assert!(check_route(url, "app", ROUTES).is_err(), "{url:?}");
+        }
+    }
+}
+
 /// Links wait here until the frontend reports ready, then drain in arrival order.
 #[derive(Default)]
 pub struct DeepLinkQueue {

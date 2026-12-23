@@ -58,6 +58,40 @@ export function useAttentionPanel({ config, workspaceRoot }: { config: DaemonCon
   const counts = list?.counts;
   const currentDensity = density?.density ?? list?.density ?? "normal";
 
+  const needsDecisionCount = counts ? counts.needsInput + counts.failed : 0;
+  const actions = {
+    openBanner: async () => {
+      const deeplink = banner?.deeplink;
+      if (!config || !deeplink) return;
+      const result = await resolveDeeplinkTarget(config, workspaceRoot, deeplink.target, deeplink.params);
+      setResolvedPath(result?.path ?? null);
+    },
+    setDensity: (mode: Parameters<typeof setDensityMode>[2]) =>
+      config && void setDensityMode(config, workspaceRoot, mode),
+    setState: (itemId: string, state: Parameters<typeof setItemState>[3]) =>
+      config && void setItemState(config, workspaceRoot, itemId, state),
+    snoozeForHour: (itemId: string) =>
+      config &&
+      void snoozeItem(config, workspaceRoot, itemId, new Date(Date.now() + 60 * 60 * 1000).toISOString()),
+    unsnooze: (itemId: string) => config && void unsnoozeItem(config, workspaceRoot, itemId),
+    savePolicyDraft: () =>
+      config &&
+      void savePolicy(config, {
+        workspaceRoot,
+        enabled: policyEnabled,
+        quietProgressSpam: policyQuietSpam,
+        maxItemsPerSession: policyMaxItems,
+        persistCompleteForHours: policyPersistHours,
+      }),
+    saveQuietHoursDraft: () =>
+      config &&
+      void saveQuietHours(config, {
+        workspaceRoot,
+        enabled: quietHoursEnabled,
+        windows: parseQuietHoursWindows(quietHoursText),
+      }),
+  };
+
   return {
     list,
     banner,
@@ -88,6 +122,8 @@ export function useAttentionPanel({ config, workspaceRoot }: { config: DaemonCon
     setPolicyPersistHours,
     counts,
     currentDensity,
+    needsDecisionCount,
+    actions,
   };
 }
 

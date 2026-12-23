@@ -1,6 +1,10 @@
 # Changelog
 
 ## 0.1.2
+- Added: `hooks/useAppleSync.appleSyncFullyOn`.
+- New entry point `components/settings/tabs/remote/channelRules`, used by the package remote channels pane too.
+- New entry point `components/settings/marketplace/useMcpDiscover`; `skillInstall.skillRowState`; skill list, proposal, training total and draft review rules in `tabs/skills/skillViews`. Used by the package panes too.
+- New entry point `hooks/useProvidersTab`, used by the package providers pane too. The pane no longer shows an account fingerprint line.
 - New entry point `hooks/useDirectConnections`, used by the package providers pane too.
 - Changed: the shortcut override storage key and change event are neutral by default. A host passes its own with `configureShortcutOverrides`.
 - New entry point `hooks/useLicenseUpdates`, and `telegramRules.setClearTelegramToken`.
