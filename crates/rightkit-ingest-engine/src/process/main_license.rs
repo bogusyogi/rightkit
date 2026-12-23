@@ -23,9 +23,12 @@ fn ask_desktop_app() -> Option<EntitlementsSnapshot> {
     if app.parent() != Some(directory.as_path()) {
         return None;
     }
-    let options = rightkit_child_process::RunOptions::new(Duration::from_secs(30));
-    let output =
-        rightkit_child_process::run(app, [host().licence.entitlements_arg], &options).ok()?;
+    let output = crate::runtime_checks::run_tied(
+        app,
+        &[host().licence.entitlements_arg],
+        Duration::from_secs(30),
+    )
+    .ok()?;
     if output.timed_out || !output.status.success() {
         return None;
     }

@@ -2640,7 +2640,7 @@
     "rightkit-playback": {
       "pkId": "PK18",
       "id": "ci/consumers/rightkit-playback/src/main.rs",
-      "dependency": "rightkit-playback = { version = \"=0.3.2\", features = [\"tauri\"] }",
+      "dependency": "rightkit-playback = { version = \"=0.3.3\", features = [\"tauri\"] }",
       "extraDependencies": [
         "tauri = { version = \"2\", default-features = false, features = [\"test\"] }"
       ],
