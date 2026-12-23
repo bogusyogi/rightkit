@@ -79,7 +79,7 @@ pnpm exec rightkit-lint comments verify [<path>...]
 pnpm exec rightkit-lint comments count
 ```
 
-Code carries no comments. The ratchet counts comment lines in tracked Rust, Swift, Kotlin, JS and TS, C and Objective-C, shell, PowerShell and Python files, and fails when a file has more than `ci/comment-baseline.json` allows.
+Code carries no comments. The ratchet counts comment lines in tracked Rust, Swift, Kotlin, JS and TS, C and Objective-C, shell, PowerShell and Python files, and fails when a file has more than `ci/comment-baseline.json` allows. Go, TOML, YAML and CSS are counted when the baseline lists their extensions, for example `"extensions": ["go", "toml", "yml", "yaml", "css"]`. After `strip` on Rust files, `python node_modules/@rightkit/lint/tools/lintscan.py <commit before the strip> <files>` lists the clippy findings the removal can newly trigger.
 
 | Command | Does |
 |---|---|
