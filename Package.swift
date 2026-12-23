@@ -286,6 +286,7 @@ let package = Package(
         .target(name: "RightKitMeshClient", dependencies: ["RightKitMeshLink", "RightKitApprovals"], path: "swift/RightKitSwift/Sources/RightKitMeshClient"),
         .target(name: "RightKitAssistantClient", dependencies: ["RightKitMeshClient"], path: "swift/RightKitSwift/Sources/RightKitAssistantClient"),
         .target(name: "RightKitAgentLoop", dependencies: ["RightKitAssistantClient", "RightKitLLM", "RightKitMeshClient", "RightKitPresentation"], path: "swift/RightKitSwift/Sources/RightKitAgentLoop"),
+        .testTarget(name: "RightKitAgentLoopTests", dependencies: ["RightKitAgentLoop"], path: "swift/RightKitSwift/Tests/RightKitAgentLoopTests"),
         // The Mac clipboard history on disk: sealed files, their JSON form and retention (macOS only; empty elsewhere).
         .target(name: "RightKitClipboardStore", dependencies: ["RightKitAppleCredentials", "RightKitLauncher"], path: "swift/RightKitSwift/Sources/RightKitClipboardStore", swiftSettings: [.swiftLanguageMode(.v5)]),
         // AI subscription usage readings: credential files and response parsing. Swift twin of rightkit-ai-accounts, so readings work with the engine off.
