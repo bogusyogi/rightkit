@@ -298,7 +298,7 @@ extension AgentConversationModel {
         }
     }
 
-    public func showSavedHistory(_ record: LocalSessionRecord) {
+    public func showSavedHistory(_ record: AgentSessionRecord<TranscriptMessage, UsageState>) {
         feed.load(record.messages)
         activeModelName = record.model
         currentSessionId = record.id
