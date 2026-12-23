@@ -375,9 +375,10 @@ pub fn apply_replacements(
     out.into_owned()
 }
 
-/// Test fixture: a two-word brand ("HeardRight") whose ASR corruptions are ordinary English.
 #[cfg(test)]
 mod brand_homophone_tests {
+    // Test fixture: a two-word brand ("HeardRight") whose ASR corruptions are ordinary English.
+
     use super::apply_brand_homophones;
     use crate::text_pipeline::test_brand::TEST_BRAND;
 

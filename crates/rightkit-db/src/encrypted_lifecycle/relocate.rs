@@ -1549,12 +1549,13 @@ mod identity_tests {
     }
 }
 
-/// The steps of a relocation that a store-free harness can reach: the copy, and the identities a
-/// relocation records. A relocation test through the public API cannot give the copy a zero
-/// `busy_timeout` without taking the lock wait away from every other open of the store, and
-/// cannot make a root unreadable between two steps.
 #[cfg(test)]
 mod core_tests {
+    // The steps of a relocation that a store-free harness can reach: the copy, and the identities a
+    // relocation records. A relocation test through the public API cannot give the copy a zero
+    // `busy_timeout` without taking the lock wait away from every other open of the store, and
+    // cannot make a root unreadable between two steps.
+
     use super::*;
     use crate::encrypted_lifecycle::keystore::KeyStoreError;
     use crate::DbOptions;
