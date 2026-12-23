@@ -2,6 +2,7 @@
 
 ## 0.8.23
 
+- Additive, moved from a host, not compiled: `daemon_rpc` (device registry, device link and competing results over a host's transport), `instance_claim`, and small helpers beside the state they read in `daemon_host`, `host`, `logs_commands`, `main_reveal`, `os_settings`, `platform_init`, `url_queue`, `window_state`, `windows` and `workspace_tools`. (bogusyogi/coderight#567)
 - Additive, moved from a host, not compiled: `command_policy` (default-deny command table checked against the calling window), `daemon_license`, `host::license_client_setup`, `host::setup_flag`, `main_reveal`, `startup_log` and `url_queue`.
 - Additive. `launch_handoff::SplashTokens::{show, dismiss}`: the reserve-and-settle protocol around a native splash call, moved from an app. Not compiled.
 - Security: `search_workspace_mentions`, `get_git_branches` and `switch_git_branch` refuse a page's folder on another computer by its text, before the disk and git, unless it is, or lies below, a folder the user opened. Local folders work as before (bogusyogi/coderight#567).

@@ -120,7 +120,7 @@ pub use discovery::{
     discover_installed_cli_candidates, InstalledCliCandidate, InstalledCliCandidateState,
     InstalledCliDiscovery, InstalledCliProbeFailure,
 };
-pub use host_call::{call_sibling_host, SiblingCallError};
+pub use host_call::{call_sibling_host, discovery_bearer, SiblingCallError};
 pub use license_snapshot::{deliver_license_snapshot, SnapshotDeliveryError};
 pub use private::{
     exit_when_stdin_closes, watch_reader_eof, watch_stdin_eof, PrivateChild, PrivateSecret,

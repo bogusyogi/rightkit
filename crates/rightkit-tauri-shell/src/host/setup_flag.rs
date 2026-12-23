@@ -79,3 +79,15 @@ impl SetupFlag {
         }
     }
 }
+
+/// The app's folder `name` under its configuration directory `base`, created when missing.
+///
+/// # Errors
+///
+/// The folder could not be created.
+pub fn ensure_app_dir(base: &Path, name: &str) -> Result<std::path::PathBuf, String> {
+    let dir = base.join(name);
+    fs::create_dir_all(&dir)
+        .map_err(|e| format!("could not create config dir {}: {e}", dir.display()))?;
+    Ok(dir)
+}

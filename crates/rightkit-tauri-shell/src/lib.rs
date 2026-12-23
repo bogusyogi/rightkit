@@ -54,6 +54,7 @@ pub mod daemon_env;
 pub mod daemon_host;
 #[cfg(all(feature = "license", feature = "daemon-host"))]
 pub mod daemon_license;
+pub mod daemon_rpc;
 #[cfg(feature = "daemon-stream")]
 pub mod daemon_stream;
 #[cfg(all(feature = "companion", target_os = "macos"))]
@@ -74,6 +75,7 @@ pub mod idle;
 #[cfg(feature = "image-pixels")]
 pub mod image_pixels;
 pub mod install_location;
+pub mod instance_claim;
 pub mod key_slot;
 pub mod launch_handoff;
 pub mod launch_origin;

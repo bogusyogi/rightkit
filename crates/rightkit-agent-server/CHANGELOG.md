@@ -2,6 +2,7 @@
 
 ## 0.4.0
 
+- Additive, moved from a host, not compiled: `record_storage_op`. (bogusyogi/coderight#567)
 - Security: a `workspaceRoot` on another computer that is not a registered workspace is refused by its text, before the first look that would contact that computer (workspace files, delivery, environments, MCP servers, triggers, drivers, benchmarks, chat import, specs, permission rules, caller workspace). An image a prompt names on another computer is attached only from below the workspace (bogusyogi/coderight#567).
 - **Security, breaking:** `PUT /lsp` approves a server only when its entry says `approved: true`; saving the list approves nothing. `allowDiscovered` allows language servers found on `PATH` in the workspace; without it none starts. `servers` is optional and absent leaves `lsp.json` alone; an `lsp.json` that cannot be read answers 409. `GET /lsp` has `discoveredAllowed` and `configError`, and the sources `approval-needed` and `not-allowed`.
 - **Security:** saving, creating, renaming and trashing a workspace file refuse a rooted path as text, as reading already did. A save, or a path with a leading space, could make Windows contact the server it named before the workspace check. A save by absolute path is refused now; paths are relative to `workspaceRoot`.

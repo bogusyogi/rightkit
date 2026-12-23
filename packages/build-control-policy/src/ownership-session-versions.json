@@ -863,7 +863,7 @@
     "rightkit-contracts": "0.1.11",
     "rightkit-contrast": "0.1.0",
     "rightkit-control": "0.6.13",
-    "rightkit-crash": "0.4.5",
+    "rightkit-crash": "0.4.6",
     "rightkit-credentials": "0.5.18",
     "rightkit-crypto": "0.1.4",
     "rightkit-daemon": "0.9.11",
@@ -1142,7 +1142,7 @@
       "rightkit-contracts": "0.1.11",
       "rightkit-contrast": "0.1.0",
       "rightkit-control": "0.6.12",
-      "rightkit-crash": "0.4.5",
+      "rightkit-crash": "0.4.6",
       "rightkit-credentials": "0.5.17",
       "rightkit-crypto": "0.1.4",
       "rightkit-daemon": "0.9.8",
@@ -1855,7 +1855,8 @@
       "0.4.1",
       "0.4.2",
       "0.4.3",
-      "0.4.4"
+      "0.4.4",
+      "0.4.5"
     ],
     "rightkit-credentials": [
       "0.2.0",

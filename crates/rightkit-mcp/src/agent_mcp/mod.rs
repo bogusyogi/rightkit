@@ -36,9 +36,9 @@ pub use config::{
 };
 pub use error::McpError;
 pub use host::{
-    client_name, client_version, keyring_service, set_client_name, set_client_version,
-    set_credential_env_names, set_keyring_service, set_never_expanded_env_names,
-    DEFAULT_CLIENT_NAME, DEFAULT_KEYRING_SERVICE,
+    client_name, client_version, keyring_service, licence_or_host_daemon_secret_env_name,
+    set_client_name, set_client_version, set_credential_env_names, set_keyring_service,
+    set_never_expanded_env_names, DEFAULT_CLIENT_NAME, DEFAULT_KEYRING_SERVICE,
 };
 pub use lsp_bridge::{
     lsp_mcp_tool_definitions, Diagnostic, GotoDefinitionResult, HoverResult, LspBridgeError,
