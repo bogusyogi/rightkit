@@ -7,6 +7,7 @@
 mod desktop;
 mod legal;
 mod move_window;
+mod plugin;
 mod run;
 mod services;
 pub(crate) mod settings;
@@ -14,14 +15,12 @@ pub mod startup;
 mod window;
 
 use rightkit_mail_engine::host::MailHostConfig;
-use tauri::plugin::TauriPlugin;
 
-#[cfg(target_os = "macos")]
-pub use desktop::reveal_on_menu;
 pub use legal::LegalConfig;
+pub use plugin::MenuConfig;
 pub use run::run;
-pub use services::{hold_external_links, UpdateConfig};
-pub use settings::{PreferenceKey, PreferenceKind, SettingsConfig};
+pub use services::UpdateConfig;
+pub use settings::SettingsConfig;
 
 /// Everything the app tells this shell. It is the app's only copy of it.
 pub struct ShellConfig {
@@ -37,8 +36,10 @@ pub struct ShellConfig {
     pub host: fn() -> MailHostConfig,
     /// The app's embedded config and front end (`tauri::generate_context!`). Called once.
     pub context: fn() -> tauri::Context<tauri::Wry>,
-    /// The `rightkit-tauri-shell` plugin with the app's options.
-    pub shell_plugin: fn() -> TauriPlugin<tauri::Wry>,
+    /// The product name the shell shows.
+    pub app_name: &'static str,
+    pub tray: fn() -> rightkit_tauri_shell::TraySpec,
+    pub menu: MenuConfig,
     /// Toast AppUserModelID. Must match the installer/Start-menu shortcut.
     pub toast_app_id: &'static str,
     /// The event carrying a `mailto:` URL to the renderer.

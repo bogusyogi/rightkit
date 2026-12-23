@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.6.17 (unpublished)
+- `useLegalReceiptGate`: a failed read after `accept` no longer closes the gate again. (bogusyogi/mailright#81)
 - `micCheckView`, `showsMicSetupStatus`, `setupDeviceStepReady` and `firstRunReadingFromSettings`; `useTrialActivation` returns `keyEntryVisible`/`showKeyEntry`; `useRecognitionCheck` returns `secondsRemaining`. Moved from a host app; additive.
 - `useHostLicenseStep`, `useHostRoster` and `completeHostSetup`: the licence choice, the model roster and completion of a host-drawn setup. Additive.
 
