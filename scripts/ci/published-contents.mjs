@@ -92,8 +92,10 @@ export function publishedVersions(...feeds) {
  * Returns [{ kind, dir, crate, version, was, files }].
  */
 /** A file's text with its test-only code taken out (owner ruling, 2026-12-23: a change that is only test code needs no version).
- * Rust: a block that begins in column 0 with `#[cfg(test)]` and then `mod <name> {`, up to the first line that is exactly `}` in column 0
- * (the code is rustfmt-ed, so that line closes the module), and the two lines `#[cfg(test)]` + `mod <name>;`. Cargo.toml: the
+ * Rust: a block that begins with `#[cfg(test)]` and then `mod <name> {` at one indentation (any depth: private code inside a platform
+ * module), up to the first line that is exactly that indentation plus `}` (the code is rustfmt-ed, so that line closes the module; a
+ * raw string with such a line ends the block early and the rest counts as product), and the two lines `#[cfg(test)]` + `mod <name>;`
+ * at one indentation. Cargo.toml: the
  * `[dev-dependencies]` table. Nothing else: a `#[cfg(test)]` fn, use or const is product code. A block with no closing line stays. */
 export function withoutTestCode(rel, text) {
   const lines = String(text ?? "").split("\n");
@@ -111,9 +113,11 @@ export function withoutTestCode(rel, text) {
   for (let i = 0; i < lines.length; i++) {
     // The one empty line rustfmt keeps before such an item goes with it.
     const drop = (last) => { if (out.at(-1) === "") out.pop(); i = last; };
-    if (lines[i] === "#[cfg(test)]" && /^mod [A-Za-z_][A-Za-z0-9_]*;$/.test(lines[i + 1] ?? "")) { drop(i + 1); continue; }
-    if (lines[i] === "#[cfg(test)]" && /^mod [A-Za-z_][A-Za-z0-9_]* \{$/.test(lines[i + 1] ?? "")) {
-      const end = lines.indexOf("}", i + 2);
+    const attr = /^( *)#\[cfg\(test\)\]$/.exec(lines[i]);
+    const next = attr ? lines[i + 1] ?? "" : "";
+    if (attr && next.startsWith(attr[1]) && /^mod [A-Za-z_][A-Za-z0-9_]*;$/.test(next.slice(attr[1].length))) { drop(i + 1); continue; }
+    if (attr && next.startsWith(attr[1]) && /^mod [A-Za-z_][A-Za-z0-9_]* \{$/.test(next.slice(attr[1].length))) {
+      const end = lines.indexOf(`${attr[1]}}`, i + 2);
       if (end !== -1) { drop(end); continue; }
     }
     out.push(lines[i]);
@@ -134,7 +138,8 @@ export function moduleParents(rel) {
   if (dir === "src") parents.push("src/lib.rs", "src/main.rs");
   return { name, parents: parents.filter((p) => p !== rel) };
 }
-/** Is `rel` the own file of a module declared in column 0 as `#[cfg(test)]` + `mod <name>;` at this revision? `read(rel)` gives a
+/** Only a column-0 declaration excepts the module's own file: one inside an inline module names a file in another folder.
+ * Is `rel` the own file of a module declared in column 0 as `#[cfg(test)]` + `mod <name>;` at this revision? `read(rel)` gives a
  * file's text there, undefined when absent. */
 export function isTestModuleFile(rel, read) {
   const m = moduleParents(rel);

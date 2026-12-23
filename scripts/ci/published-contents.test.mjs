@@ -102,8 +102,8 @@ test("a raw string with a closing brace in column 0 inside the block is refused,
   assert.deepEqual(judged({ "src/lib.rs": LIB }, { "src/lib.rs": LIB + sly }), ["src/lib.rs"]);
   assert.deepEqual(judged({ "src/lib.rs": LIB }, { "src/lib.rs": LIB + "\n#[cfg(test)]\nmod tests {\n    const S: &str = r#\"\n}\n\"#;\n}\n" }), ["src/lib.rs"]);
 });
-test("no other test form is excepted: a cfg(test) fn, use or const, an indented block, or a block that never closes", () => {
-  for (const added of ["\n#[cfg(test)]\nfn helper() {}\n", "\n#[cfg(test)]\nuse std::fmt;\n", "\n#[cfg(test)]\nconst N: u32 = 1;\n", "\n    #[cfg(test)]\n    mod tests {\n    }\n", "\n#[cfg(test)]\nmod tests {\n    fn open() {}\n", "\n#[cfg(not(test))]\nmod tests {\n}\n"])
+test("no other test form is excepted: a cfg(test) fn, use or const, an attribute and mod line at two depths, or a block that never closes", () => {
+  for (const added of ["\n#[cfg(test)]\nfn helper() {}\n", "\n#[cfg(test)]\nuse std::fmt;\n", "\n#[cfg(test)]\nconst N: u32 = 1;\n", "\n    #[cfg(test)]\nmod tests {\n}\n", "\n#[cfg(test)]\nmod tests {\n    fn open() {}\n", "\n#[cfg(not(test))]\nmod tests {\n}\n"])
     assert.deepEqual(judged({ "src/lib.rs": LIB }, { "src/lib.rs": LIB + added }), ["src/lib.rs"], added);
 });
 test("a test module declared on two lines and its own file pass; the same file under a plain mod line is refused", () => {
@@ -132,4 +132,13 @@ test("files that are neither Rust nor Cargo.toml, and callers that give no texts
   assert.deepEqual(moduleParents("src/net/checks.rs"), { name: "checks", parents: ["src/net/mod.rs", "src/net.rs"] });
   assert.deepEqual(moduleParents("src/tests/mod.rs"), { name: "tests", parents: ["src/mod.rs", "src.rs", "src/lib.rs", "src/main.rs"] });
   assert.equal(moduleParents("build.rs"), null);
+});
+test("a test block inside a platform module passes at its own depth; a raw string with a brace at that depth is refused", () => {
+  const host = (inner) => `#[cfg(unix)]\nmod unix {\n    pub fn id() -> u32 {\n        1\n    }\n${inner}}\n`;
+  const block = "\n    #[cfg(test)]\n    mod tests {\n        #[test]\n        fn one() {\n            assert_eq!(super::id(), 1);\n        }\n    }\n";
+  assert.deepEqual(judged({ "src/host_identity.rs": host("") }, { "src/host_identity.rs": host(block) }), []);
+  assert.deepEqual(judged({ "src/host_identity.rs": host("") }, { "src/host_identity.rs": host("\n    #[cfg(test)]\n    mod tests;\n") }), []);
+  assert.deepEqual(judged({ "src/host_identity.rs": host("") }, { "src/host_identity.rs": host(block).replace("        1\n", "        2\n") }), ["src/host_identity.rs"]);
+  const sly = "\n    #[cfg(test)]\n    mod tests {\n        const S: &str = r#\"\n    }\n\"#;\n    }\n";
+  assert.deepEqual(judged({ "src/host_identity.rs": host("") }, { "src/host_identity.rs": host(sly) }), ["src/host_identity.rs"]);
 });
