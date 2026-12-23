@@ -70,3 +70,22 @@ Before adoption, qualify default & no-default feature builds, configuration reje
 cases, no-table behavior & shared product-table golden corpus, C/Objective-C header compilation,
 cbindgen reproduction, 18/8 binary exports, both iOS XCFramework slices & Swift callers.
 Rebuild XCFramework, update all headers/callers/build receipts & change dependency pin together.
+
+## Kotlin dictation session (feature `session`)
+
+`session::DictationCore` is a UniFFI object: `DictationCore(filesDir, nativeLibDir)`, then
+`loadModel`, `sessionStart`, `pushPcm` (16 kHz mono PCM16, at most five minutes), `sessionFinish`,
+and optionally `setKeyResolver` + `polish(text, PolishOptions, keyRef)`. Provider endpoints are the
+`rightkit_llm::presets` table; the host passes the model id, instruction and user agent.
+
+Link it from the app's own cdylib, which holds no other code for this:
+
+```rust
+rightkit_dictation_ffi::uniffi_reexport_scaffolding!();
+```
+
+Generate Kotlin from that cdylib in UniFFI library mode. The Android recorder and the
+record/transcribe state machine are in `rightkit-android` (`dictation` package).
+
+Unverified: nothing in this feature has been compiled or run, on a host or a device.
+

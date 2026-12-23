@@ -16,15 +16,24 @@ const fail = (message) => { throw new StageXcframeworkError(message); };
 export const XCFRAMEWORK_TARGETS = Object.freeze(["aarch64-apple-ios", "aarch64-apple-ios-sim", "x86_64-apple-ios"]);
 
 export function parseStageXcframeworkArgs(argv) {
-  const opts = { crate: null, targets: [], headers: null, out: null, package: null };
+  const opts = { crate: null, targets: [], headers: null, out: null, package: null, features: null, symbols: [], sources: [], check: false };
+  const list = (value) => value.split(",").map((item) => item.trim()).filter(Boolean);
   for (let i = 0; i < argv.length; i += 1) {
     const flag = argv[i];
     const value = argv[i + 1];
-    if (!["--crate", "--targets", "--headers", "--out", "--package"].includes(flag)) fail(`unknown argument: ${flag}`);
+    if (flag === "--check") { opts.check = true; continue; }
+    if (!["--crate", "--targets", "--headers", "--out", "--package", "--features", "--require-symbol", "--source"].includes(flag)) fail(`unknown argument: ${flag}`);
     if (value === undefined || value.startsWith("--")) fail(`${flag} needs a value`);
     i += 1;
-    if (flag === "--targets") opts.targets = value.split(",").map((item) => item.trim()).filter(Boolean);
+    if (flag === "--targets") opts.targets = list(value);
+    else if (flag === "--source") opts.sources.push(...list(value));
+    else if (flag === "--require-symbol") opts.symbols.push(...list(value));
     else opts[flag.slice(2)] = value;
+  }
+  if (opts.check) {
+    if (!opts.out || !/\.xcframework$/.test(opts.out)) fail("--check needs --out ending in .xcframework");
+    if (!opts.sources.length) fail("--check needs --source");
+    return opts;
   }
   for (const key of ["crate", "headers", "out"]) if (!opts[key]) fail(`--${key} is required`);
   if (!opts.targets.length) fail("--targets is required (for example aarch64-apple-ios,aarch64-apple-ios-sim)");
@@ -63,7 +72,38 @@ function digestTree(dir, prefix = "") {
   return hash.digest("hex");
 }
 
-export function stageXcframework(opts, { run = defaultRun, xcodebuild = spawnSync, log = (line) => console.log(line), cwd = process.cwd(), platform = process.platform, env = process.env } = {}) {
+export function digestSources(cwd, sources) {
+  const files = [];
+  const walk = (full) => {
+    if (!lstatSync(full).isDirectory()) return void files.push(full);
+    for (const name of readdirSync(full)) walk(path.join(full, name));
+  };
+  for (const source of sources) {
+    const full = path.resolve(cwd, source);
+    if (!existsSync(full)) fail(`--source ${source} does not exist`);
+    walk(full);
+  }
+  const hash = createHash("sha256");
+  const length = (buffer) => { const out = Buffer.alloc(8); out.writeBigUInt64BE(BigInt(buffer.length)); return out; };
+  for (const [relative, file] of files.map((file) => [path.relative(cwd, file).split(path.sep).join("/"), file]).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
+    const name = Buffer.from(relative);
+    const contents = readFileSync(file);
+    hash.update(length(name)).update(name).update(length(contents)).update(contents);
+  }
+  return hash.digest("hex");
+}
+
+export function checkXcframeworkSources(opts, { cwd = process.cwd(), log = (line) => console.log(line) } = {}) {
+  const receiptPath = `${path.resolve(cwd, opts.out)}.receipt.json`;
+  let receipt;
+  try { receipt = JSON.parse(readFileSync(receiptPath, "utf8")); } catch (error) { fail(`cannot read the receipt ${receiptPath}: ${error.message}`); }
+  const expected = digestSources(cwd, opts.sources);
+  if (receipt.sourceSha256 !== expected) fail(`${path.basename(opts.out)} is stale: the receipt records ${receipt.sourceSha256 ?? "no source digest"}, the sources are ${expected}; run stage-xcframework again`);
+  log(`stage-xcframework: ${path.basename(opts.out)} matches its sources (${expected})`);
+  return { sourceSha256: expected };
+}
+
+export function stageXcframework(opts, { run = defaultRun, xcodebuild = spawnSync, log = (line) => console.log(line), cwd = process.cwd(), platform = process.platform, env = process.env, nm = spawnSync } = {}) {
   if (platform !== "darwin") fail("stage-xcframework runs on macOS (xcodebuild assembles the xcframework)");
   const crate = path.resolve(cwd, opts.crate);
   const manifest = path.join(crate, "Cargo.toml");
@@ -74,14 +114,21 @@ export function stageXcframework(opts, { run = defaultRun, xcodebuild = spawnSyn
   if (!readdirSync(headers).length) fail(`headers directory ${headers} is empty`);
   const inside = (file) => { const relative = path.relative(path.resolve(cwd), file); return relative !== "" && !relative.startsWith("..") && !path.isAbsolute(relative); };
   if (!inside(out)) fail(`--out ${out} must be inside the working directory`);
+  const sourceSha256 = opts.sources?.length ? digestSources(cwd, opts.sources) : undefined;
   const libraries = [];
   for (const target of opts.targets) {
-    const args = oneOutput(["cargo", "build", "--locked", "--manifest-path", manifest, ...(opts.package ? ["-p", opts.package] : []), "--target", target, "--lib", "--message-format=json-render-diagnostics"]);
+    const args = oneOutput(["cargo", "build", "--locked", "--manifest-path", manifest, ...(opts.package ? ["-p", opts.package] : []), ...(opts.features ? ["--features", opts.features] : []), "--target", target, "--lib", "--message-format=json-render-diagnostics"]);
     log(`stage-xcframework: rustright ${args.join(" ")}`);
     const built = run("rustright", args, { cwd: crate, env });
     if (built?.error || built?.status !== 0) fail(`the build of ${path.basename(crate)} for ${target} failed (${built?.error?.message ?? `exit ${built?.status}`})`);
     const library = staticlibFromStream(built.stdout, manifest, opts.package);
     if (!library || !existsSync(library)) fail(`Cargo reported no staticlib for ${path.basename(crate)} (${target}); set crate-type = ["staticlib"] in its [lib]`);
+    if (opts.symbols?.length) {
+      const listed = nm("nm", ["-gU", library], { encoding: "utf8", windowsHide: true, shell: false, maxBuffer: 1 << 28 });
+      const exported = new Set(String(listed?.stdout ?? "").split("\n").map((line) => line.trim().split(/\s+/).pop()));
+      const missing = opts.symbols.filter((symbol) => !exported.has(`_${symbol}`));
+      if (missing.length) fail(`${library} does not export ${missing.join(", ")}`);
+    }
     libraries.push({ target, source: library, sha256: sha256File(library) });
   }
   rmSync(out, { recursive: true, force: true });
@@ -90,14 +137,19 @@ export function stageXcframework(opts, { run = defaultRun, xcodebuild = spawnSyn
   if (created?.error || created?.status !== 0) { rmSync(out, { recursive: true, force: true }); fail(`xcodebuild -create-xcframework failed (${created?.error?.message ?? `exit ${created?.status}`}): ${String(created?.stderr ?? created?.stdout ?? "").trim()}`); }
   const plist = path.join(out, "Info.plist");
   if (!existsSync(plist)) { rmSync(out, { recursive: true, force: true }); fail(`xcodebuild reported success but ${plist} does not exist`); }
-  const receipt = { schema: 1, crate: path.relative(cwd, crate).split(path.sep).join("/") || ".", targets: libraries.map(({ target, sha256 }) => ({ target, sha256 })), headersSha256: digestTree(headers), xcframeworkInfoPlistSha256: sha256File(plist), profile: "release" };
+  const receipt = { schema: 1, crate: path.relative(cwd, crate).split(path.sep).join("/") || ".", targets: libraries.map(({ target, sha256 }) => ({ target, sha256 })), headersSha256: digestTree(headers), xcframeworkInfoPlistSha256: sha256File(plist), profile: "release", ...(sourceSha256 ? { sourceSha256 } : {}) };
   writeFileSync(`${out}.receipt.json`, `${JSON.stringify(receipt, null, 2)}\n`);
   log(`stage-xcframework: wrote ${out} (${libraries.length} slice(s)) and ${path.basename(out)}.receipt.json`);
   return { out, receipt };
 }
 
 export function main(argv = process.argv.slice(2)) {
-  try { stageXcframework(parseStageXcframeworkArgs(argv)); return 0; } catch (error) {
+  try {
+    const opts = parseStageXcframeworkArgs(argv);
+    if (opts.check) checkXcframeworkSources(opts);
+    else stageXcframework(opts);
+    return 0;
+  } catch (error) {
     console.error(`right-release stage-xcframework: ${error.message}`);
     return error instanceof StageXcframeworkError ? 1 : 2;
   }

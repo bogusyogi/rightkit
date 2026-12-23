@@ -1,7 +1,7 @@
 // View-model for a searchable, categorised command catalog (voice commands, actions): a standalone filter, search
 // across description, category and phrases, a featured slice and grouping by category. Imports only `react`.
 // Loading, copy, chips and layout belong to the host.
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 
 /** The fields the view-model reads; a host entry may carry more. */
 export interface CatalogEntryLike {
@@ -86,12 +86,22 @@ export function useCatalogView<E extends CatalogEntryLike>(entries: readonly E[]
   );
 }
 
+/** The result of {@link useLoadedListState}. */
+export interface LoadedList<T> {
+  items: readonly T[];
+  /** True after the last load failed, until a newer load starts or `clearFailed`. */
+  failed: boolean;
+  clearFailed(): void;
+}
+
 /**
- * A list loaded while `enabled`: `[]` while disabled and when the load fails. A newer run or unmount discards a
- * late result. `load` is read when `enabled` changes, not on every render (pass a stable or inline function).
+ * A list loaded while `enabled`: `[]` while disabled and when the load fails, with the failure reported. A newer
+ * run or unmount discards a late result. `load` is read when `enabled` changes, not on every render (pass a
+ * stable or inline function). The words for a failure are the host's.
  */
-export function useLoadedList<T>(load: () => Promise<readonly T[]>, enabled: boolean): readonly T[] {
+export function useLoadedListState<T>(load: () => Promise<readonly T[]>, enabled: boolean): LoadedList<T> {
   const [items, setItems] = useState<readonly T[]>([]);
+  const [failed, setFailed] = useState(false);
   useEffect(() => {
     let cancelled = false;
     if (!enabled) {
@@ -100,12 +110,15 @@ export function useLoadedList<T>(load: () => Promise<readonly T[]>, enabled: boo
         cancelled = true;
       };
     }
+    setFailed(false);
     void load().then(
       (next) => {
         if (!cancelled) setItems(next);
       },
       () => {
-        if (!cancelled) setItems([]);
+        if (cancelled) return;
+        setItems([]);
+        setFailed(true);
       },
     );
     return () => {
@@ -113,5 +126,16 @@ export function useLoadedList<T>(load: () => Promise<readonly T[]>, enabled: boo
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [enabled]);
-  return items;
+  const clearFailed = useCallback(() => setFailed(false), []);
+  return { items, failed, clearFailed };
+}
+
+/** {@link useLoadedListState} when the host has nothing to say about a failure. */
+export function useLoadedList<T>(load: () => Promise<readonly T[]>, enabled: boolean): readonly T[] {
+  return useLoadedListState(load, enabled).items;
+}
+
+/** The names that contain the query (`CatalogView.q`, already lower-case). An empty query keeps every name. */
+export function filterNames(names: readonly string[], q: string): readonly string[] {
+  return q ? names.filter((name) => name.toLowerCase().includes(q)) : names;
 }

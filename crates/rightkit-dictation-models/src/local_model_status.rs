@@ -148,9 +148,69 @@ pub fn local_asr_model_status(
     }
 }
 
+/// A downloadable release of one backend. The values are the host's.
+#[derive(Debug, Clone, Copy)]
+pub struct AsrRelease<'a> {
+    /// [`BACKEND_CURRENT`] or [`BACKEND_RETIRED`].
+    pub backend: &'static str,
+    pub label: &'a str,
+    /// Download route on the host's model server.
+    pub route: &'static str,
+    pub sha_pin: Option<&'static str>,
+}
+
+/// Everything an install of one backend needs, for this platform.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AsrInstallSpec<'a> {
+    pub backend: &'static str,
+    pub label: &'a str,
+    pub archive_top_level: &'static str,
+    pub install_subdir: &'static str,
+    pub route: &'static str,
+    pub sha_pin: Option<&'static str>,
+}
+
+/// The pinned release of the current model.
+pub fn current_release(label: &str) -> AsrRelease<'_> {
+    AsrRelease {
+        backend: BACKEND_CURRENT,
+        label,
+        route: ultra_model::ULTRA_ROUTE,
+        sha_pin: ultra_model::pinned_sha256(),
+    }
+}
+
+/// The install of `alias` from the host's releases; `None` when it offers none for that backend.
+pub fn install_spec<'a>(alias: &str, releases: &[AsrRelease<'a>]) -> Option<AsrInstallSpec<'a>> {
+    let backend = canonical_local_asr_backend(alias);
+    let subdir = local_asr_subdir(backend);
+    releases
+        .iter()
+        .find(|release| release.backend == backend)
+        .map(|release| AsrInstallSpec {
+            backend,
+            label: release.label,
+            archive_top_level: subdir,
+            install_subdir: subdir,
+            route: release.route,
+            sha_pin: release.sha_pin,
+        })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_install_takes_the_release_of_the_canonical_backend() {
+        let releases = [current_release("Model")];
+        let spec = install_spec(" Parakeet-TDT ", &releases).expect("current release");
+        assert_eq!(spec.backend, BACKEND_CURRENT);
+        assert_eq!(spec.install_subdir, local_asr_subdir(BACKEND_CURRENT));
+        assert_eq!(spec.archive_top_level, spec.install_subdir);
+        assert_eq!(spec.route, ultra_model::ULTRA_ROUTE);
+        assert!(install_spec("parakeet-unified", &releases).is_none());
+    }
 
     #[test]
     fn canonical_and_label() {

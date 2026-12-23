@@ -31,10 +31,11 @@ rightkit-dictation-telemetry = { version = "0.2.2", path = "../rightkit-dictatio
 rightkit-dictation-models = { version = "0.3.0", path = "../rightkit-dictation-models" }
 rightkit-dictation-command-host = { version = "0.3.5", path = "../rightkit-dictation-command-host" }
 rightkit-transcript-library = { version = "0.1.4", path = "../rightkit-transcript-library" }
-rightkit-text-polish = { version = "0.1.0", path = "../rightkit-text-polish" }
+rightkit-text-polish = { version = "0.1.4", path = "../rightkit-text-polish", features = ["store"] }
+rightkit-app-settings = { version = "0.4.6", path = "../rightkit-app-settings", default-features = false }
+rightkit-audio = { version = "0.4.8", default-features = false, features = ["capture"], path = "../rightkit-audio" }
 rightkit-hotkeys = { version = "0.1.9", path = "../rightkit-hotkeys" }
 rightkit-tauri-shell = { version = "0.8.19", path = "../rightkit-tauri-shell", default-features = false, optional = true }
 
 [target.'cfg(any(target_os = "macos", target_os = "windows"))'.dependencies]
-rightkit-audio = { version = "0.4.0", default-features = false, features = ["capture"], path = "../rightkit-audio" }
 rightkit-automation = { version = "0.7.12", path = "../rightkit-automation", features = ["desktop-context"] }

@@ -44,6 +44,8 @@
     "./signing-agent-client.mjs": "./signing-agent-client.mjs",
     "./stage-binary.mjs": "./stage-binary.mjs",
     "./stage-sidecar.mjs": "./stage-sidecar.mjs",
+    "./stage-xcframework.mjs": "./stage-xcframework.mjs",
+    "./installer-art.mjs": "./installer-art.mjs",
     "./supply-chain-evidence.mjs": "./supply-chain-evidence.mjs",
     "./tauri-bundle-marker.mjs": "./tauri-bundle-marker.mjs",
     "./web-csp.mjs": "./web-csp.mjs",

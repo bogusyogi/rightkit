@@ -29,3 +29,7 @@ LicenseView carries `mode`, `status`, native `lifecycle`, `tier`, `features`, `k
 Helpers `isLicensed`, `isPro`, `tierAtLeast`, `hasFeature`, `hasAllFeatures`, `hasAnyFeature` & `satisfiesRequirement` consume LicenseView. Access hints fail closed during busy/unresolved states. Dates never extend grace or grant access. Native code must authorize protected operations when invoked.
 
 Breaking migration: remove `StoredLicense`, storage/device/host/fetch config, `load`, `refreshWithOutcome`, token readers & `classifyLifecycle`. Move credential migration into native code. Replace nested entitlement reads with `view.tier` & `view.features`; remove local grace/clock arguments. Licence key & trial email are transient command inputs only.
+
+## Display values (0.3.7)
+
+`./react` has `useProState` (null while checking), `accountDeviceState` (words as input), `formatLastSeen` and `formatSessionExpiry`. `createAppLicense({ trialDays })` is read back as `.trialDays`; the server owns the real trial length.
