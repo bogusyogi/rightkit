@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-mesh"
-version = "0.2.7"
+version = "0.3.0"
 edition = "2024"
 rust-version = "1.98.0"
 description = "Device mesh for Right Suite apps: iroh live sessions between paired devices, end-to-end encrypted mailbox, sync reconciliation and capped relayed transfers. The host supplies identity and trust through PeerTrust."
@@ -61,6 +61,6 @@ rightkit-logs = { version = "0.4.0", path = "../rightkit-logs", default-features
 # Device link (the `devicelink` module is `rightkit-device-link-core`, re-exported), behind the `devicelink` feature.
 rightkit-credentials = { version = "0.5.0", path = "../rightkit-credentials", optional = true }
 rightkit-sync-keys = { version = "0.1.0", path = "../rightkit-sync-keys", optional = true }
-rightkit-device-link-core = { version = "0.1.6", path = "../rightkit-device-link-core", optional = true }
+rightkit-device-link-core = { version = "0.2.0", path = "../rightkit-device-link-core", optional = true }
 rightkit-device-link-types = { version = "0.1.5", path = "../rightkit-device-link-types", optional = true }
 rightkit-sidecar = { version = "0.3.4", path = "../rightkit-sidecar", optional = true }

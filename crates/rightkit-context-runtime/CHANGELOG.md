@@ -1,7 +1,8 @@
 # Changelog
 
-## 0.1.12
+## 0.2.0 (unpublished)
 
+- **Breaking:** requires `rightkit-context-federation` 0.3 and `rightkit-memory-store` 0.3, and `rightkit-repo-graph` 0.5 is in the public API.
 - Every program that opens the graph folder moves to `rightkit-repo-graph` 0.5.0 in the same release; each stored graph is rebuilt once.
 - The orphaned profile registry refusal is a host rule: `authorization::RegistryRules` and `install_registry_rules`. The default refuses, as before.
 - A host sets `RIGHTKIT_CONTEXT_HOST_COMPONENT` (recorded with stored vectors) and `RIGHTKIT_CONTEXT_HOST_COMMAND` (the command named in hints). Build information, stored provenance and the resident endpoint report `RIGHTKIT_CONTEXT_HOST_BUILD` instead of this crate's version. The serving and install refusals name the host.
@@ -48,7 +49,7 @@
 - Memory writes carrying secret material are refused with `memory_secret_refused` before they are embedded or stored, and `POST /remember` reports a failed write instead of returning an id.
 - Recovery uses the resident workspace once a resident sets it, adds `RecoveryStore::shared`, and reads the push session from the variable named by `RIGHTKIT_CONTEXT_PUSH_SESSION_ENV`.
 - `sensor_compile_control`, `sensor_one_shot`, `sensor_supervisor` and `wake` are public.
-- Uses `rightkit-memory-store` 0.2.6. A host names itself once at startup with `memdb::install_store_host_name`.
+- Uses `rightkit-memory-store` 0.3.0. A host names itself once at startup with `memdb::install_store_host_name`.
 
 - **Breaking for installed data:** the data folder name is a build parameter, `RIGHTKIT_CONTEXT_PRODUCT_DIR` (`paths::PRODUCT_DIR_NAME`, default `rightkit-context`). A host that shipped before this release sets it to its own product name, or its databases are looked for in a new place.
 - `ledger::service` and `ledger::provider` are public. The resident owner is installed by `install_owner_attempt`, which a resident retries until it succeeds; `owner_status` reports the last failure, and `active_owner` answers `membrane_unavailable:retrying` until then.

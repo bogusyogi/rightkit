@@ -1,6 +1,8 @@
 # Changelog
 
-## 0.1.2
+## 0.2.0 (unpublished)
+
+- **Breaking:** requires `@rightkit/agent-ui-core` 0.2; its types are in the public API. The storage key and change event for shortcut overrides are neutral by default: a host that saved shortcuts before calls `configureShortcutOverrides` with its old names.
 - Added: `hooks/useAppleSync.appleSyncFullyOn`.
 - New entry point `components/settings/tabs/remote/channelRules`, used by the package remote channels pane too.
 - New entry point `components/settings/marketplace/useMcpDiscover`; `skillInstall.skillRowState`; skill list, proposal, training total and draft review rules in `tabs/skills/skillViews`. Used by the package panes too.

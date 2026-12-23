@@ -1,7 +1,8 @@
 # Changelog
 
-## 0.1.12
+## 0.2.0 (unpublished)
 
+- **Breaking:** the public API carries `rightkit-google-identity` 0.4 (`Home`) and `rightkit-google-apis` 0.3 (`WritePolicy::limits`). The gateway reads the name a host sets on `rightkit-chat-bridge` 0.3; a name set on 0.2 is not seen.
 - Additive: `owner_settings` carries the hub's end of the owner channel, moved from an app: `hub_route`, `OwnerChannel`, `queued_hub_command`, `hub_result_wait` and `take_hub_result`. Requires `rightkit-wait`. Not compiled.
 - `safetyRecheck` and `workLinks` are owner-only settings (`PROTECTED_KEYS`).
 - The `admit.grants` entries of a device owner challenge carry `relay`, so a Touch ID signer can rebuild the signed grant line (prana#457). Needs `rightkit-device-link-types` 0.1.5.

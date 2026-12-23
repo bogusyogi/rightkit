@@ -2,6 +2,7 @@
 
 ## 0.5.5 (unpublished)
 
+- Compatible number kept on purpose: `seed-locks.mjs` and `GATE_FLOOR_SCRIPT` are gone. No app uses them, and they were never a documented entry point.
 - `sync` refuses (`dropped-step`) when regenerating a managed workflow would drop a step that only the file on disk has. Keep such steps in a `kind: "custom"` workflow, or delete them on purpose and sync again.
 - `fetchArtifacts` looks for `unzip` (`tar` on Windows) before it downloads anything and fails with `ARTIFACTS_EXTRACTOR` when it is missing.
 - Swift host jobs cache each package's `.build` folder.

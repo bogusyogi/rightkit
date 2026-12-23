@@ -18,9 +18,9 @@ default = []
 cuda-bench = ["rightkit-asr/cuda", "rightkit-onnx/cuda"]
 
 [dependencies]
-rightkit-dictation-core = { version = "0.3.14", path = "../rightkit-dictation-core" }
+rightkit-dictation-core = { version = "0.4.0", path = "../rightkit-dictation-core" }
 rightkit-text-polish = { version = "0.1.0", path = "../rightkit-text-polish" }
-rightkit-dictation-text-pipeline = { version = "0.2.0", path = "../rightkit-dictation-text-pipeline" }
+rightkit-dictation-text-pipeline = { version = "0.3.0", path = "../rightkit-dictation-text-pipeline" }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1" }
 unicode-normalization-alignments = { version = "0.1" }
@@ -35,7 +35,7 @@ rightkit-vad = { version = "0.2.0", path = "../rightkit-vad" }
 rightkit-asr = { version = "0.6.0", default-features = false, path = "../rightkit-asr" }
 
 [dev-dependencies]
-rightkit-dictation-core = { version = "0.3.14", path = "../rightkit-dictation-core" }
+rightkit-dictation-core = { version = "0.4.0", path = "../rightkit-dictation-core" }
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 rightkit-fs = { version = "0.5.0", default-features = false, features = ["digest"], path = "../rightkit-fs" }
 
