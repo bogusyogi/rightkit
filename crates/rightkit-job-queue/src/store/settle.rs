@@ -22,7 +22,8 @@
 //! error, a sharing violation while another process replaces it, an I/O error) is not judged bad:
 //! it stays where it is, shows in [`JobStore::pending_settlements`] with an empty status and
 //! the read error, and is read again by [`JobStore::flush_pending_settlements`]. Only a file that
-//! was read and fails to parse or validate is set aside as `.json.bad`.
+//! was read and fails to parse or validate is set aside as `.json.bad`. While a file cannot be
+//! read, its job counts as unsettled and is not run (unless [`crate::UnsettledRecovery::Rerun`]).
 //!
 //! Limits. The journal needs a writable directory next to the database: when that fails too
 //! (disk full), the entry is memory-only ([`UnsettledJob::durable`] is false) and a crash loses
@@ -706,9 +707,20 @@ impl JobStore {
             .map(|e| e.transition.clone())
     }
 
-    /// Whether a terminal write is held for `job_id`.
+    /// Whether a terminal write is held for `job_id`, or may be: its journal file exists and
+    /// could not be read, so its outcome is not known yet.
     pub(crate) fn has_pending_settlement(&self, job_id: &str) -> bool {
-        self.pending_transition(job_id).is_some()
+        // `unread` first: a retry moves an entry from there into the held set while holding
+        // the `unread` lock, so looking in the other order could miss it in both.
+        let unread = lk(&self.settle.unread)
+            .iter()
+            .any(|u| u.path.file_stem().and_then(|n| n.to_str()) == Some(job_id));
+        unread || self.pending_transition(job_id).is_some()
+    }
+
+    /// Whether a journal file is waiting to be read again.
+    pub(crate) fn has_unread_journal(&self) -> bool {
+        !lk(&self.settle.unread).is_empty()
     }
 
     /// Attach the lifecycle event that announces the held write of `job_id` when it lands
@@ -2065,6 +2077,108 @@ mod restored_settle_unreadable_journal_tests {
         std::fs::remove_dir(&file).unwrap();
         store.flush_pending_settlements();
         assert!(store.pending_settlements().is_empty());
+    }
+
+    struct Count(std::sync::Arc<std::sync::atomic::AtomicUsize>);
+
+    impl crate::JobHandler for Count {
+        fn run(
+            &self,
+            _job: &crate::Job,
+            _ctl: &crate::JobControl,
+        ) -> crate::JobResult<serde_json::Value> {
+            self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Ok(json!({}))
+        }
+    }
+
+    #[test]
+    fn a_job_whose_journal_file_cannot_be_read_is_not_run_again() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::sync::Arc;
+
+        let dir = tempfile::tempdir().unwrap();
+        let (id, file) = running_job(dir.path());
+        std::fs::create_dir(&file).unwrap();
+        let calls = Arc::new(AtomicUsize::new(0));
+        let runner = crate::Runner::new(
+            Arc::new(open(dir.path())),
+            crate::JobLocks::new(dir.path().join("locks")),
+            Arc::new(Count(calls.clone())),
+        );
+        assert!(runner.recoverable_ids().unwrap().is_empty());
+        assert!(matches!(
+            runner.run(&id).unwrap(),
+            crate::RunOutcome::Paused(j) if j.status == RUNNING
+        ));
+        assert_eq!(calls.load(Ordering::SeqCst), 0);
+
+        // Resolved (the file is gone): the job is runnable again.
+        std::fs::remove_dir(&file).unwrap();
+        assert!(matches!(
+            runner.run(&id).unwrap(),
+            crate::RunOutcome::Finished(j) if j.status == COMPLETE
+        ));
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn recovery_reads_an_unreadable_journal_file_again() {
+        use std::sync::atomic::AtomicUsize;
+        use std::sync::Arc;
+
+        let runner = |dir: &Path| {
+            crate::Runner::new(
+                Arc::new(open(dir)),
+                crate::JobLocks::new(dir.join("locks")),
+                Arc::new(Count(Arc::new(AtomicUsize::new(0)))),
+            )
+        };
+
+        // Readable now: recovery applies the recorded outcome, without a reopen.
+        let dir = tempfile::tempdir().unwrap();
+        let (id, file) = running_job(dir.path());
+        std::fs::create_dir(&file).unwrap();
+        let r = runner(dir.path());
+        assert!(r.recoverable_ids().unwrap().is_empty());
+        std::fs::remove_dir(&file).unwrap();
+        std::fs::write(
+            &file,
+            json!({"version": 1, "job_id": id, "to": COMPLETE, "result": {"n": 1}}).to_string(),
+        )
+        .unwrap();
+        assert!(r.recoverable_ids().unwrap().is_empty());
+        assert_eq!(r.store().get(&id).unwrap().status, COMPLETE);
+        assert!(r.pending_settlements().is_empty());
+
+        // Gone: recovery lists the job again.
+        let dir = tempfile::tempdir().unwrap();
+        let (id, file) = running_job(dir.path());
+        std::fs::create_dir(&file).unwrap();
+        let r = runner(dir.path());
+        assert!(r.recoverable_ids().unwrap().is_empty());
+        std::fs::remove_dir(&file).unwrap();
+        assert_eq!(r.recoverable_ids().unwrap(), vec![id]);
+
+        // Two files, both readable now: one scan settles both jobs and lists neither.
+        let dir = tempfile::tempdir().unwrap();
+        let (first, first_file) = running_job(dir.path());
+        let (second, second_file) = running_job(dir.path());
+        std::fs::create_dir(&first_file).unwrap();
+        std::fs::create_dir(&second_file).unwrap();
+        let r = runner(dir.path());
+        assert!(r.recoverable_ids().unwrap().is_empty());
+        for (id, file) in [(&first, &first_file), (&second, &second_file)] {
+            std::fs::remove_dir(file).unwrap();
+            std::fs::write(
+                file,
+                json!({"version": 1, "job_id": id, "to": COMPLETE, "result": {"n": 1}}).to_string(),
+            )
+            .unwrap();
+        }
+        assert!(r.recoverable_ids().unwrap().is_empty());
+        assert_eq!(r.store().get(&first).unwrap().status, COMPLETE);
+        assert_eq!(r.store().get(&second).unwrap().status, COMPLETE);
     }
 
     #[test]

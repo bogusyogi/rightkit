@@ -891,9 +891,35 @@ impl Runner {
             .collect())
     }
 
+    /// [`Runner::recoverable_ids`] with a job that cannot be examined reported in its place
+    /// instead of ending the scan.
+    #[cfg(feature = "contract")]
+    pub(crate) fn recoverable_ids_each(&self) -> JobResult<Vec<(String, JobResult<()>)>> {
+        let mut out = Vec::new();
+        self.reread_unread_journals();
+        for id in self.store.non_terminal_ids()? {
+            match self.scan_one(id.clone()) {
+                Ok(Some(Scanned::Resume(id))) => out.push((id, Ok(()))),
+                Ok(_) => {}
+                Err(e) => out.push((id, Err(e))),
+            }
+        }
+        Ok(out)
+    }
+
+    /// Before a scan, under `Settle`: read again the journal files that could not be read. Only a
+    /// forced flush does that. It runs once, before the jobs are listed, so a job it settles is
+    /// not listed at all and a job whose file is still unreadable stays out of the scan.
+    fn reread_unread_journals(&self) {
+        if matches!(self.unsettled, UnsettledRecovery::Settle) && self.store.has_unread_journal() {
+            self.store.flush_pending_settlements();
+        }
+    }
+
     /// Oldest first: jobs to run again, and `Never` jobs just failed as interrupted.
     fn scan_recoverable(&self) -> JobResult<Vec<Scanned>> {
         let mut out = Vec::new();
+        self.reread_unread_journals();
         for id in self.store.non_terminal_ids()? {
             if let Some(s) = self.scan_one(id)? {
                 out.push(s);
@@ -992,6 +1018,11 @@ impl Runner {
                             self.store.config().now(),
                         )));
                     }
+                    // Its journal file still cannot be read: the outcome is unknown, so
+                    // nothing runs.
+                    if self.store.has_pending_settlement(job_id) {
+                        return Ok(RunOutcome::Paused(now));
+                    }
                 }
             }
         }
@@ -1029,14 +1060,21 @@ impl Runner {
                 let gen = self.store.generation(job_id)?;
                 let ctl = self.control(job_id, sink, Priority::of(&job), gen);
                 if e.retryable {
-                    self.store.record_error_fenced(job_id, gen, &e)?;
-                    self.implicit(
-                        &ctl,
-                        "paused",
-                        None,
-                        Some(&format!("paused, will resume: {}", e.message)),
-                    );
-                    return Ok(RunOutcome::Paused(self.store.get(job_id)?));
+                    if self.store.record_pause_error(job_id, gen, &e)? {
+                        self.implicit(
+                            &ctl,
+                            "paused",
+                            None,
+                            Some(&format!("paused, will resume: {}", e.message)),
+                        );
+                    }
+                    // A cancel may have landed: answer with the row as it is now.
+                    let now = self.store.get(job_id)?;
+                    return Ok(if now.is_terminal() {
+                        RunOutcome::Finished(now)
+                    } else {
+                        RunOutcome::Paused(now)
+                    });
                 }
                 if self.store.fail_fenced(job_id, gen, &e)? {
                     self.implicit(&ctl, "failed", None, Some(&e.message));
@@ -1093,12 +1131,28 @@ impl Runner {
             Ok(HandlerOutcome::Pending(reason)) => {
                 self.handler_pending(&ctl, owner, &job, &reason, lock)
             }
+            // A job already terminal (cancelled meanwhile) is not paused: it ends like any
+            // late error.
+            Err(e)
+                if e.retryable
+                    && !never
+                    && self.store.get(job_id).is_ok_and(|j| j.is_terminal()) =>
+            {
+                let term = self.failure(&e, true);
+                self.write_terminal(&ctl, owner, &job, term, lock)
+            }
             // The handler began; it may already have had effects, so a `Never` job cannot pause
             // for a later re-run.
             // An `Uncertain` job parks for resolution instead of failing.
             Err(e) if e.retryable && uncertain => {
+                // `interrupt` leaves a terminal job alone, so the row after it decides.
                 self.interrupt(job_id)?;
-                Ok(RunOutcome::Paused(self.store.get(job_id)?))
+                let now = self.store.get(job_id)?;
+                if now.is_terminal() {
+                    let term = self.failure(&e, true);
+                    return self.write_terminal(&ctl, owner, &job, term, lock);
+                }
+                Ok(RunOutcome::Paused(now))
             }
             Err(e) if e.retryable && never => {
                 let e = JobError::interrupted_by(job_id, &e);
@@ -1118,22 +1172,30 @@ impl Runner {
                 if e.code == HOST_HANDOFF && per_run {
                     tolerated(self.store.refund_attempt_fenced(job_id, owner))?;
                 }
-                tolerated(
-                    self.store
-                        .record_error_fenced(job_id, owner, &e)
-                        .map(|_| ()),
-                )?;
-                self.implicit(
-                    &ctl,
-                    "paused",
-                    None,
-                    Some(&format!("paused, will resume: {}", e.message)),
-                );
+                // The write itself skips a job that went terminal after the read above.
+                let pausing = match self.store.record_pause_error(job_id, owner, &e) {
+                    Ok(written) => written,
+                    Err(w) if is_storage_error(&w) => true,
+                    Err(w) => return Err(w),
+                };
+                if pausing {
+                    self.implicit(
+                        &ctl,
+                        "paused",
+                        None,
+                        Some(&format!("paused, will resume: {}", e.message)),
+                    );
+                }
                 let now = match self.store.get(job_id) {
                     Ok(now) => now,
                     Err(w) if is_storage_error(&w) => job.clone(),
                     Err(w) => return Err(w),
                 };
+                // Decided on the row as it is now: a cancelled job did not pause.
+                if now.is_terminal() {
+                    let term = self.failure(&e, true);
+                    return self.write_terminal(&ctl, owner, &job, term, lock);
+                }
                 Ok(RunOutcome::Paused(now))
             }
             Err(e) => {
@@ -1395,6 +1457,7 @@ impl Runner {
     /// itself cannot be read.
     pub fn resume_recoverable_each(&self) -> JobResult<Vec<(String, JobResult<RunOutcome>)>> {
         let mut out = Vec::new();
+        self.reread_unread_journals();
         for id in self.store.non_terminal_ids()? {
             match self.scan_one(id.clone()) {
                 Ok(None) => {}
@@ -3623,9 +3686,11 @@ mod restored_resume_sweep_tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::Arc;
 
+    use crate::rusqlite::Connection;
     use crate::{
-        ExtColumn, Job, JobControl, JobError, JobHandler, JobLocks, JobResult, JobStore, NewJob,
-        RunOutcome, Runner, StatusModel, StoreConfig, CANCELLED, FAILED,
+        ExtColumn, Job, JobControl, JobError, JobHandler, JobLocks, JobRecord, JobResult, JobStore,
+        NewJob, Recovery, RunOutcome, Runner, StatusModel, StoreConfig, StoreHook, SubmitOptions,
+        CANCELLED, FAILED,
     };
     use serde_json::{json, Value};
 
@@ -3783,6 +3848,138 @@ mod restored_resume_sweep_tests {
             ctl.store().cancel(&job.job_id)?;
             Err(JobError::new("late", "failed after the cancel landed"))
         }
+    }
+
+    struct CancelThenRetryable;
+
+    impl JobHandler for CancelThenRetryable {
+        fn run(&self, job: &Job, ctl: &JobControl) -> JobResult<Value> {
+            ctl.store().cancel(&job.job_id)?;
+            Err(JobError::retryable("busy", "try later"))
+        }
+    }
+
+    #[test]
+    fn retryable_error_after_cancel_ends_cancelled_not_paused() {
+        let dir = tempfile::tempdir().unwrap();
+        let (store, locks) = rig(dir.path());
+        let id = submit(&store, "good");
+        let runner = Runner::new(store.clone(), locks, Arc::new(CancelThenRetryable));
+        match runner.run(&id).unwrap() {
+            RunOutcome::Finished(job) => assert_eq!(job.status, CANCELLED),
+            other => panic!("expected Finished, got {other:?}"),
+        }
+        assert_eq!(store.get(&id).unwrap().status, CANCELLED);
+    }
+
+    /// Always fails with a retryable error; `handoff` also makes the runner refund the attempt.
+    struct Retryable {
+        handoff: bool,
+    }
+
+    impl JobHandler for Retryable {
+        fn run(&self, _job: &Job, _ctl: &JobControl) -> JobResult<Value> {
+            Err(if self.handoff {
+                JobError::handoff()
+            } else {
+                JobError::retryable("busy", "try later")
+            })
+        }
+    }
+
+    /// Cancels the job inside the database when `event` happens, so the cancel lands at that
+    /// exact point of the runner's settlement.
+    fn cancel_when(dir: &std::path::Path, event: &str) {
+        Connection::open(dir.join("jobs.db"))
+            .unwrap()
+            .execute_batch(&format!(
+                "CREATE TRIGGER cancel_now AFTER UPDATE OF {event}
+                 BEGIN UPDATE jobs SET status = 'cancelled' WHERE rowid = NEW.rowid; END;"
+            ))
+            .unwrap();
+    }
+
+    fn assert_cancelled(store: &JobStore, id: &str, outcome: RunOutcome) {
+        match outcome {
+            RunOutcome::Finished(job) => assert_eq!(job.status, CANCELLED),
+            other => panic!("expected Finished, got {other:?}"),
+        }
+        assert_eq!(store.get(id).unwrap().status, CANCELLED);
+    }
+
+    #[test]
+    fn a_cancel_after_the_terminal_read_gets_no_error_and_no_pause() {
+        let dir = tempfile::tempdir().unwrap();
+        let (store, locks) = rig(dir.path());
+        let id = submit(&store, "good");
+        // The handoff refund is the write between the terminal read and the error write.
+        cancel_when(
+            dir.path(),
+            "attempts ON jobs WHEN NEW.attempts < OLD.attempts",
+        );
+        let runner = Runner::new(store.clone(), locks, Arc::new(Retryable { handoff: true }));
+        let outcome = runner.run(&id).unwrap();
+        assert_cancelled(&store, &id, outcome);
+        assert!(store.get(&id).unwrap().error.is_none());
+        let events = store.events_after(&id, 0).unwrap();
+        assert!(events.iter().all(|e| e.stage != "paused"));
+    }
+
+    #[test]
+    fn a_cancel_that_lands_with_the_pause_write_is_not_reported_paused() {
+        let dir = tempfile::tempdir().unwrap();
+        let (store, locks) = rig(dir.path());
+        let id = submit(&store, "good");
+        cancel_when(
+            dir.path(),
+            "error_json ON jobs WHEN NEW.error_json IS NOT NULL",
+        );
+        let runner = Runner::new(store.clone(), locks, Arc::new(Retryable { handoff: false }));
+        let outcome = runner.run(&id).unwrap();
+        assert_cancelled(&store, &id, outcome);
+    }
+
+    /// Refuses every attempt with a retryable error, as a spend cap would.
+    struct Capped;
+
+    impl StoreHook for Capped {
+        fn on_attempt(&self, _c: &Connection, _job: &JobRecord, _n: i64) -> JobResult<()> {
+            Err(JobError::retryable("cap", "try later"))
+        }
+    }
+
+    #[test]
+    fn a_cancel_while_a_refused_start_pauses_is_not_reported_paused() {
+        let dir = tempfile::tempdir().unwrap();
+        let cfg = StoreConfig::new().hook(Arc::new(Capped));
+        let store = Arc::new(JobStore::open_configured(dir.path().join("jobs.db"), cfg).unwrap());
+        let id = submit(&store, "good");
+        cancel_when(
+            dir.path(),
+            "error_json ON jobs WHEN NEW.error_json IS NOT NULL",
+        );
+        let locks = JobLocks::new(dir.path().join("locks"));
+        let runner = Runner::new(store.clone(), locks, Arc::new(Retryable { handoff: false }));
+        let outcome = runner.run(&id).unwrap();
+        assert_cancelled(&store, &id, outcome);
+    }
+
+    #[test]
+    fn an_uncertain_job_cancelled_before_a_retryable_error_ends_cancelled() {
+        let dir = tempfile::tempdir().unwrap();
+        let cfg = StoreConfig::new().statuses(StatusModel::default().with_uncertain());
+        let store = JobStore::open_configured(dir.path().join("jobs.db"), cfg).unwrap();
+        let (store, locks) = (Arc::new(store), JobLocks::new(dir.path().join("locks")));
+        let options = SubmitOptions::new().recovery(Recovery::Uncertain);
+        let id = store
+            .submit_with(&new_job("good"), &Default::default(), &options)
+            .unwrap()
+            .record
+            .job
+            .job_id;
+        let runner = Runner::new(store.clone(), locks, Arc::new(CancelThenRetryable));
+        let outcome = runner.run(&id).unwrap();
+        assert_cancelled(&store, &id, outcome);
     }
 
     #[test]
