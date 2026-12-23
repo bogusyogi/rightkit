@@ -13819,7 +13819,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-sandbox"
-version = "0.7.0"
+version = "0.7.1"
 dependencies = [
  "async-trait",
  "libc 0.2.191",
