@@ -240,9 +240,8 @@ pub(crate) fn enforce_path_deny(
     Ok(())
 }
 
-#[cfg(test)]
+#[cfg(all(test, windows))]
 mod symlink_escape_tests {
-    #![cfg(windows)]
     use super::*;
     use tempfile::tempdir;
 

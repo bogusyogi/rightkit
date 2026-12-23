@@ -404,9 +404,8 @@ impl From<std::io::Error> for JobError {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "store"))]
 mod tests {
-    #![cfg(feature = "store")]
     use super::*;
     use rightkit_db::{DbError, UnreadableCause};
 
@@ -518,9 +517,8 @@ mod tests {
 /// Every open path classifies a file that is not a database as `Corrupt`, keeps the wire code and
 /// leaves the file where it was unless the recovery policy allows moving it. The file is made up
 /// bytes in a temporary directory.
-#[cfg(test)]
+#[cfg(all(test, feature = "store"))]
 mod restored_open_failure_tests {
-    #![cfg(feature = "store")]
     use crate::db::{DbOptions, RecoveryAction, RecoveryPolicy, UnreadablePolicy};
     use crate::{JobStore, OpenFailure, StoreConfig};
 

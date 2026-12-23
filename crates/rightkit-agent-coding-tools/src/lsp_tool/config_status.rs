@@ -461,18 +461,22 @@ pub(super) fn language_id(path: &Path) -> Option<&'static str> {
 #[cfg(test)]
 mod config_status_tests {
     use super::*;
-    use crate::context::ToolContext;
-    use rightkit_agent_policy::{PermissionMode, WorkspaceTrust};
-    use serde_json::json;
     use tempfile::tempdir;
 
-    fn ctx(root: &Path) -> ToolContext {
-        ToolContext::new("s1", root, PermissionMode::Bypass, WorkspaceTrust::Trusted)
+    /// Records the user's approval of every entry in a store of the test's own.
+    fn approve(store: &Path, root: &Path, config: &LspWorkspaceConfig) {
+        let change = LspSettingsChange {
+            approved: config.servers.clone(),
+            ..Default::default()
+        };
+        save_in(store, root, &change).unwrap();
     }
 
     #[test]
-    fn workspace_lsp_config_roundtrips_and_status_prefers_config() {
+    fn workspace_lsp_config_roundtrips_and_status_prefers_the_approved_config() {
         let dir = tempdir().unwrap();
+        let outside = tempdir().unwrap();
+        let store = outside.path().join("approvals.json");
         let executable = dir.path().join("custom-rust-analyzer.exe");
         std::fs::write(&executable, "test executable identity").unwrap();
         let config = LspWorkspaceConfig {
@@ -486,9 +490,12 @@ mod config_status_tests {
 
         write_lsp_workspace_config(dir.path(), &config).unwrap();
 
-        let loaded = load_lsp_workspace_config(dir.path());
+        let loaded = load_lsp_workspace_config(dir.path()).unwrap();
         assert_eq!(loaded, config);
-        let status = lsp_status(dir.path());
+        let target = dir.path().join("lib.rs");
+        assert!(server_config(&target, dir.path(), Some(&store)).is_none());
+        approve(&store, dir.path(), &config);
+        let status = status_with(dir.path(), Some(&store));
         let rust = status
             .servers
             .iter()
@@ -506,28 +513,26 @@ mod config_status_tests {
         assert_eq!(rust.source, "workspace-config");
         assert!(status.fallback_enabled);
 
-        let target = dir.path().join("lib.rs");
-        let resolved =
-            server_config_from_args_or_path(&json!({}), &target, &ctx(dir.path())).unwrap();
+        let resolved = server_config(&target, dir.path(), Some(&store)).unwrap();
         assert_eq!(resolved.server_path, executable.display().to_string());
     }
 
     #[test]
-    fn configured_missing_server_is_not_reported_available() {
+    fn an_approved_server_that_is_missing_is_not_reported_available() {
         let dir = tempdir().unwrap();
-        write_lsp_workspace_config(
-            dir.path(),
-            &LspWorkspaceConfig {
-                servers: vec![LspWorkspaceServer {
-                    language: "python".to_string(),
-                    extensions: vec!["py".to_string()],
-                    server_path: "rightkit-agent-deliberately-missing-pyright-server".to_string(),
-                    server_args: vec!["--stdio".to_string()],
-                }],
-            },
-        )
-        .unwrap();
-        let status = lsp_status(dir.path());
+        let outside = tempdir().unwrap();
+        let store = outside.path().join("approvals.json");
+        let config = LspWorkspaceConfig {
+            servers: vec![LspWorkspaceServer {
+                language: "python".to_string(),
+                extensions: vec!["py".to_string()],
+                server_path: "rightkit-agent-deliberately-missing-pyright-server".to_string(),
+                server_args: vec!["--stdio".to_string()],
+            }],
+        };
+        write_lsp_workspace_config(dir.path(), &config).unwrap();
+        approve(&store, dir.path(), &config);
+        let status = status_with(dir.path(), Some(&store));
         let python = status
             .servers
             .iter()
@@ -536,12 +541,7 @@ mod config_status_tests {
         assert_eq!(python.source, "workspace-config");
         assert!(!python.available);
         assert!(python.effective_path.is_none());
-        assert!(server_config_from_args_or_path(
-            &json!({}),
-            &dir.path().join("x.py"),
-            &ctx(dir.path())
-        )
-        .is_none());
+        assert!(server_config(&dir.path().join("x.py"), dir.path(), Some(&store)).is_none());
     }
 
     #[test]
