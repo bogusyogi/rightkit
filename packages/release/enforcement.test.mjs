@@ -17,6 +17,12 @@ test("EN planted cases fail EN1-EN7", () => {
   ];
   for (const [f, id] of cases) assert.ok(scanEnforcement([f], { journeyCrates: new Set(["crates/journey"]) }).some((x) => x.id === id), id);
   assert.equal(scanEnforcement([{ path: "src/a.mjs", text: "real data" }]).length, 0);
+  // The skill documents Prana ships are not its tests or judge files; code among them, and the same names anywhere else, are judged.
+  const shipped = { "membrane/skill-library/qa/evals.json": "a fixture", "membrane/skill-library/architect/acceptance-ledger.md": "x" };
+  const judged = { "membrane/skill-library/qa/run.py": "x = Fake()", "hub/evals.json": "a fixture", "docs/acceptance-ledger.md": "x" };
+  const scan = (texts) => scanSnapshotEnforcement({ files: Object.keys(texts), readFile: (rel) => texts[rel], appOwned: true, mode: "blocking" }).findings.map((x) => `${x.id} ${x.path}`).sort();
+  assert.deepEqual(scan(shipped), []);
+  assert.deepEqual(scan(judged), ["EN3 hub/evals.json", "EN3 membrane/skill-library/qa/run.py", "EN7 docs/acceptance-ledger.md"]);
   // Prana, 23 December 2026: a design mockup is not mock data; the names of mock data still are.
   for (const text of ["docs/mockups/Pulse-Mockups", "Visual Mockup Required"]) assert.deepEqual(scanEnforcement([{ path: "src/a.mjs", text }]), [], text);
   for (const text of ["MockUser", "new Mock()", "MockupsterData"]) assert.deepEqual(scanEnforcement([{ path: "src/a.mjs", text }]).map((x) => x.id), ["EN3"], text);

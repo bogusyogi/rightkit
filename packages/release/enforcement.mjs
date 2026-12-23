@@ -103,6 +103,10 @@ export function parseEnforcementExceptions(text) {
   return { entries, errors };
 }
 
+// The skill documents Prana ships to its users: prose and data about tests and acceptance, in files the app's own tests never read. The names
+// in them are not fake data, switches or judge files (prana, 23 December 2026). Code among them (py, jsx) is judged as anywhere else.
+const SHIPPED_DOCUMENT = /^membrane\/skill-library\/.*\.(?:md|json|ya?ml|txt)$/;
+const documentary = (finding) => !["EN2", "EN4"].includes(finding.id) && SHIPPED_DOCUMENT.test(norm(finding.path));
 const excepted = (entries, finding) => entries.some((x) => x.rule === finding.id && (x.path.endsWith("/") ? norm(finding.path).startsWith(x.path) : norm(finding.path) === x.path));
 
 export function scanEnforcement(files = [], { journeyCrates = new Set(), approvedTests = new Set(), exceptionFile = ENFORCEMENT_EXCEPTION_FILE } = {}) {
@@ -238,7 +242,7 @@ export function scanSnapshotEnforcement({
     }
     scanFiles.push({ path: rel, text: bytes.toString("utf8"), appOwned: isApp(rel) });
   }
-  const findings = [...scanEnforcement(scanFiles, { journeyCrates: crates, approvedTests, exceptionFile }), ...extra];
+  const findings = [...scanEnforcement(scanFiles, { journeyCrates: crates, approvedTests, exceptionFile }), ...extra].filter((f) => !documentary(f));
   const lines = findings.map((f) => `${f.id} ${f.path}: ${f.detail}`);
   const ok = mode === "advisory" || (findings.length === 0 && unreadable.length === 0);
   return { mode, ok, scanned: scanFiles.length, skipped: skipped.length, unreadable, findings, lines };
