@@ -6,6 +6,15 @@
 
 - The skills panels and diagnostics readiness take their derivations from `@rightkit/agent-ui-settings`.
 
+- `hooks/useHarnessStatus` gains `attestationAge`.
+- New: `components/run/runFacts` (model, span, cost and reply parsing), `components/run/useRunStrip` and `components/run/useRunPanel`.
+- New: `components/app/usageDerivations` (`contextUsage`, `rateLimitChoices`).
+- New: `components/app/useLegalGate`, `components/app/useAccountNotices` and `components/app/composerIsland/useActivityStack`.
+- `useAttentionPanel` now returns `actions` and `needsDecisionCount`.
+- `useBotsPane` now owns run, enable, export, delete and import; `BotsPaneLabels` gains their wording.
+- New: `components/useSidebarSessions` and `components/review/useEditedFiles`.
+- New: `components/delivery/useDeliveryPanel` and `components/environments/useEnvironmentsPanel` (pane loading, gates and actions).
+- New: `components/panels/useFilePalettes` (`useQuickOpen`, `useRecentFiles`), which the quick-open and recent-file panels use.
 - New entry point `hooks/useSkillsRuntime`. It also returns `runSelectedSkillProposalBenchmark`, which has the engine run the proposal benchmark.
 - Add `components/review/undoRunFiles`.
 - New: `useSearchPanel`, `useAttentionPanel` and `useSkillsPicker`, which the panels of the same names now use.

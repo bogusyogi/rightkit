@@ -8,9 +8,8 @@
 //   - Esc to close (RightKit ModalShell)
 //   - substring match on the workspace-relative path (case-insensitive)
 
-import { useListNavigation } from "@rightkit/platform-ui/headless";
 import { ModalShell } from "@rightkit/react-shell/react";
-import { useMemo, useState } from "react";
+import { useQuickOpen } from "./useFilePalettes";
 import type { WorkspaceEntry } from "@rightkit/agent-ui-core/lib/types/workspace-files";
 
 export interface WorkspaceQuickOpenProps {
@@ -20,42 +19,13 @@ export interface WorkspaceQuickOpenProps {
   onPick: (path: string) => void;
 }
 
-const MAX_VISIBLE = 64;
-
-function flatten(entries: WorkspaceEntry[], prefix = ""): string[] {
-  // Sub-entries are not pre-loaded by the root handler; the palette only offers
-  // what the panel already knows about. A refresh after expanding directories
-  // adds more paths to this list.
-  return entries.map((entry) => (prefix ? `${prefix}/${entry.name}` : entry.name));
-}
-
 export default function WorkspaceQuickOpen({
   workspaceRoot,
   entries,
   onClose,
   onPick,
 }: WorkspaceQuickOpenProps) {
-  const [query, setQuery] = useState("");
-
-  const candidates = useMemo(() => flatten(entries), [entries]);
-  const filtered = useMemo(() => {
-    const normalized = query.trim().toLowerCase();
-    if (!normalized) return candidates;
-    return candidates.filter((candidate) => candidate.toLowerCase().includes(normalized));
-  }, [candidates, query]);
-  const visible = useMemo(() => filtered.slice(0, MAX_VISIBLE), [filtered]);
-
-  const nav = useListNavigation({
-    count: visible.length,
-    resetKey: query,
-    homeEnd: false,
-    scrollIntoView: true,
-    idPrefix: "quick-open",
-    onActivate: (index) => {
-      const pick = visible[index];
-      if (pick) onPick(pick);
-    },
-  });
+  const { query, setQuery, visible, nav } = useQuickOpen(entries, onPick);
 
   return (
     <ModalShell
