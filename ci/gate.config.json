@@ -803,6 +803,12 @@
         "win32"
       ],
       "platformsReason": "its ASR, keyword-spotting and trigger-audio paths (rightkit-dictation-inference asr, kws, trigger_audio_cut) exist only on macOS and Windows; on Linux it does not compile (Mac release run 2026-11-07: 34 errors on x86_64-unknown-linux-gnu)"
+    },
+    "rightkit-mesh-ffi": {
+      "platforms": [
+        "darwin"
+      ],
+      "platformsReason": "it is the static library phones link, and its [patch.crates-io] replaces netwatch with ios-netwatch, which reads BSD getifaddrs records (sa_len, AF_LINK, sockaddr_dl); on Windows and Linux netwatch does not compile (shared CI run 51236360444, windows rust-mesh-ffi: 13 errors)"
     }
   },
   "scratchCheckoutAllowlist": [
