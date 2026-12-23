@@ -101,7 +101,10 @@ pub fn install(config: IngestHostConfig) -> Result<(), HostConfigError> {
         ("cloud.container", config.cloud.container),
         ("cloud.zone", config.cloud.zone),
         ("cloud.subscription", config.cloud.subscription),
-        ("cloud.requests_extras_key", config.cloud.requests_extras_key),
+        (
+            "cloud.requests_extras_key",
+            config.cloud.requests_extras_key,
+        ),
     ] {
         if value.is_empty() {
             return Err(HostConfigError::EmptyName(field));
@@ -130,5 +133,198 @@ pub fn host() -> &'static IngestHostConfig {
             eprintln!("no ingest host is installed (host::install)");
             std::process::abort();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_support::{host_config, install_host};
+
+    #[test]
+    fn install_accepts_the_complete_config_and_host_returns_it() {
+        install_host();
+        let config = host();
+        assert_eq!(config.product, "Test Product");
+        assert_eq!(config.cloud.zone, "TestZone");
+        assert_eq!(config.licence.credential_service, "test-credential-service");
+    }
+
+    #[test]
+    fn install_rejects_each_empty_required_name_by_its_field() {
+        let base = host_config();
+        let cases: Vec<(IngestHostConfig, &'static str)> = vec![
+            (
+                IngestHostConfig {
+                    product: "",
+                    ..base
+                },
+                "product",
+            ),
+            (
+                IngestHostConfig {
+                    engine_name: "",
+                    ..base
+                },
+                "engine_name",
+            ),
+            (
+                IngestHostConfig {
+                    licence: LicenceNames {
+                        app_key: "",
+                        ..base.licence
+                    },
+                    ..base
+                },
+                "licence.app_key",
+            ),
+            (
+                IngestHostConfig {
+                    licence: LicenceNames {
+                        host: "",
+                        ..base.licence
+                    },
+                    ..base
+                },
+                "licence.host",
+            ),
+            (
+                IngestHostConfig {
+                    licence: LicenceNames {
+                        credential_service: "",
+                        ..base.licence
+                    },
+                    ..base
+                },
+                "licence.credential_service",
+            ),
+            (
+                IngestHostConfig {
+                    licence: LicenceNames {
+                        device_account: "",
+                        ..base.licence
+                    },
+                    ..base
+                },
+                "licence.device_account",
+            ),
+            (
+                IngestHostConfig {
+                    cloud: CloudNames {
+                        container: "",
+                        ..base.cloud
+                    },
+                    ..base
+                },
+                "cloud.container",
+            ),
+            (
+                IngestHostConfig {
+                    cloud: CloudNames {
+                        zone: "",
+                        ..base.cloud
+                    },
+                    ..base
+                },
+                "cloud.zone",
+            ),
+            (
+                IngestHostConfig {
+                    cloud: CloudNames {
+                        subscription: "",
+                        ..base.cloud
+                    },
+                    ..base
+                },
+                "cloud.subscription",
+            ),
+            (
+                IngestHostConfig {
+                    cloud: CloudNames {
+                        requests_extras_key: "",
+                        ..base.cloud
+                    },
+                    ..base
+                },
+                "cloud.requests_extras_key",
+            ),
+        ];
+        for (config, field) in cases {
+            assert_eq!(
+                install(config),
+                Err(HostConfigError::EmptyName(field)),
+                "{field}"
+            );
+        }
+    }
+
+    #[test]
+    fn install_rejects_file_names_that_are_empty_have_separators_or_are_dot_segments() {
+        let base = host_config();
+        for bad in ["a/b", "a\\b", "/abs", ".", "..", ""] {
+            let cases = [
+                (
+                    IngestHostConfig {
+                        data_folder: bad,
+                        ..base
+                    },
+                    "data_folder",
+                ),
+                (
+                    IngestHostConfig {
+                        app_binary: bad,
+                        ..base
+                    },
+                    "app_binary",
+                ),
+                (
+                    IngestHostConfig {
+                        browser_marker: bad,
+                        ..base
+                    },
+                    "browser_marker",
+                ),
+                (
+                    IngestHostConfig {
+                        cloud: CloudNames {
+                            settings_file: bad,
+                            ..base.cloud
+                        },
+                        ..base
+                    },
+                    "cloud.settings_file",
+                ),
+            ];
+            for (config, field) in cases {
+                assert_eq!(
+                    install(config),
+                    Err(HostConfigError::NotAFileName(field)),
+                    "{field} = {bad:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn host_config_errors_name_the_offending_field_in_their_message() {
+        assert_eq!(
+            HostConfigError::EmptyName("product").to_string(),
+            "the ingest host config has no product"
+        );
+        assert_eq!(
+            HostConfigError::NotAFileName("data_folder").to_string(),
+            "the ingest host config's data_folder is not a plain file name"
+        );
+    }
+
+    #[test]
+    fn a_later_install_does_not_replace_the_first_config() {
+        install_host();
+        let other = IngestHostConfig {
+            product: "Other Product",
+            ..host_config()
+        };
+        assert_eq!(install(other), Ok(()));
+        assert_eq!(host().product, "Test Product");
     }
 }

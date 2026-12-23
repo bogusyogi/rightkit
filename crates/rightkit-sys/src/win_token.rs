@@ -136,3 +136,53 @@ pub fn run_elevated_hidden(exe: &Path, arguments: &str) -> bool {
     };
     (result.0 as isize) > 32
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{pipe_server, process_elevated, run_elevated_hidden, user_sid_of};
+    use std::fs::File;
+    use windows::Win32::System::Threading::GetCurrentProcess;
+
+    // Runs whoami, whose SID and label output does not change with the display language.
+    fn whoami(args: &[&str]) -> String {
+        let output = std::process::Command::new("whoami")
+            .args(args)
+            .output()
+            .expect("whoami starts");
+        assert!(
+            output.status.success(),
+            "whoami exited with {}",
+            output.status
+        );
+        String::from_utf8_lossy(&output.stdout).into_owned()
+    }
+
+    #[test]
+    fn process_elevated_matches_the_high_integrity_label_whoami_reports() {
+        // S-1-16-12288 is the High mandatory level, listed only for an elevated token.
+        let elevated = whoami(&["/groups"]).contains("S-1-16-12288");
+        assert_eq!(process_elevated(), elevated);
+    }
+
+    #[test]
+    fn user_sid_of_this_process_is_the_user_sid_whoami_reports() {
+        // SAFETY: GetCurrentProcess returns a pseudo handle that needs no close and is valid here.
+        let process = unsafe { GetCurrentProcess() };
+        let sid = user_sid_of(process).expect("the current token is readable");
+        assert!(sid.starts_with("S-1-5-"), "unexpected SID {sid}");
+        assert!(whoami(&["/user", "/fo", "csv", "/nh"]).contains(sid.as_str()));
+    }
+
+    #[test]
+    fn pipe_server_refuses_a_file_that_is_not_a_named_pipe() {
+        let file = File::open(std::env::current_exe().expect("test binary path"))
+            .expect("the test binary opens");
+        assert!(pipe_server(&file).is_none());
+    }
+
+    #[test]
+    fn run_elevated_hidden_reports_failure_for_a_program_that_is_not_there() {
+        let missing = std::env::temp_dir().join("rightkit-sys-f10-no-such-program.exe");
+        assert!(!run_elevated_hidden(&missing, ""));
+    }
+}
