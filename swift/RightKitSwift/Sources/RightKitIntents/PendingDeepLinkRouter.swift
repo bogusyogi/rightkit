@@ -54,6 +54,37 @@ public final class PendingDeepLinkRouter<Route: Equatable & Sendable> {
         pendingRoute = nil
     }
 
+    /// Follows the pending route from a session list. The three named routes are cleared without a computer;
+    /// anything else is resolved against `client` and opened. Without a client the route stays pending.
+    public func followFromSessionList<Client>(
+        pairing: Route,
+        newSession: Route,
+        sessionList: Route,
+        openPairing: () -> Void,
+        openNewSession: () -> Void,
+        client: () -> Client?,
+        resolve: @MainActor (Client) async -> String?,
+        open: @MainActor (Client, String) async -> Void
+    ) async {
+        if pendingRoute == pairing {
+            clearPendingRoute()
+            openPairing()
+            return
+        }
+        if pendingRoute == newSession {
+            clearPendingRoute()
+            openNewSession()
+            return
+        }
+        if pendingRoute == sessionList {
+            clearPendingRoute()
+            return
+        }
+        guard let client = client() else { return }
+        guard let sessionID = await resolve(client) else { return }
+        await open(client, sessionID)
+    }
+
     public func clearError() {
         errorMessage = nil
     }

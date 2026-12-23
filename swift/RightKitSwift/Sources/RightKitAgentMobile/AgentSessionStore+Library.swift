@@ -12,6 +12,18 @@ extension AgentSessionStore where Message == TranscriptMessage {
 }
 
 extension AgentSessionStore {
+    /// The newest chats by last update, at most `limit`.
+    public func recent(limit: Int) -> [Record] {
+        Array(sessions.sorted { $0.updatedAt > $1.updatedAt }.prefix(limit))
+    }
+
+    public var favoriteSessions: [Record] { activeSessions.filter(\.favorite) }
+
+    /// The first `limit` active chats that are not favorites.
+    public func unfavoritedSessions(limit: Int) -> [Record] {
+        Array(activeSessions.filter { !$0.favorite }.prefix(limit))
+    }
+
     /// Every conversation sharing the origin of `id`, oldest first; empty when `id` names none.
     public func lineage(of id: String?) -> [Record] {
         guard let id, let current = record(id: id) else { return [] }

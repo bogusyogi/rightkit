@@ -173,6 +173,14 @@ public struct SyncedCredentialReconciler: Sendable {
         (try? readResult(account).get()).flatMap { $0 }
     }
 
+    /// The value only while sync is on and it is not blank.
+    public func readWhenSyncEnabled(_ account: String) -> String? {
+        guard isSyncEnabled, let value = read(account),
+              !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        else { return nil }
+        return value
+    }
+
     /// ``read(_:)`` that tells absence from a copy that could not be read. The device copy still
     /// answers for a synchronized one that failed; without it the failure is returned.
     public func readResult(_ account: String) -> Result<String?, AppleCredentialError> {

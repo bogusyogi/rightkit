@@ -203,6 +203,14 @@ public struct AgentAskUserDraft: Equatable, Sendable {
         }
     }
 
+    /// The answers to send; nil while a question is unanswered or a send is already under way.
+    public func submission(
+        for questions: [LocalAskUserQuestion], isSubmitting: Bool
+    ) -> [LocalAskUserAnswer]? {
+        guard answersAll(questions), !isSubmitting else { return nil }
+        return answers(to: questions)
+    }
+
     /// One answer per question, chosen options in the order the question lists them.
     public func answers(to questions: [LocalAskUserQuestion]) -> [LocalAskUserAnswer] {
         questions.map { question in
