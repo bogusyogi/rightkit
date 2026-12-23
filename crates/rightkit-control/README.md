@@ -123,7 +123,7 @@ WebKitGTK lays out, paints and takes input only in a mapped view. When the run a
 
 ## Status
 
-The pass check is exercised by the registry consumer `ci/consumers/rightkit-control`. The service was ported from `rightkit-qa`'s embedded control server with `eval`, fixtures, the QA marker and the suite-root override removed; no journey has driven an app through it yet. No tests ship in the crate (E2E-TESTING-STANDARD D7).
+The pass check is exercised by the registry consumer `ci/consumers/rightkit-control`. The service was ported from `rightkit-qa`'s embedded control server with `eval`, fixtures, the QA marker and the suite-root override removed; no journey has driven an app through it yet. On macOS `tests/live_window` sends key and pointer orders to a real, hidden WKWebView; it does not go through the owner door, a batch or the Go client. No tests ship in the crate (E2E-TESTING-STANDARD D7).
 
 ## Private dev entry point
 

@@ -228,16 +228,21 @@ const WATCHDOG_ARM_TIMEOUT: std::time::Duration = std::time::Duration::from_secs
 /// holding two `EVFILT_PROC | NOTE_EXIT` knotes (macOS), or polling two pidfds (Linux), one on
 /// this process (the supervisor), one on the child. It acts as follows:
 ///
-/// - the child exits first: the watchdog exits, nothing is signalled;
-/// - the supervisor exits first (including `SIGKILL`, with no cleanup): unless the child has
-///   exited meanwhile, `SIGTERM` goes to the child's process group, and `SIGKILL` two seconds
-///   later if the child is still there, then the watchdog exits.
+/// - the child exits first: the watchdog waits 200 ms for the supervisor's exit; if none arrives
+///   the child left on its own, the watchdog exits and nothing is signalled, so members the child
+///   left running stay, also when the supervisor dies later;
+/// - the supervisor exits first (including `SIGKILL`, with no cleanup): `SIGTERM` goes to the
+///   child's process group, and `SIGKILL` two seconds later if any member is still there (the
+///   child itself may already be gone), then the watchdog exits.
 ///
 /// This function returns only after the watchdog reported that both knotes are registered
 /// (the report pipe), while the child is still this process's unreaped child, so its pid cannot
 /// have been recycled when it was registered. A child that already exited when the knote was
-/// registered (`ESRCH`) needs no tie and counts as armed. On any failure the caller must stop
-/// the child: it has no tie.
+/// registered (`ESRCH`) counts as armed and is treated as a child that exited first. On any
+/// failure the caller must stop the child: it has no tie.
+///
+/// A `child` of 0 or 1, or this process's own group, is refused: its negation would signal
+/// processes that are not the child's.
 ///
 /// Only async-signal-safe calls run in the forked processes (`fork`, `setsid`, `open`, `dup2`,
 /// `close`, `kqueue`, `kevent` or `pidfd_open` and `poll`, `kill`, `nanosleep`, `write`,
@@ -254,6 +259,10 @@ pub(crate) fn arm_parent_death_watch(child: u32) -> io::Result<()> {
     // SAFETY: getpid has no preconditions.
     let supervisor = unsafe { libc::getpid() };
     let child = child as libc::pid_t;
+    // SAFETY: getpgrp has no preconditions.
+    if child <= 1 || child == unsafe { libc::getpgrp() } {
+        return Err(io::Error::from(io::ErrorKind::InvalidInput));
+    }
     // Listed before the fork (allocation is not allowed after it) so the watchdog can close
     // every descriptor it inherited: holding another child's pipe end would stop its reader
     // from ever seeing EOF.
@@ -461,29 +470,33 @@ fn run_watchdog(
                 _ => {}
             }
         }
-        // The child already exited (the number is released only when it is reaped, which has not
-        // happened, but XNU hides an exiting process from registration): nothing to tie.
-        if child_error == libc::ESRCH {
-            report(b'A');
-            libc::_exit(0);
-        }
-        if child_error != 0 || (parent_error != 0 && parent_error != libc::ESRCH) {
+        // `ESRCH` for the child: it already exited (XNU hides an exiting process from
+        // registration). What it started may still run, so this is a child that left first.
+        if (child_error != 0 && child_error != libc::ESRCH)
+            || (parent_error != 0 && parent_error != libc::ESRCH)
+        {
             report(b'F');
             libc::_exit(1);
         }
         report(b'A');
         // `ESRCH` for the supervisor: it died before registration, so act at once.
         let mut parent_dead = parent_error == libc::ESRCH;
+        let mut child_left = child_error == libc::ESRCH;
+        // A child exit can be reported a moment before the supervisor's (a child that reads the
+        // supervisor's pipe sees EOF first): as on Linux, give the supervisor a short window
+        // before deciding the child left on its own.
+        let window = libc::timespec {
+            tv_sec: 0,
+            tv_nsec: 200_000_000,
+        };
         let mut out: [libc::kevent; 2] = std::mem::zeroed();
         while !parent_dead {
-            let count = libc::kevent(
-                kq,
-                std::ptr::null(),
-                0,
-                out.as_mut_ptr(),
-                2,
-                std::ptr::null(),
-            );
+            let timeout: *const libc::timespec = if child_left {
+                &window
+            } else {
+                std::ptr::null()
+            };
+            let count = libc::kevent(kq, std::ptr::null(), 0, out.as_mut_ptr(), 2, timeout);
             if count < 0 {
                 if *libc::__error() == libc::EINTR {
                     continue;
@@ -491,37 +504,29 @@ fn run_watchdog(
                 libc::_exit(1);
             }
             let events = &out[..count as usize];
-            if events.iter().any(|e| e.ident == child as usize) {
-                libc::_exit(0); // the child left first: nothing to do
-            }
             if events.iter().any(|e| e.ident == supervisor as usize) {
                 parent_dead = true;
+            } else if count == 0 {
+                libc::_exit(0); // the window passed: the child left on its own
+            } else if events.iter().any(|e| e.ident == child as usize) {
+                child_left = true;
             }
         }
-        // One last non-blocking look: a child that exited with the supervisor is left alone.
-        let count = libc::kevent(kq, std::ptr::null(), 0, out.as_mut_ptr(), 2, &no_wait);
-        if count > 0
-            && out[..count as usize]
-                .iter()
-                .any(|e| e.ident == child as usize)
-        {
+        // The child leads its own group (setpgid/setsid before exec), so -child is its group.
+        // The child itself is no guide from here: it may leave while what it started stays, so
+        // only an empty group ends the wait (as on Linux).
+        if libc::kill(-child, libc::SIGTERM) != 0 {
             libc::_exit(0);
         }
-        // The child leads its own group (setpgid/setsid before exec), so -child is its group.
-        libc::kill(-child, libc::SIGTERM);
         let step = libc::timespec {
             tv_sec: 0,
             tv_nsec: WATCHDOG_STEP_NANOS,
         };
         for _ in 0..WATCHDOG_GRACE_STEPS {
-            let count = libc::kevent(kq, std::ptr::null(), 0, out.as_mut_ptr(), 2, &step);
-            if count > 0
-                && out[..count as usize]
-                    .iter()
-                    .any(|e| e.ident == child as usize)
-            {
+            if libc::kill(-child, 0) != 0 {
                 libc::_exit(0);
             }
+            libc::nanosleep(&step, std::ptr::null_mut());
         }
         libc::kill(-child, libc::SIGKILL);
         libc::_exit(0);
@@ -666,7 +671,7 @@ fn run_watchdog(
                 }
             }
         }
-        // Unlike macOS, the child itself is no guide here: the direct child's death signal fires
+        // The child itself is no guide here: the direct child's death signal fires
         // with the supervisor's exit, so the child is usually already gone while what it started
         // is not. The child leads its own group (setpgid/setsid before exec), so -child is its
         // group, and a group id is not handed out again while any member lives: signalling -child
