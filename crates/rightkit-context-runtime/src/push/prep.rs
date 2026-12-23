@@ -325,7 +325,7 @@ pub fn prep_files_with_policy(
             out.push(PrepEntry {
                 recovery: None,
                 budget_met: None,
-                token_basis: "lexical_whitespace_v1",
+                token_basis: compress::token_basis(),
                 orig: orig_str,
                 kind: "missing".into(),
                 prepared: None,
@@ -347,7 +347,7 @@ pub fn prep_files_with_policy(
             out.push(PrepEntry {
                 recovery: None,
                 budget_met: None,
-                token_basis: "lexical_whitespace_v1",
+                token_basis: compress::token_basis(),
                 orig: orig_str,
                 kind: "missing".into(),
                 prepared: None,
@@ -379,7 +379,7 @@ pub fn prep_files_with_policy(
                     kind: "recovery-unavailable".into(),
                     recovery: None,
                     budget_met: Some(false),
-                    token_basis: "lexical_whitespace_v1",
+                    token_basis: compress::token_basis(),
                     prepared: None,
                     before_bytes: Some(before_bytes),
                     after_bytes: None,
@@ -404,7 +404,7 @@ pub fn prep_files_with_policy(
                 out.push(PrepEntry {
                     recovery: None,
                     budget_met: None,
-                    token_basis: "lexical_whitespace_v1",
+                    token_basis: compress::token_basis(),
                     orig: orig_str,
                     kind: "missing".into(),
                     prepared: None,
@@ -420,7 +420,7 @@ pub fn prep_files_with_policy(
             out.push(PrepEntry {
                 recovery: None,
                 budget_met: None,
-                token_basis: "lexical_whitespace_v1",
+                token_basis: compress::token_basis(),
                 orig: orig_str,
                 kind: "copy".into(),
                 prepared: Some(prepared_path.to_string_lossy().to_string()),
@@ -449,7 +449,7 @@ pub fn prep_files_with_policy(
                 out.push(PrepEntry {
                     recovery: None,
                     budget_met: None,
-                    token_basis: "lexical_whitespace_v1",
+                    token_basis: compress::token_basis(),
                     orig: orig_str,
                     kind: "missing".into(),
                     prepared: None,
@@ -465,7 +465,7 @@ pub fn prep_files_with_policy(
             out.push(PrepEntry {
                 recovery: None,
                 budget_met: None,
-                token_basis: "lexical_whitespace_v1",
+                token_basis: compress::token_basis(),
                 orig: orig_str,
                 kind: "copy-structured".into(),
                 prepared: Some(prepared_path.to_string_lossy().to_string()),
@@ -527,7 +527,7 @@ pub fn prep_files_with_policy(
                 out.push(PrepEntry {
                     recovery: None,
                     budget_met: None,
-                    token_basis: "lexical_whitespace_v1",
+                    token_basis: compress::token_basis(),
                     orig: orig_str,
                     kind: "missing".into(),
                     prepared: None,
@@ -543,7 +543,7 @@ pub fn prep_files_with_policy(
             out.push(PrepEntry {
                 recovery: None,
                 budget_met: None,
-                token_basis: "lexical_whitespace_v1",
+                token_basis: compress::token_basis(),
                 orig: orig_str,
                 kind,
                 prepared: Some(prepared_path.to_string_lossy().to_string()),
@@ -575,7 +575,7 @@ pub fn prep_files_with_policy(
                 out.push(PrepEntry {
                     recovery: None,
                     budget_met: None,
-                    token_basis: "lexical_whitespace_v1",
+                    token_basis: compress::token_basis(),
                     orig: orig_str,
                     kind: "missing".into(),
                     prepared: None,
@@ -592,7 +592,7 @@ pub fn prep_files_with_policy(
                 out.push(PrepEntry {
                     recovery: None,
                     budget_met: None,
-                    token_basis: "lexical_whitespace_v1",
+                    token_basis: compress::token_basis(),
                     orig: orig_str,
                     kind: "missing".into(),
                     prepared: None,
@@ -608,7 +608,7 @@ pub fn prep_files_with_policy(
             out.push(PrepEntry {
                 recovery: None,
                 budget_met: None,
-                token_basis: "lexical_whitespace_v1",
+                token_basis: compress::token_basis(),
                 orig: orig_str,
                 kind: "outline".into(),
                 prepared: Some(prepared_path.to_string_lossy().to_string()),
@@ -670,7 +670,7 @@ pub fn prep_files_with_policy(
             out.push(PrepEntry {
                 recovery: None,
                 budget_met: None,
-                token_basis: "lexical_whitespace_v1",
+                token_basis: compress::token_basis(),
                 orig: orig_str,
                 kind: "missing".into(),
                 prepared: None,
@@ -686,7 +686,7 @@ pub fn prep_files_with_policy(
         out.push(PrepEntry {
             recovery: None,
             budget_met: None,
-            token_basis: "lexical_whitespace_v1",
+            token_basis: compress::token_basis(),
             orig: orig_str,
             kind: "compress".into(),
             prepared: Some(prepared_path.to_string_lossy().to_string()),

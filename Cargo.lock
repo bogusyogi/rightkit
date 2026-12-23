@@ -11430,6 +11430,7 @@ dependencies = [
  "rightkit-search",
  "rightkit-sync",
  "rightkit-time",
+ "rightkit-wait",
  "ring",
  "ruzstd",
  "serde",

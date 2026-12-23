@@ -29,6 +29,7 @@ pub mod rules;
 pub mod scan;
 pub mod snapshot;
 pub mod storage_browser;
+pub mod storage_index;
 pub mod storage_search;
 pub mod store;
 pub mod volumes;

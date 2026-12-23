@@ -308,12 +308,21 @@ fn error_line_count(text: &str) -> usize {
 /// fall when text is appended.
 pub type TokenCounter = fn(&str) -> usize;
 
-static TOKEN_COUNTER: std::sync::OnceLock<TokenCounter> = std::sync::OnceLock::new();
+static TOKEN_COUNTER: std::sync::OnceLock<(TokenCounter, &str)> = std::sync::OnceLock::new();
 
-/// Name the counter every Push budget uses, once at startup. Returns `false` when
-/// one is already installed.
-pub fn install_token_counter(counter: TokenCounter) -> bool {
-    TOKEN_COUNTER.set(counter).is_ok()
+const WORD_COUNT_BASIS: &str = "lexical_whitespace_v1";
+
+/// Name the counter every Push budget uses, and the basis recorded beside its
+/// counts, once at startup. Returns `false` when one is already installed.
+pub fn install_token_counter(counter: TokenCounter, basis: &'static str) -> bool {
+    TOKEN_COUNTER.set((counter, basis)).is_ok()
+}
+
+/// Name of the counter behind [`estimate_tokens`].
+pub fn token_basis() -> &'static str {
+    TOKEN_COUNTER
+        .get()
+        .map_or(WORD_COUNT_BASIS, |&(_, basis)| basis)
 }
 
 /// Counts word-like spans instead of characters, so a budget cannot be defeated
@@ -326,7 +335,9 @@ fn word_count(text: &str) -> usize {
 /// the word count. The ONNX path may select content, but this accounting remains
 /// available when its large model assets are not.
 pub fn estimate_tokens(text: &str) -> usize {
-    TOKEN_COUNTER.get().copied().unwrap_or(word_count)(text)
+    TOKEN_COUNTER
+        .get()
+        .map_or(word_count as TokenCounter, |(counter, _)| *counter)(text)
 }
 
 /// Compress prose to a token budget while preserving safety-critical lines.
@@ -340,8 +351,60 @@ pub fn compress_to_budget(text: &str, budget_tokens: usize) -> BudgetCompression
     compress_to_budget_with_options(text, budget_tokens, false)
 }
 
+fn line_cost(line: &str) -> usize {
+    if line.trim().is_empty() {
+        0
+    } else {
+        estimate_tokens(line)
+    }
+}
+
+/// Lines marked to keep are copied; the rest share `ordinary_budget` in
+/// proportion to their size.
+fn render_within(lines: &[(&str, bool)], ordinary_budget: usize, no_onnx: bool) -> String {
+    let ordinary_tokens = lines
+        .iter()
+        .filter(|(_, keep)| !keep)
+        .map(|(line, _)| line_cost(line))
+        .sum::<usize>();
+    let mut out = String::new();
+    let mut remaining_budget = ordinary_budget;
+    let mut remaining_tokens = ordinary_tokens;
+    for (line, keep) in lines {
+        if *keep {
+            out.push_str(line);
+            continue;
+        }
+        let line_tokens = line_cost(line);
+        let line_budget = if remaining_tokens == 0 {
+            0
+        } else {
+            let numerator = (remaining_budget as u128)
+                .saturating_mul(line_tokens as u128)
+                .saturating_add(remaining_tokens as u128 - 1);
+            let divided = numerator / (remaining_tokens as u128);
+            usize::try_from(divided).unwrap_or(usize::MAX)
+        };
+        if line_tokens == 0 || line_budget >= line_tokens {
+            out.push_str(line);
+        } else {
+            let rate = line_budget as f32 / line_tokens as f32;
+            let piece =
+                truncate_to_tokens(&compress_with_options(line, rate, no_onnx), line_budget);
+            let closes_line = line.ends_with('\n') && !piece.is_empty() && !piece.ends_with('\n');
+            out.push_str(&piece);
+            if closes_line {
+                out.push('\n');
+            }
+        }
+        remaining_budget = remaining_budget.saturating_sub(line_budget);
+        remaining_tokens = remaining_tokens.saturating_sub(line_tokens);
+    }
+    out
+}
+
 /// [`compress_to_budget`] with an explicit ONNX opt-out for deterministic
-/// hooks and tests.
+/// hooks and tests. Text already within the budget is returned unchanged.
 pub fn compress_to_budget_with_options(
     text: &str,
     budget_tokens: usize,
@@ -363,8 +426,18 @@ pub fn compress_to_budget_with_options(
             in_fence = !in_fence;
         }
     }
-    // `split_inclusive` omits no content, including an empty final segment.
     let protected_tokens = estimate_tokens(&protected);
+    if input_tokens <= budget_tokens {
+        return BudgetCompression {
+            text: text.to_string(),
+            input_tokens,
+            output_tokens: input_tokens,
+            budget_tokens,
+            protected_tokens,
+            budget_met: true,
+            recovery_marker: None,
+        };
+    }
     if protected_tokens > budget_tokens {
         return BudgetCompression {
             text: text.to_string(),
@@ -373,60 +446,21 @@ pub fn compress_to_budget_with_options(
             budget_tokens,
             protected_tokens,
             budget_met: false,
-            // No durable source publication occurs at this pure transform
-            // boundary; do not emit an unresolvable recovery handle.
             recovery_marker: None,
         };
     }
 
-    let ordinary_tokens = lines
-        .iter()
-        .filter(|(_, keep)| !keep)
-        .map(|(line, _)| estimate_tokens(line))
-        .sum::<usize>();
-    let ordinary_budget = budget_tokens.saturating_sub(protected_tokens);
-    let mut out = String::with_capacity(text.len());
-    let mut remaining_budget = ordinary_budget;
-    let mut remaining_tokens = ordinary_tokens;
-    for (line, keep) in lines {
-        if keep {
-            out.push_str(line);
-            continue;
+    let mut ordinary_budget = budget_tokens - protected_tokens;
+    let mut out = render_within(&lines, ordinary_budget, no_onnx);
+    let mut output_tokens = estimate_tokens(&out);
+    for _ in 0..8 {
+        if output_tokens <= budget_tokens || ordinary_budget == 0 {
+            break;
         }
-        let line_tokens = estimate_tokens(line);
-        let line_budget = if remaining_tokens == 0 {
-            0
-        } else {
-            // Ceiling division of `remaining_budget * line_tokens / remaining_tokens`.
-            // The product can exceed `usize::MAX` for large budgets/token counts, so
-            // compute it in `u128` and saturate back into `usize` rather than risk a
-            // silent wrap (which would corrupt the delivered budget accounting).
-            let numerator = (remaining_budget as u128)
-                .saturating_mul(line_tokens as u128)
-                .saturating_add(remaining_tokens as u128 - 1);
-            let divided = numerator / (remaining_tokens as u128);
-            usize::try_from(divided).unwrap_or(usize::MAX)
-        };
-        if line_budget >= line_tokens {
-            out.push_str(line);
-        } else {
-            let rate = if line_tokens == 0 {
-                0.0
-            } else {
-                line_budget as f32 / line_tokens as f32
-            };
-            out.push_str(&truncate_to_tokens(
-                &compress_with_options(line, rate, no_onnx),
-                line_budget,
-            ));
-        }
-        remaining_budget = remaining_budget.saturating_sub(line_budget);
-        remaining_tokens = remaining_tokens.saturating_sub(line_tokens);
+        ordinary_budget = ordinary_budget.saturating_sub((output_tokens - budget_tokens).max(1));
+        out = render_within(&lines, ordinary_budget, no_onnx);
+        output_tokens = estimate_tokens(&out);
     }
-    if text.is_empty() {
-        out.clear();
-    }
-    let output_tokens = estimate_tokens(&out);
     BudgetCompression {
         text: out,
         input_tokens,
@@ -542,6 +576,21 @@ pub fn compress_with_options(text: &str, rate: f32, no_onnx: bool) -> String {
 
     // Deterministic heuristic fallback (always available).
     compress_prose(text, rate)
+}
+
+/// Compress through the ONNX model only: an error, never the heuristic, when it
+/// cannot run.
+pub fn compress_with_model(text: &str, rate: f32) -> Result<String, String> {
+    let rate = rate.clamp(0.0, 1.0);
+    #[cfg(feature = "llmlingua-onnx")]
+    {
+        compress_llmlingua_onnx(text, rate)
+    }
+    #[cfg(not(feature = "llmlingua-onnx"))]
+    {
+        let _ = (text, rate);
+        Err("compression was built without the llmlingua-onnx feature".to_owned())
+    }
 }
 
 /// Push-owned deterministic prose reduction. Markdown structure, source spans,
@@ -701,7 +750,7 @@ fn compress_run(run: &str, rate: f32) -> String {
 fn compress_llmlingua_onnx(text: &str, rate: f32) -> Result<String, String> {
     use rightkit_onnx::ort::{self, value::Tensor};
 
-    if rate <= 0.0 || text.is_empty() {
+    if text.is_empty() {
         return Ok(String::new());
     }
 
@@ -711,14 +760,14 @@ fn compress_llmlingua_onnx(text: &str, rate: f32) -> Result<String, String> {
             .encode(text, false)
             .map_err(|e| format!("tokenize: {e}"))?;
         let ids: Vec<i64> = enc.get_ids().iter().map(|&i| i as i64).collect();
+        let offsets = enc.get_offsets();
+        let protected = protected_ranges(text);
         if ids.is_empty() {
             return Ok(String::new());
         }
         let mut keep_prob = Vec::with_capacity(ids.len());
         let mut force_mask = Vec::with_capacity(ids.len());
 
-        // The model accepts at most 512 tokens. Score every chunk and select
-        // over the full input so long documents are never silently truncated.
         for chunk in token_chunks(&ids) {
             let n = chunk.len();
             let shape = [1i64, n as i64];
@@ -754,14 +803,79 @@ fn compress_llmlingua_onnx(text: &str, rate: f32) -> Result<String, String> {
             }));
         }
 
+        for (forced, (start, end)) in force_mask.iter_mut().zip(offsets) {
+            *forced |= protected
+                .iter()
+                .any(|(from, to)| *start < *to && *end > *from);
+        }
+
         let keep_set = select_keep_indices(&keep_prob, &force_mask, rate);
 
-        let kept_ids: Vec<u32> = keep_set.iter().map(|&i| ids[i] as u32).collect();
-        runtime
-            .tokenizer
-            .decode(&kept_ids, true)
-            .map_err(|e| format!("decode: {e}"))
+        let mut kept: Vec<(usize, usize)> = keep_set.iter().map(|&i| offsets[i]).collect();
+        kept.extend_from_slice(&protected);
+        Ok(join_ranges(text, kept))
     })
+}
+
+#[cfg(feature = "llmlingua-onnx")]
+fn protected_ranges(text: &str) -> Vec<(usize, usize)> {
+    let mut ranges = Vec::new();
+    let mut in_fence = false;
+    let mut line_start = 0;
+    for line in text.split_inclusive('\n') {
+        let fence = line.trim_start().starts_with("```") || line.trim_start().starts_with("~~~");
+        if fence || in_fence {
+            ranges.push((line_start, line_start + line.trim_end().len()));
+        } else {
+            let mut index = 0;
+            while index < line.len() {
+                if let Some((end, _)) = protected_span_at(line, index) {
+                    ranges.push((line_start + index, line_start + end));
+                    index = end;
+                    continue;
+                }
+                index += line[index..].chars().next().map_or(1, char::len_utf8);
+            }
+            for word in line.split_whitespace() {
+                let cited = word.match_indices(':').any(|(at, _)| {
+                    word[..at].contains('.')
+                        && word[at + 1..].starts_with(|c: char| c.is_ascii_digit())
+                });
+                if cited || word.contains("://") {
+                    let from = line_start + (word.as_ptr() as usize - line.as_ptr() as usize);
+                    ranges.push((from, from + word.len()));
+                }
+            }
+        }
+        if fence {
+            in_fence = !in_fence;
+        }
+        line_start += line.len();
+    }
+    ranges
+}
+
+#[cfg(feature = "llmlingua-onnx")]
+fn join_ranges(text: &str, mut ranges: Vec<(usize, usize)>) -> String {
+    ranges.sort_unstable();
+    let mut out = String::new();
+    let mut written = 0;
+    for (start, end) in ranges {
+        if end <= written {
+            continue;
+        }
+        if start > written && !out.is_empty() {
+            let gap = &text[written..start];
+            if gap.trim().is_empty() {
+                out.push_str(gap);
+            } else {
+                out.push(if gap.contains('\n') { '\n' } else { ' ' });
+            }
+        }
+        out.push_str(&text[start.max(written)..end]);
+        written = end;
+    }
+    out
 }
 
 #[cfg(feature = "llmlingua-onnx")]
@@ -916,8 +1030,26 @@ fn llmlingua_tokenizer_path() -> Result<std::path::PathBuf, String> {
     Ok(tokenizer)
 }
 
+/// Where a host that acquires the model itself keeps it: the model and tokenizer
+/// paths, fetched if need be.
+#[cfg(feature = "llmlingua-onnx")]
+pub type LlmlinguaAssets = fn() -> Result<(std::path::PathBuf, std::path::PathBuf), String>;
+
+#[cfg(feature = "llmlingua-onnx")]
+static LLMLINGUA_ASSETS: std::sync::OnceLock<LlmlinguaAssets> = std::sync::OnceLock::new();
+
+/// Name the host's model source once at startup. Returns `false` when one is
+/// already installed.
+#[cfg(feature = "llmlingua-onnx")]
+pub fn install_llmlingua_assets(assets: LlmlinguaAssets) -> bool {
+    LLMLINGUA_ASSETS.set(assets).is_ok()
+}
+
 #[cfg(feature = "llmlingua-onnx")]
 fn llmlingua_asset_paths() -> Result<(std::path::PathBuf, std::path::PathBuf), String> {
+    if let Some(assets) = LLMLINGUA_ASSETS.get() {
+        return assets();
+    }
     let manifest = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let model_env = crate::qa_env::llmlingua_model().and_then(|v| v.into_string().ok());
     let tok_env = crate::qa_env::llmlingua_tokenizer().and_then(|v| v.into_string().ok());
@@ -945,6 +1077,22 @@ mod token_counter_tests {
         assert_eq!(estimate_tokens("  one  two\nthree "), 3);
         assert_eq!(truncate_with("one two three", 2, word_count), "one two");
         assert_eq!(truncate_with("one two ", 2, word_count), "one two ");
+    }
+
+    #[test]
+    fn text_within_budget_is_returned_unchanged() {
+        let text = "alpha beta\n\ngamma\n";
+        let result = compress_to_budget_with_options(text, 3, true);
+        assert_eq!(result.text, text);
+        assert!(result.budget_met);
+    }
+
+    #[test]
+    fn a_trimmed_line_keeps_its_line_break() {
+        let text = "one two three four five six seven eight nine ten\nplain\n";
+        let result = compress_to_budget_with_options(text, 6, true);
+        assert!(result.budget_met);
+        assert!(result.text.contains('\n'));
     }
 
     #[test]
