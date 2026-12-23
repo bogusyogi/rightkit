@@ -1,6 +1,6 @@
 {
   "name": "@rightkit/agent-ui-settings",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Settings panes for coding-agent UIs.",
   "license": "MIT OR Apache-2.0",
   "type": "module",
@@ -118,6 +118,26 @@
     "./components/settings/tabs/skills/SkillTrainingRunList": {
       "types": "./dist/components/settings/tabs/skills/SkillTrainingRunList.d.ts",
       "import": "./dist/components/settings/tabs/skills/SkillTrainingRunList.js"
+    },
+    "./hooks/useClaudeAccounts": {
+      "types": "./dist/hooks/useClaudeAccounts.d.ts",
+      "import": "./dist/hooks/useClaudeAccounts.js"
+    },
+    "./hooks/useBrowserConsent": {
+      "types": "./dist/hooks/useBrowserConsent.d.ts",
+      "import": "./dist/hooks/useBrowserConsent.js"
+    },
+    "./hooks/useLaunchAtLogin": {
+      "types": "./dist/hooks/useLaunchAtLogin.d.ts",
+      "import": "./dist/hooks/useLaunchAtLogin.js"
+    },
+    "./hooks/useDevicesPanel": {
+      "types": "./dist/hooks/useDevicesPanel.d.ts",
+      "import": "./dist/hooks/useDevicesPanel.js"
+    },
+    "./hooks/roleModels": {
+      "types": "./dist/hooks/roleModels.d.ts",
+      "import": "./dist/hooks/roleModels.js"
     },
     "./package.json": "./package.json"
   },
