@@ -110,7 +110,7 @@ public final class TranscriptCloudSyncDriver {
         let push = push
         let coordinator = coordinator
         Task { @MainActor in
-            once.finish(await push.handle(userInfo: userInfo, coordinator: coordinator))
+            once.finish(await push.run(coordinator: coordinator))
         }
     }
 }

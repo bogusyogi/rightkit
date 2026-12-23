@@ -97,3 +97,6 @@ fn rgb((r, g, b): (u8, u8, u8)) -> rightkit_theme::color::Rgb {
         b: f64::from(b),
     }
 }
+
+#[cfg(test)]
+mod contrast_tests;

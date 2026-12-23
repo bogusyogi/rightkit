@@ -1471,3 +1471,6 @@ fn remove_run_state(state_path: &Path) {
         );
     }
 }
+
+#[cfg(test)]
+mod tests;

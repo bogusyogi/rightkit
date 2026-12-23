@@ -254,3 +254,174 @@ pub async fn subscribe(
     })
     .await
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn event(id: &str, stage: Stage, pct: u8) -> JobEvent {
+        JobEvent {
+            id: id.to_string(),
+            stage,
+            pct,
+            msg: None,
+            error: None,
+            error_kind: None,
+            needs_auth: None,
+        }
+    }
+
+    #[test]
+    fn same_stage_progress_collapses_to_the_latest() {
+        let mut c = JobCoalescer::default();
+        // First event of a job is a stage change: sent at once.
+        assert!(c.push(event("a", Stage::Downloading, 1)).is_some());
+        assert!(c.push(event("a", Stage::Downloading, 2)).is_none());
+        assert!(c.push(event("a", Stage::Downloading, 3)).is_none());
+        let flushed = c.flush();
+        assert_eq!(flushed.len(), 1);
+        assert_eq!(flushed[0].pct, 3);
+        assert!(c.flush().is_empty());
+    }
+
+    #[test]
+    fn stage_change_is_sent_at_once_and_drops_held_progress() {
+        let mut c = JobCoalescer::default();
+        c.push(event("a", Stage::Downloading, 10));
+        assert!(c.push(event("a", Stage::Downloading, 50)).is_none());
+        let sent = c
+            .push(event("a", Stage::Transcribing, 0))
+            .expect("stage change");
+        assert_eq!(sent.stage, Stage::Transcribing);
+        assert!(
+            c.flush().is_empty(),
+            "older progress must not follow the newer stage"
+        );
+    }
+
+    #[test]
+    fn terminal_and_error_events_are_never_held() {
+        let mut c = JobCoalescer::default();
+        c.push(event("a", Stage::Downloading, 10));
+        assert!(c.push(event("a", Stage::Downloading, 90)).is_none());
+        let done = c.push(event("a", Stage::Done, 100)).expect("terminal");
+        assert_eq!(done.stage, Stage::Done);
+        assert!(c.flush().is_empty());
+        let mut failing = event("b", Stage::Downloading, 5);
+        c.push(failing.clone());
+        failing.pct = 6;
+        failing.error = Some("boom".into());
+        assert!(c.push(failing).is_some());
+    }
+
+    #[test]
+    fn jobs_coalesce_independently_and_a_rerun_is_urgent_again() {
+        let mut c = JobCoalescer::default();
+        c.push(event("a", Stage::Downloading, 1));
+        c.push(event("b", Stage::Downloading, 1));
+        c.push(event("a", Stage::Downloading, 2));
+        c.push(event("b", Stage::Downloading, 2));
+        let mut flushed = c.flush();
+        flushed.sort_by(|x, y| x.id.cmp(&y.id));
+        assert_eq!(
+            flushed.iter().map(|e| e.pct).collect::<Vec<_>>(),
+            vec![2, 2]
+        );
+        // After a terminal stage the same id starts over as a stage change.
+        c.push(event("a", Stage::Done, 100));
+        assert!(c.push(event("a", Stage::Downloading, 1)).is_some());
+    }
+
+    #[test]
+    fn lagged_receiver_triggers_a_resync_snapshot() {
+        crate::test_support::install_for_tests();
+        let (tx, rx) = tokio::sync::broadcast::channel::<EngineEvent>(2);
+        let (life_tx, life_rx) = tokio::sync::broadcast::channel::<EngineLifecycleEvent>(2);
+        // Five events into a two-slot channel: the receiver is guaranteed to lag.
+        for pct in 0..5u8 {
+            tx.send(EngineEvent::JobUpdate(event("a", Stage::Downloading, pct)))
+                .expect("receiver alive");
+        }
+        let sent = std::cell::RefCell::new(Vec::<StreamEvent>::new());
+        let snapshots = std::cell::Cell::new(0u32);
+        let passes = std::cell::Cell::new(0u32);
+        forward_loop(
+            rx,
+            life_rx,
+            |e| {
+                sent.borrow_mut().push(e);
+                true
+            },
+            || {
+                snapshots.set(snapshots.get() + 1);
+                Some(SubscribeSnapshot {
+                    jobs: Vec::new(),
+                    engine_state: EngineLifecycleState::Down,
+                })
+            },
+            || {
+                passes.set(passes.get() + 1);
+                passes.get() <= 2
+            },
+            Duration::ZERO,
+        );
+        drop((tx, life_tx));
+        assert_eq!(snapshots.get(), 1, "exactly one snapshot per lag");
+        let sent = sent.into_inner();
+        let resyncs = sent
+            .iter()
+            .filter(|e| matches!(e, StreamEvent::Resync(_)))
+            .count();
+        assert_eq!(
+            resyncs, 1,
+            "a lag must produce one resync snapshot: {sent:?}"
+        );
+    }
+
+    #[test]
+    fn failed_resync_snapshot_is_retried_not_sent_empty() {
+        crate::test_support::install_for_tests();
+        let (tx, rx) = tokio::sync::broadcast::channel::<EngineEvent>(1);
+        let (life_tx, life_rx) = tokio::sync::broadcast::channel::<EngineLifecycleEvent>(1);
+        for pct in 0..3u8 {
+            tx.send(EngineEvent::JobUpdate(event("a", Stage::Downloading, pct)))
+                .expect("receiver alive");
+        }
+        let sent = std::cell::RefCell::new(Vec::<StreamEvent>::new());
+        let attempts = std::cell::Cell::new(0u32);
+        let passes = std::cell::Cell::new(0u32);
+        forward_loop(
+            rx,
+            life_rx,
+            |e| {
+                sent.borrow_mut().push(e);
+                true
+            },
+            || {
+                attempts.set(attempts.get() + 1);
+                if attempts.get() == 1 {
+                    None
+                } else {
+                    Some(SubscribeSnapshot {
+                        jobs: Vec::new(),
+                        engine_state: EngineLifecycleState::Down,
+                    })
+                }
+            },
+            || {
+                passes.set(passes.get() + 1);
+                passes.get() <= 3
+            },
+            Duration::ZERO,
+        );
+        drop((tx, life_tx));
+        assert_eq!(attempts.get(), 2);
+        let sent = sent.into_inner();
+        assert_eq!(
+            sent.iter()
+                .filter(|e| matches!(e, StreamEvent::Resync(_)))
+                .count(),
+            1
+        );
+    }
+}

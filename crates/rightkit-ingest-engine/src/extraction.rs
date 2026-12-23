@@ -329,3 +329,6 @@ fn is_image(input: &str) -> bool {
         .iter()
         .any(|ext| l.ends_with(ext))
 }
+
+#[cfg(test)]
+mod tests;

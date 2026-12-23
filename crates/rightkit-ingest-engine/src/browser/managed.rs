@@ -441,3 +441,6 @@ fn article_headers() -> Vec<(String, String)> {
     .map(|(name, value)| (name.to_string(), value.to_string()))
     .collect()
 }
+
+#[cfg(test)]
+mod tests;

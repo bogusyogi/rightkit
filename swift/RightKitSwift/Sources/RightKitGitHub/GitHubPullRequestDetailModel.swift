@@ -172,7 +172,7 @@ public final class GitHubPullRequestDetailModel {
         }
     }
 
-    private func perform(result: String, token tokenProvider: TokenProvider, _ action: () async throws -> Void) async {
+    private func perform(result: String, token tokenProvider: TokenProvider, _ action: @MainActor () async throws -> Void) async {
         isActing = true
         error = nil
         actionResult = nil

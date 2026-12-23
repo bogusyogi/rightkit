@@ -1344,3 +1344,6 @@ fn parse_elicitation_request(
         request,
     })
 }
+
+#[cfg(test)]
+mod transport_tests;

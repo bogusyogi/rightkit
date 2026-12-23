@@ -662,3 +662,6 @@ fn take_lsp_frame(buf: &mut Vec<u8>) -> Result<Option<serde_json::Value>, LspBri
         .map(Some)
         .map_err(|e| LspBridgeError::Communication(format!("parse JSON: {e}")))
 }
+
+#[cfg(test)]
+mod lsp_bridge_tests;

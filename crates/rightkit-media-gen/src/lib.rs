@@ -43,6 +43,8 @@ pub mod runner;
 pub mod search;
 pub mod stock;
 pub mod store;
+#[cfg(test)]
+mod test_store;
 pub mod typed;
 pub mod voices;
 

@@ -50,3 +50,15 @@ pub fn assert_enum<'a>(name: &str, value: &'a str, allowed: &[&str]) -> Result<&
     }
     Ok(value)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn assert_enum_rejects_non_member_with_js_shaped_message() {
+        let err = assert_enum("status", "bogus", PROVIDER_STATUS).unwrap_err();
+        assert!(err.starts_with("status must be one of "));
+        assert!(err.ends_with("got \"bogus\""));
+    }
+}

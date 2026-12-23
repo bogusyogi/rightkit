@@ -326,3 +326,41 @@ pub fn typed_colour(hex: &str) -> Option<String> {
     (digits.len() == 6 && digits.chars().all(|c| c.is_ascii_hexdigit()))
         .then(|| format!("#{}", digits.to_uppercase()))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn colours_and_links_are_read() {
+        assert_eq!(rgb_of("#FF0000AA"), Some(0xFF_0000));
+        assert_eq!(rgb_of("red"), None);
+        assert_eq!(hex_parts("FF0000"), Some((0xFF_0000, 1.0)));
+        assert_eq!(bytes_text(1_500_000), "1.5 MB");
+        assert_eq!(link_path("https://a.test/b?c"), "/b?c");
+        assert_eq!(typed_colour("#a0b1c2").as_deref(), Some("#A0B1C2"));
+        assert_eq!(typed_colour("#a0b"), None);
+        assert_eq!(dominant_colour(&[0]), None);
+        assert_eq!(dominant_colour(&[0xFF_80_20_20]), Some(0x80_2020));
+    }
+
+    #[test]
+    fn a_kind_pick_replaces_joins_or_clears() {
+        let mut picked = Picked::default();
+        picked.pick_kind(Some(Kind::Text), false);
+        picked.pick_kind(Some(Kind::Link), true);
+        assert_eq!(picked.kinds, [Kind::Text, Kind::Link]);
+        picked.pick_kind(Some(Kind::Code), false);
+        picked.pick_kind(Some(Kind::Code), false);
+        assert!(!picked.active());
+    }
+
+    #[test]
+    fn yesterday_ends_where_today_begins() {
+        let now = 3.0 * 86_400.0 + 10.0;
+        assert_eq!(
+            DatePick::Yesterday.window(now, 0),
+            (Some(2.0 * 86_400.0), Some(3.0 * 86_400.0))
+        );
+    }
+}

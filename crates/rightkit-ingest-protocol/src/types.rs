@@ -383,3 +383,26 @@ pub struct HistoryPage {
     #[serde(default)]
     pub total: Option<u64>,
 }
+
+#[cfg(test)]
+mod model_idle_tests {
+    use super::*;
+
+    #[test]
+    fn model_idle_minutes_defaults_when_the_key_is_missing() {
+        let settings: Settings =
+            serde_json::from_str(r#"{"output_dir":"o","keep_media":true}"#).unwrap();
+        assert_eq!(settings.model_idle_minutes, DEFAULT_MODEL_IDLE_MINUTES);
+    }
+
+    #[test]
+    fn model_idle_minutes_round_trips_including_zero() {
+        let settings = Settings {
+            model_idle_minutes: 0,
+            ..Settings::default()
+        };
+        let back: Settings =
+            serde_json::from_str(&serde_json::to_string(&settings).unwrap()).unwrap();
+        assert_eq!(back.model_idle_minutes, 0);
+    }
+}
