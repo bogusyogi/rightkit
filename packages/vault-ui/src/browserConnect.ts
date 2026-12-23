@@ -2,7 +2,7 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
 import type { Browser, BrowserClient } from "./browsers.js";
 import { errorText } from "./engine.js";
-import { createStore } from "./store.js";
+import { createStore } from "./requestQueue.js";
 
 /** True when any browser holds this app's entry. */
 export const isBrowserConnected = (list: readonly Browser[]): boolean => list.some((b) => b.state === "present" || b.state === "written");
@@ -27,7 +27,7 @@ export function createBrowsers(client: BrowserClient) {
     }
   };
   return {
-    getState: store.getState,
+    getState: store.get,
     subscribe: store.subscribe,
     status: () => run(client.status),
     install: () => run(client.install),

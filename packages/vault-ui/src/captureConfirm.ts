@@ -2,7 +2,7 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { saveCapturedLogin, type CaptureWriter } from "./capture.js";
 import { errorText } from "./engine.js";
-import { createStore } from "./store.js";
+import { createStore } from "./requestQueue.js";
 import type { CapturedLogin, Collection, ItemSummary } from "./vault.js";
 
 export type CaptureError = { reason: "no_collection" } | { reason: "other"; message: string };
@@ -10,7 +10,7 @@ export type CaptureError = { reason: "no_collection" } | { reason: "other"; mess
 export function createCaptureConfirm(engine: CaptureWriter, onSaved: () => void) {
   const store = createStore<{ busy: boolean; error: CaptureError | undefined }>({ busy: false, error: undefined });
   return {
-    getState: store.getState,
+    getState: store.get,
     subscribe: store.subscribe,
     /** Writes the capture. `busy` stays on after a save, as the host takes the banner away. */
     confirm: async (capture: CapturedLogin, items: readonly ItemSummary[], collections: readonly Collection[]): Promise<void> => {

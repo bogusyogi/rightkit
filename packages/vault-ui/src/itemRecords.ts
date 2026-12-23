@@ -9,7 +9,7 @@ import {
   explainRefusal, replaceAttachment, runAction, saveAttachment,
   type AttachmentInfo, type PendingReplace, type RecordClient, type RefusalWords, type VersionInfo, type ViewGuard,
 } from "./records.js";
-import { createStore } from "./store.js";
+import { createStore } from "./requestQueue.js";
 
 export interface ItemVersionsSources {
   versions: Pick<RecordClient["versions"], "list" | "restore" | "clear">;
@@ -32,7 +32,7 @@ export function createItemVersions({ versions, guard, id, onChanged, words }: It
   const setNote = (note: string) => store.set({ note });
   const explain = (e: unknown) => explainRefusal(e, words.refusals, errorText);
   return {
-    getState: store.getState,
+    getState: store.get,
     subscribe: store.subscribe,
     /** Reads the list. Returns a cancel, after which the reply is dropped. */
     load: () => {
@@ -104,7 +104,7 @@ export function createItemAttachments({ attachments, guard, id, pickFile, pickSa
   const setNote = (note: string) => store.set({ note });
   const explain = (e: unknown) => explainRefusal(e, words.refusals, errorText);
   return {
-    getState: store.getState,
+    getState: store.get,
     subscribe: store.subscribe,
     load: () => {
       let live = true;
@@ -132,7 +132,7 @@ export function createItemAttachments({ attachments, guard, id, pickFile, pickSa
     askReplace: () => store.set({ confirmReplace: true }),
     cancelReplace: () => store.set({ confirmReplace: false }),
     replace: () => {
-      const { pending } = store.getState();
+      const { pending } = store.get();
       store.set({ confirmReplace: false });
       if (!pending) return;
       runAction(guard, async () => {
@@ -144,7 +144,7 @@ export function createItemAttachments({ attachments, guard, id, pickFile, pickSa
     askRemove: (file: AttachmentInfo) => store.set({ confirmRemove: file }),
     cancelRemove: () => store.set({ confirmRemove: undefined }),
     remove: (revision: number) => {
-      const file = store.getState().confirmRemove;
+      const file = store.get().confirmRemove;
       store.set({ confirmRemove: undefined });
       if (!file) return;
       runAction(guard, async () => {

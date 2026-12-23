@@ -5,7 +5,7 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { ViewGuard } from "./records.js";
 import { SEARCH_LIMIT, scopeFor, useVaultSearch, type SearchClient, type SortKey } from "./search.js";
-import { createStore } from "./store.js";
+import { createStore } from "./requestQueue.js";
 import type { ItemSummary, VaultClient } from "./vault.js";
 
 export interface VaultListSources {
@@ -31,7 +31,7 @@ export function createVaultList({ addCollection, guard, onChanged }: VaultListSo
     query: "", sort: "relevance", favoritesOnly: false, selectedId: undefined, editing: undefined, newVault: false, addFailed: false,
   });
   return {
-    getState: store.getState,
+    getState: store.get,
     subscribe: store.subscribe,
     setQuery: (query: string) => store.set({ query }),
     setSort: (sort: SortKey) => store.set({ sort }),

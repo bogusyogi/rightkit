@@ -6,14 +6,14 @@ import { useState, useSyncExternalStore } from "react";
 import type { SecretClipboard } from "./clipboard.js";
 import type { ViewGuard } from "./records.js";
 import { useTimedSecret } from "./reveal.js";
-import { createStore } from "./store.js";
+import { createStore } from "./requestQueue.js";
 
 export function createCopyAction(guard: ViewGuard) {
   const store = createStore({ copied: false, problem: "" });
   const fail = (problem: string) => store.set({ problem });
   const clear = () => store.set({ copied: false, problem: "" });
   return {
-    getState: store.getState,
+    getState: store.get,
     subscribe: store.subscribe,
     clear,
     fail,

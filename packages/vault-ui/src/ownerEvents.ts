@@ -2,7 +2,7 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
 import type { EventsClient, VaultEvent } from "./events.js";
 import type { ViewGuard } from "./records.js";
-import { createStore } from "./store.js";
+import { createStore } from "./requestQueue.js";
 
 /** The app's words for an event kind. A kind it does not name (a newer engine's) shows as `unknown`. */
 export const eventLabel = (kind: string, names: Readonly<Record<string, string | undefined>>, unknown: string): string =>
@@ -20,7 +20,7 @@ export interface OwnerEventsState {
 export function createOwnerEvents(events: Pick<EventsClient, "list">, guard: ViewGuard) {
   const store = createStore<OwnerEventsState>({ rows: undefined, busy: false, failed: false, problem: "" });
   return {
-    getState: store.getState,
+    getState: store.get,
     subscribe: store.subscribe,
     load: async (): Promise<void> => {
       store.set({ busy: true, failed: false, problem: "" });

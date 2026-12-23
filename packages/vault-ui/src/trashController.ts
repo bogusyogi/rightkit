@@ -6,7 +6,7 @@ import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { TrashClient, TrashedItem } from "./items.js";
 import { createLatest } from "./latest.js";
 import type { ViewGuard } from "./records.js";
-import { createStore } from "./store.js";
+import { createStore } from "./requestQueue.js";
 
 export interface TrashSources {
   trash: TrashClient;
@@ -37,7 +37,7 @@ export function createTrash({ trash, guard, onChanged }: TrashSources) {
   const failed = () => store.set({ problem: "action" });
   const begin = () => store.set({ busy: true, notice: undefined, problem: undefined });
   return {
-    getState: store.getState,
+    getState: store.get,
     subscribe: store.subscribe,
     load,
     restore: async (id: string): Promise<void> => {

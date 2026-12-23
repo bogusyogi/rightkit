@@ -11,7 +11,7 @@ import {
   secretFieldName, setFixedRow, toggleName, withTemplateRows, type FieldRow,
 } from "./itemForm.js";
 import type { ViewGuard } from "./records.js";
-import { createStore } from "./store.js";
+import { createStore } from "./requestQueue.js";
 import type { RecordTemplate, TemplateClient } from "./templates.js";
 import type { Collection, ItemKind, ItemSummary, VaultClient } from "./vault.js";
 
@@ -80,7 +80,7 @@ export function createItemForm({ guard, client, save, item, onSaved, words }: It
     error: "",
     busy: false,
   });
-  const get = store.getState;
+  const get = store.get;
   const set = store.set;
   const writes = { guard, fail: (error: string) => set({ error }), conflictText: words.conflict };
 

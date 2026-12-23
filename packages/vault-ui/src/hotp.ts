@@ -5,7 +5,7 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { errorText } from "./engine.js";
 import { explainRefusal, runAction, type HotpCode, type RecordClient, type RefusalWords, type ViewGuard } from "./records.js";
-import { createStore } from "./store.js";
+import { createStore } from "./requestQueue.js";
 import { visibleHotp } from "./totp.js";
 
 export interface HotpWords {
@@ -27,7 +27,7 @@ export function createHotp({ records, guard, copySecret, onChanged, words }: Hot
   const setNote = (note: string) => store.set({ note });
   const explain = (e: unknown) => explainRefusal(e, words.refusals, errorText);
   return {
-    getState: store.getState,
+    getState: store.get,
     subscribe: store.subscribe,
     next: (id: string, revision: number) => runAction(guard, async () => {
       const made = await records.hotp(id, revision);
