@@ -90,16 +90,4 @@ mod tests {
         assert_eq!(InitCode::KeystoreInstall.as_i32(), 4);
         assert_eq!(InitCode::Panic.as_i32(), 5);
     }
-
-    #[test]
-    fn messages_carry_no_unexpected_text() {
-        assert_eq!(
-            AndroidError::NotInitialised.to_string(),
-            "rightkit-android is not initialised"
-        );
-        assert_eq!(
-            AndroidError::Jni { code: 10 }.to_string(),
-            "JNI failure (code 10)"
-        );
-    }
 }

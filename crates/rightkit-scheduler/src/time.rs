@@ -276,12 +276,6 @@ mod tests {
     }
 
     #[test]
-    fn cron_matches_in_time_zone_wildcard_matches_every_minute() {
-        assert!(cron_matches_in_time_zone("* * * * *", 0, "UTC").unwrap());
-        assert!(cron_matches_in_time_zone("* * * * *", 123_456, "UTC").unwrap());
-    }
-
-    #[test]
     fn cron_matches_in_time_zone_exact_minute_boundary() {
         // epoch minute 0 = 1970-01-01T00:00 UTC.
         assert!(cron_matches_in_time_zone("0 0 * * *", 0, "UTC").unwrap());

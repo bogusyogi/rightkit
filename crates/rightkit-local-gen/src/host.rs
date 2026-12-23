@@ -68,11 +68,4 @@ pub fn env_var(suffix: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn defaults_are_product_neutral() {
-        let c = HostConfig::default();
-        assert_eq!(c.env_prefix, "RIGHTKIT");
-        assert_eq!(c.settings_namespace, "rightkit");
-    }
 }

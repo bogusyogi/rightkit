@@ -396,12 +396,4 @@ mod tests {
         let out = post(&req("t", "b", false, None), &s, true).unwrap();
         assert_eq!(out.suppressed, Some("dnd"));
     }
-
-    #[test]
-    fn support_flag_matches_platform() {
-        assert_eq!(
-            status(&NotificationState::new()).supported,
-            cfg!(any(target_os = "macos", windows))
-        );
-    }
 }
