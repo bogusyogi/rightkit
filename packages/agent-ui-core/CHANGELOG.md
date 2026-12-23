@@ -2,6 +2,7 @@
 
 ## 0.2.0 (unpublished)
 
+- **Breaking:** `markSaved` of the editor buffer store takes the text the save sent. Text typed while the save ran stays a draft on top of it, instead of being marked as saved. `clearExternalChange` takes over the version the user chose to replace, so the next save is no longer refused again.
 - `useBootProbation` takes `onReinstallRequired`: an update that never started properly was only written to the log, so nobody was told to reinstall. The app shows the notice. Once a healthy start was reported, a reconnect does not report it again, which erased the record of an update installed since.
 - **Breaking:** the screens an app draws itself are gone, with their class, look and label props and their subpaths; the hooks, rules and types behind them stay. Lines below that announce such props no longer apply.
 - New subpath `components/commandPaletteItems`; new `isWaitingOnApproval`, `formatTurnCost`, `shownTokenCount`, `ringGeometry`, `quietProcessMs`, `projectBrandFor` and `toolListStatus`.

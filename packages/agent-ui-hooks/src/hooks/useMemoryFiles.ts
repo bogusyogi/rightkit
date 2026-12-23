@@ -8,6 +8,7 @@ export function useMemoryFiles(config: DaemonConfig | null, workspaceRoot: strin
   const [draft, setDraft] = useState<string | null>(null);
   const [draftWorkspaceRoot, setDraftWorkspaceRoot] = useState<string | null>(null);
   const dirtyRef = useRef(false);
+  const draftRef = useRef<string | null>(null);
   const [reloadToken, setReloadToken] = useState(0);
   const file = useWorkspaceFile({
     config,
@@ -28,6 +29,7 @@ export function useMemoryFiles(config: DaemonConfig | null, workspaceRoot: strin
   const edit = useCallback(
     (value: string) => {
       dirtyRef.current = true;
+      draftRef.current = value;
       setDraftWorkspaceRoot((current) => current ?? workspaceRoot);
       setDraft(value);
     },
@@ -35,12 +37,14 @@ export function useMemoryFiles(config: DaemonConfig | null, workspaceRoot: strin
   );
   const reRead = useCallback(async () => {
     dirtyRef.current = false;
+    draftRef.current = null;
     setDraft(null);
     setDraftWorkspaceRoot(null);
     await file.refresh();
   }, [file.refresh]);
   const keepLocal = useCallback(async () => {
-    setDraft((current) => current ?? file.response?.content ?? "");
+    draftRef.current ??= file.response?.content ?? "";
+    setDraft(draftRef.current);
     dirtyRef.current = true;
     if (workspaceMismatch) return;
     await file.refresh();
@@ -52,8 +56,11 @@ export function useMemoryFiles(config: DaemonConfig | null, workspaceRoot: strin
         reason: "Draft belongs to another workspace. Switch back or re-read before saving.",
       };
     }
-    const outcome = await file.save(content);
-    if (outcome.kind === "saved") {
+    // Text typed while the save runs stays a draft; only the text that was sent is done with.
+    const typedSince = () => draftRef.current !== null && draftRef.current !== content;
+    const outcome = await file.save(content, { typedSince });
+    if (outcome.kind === "saved" && !typedSince()) {
+      draftRef.current = null;
       dirtyRef.current = false;
       setDraft(null);
       setDraftWorkspaceRoot(null);

@@ -25,7 +25,11 @@ export interface UseWorkspaceFileResult {
   refresh: () => Promise<void>;
   save: (
     content: string,
-    options?: { baseRevision?: string | null },
+    options?: {
+      baseRevision?: string | null;
+      /** Whether the user typed since `content` was sent. */
+      typedSince?: () => boolean;
+    },
   ) => Promise<WorkspaceFileSaveOutcome>;
 }
 
@@ -112,7 +116,7 @@ export function useWorkspaceFile({
   const save = useCallback(
     async (
       content: string,
-      options: { baseRevision?: string | null } = {},
+      options: { baseRevision?: string | null; typedSince?: () => boolean } = {},
     ): Promise<WorkspaceFileSaveOutcome> => {
       if (!config) return { kind: "unsupported", reason: "daemon offline" };
       const current = responseRef.current;
@@ -131,14 +135,30 @@ export function useWorkspaceFile({
           },
           { signal: undefined },
         );
+        const saved: WorkspaceFileResponse = {
+          ...current,
+          content,
+          fingerprint: next.fingerprint,
+          sizeBytes: next.sizeBytes,
+          modifiedAt: next.modifiedAt,
+        };
         try {
           const refreshed = await getWorkspaceFile(config, workspaceRoot, path);
+          if (options.typedSince?.() && refreshed.fingerprint !== next.fingerprint) {
+            // Someone else wrote in between: the draft stands on what was saved, not on that.
+            setResponse(saved);
+            setRemoteConflict(refreshed);
+            setStatus("stale");
+            return { kind: "saved", response: next };
+          }
           setRemoteConflict(null);
           setResponse(refreshed);
           setReason(null);
           setStatus(mapKind(refreshed.kind));
         } catch (error) {
           const message = (error as Error).message || "post-save refresh failed";
+          setRemoteConflict(null);
+          setResponse(saved);
           setStatus("error");
           setReason(message);
         }

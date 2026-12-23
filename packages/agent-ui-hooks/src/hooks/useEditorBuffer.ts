@@ -119,6 +119,7 @@ export function useEditorBuffer({
       requestRef.current = { controller, serial };
       setStatus("loading");
       setReason(null);
+      const contentBefore = getEditorBuffer(stableBufferId)?.content;
 
       try {
         const next = await getWorkspaceFile(config, workspaceRoot, path, {
@@ -127,7 +128,9 @@ export function useEditorBuffer({
         const current = getEditorBuffer(stableBufferId);
         if (controller.signal.aborted || serial !== serialRef.current || !current) return;
 
-        if (!force && current.dirty) {
+        // A forced read drops the draft the user saw when asking for it, not what they typed since.
+        const typedSince = current.content !== contentBefore;
+        if (current.dirty && (!force || typedSince)) {
           const outcome = decideExternalChange(
             current.externalBaselineFingerprint ?? current.fingerprint,
             next.fingerprint,
@@ -193,7 +196,11 @@ export function useEditorBuffer({
   );
 
   const keepLocal = useCallback(
-    () => clearExternalChange(stableBufferId),
+    () => {
+      const remote = getEditorBuffer(stableBufferId)?.remoteConflict;
+      clearExternalChange(stableBufferId);
+      if (remote) setStatus(mapKind(remote.kind));
+    },
     [clearExternalChange, stableBufferId],
   );
 
@@ -225,10 +232,21 @@ export function useEditorBuffer({
         );
         try {
           const refreshed = await getWorkspaceFile(config, workspaceRoot, path);
-          hydrate(stableBufferId, refreshed);
-          setStatus(mapKind(refreshed.kind));
+          if (getEditorBuffer(stableBufferId)?.content === current.content) {
+            hydrate(stableBufferId, refreshed);
+            setStatus(mapKind(refreshed.kind));
+          } else {
+            // Typed while the save ran: the typed text stays a draft on top of what was saved.
+            markSaved(stableBufferId, saved, current.content);
+            if (refreshed.fingerprint === saved.fingerprint) {
+              setStatus("ready");
+            } else {
+              preserveDirtyRemote(stableBufferId, refreshed);
+              setStatus("stale");
+            }
+          }
         } catch (error) {
-          markSaved(stableBufferId, saved);
+          markSaved(stableBufferId, saved, current.content);
           setStatus("error");
           setReason(errorMessage(error, "post-save refresh failed"));
         }
@@ -236,8 +254,13 @@ export function useEditorBuffer({
       } catch (error) {
         const statusCode = (error as { status?: number }).status ?? 0;
         if (statusCode === 409) {
-          useEditorBufferStore.getState().preserveDirtyRemote(stableBufferId, current.response);
           setStatus("stale");
+          try {
+            // The file as it is now: re-reading must not bring back the text that was opened.
+            preserveDirtyRemote(stableBufferId, await getWorkspaceFile(config, workspaceRoot, path));
+          } catch (readError) {
+            setReason(errorMessage(readError, "file read failed"));
+          }
           return { kind: "stale" };
         }
         if (statusCode === 403) {
@@ -247,7 +270,7 @@ export function useEditorBuffer({
         return { kind: "unsupported", reason: errorMessage(error, "file save failed") };
       }
     },
-    [config, hydrate, markSaved, path, stableBufferId, updateContent, workspaceRoot],
+    [config, hydrate, markSaved, path, preserveDirtyRemote, stableBufferId, updateContent, workspaceRoot],
   );
 
   return {

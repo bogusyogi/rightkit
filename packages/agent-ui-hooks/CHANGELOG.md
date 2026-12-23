@@ -2,6 +2,7 @@
 
 ## 0.2.0 (unpublished)
 
+- Text typed while a save runs is no longer lost in `useEditorBuffer` and `useMemoryFiles`: a save is done with the text it sent, and the rest stays a draft. A save that is refused because the file changed shows the file as it is now, so "re-read" no longer brings back the text that was opened. `useWorkspaceFile().save` takes `typedSince`.
 - **Breaking:** the screens an app draws itself are gone, with their class, look and label props and their subpaths; the hooks, rules and types behind them stay. Lines below that announce such props no longer apply.
 - New hooks `useWorkbenchDerivations` and `app/useDeeplinkQueue`; new `useWorktreeProject`.
 - New hooks `useAttentionDensity`, `useEscapeClosesPanels` and `useOpenRightPanel`; `useDictation` exports `dictationQueueWhy`.
