@@ -3,7 +3,8 @@ import { useState } from "react";
 import type { ScheduleAdminAuditEvent, ScheduleRow } from "@rightkit/agent-ui-core/lib/types";
 import { ConfirmDialog, Select } from "@rightkit/react-shell/react";
 import Icon from "@rightkit/agent-ui-core/components/Icon";
-import ScheduleEditor, { scheduleTimeZoneOptions } from "./ScheduleEditor.js";
+import ScheduleEditor from "./ScheduleEditor.js";
+import { scheduleTimeZoneOptions } from "./scheduleDraft.js";
 import type { ScheduleDraft } from "@rightkit/agent-ui-hooks/hooks/useRuntimeAggregates";
 import {
   formatEpochMinute,

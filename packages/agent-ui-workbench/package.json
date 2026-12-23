@@ -184,6 +184,18 @@
       "types": "./dist/components/runtime/runtimeTabs.d.ts",
       "import": "./dist/components/runtime/runtimeTabs.js"
     },
+    "./components/runtime/useWebhookTriggers": {
+      "types": "./dist/components/runtime/useWebhookTriggers.d.ts",
+      "import": "./dist/components/runtime/useWebhookTriggers.js"
+    },
+    "./components/runtime/scheduleDraft": {
+      "types": "./dist/components/runtime/scheduleDraft.d.ts",
+      "import": "./dist/components/runtime/scheduleDraft.js"
+    },
+    "./components/runtime/specs/coverage": {
+      "types": "./dist/components/runtime/specs/coverage.d.ts",
+      "import": "./dist/components/runtime/specs/coverage.js"
+    },
     "./components/runtime/specs/types": {
       "types": "./dist/components/runtime/specs/types.d.ts",
       "import": "./dist/components/runtime/specs/types.js"
