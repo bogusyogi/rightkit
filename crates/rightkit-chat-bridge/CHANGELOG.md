@@ -2,6 +2,15 @@
 
 ## 0.3.0
 
+- Fix: a chat store file that cannot be read is no longer replaced by an empty one (state files, inbox and receipt cursors, inbox and receipt lists, refused messages). The call fails instead. Not compiled here.
+- Fix: `links.json` is never replaced when it cannot be read or does not parse, and adding or removing a link holds its lock for the whole edit. `chat link` and `chat unlink` report the error.
+- Fix: a queued reply that cannot be read stays queued. A file that is no envelope is renamed to `.unreadable` and no longer deleted.
+- Fix: a message whose delivery stopped midway is kept: one sent or requested again, or whose request expired unanswered, gets a chat inbox copy, or is recorded `queued` when a hook inbox already holds it. An expired request whose message cannot be stored stays for another try.
+- Fix: a message kept in the chat inbox because its delivery record could not be used is reported `held`, not `unknown`. After a push with an unknown outcome that could not be stored in the inbox, the same id is not pushed again.
+- Fix: a reply with an `unknown` receipt stays queued for another attempt, unless the receiver says it already handled the message. A readable queued reply more than 24 hours old is dropped and noted. A reply that cannot be queued is noted.
+- Fix: an activity count file, working-folder chat id or device id that cannot be read is no longer replaced; neither is an activity file that does not parse.
+- A repeat of a message whose outcome is unknown says it may have reached the chat and is not pushed again.
+- A set-aside or unreadable queued file, an unparsable `links.json` and a request whose message cannot be kept are written to the hub log.
 - Tests: unit tests use a scratch home folder in place of the account's own. No behaviour change. Not compiled here.
 - Receipt notices in a chat's hook (`chatReceiptNotices`) are off unless switched on. Receipts are still kept and read with `chat receipts`. Not compiled.
 - Tests (bogusyogi/rightkit#1977): `chat.said` refuses a guest, a server, a record with `admit: false` and a grant holder. No behaviour change. Not compiled here.

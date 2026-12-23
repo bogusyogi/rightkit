@@ -1082,9 +1082,16 @@ fn outbox() -> MutexGuard<'static, ()> {
     OUTBOX.lock().unwrap_or_else(|p| p.into_inner())
 }
 
-fn queue_reply(store: &Store, env: &Envelope) {
+/// False (and noted) when the reply could not be queued, so it will not be retried.
+fn queue_reply(store: &Store, env: &Envelope) -> bool {
     let _lock = outbox();
-    let _ = store.queue_outbound(env);
+    match store.queue_outbound(env) {
+        Ok(()) => true,
+        Err(e) => {
+            note(format!("Couldn't queue a reply for a retry: {e}"));
+            false
+        }
+    }
 }
 
 fn unqueue_reply(store: &Store, id: &str) {
@@ -1092,28 +1099,39 @@ fn unqueue_reply(store: &Store, id: &str) {
     store.remove_outbound(id);
 }
 
-/// Post one reply over its link, signed for it (`chat::seal`). Ok means a receipt came back
-/// (so it is not retried).
+/// Whether a reply's receipt is final, so the reply leaves the queue. `unknown` (or a status
+/// word that does not parse) is not: the reply may never have arrived, and the receiving
+/// computer delivers an id at most once. Unless it says the message was already handled.
+fn reply_settled(status: &str, detail: &str) -> bool {
+    ReceiptState::parse(status).is_some_and(|state| state != ReceiptState::Unknown)
+        || detail.contains(super::DONE_REPEAT)
+        || detail.contains(super::MAYBE_REPEAT)
+}
+
+/// Post one reply over its link, signed for it (`chat::seal`). Ok means a final receipt came
+/// back (so it is not retried, see `reply_settled`). A retry keeps the reply's original time,
+/// so the receiver refuses it as expired once it is a day old.
 fn post_reply(store: &Store, link: &Link, envelope: &Envelope) -> Result<(), String> {
     let receipt = links::post(link, &super::seal(store, link, envelope.clone()))?;
     let status = receipt["status"].as_str().unwrap_or("");
+    let detail = receipt["detail"].as_str().unwrap_or("");
+    let settled = reply_settled(status, detail);
     let parsed = ReceiptState::parse(status);
-    if parsed != Some(ReceiptState::Refused) {
+    if settled && parsed != Some(ReceiptState::Refused) {
         store.note_sent(parsed.unwrap_or(ReceiptState::Unknown).as_str());
     }
     if parsed != Some(ReceiptState::Delivered) {
-        note(format!(
-            "{}: reply {}: {}",
-            link.device,
-            status,
-            receipt["detail"].as_str().unwrap_or("")
-        ));
+        note(format!("{}: reply {}: {}", link.device, status, detail));
     }
-    Ok(())
+    if settled {
+        Ok(())
+    } else {
+        Err(format!("{}: reply not confirmed: {detail}", link.device))
+    }
 }
 
-/// Retry queued replies that were never posted (at most three attempts each, counted in
-/// memory; a hub restart starts the count again).
+/// Retry queued replies that have no final receipt yet (at most three attempts each, counted
+/// in memory; a hub restart starts the count again).
 fn retry_outbound(store: &Store) {
     // The queue is read, not emptied: a reply stays in its file until it is sent. Taking every
     // file out and writing back the ones not sent was a forced write per waiting reply on
@@ -1134,6 +1152,15 @@ fn retry_outbound(store: &Store) {
     for env in pending {
         if began.elapsed() >= RETRY_PASS_BUDGET {
             break;
+        }
+        // The receiver refuses an envelope this old, so it is not sent again.
+        if super::envelope::now_ms().saturating_sub(env.ts) > super::ENVELOPE_MAX_AGE_MS {
+            note(format!(
+                "Gave up sending a reply to {}: it is more than a day old.",
+                env.to.device
+            ));
+            unqueue_reply(store, &env.id);
+            continue;
         }
         let skip = {
             let mut st = state();
@@ -1316,13 +1343,14 @@ pub fn on_local_reply(reply: ReplyMessage) {
             link
         }
     };
-    queue_reply(store, &envelope);
+    let queued = queue_reply(store, &envelope);
     state().outbound_inflight.insert(envelope.id.clone());
     let result = post_reply(store, &link, &envelope);
     state().outbound_inflight.remove(&envelope.id);
     match result {
         Ok(()) => unqueue_reply(store, &envelope.id),
-        Err(e) => note(format!("Couldn't send a reply (it will be retried): {e}")),
+        Err(e) if queued => note(format!("Couldn't send a reply (it will be retried): {e}")),
+        Err(e) => note(format!("Couldn't send a reply or queue it: {e}")),
     }
 }
 
@@ -1964,6 +1992,46 @@ pub(super) mod test_lane {
 
     pub(in crate::chat) fn store(name: &str) -> Store {
         Store::new(&std::env::temp_dir().join(format!("chat-{name}-{}", std::process::id())))
+    }
+}
+
+#[cfg(test)]
+mod reply_receipt_tests {
+    use super::{reply_settled, retry_outbound};
+    use crate::chat::store::read_fault_tests::{Scratch, message};
+
+    #[test]
+    fn a_queued_reply_stays_until_it_is_a_day_old() {
+        let (_scratch, store) = Scratch::new("retry");
+        let fresh = message();
+        let mut old = message();
+        old.ts = 0;
+        store.queue_outbound(&fresh).expect("queued");
+        store.queue_outbound(&old).expect("queued");
+        // No link to either, so nothing is posted.
+        retry_outbound(&store);
+        let left: Vec<String> = store.outbound().into_iter().map(|e| e.id).collect();
+        assert_eq!(left, vec![fresh.id]);
+    }
+
+    #[test]
+    fn a_reply_with_an_unknown_receipt_stays_queued() {
+        assert!(!reply_settled("unknown", "the message may have been delivered"));
+        assert!(!reply_settled("a new word", ""));
+        assert!(!reply_settled(
+            "unknown",
+            &format!("This message {}", super::super::IN_PROGRESS_REPEAT)
+        ));
+        assert!(reply_settled(
+            "unknown",
+            &format!("This message {}.", super::super::DONE_REPEAT)
+        ));
+        assert!(reply_settled(
+            "unknown",
+            &format!("This message {}.", super::super::MAYBE_REPEAT)
+        ));
+        assert!(reply_settled("delivered", ""));
+        assert!(reply_settled("refused", "expired"));
     }
 }
 

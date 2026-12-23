@@ -660,29 +660,24 @@ pub fn add(store: &Store, mut link: Link) -> Result<RemoteListing, String> {
     })?;
     link.device_id = ids.device_id;
     link.chat_key = ids.chat_key;
-    let mut links: Vec<Link> = store
-        .links()
-        .into_iter()
-        .filter(|l| !l.device.eq_ignore_ascii_case(&link.device))
-        .collect();
-    links.push(link);
-    links.sort_by_key(|a| a.device.to_lowercase());
-    store.save_links(&links).map_err(|e| e.to_string())?;
+    store
+        .edit_links(|links| {
+            links.retain(|l| !l.device.eq_ignore_ascii_case(&link.device));
+            links.push(link);
+            links.sort_by_key(|a| a.device.to_lowercase());
+        })
+        .map_err(|e| e.to_string())?;
     Ok(listing)
 }
 
 pub fn remove(store: &Store, device: &str) -> Result<bool, String> {
-    let before = store.links();
-    let after: Vec<Link> = before
-        .iter()
-        .filter(|l| !l.device.eq_ignore_ascii_case(device.trim()))
-        .cloned()
-        .collect();
-    let removed = after.len() != before.len();
-    if removed {
-        store.save_links(&after).map_err(|e| e.to_string())?;
-    }
-    Ok(removed)
+    store
+        .edit_links(|links| {
+            let before = links.len();
+            links.retain(|l| !l.device.eq_ignore_ascii_case(device.trim()));
+            links.len() != before
+        })
+        .map_err(|e| e.to_string())
 }
 
 fn last_json_line(out: &str) -> Option<&str> {
@@ -880,7 +875,7 @@ fn list_with_shell_fallback(
                 Ok(answer) => {
                     let device = link.device.clone();
                     let shell = other.to_string();
-                    let _ = store.update_state("links.json", move |links: &mut Vec<Link>| {
+                    let _ = store.edit_links(|links| {
                         for l in links.iter_mut() {
                             if l.device.eq_ignore_ascii_case(&device) {
                                 l.shell = shell.clone();
@@ -1095,7 +1090,7 @@ fn poll_link(store: &Store, mut link: Link, deadline: Option<Instant>) -> Remote
             let device = link.device.clone();
             let id = learned.clone();
             let key = learned_key.clone();
-            let _ = store.update_state("links.json", move |links: &mut Vec<Link>| {
+            let _ = store.edit_links(move |links| {
                 for l in links.iter_mut() {
                     if !l.device.eq_ignore_ascii_case(&device) {
                         continue;

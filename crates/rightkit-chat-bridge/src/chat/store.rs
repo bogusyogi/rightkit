@@ -266,6 +266,25 @@ fn process_alive(pid: u32) -> bool {
     system.process(target).is_some()
 }
 
+/// Whether the process delivering an entry in progress still runs, within its time limit.
+fn still_delivering(record: &DeliveryRecord, now: u64) -> bool {
+    record.pid != 0
+        && now.saturating_sub(record.ts) < DELIVERY_IN_PROGRESS_MAX_MS
+        && process_alive(record.pid)
+}
+
+/// Log, once in this process, that `links.json` does not parse.
+fn log_bad_links() {
+    static LOGGED: std::sync::Once = std::sync::Once::new();
+    LOGGED.call_once(|| {
+        super::sendlog::event(
+            rightkit_logs::Level::Warn,
+            "chat.links.unparsable",
+            serde_json::json!({}),
+        );
+    });
+}
+
 /// Length and modification time of the journal file, `None` when it cannot be read.
 type JournalStat = Option<(u64, Option<std::time::SystemTime>)>;
 
@@ -453,27 +472,39 @@ fn read_json<T: DeserializeOwned>(path: &Path) -> Option<T> {
     serde_json::from_slice(&read_bytes(path).ok()?).ok()
 }
 
-/// A JSON list a writer replaces whole: a missing file is empty, but a file that cannot be
-/// read (a sharing violation, permissions) is an error, so the caller never rewrites it from
-/// an empty list and erases its history. A file that does not parse is empty.
-fn read_records<T: DeserializeOwned>(path: &Path) -> io::Result<Vec<T>> {
+/// A JSON value a writer reads and replaces whole: a missing file is the default, but a file
+/// that cannot be read (a sharing violation, permissions) is an error, so the caller never
+/// rewrites it from an empty value and erases its history. A file that does not parse is the
+/// default.
+fn read_value<T: DeserializeOwned + Default>(path: &Path) -> io::Result<T> {
     match read_bytes(path) {
         Ok(bytes) => Ok(serde_json::from_slice(&bytes).unwrap_or_default()),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(T::default()),
+        Err(e) => Err(e),
+    }
+}
+
+/// `read_value` for a JSON list.
+fn read_records<T: DeserializeOwned>(path: &Path) -> io::Result<Vec<T>> {
+    read_value(path)
+}
+
+/// Every readable line of a JSON-lines file; lines that do not parse are skipped. A missing
+/// file is empty; a file that cannot be read is an error.
+fn try_read_jsonl<T: DeserializeOwned>(path: &Path) -> io::Result<Vec<T>> {
+    match read_bytes(path) {
+        Ok(bytes) => Ok(String::from_utf8_lossy(&bytes)
+            .lines()
+            .filter_map(|line| serde_json::from_str(line).ok())
+            .collect()),
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Vec::new()),
         Err(e) => Err(e),
     }
 }
 
-/// Every readable line of a JSON-lines file; lines that do not parse are skipped.
+/// `try_read_jsonl` for a caller that writes nothing back: unreadable is empty.
 fn read_jsonl<T: DeserializeOwned>(path: &Path) -> Vec<T> {
-    read_bytes(path)
-        .map(|bytes| {
-            String::from_utf8_lossy(&bytes)
-                .lines()
-                .filter_map(|line| serde_json::from_str(line).ok())
-                .collect()
-        })
-        .unwrap_or_default()
+    try_read_jsonl(path).unwrap_or_default()
 }
 
 fn write_json<T: Serialize>(path: &Path, value: &T) -> io::Result<()> {
@@ -847,7 +878,8 @@ impl Store {
         read_json(&self.root.join(safe_name(name)))
     }
 
-    /// Read-modify-write a JSON file in Chat folder under its lock.
+    /// Read-modify-write a JSON file in Chat folder under its lock. A file that cannot be read
+    /// is an error and nothing is written; one that does not parse starts from the default.
     pub fn update_state<T, F>(&self, name: &str, change: F) -> io::Result<()>
     where
         T: Serialize + DeserializeOwned + Default,
@@ -855,7 +887,7 @@ impl Store {
     {
         let path = self.root.join(safe_name(name));
         let _guard = self.lock(&path)?;
-        let mut value: T = read_json(&path).unwrap_or_default();
+        let mut value: T = read_value(&path)?;
         change(&mut value);
         write_json(&path, &value)
     }
@@ -924,12 +956,14 @@ impl Store {
         let _guard = self.lock(&path)?;
         // Idempotent on the message id (checked under this inbox lock): an id already in the
         // inbox, or with a delivery record, is not written again. Returns 0 when skipped.
-        if Self::read_lines(&path).iter().any(|e| e.env.id == env.id)
+        // Unreadable lines or cursor are an error: the file is rewritten from them at the cap.
+        let entries: Vec<InboxEntry> = try_read_jsonl(&path)?;
+        if entries.iter().any(|e| e.env.id == env.id)
             || self.has_delivery_record(session, &env.id)
         {
             return Ok(0);
         }
-        let mut cursor = self.read_cursor(session);
+        let mut cursor: Cursor = read_value(&self.cursor_path(session))?;
         let seq = (Self::last_seq(&path) + 1).max(cursor.next).max(1);
         let entry = InboxEntry {
             seq,
@@ -939,7 +973,6 @@ impl Store {
         let line = serde_json::to_string(&entry).map_err(io::Error::other)? + "\n";
         let size = fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
         if size + line.len() as u64 > self.inbox_cap {
-            let entries = Self::read_lines(&path);
             let mut kept: Vec<String> = entries
                 .iter()
                 .filter_map(|e| serde_json::to_string(e).ok())
@@ -1019,7 +1052,7 @@ impl Store {
     ) -> io::Result<Vec<InboxEntry>> {
         let path = self.inbox_path(session);
         let _guard = self.lock(&path)?;
-        let mut cursor = self.read_cursor(session);
+        let mut cursor: Cursor = read_value(&self.cursor_path(session))?;
         let entries = Self::read_lines(&path);
         let newest = entries.iter().map(|e| e.seq).max().unwrap_or(cursor.read);
         // Acknowledgement advances the cursor across all entries, including a `since` filter.
@@ -1054,7 +1087,7 @@ impl Store {
     pub fn ack_inbox(&self, session: &str, up_to_seq: u64) -> io::Result<()> {
         let path = self.inbox_path(session);
         let _guard = self.lock(&path)?;
-        let mut cursor = self.read_cursor(session);
+        let mut cursor: Cursor = read_value(&self.cursor_path(session))?;
         if up_to_seq > cursor.read {
             let newly_read: Vec<InboxEntry> = Self::read_lines(&path)
                 .into_iter()
@@ -1111,7 +1144,7 @@ impl Store {
     pub fn refuse_inbox(&self, session: &str, msg_id: &str) -> io::Result<()> {
         let path = self.refused_path(session);
         let _guard = self.lock(&path)?;
-        let mut ids: Vec<String> = read_json(&path).unwrap_or_default();
+        let mut ids: Vec<String> = read_value(&path)?;
         if !ids.iter().any(|id| id == msg_id) {
             ids.push(msg_id.to_string());
         }
@@ -1228,7 +1261,7 @@ impl Store {
         let path = self.receipt_file(session);
         let _guard = self.lock(&path)?;
         let is_new = !path.exists();
-        let mut lines: Vec<Update> = read_jsonl(&path);
+        let mut lines: Vec<Update> = try_read_jsonl(&path)?;
         if lines
             .iter()
             .any(|u| u.msg_id == update.msg_id && u.state == update.state)
@@ -1285,7 +1318,7 @@ impl Store {
     pub fn ack_receipts(&self, session: &str, up_to: u64) -> io::Result<()> {
         let path = self.receipt_cursor_path(session);
         let _guard = self.lock(&path)?;
-        let mut cursor = self.read_receipt_cursor(session);
+        let mut cursor: ReceiptCursor = read_value(&path)?;
         if up_to > cursor.read {
             cursor.read = up_to;
             write_json(&path, &cursor)?;
@@ -1303,7 +1336,7 @@ impl Store {
         gap_ms: u64,
         max: usize,
     ) -> io::Result<Vec<Update>> {
-        let quiet = self.read_receipt_cursor(session);
+        let quiet: ReceiptCursor = read_value(&self.receipt_cursor_path(session))?;
         if quiet.notice_ms > 0 && now.saturating_sub(quiet.notice_ms) < gap_ms {
             return Ok(Vec::new());
         }
@@ -1315,7 +1348,7 @@ impl Store {
         }
         let path = self.receipt_cursor_path(session);
         let _guard = self.lock(&path)?;
-        let mut cursor = self.read_receipt_cursor(session);
+        let mut cursor: ReceiptCursor = read_value(&path)?;
         if cursor.notice_ms > 0 && now.saturating_sub(cursor.notice_ms) < gap_ms {
             return Ok(Vec::new());
         }
@@ -1339,13 +1372,45 @@ impl Store {
     }
 
     pub fn links(&self) -> Vec<Link> {
-        read_json(&self.links_path()).unwrap_or_default()
+        read_bytes(&self.links_path())
+            .ok()
+            .and_then(|bytes| {
+                serde_json::from_slice(&bytes)
+                    .map_err(|_| log_bad_links())
+                    .ok()
+            })
+            .unwrap_or_default()
     }
 
     pub fn save_links(&self, links: &[Link]) -> io::Result<()> {
         let path = self.links_path();
         let _guard = self.lock(&path)?;
         write_json(&path, &links)
+    }
+
+    /// Edit the linked computers under the file's lock. The file holds pinned keys, so one that
+    /// cannot be read or does not parse is an error and is never replaced; a missing one is an
+    /// empty list. Written only when `change` changed the list.
+    pub(super) fn edit_links<R>(&self, change: impl FnOnce(&mut Vec<Link>) -> R) -> io::Result<R> {
+        let path = self.links_path();
+        let _guard = self.lock(&path)?;
+        let mut links: Vec<Link> = match read_bytes(&path) {
+            Ok(bytes) => serde_json::from_slice(&bytes).map_err(|e| {
+                log_bad_links();
+                io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!("{} does not parse: {e}", path.display()),
+                )
+            })?,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Vec::new(),
+            Err(e) => return Err(e),
+        };
+        let before = links.clone();
+        let out = change(&mut links);
+        if links != before {
+            write_json(&path, &links)?;
+        }
+        Ok(out)
     }
 
     // ---- registered chats ---------------------------
@@ -1385,11 +1450,16 @@ impl Store {
             .root
             .join("sessions")
             .join(format!("cwd-{:016x}.id", fnv(cwd)));
-        if let Ok(bytes) = read_bytes(&path) {
-            let id = String::from_utf8_lossy(&bytes).trim().to_string();
-            if !id.is_empty() {
-                return Ok(id);
+        match read_bytes(&path) {
+            Ok(bytes) => {
+                let id = String::from_utf8_lossy(&bytes).trim().to_string();
+                // An empty file holds no id to lose.
+                if !id.is_empty() {
+                    return Ok(id);
+                }
             }
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e),
         }
         let id = format!("{kind}-{}", super::random_hex(8));
         if let Some(parent) = path.parent() {
@@ -1549,10 +1619,7 @@ impl Store {
                     detail: record.detail.clone(),
                 });
             }
-            let running = record.pid != 0
-                && now.saturating_sub(record.ts) < DELIVERY_IN_PROGRESS_MAX_MS
-                && process_alive(record.pid);
-            if running {
+            if still_delivering(record, now) {
                 return Ok(Delivery::InProgress {
                     msg_id: record.id.clone(),
                 });
@@ -1600,17 +1667,26 @@ impl Store {
                 state: r.state.clone(),
                 detail: r.detail.clone(),
             },
-            Some(r)
-                if r.pid != 0
-                    && now.saturating_sub(r.ts) < DELIVERY_IN_PROGRESS_MAX_MS
-                    && process_alive(r.pid) =>
-            {
-                Delivery::InProgress {
-                    msg_id: r.id.clone(),
-                }
-            }
+            Some(r) if still_delivering(r, now) => Delivery::InProgress {
+                msg_id: r.id.clone(),
+            },
             _ => Delivery::New,
         }
+    }
+
+    /// Whether the delivery record of `session` has an entry for exactly `env` (id and payload)
+    /// still in progress whose delivery is gone: what `begin_delivery` would close as `unknown`.
+    pub(super) fn delivery_abandoned(&self, session: &str, env: &Envelope) -> bool {
+        let now = now_ms();
+        let Ok(records) = read_records::<DeliveryRecord>(&self.delivered_path(session)) else {
+            return false;
+        };
+        records.iter().find(|r| r.id == env.id).is_some_and(|r| {
+            now.saturating_sub(r.ts) < DELIVERED_MAX_AGE_MS
+                && r.h == payload_hash(env)
+                && r.state.is_empty()
+                && !still_delivering(r, now)
+        })
     }
 
     /// Record the receipt a delivery that `begin_delivery` started ended with; a repeat of the
@@ -1890,14 +1966,32 @@ impl Store {
     }
 
     /// Every queued envelope, oldest first. The files stay where they are until
-    /// `remove_outbound`; a file that cannot be read as an envelope is removed.
+    /// `remove_outbound`. A file that cannot be read is left for the next pass; one that reads
+    /// but is no envelope is renamed to `.unreadable`, which the queue neither counts nor reads.
     pub fn outbound(&self) -> Vec<Envelope> {
         let mut out: Vec<Envelope> = Vec::new();
         for file in json_files(&self.outbound_dir()) {
-            match read_json::<Envelope>(&file) {
-                Some(env) => out.push(env),
-                None => {
-                    let _ = fs::remove_file(&file);
+            let Ok(bytes) = read_bytes(&file) else {
+                static LOGGED: std::sync::Once = std::sync::Once::new();
+                LOGGED.call_once(|| {
+                    super::sendlog::event(
+                        rightkit_logs::Level::Warn,
+                        "chat.reply.unreadable",
+                        serde_json::json!({}),
+                    );
+                });
+                continue;
+            };
+            match serde_json::from_slice::<Envelope>(&bytes) {
+                Ok(env) => out.push(env),
+                Err(_) => {
+                    if fs::rename(&file, file.with_extension("unreadable")).is_ok() {
+                        super::sendlog::event(
+                            rightkit_logs::Level::Warn,
+                            "chat.reply.set_aside",
+                            serde_json::json!({}),
+                        );
+                    }
                 }
             }
         }
@@ -2355,7 +2449,15 @@ impl Store {
     fn note_activity(&self, sent: bool, outcome: &str) {
         let path = self.activity_path();
         let Ok(_lock) = self.lock(&path) else { return };
-        let mut activity = self.activity();
+        // Counts are replaced only from a file that reads and parses, or none at all.
+        let mut activity: Activity = match read_bytes(&path) {
+            Ok(bytes) => match serde_json::from_slice(&bytes) {
+                Ok(activity) => activity,
+                Err(_) => return,
+            },
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Activity::default(),
+            Err(_) => return,
+        };
         if sent {
             activity.sent_ms = now_ms();
             activity.sent += 1;
@@ -2365,5 +2467,157 @@ impl Store {
         }
         activity.last_outcome = outcome.to_string();
         let _ = write_json(&path, &activity);
+    }
+}
+
+#[cfg(test)]
+pub(in crate::chat) mod read_fault_tests {
+    use super::*;
+    use crate::chat::envelope::{Sender, Target};
+
+    /// A store in a temporary folder of its own, removed on drop (after a failure too).
+    pub(in crate::chat) struct Scratch(PathBuf);
+
+    impl Scratch {
+        pub(in crate::chat) fn new(name: &str) -> (Scratch, Store) {
+            let dir =
+                std::env::temp_dir().join(format!("chat-reads-{name}-{}", std::process::id()));
+            let _ = fs::remove_dir_all(&dir);
+            fs::create_dir_all(dir.join("chat")).expect("temp store");
+            let store = Store::new(&dir);
+            (Scratch(dir), store)
+        }
+    }
+
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    /// A folder where the file belongs: reading it fails, and not as "not found".
+    fn unreadable(path: &Path) {
+        fs::create_dir_all(path).expect("folder in place of the file");
+    }
+
+    pub(in crate::chat) fn message() -> Envelope {
+        Envelope::new(
+            Sender {
+                device: "there".to_string(),
+                session: "s-1".to_string(),
+                name: "chat on there".to_string(),
+                harness: String::new(),
+                device_id: String::new(),
+            },
+            Target {
+                device: "here".to_string(),
+                session: "s-2".to_string(),
+            },
+            "hello",
+        )
+        .expect("envelope")
+    }
+
+    /// Leave `env` in the record of chat `s-2` as in progress in a process that is gone.
+    pub(in crate::chat) fn abandoned(store: &Store, env: &Envelope) {
+        assert_eq!(
+            store.begin_delivery("s-2", env).expect("claim"),
+            Delivery::New
+        );
+        // No process has this pid.
+        let path = store.delivered_path("s-2");
+        let text = fs::read_to_string(&path).expect("record").replace(
+            &format!("\"pid\":{}", std::process::id()),
+            "\"pid\":2147483646",
+        );
+        fs::write(&path, text).expect("record");
+    }
+
+    #[test]
+    fn an_abandoned_message_a_hook_holds_gets_no_second_copy() {
+        let (_scratch, store) = Scratch::new("hooked");
+        let env = message();
+        abandoned(&store, &env);
+        let waiting = store.root().join("claude-inbox").join("s-2");
+        fs::create_dir_all(&waiting).expect("hook inbox");
+        fs::write(waiting.join(format!("{}.txt", env.id)), b"hello").expect("waiting");
+        assert!(crate::chat::keep_unanswered(&store, "s-2", &env));
+        assert!(store.read_inbox("s-2").is_empty());
+        assert!(matches!(
+            store.peek_delivery("s-2", &env),
+            Delivery::Done { state, .. } if state == "queued"
+        ));
+    }
+
+    #[test]
+    fn an_unreadable_state_file_is_not_changed() {
+        let (_scratch, store) = Scratch::new("state");
+        unreadable(&store.root().join("state.json"));
+        let mut ran = false;
+        let result = store.update_state("state.json", |_: &mut Vec<String>| ran = true);
+        assert!(result.is_err());
+        assert!(!ran, "the change ran on an empty value");
+    }
+
+    #[test]
+    fn a_links_file_that_does_not_parse_is_an_error_and_stays() {
+        let (_scratch, store) = Scratch::new("links");
+        fs::write(store.links_path(), b"not json").expect("links");
+        assert!(crate::chat::links::remove(&store, "Mac").is_err());
+        assert_eq!(fs::read(store.links_path()).expect("kept"), b"not json");
+    }
+
+    #[test]
+    fn an_unreadable_inbox_cursor_stops_the_append_and_the_reads() {
+        let (_scratch, store) = Scratch::new("inbox");
+        unreadable(&store.cursor_path("s-2"));
+        assert!(store.append_inbox("s-2", &message()).is_err());
+        assert!(store.read_inbox("s-2").is_empty(), "a line was appended");
+        assert!(store.take_unread_ack("s-2", None, false).is_err());
+        assert!(store.ack_inbox("s-2", 0).is_err());
+    }
+
+    #[test]
+    fn an_unreadable_receipt_cursor_is_an_error() {
+        let (_scratch, store) = Scratch::new("receipts");
+        unreadable(&store.receipt_cursor_path("s-1"));
+        assert!(store.ack_receipts("s-1", 0).is_err());
+        assert!(store.take_receipt_notice("s-1", now_ms(), 0, 1).is_err());
+    }
+
+    #[test]
+    fn a_queued_file_that_is_no_envelope_is_set_aside() {
+        let (_scratch, store) = Scratch::new("outbound");
+        let file = store.outbound_dir().join("0000000000000001.json");
+        fs::create_dir_all(store.outbound_dir()).expect("outbound");
+        fs::write(&file, b"not json").expect("queued file");
+        assert!(store.outbound().is_empty());
+        let aside = file.with_extension("unreadable");
+        assert_eq!(fs::read(aside).expect("kept"), b"not json");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_queued_file_that_cannot_be_read_stays() {
+        let (_scratch, store) = Scratch::new("outbound-link");
+        let file = store.outbound_dir().join("0000000000000001.json");
+        fs::create_dir_all(store.outbound_dir()).expect("outbound");
+        // The store follows no link, so reading this one fails.
+        std::os::unix::fs::symlink("nowhere", &file).expect("link");
+        assert!(store.outbound().is_empty());
+        assert!(fs::symlink_metadata(&file).is_ok(), "the file was removed");
+    }
+
+    #[test]
+    fn an_unanswered_message_whose_delivery_died_is_kept_in_the_inbox() {
+        let (_scratch, store) = Scratch::new("abandoned");
+        let env = message();
+        abandoned(&store, &env);
+        crate::chat::keep_unanswered(&store, "s-2", &env);
+        assert_eq!(store.read_inbox("s-2").len(), 1);
+        assert!(matches!(
+            store.peek_delivery("s-2", &env),
+            Delivery::Done { state, .. } if state == "held"
+        ));
     }
 }
