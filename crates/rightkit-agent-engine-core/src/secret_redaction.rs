@@ -174,14 +174,13 @@ impl SecretRedactor {
             match value {
                 serde_json::Value::String(text) => {
                     let restored = redactor.restore(text);
-                    let number = text
+                    // Only under a secret name was a number masked; elsewhere the model wrote a text.
+                    let number = (text
                         .strip_prefix(PLACEHOLDER_OPEN)
                         .is_some_and(|rest| rest.starts_with(NUMBER))
-                        // Only such a name had a number masked; elsewhere the model wrote a text.
-                        .then(|| is_secret_value(name, &restored))
-                        .unwrap_or(false)
-                        .then(|| serde_json::from_str::<serde_json::Number>(&restored).ok())
-                        .flatten();
+                        && is_secret_value(name, &restored))
+                    .then(|| serde_json::from_str::<serde_json::Number>(&restored).ok())
+                    .flatten();
                     *value = match number {
                         Some(number) => serde_json::Value::Number(number),
                         None => serde_json::Value::String(restored),

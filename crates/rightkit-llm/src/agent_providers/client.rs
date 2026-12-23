@@ -658,7 +658,6 @@ pub fn prepare_authorized_request(
 }
 
 /// [`prepare_authorized_request`] with the texts tool emulation rendered (see `secret_mask`).
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn prepare_rendered_request(
     draft_body: serde_json::Value,
     profile: CapacityProfileV1,
