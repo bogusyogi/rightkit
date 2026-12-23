@@ -139,6 +139,7 @@ export const SCRIPT_TABLE = Object.freeze({
   "local-qualify.mjs": POLICY_TIERS.hostAdmitted,
   "mac-bundle-verify.mjs": POLICY_TIERS.gateOnly,
   "mirror-root-artifact.mjs": POLICY_TIERS.gateOnly,
+  "model-delivery-preflight.mjs": POLICY_TIERS.readOnly,
   "model-promote.mjs": POLICY_TIERS.hostLocalUtility,
   "notarize-macos.mjs": POLICY_TIERS.hostAdmitted,
   "npm-license-notices.mjs": POLICY_TIERS.hostLocalUtility,

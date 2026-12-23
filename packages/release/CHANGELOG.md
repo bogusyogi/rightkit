@@ -1,5 +1,8 @@
 # Changelog
 ## 0.6.120-rc.37
+- Moved from an app (bogusyogi/heardright#349). `stage-xcframework --config <file>` builds a Rust static library into an XCFramework, writes a receipt of its sources inside it, and `--check` says whether the committed one is stale; the check needs no Rust and no Xcode. Building with it: not run.
+- Added `right-release model preflight r2|worker` with the `modelDelivery` section: the model objects, the public routes and the grant route answer as the app expects. Not run against a live service.
+- Added `upload --platform ios --marketing-version <v> --build-number <n> [--internal-only|--make-internal-only]`: assigns an existing TestFlight build to the configured groups. `iosPackage.projectRoot` lets the Xcode project sit elsewhere in the same repository; `iosPackage.buildSettingsFromEnv` passes build settings from the environment, fails when one is missing and never prints a value. Changed: `distribution.refusedEnv` replaces app-specific variable names. Not run against Apple.
 - Added: `right-release kill-processes --platform mac|win` stops running app processes by exact name before a build (`pkill -x` on mac, `taskkill /IM` on Windows), from config `stopProcesses` (`{ mac: [...], win: [...] }`). Names must be plain process names; a platform without a list fails. It is refused by hand, like `runtime-stage`. Moved from an app's `scripts/kill-stale-app.mjs`.
 
 - Added, from a desktop app's release checks: `@rightkit/release/macos-sidecar-identity.mjs` `checkSidecarIdentity` (a macOS sidecar's unsigned digest may not change between sealed releases without an acknowledgement) and `@rightkit/release/required-files.mjs` `missingFiles` / `mismatchedFiles` (bundled files present and at their pinned sha256).

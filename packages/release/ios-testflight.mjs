@@ -102,6 +102,7 @@ export function createAscClient({ tokenProvider, fetchImpl = globalThis.fetch, a
 
 const groupName = (group) => text(group?.attributes?.name || group?.id);
 const isInternal = (group) => Boolean(group?.attributes?.isInternalGroup);
+const groupRecord = (group, assigned) => ({ id: text(group.id), name: groupName(group), internal: isInternal(group), assigned });
 
 export function normalizeGroupSelection(groups) {
   if (groups === "all") return "all";
@@ -109,14 +110,13 @@ export function normalizeGroupSelection(groups) {
   return fail("TESTFLIGHT_CONFIG_INVALID", 'groups is required: "all" or a non-empty list of beta group names');
 }
 
-export async function distributeToTestFlight({
-  client, appId, marketingVersion, buildNumber, groups, submitExternalBetaReview = false,
+function buildSession({
+  client, appId, marketingVersion, buildNumber,
   pollIntervalMs = 20_000, timeoutMs = 30 * 60_000, sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
   monotonic = () => performance.now(), log = () => {},
 }) {
   if (!/^\d+$/.test(text(appId))) fail("TESTFLIGHT_CONFIG_INVALID", "appId must be the numeric App Store Connect app id");
   if (!text(marketingVersion) || !text(buildNumber)) fail("TESTFLIGHT_CONFIG_INVALID", "the marketing version and the build number are required");
-  const selection = normalizeGroupSelection(groups);
   const deadline = monotonic() + timeoutMs;
   const wait = async (reason) => {
     if (monotonic() >= deadline) fail("TESTFLIGHT_TIMEOUT", `timed out waiting for ${reason}`);
@@ -143,9 +143,13 @@ export async function distributeToTestFlight({
     }
   };
 
-  const listGroups = async () => {
+  const allGroups = async () => {
     const all = await client.getAll(`/v1/apps/${appId}/betaGroups?limit=200`);
     if (!all.length) fail("TESTFLIGHT_NO_GROUPS", `app ${appId} has no TestFlight beta groups`);
+    return all;
+  };
+  const selectGroups = async (selection) => {
+    const all = await allGroups();
     if (selection === "all") return all;
     const missing = selection.filter((name) => !all.some((group) => groupName(group) === name));
     if (missing.length) fail("TESTFLIGHT_GROUP_MISSING", `beta group(s) not found for app ${appId}: ${missing.join(", ")}`);
@@ -157,6 +161,21 @@ export async function distributeToTestFlight({
     for (const group of list) if (await hasBuild(text(group.id), buildId)) ids.add(text(group.id));
     return ids;
   };
+  const reviewSubmissions = async (buildId) => client.getAll(`/v1/betaAppReviewSubmissions?${new URLSearchParams({ "filter[build]": buildId, limit: "200" })}`);
+  const betaDetail = async (buildId) => {
+    const payload = await client.request("GET", `/v1/builds/${buildId}/buildBetaDetail`);
+    if (!payload.data || typeof payload.data !== "object") fail("TESTFLIGHT_API_INVALID", "App Store Connect returned no build beta detail");
+    return payload.data;
+  };
+  return { identity, log, wait, waitForBuild, allGroups, selectGroups, hasBuild, assignedIds, reviewSubmissions, betaDetail };
+}
+
+export async function distributeToTestFlight({ groups, submitExternalBetaReview = false, ...options }) {
+  const { client, appId, marketingVersion, buildNumber } = options;
+  const session = buildSession(options);
+  const { identity, log, wait, waitForBuild, selectGroups, hasBuild, assignedIds } = session;
+  const selection = normalizeGroupSelection(groups);
+  const listGroups = () => selectGroups(selection);
 
   const build = await waitForBuild();
   const buildId = text(build.id);
@@ -180,17 +199,17 @@ export async function distributeToTestFlight({
       }
     }
   }
-  const finalGroups = (await listGroups()).filter((group) => !automatic(group));
+  const selected = await listGroups();
+  const finalGroups = selected.filter((group) => !automatic(group));
   const finalAssigned = await assignedIds(buildId, finalGroups);
   const unassigned = finalGroups.filter((group) => !finalAssigned.has(text(group.id)));
+  for (const group of selected.filter(automatic)) {
+    while (!(await hasBuild(text(group.id), buildId))) await wait(`build ${identity} to reach the automatic group ${groupName(group)}`);
+  }
   if (unassigned.length) fail("TESTFLIGHT_ASSIGN_FAILED", `build assignment did not converge for beta groups: ${unassigned.map(groupName).join(", ")}`);
 
-  const reviewSubmissions = async () => client.getAll(`/v1/betaAppReviewSubmissions?${new URLSearchParams({ "filter[build]": buildId, limit: "200" })}`);
-  const betaDetail = async () => {
-    const payload = await client.request("GET", `/v1/builds/${buildId}/buildBetaDetail`);
-    if (!payload.data || typeof payload.data !== "object") fail("TESTFLIGHT_API_INVALID", "App Store Connect returned no build beta detail");
-    return payload.data;
-  };
+  const reviewSubmissions = () => session.reviewSubmissions(buildId);
+  const betaDetail = () => session.betaDetail(buildId);
   const stateSet = (submissions) => new Set(submissions.map((item) => text(item.attributes?.betaReviewState)));
   const ensureExternalReview = async () => {
     for (;;) {
@@ -226,11 +245,62 @@ export async function distributeToTestFlight({
     buildId,
     processingState: "VALID",
     groupSelection: selection,
-    groups: finalGroups.map((group) => ({ id: text(group.id), name: groupName(group), internal: isInternal(group), assigned: finalAssigned.has(text(group.id)) })),
+    groups: selected.map((group) => ({ ...groupRecord(group, automatic(group) || finalAssigned.has(text(group.id))), automatic: automatic(group) })),
     externalBuildState: detail ? text(detail.attributes?.externalBuildState) : null,
     betaReviewSubmissionIds: submissions.map((item) => text(item.id)),
     betaReviewStates: submissions.map((item) => text(item.attributes?.betaReviewState)),
   };
+}
+
+// Internal-only: every internal group holds the build and no external group does.
+async function assertInternalOnly(session, { appId, marketingVersion, buildNumber }, buildId) {
+  const { log, wait, allGroups, assignedIds } = session;
+  let groups;
+  let assigned;
+  for (;;) {
+    groups = await allGroups();
+    const internal = groups.filter(isInternal);
+    if (!internal.length) fail("TESTFLIGHT_NO_GROUPS", `app ${appId} has no internal TestFlight group`);
+    assigned = await assignedIds(buildId, groups);
+    const reached = groups.filter((group) => !isInternal(group) && assigned.has(text(group.id)));
+    if (reached.length) fail("TESTFLIGHT_EXTERNAL_ASSIGNED", `an internal-only build reached external beta groups: ${reached.map(groupName).join(", ")}`);
+    if (internal.every((group) => assigned.has(text(group.id)))) break;
+    await wait("the automatic internal group build assignment");
+  }
+  const detail = await session.betaDetail(buildId);
+  const submissions = await session.reviewSubmissions(buildId);
+  log(`TestFlight: build ${session.identity} is internal only`);
+  return {
+    appId: text(appId),
+    marketingVersion: text(marketingVersion),
+    buildNumber: text(buildNumber),
+    buildId,
+    processingState: "VALID",
+    distributionPhase: "internal-validation",
+    groups: groups.map((group) => groupRecord(group, assigned.has(text(group.id)))),
+    internalBuildState: text(detail.attributes?.internalBuildState),
+    externalBuildState: text(detail.attributes?.externalBuildState),
+    betaReviewSubmissionIds: submissions.map((item) => text(item.id)),
+    betaReviewStates: submissions.map((item) => text(item.attributes?.betaReviewState)),
+  };
+}
+
+export async function verifyTestFlightInternalOnly(options) {
+  const session = buildSession(options);
+  const build = await session.waitForBuild();
+  return assertInternalOnly(session, options, text(build.id));
+}
+
+export async function makeTestFlightInternalOnly(options) {
+  const session = buildSession(options);
+  const buildId = text((await session.waitForBuild()).id);
+  const groups = await session.allGroups();
+  const assigned = await session.assignedIds(buildId, groups);
+  const external = groups.filter((group) => !isInternal(group) && assigned.has(text(group.id)));
+  if (external.length) {
+    await options.client.request("DELETE", `/v1/builds/${buildId}/relationships/betaGroups`, { data: external.map((group) => ({ type: "betaGroups", id: text(group.id) })) });
+  }
+  return assertInternalOnly(session, options, buildId);
 }
 
 export function testflightPlan({ appId, marketingVersion, buildNumber, groups, submitExternalBetaReview }) {
