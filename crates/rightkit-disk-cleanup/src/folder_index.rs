@@ -11,6 +11,8 @@ use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
+use serde::{Deserialize, Serialize};
+
 use crate::model::{EntryKind, ScanReport};
 
 /// Most rows kept per folder.
@@ -534,4 +536,90 @@ pub fn apply_nodes(
         first = false;
     }
     changed
+}
+
+/// One row of a browsed folder.
+#[derive(Serialize, Deserialize, Clone)]
+pub struct Row {
+    pub path: PathBuf,
+    pub name: String,
+    pub is_dir: bool,
+    pub bytes: u64,
+    pub summary: bool,
+    #[serde(default)]
+    pub modified: u64,
+}
+
+/// One folder of an [`Index`] as a storage page shows it. The host fills the volume figures.
+#[derive(Serialize, Deserialize, Clone)]
+pub struct Folder {
+    pub path: PathBuf,
+    pub root: PathBuf,
+    pub rows: Vec<Row>,
+    pub total_children: usize,
+    pub incomplete: bool,
+    pub needs_access: bool,
+    #[serde(default)]
+    pub unread: u64,
+    pub limited: bool,
+    pub root_label: String,
+    pub scanned_at: u64,
+    pub from_snapshot: bool,
+    #[serde(default)]
+    pub has_dates: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub volume_total: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub volume_free: Option<u64>,
+}
+
+impl Folder {
+    /// Adds the volume's total and free bytes when they could be read.
+    pub fn with_volume(mut self, figures: Option<(u64, u64)>) -> Folder {
+        if let Some((total, free)) = figures {
+            self.volume_total = Some(total);
+            self.volume_free = Some(free);
+        }
+        self
+    }
+}
+
+/// The folder at `path`, or an error when the scan does not hold it.
+pub fn folder_view(index: &Index, path: &Path) -> Result<Folder, String> {
+    let node = index
+        .nodes
+        .get(path)
+        .ok_or_else(|| format!("not in the scan: {}", path.display()))?;
+    let rows = node
+        .items
+        .iter()
+        .map(|i| Row {
+            path: if i.summary {
+                path.to_path_buf()
+            } else {
+                path.join(&*i.name)
+            },
+            name: i.name.to_string(),
+            is_dir: i.is_dir,
+            bytes: i.bytes,
+            summary: i.summary,
+            modified: i.modified,
+        })
+        .collect();
+    Ok(Folder {
+        path: path.to_path_buf(),
+        root: index.root.clone(),
+        rows,
+        total_children: node.children,
+        incomplete: index.incomplete,
+        needs_access: index.needs_access,
+        unread: index.unread,
+        limited: index.limited,
+        root_label: index.root_label.clone(),
+        scanned_at: index.scanned_at,
+        from_snapshot: index.from_snapshot,
+        has_dates: index.has_dates,
+        volume_total: None,
+        volume_free: None,
+    })
 }
