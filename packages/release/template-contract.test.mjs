@@ -30,7 +30,7 @@ import { loadTrustedExternal } from "./ownership-approval.mjs";
 import { enrollScanTool } from "./scan-tool-enrolment.mjs";
 import { tempRoot } from "./test-support/temp-roots.mjs";
 import { managedEnv } from "./test-support/fixture.mjs";
-import { NEEDS_MAC_SESSION, needsRealHost } from "./test-support/real-host.mjs";
+import { needsRealHost } from "./test-support/real-host.mjs";
 import { collectPreflight, preflightFailures } from "./preflight.mjs";
 import { resolveNativeCargoLayout } from "./native-cargo-layout.mjs";
 import { resolveProjectType } from "./project-type.mjs";
@@ -254,7 +254,7 @@ test("template preflight checks required host rows with fixture ownership and ho
   }
 });
 
-test("real doctor reports template rows and refuses the unregistered identity on both platforms", { skip: NEEDS_MAC_SESSION }, () => {
+test("real doctor reports template rows and refuses the unregistered identity on both platforms", { skip: needsRealHost("runs the real doctor, which reads this host's ownership trust") }, () => {
   const root = instance();
   const config = path.join(root, "right-release.config.json");
   // The protected ownership trust is host state, read here as the product reads it. A host that holds a protected registry refuses a fresh identity (a FAIL row); a host that

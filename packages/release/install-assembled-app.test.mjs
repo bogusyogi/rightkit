@@ -178,6 +178,8 @@ function winHarness(t, over = {}) {
     anyInDirectory: () => (over.alwaysRunning ? true : stopCalls < 2),
     runTask: (name) => events.push(`run-task ${name}`),
     launch: () => events.push(state("launch")),
+    // The default looks through every profile under C:\\Users.
+    peerInstalls: () => [],
     ...(over.now ? { now: over.now } : {}),
   };
   const run = () => installAssembledWindows({ root: w.root, config: {}, descriptor: winInstall, spec: winSpec(), env: { LOCALAPPDATA: local }, deps: { ...deps, assertProfile: fixtureProfile } });

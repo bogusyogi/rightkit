@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { buildPresenceScript, presenceHelloMessage, presenceSummary, requireWindowsPresence, PRESENCE_APPROVE_PREFIX } from "./ownership-windows-presence.mjs";
 import { performProtectedTrustUpdate } from "./ownership-key-trust.mjs";
+import { needsRealHost } from "./test-support/real-host.mjs";
 
 const ok = (nonce) => ({ status: 0, stdout: `${PRESENCE_APPROVE_PREFIX}${nonce}\r\n` });
 
@@ -60,6 +61,6 @@ test("summary is bounded and names old and new state", () => {
   assert.match(s, /932449c1 -> a7121f96/); assert.match(s, /3 -> 4/); assert.ok(s.length <= 900);
 });
 
-test("a denied presence check aborts the protected update before any write (win32 path)", { skip: process.platform !== "win32" }, () => {
+test("a denied presence check aborts the protected update before any write (win32 path)", { skip: process.platform !== "win32" || needsRealHost("creates and locks the protected ownership folder when the shell is elevated") }, () => {
   assert.throws(() => performProtectedTrustUpdate({}, { presence: () => { throw new Error("denied"); } }), /denied|elevated|root fingerprint/);
 });

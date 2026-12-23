@@ -6,12 +6,15 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { canonicalJson, canonicalRepositoryIdentity, createDraft, keyIdForPublicKey, occurrenceHash, policyEntryDigest, provenanceContentDigest, sha256 } from "./ownership-approval.mjs";
-import { aggregateOwnership, catalogDigest, checkApp, checkAppForTest, checkCommittedAppForTest, contentInventory, directDependencies, evaluate, MANIFEST_FILE, scanApp, scanAppForTest, SCANNER_VERSION } from "./ownership.mjs";
+import { aggregateOwnership, catalogDigest, checkApp, checkAppForTest, checkCommittedAppForTest, contentInventory, directDependencies, evaluate, MANIFEST_FILE, scanApp as scanAppWithHostTrust, scanAppForTest, SCANNER_VERSION } from "./ownership.mjs";
 import { __testOnly as authorityTestOnly } from "./ownership-key-authority.mjs";
 import { createKeyEvent, eventHash, keyFingerprint } from "./ownership-key-log.mjs";
 import { generateOwnershipCatalog } from "./ownership-catalog.mjs";
 import { buildOwnershipReport, renderOwnershipMarkdown } from "./ownership-report.mjs";
 import { FINGERPRINT_SAMPLES } from "./fixtures/ownership/source-fingerprint-samples.mjs";
+
+// Without a trust of its own a scan reads the protected ownership trust of this host.
+const scanApp = (root, manifest, options = {}) => scanAppWithHostTrust(root, manifest, { trust: { trust: null }, ...options });
 
 const rightkitRoot = path.resolve(import.meta.dirname, "../..");
 const canonicalCatalog = JSON.parse(readFileSync(path.join(import.meta.dirname, MANIFEST_FILE), "utf8"));
