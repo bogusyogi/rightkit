@@ -44,7 +44,7 @@ path = "src/bin/uniffi-bindgen.rs"
 required-features = ["bindgen"]
 
 [dependencies]
-rightkit-models = { version = "=0.7.9", path = "../rightkit-models", default-features = false, optional = true }
+rightkit-models = { version = "=0.7.10", path = "../rightkit-models", default-features = false, optional = true }
 url = { version = "2", optional = true }
 uniffi = "0.32"
 jni = "0.22.4"

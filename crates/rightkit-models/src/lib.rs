@@ -34,6 +34,7 @@ pub mod install;
 mod legacy_layout;
 pub mod lock;
 pub mod platform;
+pub mod network;
 pub mod probe;
 pub mod spec;
 pub mod store;

@@ -2,6 +2,7 @@
 
 ## 0.1.3
 
+- `maintenance.semantic_model_status` also answers `metered`, asked only while the model is missing, so an app can hold an automatic download. `maintenance.install_semantic_model` does not look at it.
 - Requires `rightkit-llm` 0.9.0.
 
 ## 0.1.2
