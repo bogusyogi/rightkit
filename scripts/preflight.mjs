@@ -1041,7 +1041,7 @@ export function main(argv, io = {}) {
     const selected = rulesFor(options.rules, folders, changed);
     console.log(`preflight: named build: ${selected.skipped.length} rule(s) not run (${selected.skipped.join(", ") || "none"}); ${selected.narrowed.length} read only the named folders and files of no unit (${selected.narrowed.join(", ") || "none"})`);
     options.rules = selected.rules.map((rule) => ({ ...rule, run: (...values) => rule.run(...values).filter((f) => !(ofAnotherUnit(f, folders) && ++elsewhere)) }));
-    process.on("exit", () => { if (elsewhere) console.log(`preflight: ${elsewhere} problem(s) in units this build did not name were left out (${folders.join(", ")} named); they still stop those units' publish`); });
+    process.on("exit", () => { if (elsewhere) console.log(`preflight: ${elsewhere} problem(s) in units this build did not name were left out (${folders.join(", ")} named); they still stop those units' publish. main would be red: run the preflight without names before a merge`); });
   }
   // The gate has just passed the compile-tier rules on this exact commit (it names it in RK_PREFLIGHT_COMPILE_TIER_PASSED); running them again
   // here was repeated work (GC-A27 NN01; 95 s twice on RightKit, rightkit#2053). Only a match on the commit this preflight checks skips them.
