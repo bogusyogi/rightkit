@@ -24,6 +24,8 @@ import { createSnapshotBroker } from "./snapshot-broker.mjs";
 import { syncSnapshot } from "./snapshot.mjs";
 import { isCallHandleOf } from "./snapshot-request.mjs";
 import { startRealBroker } from "./test-support/real-broker.mjs";
+import { needsRealHost } from "./test-support/real-host.mjs";
+const NEEDS_BROKER = needsRealHost("starts an isolated instance of the installed RustRight broker");
 
 /** A `markBrokerSubmit` hook whose mark does not land (it answers null) but that still takes the call's sub-handle and asserts its shape (`<handle>#<id>`), so a wiring that drops the argument fails here. */
 const unlandedMarkStub = (handle) => (callHandle) => {
@@ -313,7 +315,7 @@ const E2E_FILES = {
   "native/src/lib.rs": "this is not rust\n",
 };
 
-test("[7.02 e2e] through the real carrier install and the REAL broker: a stage's child makes a carried Cargo call and a carried adapter step whose compile is nested, the gate verifies the ledger after it (the nested children included), and a refused call, a receipt the pins do not verify or a failed nested child fails the stage even though the child exited 0", { skip: POSIX_SIM || (process.platform === "win32" && "the adapter PATH is POSIX only") }, async (t) => {
+test("[7.02 e2e] through the real carrier install and the REAL broker: a stage's child makes a carried Cargo call and a carried adapter step whose compile is nested, the gate verifies the ledger after it (the nested children included), and a refused call, a receipt the pins do not verify or a failed nested child fails the stage even though the child exited 0", { skip: POSIX_SIM || (process.platform === "win32" && "the adapter PATH is POSIX only") || NEEDS_BROKER }, async (t) => {
   const broker = await startRealBroker({ name: "door-e2e" });
   t.after(() => broker.stop());
   const fx = fixture(t, E2E_FILES, "rk-ds-e2e-");

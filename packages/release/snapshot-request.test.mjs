@@ -15,6 +15,8 @@ import {
 } from "./snapshot-request.mjs";
 import { verifyBrokerLedger } from "./snapshot-broker.mjs";
 import { startRealBroker } from "./test-support/real-broker.mjs";
+import { needsRealHost } from "./test-support/real-host.mjs";
+const NEEDS_BROKER = needsRealHost("starts an isolated instance of the installed RustRight broker");
 import { loadVector } from "./test-support/vectors.mjs";
 
 const tmp = (t) => { const d = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "rk-snapreq-"))); t.after(() => fs.rmSync(d, { recursive: true, force: true })); return d; };
@@ -900,7 +902,7 @@ function enrolledPinsOf(broker) {
   return { host, keyId: key.keyId, publicKey: key.publicKey, brokerDigest };
 }
 
-test("runScans (real broker): a broker cargo request builds a real snapshot under its own carrier and passes only on the real broker's verified evidence; the mark is recorded before launch or nothing launches; every exit removes the carrier", async (t) => {
+test("runScans (real broker): a broker cargo request builds a real snapshot under its own carrier and passes only on the real broker's verified evidence; the mark is recorded before launch or nothing launches; every exit removes the carrier", { skip: NEEDS_BROKER },async (t) => {
   const { runScans } = await import("./deterministic-scans.mjs");
   const { createSnapshotBroker } = await import("./snapshot-broker.mjs");
   const { syncSnapshot } = await import("./snapshot.mjs");

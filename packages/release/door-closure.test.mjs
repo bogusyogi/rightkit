@@ -20,6 +20,8 @@ import { brokerSection } from "./snapshot-broker.mjs";
 import { runStep } from "./stage-sidecar.mjs";
 import { spawnSync } from "./background-process.mjs";
 import { startRealBroker } from "./test-support/real-broker.mjs";
+import { needsRealHost } from "./test-support/real-host.mjs";
+const NEEDS_BROKER = needsRealHost("starts an isolated instance of the installed RustRight broker");
 import { OWNERSHIP_ENV, OWNERSHIP_FILE_ENV, markCarriedSend } from "./build-ownership.mjs";
 
 const POSIX = process.platform === "win32" ? "the carried adapter PATH is POSIX only" : false;
@@ -67,7 +69,7 @@ async function host(t) {
 }
 const refused = (pattern) => (error) => error.code === BUILD_LAUNCH_REFUSED && pattern.test(error.message);
 
-test("a swift step of a snapshot stage is planned as a carried rightkit-swift adapter job, not an uncarried client call, and run against the real broker it never verifies for a snapshot it does not hold; without a carrier it is the client's, as before", { skip: POSIX }, async (t) => {
+test("a swift step of a snapshot stage is planned as a carried rightkit-swift adapter job, not an uncarried client call, and run against the real broker it never verifies for a snapshot it does not hold; without a carrier it is the client's, as before", { skip: POSIX || NEEDS_BROKER }, async (t) => {
   const h = await host(t);
   const args = ["build", "-c", "release", "--package-path", "macos-native/Pkg", "--product", "tool", "--arch", "arm64", "--arch", "x86_64"];
   const launch = h.door("swift", args);
@@ -87,7 +89,7 @@ test("a swift step of a snapshot stage is planned as a carried rightkit-swift ad
   assert.deepEqual(h.door("swift", args, { env: bare }), { command: client, args: ["run", "rightkit-swift", "--", ...args] });
 });
 
-test("a Swift package outside the commit snapshot is refused with NATIVE_HELPERS_SNAPSHOT_SOURCE; sharedPackage is retired; a package inside the snapshot is built as a carried swift job from the snapshot", { skip: MAC }, async (t) => {
+test("a Swift package outside the commit snapshot is refused with NATIVE_HELPERS_SNAPSHOT_SOURCE; sharedPackage is retired; a package inside the snapshot is built as a carried swift job from the snapshot", { skip: MAC || NEEDS_BROKER }, async (t) => {
   const h = await host(t);
   const app = path.join(h.fx.snapshot, "app");
   fs.mkdirSync(path.join(app, "dist", "Demo.app", "Contents"), { recursive: true });
@@ -120,7 +122,7 @@ test("a Swift package outside the commit snapshot is refused with NATIVE_HELPERS
   assert.ok(calls[0].args.includes(path.join("app", "macos-native", "Pkg")), "the package path is relative to the snapshot root, which is the job's directory");
 });
 
-test("a non-Cargo `rustright` step on the snapshot route is carried when it names a registered adapter (judged by that program's door rules) and refused with its code otherwise", { skip: POSIX }, async (t) => {
+test("a non-Cargo `rustright` step on the snapshot route is carried when it names a registered adapter (judged by that program's door rules) and refused with its code otherwise", { skip: POSIX || NEEDS_BROKER }, async (t) => {
   const h = await host(t);
   // `rustright run <adapter> -- <args>` is the adapter's own step.
   assert.deepEqual(h.door("rustright", ["run", "rightkit-pnpm", "--", "exec", "tauri", "build"]), { command: process.execPath, args: [ADAPTER_RUN, "rightkit-pnpm", "--", "exec", "tauri", "build"] });
@@ -139,7 +141,7 @@ test("a non-Cargo `rustright` step on the snapshot route is carried when it name
   assert.deepEqual(h.door("rustright", ["status", "abc"], { env: bare }), { command: h.fx.client, args: ["status", "abc"] });
 });
 
-test("stage-sidecar's step commands (stage.cmd, a command entry's cmd, cmake) of a carried stage are carried adapter jobs, the carried Cargo seam or the door's own right-release, and any other is refused with STAGE_SIDECAR_STEP_REFUSED", { skip: MAC }, async (t) => {
+test("stage-sidecar's step commands (stage.cmd, a command entry's cmd, cmake) of a carried stage are carried adapter jobs, the carried Cargo seam or the door's own right-release, and any other is refused with STAGE_SIDECAR_STEP_REFUSED", { skip: MAC || NEEDS_BROKER }, async (t) => {
   const h = await host(t);
   const ran = [];
   const ctx = (env) => ({ env, fs: { existsSync: fs.existsSync }, run: (command, args, options) => { ran.push({ command, args, options }); return { status: 0 }; } });
@@ -174,7 +176,7 @@ test("stage-sidecar's step commands (stage.cmd, a command entry's cmd, cmake) of
   assert.deepEqual(ran.map((r) => [r.command, r.args]), [["cmake", ["--build", "b"]]]);
 });
 
-test("pnpm exec reaches a broker adapter only for a target the registration admits and the door allows (GB-03: the reference registration admits tauri only); node, sh and an option in the target's place are refused, with or without the snapshot route", { skip: POSIX }, async (t) => {
+test("pnpm exec reaches a broker adapter only for a target the registration admits and the door allows (GB-03: the reference registration admits tauri only); node, sh and an option in the target's place are refused, with or without the snapshot route", { skip: POSIX || NEEDS_BROKER }, async (t) => {
   const h = await host(t);
   const CLIENT = h.fx.client;
   const { RIGHTKIT_CARRIED_CARGO_MAP: _, ...bare } = h.env;
@@ -195,7 +197,7 @@ test("pnpm exec reaches a broker adapter only for a target the registration admi
   assert.ok(h.door("pnpm", ["--filter", "exec", "run", "node"]).args.includes("rightkit-pnpm"));
 });
 
-test("a snapshot call admits pnpm run, exec and pack only: a bare script name is refused at the door naming the step (the broker's snapshotSubcommands would refuse it too); outside the snapshot route it is the client's", { skip: POSIX }, async (t) => {
+test("a snapshot call admits pnpm run, exec and pack only: a bare script name is refused at the door naming the step (the broker's snapshotSubcommands would refuse it too); outside the snapshot route it is the client's", { skip: POSIX || NEEDS_BROKER }, async (t) => {
   const h = await host(t);
   for (const args of [["run", "build"], ["pack"], ["--dir", "packages/release", "pack", "--pack-destination", "/s/rk-local-publish-x/p"], ["-r", "--workspace-concurrency=1", "run", "test"]]) assert.equal(h.door("pnpm", args).args[1], "rightkit-pnpm", args.join(" "));
   // GB-03: the registration's parser refuses a bare script name (no registered first argument), and a registered command that is not snapshot-bound (install).

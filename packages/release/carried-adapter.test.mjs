@@ -26,6 +26,8 @@ import { brokerSection, createSnapshotBroker, verifyBrokerLedger } from "./snaps
 import { verifyNestedChildren } from "./snapshot-request.mjs";
 import { spawnSync } from "./background-process.mjs";
 import { startRealBroker } from "./test-support/real-broker.mjs";
+import { needsRealHost } from "./test-support/real-host.mjs";
+const NEEDS_BROKER = needsRealHost("starts an isolated instance of the installed RustRight broker");
 
 const POSIX = process.platform === "win32" ? "the adapter PATH is POSIX only" : false;
 const GATE = "/gate/bin/rightkit-gate.mjs";
@@ -106,7 +108,7 @@ async function host(t) {
 const TAURI_ARGS = ["scripts/tauri-like.mjs"];
 const NODE = "rightkit-node";
 
-test("a Tauri-style build under a carried adapter on the real broker: the child's compile is nested, the gate's own verification accepts the signed list, and the bundle root is the nested child's output directory", { skip: POSIX }, async (t) => {
+test("a Tauri-style build under a carried adapter on the real broker: the child's compile is nested, the gate's own verification accepts the signed list, and the bundle root is the nested child's output directory", { skip: POSIX || NEEDS_BROKER }, async (t) => {
   const h = await host(t);
   const r = h.adapter(NODE, TAURI_ARGS);
   assert.equal(r.status, 0, r.stderr);
@@ -133,7 +135,7 @@ test("a Tauri-style build under a carried adapter on the real broker: the child'
   assert.equal(carriedOutputDir(h.env, manifest, { preferNested: true }), child.outputDir, "the child's own compile");
 });
 
-test("the broker's environment, not the caller's, reaches the job: the broker's PATH, the parent request id and capability token, and none of the caller's variables; a wrapper first on the caller's PATH never runs and a compile with no parent is refused for want of a carrier", { skip: POSIX }, async (t) => {
+test("the broker's environment, not the caller's, reaches the job: the broker's PATH, the parent request id and capability token, and none of the caller's variables; a wrapper first on the caller's PATH never runs and a compile with no parent is refused for want of a carrier", { skip: POSIX || NEEDS_BROKER }, async (t) => {
   const h = await host(t);
   const wrapperDir = fs.mkdtempSync(path.join(h.fx.root, "wrapper-"));
   fs.writeFileSync(path.join(wrapperDir, "cargo"), "#!/bin/sh\necho wrapper >> \"$0.ran\"\nexit 0\n", { mode: 0o755 });
@@ -189,14 +191,14 @@ test("data: a child whose cwd is outside the snapshot, or whose output directory
   }
 });
 
-test("the broker's own nested containment (rustright#190 D7): a compile outside the snapshot is refused and is NOT in the signed list, so the job's own failure is what fails the call", { skip: POSIX }, async (t) => {
+test("the broker's own nested containment (rustright#190 D7): a compile outside the snapshot is refused and is NOT in the signed list, so the job's own failure is what fails the call", { skip: POSIX || NEEDS_BROKER }, async (t) => {
   const h = await host(t);
   const r = h.adapter(NODE, ["scripts/escape.mjs"]);
   assert.notEqual(r.status, 0, "the job's own failure is what fails the step");
   assert.ok((r.nestedChildren ?? []).every((c) => String(c.cwd).startsWith(h.fx.snapshot)), "a refused child is not listed");
 });
 
-test("an entry that compiles nothing has a null outputDir: it is verified, and never names a bundle root or a stage output directory", { skip: POSIX }, async (t) => {
+test("an entry that compiles nothing has a null outputDir: it is verified, and never names a bundle root or a stage output directory", { skip: POSIX || NEEDS_BROKER }, async (t) => {
   const h = await host(t);
   const r = h.adapter(NODE, ["scripts/meta.mjs"]);
   assert.equal(r.status, 0, r.stderr);
@@ -208,7 +210,7 @@ test("an entry that compiles nothing has a null outputDir: it is verified, and n
   assert.equal(carriedOutputDir(h.env, path.join(h.fx.snapshot, "native", "Cargo.toml"), { preferNested: true }), null, "no bundle root from a child with a null outputDir");
 });
 
-test("the request's workspace is the primary counterpart of the step's directory (an app root in a subfolder passes), and the cwds are exactly these: the runner runs in the snapshot step directory, the client in the primary counterpart the carrier names", { skip: POSIX }, async (t) => {
+test("the request's workspace is the primary counterpart of the step's directory (an app root in a subfolder passes), and the cwds are exactly these: the runner runs in the snapshot step directory, the client in the primary counterpart the carrier names", { skip: POSIX || NEEDS_BROKER }, async (t) => {
   const h = await host(t);
   const stepDir = path.join(h.fx.snapshot, "native");
   const r = h.adapter(NODE, ["scripts/meta.mjs"], { cwd: stepDir });
@@ -219,14 +221,14 @@ test("the request's workspace is the primary counterpart of the step's directory
   assert.deepEqual(await h.installed.problems(h.fx.sb), []);
 });
 
-test("a step run from the snapshot's root has the primary toplevel as its workspace (the counterpart of the root)", { skip: POSIX }, async (t) => {
+test("a step run from the snapshot's root has the primary toplevel as its workspace (the counterpart of the root)", { skip: POSIX || NEEDS_BROKER }, async (t) => {
   const h = await host(t);
   const r = h.adapter(NODE, ["scripts/meta.mjs"], { cwd: h.fx.snapshot });
   assert.equal(r.status, 0, r.stderr);
   assert.equal(h.entries().entries[0].workspace, h.fx.checkout);
 });
 
-test("the gate re-verifies the ledger's nested children against the signed list: a ledger record that names other children, another cwd, or a replayed request is a problem", { skip: POSIX }, async (t) => {
+test("the gate re-verifies the ledger's nested children against the signed list: a ledger record that names other children, another cwd, or a replayed request is a problem", { skip: POSIX || NEEDS_BROKER }, async (t) => {
   const h = await host(t);
   assert.equal(h.adapter(NODE, TAURI_ARGS).status, 0);
   const { entries } = h.entries();
@@ -243,7 +245,7 @@ test("the gate re-verifies the ledger's nested children against the signed list:
   assert.match((await verifyBrokerLedger([entries[0]], h.fx.sb, { seen }))[0], /used twice/);
 });
 
-test("pack from a relative directory works on the real broker: the pack's --dir is the unit's directory of the snapshot and only --pack-destination is outside it; an absolute --dir is refused and the call is unverified; install is not a snapshot-bound command", { skip: POSIX }, async (t) => {
+test("pack from a relative directory works on the real broker: the pack's --dir is the unit's directory of the snapshot and only --pack-destination is outside it; an absolute --dir is refused and the call is unverified; install is not a snapshot-bound command", { skip: POSIX || NEEDS_BROKER }, async (t) => {
   const h = await host(t);
   const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "rk-local-publish-"));
   t.after(() => fs.rmSync(scratch, { recursive: true, force: true }));
@@ -267,7 +269,7 @@ test("pack from a relative directory works on the real broker: the pack's --dir 
   assert.match(install.stderr, /RK_ADAPTER_ARGV_DENIED/);
 });
 
-test("a call from inside a broker job (a parent request in the environment), without a calling gate or from outside the snapshot is refused before anything runs", { skip: POSIX }, async (t) => {
+test("a call from inside a broker job (a parent request in the environment), without a calling gate or from outside the snapshot is refused before anything runs", { skip: POSIX || NEEDS_BROKER }, async (t) => {
   const h = await host(t);
   for (const [over, code] of [[{ RUSTRIGHT_PARENT_REQUEST_ID: "x" }, "RK_ADAPTER_BROKER_INHERITED_ENV"], [{ RUSTRIGHT_PARENT_CAPABILITY_TOKEN: "x" }, "RK_ADAPTER_BROKER_INHERITED_ENV"], [{ RUSTRIGHT_ATTEST_NONCE: "a".repeat(64) }, "RK_ADAPTER_BROKER_INHERITED_ENV"], [{ RUSTRIGHT_CALLING_GATE: "" }, "RK_ADAPTER_BROKER_NO_GATE"]]) {
     const r = h.adapter(NODE, ["scripts/meta.mjs"], { over });
@@ -280,7 +282,7 @@ test("a call from inside a broker job (a parent request in the environment), wit
   assert.deepEqual(h.fx.submits, [], "no submit was recorded: nothing was sent to the broker");
 });
 
-test("under a release-bound stage the adapter's nonce is derived from the stage nonce, its directory and its argv (the admission recomputes it) as the real broker signs it, and the stage nonce never becomes the call's; otherwise it is fresh", { skip: POSIX }, async (t) => {
+test("under a release-bound stage the adapter's nonce is derived from the stage nonce, its directory and its argv (the admission recomputes it) as the real broker signs it, and the stage nonce never becomes the call's; otherwise it is fresh", { skip: POSIX || NEEDS_BROKER }, async (t) => {
   const h = await host(t);
   const stageNonce = qualificationNonce({ commit: h.fx.commit.sha, tree: h.fx.commit.tree, unit: "npm:@rightkit/release", stage: "compile" });
   const args = ["scripts/meta.mjs"];
@@ -314,7 +316,7 @@ test("build-launch: a snapshot stage's pnpm and node steps are carried adapter j
   assert.deepEqual(buildLaunch("pnpm", ["install"], { env: { PATH: "/usr/bin", RK_GATE_CHECKOUT: "/co" }, platform: "linux", exists: () => false, which: () => [] }).args.slice(0, 2), [ADAPTER_RUN, "--skip-install"]);
 });
 
-test("the release stage goes through the same door: a recipe's pnpm, node and cargo steps are carried adapter jobs in a snapshot stage, its install step is skipped, and the door's own right-release stays in process", { skip: POSIX }, async (t) => {
+test("the release stage goes through the same door: a recipe's pnpm, node and cargo steps are carried adapter jobs in a snapshot stage, its install step is skipped, and the door's own right-release stays in process", { skip: POSIX || NEEDS_BROKER }, async (t) => {
   const h = await host(t);
   const calls = [];
   const spawn = (command, args, options) => { calls.push({ command, args, cwd: options.cwd, env: options.env }); return { status: 0 }; };

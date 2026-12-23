@@ -21,6 +21,8 @@ import * as requestModule from "./snapshot-request.mjs";
 import { MANAGED_RUST_ENVIRONMENT_KEYS, isCallHandleOf, writeSnapshotRequest } from "./snapshot-request.mjs";
 import { realChildProcess } from "./test-support/broker-guard.mjs";
 import { startRealBroker } from "./test-support/real-broker.mjs";
+import { needsRealHost } from "./test-support/real-host.mjs";
+const NEEDS_BROKER = needsRealHost("starts an isolated instance of the installed RustRight broker");
 
 const POSIX = process.platform === "win32" ? "the carried-call stand-in tools of these tests are POSIX only" : false;
 const GATE = "/gate/bin/rightkit-gate.mjs";
@@ -121,7 +123,7 @@ async function host(t, { name = "cc", files = {} } = {}) {
   return { constants: requestModule, fx, installed, env, cargo, entries, a: path.join(fx.snapshot, "crates", "a"), native: path.join(fx.snapshot, "native"), requests: fx.requests };
 }
 
-test("real broker: the seam: a stage's call is one carried request, from the call's directory, with its own nonce, the real signed receipt verified and ledgered, and its output directory is the receipt's", { skip: POSIX }, async (t) => {
+test("real broker: the seam: a stage's call is one carried request, from the call's directory, with its own nonce, the real signed receipt verified and ledgered, and its output directory is the receipt's", { skip: POSIX || NEEDS_BROKER }, async (t) => {
   const h = await host(t, { name: "cc-seam" });
   const r = h.cargo(["build", "--locked", "-p", "a"]);
   assert.equal(r.status, 0, r.stderr);
@@ -145,7 +147,7 @@ test("real broker: the seam: a stage's call is one carried request, from the cal
   assert.deepEqual(await h.installed.problems(h.fx.sb), []);
 });
 
-test("real broker: the seam: --manifest-path becomes the working directory (the client refuses to rewrite an attested call), and cargo's output is captured or inherited as asked", { skip: POSIX }, async (t) => {
+test("real broker: the seam: --manifest-path becomes the working directory (the client refuses to rewrite an attested call), and cargo's output is captured or inherited as asked", { skip: POSIX || NEEDS_BROKER }, async (t) => {
   const h = await host(t, { name: "cc-manifest" });
   const shape = ["metadata", "--format-version", "1", "--no-deps", "--locked"];
   const r = h.cargo([...shape, "--manifest-path", path.join(h.native, "Cargo.toml")], { cwd: h.fx.snapshot });
@@ -162,7 +164,7 @@ test("real broker: the seam: --manifest-path becomes the working directory (the 
   assert.equal(inherit.status, 0); assert.equal(inherit.stdout, "");
 });
 
-test("real broker: negative: a compile the broker signs FAILED is a failed call in the ledger (the client's failing status is the call's) and fails the stage; a paused broker's refusal is the same; no request file is left behind", { skip: POSIX }, async (t) => {
+test("real broker: negative: a compile the broker signs FAILED is a failed call in the ledger (the client's failing status is the call's) and fails the stage; a paused broker's refusal is the same; no request file is left behind", { skip: POSIX || NEEDS_BROKER }, async (t) => {
   const h = await host(t, { name: "cc-neg", files: { "crates/a/src/lib.rs": "pub fn broken( {\n" } });
   const failed = h.cargo(["build"]);
   assert.notEqual(failed.status, 0, "the client's own failure status is the call's");
@@ -184,7 +186,7 @@ test("real broker: negative: a compile the broker signs FAILED is a failed call 
   assert.deepEqual(fs.readdirSync(h.requests), [], "no request file is left behind, whatever the outcome");
 });
 
-test("real broker: negative: a real receipt altered in any way the gate guards against (another argv, commit, tree, pin, host, broker digest, nonce, handle, request, a stripped or edited signature, a diverging copy, an output directory outside the managed root or inside the checkout) is not accepted", { skip: POSIX }, async (t) => {
+test("real broker: negative: a real receipt altered in any way the gate guards against (another argv, commit, tree, pin, host, broker digest, nonce, handle, request, a stripped or edited signature, a diverging copy, an output directory outside the managed root or inside the checkout) is not accepted", { skip: POSIX || NEEDS_BROKER }, async (t) => {
   const h = await host(t, { name: "cc-tamper" });
   assert.equal(h.cargo(["build", "--locked", "-p", "a"]).status, 0);
   const [entry] = h.entries().entries;
@@ -217,7 +219,7 @@ test("real broker: negative: a real receipt altered in any way the gate guards a
   }
 });
 
-test("real broker: negative: a replayed nonce or request id (two ledgered calls claiming one carrier) is a replay the gate refuses, and the real broker itself accepts one carrier once", { skip: POSIX }, async (t) => {
+test("real broker: negative: a replayed nonce or request id (two ledgered calls claiming one carrier) is a replay the gate refuses, and the real broker itself accepts one carrier once", { skip: POSIX || NEEDS_BROKER }, async (t) => {
   const h = await host(t, { name: "cc-replay" });
   assert.equal(h.cargo(["build"]).status, 0);
   const [first] = h.entries().entries;
@@ -234,7 +236,7 @@ test("real broker: negative: a replayed nonce or request id (two ledgered calls 
   assert.notEqual(present().status, 0, "a second use of the same carrier is refused by the broker");
 });
 
-test("real broker: negative: --manifest-path without a value, --target-dir, --config, -Z and -C are refused and ledgered; the broker is never asked", { skip: POSIX }, async (t) => {
+test("real broker: negative: --manifest-path without a value, --target-dir, --config, -Z and -C are refused and ledgered; the broker is never asked", { skip: POSIX || NEEDS_BROKER }, async (t) => {
   const h = await host(t, { name: "cc-redirect" });
   const refused = [
     [["build", "--target-dir", "/x"], /RK_CARGO_REDIRECT/], [["build", "--target-dir=/x"], /RK_CARGO_REDIRECT/], [["build", "--config", "build.target-dir='x'"], /RK_CARGO_REDIRECT/],
@@ -251,7 +253,7 @@ test("real broker: negative: --manifest-path without a value, --target-dir, --co
   assert.deepEqual(h.entries().entries.at(-1).argv, ["run", "--locked", "--", "--target-dir", "x"], "a run is sent locked; after -- the arguments are the program's");
 });
 
-test("real broker: [L3] every managed Rust variable of the caller (CARGO_HOME, RUSTFLAGS, RUSTC_WRAPPER, ...) is dropped from a carried call, so the broker never sees a value that differs from its own", { skip: POSIX }, async (t) => {
+test("real broker: [L3] every managed Rust variable of the caller (CARGO_HOME, RUSTFLAGS, RUSTC_WRAPPER, ...) is dropped from a carried call, so the broker never sees a value that differs from its own", { skip: POSIX || NEEDS_BROKER }, async (t) => {
   const h = await host(t, { name: "cc-l3" });
   const set = Object.fromEntries(MANAGED_RUST_ENVIRONMENT_KEYS.map((k) => [k, `/caller/${k}`]));
   set.Rustflags = "-Dwarnings"; // any case
@@ -265,7 +267,7 @@ test("real broker: [L3] every managed Rust variable of the caller (CARGO_HOME, R
   assert.equal(h.cargo(["build"], { over: { SOME_OTHER_VARIABLE: "1" } }).status, 0);
 });
 
-test("real broker: an output directory of the caller's (CARGO_TARGET_DIR or CARGO_BUILD_TARGET_DIR, any case) is dropped: the broker pins it, and the receipt's directory is verified whatever the environment held", { skip: POSIX }, async (t) => {
+test("real broker: an output directory of the caller's (CARGO_TARGET_DIR or CARGO_BUILD_TARGET_DIR, any case) is dropped: the broker pins it, and the receipt's directory is verified whatever the environment held", { skip: POSIX || NEEDS_BROKER }, async (t) => {
   const h = await host(t, { name: "cc-outdir" });
   let pinned;
   for (const name of ["CARGO_TARGET_DIR", "CARGO_BUILD_TARGET_DIR", "Cargo_Target_Dir"]) {
@@ -278,7 +280,7 @@ test("real broker: an output directory of the caller's (CARGO_TARGET_DIR or CARG
   assert.deepEqual(await h.installed.problems(h.fx.sb), []);
 });
 
-test("real broker: negative: a carrier or per-call carrier variable already in the environment is refused, in either spelling; the stale carrier never reaches the client", { skip: POSIX }, async (t) => {
+test("real broker: negative: a carrier or per-call carrier variable already in the environment is refused, in either spelling; the stale carrier never reaches the client", { skip: POSIX || NEEDS_BROKER }, async (t) => {
   const h = await host(t, { name: "cc-inherit" });
   const stale = JSON.stringify({ path: path.join(h.requests, "stale.json"), sha256: "a".repeat(64) });
   const cases = { RIGHTKIT_SNAPSHOT_REQUEST: stale, RUSTRIGHT_SNAPSHOT_REQUEST: stale, RIGHTKIT_ATTEST_NONCE: "b".repeat(64), RUSTRIGHT_ATTEST_NONCE: "b".repeat(64), RUSTRIGHT_REQUEST_ID_FILE: "/x", RUSTRIGHT_PARENT_REQUEST_ID: "11111111-1111-4111-8111-111111111111", RIGHTKIT_PARENT_REQUEST_ID: "p", RUSTRIGHT_PARENT_CAPABILITY_TOKEN: "t", RUSTRIGHT_CHECK_ADMISSION: "1", RIGHTKIT_CHECK_ADMISSION: " 1 " };
@@ -292,7 +294,7 @@ test("real broker: negative: a carrier or per-call carrier variable already in t
   assert.deepEqual(inheritedCarrierEnv({ RUSTRIGHT_SNAPSHOT_REQUEST: "x", PATH: "/bin", RUSTRIGHT_CALLING_GATE: "g" }), ["RUSTRIGHT_SNAPSHOT_REQUEST"]);
 });
 
-test("real broker: negative: a request directory that is a link, and a request file that cannot be made, refuse the call before the broker is asked; a stale request file is not ours and stays, ours never does; the real client rejects every malformed descriptor", { skip: POSIX }, async (t) => {
+test("real broker: negative: a request directory that is a link, and a request file that cannot be made, refuse the call before the broker is asked; a stale request file is not ours and stays, ours never does; the real client rejects every malformed descriptor", { skip: POSIX || NEEDS_BROKER }, async (t) => {
   const h = await host(t, { name: "cc-carrier" });
   fs.mkdirSync(h.requests, { recursive: true });
   // The reader accepts only a real directory: a link in its place is refused by the gate before anything is written.
@@ -318,7 +320,7 @@ test("real broker: negative: a request directory that is a link, and a request f
   assert.notEqual(run({ RUSTRIGHT_SNAPSHOT_REQUEST: JSON.stringify({ path: link, sha256: sha }) }, ["build", "--manifest-path", "x"]).status, 0, "an attested call with --manifest-path");
 });
 
-test("real broker: the seam: a call outside every workspace the stage resolved is refused (the commit's workspaces only); an unreadable carrier map is refused, never run uncarried", { skip: POSIX }, async (t) => {
+test("real broker: the seam: a call outside every workspace the stage resolved is refused (the commit's workspaces only); an unreadable carrier map is refused, never run uncarried", { skip: POSIX || NEEDS_BROKER }, async (t) => {
   const h = await host(t, { name: "cc-unbound" });
   const stray = path.join(h.fx.root, "stray"); fs.mkdirSync(stray); fs.writeFileSync(path.join(stray, "Cargo.toml"), '[package]\nname = "s"\nversion = "0.1.0"\n');
   let r = h.cargo(["build"], { cwd: stray });
@@ -355,7 +357,7 @@ test("data: the seam never applies on Linux (no broker there, whatever the envir
   assert.equal(carriedCargoMapOf({ [CARRIED_CARGO_MAP_ENV]: installed.env[CARRIED_CARGO_MAP_ENV] }).map.mode, "broker");
 });
 
-test("real broker: installCarrier writes the map and the ledger only: no wrapper, no .cmd, .bat or PATHEXT shim, no PATH or CARGO variable, no stage grant, and the seam works from the map", { skip: POSIX }, async (t) => {
+test("real broker: installCarrier writes the map and the ledger only: no wrapper, no .cmd, .bat or PATHEXT shim, no PATH or CARGO variable, no stage grant, and the seam works from the map", { skip: POSIX || NEEDS_BROKER }, async (t) => {
   const fx = await realHost(t, "cc-install");
   const installed = installCarrier({ base: fs.mkdtempSync(path.join(fx.root, "carrier-")), snapshotRoot: fx.snapshot, checkoutDirs: { ".": fx.checkout }, section: brokerSection(fx.sb) });
   t.after(() => installed.cleanup());
@@ -369,7 +371,7 @@ test("real broker: installCarrier writes the map and the ledger only: no wrapper
   assert.equal(fs.existsSync(installed.dir), false);
 });
 
-test("real broker: the consumers of the seam take the output directory from a receipt, and ask Cargo (a carried request) only when no receipt names it", { skip: POSIX || (process.platform !== "darwin" && "the seam only applies on a broker host (the process platform decides here)") }, async (t) => {
+test("real broker: the consumers of the seam take the output directory from a receipt, and ask Cargo (a carried request) only when no receipt names it", { skip: POSIX || (process.platform !== "darwin" && "the seam only applies on a broker host (the process platform decides here)") || NEEDS_BROKER }, async (t) => {
   const h = await host(t, { name: "cc-consumers" });
   // These consumers launch the client through the process-wide launcher: lift the guard's launch refusal for this process while it points at THIS isolated instance only.
   const own = { ...h.env, RIGHTKIT_TEST_REAL_BROKER: "1" };
@@ -411,7 +413,7 @@ test("data: an earlier stage's receipts seed the next stage's carrier (knownOutp
   assert.equal(carriedOutputDir(env, path.join(fx.snapshot, "crates", "a", "Cargo.toml")), null);
 });
 
-test("real broker: one spelling per variable: the gate sets only RUSTRIGHT_* for the carrier, never the legacy RIGHTKIT_* beside it; an inherited one in either spelling is refused", { skip: POSIX }, async (t) => {
+test("real broker: one spelling per variable: the gate sets only RUSTRIGHT_* for the carrier, never the legacy RIGHTKIT_* beside it; an inherited one in either spelling is refused", { skip: POSIX || NEEDS_BROKER }, async (t) => {
   const h = await host(t, { name: "cc-spelling" });
   assert.equal(h.cargo(["build"]).status, 0);
   const { SNAPSHOT_REQUEST_ENV, ATTEST_NONCE_ENV, REQUEST_ID_FILE_ENV } = h.constants;

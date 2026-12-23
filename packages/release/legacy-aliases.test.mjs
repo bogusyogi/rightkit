@@ -17,6 +17,8 @@ import { brokerOutputRoots, brokerSection, carryBrokerAdapter, carryBrokerCargo,
 import { syncSnapshot } from "./snapshot.mjs";
 import { realChildProcess } from "./test-support/broker-guard.mjs";
 import { startRealBroker } from "./test-support/real-broker.mjs";
+import { needsRealHost } from "./test-support/real-host.mjs";
+const NEEDS_BROKER = needsRealHost("starts an isolated instance of the installed RustRight broker");
 import os from "node:os";
 
 
@@ -88,7 +90,7 @@ test("[GB-09] a legacy interface name in a call's environment is translated to t
   assert.deepEqual(forwardedAdapterEnv({ RIGHTKIT_ADAPTER_ENV: "X", X: "1" }), {});
 });
 
-test("[GB-09] the real RustRight client answers a status call the gate sends through spawnBrokerClient with no legacy name on the wire (a legacy name in the caller's environment is translated, never sent)", async (t) => {
+test("[GB-09] the real RustRight client answers a status call the gate sends through spawnBrokerClient with no legacy name on the wire (a legacy name in the caller's environment is translated, never sent)", { skip: NEEDS_BROKER },async (t) => {
   const rb = await startRealBroker({ name: "legacy-aliases" });
   t.after(() => rb.stop());
   const requestId = "00000000-0000-4000-8000-0000000000aa";
@@ -101,7 +103,7 @@ test("[GB-09] the real RustRight client answers a status call the gate sends thr
   assert.deepEqual(legacyInterfaceNamesIn(Object.fromEntries(seen[0].map((k) => [k, "1"]))), [], "no legacy-spelled variable reached the client");
 });
 
-test("real broker: [GB-09] with the aliases off, a carried cargo call and a carried adapter call both reach the real broker and verify (the gate sends the current spelling only)", async (t) => {
+test("real broker: [GB-09] with the aliases off, a carried cargo call and a carried adapter call both reach the real broker and verify (the gate sends the current spelling only)", { skip: NEEDS_BROKER },async (t) => {
   const fx = await realHost(t, "legacy-carried", { files: { "scripts/ok.mjs": "process.exit(0);\n" } });
   const section = brokerSection(fx.sb);
   const records = [];

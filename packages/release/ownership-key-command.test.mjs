@@ -10,6 +10,7 @@ import { mergeRepositoriesFromInstalledRelease, prepareTrustUpdate } from "./own
 import { __testOnly as authorityTestOnly } from "./ownership-key-authority.mjs";
 import { resolveKeyLogTrust } from "./ownership-approval.mjs";
 import { __testOnly, acquireCommandLock, main } from "./ownership-key-command.mjs";
+import { needsRealHost } from "./test-support/real-host.mjs";
 
 const canonical = (v) => v === null || typeof v !== "object" ? JSON.stringify(v) : Array.isArray(v) ? `[${v.map(canonical).join(",")}]` : `{${Object.keys(v).sort().map((k) => `${JSON.stringify(k)}:${canonical(v[k])}`).join(",")}}`;
 const nativeTestHost = process.platform === "win32" ? "windows" : process.platform === "darwin" ? "macos" : null;
@@ -515,7 +516,7 @@ test("installed Legion pre-commit hook receives isolated candidate tree and pres
   } finally { f.cleanup(); }
 });
 
-test("installed Legion review, receipt, and real pre-commit verification accept ownership metadata", actualLegionOptions, async () => {
+test("installed Legion review, receipt, and real pre-commit verification accept ownership metadata", { skip: actualLegionOptions.skip || needsRealHost("runs the installed Legion CLI with the real HOME") },async () => {
   const f = setup();
   try {
     const hookFile = path.join(f.repo, ".git", "hooks", "pre-commit");

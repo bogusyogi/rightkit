@@ -23,6 +23,8 @@ import { prepareSwapHelper, SWAP_HELPER_CARGO_ARGS, SWAP_HELPER_METADATA_ARGS, S
 import { defaultStageCommands } from "./unit-gate.mjs";
 import { spawnSync } from "./background-process.mjs";
 import { startRealBroker } from "./test-support/real-broker.mjs";
+import { needsRealHost } from "./test-support/real-host.mjs";
+const NEEDS_BROKER = needsRealHost("starts an isolated instance of the installed RustRight broker");
 import { fileURLToPath } from "node:url";
 
 const POSIX = process.platform === "win32" ? "the carried adapter PATH is POSIX only" : false;
@@ -113,7 +115,7 @@ test("data: the swap helper's build and metadata are expected in the carried for
   assert.deepEqual(pack.argvs[0], ["--dir", "packages/release", "pack", "--pack-destination", ANY_ABSOLUTE_PATH], "packed from the snapshot: a relative --dir");
 });
 
-test("end to end on the real broker: the real swap step through the real seam sends the broker what the stage expects, and the gate's receipt matching accepts the broker's signed receipts for npm:@rightkit/release's package stage", { skip: POSIX }, async (t) => {
+test("end to end on the real broker: the real swap step through the real seam sends the broker what the stage expects, and the gate's receipt matching accepts the broker's signed receipts for npm:@rightkit/release's package stage", { skip: POSIX || NEEDS_BROKER }, async (t) => {
   const h = await host(t);
   const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "rk-local-publish-"));
   t.after(() => fs.rmSync(scratch, { recursive: true, force: true }));
@@ -153,7 +155,7 @@ test("end to end on the real broker: the real swap step through the real seam se
   }
 });
 
-test("B8: a carried call in a release-bound stage derives its nonce from the stage nonce, its directory and its argv: the very nonce the hosted admission recomputes from the stage's rows, as the real broker signs it", { skip: POSIX }, async (t) => {
+test("B8: a carried call in a release-bound stage derives its nonce from the stage nonce, its directory and its argv: the very nonce the hosted admission recomputes from the stage's rows, as the real broker signs it", { skip: POSIX || NEEDS_BROKER }, async (t) => {
   const h = await host(t);
   const stageNonce = qualificationNonce({ commit: h.fx.commit.sha, tree: h.fx.commit.tree, unit: `${unit.kind}:${unit.name}`, stage: "package" });
   const rows = expectedStageCommands({ kind: "npm", unit: SWAP_HELPER_PACKAGE, config: {}, manifest: { scripts: { test: "x" } }, platform: "darwin" }).package;

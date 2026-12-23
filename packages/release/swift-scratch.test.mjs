@@ -15,6 +15,8 @@ import { brokerOutputRoots, brokerSection, carryBrokerAdapter, carryBrokerAdapte
 import { syncSnapshot } from "./snapshot.mjs";
 import { realChildProcess } from "./test-support/broker-guard.mjs";
 import { startRealBroker } from "./test-support/real-broker.mjs";
+import { needsRealHost } from "./test-support/real-host.mjs";
+const NEEDS_BROKER = needsRealHost("starts an isolated instance of the installed RustRight broker");
 import { isCallHandleOf } from "./snapshot-request.mjs";
 
 /**
@@ -233,7 +235,7 @@ test("data: [rightkit#1367 review] a cancel during the retry wait ends the wait 
   assert.ok(marks.length >= 2);
 });
 
-test("real broker: [GB-67] a carried rightkit-swift build with no scratch path is accepted by the real broker, verifies, and the ownership records exactly its one sub-handle; one that names a scratch path is refused before any of that", async (t) => {
+test("real broker: [GB-67] a carried rightkit-swift build with no scratch path is accepted by the real broker, verifies, and the ownership records exactly its one sub-handle; one that names a scratch path is refused before any of that", { skip: NEEDS_BROKER },async (t) => {
   const fx = await realHost(t, "swift-scratch", { files: { "pkg/Package.swift": '// swift-tools-version:5.9\nimport PackageDescription\nlet package = Package(name: "P", targets: [.target(name: "P")])\n', "pkg/Sources/P/P.swift": "public struct P { public init() {} }\n" } });
   const section = brokerSection(fx.sb);
   const records = [];

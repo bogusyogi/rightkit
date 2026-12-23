@@ -13,6 +13,8 @@ import { spawnSync } from "./background-process.mjs";
 import { BrokerPinsError, PINS_SCHEMA, enrollBrokerPins, loadBrokerPins, main, pinsFile, readEnrolledPins, readGateRevisionPins, validatePins } from "./broker-pins.mjs";
 import { createSnapshotBroker } from "./snapshot-broker.mjs";
 import { startRealBroker } from "./test-support/real-broker.mjs";
+import { needsRealHost } from "./test-support/real-host.mjs";
+const NEEDS_BROKER = needsRealHost("starts an isolated instance of the installed RustRight broker");
 import { loadVector } from "./test-support/vectors.mjs";
 import { signedBytes, verifyProvenance } from "./provenance-verify.mjs";
 
@@ -187,7 +189,7 @@ test("[7.21] linux has no gate-revision fallback unless ci/rk-pipeline.json carr
   assert.throws(() => loadBrokerPins({ dataRoot: fresh, platform: "linux", gateFile: withLinux.gateFile, checkout: app.root }), (e) => e.code === "RK_BROKER_PINS_MISSING");
 });
 
-test("[7.21] the enrolled record wins over the fallback; nothing in the environment, a flag or the receipt can supply a pin", async (t) => {
+test("[7.21] the enrolled record wins over the fallback; nothing in the environment, a flag or the receipt can supply a pin", { skip: NEEDS_BROKER },async (t) => {
   const dataRoot = tmp(t); const mine = keyPair().pins; const enrolled = keyPair().pins;
   const { root, gateFile } = rightkitRepo(t, { darwin: mine, win32: mine });
   enrollBrokerPins({ dataRoot, platform: "darwin", ...enrolled });

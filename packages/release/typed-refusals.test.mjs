@@ -15,6 +15,8 @@ import os from "node:os";
 import { acquireBuildOwnership, brokerLeaseState } from "./build-ownership.mjs";
 import { receiptSync } from "./snapshot-broker.mjs";
 import { startRealBroker } from "./test-support/real-broker.mjs";
+import { needsRealHost } from "./test-support/real-host.mjs";
+const NEEDS_BROKER = needsRealHost("starts an isolated instance of the installed RustRight broker");
 
 const POSIX = process.platform === "win32" ? "the carried client environment is POSIX only" : false;
 const GATE = "/gate/bin/rightkit-gate.mjs";
@@ -199,7 +201,7 @@ test("data: [GB-78] the retry never spends more than the deadline and never star
 });
 
 // ---- the same answers, from the real broker ----
-test("real broker: [GB-78] a carried request the real broker refuses or cannot admit is a settled, spawned:false submission under its sub-handle, never ACTIVE, and the call is never verified", { skip: POSIX }, async (t) => {
+test("real broker: [GB-78] a carried request the real broker refuses or cannot admit is a settled, spawned:false submission under its sub-handle, never ACTIVE, and the call is never verified", { skip: POSIX || NEEDS_BROKER }, async (t) => {
   const rb = await startRealBroker({ name: "typed-refused" });
   t.after(() => rb.stop());
   const fx = host(t, { rb });
@@ -214,14 +216,14 @@ test("real broker: [GB-78] a carried request the real broker refuses or cannot a
   }
 });
 
-test("real broker: [GB-84] a status request for a job the real broker never had is a typed non-terminal answer, never a receipt", { skip: POSIX }, async (t) => {
+test("real broker: [GB-84] a status request for a job the real broker never had is a typed non-terminal answer, never a receipt", { skip: POSIX || NEEDS_BROKER }, async (t) => {
   const rb = await startRealBroker({ name: "typed-status" });
   t.after(() => rb.stop());
   const id = "00000000-0000-4000-8000-000000000000";
   assert.throws(() => receiptSync({ client: rb.clientPath, requestId: id, env: rb.env }), (e) => typeof e.code === "string" && e.code !== "" && !/verified/.test(e.code), "the real broker has no receipt for this id");
 });
 
-test("real broker: [GB-52] a broker that is not running is RK_BROKER_UNAVAILABLE, told apart from busy and never retried as a wait", { skip: POSIX }, async (t) => {
+test("real broker: [GB-52] a broker that is not running is RK_BROKER_UNAVAILABLE, told apart from busy and never retried as a wait", { skip: POSIX || NEEDS_BROKER }, async (t) => {
   const rb = await startRealBroker({ name: "typed-down" });
   const fx = host(t, { rb });
   const rootOfInstance = path.dirname(rb.controlRoot);

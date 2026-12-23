@@ -17,6 +17,8 @@ import { enrollScanTool } from "./scan-tool-enrolment.mjs";
 import { syncSnapshot } from "./snapshot.mjs";
 import { isCallHandleOf } from "./snapshot-request.mjs";
 import { startRealBroker } from "./test-support/real-broker.mjs";
+import { needsRealHost } from "./test-support/real-host.mjs";
+const NEEDS_BROKER = needsRealHost("starts an isolated instance of the installed RustRight broker");
 
 /** A `markBrokerSubmit` hook that takes the call's sub-handle and asserts its shape (`<handle>#<id>`, the build ownership's own rule). */
 const subHandleStub = (handle, onMark = () => {}) => (callHandle) => {
@@ -2640,7 +2642,7 @@ test("rightkit#1367 step 2: a broker executor tells runScans it is a broker host
   assert.match(direct.out, /class B scans 2 component\(s\) at a time/);
 });
 
-test("check stage on a broker host (real broker): the class A cargo reads are carried requests, so cargo-deny and cargo-audit count as the broker's (options.cargoReadsCarried), though the check stage has no compile carrier", async (t) => {
+test("check stage on a broker host (real broker): the class A cargo reads are carried requests, so cargo-deny and cargo-audit count as the broker's (options.cargoReadsCarried), though the check stage has no compile carrier", { skip: NEEDS_BROKER },async (t) => {
   const mk = (prefix) => { const d = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), prefix))); t.after(() => fs.rmSync(d, { recursive: true, force: true })); return d; };
   const repo = mk("rk-gate-carried-");
   const git = (...a) => { const r = spawnSync("git", a, { cwd: repo, encoding: "utf8" }); assert.equal(r.status, 0, r.stderr); return r.stdout.trim(); };

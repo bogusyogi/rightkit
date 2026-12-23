@@ -18,6 +18,8 @@ import {
 } from "./snapshot-check.mjs";
 import { main, discoverPnpmRoots, discoverNpmUnits } from "./bin/rightkit-gate.mjs";
 import { startRealBroker } from "./test-support/real-broker.mjs";
+import { needsRealHost } from "./test-support/real-host.mjs";
+const NEEDS_BROKER = needsRealHost("starts an isolated instance of the installed RustRight broker");
 import { enrollBrokerPins } from "./broker-pins.mjs";
 import { brokerLeaseState, markCarriedSend } from "./build-ownership.mjs";
 import { createSnapshotBroker } from "./snapshot-broker.mjs";
@@ -699,7 +701,7 @@ function brokerIo(t, s) {
   } };
 }
 
-test("Oracle (79c4427b), reversed by the contract (no dirty-tree condition): an untracked member and a stray members-glob directory in the checkout are ignored; the check runs on the commit's own workspace", async (t) => {
+test("Oracle (79c4427b), reversed by the contract (no dirty-tree condition): an untracked member and a stray members-glob directory in the checkout are ignored; the check runs on the commit's own workspace", { skip: NEEDS_BROKER },async (t) => {
   const s = await cargoScenario(t);
   const ok = brokerIo(t, s);
   assert.equal(await main(["check", "--commit", s.a, "--full-a", "--snapshot", s.dir], ok.io), 0, ok.err.join("\n"));

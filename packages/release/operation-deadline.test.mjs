@@ -16,6 +16,8 @@ import { acquireBuildOwnership, brokerLeaseState } from "./build-ownership.mjs";
 import { brokerSection, carryBrokerAdapter, carryBrokerCargo } from "./snapshot-broker.mjs";
 import { STAGE_DEADLINE_AT_ENV } from "./broker-wire.mjs";
 import { startRealBroker } from "./test-support/real-broker.mjs";
+import { needsRealHost } from "./test-support/real-host.mjs";
+const NEEDS_BROKER = needsRealHost("starts an isolated instance of the installed RustRight broker");
 
 const POSIX = process.platform === "win32" ? "the carried client environment is POSIX only" : false;
 const GATE = "/gate/bin/rightkit-gate.mjs";
@@ -68,7 +70,7 @@ test("data: [GB-52] the carried client runs with the call's deadline and the can
   assert.equal(Object.hasOwn(seen.at(-1), "timeout"), false);
 });
 
-test("real broker: [GB-52] a call carried to the real client with a 1 ms deadline is never a verified result, is sent once and never resubmitted, and the gate holds ownership on the real broker's lease answer for the sub-handle", { skip: POSIX }, async (t) => {
+test("real broker: [GB-52] a call carried to the real client with a 1 ms deadline is never a verified result, is sent once and never resubmitted, and the gate holds ownership on the real broker's lease answer for the sub-handle", { skip: POSIX || NEEDS_BROKER }, async (t) => {
   const rb = await startRealBroker({ name: "opdl-live" });
   t.after(() => rb.stop());
   const fx = host(t, { rb });
@@ -89,7 +91,7 @@ test("real broker: [GB-52] a call carried to the real client with a 1 ms deadlin
   assert.notEqual(r.status, 0);
 });
 
-test("real broker: [GB-52] the real broker's answer for a sub-handle it never admitted is UNKNOWN with no members: after a deadline the gate keeps ownership held (never REAPED, never released) and says so", { skip: POSIX }, async (t) => {
+test("real broker: [GB-52] the real broker's answer for a sub-handle it never admitted is UNKNOWN with no members: after a deadline the gate keeps ownership held (never REAPED, never released) and says so", { skip: POSIX || NEEDS_BROKER }, async (t) => {
   const rb = await startRealBroker({ name: "opdl-unknown" });
   t.after(() => rb.stop());
   const fx = host(t, { rb });

@@ -17,6 +17,8 @@ import { brokerSection, carryBrokerCargo } from "./snapshot-broker.mjs";
 import { cargoSubcommandOf, lockedArgv } from "./snapshot-request.mjs";
 import { carriedScanRefusal } from "./snapshot-metadata.mjs";
 import { startRealBroker } from "./test-support/real-broker.mjs";
+import { needsRealHost } from "./test-support/real-host.mjs";
+const NEEDS_BROKER = needsRealHost("starts an isolated instance of the installed RustRight broker");
 
 const READ_ONLY_NEEDS = "requires rustright read-only snapshot acceptance (rightkit#1301 F1)";
 const SNAPSHOT_MUST_COMPILE = "RK_CHECK_ERROR: a snapshot request must compile";
@@ -140,7 +142,7 @@ const NOW = Date.now();
 const probe = () => ({ platform: "darwin", identity: (pid) => (pid === process.pid ? { alive: true, startedMs: NOW - 60_000, group: 4242 } : { alive: false, startedMs: null, group: null }), bootTime: () => NOW - 86_400_000, groupSnapshot: () => ({ members: [], byPid: new Map([[1, { pid: 1, ppid: 0, startedMs: NOW - 9e7 }]]), own: new Set([process.pid]) }), tokenHolders: () => null, snapshotUsers: () => null, ancestors: () => [{ pid: 5000, startedMs: NOW - 9e6 }] });
 const GATE = "/gate/bin/rightkit-gate.mjs";
 
-test("real broker: every carried shape of the table is sent to the real broker and every other is refused by the gate before anything is marked or submitted; the real broker never answers a verified result for a snapshot it does not hold", { skip: POSIX }, async (t) => {
+test("real broker: every carried shape of the table is sent to the real broker and every other is refused by the gate before anything is marked or submitted; the real broker never answers a verified result for a snapshot it does not hold", { skip: POSIX || NEEDS_BROKER }, async (t) => {
   const rb = await startRealBroker({ name: "cargo-classes" });
   t.after(() => rb.stop());
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "rk-cc-"))); t.after(() => fs.rmSync(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 }));

@@ -18,6 +18,8 @@ import { syncSnapshot } from "./snapshot.mjs";
 import { brokerSection, createSnapshotBroker } from "./snapshot-broker.mjs";
 import { spawn, spawnSync } from "./background-process.mjs";
 import { startRealBroker } from "./test-support/real-broker.mjs";
+import { needsRealHost } from "./test-support/real-host.mjs";
+const NEEDS_BROKER = needsRealHost("starts an isolated instance of the installed RustRight broker");
 
 const POSIX = process.platform === "win32" ? "the carried adapter PATH is POSIX only" : false;
 const GATE = "/gate/bin/rightkit-gate.mjs";
@@ -78,7 +80,7 @@ const answerOf = (over = {}) => ({ schema: SCHEMA, state: "REAPED", snapshot: "/
 const reading = (answer, { waitMs = 0 } = {}) => brokerLeaseState({ snapshot: "/s", handle: "h", client: "/c", waitMs, spawn: () => ({ status: 0, stdout: `${JSON.stringify(answer)}\n`, stderr: "" }) });
 
 // ---- the real broker answers ----
-test("[GB-85] the real broker's answer carries members, waitedMs and waitTimedOut: no wait answers at once and is not a timeout; a wait that cannot be satisfied ends at its bound with the state it has and says so", async (t) => {
+test("[GB-85] the real broker's answer carries members, waitedMs and waitTimedOut: no wait answers at once and is not a timeout; a wait that cannot be satisfied ends at its bound with the state it has and says so", { skip: NEEDS_BROKER },async (t) => {
   const rb = await startRealBroker({ name: "lease-status-wire" });
   t.after(() => rb.stop());
   const plain = ask(rb, "nobody").answer;
@@ -103,7 +105,7 @@ async function leaseHost(t) {
   return { fx, env, installed };
 }
 
-test("[GB-85] a settled handle answers at once on the real broker, whatever the wait: REAPED, not a timeout, with the carried call's sub-handle as its member", { skip: POSIX }, async (t) => {
+test("[GB-85] a settled handle answers at once on the real broker, whatever the wait: REAPED, not a timeout, with the carried call's sub-handle as its member", { skip: POSIX || NEEDS_BROKER }, async (t) => {
   const h = await leaseHost(t);
   const r = runCargoSync(["metadata", "--format-version", "1", "--no-deps"], { cwd: h.fx.snapshot, env: h.env, encoding: "utf8" }, { platform: process.platform });
   assert.equal(r.status, 0, r.stderr);
@@ -112,7 +114,7 @@ test("[GB-85] a settled handle answers at once on the real broker, whatever the 
   assert.deepEqual([reaped.state, reaped.waitTimedOut, reaped.waitedMs < 1000, reaped.members.map((m) => m.handle)], ["REAPED", false, true, h.fx.submits], JSON.stringify(reaped));
 });
 
-test("[GB-85] the real broker's wait is the real wait: it answers as soon as the aggregate is REAPED (waitedMs below the bound, not a timeout), and at the bound with ACTIVE and waitTimedOut while a job still holds its lease", { skip: POSIX }, async (t) => {
+test("[GB-85] the real broker's wait is the real wait: it answers as soon as the aggregate is REAPED (waitedMs below the bound, not a timeout), and at the bound with ACTIVE and waitTimedOut while a job still holds its lease", { skip: POSIX || NEEDS_BROKER }, async (t) => {
   const h = await leaseHost(t);
   const runner = path.join(path.dirname(fileURLToPath(import.meta.url)), "carried-adapter-run.mjs");
   const job = spawn(process.execPath, [runner, "rightkit-node", "--", "scripts/sleep.mjs"], { cwd: h.fx.snapshot, env: h.env, stdio: "ignore" });
@@ -177,7 +179,7 @@ const NOW = Date.now();
 const probe = () => ({ platform: "darwin", identity: (pid) => (pid === process.pid ? { alive: true, startedMs: NOW - 60_000, group: 4242 } : { alive: false, startedMs: null, group: null }), bootTime: () => NOW - 86_400_000, groupSnapshot: () => ({ members: [], byPid: new Map([[1, { pid: 1, ppid: 0, startedMs: NOW - 9e7 }]]), own: new Set([process.pid]) }), tokenHolders: () => null, snapshotUsers: () => null, ancestors: () => [] });
 const acquire = (file, lease, extra = {}) => acquireBuildOwnership({ file, platform: "darwin", probe: probe(), lease, env: {}, exportEnv: false, stage: "compile", snapshot: "/snap/x", ...extra });
 
-test("[GB-85] a stage's release asks the real broker once with its bounded wait, over the real client wire, and keeps ownership when the broker does not answer REAPED for the recorded sub-handle", async (t) => {
+test("[GB-85] a stage's release asks the real broker once with its bounded wait, over the real client wire, and keeps ownership when the broker does not answer REAPED for the recorded sub-handle", { skip: NEEDS_BROKER },async (t) => {
   const rb = await startRealBroker({ name: "lease-status-release" });
   t.after(() => rb.stop());
   const snapshot = fs.realpathSync(tmp(t, "rk-lease-snap-"));

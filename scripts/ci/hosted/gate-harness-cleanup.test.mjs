@@ -5,8 +5,9 @@ import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
+import { needsRealHost } from "../../../packages/release/test-support/real-host.mjs";
 
-test("L151 the actual RustRight harness removes its programs on success and build failure", (t) => {
+test("L151 the actual RustRight harness removes its programs on success and build failure", { skip: needsRealHost("builds a real Go harness with go test -c") }, (t) => {
   const { RUNNER_TEMP: temp, RUSTRIGHT: revision, GITHUB_WORKSPACE: root } = process.env;
   assert.match(revision, /^[a-f0-9]{40}$/);
   const cwd = path.join(root, "rustright/qualification-gate/src/e2e");

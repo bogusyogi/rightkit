@@ -11,6 +11,8 @@ import test from "node:test";
 import { brokerStateOf } from "./broker-admission.mjs";
 import { realChildProcess } from "./test-support/broker-guard.mjs";
 import { startRealBroker } from "./test-support/real-broker.mjs";
+import { needsRealHost } from "./test-support/real-host.mjs";
+const NEEDS_BROKER = needsRealHost("starts an isolated instance of the installed RustRight broker");
 import { readRequestRef } from "./snapshot-request.mjs";
 
 const POSIX = process.platform === "win32" ? "the runtime wrapper is POSIX only: a Windows child finds only an .exe on PATH; the Dell refuses by the static walk" : false;
@@ -26,7 +28,7 @@ const runClient = (client, args, options) => new Promise((resolve) => {
   child.once("close", (status) => resolve({ status, stdout, stderr }));
 });
 
-test("real broker: N components submitted at once are queued or run, never refused for capacity", { skip: POSIX }, async (t) => {
+test("real broker: N components submitted at once are queued or run, never refused for capacity", { skip: POSIX || NEEDS_BROKER }, async (t) => {
   const rb = await startRealBroker({ name: "burst" });
   t.after(() => rb.stop());
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "rk-burst-")));

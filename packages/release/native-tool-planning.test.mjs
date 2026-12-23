@@ -122,6 +122,8 @@ import { createNativeRunner } from "./build-launch.mjs";
 import { nativeManagedOutputs, nativeStateDir } from "./native-adapters.mjs";
 import { syncSnapshot } from "./snapshot.mjs";
 import { startRealBroker } from "./test-support/real-broker.mjs";
+import { needsRealHost } from "./test-support/real-host.mjs";
+const NEEDS_BROKER = needsRealHost("starts an isolated instance of the installed RustRight broker");
 
 /** The PUBLIC half of one isolated instance's own attestation key and its runtime's broker digest (the pins a gate enrolls for it); a receipt never supplies its own. */
 function enrolledPinsOf(broker) {
@@ -166,7 +168,7 @@ test("data: [GB-51] the door sends each native tool as one snapshot-bound adapte
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 
-test("[GB-51] (real broker) xcodegen and cmake each run as one signed, ledgered, snapshot-bound adapter job of the REAL broker whose output directory is the broker's (never named by the step); the production runner returns the verified job, its output directory and the output mapping", { skip: process.platform === "win32" ? "POSIX fixture" : false }, async (t) => {
+test("[GB-51] (real broker) xcodegen and cmake each run as one signed, ledgered, snapshot-bound adapter job of the REAL broker whose output directory is the broker's (never named by the step); the production runner returns the verified job, its output directory and the output mapping", { skip: (process.platform === "win32" ? "POSIX fixture" : false) || NEEDS_BROKER }, async (t) => {
   const broker = await startRealBroker({ name: "native-tools" });
   t.after(() => broker.stop());
   const repo = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "rk-native-real-")));

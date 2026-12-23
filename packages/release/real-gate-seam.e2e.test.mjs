@@ -14,16 +14,19 @@ import { readGateStored } from "./gate-release-admission.mjs";
 import { resolveSignOnlyTools } from "./sign-half.mjs";
 import { acquireStoredApp } from "./stored-app-input.mjs";
 import { planSwiftBuild } from "./swift-build-context.mjs";
+import { needsRealHost, realHost } from "./test-support/real-host.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const CLI = path.join(here, "cli", "right-release.mjs");
 const located = locateManagedGate({ env: process.env, platform: process.platform, exists: fs.existsSync, homedir: os.homedir });
 const gate = located.gate ?? null;
-const version = gate ? spawnSync(gate, ["version"], { encoding: "utf8" }).stdout.trim() : "";
+// The installed gate is not even asked for its version without the switch: these run at import.
+const version = gate && realHost ? spawnSync(gate, ["version"], { encoding: "utf8" }).stdout.trim() : "";
 const [, major = "0", minor = "0", patch = "0"] = /(\d+)\.(\d+)\.(\d+)/.exec(version) ?? [];
 const recent = Number(major) > 0 || Number(minor) > 6 || (Number(minor) === 6 && Number(patch) >= 9);
-const SKIP = !gate || !recent || process.platform === "win32" ? "needs the installed gate 0.6.9 or later on macOS or Linux (found " + (version || "none") + ")" : false;
-const HAS_SWIFT = process.platform === "darwin" && spawnSync("swift", ["--version"], { encoding: "utf8" }).status === 0;
+const SKIP = needsRealHost("runs real gate builds with the installed gate")
+  || (!gate || !recent || process.platform === "win32" ? "needs the installed gate 0.6.9 or later on macOS or Linux (found " + (version || "none") + ")" : false);
+const HAS_SWIFT = realHost && process.platform === "darwin" && spawnSync("swift", ["--version"], { encoding: "utf8" }).status === 0;
 
 const git = (cwd, ...args) => {
   const r = spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@invalid", "-c", "commit.gpgsign=false", ...args], { cwd, encoding: "utf8" });

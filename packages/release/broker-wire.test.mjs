@@ -18,6 +18,8 @@ import { realChildProcess } from "./test-support/broker-guard.mjs";
 import { isCallHandleOf, writeSnapshotRequest } from "./snapshot-request.mjs";
 import { LEASE_STATUS_SCHEMA, brokerLeaseState } from "./build-ownership.mjs";
 import { startRealBroker } from "./test-support/real-broker.mjs";
+import { needsRealHost } from "./test-support/real-host.mjs";
+const NEEDS_BROKER = needsRealHost("starts an isolated instance of the installed RustRight broker");
 
 /**
  * A real-broker host: the isolated real RustRight instance (test-support/real-broker.mjs), a real git repository committed under the test's own root, the gate's
@@ -151,7 +153,7 @@ test("data: [GB-53] FRAME_OVER_CAP and RK_RESPONSE_OVER_CAP are typed truncation
   }
 });
 
-test("real broker: [GB-53] a carried call whose captured output lost a frame to FRAME_OVER_CAP is not verified even though the real broker's receipt verified; the same call without the lost frame verifies, for a carried cargo call", async (t) => {
+test("real broker: [GB-53] a carried call whose captured output lost a frame to FRAME_OVER_CAP is not verified even though the real broker's receipt verified; the same call without the lost frame verifies, for a carried cargo call", { skip: NEEDS_BROKER },async (t) => {
   const fx = await realHost(t, "wire-overcap");
   const section = brokerSection(fx.sb);
   const run = (spawn) => { const records = []; return { records, r: carryBrokerCargo({ words: ["check"], cwd: path.join(fx.snapshot, "crates", "a"), env: fx.callEnv, section, workspace: fx.snapshot, checkoutWorkspace: fx.checkout, record: (e) => records.push(e), err: () => {}, stdio: "capture", spawn }) }; };
@@ -241,7 +243,7 @@ test("data: [GB-54] a paused carried submit is a typed no-spawn refusal, not a m
   assert.equal(records.at(-1).code, "broker-refused-paused");
 });
 
-test("real broker: [GB-54] a carried submit while the real broker's admission is paused is a typed no-spawn refusal (broker-refused-paused), and runs again after resume", async (t) => {
+test("real broker: [GB-54] a carried submit while the real broker's admission is paused is a typed no-spawn refusal (broker-refused-paused), and runs again after resume", { skip: NEEDS_BROKER },async (t) => {
   const fx = await realHost(t, "wire-paused");
   const section = brokerSection(fx.sb);
   const call = () => { const records = []; return { records, r: carryBrokerCargo({ words: ["check"], cwd: path.join(fx.snapshot, "crates", "a"), env: fx.callEnv, section, workspace: fx.snapshot, checkoutWorkspace: fx.checkout, record: (e) => records.push(e), err: () => {}, stdio: "capture", spawn: realSpawn }) }; };
@@ -270,7 +272,7 @@ test("data: [GB-66] a compile the broker refuses at admission with RK_TOOLCHAIN_
 
 // ---- GB-82: the real broker's lease status (the vector's table itself is exercised by lease-status-wire.test.mjs) ----
 
-test("real broker: [GB-82] snapshot-lease status of a handle nothing was ever held under is UNKNOWN (never REAPED), echoes the snapshot and the handle, and a prefix of a handle covers nothing", async (t) => {
+test("real broker: [GB-82] snapshot-lease status of a handle nothing was ever held under is UNKNOWN (never REAPED), echoes the snapshot and the handle, and a prefix of a handle covers nothing", { skip: NEEDS_BROKER },async (t) => {
   const rb = await startRealBroker({ name: "lease-never-held" });
   t.after(() => rb.stop());
   const snapshot = path.join(rb.dataRoot, "snapshots", "0123456789abcdef");
@@ -287,7 +289,7 @@ test("real broker: [GB-82] snapshot-lease status of a handle nothing was ever he
   assert.equal(status("own").state, "UNKNOWN", "a prefix of a handle covers nothing");
 });
 
-test("real broker: [GB-82] a carried call's completion survives in the real broker (the handle is REAPED with one member under <handle>#), a never-held handle stays UNKNOWN, and a prefix of the handle covers nothing", async (t) => {
+test("real broker: [GB-82] a carried call's completion survives in the real broker (the handle is REAPED with one member under <handle>#), a never-held handle stays UNKNOWN, and a prefix of the handle covers nothing", { skip: NEEDS_BROKER },async (t) => {
   const fx = await realHost(t, "wire-lease");
   const section = brokerSection(fx.sb);
   const status = (handle) => { const r = fx.rb.run(["snapshot-lease", "status", "--snapshot", fx.snapshot, "--ownership", handle], {}); assert.equal(r.status, 0, r.stderr); return JSON.parse(String(r.stdout).trim().split(/\r?\n/).pop()); };
@@ -348,7 +350,7 @@ test("data: [GB-52] a carried call whose client ran out its deadline, was stoppe
   assert.equal(Object.hasOwn(seen.at(-1).env, "RUSTRIGHT_OPERATION_DEADLINE_MS"), false); assert.equal(Object.hasOwn(seen.at(-1), "timeout"), false);
 });
 
-test("real broker: [GB-52] a carried call with a spent operation deadline is never a build outcome and keeps its sub-handle marked (ownership stays recorded; reconciled by the request id)", async (t) => {
+test("real broker: [GB-52] a carried call with a spent operation deadline is never a build outcome and keeps its sub-handle marked (ownership stays recorded; reconciled by the request id)", { skip: NEEDS_BROKER },async (t) => {
   const fx = await realHost(t, "wire-deadline");
   const section = brokerSection(fx.sb);
   const r = carryBrokerCargo({ words: ["check"], cwd: path.join(fx.snapshot, "crates", "a"), env: fx.callEnv, section, workspace: fx.snapshot, checkoutWorkspace: fx.checkout, record: () => {}, err: () => {}, stdio: "capture", deadlineMs: 1, spawn: realSpawn });

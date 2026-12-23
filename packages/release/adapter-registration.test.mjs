@@ -14,6 +14,8 @@ import { CARRIED_CARGO_MAP_ENV, installCarrier } from "./carried-cargo.mjs";
 import { brokerSection, createSnapshotBroker } from "./snapshot-broker.mjs";
 import { syncSnapshot } from "./snapshot.mjs";
 import { startRealBroker } from "./test-support/real-broker.mjs";
+import { needsRealHost } from "./test-support/real-host.mjs";
+const NEEDS_BROKER = needsRealHost("starts an isolated instance of the installed RustRight broker");
 import { PNPM_ADAPTER_GRAMMAR, adapterArgvRefusal, grammarFromSpec, scanAdapterArgv } from "./pnpm-adapter-grammar.mjs";
 import { loadVector } from "./test-support/vectors.mjs";
 
@@ -144,7 +146,7 @@ function enrolledPinsOf(broker) {
   return { host, keyId: key.keyId, publicKey: key.publicKey, brokerDigest };
 }
 
-test("[GB-05] (real broker) a pnpm step after a sign step reaches the REAL broker's adapter job with exactly the signed binary and evidence paths in its environment, and the carried call verifies", { skip: process.platform === "win32" ? "POSIX fixture" : false }, async (t) => {
+test("[GB-05] (real broker) a pnpm step after a sign step reaches the REAL broker's adapter job with exactly the signed binary and evidence paths in its environment, and the carried call verifies", { skip: (process.platform === "win32" ? "POSIX fixture" : false) || NEEDS_BROKER }, async (t) => {
   const broker = await startRealBroker({ name: "adapter-handoff" });
   t.after(() => broker.stop());
   const repo = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "rk-adapter-real-")));

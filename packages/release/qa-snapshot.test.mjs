@@ -24,6 +24,8 @@ import { brokerOutputRoots, brokerSection, receiptSync } from "./snapshot-broker
 import { syncSnapshot } from "./snapshot.mjs";
 import { realChildProcess } from "./test-support/broker-guard.mjs";
 import { startRealBroker } from "./test-support/real-broker.mjs";
+import { needsRealHost } from "./test-support/real-host.mjs";
+const NEEDS_BROKER = needsRealHost("starts an isolated instance of the installed RustRight broker");
 
 const POSIX = process.platform === "win32" ? "the QA runner stand-in is a POSIX script" : false;
 const GATE = "/gate/bin/rightkit-gate.mjs";
@@ -207,7 +209,7 @@ async function qaHost(t, name, { files = {} } = {}) {
 }
 
 for (const [label, name] of [["heardright native-journeys", "heardrightNativeJourneys"], ["genright e2e-fast", "genrightE2eFast"]]) {
-  test(`${label} on the snapshot route: a carried test build on the real broker, then the QA step directly against its listing, with the step's declared env`, { skip: POSIX }, async (t) => {
+  test(`${label} on the snapshot route: a carried test build on the real broker, then the QA step directly against its listing, with the step's declared env`, { skip: POSIX || NEEDS_BROKER }, async (t) => {
     const h = await qaHost(t, name);
     const launch = h.door();
     assert.deepEqual(launch, { command: process.execPath, args: [QA_RUN, h.qa, "--", ...h.step.args] }, "the door hands the step to the two-part runner: not refused, not an adapter job");
@@ -237,7 +239,7 @@ for (const [label, name] of [["heardright native-journeys", "heardrightNativeJou
   });
 }
 
-test("a failed carried build stops the step before QA runs; QA's own exit status is the step's; a build with no verified receipt never feeds QA", { skip: POSIX }, async (t) => {
+test("a failed carried build stops the step before QA runs; QA's own exit status is the step's; a build with no verified receipt never feeds QA", { skip: POSIX || NEEDS_BROKER }, async (t) => {
   // A real compile error in the step's crate: the real broker signs FAILED, which is never a verified build.
   const failed = await qaHost(t, "genrightE2eFast", { files: { "native/genright-e2e/src/lib.rs": "pub fn f( {\n" } });
   const r = failed.run(failed.door());

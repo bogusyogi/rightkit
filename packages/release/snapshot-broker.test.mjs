@@ -23,6 +23,8 @@ import { brokerSection, carryBrokerAdapter, carryBrokerCargo, createSnapshotBrok
 import { carriedCallNonce } from "./provenance-verify.mjs";
 import { isCallHandleOf, writeSnapshotRequest } from "./snapshot-request.mjs";
 import { startRealBroker } from "./test-support/real-broker.mjs";
+import { needsRealHost } from "./test-support/real-host.mjs";
+const NEEDS_BROKER = needsRealHost("starts an isolated instance of the installed RustRight broker");
 import { main } from "./bin/rightkit-gate.mjs";
 import { enrollBrokerPins } from "./broker-pins.mjs";
 
@@ -99,7 +101,7 @@ const recording = (reply = { status: 0, stdout: "", stderr: "" }) => { const cal
 const carrierLeft = (fx) => { try { return fs.readdirSync(path.join(fx.controlRoot, "snapshot-requests")); } catch { return []; } };
 
 
-test("real broker: [7.24] a node unit spawning cargo in two workspaces sends two carried requests to the real broker, each from the checkout cwd of the gate's map with a fresh nonce and its own sub-handle; no carrier is left behind and the snapshot holds no target/; a snapshot the real broker does not hold is never verified, so the scan fails RK_CARGO_LEDGER", { skip: POSIX }, async (t) => {
+test("real broker: [7.24] a node unit spawning cargo in two workspaces sends two carried requests to the real broker, each from the checkout cwd of the gate's map with a fresh nonce and its own sub-handle; no carrier is left behind and the snapshot holds no target/; a snapshot the real broker does not hold is never verified, so the scan fails RK_CARGO_LEDGER", { skip: POSIX || NEEDS_BROKER }, async (t) => {
   const rb = await startRealBroker({ name: "sb-two" });
   t.after(() => rb.stop());
   const h = host(t, { rb });
@@ -183,7 +185,7 @@ test("data: [7.10] a refused wrapper call fails its unit even when the test swal
   assert.equal(h.fx.sent(), 0, "no refused call was ever marked or sent");
 });
 
-test("real broker: [7.24] one completion per (snapshot, lease handle): N carried requests in one stage go out under distinct sub-handles; the real broker never completes a reused sub-handle for a snapshot it does not hold; the bare handle's lease status is UNKNOWN with no members, never REAPED", { skip: POSIX }, async (t) => {
+test("real broker: [7.24] one completion per (snapshot, lease handle): N carried requests in one stage go out under distinct sub-handles; the real broker never completes a reused sub-handle for a snapshot it does not hold; the bare handle's lease status is UNKNOWN with no members, never REAPED", { skip: POSIX || NEEDS_BROKER }, async (t) => {
   const rb = await startRealBroker({ name: "sb-handles" });
   t.after(() => rb.stop());
   const h = host(t, { rb });
@@ -214,7 +216,7 @@ test("real broker: [7.24] one completion per (snapshot, lease handle): N carried
   assert.equal(status.state, "UNKNOWN"); assert.deepEqual(status.members, []);
 });
 
-test("real broker: [7.24] sub-handles are per invocation: two sequential calls on the same workspace and two independently launched callers draw different handles, each a random UUID under the gate's handle", { skip: POSIX }, async (t) => {
+test("real broker: [7.24] sub-handles are per invocation: two sequential calls on the same workspace and two independently launched callers draw different handles, each a random UUID under the gate's handle", { skip: POSIX || NEEDS_BROKER }, async (t) => {
   const rb = await startRealBroker({ name: "sb-uuid" });
   t.after(() => rb.stop());
   const h = host(t, { rb });
@@ -230,7 +232,7 @@ test("real broker: [7.24] sub-handles are per invocation: two sequential calls o
   assert.ok(isCallHandleOf(x, h.fx.handle) && isCallHandleOf(y, h.fx.handle)); assert.notEqual(x, y);
 });
 
-test("real broker: [7.24] negatives: an unverified result, no calling gate and a call the checkout cannot host each fail the scan; nothing launches when the request cannot be built", { skip: POSIX }, async (t) => {
+test("real broker: [7.24] negatives: an unverified result, no calling gate and a call the checkout cannot host each fail the scan; nothing launches when the request cannot be built", { skip: POSIX || NEEDS_BROKER }, async (t) => {
   const rb = await startRealBroker({ name: "sb-neg" });
   t.after(() => rb.stop());
   const h = host(t, { inputs: ["gen/in.txt"], rb });
@@ -261,7 +263,7 @@ test("real broker: [7.24] negatives: an unverified result, no calling gate and a
   assert.deepEqual(carrierLeft(h.fx), [], "no carrier is left behind by any outcome");
 });
 
-test("real broker: [7.24] a cargo that bypasses the wrapper by absolute path writes into the per-scan sentinel and fails the scan RK_CARGO_UNBOUND; a wrapped call is not flagged unbound; a scan that clears its scan token files its calls where no scan owns them", { skip: POSIX }, async (t) => {
+test("real broker: [7.24] a cargo that bypasses the wrapper by absolute path writes into the per-scan sentinel and fails the scan RK_CARGO_UNBOUND; a wrapped call is not flagged unbound; a scan that clears its scan token files its calls where no scan owns them", { skip: POSIX || NEEDS_BROKER }, async (t) => {
   const rb = await startRealBroker({ name: "sb-bypass" });
   t.after(() => rb.stop());
   const h = host(t, { rb });
@@ -332,7 +334,7 @@ test("data: [7.26] a dead owner's record is reclaimed only on the broker's REAPE
   }
 });
 
-test("real broker: [7.26] a dead owner whose broker work may exist is held on the real broker's answer: a pair the real broker holds nothing for is UNKNOWN, never REAPED", { skip: POSIX }, async (t) => {
+test("real broker: [7.26] a dead owner whose broker work may exist is held on the real broker's answer: a pair the real broker holds nothing for is UNKNOWN, never REAPED", { skip: POSIX || NEEDS_BROKER }, async (t) => {
   const rb = await startRealBroker({ name: "sb-lease" });
   t.after(() => rb.stop());
   const root = tmpRoot(t, "rk-lease-real-");
@@ -350,7 +352,7 @@ test("real broker: [7.26] a dead owner whose broker work may exist is held on th
 });
 
 // ---- row 7.20: `deps.snapshotBroker` is wired in production on broker hosts, in the gate's snapshot-compile region ----
-test("real broker: [7.20] the gate refuses before anything compiles without an enrollment or with a broker it cannot reach (the positive wiring needs a snapshot the real broker holds and is not expressed here)", { skip: POSIX }, async (t) => {
+test("real broker: [7.20] the gate refuses before anything compiles without an enrollment or with a broker it cannot reach (the positive wiring needs a snapshot the real broker holds and is not expressed here)", { skip: POSIX || NEEDS_BROKER }, async (t) => {
   const run = async ({ enroll = true, executor = { kind: "broker", cargo: ["rustright", "cargo"] } } = {}) => {
     const rb = await startRealBroker({ name: "sb-gate" });
     t.after(() => rb.stop());
@@ -418,7 +420,7 @@ test("data: [B8] a carried call under a release-bound stage derives its nonce fr
   for (const n of fresh) { assert.match(n, /^[0-9a-f]{64}$/); assert.notEqual(n, inCrate.nonce); }
 });
 
-test("real broker: [submit wiring] createSnapshotBroker with the REAL build ownership passes each carried call's sub-handle through: a carried metadata call and a carried cargo call are both sent and the owner record lists both sub-handles", { skip: POSIX }, async (t) => {
+test("real broker: [submit wiring] createSnapshotBroker with the REAL build ownership passes each carried call's sub-handle through: a carried metadata call and a carried cargo call are both sent and the owner record lists both sub-handles", { skip: POSIX || NEEDS_BROKER }, async (t) => {
   const rb = await startRealBroker({ name: "sb-wiring" });
   t.after(() => rb.stop());
   const h = host(t, { rb });

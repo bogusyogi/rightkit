@@ -22,6 +22,8 @@ import { OWNERSHIP_ENV, OWNERSHIP_FILE_ENV, markCarriedSend, brokerLeaseState } 
 import { syncSnapshot } from "./snapshot.mjs";
 import { realChildProcess } from "./test-support/broker-guard.mjs";
 import { startRealBroker } from "./test-support/real-broker.mjs";
+import { needsRealHost } from "./test-support/real-host.mjs";
+const NEEDS_BROKER = needsRealHost("starts an isolated instance of the installed RustRight broker");
 import { managedRuntimeClient } from "./managed-roots.mjs";
 import { brokerOutputRoots, brokerSection, receiptSync, verifyBrokerLedger } from "./snapshot-broker.mjs";
 import { requestDigestOf, snapshotRequestCore } from "./snapshot-request.mjs";
@@ -169,7 +171,7 @@ test("data: a declared environment is bound into the request core the signature 
   assert.deepEqual(snapshotRequestCore({ argv: ["build"], workspace: "/w", carrier, adapterEnv: { X: "1" } }).env, {}, "a cargo request carries no request environment whatever is passed");
 });
 
-test("a declared environment is forwarded to the real broker's adapter job, bound into the signed request core and ledgered; the gate's own re-verification recomputes the same digest", { skip: POSIX }, async (t) => {
+test("a declared environment is forwarded to the real broker's adapter job, bound into the signed request core and ledgered; the gate's own re-verification recomputes the same digest", { skip: POSIX || NEEDS_BROKER }, async (t) => {
   const h = await host(t, "adapter-env-fwd");
   const r = h.adapter("rightkit-node", [...NODE_ARGS, JSON.stringify({ RK_ISOLATED_CHECKOUT: "1" })], { [ADAPTER_ENV_VAR]: "RK_ISOLATED_CHECKOUT", RK_ISOLATED_CHECKOUT: "1" });
   assert.equal(r.status, 0, r.stderr); // the job exits 1 unless its environment holds exactly the forwarded variable
@@ -183,7 +185,7 @@ test("a declared environment is forwarded to the real broker's adapter job, boun
   assert.match((await verifyBrokerLedger(forged, h.fx.sb)).join("\n"), /the gate's own verification of the broker's receipt failed/);
 });
 
-test("a step with no env sends an empty request environment to the real broker: nothing is forwarded, whatever else the caller's environment holds", { skip: POSIX }, async (t) => {
+test("a step with no env sends an empty request environment to the real broker: nothing is forwarded, whatever else the caller's environment holds", { skip: POSIX || NEEDS_BROKER }, async (t) => {
   const h = await host(t, "adapter-env-none");
   const r = h.adapter("rightkit-node", [...NODE_ARGS, JSON.stringify({ APP_FLAG: null, HEARDRIGHT_QA_APP_ROOT: null })], { APP_FLAG: "ambient", HEARDRIGHT_QA_APP_ROOT: "/x" });
   assert.equal(r.status, 0, r.stderr); // the job exits 1 if either ambient variable reached it
@@ -191,7 +193,7 @@ test("a step with no env sends an empty request environment to the real broker: 
   assert.deepEqual(await h.installed.problems(h.fx.sb), []);
 });
 
-test("a reserved or an unset declared name is refused before any request is made (a ledgered refusal): no request is sent, the ownership records nothing", { skip: POSIX }, async (t) => {
+test("a reserved or an unset declared name is refused before any request is made (a ledgered refusal): no request is sent, the ownership records nothing", { skip: POSIX || NEEDS_BROKER }, async (t) => {
   for (const [over, code] of [
     [{ [ADAPTER_ENV_VAR]: "CARGO_HOME", CARGO_HOME: "/x" }, ADAPTER_ENV_RESERVED],
     [{ [ADAPTER_ENV_VAR]: "RIGHTKIT_QA_TIER", RIGHTKIT_QA_TIER: "fast" }, ADAPTER_ENV_RESERVED],
@@ -209,7 +211,7 @@ test("a reserved or an unset declared name is refused before any request is made
   }
 });
 
-test("the real broker refuses a declared name its adapter registration does not list: the call has no verified receipt", { skip: POSIX }, async (t) => {
+test("the real broker refuses a declared name its adapter registration does not list: the call has no verified receipt", { skip: POSIX || NEEDS_BROKER }, async (t) => {
   const h = await host(t, "adapter-env-deny");
   const r = h.adapter("rightkit-node", NODE_ARGS, { [ADAPTER_ENV_VAR]: "OTHER_FLAG", OTHER_FLAG: "1" });
   assert.notEqual(r.status, 0);
@@ -219,7 +221,7 @@ test("the real broker refuses a declared name its adapter registration does not 
 
 // ---- a terminal receipt that is not SUCCEEDED ----
 
-test("a tracked write refused at exit (`snapshot exit bind: ...`) is a terminal FAILED receipt of the real broker and fails the stage, like any status but SUCCEEDED", { skip: POSIX }, async (t) => {
+test("a tracked write refused at exit (`snapshot exit bind: ...`) is a terminal FAILED receipt of the real broker and fails the stage, like any status but SUCCEEDED", { skip: POSIX || NEEDS_BROKER }, async (t) => {
   const h = await host(t, "adapter-env-bind");
   const r = h.adapter("rightkit-node", ["scripts/write.cjs"]);
   assert.notEqual(r.status, 0);

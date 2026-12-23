@@ -6,6 +6,7 @@ import { spawnSync } from "./background-process.mjs";
 import test from "node:test";
 import { macosCodesignEnvironment } from "./codesign-environment.mjs";
 import { automationDenied } from "./osascript-guard.mjs";
+import { needsRealHost } from "./test-support/real-host.mjs";
 
 test("Automation guard names caller with typed error without running AppleScript", () => {
   const error = automationDenied({ parentPid: 42, run(command, args, options) {
@@ -31,7 +32,7 @@ test("legacy bundle_dmg.sh is denied before absolute osascript; Tauri skip flag 
   assert.equal(spawnSync("bash", ["-c", "exit 23"], { env }).status, 23);
 });
 
-test("PATH osascript fails fast for SSH & GUI with structured denial", { skip: process.platform === "win32" }, (t) => {
+test("PATH osascript fails fast for SSH & GUI with structured denial", { skip: process.platform === "win32" || needsRealHost("runs osascript, which drives Finder if the guard shim fails") }, (t) => {
   const managed = mkdtempSync(path.join(realpathSync(os.tmpdir()), "rk-automation-"));
   t.after(() => rmSync(managed, { recursive: true, force: true }));
   for (const ssh of ["", "fixture"]) {

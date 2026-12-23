@@ -15,6 +15,8 @@ import {
 import { keyPath, repoKey, snapshotCommand, syncSnapshot, verifySnapshot } from "./snapshot.mjs";
 import { capturedMs, loadMacTable, replaySpawn } from "./test-support/mac-replay.mjs";
 import { TOOLCHAIN_CARGO, assertTempFixture, toolchainCargoEnv } from "./test-support/toolchain-cargo.mjs";
+import { needsRealHost } from "./test-support/real-host.mjs";
+const NEEDS_LAUNCHD = needsRealHost("asks the real launchd through launchctl blame");
 
 const tmp = (t, prefix) => { const d = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), prefix))); assertTempFixture(d); t.after(() => fs.rmSync(d, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 })); return d; }; // a Windows job holder may still write into the directory as the test ends
 const NOW = Date.now();
@@ -2213,7 +2215,7 @@ async function assertVisibleOrphanHoldsByToken(t, file, g) {
   assert.equal(next.ok, true, `with the orphan gone the host is free: ${JSON.stringify(next)}`); assert.equal(next.reclaimed.from, g.handle);
 }
 
-test("row 5.24a' [native macOS, G2 reproduction]: a gate descendant that is an Apple platform binary, started its own session, touches nothing in the snapshot and was orphaned to launchd is reported, never held: ownership releases while it lives (rightkit#1313)", { skip: process.platform !== "darwin" && "macOS: `ps eww` hides Apple platform binaries only there", timeout: 180_000 }, async (t) => {
+test("row 5.24a' [native macOS, G2 reproduction]: a gate descendant that is an Apple platform binary, started its own session, touches nothing in the snapshot and was orphaned to launchd is reported, never held: ownership releases while it lives (rightkit#1313)", { skip: (process.platform !== "darwin" && "macOS: `ps eww` hides Apple platform binaries only there") || NEEDS_LAUNCHD, timeout: 180_000 }, async (t) => {
   const base = tmp(t, "rk-own-hidden-"); const file = path.join(base, OWNERSHIP_DIRNAME, "owner.json"); const snapshot = path.join(base, "snapshots", "k");
   fs.mkdirSync(path.join(base, "snapshots"), { mode: 0o700 }); fs.mkdirSync(snapshot, { recursive: true }); fs.mkdirSync(path.dirname(file), { mode: 0o700 });
   const g = await crashingGate(t, file, { mode: "hidden-orphan", snapshot });
@@ -2239,7 +2241,7 @@ test("row 5.24a' [native macOS, G2 reproduction]: a gate descendant that is an A
 // The lead's probe (signed/item5-sage-decisions-2.md "Lead probe 2026-10-29T07:40:35Z"): launchctl blame says "not managed" for each of
 // these orphan shapes, the one that read launchd as the kernel birth parent (RR's M4) included. Since rightkit#1313 none holds: each is reported.
 for (const shape of ["orphan-setsid", "orphan-subshell", "orphan-nohup"]) {
-  test(`row 5.24a' [native macOS, lead probe shape ${shape}]: a gate descendant orphaned to launchd this way is not managed by launchd; it is reported and left alive, and never holds the host (rightkit#1313)`, { skip: process.platform !== "darwin" && "macOS: `ps eww` hides Apple platform binaries only there", timeout: 180_000 }, async (t) => {
+  test(`row 5.24a' [native macOS, lead probe shape ${shape}]: a gate descendant orphaned to launchd this way is not managed by launchd; it is reported and left alive, and never holds the host (rightkit#1313)`, { skip: (process.platform !== "darwin" && "macOS: `ps eww` hides Apple platform binaries only there") || NEEDS_LAUNCHD, timeout: 180_000 }, async (t) => {
     const base = tmp(t, "rk-own-shape-"); const file = path.join(base, OWNERSHIP_DIRNAME, "owner.json"); const snapshot = path.join(base, "snapshots", "k");
     fs.mkdirSync(path.join(base, "snapshots"), { mode: 0o700 }); fs.mkdirSync(snapshot, { recursive: true }); fs.mkdirSync(path.dirname(file), { mode: 0o700 });
     const g = await crashingGate(t, file, { mode: shape, snapshot });
@@ -2259,7 +2261,7 @@ for (const shape of ["orphan-setsid", "orphan-subshell", "orphan-nohup"]) {
   });
 }
 
-test("row 5.24a' [native macOS, liveness]: judges the rule, not the host: every pid held is re-blamed by the test and is not managed; none is in the test's own tree; the shell opened after the anchor and the platform binary it runs are not held", { skip: process.platform !== "darwin" && "macOS only", timeout: 180_000 }, async (t) => {
+test("row 5.24a' [native macOS, liveness]: judges the rule, not the host: every pid held is re-blamed by the test and is not managed; none is in the test's own tree; the shell opened after the anchor and the platform binary it runs are not held", { skip: (process.platform !== "darwin" && "macOS only") || NEEDS_LAUNCHD,timeout: 180_000 }, async (t) => {
   const base = tmp(t, "rk-own-shell-"); const file = path.join(base, OWNERSHIP_DIRNAME, "owner.json"); const snapshot = path.join(base, "snapshots", "k");
   fs.mkdirSync(path.dirname(file), { mode: 0o700 });
   // A terminal stand-in that predates the anchor (the root's birth is recorded when the gate fixture starts).

@@ -15,6 +15,8 @@ import { markBrokerUnsent } from "./ownership-mark.mjs";
 import { isCallHandleOf } from "./snapshot-request.mjs";
 import { brokerSection, carryBrokerCargo, createSnapshotBroker, provenNoSpawn } from "./snapshot-broker.mjs";
 import { startRealBroker } from "./test-support/real-broker.mjs";
+import { needsRealHost } from "./test-support/real-host.mjs";
+const NEEDS_BROKER = needsRealHost("starts an isolated instance of the installed RustRight broker");
 
 const POSIX = process.platform === "win32" ? "the carried client environment is POSIX only" : false;
 const tmp = (t, p) => { const d = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), p))); t.after(() => fs.rmSync(d, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 })); return d; };
@@ -62,7 +64,7 @@ test("data: [GB-69] a submit hook that records nothing, another handle's record 
   assert.equal(spawn.calls.length, 1, "a valid hook lets the one client call start");
 });
 
-test("real broker: [GB-69] a submit hook that records nothing sends zero requests to the real broker; a valid one reaches it", { skip: POSIX }, async (t) => {
+test("real broker: [GB-69] a submit hook that records nothing sends zero requests to the real broker; a valid one reaches it", { skip: POSIX || NEEDS_BROKER }, async (t) => {
   const rb = await startRealBroker({ name: "acct-hook" });
   t.after(() => rb.stop());
   const fx = host(t, { rb });
@@ -78,7 +80,7 @@ test("real broker: [GB-69] a submit hook that records nothing sends zero request
 });
 
 // ---- GB-37 ----
-test("real broker: [GB-37] createSnapshotBroker -> brokerSection -> a carried call forwards the exact sub-handle to the REAL ownership record before the send; a missing hook refuses", { skip: POSIX }, async (t) => {
+test("real broker: [GB-37] createSnapshotBroker -> brokerSection -> a carried call forwards the exact sub-handle to the REAL ownership record before the send; a missing hook refuses", { skip: POSIX || NEEDS_BROKER }, async (t) => {
   const rb = await startRealBroker({ name: "acct-e2e" });
   t.after(() => rb.stop());
   const fx = host(t, { rb });
@@ -96,7 +98,7 @@ test("real broker: [GB-37] createSnapshotBroker -> brokerSection -> a carried ca
 });
 
 // ---- GB-21 ----
-test("real broker: [GB-21] a client that is not there is refused BEFORE the mark (nothing recorded, nothing to reclaim); a client that vanishes after the check is marked unsent and does not wedge the next owner", { skip: POSIX }, async (t) => {
+test("real broker: [GB-21] a client that is not there is refused BEFORE the mark (nothing recorded, nothing to reclaim); a client that vanishes after the check is marked unsent and does not wedge the next owner", { skip: POSIX || NEEDS_BROKER }, async (t) => {
   const rb = await startRealBroker({ name: "acct-unsent" });
   t.after(() => rb.stop());
   const fx = host(t, { rb });
@@ -122,7 +124,7 @@ test("real broker: [GB-21] a client that is not there is refused BEFORE the mark
   next.release();
 });
 
-test("real broker: [GB-21] an ambiguous send is never marked unsent: a timeout after the client started keeps the record held, and a broker that holds something under an unsent name does not settle it either", { skip: POSIX }, async (t) => {
+test("real broker: [GB-21] an ambiguous send is never marked unsent: a timeout after the client started keeps the record held, and a broker that holds something under an unsent name does not settle it either", { skip: POSIX || NEEDS_BROKER }, async (t) => {
   const rb = await startRealBroker({ name: "acct-amb" });
   t.after(() => rb.stop());
   const fx = host(t, { rb });
@@ -208,7 +210,7 @@ test("data: [GB-85] a stage's release waits for every handle to be REAPED by the
 });
 
 // ---- GB-85, from the real broker ----
-test("real broker: [GB-85] the real client accepts the bounded --wait-ms of `snapshot-lease status` and answers a handle it never admitted UNKNOWN, never REAPED", { skip: POSIX }, async (t) => {
+test("real broker: [GB-85] the real client accepts the bounded --wait-ms of `snapshot-lease status` and answers a handle it never admitted UNKNOWN, never REAPED", { skip: POSIX || NEEDS_BROKER }, async (t) => {
   const rb = await startRealBroker({ name: "acct-wait" });
   t.after(() => rb.stop());
   const fx = host(t, { rb });
@@ -234,7 +236,7 @@ test("data: [GB-57] the stage's release asks for each member by name (the aggreg
   next.release();
 });
 
-test("real broker: [GB-57] each carried call of one stage has its own handle <stage handle>#<call>; every member is recorded, and the stage's ownership is reclaimed only if the real broker reports every one REAPED", { skip: POSIX }, async (t) => {
+test("real broker: [GB-57] each carried call of one stage has its own handle <stage handle>#<call>; every member is recorded, and the stage's ownership is reclaimed only if the real broker reports every one REAPED", { skip: POSIX || NEEDS_BROKER }, async (t) => {
   const rb = await startRealBroker({ name: "acct-stage" });
   t.after(() => rb.stop());
   const fx = host(t, { rb });

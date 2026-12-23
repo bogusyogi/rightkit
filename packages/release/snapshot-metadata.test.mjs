@@ -20,6 +20,8 @@ import { syncSnapshot } from "./snapshot.mjs";
 import { isCallHandleOf } from "./snapshot-request.mjs";
 import { realChildProcess } from "./test-support/broker-guard.mjs";
 import { startRealBroker } from "./test-support/real-broker.mjs";
+import { needsRealHost } from "./test-support/real-host.mjs";
+const NEEDS_BROKER = needsRealHost("starts an isolated instance of the installed RustRight broker");
 
 const emptyConfig = path.join(fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "rk-sm-cfg-"))), "gitconfig");
 fs.writeFileSync(emptyConfig, "");
@@ -161,7 +163,7 @@ const recordingSpawn = (sent) => (file, args, options) => { if (args[0] === "car
 /** The ownership hook of a gate that holds the build ownership: the sub-handle shape is asserted, and what was recorded is kept. */
 const ownershipHook = (handle, log) => (callHandle) => { assert.ok(isCallHandleOf(callHandle, handle), `a broker submit is recorded for a carried request's sub-handle <handle>#<id>, not ${JSON.stringify(callHandle ?? null)}`); log.push(callHandle); return { handle, broker: { submitted: true, handles: [callHandle] } }; };
 
-test("real broker: [1311] a root request inside the managed snapshot is refused by the real broker; discovery inside the snapshot is carried: units are found, no root request is made, each call has a verified receipt", async (t) => {
+test("real broker: [1311] a root request inside the managed snapshot is refused by the real broker; discovery inside the snapshot is carried: units are found, no root request is made, each call has a verified receipt", { skip: NEEDS_BROKER },async (t) => {
   const fx = await realHost(t, "sm-discovery");
   const records = []; const sent = [];
   const spawn = recordingSpawn(sent);
@@ -182,7 +184,7 @@ test("real broker: [1311] a root request inside the managed snapshot is refused 
   assert.ok(fx.submits.length >= 1, "the ownership recorded the broker submit");
 });
 
-test("real broker: [1311] a carried request without a valid receipt, or a call the broker would not admit, fails discovery and never becomes a root request", async (t) => {
+test("real broker: [1311] a carried request without a valid receipt, or a call the broker would not admit, fails discovery and never becomes a root request", { skip: NEEDS_BROKER },async (t) => {
   const fx = await realHost(t, "sm-negative");
   const errors = []; const sent = [];
   const discoverWith = (sb, carrySpawn = recordingSpawn(sent)) => () => discoverRustWorkspaces({ root: fx.snapshot, spawn: snapshotCargoSpawn({ spawn: root, carrySpawn, cargoCommand: CARGO, snapshotRoot: fx.snapshot, broker: () => sb, env: { ...fx.callEnv }, err: (m) => errors.push(m) }), cargoCommand: CARGO, tracked, readFile: (f) => fs.readFileSync(f, "utf8") });
@@ -265,7 +267,7 @@ function gateIo(t, s, { runScans }) {
   };
 }
 
-test("real broker: [1311] the check stage of the snapshot route (class A of the snapshot) makes zero root requests inside the snapshot: discovery is carried", async (t) => {
+test("real broker: [1311] the check stage of the snapshot route (class A of the snapshot) makes zero root requests inside the snapshot: discovery is carried", { skip: NEEDS_BROKER },async (t) => {
   const s = await scenario(t, "sm-check");
   const plans = [];
   const run = gateIo(t, s, { runScans: async (plan) => { plans.push(plan); return { schema: "rightkit.deterministic-scans/1", ok: true, complete: true, classes: ["A"], scans: [], toolVersions: {}, cacheHits: [], notes: [], deferred: [] }; } });
@@ -296,7 +298,7 @@ const ADMITTED_SCAN_SHAPES = [
   (a) => a.length === 6 && a[0] === "package" && a[1] === "-p" && /^[A-Za-z0-9_-]+$/.test(a[2]) && a[3] === "--list" && a[4] === "--allow-dirty" && a[5] === "--locked",
 ];
 
-test("real broker: [plain check] `check --commit` on a broker host reads the gate's warm snapshot: no tmp export, every class A cargo scan is carried in the snapshot, and an uncommitted Cargo edit in the checkout is ignored", async (t) => {
+test("real broker: [plain check] `check --commit` on a broker host reads the gate's warm snapshot: no tmp export, every class A cargo scan is carried in the snapshot, and an uncommitted Cargo edit in the checkout is ignored", { skip: NEEDS_BROKER },async (t) => {
   const s = await scenario(t, "sm-plain");
   const advisoryDb = fs.mkdtempSync(path.join(os.tmpdir(), "rk-sm-advdb-"));
   const gateTmp = fs.mkdtempSync(path.join(os.tmpdir(), "rk-sm-gatetmp-"));

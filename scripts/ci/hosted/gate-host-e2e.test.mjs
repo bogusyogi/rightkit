@@ -10,6 +10,7 @@ import test from "node:test";
 import { runInMacAquaSession } from "../../../packages/release/macos-aqua-runner.mjs";
 import { syncSnapshot, verifySnapshot } from "../../../packages/release/snapshot.mjs";
 import { root } from "../gate-regressions.mjs";
+import { needsRealHost } from "../../../packages/release/test-support/real-host.mjs";
 
 const release = path.join(root, "packages/release");
 const input = path.join(root, "e2e-app/right-release.config.json");
@@ -127,7 +128,7 @@ function runner(dir, cwd, env) {
   return { stdout: worker.stdout, stderr: worker.stderr, ...JSON.parse(fs.readFileSync(exitFile, "utf8")) };
 }
 
-test("L80 host and runner distinguish readable, denied and missing required app input", t => {
+test("L80 host and runner distinguish readable, denied and missing required app input", { skip: process.platform === "darwin" && needsRealHost("bootstraps a launchd job with launchctl") }, t => {
   const { dir, checkout, env } = fixture(t);
   const file = path.join(checkout, "app.json");
   function compare(target, failure) {

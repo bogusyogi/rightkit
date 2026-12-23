@@ -6,6 +6,8 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { spawnSync } from "./background-process.mjs";
 import { tempRoot } from "./test-support/temp-roots.mjs";
+import { needsRealHost } from "./test-support/real-host.mjs";
+const NEEDS_HDIUTIL = needsRealHost("creates and attaches a disk image with hdiutil");
 const execFileSync = (cmd, args) => { const r = spawnSync(cmd, args, { encoding: "utf8" }); if (r.status !== 0) throw new Error(`${cmd} failed: ${r.stderr}`); };
 import { CACHEDIR_SIGNATURE, KEEP_MARKER, MAX_LEASE_DAYS, RUN_LEASE_FILE, createRunRoot, ensureScratchRoots, leasedByRunRoot, readRunLease, readRustrightBudget, releaseRunRoot, findStrayTargets, keptByMarker, scanWorkspaceRoots, workspaceSweepAllowed, workspaceTracked } from "./disk-policy.mjs";
 import { collectDependencies, evaluateBinding, installStableRoot, isUnderStable, readScheduleBinding, selfCheck, stableCliPath, stableRootPath } from "./disk-stable-root.mjs";
@@ -381,7 +383,7 @@ test("run purges old holding dirs after sweeping (the dir's own mtime is old too
   assert.equal(standalone.exitCode, 0);
 });
 
-test("real second volume (macOS disk image): the item is renamed within its own volume", { skip: process.platform !== "darwin" }, (t) => {
+test("real second volume (macOS disk image): the item is renamed within its own volume", { skip: process.platform !== "darwin" || NEEDS_HDIUTIL }, (t) => {
   const dir = mkdtempSync(path.join(os.tmpdir(), "rk-dmg-"));
   const image = path.join(dir, "vol.dmg");
   const mount = path.join(dir, "mnt");
@@ -392,7 +394,8 @@ test("real second volume (macOS disk image): the item is renamed within its own 
   } catch { t.skip("cannot create a disk image here"); return; }
   try {
     const { policy } = fixture();
-    policy.holding = { mac: [{ prefix: "/", path: path.join(os.homedir(), ".rightkit-swept-test-never-created") }] }; // another volume: must be skipped
+    const elsewhere = path.join(dir, ".rightkit-swept-test-never-created"); // outside the image, so on another volume than the item
+    policy.holding = { mac: [{ prefix: "/", path: elsewhere }] }; // another volume: must be skipped
     file(path.join(mount, "cache", "old", "f"), 10, OLD);
     policy.writers = [{ id: "kids", platform: "mac", path: path.join(mount, "cache"), capBytes: 1, action: "sweep", unit: "children" }];
     policy.heavyVolume.mac = path.join(dir, "heavy");
@@ -403,7 +406,7 @@ test("real second volume (macOS disk image): the item is renamed within its own 
     assert.equal(applied.results[0].how, "rename");
     const mountReal = realpathSync(mount);
     assert.ok(realpathSync(applied.results[0].destination).startsWith(mountReal + path.sep), applied.results[0].destination);
-    assert.equal(existsSync(path.join(os.homedir(), ".rightkit-swept-test-never-created")), false);
+    assert.equal(existsSync(elsewhere), false);
     // the dated folder was just written on the real clock, so "past the window" is measured from there
     assert.equal(purgeHoldings({ policy, platform: "darwin", now: Date.now() + 10 * 86400_000, bases: [path.join(mount, ".rightkit-swept")] }).results.length, 1);
     assert.equal(existsSync(path.join(mount, ".rightkit-swept", "2026-10-15")), false);
@@ -507,7 +510,7 @@ test("holding on a mounted volume: floor-volume items go to its holding dir; wit
   assert.equal(defaultMounted(root, deviceOf(item)), false, "same device is not another volume");
 });
 
-test("copy-verify-remove across volumes (macOS disk image): the source goes only after a verified copy", { skip: process.platform !== "darwin" }, (t) => {
+test("copy-verify-remove across volumes (macOS disk image): the source goes only after a verified copy", { skip: process.platform !== "darwin" || NEEDS_HDIUTIL }, (t) => {
   const dir = mkdtempSync(path.join(os.tmpdir(), "rk-xvol-"));
   const image = path.join(dir, "vol.dmg");
   const mount = path.join(dir, "mnt");
@@ -937,7 +940,7 @@ test("the schedule binding must be the stable root; a pnpm store path or a missi
   assert.match(evaluateBinding(readScheduleBinding({ platform: "darwin", home }), { platform: "darwin", home }).problems.join("\n"), /MISSING/);
 });
 
-test("schedule status reports a missing target clearly instead of crashing", { skip: process.platform !== "darwin" }, async () => {
+test("schedule status reports a missing target clearly instead of crashing", { skip: process.platform !== "darwin" || needsRealHost("asks the real launchd through launchctl print") }, async () => {
   const base = mkdtempSync(path.join(os.tmpdir(), "rk-status-"));
   const oldHome = process.env.HOME;
   process.env.HOME = base;

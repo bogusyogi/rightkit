@@ -16,6 +16,8 @@ import { OWNERSHIP_ENV, OWNERSHIP_FILE_ENV, OWNERSHIP_SCHEMA, OwnershipBusy, acq
 import { MARK_LOCK_SCHEMA, markBrokerSubmit, withMarkLock } from "./ownership-mark.mjs";
 import { CARRIED_CARGO_MAP_ENV, installCarrier } from "./carried-cargo.mjs";
 import { startRealBroker } from "./test-support/real-broker.mjs";
+import { needsRealHost } from "./test-support/real-host.mjs";
+const NEEDS_BROKER = needsRealHost("starts an isolated instance of the installed RustRight broker");
 
 const tmp = (t, prefix) => { const d = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), prefix))); t.after(() => fs.rmSync(d, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 })); return d; };
 const POSIX = process.platform === "win32" ? "the fixture client is POSIX only" : false;
@@ -116,7 +118,7 @@ test("a mark names exactly a sub-handle of the holder: the bare handle, another'
   own.release();
 });
 
-test("a child process's carried send marks the shared owner record; a child that sends nothing, or only an uncarried probe, does not (real broker)", { skip: POSIX }, async (t) => {
+test("a child process's carried send marks the shared owner record; a child that sends nothing, or only an uncarried probe, does not (real broker)", { skip: POSIX || NEEDS_BROKER }, async (t) => {
   const fx = await realHost(t, "own-child-send");
   const installed = installCarrier({ base: fs.mkdtempSync(path.join(fx.root, "carrier-")), snapshotRoot: fx.snapshot, checkoutDirs: { ".": fx.checkout }, section: fx.section, platform: "darwin", env: {} });
   t.after(() => installed.cleanup());
@@ -145,7 +147,7 @@ test("a child process's carried send marks the shared owner record; a child that
   assert.notEqual(after.broker.handles[1], rec.broker.handles[0]);
 });
 
-test("a carried request is not sent when its mark cannot land: no ownership in the environment, another handle's, or a record that is gone (real broker)", { skip: POSIX }, async (t) => {
+test("a carried request is not sent when its mark cannot land: no ownership in the environment, another handle's, or a record that is gone (real broker)", { skip: POSIX || NEEDS_BROKER }, async (t) => {
   const fx = await realHost(t, "own-mark-refused");
   const installed = installCarrier({ base: fs.mkdtempSync(path.join(fx.root, "carrier-")), snapshotRoot: fx.snapshot, checkoutDirs: { ".": fx.checkout }, section: fx.section, platform: "darwin", env: {} });
   t.after(() => installed.cleanup());
