@@ -746,3 +746,171 @@ fn notebook_source_text(source: Option<&Value>) -> String {
         _ => String::new(),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rightkit_agent_policy::{PermissionMode, WorkspaceTrust};
+    use tempfile::tempdir;
+
+    fn ctx(root: &std::path::Path) -> ToolContext {
+        ToolContext::new(
+            "sess1",
+            root,
+            PermissionMode::Bypass,
+            WorkspaceTrust::Trusted,
+        )
+    }
+
+    #[tokio::test]
+    async fn read_file_rejects_workspace_escape() {
+        let dir = tempdir().unwrap();
+        let tool = ReadFileTool;
+        let result = tool
+            .execute(json!({"path": "../../../../etc/passwd"}), &ctx(dir.path()))
+            .await;
+
+        assert!(result.is_error);
+        assert!(result.content.contains("escapes the workspace root"));
+    }
+
+    #[tokio::test]
+    async fn read_file_rejects_absolute_outside_workspace() {
+        let dir = tempdir().unwrap();
+        let tool = ReadFileTool;
+        let result = tool
+            .execute(json!({"path": "/etc/hostname"}), &ctx(dir.path()))
+            .await;
+
+        assert!(result.is_error);
+        assert!(result.content.contains("escapes the workspace root"));
+    }
+
+    #[tokio::test]
+    async fn read_file_allows_workspace_inside_default_denied_parent_dir() {
+        let dir = tempdir().unwrap();
+        let denied_parent = dir.path().join("AppData").join("Local");
+        std::fs::create_dir_all(&denied_parent).unwrap();
+        let workspace = denied_parent.join("workspace");
+        std::fs::create_dir_all(&workspace).unwrap();
+        let file = workspace.join("safe.txt");
+        std::fs::write(&file, "workspace local data\n").unwrap();
+
+        let tool = ReadFileTool;
+        let result = tool
+            .execute(json!({"path": file.to_str().unwrap()}), &ctx(&workspace))
+            .await;
+
+        assert!(!result.is_error, "{}", result.content);
+        assert!(result.content.contains("workspace local data"));
+    }
+
+    #[tokio::test]
+    async fn read_file_caps_huge_file() {
+        let dir = tempdir().unwrap();
+        let file = dir.path().join("big.txt");
+        let body: String = (1..=DEFAULT_LINE_CAP + 500)
+            .map(|i| format!("line{i}\n"))
+            .collect();
+        std::fs::write(&file, body).unwrap();
+
+        let tool = ReadFileTool;
+        let result = tool
+            .execute(json!({"path": file.to_str().unwrap()}), &ctx(dir.path()))
+            .await;
+
+        assert!(!result.is_error);
+        assert!(result.content.contains("line1"));
+        assert!(result.content.contains(&format!("line{DEFAULT_LINE_CAP}")));
+        assert!(!result
+            .content
+            .contains(&format!("line{}", DEFAULT_LINE_CAP + 1)));
+        assert!(result.content.contains("showing first"));
+    }
+
+    #[tokio::test]
+    async fn read_file_with_offset_and_limit() {
+        let dir = tempdir().unwrap();
+        let file = dir.path().join("lines.txt");
+        std::fs::write(&file, "line1\nline2\nline3\nline4\nline5\n").unwrap();
+
+        let tool = ReadFileTool;
+        let result = tool
+            .execute(
+                json!({
+                    "path": file.to_str().unwrap(),
+                    "offset": 2,
+                    "limit": 2
+                }),
+                &ctx(dir.path()),
+            )
+            .await;
+
+        assert!(!result.is_error);
+        assert!(result.content.contains("line2"));
+        assert!(result.content.contains("line3"));
+        assert!(!result.content.contains("line4"));
+        assert!(!result.content.contains("line1"));
+    }
+
+    #[tokio::test]
+    async fn read_file_with_offset_without_limit_still_caps_output() {
+        let dir = tempdir().unwrap();
+        let file = dir.path().join("large-offset.txt");
+        let body: String = (1..=DEFAULT_LINE_CAP + 25)
+            .map(|i| format!("line{i}\n"))
+            .collect();
+        std::fs::write(&file, body).unwrap();
+
+        let result = ReadFileTool
+            .execute(
+                json!({
+                    "path": file.to_str().unwrap(),
+                    "offset": 2
+                }),
+                &ctx(dir.path()),
+            )
+            .await;
+
+        assert!(!result.is_error);
+        assert!(result.content.contains("line2"));
+        assert!(result
+            .content
+            .contains(&format!("line{}", DEFAULT_LINE_CAP + 1)));
+        assert!(!result
+            .content
+            .contains(&format!("line{}", DEFAULT_LINE_CAP + 2)));
+        assert!(result.content.contains("Use offset/limit to read more"));
+    }
+
+    /// Truncation budget for PDF Flate streams: a file whose inflated streams
+    /// exceed the aggregate budget must exhaust it rather than inflate without
+    /// bound.
+    #[test]
+    fn pdf_flate_decoding_has_one_aggregate_document_budget() {
+        use flate2::write::ZlibEncoder;
+        use flate2::Compression;
+        use std::io::Write;
+
+        let mut pdf = b"%PDF-1.4\n".to_vec();
+        let inflated = vec![b'A'; 1024 * 1024];
+        for object_id in 1..=12 {
+            let mut encoder = ZlibEncoder::new(Vec::new(), Compression::default());
+            encoder.write_all(&inflated).unwrap();
+            let compressed = encoder.finish().unwrap();
+            pdf.extend_from_slice(
+                format!("{object_id} 0 obj << /Filter /FlateDecode >> stream\n").as_bytes(),
+            );
+            pdf.extend_from_slice(&compressed);
+            pdf.extend_from_slice(b"\nendstream endobj\n");
+        }
+        pdf.extend_from_slice(b"%%EOF");
+
+        let mut budget = PdfDecodeBudget::default();
+        let text = String::from_utf8_lossy(&pdf);
+        let _ = extract_pdf_text(&pdf, &text, &mut budget);
+
+        assert!(budget.exhausted);
+        assert_eq!(budget.remaining, 0);
+    }
+}

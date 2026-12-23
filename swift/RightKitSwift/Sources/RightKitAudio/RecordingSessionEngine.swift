@@ -17,7 +17,7 @@ public struct RecordingSessionErrorPolicy: Sendable {
     }
 }
 
-private final class NotificationTokens: @unchecked Sendable {
+private final class NotificationTokens {
     var observers: [NSObjectProtocol] = []
     deinit {
         for observer in observers { NotificationCenter.default.removeObserver(observer) }

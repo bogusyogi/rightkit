@@ -647,3 +647,424 @@ impl Toolbox {
         res
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::backends::control::{control_tools, AppProfile};
+    use crate::{add_app, control_toolbox, CTL_CALLER};
+    use rightkit_daemon::Suite;
+    use std::sync::atomic::AtomicUsize;
+
+    // The hard exposure rules, refused at the gate before any connection (the negative gate).
+
+    struct Probe {
+        spec: ToolSpec,
+        calls: Arc<AtomicUsize>,
+    }
+
+    impl Tool for Probe {
+        fn spec(&self) -> &ToolSpec {
+            &self.spec
+        }
+        /// The inner verb, as `<app>.command` carries one: the `name` argument.
+        fn subject(&self, args: &Value) -> Option<String> {
+            args["name"].as_str().map(str::to_string)
+        }
+        fn call(&self, _ctx: &CallCtx, args: Value) -> Result<Value, ToolError> {
+            self.calls.fetch_add(1, Ordering::SeqCst);
+            Ok(args)
+        }
+    }
+
+    fn probe(name: &str, calls: &Arc<AtomicUsize>) -> Arc<dyn Tool> {
+        Arc::new(Probe {
+            spec: ToolSpec::new(
+                name,
+                "probe",
+                Effect::Act,
+                json!({"type": "object", "properties": {"name": {"type": "string"}}}),
+            ),
+            calls: calls.clone(),
+        })
+    }
+
+    #[test]
+    fn a_paste_or_pasteboard_tool_cannot_register_for_any_app() {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let mut tb = Toolbox::new();
+        for name in [
+            "paste",
+            "desktop.paste",
+            "genright.paste",
+            "genright.pasteText",
+            "genright.paste_text",
+            "desktop.clipboard",
+            "desktop.getClipboard",
+            "browser.read-pasteboard",
+            "app.readpasteboard",
+            "app.pasting",
+        ] {
+            let err = tb.register(probe(name, &calls)).unwrap_err();
+            assert_eq!(err.code, ERR_NOT_EXPOSED, "{name}");
+        }
+        assert!(
+            tb.list_all().is_empty(),
+            "a refused tool is not even listed"
+        );
+        // A dictation app refuses the dictation names as well, but only that app.
+        tb.protect_dictation("heardright");
+        for name in [
+            "heardright.start_dictation",
+            "heardright.history",
+            "heardright.pushToTalk",
+        ] {
+            assert_eq!(
+                tb.register(probe(name, &calls)).unwrap_err().code,
+                ERR_NOT_EXPOSED,
+                "{name}"
+            );
+        }
+        tb.register(probe("genright.history", &calls)).unwrap();
+    }
+
+    #[test]
+    fn a_paste_command_is_refused_even_for_a_caller_allowed_everything() {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let journal = MemoryJournal::new();
+        let mut tb = Toolbox::new();
+        tb.register(probe("genright.command", &calls)).unwrap();
+        tb.allow("tester", ["*"]);
+        tb.add_journal(journal.clone());
+        for name in [
+            "paste",
+            "paste_text",
+            "pasteText",
+            "readPasteboard",
+            "getclipboardtext",
+        ] {
+            let err = tb
+                .call(
+                    &Caller::new("tester"),
+                    "genright.command",
+                    json!({"name": name}),
+                )
+                .unwrap_err();
+            assert_eq!(err.code, ERR_NOT_EXPOSED, "{name}");
+        }
+        assert_eq!(
+            calls.load(Ordering::SeqCst),
+            0,
+            "a refused command never runs"
+        );
+        assert_eq!(
+            journal
+                .events()
+                .iter()
+                .filter(|e| matches!(
+                    e,
+                    ToolEvent::Denied {
+                        by: DeniedBy::Exposure,
+                        ..
+                    }
+                ))
+                .count(),
+            5
+        );
+        // An ordinary command passes the same gate.
+        assert!(tb
+            .call(
+                &Caller::new("tester"),
+                "genright.command",
+                json!({"name": "list_models"})
+            )
+            .is_ok());
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+    }
+
+    const GENERIC_READS: [&str; 6] = ["eval", "dom", "ax", "screenshot", "wait", "batch"];
+
+    fn suite() -> (tempfile::TempDir, Suite) {
+        let dir = tempfile::tempdir().unwrap();
+        let suite = Suite::at(dir.path().join("suite")).unwrap();
+        (dir, suite)
+    }
+
+    fn assert_no_generic_reads(tb: &Toolbox) {
+        let names: Vec<String> = tb.list_all().into_iter().map(|s| s.name).collect();
+        for m in GENERIC_READS {
+            let tool = format!("heardright.{m}");
+            assert!(!names.contains(&tool), "{tool} must not exist: {names:?}");
+            // Called by name, as the sole caller allowed everything, it is simply unknown.
+            let err = tb
+                .call(
+                    &Caller::new(CTL_CALLER),
+                    &tool,
+                    json!({"js": "1", "selector": "x"}),
+                )
+                .unwrap_err();
+            assert_eq!(err.code, ERR_UNKNOWN_TOOL, "{tool}");
+        }
+    }
+
+    /// A sensitive profile's only app command channel is its listed read-only commands; `eval` is not
+    /// one of them, and `heardright.command` refuses it at the allowlist, before any connection.
+    fn assert_commands_are_listed_only(tb: &Toolbox) {
+        for command in [
+            "eval",
+            "dom",
+            "screenshot",
+            "transcribe_all",
+            "start_dictation",
+            "pasteText",
+        ] {
+            let err = tb
+                .call(
+                    &Caller::new(CTL_CALLER),
+                    "heardright.command",
+                    json!({"name": command}),
+                )
+                .unwrap_err();
+            assert!(
+                err.code == ERR_NOT_ALLOWED || err.code == ERR_NOT_EXPOSED,
+                "{command}: {err}"
+            );
+        }
+    }
+
+    #[test]
+    fn heardright_eval_and_every_generic_read_is_refused() {
+        let (_dir, suite) = suite();
+        // The built-in profile.
+        let tb = control_toolbox(&suite, &["heardright"]).unwrap();
+        assert_no_generic_reads(&tb);
+        assert_commands_are_listed_only(&tb);
+        // A sensitive profile that asks for the generic reads by name still gets none of them.
+        let mut tb = Toolbox::new();
+        let asks_for_reads = AppProfile::sensitive("heardright", &["health"])
+            .with_dictation_rules()
+            .with_methods(&[
+                "health",
+                "command",
+                "eval",
+                "dom",
+                "ax",
+                "screenshot",
+                "wait",
+                "batch",
+            ]);
+        add_app(&mut tb, &suite, asks_for_reads).unwrap();
+        assert_no_generic_reads(&tb);
+        assert_commands_are_listed_only(&tb);
+    }
+
+    #[test]
+    fn a_standard_profile_registered_as_heardright_is_as_closed_as_the_built_in_one() {
+        let (_dir, suite) = suite();
+        let mut tb = Toolbox::new();
+        add_app(&mut tb, &suite, AppProfile::standard("heardright")).unwrap();
+        assert_no_generic_reads(&tb);
+        // The dictation layer applies although the profile did not ask for it.
+        for command in ["start_dictation", "chatHistory", "delivery_status"] {
+            let err = tb
+                .call(
+                    &Caller::new(CTL_CALLER),
+                    "heardright.command",
+                    json!({"name": command}),
+                )
+                .unwrap_err();
+            assert_eq!(err.code, ERR_NOT_EXPOSED, "{command}");
+        }
+        // Another app keeps the standard profile's methods and its own history command.
+        let mut tb = Toolbox::new();
+        add_app(&mut tb, &suite, AppProfile::standard("genright")).unwrap();
+        let names: Vec<String> = tb.list_all().into_iter().map(|s| s.name).collect();
+        for m in GENERIC_READS {
+            assert!(names.contains(&format!("genright.{m}")), "{m}");
+        }
+    }
+
+    // Gate order and the closed-schema rule: explicit `additionalProperties: false` rejection
+    // (exposure, allowlist, schema, admission; invalid input never executes).
+
+    struct Echo {
+        spec: ToolSpec,
+        calls: Arc<AtomicUsize>,
+    }
+
+    impl Tool for Echo {
+        fn spec(&self) -> &ToolSpec {
+            &self.spec
+        }
+        fn call(&self, _ctx: &CallCtx, args: Value) -> Result<Value, ToolError> {
+            self.calls.fetch_add(1, Ordering::SeqCst);
+            Ok(args)
+        }
+    }
+
+    struct DenyAll(Arc<AtomicUsize>);
+
+    impl ToolAdmission for DenyAll {
+        fn approve(&self, _req: &ToolRequest) -> Verdict {
+            self.0.fetch_add(1, Ordering::SeqCst);
+            Verdict::Deny("no".into())
+        }
+    }
+
+    fn schema_toolbox(schema: Value) -> (Toolbox, Arc<AtomicUsize>, Arc<MemoryJournal>) {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let journal = MemoryJournal::new();
+        let mut tb = Toolbox::new();
+        tb.register(Arc::new(Echo {
+            spec: ToolSpec::new("echo.run", "echo", Effect::Observe, schema),
+            calls: calls.clone(),
+        }))
+        .unwrap();
+        tb.allow("tester", ["echo.run"]);
+        tb.add_journal(journal.clone());
+        (tb, calls, journal)
+    }
+
+    fn closed_schema() -> Value {
+        json!({"type": "object", "required": ["a"], "properties": {"a": {"type": "string"}}, "additionalProperties": false})
+    }
+
+    #[test]
+    fn explicit_false_extra_is_denied_by_arguments_and_never_executes() {
+        let (tb, calls, journal) = schema_toolbox(closed_schema());
+        let err = tb
+            .call(
+                &Caller::new("tester"),
+                "echo.run",
+                json!({"a": "x", "b": 1}),
+            )
+            .unwrap_err();
+        assert_eq!(err.code, ERR_INVALID_ARGS);
+        assert_eq!(calls.load(Ordering::SeqCst), 0);
+        assert!(journal.events().iter().any(|e| matches!(
+            e,
+            ToolEvent::Denied {
+                by: DeniedBy::Arguments,
+                ..
+            }
+        )));
+        assert_eq!(tb.metrics().denied, 1);
+        // Declared arguments still run.
+        assert!(tb
+            .call(&Caller::new("tester"), "echo.run", json!({"a": "x"}))
+            .is_ok());
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn open_schemas_keep_current_acceptance() {
+        for schema in [
+            json!({"type": "object", "properties": {"a": {"type": "string"}}}),
+            json!({"type": "object", "properties": {"a": {"type": "string"}}, "additionalProperties": true}),
+            // Schema-object extras are accepted and their values stay unvalidated.
+            json!({"type": "object", "properties": {"a": {"type": "string"}}, "additionalProperties": {"type": "string"}}),
+        ] {
+            let (tb, calls, _) = schema_toolbox(schema);
+            assert!(tb
+                .call(
+                    &Caller::new("tester"),
+                    "echo.run",
+                    json!({"a": "x", "b": 1})
+                )
+                .is_ok());
+            assert_eq!(calls.load(Ordering::SeqCst), 1);
+        }
+        // Null arguments read as {}.
+        let (tb, calls, _) =
+            schema_toolbox(json!({"type": "object", "additionalProperties": false}));
+        assert!(tb
+            .call(&Caller::new("tester"), "echo.run", Value::Null)
+            .is_ok());
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn gate_order_allowlist_then_schema_then_admission() {
+        // Allowlist beats schema: an unlisted caller is refused before arguments are read.
+        let (tb, calls, _) = schema_toolbox(closed_schema());
+        let err = tb
+            .call(&Caller::new("stranger"), "echo.run", json!({"b": 1}))
+            .unwrap_err();
+        assert_eq!(err.code, ERR_NOT_ALLOWED);
+        assert_eq!(calls.load(Ordering::SeqCst), 0);
+        // Schema beats admission: invalid arguments never reach the admission hook.
+        let (mut tb, calls, _) = schema_toolbox(closed_schema());
+        let approvals = Arc::new(AtomicUsize::new(0));
+        tb.set_admission(Arc::new(DenyAll(approvals.clone())));
+        let err = tb
+            .call(
+                &Caller::new("tester"),
+                "echo.run",
+                json!({"a": "x", "b": 1}),
+            )
+            .unwrap_err();
+        assert_eq!(err.code, ERR_INVALID_ARGS);
+        assert_eq!(approvals.load(Ordering::SeqCst), 0);
+        assert_eq!(calls.load(Ordering::SeqCst), 0);
+        // Valid arguments reach admission, whose denial still executes nothing.
+        let err = tb
+            .call(&Caller::new("tester"), "echo.run", json!({"a": "x"}))
+            .unwrap_err();
+        assert_eq!(err.code, ERR_DENIED);
+        assert_eq!(approvals.load(Ordering::SeqCst), 1);
+        assert_eq!(calls.load(Ordering::SeqCst), 0);
+    }
+
+    const SEVEN: [&str; 7] = [
+        "pointer",
+        "set_viewport",
+        "focus",
+        "lease_acquire",
+        "lease_release",
+        "lease_reconcile",
+        "lease_status",
+    ];
+
+    #[test]
+    fn the_seven_methods_register_as_tools_with_schemas() {
+        let dir = tempfile::tempdir().unwrap();
+        let suite = Suite::at(dir.path().join("suite")).unwrap();
+        let profile = AppProfile::standard("demo");
+        let tools = control_tools(&suite, &profile);
+        let spec = |name: &str| {
+            tools
+                .iter()
+                .map(|t| t.spec())
+                .find(|s| s.name == name)
+                .unwrap_or_else(|| panic!("no tool {name}"))
+        };
+        for m in SEVEN {
+            let s = spec(&format!("demo.{m}"));
+            assert!(!s.description.is_empty(), "{m}");
+            assert_eq!(s.input_schema["type"], "object", "{m}");
+        }
+        let required = |name: &str| -> Vec<String> {
+            spec(name).input_schema["required"]
+                .as_array()
+                .map(|r| {
+                    r.iter()
+                        .filter_map(|v| v.as_str().map(str::to_string))
+                        .collect()
+                })
+                .unwrap_or_default()
+        };
+        assert_eq!(required("demo.pointer"), ["phase", "x", "y"]);
+        assert_eq!(required("demo.set_viewport"), ["width", "height"]);
+        assert_eq!(required("demo.lease_release"), ["leaseEpoch"]);
+        assert_eq!(required("demo.lease_reconcile"), ["leaseEpoch", "decision"]);
+        assert_eq!(spec("demo.lease_status").effect, Effect::Observe);
+        // The standard profile's allowlist grants exactly the registered tools.
+        let mut tb = Toolbox::new();
+        tb.register_all(tools).unwrap();
+        tb.allow("tester", profile.allow_patterns());
+        let listed: Vec<String> = tb.list_for("tester").into_iter().map(|s| s.name).collect();
+        for m in SEVEN {
+            assert!(listed.contains(&format!("demo.{m}")), "{m}");
+        }
+    }
+}

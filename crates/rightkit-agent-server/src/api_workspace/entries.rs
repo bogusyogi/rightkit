@@ -238,7 +238,7 @@ fn entry_of(root: &Path, target: &Path) -> Result<WorkspaceEntry, Refusal> {
             .filter(|_| !directory)
             .and_then(|extension| extension.to_str())
             .map(|extension| format!(".{extension}")),
-        size_bytes: (!directory).then(|| metadata.len()),
+        size_bytes: (!directory).then_some(metadata.len()),
         modified_at: modified_iso(metadata.modified().ok()),
         git_status: None,
         child_count: directory.then_some(0),

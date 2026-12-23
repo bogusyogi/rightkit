@@ -423,7 +423,7 @@ fn source_from(v: &Value, keys: [&str; 3], label: &str, want_video: bool) -> Gen
     let (which, value) = given[0];
     match which {
         0 => {
-            let path = std::path::PathBuf::from(value);
+            let path = crate::caller_path::caller_path(value)?;
             let ct = content_type(&path, want_video)?;
             let meta = std::fs::metadata(&path)
                 .map_err(|_| bad(format!("{} does not exist", path.display())))?;
@@ -1204,7 +1204,7 @@ fn prepared(ctx: &Context, input: &Value, kind: GenKind, mode: &str) -> GenResul
         let audio = text(input, "audio_path")
             .ok_or_else(|| bad(format!("{model} needs a local audio_path")))?;
         for (k, v) in [("image_path", image), ("audio_path", audio)] {
-            if !Path::new(v).is_file() {
+            if !crate::caller_path::caller_path(v)?.is_file() {
                 return Err(bad(format!("{k} not found: {v}")));
             }
         }
@@ -1446,4 +1446,154 @@ fn review(ctx: &Context, input: &Value) -> GenResult<Value> {
     rightkit_fs::atomic_write(&path, &serde_json::to_vec_pretty(&all).unwrap_or_default())
         .map_err(|e| GenError::new("io_error", e.to_string()))?;
     Ok(json!({"subject": subject, "quality": verdict, "reviews": all.len()}))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::credentials::CredentialSource;
+    use crate::test_store::MemCreds;
+    use std::sync::Arc;
+
+    fn ctx(key: Option<&str>) -> (Context, std::path::PathBuf) {
+        let dir = crate::test_store::test_temp_dir().join(format!(
+            "rightkit-avatars-test-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        let creds = Arc::new(MemCreds::new());
+        if let Some(k) = key {
+            creds.set("heygen", k).unwrap();
+        }
+        (Context::new(dir.join("data")).with_credentials(creds), dir)
+    }
+
+    fn prompt(extra: Value) -> Value {
+        let mut v = json!({"name": "Narrator", "prompt": "a friendly host"});
+        v.as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        v
+    }
+
+    #[test]
+    fn unpriced_creation_is_refused_without_the_explicit_confirm_flag() {
+        // No key stored: the refusal must come before any key lookup or network call.
+        let (c, dir) = ctx(None);
+        for kind in ["studio.avatars.create_prompt"] {
+            for bad_flag in [
+                json!({}),
+                json!({"confirm_unpublished_price": false}),
+                json!({"confirm_unpublished_price": "true"}),
+            ] {
+                let e = handle_at(&c, kind, &prompt(bad_flag), "http://127.0.0.1:1").unwrap_err();
+                assert_eq!(e.code, "price_confirmation_required", "{e}");
+                assert!(e.message.contains("Price not published"), "{}", e.message);
+                assert_eq!(
+                    e.details.as_ref().unwrap()["confirm_field"],
+                    "confirm_unpublished_price"
+                );
+            }
+        }
+        // Clones need consent first, then the price confirmation.
+        let twin = json!({"name": "Me", "consent": true, "video_url": "https://example.com/a.mp4"});
+        assert_eq!(
+            handle_at(
+                &c,
+                "studio.avatars.create_twin",
+                &twin,
+                "http://127.0.0.1:1"
+            )
+            .unwrap_err()
+            .code,
+            "price_confirmation_required"
+        );
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn dry_run_shows_the_price_notice_without_a_confirm_flag_or_an_invented_amount() {
+        let (c, dir) = ctx(None);
+        let r = handle_at(
+            &c,
+            "studio.avatars.create_prompt",
+            &prompt(json!({"dry_run": true})),
+            "http://127.0.0.1:1",
+        )
+        .unwrap();
+        assert_eq!(r["dry_run"], true);
+        assert_eq!(r["cost_notice"].as_str(), Some(PRICE_NOTICE));
+        assert_eq!(
+            (r["price_published"].as_bool(), r["confirm_field"].as_str()),
+            (Some(false), Some("confirm_unpublished_price"))
+        );
+        assert!(r["est_usd"].is_null());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn confirmed_creation_passes_the_gate_and_reaches_the_network() {
+        // With the flag the gate opens; the unreachable base then fails as a transport error,
+        // never as price_confirmation_required, and nothing is reserved. The confirmation is audited.
+        let (c, dir) = ctx(Some("hg-test-key"));
+        let e = handle_at(
+            &c,
+            "studio.avatars.create_prompt",
+            &prompt(json!({"confirm_unpublished_price": true})),
+            "http://127.0.0.1:1",
+        )
+        .unwrap_err();
+        assert_ne!(e.code, "price_confirmation_required", "{e}");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn confirmed_creation_writes_one_audit_row_recording_the_confirmation() {
+        let (c, dir) = ctx(Some("hg-test-key"));
+        let _ = handle_at(
+            &c,
+            "studio.avatars.create_prompt",
+            &prompt(json!({"confirm_unpublished_price": true})),
+            "http://127.0.0.1:1",
+        );
+        let rows = ledger::setting_audit(&store::open(&c).unwrap(), 50).unwrap();
+        let hits: Vec<&Value> = rows
+            .iter()
+            .filter(|r| r["command"] == "avatar.confirm_unpublished_price")
+            .collect();
+        assert_eq!(hits.len(), 1, "{rows:?}");
+        assert_eq!(hits[0]["detail"]["confirmed"], true);
+        assert_eq!(
+            hits[0]["detail"]["confirm_field"],
+            "confirm_unpublished_price"
+        );
+        assert_eq!(hits[0]["detail"]["avatar_type"], "prompt");
+        assert_eq!(hits[0]["detail"]["name"], "Narrator");
+        assert_eq!(hits[0]["detail"]["price_published"], false);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn refused_or_dry_run_creation_writes_no_audit_row() {
+        let (c, dir) = ctx(Some("hg-test-key"));
+        let _ = handle_at(
+            &c,
+            "studio.avatars.create_prompt",
+            &prompt(json!({"dry_run": true})),
+            "http://127.0.0.1:1",
+        );
+        let _ = handle_at(
+            &c,
+            "studio.avatars.create_prompt",
+            &prompt(json!({})),
+            "http://127.0.0.1:1",
+        );
+        let rows = ledger::setting_audit(&store::open(&c).unwrap(), 50).unwrap();
+        assert!(
+            rows.iter()
+                .all(|r| r["command"] != "avatar.confirm_unpublished_price"),
+            "{rows:?}"
+        );
+        let _ = std::fs::remove_dir_all(dir);
+    }
 }

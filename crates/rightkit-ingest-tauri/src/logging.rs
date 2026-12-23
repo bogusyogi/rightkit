@@ -82,3 +82,25 @@ fn file_guard() -> std::sync::MutexGuard<'static, Option<TracingGuard>> {
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_support::install_for_tests;
+
+    #[test]
+    fn init_creates_the_logs_folder_under_the_app_data_root() {
+        install_for_tests();
+        let root = std::env::temp_dir().join(format!("ingest-logging-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).expect("create temp root");
+        // `try_init` may be a no-op when another test already installed a subscriber;
+        // the file layer is still built and its folder created first.
+        let result = init(&root);
+        let built = result.is_ok();
+        drop(result);
+        assert!(built, "file layer should build under a writable root");
+        assert!(root.join("logs").is_dir());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+}

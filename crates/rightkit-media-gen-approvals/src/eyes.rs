@@ -465,7 +465,7 @@ fn resolve_artifact(ctx: &Context, input: &Value) -> GenResult<PathBuf> {
         .map(str::trim)
         .filter(|p| !p.is_empty())
     {
-        let path = PathBuf::from(p);
+        let path = rightkit_media_gen::caller_path::caller_path(p)?;
         if path.to_string_lossy().ends_with(".eyes.json") {
             return Err(GenError::new(
                 "invalid_input",

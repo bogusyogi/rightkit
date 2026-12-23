@@ -243,3 +243,42 @@ pub(crate) fn replace_hashline_block(
     updated.push_str(&current[matched.end_byte..]);
     updated
 }
+
+#[cfg(test)]
+mod hashline_anchor_tests {
+    use super::*;
+
+    #[test]
+    fn hashline_anchor_stale_error_includes_fresh_anchors() {
+        let stale = format_hashline(2, "beta");
+        let Err(err) = resolve_hashline_line(&stale, "alpha\nchanged\ngamma\nbeta\n") else {
+            panic!("stale anchor must error");
+        };
+
+        assert!(err.contains("Stale hashline anchor"), "{err}");
+        assert!(err.contains("Fresh anchors"), "{err}");
+        assert!(err.contains("changed"), "{err}");
+        assert!(
+            err.contains("Nearest-content suggestion: lines 4-4 (similarity "),
+            "{err}"
+        );
+    }
+
+    /// A stale hashline anchor whose content bears no resemblance to anything
+    /// left in the file must NOT carry a misleading nearest-content hint: the
+    /// diagnostic is only appended when a genuine near-miss (>= 0.6 similarity)
+    /// exists.
+    #[test]
+    fn hashline_anchor_stale_error_omits_hint_when_nothing_similar() {
+        let stale = format_hashline(2, "completely unrelated anchor text");
+        let Err(err) = resolve_hashline_line(&stale, "alpha\nbeta\ngamma\n") else {
+            panic!("stale anchor must error");
+        };
+
+        assert!(err.contains("Stale hashline anchor"), "{err}");
+        assert!(
+            !err.contains("Nearest-content suggestion"),
+            "unrelated content must not produce a misleading hint: {err}"
+        );
+    }
+}

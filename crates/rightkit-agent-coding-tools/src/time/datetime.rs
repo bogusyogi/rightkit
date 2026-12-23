@@ -283,3 +283,43 @@ fn now_unix() -> i64 {
 }
 
 // ── Operations ─────────────────────────────────────────────────────────────
+
+#[cfg(test)]
+mod datetime_tests {
+    use super::*;
+
+    #[test]
+    fn from_unix_epoch() {
+        let dt = from_unix(0);
+        assert_eq!(dt.year, 1970);
+        assert_eq!(dt.month, 1);
+        assert_eq!(dt.day, 1);
+        assert_eq!(dt.hour, 0);
+        assert_eq!(dt.weekday, "Thursday");
+    }
+
+    #[test]
+    fn from_unix_known_date() {
+        // 1780272000 = 20605 days from epoch = 2026-06-01T00:00:00Z
+        let dt = from_unix(1780272000);
+        assert_eq!(dt.year, 2026);
+        assert_eq!(dt.month, 6);
+        assert_eq!(dt.day, 1);
+    }
+
+    #[test]
+    fn tz_offset_known_zones() {
+        // 2026-01-15T12:00:00Z: New York is on standard time (EST) in January.
+        let january = 1768478400;
+        assert_eq!(tz_offset("UTC", january).unwrap().0, 0);
+        assert_eq!(tz_offset("Asia/Tokyo", january).unwrap().0, 9 * 3600);
+        assert_eq!(tz_offset("America/New_York", january).unwrap().0, -5 * 3600);
+        assert_eq!(tz_offset("Asia/Kolkata", january).unwrap().0, 19800);
+    }
+
+    #[test]
+    fn tz_offset_literal() {
+        assert_eq!(tz_offset("+05:30", 0).unwrap().0, 19800);
+        assert_eq!(tz_offset("UTC-8", 0).unwrap().0, -8 * 3600);
+    }
+}

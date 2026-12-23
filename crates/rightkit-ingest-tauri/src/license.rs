@@ -536,3 +536,111 @@ pub async fn update_native_install(
         .await
         .map_err(|error| error.to_string())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_support::install_for_tests;
+
+    #[test]
+    fn an_empty_slot_asks_for_a_check_first() {
+        let slot: Pending<&str> = Pending::new();
+        assert_eq!(
+            slot.take_matching("a").unwrap_err(),
+            "Check for an update first."
+        );
+    }
+
+    #[test]
+    fn the_matching_id_takes_the_update_once() {
+        let slot = Pending::new();
+        slot.store("check-1".into(), Some("update-1")).unwrap();
+        assert_eq!(slot.take_matching("check-1").unwrap(), "update-1");
+        // Taken: a second install of the same id has nothing to install.
+        assert_eq!(
+            slot.take_matching("check-1").unwrap_err(),
+            "Check for an update first."
+        );
+    }
+
+    #[test]
+    fn a_stale_id_is_refused_and_leaves_the_newer_update_in_place() {
+        let slot = Pending::new();
+        slot.store("check-1".into(), Some("update-1")).unwrap();
+        slot.store("check-2".into(), Some("update-2")).unwrap();
+        let error = slot.take_matching("check-1").unwrap_err();
+        assert!(error.contains("out of date"), "{error}");
+        assert_eq!(slot.take_matching("check-2").unwrap(), "update-2");
+    }
+
+    #[test]
+    fn a_swapped_id_never_yields_another_checks_update() {
+        let slot = Pending::new();
+        slot.store("check-1".into(), Some("update-1")).unwrap();
+        assert!(slot.take_matching("check-9").is_err());
+        assert!(slot.take_matching("").is_err());
+        // The refusals did not consume it.
+        assert_eq!(slot.take_matching("check-1").unwrap(), "update-1");
+    }
+
+    #[test]
+    fn a_check_that_finds_nothing_clears_the_pending_update() {
+        let slot = Pending::new();
+        slot.store("check-1".into(), Some("update-1")).unwrap();
+        slot.store("check-2".into(), None).unwrap();
+        assert_eq!(
+            slot.take_matching("check-1").unwrap_err(),
+            "Check for an update first."
+        );
+    }
+
+    #[test]
+    fn a_refused_store_refuses_the_paid_gate_with_the_upgrade_message() {
+        install_for_tests();
+        assert_eq!(
+            require_pro("Source sign-in").unwrap_err(),
+            format!(
+                "Source sign-in needs {} Pro. Upgrade in Settings.",
+                host().product
+            )
+        );
+        assert!(!pro_granted());
+    }
+
+    #[test]
+    fn a_refused_store_gives_the_free_snapshot_and_no_signed_token() {
+        // Isolation denies the credential store, so the licence read is refused;
+        // the test proves only that refusal leads to the free tier and no token.
+        install_for_tests();
+        assert_eq!(entitlements_snapshot().tier, LicenseTier::Free);
+        assert!(signed_entitlement_token().unwrap().is_none());
+    }
+
+    #[test]
+    fn artifact_authorization_follows_the_tier() {
+        let secret = || Some(SecretValue::new("tok".to_string()));
+        assert_eq!(artifact_authorization("patch", secret()).unwrap(), None);
+        assert_eq!(
+            artifact_authorization("update", secret())
+                .unwrap()
+                .as_deref(),
+            Some("Bearer tok")
+        );
+        assert!(artifact_authorization("update", None).is_err());
+        assert!(artifact_authorization("other", secret()).is_err());
+    }
+
+    #[test]
+    fn manifest_tier_accepts_only_patch_and_update() {
+        assert_eq!(
+            manifest_tier(&serde_json::json!({"tier": "patch"})).unwrap(),
+            "patch"
+        );
+        assert_eq!(
+            manifest_tier(&serde_json::json!({"tier": "update"})).unwrap(),
+            "update"
+        );
+        assert!(manifest_tier(&serde_json::json!({"tier": "pro"})).is_err());
+        assert!(manifest_tier(&serde_json::json!({})).is_err());
+    }
+}

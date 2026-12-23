@@ -62,3 +62,79 @@ where
 {
     run(req).await
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn request_serde_roundtrip() {
+        let req = OpenClawRequest {
+            model: "claude-3".into(),
+            input: vec![OpenClawMessage {
+                role: "user".into(),
+                content: "what is 2+2?".into(),
+            }],
+            stream: false,
+        };
+        let json = serde_json::to_string(&req).unwrap();
+        let parsed: OpenClawRequest = serde_json::from_str(&json).unwrap();
+        assert_eq!(parsed.model, req.model);
+        assert_eq!(parsed.input.len(), req.input.len());
+        assert_eq!(parsed.stream, req.stream);
+    }
+
+    #[test]
+    fn response_serde_roundtrip() {
+        let resp = OpenClawResponse {
+            id: "resp-123".into(),
+            output: vec![OpenClawMessage {
+                role: "assistant".into(),
+                content: "4".into(),
+            }],
+            usage: OpenClawUsage {
+                input_tokens: 5,
+                output_tokens: 1,
+            },
+        };
+        let json = serde_json::to_string(&resp).unwrap();
+        let parsed: OpenClawResponse = serde_json::from_str(&json).unwrap();
+        assert_eq!(parsed.id, resp.id);
+        assert_eq!(parsed.output.len(), resp.output.len());
+        assert_eq!(parsed.usage.input_tokens, resp.usage.input_tokens);
+    }
+
+    #[tokio::test]
+    async fn handle_invokes_run_closure() {
+        let req = OpenClawRequest {
+            model: "test".into(),
+            input: vec![OpenClawMessage {
+                role: "user".into(),
+                content: "test".into(),
+            }],
+            stream: false,
+        };
+
+        let response = handle_openclaw(req.clone(), |received_req| async move {
+            assert_eq!(received_req.model, "test");
+            assert_eq!(received_req.input.len(), 1);
+
+            OpenClawResponse {
+                id: "test-resp".into(),
+                output: vec![OpenClawMessage {
+                    role: "assistant".into(),
+                    content: "processed".into(),
+                }],
+                usage: OpenClawUsage {
+                    input_tokens: 5,
+                    output_tokens: 10,
+                },
+            }
+        })
+        .await;
+
+        assert_eq!(response.id, "test-resp");
+        assert_eq!(response.output[0].content, "processed");
+        assert_eq!(response.usage.output_tokens, 10);
+    }
+}

@@ -100,3 +100,52 @@ pub(crate) fn user_message_bg_rgb(terminal_bg: (u8, u8, u8)) -> (u8, u8, u8) {
     };
     blend(top, terminal_bg, alpha)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn table_separator_blends_toward_dark_background() {
+        let style = table_separator_style_for(
+            Some((255, 255, 255)),
+            Some((0, 0, 0)),
+            StdoutColorLevel::TrueColor,
+        );
+
+        assert_eq!(style.fg, Some(rgb_color((51, 51, 51))));
+    }
+
+    #[test]
+    fn table_separator_blends_toward_light_background() {
+        let style = table_separator_style_for(
+            Some((0, 0, 0)),
+            Some((255, 255, 255)),
+            StdoutColorLevel::TrueColor,
+        );
+
+        assert_eq!(style.fg, Some(rgb_color((204, 204, 204))));
+    }
+
+    #[test]
+    fn table_separator_dims_when_palette_aware_color_is_unavailable() {
+        let expected = Style::default().dim();
+
+        assert_eq!(
+            table_separator_style_for(
+                Some((255, 255, 255)),
+                Some((0, 0, 0)),
+                StdoutColorLevel::Ansi16,
+            ),
+            expected
+        );
+        assert_eq!(
+            table_separator_style_for(
+                /*terminal_fg*/ None,
+                Some((0, 0, 0)),
+                StdoutColorLevel::TrueColor,
+            ),
+            expected
+        );
+    }
+}

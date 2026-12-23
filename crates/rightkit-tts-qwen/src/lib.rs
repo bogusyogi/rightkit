@@ -8,6 +8,8 @@ mod mode;
 mod model;
 pub mod pipeline;
 mod synthesis_profile;
+#[cfg(test)]
+mod test_fixture;
 mod voice_clone_prompt;
 
 pub use error::Qwen3TtsError;
@@ -1084,5 +1086,20 @@ where
 {
     fn push_pcm_chunk(&mut self, pcm_f32: &[f32]) -> Result<(), Qwen3TtsError> {
         self(pcm_f32)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn talker_kv_mode_parse_accepts_aliases() {
+        assert_eq!(TalkerKvMode::parse("f16").unwrap(), TalkerKvMode::F16);
+        assert_eq!(
+            TalkerKvMode::parse("turboquant").unwrap(),
+            TalkerKvMode::TurboQuant
+        );
+        assert_eq!(TalkerKvMode::parse("q8").unwrap(), TalkerKvMode::TurboQuant);
     }
 }

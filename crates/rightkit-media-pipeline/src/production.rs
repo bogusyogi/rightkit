@@ -270,6 +270,10 @@ fn path_exists(value: &str) -> Option<bool> {
         return None;
     }
     let path = value.strip_prefix("file://").unwrap_or(value);
+    // Not on this machine, answered without asking the disk: both callers then warn.
+    if rightkit_media_gen::caller_path::is_network_or_device(path) {
+        return Some(false);
+    }
     Some(Path::new(path).is_file())
 }
 

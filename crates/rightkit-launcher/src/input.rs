@@ -66,3 +66,39 @@ pub fn typed_target(text: &str, home: Option<&OsStr>) -> Option<Target> {
         _ => PathBuf::from(text),
     }))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_surrogate_pair_makes_one_character() {
+        let mut high = None;
+        assert_eq!(utf16_typed(&mut high, 0xD83D), None);
+        assert_eq!(utf16_typed(&mut high, 0xDE00), Some('\u{1F600}'));
+    }
+
+    #[test]
+    fn a_word_goes_back_at_once() {
+        let mut line: Vec<char> = "one two ".chars().collect();
+        let mut caret = line.len();
+        assert!(backspace(&mut line, &mut caret, true));
+        assert_eq!(
+            (line.iter().collect::<String>().as_str(), caret),
+            ("one ", 4)
+        );
+    }
+
+    #[test]
+    fn addresses_and_paths_are_told_apart() {
+        assert_eq!(
+            typed_target("HTTPS://a.example", None),
+            Some(Target::Address)
+        );
+        assert_eq!(
+            typed_target("c:\\x", None),
+            Some(Target::Path("c:\\x".into()))
+        );
+        assert_eq!(typed_target("notes", None), None);
+    }
+}

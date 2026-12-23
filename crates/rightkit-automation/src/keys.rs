@@ -436,4 +436,120 @@ pub mod appkit {
             None
         }
     }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+        use crate::keys::parse_chord;
+
+        #[test]
+        fn parses_chords() {
+            assert_eq!(chord("cmd+a"), Some((0, FLAG_CMD)));
+            assert_eq!(chord("shift+tab"), Some((0x30, FLAG_SHIFT)));
+            assert_eq!(chord("nope"), None);
+            assert_eq!(chord("cmd+,"), Some((0x2B, FLAG_CMD)));
+            assert_eq!(chord("cmd+comma"), Some((0x2B, FLAG_CMD)));
+            assert_eq!(chord("cmd+shift+/"), Some((0x2C, FLAG_CMD | FLAG_SHIFT)));
+            assert_eq!(chord("cmd+["), Some((0x21, FLAG_CMD)));
+            assert_eq!(chord("cmd+1"), Some((18, FLAG_CMD)));
+            assert_eq!(chord("cmd++"), Some((0x18, FLAG_CMD | FLAG_SHIFT)));
+            assert_eq!(chord("f5"), Some((0x60, 0)));
+            assert_eq!(chord("cmd+."), Some((0x2F, FLAG_CMD)));
+        }
+
+        #[test]
+        fn ansi_letters_round_trip() {
+            for c in "abcdefghijklmnopqrstuvwxyz0123456789=-][';\\,/.`".chars() {
+                let code = mac_keycode(Key::Char(c)).unwrap();
+                assert_eq!(ansi_char(code), Some(c));
+                assert_eq!(chord(&c.to_string()), Some((code, 0)), "{c}");
+            }
+            assert_eq!(ansi_char(0x24), None, "return is not an ANSI character key");
+        }
+
+        #[test]
+        fn delete_differs_from_the_typed_grammar_by_design() {
+            assert_eq!(named("delete"), Some(0x33), "macOS Delete key is backspace");
+            assert_eq!(
+                parse_chord("delete", true).unwrap().key,
+                Key::Named(Named::Delete),
+                "the typed grammar reads delete as forward delete"
+            );
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_chords_and_sequences() {
+        let c = parse_chord("cmd+shift+k", true).unwrap();
+        assert!(c.mods.meta && c.mods.shift && !c.mods.ctrl);
+        assert_eq!(c.key, Key::Char('k'));
+        assert_eq!(
+            parse_chord("mod+a", true).unwrap().mods,
+            Mods {
+                meta: true,
+                ..Default::default()
+            }
+        );
+        assert_eq!(
+            parse_chord("mod+a", false).unwrap().mods,
+            Mods {
+                ctrl: true,
+                ..Default::default()
+            }
+        );
+        assert_eq!(parse_sequence("cmd+a delete", true).unwrap().len(), 2);
+        assert_eq!(parse_chord("F5", true).unwrap().key, Key::F(5));
+        assert!(parse_chord("cmd+", true).is_ok());
+        assert!(parse_chord("nope+nope", true).is_err());
+        assert!(parse_chord("", true).is_err());
+        assert!(parse_sequence("   ", true).is_err());
+    }
+
+    #[test]
+    fn tables_cover_the_same_keys() {
+        for c in "abcdefghijklmnopqrstuvwxyz0123456789;=,-./`[]\\'".chars() {
+            assert!(mac_keycode(Key::Char(c)).is_some(), "mac {c}");
+            assert!(win_vk(Key::Char(c)).is_some(), "win {c}");
+        }
+        for n in 1..=12u8 {
+            assert!(mac_keycode(Key::F(n)).is_some());
+            assert_eq!(win_vk(Key::F(n)), Some(0x6F + u16::from(n)));
+        }
+        assert_eq!(mac_keycode(Key::Char('a')), Some(0));
+        assert_eq!(mac_keycode(Key::Named(Named::Return)), Some(36));
+        assert_eq!(win_vk(Key::Char('a')), Some(0x41));
+        assert_eq!(win_vk(Key::Char('0')), Some(0x30));
+        assert_eq!(win_vk(Key::Named(Named::Left)), Some(0x25));
+        // every mac keycode is unique
+        let mut seen = std::collections::HashSet::new();
+        for c in "abcdefghijklmnopqrstuvwxyz0123456789;=,-./`[]\\'".chars() {
+            assert!(seen.insert(mac_keycode(Key::Char(c)).unwrap()), "dup {c}");
+        }
+    }
+
+    #[test]
+    fn flags_and_inserted_chars() {
+        assert_eq!(
+            mac_flags(Mods {
+                meta: true,
+                shift: true,
+                ..Default::default()
+            }),
+            0x100000 | 0x20000
+        );
+        assert_eq!(
+            inserted_char(parse_chord("shift+a", true).unwrap()),
+            Some('A')
+        );
+        assert_eq!(inserted_char(parse_chord("cmd+a", true).unwrap()), None);
+        assert_eq!(
+            inserted_char(parse_chord("return", true).unwrap()),
+            Some('\r')
+        );
+    }
 }

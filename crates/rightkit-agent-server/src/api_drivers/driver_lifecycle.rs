@@ -276,7 +276,7 @@ pub(crate) async fn prompt_driver(
     Path(session_id): Path<String>,
     headers: HeaderMap,
     Json(body): Json<DriverPromptRequest>,
-) -> axum::response::Result<Json<Value>> {
+) -> Result<Json<Value>, Refused> {
     let (lease, _) = authorize_lease(&state, &session_id, &headers).await?;
     if lease.binding_id != body.binding_id {
         return Err(StatusCode::FORBIDDEN.into());

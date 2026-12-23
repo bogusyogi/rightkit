@@ -81,3 +81,28 @@ pub struct CanvasTextureDescriptor {
     pub width: u32,
     pub height: u32,
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_frame_descriptor_round_trips_in_camel_case() {
+        let json = serde_json::json!({
+            "width": 1920, "height": 1080,
+            "clear": { "color": [0.0, 0.0, 0.0, 1.0] },
+            "items": [{ "type": "layer", "textureId": "clip-1",
+                "transform": { "centerX": 960.0, "centerY": 540.0, "width": 1920.0, "height": 1080.0, "rotationDegrees": 0.0, "flipX": false, "flipY": false },
+                "opacity": 1.0, "blendMode": "normal", "mask": null }]
+        });
+        let frame: FrameDescriptor =
+            serde_json::from_value(json.clone()).expect("descriptor parses");
+        assert_eq!(
+            (frame.width, frame.height, frame.items.len()),
+            (1920, 1080, 1)
+        );
+        let back = serde_json::to_value(&frame).unwrap();
+        assert_eq!(back["items"][0]["textureId"], "clip-1");
+        assert_eq!(back["items"][0]["blendMode"], "normal");
+    }
+}

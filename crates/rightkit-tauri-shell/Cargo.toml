@@ -179,5 +179,7 @@ required-features = ["update"]
 tempfile = "3"
 tauri = { version = "2", features = ["test"] }
 tauri-utils = "2"
+# A real `TracingGuard` for the logs clear test; the shell itself does not enable the feature.
+rightkit-logs = { version = "0.4.7", path = "../rightkit-logs", default-features = false, features = ["tracing"] }
 
 # One Cargo workspace and lock per crate (rightkit#1285).

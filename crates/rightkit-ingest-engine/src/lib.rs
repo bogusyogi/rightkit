@@ -30,6 +30,12 @@ mod public_web;
 pub mod queue;
 pub mod runtime;
 mod runtime_checks;
+#[cfg(test)]
+mod test_bridge;
+#[cfg(test)]
+mod test_host;
+#[cfg(test)]
+mod test_zone;
 
 /// The one app-data chain, in `rightkit-ingest-protocol`, shared with the shell.
 pub(crate) fn app_data_root() -> PathBuf {

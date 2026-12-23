@@ -1160,3 +1160,100 @@ fn do_install(item: &Item) -> Result<Undo, Fail> {
         updated,
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn facts(kind: PackageKind) -> Facts {
+        Facts {
+            kind,
+            signed: true,
+            staged: true,
+            installed: false,
+            running: false,
+            replaces: false,
+            auto: true,
+        }
+    }
+
+    #[test]
+    fn nothing_unchecked_or_unsigned_installs_unasked() {
+        let msi = facts(PackageKind::Msi);
+        assert_eq!(route(msi), Route::AutoInstall);
+        assert_eq!(
+            route(Facts {
+                signed: false,
+                ..msi
+            }),
+            Route::Untrusted
+        );
+        assert_eq!(
+            route(Facts {
+                staged: false,
+                signed: false,
+                ..msi
+            }),
+            Route::Unverifiable
+        );
+        assert_eq!(route(facts(PackageKind::Exe)), Route::Installer);
+        assert_eq!(
+            route(Facts {
+                signed: false,
+                staged: false,
+                ..facts(PackageKind::Exe)
+            }),
+            Route::Untrusted
+        );
+    }
+
+    #[test]
+    fn an_installed_app_is_replaced_unasked_only_when_allowed() {
+        let installed = Facts {
+            installed: true,
+            ..facts(PackageKind::Msix)
+        };
+        assert_eq!(route(installed), Route::AskReplace);
+        assert_eq!(
+            route(Facts {
+                running: true,
+                ..installed
+            }),
+            Route::QuitAndUpdate
+        );
+        assert_eq!(
+            route(Facts {
+                replaces: true,
+                running: true,
+                ..installed
+            }),
+            Route::AutoReplace
+        );
+    }
+
+    #[test]
+    fn versions_compare_by_build_then_as_a_whole() {
+        assert_eq!(
+            replacement("1.2.3.5", "1.2.3.4"),
+            Replacement::OtherBuild {
+                version: "1.2.3".into(),
+                installed: 4,
+                download: 5
+            }
+        );
+        assert_eq!(replacement("", "1.0"), Replacement::Unknown);
+        assert_eq!(
+            replacement("2.0", "1.0"),
+            Replacement::Different {
+                installed: "1.0".into(),
+                download: "2.0".into()
+            }
+        );
+    }
+
+    #[test]
+    fn a_setup_program_is_known_by_its_extension() {
+        assert!(is_setup_program(Path::new("a/Setup.MSI")));
+        assert!(!is_setup_program(Path::new("a/app.msix")));
+    }
+}

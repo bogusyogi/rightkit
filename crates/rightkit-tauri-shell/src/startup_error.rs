@@ -452,3 +452,42 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+mod timeout_tests {
+    use super::*;
+
+    fn minutes() -> Duration {
+        Duration::from_secs(120)
+    }
+
+    #[test]
+    fn zenity_gives_up_without_markup() {
+        let plan = timed_alert(
+            Desktop::Other,
+            "Cannot start",
+            "<b>no</b>",
+            &StartupErrorOptions::new(),
+            minutes(),
+        );
+        assert_eq!(
+            plan.args,
+            [
+                "--error",
+                "--no-markup",
+                "--title=Cannot start",
+                "--timeout=120",
+                "--text",
+                "<b>no</b>"
+            ]
+        );
+    }
+
+    #[test]
+    fn a_limit_under_a_second_never_means_forever() {
+        for limit in [Duration::ZERO, Duration::from_millis(1)] {
+            let plan = timed_alert(Desktop::Other, "t", "m", &StartupErrorOptions::new(), limit);
+            assert_eq!(plan.args[3], "--timeout=1");
+        }
+    }
+}

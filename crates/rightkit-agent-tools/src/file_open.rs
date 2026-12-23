@@ -78,16 +78,41 @@ pub struct OpenClient<'a> {
     pub wording: Wording<'a>,
 }
 
+const NETWORK_REFUSED: &str = "network and device paths are not accepted";
+
+// Judged by text: on Windows, only looking at a share contacts its server with the user's login.
+// Two leading slashes in any mix, or `\??\`; the long form of a drive path is local.
+fn is_network_or_device(raw: &str) -> bool {
+    let slash = |c: char| c == '/' || c == '\\';
+    if raw.chars().take_while(|c| slash(*c)).count() < 2 {
+        return raw.starts_with(slash) && raw.get(1..3) == Some("??");
+    }
+    !matches!(
+        raw.strip_prefix(r"\\?\").map(str::as_bytes),
+        Some([drive, b':', b'\\', ..]) if drive.is_ascii_alphabetic()
+    )
+}
+
 /// The absolute path of the file a caller names. `given` is the caller's path, if it sent one.
 pub fn existing_file(given: Option<&str>, wording: &Wording<'_>) -> Result<String, OpenError> {
     let given = given
         .filter(|path| !path.trim().is_empty())
         .ok_or_else(|| OpenError::new("bad_input", wording.name_one_file))?;
+    if is_network_or_device(given) {
+        return Err(OpenError::new("bad_input", NETWORK_REFUSED));
+    }
     let path = std::fs::canonicalize(given)
         .map_err(|_| OpenError::new("not_found", wording.file_missing))?;
     if !path.is_file() {
         return Err(OpenError::new("not_a_file", wording.not_a_file));
     }
+    // A file on a mapped drive (`Z:\a.pdf`) resolves to the share behind it, which `checked_open_path`
+    // refuses: such a file keeps the name its user knows it by.
+    let path = match path.to_str() {
+        Some(real) if is_network_or_device(real) => std::path::absolute(given)
+            .map_err(|_| OpenError::new("not_found", wording.file_missing))?,
+        _ => path,
+    };
     path.into_os_string()
         .into_string()
         .map_err(|_| OpenError::new("bad_input", wording.not_unicode))
@@ -100,6 +125,10 @@ pub fn checked_open_path(
     is_openable: impl Fn(&str) -> bool,
     wording: &Wording<'_>,
 ) -> Result<PathBuf, ServiceError> {
+    // `not_found`, so a client passes the refusal through with its text.
+    if is_network_or_device(given) {
+        return Err(ServiceError::new("not_found", NETWORK_REFUSED));
+    }
     let path = PathBuf::from(given);
     if !path.is_absolute() || !path.is_file() {
         return Err(ServiceError::new("not_found", wording.file_missing));
@@ -211,5 +240,44 @@ impl OpenClient<'_> {
             .spawn_uncontained_detached()
             .map(|_child| ())
             .map_err(|_| OpenError::new("unreachable", self.wording.app_not_started))
+    }
+}
+
+#[cfg(test)]
+mod network_path_tests {
+    use super::*;
+
+    #[test]
+    fn a_network_or_device_path_is_refused_by_its_text() {
+        let wording = Wording::default();
+        for raw in [
+            r"\\server\share\a.pdf",
+            "//server/share/a.pdf",
+            r"\/server\share\a.pdf",
+            r"/\server\share\a.pdf",
+            r"\\?\UNC\server\share\a.pdf",
+            "//?/UNC/server/share/a.pdf",
+            r"\??\UNC\server\share\a.pdf",
+            r"\\.\C:\a.pdf",
+        ] {
+            let client = existing_file(Some(raw), &wording).unwrap_err();
+            assert_eq!(client.message, NETWORK_REFUSED, "{raw}");
+            let service = checked_open_path(raw, |_| true, &wording).unwrap_err();
+            assert_eq!(service.message, NETWORK_REFUSED, "{raw}");
+        }
+    }
+
+    #[test]
+    fn a_path_on_this_computer_is_accepted() {
+        for raw in [r"C:\a.pdf", "C:/a.pdf", r"\\?\C:\a.pdf", "/a.pdf", "a.pdf"] {
+            assert!(!is_network_or_device(raw), "{raw}");
+        }
+        let file = std::env::temp_dir().join(format!("rk-file-open-{}.pdf", std::process::id()));
+        std::fs::write(&file, b"x").unwrap();
+        let wording = Wording::default();
+        let opened = existing_file(file.to_str(), &wording)
+            .map(|path| checked_open_path(&path, |_| true, &wording).is_ok());
+        std::fs::remove_file(&file).unwrap();
+        assert_eq!(opened, Ok(true));
     }
 }

@@ -3,8 +3,9 @@
 
 use crate::documents::DocumentBackend;
 use crate::error::{broker_error, WorkspaceError};
-use crate::explorer::fs_io_error;
+use crate::explorer::{fs_io_error, require_opened_folder};
 use crate::grants::PathGrants;
+use crate::path_text::{read_text, same_folder};
 use crate::store::{Db, FileEntry, PinEntry};
 
 pub fn clamp_recent_limit(limit: Option<i64>) -> i64 {
@@ -77,6 +78,8 @@ pub fn toggle_pin(
 /// All pins (files AND directories) in stored pin order. File rows are returned with a live read
 /// grant, so the row is directly openable the way an explorer row is. Directory pins hold no
 /// grant (grants cover file content only). Rows whose target vanished since pinning are skipped.
+/// Looking at a stored folder pin is all right: only the user's own pins are stored, a network one
+/// only for a folder that was already open (see [`toggle_pin_dir`]).
 pub fn list_pins(db: &Db, grants: &dyn PathGrants) -> Result<Vec<PinEntry>, WorkspaceError> {
     let rows = db.list_pins()?;
     let mut out = Vec::with_capacity(rows.len());
@@ -97,8 +100,10 @@ pub fn list_pins(db: &Db, grants: &dyn PathGrants) -> Result<Vec<PinEntry>, Work
     Ok(out)
 }
 
-/// Pin or unpin a DIRECTORY (the explorer sidebar's pinned folders). No grant is involved; the
-/// path is canonicalized and must exist and be a directory. Returns the new pinned state.
+/// Pin or unpin a DIRECTORY (the explorer sidebar's pinned folders). Unpinning a stored pin goes
+/// by its text, so it works when its server is gone. Otherwise the path is canonicalized and must
+/// exist and be a directory; a network path must first pass the explorer's text check (see
+/// [`crate::explorer`]), because a pin opens everything below it. Returns the new pinned state.
 pub fn toggle_pin_dir(
     db: &Db,
     grants: &dyn PathGrants,
@@ -106,6 +111,16 @@ pub fn toggle_pin_dir(
     path: &str,
     display_name: &str,
 ) -> Result<bool, WorkspaceError> {
+    let network = read_text(path).0;
+    let stored = db.list_pins()?.into_iter().find(|pin| {
+        pin.kind == "dir" && (pin.path == path || (network && same_folder(&pin.path, path)))
+    });
+    if let Some(pin) = stored {
+        return db
+            .toggle_pin_dir(&pin.path, display_name)
+            .map_err(WorkspaceError::from);
+    }
+    require_opened_folder(db, grants, path)?;
     let canon = std::fs::canonicalize(path).map_err(|e| fs_io_error(app_name, path, e))?;
     if !canon.is_dir() {
         return Err(WorkspaceError::FileNotFound(format!(

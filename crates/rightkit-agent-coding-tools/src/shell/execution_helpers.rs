@@ -2275,3 +2275,15 @@ mod exec_grant_tests {
         });
     }
 }
+
+#[cfg(all(test, target_os = "linux"))]
+mod network_context_tests {
+    #[test]
+    fn network_required_uses_filesystem_only_tier() {
+        let root = std::path::Path::new("/tmp/rightkit-agent-network-context");
+        let config =
+            super::local_sandbox_config_for_tier(root, crate::sandbox::SandboxTier::WorkspaceWrite);
+        assert!(!config.network_denied);
+        assert!(!config.seccomp_enabled);
+    }
+}

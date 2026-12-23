@@ -749,8 +749,9 @@ fn create(ctx: &Context, input: &Value) -> RecipeResult<Value> {
 
 #[cfg(feature = "commands")]
 fn add_image(ctx: &Context, input: &Value) -> RecipeResult<Value> {
-    let src =
-        PathBuf::from(text(input, "path").ok_or_else(|| err("invalid_input", "path is required"))?);
+    let src = rightkit_media_gen::caller_path::caller_path(
+        text(input, "path").ok_or_else(|| err("invalid_input", "path is required"))?,
+    )?;
     if !src.is_file() {
         return Err(err(
             "invalid_input",

@@ -38,6 +38,8 @@
 //                         source in packages/release (three were about 1,000 lines stale, rightkit#2122)
 //   breaking-version G39  scripts/ci/breaking-version.mjs: a changelog section newer than the published version that says Breaking needs a
 //                         version a caret requirement on the published one does not take (0.y.z: a new y; x.y.z: a new x)
+//   gate-table-twice     scripts/ci/gate-tables.mjs: .gate.toml writes the same table twice (two merges that each add one
+//                         workspace meet without a conflict); the steps of one of the two would never run
 //   tmpdir-realpath  G26  a test that passes its temp directory to realpath and also compares the unresolved directory: macOS answers
 //                         /private/var/... for /var/... (outdated-command.test.mjs before #1187)
 //
@@ -77,6 +79,7 @@ import { npmRecipePolicy } from "./ci/rk-npm-preflight.mjs";
 import { consumerRecipePolicy } from "./ci/rk-preflight.mjs";
 import { versionPinProblems } from "./ci/release-version-pins.mjs";
 import { frozenContentProblems, isOwnTestFile, moduleParents, publishedVersions } from "./ci/published-contents.mjs";
+import { repeatedGateTables } from "./ci/gate-tables.mjs";
 import { frozenManifestProblems, packageIdentity } from "./ci/published-manifest.mjs";
 import { releaseSwitchReadProblems } from "./ci/release-switch-reads.mjs";
 import { buildScriptScopeProblems } from "./ci/build-script-scope.mjs";
@@ -622,6 +625,10 @@ const escapeRegExp = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
  * expected path (`assert.equal(found, path.join(app, ...))`), the comparison fails on the Mac only (outdated-command.test.mjs
  * before #1187). Decided per test() block from the file alone: an unresolved temp directory in a test that never resolves it, or
  * one compared only with what the code echoes back, is correct and is not reported. */
+function gateTableTwice({ root, files }) {
+  return repeatedGateTables(readText(root, ".gate.toml") ?? "").map((problem) => ({ file: ".gate.toml", subject: "table", problem }));
+}
+
 function tmpdirRealpath({ root, files }) {
   if (!files.includes(RIGHTKIT_TREE)) return [];
   const out = [];
@@ -973,6 +980,7 @@ export const RULES = Object.freeze([
   { id: "generated-docs", gap: "G10", run: generatedDocs },
   { id: "shared-behavior-presentation", run: sharedBehaviorPresentation },
   { id: "tmpdir-realpath", gap: "G26", run: tmpdirRealpath },
+  { id: "gate-table-twice", run: gateTableTwice },
   { id: "release-switch-reads", gap: "G32", run: releaseSwitchReads },
   { id: "build-script-scope", gap: "G35", run: buildScriptScope },
   { id: "class-a-coverage", gap: "G36", run: classACoverage },

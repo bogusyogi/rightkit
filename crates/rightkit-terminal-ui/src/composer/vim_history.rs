@@ -194,3 +194,6 @@ impl Composer {
         self.vim_history.trim();
     }
 }
+
+#[cfg(test)]
+mod vim_history_tests;
