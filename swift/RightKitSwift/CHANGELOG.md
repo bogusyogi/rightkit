@@ -1,6 +1,7 @@
 # RightKitSwift changelog
 
 ## 0.13.1 - 2026-12-23
+- Moved from a host app, additive. Written, not compiled. RightKitAccount gains `ProSessionCoordinator`, `ProSessionStorageNames`, `ProSessionCopy`, `AccountSessionModel`, `ServiceAccountSessionKeychain`, `AppleIdentityCredential` and `DeviceProLinkClient` (the host passes storage names and every sentence); RightKitLicense gains `ProLicenseSource`, `ProStorefront`, `ProBridgeTokenStoring`, `ProResolutionMessages` and a `ProEntitlementResolver` initializer over them.
 - RightKitAccount: `AccountSessionStatus(session:)` reads the status of a stored session without the actor. Written, not compiled. Additive.
 - RightKitAgentMobile, moved from a host app: `AgentSessionStore`, `AgentSessionRecord`, `AgentSessionUsage`, `QueuedInstruction`, `AgentInstructionQueue` and `AgentInstructionOrigin`, generic over the host's `AgentSessionMessage` and `AgentSessionUsageTotals`, in the same stored JSON form. The host supplies the wording. Written, not compiled. Additive.
 - Moved from a host app, additive: RightKitTranscriptContent gains `MessageSemanticExtractor` and its snapshot, `CodeHighlighting`/`CodeToken` (the host picks colours) and `RenderCache`; RightKitAgentClient gains `TranscriptExporter`, `TranscriptExportFormat`, `TranscriptExportDocument`, `TranscriptExportIdentity` (the host supplies its names) and the `Codable` conformances of `TranscriptMessage` and `MessageRole`. Written, not compiled.
