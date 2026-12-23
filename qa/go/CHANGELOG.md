@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Add `clipboard` (macOS; BLOCKED elsewhere): `Read`, `Write`, `RoundTrip` and `Preserving`, which puts the earlier text back even when the journey panics or fails at once.
 - Add to `e2e`: Rust `{:?}` renderings of JSON values, options, sets and maps (`RustValueDebug`, `RustOptDebug`, `RustSetDebug`, `RustMapDebug`), `JSONEqual`, `FirstJSONLine`, `CollectJSONFields`, `SHA256Hex`, `FileDigests`, `FilesHolding`, `BufferedOutput`, `JoinPathList`, `TailRunes`, `AssertJSONStr` and `CountO200k` (the caller names the tiktoken-rs version that ships the vocabulary).
 - Add `proc`: child processes for journeys (plain and contained commands, process-tree kill, kill on parent exit, capped output capture, bounded `Run`, process table and memory use) on Linux, macOS and Windows. A test binary that imports it serves the macOS process-group guard from its own executable.
 - Add `xctest`: run XCUITest journeys through `xcodebuild` and print one verdict from the result bundle; the caller passes its test names and environment.

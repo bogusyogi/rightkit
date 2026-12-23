@@ -19,3 +19,5 @@ Its value helpers (Rust-style renderings, JSON comparison, file digests and need
 `webdriver` is a WebDriver client for XCUITest journeys. The consumer passes the name of its endpoint variable to `EndpointFromEnvironment`.
 
 `fixture` installs the test program under another name and dispatches on that name (`fixture.Dispatch`), with line and frame JSON-RPC readers for stand-in servers. The consumer owns its stand-in programs.
+
+`clipboard` reads and writes the pasteboard's text on macOS and restores it after a journey. A failed read is an error, not an empty text.
