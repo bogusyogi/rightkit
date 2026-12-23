@@ -38,8 +38,6 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-/// Environment variable overriding workspace-relative review configuration.
-pub const CONFIG_PATH_ENV: &str = "RIGHTKIT_CONTEXT_BACKGROUND_REVIEW_CONFIG";
 /// Default fail-closed configuration location beneath workspace root.
 pub const DEFAULT_CONFIG_RELATIVE_PATH: &str = ".membrane/background-review.json";
 /// One initial attempt plus one retry is permitted for each job id.
@@ -138,8 +136,6 @@ pub struct JsonlBackgroundReviewObservationSink {
     path: PathBuf,
 }
 
-/// Environment variable overriding the H5 observation sidecar path.
-pub const OBSERVATIONS_PATH_ENV: &str = "RIGHTKIT_CONTEXT_BACKGROUND_REVIEW_OBSERVATIONS";
 /// Default H5 observation sidecar beneath workspace root.
 pub const DEFAULT_OBSERVATIONS_RELATIVE_PATH: &str =
     ".membrane/background-review-observations.jsonl";
@@ -156,15 +152,11 @@ impl JsonlBackgroundReviewObservationSink {
     }
 
     pub fn from_workspace_root(workspace_root: impl AsRef<Path>) -> Self {
-        let path = std::env::var_os(OBSERVATIONS_PATH_ENV)
-            .filter(|value| !value.is_empty())
-            .map(PathBuf::from)
-            .unwrap_or_else(|| {
-                workspace_root
-                    .as_ref()
-                    .join(DEFAULT_OBSERVATIONS_RELATIVE_PATH)
-            });
-        Self::new(path)
+        Self::new(
+            workspace_root
+                .as_ref()
+                .join(DEFAULT_OBSERVATIONS_RELATIVE_PATH),
+        )
     }
 
     pub fn path(&self) -> &Path {
@@ -391,11 +383,6 @@ fn deterministic_job_id(
     )
 }
 
-/// Environment variable that once named an external provider endpoint. The
-/// resident only runs in-process providers now; adapt status still reads it to
-/// report that no external provider is configured.
-pub const BACKGROUND_SEMANTIC_PROVIDER_ENDPOINT_ENV: &str =
-    "RIGHTKIT_CONTEXT_BACKGROUND_SEMANTIC_PROVIDER_ENDPOINT";
 pub const BACKGROUND_SEMANTIC_CAPABILITY: &str = "proposal_only";
 
 /// Input assembled by resident-owned source adapters. Events must already be
@@ -482,8 +469,6 @@ pub struct JsonlBackgroundReviewProposalAdmission {
     path: PathBuf,
 }
 
-pub const BACKGROUND_REVIEW_PROPOSALS_PATH_ENV: &str =
-    "RIGHTKIT_CONTEXT_BACKGROUND_REVIEW_PROPOSALS";
 pub const DEFAULT_PROPOSALS_RELATIVE_PATH: &str = ".membrane/background-review-proposals.jsonl";
 pub const MAX_PROPOSAL_RECORD_BYTES: usize = 128 * 1024;
 pub const MAX_PROPOSAL_FILE_BYTES: u64 = 8 * 1024 * 1024;
@@ -494,15 +479,11 @@ impl JsonlBackgroundReviewProposalAdmission {
     }
 
     pub fn from_workspace_root(workspace_root: impl AsRef<Path>) -> Self {
-        let path = std::env::var_os(BACKGROUND_REVIEW_PROPOSALS_PATH_ENV)
-            .filter(|value| !value.is_empty())
-            .map(PathBuf::from)
-            .unwrap_or_else(|| {
-                workspace_root
-                    .as_ref()
-                    .join(DEFAULT_PROPOSALS_RELATIVE_PATH)
-            });
-        Self::new(path)
+        Self::new(
+            workspace_root
+                .as_ref()
+                .join(DEFAULT_PROPOSALS_RELATIVE_PATH),
+        )
     }
 
     pub fn path(&self) -> &Path {
@@ -1746,12 +1727,9 @@ impl BackgroundReviewScheduler {
         }
     }
 
-    /// Resolve workspace configuration path, honoring explicit environment override.
+    /// Resolve workspace configuration path.
     pub fn config_path_for_workspace(workspace_root: impl AsRef<Path>) -> PathBuf {
-        std::env::var_os(CONFIG_PATH_ENV)
-            .filter(|value| !value.is_empty())
-            .map(PathBuf::from)
-            .unwrap_or_else(|| workspace_root.as_ref().join(DEFAULT_CONFIG_RELATIVE_PATH))
+        workspace_root.as_ref().join(DEFAULT_CONFIG_RELATIVE_PATH)
     }
 
     /// Read fail-closed configuration beneath workspace root.
@@ -2374,6 +2352,7 @@ mod runner {
     use crate::{MemDb, MemoryStore};
     use rightkit_memory_core::ProvenanceRef;
     use rightkit_memory_store::{AbsorbedStore, SessionEvent as StoreSessionEvent};
+    use std::io::Write;
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::Arc;
     use std::time::Duration;
@@ -2412,7 +2391,9 @@ mod runner {
             self.stop.store(true, Ordering::Release);
             self.wake.close();
             if let Some(thread) = self.thread.take() {
-                let _ = thread.join();
+                if thread.join().is_err() {
+                    stderr_line!("membrane background review runner panicked");
+                }
             }
         }
     }
@@ -2467,6 +2448,8 @@ mod runner {
     /// activity/min-elapsed gates; a deferred tick is an observed scheduler
     /// decision, not a retry storm.
     const CORPUS_HEALTH_INTERVAL_MS: u64 = 900_000;
+    const REVIEW_PROVIDER_ROUTE: &str = "adapt-first-party";
+    const REVIEW_PROMPT_VERSION: &str = "1";
 
     struct ReviewExecutor {
         /// In-process deterministic first-party analyzer: a default deployment still
@@ -2573,16 +2556,46 @@ mod runner {
                 scheduler.cancel(&job.job_id, now);
                 return;
             }
+            let (protected, read) = match MemDb::open_read_only(root.join(CORTEX_DB_RELATIVE_PATH))
+                .map_err(|error| error.to_string())
+                .and_then(|db| protected_memory_ids(&db))
+            {
+                Ok(loaded) => loaded,
+                Err(_) => {
+                    let _ = scheduler.finish_with_completion(
+                        &job.job_id,
+                        BackgroundReviewCompletion::FailedWithReason(
+                            BackgroundReviewReasonV1::CursorInputUnavailable,
+                        ),
+                        now,
+                    );
+                    return;
+                }
+            };
+            let guarded = GuardedProposalAdmission::new(
+                &self.proposal_sink,
+                protected,
+                read,
+                review_breaker_percent(),
+                review_route_id(REVIEW_PROVIDER_ROUTE, REVIEW_PROMPT_VERSION),
+                ReviewRouteLedger::new(self.proposal_sink.path()),
+            );
             let _execution = execute_background_semantic_review(
                 scheduler,
                 &job,
                 &input,
                 provider,
-                Some(&self.proposal_sink),
+                Some(&guarded),
                 &self.cursor_store,
                 snapshot.deadline_unix_ms,
                 now,
             );
+            for refusal in guarded.refusals() {
+                stderr_line!(
+                    "{BACKGROUND_REVIEW_OBSERVATION_PREFIX}{} {refusal:?}",
+                    refusal.code()
+                );
+            }
         }
 
         /// MEM-061/062: deterministic read-only corpus-health maintenance, the
@@ -2684,12 +2697,12 @@ mod runner {
                 .unwrap_or_else(|| root.join(CORTEX_DB_RELATIVE_PATH));
             let result = MemDb::open(&database_path)
                 .map_err(|error| error.to_string())
-                .map(MemoryStore::open)
+                .and_then(MemoryStore::try_open)
                 .and_then(|store| store.dream_now(&today));
             match result {
                 Ok(status) => {
                     if let Some(parent) = marker.parent() {
-                        let _ = fs::create_dir_all(parent);
+                        fs::create_dir_all(parent).unwrap_or_default();
                     }
                     let persisted = fs::OpenOptions::new()
                         .create(true)
@@ -2733,19 +2746,7 @@ mod runner {
 
     fn utc_date(unix_ms: u64) -> String {
         let days = (unix_ms / 86_400_000) as i64;
-        let z = days + 719_468;
-        let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
-        let day_of_era = z - era * 146_097;
-        let year_of_era =
-            (day_of_era - day_of_era / 1_460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
-        let mut year = year_of_era + era * 400;
-        let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
-        let month_prime = (5 * day_of_year + 2) / 153;
-        let day = day_of_year - (153 * month_prime + 2) / 5 + 1;
-        let month = month_prime + if month_prime < 10 { 3 } else { -9 };
-        if month <= 2 {
-            year += 1;
-        }
+        let (year, month, day) = rightkit_time::civil_from_days(days);
         format!("{year:04}-{month:02}-{day:02}")
     }
 
@@ -2791,10 +2792,10 @@ mod runner {
         // empty, so seed it once from what Cortex durably knows it already
         // reviewed. `set_initial` never moves a cursor this process already owns.
         if let Some(reviewed_through) = durable_reviewed_through_seq(&db, session_id) {
-            let _ = cursor_store.set_initial(rightkit_memory_core::EventCursor {
+            cursor_store.set_initial(rightkit_memory_core::EventCursor {
                 session_id: session_id.clone(),
                 last_seq: reviewed_through,
-            });
+            })?;
         }
         let cursor = cursor_store.get(session_id)?;
         let store =

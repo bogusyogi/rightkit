@@ -98,6 +98,21 @@ impl NativeFederation {
         Self::with_config(bindings, FederationConfig::all_enabled())
     }
 
+    pub fn explicit_pull(bindings: NativeSourceBindings) -> Result<Self, String> {
+        let providers = ProviderId::ALL
+            .into_iter()
+            .map(|id| {
+                if matches!(id, ProviderId::Audit | ProviderId::Architect) {
+                    ProviderConfig::disabled(id)
+                } else {
+                    ProviderConfig::enabled(id)
+                }
+            })
+            .collect();
+        let config = FederationConfig::new(providers).map_err(|error| error.to_string())?;
+        Self::with_config(bindings, config)
+    }
+
     pub fn hook(bindings: NativeSourceBindings) -> Result<Self, String> {
         // SessionStart orientation must surface Ledger, Blueprint and Cortex
         // evidence when fixtures make each relevant — not a Cortex-only

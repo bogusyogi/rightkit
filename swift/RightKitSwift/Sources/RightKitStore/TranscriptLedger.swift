@@ -176,6 +176,21 @@ public struct TranscriptLedger: @unchecked Sendable {
         return defaults
     }
 
+    /// False when a stored deletion ledger cannot be decoded; it reads as empty, so writing
+    /// would replace every earlier entry.
+    private var deletionLedgerIsReadable: Bool {
+        let readable = isAbsentOrDecodes([String: TranscriptTombstone].self, forKey: transcriptTombstonesStorageKey)
+            && isAbsentOrDecodes([String: [String]].self, forKey: transcriptAliasesStorageKey)
+        if !readable { configuration.trace("shared_store_ledger_write_blocked", [:]) }
+        return readable
+    }
+
+    private func isAbsentOrDecodes<T: Decodable>(_ type: T.Type, forKey key: String) -> Bool {
+        guard let stored = defaults?.object(forKey: key) else { return true }
+        guard let data = stored as? Data else { return false }
+        return (try? JSONDecoder().decode(type, from: data)) != nil
+    }
+
     public var transcriptTombstones: [UUID: TranscriptTombstone] {
         tombstones(forKey: transcriptTombstonesStorageKey)
     }
@@ -244,7 +259,7 @@ public struct TranscriptLedger: @unchecked Sendable {
         aliases: [UUID: Set<String>],
         deletedAt: Date
     ) -> Int {
-        guard synchronizeForTranscriptMutation() != nil else { return 0 }
+        guard synchronizeForTranscriptMutation() != nil, deletionLedgerIsReadable else { return 0 }
         var values = transcriptTombstones
         let oldEpoch = transcriptMutationEpoch
         let oldLatest = latestTranscriptRecordID
@@ -323,7 +338,7 @@ public struct TranscriptLedger: @unchecked Sendable {
     }
 
     private func mergeTranscriptAliasesLocked(_ aliases: [UUID: Set<String>]) -> Bool {
-        guard let defaults = synchronizeForTranscriptMutation() else { return false }
+        guard let defaults = synchronizeForTranscriptMutation(), deletionLedgerIsReadable else { return false }
         var known = transcriptAliases
         var values = transcriptTombstones
         var aliasesChanged = false

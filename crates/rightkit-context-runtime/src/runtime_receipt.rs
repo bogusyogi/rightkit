@@ -220,9 +220,9 @@ impl RuntimeReceiptV2 {
 
     pub fn persist(&self) -> Result<PathBuf, RuntimeReceiptError> {
         let final_path = self.path();
-        let parent = final_path
-            .parent()
-            .expect("runtime receipt path always has a parent");
+        let Some(parent) = final_path.parent() else {
+            return Err(RuntimeReceiptError::UnsafePath(final_path));
+        };
         fs::create_dir_all(parent).map_err(|error| io_error("create directory", parent, error))?;
         let parent_metadata = fs::symlink_metadata(parent)
             .map_err(|error| io_error("inspect directory", parent, error))?;

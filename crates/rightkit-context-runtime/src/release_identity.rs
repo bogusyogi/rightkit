@@ -125,3 +125,18 @@ pub fn service_generation() -> &'static str {
         })
         .as_str()
 }
+
+/// Which engine answered: its name, the host build, the executable's digest and the process id.
+pub fn engine_identity(engine: &str) -> serde_json::Value {
+    static DIGEST: OnceLock<Option<String>> = OnceLock::new();
+    let digest = DIGEST.get_or_init(|| {
+        let exe = std::env::current_exe().ok()?;
+        std::fs::read(exe).ok().map(|bytes| sha256_bytes(&bytes))
+    });
+    serde_json::json!({
+        "engine": engine,
+        "version": crate::paths::HOST_BUILD,
+        "binarySha256": digest,
+        "pid": std::process::id(),
+    })
+}

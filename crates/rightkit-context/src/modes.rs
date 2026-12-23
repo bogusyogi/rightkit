@@ -12,11 +12,11 @@ use crate::blueprint_args::{
     saved_progress, split_repo_flag, BLUEPRINT_WRITE_DEADLINE,
 };
 use crate::cli::{
-    AdaptAdjudicateTasteArgs, AdaptApplyArgs, AdaptMineSessionArgs, AdaptObserveArgs,
-    AdaptRecallArgs, AdaptStatusArgs, AdaptTasteReviewArgs, BlueprintArgs, CompressArgs,
-    CompressProviderArg, ConfirmArgs, DeleteArgs, HookArgs, InitArgs, MarkArgs, PullArgs, PushArgs,
-    ReceiptsListArgs, ResolveArgs, SearchArgs, StatusArgs, TierArg, TranscriptAppendArgs,
-    TranscriptTipArgs, WhereArgs, WireArg,
+    AdaptAdjudicateTasteArgs, AdaptApplyArgs, AdaptMineArgs, AdaptMineSessionArgs,
+    AdaptObserveArgs, AdaptRecallArgs, AdaptStatusArgs, AdaptTasteReviewArgs, BlueprintArgs,
+    CompressArgs, CompressProviderArg, ConfirmArgs, DeleteArgs, HookArgs, InitArgs, MarkArgs,
+    MineHostArg, PullArgs, PurgeArgs, PushArgs, RawArgs, ReceiptsListArgs, ResolveArgs, SearchArgs,
+    StatusArgs, TierArg, TranscriptAppendArgs, TranscriptTipArgs, WhereArgs, WireArg,
 };
 use crate::{
     SCHEMA_ADAPT_ADJUDICATE_TASTE, SCHEMA_ADAPT_APPLY, SCHEMA_ADAPT_MINE_SESSION,
@@ -49,6 +49,10 @@ const SEARCH_DEADLINE: Duration = Duration::from_secs(5);
 const DELETE_DEADLINE: Duration = Duration::from_secs(5);
 const HOOK_DEADLINE: Duration = Duration::from_millis(1_500);
 
+const SCHEMA_ADAPT_MINE: &str = "membrane.adapt.mine.v1";
+const BLUEPRINT_DEADLINE: Duration = Duration::from_secs(5);
+const RESIDENT_BUSY_CONNECT: Duration = Duration::from_secs(10);
+const HOOK_SYNC_DEADLINE: Duration = Duration::from_millis(3_000);
 /// The text a push may carry; the same bound the resident enforces.
 const MAX_PUSH_BYTES: usize = 1024 * 1024;
 
@@ -58,6 +62,44 @@ const MAX_PUSH_BYTES: usize = 1024 * 1024;
 const MAX_HOOK_PAYLOAD_BYTES: usize = 8 * 1024 * 1024;
 const STDIN_FIRST_BYTES_GRACE: Duration = Duration::from_secs(2);
 const STDIN_QUIET: Duration = Duration::from_millis(400);
+
+/// What a host says in the text of these commands, and what it decides about enrollment.
+#[derive(Clone, Copy)]
+pub struct HostText {
+    /// Version recorded by `commit-check`.
+    pub version: &'static str,
+    /// How to turn history search on.
+    pub history_off_hint: &'static str,
+    /// Reason on a hook receipt when the resident is absent and the stores held nothing.
+    pub not_running: &'static str,
+    /// Where the operator signs what these commands refuse.
+    pub operator_screen: &'static str,
+    pub init_rules: crate::native_init::InitRules,
+}
+
+impl Default for HostText {
+    fn default() -> Self {
+        Self {
+            version: env!("CARGO_PKG_VERSION"),
+            history_off_hint:
+                "turn on \"Search ChatGPT and Codex history\" in the host app settings",
+            not_running: "host not running",
+            operator_screen: "the host app's review screen",
+            init_rules: crate::native_init::InitRules::default(),
+        }
+    }
+}
+
+static HOST: std::sync::OnceLock<HostText> = std::sync::OnceLock::new();
+
+/// Set the host's text and rules for this process; the first call wins.
+pub fn install_host(host: HostText) {
+    HOST.get_or_init(|| host);
+}
+
+fn host() -> HostText {
+    HOST.get().copied().unwrap_or_default()
+}
 
 #[derive(Debug)]
 pub enum DispatchOutcome {
@@ -356,12 +398,16 @@ pub fn memory_push(args: &PushArgs) -> DispatchOutcome {
     if text.trim().is_empty() {
         return DispatchOutcome::UserError("refusing to push empty text".into());
     }
+    let caller = match rightkit_context_runtime::authorization::session_named_caller() {
+        Ok(caller) => caller,
+        Err(denial) => return DispatchOutcome::UserError(format!("memory push: {denial}")),
+    };
     // The placement is checked here, before anything is sent: the scope is made canonical and the
     // name checked, so the resident and the in-process path store exactly what is answered.
     let scope = match args
         .scope
         .as_deref()
-        .map(rightkit_context_runtime::cli::canonical_write_scope)
+        .map(|scope| rightkit_context_runtime::cli::write_scope_for(caller.is_some(), scope))
     {
         Some(Ok(scope)) => Some(scope),
         Some(Err(error)) => return DispatchOutcome::UserError(format!("memory push: {error}")),
@@ -374,7 +420,22 @@ pub fn memory_push(args: &PushArgs) -> DispatchOutcome {
         }
     }
     let tier = args.tier.map(tier_name);
+    let owner_key = match args.owner_key_file.as_deref() {
+        Some(path) => match std::fs::read_to_string(path) {
+            Ok(key) => Some(key.trim().to_owned()),
+            Err(error) => {
+                return DispatchOutcome::UserError(format!(
+                    "memory push: read --owner-key-file {}: {error}",
+                    path.display()
+                ));
+            }
+        },
+        None => None,
+    };
     let mut request = json!({"content": text});
+    if let Some(key) = &owner_key {
+        request["ownerKey"] = json!(key);
+    }
     if let Some(name) = name {
         request["name"] = json!(name);
     }
@@ -387,6 +448,7 @@ pub fn memory_push(args: &PushArgs) -> DispatchOutcome {
     if !args.keywords.is_empty() {
         request["keywords"] = json!(args.keywords);
     }
+    add_caller_fields(&mut request, caller.as_deref());
     let result = match ask(ResidentOp::Push, request.clone(), PUSH_DEADLINE) {
         Resident::Answered(data) => Ok(data),
         Resident::Absent => rightkit_context_runtime::cli::push_memory_request(&request),
@@ -409,13 +471,21 @@ pub fn memory_push(args: &PushArgs) -> DispatchOutcome {
         .unwrap_or("")
         .to_lowercase();
     let id = data.get("id").and_then(Value::as_str).unwrap_or("");
-    let expected_id = name.map(|name| format!("{}/{name}", scope.as_deref().unwrap_or("global")));
-    let placed = scope.as_deref().is_none_or(|scope| scope == stored_scope)
-        && tier.is_none_or(|tier| tier == stored_tier)
-        && expected_id.as_deref().is_none_or(|expected| expected == id);
+    let expected_provenance = if owner_key.is_some() {
+        "owner"
+    } else {
+        "outside"
+    };
+    let stored_provenance = data.get("provenance").and_then(Value::as_str).unwrap_or("");
+    let placed = !id.is_empty()
+        && stored_provenance == expected_provenance
+        && scope.as_deref().is_none_or(|scope| scope == stored_scope)
+        && answers_caller(&data, caller.as_deref())
+        && data.get("requestId").and_then(Value::as_str).is_some();
     if !placed {
         return DispatchOutcome::InternalError(format!(
-            "memory push: the resident stored memory {id} in scope {stored_scope} without the requested name, scope or tier (it predates this option; restart the host app); remove it with `membrane memory delete {id}` and push again"
+            "memory push: the resident stored memory {id} in scope {stored_scope} without the requested scope, caller or provenance, or without a requestId (it predates this option; restart {}); remove it with `membrane memory delete {id}` and push again",
+            rightkit_context_runtime::paths::HOST_NAME
         ));
     }
     if !args.json {
@@ -433,6 +503,10 @@ pub fn memory_push(args: &PushArgs) -> DispatchOutcome {
         "keywords".into(),
         data.get("keywords").cloned().unwrap_or(json!([])),
     );
+    fields.insert("provenance".into(), json!(stored_provenance));
+    for key in ["requestId", "sourceRecordId", "status"] {
+        fields.insert(key.into(), data.get(key).cloned().unwrap_or(Value::Null));
+    }
     print_document(SCHEMA_MEMORY_PUSH, fields)
 }
 
@@ -473,6 +547,7 @@ pub fn memory_durable(rest: &[String]) -> DispatchOutcome {
         Some("info") => return memory_info(&rest[1..]),
         // `host memory history ...` reaches here as `memory history ...`.
         Some("history") => return history(&rest[1..]),
+        Some("provenance-key") => return memory_provenance_key(),
         _ => {}
     }
     let mut argv = vec!["membrane".to_owned()];
@@ -487,10 +562,7 @@ pub fn memory_durable(rest: &[String]) -> DispatchOutcome {
 /// `membrane history search|status|erase`: the ChatGPT and Codex history lane (Ledger transcripts).
 /// Runs in process against the stores; nothing is searched while the manifest is absent or off.
 pub fn history(words: &[String]) -> DispatchOutcome {
-    history_with_off_hint(
-        words,
-        "turn on \"Search ChatGPT and Codex history\" in the host app settings",
-    )
+    history_with_off_hint(words, host().history_off_hint)
 }
 
 /// `history`, telling the user how the host turns indexing on.
@@ -655,8 +727,14 @@ pub fn blueprint(args: &BlueprintArgs) -> DispatchOutcome {
         Ok(query) => query,
         Err(error) => return DispatchOutcome::UserError(error),
     };
+    if query.first().map(String::as_str) == Some("hook") {
+        return crate::blueprint_hook::run(&query[1..]);
+    }
+    if query.first().map(String::as_str) == Some("check") {
+        return blueprint_check(repo, &query[1..]);
+    }
     if query.first().map(String::as_str) == Some("commit-check") {
-        return crate::commit_check::run(repo, &query[1..], &Live, env!("CARGO_PKG_VERSION"));
+        return crate::commit_check::run(repo, &query[1..], &Live, host().version);
     }
     if query == ["status", "--all"] {
         return blueprint_status_all();
@@ -690,7 +768,12 @@ pub fn blueprint(args: &BlueprintArgs) -> DispatchOutcome {
             // then under the owner lock; a resident that timed out or failed may still be writing, so
             // a second writer is never started (INV-008).
             Resident::Absent if rightkit_context_runtime::cli::blueprint_verb_writes(&query) => {
-                rightkit_context_runtime::cli::blueprint_write_one_shot(&query, Some(&cwd))
+                match rightkit_context_runtime::cli::blueprint_write_one_shot(&query, Some(&cwd)) {
+                    Err(error) if error == rightkit_context_runtime::cli::SERVING_REFUSAL => {
+                        ask_owner_resident(ResidentOp::Blueprint, request.clone(), deadline)
+                    }
+                    other => other,
+                }
             }
             Resident::Failed(error) if rightkit_context_runtime::cli::blueprint_verb_writes(&query) => Err(
                 format!("membrane_resident_unavailable: the resident did not answer ({error}); not writing a second graph"),
@@ -709,7 +792,15 @@ pub fn blueprint(args: &BlueprintArgs) -> DispatchOutcome {
         saved = reached;
     };
     match data {
-        Ok(Value::Object(fields)) => print_document(schema, fields),
+        Ok(Value::Object(mut fields)) => {
+            if query.first().map(String::as_str) == Some("status") {
+                fields.insert("hook".into(), crate::blueprint_hook::measures());
+                fields
+                    .entry("sensors")
+                    .or_insert_with(rightkit_context_runtime::sensor_hub::status_json);
+            }
+            print_document(schema, fields)
+        }
         Ok(other) => {
             let mut fields = Map::new();
             fields.insert("result".into(), other);
@@ -770,7 +861,7 @@ impl Live {
                 if let Value::Object(fields) = &mut local {
                     fields.insert(
                         "servedBy".into(),
-                        json!({"engine": "in-process", "binarySha256": null}),
+                        rightkit_context_runtime::release_identity::engine_identity("in-process"),
                     );
                 }
                 local
@@ -1156,13 +1247,18 @@ pub fn memory_search(args: &SearchArgs) -> DispatchOutcome {
             "memory search: --limit must be 1 to {MEMORY_SEARCH_MAX_LIMIT}"
         ));
     }
-    let request = json!({
+    let caller = match rightkit_context_runtime::authorization::session_named_caller() {
+        Ok(caller) => caller,
+        Err(denial) => return DispatchOutcome::UserError(format!("memory search: {denial}")),
+    };
+    let mut request = json!({
         "query": args.query,
         "tiers": args.tiers.iter().map(|tier| tier_name(*tier)).collect::<Vec<_>>(),
         "scope": repository_scope(args.repo.as_deref(), args.cwd.as_deref()),
         "scopes": args.scopes,
         "limit": args.limit,
     });
+    add_caller_fields(&mut request, caller.as_deref());
     // A named store is not the resident's, so only the default store asks the resident.
     let resident = if args.db.is_none() {
         ask(ResidentOp::MemorySearch, request.clone(), SEARCH_DEADLINE)
@@ -1172,7 +1268,12 @@ pub fn memory_search(args: &SearchArgs) -> DispatchOutcome {
     let answer = match resident {
         // A resident started before scope chains ignores `scopes` and would search every scope;
         // its answer lacks the `scopes` echo, so it is not used.
-        Resident::Answered(data) if args.scopes.is_empty() || data.get("scopes").is_some() => data,
+        Resident::Answered(data)
+            if (args.scopes.is_empty() || data.get("scopes").is_some())
+                && answers_caller(&data, caller.as_deref()) =>
+        {
+            data
+        }
         // A read has no side effect, so a resident that failed is simply asked again in process.
         Resident::Answered(_) | Resident::Absent | Resident::Failed(_) => {
             let path = memory_db_path(args.db.as_deref());
@@ -1223,7 +1324,10 @@ pub fn memory_delete(args: &DeleteArgs) -> DispatchOutcome {
     if args.id.trim().is_empty() {
         return DispatchOutcome::UserError("memory delete: the id is empty".into());
     }
-    let request = json!({"id": args.id});
+    let request = match &args.source {
+        Some(source) => json!({"sourceOf": args.id, "source": source}),
+        None => json!({"id": args.id, "erase": args.erase, "purge": args.purge}),
+    };
     let resident = if args.db.is_none() {
         ask(ResidentOp::MemoryDelete, request.clone(), DELETE_DEADLINE)
     } else {
@@ -1254,6 +1358,13 @@ pub fn memory_delete(args: &DeleteArgs) -> DispatchOutcome {
             }
         }
     };
+    if args.purge && answer.get("purged").is_none() {
+        return DispatchOutcome::InternalError(format!(
+            "memory delete {0}: the resident deleted the memory but not the copies made from it (it predates --purge); restart {1} and run `membrane memory delete {0} --purge` again",
+            args.id,
+            rightkit_context_runtime::paths::HOST_NAME
+        ));
+    }
     let deleted = answer
         .get("deleted")
         .and_then(Value::as_bool)
@@ -1895,6 +2006,7 @@ pub fn status(args: &StatusArgs) -> DispatchOutcome {
     let mut resident_answered = false;
     if let Resident::Answered(answer) = ask(ResidentOp::Status, json!({}), STATUS_DEADLINE) {
         status["mode"] = "resident".into();
+        status["model"] = answer.get("model").cloned().unwrap_or(Value::Null);
         status["resident"] = answer;
         resident_answered = true;
     }
@@ -1989,7 +2101,7 @@ pub fn hook_event(args: &HookArgs) -> DispatchOutcome {
     // (semantic retrieval) is what was missing, and the receipt says so.
     let (state, reason) = match outcome.receipt.state {
         HookReceiptState::Empty if resident_absent => {
-            (HookReceiptState::Off, "host not running".to_owned())
+            (HookReceiptState::Off, host().not_running.to_owned())
         }
         state => (state, outcome.receipt.reason.clone()),
     };
@@ -2132,7 +2244,7 @@ pub fn init(args: &InitArgs) -> DispatchOutcome {
         config: args.config.clone(),
         dry_run: args.dry_run,
     };
-    match crate::native_init::init(&options) {
+    match crate::native_init::init_with(&options, host().init_rules) {
         Ok(receipt) => match serde_json::to_string_pretty(&receipt) {
             Ok(json) => {
                 println!("{json}");
@@ -2357,4 +2469,173 @@ pub fn memory_provenance_key() -> DispatchOutcome {
         json!(rightkit_context_runtime::memory_provenance::key_path().to_string_lossy()),
     );
     print_document("membrane.memory.provenance_key.v1", fields)
+}
+
+fn ask_owner_resident(op: ResidentOp, args: Value, deadline: Duration) -> Result<Value, String> {
+    let state_root = rightkit_context_runtime::cli::state_root();
+    let client = ResidentClient::connect_within(&state_root, RESIDENT_BUSY_CONNECT).map_err(|error| {
+        format!(
+            "membrane_resident_unavailable: the resident holds the store but accepted no connection within {} s ({error}); not writing a second graph",
+            RESIDENT_BUSY_CONNECT.as_secs()
+        )
+    })?;
+    client.set_deadline(Some(deadline));
+    client.call(op, args).map_err(|error| {
+        format!("membrane_resident_unavailable: the resident did not answer ({error}); not writing a second graph")
+    })
+}
+
+fn blueprint_check(repo: Option<PathBuf>, words: &[String]) -> DispatchOutcome {
+    let Some(file) = words.first() else {
+        return DispatchOutcome::UserError("blueprint check requires <file>".into());
+    };
+    let cwd = match repo.map(Ok).unwrap_or_else(current_dir) {
+        Ok(cwd) => cwd,
+        Err(error) => return DispatchOutcome::UserError(error),
+    };
+    let request = json!({"query": ["check", file], "cwd": cwd});
+    let data = match ask(ResidentOp::Blueprint, request, BLUEPRINT_DEADLINE) {
+        Resident::Answered(data) => Ok(data),
+        Resident::Absent | Resident::Failed(_) => {
+            rightkit_context_runtime::sensor_hub::check_one_shot(&cwd, file)
+        }
+    };
+    match data {
+        Ok(Value::Object(fields)) => print_document(SCHEMA_BLUEPRINT, fields),
+        Ok(other) => {
+            let mut fields = Map::new();
+            fields.insert("result".into(), other);
+            print_document(SCHEMA_BLUEPRINT, fields)
+        }
+        Err(error) => DispatchOutcome::UserError(error),
+    }
+}
+
+pub(crate) struct HookWork<'a> {
+    pub session: &'a str,
+    pub agent: &'a str,
+    pub work_id: &'a str,
+}
+
+pub(crate) fn hook_blueprint(repo: &Path, query: Vec<String>) -> Option<Value> {
+    let request = json!({"query": query, "cwd": repo});
+    match ask(ResidentOp::Blueprint, request, HOOK_SYNC_DEADLINE) {
+        Resident::Answered(data) => Some(data),
+        Resident::Failed(_) => None,
+        Resident::Absent => {
+            rightkit_context_runtime::cli::blueprint_query_value(&query, Some(repo)).ok()
+        }
+    }
+}
+
+pub(crate) fn hook_refresh(repo: &Path, file: &str, work: &HookWork<'_>) -> bool {
+    let request = json!({
+        "query": ["refresh"],
+        "cwd": repo,
+        "file": file,
+        "session": work.session,
+        "agent": work.agent,
+        "workId": work.work_id,
+    });
+    match ask(ResidentOp::Blueprint, request, HOOK_SYNC_DEADLINE) {
+        Resident::Answered(_) => true,
+        Resident::Failed(_) => false,
+        Resident::Absent => rightkit_context_runtime::cli::blueprint_write_one_shot(
+            &["refresh".to_owned()],
+            Some(repo),
+        )
+        .is_ok(),
+    }
+}
+
+fn add_caller_fields(request: &mut Value, caller: Option<&str>) {
+    if let Some(caller) = caller {
+        request["memoryCaller"] = json!(caller);
+    }
+    request["memoryScope"] =
+        json!(rightkit_context_runtime::authorization::memory_scope_enforced());
+    request["callerRoot"] = json!(rightkit_context_runtime::authorization::session_caller_root());
+}
+
+fn answers_caller(answer: &Value, caller: Option<&str>) -> bool {
+    answer.get("caller").and_then(Value::as_str).is_some() == caller.is_some()
+}
+
+pub fn memory_purge(args: &PurgeArgs) -> DispatchOutcome {
+    let path = memory_db_path(args.db.as_deref());
+    match rightkit_context_runtime::cli::purge_memory_in_process(&path, args.confirm.as_deref()) {
+        Ok(Value::Object(fields)) => print_document("membrane.memory.purge.v1", fields),
+        Ok(_) => DispatchOutcome::InternalError("memory purge: unexpected result shape".into()),
+        Err(error) if error.starts_with("membrane is serving") => {
+            DispatchOutcome::NotAvailable(error)
+        }
+        Err(error) if error.starts_with("memory purge: the confirmation") => {
+            DispatchOutcome::UserError(error)
+        }
+        Err(error) => DispatchOutcome::InternalError(error),
+    }
+}
+
+/// What only the operator may do answers where to do it.
+pub fn operator_only() -> DispatchOutcome {
+    let screen = Value::String(host().operator_screen.to_owned());
+    println!(
+        r#"{{"schema":"membrane.operator_only.v1","code":"operator_only","screen":{screen}}}"#
+    );
+    DispatchOutcome::Exit(crate::EXIT_USER_ERROR)
+}
+
+pub fn memory_review(rest: &RawArgs) -> DispatchOutcome {
+    if matches!(
+        rest.words.first().map(String::as_str),
+        Some("approve" | "reject" | "retry")
+    ) {
+        return operator_only();
+    }
+    let mut words = vec!["review".to_owned()];
+    words.extend(rest.words.iter().cloned());
+    memory_durable(&words)
+}
+
+pub fn adapt_preferences(rest: &RawArgs) -> DispatchOutcome {
+    match rest.words.first().map(String::as_str) {
+        Some("edit" | "narrow" | "delete") => operator_only(),
+        Some(other) => DispatchOutcome::UserError(format!(
+            "adapt preferences: unknown command `{other}`; edit, narrow and delete are operator-only"
+        )),
+        None => DispatchOutcome::UserError(
+            "adapt preferences: give edit, narrow or delete, which are operator-only".into(),
+        ),
+    }
+}
+
+pub fn adapt_mine(args: &AdaptMineArgs) -> DispatchOutcome {
+    let mut transcripts = Vec::new();
+    for file in &args.files {
+        match absolute_path(file) {
+            Ok(path) => transcripts.push(path),
+            Err(error) => return DispatchOutcome::UserError(format!("adapt mine: {error}")),
+        }
+    }
+    let host = args.host.map(|host| match host {
+        MineHostArg::Claude => "claude_code".to_owned(),
+        MineHostArg::Codex => "codex".to_owned(),
+    });
+    let mined = rightkit_context_runtime::cli::run_native_adapt_mine(
+        rightkit_context_runtime::cli::NativeAdaptMineRequest {
+            transcripts,
+            host,
+            scope: args.scope.clone(),
+            min_recurrence: args.min_recurrence,
+        },
+    );
+    match mined {
+        Ok(Value::Object(fields)) => print_document(SCHEMA_ADAPT_MINE, fields),
+        Ok(other) => {
+            let mut fields = Map::new();
+            fields.insert("result".into(), other);
+            print_document(SCHEMA_ADAPT_MINE, fields)
+        }
+        Err(error) => DispatchOutcome::UserError(format!("adapt mine: {error}")),
+    }
 }

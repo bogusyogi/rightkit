@@ -31,6 +31,11 @@ pub fn active_api_schemas() -> BTreeMap<String, ApiSchemaV1> {
             include_bytes!("../data/schemas/context-packet.v1.schema.json").as_slice(),
         ),
         (
+            "ContextPacketV2",
+            2,
+            include_bytes!("../data/schemas/context-packet.v2.schema.json").as_slice(),
+        ),
+        (
             "ContextReceiptV1",
             1,
             include_bytes!("../data/schemas/context-receipt.v1.schema.json").as_slice(),

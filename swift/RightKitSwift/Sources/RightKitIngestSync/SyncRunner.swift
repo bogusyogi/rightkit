@@ -75,29 +75,53 @@ actor IngestSyncRunner: CloudSyncRunning {
     }
 
     private func runPass() async -> SyncResult {
+        guard await bridge.isLibraryLoaded else { return libraryNotLoaded() }
         let engine: Engine
         do { engine = try await ensureEngine() } catch {
             events.record("sync_bootstrap_failed", fields: ["error": String(error.localizedDescription.prefix(200))])
             return SyncResult(status: .unavailable(messages.failure(for: error)))
         }
 
-        // 1. A library delete becomes a tombstone before the engine pulls, so a
-        //    remote copy can never resurrect it.
-        let state = await engine.snapshot
-        let deletions = await bridge.localDeletions(state: state)
-        for id in deletions.toTombstone {
-            do {
-                try await engine.markDeleted(id)
-                await bridge.forget(items: [id])
-            } catch {
-                events.record("sync_mark_deleted_failed", fields: ["error": String(error.localizedDescription.prefix(200))])
-            }
+        // A state file that cannot be read would look like nothing was ever published.
+        do { try await engine.reloadStateIfNeeded() } catch {
+            events.record("sync_state_load_failed", fields: ["error": String(error.localizedDescription.prefix(200))])
+            return SyncResult(status: .unavailable(messages.failure(for: error)))
         }
-        await bridge.forget(items: deletions.neverPublished)
+
+        // 1. A recorded delete becomes a tombstone before the engine pulls, so a remote copy
+        //    can never resurrect it. The account is bound first: another account's published
+        //    ids must not decide what is deleted or lost in this one.
+        do {
+            if try await engine.bindAccountIfReady() {
+                let state = await engine.snapshot
+                guard let deletions = await bridge.localDeletions(state: state) else { return libraryNotLoaded() }
+                for item in deletions.toTombstone {
+                    do {
+                        try await engine.markDeleted(item.id)
+                        await bridge.finishDeletions([item])
+                    } catch {
+                        events.record("sync_mark_deleted_failed", fields: ["error": String(error.localizedDescription.prefix(200))])
+                    }
+                }
+                await bridge.finishDeletions(deletions.stored)
+                if deletions.hasNewLoss {
+                    // The token goes first: a mapping is only dropped once its record will be fetched again.
+                    events.record("sync_library_lost", fields: ["count": String(deletions.lost.count)])
+                    try await engine.resetChangeToken()
+                }
+                await bridge.noteLost(deletions.lost)
+            }
+        } catch is CancellationError {
+            return .disabled
+        } catch {
+            return SyncResult(status: .unavailable(messages.failure(for: error)))
+        }
 
         // 2. Engine pass.
+        guard await bridge.isLibraryLoaded else { return libraryNotLoaded() }
         var result = await engine.sync()
         guard enabledStore.isEnabled else { return .disabled }
+        guard await bridge.isLibraryLoaded else { return libraryNotLoaded() }
 
         // 3. A request that finished on the Mac and whose transcript is now local.
         let after = await engine.snapshot
@@ -121,6 +145,11 @@ actor IngestSyncRunner: CloudSyncRunning {
         }
         if case .ready = result.status { await bridge.markSynced() }
         return result
+    }
+
+    private func libraryNotLoaded() -> SyncResult {
+        events.record("sync_library_not_loaded", fields: [:])
+        return SyncResult(status: .unavailable(messages.libraryUnavailable))
     }
 
     // MARK: Engine bootstrap

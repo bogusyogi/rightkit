@@ -71,6 +71,7 @@ public struct SyncMessages: Sendable {
     public var localSaveFailed: String
     public var retryWhenConnected: String
     public var genericFailurePrefix: String
+    public var libraryUnavailable: String
 
     public init(appName: String = "this app") {
         noAccount = "Sign in to iCloud on this device to sync \(appName)."
@@ -86,6 +87,7 @@ public struct SyncMessages: Sendable {
         localSaveFailed = "Couldn't save synced changes on this device. Will retry."
         retryWhenConnected = "iCloud sync will retry when connection is available."
         genericFailurePrefix = "iCloud sync will retry."
+        libraryUnavailable = "The library on this device couldn't be read. iCloud sync is paused."
     }
 
     public func failure(for error: Error) -> String {

@@ -995,6 +995,12 @@ fn read_blueprint_status_until(
         // classifies `stale_snapshot`. `unknown`/`unavailable`/`corrupt`
         // surface as typed epoch errors — never as a guessed verdict.
         "fresh" | "stale" => {}
+        "building" => {
+            return Err(
+                "Blueprint freshness observation building: the graph is rebuilding and is not current until it publishes"
+                    .to_owned(),
+            )
+        }
         other => return Err(format!("Blueprint freshness observation {other}")),
     }
     let current = state == "fresh";

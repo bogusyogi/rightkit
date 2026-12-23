@@ -41,6 +41,7 @@ rightkit-file-watch = { version = "0.4.2", path = "../rightkit-file-watch" }
 rightkit-hooks = { version = "0.4.0", path = "../rightkit-hooks" }
 rightkit-sandbox = { version = "0.7.0", path = "../rightkit-sandbox" }
 rightkit-wait = { version = "0.1.0", path = "../rightkit-wait" }
+rightkit-sys = { version = "0.1.0", path = "../rightkit-sys" }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1" }
 thiserror = { version = "2" }
@@ -50,6 +51,7 @@ tokio = { version = "1", features = ["rt-multi-thread", "net", "io-util", "time"
 tokio-util = { version = "0.7" }
 getrandom = { version = "0.4" }
 flate2 = { version = "1" }
+rightkit-credentials = { version = "0.5.17", path = "../rightkit-credentials" }
 rightkit-crypto = { version = "0.1.4", path = "../rightkit-crypto" }
 rightkit-models = { version = "0.7.9", path = "../rightkit-models" }
 comrak = { version = "0.59", default-features = false }
