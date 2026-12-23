@@ -248,7 +248,7 @@ var (
 // blockedText is the message of a test that could not check the app, or "". It is strict, since a failure of the app or of the clean-up
 // must not hide behind a block: the program ended as a failed test does, without a panic; only one part failed; and every error starts
 // with "BLOCKED:". A skipped test is blocked when its last message starts so.
-func blockedText(log []byte, failed []string, runErr error) string {
+func blockedText(log []byte, test string, failed []string, runErr error) string {
 	if len(failed) == 0 {
 		said := plainText.FindAllSubmatch(log, -1)
 		if runErr != nil || len(said) == 0 || !saysSo.Match(said[len(said)-1][1]) {
@@ -263,6 +263,9 @@ func blockedText(log []byte, failed []string, runErr error) string {
 	// One failed part and the tests around it: each name is the start of the next.
 	names := slices.Clone(failed)
 	slices.SortFunc(names, func(a, b string) int { return len(a) - len(b) })
+	if names[0] != test {
+		return "" // the program ended before the test itself was reported
+	}
 	for i := 1; i < len(names); i++ {
 		if !strings.HasPrefix(names[i], names[i-1]+"/") {
 			return ""
@@ -305,7 +308,7 @@ func judge(log []byte, test string, runErr error) (status, reason string) {
 		}
 	}
 	if len(failed)+len(skipped) > 0 {
-		if said := blockedText(log, failed, runErr); said != "" {
+		if said := blockedText(log, test, failed, runErr); said != "" {
 			return Blocked, said
 		}
 	}

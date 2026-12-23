@@ -71,6 +71,13 @@ func TestMadeUpBlockedThenExit(t *testing.T) {
 	}
 }
 
+func TestMadeUpBlockedPartThenExit(t *testing.T) {
+	if os.Getenv(madeUp) != "" {
+		t.Run("part", func(t *testing.T) { t.Fatal("BLOCKED: made up") })
+		os.Exit(1)
+	}
+}
+
 func TestMadeUpSilentFailBesideBlocked(t *testing.T) {
 	if os.Getenv(madeUp) != "" {
 		t.Run("silent", func(t *testing.T) { t.Log("the app is wrong"); t.FailNow() })
@@ -193,7 +200,7 @@ func (f fixture) result(t *testing.T) Result {
 func TestOnlyAPassIsAPass(t *testing.T) {
 	t.Setenv(madeUp, "1")
 	want := map[string]string{"TestMadeUpPass": Passed, "TestMadeUpFail": Failed, "TestMadeUpBlocked": Blocked, "TestMadeUpFailThenBlocked": Failed, "TestMadeUpBlockedSkip": Blocked, "TestMadeUpBlockedPart": Blocked, "TestMadeUpSaysBlocked": Failed,
-		"TestMadeUpBlockedThenPanic": Failed, "TestMadeUpBlockedThenExit": Failed, "TestMadeUpSilentFailBesideBlocked": Failed, "TestMadeUpLogThenSkip": Skipped, "TestMadeUpSkip": Skipped, "TestMadeUpSkippedPart": Skipped,
+		"TestMadeUpBlockedThenPanic": Failed, "TestMadeUpBlockedThenExit": Failed, "TestMadeUpBlockedPartThenExit": Failed, "TestMadeUpSilentFailBesideBlocked": Failed, "TestMadeUpLogThenSkip": Skipped, "TestMadeUpSkip": Skipped, "TestMadeUpSkippedPart": Skipped,
 		"TestMadeUpCrash": Failed, "TestMadeUpQuietExit": Failed}
 	for test, status := range want {
 		t.Run(test, func(t *testing.T) {
