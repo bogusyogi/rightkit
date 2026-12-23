@@ -1196,6 +1196,13 @@ export function syncSnapshot({ checkout, rev = "HEAD", root = snapshotRoot(), ma
       }
       need.push(e);
     }
+    // Only the primary holder of the snapshot lock stages (a co-holder returned above), and that lock is reclaimed only once
+    // its holder is proven gone: with it held here, every staging folder of this snapshot belongs to a sync that died.
+    assertLockHeld();
+    const stagingName = `${path.basename(dir)}.staging`;
+    for (const e of fs.readdirSync(path.dirname(dir), { withFileTypes: true })) {
+      if (e.isDirectory() && (e.name === stagingName || e.name.startsWith(`${stagingName}-`))) fs.rmSync(path.join(path.dirname(dir), e.name), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    }
     const stagingRoot = `${dir}.staging-${release.token ?? crypto.randomUUID()}`;
     fs.rmSync(stagingRoot, { recursive: true, force: true });
     const staging = path.join(stagingRoot, crypto.randomUUID());

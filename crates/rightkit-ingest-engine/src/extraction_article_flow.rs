@@ -13,7 +13,7 @@ pub(super) fn process_article(
     }
     if settings.output_dir.trim().is_empty() {
         return Err(ExtractionError::other(
-            "sidecar article extraction requires an output directory",
+            crate::text().jobs.article_needs_output_folder,
         ));
     }
 
@@ -22,7 +22,7 @@ pub(super) fn process_article(
         &job.id,
         Stage::Downloading,
         20,
-        Some("fetching page"),
+        Some(crate::text().jobs.stage_fetching_page),
         EmitOpts::default(),
     );
     let out_dir = PathBuf::from(&settings.output_dir);
@@ -62,7 +62,7 @@ pub(super) fn process_article(
     let _ = save_article_replay(&out_dir, &job.id, &job.input, Some(&extract), None);
     let text = extract.text.trim();
     if text.is_empty() {
-        return Err(ExtractionError::other("no readable text found on page"));
+        return Err(ExtractionError::other(crate::text().jobs.no_page_text));
     }
 
     emit(
@@ -70,7 +70,7 @@ pub(super) fn process_article(
         &job.id,
         Stage::Writing,
         90,
-        Some("saving"),
+        Some(crate::text().jobs.stage_saving),
         EmitOpts::default(),
     );
     write_article_outputs(&out_dir, job, &extract, entitlements)?;
@@ -90,7 +90,7 @@ pub(super) fn process_threads(
     }
     if settings.output_dir.trim().is_empty() {
         return Err(ExtractionError::other(
-            "sidecar Threads extraction requires an output directory",
+            crate::text().jobs.threads_needs_output_folder,
         ));
     }
 
@@ -99,7 +99,7 @@ pub(super) fn process_threads(
         &job.id,
         Stage::Downloading,
         30,
-        Some("opening thread"),
+        Some(crate::text().jobs.stage_opening_thread),
         EmitOpts::default(),
     );
     let profile_dir = threads_profile_dir(auth);
@@ -115,7 +115,7 @@ pub(super) fn process_threads(
         &job.id,
         Stage::Writing,
         90,
-        Some("saving"),
+        Some(crate::text().jobs.stage_saving),
         EmitOpts::default(),
     );
     let out_dir = PathBuf::from(&settings.output_dir);

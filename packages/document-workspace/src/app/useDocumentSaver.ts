@@ -14,6 +14,7 @@ import {
   untitledTitle,
   type LoadedDocument,
   type ViewMode,
+  type FileFingerprint,
 } from "@rightkit/document-core/documents/types";
 import { isWebDocument } from "@rightkit/document-core/documents/web/webUrl";
 import {
@@ -44,12 +45,13 @@ import { resolveDocumentDrafts } from "./draftResolution.js";
 import type { BlockDraftRegistry } from "@rightkit/document-core/app/blockDrafts";
 import type { PdfSaveFunction } from "../documents/pdf/pdfEditor.js";
 import type { PdfCommitResult, PdfSavePlan } from "../documents/pdf/pdfEditModel.js";
+import { notices } from "../notices.js";
 
 // Save-As default name for an untitled buffer: seed the dialog with the same first-line title shown in
 // the tab/titlebar (filesystem-sanitized), or "untitled.<ext>" when the buffer is empty/unusable.
 function untitledSaveName(text: string, ext: string): string {
   const stem = safeFileStem(untitledTitle(text));
-  return stem && stem !== "Untitled" ? `${stem}.${ext}` : `untitled.${ext}`;
+  return stem && stem !== "Untitled" ? `${stem}.${ext}` : notices().untitledFileName(ext);
 }
 
 /** Drop `path` from a dirty-flag set only when present (identity-preserving for React). */
@@ -87,12 +89,16 @@ function saveSucceeded(
   silent: boolean | undefined,
 ): string {
   logPerf(perfLabel, startedAt);
-  if (!silent) toast(`Saved ${baseName(savedPath)}`, "success");
+  if (!silent) toast(notices().saved(baseName(savedPath)), "success");
   return savedPath;
 }
 
 function saveErrorMessage(error: unknown): string {
-  return `Couldn’t save. ${pdfEditRefusal(error)}`;
+  return notices().saveFailed(pdfEditRefusal(error));
+}
+
+function isWriteConflict(error: unknown): boolean {
+  return parseHostError(error).code === "write_conflict";
 }
 
 /** Shared performSave failure tail: surface the error and log it, returning null. */
@@ -138,7 +144,7 @@ interface DocumentSaverDeps {
   setViews: Dispatch<SetStateAction<Record<string, ViewMode>>>;
   setError: Dispatch<SetStateAction<string | null>>;
   setConflict?: (path: string | null) => void;
-  fingerprints: MutableRefObject<Map<string, { mtimeMs: number; size: number }>>;
+  fingerprints: MutableRefObject<Map<string, FileFingerprint>>;
   refreshLibrary: () => Promise<void>;
   imageSaver: MutableRefObject<ImageSaveFunction | null>;
   imageSaversRef: MutableRefObject<Map<string, ImageSaveFunction>>;
@@ -251,13 +257,15 @@ export function useDocumentSaver({
 
   // Capture a file's current fingerprint after our own write so a later activation doesn't mistake
   // our save for an external change. A miss just means the next activation reloads.
+  // `sourceSha256` is the digest of the bytes just written. It comes from the write and not from the
+  // disk, so a program that writes right after us is still found by the next save.
   const refreshFingerprint = useCallback(
-    (path: string): Promise<void> => {
+    (path: string, sourceSha256?: string): Promise<void> => {
       const refresh = fileFingerprint(path)
         .then((fp) => {
           // A miss must not leave the pre-write fingerprint behind: the watcher would read it as
           // "differs from ours" and treat our own echo as external (or, worse, trust a stale base).
-          if (fp) fingerprints.current.set(path, fp);
+          if (fp) fingerprints.current.set(path, { ...fp, sourceSha256 });
           else fingerprints.current.delete(path);
         })
         .catch(() => {
@@ -274,8 +282,8 @@ export function useDocumentSaver({
     [fingerprints],
   );
 
-  // Word, image and PDF saves carry no source hash, so an in-place save compares the file's
-  // fingerprint with the one stored at read or last save. Waits for a refresh still running from the
+  // A quick look before a Word, image or PDF save: the file's fingerprint against the one stored at
+  // read or last save. The write itself compares the digest. Waits for a refresh still running from the
   // previous save, which would otherwise make our own write look external.
   const changedOnDisk = useCallback(
     async (path: string): Promise<boolean> => {
@@ -291,9 +299,9 @@ export function useDocumentSaver({
   // Post-write bookkeeping for an in-place save: suppress the watcher echo and refresh the stored
   // fingerprint so a later activation doesn't mistake our write for an external change.
   const markSavedInPlace = useCallback(
-    (path: string) => {
+    (path: string, sourceSha256?: string) => {
       markSelfSaved(path);
-      void refreshFingerprint(path);
+      void refreshFingerprint(path, sourceSha256);
     },
     [markSelfSaved, refreshFingerprint],
   );
@@ -328,7 +336,7 @@ export function useDocumentSaver({
       setActivePath(target);
       await recordRecent(loaded);
       await refreshLibrary();
-      if (opts.toastSaved) toast(`Saved ${baseName(target)}`, "success");
+      if (opts.toastSaved) toast(notices().saved(baseName(target)), "success");
       return target;
     },
     [
@@ -349,7 +357,7 @@ export function useDocumentSaver({
       if (!requested) return null;
       const output = editableImageOutputForPath(requested);
       if (!output) {
-        setError("Save image copies as .png, .jpg, .jpeg, or .webp.");
+        setError(notices().imageCopyExtensions);
         return null;
       }
       const target = requested;
@@ -362,11 +370,12 @@ export function useDocumentSaver({
           clearDirty: () => clearImageDirty(doc.path),
         });
       } catch (e) {
-        setError(saveErrorMessage(e));
+        if (isWriteConflict(e)) setConflict?.(target);
+        else setError(saveErrorMessage(e));
         return null;
       }
     },
-    [clearImageDirty, finishSaveAsSwap, imageSaver, setError, writeImagePayload],
+    [clearImageDirty, finishSaveAsSwap, imageSaver, setConflict, setError, writeImagePayload],
   );
 
   const onSaveAsRef = useRef<((doc: LoadedDocument) => Promise<string | null>) | null>(null);
@@ -387,9 +396,13 @@ export function useDocumentSaver({
       // edits to preserve). Pressing Save on an already-clean PDF that fails for unrelated
       // reasons (e.g. a disk/permission error) must not flip its tab to "unsaved".
       const wasDirty = pdfDirtyRef.current.has(doc.path);
-      const succeed = async (savedPath: string, regrantPath?: string): Promise<string | null> => {
+      const succeed = async (
+        savedPath: string,
+        regrantPath?: string,
+        sourceSha256?: string,
+      ): Promise<string | null> => {
         if (target === undefined) {
-          markSavedInPlace(savedPath);
+          markSavedInPlace(savedPath, sourceSha256);
           dropPathFromSet(setPdfDirty, doc.path);
           return saveSucceeded("save:pdf", startedAt, savedPath, silent);
         }
@@ -415,7 +428,7 @@ export function useDocumentSaver({
             retainPathAsDirty(setPdfDirty, doc.path);
             logPerf("save:pdf", startedAt);
             if (!silent)
-              toast(`Saved ${baseName(result.committedPath)}; newer edits remain`, "success");
+              toast(notices().savedNewerEditsRemain(baseName(result.committedPath)), "success");
             return null;
           }
           return await succeed(result.committedPath, result.committedPath);
@@ -459,27 +472,37 @@ export function useDocumentSaver({
       }
       if (!bytes) {
         restorePathToSet(setPdfDirty, doc.path, wasDirty);
-        setError("PDF edits could not be serialized.");
+        setError(notices().pdfSerializeFailed);
         return null;
       }
+      const savedPath = target ?? doc.path;
       try {
-        const savedPath = target ?? doc.path;
         if (target === undefined && (await changedOnDisk(savedPath))) {
           restorePathToSet(setPdfDirty, doc.path, wasDirty);
           setConflict?.(doc.path);
           logPerf("save:conflict", startedAt);
           return null;
         }
-        await writeDocumentBytes(savedPath, bytes.slice().buffer);
+        const written = await writeDocumentBytes(
+          savedPath,
+          bytes.slice().buffer,
+          fingerprints.current.get(savedPath)?.sourceSha256,
+        );
         incDiskWrites(1);
-        return await succeed(savedPath);
+        return await succeed(savedPath, undefined, written.sourceSha256);
       } catch (e) {
         restorePathToSet(setPdfDirty, doc.path, wasDirty);
+        if (isWriteConflict(e)) {
+          setConflict?.(savedPath);
+          logPerf("save:conflict", startedAt);
+          return null;
+        }
         return saveFailed(setError, startedAt, e);
       }
     },
     [
       changedOnDisk,
+      fingerprints,
       finishSaveAsSwap,
       markSavedInPlace,
       pdfDirtyRef,
@@ -533,11 +556,16 @@ export function useDocumentSaver({
           if (!complete) {
             logPerf("save:image", startedAt);
             if (!options.silent)
-              toast(`Saved ${baseName(doc.path)}; newer edits remain`, "success");
+              toast(notices().savedNewerEditsRemain(baseName(doc.path)), "success");
             return null;
           }
           return saveSucceeded("save:image", startedAt, doc.path, options.silent);
         } catch (e) {
+          if (isWriteConflict(e)) {
+            setConflict?.(doc.path);
+            logPerf("save:conflict", startedAt);
+            return null;
+          }
           return saveFailed(setError, startedAt, e);
         }
       }
@@ -551,7 +579,7 @@ export function useDocumentSaver({
       if (doc.lossy) {
         if (!options.silent)
           setError(
-            "This file couldn’t be decoded cleanly, so saving over it would overwrite its original bytes. Use Save As to write a copy.",
+            notices().undecodableSaveRefused,
           );
         return null;
       }
@@ -588,12 +616,12 @@ export function useDocumentSaver({
         if (typedDuringSave) {
           logPerf("save:text", startedAt);
           if (!options.silent)
-            toast(`Saved ${baseName(doc.path)}; newer edits remain`, "success");
+            toast(notices().savedNewerEditsRemain(baseName(doc.path)), "success");
           return null;
         }
         return saveSucceeded("save:text", startedAt, doc.path, options.silent);
       } catch (e) {
-        if (parseHostError(e).code === "write_conflict") {
+        if (isWriteConflict(e)) {
           setConflict?.(doc.path);
           logPerf("save:conflict", startedAt);
           return null;
@@ -640,18 +668,28 @@ export function useDocumentSaver({
       );
       if (!target) return null;
       try {
-        await writeDocumentBytes(target, ab);
+        await writeDocumentBytes(target, ab, fingerprints.current.get(target)?.sourceSha256);
         incDiskWrites(1);
         return await finishSaveAsSwap(doc, target, {
           markSaved: true,
           clearDirty: () => dropPathFromSet(setDocxDirty, doc.path),
         });
       } catch (e) {
-        setError(saveErrorMessage(e));
+        if (isWriteConflict(e)) setConflict?.(target);
+        else setError(saveErrorMessage(e));
         return null;
       }
     },
-    [finishSaveAsSwap, setDocxDirty, docxSaver, docxSaversRef, editsRef, setError],
+    [
+      fingerprints,
+      finishSaveAsSwap,
+      setDocxDirty,
+      docxSaver,
+      docxSaversRef,
+      editsRef,
+      setConflict,
+      setError,
+    ],
   );
 
   const onDocxSaveAs = useCallback(
@@ -711,7 +749,7 @@ export function useDocumentSaver({
         setActivePath(target);
         await recordRecent(newDoc);
         await refreshLibrary();
-        toast(`Saved ${baseName(target)}`, "success");
+        toast(notices().saved(baseName(target)), "success");
         return target;
       } catch (e) {
         setError(saveErrorMessage(e));

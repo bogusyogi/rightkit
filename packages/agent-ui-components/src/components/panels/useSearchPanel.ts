@@ -114,3 +114,30 @@ export function useSearchPanel({ config, workspaceRoot }: { config: DaemonConfig
     resultLimit: SEARCH_LIMIT,
   };
 }
+
+/** Which status line a workspace search shows. */
+export function searchStatusKind(
+  connected: boolean,
+  workspaceRoot: string,
+  hasQuery: boolean,
+  isSearching: boolean,
+  status: string,
+) {
+  if (!connected) return "disconnected";
+  if (!workspaceRoot.trim()) return "noWorkspace";
+  if (!hasQuery) return "idle";
+  if (isSearching) return "searching";
+  if (status === "error") return "error";
+  if (status === "cancelled") return "cancelled";
+  return "results";
+}
+
+/** Content hits in one file's group; a path match is not counted. */
+export function contentHitCount(hits: readonly { kind: string }[]): number {
+  return hits.filter((hit) => hit.kind === "content").length;
+}
+
+/** Where the query first occurs in the snippet, ignoring case; -1 for no query or no match. */
+export function matchStart(snippet: string, query: string): number {
+  return query ? snippet.toLocaleLowerCase().indexOf(query.toLocaleLowerCase()) : -1;
+}

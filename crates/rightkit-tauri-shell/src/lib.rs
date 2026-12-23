@@ -37,6 +37,7 @@ pub mod caller_gate;
 pub mod cli_accounts;
 pub mod clipboard;
 pub mod close_policy;
+pub mod command_policy;
 pub mod commands;
 #[cfg(feature = "companion")]
 pub mod companion_tie;
@@ -51,6 +52,9 @@ pub mod crash_hang;
 pub mod daemon_env;
 #[cfg(feature = "daemon-host")]
 pub mod daemon_host;
+#[cfg(all(feature = "license", feature = "daemon-host"))]
+pub mod daemon_license;
+pub mod daemon_rpc;
 #[cfg(feature = "daemon-stream")]
 pub mod daemon_stream;
 #[cfg(all(feature = "companion", target_os = "macos"))]
@@ -71,6 +75,7 @@ pub mod idle;
 #[cfg(feature = "image-pixels")]
 pub mod image_pixels;
 pub mod install_location;
+pub mod instance_claim;
 pub mod key_slot;
 pub mod launch_handoff;
 pub mod launch_origin;
@@ -81,6 +86,7 @@ pub mod liveness;
 pub mod logs_commands;
 #[cfg(target_os = "macos")]
 pub mod macos_dock;
+pub mod main_reveal;
 pub mod menu;
 #[cfg(all(feature = "menubar-helper", target_os = "macos"))]
 pub mod menubar_helper;
@@ -125,6 +131,7 @@ pub mod startup;
 pub mod startup_cache;
 pub mod startup_error;
 pub mod startup_extension;
+pub mod startup_log;
 pub mod startup_park;
 #[cfg(feature = "viewer")]
 pub mod stream;
@@ -133,6 +140,7 @@ pub mod tray;
 pub mod tray_state;
 #[cfg(feature = "update")]
 pub mod update;
+pub mod url_queue;
 pub mod wallpaper;
 pub mod watchdog;
 pub mod watchdog_log;

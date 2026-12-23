@@ -11,3 +11,22 @@ export function sessionDisplayTitle(session: { title?: string | null; preview?: 
   if (preview) return preview;
   return title || "Untitled session";
 }
+
+/** The delete-confirmation target for a session id: its display title, or `fallbackTitle` when the row is gone. */
+export function pendingDeleteTarget(
+  rows: readonly { id: string; title?: string | null; preview?: string | null }[],
+  id: string,
+  fallbackTitle: string,
+): { id: string; title: string } {
+  const row = rows.find((session) => session.id === id);
+  return { id, title: row ? sessionDisplayTitle(row) : fallbackTitle };
+}
+
+/** Return the rows with the matching session's title replaced; other rows are returned unchanged. */
+export function withSessionTitle<T extends { id: string; title?: string | null }>(
+  rows: readonly T[],
+  sessionId: string,
+  title: string,
+): T[] {
+  return rows.map((row) => (row.id === sessionId ? { ...row, title } : row));
+}

@@ -8,6 +8,7 @@ import {
   loadSetupRecovery as loadNativeSetupRecovery,
   saveSetupRecovery as saveNativeSetupRecovery,
 } from "@rightkit/document-core/state/tauriBridge";
+import { notices } from "../notices.js";
 
 export interface SetupRecoveryEntry {
   document: Omit<LoadedDocument, "assetUrl" | "tabKey">;
@@ -54,7 +55,7 @@ export async function captureSetupRecovery({
   if (dirtyPdf) {
     // PDF source commands & annotations are not represented by the text snapshot channel.
     // Keep the running window and edits intact instead of replacing it with incomplete recovery.
-    throw new Error(`Save or close ${dirtyPdf.displayName} before installing the update.`);
+    throw new Error(notices().setupUnsavedPdf(dirtyPdf.displayName));
   }
   const documents = await Promise.all(
     dirtyDocs.map(async (doc): Promise<SetupRecoveryEntry> => {
@@ -64,7 +65,7 @@ export async function captureSetupRecovery({
       };
       if (doc.format === "docx") {
         const buffer = await docxSaversRef.current.get(doc.path)?.();
-        if (!buffer) throw new Error(`Could not preserve ${doc.displayName}.`);
+        if (!buffer) throw new Error(notices().setupNotPreserved(doc.displayName));
         entry.binary = {
           base64: bufferToBase64(buffer),
           mime: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
@@ -72,7 +73,7 @@ export async function captureSetupRecovery({
       } else if (doc.format === "image") {
         const saver = imageSaversRef.current.get(doc.path);
         const payload = await saver?.(editableImageOutputForPath(doc.path) ?? "png");
-        if (!payload) throw new Error(`Could not preserve ${doc.displayName}.`);
+        if (!payload) throw new Error(notices().setupNotPreserved(doc.displayName));
         entry.binary = { base64: bufferToBase64(payload.buffer), mime: payload.mime };
       } else {
         entry.editedText = editsRef.current[doc.path] ?? doc.content;

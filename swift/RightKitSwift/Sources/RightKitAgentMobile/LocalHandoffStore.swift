@@ -17,6 +17,18 @@ public enum LocalHandoffPhase: Equatable, Sendable {
     case failed(String)
 }
 
+extension LocalHandoffPhase {
+    /// True from the source being quiesced until the destination answers.
+    public var isInFlight: Bool {
+        switch self {
+        case .quiescingSource, .sourceQuiesced, .resumingDestination:
+            return true
+        case .idle, .completed, .failed:
+            return false
+        }
+    }
+}
+
 @MainActor
 @Observable
 public final class LocalHandoffStore {

@@ -42,6 +42,18 @@ export function semanticIndexStatus(): Promise<SemanticIndexStatus> {
   return invoke<SemanticIndexStatus>("semantic_index_status");
 }
 
+/** What `semantic_model_status` answers, for the automatic download. */
+export interface SemanticModelStatus {
+  installed: boolean;
+  runtime_available: boolean;
+  /** The connection is metered. Only looked at while the model is missing. */
+  metered: boolean;
+}
+
+export function semanticModelStatus(): Promise<SemanticModelStatus> {
+  return invoke<SemanticModelStatus>("semantic_model_status");
+}
+
 export function semanticSwitch(): Promise<SemanticSwitch> {
   return invoke<SemanticSwitch>("semantic_status");
 }
@@ -51,7 +63,7 @@ export function setSemanticEnabled(enabled: boolean): Promise<void> {
   return invoke<void>("set_semantic_enabled", { enabled });
 }
 
-/** Rejects with a ready-to-show sentence when no install source exists. */
+/** Rejects with a ready-to-show sentence when no install source exists. Null when an install is already running. */
 export function installSemanticModel(): Promise<unknown> {
   return invoke<unknown>("install_semantic_model");
 }

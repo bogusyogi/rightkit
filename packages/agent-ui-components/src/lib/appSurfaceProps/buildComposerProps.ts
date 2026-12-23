@@ -1,4 +1,4 @@
-import type ComposerIsland from "../../components/app/ComposerIsland.js";
+import type { ComposerIslandProps } from "../../components/app/composerIslandTypes.js";
 import type { CommandInfo, PermissionMode } from "@rightkit/agent-ui-core/lib/daemon";
 import type { SkillItem } from "@rightkit/agent-ui-core/lib/types";
 import type { ConductorRuntimeModel } from "@rightkit/agent-ui-core/lib/conductorModels";
@@ -8,7 +8,6 @@ import type { RunTarget } from "../../hooks/useShellUiState.js";
 import type { UseGoalManagementReturn } from "@rightkit/agent-ui-core/hooks/useGoalManagement";
 import type { CatalogGroup, InferenceSelection } from "@rightkit/agent-ui-core/lib/types/inference";
 
-type ComposerIslandProps = Parameters<typeof ComposerIsland>[0];
 
 export type BuildComposerPropsParams = {
   commands: CommandInfo[];

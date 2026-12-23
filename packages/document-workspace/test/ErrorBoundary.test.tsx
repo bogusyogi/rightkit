@@ -2,6 +2,9 @@
 import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ErrorBoundary } from "../src/app/ErrorBoundary.js";
+import { configureTestNotices, testNotices } from "./testNotices.js";
+
+configureTestNotices();
 
 function Crash() {
   throw new Error("render failed");
@@ -24,7 +27,7 @@ describe("ErrorBoundary", () => {
     } finally {
       console.error = original;
     }
-    expect(screen.getByText("Something went wrong in Markdown viewer")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Reload Markdown viewer" })).toBeTruthy();
+    expect(screen.getByText(testNotices.crashTitle("Markdown viewer"))).toBeTruthy();
+    expect(screen.getByRole("button", { name: testNotices.crashReloadLabel("Markdown viewer") })).toBeTruthy();
   });
 });

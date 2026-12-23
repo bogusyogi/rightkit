@@ -26,7 +26,7 @@ rightkit-browser = { version = "0.3.16", features = ["cookie-export"], path = ".
 rightkit-fs = { version = "0.5.6", features = ["fs", "lock", "json", "digest"], path = "../rightkit-fs" }
 rightkit-sync = { version = "0.4.6", path = "../rightkit-sync" }
 rightkit-onnx = { version = "0.3.3", default-features = false, path = "../rightkit-onnx" }
-rightkit-media-fetch = { version = "0.2.1", path = "../rightkit-media-fetch" }
+rightkit-media-fetch = { version = "0.3.0", path = "../rightkit-media-fetch" }
 rightkit-models = { version = "0.7.9", path = "../rightkit-models" }
 rightkit-logs = { version = "0.4.8", default-features = false, features = ["tracing"], path = "../rightkit-logs" }
 rightkit-license = { version = "0.3.6", features = ["update-auth"], path = "../rightkit-license" }

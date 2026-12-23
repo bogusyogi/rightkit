@@ -19,18 +19,22 @@ pub struct RawDocument {
     pub mtime_ms: i64,
     /// Byte size at read time. With `mtime_ms` this is the cheap on-disk fingerprint.
     pub size: i64,
-    /// SHA-256 of text bytes at read time. Save uses it to reject stale in-place writes.
+    /// SHA-256 of the file at read time, for every format but PDF (whose save plan has its own). Save
+    /// uses it to reject stale in-place writes.
     pub source_sha256: Option<String>,
     /// Opaque token for binary viewer URLs; the renderer never receives the path in that URL.
     pub stream_token: Option<String>,
 }
 
 /// Cheap on-disk fingerprint (mtime ms + size) used to detect that a file changed while its tab
-/// was inactive. Reads only metadata, never the file body.
+/// was inactive. Reads only metadata, never the file body, unless the digest is asked for.
 #[derive(Debug, Serialize)]
 pub struct FileFingerprint {
     pub mtime_ms: i64,
     pub size: i64,
+    /// SHA-256 of the file, when asked for.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source_sha256: Option<String>,
 }
 
 #[derive(Debug, Serialize)]

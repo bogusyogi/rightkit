@@ -45,11 +45,20 @@ public struct IngestCredentialConfiguration: Sendable {
     public var service: String
     public var syncEnabledDefaultsKey: String
     public var syncConsentMarker: String
+    /// The app's sentence for a Keychain status the system has no text for.
+    public var keychainErrorMessage: @Sendable (OSStatus) -> String
 
-    public init(accessGroup: String, service: String, syncEnabledDefaultsKey: String, syncConsentMarker: String) {
+    public init(
+        accessGroup: String,
+        service: String,
+        syncEnabledDefaultsKey: String,
+        syncConsentMarker: String,
+        keychainErrorMessage: @escaping @Sendable (OSStatus) -> String
+    ) {
         self.accessGroup = accessGroup
         self.service = service
         self.syncEnabledDefaultsKey = syncEnabledDefaultsKey
         self.syncConsentMarker = syncConsentMarker
+        self.keychainErrorMessage = keychainErrorMessage
     }
 }

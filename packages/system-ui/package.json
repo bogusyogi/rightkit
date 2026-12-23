@@ -11,7 +11,6 @@
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
     },
-    "./styles.css": "./dist/styles.css",
     "./activityLease": {
       "types": "./dist/activityLease.d.ts",
       "import": "./dist/activityLease.js"
@@ -20,23 +19,18 @@
       "types": "./dist/api.d.ts",
       "import": "./dist/api.js"
     },
-    "./components/Chart": {
-      "types": "./dist/components/Chart.d.ts",
-      "import": "./dist/components/Chart.js"
-    },
     "./metrics": {
       "types": "./dist/metrics.d.ts",
       "import": "./dist/metrics.js"
     },
-    "./views/Monitor": {
-      "types": "./dist/views/Monitor.d.ts",
-      "import": "./dist/views/Monitor.js"
+    "./monitorModel": {
+      "types": "./dist/monitorModel.d.ts",
+      "import": "./dist/monitorModel.js"
     },
-    "./views/Storage": {
-      "types": "./dist/views/Storage.d.ts",
-      "import": "./dist/views/Storage.js"
+    "./storageScreen": {
+      "types": "./dist/storageScreen.d.ts",
+      "import": "./dist/storageScreen.js"
     },
-    "./views/monitor.css": "./dist/views/monitor.css",
     "./visible": {
       "types": "./dist/visible.d.ts",
       "import": "./dist/visible.js"
@@ -53,77 +47,57 @@
       "types": "./dist/labels.d.ts",
       "import": "./dist/labels.js"
     },
-    "./views/BrowserLogins": {
-      "types": "./dist/views/BrowserLogins.d.ts",
-      "import": "./dist/views/BrowserLogins.js"
+    "./browserLogins": {
+      "types": "./dist/browserLogins.d.ts",
+      "import": "./dist/browserLogins.js"
     },
-    "./views/Guests": {
-      "types": "./dist/views/Guests.d.ts",
-      "import": "./dist/views/Guests.js"
+    "./inbox": {
+      "types": "./dist/inbox.d.ts",
+      "import": "./dist/inbox.js"
     },
-    "./views/PhonePairing": {
-      "types": "./dist/views/PhonePairing.d.ts",
-      "import": "./dist/views/PhonePairing.js"
+    "./needsYou": {
+      "types": "./dist/needsYou.d.ts",
+      "import": "./dist/needsYou.js"
     },
-    "./views/Inbox": {
-      "types": "./dist/views/Inbox.d.ts",
-      "import": "./dist/views/Inbox.js"
+    "./standing": {
+      "types": "./dist/standing.d.ts",
+      "import": "./dist/standing.js"
     },
-    "./views/NeedsYou": {
-      "types": "./dist/views/NeedsYou.d.ts",
-      "import": "./dist/views/NeedsYou.js"
+    "./taskRecords": {
+      "types": "./dist/taskRecords.d.ts",
+      "import": "./dist/taskRecords.js"
     },
-    "./views/Standing": {
-      "types": "./dist/views/Standing.d.ts",
-      "import": "./dist/views/Standing.js"
+    "./chatState": {
+      "types": "./dist/chatState.d.ts",
+      "import": "./dist/chatState.js"
     },
-    "./views/TaskRecords": {
-      "types": "./dist/views/TaskRecords.d.ts",
-      "import": "./dist/views/TaskRecords.js"
+    "./alwaysOnState": {
+      "types": "./dist/alwaysOnState.d.ts",
+      "import": "./dist/alwaysOnState.js"
     },
-    "./views/Chat": {
-      "types": "./dist/views/Chat.d.ts",
-      "import": "./dist/views/Chat.js"
+    "./askState": {
+      "types": "./dist/askState.d.ts",
+      "import": "./dist/askState.js"
     },
-    "./views/AlwaysOn": {
-      "types": "./dist/views/AlwaysOn.d.ts",
-      "import": "./dist/views/AlwaysOn.js"
+    "./sendState": {
+      "types": "./dist/sendState.d.ts",
+      "import": "./dist/sendState.js"
     },
-    "./views/AskConversation": {
-      "types": "./dist/views/AskConversation.d.ts",
-      "import": "./dist/views/AskConversation.js"
+    "./devicesPage": {
+      "types": "./dist/devicesPage.d.ts",
+      "import": "./dist/devicesPage.js"
     },
-    "./views/Send": {
-      "types": "./dist/views/Send.d.ts",
-      "import": "./dist/views/Send.js"
+    "./guestsPage": {
+      "types": "./dist/guestsPage.d.ts",
+      "import": "./dist/guestsPage.js"
     },
-    "./views/Devices": {
-      "types": "./dist/views/Devices.d.ts",
-      "import": "./dist/views/Devices.js"
+    "./phonePairingPage": {
+      "types": "./dist/phonePairingPage.d.ts",
+      "import": "./dist/phonePairingPage.js"
     },
-    "./views/Activity": {
-      "types": "./dist/views/Activity.d.ts",
-      "import": "./dist/views/Activity.js"
-    },
-    "./views/Apps": {
-      "types": "./dist/views/Apps.d.ts",
-      "import": "./dist/views/Apps.js"
-    },
-    "./views/ChromeSnapshots": {
-      "types": "./dist/views/ChromeSnapshots.d.ts",
-      "import": "./dist/views/ChromeSnapshots.js"
-    },
-    "./views/Cleanup": {
-      "types": "./dist/views/Cleanup.d.ts",
-      "import": "./dist/views/Cleanup.js"
-    },
-    "./views/DriveHealth": {
-      "types": "./dist/views/DriveHealth.d.ts",
-      "import": "./dist/views/DriveHealth.js"
-    },
-    "./views/Duplicates": {
-      "types": "./dist/views/Duplicates.d.ts",
-      "import": "./dist/views/Duplicates.js"
+    "./duplicatesScreen": {
+      "types": "./dist/duplicatesScreen.d.ts",
+      "import": "./dist/duplicatesScreen.js"
     },
     "./package.json": "./package.json",
     "./chartGeometry": {
@@ -180,18 +154,22 @@
     "react": ">=18 <21"
   },
   "devDependencies": {
+    "@testing-library/react": "^16.3.2",
     "@types/node": "^26.6.6",
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
+    "jsdom": "^26.1.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "typescript": "^7.0.2",
-    "vite": "^8.3.4"
+    "vite": "^8.3.4",
+    "vitest": "^4.1.10"
   },
   "scripts": {
     "build": "tsc -p tsconfig.json && node scripts/copy-assets.mjs",
     "prepack": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\" && pnpm run build",
-    "typecheck": "tsc -p tsconfig.json --noEmit"
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run"
   },
   "publishConfig": {
     "registry": "https://registry.npmjs.org",

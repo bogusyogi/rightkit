@@ -296,6 +296,21 @@ fn command_word(args: impl IntoIterator<Item = std::ffi::OsString>) -> Option<st
     None
 }
 
+/// A storage observer (`set_sqlite_op_observer`) that records each operation's latency in the
+/// daemon's telemetry.
+pub fn record_storage_op(
+    kind: rightkit_agent_engine_storage::SqliteOpKind,
+    elapsed: std::time::Duration,
+) {
+    use rightkit_agent_engine_storage::SqliteOpKind as Stored;
+    use rightkit_agent_telemetry::SqliteOpKind as Recorded;
+    let kind = match kind {
+        Stored::AppendEvent => Recorded::AppendEvent,
+        Stored::ReadEvents => Recorded::ReadEvents,
+    };
+    rightkit_agent_telemetry::record_sqlite_op(kind, elapsed);
+}
+
 /// Run the agent server host binary entry.
 ///
 /// The product passes its names in `identity`: every product name the server writes (command

@@ -5,6 +5,7 @@
 import type { LoadedDocument } from "@rightkit/document-core/documents/types";
 import { toast } from "@rightkit/platform-ui/headless";
 import { writeClipboardText } from "@rightkit/document-core/state/tauriBridge";
+import { notices } from "../../notices.js";
 
 export function isLocalFileDoc(doc: LoadedDocument): boolean {
   return doc.format !== "web" && !doc.path.startsWith("untitled:");
@@ -60,9 +61,9 @@ export function breadcrumbPath(path: string): string {
 export async function copyText(text: string) {
   try {
     await writeClipboardText(text);
-    toast("Copied to clipboard", "success");
+    toast(notices().copiedToClipboard, "success");
   } catch {
     // Clipboard can reject (permissions / no focus) — don't leak an unhandled rejection.
-    toast("Couldn't copy to clipboard", "error");
+    toast(notices().clipboardCopyFailed, "error");
   }
 }

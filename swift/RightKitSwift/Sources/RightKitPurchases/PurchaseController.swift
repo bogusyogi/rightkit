@@ -1,5 +1,6 @@
 import Combine
 import Foundation
+import RightKitLicense
 
 public enum ProductLoadState: Equatable, Sendable {
     case idle
@@ -266,4 +267,17 @@ public final class PurchaseController: ObservableObject {
 
 extension PurchaseSnapshot {
     func transaction(for productID: String) -> PurchaseTransaction? { transactions[productID] }
+}
+
+/// For an app whose purchase is its whole store side: `ProEntitlementResolver` reads this controller directly.
+extension PurchaseController: ProPurchaseAuthorizing {
+    public var hasActivePurchase: Bool { activeProductID != nil }
+    public var hasPro: Bool { hasAccess }
+    public var storeKitAuthorizationProof: (signedTransaction: String, signedMobileTransaction: String?)? {
+        snapshot.proof.map { ($0.signedTransaction, $0.companionSignedTransaction) }
+    }
+    /// A purchase carries no full-license key to keep.
+    public func recordServerVerifiedFullLicenseKey(_ key: String?) {}
+    public func markDeviceAuthorizationGranted() { markServerAccepted() }
+    public func markDeviceAuthorizationDenied() { markServerRejected() }
 }

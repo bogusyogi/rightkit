@@ -116,6 +116,20 @@ public final class RoleModelRoutingStore<Role: Hashable & Codable & Sendable> {
         persist()
     }
 
+    /// Takes a saved provider edit: forgets the account it replaced and records the new catalog.
+    public func apply(_ saved: ProviderEditorModel.Saved) {
+        if let replaced = saved.replacedAccountID { removeAccount(replaced) }
+        setCatalog(saved.catalog, for: saved.accountID)
+    }
+
+    /// Removes the accounts at `offsets` from both routing and the account store.
+    public func removeAccounts(at offsets: IndexSet, from providers: ProviderAccountStore) {
+        offsets.map { providers.accounts[$0] }.forEach { account in
+            removeAccount(account.id)
+            providers.remove(account)
+        }
+    }
+
     private func validated(_ reference: ModelReference?) -> ModelReference? {
         guard let reference,
               payload.visibleModels[reference.accountID]?.contains(reference.modelID) == true

@@ -2,6 +2,7 @@
 
 ## 0.5.5
 
+- Additive, moved from a host, not compiled: `Dictation::system`, `Dictation::availability_of` and `VoiceEvent::is_failure`. (bogusyogi/coderight#567)
 - Additive, moved from a host: `watch_sessions` with `SessionWatch`, `SessionSignal` and `SessionWatcher`, the standing subscription to a host's session events. Written, not compiled.
 
 ## 0.5.4

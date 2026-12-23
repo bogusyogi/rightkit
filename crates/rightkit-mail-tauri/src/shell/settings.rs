@@ -1,7 +1,7 @@
 //! The UI preference store: the `rightkit_settings_*` host commands served by `rightkit-tauri-shell`
 //! (feature `host-services`) over a `rightkit-app-settings` [`Document`] in the data folder.
 //!
-//! The app supplies only the file, the namespace, the limits and the keys. Revisions,
+//! The app supplies only the file, the namespace and the limits. Revisions,
 //! compare-and-set, size limits, change events and the newer-schema refusal are the owners'.
 
 use std::sync::{Arc, OnceLock};
@@ -22,12 +22,11 @@ pub struct SettingsConfig {
     pub max_value_bytes: usize,
     /// Largest serialized document.
     pub max_document_bytes: usize,
-    pub keys: &'static [PreferenceKey],
 }
 
 /// What one preference key holds.
 #[derive(Clone, Copy)]
-pub enum PreferenceKind {
+enum PreferenceKind {
     Bool,
     /// A finite number `>= 0`.
     Count,
@@ -81,18 +80,68 @@ impl PreferenceKind {
 }
 
 /// One setting: its key, its kind and its default.
-pub type PreferenceKey = (&'static str, PreferenceKind, fn() -> Value);
+type PreferenceKey = (&'static str, PreferenceKind, fn() -> Value);
 
-fn kind_of(keys: &[PreferenceKey], key: &str) -> Option<PreferenceKind> {
-    keys.iter()
+/// Every preference key: (name, kind, default as the renderer applies it). A missing key means the
+/// default; `null` in a patch removes the key. The renderer owns the defaults (`PREFERENCE_DEFAULTS` in
+/// `@rightkit/mail-ui`, `src/lib/preferences.ts`); they are listed here only for `describe`.
+const PREFERENCE_KEYS: &[PreferenceKey] = &[
+    // The shared settings panel's own key (standard diagnostics section).
+    ("diagnostics.verbose", PreferenceKind::Bool, || json!(false)),
+    ("sound", PreferenceKind::Bool, || json!(false)),
+    ("notify", PreferenceKind::Bool, || json!(true)),
+    ("expandAll", PreferenceKind::Bool, || json!(false)),
+    ("oldestFirst", PreferenceKind::Bool, || json!(false)),
+    ("readingPane", PreferenceKind::Bool, || json!(false)),
+    ("multiInbox", PreferenceKind::Bool, || json!(false)),
+    ("showPro", PreferenceKind::Bool, || json!(false)),
+    ("sort", PreferenceKind::OneOf(&["newest", "oldest"]), || {
+        json!("newest")
+    }),
+    (
+        "density",
+        PreferenceKind::OneOf(&["comfortable", "compact"]),
+        || json!("comfortable"),
+    ),
+    (
+        "calView",
+        PreferenceKind::OneOf(&["month", "week", "day"]),
+        || json!("month"),
+    ),
+    (
+        "driveViewMode",
+        PreferenceKind::OneOf(&["grid", "list"]),
+        || json!("grid"),
+    ),
+    ("translateProvider", PreferenceKind::Text, || {
+        json!("google")
+    }),
+    ("defaultAlias", PreferenceKind::Text, || json!("")),
+    ("undoDelay", PreferenceKind::Count, || json!(5)),
+    ("autoLockMinutes", PreferenceKind::Count, || json!(0)),
+    ("recentSearches", PreferenceKind::StringArray, || json!([])),
+    ("savedSearches", PreferenceKind::ObjectArray, || json!([])),
+    ("hiddenLabels", PreferenceKind::StringArray, || json!([])),
+    ("collapsedLabels", PreferenceKind::StringArray, || json!([])),
+    ("shownCals", PreferenceKind::StringArray, || json!([])),
+    ("snippets", PreferenceKind::ObjectArray, || json!([])),
+    ("senderImageTrust", PreferenceKind::TextMap, || json!({})),
+    ("domainImageTrust", PreferenceKind::TextMap, || json!({})),
+    ("aliasSigs", PreferenceKind::TextMap, || json!({})),
+    ("labelColors", PreferenceKind::TextMap, || json!({})),
+    ("notifyAccounts", PreferenceKind::BoolMap, || json!({})),
+];
+
+fn kind_of(key: &str) -> Option<PreferenceKind> {
+    PREFERENCE_KEYS
+        .iter()
         .find(|(name, _, _)| *name == key)
         .map(|(_, kind, _)| *kind)
 }
 
-/// The app's schema: the key list with a type per key, as the shell's [`StaticSchema`].
+/// The document's schema: the key list with a type per key, as the shell's [`StaticSchema`].
 fn ui_schema(config: &SettingsConfig) -> StaticSchema {
-    let declared = config.keys;
-    let keys: Map<String, Value> = declared
+    let keys: Map<String, Value> = PREFERENCE_KEYS
         .iter()
         .map(|(name, kind, default)| {
             (
@@ -103,13 +152,12 @@ fn ui_schema(config: &SettingsConfig) -> StaticSchema {
         .collect();
     StaticSchema::new(config.schema_version)
         .descriptor(json!({ "keys": keys }))
-        .keys(declared.iter().map(|(name, _, _)| *name))
+        .keys(PREFERENCE_KEYS.iter().map(|(name, _, _)| *name))
         .max_value_bytes(config.max_value_bytes)
         .max_document_bytes(config.max_document_bytes)
-        .validate_with(move |candidate| {
+        .validate_with(|candidate| {
             for (key, value) in candidate {
-                let kind =
-                    kind_of(declared, key).ok_or_else(|| format!("unknown preference {key:?}"))?;
+                let kind = kind_of(key).ok_or_else(|| format!("unknown preference {key:?}"))?;
                 if !kind.accepts(value) {
                     return Err(format!("preference {key:?} must be a {}", kind.name()));
                 }

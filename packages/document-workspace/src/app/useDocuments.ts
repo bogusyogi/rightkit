@@ -13,11 +13,14 @@ import {
   type LoadedDocument,
   type ViewMeta,
   type ViewMode,
+  type FileFingerprint,
 } from "@rightkit/document-core/documents/types";
 import { isWebTabKey } from "@rightkit/document-core/documents/web/webUrl";
 import {
   readDocument,
   revokePath,
+  fileFingerprint,
+  fileFingerprintWithDigest,
 } from "@rightkit/document-core/state/tauriBridge";
 import type { DocumentTabs } from "./useDocumentTabs.js";
 import {
@@ -45,6 +48,7 @@ import { useDocumentCreation } from "./useDocumentCreation.js";
 import { useDocumentOutputActions } from "./useDocumentOutputActions.js";
 import { pinnedFirst } from "./tabs/tabPinOrder.js";
 import { setTabPinned, useTabPins } from "./tabs/tabPinStore.js";
+import { notices } from "../notices.js";
 
 const EMPTY_PENDING_SAVE_PATHS: ReadonlySet<string> = new Set();
 
@@ -139,7 +143,7 @@ export function useDocuments(deps: {
   const [htmlConflict, setHtmlConflict] = useState<HtmlConflictState>(null);
   // Last-seen on-disk fingerprint per open file, captured at read/save time and compared on
   // activation to catch background-tab edits the active-file-only watcher can't see.
-  const fingerprints = useRef<Map<string, { mtimeMs: number; size: number }>>(new Map());
+  const fingerprints = useRef<Map<string, FileFingerprint>>(new Map());
   const tabSeq = useRef(1);
   const openDocsRef = useRef(openDocs);
   const activePathRef = useRef(activePath);
@@ -224,7 +228,7 @@ export function useDocuments(deps: {
   // forwarding callbacks never change identity, so downstream memoization is unaffected.
   const saverHandlesRef = useRef<{
     markSelfSaved: (path: string) => void;
-    refreshFingerprint: (path: string) => Promise<void>;
+    refreshFingerprint: (path: string, sourceSha256?: string) => Promise<void>;
     changedOnDisk: (path: string) => Promise<boolean>;
   }>({
     markSelfSaved: () => {},
@@ -236,7 +240,8 @@ export function useDocuments(deps: {
     [],
   );
   const refreshFingerprintForward = useCallback(
-    (path: string) => saverHandlesRef.current.refreshFingerprint(path),
+    (path: string, sourceSha256?: string) =>
+      saverHandlesRef.current.refreshFingerprint(path, sourceSha256),
     [],
   );
   const changedOnDiskForward = useCallback(
@@ -264,6 +269,7 @@ export function useDocuments(deps: {
     setPdfDirty,
     setImageDirty,
     markSelfSaved: markSelfSavedForward,
+    fingerprints,
     refreshFingerprint: refreshFingerprintForward,
     changedOnDisk: changedOnDiskForward,
     setConflict,
@@ -398,7 +404,7 @@ export function useDocuments(deps: {
   const onSaveFlushed = useCallback(
     async (doc: LoadedDocument, options?: { silent?: boolean }) => {
       if (isUnchangedFile(doc.path)) {
-        if (!options?.silent) toast("No changes to save");
+        if (!options?.silent) toast(notices().noChangesToSave);
         return doc.path;
       }
       flushDraft(doc.path);
@@ -409,7 +415,7 @@ export function useDocuments(deps: {
   const onDocxSaveCommand = useCallback(
     async (path: string, buffer: ArrayBuffer) => {
       if (isUnchangedFile(path)) {
-        toast("No changes to save");
+        toast(notices().noChangesToSave);
         return true;
       }
       return onDocxSave(path, buffer);
@@ -543,23 +549,33 @@ export function useDocuments(deps: {
     async (path: string) => {
       const doc = openDocs.find((candidate) => candidate.path === path);
       if (doc && !["txt", "md", "mdx", "html"].includes(doc.format)) {
-        clearConflict(path);
         if (doc.format === "pdf") {
+          clearConflict(path);
           // PDF edits are positions in the bytes that were opened, so they cannot go onto another
           // version of the file. They stay in the tab, and a save asks again.
           setError(
-            "This PDF changed on disk, so your edits can't be saved to it. They stay open here until you reload.",
+            notices().pdfChangedOnDisk,
           );
           return;
         }
         // Accept the file as it is on disk now, so the next save replaces exactly that version.
-        await refreshFingerprint(path);
+        try {
+          fingerprints.current.set(path, await fileFingerprintWithDigest(path));
+        } catch (error) {
+          // Gone from disk: nothing is left to protect, so the next save writes the file anew.
+          if (await fileFingerprint(path)) {
+            setError(errorMessage(error));
+            return;
+          }
+          fingerprints.current.delete(path);
+        }
+        clearConflict(path);
         return;
       }
       try {
         const loaded = await readDocument(path);
         if (!loaded.sourceSha256) {
-          setError("Couldn't refresh file identity before overwrite.");
+          setError(notices().fileIdentityRefreshFailed);
           return;
         }
         if (loaded.fingerprint) fingerprints.current.set(path, loaded.fingerprint);
@@ -580,7 +596,7 @@ export function useDocuments(deps: {
         setError(errorMessage(error));
       }
     },
-    [openDocs, refreshFingerprint, setOpenDocs, clearConflict],
+    [openDocs, setOpenDocs, clearConflict],
   );
 
   // Bulk Close All + the Save-All/Discard-All quit flow — extracted to useCloseAll. The hook also

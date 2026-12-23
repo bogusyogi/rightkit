@@ -20,6 +20,7 @@ import { scheduleAfterPaintOrDelay } from "@rightkit/document-core/app/deferredM
 import { listenForNativeDrops } from "@rightkit/document-core/app/dropCoordination";
 import type { BlockDraftRegistry } from "@rightkit/document-core/app/blockDrafts";
 import type { OpenDocumentOptions } from "./useDocumentLoader.js";
+import { notices } from "../notices.js";
 
 /** Route native open-file events after the Markdown canvas has had a chance to consume image drops. */
 export function handleOpenFileEvent(path: string, open: (path: string) => Promise<unknown>): void {
@@ -432,7 +433,7 @@ export function useDocumentRuntimeEffects({
           } else if (fallbackUntitled) await activate(fallbackUntitled);
           else if (firstRestored) await activate(firstRestored);
         }
-        if (fileMissing > 0) toast(`${fileMissing} session file(s) not found`, "info");
+        if (fileMissing > 0) toast(notices().sessionFilesMissing(fileMissing), "info");
 
         const recoveredActive = await restoreSetupRecovery();
         if (recoveredActive && !keepLaunchActive) await activate(recoveredActive);

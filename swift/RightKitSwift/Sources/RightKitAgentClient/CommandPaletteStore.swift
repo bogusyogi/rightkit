@@ -54,3 +54,46 @@ public final class CommandPaletteStore {
         return providers.flatMap { $0.results(for: trimmed) }
     }
 }
+
+/// A fixed list of host actions, filtered by title or subtitle.
+public struct StaticActionPaletteProvider: CommandPaletteProvider {
+    public struct Action: Sendable {
+        public let id: String
+        public let title: String
+        public let subtitle: String
+
+        public init(id: String, title: String, subtitle: String) {
+            self.id = id
+            self.title = title
+            self.subtitle = subtitle
+        }
+    }
+
+    public let id: String
+    private let actions: [Action]
+
+    public init(id: String, actions: [Action]) {
+        self.id = id
+        self.actions = actions
+    }
+
+    @MainActor
+    public func results(for query: String) -> [CommandPaletteResult] {
+        let needle = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        return actions
+            .filter { action in
+                needle.isEmpty
+                    || action.title.localizedCaseInsensitiveContains(needle)
+                    || action.subtitle.localizedCaseInsensitiveContains(needle)
+            }
+            .map { action in
+                CommandPaletteResult(
+                    id: action.id,
+                    title: action.title,
+                    subtitle: action.subtitle,
+                    providerID: id,
+                    kind: .action(id: action.id)
+                )
+            }
+    }
+}

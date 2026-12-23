@@ -2,10 +2,13 @@
 import { cleanup, renderHook, act } from "@testing-library/react";
 import { useRef, useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { LoadedDocument, ViewMode } from "@rightkit/document-core/documents/types";
+import type { FileFingerprint, LoadedDocument, ViewMode } from "@rightkit/document-core/documents/types";
 import type { ImageSaveFunction } from "@rightkit/media-ui";
 import type { PdfSavePlan } from "../src/documents/pdf/pdfEditModel.js";
 import { useDocumentSaver } from "../src/app/useDocumentSaver.js";
+import { configureTestNotices, testNotices } from "./testNotices.js";
+
+configureTestNotices();
 import {
   copyDocument,
   fileFingerprint,
@@ -26,7 +29,7 @@ vi.mock("@rightkit/document-core/state/tauriBridge", () => ({
     fingerprint: { mtimeMs: 2, size: 5 },
   })),
   writeDocument: vi.fn(async () => "UTF-8"),
-  writeDocumentBytes: vi.fn(async () => {}),
+  writeDocumentBytes: vi.fn(async () => ({ sourceSha256: "written" })),
   copyDocument: vi.fn(async () => {}),
   saveFileDialog: vi.fn(async () => "D:\\docs\\note-saved.txt"),
   regrantSavedTarget: vi.fn(async (target: string) => target),
@@ -69,7 +72,7 @@ function useHarness() {
   const [views, setViews] = useState<Record<string, ViewMode>>({});
   const [error, setError] = useState<string | null>(null);
   const [conflict, setConflict] = useState<string | null>(null);
-  const fingerprints = useRef<Map<string, { mtimeMs: number; size: number }>>(new Map());
+  const fingerprints = useRef<Map<string, FileFingerprint>>(new Map());
   const refreshLibrary = vi.fn(async () => {});
   const imageSaver = useRef<((output: never) => Promise<{ buffer: ArrayBuffer } | null>) | null>(
     null,
@@ -119,6 +122,7 @@ function useHarness() {
     views,
     error,
     conflict,
+    fingerprints,
     imageSaversRef,
     docxSaversRef,
     pdfSaversRef,
@@ -185,7 +189,7 @@ describe("useDocumentSaver", () => {
 
     expect(saved).toBeNull();
     expect(result.current.pdfDirtyRef.current.has(pdf.path)).toBe(true);
-    expect(result.current.error).toBe("PDF edits could not be serialized.");
+    expect(result.current.error).toBe(testNotices.pdfSerializeFailed);
   });
 
   it("keeps newer PDF edits dirty & avoids Save As tab replacement", async () => {
@@ -257,4 +261,25 @@ describe("useDocumentSaver", () => {
       expect(result.current.pdfDirtyRef.current.has(pdf.path)).toBe(true);
     },
   );
+
+  it("keeps the file and the Word edits when Save As lands on a copy changed since it was read", async () => {
+    const { result } = renderHook(() => useHarness());
+    const path = "D:\\docs\\report.docx";
+    const doc = { path, displayName: "report.docx", format: "docx" as const, content: "" };
+    result.current.fingerprints.current.set(path, { mtimeMs: 2, size: 5, sourceSha256: "opened" });
+    result.current.docxSaversRef.current.set(path, async () => new ArrayBuffer(4));
+    vi.mocked(saveFileDialog).mockResolvedValueOnce(path);
+    vi.mocked(writeDocumentBytes).mockRejectedValueOnce({ code: "write_conflict" });
+
+    let saved: string | null = "unset";
+    await act(async () => {
+      saved = await result.current.saver.onSaveAs(doc);
+    });
+
+    expect(writeDocumentBytes).toHaveBeenLastCalledWith(path, expect.any(ArrayBuffer), "opened");
+    expect(saved).toBeNull();
+    expect(result.current.conflict).toBe(path);
+    expect(result.current.error).toBeNull();
+    expect(result.current.activePath).toBeNull();
+  });
 });

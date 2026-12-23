@@ -10,7 +10,7 @@ use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
 use rightkit_ingest_engine::engine_main;
-use rightkit_ingest_protocol::host::{CloudNames, IngestHostConfig, LicenceNames};
+use rightkit_ingest_protocol::host::{CloudNames, IngestHostConfig, IngestText, LicenceNames};
 use rightkit_ingest_protocol::{
     parse_event, AuthStateSnapshot, EngineEvent, EnginePaths, EngineRequest, Frame, InitPayload,
     JobInfo, Kind, LicenseTier, Settings, Stage, WireError, ENGINE_CONTRACT_VERSION,
@@ -50,6 +50,7 @@ const HOST: IngestHostConfig = IngestHostConfig {
         requests_extras_key: "rightkit.test.requests",
         default_device_name: "Rightkit Test Device",
     },
+    text: IngestText::FIELD_NAMES,
 };
 
 /// The argument of the run that names no folder.
@@ -379,7 +380,7 @@ fn an_address_on_this_computer_and_a_free_saved_transcription_are_refused() {
         job("attached", &readme(), Kind::LocalFile, Some("loopback")),
         &mut events,
     );
-    assert!(refusal.contains(&format!("{PRODUCT} Pro")), "{refusal}");
+    assert!(refusal.contains("transcribe_saved_needs_pro"), "{refusal}");
     assert!(
         !dir.path().join("out/_work").exists(),
         "a refused job left scratch space"

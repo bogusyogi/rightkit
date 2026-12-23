@@ -26,6 +26,11 @@ pub enum VoiceEvent {
 }
 
 impl VoiceEvent {
+    /// Whether this event reports a failure.
+    pub fn is_failure(&self) -> bool {
+        matches!(self, Self::Failed { .. })
+    }
+
     pub fn name(&self) -> &'static str {
         match self {
             Self::SessionStart => "voice_session_start",

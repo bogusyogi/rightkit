@@ -79,6 +79,23 @@ public struct TextCheckingService {
         return issues
     }
 
+    /// Waits for typing to pause, then reports the first issue that has a suggestion (nil for none or for text
+    /// shorter than `minimumLength`). Cancelling the task reports nothing.
+    public static func afterPause(
+        in text: String,
+        pause: Duration = .milliseconds(400),
+        minimumLength: Int = 3,
+        report: (TextCheckingIssue?) -> Void
+    ) async {
+        try? await Task.sleep(for: pause)
+        guard !Task.isCancelled else { return }
+        if text.count >= minimumLength {
+            report(TextCheckingService().check(text: text).first(where: { !$0.suggestions.isEmpty }))
+        } else {
+            report(nil)
+        }
+    }
+
     private func detectedLanguage(for text: String) -> String {
         let recognizer = NLLanguageRecognizer()
         recognizer.processString(text)

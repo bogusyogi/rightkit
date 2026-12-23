@@ -17,19 +17,6 @@ static WAITING_LINKS: Mutex<Option<Vec<String>>> = Mutex::new(Some(Vec::new()));
 const MAX_WAITING_LINKS: usize = 8;
 static NOTIFICATIONS: OnceLock<rightkit_tauri_shell::notify::NotificationState> = OnceLock::new();
 
-/// The shell menu callback: bring the window up for the items in `ids`, which open something in
-/// it. The renderer receives the same click as `rightkit-shell://menu`.
-#[cfg(target_os = "macos")]
-pub fn reveal_on_menu(
-    ids: &'static [&'static str],
-) -> impl Fn(&AppHandle, &str) + Send + Sync + 'static {
-    move |app, id| {
-        if ids.contains(&id) {
-            rightkit_tauri_shell::windows::reveal(app, None);
-        }
-    }
-}
-
 /// Reveal the window when the Compose tray item is clicked. The renderer hears the same event and
 /// opens the composer; revealing here keeps a suspended, hidden webview from never seeing it.
 pub(super) fn listen_tray_actions(app: &AppHandle, compose_id: &'static str) {

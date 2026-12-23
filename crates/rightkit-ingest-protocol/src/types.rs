@@ -316,8 +316,8 @@ impl From<&AuthStatus> for AuthStateSnapshot {
 }
 
 /// Shared Free/Pro gate for a job's media request, applied at submit time by the shell AND
-/// re-checked inside the engine so headless CLI callers can't bypass it. The message names
-/// the installed product.
+/// re-checked inside the engine so headless CLI callers can't bypass it. The message is
+/// the app's sentence.
 pub fn validate_media_spec(
     media: Option<&MediaSpec>,
     entitlements: &EntitlementsSnapshot,
@@ -325,7 +325,7 @@ pub fn validate_media_spec(
     rightkit_media_fetch::protocol::validate_media_spec(
         media,
         entitlements,
-        crate::host::host().product,
+        &crate::host::host().text.fetch,
     )
 }
 

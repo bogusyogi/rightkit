@@ -5,6 +5,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::detect::JobKind;
+use crate::text::FetchText;
 use crate::{MediaAction, MediaSpec, VideoQuality};
 
 /// What a job was classified as. The snake_case tag ([`Kind::as_str`]) is what the host hands
@@ -244,21 +245,18 @@ pub fn entitlements_snapshot_for_tier(tier: LicenseTier) -> EntitlementsSnapshot
 }
 
 /// Shared Free/Pro gate for a job's media request, applied at submit time and re-checked by the
-/// engine so headless callers cannot bypass it. The error message names `product` and its Pro
-/// tier.
+/// engine so headless callers cannot bypass it. The error is the host's sentence in `text`.
 pub fn validate_media_spec(
     media: Option<&MediaSpec>,
     entitlements: &EntitlementsSnapshot,
-    product: &str,
+    text: &FetchText,
 ) -> Result<(), String> {
     let Some(spec) = media else {
         return Ok(());
     };
     match spec.action {
         MediaAction::Both if !entitlements.combined_media => {
-            return Err(format!(
-                "Transcript + download together needs {product} Pro. Upgrade in Settings."
-            ));
+            return Err(text.combined_media_needs_pro.to_string());
         }
         // Image saves are a Free feature; signed-in sources stay Pro through the per-platform
         // `source_auth` gate in the engine, not here.
@@ -270,9 +268,7 @@ pub fn validate_media_spec(
     if matches!(spec.video, Some(VideoQuality::P2160 | VideoQuality::Source))
         && !entitlements.premium_video_quality
     {
-        return Err(format!(
-            "4K and source-quality downloads need {product} Pro. Upgrade in Settings."
-        ));
+        return Err(text.video_quality_needs_pro.to_string());
     }
     Ok(())
 }

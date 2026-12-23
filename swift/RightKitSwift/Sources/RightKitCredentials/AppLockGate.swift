@@ -19,6 +19,7 @@ public final class AppLockGate {
     public var graceInterval: TimeInterval = 5 * 60
 
     private var lastUnlockedAt: Date?
+    @ObservationIgnored private var backgroundedAt: Date?
 
     public init(requireBiometricsKey: String, defaults: UserDefaults = .standard) {
         self.requireBiometricsKey = requireBiometricsKey
@@ -57,6 +58,16 @@ public final class AppLockGate {
         }
         guard success else { throw SecretStore.Failure.notAuthenticated }
         lastUnlockedAt = Date()
+    }
+
+    public func didEnterBackground(at date: Date = Date()) {
+        backgroundedAt = date
+    }
+
+    /// Applies `lockIfStale` to the time spent in the background, once.
+    public func didBecomeActive() {
+        if let backgroundedAt { lockIfStale(backgroundedAt: backgroundedAt) }
+        backgroundedAt = nil
     }
 
     public func lockIfStale(backgroundedAt: Date) {

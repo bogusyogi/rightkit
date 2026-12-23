@@ -3,6 +3,8 @@
 
 use std::path::{Path, PathBuf};
 
+use base64::Engine;
+use rightkit_fs::digest::{is_hex, sha256_bytes, sha256_file};
 use serde_json::Value;
 
 use crate::documents::{DocumentBackend, FileFingerprint, RawDocument, WriteDocumentResult};
@@ -30,6 +32,11 @@ pub fn read_document(
     })?;
     if matches!(format, "pdf" | "docx" | "image") {
         doc.stream_token = Some(grants.grant_stream_token(&path)?);
+    }
+    // Taken before the viewer fetches the bytes: a change in between ends in a conflict, never in a
+    // silent overwrite.
+    if matches!(format, "docx" | "image") {
+        doc.source_sha256 = Some(file_digest(&path)?);
     }
     let st = db.view_state(&path)?;
     doc.last_view = st.last_view;
@@ -69,6 +76,22 @@ pub enum WritePayload {
     Base64(String),
 }
 
+impl WritePayload {
+    /// The bytes themselves; a base64 payload is decoded.
+    fn into_bytes(self) -> Result<Vec<u8>, String> {
+        match self {
+            WritePayload::Raw(bytes) => Ok(bytes),
+            WritePayload::Base64(text) => base64::engine::general_purpose::STANDARD
+                .decode(text)
+                .map_err(|e| e.to_string()),
+        }
+    }
+}
+
+fn file_digest(path: &str) -> Result<String, WorkspaceError> {
+    sha256_file(Path::new(path)).map_err(|e| WorkspaceError::Io(e.to_string()))
+}
+
 /// Decode the hex-encoded UTF-8 target path a raw-body save carries in a request header. Hex keeps
 /// the header ASCII-safe for any filesystem path.
 pub fn decode_hex_path(hex: &str) -> Result<String, String> {
@@ -84,19 +107,51 @@ pub enum WriteBody<'a> {
     Json(&'a Value),
 }
 
-/// Split a save request into target path and payload. A raw body carries the bytes, so the path
-/// comes hex-encoded in the request header `path_header`, looked up with `header`. A JSON
-/// `{path, contentBase64}` body is accepted too. The path is not authorized here:
-/// [`write_document_payload`] does that.
+/// The request header with the SHA-256 (lowercase hex) of the file a raw-body save started from.
+pub const SOURCE_SHA256_HEADER: &str = "x-rk-source-sha256";
+
+/// A binary save, as the webview asked for it.
+#[derive(Debug, PartialEq)]
+pub struct WriteRequest {
+    pub path: String,
+    pub payload: WritePayload,
+    /// Digest of the file the edit started from; `None` replaces whatever is there.
+    pub expected_source_sha256: Option<String>,
+}
+
+/// What a binary save put on disk.
+#[derive(Debug, serde::Serialize)]
+pub struct WrittenDocument {
+    pub source_sha256: String,
+}
+
+/// A digest that is there must be one: a malformed one is refused, never read as "no check".
+fn expected_digest(value: Option<&str>) -> Result<Option<String>, String> {
+    match value {
+        None => Ok(None),
+        Some(text) if text.len() == 64 && is_hex(text) => Ok(Some(text.to_ascii_lowercase())),
+        Some(_) => Err("invalid source digest".into()),
+    }
+}
+
+/// Split a save request into target path, payload and expected digest. A raw body carries the
+/// bytes, so the path comes hex-encoded in the request header `path_header` and the digest in
+/// [`SOURCE_SHA256_HEADER`], both looked up with `header`. A JSON
+/// `{path, contentBase64, expectedSourceSha256?}` body is accepted too. The path is not authorized
+/// here: [`save_document`] does that.
 pub fn parse_write_request<'h>(
     body: WriteBody<'_>,
     path_header: &str,
-    header: impl FnOnce(&str) -> Option<&'h str>,
-) -> Result<(String, WritePayload), String> {
+    header: impl Fn(&str) -> Option<&'h str>,
+) -> Result<WriteRequest, String> {
     match body {
         WriteBody::Raw(bytes) => {
             let hex = header(path_header).ok_or("missing write path header")?;
-            Ok((decode_hex_path(hex)?, WritePayload::Raw(bytes.to_vec())))
+            Ok(WriteRequest {
+                path: decode_hex_path(hex)?,
+                payload: WritePayload::Raw(bytes.to_vec()),
+                expected_source_sha256: expected_digest(header(SOURCE_SHA256_HEADER))?,
+            })
         }
         WriteBody::Json(value) => {
             let path = value
@@ -107,7 +162,16 @@ pub fn parse_write_request<'h>(
                 .get("contentBase64")
                 .and_then(|v| v.as_str())
                 .ok_or("missing contentBase64")?;
-            Ok((path.to_string(), WritePayload::Base64(b64.to_string())))
+            let expected = match value.get("expectedSourceSha256") {
+                None | Some(Value::Null) => None,
+                Some(Value::String(text)) => Some(text.as_str()),
+                Some(_) => return Err("invalid source digest".into()),
+            };
+            Ok(WriteRequest {
+                path: path.to_string(),
+                payload: WritePayload::Base64(b64.to_string()),
+                expected_source_sha256: expected_digest(expected)?,
+            })
         }
     }
 }
@@ -258,6 +322,24 @@ pub fn write_document_payload_checked(
     })
 }
 
+/// Save a binary document and answer the digest of what was written, which the next save sends back.
+pub fn save_document(
+    grants: &dyn PathGrants,
+    docs: &dyn DocumentBackend,
+    request: WriteRequest,
+) -> Result<WrittenDocument, WorkspaceError> {
+    let bytes = request.payload.into_bytes().map_err(WorkspaceError::Io)?;
+    let source_sha256 = sha256_bytes(&bytes);
+    write_document_payload_checked(
+        grants,
+        docs,
+        &request.path,
+        WritePayload::Raw(bytes),
+        request.expected_source_sha256.as_deref(),
+    )?;
+    Ok(WrittenDocument { source_sha256 })
+}
+
 pub fn copy_document(
     grants: &dyn PathGrants,
     docs: &dyn DocumentBackend,
@@ -377,9 +459,14 @@ pub fn file_fingerprint(
     grants: &dyn PathGrants,
     docs: &dyn DocumentBackend,
     path: &str,
+    digest: bool,
 ) -> Result<FileFingerprint, WorkspaceError> {
     let path = granted_file(path, grants).map_err(broker_error)?;
-    docs.fingerprint(&path).map_err(WorkspaceError::Io)
+    let mut fingerprint = docs.fingerprint(&path).map_err(WorkspaceError::Io)?;
+    if digest {
+        fingerprint.source_sha256 = Some(file_digest(&path)?);
+    }
+    Ok(fingerprint)
 }
 
 pub fn watch_file(

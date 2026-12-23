@@ -2,6 +2,8 @@
 
 ## 0.5.6
 
+- Fixed: `JsonlJournal` repair stopped scanning at an over-long line and cut the valid records after it; it now reports `Corrupt` and leaves the file.
+- Fixed (hosts that are neither Unix nor Windows): `StateDir` refuses a path component it cannot inspect instead of treating it as not a link.
 - Add `app_dirs::user_dirs::host_home` (feature `app-dirs`): the home the host process was given (`HOME`, on Windows then `USERPROFILE`), falling back to `user_dirs::home`. `account_home` is unchanged. Additive. (rightkit#1849)
 
 ## 0.5.5

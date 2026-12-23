@@ -59,12 +59,15 @@ impl From<&CloudSyncServiceStatus> for SyncState {
             CloudSyncServiceState::Off => SyncState::Off,
             CloudSyncServiceState::Syncing => SyncState::Syncing,
             CloudSyncServiceState::Ready => SyncState::Ready,
-            CloudSyncServiceState::Unavailable => SyncState::Unavailable(
-                status
-                    .detail
-                    .clone()
-                    .unwrap_or_else(|| "iCloud sync is unavailable".to_string()),
-            ),
+            CloudSyncServiceState::Unavailable => {
+                SyncState::Unavailable(status.detail.clone().unwrap_or_else(|| {
+                    rightkit_ingest_protocol::host::host()
+                        .text
+                        .sync
+                        .unavailable
+                        .to_string()
+                }))
+            }
             CloudSyncServiceState::ConsentNeeded => SyncState::ConsentNeeded,
         }
     }
@@ -90,10 +93,7 @@ fn default_transport() -> LocalTransport {
     }
     #[cfg(not(target_os = "macos"))]
     {
-        LocalTransport::unavailable(format!(
-            "iCloud sync runs on {} for Mac — this build has no CloudKit",
-            rightkit_ingest_protocol::host::host().product
-        ))
+        LocalTransport::unavailable(rightkit_ingest_protocol::host::host().text.sync.mac_only)
     }
 }
 
@@ -328,9 +328,13 @@ fn pump_loop(
                     // answer that can never arrive (a frame over the IPC cap, say).
                     let refusal = CloudTransportReply {
                         generation,
-                        result: Err(WireError::from_sync_error(&SyncError::Transient(format!(
-                            "the iCloud answer could not be relayed: {message}"
-                        )))),
+                        result: Err(WireError::from_sync_error(&SyncError::Transient(
+                            rightkit_ingest_protocol::host::host()
+                                .text
+                                .sync
+                                .answer_not_relayed
+                                .replace("{error}", &message),
+                        ))),
                     };
                     let _ = link.reply(envelope.call_id, refusal);
                 }
@@ -542,6 +546,7 @@ mod tests {
 
     #[test]
     fn the_status_wire_maps_to_the_ui_state() {
+        crate::test_support::install_for_tests();
         let unavailable = CloudSyncServiceStatus {
             enabled: true,
             state: CloudSyncServiceState::Unavailable,

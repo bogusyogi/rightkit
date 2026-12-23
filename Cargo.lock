@@ -11477,9 +11477,7 @@ dependencies = [
  "rightkit-context-protocol",
  "rightkit-context-runtime",
  "rightkit-crash",
- "rightkit-db",
  "rightkit-fs",
- "rightkit-memory-core",
  "rightkit-repo-graph",
  "serde_json",
  "tempfile",
@@ -11644,7 +11642,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-crash"
-version = "0.4.5"
+version = "0.4.6"
 dependencies = [
  "rightkit-crypto",
  "rightkit-fs",
@@ -12173,9 +12171,15 @@ dependencies = [
  "rightkit-file-watch",
  "rightkit-fs",
  "rightkit-http",
+ "rightkit-logs",
+ "rightkit-ocr",
+ "rightkit-pdf",
  "rightkit-roots",
+ "rightkit-tauri-shell",
  "serde",
  "serde_json",
+ "tauri",
+ "tauri-plugin-dialog",
  "tempfile",
  "tokio",
  "url",
@@ -12306,7 +12310,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-evidence-effects"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "hex",
  "libc 1.0.0-alpha.5",
@@ -12998,7 +13002,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-media-fetch"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "rightkit-child-process",
  "rightkit-ffmpeg",
@@ -13580,7 +13584,6 @@ dependencies = [
  "rightkit-control",
  "rightkit-credentials",
  "rightkit-daemon",
- "rightkit-env",
  "rightkit-ffmpeg",
  "rightkit-fs",
  "rightkit-roots",

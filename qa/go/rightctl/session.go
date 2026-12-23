@@ -42,6 +42,9 @@ type Config struct {
 	EvidenceRoot string
 	// Visible shows the app's window. Without it the app runs hidden.
 	Visible bool
+	// Never names what no order and no command of the journey may use, such as a control or a command that changes a key
+	// the session cannot restore. It is refused before it is sent. A click by coordinates names nothing and is not caught.
+	Never []string
 }
 
 // Session is one tester session. A failed step ends the test.
@@ -196,6 +199,9 @@ func (s *Session) Close() json.RawMessage {
 // Command runs a product command of the app under test, `right-ctl <app> <args>`, such as
 // Command("open", path), and returns what it printed.
 func (s *Session) Command(args ...string) (json.RawMessage, error) {
+	if err := s.config.refuseNever(args); err != nil {
+		return nil, err
+	}
 	return rightCtl(s.config.RightCtl, append([]string{s.config.App}, args...), nil)
 }
 
@@ -263,6 +269,9 @@ type step struct {
 func (s *Session) Do(method string, params map[string]any) (json.RawMessage, error) {
 	if params == nil {
 		params = map[string]any{}
+	}
+	if err := s.config.refuseNever([]step{{method, params}}); err != nil {
+		return nil, err
 	}
 	answer, err := qa(s.config, "do", nil, []step{{method, params}})
 	if err != nil {

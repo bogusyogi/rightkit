@@ -5,7 +5,7 @@ import {
   buildStageDiffHunkPayload,
   type DiffHunk,
   type DiffHunkDecision,
-} from "../components/workbench/DiffView.js";
+} from "../components/workbench/diffModel.js";
 import type {
   ApprovalCardDetails,
   ApprovalEffects,

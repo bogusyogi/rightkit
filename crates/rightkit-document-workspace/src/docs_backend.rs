@@ -70,6 +70,7 @@ impl DocumentBackend for DocsBackend {
         files::fingerprint(path).map(|fp| FileFingerprint {
             mtime_ms: fp.mtime_ms,
             size: fp.size,
+            source_sha256: None,
         })
     }
 }
@@ -82,7 +83,8 @@ mod tests {
 
     use super::*;
     use crate::document_io::{
-        write_document_payload, write_document_payload_checked, WritePayload,
+        parse_write_request, read_document, save_document, write_document_payload,
+        write_document_payload_checked, WriteBody, WritePayload, SOURCE_SHA256_HEADER,
     };
     use crate::error::WorkspaceError;
     use crate::grants::testing::MemoryGrants;
@@ -180,5 +182,55 @@ mod tests {
         )
         .unwrap();
         assert_eq!(std::fs::read(&file).unwrap(), b"mine");
+    }
+
+    /// The two request forms of the save command, from the digest `read_document` answers.
+    #[test]
+    fn a_save_request_carries_the_digest_of_the_opened_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(dir.path()).unwrap();
+        let (db, _) = crate::Db::open_path(&root.join("w.db")).unwrap();
+        for name in ["report.docx", "photo.png"] {
+            let file = root.join(name);
+            std::fs::write(&file, b"opened").unwrap();
+            let grants = MemoryGrants::default();
+            grants.grant_existing_file_path(&file).unwrap();
+            let path = file.to_str().unwrap();
+            let hex = rightkit_fs::digest::hex(path.as_bytes());
+            let raw = |digest: &str| {
+                parse_write_request(WriteBody::Raw(b"mine"), "x-path", |header| match header {
+                    "x-path" => Some(hex.as_str()),
+                    SOURCE_SHA256_HEADER => Some(digest),
+                    _ => None,
+                })
+            };
+            let json = |digest: &str| {
+                // "bWluZQ==" is "mine".
+                let body = serde_json::json!({
+                    "path": path, "contentBase64": "bWluZQ==", "expectedSourceSha256": digest
+                });
+                parse_write_request(WriteBody::Json(&body), "x-path", |_| None)
+            };
+
+            let read = || {
+                let doc = read_document(&db, &grants, &DocsBackend, path).unwrap();
+                doc.source_sha256.unwrap()
+            };
+            let opened = read();
+            std::fs::write(&file, b"changed outside").unwrap();
+            for request in [raw(&opened), json(&opened)] {
+                let result = save_document(&grants, &DocsBackend, request.unwrap());
+                assert!(matches!(result, Err(WorkspaceError::WriteConflict(_))));
+                assert_eq!(std::fs::read(&file).unwrap(), b"changed outside");
+            }
+
+            let written = save_document(&grants, &DocsBackend, raw(&read()).unwrap()).unwrap();
+            assert_eq!(std::fs::read(&file).unwrap(), b"mine");
+            // The answer is what the next save sends.
+            save_document(&grants, &DocsBackend, json(&written.source_sha256).unwrap()).unwrap();
+
+            assert!(raw("stale").is_err());
+            assert!(json("").is_err());
+        }
     }
 }

@@ -2,7 +2,7 @@ import { useCallback, useRef, type Dispatch, type SetStateAction } from "react";
 import { useAppEffects } from "./useAppEffects.js";
 import { useFileDragOverlay } from "./useFileDragOverlay.js";
 import { useFormatApis } from "./useFormatApis.js";
-import { useDocumentContextMenu } from "./DocumentContextMenu.js";
+import { useDocumentContextMenu } from "./useDocumentContextMenu.js";
 import { useSettings } from "@rightkit/document-core/settings/settings";
 import type { useDocuments } from "./useDocuments.js";
 import type { useDocumentTabs } from "./useDocumentTabs.js";

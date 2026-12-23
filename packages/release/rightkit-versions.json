@@ -19,28 +19,28 @@
     "@rightkit/agent-ui-core": "0.2.0",
     "@rightkit/agent-ui-hooks": "0.2.0",
     "@rightkit/agent-ui-settings": "0.2.0",
-    "@rightkit/agent-ui-web": "0.1.1",
+    "@rightkit/agent-ui-web": "0.2.0",
     "@rightkit/agent-ui-workbench": "0.2.0",
     "@rightkit/app-update": "0.4.12",
     "@rightkit/blender-worker": "0.1.2",
     "@rightkit/ci": "0.5.5",
     "@rightkit/config": "0.1.2",
     "@rightkit/doc-render": "0.2.3",
-    "@rightkit/document-core": "0.3.7",
-    "@rightkit/document-workspace": "0.3.27",
+    "@rightkit/document-core": "0.4.0",
+    "@rightkit/document-workspace": "0.4.0",
     "@rightkit/docx-editor": "0.2.3",
     "@rightkit/hooks": "0.1.3",
-    "@rightkit/html-editor": "0.3.6",
+    "@rightkit/html-editor": "0.3.7",
     "@rightkit/i18n": "0.2.1",
     "@rightkit/issues-tracker": "0.1.0",
     "@rightkit/legal": "0.6.5",
     "@rightkit/legal-ui": "0.4.2",
-    "@rightkit/library-ui": "0.2.7",
+    "@rightkit/library-ui": "0.3.0",
     "@rightkit/license": "0.3.7",
     "@rightkit/lint": "0.2.4",
     "@rightkit/logs": "0.1.10",
     "@rightkit/mail-ui": "0.4.6",
-    "@rightkit/markdown-editor": "0.4.3",
+    "@rightkit/markdown-editor": "0.4.4",
     "@rightkit/media-gen-ui": "0.3.0",
     "@rightkit/media-ui": "0.3.13",
     "@rightkit/onboarding": "0.6.17",
@@ -146,7 +146,8 @@
       "0.3.3",
       "0.3.4",
       "0.3.5",
-      "0.3.6"
+      "0.3.6",
+      "0.3.7"
     ],
     "@rightkit/document-workspace": [
       "0.2.1",
@@ -237,7 +238,8 @@
       "0.3.2",
       "0.3.3",
       "0.3.4",
-      "0.3.5"
+      "0.3.5",
+      "0.3.6"
     ],
     "@rightkit/i18n": [
       "0.1.0",
@@ -315,7 +317,8 @@
       "0.3.3",
       "0.4.0",
       "0.4.1",
-      "0.4.2"
+      "0.4.2",
+      "0.4.3"
     ],
     "@rightkit/media-gen-ui": [
       "0.2.1"
@@ -863,7 +866,7 @@
     "rightkit-contracts": "0.1.11",
     "rightkit-contrast": "0.1.0",
     "rightkit-control": "0.6.13",
-    "rightkit-crash": "0.4.5",
+    "rightkit-crash": "0.4.6",
     "rightkit-credentials": "0.5.18",
     "rightkit-crypto": "0.1.4",
     "rightkit-daemon": "0.9.11",
@@ -902,7 +905,7 @@
     "rightkit-evidence-commands": "0.3.0",
     "rightkit-evidence-contracts": "0.1.1",
     "rightkit-evidence-decisions": "0.1.1",
-    "rightkit-evidence-effects": "0.1.3",
+    "rightkit-evidence-effects": "0.1.4",
     "rightkit-evidence-governance": "0.1.1",
     "rightkit-evidence-report": "0.1.1",
     "rightkit-feed": "0.1.0",
@@ -941,7 +944,7 @@
     "rightkit-mcp": "0.11.0",
     "rightkit-measure": "0.1.0",
     "rightkit-media-control": "0.1.3",
-    "rightkit-media-fetch": "0.2.1",
+    "rightkit-media-fetch": "0.3.0",
     "rightkit-media-gen": "0.3.0",
     "rightkit-media-gen-approvals": "0.2.0",
     "rightkit-media-gen-client": "0.1.2",
@@ -1855,7 +1858,8 @@
       "0.4.1",
       "0.4.2",
       "0.4.3",
-      "0.4.4"
+      "0.4.4",
+      "0.4.5"
     ],
     "rightkit-credentials": [
       "0.2.0",
@@ -2092,7 +2096,8 @@
     ],
     "rightkit-evidence-effects": [
       "0.1.1",
-      "0.1.2"
+      "0.1.2",
+      "0.1.3"
     ],
     "rightkit-ffmpeg": [
       "0.2.6",
@@ -2334,7 +2339,8 @@
       "0.1.2"
     ],
     "rightkit-media-fetch": [
-      "0.2.0"
+      "0.2.0",
+      "0.2.1"
     ],
     "rightkit-media-gen": [
       "0.2.3",

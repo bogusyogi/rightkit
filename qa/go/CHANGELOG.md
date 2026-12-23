@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Add to `rightctl`: `Config.Never`, what no order or command of a journey may name, refused before it is sent.
+- Add `programs`: tests of a crate's own built program, run by that crate's gate workspace.
+- Add `desktopinput` and the command `cmd/paste-target` (Windows and macOS, amd64 and arm64): focus-guarded keys, an own window that takes a paste, speaker playback, pointer parking, the desktop focused, user idle time and screen frames of a region.
+- Add `uichecks`: the Go form of `@rightkit/qa/ui-checks` (accessible names, target sizes, reduced motion, contrast, unreachable modules, required markup) and its run over the `agent-ui-*` packages.
+- `uichecks` also checks that the `agent-ui-*` packages reach the daemon only through the generated client, send the event-stream token in a header and keep the state behind the shared surfaces wired.
+- Add to `stepplugin`: `HostedLink`, a `Link` whose other end is the test itself, for a journey that calls the shared steps without a runner.
+- Add to `owner`: `UIDom` (the `ui_dom` step, in the webview or a native window), `Pick` and `PickOf`, `CSSOf`, `NativeHits` and `NativeTarget`, over a `PageReader` such as `*OwnerApp`.
 - Add `installed`: checks of an installed app's engine from outside: signature and quarantine, a staged copy, the delivery receipt, the engine's requests over its pipes, snapshots of folders, and a stop that proves nothing is left running. It replaces `@rightkit/qa`'s `installed-harness` and `process-tree`.
 - Add to `proc`: `OwnedCommand.Start` for a program that is no test, `Child.EndSignal`, and `ProcessEntry.Created`.
 - Fix `proc` on macOS: `TerminateTree` no longer fails for a child that already left and was not collected.

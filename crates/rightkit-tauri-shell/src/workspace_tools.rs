@@ -478,6 +478,14 @@ fn first_identifier(input: &str) -> Option<String> {
     }
 }
 
+/// The account name from `USERNAME`, else `USER`, else `fallback`. `var` is the host's one reader
+/// of the environment.
+pub fn user_name(var: impl Fn(&str) -> Option<String>, fallback: &str) -> String {
+    var("USERNAME")
+        .or_else(|| var("USER"))
+        .unwrap_or_else(|| fallback.to_string())
+}
+
 #[cfg(test)]
 mod network_folder_tests {
     use super::opened_by_user;

@@ -1,5 +1,5 @@
 import { useCallback, useMemo } from "react";
-import type { TabStripProps } from "./tabs/TabStrip.js";
+import type { TabStripProps } from "./tabs/tabStripProps.js";
 import { isLocalFileDoc } from "./sidebar/SidebarPathUtils.js";
 import type { LoadedDocument } from "@rightkit/document-core/documents/types";
 import { documentEvent } from "@rightkit/document-core/host";
@@ -66,7 +66,7 @@ export function useTabChrome({
   );
   // Tab-strip bulk closes: the same Save-All/Discard-All chooser Close All uses, driven by closeMany
   // with the chosen subset. Order = openDocs order so "to the right" means spatial, not sorted.
-  // "Close other tabs" is built in TabStrip (it keeps pinned tabs), so it is not here.
+  // "Close other tabs" is built in useTabStripModel (it keeps pinned tabs), so it is not here.
   const closeToRight = useCallback(
     (path: string) => {
       const at = openDocs.findIndex((d) => d.path === path);

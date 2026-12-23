@@ -6,7 +6,7 @@ import {
   type MutableRefObject,
   type SetStateAction,
 } from "react";
-import { isUntitled, type LoadedDocument } from "@rightkit/document-core/documents/types";
+import { isUntitled, type LoadedDocument, type FileFingerprint } from "@rightkit/document-core/documents/types";
 import { isWebTabKey } from "@rightkit/document-core/documents/web/webUrl";
 import { fileFingerprint, readDocument, revokePath } from "@rightkit/document-core/state/tauriBridge";
 import type { DocumentTabs } from "./useDocumentTabs.js";
@@ -16,6 +16,7 @@ import { clearDraft, clearFileDraft, noteReload } from "./documentDrafts.js";
 import { useLatest, toast } from "@rightkit/platform-ui/headless";
 import { resolveDocumentDrafts } from "./draftResolution.js";
 import type { BlockDraftRegistry } from "@rightkit/document-core/app/blockDrafts";
+import { notices } from "../notices.js";
 
 const CLOSED_STACK_MAX = 10;
 const EMPTY_PENDING_SAVE_PATHS: ReadonlySet<string> = new Set();
@@ -69,7 +70,7 @@ interface DocumentWatcherDeps {
   openLiveUrl: (input: string, opts?: { background?: boolean }) => Promise<void>;
   activate: (path: string) => Promise<void>;
   open: (path: string) => Promise<void>;
-  fingerprints: MutableRefObject<Map<string, { mtimeMs: number; size: number }>>;
+  fingerprints: MutableRefObject<Map<string, FileFingerprint>>;
   selfSaved: MutableRefObject<Set<string>>;
   /** Save paths whose writes are still in flight; watcher events are replayed after completion. */
   pendingSavePaths?: ReadonlySet<string>;
@@ -282,7 +283,7 @@ export function useDocumentWatcher({
       void activate(entry.path);
     } else {
       void open(entry.path).catch(() => {
-        toast("Couldn't reopen — the file may have been removed", "info");
+        toast(notices().reopenFailed, "info");
       });
     }
   }, [activate, open, openLiveUrl, openDocs]);
@@ -418,11 +419,11 @@ export function useDocumentWatcher({
               if (draft.identity.documentPath === path || draft.identity.pagePath === path)
                 blockDrafts.markStale(
                   draft.identity,
-                  "Source changed on disk while this block was open.",
+                  notices().blockSourceChanged,
                 );
         })
         .catch(() => {
-          toast("Couldn't reload the changed file on disk", "info");
+          toast(notices().reloadFailed, "info");
         });
     },
     [
@@ -469,7 +470,7 @@ export function useDocumentWatcher({
               if (draft.identity.documentPath === p || draft.identity.pagePath === p)
                 blockDrafts.markStale(
                   draft.identity,
-                  "Source changed on disk while this block was open.",
+                  notices().blockSourceChanged,
                 );
           }
           if (isDirty(doc)) setConflict(p);
@@ -482,7 +483,7 @@ export function useDocumentWatcher({
               if (draft.identity.pagePath === p)
                 blockDrafts.markStale(
                   draft.identity,
-                  "Source changed on disk while this block was open.",
+                  notices().blockSourceChanged,
                 );
           }
           reloadHtmlSubpage(p);

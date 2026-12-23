@@ -1,5 +1,6 @@
 // Shape and state of a folder search. The Rust side is crates/rightkit-document-workspace/src/
 // folder_search.rs; these types mirror its serde output (camelCase fields, snake_case end values).
+import { notices } from "../../../notices.js";
 
 export interface FolderSearchOptions {
   matchCase: boolean;
@@ -137,36 +138,34 @@ export function fileNameOf(path: string): string {
   return parts[parts.length - 1] || path;
 }
 
-/** Plain-language summary of the state, for the status line. */
+/** Summary of the state, for the status line. */
 export function folderSearchSummary(state: FolderSearchState): string {
   const { matches } = state.stats;
   const files = state.hits.length;
-  const matchWord = matches === 1 ? "match" : "matches";
-  const fileWord = files === 1 ? "file" : "files";
   if (state.status === "running" || state.status === "stopping") {
-    return `${matches} ${matchWord} in ${files} ${fileWord} so far`;
+    return notices().folderSearchRunning(matches, files);
   }
   if (state.end === "cancelled") {
-    return `Stopped. ${matches} ${matchWord} in ${files} ${fileWord}.`;
+    return notices().folderSearchStopped(matches, files);
   }
   if (state.end === "limit_reached") {
-    return `Showing the first ${matches} ${matchWord} in ${files} ${fileWord}. The search hit a limit.`;
+    return notices().folderSearchLimitReached(matches, files);
   }
-  return `${matches} ${matchWord} in ${files} ${fileWord}.`;
+  return notices().folderSearchDone(matches, files);
 }
 
-/** Plain-language note on files the search did not read. Empty when every text file was read. */
+/** Note on files the search did not read. Empty when every text file was read. */
 export function folderSearchSkipNote(stats: FolderSearchStats): string {
   const parts: string[] = [];
   if (stats.skippedTooLarge > 0) {
-    parts.push(`${stats.skippedTooLarge} too large`);
+    parts.push(notices().searchSkippedTooLarge(stats.skippedTooLarge));
   }
   if (stats.skippedBinary > 0) {
-    parts.push(`${stats.skippedBinary} binary`);
+    parts.push(notices().searchSkippedBinary(stats.skippedBinary));
   }
   if (stats.unreadable > 0) {
-    parts.push(`${stats.unreadable} could not be read`);
+    parts.push(notices().searchUnreadable(stats.unreadable));
   }
   if (parts.length === 0) return "";
-  return `Not searched: ${parts.join(", ")}.`;
+  return notices().searchNotSearched(parts);
 }

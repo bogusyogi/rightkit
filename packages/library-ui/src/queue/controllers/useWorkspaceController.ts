@@ -4,7 +4,6 @@ import type { DisplayJob, HistoryRow } from "../contract.js";
 import { isTerminalStage } from "../lib/jobState.js";
 import { selectWorkbenchJobId } from "../lib/workbench.js";
 import {
-  DEFAULT_WORKSPACE_LABELS,
   LIST_KEY_MOVES,
   isStatusFilter,
   matchesSourceFilter,
@@ -44,7 +43,7 @@ export function useWorkspaceController<S extends WorkspaceSource>(args: {
   ) => SourceGroups<S>;
   /** Appends a history page to the loaded rows. */
   mergeRows: (current: HistoryRow[], incoming: HistoryRow[]) => HistoryRow[];
-  labels?: Partial<WorkspaceLabels>;
+  labels: WorkspaceLabels;
 }) {
   const { jobs, transcribeSaved, requestedId, onSelectionChange, groupSources, mergeRows } = args;
   const clientRef = useRef(args.client);
@@ -183,7 +182,7 @@ export function useWorkspaceController<S extends WorkspaceSource>(args: {
   };
   const labels = args.labels;
   const sections = useMemo(
-    () => sourceSections(sources, history, { ...DEFAULT_WORKSPACE_LABELS, ...labels }),
+    () => sourceSections(sources, history, labels),
     [sources, history, labels],
   );
   /** Arrow, Home and End on a source list: move the selection, clamped at both ends. */

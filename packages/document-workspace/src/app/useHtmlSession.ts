@@ -10,6 +10,7 @@ import { baseName, type LoadedDocument } from "@rightkit/document-core/documents
 import type { DocumentTabs } from "./useDocumentTabs.js";
 import type { BlockDraftRegistry } from "@rightkit/document-core/app/blockDrafts";
 import { incDiskWrites } from "@rightkit/document-core/documents/perfEventCounters";
+import { notices } from "../notices.js";
 
 /** The page-aware close/save chooser target: which session, and whether saving should also close it. */
 export type HtmlConfirmState = { entryPath: string; mode: "save" | "close" } | null;
@@ -461,7 +462,7 @@ export function useHtmlSession({
     try {
       const d = await readDocument(c.pagePath);
       if (!d.sourceSha256) {
-        setError("Couldn't refresh file identity before overwrite.");
+        setError(notices().fileIdentityRefreshFailed);
         return;
       }
       writeHtmlPages((p) => {

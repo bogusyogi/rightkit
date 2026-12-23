@@ -6,6 +6,7 @@ import type { MarkdownExportApi } from "@rightkit/markdown-editor/documents/mark
 import { saveFileDialog, writeDocument } from "@rightkit/document-core/state/tauriBridge";
 import { errorMessage } from "@rightkit/document-core/state/errors";
 import { writeClipboardText } from "@rightkit/document-core/state/tauriBridge";
+import { notices } from "../notices.js";
 
 const isMarkdownLike = (active: LoadedDocument | null): active is LoadedDocument =>
   !!active && isMarkdownFormat(active?.format);
@@ -21,7 +22,7 @@ export function buildExportMarkdown(
     const stem = baseName(active.path).replace(/\.(md|mdx|markdown)$/i, "");
     if (active.format === "md") {
       if (markdownExport?.documentPath !== active.path) {
-        toast("Markdown renderer is still loading", "info");
+        toast(notices().markdownRendererLoading, "info");
         return;
       }
       void markdownExport
@@ -35,12 +36,12 @@ export function buildExportMarkdown(
           await writeDocument(path, target === "html" ? snapshot.htmlDocument : snapshot.plainText);
           toast(
             snapshot.warnings.length
-              ? `Exported ${baseName(path)} with ${snapshot.warnings.length} warning${snapshot.warnings.length === 1 ? "" : "s"}`
-              : `Exported ${baseName(path)}`,
+              ? notices().exportedWithWarnings(baseName(path), snapshot.warnings.length)
+              : notices().exported(baseName(path)),
             snapshot.warnings.length ? "info" : "success",
           );
         })
-        .catch((error) => toast(`Export failed: ${errorMessage(error)}`, "error"));
+        .catch((error) => toast(notices().exportFailed(errorMessage(error)), "error"));
       return;
     }
     // Lazy: exportMarkdown pulls the whole unified/remark toolchain. Only pay for it once the
@@ -55,8 +56,8 @@ export function buildExportMarkdown(
         ).then((path) => {
           if (!path) return;
           writeDocument(path, output)
-            .then(() => toast(`Exported ${baseName(path)}`, "success"))
-            .catch((e) => toast(`Export failed: ${errorMessage(e)}`, "error"));
+            .then(() => toast(notices().exported(baseName(path)), "success"))
+            .catch((e) => toast(notices().exportFailed(errorMessage(e)), "error"));
         });
       },
     );
@@ -73,8 +74,8 @@ export function buildCopyRendered(
   return () => {
     const copy = (html: string, text: string) => {
       const clip = navigator.clipboard;
-      const ok = () => toast("Rendered Markdown copied", "success");
-      const fail = () => toast("Couldn't copy to clipboard", "error");
+      const ok = () => toast(notices().renderedMarkdownCopied, "success");
+      const fail = () => toast(notices().clipboardCopyFailed, "error");
       if (clip?.write && typeof ClipboardItem !== "undefined") {
         void clip
           .write([
@@ -91,13 +92,13 @@ export function buildCopyRendered(
     };
     if (active.format === "md") {
       if (markdownExport?.documentPath !== active.path) {
-        toast("Markdown renderer is still loading", "info");
+        toast(notices().markdownRendererLoading, "info");
         return;
       }
       void markdownExport
         .createSnapshot()
         .then((snapshot) => copy(snapshot.htmlFragment, snapshot.plainText))
-        .catch(() => toast("Couldn't copy to clipboard", "error"));
+        .catch(() => toast(notices().clipboardCopyFailed, "error"));
       return;
     }
     void import("@rightkit/markdown-editor/documents/markdown/exportMarkdown").then(
@@ -124,7 +125,7 @@ export function buildCopyAsMarkdown(active: LoadedDocument | null): (() => void)
             .then((buf) => import("@rightkit/docx-editor/documents/docx/docxToMarkdown").then((m) => m.docxBytesToMarkdown(buf)));
     void convert
       .then((md) => writeClipboardText(md))
-      .then(() => toast("Markdown copied", "success"))
-      .catch((e) => toast(`Couldn't copy as Markdown: ${errorMessage(e)}`, "error"));
+      .then(() => toast(notices().markdownCopied, "success"))
+      .catch((e) => toast(notices().copyAsMarkdownFailed(errorMessage(e)), "error"));
   };
 }

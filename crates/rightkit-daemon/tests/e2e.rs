@@ -308,6 +308,12 @@ fn legacy_record_published_long_after_start_is_live_and_dead_spawn_claim_is_reco
     let mut reused = rec.clone();
     reused.process_started_ms += 3_600_000;
     assert!(!record_process_matches(&reused));
+    // So is one that another user's process has now: launchd, started at boot.
+    if cfg!(target_os = "macos") {
+        let mut foreign = rec.clone();
+        foreign.pid = 1;
+        assert!(!record_process_matches(&foreign));
+    }
 
     // A leftover claim file from a dead launcher (no lock holder) is reclaimable; a held claim is
     // never taken.

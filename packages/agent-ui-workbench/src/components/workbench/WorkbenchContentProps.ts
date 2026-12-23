@@ -1,9 +1,9 @@
 import type { QuestionAnswers } from "@rightkit/agent-ui-core/lib/questionAnswers";
-import type { RuntimeTab } from "../RuntimePane.js";
+import type { RuntimeTab } from "../runtime/runtimePaneTypes.js";
 import type { PendingApproval } from "@rightkit/agent-ui-hooks/hooks/useApprovals";
 import type { ScheduleDraft, WebhookTriggerDraft } from "@rightkit/agent-ui-hooks/hooks/useRuntimeAggregates";
 import type { QueuedMessage } from "@rightkit/agent-ui-hooks/hooks/useQueuedMessages";
-import type { DiffHunk, DiffHunkDecision } from "@rightkit/agent-ui-hooks/components/workbench/DiffView";
+import type { DiffHunk, DiffHunkDecision } from "@rightkit/agent-ui-hooks/components/workbench/diffModel";
 import type {
   ApprovalRememberScope,
   ArtifactRow,

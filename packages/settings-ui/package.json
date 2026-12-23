@@ -27,61 +27,61 @@
       "types": "./dist/headless.d.ts",
       "import": "./dist/headless.js"
     },
-    "./rows": {
-      "types": "./dist/rows.d.ts",
-      "import": "./dist/rows.js"
+    "./rows-logic": {
+      "types": "./dist/rows-logic.d.ts",
+      "import": "./dist/rows-logic.js"
     },
-    "./permissions": {
-      "types": "./dist/permissions.d.ts",
-      "import": "./dist/permissions.js"
+    "./permissions-logic": {
+      "types": "./dist/permissions-logic.d.ts",
+      "import": "./dist/permissions-logic.js"
     },
-    "./account-logins": {
-      "types": "./dist/account-logins.d.ts",
-      "import": "./dist/account-logins.js"
+    "./account-logins-logic": {
+      "types": "./dist/account-logins-logic.d.ts",
+      "import": "./dist/account-logins-logic.js"
     },
-    "./order-rows": {
-      "types": "./dist/order-rows.d.ts",
-      "import": "./dist/order-rows.js"
+    "./order-rows-logic": {
+      "types": "./dist/order-rows-logic.d.ts",
+      "import": "./dist/order-rows-logic.js"
     },
-    "./window-shortcuts": {
-      "types": "./dist/window-shortcuts.d.ts",
-      "import": "./dist/window-shortcuts.js"
+    "./window-shortcuts-logic": {
+      "types": "./dist/window-shortcuts-logic.d.ts",
+      "import": "./dist/window-shortcuts-logic.js"
     },
-    "./service-rows": {
-      "types": "./dist/service-rows.d.ts",
-      "import": "./dist/service-rows.js"
+    "./service-rows-logic": {
+      "types": "./dist/service-rows-logic.d.ts",
+      "import": "./dist/service-rows-logic.js"
     },
-    "./service-updates": {
-      "types": "./dist/service-updates.d.ts",
-      "import": "./dist/service-updates.js"
+    "./service-updates-logic": {
+      "types": "./dist/service-updates-logic.d.ts",
+      "import": "./dist/service-updates-logic.js"
     },
-    "./pin-rows": {
-      "types": "./dist/pin-rows.d.ts",
-      "import": "./dist/pin-rows.js"
+    "./pin-rows-logic": {
+      "types": "./dist/pin-rows-logic.d.ts",
+      "import": "./dist/pin-rows-logic.js"
     },
-    "./path-lists": {
-      "types": "./dist/path-lists.d.ts",
-      "import": "./dist/path-lists.js"
+    "./path-lists-logic": {
+      "types": "./dist/path-lists-logic.d.ts",
+      "import": "./dist/path-lists-logic.js"
     },
-    "./nearby-share": {
-      "types": "./dist/nearby-share.d.ts",
-      "import": "./dist/nearby-share.js"
+    "./nearby-share-logic": {
+      "types": "./dist/nearby-share-logic.d.ts",
+      "import": "./dist/nearby-share-logic.js"
     },
-    "./launcher-lists": {
-      "types": "./dist/launcher-lists.d.ts",
-      "import": "./dist/launcher-lists.js"
+    "./launcher-lists-logic": {
+      "types": "./dist/launcher-lists-logic.d.ts",
+      "import": "./dist/launcher-lists-logic.js"
     },
-    "./secure-box": {
-      "types": "./dist/secure-box.d.ts",
-      "import": "./dist/secure-box.js"
+    "./secure-box-logic": {
+      "types": "./dist/secure-box-logic.d.ts",
+      "import": "./dist/secure-box-logic.js"
     },
-    "./owner-pin": {
-      "types": "./dist/owner-pin.d.ts",
-      "import": "./dist/owner-pin.js"
+    "./owner-pin-logic": {
+      "types": "./dist/owner-pin-logic.d.ts",
+      "import": "./dist/owner-pin-logic.js"
     },
-    "./remote-approvals": {
-      "types": "./dist/remote-approvals.d.ts",
-      "import": "./dist/remote-approvals.js"
+    "./remote-approvals-logic": {
+      "types": "./dist/remote-approvals-logic.d.ts",
+      "import": "./dist/remote-approvals-logic.js"
     },
     "./settings.css": "./settings.css",
     "./shell-adapter": {

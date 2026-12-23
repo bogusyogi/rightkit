@@ -2,9 +2,21 @@ import type { SkillItem } from "@rightkit/agent-ui-core/lib/types";
 import { workspaceMenuLabel } from "@rightkit/agent-ui-core/lib/utils";
 import type { CommandInfo } from "@rightkit/agent-ui-core/lib/daemon";
 import { hostSkillMetadata } from "../../lib/hostSkillMetadata.js";
-import type { PopoverItem } from "./composerIsland/MentionPopover.js";
 import type { RunTarget } from "../../hooks/useShellUiState.js";
 import type { WorkspaceMention } from "@rightkit/agent-ui-core/lib/daemon";
+
+export type MentionMode = "off" | "slash-command" | "workspace-mention" | "skill-mention";
+
+export interface MentionState {
+  mode: MentionMode;
+  query: string;
+  anchor: { start: number; end: number };
+}
+
+export type PopoverItem =
+  | { kind: "command"; key: string; command: CommandInfo }
+  | { kind: "mention"; key: string; mention: WorkspaceMention }
+  | { kind: "skill"; key: string; skill: SkillItem };
 
 export function runLabel(target: RunTarget) {
   switch (target) {

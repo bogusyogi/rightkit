@@ -4,6 +4,9 @@ import { useRef, useState } from "react";
 import { describe, it, expect, vi, afterEach } from "vitest";
 import { createBlockDraftRegistry, type BlockDraftIdentity } from "@rightkit/document-core/app/blockDrafts";
 import { useDocumentSaver } from "../src/app/useDocumentSaver.js";
+import { configureTestNotices } from "./testNotices.js";
+
+configureTestNotices();
 import type { LoadedDocument, ViewMode } from "@rightkit/document-core/documents/types";
 
 const md = (path: string): LoadedDocument => ({
@@ -24,7 +27,7 @@ vi.mock("@rightkit/document-core/state/tauriBridge", () => ({
     fingerprint: { mtimeMs: 9, size: 12 },
   })),
   writeDocument: vi.fn(async () => "UTF-8"),
-  writeDocumentBytes: vi.fn(async () => {}),
+  writeDocumentBytes: vi.fn(async () => ({ sourceSha256: "written" })),
   saveFileDialog: vi.fn(async () => "D:\\docs\\saved.txt"),
   regrantSavedTarget: vi.fn(async (target: string) => target),
   fileFingerprint: vi.fn(async () => ({ mtimeMs: 2, size: 5 })),
