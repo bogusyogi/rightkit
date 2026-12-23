@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.9.10
+- Additive. Feature `engine-cli` (off by default): the `engine_cli` module (from Prana), the `status`, `stop` and `restart` command for a supervised resident engine. The app passes the process name and flags, state directory, shutdown request, supervisor log names, restart route and help text (`EngineCli`).
 
 - Additive. `executable_name(name)` is the one place that knows a program file ends in `.exe` on Windows.
 

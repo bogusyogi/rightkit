@@ -28,6 +28,8 @@ rightkit-http = { version = "0.4.2", path = "../rightkit-http", default-features
 tokio = { version = "1", features = ["rt", "time"], optional = true }
 futures-util = { version = "0.3", default-features = false, optional = true }
 url = { version = "2", optional = true }
+sysinfo = { version = "0.40", optional = true }
+rightkit-logs = { version = "0.4.7", path = "../rightkit-logs", default-features = false, optional = true }
 
 # Peer code-signature check (`peer_signature`, rightkit#1319): Security.framework on macOS,
 # WinVerifyTrust on Windows.
@@ -53,6 +55,8 @@ default = ["local"]
 # The same-user local transport (service.json, Unix socket or named pipe, framed JSON). Today this
 # marker feature compiles nothing extra: the local modules are always built.
 local = []
+# `engine_cli`: the status, stop and restart command for a supervised resident engine.
+engine-cli = ["dep:sysinfo", "dep:rightkit-logs"]
 # Loopback-only HTTP host with a bearer token, CodeRight's current wire (PK06-5, ruling D5): bounded
 # parser, 127.0.0.1 bind, Host/Origin/CSRF policy, bearer and capability verification inside the
 # owner, discovery record and client-presence routes. std threads only: no tokio, axum, hyper or

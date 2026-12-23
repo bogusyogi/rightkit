@@ -51,6 +51,8 @@ mod client;
 pub mod contract;
 pub mod crash_latch;
 mod discovery;
+#[cfg(feature = "engine-cli")]
+pub mod engine_cli;
 mod error;
 pub mod event_log;
 mod fail_limit;
