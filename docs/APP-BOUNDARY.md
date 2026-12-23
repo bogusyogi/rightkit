@@ -83,8 +83,7 @@ and do not wrap the mandatory package in an app-shaped one.
 These packages hold an app's look or composition and do not yet meet this file:
 `dictation-ui` (HeardRight), `video-ui` (CutRight), `mail-ui` and `workspace-ui`
 (MailRight), the `agent-ui-*` packages (CodeRight), `social-ui` (PostRight),
-`document-workspace` (ViewRight), `library-ui` queue screens (ScrapeRight) and
-`system-ui` (Pulse). CutRight and MailRight consume theirs on `main`.
+`document-workspace` (ViewRight) and `system-ui` (Pulse). CutRight and MailRight consume theirs on `main`.
 
 `node scripts/preflight.mjs --only shared-behavior-presentation,layer-reach` checks
 the extracted video workspace, project list, progress, phrase search, Shorts actions,

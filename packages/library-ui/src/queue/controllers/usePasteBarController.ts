@@ -7,7 +7,7 @@ import type {
   VideoQuality,
 } from "../contract.js";
 import { formatInvokeError } from "../lib/errorMessage.js";
-import { isPlaylistUrl, playlistQueuedNotice, type PlaylistResponse } from "../lib/playlistUrl.js";
+import { isPlaylistUrl, type PlaylistResponse } from "../lib/playlistUrl.js";
 import {
   allowedVideoQuality,
   imageSpecForInputs,
@@ -32,6 +32,8 @@ export interface PasteBarLabels {
   output: string;
   /** The notice after the images of a profile were queued. */
   profileQueued: (accepted: ProfileImagesResponse["accepted"], profile: string) => string;
+  /** The notice after the videos of a playlist were queued. */
+  playlistQueued: (accepted: number, skipped: number) => string;
 }
 
 /** Draft, output mode, quality and submit state of a paste bar, with no markup. */
@@ -54,8 +56,8 @@ export function usePasteBarController({
 }) {
   const clientRef = useRef(client);
   clientRef.current = client;
-  const profileQueuedRef = useRef(labels.profileQueued);
-  profileQueuedRef.current = labels.profileQueued;
+  const labelsRef = useRef(labels);
+  labelsRef.current = labels;
   const draftRef = useRef<HTMLTextAreaElement>(null);
   const [draft, setDraft] = useState("");
   const [focused, setFocused] = useState(false);
@@ -107,7 +109,7 @@ export function usePasteBarController({
       const response = await clientRef.current.submitProfileImages(url);
       setAuthPrompt(null);
       setProfileError(null);
-      setProfileStatus(profileQueuedRef.current(response.accepted, response.profile));
+      setProfileStatus(labelsRef.current.profileQueued(response.accepted, response.profile));
       return true;
     } catch (error) {
       const message = formatInvokeError(error);
@@ -130,7 +132,9 @@ export function usePasteBarController({
       const response = await clientRef.current.submitPlaylist(url, media);
       setAuthPrompt(null);
       setProfileError(null);
-      setProfileStatus(playlistQueuedNotice(response));
+      setProfileStatus(
+        labelsRef.current.playlistQueued(response.accepted, response.rejected.length),
+      );
       return true;
     } catch (error) {
       setAuthPrompt(null);
