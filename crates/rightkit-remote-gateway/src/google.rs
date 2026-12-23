@@ -20,7 +20,8 @@ use super::{Call, Origin, Refusal, Requester, Result, app_name};
 use rightkit_google_apis::calendar::{self, PageCap};
 use rightkit_google_apis::gmail::{self, FetchedMessage, FullSyncApi};
 use rightkit_google_apis::google::{Google, GoogleError};
-use rightkit_google_identity::{Failure, Home};
+use rightkit_google_identity::Failure;
+pub use rightkit_google_identity::Home;
 use serde_json::{Value, json};
 use std::time::Duration;
 
