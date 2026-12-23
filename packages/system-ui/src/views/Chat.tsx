@@ -228,6 +228,13 @@ function groupByDevice(chats: ChatPeer[]): [string, ChatPeer[]][] {
   return Array.from(groups.entries()).sort(([, a], [, b]) => isLocal(b) - isLocal(a));
 }
 
+/** What became of the last message to one chat. */
+interface ChatSend {
+  sending: boolean;
+  receipt?: ChatReceipt;
+  error?: string;
+}
+
 export function ChatView({ client, labels: t, classNames: c = {}, icons, kindName, keptChatKey, keptDraftKey }: ChatViewProps) {
   const [status, setStatus] = useState<ChatStatus | null>(null);
   const [liveError, setLiveError] = useState<string | null>(null);
@@ -238,9 +245,7 @@ export function ChatView({ client, labels: t, classNames: c = {}, icons, kindNam
   const [query, setQuery] = useState("");
   const [selectedId, setSelectedId] = useState<string | null>(() => readKept(keptChatKey));
   const [draft, setDraft] = useState(() => readKept(keptDraftKey) ?? "");
-  const [sending, setSending] = useState(false);
-  const [receipt, setReceipt] = useState<ChatReceipt | null>(null);
-  const [sendError, setSendError] = useState<string | null>(null);
+  const [sends, setSends] = useState<Record<string, ChatSend>>({});
   const [linkDevice, setLinkDevice] = useState("");
   const [linkSsh, setLinkSsh] = useState("");
   const [linkBinary, setLinkBinary] = useState("");
@@ -252,6 +257,7 @@ export function ChatView({ client, labels: t, classNames: c = {}, icons, kindNam
   const inboxBodyId = useId();
   const alive = useRef(false);
   const peersBusy = useRef(false);
+  const selectedNow = useRef(selectedId);
   useEffect(() => {
     alive.current = true;
     return () => {
@@ -315,25 +321,27 @@ export function ChatView({ client, labels: t, classNames: c = {}, icons, kindNam
   useEffect(() => writeKept(keptChatKey, selectedId), [keptChatKey, selectedId]);
   useEffect(() => writeKept(keptDraftKey, draft), [keptDraftKey, draft]);
   const chosen = list.find((p) => p.id === selectedId) ?? null;
+  const lastSend = selectedId ? sends[selectedId] : undefined;
+  const sending = lastSend?.sending ?? false;
   const canSend = chosen !== null && draft.trim() !== "" && !sending;
 
   const send = () => {
     if (!chosen || !canSend) return;
+    const to = chosen.id;
     const text = draft;
-    setSending(true);
-    setSendError(null);
-    client.send(chosen.id, text)
+    const settle = (result: ChatSend) => {
+      if (alive.current) setSends((current) => ({ ...current, [to]: result }));
+    };
+    settle({ sending: true });
+    client.send(to, text)
       .then((value) => {
-        if (!alive.current) return;
-        setReceipt(value);
-        if (TOOK_IT.has(value.state)) setDraft((current) => (current === text ? "" : current));
+        settle({ sending: false, receipt: value });
+        // With another chat chosen, the same words may be meant for that one.
+        if (alive.current && selectedNow.current === to && TOOK_IT.has(value.state)) {
+          setDraft((current) => (current === text ? "" : current));
+        }
       })
-      .catch((e) => {
-        if (alive.current) setSendError(String(e));
-      })
-      .finally(() => {
-        if (alive.current) setSending(false);
-      });
+      .catch((e) => settle({ sending: false, error: String(e) }));
   };
 
   const onDraftKey = (e: KeyboardEvent<HTMLTextAreaElement>) => {
@@ -442,7 +450,10 @@ export function ChatView({ client, labels: t, classNames: c = {}, icons, kindNam
                     <Button variant="ghost"
                       className={c.item}
                       aria-pressed={p.id === selectedId}
-                      onClick={() => setSelectedId(p.id)}
+                      onClick={() => {
+                        selectedNow.current = p.id;
+                        setSelectedId(p.id);
+                      }}
                     >
                       <span className={c.kind?.(p.kind)}>{kindName(p.kind)}</span>
                       <span className={c.name} title={p.folder || undefined}>{p.name}</span>
@@ -479,10 +490,10 @@ export function ChatView({ client, labels: t, classNames: c = {}, icons, kindNam
               {sending ? t.sending : t.send}
             </Button>
           </div>
-          {sendError && <div className={c.error} role="alert">{sendError}</div>}
-          {receipt && (
+          {lastSend?.error && <div className={c.error} role="alert">{lastSend.error}</div>}
+          {lastSend?.receipt && (
             <div className={c.receipt} role="status">
-              <strong>{receipt.chat}:</strong> {receiptWord(t, receipt.state)} {receipt.detail}
+              <strong>{lastSend.receipt.chat}:</strong> {receiptWord(t, lastSend.receipt.state)} {lastSend.receipt.detail}
             </div>
           )}
         </section>

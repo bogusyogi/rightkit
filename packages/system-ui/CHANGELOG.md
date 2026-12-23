@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.3.0
+- `./views/Chat`: the outcome of a send belongs to the chat it went to. With another chat chosen meanwhile, its receipt or error is not shown there, that chat's draft is kept, and a slow send holds up only its own chat.
 - `./views/AskConversation`, `./views/Send`, `./views/AlwaysOn`: the agent conversation, sending to a nearby device, and choosing the always-on computer; the host passes the client, page parts, words and classes. Moved from an app. Additive.
 - `./views/Chat`: the chats page (send, unread replies, link and unlink computers); the host passes the client, words, classes, icons and the storage keys for the kept chat and draft. Moved from an app. Additive.
 - `./views/Inbox`, `./views/Standing`, `./views/NeedsYou`, `./views/TaskRecords`: the assistant inbox, standing instructions, requests and approvals, and task records with an agent page; the host passes the client, owner check, words and classes. Moved from an app. Additive.
