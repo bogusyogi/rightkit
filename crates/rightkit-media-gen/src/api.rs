@@ -1176,8 +1176,8 @@ mod tests {
 
     impl Dir {
         fn new() -> Self {
-            let p =
-                std::env::temp_dir().join(format!("rightkit-gen-test-{}", uuid::Uuid::new_v4()));
+            let p = crate::test_store::test_temp_dir()
+                .join(format!("rightkit-gen-test-{}", uuid::Uuid::new_v4()));
             std::fs::create_dir_all(&p).unwrap();
             Dir(p)
         }
@@ -2993,7 +2993,8 @@ mod tests {
     fn job_result_follows_a_moved_library() {
         let mut v =
             json!({"assets": [{"asset_id": "a1", "path": "/nonexistent/old/library/a1/a1.png"}]});
-        let dir = std::env::temp_dir().join(format!("gr-relocate-{}", std::process::id()));
+        let dir =
+            crate::test_store::test_temp_dir().join(format!("gr-relocate-{}", std::process::id()));
         let ctx = Context::new(dir.clone());
         std::fs::create_dir_all(ctx.library_dir().join("a1")).unwrap();
         std::fs::write(ctx.library_dir().join("a1").join("a1.png"), b"x").unwrap();
@@ -3029,7 +3030,7 @@ mod tests {
     fn env() -> Env {
         crate::entitlement::install(Box::new(Licensed));
         let dir = Dir::new();
-        let creds = Arc::new(crate::credentials::test_store::MemCreds::new());
+        let creds = Arc::new(crate::test_store::MemCreds::new());
         creds.set("fake", "k").unwrap();
         let ctx = Context::new(dir.0.clone()).with_credentials(creds);
         let st = Arc::new(Mutex::new(State::default()));

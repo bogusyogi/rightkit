@@ -1039,7 +1039,8 @@ mod tests {
     }
 
     fn open_store() -> (Dir, Context, Db) {
-        let dir = std::env::temp_dir().join(format!("rightkit-jobs-test-{}", uuid::Uuid::new_v4()));
+        let dir = crate::test_store::test_temp_dir()
+            .join(format!("rightkit-jobs-test-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
         // The store never reads a credential, so no key source is attached.
         let ctx = Context::new(dir.clone());

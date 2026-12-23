@@ -1261,7 +1261,7 @@ mod caller_tests {
     use super::*;
 
     fn scratch(label: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!(
+        let dir = crate::test_store::test_temp_dir().join(format!(
             "rightkit-caller-lib-{label}-{}",
             std::process::id()
         ));
@@ -1441,7 +1441,8 @@ mod lexical_tests {
     #[cfg(not(windows))]
     #[test]
     fn may_drop_rows_for_a_missing_root_ignores_backslash_look_alikes() {
-        let base = std::env::temp_dir().join(format!("rightkit-lexical-{}", std::process::id()));
+        let base = crate::test_store::test_temp_dir()
+            .join(format!("rightkit-lexical-{}", std::process::id()));
         let root = base.join("images-never-created");
         let inside = root.join("c").join("j").join("f.png");
         assert!(
@@ -1463,7 +1464,7 @@ mod delete_tests {
     use std::cell::RefCell;
 
     fn scratch(label: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!(
+        let dir = crate::test_store::test_temp_dir().join(format!(
             "rightkit-delete-lib-{label}-{}",
             std::process::id()
         ));

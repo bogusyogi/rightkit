@@ -854,8 +854,8 @@ mod tests {
 
     #[test]
     fn missing_checkout_is_reported_before_any_probe() {
-        let dir =
-            std::env::temp_dir().join(format!("rightkit-wan2gp-empty-{}", std::process::id()));
+        let dir = crate::test_store::test_temp_dir()
+            .join(format!("rightkit-wan2gp-empty-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let err = discover(&dir, Path::new("python")).unwrap_err();
         assert!(err.message.contains("wgp.py is missing"), "{}", err.message);

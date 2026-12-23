@@ -95,7 +95,7 @@ mod tests {
     }
 
     fn scratch(tag: &str) -> std::path::PathBuf {
-        std::env::temp_dir().join(format!("gr-ref-{tag}-{}", std::process::id()))
+        crate::test_store::test_temp_dir().join(format!("gr-ref-{tag}-{}", std::process::id()))
     }
 
     #[test]

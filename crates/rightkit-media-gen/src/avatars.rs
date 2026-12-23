@@ -1451,11 +1451,12 @@ fn review(ctx: &Context, input: &Value) -> GenResult<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::credentials::{test_store::MemCreds, CredentialSource};
+    use crate::credentials::CredentialSource;
+    use crate::test_store::MemCreds;
     use std::sync::Arc;
 
     fn ctx(key: Option<&str>) -> (Context, std::path::PathBuf) {
-        let dir = std::env::temp_dir().join(format!(
+        let dir = crate::test_store::test_temp_dir().join(format!(
             "rightkit-avatars-test-{}-{:?}",
             std::process::id(),
             std::thread::current().id()

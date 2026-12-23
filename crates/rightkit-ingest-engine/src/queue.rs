@@ -467,3 +467,229 @@ use queue_worker::start_pool;
 pub fn default_state_path() -> PathBuf {
     rightkit_ingest_protocol::app_data_root().join("queue.json")
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rightkit_ingest_protocol::{Kind, LicenseTier};
+
+    struct NullSink;
+    impl EventSink for NullSink {
+        fn job_update(&self, _ev: rightkit_ingest_protocol::JobEvent) {}
+        fn job_kind(&self, _id: &str, _kind: Kind) {}
+    }
+
+    fn job(id: &str, input: &str, stage: Stage) -> JobInfo {
+        JobInfo {
+            id: id.into(),
+            input: input.into(),
+            kind: Kind::Reel,
+            stage,
+            pct: 0,
+            title: None,
+            error: None,
+            error_kind: None,
+            needs_auth: None,
+            media: None,
+            attach_to: None,
+            prepared: None,
+        }
+    }
+
+    fn free_entitlements() -> EntitlementsSnapshot {
+        rightkit_ingest_protocol::entitlements_snapshot_for_tier(LicenseTier::Free)
+    }
+
+    #[test]
+    fn recovered_jobs_are_released_once_in_order() {
+        let hold = RecoveryHold::new(vec!["a".into(), "b".into()]);
+        assert_eq!(hold.release(), vec!["a".to_string(), "b".to_string()]);
+        assert!(hold.release().is_empty());
+    }
+
+    // #33: after `close` the run's sqlite files are no longer held, so they can
+    // be deleted while the process keeps running (Windows refuses otherwise).
+    #[test]
+    fn close_releases_the_store_files() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let state = dir.path().join("cli-runs").join("queue-1.json");
+        let mut queue = Queue::start_with_sweep(
+            Settings::default(),
+            AuthStateSnapshot::default(),
+            free_entitlements(),
+            state.clone(),
+            Arc::new(NullSink),
+            false,
+        );
+        assert!(queue.core.is_ok(), "queue did not start");
+        queue.close();
+        assert!(queue
+            .submit(job("after-close", "https://example.com", Stage::Queued))
+            .is_err());
+        let db = store_path(&state);
+        let mut held = Vec::new();
+        for suffix in ["", "-wal", "-shm"] {
+            let mut name = db.as_os_str().to_os_string();
+            name.push(suffix);
+            let path = PathBuf::from(name);
+            if path.exists() {
+                if let Err(e) = std::fs::remove_file(&path) {
+                    held.push(format!("{}: {e}", path.display()));
+                }
+            }
+        }
+        assert!(held.is_empty(), "files still held after close: {held:?}");
+    }
+
+    // #237: a batch answers every job with one result per job. On a closed queue every job
+    // gets the same error, so this proves the count and the error path only, not input order.
+    #[test]
+    fn a_closed_queue_answers_every_job_in_a_batch_with_an_error() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let state = dir.path().join("cli-runs").join("queue-batch.json");
+        let mut queue = Queue::start_with_sweep(
+            Settings::default(),
+            AuthStateSnapshot::default(),
+            free_entitlements(),
+            state,
+            Arc::new(NullSink),
+            false,
+        );
+        queue.close();
+        let outcomes = queue.submit_batch(vec![
+            job("first", "https://example.com", Stage::Queued),
+            job("second", "https://example.com", Stage::Queued),
+            job("third", "https://example.com", Stage::Queued),
+        ]);
+        assert_eq!(outcomes.len(), 3);
+        assert!(outcomes.iter().all(|outcome| outcome.is_err()));
+        assert!(queue.submit_batch(Vec::new()).is_empty());
+    }
+
+    // WS-3 startup sweep, on the crate's claims: a work directory a row claims by request
+    // id stays, an orphan goes, and a lock file of a job the store no longer has goes too.
+    #[test]
+    fn startup_sweep_keeps_claimed_work_dirs_and_drops_orphans_and_stale_locks() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let output = dir.path().join("out");
+        let root = output.join("_work");
+        std::fs::create_dir_all(root.join("keep")).expect("keep");
+        std::fs::create_dir_all(root.join("orphan")).expect("orphan");
+        let state = dir.path().join("data").join("queue.json");
+        let db = store_path(&state);
+        std::fs::create_dir_all(db.parent().expect("parent")).expect("data dir");
+        let info = job("keep", "https://example.com/a", Stage::Queued);
+        {
+            let (store, _) = open_store(&db, Some(root.clone())).expect("store");
+            let mut ext = rightkit_job_queue::Ext::new();
+            ext.insert(
+                "info".to_string(),
+                serde_json::to_value(&info).expect("info"),
+            );
+            store
+                .submit_with(
+                    &rightkit_job_queue::NewJob {
+                        request_id: Some("keep".into()),
+                        kind: "scrape".into(),
+                        request: serde_json::Value::Null,
+                    },
+                    &ext,
+                    &rightkit_job_queue::SubmitOptions::new(),
+                )
+                .expect("row");
+        }
+        let locks = db.with_extension("locks");
+        std::fs::create_dir_all(&locks).expect("locks dir");
+        std::fs::write(locks.join("ghost.lock"), b"").expect("stale lock");
+
+        let settings = Settings {
+            output_dir: output.to_string_lossy().into_owned(),
+            model_idle_minutes: 0,
+            ..Settings::default()
+        };
+        let mut queue = Queue::start_with_sweep(
+            settings,
+            AuthStateSnapshot::default(),
+            free_entitlements(),
+            state,
+            Arc::new(NullSink),
+            true,
+        );
+        assert!(queue.core.is_ok(), "queue did not start");
+        queue.close();
+        assert!(
+            root.join("keep").exists(),
+            "a claimed work directory was swept"
+        );
+        assert!(
+            !root.join("orphan").exists(),
+            "an orphan work directory was kept"
+        );
+        assert!(
+            !locks.join("ghost.lock").exists(),
+            "a stale lock file was kept"
+        );
+    }
+
+    #[test]
+    fn dedupe_key_ignores_case_www_fragment_and_trailing_slash() {
+        let a = dedupe_key("HTTPS://WWW.Example.com/Clip/#top").unwrap();
+        let b = dedupe_key("https://example.com/Clip").unwrap();
+        assert_eq!(a, b);
+    }
+
+    #[test]
+    fn dedupe_key_keeps_path_and_query_significant() {
+        assert_ne!(
+            dedupe_key("https://example.com/a?x=1").unwrap(),
+            dedupe_key("https://example.com/a?x=2").unwrap()
+        );
+        assert_ne!(
+            dedupe_key("https://example.com/a").unwrap(),
+            dedupe_key("https://example.com/b").unwrap()
+        );
+    }
+
+    #[test]
+    fn dedupe_key_is_none_for_non_web_inputs() {
+        assert_eq!(dedupe_key(r"C:\clips.mp4"), None);
+        assert_eq!(dedupe_key("ftp://example.com/a"), None);
+        assert_eq!(dedupe_key("https://localhost/a"), None);
+    }
+
+    #[test]
+    fn active_job_for_same_url_is_a_duplicate() {
+        let registry = vec![job("job-1", "https://example.com/a", Stage::Downloading)];
+        let incoming = job("job-2", "https://www.example.com/a/", Stage::Queued);
+        assert_eq!(
+            active_duplicate(&registry, &incoming),
+            Some(DuplicateSubmission {
+                input: "https://www.example.com/a/".into(),
+                existing_job_id: "job-1".into(),
+            })
+        );
+    }
+
+    #[test]
+    fn finished_job_is_not_a_duplicate_so_rerun_is_allowed() {
+        for stage in [Stage::Done, Stage::Error, Stage::Cancelled] {
+            let registry = vec![job("job-1", "https://example.com/a", stage)];
+            let incoming = job("job-2", "https://example.com/a", Stage::Queued);
+            assert_eq!(active_duplicate(&registry, &incoming), None, "{stage:?}");
+        }
+    }
+
+    #[test]
+    fn different_url_is_not_a_duplicate() {
+        let registry = vec![job("job-1", "https://example.com/a", Stage::Queued)];
+        let incoming = job("job-2", "https://example.com/b", Stage::Queued);
+        assert_eq!(active_duplicate(&registry, &incoming), None);
+    }
+
+    #[test]
+    fn local_file_inputs_are_never_deduplicated() {
+        let registry = vec![job("job-1", "/clips/a.mp4", Stage::Queued)];
+        let incoming = job("job-2", "/clips/a.mp4", Stage::Queued);
+        assert_eq!(active_duplicate(&registry, &incoming), None);
+    }
+}

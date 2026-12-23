@@ -472,3 +472,6 @@ pub(super) fn emit_bye_stdout(reason: &str) {
     };
     let _ = write_frame_stdout(&frame);
 }
+
+#[cfg(test)]
+mod tests;

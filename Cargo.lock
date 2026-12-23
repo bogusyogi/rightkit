@@ -13980,6 +13980,7 @@ dependencies = [
  "serde_json",
  "supports-color",
  "syntect",
+ "tempfile",
  "textwrap",
  "tokio",
  "tracing",

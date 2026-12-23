@@ -458,7 +458,7 @@ mod tests {
         pub struct Root(pub std::path::PathBuf);
         impl Root {
             pub fn new() -> Self {
-                let p = std::env::temp_dir().join(format!(
+                let p = crate::test_store::test_temp_dir().join(format!(
                     "gr-realesrgan-test-{}-{}",
                     std::process::id(),
                     std::time::SystemTime::now()

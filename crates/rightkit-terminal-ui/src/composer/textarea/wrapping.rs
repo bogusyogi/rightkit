@@ -219,3 +219,6 @@ pub(super) fn cursor_position(
         Some((row, col.min(width.saturating_sub(1))))
     }
 }
+
+#[cfg(test)]
+mod tests;

@@ -329,3 +329,237 @@ async fn run(
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn channel() -> (broadcast::Sender<()>, broadcast::Receiver<()>) {
+        broadcast::channel(16)
+    }
+
+    fn drain(rx: &mut broadcast::Receiver<()>) -> usize {
+        let mut n = 0;
+        while rx.try_recv().is_ok() {
+            n += 1;
+        }
+        n
+    }
+
+    #[test]
+    fn clamp_pushes_a_request_out_to_respect_the_frame_budget() {
+        let mut limiter = FrameRateLimiter::default();
+        let t0 = Instant::now();
+        assert_eq!(limiter.clamp_deadline(t0), t0);
+        limiter.mark_emitted(t0);
+        assert_eq!(limiter.clamp_deadline(t0), t0 + MIN_FRAME_INTERVAL);
+        let far = t0 + Duration::from_millis(500);
+        assert_eq!(limiter.clamp_deadline(far), far);
+    }
+
+    #[test]
+    fn may_emit_is_false_only_inside_the_budget_window() {
+        let mut limiter = FrameRateLimiter::default();
+        let t0 = Instant::now();
+        assert!(limiter.may_emit_at(t0));
+        limiter.mark_emitted(t0);
+        assert!(!limiter.may_emit_at(t0));
+        assert!(limiter.may_emit_at(t0 + MIN_FRAME_INTERVAL));
+    }
+
+    #[test]
+    fn a_million_coalesced_requests_store_one_deadline() {
+        let signal = CoalescedFrameSignal::default();
+        let base = Instant::now();
+        for offset in 0..1_000_000u64 {
+            signal.request(base + Duration::from_nanos(offset));
+        }
+        assert_eq!(signal.take(), Some(base));
+        assert_eq!(signal.take(), None);
+    }
+
+    #[test]
+    fn metrics_are_content_free_and_record_pressure_only() {
+        let metrics = RenderMetrics::default();
+        metrics.record_reflow();
+        metrics.record_frame(Duration::from_millis(20), Duration::from_millis(16));
+        metrics.record_input_latency(Duration::from_micros(42));
+        assert_eq!(
+            metrics.snapshot(),
+            RenderMetricsSnapshot {
+                redraws: 1,
+                reflows: 1,
+                coalesced_requests: 0,
+                immediate_requests: 0,
+                slow_frames: 1,
+                input_latency_samples: 1,
+                input_latency_micros: 42,
+                maintenance_ticks: 0,
+                timeline_entries: 0,
+                timeline_evicted: 0,
+            }
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_burst_is_bounded_by_the_frame_budget_not_the_request_count() {
+        let (tx, mut rx) = channel();
+        let requester = spawn(tx);
+        for _ in 0..500 {
+            requester.schedule_frame();
+        }
+        let intervals = 4;
+        tokio::time::advance(MIN_FRAME_INTERVAL * intervals).await;
+        tokio::task::yield_now().await;
+        let frames = drain(&mut rx);
+        assert!(frames >= 1, "the burst produced no frame at all");
+        assert!(frames <= intervals as usize + 1);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_immediate_request_does_not_discharge_a_pending_coalesced_batch() {
+        let (tx, mut rx) = channel();
+        let requester = spawn(tx);
+        requester.schedule_frame_in(Duration::from_millis(200));
+        tokio::task::yield_now().await;
+        requester.schedule_immediate();
+        tokio::task::yield_now().await;
+        assert_eq!(drain(&mut rx), 1, "keystroke should draw immediately");
+        tokio::time::advance(Duration::from_millis(400)).await;
+        tokio::task::yield_now().await;
+        assert_eq!(drain(&mut rx), 1, "pending coalesced batch was swallowed");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn immediate_frame_reclamps_an_already_pending_deadline() {
+        let (tx, mut rx) = channel();
+        let requester = spawn(tx);
+        requester.schedule_frame_in(Duration::from_millis(20));
+        tokio::task::yield_now().await;
+
+        tokio::time::advance(Duration::from_millis(19)).await;
+        requester.schedule_immediate();
+        tokio::task::yield_now().await;
+        assert_eq!(
+            drain(&mut rx),
+            1,
+            "input should draw before the batch deadline"
+        );
+
+        tokio::time::advance(Duration::from_millis(2)).await;
+        tokio::task::yield_now().await;
+        assert_eq!(
+            drain(&mut rx),
+            0,
+            "old deadline bypassed the shared frame limit"
+        );
+
+        tokio::time::advance(Duration::from_millis(9)).await;
+        tokio::task::yield_now().await;
+        assert_eq!(
+            drain(&mut rx),
+            1,
+            "re-clamping must preserve the final repaint"
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_earlier_request_wins_over_a_later_pending_one() {
+        let (tx, mut rx) = channel();
+        let requester = spawn(tx);
+        requester.schedule_frame_in(Duration::from_millis(500));
+        tokio::task::yield_now().await;
+        requester.schedule_frame();
+        tokio::task::yield_now().await;
+        tokio::time::advance(MIN_FRAME_INTERVAL * 4).await;
+        tokio::task::yield_now().await;
+        assert_eq!(drain(&mut rx), 1);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn back_to_back_immediate_requests_respect_the_frame_budget() {
+        let (tx, mut rx) = channel();
+        let requester = spawn(tx);
+        requester.schedule_immediate();
+        tokio::task::yield_now().await;
+        requester.schedule_immediate();
+        tokio::task::yield_now().await;
+        assert_eq!(drain(&mut rx), 1);
+        tokio::time::advance(MIN_FRAME_INTERVAL * 2).await;
+        tokio::task::yield_now().await;
+        assert_eq!(drain(&mut rx), 1, "deferred keystroke frame never fired");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn immediate_flood_cannot_starve_terminal_coalesced_repaint() {
+        let (tx, mut rx) = channel();
+        let requester = spawn(tx);
+        // Model/terminal state needs one final repaint.
+        requester.schedule_frame();
+        // Input flood is much larger than the bounded immediate queue.
+        for _ in 0..10_000 {
+            requester.schedule_immediate();
+        }
+        tokio::task::yield_now().await;
+        tokio::time::advance(MIN_FRAME_INTERVAL * 8).await;
+        tokio::task::yield_now().await;
+        assert!(
+            drain(&mut rx) >= 1,
+            "terminal repaint was starved by input flood"
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn ren002_immediate_input_preempts_continuously_ready_model_ingress() {
+        let (tx, mut rx) = channel();
+        let requester = spawn(tx);
+        let model_requester = requester.clone();
+        let model_flood = tokio::spawn(async move {
+            loop {
+                // Keep model ingress ready without making its repaint due;
+                // any draw observed before the deadline must be input-driven.
+                model_requester.schedule_frame_in(Duration::from_secs(10));
+                tokio::task::yield_now().await;
+            }
+        });
+
+        tokio::task::yield_now().await;
+        requester.schedule_immediate();
+        tokio::task::yield_now().await;
+        tokio::time::advance(Duration::from_millis(1)).await;
+        tokio::task::yield_now().await;
+
+        assert!(
+            rx.try_recv().is_ok(),
+            "continuous model invalidation must not delay cancellation/input repaint"
+        );
+        model_flood.abort();
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn ren002_simultaneous_flood_preserves_durable_settlement_repaint() {
+        let (tx, mut rx) = channel();
+        let requester = spawn(tx);
+        let model_requester = requester.clone();
+        let model_flood = tokio::spawn(async move {
+            loop {
+                model_requester.schedule_frame();
+                tokio::task::yield_now().await;
+            }
+        });
+
+        requester.schedule_frame();
+        for _ in 0..10_000 {
+            requester.schedule_immediate();
+        }
+        tokio::task::yield_now().await;
+        tokio::time::advance(MIN_FRAME_INTERVAL * 4).await;
+        tokio::task::yield_now().await;
+
+        assert!(
+            rx.try_recv().is_ok(),
+            "durable settlement/final repaint must survive simultaneous model and input flood"
+        );
+        model_flood.abort();
+    }
+}

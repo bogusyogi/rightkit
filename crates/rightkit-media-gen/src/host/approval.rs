@@ -314,8 +314,8 @@ mod tests {
     }
 
     fn temp(label: &str) -> PathBuf {
-        let dir =
-            std::env::temp_dir().join(format!("rightkit-approval-{label}-{}", std::process::id()));
+        let dir = crate::test_store::test_temp_dir()
+            .join(format!("rightkit-approval-{label}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir

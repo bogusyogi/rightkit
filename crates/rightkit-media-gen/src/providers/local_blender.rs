@@ -2156,7 +2156,7 @@ mod approval_gate_tests {
     use crate::host::approval;
 
     fn temp(label: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!(
+        let dir = crate::test_store::test_temp_dir().join(format!(
             "rightkit-blender-gate-{label}-{}",
             std::process::id()
         ));

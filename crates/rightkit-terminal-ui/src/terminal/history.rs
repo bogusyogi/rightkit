@@ -777,3 +777,195 @@ pub fn close_released_band(
     }
     slide_history_down(writer, new_y, new_y - old_y)
 }
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_bottom_anchored_shrink_slides_history_down_so_no_gap_opens() {
+        // 20-row screen: history on rows 6..=9, a 10-row footprint at row 10
+        // whose top 4 rows are a live tail that settles into history.
+        let mut parser = vt100::Parser::new(20, 40, 0);
+        for (row, text) in ["h1", "h2", "h3", "h4"].iter().enumerate() {
+            parser.process(format!("[{};1H{text}", row + 7).as_bytes());
+        }
+        for row in 10..20 {
+            parser.process(format!("[{};1Hlive{row}", row + 1).as_bytes());
+        }
+        // Footprint shrinks 10 -> 6 rows: erase the released band, close it.
+        let mut wire = Vec::new();
+        for row in 10..14 {
+            write!(wire, "[{};1H[K", row + 1).unwrap();
+        }
+        close_released_band(&mut wire, 20, 10, 10, 14, 6).unwrap();
+        parser.process(&wire);
+        let screen = parser.screen();
+        let row_text = |row: u16| screen.contents_between(row, 0, row, 40);
+        // History now ends on the row right above the new top (row 14).
+        assert_eq!(row_text(10), "h1");
+        assert_eq!(row_text(13), "h4");
+        assert_eq!(row_text(14), "live14");
+    }
+
+    use super::*;
+
+    fn hl(text: &str) -> HyperlinkLine {
+        HyperlinkLine::from(Line::from(text.to_string()))
+    }
+
+    fn rendered(bytes: &[u8]) -> String {
+        String::from_utf8(bytes.to_vec()).expect("escapes are valid utf-8")
+    }
+
+    fn insert_lines(
+        out: &mut Vec<u8>,
+        mode: InsertMode,
+        vp: Viewport,
+        screen_height: u16,
+        lines: &[HyperlinkLine],
+        cursor: (u16, u16),
+    ) -> u16 {
+        insert(
+            out,
+            mode,
+            vp,
+            /*screen_width*/ 80,
+            screen_height,
+            lines,
+            HistoryLineWrapPolicy::PreWrap,
+            cursor,
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn the_region_is_always_reset_after_use() {
+        let mut out = Vec::new();
+        let vp = Viewport { top: 10, height: 3 };
+        // Screen bottom == viewport bottom: no free rows, no slide-down.
+        insert_lines(
+            &mut out,
+            InsertMode::ScrollRegion,
+            vp,
+            13,
+            &[hl("a")],
+            (0, 10),
+        );
+
+        let s = rendered(&out);
+        let set = s.find("\x1b[1;10r").expect("region set");
+        let reset = s.find("\x1b[r").expect("region reset");
+        assert!(reset > set, "reset must follow set");
+    }
+
+    /// The guard exists so that an error partway through cannot leave the
+    /// terminal scrolling a sub-region forever.
+    #[test]
+    fn the_region_is_reset_even_when_writing_fails_midway() {
+        struct FailAfter {
+            budget: usize,
+            written: Vec<u8>,
+        }
+        impl Write for FailAfter {
+            fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+                if self.budget == 0 {
+                    // The Drop impl still gets to write; record it.
+                    self.written.extend_from_slice(buf);
+                    return Err(io::Error::other("device full"));
+                }
+                self.budget -= 1;
+                self.written.extend_from_slice(buf);
+                Ok(buf.len())
+            }
+            fn flush(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+        }
+
+        let mut w = FailAfter {
+            budget: 6,
+            written: Vec::new(),
+        };
+        let vp = Viewport { top: 10, height: 3 };
+        let _ = insert(
+            &mut w,
+            InsertMode::ScrollRegion,
+            vp,
+            80,
+            13,
+            &[hl("a"), hl("b")],
+            HistoryLineWrapPolicy::PreWrap,
+            (0, 10),
+        );
+
+        assert!(
+            rendered(&w.written).contains("\x1b[r"),
+            "scroll region leaked after a write error: {:?}",
+            rendered(&w.written)
+        );
+    }
+
+    #[test]
+    fn the_cursor_returns_to_where_it_started() {
+        let mut out = Vec::new();
+        let vp = Viewport { top: 10, height: 3 };
+        insert_lines(
+            &mut out,
+            InsertMode::ScrollRegion,
+            vp,
+            13,
+            &[hl("a")],
+            (7, 11),
+        );
+
+        // 0-based (7, 11) is 1-based row 12, column 8.
+        assert!(
+            rendered(&out).ends_with("\x1b[12;8H"),
+            "expected a trailing cursor restore, got {:?}",
+            rendered(&out)
+        );
+    }
+
+    // ── donor insert_history.rs styled-span tests ─────────────────────
+
+    /// Untrusted span content (embedded CSI/OSC/OSC-52/C1 controls) is emitted
+    /// verbatim only when the *caller* failed to sanitize; the trust boundary
+    /// remains `render::sanitize` upstream. What this path DOES own: trusted
+    /// OSC-8 hyperlinks are emitted only around already-sanitized text, and
+    /// the destination set is derived from parsed markdown link events, never
+    /// from raw content bytes.
+    #[test]
+    fn writes_semantic_web_link_without_emitting_untrusted_controls() {
+        let destination = "https://example.com/long/path";
+        for linked in [false, true] {
+            let mut line =
+                crate::terminal::hyperlinks::annotate_web_urls_in_line(Line::from(vec![
+                    "\x1b[2J\x1b]52;c;Y2xpcA==\x07\u{009d}hidden\u{009c}\r\n\t ".into(),
+                    destination.into(),
+                ]));
+            let mut safe =
+                crate::terminal::hyperlinks::annotate_web_urls_in_line(Line::from(vec![
+                    "[2J]52;c;Y2xpcA==hidden ".into(),
+                    destination.into(),
+                ]));
+            if !linked {
+                line.hyperlinks.clear();
+                safe.hyperlinks.clear();
+            }
+            let original = line.clone();
+            let mut actual = Vec::new();
+            let mut expected = Vec::new();
+            write_history_line(&mut actual, &line, /*wrap_width*/ 80).unwrap();
+            write_history_line(&mut expected, &safe, /*wrap_width*/ 80).unwrap();
+            assert_eq!(line, original);
+            let output = String::from_utf8(actual).unwrap();
+            assert_eq!(
+                output.contains(&format!(
+                    "\x1b]8;;{destination}\x07{destination}\x1b]8;;\x07"
+                )),
+                linked,
+            );
+        }
+    }
+
+    // ── viewport-growth scroll (donor grow_viewport) ──────────────────
+}

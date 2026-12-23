@@ -729,7 +729,7 @@ mod tests {
 
     /// A fresh folder under the temp dir, empty on return.
     fn scratch(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!(
+        let dir = crate::test_store::test_temp_dir().join(format!(
             "rightkit-media-gen-local-image-{}-{name}",
             std::process::id()
         ));

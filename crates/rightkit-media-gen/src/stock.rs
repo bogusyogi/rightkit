@@ -967,7 +967,8 @@ pub fn acquire_with(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::credentials::{test_store::MemCreds, CredentialSource};
+    use crate::credentials::CredentialSource;
+    use crate::test_store::MemCreds;
     use std::cell::RefCell;
     use std::sync::Arc;
 
@@ -1010,7 +1011,8 @@ mod tests {
     }
 
     fn ctx_with_keys() -> (Context, PathBuf) {
-        let dir = std::env::temp_dir().join(format!("stock-test-{}", uuid::Uuid::new_v4()));
+        let dir =
+            crate::test_store::test_temp_dir().join(format!("stock-test-{}", uuid::Uuid::new_v4()));
         let creds = Arc::new(MemCreds::new());
         creds.set("pexels", "PEXELS-TEST-KEY").unwrap();
         creds.set("pixabay", "PIXABAY-TEST-KEY").unwrap();
@@ -1155,8 +1157,13 @@ mod tests {
 
     #[test]
     fn missing_key_is_refused_before_any_request() {
-        let dir = std::env::temp_dir().join(format!("stock-test-{}", uuid::Uuid::new_v4()));
+        let dir =
+            crate::test_store::test_temp_dir().join(format!("stock-test-{}", uuid::Uuid::new_v4()));
         let ctx = Context::new(dir.clone()).with_credentials(Arc::new(MemCreds::new()));
+        // A real key in the environment would be picked up instead of "no key".
+        if crate::credentials::status_source(&ctx, "pexels") == Some("environment") {
+            return;
+        }
         let mock = Mock::new(vec![]);
         let err = acquire_with(
             &ctx,

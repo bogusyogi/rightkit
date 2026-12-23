@@ -632,8 +632,8 @@ mod tests {
 
     #[test]
     fn adopted_still_reports_dimensions() {
-        let data_dir =
-            std::env::temp_dir().join(format!("rightkit-descriptor-{}", uuid::Uuid::new_v4()));
+        let data_dir = crate::test_store::test_temp_dir()
+            .join(format!("rightkit-descriptor-{}", uuid::Uuid::new_v4()));
         let job_dir = data_dir.join("blender-jobs").join("job-1");
         fs::create_dir_all(&job_dir).unwrap();
         let bytes = png_bytes(7, 5);
@@ -664,8 +664,8 @@ mod tests {
     #[test]
     fn derived_job_records_parents_and_inherits_unknown_rights() {
         use crate::host::asset_facts::{EvidenceKind, OriginKind, RightsStatus};
-        let data_dir =
-            std::env::temp_dir().join(format!("rightkit-facts-{}", uuid::Uuid::new_v4()));
+        let data_dir = crate::test_store::test_temp_dir()
+            .join(format!("rightkit-facts-{}", uuid::Uuid::new_v4()));
         let ctx = Context::new(data_dir.clone());
         let parent = ctx.library_dir().join("parent-a");
         fs::create_dir_all(&parent).unwrap();
@@ -781,8 +781,8 @@ mod tests {
     #[test]
     fn voice_job_carries_its_voice_records_consent_without_clearing_rights() {
         use crate::host::asset_facts::{EvidenceKind, RightsStatus};
-        let data_dir =
-            std::env::temp_dir().join(format!("rightkit-voice-consent-{}", uuid::Uuid::new_v4()));
+        let data_dir = crate::test_store::test_temp_dir()
+            .join(format!("rightkit-voice-consent-{}", uuid::Uuid::new_v4()));
         let ctx = Context::new(data_dir.clone());
         let local = data_dir.join("voices").join("local");
         fs::create_dir_all(&local).unwrap();
@@ -887,8 +887,8 @@ mod tests {
 
     #[test]
     fn missing_adopted_file_yields_nulls() {
-        let missing =
-            std::env::temp_dir().join(format!("rightkit-missing-{}.mp4", uuid::Uuid::new_v4()));
+        let missing = crate::test_store::test_temp_dir()
+            .join(format!("rightkit-missing-{}.mp4", uuid::Uuid::new_v4()));
         let m = adopted_media("movie", &missing, 1234);
         assert_eq!(
             m,
@@ -927,7 +927,8 @@ mod tests {
 
     #[test]
     fn a_failed_row_drop_skips_only_that_job_in_cleanup_acked() {
-        let root = std::env::temp_dir().join(format!("rightkit-cleanup-{}", uuid::Uuid::new_v4()));
+        let root = crate::test_store::test_temp_dir()
+            .join(format!("rightkit-cleanup-{}", uuid::Uuid::new_v4()));
         fs::create_dir_all(&root).unwrap();
         let ctx = Context::new(root.clone());
         let stuck = acked_job(&ctx, "asset-stuck");
@@ -984,8 +985,8 @@ mod tests {
 
     #[test]
     fn any_other_failure_still_stops_cleanup_acked() {
-        let root =
-            std::env::temp_dir().join(format!("rightkit-cleanup-stop-{}", uuid::Uuid::new_v4()));
+        let root = crate::test_store::test_temp_dir()
+            .join(format!("rightkit-cleanup-stop-{}", uuid::Uuid::new_v4()));
         fs::create_dir_all(&root).unwrap();
         let ctx = Context::new(root.clone());
         let job = acked_job(&ctx, "asset-io");

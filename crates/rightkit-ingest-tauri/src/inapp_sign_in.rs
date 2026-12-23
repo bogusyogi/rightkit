@@ -150,3 +150,62 @@ pub fn close(app: &tauri::AppHandle) {
 pub fn cookies_path(sub: &str) -> PathBuf {
     crate::auth::auth_root().join(format!("{sub}_cookies.txt"))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn popup(raw: &str) -> bool {
+        allow_login_popup(&raw.parse::<Url>().expect("test url"))
+    }
+
+    #[test]
+    fn oauth_popups_stay_in_the_sign_in_window() {
+        assert!(popup(
+            "https://accounts.google.com/o/oauth2/v2/auth?client_id=x"
+        ));
+        assert!(popup("https://www.facebook.com/dialog/oauth?client_id=x"));
+        assert!(popup("https://appleid.apple.com/auth/authorize"));
+    }
+
+    #[test]
+    fn known_login_origins_are_allowed_and_lookalikes_refused() {
+        for raw in [
+            "https://www.instagram.com/accounts/login/",
+            "https://x.com/i/oauth2/authorize",
+            "https://api.twitter.com/oauth/authenticate",
+            "https://www.tiktok.com/login",
+            "https://www.threads.net/login",
+        ] {
+            assert!(popup(raw), "{raw} must open");
+        }
+        for raw in [
+            "https://evil.example.com/login",
+            "https://google.com.evil.example/auth",
+            "https://notgoogle.com/",
+            "https://evilx.com/",
+        ] {
+            assert!(!popup(raw), "{raw} must not open");
+        }
+    }
+
+    #[test]
+    fn a_non_web_popup_is_refused() {
+        for raw in [
+            "http://accounts.example.com/login",
+            "javascript:alert(1)",
+            "file:///C:/Windows/win.ini",
+            "data:text/html,hello",
+            "ms-settings:privacy",
+        ] {
+            assert!(!popup(raw), "{raw} must not open");
+        }
+    }
+
+    #[test]
+    fn the_sign_in_label_is_single_and_cookie_domains_are_declared() {
+        assert_eq!(SIGN_IN_LABEL, "sign-in");
+        assert_eq!(cookie_domains("instagram"), ["instagram.com"]);
+        assert!(cookie_domains("unknown").is_empty());
+    }
+}

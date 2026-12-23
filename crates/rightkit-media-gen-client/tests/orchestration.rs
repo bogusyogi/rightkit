@@ -11,7 +11,8 @@ use rightkit_engine_host::call::CallError;
 use rightkit_fs::digest::sha256_bytes;
 use rightkit_media_gen_client::orchestrator::{Orchestrator, WaitOptions};
 use rightkit_media_gen_client::{
-    Error, GenerateSpec, MediaKind, ProcessRunner, RawOutput, RequestEntry, RequestState, Runner,
+    Error, GenerateSpec, JobListQuery, MediaKind, ProcessRunner, RawOutput, RequestEntry,
+    RequestState, Runner,
 };
 use serde_json::{json, Value};
 use tempfile::TempDir;
@@ -31,6 +32,14 @@ struct State {
     crash_next_generate: bool,
     running: bool,
     clean_on_ack: bool,
+    /// A new job runs, logs progress on each `job status` and finishes on the second one.
+    progress: bool,
+    /// The most rows `job list` returns, whatever the caller asks for.
+    list_cap: Option<usize>,
+    /// `asset resolve` no longer knows any asset.
+    forgotten: bool,
+    /// The engine's probe could not read the asset.
+    null_media: bool,
     jobs: Vec<Job>,
 }
 
@@ -48,6 +57,10 @@ impl Default for State {
             crash_next_generate: false,
             running: false,
             clean_on_ack: false,
+            progress: false,
+            list_cap: None,
+            forgotten: false,
+            null_media: false,
             jobs: Vec::new(),
         }
     }
@@ -59,9 +72,12 @@ struct Job {
     status: String,
     acked_by: Option<String>,
     cleaned: bool,
+    prompt: String,
+    error: Value,
+    events: Vec<Value>,
 }
 
-/// The stand-in engine. A job completes at once unless `running` is set.
+/// The stand-in engine. A job completes at once unless `running` or `progress` is set.
 #[derive(Clone, Default)]
 struct Fake(Arc<Mutex<State>>);
 
@@ -78,10 +94,16 @@ impl Runner for Fake {
             None => json!({}),
         };
         let mut st = self.0.lock().unwrap();
+        let stderr = match words {
+            ["job", "status", id] if st.progress => {
+                format!("{}\n", progress_line(id, "running", "engine"))
+            }
+            _ => String::new(),
+        };
         let stdout = answer(&mut st, words, &input);
         Ok(RawOutput {
             stdout,
-            stderr: String::new(),
+            stderr,
             code: Some(0),
         })
     }
@@ -93,7 +115,8 @@ fn answer(st: &mut State, words: &[&str], input: &Value) -> String {
         ["models"] => models(st),
         ["generate", _] | ["media", "generate", _] => generate(st, input),
         ["job", "status", "--request-id", rid] => status_by_request(st, rid),
-        ["job", "status", id] => status(st, id),
+        ["job", "status", id] => status(st, id, input),
+        ["job", "list"] => list(st, input),
         ["job", "result", id] => result(st, id),
         ["job", "ack", id] => ack(st, id, input),
         ["job", "cancel", id] => cancel(st, id),
@@ -156,7 +179,14 @@ fn models(st: &State) -> String {
         kling["max_duration_s"] = json!(15);
         kling["default_duration_s"] = json!(5);
     }
-    json!([image, veo, wan, kling]).to_string()
+    // Its length follows the input audio: a range and no default.
+    let mut talk = json!({"provider": "wavespeed", "model": "infinitetalk", "kind": "video",
+        "label": "InfiniteTalk (length follows the audio)", "est_usd": 0.3});
+    if st.durations {
+        talk["min_duration_s"] = json!(3);
+        talk["max_duration_s"] = json!(600);
+    }
+    json!([image, veo, wan, kling, talk]).to_string()
 }
 
 fn job_view(job: &Job) -> Value {
@@ -167,9 +197,17 @@ fn job_view(job: &Job) -> Value {
         "attempts": 1,
         "est_usd": 0.02,
         "actual_usd": 0.021,
-        "error": null,
+        "error": job.error,
         "acked_by": job.acked_by,
+        "acked_at": job.acked_by.as_ref().map(|_| "2026-10-05T00:01:00Z"),
+        "request": {"prompt": job.prompt},
+        "progress": job.events.last(),
     })
+}
+
+fn progress_line(id: &str, status: &str, stage: &str) -> Value {
+    json!({"event": "job.progress", "job_id": id, "status": status, "stage": stage,
+        "attempt": 1, "at": "2026-10-05T00:00:00Z"})
 }
 
 fn generate(st: &mut State, input: &Value) -> String {
@@ -187,9 +225,17 @@ fn generate(st: &mut State, input: &Value) -> String {
     st.jobs.push(Job {
         id: id.clone(),
         request_id: rid.clone(),
-        status: if st.running { "running" } else { "complete" }.to_string(),
+        status: if st.running || st.progress {
+            "running"
+        } else {
+            "complete"
+        }
+        .to_string(),
         acked_by: None,
         cleaned: false,
+        prompt: input["prompt"].as_str().unwrap_or("").to_string(),
+        error: Value::Null,
+        events: Vec::new(),
     });
     if std::mem::take(&mut st.crash_next_generate) {
         // The job exists, but the engine died before its reply reached us.
@@ -200,11 +246,47 @@ fn generate(st: &mut State, input: &Value) -> String {
     .to_string()
 }
 
-fn status(st: &State, id: &str) -> String {
-    match st.jobs.iter().find(|j| j.id == id) {
-        Some(job) => job_view(job).to_string(),
-        None => error("not_found", "no such job"),
+/// The progress log comes with the record only when the caller asks for `events`.
+fn status(st: &mut State, id: &str, input: &Value) -> String {
+    let progress = st.progress;
+    let Some(job) = st.jobs.iter_mut().find(|j| j.id == id) else {
+        return error("not_found", "no such job");
+    };
+    if progress && job.status == "running" {
+        let done = !job.events.is_empty();
+        if done {
+            job.status = "complete".to_string();
+        }
+        let stage = if done { "complete" } else { "polling" };
+        let event = progress_line(&job.id, &job.status, stage);
+        job.events.push(event);
     }
+    let mut view = job_view(job);
+    if input["events"] == true {
+        view["events"] = json!(job.events);
+    }
+    view.to_string()
+}
+
+/// Newest first, filtered and cut as asked; `truncated` says that rows were left out.
+fn list(st: &State, input: &Value) -> String {
+    let asked = input["limit"].as_u64().unwrap_or(50) as usize;
+    let limit = asked.min(st.list_cap.unwrap_or(500));
+    let mut rows: Vec<Value> = st
+        .jobs
+        .iter()
+        .rev()
+        .filter(|j| {
+            input["request_id"]
+                .as_str()
+                .is_none_or(|r| j.request_id == r)
+        })
+        .filter(|j| input["status"].as_str().is_none_or(|s| j.status == s))
+        .map(job_view)
+        .collect();
+    let truncated = rows.len() > limit;
+    rows.truncate(limit);
+    json!({"jobs": rows, "truncated": truncated}).to_string()
 }
 
 fn status_by_request(st: &State, rid: &str) -> String {
@@ -235,6 +317,11 @@ fn result(st: &State, id: &str) -> String {
     } else {
         sha256_bytes(PAYLOAD)
     };
+    let (width, height) = if st.null_media {
+        (Value::Null, Value::Null)
+    } else {
+        (json!(1280), json!(720))
+    };
     json!({
         "job_id": job.id,
         "request_id": job.request_id,
@@ -249,7 +336,7 @@ fn result(st: &State, id: &str) -> String {
             "mime": "image/png",
             "provider": "asset-fake",
             "model": "asset-fake-img",
-            "media": {"kind": "image", "width": 1280, "height": 720, "duration_s": null},
+            "media": {"kind": "image", "width": width, "height": height, "duration_s": null},
         }],
     })
     .to_string()
@@ -277,6 +364,7 @@ fn cancel(st: &mut State, id: &str) -> String {
         Some(job) => {
             if job.status == "running" {
                 job.status = "cancelled".to_string();
+                job.error = json!({"code": "cancelled", "message": "cancelled by caller"});
             }
             job_view(job).to_string()
         }
@@ -285,7 +373,8 @@ fn cancel(st: &mut State, id: &str) -> String {
 }
 
 fn resolve(st: &State, id: &str) -> String {
-    let Some(job) = st.jobs.iter().find(|j| format!("asset-{}", j.id) == id) else {
+    let known = st.jobs.iter().find(|j| format!("asset-{}", j.id) == id);
+    let Some(job) = known.filter(|_| !st.forgotten) else {
         return error("asset_not_found", "no such asset");
     };
     let (path, exists) = match &st.resolved {
@@ -699,6 +788,8 @@ fn with_engine_durations_a_refused_video_length_is_never_journaled() {
         );
     }
     assert!(o.requests().unwrap().is_empty(), "nothing journaled");
+    let refused = o.check_spec(&video("fal", "fal-ai/veo3.1/fast", json!(5)));
+    assert_eq!(refused.unwrap_err().allowed, ["4", "6", "8"]);
 
     o.submit(
         &video("fal", "fal-ai/veo3.1/fast", json!(6)),
@@ -876,4 +967,186 @@ fn a_per_asset_provider_and_model_override_the_result_and_its_media_is_kept() {
     assert_eq!(r.media["width"], 1280);
     assert_eq!(r.kind, Some(MediaKind::Image));
     assert!(!r.needs_probe);
+}
+
+#[test]
+fn job_list_filters_and_reports_truncation() {
+    let h = harness();
+    h.fake.set(|st| st.list_cap = Some(2));
+    let o = h.orchestrator();
+    o.submit(&spec(), Some("req-0")).unwrap();
+    o.submit(&spec(), Some("req-1")).unwrap();
+    h.fake.set(|st| st.running = true);
+    o.submit(&spec(), Some("req-2")).unwrap();
+
+    // Two rows are far below the default limit: only the engine's flag says more exist.
+    let page = o.client().job_page(&JobListQuery::default()).unwrap();
+    assert_eq!(page.jobs.len(), 2);
+    assert!(page.truncated);
+
+    h.fake.set(|st| st.list_cap = None);
+    let one = o
+        .client()
+        .job_page(&JobListQuery {
+            request_id: Some("req-0".into()),
+            ..JobListQuery::default()
+        })
+        .unwrap();
+    assert_eq!(one.jobs.len(), 1);
+    assert_eq!(one.jobs[0].request_id.as_deref(), Some("req-0"));
+    assert!(!one.truncated);
+
+    let running = o
+        .client()
+        .job_page(&JobListQuery {
+            status: Some("running".into()),
+            ..JobListQuery::default()
+        })
+        .unwrap();
+    assert_eq!(running.jobs.len(), 1);
+    assert_eq!(running.jobs[0].request_id.as_deref(), Some("req-2"));
+    assert_eq!(o.client().job_list(1).unwrap().len(), 1);
+}
+
+#[test]
+fn job_record_carries_the_v2_fields() {
+    let h = harness();
+    h.fake.set(|st| st.progress = true);
+    let o = h.orchestrator();
+    let rid = finished_request(&o);
+    let rec = o.job_status(&rid).unwrap();
+    assert_eq!(rec.status, "complete");
+    assert!(rec.error.is_null());
+    assert_eq!(rec.request["prompt"], "a red fox");
+    assert_eq!(rec.progress["stage"], "complete");
+    assert_eq!(rec.progress["event"], "job.progress");
+    o.import(&rid).unwrap();
+    let rec = o.job_status(&rid).unwrap();
+    assert_eq!(rec.acked_by.as_deref(), Some("rightkit"));
+    assert!(rec.acked_at.is_some());
+
+    // A record that carries an `error` among other fields is a result, not an error reply.
+    h.fake.set(|st| {
+        st.progress = false;
+        st.running = true;
+    });
+    let sub = o.submit(&spec(), Some("req-stopped")).unwrap();
+    o.client().job_cancel(&sub.job_id).unwrap();
+    let rec = o.job_status("req-stopped").unwrap();
+    assert_eq!(rec.status, "cancelled");
+    assert_eq!(rec.error["code"], "cancelled");
+}
+
+#[test]
+fn job_progress_events_are_forwarded_once_each() {
+    let h = harness();
+    h.fake.set(|st| st.progress = true);
+    let o = h.orchestrator();
+    let events = Arc::new(Mutex::new(Vec::<Value>::new()));
+    let sink = events.clone();
+    o.set_event_sink(move |v| sink.lock().unwrap().push(v));
+    let rid = finished_request(&o);
+    assert_eq!(o.client().job_events("job-1").unwrap().len(), 2);
+
+    let ev = events.lock().unwrap();
+    // The persisted log, which every poll repeats in full.
+    let logged: Vec<&Value> = ev
+        .iter()
+        .filter(|v| v["event"] == "media_gen.job_progress" && v["request_id"] == rid.as_str())
+        .collect();
+    let stages: Vec<&str> = logged.iter().filter_map(|v| v["stage"].as_str()).collect();
+    assert_eq!(stages, ["polling", "complete"], "{ev:?}");
+    assert_eq!(logged[1]["job_id"], "job-1");
+    assert_eq!(logged[1]["status"], "complete");
+    assert_eq!(logged[1]["attempt"], 1);
+    assert!(logged[1]["at"].is_string());
+    // A line on the engine's stderr reaches the host too.
+    assert!(ev
+        .iter()
+        .any(|v| v["event"] == "media_gen.job_progress" && v["stage"] == "engine"));
+}
+
+#[test]
+fn resolve_saying_not_exists_or_unknown_asset_is_source_missing() {
+    let h = harness();
+    let gone = h.root.path().join("library").join("gone.png");
+    h.fake.set(|st| st.asset_path = gone);
+    let o = h.orchestrator();
+    let rid = finished_request(&o);
+    let known = o.client().asset_resolve("asset-job-1").unwrap().unwrap();
+    assert!(!known.exists);
+    assert!(o.client().asset_resolve("nope").unwrap().is_none());
+
+    h.fake.set(|st| st.forgotten = true);
+    let err = o.import(&rid).unwrap_err();
+    assert!(matches!(err, Error::SourceMissing { .. }), "{err:?}");
+    assert!(media_files(&h.project).is_empty());
+    assert!(o.imports().unwrap().is_empty());
+    assert_eq!(o.client().job_status("job-1").unwrap().acked_by, None);
+}
+
+#[test]
+fn null_probe_is_flagged_so_the_caller_falls_back_to_ffprobe() {
+    let h = harness();
+    h.fake.set(|st| st.null_media = true);
+    let o = h.orchestrator();
+    let recs = o.generate_and_import(&spec(), None, &fast()).unwrap();
+    assert!(recs[0].media["width"].is_null());
+    assert!(
+        recs[0].needs_probe,
+        "an image without dimensions must be probed"
+    );
+    assert!(o.imports().unwrap()[0].needs_probe);
+}
+
+#[test]
+fn with_engine_durations_a_default_joins_the_other_params_and_a_replay_is_the_same_request() {
+    let h = harness();
+    h.fake.set(|st| st.durations = true);
+    let o = h.orchestrator();
+    let mut s = video("wavespeed", "kling-3-pro", json!(null));
+    s.params = json!({"aspect": "16:9"});
+    let first = o.submit(&s, Some("req-default")).unwrap();
+    assert_eq!(
+        o.request("req-default").unwrap().params,
+        json!({"aspect": "16:9", "duration": 5})
+    );
+    let replay = o.submit(&s, Some("req-default")).unwrap();
+    assert_eq!(replay.job_id, first.job_id);
+    assert!(replay.deduplicated);
+
+    // A model without a default is left alone.
+    o.submit(
+        &video("wavespeed", "infinitetalk", json!(null)),
+        Some("req-talk"),
+    )
+    .unwrap();
+    assert!(o.request("req-talk").unwrap().params["duration"].is_null());
+}
+
+#[test]
+fn without_the_capability_labels_are_enforced_and_no_default_is_added() {
+    let h = harness();
+    let o = h.orchestrator();
+    assert!(!o.models().unwrap().structured_durations);
+    let err = o
+        .submit(&video("wavespeed", "wan-ultra", json!(6)), None)
+        .unwrap_err();
+    assert!(
+        matches!(err, Error::InvalidParams { ref field, .. } if field == "params.duration"),
+        "{err:?}"
+    );
+    assert!(o.requests().unwrap().is_empty(), "nothing journaled");
+
+    // A one-value label is only the model's default: the engine decides.
+    o.submit(&video("fal", "fal-ai/veo3.1/fast", json!(5)), None)
+        .unwrap();
+    o.submit(&video("fal", "fal-ai/veo3.1/fast", json!(6)), None)
+        .unwrap();
+    o.submit(
+        &video("wavespeed", "kling-3-pro", json!(null)),
+        Some("req-no-default"),
+    )
+    .unwrap();
+    assert!(o.request("req-no-default").unwrap().params["duration"].is_null());
 }

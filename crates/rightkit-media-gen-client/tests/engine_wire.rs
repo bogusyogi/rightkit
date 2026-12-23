@@ -5,7 +5,7 @@
 use rightkit_engine_host::call::CallError;
 use rightkit_media_gen_client::{
     media_needs_probe, parse_label_durations, progress_event, DurationRule, Error, GenerateSpec,
-    GenerationClient, JobListQuery, MediaKind, ModelCatalog, RawOutput, ResultDescriptor, Runner,
+    GenerationClient, JobListQuery, MediaKind, ModelCatalog, RawOutput, Runner,
 };
 use serde_json::{json, Value};
 
@@ -81,7 +81,8 @@ fn a_result_descriptor_reads_its_assets_and_ignores_flattened_fields() {
             "bytes": 3, "mime": "image/png",
             "media": {"kind": "image", "width": 2, "height": 3, "duration_s": null}}],
     });
-    let d: ResultDescriptor = serde_json::from_value(v).unwrap();
+    let client = GenerationClient::new(Canned(v.to_string()));
+    let d = client.job_result("j1").unwrap();
     assert_eq!(d.assets.len(), 1);
     assert_eq!(d.assets[0].asset_id, "a1");
     assert_eq!(d.assets[0].provider, None);
@@ -92,7 +93,63 @@ fn a_result_descriptor_reads_its_assets_and_ignores_flattened_fields() {
 
     let without_assets =
         json!({"job_id": "j1", "asset_id": "FLAT", "path": "/nope", "sha256": "0"});
-    assert!(serde_json::from_value::<ResultDescriptor>(without_assets).is_err());
+    let client = GenerationClient::new(Canned(without_assets.to_string()));
+    assert!(matches!(
+        client.job_result("j1"),
+        Err(Error::BadOutput { .. })
+    ));
+}
+
+#[test]
+fn durations_come_from_the_engine_catalog_and_bad_ones_are_refused() {
+    let labels = ModelCatalog::from_value(&json!([
+        {"provider": "p", "model": "wan", "kind": "video", "label": "Wan (5 or 8 s)"},
+        {"provider": "p", "model": "kling", "kind": "video", "label": "Kling (3-15 s)"},
+        {"provider": "p", "model": "dear", "kind": "image", "label": "Dear", "est_usd": 0.2},
+        {"provider": "p", "model": "cheap", "kind": "image", "label": "Cheap", "est_usd": 0.01},
+        {"provider": "p", "model": "unpriced", "kind": "image", "label": "Unpriced"},
+        {"provider": "heygen", "model": "avatar-video", "kind": "avatar", "label": "Avatar"},
+    ]));
+    assert_eq!(labels.cheapest("image").unwrap().model, "cheap");
+    assert_eq!(labels.get("heygen", "avatar-video").unwrap().kind, "avatar");
+    for (model, value, accepted) in [
+        ("wan", json!(5), true),
+        ("wan", json!("8s"), true),
+        ("wan", json!(6), false),
+        ("wan", json!("abc"), false),
+        ("kling", json!(3), true),
+        ("kling", json!(15), true),
+        ("kling", json!(2), false),
+        ("kling", json!("16s"), false),
+        ("not-listed", json!(7), true),
+    ] {
+        let checked = labels.validate(&video("p", model, value.clone()));
+        assert_eq!(checked.is_ok(), accepted, "{model} {value}");
+    }
+    let refused = labels.validate(&video("p", "wan", json!(6))).unwrap_err();
+    assert_eq!(refused.field, "params.duration");
+    assert_eq!(refused.allowed, ["5", "8"]);
+    assert!(refused.message.contains("5 or 8"), "{}", refused.message);
+
+    let structured = ModelCatalog::from_value_structured(&json!([
+        {"provider": "p", "model": "one", "kind": "video", "label": "One (4 s)",
+            "durations_s": [4]},
+        {"provider": "p", "model": "talk", "kind": "video", "label": "Talk",
+            "min_duration_s": 3, "max_duration_s": 600},
+    ]));
+    assert_eq!(
+        structured.get("p", "one").unwrap().durations,
+        DurationRule::Set { secs: vec![4] }
+    );
+    for (model, value, accepted) in [
+        ("one", json!(4), true),
+        ("one", json!(6), false),
+        ("talk", json!(600), true),
+        ("talk", json!(601), false),
+    ] {
+        let checked = structured.validate(&video("p", model, value.clone()));
+        assert_eq!(checked.is_ok(), accepted, "{model} {value}");
+    }
 }
 
 #[test]

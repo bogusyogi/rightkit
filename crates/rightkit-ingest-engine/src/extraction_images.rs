@@ -210,3 +210,83 @@ pub(crate) fn write_image_outputs(
         .map_err(|e| ExtractionError::other(format!("save image history: {e}")));
     saved
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rightkit_ingest_protocol::{JobInfo, Kind, MediaAction, MediaSpec, Stage};
+    use rightkit_library::{HistoryRow, Store};
+    use std::path::PathBuf;
+
+    fn job(kind: Kind, input: &str) -> JobInfo {
+        JobInfo {
+            id: "job1".into(),
+            input: input.into(),
+            kind,
+            stage: Stage::Queued,
+            pct: 0,
+            title: None,
+            error: None,
+            error_kind: None,
+            needs_auth: None,
+            media: Some(MediaSpec {
+                action: MediaAction::Images,
+                ..MediaSpec::default()
+            }),
+            attach_to: None,
+            prepared: None,
+        }
+    }
+
+    #[test]
+    fn empty_image_list_is_an_error_not_a_row() {
+        let root = tempfile::tempdir().unwrap();
+        let j = job(Kind::TikTok, "https://tiktok.com/@u/photo/1");
+        assert!(write_image_outputs(root.path(), &j, None, root.path(), &[], &[]).is_err());
+    }
+
+    #[test]
+    fn image_job_writes_a_history_row_listing_the_files() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join("AbC");
+        std::fs::create_dir_all(&dir).unwrap();
+        let files: Vec<PathBuf> = (1..=2)
+            .map(|i| {
+                let p = dir.join(format!("slide_{i:02}.png"));
+                std::fs::write(&p, b"12345").unwrap();
+                p
+            })
+            .collect();
+        let j = job(Kind::InstagramPost, "https://instagram.com/p/AbC/");
+        write_image_outputs(root.path(), &j, Some("cap"), &dir, &files, &[1]).unwrap();
+
+        let rec = Store::open(&root.path().join("history.db"))
+            .unwrap()
+            .get("job1")
+            .unwrap()
+            .expect("row");
+        assert_eq!(rec.kind, "carousel");
+        assert_eq!(
+            rec.media_action.as_deref(),
+            Some(MEDIA_ACTION_DOWNLOAD_IMAGES)
+        );
+        assert_eq!(
+            rec.slide_dir.as_deref(),
+            Some(path_to_string(&dir).as_str())
+        );
+        assert!(rec.txt_path.is_none());
+        let row = HistoryRow::from(rec);
+        let meta = ImageDownloadMeta::from_row_meta(
+            row.media_action.as_deref(),
+            row.media_meta.as_deref(),
+        )
+        .expect("image meta");
+        assert_eq!(meta.count, 2);
+        assert_eq!(meta.bytes, 10);
+        assert_eq!(meta.fallback, vec![1]);
+        assert_eq!(
+            meta.files,
+            files.iter().map(|f| path_to_string(f)).collect::<Vec<_>>()
+        );
+    }
+}

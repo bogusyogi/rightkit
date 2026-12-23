@@ -2109,10 +2109,11 @@ mod tests {
         }
         crate::entitlement::install(Box::new(AllowAll));
     }
-    use crate::credentials::{test_store::MemCreds, CredentialSource};
+    use crate::credentials::CredentialSource;
     use crate::providers::{
         Durations, GenRequest, Kind, ModelInfo, Output, PollOutcome, ProviderError, SubmitOutcome,
     };
+    use crate::test_store::MemCreds;
     use std::io::{Read, Write};
     use std::net::TcpListener;
     use std::sync::Arc;
@@ -2120,7 +2121,8 @@ mod tests {
     struct Dir(PathBuf);
     impl Dir {
         fn new() -> Self {
-            let p = std::env::temp_dir().join(format!("rightkit-voices-test-{}", new_id("")));
+            let p = crate::test_store::test_temp_dir()
+                .join(format!("rightkit-voices-test-{}", new_id("")));
             std::fs::create_dir_all(&p).unwrap();
             Dir(p)
         }
@@ -2216,6 +2218,10 @@ mod tests {
     fn list_without_key_falls_back_to_builtin_and_tolerates_empty_local() {
         let d = Dir::new();
         let ctx = ctx_with(&d, None);
+        // A real key in the environment would be picked up instead of "no key".
+        if crate::credentials::status_source(&ctx, "elevenlabs") == Some("environment") {
+            return;
+        }
         let r = list_with(&ctx, "http://127.0.0.1:1", &json!({})).unwrap();
         let v = r["voices"].as_array().unwrap();
         assert!(v.iter().any(|x| x["provider"] == "elevenlabs"
@@ -2311,25 +2317,25 @@ mod tests {
         std::fs::write(local_dir(&ctx).join("vr-a.pb"), b"p").unwrap();
         set_default(&ctx, &json!({"provider": "local", "voice_id": "vr-a"})).unwrap();
         assert_eq!(
-            delete_with(&ctx, "http://x", &json!({"id": "base"}))
+            delete_with(&ctx, "http://127.0.0.1:1", &json!({"id": "base"}))
                 .unwrap_err()
                 .code,
             "invalid_input"
         );
         assert_eq!(
-            delete_with(&ctx, "http://x", &json!({"id": "../vr-a"}))
+            delete_with(&ctx, "http://127.0.0.1:1", &json!({"id": "../vr-a"}))
                 .unwrap_err()
                 .code,
             "invalid_input"
         );
-        delete_with(&ctx, "http://x", &json!({"id": "vr-a"})).unwrap();
+        delete_with(&ctx, "http://127.0.0.1:1", &json!({"id": "vr-a"})).unwrap();
         assert!(
             !local_dir(&ctx).join("vr-a.pb").exists()
                 && !local_dir(&ctx).join("vr-a.json").exists()
         );
         assert!(stored_defaults(&ctx).get("local").is_none());
         assert_eq!(
-            delete_with(&ctx, "http://x", &json!({"id": "vr-a"}))
+            delete_with(&ctx, "http://127.0.0.1:1", &json!({"id": "vr-a"}))
                 .unwrap_err()
                 .code,
             "voice_not_found"
@@ -2441,7 +2447,7 @@ mod tests {
         assert_eq!(third["imported"].as_array().unwrap().len(), 1);
 
         // They appear in the library, unverified.
-        let l = list_with(&ctx, "http://x", &json!({"provider": "local"})).unwrap();
+        let l = list_with(&ctx, "http://127.0.0.1:1", &json!({"provider": "local"})).unwrap();
         assert_eq!(l["voices"].as_array().unwrap().len(), 3);
         assert!(l["voices"]
             .as_array()
@@ -2567,7 +2573,7 @@ mod tests {
         // Dry run: validated, notice returned, no key lookup and no network (the base is unreachable).
         let input =
             json!({"name": "Adrian", "audio_path": wav_file(&d), "consent": true, "dry_run": true});
-        let r = clone_with(&ctx_with(&d, None), "http://x", &input).unwrap();
+        let r = clone_with(&ctx_with(&d, None), "http://127.0.0.1:1", &input).unwrap();
         assert_eq!(
             (r["dry_run"].as_bool(), r["cost_notice"].as_str()),
             (Some(true), Some(CLONE_COST_NOTICE))
@@ -2576,7 +2582,7 @@ mod tests {
         assert_eq!(
             clone_with(
                 &ctx_with(&d, None),
-                "http://x",
+                "http://127.0.0.1:1",
                 &json!({"name": "x", "dry_run": true})
             )
             .unwrap_err()
@@ -2612,28 +2618,30 @@ mod tests {
             v
         };
         assert_eq!(
-            clone_with(&ctx, "http://x", &ok(json!({"name": "  "})))
+            clone_with(&ctx, "http://127.0.0.1:1", &ok(json!({"name": "  "})))
                 .unwrap_err()
                 .code,
             "invalid_input"
         );
         assert_eq!(
-            clone_with(&ctx, "http://x", &ok(json!({"audio_path": "/nope/a.wav"})))
-                .unwrap_err()
-                .code,
+            clone_with(
+                &ctx,
+                "http://127.0.0.1:1",
+                &ok(json!({"audio_path": "/nope/a.wav"}))
+            )
+            .unwrap_err()
+            .code,
             "invalid_input"
         );
         assert_eq!(
-            clone_with(&ctx, "http://x", &ok(json!({"audio_path": "/etc/hosts"})))
-                .unwrap_err()
-                .code,
+            clone_with(
+                &ctx,
+                "http://127.0.0.1:1",
+                &ok(json!({"audio_path": "/etc/hosts"}))
+            )
+            .unwrap_err()
+            .code,
             "invalid_input"
-        );
-        assert_eq!(
-            clone_with(&ctx_with(&d, None), "http://x", &ok(json!({})))
-                .unwrap_err()
-                .code,
-            "no_credentials"
         );
         let (base, _) = mock(|_, p, _| match p {
             "/v1/user" => (200, tier_body(true)),
@@ -2645,6 +2653,17 @@ mod tests {
         let e = clone_with(&ctx, &base, &ok(json!({}))).unwrap_err();
         assert_eq!(e.code, "clone_not_allowed");
         assert!(!e.message.contains(KEY));
+        // Last, because a real key in the environment would be picked up instead of "no key".
+        let nokey = ctx_with(&d, None);
+        if crate::credentials::status_source(&nokey, "elevenlabs") == Some("environment") {
+            return;
+        }
+        assert_eq!(
+            clone_with(&nokey, "http://127.0.0.1:1", &ok(json!({})))
+                .unwrap_err()
+                .code,
+            "no_credentials"
+        );
     }
 
     // ---- batch
@@ -2921,18 +2940,22 @@ mod tests {
         assert_eq!(dry["lines"], 2);
         assert!((dry["est_usd"].as_f64().unwrap() - 1.5).abs() < 1e-9);
         assert!(seen.lock().unwrap().is_empty() && !batches_dir(&ctx).exists());
-        // No credentials: aborts before any job exists.
-        let nokey = ctx_with(&d, None);
-        let err =
-            batch_with(&nokey, &provs, &bin(json!({"text": "hi"})), RunMode::None).unwrap_err();
-        assert_eq!(err.code, "no_credentials");
-        assert!(!batches_dir(&nokey).exists());
         assert_eq!(
             batch_status(&ctx, &json!({"batch_id": "ghost"}))
                 .unwrap_err()
                 .code,
             "batch_not_found"
         );
+        // No credentials: aborts before any job exists.
+        let nokey = ctx_with(&d, None);
+        // A real key in the environment would be picked up instead of "no key".
+        if crate::credentials::status_source(&nokey, "elevenlabs") == Some("environment") {
+            return;
+        }
+        let err =
+            batch_with(&nokey, &provs, &bin(json!({"text": "hi"})), RunMode::None).unwrap_err();
+        assert_eq!(err.code, "no_credentials");
+        assert!(!batches_dir(&nokey).exists());
     }
 
     #[test]

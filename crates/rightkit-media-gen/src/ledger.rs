@@ -2324,8 +2324,8 @@ mod tests {
     use crate::Context;
 
     fn db() -> (Db, std::path::PathBuf) {
-        let dir =
-            std::env::temp_dir().join(format!("rightkit-ledger-test-{}", uuid::Uuid::new_v4()));
+        let dir = crate::test_store::test_temp_dir()
+            .join(format!("rightkit-ledger-test-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
         let ctx = Context::new(dir.clone());
         (crate::store::open(&ctx).unwrap(), dir)
@@ -2775,7 +2775,7 @@ mod tests {
         // Any other refusal passes through unchanged.
         let (same, other) = split_refusal(JobError::new("spend_cap", "daily cap"));
         assert_eq!(
-            (same.code.as_str(), other.code.as_str(), other.details()),
+            (same.code.as_str(), other.code.as_str(), other.details),
             ("spend_cap", "spend_cap", None)
         );
     }

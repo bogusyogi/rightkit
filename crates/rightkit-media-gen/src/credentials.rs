@@ -208,10 +208,10 @@ mod tests {
         move |n| m.get(n).cloned()
     }
 
-    fn ctx() -> (Context, Arc<test_store::MemCreds>) {
-        let creds = Arc::new(test_store::MemCreds::new());
+    fn ctx() -> (Context, Arc<crate::test_store::MemCreds>) {
+        let creds = Arc::new(crate::test_store::MemCreds::new());
         (
-            Context::new(std::env::temp_dir()).with_credentials(creds.clone()),
+            Context::new(crate::test_store::test_temp_dir()).with_credentials(creds.clone()),
             creds,
         )
     }
@@ -319,94 +319,5 @@ mod tests {
             Some("SECRET-WS")
         );
         assert_eq!(get_with_env(&ctx, "heygen", &env).unwrap(), None);
-    }
-}
-
-#[cfg(test)]
-mod test_store {
-    //! An in-memory credential store for tests: a `Store` over a map in this process. It never
-    //! reaches the OS keychain, a file or the network.
-
-    use std::collections::HashMap;
-    use std::sync::{Arc, Mutex};
-
-    use rightkit_credentials::{
-        Backend, Config, Interaction, Namespace, Result as CredResult, Secret, Store,
-    };
-
-    use super::CredentialSource;
-
-    #[derive(Default)]
-    pub(crate) struct MemBackend {
-        items: Mutex<HashMap<String, Vec<u8>>>,
-    }
-
-    impl Backend for MemBackend {
-        fn name(&self) -> &'static str {
-            "test-memory"
-        }
-        fn get(&self, _: &Namespace, account: &str, _: Interaction) -> CredResult<Option<Secret>> {
-            let items = self.items.lock().unwrap();
-            Ok(items.get(account).map(|b| Secret::from_bytes(b.clone())))
-        }
-        fn exists(&self, _: &Namespace, account: &str, _: Interaction) -> CredResult<bool> {
-            Ok(self.items.lock().unwrap().contains_key(account))
-        }
-        fn set(
-            &self,
-            _: &Namespace,
-            account: &str,
-            secret: &Secret,
-            _: Interaction,
-        ) -> CredResult<()> {
-            self.items
-                .lock()
-                .unwrap()
-                .insert(account.to_string(), secret.expose_bytes().to_vec());
-            Ok(())
-        }
-        fn add_if_absent(
-            &self,
-            _: &Namespace,
-            account: &str,
-            secret: &Secret,
-            _: Interaction,
-        ) -> CredResult<bool> {
-            let mut items = self.items.lock().unwrap();
-            if items.contains_key(account) {
-                return Ok(false);
-            }
-            items.insert(account.to_string(), secret.expose_bytes().to_vec());
-            Ok(true)
-        }
-        fn delete(&self, _: &Namespace, account: &str, _: Interaction) -> CredResult<bool> {
-            Ok(self.items.lock().unwrap().remove(account).is_some())
-        }
-    }
-
-    /// A credential source over one in-memory store (service: the host app identifier).
-    pub(crate) struct MemCreds {
-        store: Store,
-    }
-
-    impl std::fmt::Debug for MemCreds {
-        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-            f.write_str("MemCreds(in-memory store)")
-        }
-    }
-
-    impl MemCreds {
-        pub(crate) fn new() -> Self {
-            let ns = Namespace::new(super::service()).expect("fixed service");
-            Self {
-                store: Store::open(Config::new(ns).backend(Arc::new(MemBackend::default()))),
-            }
-        }
-    }
-
-    impl CredentialSource for MemCreds {
-        fn store(&self) -> &Store {
-            &self.store
-        }
     }
 }

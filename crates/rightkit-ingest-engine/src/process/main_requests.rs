@@ -719,3 +719,6 @@ impl crate::cloud_sync_bridge::EngineBridge for LocalCloudBridge {
         history::import_transcript(&settings, item)
     }
 }
+
+#[cfg(test)]
+mod tests;
