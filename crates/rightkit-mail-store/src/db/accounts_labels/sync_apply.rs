@@ -46,3 +46,49 @@ pub fn apply_labels(
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn test_conn() -> Connection {
+        crate::db::semantic::vec_ext::ensure_registered();
+        let conn = Connection::open_in_memory().expect("open in-memory db");
+        conn.execute_batch("PRAGMA foreign_keys = ON;")
+            .expect("enable fk");
+        crate::db::migrations::migrate(&conn).expect("migrate");
+        crate::db::ensure_runtime_schema(&conn).expect("ensure runtime schema");
+        conn
+    }
+
+    #[test]
+    fn sync_lease_acquire_and_contention() {
+        let conn = test_conn();
+        upsert_account(&conn, "a@x.com").unwrap();
+        assert!(
+            try_acquire_sync_lease(&conn, "a@x.com", "s1", 60_000).unwrap(),
+            "first claim acquires"
+        );
+        assert!(
+            !try_acquire_sync_lease(&conn, "a@x.com", "s2", 60_000).unwrap(),
+            "second claim blocked by the live lease"
+        );
+        release_sync_lease(&conn, "a@x.com").unwrap();
+        assert!(
+            try_acquire_sync_lease(&conn, "a@x.com", "s2", 60_000).unwrap(),
+            "claim succeeds once released"
+        );
+    }
+
+    #[test]
+    fn expired_sync_lease_is_reclaimable() {
+        let conn = test_conn();
+        upsert_account(&conn, "a@x.com").unwrap();
+        // A ttl in the past means the lease is already expired the instant it is set.
+        assert!(try_acquire_sync_lease(&conn, "a@x.com", "s1", -1).unwrap());
+        assert!(
+            try_acquire_sync_lease(&conn, "a@x.com", "s2", 60_000).unwrap(),
+            "an expired lease can be reclaimed by another owner"
+        );
+    }
+}

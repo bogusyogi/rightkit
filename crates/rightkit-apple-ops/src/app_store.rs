@@ -719,3 +719,44 @@ fn same_origin_next(raw: &str) -> Result<Url, String> {
     }
     Ok(url)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn mutation_defaults_to_redacted_dry_run() {
+        let args = json!({"action":"request","method":"POST","path":"/v1/apps","body":{"data":{"type":"apps"}}});
+        let plan = plan_for(args.as_object().unwrap(), true).unwrap();
+        let result = template_result(&plan, args.as_object().unwrap());
+        assert_eq!(result["dryRun"], true);
+        assert_eq!(result["request"]["headers"]["Authorization"], "<redacted>");
+        assert_eq!(result["request"]["method"], "POST");
+    }
+
+    #[test]
+    fn paths_are_restricted_to_supported_https_api() {
+        assert!(normalize_path("https://evil.example/v1/apps").is_err());
+        assert!(normalize_path("/v1/apps/../keys").is_err());
+        assert!(normalize_path("/v3/apps").is_err());
+        assert!(normalize_path("/v1/apps").is_ok());
+    }
+
+    #[test]
+    fn next_links_are_same_origin_and_bounded() {
+        let url =
+            same_origin_next("https://api.appstoreconnect.apple.com/v1/apps?cursor=1").unwrap();
+        assert_eq!(url.path(), "/v1/apps");
+        assert!(same_origin_next("https://evil.example/v1/apps").is_err());
+        assert!(same_origin_next("https://api.appstoreconnect.apple.com:8443/v1/apps").is_err());
+        assert!(bounded_pages(Some(&json!(0))).is_err());
+        assert!(bounded_pages(Some(&json!(MAX_MAX_PAGES + 1))).is_err());
+    }
+
+    #[test]
+    fn initial_request_origin_rejects_nonstandard_port() {
+        let url = Url::parse("https://api.appstoreconnect.apple.com:8443/v1/apps").unwrap();
+        assert!(validate_origin(&url).is_err());
+    }
+}

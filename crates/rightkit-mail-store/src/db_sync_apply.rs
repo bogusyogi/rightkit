@@ -388,3 +388,396 @@ pub fn get_history_id(conn: &Connection, account_id: &str) -> Result<Option<Stri
         Err(e) => Err(format!("get history_id: {e}")),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rightkit_google_apis::gmail::{
+        DeltaOutcome, FetchedAttachment, FetchedMessage, SyncOutcome, SyncResult, SyncWork,
+    };
+
+    fn test_conn() -> Connection {
+        crate::db::semantic::vec_ext::ensure_registered();
+        let conn = Connection::open_in_memory().expect("open in-memory db");
+        conn.execute_batch("PRAGMA foreign_keys = ON;")
+            .expect("enable fk");
+        crate::db::migrations::migrate(&conn).expect("migrate");
+        crate::db::ensure_runtime_schema(&conn).expect("ensure runtime schema");
+        conn
+    }
+
+    fn msg(thread: &str, labels: &[&str], unread: bool, date: i64) -> FetchedMessage {
+        FetchedMessage {
+            id: format!("{thread}-{date}"),
+            thread_id: thread.to_string(),
+            from_name: "S".into(),
+            from_addr: "s@x.com".into(),
+            to_addrs: "me@x.com".into(),
+            cc_addrs: String::new(),
+            reply_to: None,
+            list_unsubscribe: None,
+            auth_results: None,
+            subject: "subj".into(),
+            snippet: "snip".into(),
+            internal_date: date,
+            unread,
+            label_ids: labels.iter().map(|s| s.to_string()).collect(),
+            body_plain: Some("body".into()),
+            body_html: None,
+            has_attachments: false,
+            attachments: Vec::new(),
+            size_estimate: None,
+            rfc822_message_id: None,
+        }
+    }
+
+    fn full(history_id: Option<&str>) -> SyncWork {
+        SyncWork::Full(SyncResult {
+            outcome: SyncOutcome {
+                messages: vec![msg("t1", &["INBOX"], true, 1)],
+                skipped: Vec::new(),
+            },
+            labels: Vec::new(),
+            history_id: history_id.map(str::to_string),
+        })
+    }
+
+    // The store must persist exactly the cursor captured before listing and fetching.
+    #[test]
+    fn full_pass_stores_the_pre_fetch_cursor() {
+        let conn = test_conn();
+        upsert_account(&conn, "a@x.com").unwrap();
+        apply_sync_work(&conn, "a@x.com", full(Some("100"))).unwrap();
+        assert_eq!(
+            get_history_id(&conn, "a@x.com").unwrap().as_deref(),
+            Some("100")
+        );
+    }
+
+    // A pass that produced no cursor leaves the stored cursor unchanged.
+    #[test]
+    fn pass_without_a_cursor_leaves_stored_cursor_unchanged() {
+        let conn = test_conn();
+        upsert_account(&conn, "a@x.com").unwrap();
+        set_history_id(&conn, "a@x.com", "50").unwrap();
+        apply_sync_work(&conn, "a@x.com", full(None)).unwrap();
+        assert_eq!(
+            get_history_id(&conn, "a@x.com").unwrap().as_deref(),
+            Some("50")
+        );
+    }
+
+    #[test]
+    fn cursor_never_moves_backwards() {
+        let conn = test_conn();
+        upsert_account(&conn, "a@x.com").unwrap();
+        set_history_id(&conn, "a@x.com", "900").unwrap();
+        set_history_id(&conn, "a@x.com", "100").unwrap();
+        assert_eq!(
+            get_history_id(&conn, "a@x.com").unwrap().as_deref(),
+            Some("900")
+        );
+        // Numeric, not lexicographic: "1000" > "900".
+        set_history_id(&conn, "a@x.com", "1000").unwrap();
+        assert_eq!(
+            get_history_id(&conn, "a@x.com").unwrap().as_deref(),
+            Some("1000")
+        );
+    }
+
+    /// A delta to history 200. A clean one carries its new cursor; one with failed fetches
+    /// does not (the cursor is clamped), so it can only move past them by the retry rule.
+    fn delta(changed: Vec<FetchedMessage>, failed_ids: Vec<String>) -> SyncWork {
+        SyncWork::Delta(DeltaOutcome {
+            changed,
+            deleted: Vec::new(),
+            new_history_id: failed_ids.is_empty().then(|| "200".to_string()),
+            latest_history_id: Some("200".into()),
+            stale: false,
+            failed: failed_ids.len(),
+            failed_ids,
+        })
+    }
+
+    #[test]
+    fn apply_delta_updates_labels_and_deletes() {
+        let conn = test_conn();
+        upsert_account(&conn, "a@x.com").unwrap();
+        let mut with_pdf = msg("t2", &["INBOX"], false, 20);
+        with_pdf.has_attachments = true;
+        with_pdf.attachments = vec![FetchedAttachment {
+            attachment_id: "att-t2".into(),
+            filename: "deleted.pdf".into(),
+            mime_type: "application/pdf".into(),
+            size: 42,
+            content_id: None,
+        }];
+        apply_messages(
+            &conn,
+            "a@x.com",
+            &[msg("t1", &["INBOX"], false, 10), with_pdf],
+        )
+        .unwrap();
+        assert_eq!(list_threads(&conn, None, "INBOX").unwrap().len(), 2);
+
+        // t1's message is archived (INBOX -> SENT) and t2's message is deleted.
+        let changed = vec![msg("t1", &["SENT"], false, 10)];
+        let deleted = vec!["t2-20".to_string()];
+        apply_delta(&conn, "a@x.com", &changed, &deleted).unwrap();
+
+        assert!(
+            list_threads(&conn, None, "INBOX").unwrap().is_empty(),
+            "t1 archived out of INBOX, t2 deleted"
+        );
+        let sent = list_threads(&conn, None, "SENT").unwrap();
+        assert_eq!(sent.len(), 1);
+        assert_eq!(sent[0].thread_id, "t1");
+        let stale_attachments: i64 = conn
+            .query_row(
+                "SELECT count(*) FROM attachments WHERE account_id='a@x.com' AND message_id='t2-20'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(
+            stale_attachments, 0,
+            "deleted messages leave no attachment rows"
+        );
+    }
+
+    #[test]
+    fn empty_delta_advances_cursor_without_audit() {
+        let conn = test_conn();
+        upsert_account(&conn, "a@x.com").unwrap();
+        apply_sync_work(&conn, "a@x.com", delta(Vec::new(), Vec::new())).unwrap();
+        assert_eq!(
+            get_history_id(&conn, "a@x.com").unwrap().as_deref(),
+            Some("200"),
+            "cursor advances on a clean empty delta"
+        );
+        let audits: i64 = conn
+            .query_row(
+                "SELECT count(*) FROM audit_log WHERE account_id='a@x.com' AND kind='sync'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(audits, 0, "no audit row for a no-op delta");
+    }
+
+    #[test]
+    fn delta_with_failed_fetch_holds_cursor() {
+        let conn = test_conn();
+        upsert_account(&conn, "a@x.com").unwrap();
+        set_history_id(&conn, "a@x.com", "100").unwrap();
+        let work = SyncWork::Delta(DeltaOutcome {
+            changed: vec![msg("t1", &["INBOX"], false, 10)],
+            deleted: Vec::new(),
+            new_history_id: None,
+            latest_history_id: Some("200".into()),
+            stale: false,
+            failed: 1,
+            failed_ids: vec!["missing-later".into()],
+        });
+        apply_sync_work(&conn, "a@x.com", work).unwrap();
+        // The fetched change is applied, but the cursor is held so the next delta retries the id.
+        assert_eq!(list_threads(&conn, None, "INBOX").unwrap().len(), 1);
+        assert_eq!(
+            get_history_id(&conn, "a@x.com").unwrap().as_deref(),
+            Some("100"),
+            "cursor not advanced while a change is unreconciled"
+        );
+    }
+
+    /// A message that already failed twice, long enough ago to count again, is given up on
+    /// this pass: the cursor moves past it so the account keeps syncing.
+    #[test]
+    fn delta_failure_past_the_retry_budget_advances_the_cursor() {
+        let conn = test_conn();
+        upsert_account(&conn, "a@x.com").unwrap();
+        set_history_id(&conn, "a@x.com", "100").unwrap();
+        set_setting(
+            &conn,
+            &delta_failures_key("a@x.com"),
+            r#"{"stuck-msg":[2,0]}"#,
+        )
+        .unwrap();
+        apply_sync_work(
+            &conn,
+            "a@x.com",
+            delta(Vec::new(), vec!["stuck-msg".into()]),
+        )
+        .unwrap();
+        assert_eq!(
+            get_history_id(&conn, "a@x.com").unwrap().as_deref(),
+            Some("200"),
+            "the third counted failure is skipped so the account can keep syncing"
+        );
+    }
+
+    /// A metadata-only refresh of a message must not clear the attachment flag or body
+    /// already stored for it.
+    #[test]
+    fn metadata_refresh_keeps_known_attachment_flag_and_body() {
+        let conn = test_conn();
+        upsert_account(&conn, "a@x.com").unwrap();
+        let mut full = msg("t1", &["INBOX"], false, 10);
+        full.has_attachments = true;
+        full.body_plain = Some("full body".into());
+        apply_messages(&conn, "a@x.com", std::slice::from_ref(&full)).unwrap();
+
+        let mut metadata = full;
+        metadata.has_attachments = false;
+        metadata.body_plain = None;
+        metadata.body_html = None;
+        metadata.snippet = "metadata refresh".into();
+        apply_messages(&conn, "a@x.com", &[metadata]).unwrap();
+
+        let has_attachments: i64 = conn
+            .query_row(
+                "SELECT has_attachments FROM messages WHERE account_id = 'a@x.com' AND id = 't1-10'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        let body_count: i64 = conn
+            .query_row(
+                "SELECT count(*) FROM message_bodies WHERE account_id = 'a@x.com' AND message_id = 't1-10'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(has_attachments, 1);
+        assert_eq!(body_count, 1);
+    }
+
+    type RowidPairs = Vec<(i64, String)>;
+
+    /// The search index's rowids and the messages' rowids, both keyed by message id.
+    fn fts_and_message_rowids(conn: &Connection) -> (RowidPairs, RowidPairs) {
+        let pairs = |sql: &str| -> RowidPairs {
+            conn.prepare(sql)
+                .unwrap()
+                .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+                .unwrap()
+                .map(Result::unwrap)
+                .collect()
+        };
+        (
+            pairs("SELECT rowid, message_id FROM fts_messages ORDER BY message_id"),
+            pairs("SELECT rowid, id FROM messages ORDER BY id"),
+        )
+    }
+
+    #[test]
+    fn apply_keys_fts_rows_by_message_rowid() {
+        let conn = test_conn();
+        upsert_account(&conn, "a@x.com").unwrap();
+        let msgs = vec![
+            msg("t1", &["INBOX"], true, 20),
+            msg("t2", &["SENT"], false, 10),
+        ];
+        apply_messages(&conn, "a@x.com", &msgs).unwrap();
+
+        let (fts, messages) = fts_and_message_rowids(&conn);
+        assert_eq!(fts.len(), 2);
+        assert_eq!(fts, messages, "fts rowids must mirror messages rowids");
+
+        // Re-applying (the upsert path) must not duplicate or re-key rows.
+        apply_messages(&conn, "a@x.com", &msgs).unwrap();
+        assert_eq!(fts_and_message_rowids(&conn), (fts, messages));
+    }
+
+    #[test]
+    fn delta_delete_removes_exactly_the_deleted_fts_row() {
+        let conn = test_conn();
+        upsert_account(&conn, "a@x.com").unwrap();
+        let m1 = msg("t1", &["INBOX"], true, 20);
+        let m2 = msg("t2", &["INBOX"], false, 10);
+        apply_messages(&conn, "a@x.com", &[m1.clone(), m2.clone()]).unwrap();
+
+        apply_delta(&conn, "a@x.com", &[], std::slice::from_ref(&m1.id)).unwrap();
+
+        let (fts, messages) = fts_and_message_rowids(&conn);
+        assert_eq!(messages.len(), 1);
+        assert_eq!(
+            fts, messages,
+            "surviving fts row still keyed to its message"
+        );
+        assert_eq!(
+            fts[0].1, m2.id,
+            "only the non-deleted message stays indexed"
+        );
+    }
+
+    /// A pre-v9 database with a legacy search row keyed to an unrelated rowid is upgraded: the
+    /// index is rebuilt so each message has one row keyed to its `messages.rowid`.
+    #[test]
+    fn migration_rekeys_legacy_fts_rows() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch("PRAGMA foreign_keys = ON;").unwrap();
+        conn.execute_batch(crate::db_schema::SCHEMA_V1).unwrap();
+        conn.execute_batch("PRAGMA user_version = 1;").unwrap();
+        conn.execute(
+            "INSERT INTO accounts(id, display_name, color, created_at)
+               VALUES('a@x.com','a','#fff',1)",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO messages(account_id,id,thread_id,subject,snippet,internal_date,label_ids,unread,has_attachments)
+               VALUES('a@x.com','m1','t1','hello world','snip',1,'[\"INBOX\"]',1,0)",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO fts_messages(rowid, message_id, account_id, subject, from_text, body)
+               VALUES(999,'m1','a@x.com','hello world','', 'snip')",
+            [],
+        )
+        .unwrap();
+
+        crate::db::migrations::migrate(&conn).unwrap();
+        // The upgrade registers a rebuild; drive it to completion as the host's worker does.
+        while crate::db::fts_index::rebuild_step(&conn, 50).unwrap()
+            != crate::db::fts_index::RebuildStep::Swapped
+        {}
+
+        let (fts, messages) = fts_and_message_rowids(&conn);
+        assert_eq!(fts.len(), 1, "rebuild keeps exactly one row per message");
+        assert_eq!(fts, messages, "legacy fts row re-keyed to messages.rowid");
+        let hits: i64 = conn
+            .query_row(
+                "SELECT count(*) FROM fts_messages WHERE fts_messages MATCH '\"hello\"'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(hits, 1, "content still searchable after the rebuild");
+    }
+
+    /// Search text is user input: punctuation that FTS5 reads as syntax must not fail the query.
+    #[test]
+    fn search_tolerates_fts_special_chars() {
+        let conn = test_conn();
+        upsert_account(&conn, "a@x.com").unwrap();
+        apply_messages(&conn, "a@x.com", &[msg("t1", &["INBOX"], false, 10)]).unwrap();
+        for q in [
+            "appeal/review",
+            "a:b",
+            "c^d",
+            "(foo)",
+            "- minus",
+            "/",
+            "***",
+        ] {
+            assert!(
+                crate::db::search_threads_scoped(&conn, q, None, None, None).is_ok(),
+                "query {q:?} must not fail FTS5"
+            );
+        }
+    }
+}
+
+#[cfg(test)]
+mod repair_tests;

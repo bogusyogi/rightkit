@@ -119,3 +119,100 @@ impl Drop for BreakerAdmission {
         }
     }
 }
+
+#[cfg(test)]
+mod circuit_breaker_tests {
+    use super::*;
+    use crate::agent_providers::client::{CapacityError, RequestAuthorityErrorV1};
+
+    const MIN_SAMPLES: u32 = 5;
+
+    #[test]
+    fn breaker_relevant_failure_scoped_to_transient_provider_side_errors() {
+        assert!(is_breaker_relevant_failure(Some(&ProviderError::Http {
+            status: 429,
+            body: String::new()
+        })));
+        assert!(is_breaker_relevant_failure(Some(&ProviderError::Http {
+            status: 503,
+            body: String::new()
+        })));
+        assert!(is_breaker_relevant_failure(Some(&ProviderError::Network(
+            "connection reset".into()
+        ))));
+        assert!(is_breaker_relevant_failure(Some(
+            &ProviderError::RateLimited {
+                retry_after_secs: 1
+            }
+        )));
+        // Permanent, per-request failures never trip a breaker meant to
+        // protect against a *degraded provider* — retrying wouldn't help,
+        // and they shouldn't refuse a later, corrected request.
+        assert!(!is_breaker_relevant_failure(Some(&ProviderError::Auth)));
+        assert!(!is_breaker_relevant_failure(Some(&ProviderError::Http {
+            status: 400,
+            body: String::new()
+        })));
+        assert!(!is_breaker_relevant_failure(Some(&ProviderError::Sse(
+            "bad chunk".into()
+        ))));
+        assert!(!is_breaker_relevant_failure(None));
+    }
+
+    #[test]
+    fn capacity_errors_are_breaker_irrelevant() {
+        assert!(!is_breaker_relevant_failure(Some(
+            &ProviderError::Capacity(CapacityError::CapacityUnavailable {
+                route_id: "route".into(),
+                reason: "no capacity".into(),
+            },)
+        )));
+        assert!(!is_breaker_relevant_failure(Some(
+            &ProviderError::Capacity(CapacityError::FinalInsertionOverBudget {
+                measured_tokens: 10,
+                effective_budget_tokens: 9,
+            },)
+        )));
+        assert!(!is_breaker_relevant_failure(Some(
+            &ProviderError::Capacity(CapacityError::ContinuationReauthorizationRequired,)
+        )));
+    }
+
+    #[test]
+    fn authority_errors_are_breaker_irrelevant() {
+        for error in [
+            RequestAuthorityErrorV1::Unavailable {
+                reason: "offline".into(),
+            },
+            RequestAuthorityErrorV1::Denied {
+                reason: "policy".into(),
+            },
+            RequestAuthorityErrorV1::ContinuationReauthorizationRequired,
+            RequestAuthorityErrorV1::InvalidResponse {
+                reason: "identity".into(),
+            },
+        ] {
+            assert!(!is_breaker_relevant_failure(Some(
+                &ProviderError::Authority(error)
+            )));
+        }
+    }
+
+    #[test]
+    fn keyed_per_host_state_is_independent() {
+        let key_a = "https://host-a.example/v1";
+        let key_b = "https://host-b.example/v1";
+        for _ in 0..MIN_SAMPLES {
+            let mut admission = breaker_admit(key_a, "model").expect("host A admits");
+            admission.record(false);
+        }
+        assert!(
+            breaker_admit(key_a, "model").is_none(),
+            "host A tripped its own breaker"
+        );
+        assert!(
+            breaker_admit(key_b, "model").is_some(),
+            "host B's breaker is independent of host A's"
+        );
+    }
+}

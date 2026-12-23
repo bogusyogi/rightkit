@@ -2855,3 +2855,63 @@ pub fn catalog() -> Value {
         "upstream": {"ported": ported.as_slice(), "composed": composed.as_slice(), "mapped": mapped.as_slice(), "excluded": excluded.as_slice(), "mapping_note": "Composed entries retain workflow semantics through multiple native operations; mapped entries have only a partial native route and are not claimed absorbed.", "excluded_reasons": excluded_reasons.iter().map(|(name, reason)| json!({"name": name, "reason": reason})).collect::<Vec<_>>()},
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn rejects_shell_and_option_injection() {
+        let args = json!({"project": "Demo.xcodeproj", "scheme": "-bad", "shell": "xcodebuild"});
+        assert!(invoke("project.build", &args).await.is_err());
+        let args =
+            json!({"project": "Demo.xcodeproj", "scheme": "Demo", "raw_args": ["-destination"]});
+        assert!(invoke("project.build", &args).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn process_and_lldb_tokens_are_bounded() {
+        assert!(invoke("mac.stop", &json!({"process_name": ".*"}))
+            .await
+            .is_err());
+        assert!(invoke("mac.stop", &json!({"process_name": "-Demo"}))
+            .await
+            .is_err());
+        let process = invoke("mac.stop", &json!({"process_name": "My App"}))
+            .await
+            .unwrap();
+        assert_eq!(process["args"][1], "My App");
+        let helper = invoke("mac.stop", &json!({"process_name": "Foo.Helper"}))
+            .await
+            .unwrap();
+        assert_eq!(helper["args"][1], "Foo\\.Helper");
+        let value = invoke(
+            "debug.breakpoint",
+            &json!({"pid": 1234, "action": "add", "file": "Sources/My App.swift", "line": 42}),
+        )
+        .await
+        .unwrap();
+        let args = value["args"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|item| item.as_str().unwrap())
+            .collect::<Vec<_>>();
+        assert!(args
+            .iter()
+            .any(|arg| arg.contains("breakpoint set --file \"")
+                && arg.contains("My App.swift\" --line 42")));
+        assert!(invoke(
+            "debug.breakpoint",
+            &json!({"pid": 1234, "action": "add", "file": "bad\npath.swift", "line": 42})
+        )
+        .await
+        .is_err());
+        assert!(invoke(
+            "debug.breakpoint",
+            &json!({"pid": 1234, "action": "add", "file": "bad\x60path.swift", "line": 42})
+        )
+        .await
+        .is_err());
+    }
+}

@@ -753,3 +753,55 @@ fn write_input(stdin: &mut ChildStdin, bytes: &[u8], state: &WriterState) -> io:
         other => other,
     }
 }
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::{run, run_with_stdin, RunOptions};
+    use std::time::Duration;
+
+    #[test]
+    fn a_quick_program_returns_its_output_and_status() {
+        let options = RunOptions::new(Duration::from_secs(10));
+        let output = run("sh", ["-c", "printf hi; exit 3"], &options).unwrap();
+        assert!(!output.timed_out);
+        assert_eq!(output.status.code(), Some(3));
+        assert_eq!(output.stdout.bytes, b"hi".to_vec());
+    }
+
+    #[test]
+    fn a_program_running_within_the_deadline_is_not_signalled() {
+        let options = RunOptions::new(Duration::from_secs(10));
+        let output = run("sh", ["-c", "sleep 1; printf done"], &options).unwrap();
+        assert!(!output.timed_out);
+        assert!(output.status.success());
+        assert_eq!(output.stdout.bytes, b"done".to_vec());
+    }
+
+    #[test]
+    fn a_slow_program_is_terminated_at_the_deadline() {
+        let options = RunOptions::new(Duration::from_millis(200));
+        let output = run("sh", ["-c", "sleep 30"], &options).unwrap();
+        assert!(output.timed_out);
+    }
+
+    #[test]
+    fn stdin_input_reaches_the_child_and_early_exit_is_not_an_error() {
+        let options = RunOptions::new(Duration::from_secs(10));
+        let output = run_with_stdin("sh", ["-c", "cat"], b"hello", &options).unwrap();
+        assert!(output.status.success());
+        assert_eq!(output.stdout.bytes, b"hello".to_vec());
+        // The child exits at once without reading: input far larger than a pipe buffer
+        // breaks the writer's pipe, which is a normal early exit with the child's status.
+        let big = vec![b'x'; 1 << 20];
+        let output = run_with_stdin("sh", ["-c", "exit 7"], &big, &options).unwrap();
+        assert_eq!(output.status.code(), Some(7));
+    }
+
+    #[test]
+    fn output_past_the_cap_is_truncated_not_blocking() {
+        let options = RunOptions::new(Duration::from_secs(10)).stdout_cap(4);
+        let output = run("sh", ["-c", "head -c 100000 /dev/zero"], &options).unwrap();
+        assert_eq!(output.stdout.bytes.len(), 4);
+        assert!(output.stdout.truncated);
+    }
+}

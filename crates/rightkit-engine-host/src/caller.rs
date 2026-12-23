@@ -171,3 +171,41 @@ pub fn apply(
     std::env::set_var(&name, &caller.label);
     Ok(Some(caller))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn names_become_slugs_and_unsafe_names_are_refused() {
+        let c = parse_caller("My App").unwrap();
+        assert_eq!((c.slug.as_str(), c.label.as_str()), ("my-app", "My App"));
+        assert!(parse_caller("").is_err());
+        assert!(parse_caller("a/b").is_err());
+        assert!(parse_caller("..").is_err());
+        assert!(parse_caller("--").is_err());
+        assert!(parse_caller(&"x".repeat(41)).is_err());
+    }
+
+    #[test]
+    fn flag_beats_environment_and_blank_counts_as_unset() {
+        assert_eq!(
+            resolve_caller_from(Some("Flag"), Some("Env")).unwrap().slug,
+            "flag"
+        );
+        assert_eq!(resolve_caller_from(None, Some("Env")).unwrap().slug, "env");
+        assert_eq!(resolve_caller_from(Some(" "), None).unwrap(), Caller::cli());
+    }
+
+    #[test]
+    fn flags_are_taken_out_of_argv() {
+        let mut argv: Vec<String> = ["job", "run", "--caller", "App", "--budget", "3", "j1"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        let flags = CallerFlags::take(&mut argv, &["--budget"]);
+        assert_eq!(argv, ["job", "run", "j1"]);
+        assert_eq!(flags.caller.as_deref(), Some("App"));
+        assert_eq!(flags.extra_value("--budget"), Some("3"));
+    }
+}

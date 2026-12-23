@@ -82,5 +82,10 @@ app-client = ["remote-loopback", "dep:rightkit-http", "dep:tokio", "dep:futures-
 name = "budget"
 harness = false
 
+[[test]]
+name = "loopback"
+path = "tests/loopback.rs"
+required-features = ["remote-loopback"]
+
 [dev-dependencies]
 tempfile = "3"

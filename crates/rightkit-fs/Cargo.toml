@@ -9,7 +9,7 @@ readme = "README.md"
 repository = "https://github.com/bogusyogi/rightkit"
 keywords = ["filesystem", "atomic-write", "file-lock", "symlink", "permissions"]
 categories = ["filesystem"]
-include = ["src/**", "README.md", "LICENSE-MIT", "LICENSE-APACHE"]
+include = ["src/**", "tests/**", "README.md", "LICENSE-MIT", "LICENSE-APACHE"]
 
 [[bin]]
 name = "rightkit-clonefile"
@@ -20,6 +20,96 @@ required-features = ["json"]
 name = "publish_dir_policy"
 path = "tests/publish_dir_policy.rs"
 required-features = ["fs"]
+
+[[test]]
+name = "atomic_checked"
+path = "tests/atomic_checked.rs"
+required-features = ["fs"]
+
+[[test]]
+name = "atomic_digest"
+path = "tests/atomic_digest.rs"
+required-features = ["fs", "digest"]
+
+[[test]]
+name = "atomic_exclusive"
+path = "tests/atomic_exclusive.rs"
+required-features = ["fs"]
+
+[[test]]
+name = "atomic_namespace"
+path = "tests/atomic_namespace.rs"
+required-features = ["fs"]
+
+[[test]]
+name = "atomic_options"
+path = "tests/atomic_options.rs"
+required-features = ["fs"]
+
+[[test]]
+name = "atomic_privacy"
+path = "tests/atomic_privacy.rs"
+required-features = ["fs"]
+
+[[test]]
+name = "atomic_dacl_windows"
+path = "tests/atomic_dacl_windows.rs"
+required-features = ["fs"]
+
+[[test]]
+name = "acl_macos"
+path = "tests/acl_macos.rs"
+required-features = ["fs"]
+
+[[test]]
+name = "state_durability"
+path = "tests/state_durability.rs"
+required-features = ["fs"]
+
+[[test]]
+name = "transaction"
+path = "tests/transaction.rs"
+required-features = ["transaction"]
+
+[[test]]
+name = "private_keeps_locks"
+path = "tests/private_keeps_locks.rs"
+required-features = ["lock"]
+
+[[test]]
+name = "lock_reparse"
+path = "tests/lock_reparse.rs"
+required-features = ["lock"]
+
+[[test]]
+name = "lock_alias"
+path = "tests/lock_alias.rs"
+required-features = ["lock"]
+
+[[test]]
+name = "lock_cross_process"
+path = "tests/lock_cross_process.rs"
+required-features = ["lock"]
+
+[[test]]
+name = "lock_spawn"
+path = "tests/lock_spawn.rs"
+required-features = ["lock"]
+
+[[test]]
+name = "lock_owner"
+path = "tests/lock_owner.rs"
+required-features = ["json"]
+
+[[test]]
+name = "write_locks"
+path = "tests/write_locks.rs"
+required-features = ["lock"]
+
+[[test]]
+name = "stored_zip"
+path = "tests/stored_zip.rs"
+required-features = ["zip"]
 
 [[bin]]
 name = "rightkit-swap"
@@ -64,6 +154,9 @@ zeroize = { version = "1.9", optional = true }
 
 [target.'cfg(unix)'.dependencies]
 libc = { version = "0.2", optional = true }
+
+[dev-dependencies]
+tempfile = "3"
 
 [package.metadata.rightkit]
 continuous = "held-resource"

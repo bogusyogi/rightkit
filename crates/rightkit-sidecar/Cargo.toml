@@ -34,6 +34,10 @@ windows-sys = { version = "0.61.2", features = [
     "Win32_System_Threading",
 ] }
 
+[dev-dependencies]
+# Tests build `serde_json::value::RawValue`, which serde_json gates behind `raw_value`.
+serde_json = { version = "1.0.154", features = ["raw_value"] }
+
 [package.metadata.rightkit]
 continuous = false
 continuous_reason = "bounded JSON-lines framing primitives driven by the caller's reads and writes; no thread-spawn, task-spawn, sleep, timer, listener or watcher in non-test src (checked by runtime-budgets.mjs)"

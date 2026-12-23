@@ -1840,3 +1840,78 @@ fn process_is_running(pid: NonZeroU32) -> io::Result<bool> {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_strict_detached_spawn_passes_other_failures_through_untyped() {
+        let command = super::OwnedCommand::new("rightkit-no-such-program-for-strict-detach");
+        let Err(error) = command.spawn_uncontained_detached_strict() else {
+            panic!("a missing program must not spawn");
+        };
+        assert!(error
+            .get_ref()
+            .and_then(|source| source.downcast_ref::<super::BreakawayDenied>())
+            .is_none());
+    }
+
+    #[test]
+    fn a_strict_detached_spawn_still_rejects_kill_on_parent_exit() {
+        let mut command = super::OwnedCommand::new("unused");
+        command.kill_on_parent_exit(true);
+        let Err(error) = command.spawn_uncontained_detached_strict() else {
+            panic!("a detached spawn must not accept the parent-death tie");
+        };
+        assert_eq!(error.kind(), std::io::ErrorKind::InvalidInput);
+    }
+
+    #[test]
+    fn a_detached_spawn_rejects_kill_on_parent_exit() {
+        // Rejected before anything is started, so the program never needs to exist.
+        let mut command = super::OwnedCommand::new("unused");
+        command.kill_on_parent_exit(true);
+        let Err(error) = command.spawn_uncontained_detached() else {
+            panic!("a detached spawn must not accept the parent-death tie");
+        };
+        assert_eq!(error.kind(), std::io::ErrorKind::InvalidInput);
+    }
+
+    /// Hosts other than Linux and macOS have no parent-death primitive: the option fails closed,
+    /// and the program is never started (it would create the marker file).
+    #[cfg(all(unix, not(any(target_os = "linux", target_os = "macos"))))]
+    #[test]
+    fn a_host_without_a_parent_death_primitive_refuses_before_starting_anything() {
+        let marker =
+            std::env::temp_dir().join(format!("rightkit-process-untied-{}", std::process::id()));
+        let _ = std::fs::remove_file(&marker);
+        let mut command = super::OwnedCommand::new("/usr/bin/touch");
+        command.command_mut().arg(&marker);
+        command.kill_on_parent_exit(true);
+        let Err(error) = command.spawn() else {
+            panic!("kill_on_parent_exit must not run the child untied");
+        };
+        assert_eq!(error.kind(), std::io::ErrorKind::Unsupported);
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        assert!(!marker.exists(), "the program ran");
+    }
+}
+
+#[cfg(test)]
+mod tree_listing_tests {
+    use super::listed_or_error;
+
+    #[test]
+    fn an_unknown_group_listing_is_an_error_not_an_empty_tree() {
+        let error = listed_or_error(None).expect_err("unknown must not read as empty");
+        assert!(
+            error.to_string().contains("could not be fully listed"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn a_known_listing_passes_through_including_an_empty_one() {
+        assert_eq!(listed_or_error(Some(vec![7, 9])).unwrap(), vec![7, 9]);
+        assert!(listed_or_error(Some(Vec::new())).unwrap().is_empty());
+    }
+}

@@ -190,3 +190,95 @@ pub fn account_key_present(account_id: &str) -> Result<bool, KeyStoreError> {
 pub fn delete_account_key(account_id: &str) -> Result<(), KeyStoreError> {
     with_account_backend(|backend| delete_account_key_with(backend, account_id))
 }
+
+#[cfg(test)]
+mod account_key_tests {
+    use super::*;
+    use std::collections::HashMap;
+    use std::sync::Mutex;
+
+    /// In-process keychain fake; the account-key functions under test take any backend.
+    #[derive(Default)]
+    struct FakeKeyStore {
+        entries: Mutex<HashMap<(String, String), String>>,
+    }
+
+    impl KeyStoreBackend for FakeKeyStore {
+        fn get(&self, service: &str, key: &str) -> Result<String, KeyStoreError> {
+            self.entries
+                .lock()
+                .unwrap()
+                .get(&(service.to_string(), key.to_string()))
+                .cloned()
+                .ok_or_else(|| KeyStoreError::NotFound {
+                    service: service.to_string(),
+                    key: key.to_string(),
+                })
+        }
+
+        fn set(&self, service: &str, key: &str, value: &str) -> Result<(), KeyStoreError> {
+            self.entries
+                .lock()
+                .unwrap()
+                .insert((service.to_string(), key.to_string()), value.to_string());
+            Ok(())
+        }
+
+        fn delete(&self, service: &str, key: &str) -> Result<(), KeyStoreError> {
+            match self
+                .entries
+                .lock()
+                .unwrap()
+                .remove(&(service.to_string(), key.to_string()))
+            {
+                Some(_) => Ok(()),
+                None => Err(KeyStoreError::NotFound {
+                    service: service.to_string(),
+                    key: key.to_string(),
+                }),
+            }
+        }
+    }
+
+    #[test]
+    fn keys_are_per_account_not_per_provider() {
+        let kv = FakeKeyStore::default();
+        store_account_key_with(&kv, "api_key/openai/a", " sk-a ").unwrap();
+        store_account_key_with(&kv, "api_key/openai/b", "sk-b").unwrap();
+        assert_eq!(
+            load_account_key_with(&kv, "api_key/openai/a")
+                .unwrap()
+                .as_deref(),
+            Some("sk-a")
+        );
+        assert_eq!(
+            load_account_key_with(&kv, "api_key/openai/b")
+                .unwrap()
+                .as_deref(),
+            Some("sk-b")
+        );
+        assert_eq!(
+            load_account_key_with(&kv, "api_key/openai/c").unwrap(),
+            None
+        );
+    }
+
+    #[test]
+    fn delete_is_idempotent_and_presence_hides_value() {
+        let kv = FakeKeyStore::default();
+        store_account_key_with(&kv, "api_key/openai/a", "sk-a").unwrap();
+        assert!(account_key_present_with(&kv, "api_key/openai/a").unwrap());
+        delete_account_key_with(&kv, "api_key/openai/a").unwrap();
+        delete_account_key_with(&kv, "api_key/openai/a").unwrap();
+        assert!(!account_key_present_with(&kv, "api_key/openai/a").unwrap());
+    }
+
+    #[test]
+    fn rejects_non_api_key_ids_and_empty_keys() {
+        let kv = FakeKeyStore::default();
+        assert!(store_account_key_with(&kv, "subscription/claude/x", "k").is_err());
+        assert!(store_account_key_with(&kv, "garbage", "k").is_err());
+        assert!(store_account_key_with(&kv, "api_key/openai/a", "  ").is_err());
+        assert!(account_key_name("api_key/openai/a/../b").is_none());
+    }
+}

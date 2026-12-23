@@ -539,3 +539,163 @@ pub(crate) fn base64(bytes: &[u8]) -> String {
     }
     out
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use futures::FutureExt;
+    use serde_json::json;
+
+    // Recorded from Chrome 13x: a main-frame navigation, then the redirect hop it produced.
+    fn paused_document() -> Value {
+        json!({
+            "requestId": "interception-job-1.0",
+            "request": {
+                "url": "https://example.test/start",
+                "method": "GET",
+                "headers": {
+                    "Upgrade-Insecure-Requests": "1",
+                    "User-Agent": "Mozilla/5.0 HeadlessChrome/130.0.0.0",
+                    "sec-ch-ua": "\"Chromium\";v=\"130\""
+                },
+                "initialPriority": "VeryHigh",
+                "referrerPolicy": "strict-origin-when-cross-origin"
+            },
+            "frameId": "FRAME-1",
+            "resourceType": "Document",
+            "networkId": "1234.5"
+        })
+    }
+
+    fn paused_redirect_hop() -> Value {
+        json!({
+            "requestId": "interception-job-2.0",
+            "request": {
+                "url": "http://169.254.169.254/latest/meta-data/",
+                "method": "POST",
+                "hasPostData": true,
+                "headers": {"Content-Type": "application/json"},
+                "initialPriority": "High",
+                "referrerPolicy": "no-referrer"
+            },
+            "frameId": "FRAME-1",
+            "resourceType": "XHR",
+            "networkId": "1234.6",
+            "redirectedRequestId": "interception-job-1.0"
+        })
+    }
+
+    fn paused_response_stage() -> Value {
+        json!({
+            "requestId": "interception-job-3.0",
+            "request": {"url": "https://example.test/a.png", "method": "GET", "headers": {}},
+            "frameId": "FRAME-1",
+            "resourceType": "Image",
+            "responseStatusCode": 302,
+            "responseStatusText": "Found",
+            "responseHeaders": [
+                {"name": "Location", "value": "https://elsewhere.test/a.png"},
+                {"name": "Content-Length", "value": "0"}
+            ]
+        })
+    }
+
+    fn request(url: &str) -> InterceptedRequest {
+        InterceptedRequest {
+            url: url.into(),
+            ..InterceptedRequest::from_cdp_value(&paused_document()).unwrap()
+        }
+    }
+
+    #[test]
+    fn decodes_a_document_request() {
+        let r = InterceptedRequest::from_cdp_value(&paused_document()).unwrap();
+        assert_eq!(r.request_id, "interception-job-1.0");
+        assert_eq!(r.url, "https://example.test/start");
+        assert_eq!(r.method, "GET");
+        assert_eq!(r.resource_type, "Document");
+        assert_eq!(r.frame_id, "FRAME-1");
+        assert_eq!(r.stage, InterceptStage::Request);
+        assert!(!r.is_redirect());
+        assert!(!r.has_post_data);
+        assert_eq!(r.header("upgrade-insecure-requests"), Some("1"));
+        assert_eq!(r.header("x-missing"), None);
+    }
+
+    #[test]
+    fn decodes_a_redirect_hop_so_the_new_url_can_be_revalidated() {
+        let r = InterceptedRequest::from_cdp_value(&paused_redirect_hop()).unwrap();
+        assert!(r.is_redirect());
+        assert_eq!(r.redirected_from.as_deref(), Some("interception-job-1.0"));
+        assert_eq!(r.url, "http://169.254.169.254/latest/meta-data/");
+        assert_eq!(r.method, "POST");
+        assert!(r.has_post_data);
+    }
+
+    #[test]
+    fn decodes_the_response_stage() {
+        let r = InterceptedRequest::from_cdp_value(&paused_response_stage()).unwrap();
+        assert_eq!(r.stage, InterceptStage::Response);
+        assert_eq!(r.response_status, Some(302));
+        assert_eq!(
+            r.response_headers[0],
+            ("Location".into(), "https://elsewhere.test/a.png".into())
+        );
+    }
+
+    #[test]
+    fn rejects_a_paused_event_without_a_request() {
+        assert!(InterceptedRequest::from_cdp_value(&json!({"requestId": "x"})).is_none());
+        assert!(InterceptedRequest::from_cdp_value(&json!({"request": {"url": "u"}})).is_none());
+    }
+
+    #[test]
+    fn the_typed_event_round_trips_through_the_decoder() {
+        use chromiumoxide::cdp::browser_protocol::fetch::EventRequestPaused;
+        let typed: EventRequestPaused = serde_json::from_value(paused_document()).unwrap();
+        let wire = serde_json::to_value(&typed).unwrap();
+        let r = InterceptedRequest::from_cdp_value(&wire).unwrap();
+        assert_eq!(r.url, "https://example.test/start");
+        assert_eq!(r.resource_type, "Document");
+        assert_eq!(r.request_id, "interception-job-1.0");
+    }
+
+    #[tokio::test]
+    async fn the_hook_decides_by_url_including_redirect_hops() {
+        // An origin pin: only example.test passes, every other hop fails.
+        let hook: RequestInterceptor = Arc::new(|r: InterceptedRequest| {
+            async move {
+                if r.url.starts_with("https://example.test/") {
+                    InterceptDecision::Continue
+                } else {
+                    InterceptDecision::Fail(InterceptFailure::BlockedByClient)
+                }
+            }
+            .boxed()
+        });
+        let limit = Duration::from_secs(5);
+        assert_eq!(
+            run_interceptor(&hook, request("https://example.test/x"), limit).await,
+            InterceptDecision::Continue
+        );
+        let hop = InterceptedRequest::from_cdp_value(&paused_redirect_hop()).unwrap();
+        assert_eq!(
+            run_interceptor(&hook, hop, limit).await,
+            InterceptDecision::Fail(InterceptFailure::BlockedByClient)
+        );
+    }
+
+    #[tokio::test]
+    async fn a_hook_that_never_answers_fails_the_request() {
+        let hook: RequestInterceptor = Arc::new(|_: InterceptedRequest| {
+            futures::future::pending::<InterceptDecision>().boxed()
+        });
+        let d = run_interceptor(
+            &hook,
+            request("https://example.test/x"),
+            Duration::from_millis(20),
+        )
+        .await;
+        assert_eq!(d, InterceptDecision::Fail(InterceptFailure::Failed));
+    }
+}

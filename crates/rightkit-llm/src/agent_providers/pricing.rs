@@ -164,3 +164,40 @@ pub const TASK_COMPLETION_TOKENS: u32 = 2_000;
 pub fn projected_task_cost(model: &str) -> f64 {
     estimate_cost(model, TASK_PROMPT_TOKENS, TASK_COMPLETION_TOKENS)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn known_model_priced_from_table() {
+        // deepseek-v4-pro: 0.435 + 0.87 per 1M tokens (see model-metadata.toml).
+        let c = estimate_cost("deepseek/deepseek-v4-pro", 1_000_000, 1_000_000);
+        assert!((c - 1.305).abs() < 1e-9, "got {c}");
+    }
+
+    #[test]
+    fn unknown_model_uses_default() {
+        let c = estimate_cost("acme/mystery", 1_000_000, 0);
+        assert!((c - DEFAULT_PROMPT_PER_M).abs() < 1e-9);
+    }
+
+    #[test]
+    fn is_priced_model_distinguishes_known_from_default_fallback() {
+        assert!(is_priced_model("deepseek/deepseek-v4-pro"));
+        assert!(!is_priced_model("acme/mystery"));
+    }
+
+    #[test]
+    fn expensive_model_costs_more_than_cheap() {
+        let pricey = projected_task_cost("qwen/qwen3.7-max");
+        let cheap = projected_task_cost("deepseek/deepseek-v4-flash");
+        assert!(pricey > cheap);
+    }
+
+    #[test]
+    fn price_per_1k_scales_from_per_m() {
+        let (p, _) = price_per_1k("deepseek/deepseek-v4-pro");
+        assert!((p - 0.000435).abs() < 1e-12);
+    }
+}

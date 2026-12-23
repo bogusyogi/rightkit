@@ -911,3 +911,94 @@ pub use win::{
 pub fn current_user_sid() -> io::Result<String> {
     win::current_user_sid_string()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn peer_error_maps_to_typed_io_kinds() {
+        let k = |e: PeerError| io::Error::from(e).kind();
+        assert_eq!(k(PeerError::Unsupported("x")), io::ErrorKind::Unsupported);
+        assert_eq!(
+            k(PeerError::Mismatch(PeerIdentity::default())),
+            io::ErrorKind::PermissionDenied
+        );
+    }
+
+    #[test]
+    fn a_vanished_peer_is_not_an_attack_but_a_mismatch_always_is() {
+        assert!(PeerError::Query(io::Error::from(io::ErrorKind::NotConnected)).peer_gone());
+        assert!(!PeerError::Query(io::Error::from(io::ErrorKind::PermissionDenied)).peer_gone());
+        assert!(!PeerError::Mismatch(PeerIdentity::default()).peer_gone());
+        assert!(!PeerError::Unsupported("x").peer_gone());
+    }
+
+    #[cfg(unix)]
+    mod unix_tests {
+        use super::*;
+        use std::os::unix::net::UnixStream;
+
+        #[test]
+        fn same_user_socketpair_is_accepted_with_our_uid() {
+            let (a, b) = UnixStream::pair().unwrap();
+            for s in [&a, &b] {
+                match verify_peer_is_current_user(s) {
+                    Ok(id) => assert_eq!(id.uid, Some(current_euid())),
+                    // A Unix with no credential query must refuse, never accept.
+                    Err(PeerError::Unsupported(_)) => {}
+                    Err(e) => panic!("same-user socketpair rejected: {e}"),
+                }
+            }
+        }
+
+        #[test]
+        fn a_different_uid_is_a_mismatch_and_an_unknown_uid_fails_closed() {
+            let me = current_euid();
+            let other = PeerIdentity {
+                uid: Some(me.wrapping_add(1)),
+                ..Default::default()
+            };
+            assert!(matches!(
+                super::super::unix::accept_uid(other, me),
+                Err(PeerError::Mismatch(id)) if id.uid == Some(me.wrapping_add(1))
+            ));
+            assert!(matches!(
+                super::super::unix::accept_uid(PeerIdentity::default(), me),
+                Err(PeerError::Mismatch(_))
+            ));
+            assert!(super::super::unix::accept_uid(
+                PeerIdentity {
+                    uid: Some(me),
+                    ..Default::default()
+                },
+                me
+            )
+            .is_ok());
+        }
+    }
+
+    #[cfg(windows)]
+    mod windows_tests {
+        use super::*;
+
+        #[test]
+        fn the_owner_only_dacl_is_protected_with_one_ace_for_the_sid() {
+            assert_eq!(
+                sddl_for_sid("S-1-5-21-1-2-3-1001"),
+                "D:P(A;;GA;;;S-1-5-21-1-2-3-1001)"
+            );
+        }
+
+        #[test]
+        fn owner_only_attributes_use_the_real_current_sid() {
+            let sid = current_user_sid().unwrap();
+            assert!(sid.starts_with("S-1-"), "{sid}");
+            let a = owner_only_security_attributes().unwrap();
+            assert_eq!(a.sddl(), format!("D:P(A;;GA;;;{sid})"));
+            assert!(!a.as_ptr().is_null());
+            assert!(!a.raw().lpSecurityDescriptor.is_null());
+            assert!(!a.raw().bInheritHandle.as_bool());
+        }
+    }
+}

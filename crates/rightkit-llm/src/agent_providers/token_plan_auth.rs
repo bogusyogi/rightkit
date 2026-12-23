@@ -310,3 +310,178 @@ pub async fn reserve_daemon_text_quota(
 ) -> Result<DaemonTextAuthSelection, DaemonTextTokenPlanError> {
     Ok(DaemonTextAuthSelection::ApiKeyOrOAuth)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::HashMap;
+    use std::sync::Mutex;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpListener;
+
+    /// In-process keychain fake; the token-plan store takes any backend.
+    #[derive(Default)]
+    struct FakeKeyStore {
+        entries: Mutex<HashMap<(String, String), String>>,
+    }
+
+    impl KeyStoreBackend for FakeKeyStore {
+        fn get(&self, service: &str, key: &str) -> Result<String, KeyStoreError> {
+            self.entries
+                .lock()
+                .unwrap()
+                .get(&(service.to_string(), key.to_string()))
+                .cloned()
+                .ok_or_else(|| KeyStoreError::NotFound {
+                    service: service.to_string(),
+                    key: key.to_string(),
+                })
+        }
+
+        fn set(&self, service: &str, key: &str, value: &str) -> Result<(), KeyStoreError> {
+            self.entries
+                .lock()
+                .unwrap()
+                .insert((service.to_string(), key.to_string()), value.to_string());
+            Ok(())
+        }
+
+        fn delete(&self, service: &str, key: &str) -> Result<(), KeyStoreError> {
+            match self
+                .entries
+                .lock()
+                .unwrap()
+                .remove(&(service.to_string(), key.to_string()))
+            {
+                Some(_) => Ok(()),
+                None => Err(KeyStoreError::NotFound {
+                    service: service.to_string(),
+                    key: key.to_string(),
+                }),
+            }
+        }
+    }
+
+    fn sample_credential() -> TokenPlanCredential {
+        TokenPlanCredential::new("plan_9f2a", 1000, "https://provider.example/plan/refresh")
+    }
+
+    #[test]
+    fn try_spend_deducts_quota_on_success() {
+        let mut cred = sample_credential();
+        cred.try_spend(400).expect("plan has quota");
+        assert_eq!(cred.remaining_quota, 600);
+    }
+
+    #[test]
+    fn try_spend_returns_typed_quota_exhausted_error_not_generic_failure() {
+        let mut cred = sample_credential();
+        let err = cred
+            .try_spend(1_500)
+            .expect_err("must fail: not enough quota");
+        match err {
+            TokenPlanError::QuotaExhausted {
+                plan_id,
+                remaining_quota,
+                requested,
+            } => {
+                assert_eq!(plan_id, "plan_9f2a");
+                assert_eq!(remaining_quota, 1000);
+                assert_eq!(requested, 1_500);
+            }
+            other => panic!("expected QuotaExhausted, got: {other}"),
+        }
+        // Quota must be unchanged after a failed spend.
+        assert_eq!(cred.remaining_quota, 1000);
+    }
+
+    #[test]
+    fn is_exhausted_true_only_at_zero_quota() {
+        let mut cred = sample_credential();
+        assert!(!cred.is_exhausted());
+        cred.try_spend(1000).unwrap();
+        assert!(cred.is_exhausted());
+    }
+
+    #[test]
+    fn token_plan_store_roundtrips_through_in_memory_backend() {
+        let backend = FakeKeyStore::default();
+        let cred = sample_credential();
+        TokenPlanStore::save(&backend, "openai-images", &cred).expect("save");
+
+        let loaded = TokenPlanStore::load(&backend, "openai-images").expect("load");
+        assert_eq!(loaded, cred);
+    }
+
+    #[test]
+    fn token_plan_store_missing_entry_surfaces_store_error() {
+        let backend = FakeKeyStore::default();
+        let err = TokenPlanStore::load(&backend, "nonexistent").unwrap_err();
+        match err {
+            TokenPlanError::Store(KeyStoreError::NotFound { .. }) => {}
+            other => panic!("expected Store(NotFound), got: {other}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn live_refresh_updates_quota_and_rotates_refresh_credential() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let endpoint = format!("http://{}", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let mut request = Vec::new();
+            let mut chunk = [0_u8; 1024];
+            let header_end = loop {
+                let length = stream.read(&mut chunk).await.unwrap();
+                request.extend_from_slice(&chunk[..length]);
+                if let Some(end) = request.windows(4).position(|window| window == b"\r\n\r\n") {
+                    break end + 4;
+                }
+            };
+            let headers = String::from_utf8_lossy(&request[..header_end]);
+            let content_length = headers
+                .lines()
+                .find_map(|line| {
+                    line.strip_prefix("content-length: ")
+                        .or_else(|| line.strip_prefix("Content-Length: "))
+                })
+                .unwrap()
+                .parse::<usize>()
+                .unwrap();
+            while request.len() < header_end + content_length {
+                let length = stream.read(&mut chunk).await.unwrap();
+                request.extend_from_slice(&chunk[..length]);
+            }
+            let request = String::from_utf8_lossy(&request);
+            assert!(request.starts_with("POST / HTTP/1.1"), "{request}");
+            assert!(
+                request
+                    .to_ascii_lowercase()
+                    .contains("authorization: bearer refresh-before"),
+                "{request}"
+            );
+            assert!(request.contains("{\"plan_id\":\"plan_9f2a\"}"), "{request}");
+            let body = r#"{"remaining_quota":2400,"refresh_token":"refresh-after"}"#;
+            stream
+                .write_all(
+                    format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                        body.len(), body
+                    )
+                    .as_bytes(),
+                )
+                .await
+                .unwrap();
+        });
+        let mut credential = TokenPlanCredential::new("plan_9f2a", 0, endpoint);
+        credential.refresh_token = Some("refresh-before".into());
+
+        let refreshed = refresh_mobile_token_plan(&mut credential).await.unwrap();
+        server.await.unwrap();
+
+        assert_eq!(refreshed.remaining_quota, 2400);
+        assert_eq!(refreshed.refresh_token.as_deref(), Some("refresh-after"));
+        assert_eq!(credential.remaining_quota, 2400);
+        assert_eq!(credential.refresh_token.as_deref(), Some("refresh-after"));
+    }
+}

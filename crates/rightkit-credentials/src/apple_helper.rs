@@ -971,3 +971,284 @@ fn helper_error(error: BundledHelperError) -> Error {
 fn verify_helper(path: &Path, trust: &HelperTrust) -> Result<PathBuf> {
     rightkit_child_process::verify_team_signature(path, trust.team_id()).map_err(helper_error)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn value_of(line: &str) -> Option<String> {
+        parse_read_reply(line)
+            .unwrap()
+            .value
+            .map(|text| String::from_utf8(text.as_bytes().to_vec()).unwrap())
+    }
+
+    #[test]
+    fn the_hand_decoder_agrees_with_serde_json_on_every_escape() {
+        let samples = [
+            "plain",
+            "",
+            "with \"quotes\" and \\ backslash and / slash",
+            "tab\tnew\nline\rreturn\u{8}backspace\u{c}formfeed",
+            "caf\u{e9} \u{65e5}\u{672c} \u{1f511} emoji",
+            "\u{0}\u{1}\u{1f}control",
+            "mixed \u{7f} del and \u{2028} separators",
+        ];
+        for sample in samples {
+            let token = serde_json::to_string(sample).unwrap();
+            let line = format!(r#"{{"ok":true,"value":{token}}}"#);
+            assert_eq!(value_of(&line).as_deref(), Some(sample), "{sample:?}");
+        }
+        // Escapes serde_json never emits but accepts.
+        let line = r#"{"ok":true,"value":"éé😀\/\b"}"#;
+        let expected: String = serde_json::from_str(r#""éé😀\/\b""#).unwrap();
+        assert_eq!(value_of(line).as_deref(), Some(expected.as_str()));
+    }
+
+    #[test]
+    fn ok_error_null_and_unknown_keys_are_read() {
+        let reply = parse_read_reply(
+            r#" { "extra" : {"a":[1,-2.5e3,{"b":"x\"}"}],"c":null,"d":true} , "ok" : false , "error":"no \"item\"", "value": null } "#,
+        )
+        .unwrap();
+        assert_eq!(reply.ok, Some(false));
+        assert_eq!(reply.error.as_deref(), Some("no \"item\""));
+        assert!(reply.value.is_none());
+        let empty = parse_read_reply("{}").unwrap();
+        assert!(empty.ok.is_none() && empty.error.is_none() && empty.value.is_none());
+        assert_eq!(parse_read_reply(r#"{"ok":null}"#).unwrap().ok, None);
+    }
+
+    #[test]
+    fn malformed_replies_are_refused() {
+        for bad in [
+            "",
+            "null",
+            "[]",
+            "{",
+            r#"{"ok":true"#,
+            r#"{"ok":true,}"#,
+            r#"{"ok":true} trailing"#,
+            r#"{"ok":1}"#,
+            r#"{"value":"unterminated}"#,
+            r#"{"value":"bad \q escape"}"#,
+            r#"{"value":"raw
+newline"}"#,
+            r#"{"value":"\ud800 lone high"}"#,
+            r#"{"value":"\udc00 lone low"}"#,
+            r#"{"value":"\ud800A"}"#,
+            r#"{"value":"\u12g4"}"#,
+            r#"{"value":5}"#,
+            r#"{"ok":true,"ok":true}"#,
+            r#"{"value":"a","value":"b"}"#,
+            r#"{"error":"a","error":"b"}"#,
+        ] {
+            assert!(parse_read_reply(bad).is_err(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn helper_trust_builds_the_documented_requirement_and_validates_the_team() {
+        let trust = HelperTrust::team("6KLGD3LLKF").unwrap();
+        assert_eq!(trust.team_id(), "6KLGD3LLKF");
+        assert_eq!(
+            trust.requirement(),
+            "anchor apple generic and certificate leaf[subject.OU] = \"6KLGD3LLKF\""
+        );
+        for bad in [
+            "",
+            "6KLGD3LLK",
+            "6KLGD3LLKF1",
+            "6klgd3llkf",
+            "6KLGD3LLK\"",
+            "6KLGD3LLK ",
+            "6KLGD3LLK\n",
+            "6KLGD3LLK\u{c9}",
+        ] {
+            assert!(
+                matches!(HelperTrust::team(bad), Err(Error::Invalid { .. })),
+                "{bad:?}"
+            );
+        }
+    }
+
+    /// An unsigned or foreign-signed helper is refused, is never started, and receives no secret.
+    #[cfg(unix)]
+    #[test]
+    fn new_trusted_never_runs_an_unsigned_helper_or_sends_it_the_secret() {
+        let tmp = tempfile::tempdir().unwrap();
+        let ran = tmp.path().join("ran");
+        let stdin_copy = tmp.path().join("stdin");
+        // `/bin/sh -c <script>` stands in for the helper (no freshly written executable, so no
+        // "text file busy" race): were it ever started it would leave both marker files.
+        let helper = PathBuf::from("/bin/sh");
+        let script = format!(
+            "touch '{}'; cat > '{}'; echo '{{\"ok\":true}}'",
+            ran.display(),
+            stdin_copy.display()
+        );
+        let trust = HelperTrust::team("ABCDE12345").unwrap();
+        let trusted = AppleHelper::new_trusted(&helper, trust).args(["-c", script.as_str()]);
+        let secret = Secret::from_bytes(b"top-secret-marker");
+        let err = trusted.write(Scope::Device, "acct", &secret).unwrap_err();
+        assert!(
+            matches!(&err, Error::Helper(m) if m.starts_with("untrusted helper")),
+            "{err:?}"
+        );
+        assert!(!err.to_string().contains("top-secret-marker"));
+        assert!(trusted.status().is_err());
+        assert!(trusted.read(Scope::Device, "acct").is_err());
+        assert!(!ran.exists(), "the unsigned helper was started");
+        assert!(!stdin_copy.exists(), "the unsigned helper received input");
+        // Control: the untrusted constructor does run the same script.
+        AppleHelper::new(&helper)
+            .args(["-c", script.as_str()])
+            .write(Scope::Device, "acct", &secret)
+            .unwrap();
+        assert!(ran.exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn new_trusted_refuses_a_missing_helper_and_a_directory() {
+        let tmp = tempfile::tempdir().unwrap();
+        let trust = HelperTrust::team("ABCDE12345").unwrap();
+        for path in [tmp.path().join("nope"), tmp.path().to_path_buf()] {
+            let err = AppleHelper::new_trusted(path, trust.clone())
+                .status()
+                .unwrap_err();
+            assert!(matches!(&err, Error::Helper(m) if m.starts_with("untrusted helper")));
+        }
+    }
+}
+
+#[cfg(test)]
+#[cfg(unix)]
+mod process_tests {
+    use super::*;
+
+    fn sh(script: &str, timeout: Duration) -> AppleHelper {
+        AppleHelper::new("/bin/sh")
+            .args(["-c", script])
+            .timeout(timeout)
+    }
+
+    /// Run `f` on its own thread and fail the test, rather than hang it, if it outlives `limit`.
+    fn within<T: Send + 'static>(limit: Duration, f: impl FnOnce() -> T + Send + 'static) -> T {
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(f());
+        });
+        rx.recv_timeout(limit)
+            .expect("the helper call outlived every deadline it was given")
+    }
+
+    #[test]
+    fn a_helper_that_never_reads_stdin_cannot_block_a_large_request() {
+        // 1 MiB is far beyond a pipe's buffer, so the write blocks until the helper reads.
+        let secret = Secret::from_string("x".repeat(1 << 20));
+        let outcome = within(Duration::from_secs(20), move || {
+            sh("exec sleep 30", Duration::from_millis(300)).write(Scope::Device, "acct", &secret)
+        });
+        assert!(
+            matches!(
+                outcome,
+                Err(Error::Timeout {
+                    op: "apple_helper",
+                    ..
+                })
+            ),
+            "{outcome:?}"
+        );
+    }
+
+    #[test]
+    fn a_helper_that_closes_stdout_but_stays_alive_cannot_block_the_final_wait() {
+        let started = Instant::now();
+        let outcome = within(Duration::from_secs(20), || {
+            // Reads the request, closes stdout (no reply), then lingers.
+            sh(
+                "cat >/dev/null; exec 1>&-; sleep 20",
+                Duration::from_secs(10),
+            )
+            .status()
+        });
+        assert!(
+            matches!(outcome, Err(Error::Helper(_))),
+            "an empty reply is an invalid response, not a timeout: {outcome:?}"
+        );
+        assert!(
+            started.elapsed() < Duration::from_secs(8),
+            "the call waited for the lingering helper: {:?}",
+            started.elapsed()
+        );
+    }
+
+    #[test]
+    fn a_well_behaved_helper_still_answers() {
+        let answer = within(Duration::from_secs(20), || {
+            sh(
+                "cat >/dev/null; printf '%s\\n' '{\"ok\":true,\"exists\":true}'",
+                Duration::from_secs(10),
+            )
+            .exists(Scope::Device, "acct")
+        });
+        assert_eq!(answer, Ok(true));
+    }
+
+    #[test]
+    fn a_failed_call_kills_and_reaps_the_helper() {
+        let dir = tempfile::tempdir().unwrap();
+        let pid_file = dir.path().join("pid");
+        let helper = AppleHelper::new("/bin/sh")
+            .args(["-c", "echo $$ > \"$1\"; exec sleep 30", "sh"])
+            .args([pid_file.as_os_str()])
+            .timeout(Duration::from_millis(500));
+        let outcome = within(Duration::from_secs(20), move || {
+            helper.exists(Scope::Device, "acct")
+        });
+        assert!(matches!(outcome, Err(Error::Timeout { .. })), "{outcome:?}");
+        let pid = std::fs::read_to_string(&pid_file).unwrap();
+        let alive = Command::new("kill")
+            .args(["-0", pid.trim()])
+            .stderr(Stdio::null())
+            .status()
+            .unwrap()
+            .success();
+        assert!(!alive, "helper {} is still running", pid.trim());
+    }
+
+    /// The wire requests for the two scope-changing calls, and the reading of `copied`.
+    #[test]
+    fn scope_changing_calls_send_the_documented_command_and_read_copied() {
+        let dir = tempfile::tempdir().unwrap();
+        let log = dir.path().join("req");
+        let script = "cat > \"$1\"; printf '%s\\n' \"$2\"";
+        let run = |reply: &str, f: &dyn Fn(&AppleHelper) -> Result<bool>| {
+            let helper = AppleHelper::new("/bin/sh")
+                .args(["-c", script, "sh"])
+                .args([log.as_os_str(), std::ffi::OsStr::new(reply)])
+                .timeout(Duration::from_secs(10));
+            let out = f(&helper);
+            (out, std::fs::read_to_string(&log).unwrap())
+        };
+        let (out, req) = run("{\"ok\":true,\"copied\":true}", &|h| {
+            h.copy_synced_to_device_only("acct")
+        });
+        assert_eq!(out, Ok(true));
+        let v: Value = serde_json::from_str(req.lines().next().unwrap()).unwrap();
+        assert_eq!(v["command"], "copy_synced_to_device_only");
+        assert_eq!(v["account"], "acct");
+        let (out, _) = run("{\"ok\":true,\"copied\":false}", &|h| {
+            h.copy_synced_to_device_only("acct")
+        });
+        assert_eq!(out, Ok(false));
+        let (out, req) = run("{\"ok\":true}", &|h| {
+            h.delete_everywhere("acct").map(|()| true)
+        });
+        assert_eq!(out, Ok(true));
+        let v: Value = serde_json::from_str(req.lines().next().unwrap()).unwrap();
+        assert_eq!(v["command"], "delete_everywhere");
+        assert_eq!(v["account"], "acct");
+    }
+}

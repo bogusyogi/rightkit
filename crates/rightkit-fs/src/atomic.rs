@@ -2122,3 +2122,59 @@ fn sweep_stale_temps_path(dir: &Path) -> Result<SweepReport> {
     }
     Ok(report)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{AtomicWriteOptions, AtomicWriter, ReplaceMode};
+    use crate::error::FsError;
+
+    #[test]
+    fn commit_as_publishes_under_the_new_name_and_leaves_no_temp() {
+        let dir = tempfile::tempdir().unwrap();
+        let provisional = dir.path().join("segment.part");
+        let final_name = dir.path().join("segment-abc123.bin");
+        let mut writer =
+            AtomicWriter::create_with(&provisional, AtomicWriteOptions::default()).unwrap();
+        writer.write_all(b"payload").unwrap();
+        writer
+            .commit_as(&final_name, ReplaceMode::NoReplace)
+            .unwrap();
+        assert_eq!(std::fs::read(&final_name).unwrap(), b"payload");
+        assert!(!provisional.exists());
+        let leftovers: Vec<_> = std::fs::read_dir(dir.path())
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        assert_eq!(leftovers.len(), 1, "{leftovers:?}");
+    }
+
+    #[test]
+    fn commit_as_no_replace_refuses_an_existing_name_and_keeps_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let final_name = dir.path().join("taken.bin");
+        std::fs::write(&final_name, b"old").unwrap();
+        let mut writer =
+            AtomicWriter::create_with(&dir.path().join("x.part"), AtomicWriteOptions::default())
+                .unwrap();
+        writer.write_all(b"new").unwrap();
+        let err = writer
+            .commit_as(&final_name, ReplaceMode::NoReplace)
+            .unwrap_err();
+        assert!(matches!(err, FsError::AlreadyExists(_)), "{err:?}");
+        assert_eq!(std::fs::read(&final_name).unwrap(), b"old");
+    }
+
+    #[test]
+    fn commit_as_refuses_a_name_in_another_directory() {
+        let dir = tempfile::tempdir().unwrap();
+        let other = tempfile::tempdir().unwrap();
+        let mut writer =
+            AtomicWriter::create_with(&dir.path().join("y.part"), AtomicWriteOptions::default())
+                .unwrap();
+        writer.write_all(b"z").unwrap();
+        let err = writer
+            .commit_as(&other.path().join("elsewhere.bin"), ReplaceMode::Rename)
+            .unwrap_err();
+        assert!(matches!(err, FsError::BadName(_)), "{err:?}");
+    }
+}

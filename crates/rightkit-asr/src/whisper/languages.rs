@@ -58,3 +58,50 @@ where
     let sep = if is_unspaced_language(language) { "" } else { " " };
     parts.into_iter().collect::<Vec<_>>().join(sep)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn validation_normalizes_or_rejects() {
+        assert_eq!(validate_language(" EN ").unwrap(), "en");
+        assert_eq!(validate_language("Yue").unwrap(), "yue");
+        assert!(validate_language("english").is_err());
+        assert!(validate_language("auto").is_err());
+        assert!(validate_language("").is_err());
+    }
+
+    #[test]
+    fn unspaced_table_is_valid_codes_and_matches_the_documented_set() {
+        assert_eq!(UNSPACED_LANGUAGES, ["ja", "zh", "yue", "th", "lo", "km"]);
+        assert!(
+            UNSPACED_LANGUAGES.iter().copied().all(is_whisper_language),
+            "every entry is a real Whisper code"
+        );
+        assert!(is_unspaced_language(" JA "));
+        assert!(is_unspaced_language("yue"));
+        assert!(!is_unspaced_language("en"));
+        assert!(!is_unspaced_language(""));
+    }
+
+    #[test]
+    fn join_inserts_a_space_only_for_spaced_languages() {
+        let parts = ["Hello there.", "How are you?"];
+        assert_eq!(join_segment_text(parts, "en"), "Hello there. How are you?");
+        assert_eq!(join_segment_text(parts, "fr"), "Hello there. How are you?");
+        assert_eq!(
+            join_segment_text(["こんにちは", "元気ですか"], "ja"),
+            "こんにちは元気ですか"
+        );
+        assert_eq!(join_segment_text(["你好", "世界"], "ZH"), "你好世界");
+        for code in UNSPACED_LANGUAGES {
+            assert_eq!(join_segment_text(["a", "b"], code), "ab", "{code}");
+        }
+        // Unknown or empty language (e.g. a partial with nothing decoded) keeps the spaced join.
+        assert_eq!(join_segment_text(["a", "b"], ""), "a b");
+        assert_eq!(join_segment_text(["a", "b"], "xx"), "a b");
+        assert_eq!(join_segment_text([], "en"), "");
+        assert_eq!(join_segment_text(["only"], "ja"), "only");
+    }
+}

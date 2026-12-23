@@ -108,3 +108,48 @@ fn a_wrong_caller_binds_nothing() {
     assert!(matches!(forged, Err(EnrolRefusal::BadProof)));
     assert!(lock(&slots)[0].guest.is_none());
 }
+
+#[test]
+fn an_expired_or_unknown_link_gets_no_nonce() {
+    for (slots, peer) in [(slots(NOW), PEER), (slots(NOW + 1), [9; 32])] {
+        let (_guest, mut host) = loopback();
+        assert!(matches!(
+            answer(&slots, &peer, &mut host),
+            Err(EnrolRefusal::NoSlot)
+        ));
+    }
+}
+
+#[test]
+fn a_link_takes_one_guest_key() {
+    let slots = slots(NOW + 1);
+    let (first, _) = exchange(&slots, |nonce| proof(&identity(1), nonce));
+    first.unwrap();
+    let (second, _) = exchange(&slots, |nonce| proof(&identity(2), nonce));
+    assert!(matches!(second, Err(EnrolRefusal::OtherKey)));
+}
+
+#[test]
+fn the_guest_reads_a_refusal() {
+    let (mut guest, mut host) = loopback();
+    let refusal = json!({ "ok": false, "code": "revoked", "message": "no" });
+    rightkit_sidecar::write_json_line_flush(&mut host, &refusal, LINE).unwrap();
+    let outcome = prove(&mut guest, &identity(1), &token(), &hex(&PEER), LINE);
+    assert_eq!(outcome.unwrap_err().code, "revoked");
+}
+
+#[test]
+fn the_guest_and_the_minter_agree() {
+    let slots = slots(NOW + 1);
+    let (mut guest, mut host) = loopback();
+    let who = identity(1);
+    let (result, enrolment) = std::thread::scope(|scope| {
+        let asked = scope.spawn(|| prove(&mut guest, &who, &token(), &hex(&PEER), LINE));
+        let enrolment = answer(&slots, &PEER, &mut host).unwrap();
+        let reply = json!({ "ok": true, "result": { "relay": "admitted" } });
+        rightkit_sidecar::write_json_line_flush(&mut host, &reply, LINE).unwrap();
+        (asked.join().unwrap(), enrolment)
+    });
+    assert_eq!(result.unwrap(), "admitted");
+    assert_eq!(enrolment.guest, who.public_key_hex());
+}

@@ -149,3 +149,24 @@ fn fit_select(input: &str) -> String {
         .collect::<Vec<_>>()
         .join("\n\n")
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Corpus of three blocks, query ["alpha"]: block 1 (two occurrences) ranks above block 0
+    /// (one occurrence), and block 2 (none) scores zero.
+    #[test]
+    fn bm25_ranks_higher_term_frequency_first() {
+        let blocks = [
+            "alpha beta gamma",
+            "alpha alpha delta",
+            "gamma delta epsilon zeta",
+        ];
+        let scores = bm25_scores(&blocks, &["alpha".to_string()]);
+        assert!((scores[0] - 0.49005).abs() < 1e-4, "{scores:?}");
+        assert!((scores[1] - 0.66496).abs() < 1e-4, "{scores:?}");
+        assert_eq!(scores[2], 0.0, "{scores:?}");
+        assert!(scores[1] > scores[0] && scores[0] > scores[2], "{scores:?}");
+    }
+}

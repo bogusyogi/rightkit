@@ -465,3 +465,34 @@ fn process_lock_path(dir: &Path, key: &DestinationKey) -> PathBuf {
     hash = fnv1a(key.name.as_encoded_bytes(), hash);
     dir.join(format!("write-{hash:016x}.lock"))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lock_file_names_are_stable_and_distinguish_destinations() {
+        let dir = tempfile::tempdir().unwrap();
+        let locks = KeyedWriteLocks::with_options(
+            WriteLockOptions::default().process_lock_dir(dir.path().join("locks")),
+        );
+        let a = locks.lock_file_for(&dir.path().join("a.txt")).unwrap();
+        let again = locks
+            .lock_file_for(&dir.path().join(".").join("a.txt"))
+            .unwrap();
+        let b = locks.lock_file_for(&dir.path().join("b.txt")).unwrap();
+        assert!(a.is_some());
+        assert_eq!(
+            a, again,
+            "a spelling of the same destination is one lock file"
+        );
+        assert_ne!(a, b);
+    }
+
+    #[test]
+    fn no_process_lock_dir_means_no_lock_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let locks = KeyedWriteLocks::new();
+        assert_eq!(locks.lock_file_for(&dir.path().join("a")).unwrap(), None);
+    }
+}

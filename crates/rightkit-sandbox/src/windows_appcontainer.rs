@@ -3726,3 +3726,775 @@ fn create_suspended(
     unsafe { DeleteProcThreadAttributeList(list) };
     result
 }
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn profile_identity_covers_every_grant_and_deny() {
+        let base = vec![(PathBuf::from("C:\\w"), true)];
+        let widened = vec![
+            (PathBuf::from("C:\\w"), true),
+            (PathBuf::from("C:\\q"), false),
+        ];
+        let denies = vec![PathBuf::from("C:\\w\\.ssh")];
+        assert_ne!(
+            profile_key(&base, &[], false),
+            profile_key(&widened, &[], false)
+        );
+        assert_ne!(
+            profile_key(&base, &[], false),
+            profile_key(&base, &denies, false)
+        );
+        assert_ne!(
+            profile_name(&profile_key(&base, &[], false)),
+            profile_name(&profile_key(&widened, &[], false))
+        );
+    }
+
+    #[test]
+    fn prior_ace_helpers_preserve_inheritance_and_detect_coverage() {
+        let flags = OBJECT_INHERIT_ACE | CONTAINER_INHERIT_ACE | INHERITED_ACE;
+        assert_eq!(prior_ace_inheritance(flags), 0x3);
+        let read_only = PriorAce {
+            mask: FILE_GENERIC_READ,
+            flags: 0,
+        };
+        let both = PriorAce {
+            mask: FILE_GENERIC_READ | FILE_GENERIC_EXECUTE,
+            flags: 0,
+        };
+        let inherit_only = PriorAce {
+            mask: both.mask,
+            flags: INHERIT_ONLY_ACE,
+        };
+        let want = FILE_GENERIC_READ | FILE_GENERIC_EXECUTE;
+        assert!(!prior_entries_cover(&[], want));
+        assert!(!prior_entries_cover(&[read_only], want));
+        assert!(!prior_entries_cover(&[inherit_only], want));
+        assert!(prior_entries_cover(&[read_only, both], want));
+    }
+
+    use super::*;
+
+    /// These tests register profiles for the real user: CI or the repository's opt-in only.
+    fn real_user_stores_allowed(test: &str) -> bool {
+        let is = |name: &str, value: &str| std::env::var(name).is_ok_and(|v| v == value);
+        if is("GITHUB_ACTIONS", "true") || is("RIGHTKIT_TEST_REAL_USER_STORES", "1") {
+            return true;
+        }
+        println!(
+            "skipped {test}: it registers AppContainer profiles for the real user; it runs only \
+             on CI (GITHUB_ACTIONS=true) or with RIGHTKIT_TEST_REAL_USER_STORES=1"
+        );
+        false
+    }
+
+    fn scratch_dir(tag: &str) -> PathBuf {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir =
+            std::env::temp_dir().join(format!("rk-stdio-{tag}-{}-{nanos}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::canonicalize(&dir).map(|p| plain_path(&p)).unwrap()
+    }
+
+    #[test]
+    fn stdio_file_inside_write_grant_is_accepted() {
+        let root = scratch_dir("ok");
+        let grants = vec![(root.clone(), true)];
+        let file = open_stdio_file(&root.join("chrome-stderr.txt"), &grants).unwrap();
+        drop(file);
+        assert!(root.join("chrome-stderr.txt").exists());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn stdio_file_preexisting_empty_file_without_open_handle_is_accepted() {
+        // Mirrors the browser fixture: the file exists (created and closed), nothing holds it.
+        let root = scratch_dir("pre");
+        let grants = vec![(root.clone(), true)];
+        let path = root.join("chrome-stderr.txt");
+        drop(std::fs::File::create(&path).unwrap());
+        let file = open_stdio_file(&path, &grants).unwrap();
+        drop(file);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn stdio_file_outside_write_grant_is_rejected() {
+        let root = scratch_dir("in");
+        let other = scratch_dir("out");
+        let grants = vec![(root.clone(), true)];
+        assert!(open_stdio_file(&other.join("x.txt"), &grants).is_err());
+        // a read-only grant does not authorize it either
+        let read_only = vec![(other.clone(), false)];
+        assert!(open_stdio_file(&other.join("x.txt"), &read_only).is_err());
+        assert!(!other.join("x.txt").exists());
+        let _ = std::fs::remove_dir_all(&root);
+        let _ = std::fs::remove_dir_all(&other);
+    }
+
+    #[test]
+    fn stdio_file_dotdot_escape_is_rejected() {
+        let root = scratch_dir("dd");
+        let other = scratch_dir("dd-out");
+        std::fs::create_dir_all(root.join("sub")).unwrap();
+        let grants = vec![(root.clone(), true)];
+        let escape = root
+            .join("sub")
+            .join("..")
+            .join("..")
+            .join(other.file_name().unwrap())
+            .join("x.txt");
+        assert!(open_stdio_file(&escape, &grants).is_err());
+        assert!(open_stdio_file(Path::new("relative.txt"), &grants).is_err());
+        assert!(open_stdio_file(&root.join("a:stream"), &grants).is_err());
+        assert!(!other.join("x.txt").exists());
+        let _ = std::fs::remove_dir_all(&root);
+        let _ = std::fs::remove_dir_all(&other);
+    }
+
+    #[test]
+    fn stdio_file_junction_or_symlink_out_of_grant_is_rejected() {
+        let root = scratch_dir("jn");
+        let other = scratch_dir("jn-out");
+        let grants = vec![(root.clone(), true)];
+        // directory junction inside the grant pointing outside
+        let junction = root.join("link");
+        let status = std::process::Command::new("cmd")
+            .args(["/C", "mklink", "/J"])
+            .arg(&junction)
+            .arg(&other)
+            .output()
+            .unwrap();
+        assert!(status.status.success(), "mklink /J failed");
+        assert!(open_stdio_file(&junction.join("x.txt"), &grants).is_err());
+        assert!(!other.join("x.txt").exists());
+        // file symlink inside the grant pointing at an outside file (needs symlink privilege)
+        let victim = other.join("victim.txt");
+        std::fs::write(&victim, b"keep").unwrap();
+        let link = root.join("file-link.txt");
+        if std::os::windows::fs::symlink_file(&victim, &link).is_ok() {
+            assert!(open_stdio_file(&link, &grants).is_err());
+            assert_eq!(std::fs::read(&victim).unwrap(), b"keep");
+        }
+        let _ = std::fs::remove_dir(&junction);
+        let _ = std::fs::remove_dir_all(&root);
+        let _ = std::fs::remove_dir_all(&other);
+    }
+
+    #[test]
+    fn stdio_file_hard_link_to_outside_file_is_rejected() {
+        let root = scratch_dir("hl");
+        let other = scratch_dir("hl-out");
+        let grants = vec![(root.clone(), true)];
+        let victim = other.join("victim.txt");
+        std::fs::write(&victim, b"keep").unwrap();
+        let link = root.join("hard.txt");
+        std::fs::hard_link(&victim, &link).unwrap();
+        assert!(matches!(
+            open_stdio_file(&link, &grants),
+            Err(SandboxError::InvalidPolicy(_))
+        ));
+        assert_eq!(std::fs::read(&victim).unwrap(), b"keep");
+        // a freshly created file has exactly one link
+        let fresh = open_stdio_file(&root.join("fresh.txt"), &grants).unwrap();
+        assert_eq!(file_link_count(&fresh).unwrap(), 1);
+        drop(fresh);
+        let _ = std::fs::remove_dir_all(&root);
+        let _ = std::fs::remove_dir_all(&other);
+    }
+
+    /// A profile name in this crate's format that no grant set of another test produces.
+    fn scratch_profile(tag: &str) -> String {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        profile_name(&[format!("test:{tag}:{}:{nanos}", std::process::id())])
+    }
+
+    /// Deletes the named profiles however the test ends, whatever their names.
+    struct Profiles(Vec<String>);
+    impl Drop for Profiles {
+        fn drop(&mut self) {
+            for name in &self.0 {
+                let wide_name = wide(name);
+                // SAFETY: a NUL-terminated name that outlives the call.
+                unsafe { DeleteAppContainerProfile(wide_name.as_ptr()) };
+            }
+        }
+    }
+
+    /// A test here registers a profile and only then takes its holder, or takes none at all. A
+    /// sweep run by another test of this binary in that gap removes the profile, as it should:
+    /// nothing holds it. So the tests that register scratch profiles or sweep run one at a time.
+    /// (A real spawn takes the mark inside the profile's lock before it creates the profile.)
+    static SWEEP_TESTS: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    fn one_sweep_test_at_a_time() -> std::sync::MutexGuard<'static, ()> {
+        SWEEP_TESTS
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    fn registered(name: &str) -> bool {
+        ancestors::registered_profiles()
+            .unwrap()
+            .iter()
+            .any(|(moniker, _)| moniker.eq_ignore_ascii_case(name))
+    }
+
+    #[test]
+    fn an_unused_profile_is_removed_and_one_with_a_live_holder_is_kept() {
+        if !real_user_stores_allowed(
+            "an_unused_profile_is_removed_and_one_with_a_live_holder_is_kept",
+        ) {
+            return;
+        }
+        let _alone = one_sweep_test_at_a_time();
+        let (used, unused) = (scratch_profile("used"), scratch_profile("unused"));
+        let _cleanup = Profiles(vec![used.clone(), unused.clone()]);
+        let _used = ContainerProfile::ensure(&used).unwrap();
+        let _unused = ContainerProfile::ensure(&unused).unwrap();
+        assert!(registered(&used) && registered(&unused));
+        let holder = ancestors::ProfileHolder::create(&used).unwrap();
+
+        // The registry is what is asserted; the report is checked for what only this call can say.
+        let report = remove_unused_appcontainer_profiles().unwrap();
+        assert!(!report.removed.contains(&used), "{report:?}");
+        assert!(
+            report.kept.contains(&(used.clone(), ProfileKept::InUse)),
+            "{report:?}"
+        );
+        assert!(
+            registered(&used),
+            "a profile with a live holder was removed"
+        );
+        assert!(!registered(&unused), "an unused profile was kept");
+
+        drop(holder);
+        remove_unused_appcontainer_profiles().unwrap();
+        assert!(
+            !registered(&used),
+            "the profile stayed after its holder went"
+        );
+    }
+
+    #[test]
+    fn a_profile_this_crate_did_not_name_is_never_touched() {
+        if !real_user_stores_allowed("a_profile_this_crate_did_not_name_is_never_touched") {
+            return;
+        }
+        let _alone = one_sweep_test_at_a_time();
+        let foreign = format!(
+            "rightkit-test.foreign.{:016x}",
+            fnv1a(&scratch_profile("x"))
+        );
+        let _cleanup = Profiles(vec![foreign.clone()]);
+        let _profile = ContainerProfile::ensure(&foreign).unwrap();
+        assert!(registered(&foreign));
+        let report = remove_unused_appcontainer_profiles().unwrap();
+        assert!(!report.removed.contains(&foreign), "{report:?}");
+        assert!(!report.kept.iter().any(|(name, _)| name == &foreign));
+        assert!(registered(&foreign));
+    }
+
+    #[test]
+    fn arguments_quote_only_when_needed() {
+        let mut out = String::new();
+        for arg in ["/c", "", "a b", r#"say "hi""#, r"C:\dir\"] {
+            out.push(' ');
+            append_quoted_arg(&mut out, arg);
+        }
+        assert_eq!(out, r#" /c "" "a b" "say \"hi\"" C:\dir\"#);
+        let mut trailing = String::new();
+        append_quoted_arg(&mut trailing, r"C:\a dir\");
+        assert_eq!(trailing, r#""C:\a dir\\""#);
+    }
+
+    #[test]
+    fn ace_coverage_requires_bits_scope_and_propagation() {
+        let read = FILE_GENERIC_READ | FILE_GENERIC_EXECUTE;
+        let tree = SUB_CONTAINERS_AND_OBJECTS_INHERIT;
+        let scope = OBJECT_INHERIT_ACE | CONTAINER_INHERIT_ACE;
+        assert!(ace_covers_grant(scope, read, read, tree));
+        assert!(!ace_covers_grant(scope, FILE_GENERIC_READ, read, tree));
+        assert!(!ace_covers_grant(0, read, read, tree));
+        assert!(!ace_covers_grant(
+            scope | INHERIT_ONLY_ACE,
+            read,
+            read,
+            tree
+        ));
+        assert!(!ace_covers_grant(
+            scope | NO_PROPAGATE_INHERIT_ACE,
+            read,
+            read,
+            tree
+        ));
+        assert!(ace_covers_grant(0, read, read, 0));
+    }
+
+    #[test]
+    fn environment_block_is_sorted_scrubbed_and_container_rooted() {
+        let mut policy = EnvPolicy::default();
+        policy.set.insert("RK_SET".into(), "1".into());
+        let folder = Path::new(r"C:\Users\x\AppData\Local\Packages\p\AC");
+        let block = confined_environment(Path::new(r"D:\work"), folder, &policy, &[]);
+        let text = String::from_utf16_lossy(&block);
+        let entries: Vec<&str> = text.split('\0').filter(|e| !e.is_empty()).collect();
+        let keys: Vec<String> = entries
+            .iter()
+            .map(|e| e[..e[1..].find('=').unwrap() + 1].to_ascii_uppercase())
+            .collect();
+        let mut sorted = keys.clone();
+        sorted.sort();
+        assert_eq!(keys, sorted, "Windows needs a sorted block");
+        assert!(entries.contains(&r"=D:=D:\work"));
+        assert!(entries.contains(&r"TEMP=C:\Users\x\AppData\Local\Packages\p\AC\Temp"));
+        assert!(entries.contains(&"RK_SET=1"));
+        assert!(entries
+            .iter()
+            .any(|e| e.starts_with("NODE_OPTIONS=--preserve-symlinks")));
+    }
+
+    #[test]
+    fn package_readable_dirs_are_detected_from_the_live_dacl() {
+        let system32 = PathBuf::from(system_root()).join("System32");
+        assert!(packages_can_read(&system32));
+        let private = std::env::temp_dir().join(format!("rk-private-{}", std::process::id()));
+        std::fs::create_dir_all(&private).unwrap();
+        assert!(!packages_can_read(&private));
+        std::fs::remove_dir_all(&private).unwrap();
+    }
+
+    #[test]
+    fn huge_image_dirs_lease_only_the_image() {
+        let base = std::env::temp_dir().join(format!("rk-image-lease-{}", std::process::id()));
+        let (small, large) = (base.join("small"), base.join("large"));
+        std::fs::create_dir_all(&small).unwrap();
+        std::fs::create_dir_all(&large).unwrap();
+        for i in 0..=IMAGE_DIR_LEASE_MAX_ENTRIES {
+            std::fs::File::create(large.join(format!("f{i}"))).unwrap();
+        }
+        let (small_exe, large_exe) = (small.join("tool.exe"), large.join("f0"));
+        std::fs::File::create(&small_exe).unwrap();
+        assert_eq!(image_lease_target(&small_exe, &small), small);
+        assert_eq!(image_lease_target(&large_exe, &large), large_exe);
+        std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[test]
+    fn deny_targets_plans_existing_paths_skips_missing_ones_and_refuses_the_hostile() {
+        let root = scratch_dir("deny-targets");
+        let secrets = root.join("secrets");
+        std::fs::create_dir_all(&secrets).unwrap();
+        std::fs::write(secrets.join("a.pem"), "x").unwrap();
+        let policy = SandboxPolicy::new()
+            .deny_read(&secrets)
+            .deny_read(root.join("not-yet"))
+            .deny_read_glob(format!("{}\\secrets\\*.pem", root.display()));
+        let targets = deny_targets(&policy).unwrap();
+        let keys: Vec<String> = targets.iter().map(|p| lexical_path_key(p)).collect();
+        assert!(keys.contains(&lexical_path_key(&secrets)), "{keys:?}");
+        assert!(
+            keys.contains(&lexical_path_key(&secrets.join("a.pem"))),
+            "{keys:?}"
+        );
+        assert!(
+            !keys.iter().any(|k| k.ends_with("not-yet")),
+            "a missing path has no object to deny: {keys:?}"
+        );
+        // A filesystem root and a relative path fail the spawn; they are never dropped.
+        let root_policy = SandboxPolicy {
+            deny_read: vec![DenyReadEntry::Path(PathBuf::from(r"C:\"))],
+            ..SandboxPolicy::default()
+        };
+        assert!(matches!(
+            deny_targets(&root_policy),
+            Err(SandboxError::InvalidPolicy(_))
+        ));
+        let relative = SandboxPolicy {
+            deny_read: vec![DenyReadEntry::Path(PathBuf::from("relative"))],
+            ..SandboxPolicy::default()
+        };
+        assert!(deny_targets(&relative).is_err());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn write_only_mode_is_refused_by_the_appcontainer_backend() {
+        let policy = SandboxPolicy::new().mode(ConfinementMode::WriteOnly);
+        assert!(matches!(
+            prepare_container(&policy, AncestorLeasePolicy::Strict),
+            Err(SandboxError::Unsupported(_))
+        ));
+    }
+
+    #[test]
+    fn any_deny_read_entry_is_refused_before_a_profile_exists() {
+        // It reads the registered profiles, which the sweep tests of this binary change.
+        let _serial = one_sweep_test_at_a_time();
+        let root = scratch_dir("deny-any");
+        let inside = root.join("secrets");
+        std::fs::create_dir_all(&inside).unwrap();
+        let outside = scratch_dir("deny-any-outside");
+        let policies = [
+            SandboxPolicy::new().allow_write(&root).deny_read(&inside),
+            SandboxPolicy::new()
+                .allow_write(&root)
+                .deny_read(root.join("not-yet")),
+            SandboxPolicy::new().allow_write(&root).deny_read(&outside),
+            SandboxPolicy::new()
+                .allow_write(&root)
+                .deny_read_glob(format!("{}\\*.nothing", outside.display())),
+            SandboxPolicy::new()
+                .allow_write(&root)
+                .deny_read(r"C:\w\file.txt:stream"),
+        ];
+        for policy in &policies {
+            let name = appcontainer_profile_name_for_test(policy).ok();
+            for ancestors in [AncestorLeasePolicy::Strict, AncestorLeasePolicy::BestEffort] {
+                assert!(matches!(
+                    prepare_container(policy, ancestors),
+                    Err(SandboxError::Unsupported(_))
+                ));
+            }
+            assert!(matches!(
+                AppContainerProfile::for_policy(policy),
+                Err(SandboxError::Unsupported(_))
+            ));
+            if let Some(name) = name {
+                assert!(!registered(&name), "no profile may exist for {name}");
+            }
+        }
+        // The lower-level entry used by `with_grant` refuses too.
+        let grants = vec![(root.clone(), true)];
+        assert!(matches!(
+            prepare_container_from(
+                grants.clone(),
+                vec![inside.clone()],
+                false,
+                false,
+                Vec::new(),
+                AncestorLeasePolicy::Strict
+            ),
+            Err(SandboxError::Unsupported(_))
+        ));
+        assert!(!registered(&profile_name(&profile_key(
+            &grants,
+            &[inside],
+            false
+        ))));
+        let _ = std::fs::remove_dir_all(&root);
+        let _ = std::fs::remove_dir_all(&outside);
+    }
+
+    #[test]
+    fn a_refused_with_grant_keeps_the_profile_and_its_leases() {
+        if !real_store_body("a_refused_with_grant_keeps_the_profile_and_its_leases") {
+            return;
+        }
+        let root = scratch_dir("wg-keep");
+        let other = scratch_dir("wg-keep-other");
+        let policy = SandboxPolicy::new().allow_write(&root);
+        let _cleanup = Profiles(vec![appcontainer_profile_name_for_test(&policy).unwrap()]);
+        let mut profile = AppContainerProfile::for_policy(&policy).unwrap();
+        let sid = LocalSid::parse(profile.sid_string()).unwrap();
+        let key = lease_key(profile.sid_string(), &root);
+        assert!(lease_registry().lock().unwrap().contains_key(&key));
+        assert!(!explicit_allow_entries(&root, sid.0).unwrap().is_empty());
+        // A protected secret inside the new grant makes the profile carry a deny: refused.
+        profile.prepared.denies.push(other.join("secret"));
+        let name = profile.name().to_string();
+        let error = match profile.with_grant(&other, false) {
+            Err(error) => error,
+            Ok(_) => panic!("a grant that brings a deny must be refused"),
+        };
+        assert!(matches!(error.error, SandboxError::Unsupported(_)));
+        let kept = error.profile;
+        assert_eq!(kept.name(), name);
+        assert!(
+            lease_registry().lock().unwrap().contains_key(&key),
+            "the refusal must not drop the existing leases"
+        );
+        assert!(
+            !explicit_allow_entries(&root, sid.0).unwrap().is_empty(),
+            "the existing ACE must be unchanged"
+        );
+        assert!(explicit_allow_entries(&other, sid.0).unwrap().is_empty());
+        drop(kept);
+        assert!(!lease_registry().lock().unwrap().contains_key(&key));
+        let _ = std::fs::remove_dir_all(&root);
+        let _ = std::fs::remove_dir_all(&other);
+    }
+
+    #[test]
+    fn a_deny_is_refused_before_the_executable_is_resolved() {
+        let root = scratch_dir("deny-before-image");
+        let policy = SandboxPolicy::new().allow_write(&root).deny_read(&root);
+        let command = SandboxCommand::new(r"C:\rk-no-such-dir\no-such-tool.exe");
+        assert!(matches!(
+            spawn_inner(
+                &policy,
+                &command,
+                None,
+                None,
+                StdinMode::Null,
+                AncestorLeasePolicy::Strict
+            ),
+            Err(SandboxError::Unsupported(_))
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    // ---- ordering proof: the deny refusal precedes every mutation ----
+
+    fn appcontainer_profile_name_for_test(policy: &SandboxPolicy) -> Result<String, SandboxError> {
+        let key = profile_key(
+            &canonical_grants(policy)?,
+            &deny_targets(policy)?,
+            wants_loopback(policy),
+        );
+        Ok(profile_name(&key))
+    }
+
+    /// Sorted (key, count, writable) view of the lease registry rows whose key contains `filter` (the registry is process-wide and other tests share it).
+    fn lease_snapshot(filter: &str) -> Vec<(String, usize, bool)> {
+        let mut rows: Vec<(String, usize, bool)> = lease_registry()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+            .filter(|(key, _)| key.contains(filter))
+            .map(|(key, entry)| (key.clone(), entry.count, entry.writable))
+            .collect();
+        rows.sort();
+        rows
+    }
+
+    /// Every entry point of `Sandbox` that takes a policy and reaches this backend.
+    fn deny_refusals(
+        sandbox: &crate::Sandbox,
+        policy: &SandboxPolicy,
+        command: &SandboxCommand,
+        stdio_file: &Path,
+    ) -> Vec<(&'static str, Option<SandboxError>)> {
+        vec![
+            ("spawn", sandbox.spawn(policy, command.clone()).err()),
+            (
+                "spawn_piped",
+                sandbox.spawn_piped(policy, command.clone()).err(),
+            ),
+            (
+                "spawn_with_pipe_pair",
+                sandbox
+                    .spawn_with_pipe_pair(policy, command.clone(), "--io-pipes")
+                    .err(),
+            ),
+            (
+                "spawn_with_pipe_pair_stdio_file",
+                sandbox
+                    .spawn_with_pipe_pair_stdio_file(
+                        policy,
+                        command.clone(),
+                        "--io-pipes",
+                        Some(stdio_file),
+                    )
+                    .err(),
+            ),
+        ]
+    }
+
+    #[test]
+    fn a_deny_is_refused_before_validation_reservation_and_any_mutation() {
+        let root = scratch_dir("deny-order");
+        let stdio_file = root.join("stderr.txt");
+        // A Strict authority denies every reservation with ResourceDenied, and the command and
+        // some policies below are invalid: Unsupported can only come from a refusal that runs
+        // BEFORE validation and BEFORE the reservation. If the refusal moved after either, the
+        // error type would change and this test would fail.
+        let sandbox = crate::Sandbox::new(crate::ResourceAuthority::new(
+            crate::ResourceProfile::Strict,
+        ));
+        let command = SandboxCommand::new(r"C:\rk-no-such-dir\no-such-tool.exe");
+        let invalid_command = SandboxCommand::new("").cwd(r"relative\cwd");
+        let policies = [
+            SandboxPolicy::new().allow_write(&root).deny_read(&root),
+            SandboxPolicy::new()
+                .allow_write(&root)
+                .deny_read(root.join("not-yet")),
+            // validate() would reject the relative deny path; the refusal still comes first.
+            SandboxPolicy::new()
+                .allow_write(&root)
+                .deny_read("relative"),
+            // the pipe-pair entry would reject network Allow; the refusal still comes first.
+            SandboxPolicy::new()
+                .allow_write(&root)
+                .network(NetworkPolicy::Allow)
+                .deny_read(&root),
+            // a grant that does not exist would fail canonicalization; the refusal comes first.
+            SandboxPolicy::new()
+                .allow_write(root.join("missing-grant"))
+                .deny_read(&root),
+        ];
+        let registry_before = lease_snapshot(&lexical_path_key(&root));
+        for policy in &policies {
+            let name = appcontainer_profile_name_for_test(policy).ok();
+            for command in [&command, &invalid_command] {
+                for (entry, error) in deny_refusals(&sandbox, policy, command, &stdio_file) {
+                    assert!(
+                        matches!(error, Some(SandboxError::Unsupported(_))),
+                        "{entry} must refuse a deny with Unsupported before anything else, got {error:?}"
+                    );
+                }
+            }
+            if let Some(name) = name {
+                assert!(!registered(&name), "no profile may exist for {name}");
+            }
+        }
+        assert_eq!(
+            lease_snapshot(&lexical_path_key(&root)),
+            registry_before,
+            "a refused deny must not create or touch a lease"
+        );
+        assert!(!stdio_file.exists(), "no stdio file may be created");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_refused_deny_leaves_every_resource_permit_available() {
+        let root = scratch_dir("deny-permits");
+        let stdio_file = root.join("stderr.txt");
+        let authority = crate::ResourceAuthority::new(crate::ResourceProfile::Expanded);
+        let sandbox = crate::Sandbox::new(authority.clone());
+        let drain = |authority: &crate::ResourceAuthority| {
+            let mut held = Vec::new();
+            while let Ok(permit) = authority.reserve(crate::ResourceKind::ChildProcess) {
+                held.push(permit);
+                assert!(held.len() <= 64, "the aggregate limit must be finite");
+            }
+            held.len()
+        };
+        let baseline = drain(&authority);
+        assert!(baseline > 1, "the Expanded profile admits several children");
+        let policy = SandboxPolicy::new().allow_write(&root).deny_read(&root);
+        let command = SandboxCommand::new(r"C:\rk-no-such-dir\no-such-tool.exe");
+        // Many refusals: a permit taken before the refusal and leaked would shrink the pool.
+        for _ in 0..(baseline + 4) {
+            for (entry, error) in deny_refusals(&sandbox, &policy, &command, &stdio_file) {
+                assert!(
+                    matches!(error, Some(SandboxError::Unsupported(_))),
+                    "{entry}: {error:?}"
+                );
+            }
+        }
+        assert_eq!(
+            drain(&authority),
+            baseline,
+            "refused spawns must not consume or release permits"
+        );
+        // And while the pool is fully held, a deny is still Unsupported, not ResourceDenied.
+        let held: Vec<_> = (0..baseline)
+            .map(|_| {
+                authority
+                    .reserve(crate::ResourceKind::ChildProcess)
+                    .unwrap()
+            })
+            .collect();
+        assert!(authority
+            .reserve(crate::ResourceKind::ChildProcess)
+            .is_err());
+        for (entry, error) in deny_refusals(&sandbox, &policy, &command, &stdio_file) {
+            assert!(
+                matches!(error, Some(SandboxError::Unsupported(_))),
+                "{entry} with an exhausted pool: {error:?}"
+            );
+        }
+        drop(held);
+        assert_eq!(drain(&authority), baseline);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_policy_without_deny_read_is_not_refused_by_the_deny_rule() {
+        assert!(refuse_deny_read(false).is_ok());
+        assert!(matches!(
+            refuse_deny_read(true),
+            Err(SandboxError::Unsupported(_))
+        ));
+    }
+
+    // ---- Ancestor policy of the pipe-pair launch: what BestEffort relaxes and what stays fatal ----
+
+    #[test]
+    fn pipe_pair_launch_still_refuses_network_before_any_lease() {
+        // The relaxed ancestor policy does not touch the network capability: Allow is refused
+        // before a profile is created. The child-side proof is the pipe-pair test in
+        // tests/windows_outbound_denial.rs, which runs this same path.
+        let policy = SandboxPolicy::new().network(NetworkPolicy::Allow);
+        let command = SandboxCommand::new("rightkit-never-launched.exe");
+        let refused = spawn_with_pipe_pair(&policy, &command, "--remote-debugging-io-pipes", None);
+        assert!(matches!(
+            refused.err(),
+            Some(SandboxError::InvalidPolicy(_))
+        ));
+    }
+
+    #[test]
+    fn a_filesystem_root_grant_is_refused_under_best_effort_too() {
+        let drive = std::env::var("SystemDrive").unwrap_or_else(|_| "C:".into());
+        let root = PathBuf::from(format!("{drive}\\"));
+        let policy = SandboxPolicy::new().allow_write(&root);
+        for ancestors in [AncestorLeasePolicy::Strict, AncestorLeasePolicy::BestEffort] {
+            let refused = prepare_container(&policy, ancestors);
+            assert!(
+                matches!(refused.err(), Some(SandboxError::InvalidPolicy(_))),
+                "a root grant must fail before any profile or lease exists"
+            );
+        }
+    }
+
+    /// Gate for the tests that use the real user's AppContainer store. When the body is allowed
+    /// to run it prints a marker, so a log proves the test did not early-return.
+    fn real_store_body(test: &str) -> bool {
+        if !real_user_stores_allowed(test) {
+            return false;
+        }
+        println!("[sandbox] REAL-USER-STORE body ran: {test}");
+        true
+    }
+
+    fn profile_of(grants: &[(PathBuf, bool)], denies: &[PathBuf]) -> Profiles {
+        Profiles(vec![profile_name(&profile_key(grants, denies, false))])
+    }
+
+    fn prepare(
+        grants: Vec<(PathBuf, bool)>,
+        denies: Vec<PathBuf>,
+        ancestors: AncestorLeasePolicy,
+    ) -> Result<PreparedContainer, SandboxError> {
+        prepare_container_from(grants, denies, false, false, Vec::new(), ancestors)
+    }
+
+    #[test]
+    fn best_effort_prepares_a_user_owned_grant_and_leases_it_strictly() {
+        if !real_store_body("best_effort_prepares_a_user_owned_grant_and_leases_it_strictly") {
+            return;
+        }
+        // Standard user: the ancestors above the temp tree (C:\Users) refuse the ACE and are
+        // skipped; administrator: they take it. Either way the grant itself is leased.
+        let dir = scratch_dir("be-ok");
+        let grants = vec![(dir.clone(), true)];
+        let _cleanup = profile_of(&grants, &[]);
+        let prepared = prepare(grants, Vec::new(), AncestorLeasePolicy::BestEffort)
+            .unwrap_or_else(|e| panic!("best effort preparation failed: {e}"));
+        let key = lease_key(&prepared.profile.sid_text, &dir);
+        assert!(lease_registry().lock().unwrap().contains_key(&key));
+        drop(prepared);
+        assert!(!lease_registry().lock().unwrap().contains_key(&key));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

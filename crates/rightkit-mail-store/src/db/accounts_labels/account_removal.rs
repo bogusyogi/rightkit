@@ -68,3 +68,143 @@ pub fn remove_account_tx(conn: &mut Connection, account_id: &str) -> Result<(), 
     tx.commit()
         .map_err(|e| format!("remove_account tx commit: {e}"))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn test_conn() -> Connection {
+        crate::db::semantic::vec_ext::ensure_registered();
+        let conn = Connection::open_in_memory().expect("open in-memory db");
+        conn.execute_batch("PRAGMA foreign_keys = ON;")
+            .expect("enable fk");
+        crate::db::migrations::migrate(&conn).expect("migrate");
+        crate::db::ensure_runtime_schema(&conn).expect("ensure runtime schema");
+        conn
+    }
+
+    fn seed_account(conn: &Connection, email: &str) {
+        upsert_account(conn, email).unwrap();
+        conn.execute(
+            "INSERT INTO messages
+               (account_id, id, thread_id, from_addr, from_name, subject,
+                snippet, internal_date, label_ids, unread, has_attachments)
+             VALUES(?1, 'm1', 't1', 's@x.com', 'S', 'hi', 'snip', 1, '[\"INBOX\"]', 1, 0)",
+            [email],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO message_bodies(account_id, message_id, mime_type, body)
+             VALUES(?1, 'm1', 'text/plain', 'body')",
+            [email],
+        )
+        .unwrap();
+    }
+
+    /// Seeds one row in every table `remove_account_tx` clears for an account.
+    fn seed_full_account(conn: &Connection, email: &str) {
+        seed_account(conn, email);
+        conn.execute(
+            "INSERT INTO attachments(account_id, message_id, attachment_id, filename, mime_type, size)
+             VALUES(?1, 'm1', 'att1', 'f.txt', 'text/plain', 10)",
+            [email],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO message_search(rowid, message_id, account_id, subject, from_text, body)
+             SELECT rowid, id, account_id, subject, from_name, 'body' FROM messages
+             WHERE account_id = ?1 AND id = 'm1'",
+            [email],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO ai_summaries(account_id, thread_id, provider, model, summary, created_at)
+             VALUES(?1, 't1', 'p', 'm', 's', 1)",
+            [email],
+        )
+        .unwrap();
+    }
+
+    fn count(conn: &Connection, table: &str, column: &str, id: &str) -> i64 {
+        conn.query_row(
+            &format!("SELECT count(*) FROM {table} WHERE {column} = ?1"),
+            [id],
+            |r| r.get(0),
+        )
+        .unwrap()
+    }
+
+    /// Every table the removal clears loses the target account's rows in one transaction,
+    /// and a sibling account keeps all of its rows.
+    #[test]
+    fn remove_account_tx_removes_every_table_atomically() {
+        let mut conn = test_conn();
+        seed_full_account(&conn, "a@x.com");
+        seed_full_account(&conn, "b@x.com");
+
+        remove_account_tx(&mut conn, "a@x.com").unwrap();
+
+        for id in ["a@x.com", "b@x.com"] {
+            let expected = if id == "a@x.com" { 0 } else { 1 };
+            assert_eq!(
+                count(&conn, "accounts", "id", id),
+                expected,
+                "accounts for {id}"
+            );
+            for table in [
+                "messages",
+                "message_bodies",
+                "attachments",
+                "message_search",
+                "ai_summaries",
+            ] {
+                assert_eq!(
+                    count(&conn, table, "account_id", id),
+                    expected,
+                    "{table} rows for {id}"
+                );
+            }
+        }
+        let removal_rows: i64 = conn
+            .query_row(
+                "SELECT count(*) FROM audit_log WHERE kind = 'account' AND account_id = 'a@x.com'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(
+            removal_rows, 1,
+            "removal audit row written in the same transaction"
+        );
+    }
+
+    /// A failure partway through rolls back everything, including the `accounts` DELETE that
+    /// ran first. Forced by dropping `ai_summaries` so its DELETE fails after the others ran.
+    #[test]
+    fn remove_account_tx_rolls_back_on_failure() {
+        let mut conn = test_conn();
+        seed_full_account(&conn, "a@x.com");
+        conn.execute("DROP TABLE ai_summaries", []).unwrap();
+
+        assert!(remove_account_tx(&mut conn, "a@x.com").is_err());
+        assert_eq!(count(&conn, "accounts", "id", "a@x.com"), 1);
+        assert_eq!(count(&conn, "messages", "account_id", "a@x.com"), 1);
+        assert_eq!(count(&conn, "message_bodies", "account_id", "a@x.com"), 1);
+    }
+
+    #[test]
+    fn remove_account_is_local_and_scoped() {
+        let mut conn = test_conn();
+        seed_account(&conn, "a@x.com");
+        seed_account(&conn, "b@x.com");
+
+        remove_account_tx(&mut conn, "a@x.com").unwrap();
+
+        assert_eq!(count(&conn, "accounts", "id", "a@x.com"), 0);
+        assert_eq!(count(&conn, "messages", "account_id", "a@x.com"), 0);
+        assert_eq!(count(&conn, "message_bodies", "account_id", "a@x.com"), 0);
+        assert_eq!(count(&conn, "accounts", "id", "b@x.com"), 1);
+        assert_eq!(count(&conn, "messages", "account_id", "b@x.com"), 1);
+        assert_eq!(count(&conn, "message_bodies", "account_id", "b@x.com"), 1);
+    }
+}

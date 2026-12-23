@@ -208,3 +208,82 @@ fn format_sentence(words: &[TimedToken]) -> String {
     }
     output
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn token(text: &str, start: f32, end: f32) -> TimedToken {
+        TimedToken {
+            text: text.to_string(),
+            start,
+            end,
+        }
+    }
+
+    #[test]
+    fn test_word_grouping_with_hyphenated_word() {
+        let tokens = vec![
+            token("▁twenty", 0.0, 0.3),
+            token("-two", 0.3, 0.6),
+            token("▁apples", 0.6, 1.0),
+        ];
+
+        let words = group_by_words(&tokens);
+        assert_eq!(words.len(), 2);
+        assert_eq!(words[0].text, "twenty-two");
+        assert_eq!(words[1].text, "apples");
+        assert_eq!(words[0].start, 0.0);
+        assert_eq!(words[0].end, 0.6);
+        assert_eq!(words[1].start, 0.6);
+        assert_eq!(words[1].end, 1.0);
+    }
+
+    #[test]
+    fn test_sentence_grouping() {
+        let tokens = vec![
+            token("▁Hello", 0.0, 0.5),
+            token("▁world", 0.5, 1.0),
+            token(".", 1.0, 1.1),
+        ];
+
+        let sentences = group_by_sentences(&tokens);
+        assert_eq!(sentences.len(), 1);
+        assert_eq!(sentences[0].text, "Hello world.");
+        assert_eq!(sentences[0].start, 0.0);
+        assert_eq!(sentences[0].end, 1.1);
+    }
+
+    #[test]
+    fn test_repetition_preservation() {
+        let words = vec![
+            token("uh", 0.0, 0.5),
+            token("uh", 0.5, 1.0),
+            token("hello", 1.0, 1.5),
+        ];
+
+        let result = format_sentence(&words);
+        assert_eq!(result, "uh uh hello");
+    }
+
+    #[test]
+    fn test_space_token_separates_words_from_digits() {
+        // Simulates "like 100" tokenized as [" like", " ", "1", "0", "0"]:
+        // the space-only token is a word boundary.
+        let tokens = vec![
+            token(" like", 0.0, 0.5),
+            token(" ", 0.5, 0.5),
+            token("1", 0.5, 0.6),
+            token("0", 0.6, 0.7),
+            token("0", 0.7, 0.8),
+        ];
+
+        let words = group_by_words(&tokens);
+        assert_eq!(words.len(), 2);
+        assert_eq!(words[0].text, "like");
+        assert_eq!(words[1].text, "100");
+
+        let sentence = format_sentence(&words);
+        assert_eq!(sentence, "like 100");
+    }
+}

@@ -655,3 +655,271 @@ pub fn user_interaction_allowed() -> Result<bool> {
         Ok(v != 0)
     }
 }
+
+// Scripted OS answers and null keychain references only: nothing here opens a keychain.
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const READ_ONLY: OSStatus = -25292;
+
+    fn secret(s: &str) -> Secret {
+        Secret::from_string(s)
+    }
+
+    /// A stand-in keychain reference. Nothing here calls the OS with it.
+    fn fake_handle() -> Arc<Handle> {
+        Arc::new(Handle(null_mut()))
+    }
+
+    #[test]
+    fn the_default_is_resolved_once_and_its_identity_comes_from_that_same_reference() {
+        let (first, second) = (fake_handle(), fake_handle());
+        let asked = std::cell::Cell::new(0usize);
+        let identified = std::cell::Cell::new(0usize);
+        // The default is switched between the first time it is asked and the second.
+        let resolve = || {
+            asked.set(asked.get() + 1);
+            Ok(if asked.get() == 1 {
+                first.clone()
+            } else {
+                second.clone()
+            })
+        };
+        let identify = |h: &Handle| {
+            identified.set(h as *const Handle as usize);
+            Some("macos-keychain-file:/fake/first".to_string())
+        };
+        let backend = KeychainBackend {
+            target: pin_default(resolve, identify).unwrap(),
+        };
+        assert_eq!(asked.get(), 1);
+        assert_eq!(
+            identified.get(),
+            Arc::as_ptr(&first) as usize,
+            "the identity was read from a different reference than the one kept"
+        );
+        // Every use of the pinned backend is the first reference; nothing is resolved again.
+        for _ in 0..3 {
+            assert!(Arc::ptr_eq(&backend.keychain().unwrap(), &first));
+        }
+        assert_eq!(asked.get(), 1);
+        assert_eq!(
+            backend.exclusion_identity().as_deref(),
+            Some("macos-keychain-file:/fake/first")
+        );
+        assert!(
+            backend.pinned().unwrap().is_none(),
+            "a pinned backend is already fixed"
+        );
+        assert!(!backend.target.write_is_refused());
+    }
+
+    #[test]
+    fn a_default_that_cannot_be_resolved_or_identified_is_not_pinned() {
+        let asked_to_identify = std::cell::Cell::new(false);
+        let unresolved = pin_default(
+            || Err(map("default_keychain", NO_DEFAULT_KEYCHAIN)),
+            |_: &Handle| {
+                asked_to_identify.set(true);
+                Some("never".to_string())
+            },
+        );
+        assert!(matches!(unresolved, Err(Error::Unavailable(_))));
+        assert!(!asked_to_identify.get());
+        let unidentified = pin_default(|| Ok(fake_handle()), |_: &Handle| None);
+        assert!(matches!(unidentified, Err(Error::Unavailable(_))));
+    }
+
+    #[test]
+    fn only_a_pinned_default_names_an_identity_and_an_explicit_file_is_never_pinned() {
+        assert_eq!(KeychainBackend::system().exclusion_identity(), None);
+        let file = KeychainBackend {
+            target: Target::File {
+                handle: fake_handle(),
+            },
+        };
+        assert!(file.pinned().unwrap().is_none());
+    }
+
+    struct FakeOps {
+        add_results: std::cell::RefCell<Vec<OSStatus>>,
+        modify: OSStatus,
+    }
+    impl ItemOps for FakeOps {
+        type Item = ();
+        fn add(&self) -> Result<OSStatus> {
+            let mut r = self.add_results.borrow_mut();
+            Ok(if r.is_empty() { 0 } else { r.remove(0) })
+        }
+        fn find_item(&self) -> (OSStatus, Option<()>) {
+            (0, Some(()))
+        }
+        fn modify(&self, _: &()) -> OSStatus {
+            self.modify
+        }
+    }
+
+    /// A failed update must never delete the existing item.
+    #[test]
+    fn failed_interactive_update_returns_the_update_failure_and_never_deletes() {
+        for (mst, expect) in [
+            (
+                READ_ONLY,
+                Error::Backend {
+                    op: "set",
+                    code: READ_ONLY as i64,
+                },
+            ),
+            (AUTH_FAILED, Error::Denied),
+        ] {
+            // add -> duplicate; modify fails; a (hypothetical) delete would succeed and the
+            // follow-up add would fail, losing the credential.
+            let ops = FakeOps {
+                add_results: std::cell::RefCell::new(vec![DUPLICATE, -25295]),
+                modify: mst,
+            };
+            let r = set_flow(&ops);
+            assert_eq!(r, Err(expect), "update failure {mst}");
+        }
+    }
+
+    #[test]
+    fn every_default_resolution_failure_is_unavailable() {
+        for st in [
+            NO_SUCH_KEYCHAIN,
+            NO_DEFAULT_KEYCHAIN,
+            AUTH_FAILED,
+            INTERACTION_NOT_ALLOWED,
+            USER_CANCELED,
+            -1,
+            123456,
+        ] {
+            assert!(
+                matches!(
+                    default_from_status(st, null_mut()),
+                    Err(Error::Unavailable(_))
+                ),
+                "status {st}"
+            );
+        }
+        // success with a null keychain reference
+        assert!(matches!(
+            default_from_status(0, null_mut()),
+            Err(Error::Unavailable(_))
+        ));
+    }
+
+    /// Scripted OS answers; counts how many native adds were attempted.
+    struct FakeNative {
+        status: std::result::Result<u32, OSStatus>,
+        path: Option<PathBuf>,
+        adds: std::cell::Cell<u32>,
+    }
+
+    impl FakeNative {
+        fn ready(path: PathBuf) -> Self {
+            Self {
+                status: Ok(STATUS_UNLOCKED),
+                path: Some(path),
+                adds: std::cell::Cell::new(0),
+            }
+        }
+    }
+
+    impl Native for FakeNative {
+        fn status(&self, _: &Handle) -> std::result::Result<u32, OSStatus> {
+            self.status
+        }
+        fn path(&self, _: &Handle) -> Option<PathBuf> {
+            self.path.clone()
+        }
+        fn add(&self, _: &Handle, _: &Namespace, _: &str, _: &Secret) -> OSStatus {
+            self.adds.set(self.adds.get() + 1);
+            0
+        }
+    }
+
+    fn existing_path() -> PathBuf {
+        std::env::temp_dir()
+    }
+
+    fn missing_path() -> PathBuf {
+        std::env::temp_dir().join("rightkit-secrets-no-such-keychain.keychain-db")
+    }
+
+    fn try_add(native: &FakeNative, mode: Interaction, refuse_write: bool) -> Result<OSStatus> {
+        let ns = Namespace::new("rightkit.test.gate").unwrap();
+        add_checked(
+            native,
+            &Handle(null_mut()),
+            &ns,
+            "acct",
+            &secret("v"),
+            mode,
+            refuse_write,
+        )
+    }
+
+    #[test]
+    fn no_add_is_attempted_for_an_invalid_keychain_reference() {
+        let mut native = FakeNative::ready(existing_path());
+        native.status = Err(NO_SUCH_KEYCHAIN);
+        assert!(matches!(
+            try_add(&native, Interaction::Interactive, false),
+            Err(Error::Unavailable(_))
+        ));
+        assert_eq!(native.adds.get(), 0);
+    }
+
+    #[test]
+    fn no_add_is_attempted_when_the_keychain_file_is_gone_or_unknown() {
+        for path in [Some(missing_path()), None] {
+            let mut native = FakeNative::ready(existing_path());
+            native.path = path;
+            assert!(matches!(
+                try_add(&native, Interaction::Interactive, false),
+                Err(Error::Unavailable(_))
+            ));
+            assert_eq!(native.adds.get(), 0);
+        }
+    }
+
+    #[test]
+    fn a_locked_keychain_blocks_a_non_interactive_add_before_the_native_call() {
+        let mut native = FakeNative::ready(existing_path());
+        native.status = Ok(0);
+        assert!(matches!(
+            try_add(&native, Interaction::NonInteractive, false),
+            Err(Error::InteractionRequired)
+        ));
+        assert_eq!(native.adds.get(), 0);
+        // An explicit user action may let the OS prompt to unlock.
+        assert_eq!(try_add(&native, Interaction::Interactive, false), Ok(0));
+        assert_eq!(native.adds.get(), 1);
+    }
+
+    #[test]
+    fn a_ready_destination_gets_exactly_one_native_add() {
+        let native = FakeNative::ready(existing_path());
+        assert_eq!(try_add(&native, Interaction::NonInteractive, false), Ok(0));
+        assert_eq!(native.adds.get(), 1);
+    }
+
+    #[test]
+    fn an_explicit_keychain_is_never_written() {
+        let native = FakeNative::ready(existing_path());
+        let explicit = Target::File {
+            handle: fake_handle(),
+        };
+        assert!(explicit.write_is_refused());
+        assert!(!Target::UserDefault.write_is_refused());
+        for mode in [Interaction::NonInteractive, Interaction::Interactive] {
+            assert!(matches!(
+                try_add(&native, mode, explicit.write_is_refused()),
+                Err(Error::Unavailable(_))
+            ));
+        }
+        assert_eq!(native.adds.get(), 0);
+    }
+}

@@ -182,3 +182,26 @@ impl StatePublisher {
         Ok(true)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::{json, Value};
+
+    #[test]
+    fn only_a_stricter_or_equal_value_goes_without_a_yes() {
+        let order = [json!("off"), json!("ask"), json!("on")];
+        assert!(!needs_confirmation(&json!("on"), &json!("on"), &order));
+        assert!(!needs_confirmation(&json!("off"), &json!("on"), &order));
+        assert!(needs_confirmation(&json!("on"), &json!("ask"), &order));
+        assert!(needs_confirmation(&json!("other"), &json!("ask"), &order));
+        assert!(needs_confirmation(&json!("ask"), &Value::Null, &order));
+    }
+
+    #[test]
+    fn a_list_goes_without_a_yes_only_when_it_keeps_what_it_held() {
+        let held = json!(["a"]);
+        assert!(!needs_confirmation(&json!(["a", "b"]), &held, &[]));
+        assert!(needs_confirmation(&json!(["b"]), &held, &[]));
+    }
+}

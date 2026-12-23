@@ -234,3 +234,63 @@ impl HouseholdStore<'_> {
 fn is_endpoint(text: &str) -> bool {
     rightkit_fs::digest::unhex(text).is_some_and(|bytes| bytes.len() == 32)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_lease_is_for_one_device_and_ends() {
+        let mut file = HouseholdFile::default();
+        assert_eq!(file.lease("run", "a", 1_000, 500, 100), 100);
+        assert!(file.leased("run", "a", 1_050));
+        assert!(!file.leased("run", "b", 1_050));
+        assert!(!file.leased("run", "a", 2_000));
+        file.lease("see", "a", 2_000, 50, 100);
+        assert_eq!(file.leases.len(), 1);
+    }
+
+    #[test]
+    fn a_new_link_replaces_the_old_one_and_revoke_keeps_the_row() {
+        let mut file = HouseholdFile::default();
+        file.link("me", "peer", "aa", 1, 10, 100);
+        file.link("me", "peer", "bb", 2, 10, 100);
+        assert_eq!(file.links.len(), 1);
+        file.revoke("peer");
+        assert!(file.links[0].link.revoked);
+        assert_eq!(file.links[0].link.peer_endpoint, "bb");
+    }
+}
+
+#[cfg(test)]
+mod store_tests {
+    use super::*;
+
+    const WINDOW: Window = Window {
+        default_ms: 500,
+        max_ms: 100,
+    };
+
+    #[test]
+    fn a_leased_capability_is_required_for_its_device_only() {
+        let path = std::env::temp_dir().join(format!("household-{}.json", std::process::id()));
+        let lock = Mutex::new(());
+        let store = HouseholdStore {
+            path: &path,
+            lock: &lock,
+            unreadable: |_| {},
+            now_ms: || 1_000,
+        };
+        let refused = store.lease(&json!({}), WINDOW).unwrap_err();
+        assert_eq!(refused.message, "missing `capability`");
+        let leased = store
+            .lease(&json!({ "capability": "run", "deviceId": "a" }), WINDOW)
+            .unwrap();
+        assert_eq!(leased["remainingMs"], 100);
+        let needed = ["run".to_string()];
+        assert!(store.require_leases(&needed, "a").is_ok());
+        let refused = store.require_leases(&needed, "b").unwrap_err();
+        assert_eq!(refused.code, "lease_expired");
+        let _ = std::fs::remove_file(&path);
+    }
+}

@@ -942,3 +942,34 @@ impl Store {
         }
     }
 }
+
+#[cfg(test)]
+mod base64_tests {
+    use super::{base64_standard, Store};
+
+    #[test]
+    fn generate_key_is_fresh_sized_and_bounded() {
+        let a = Store::generate_key(32).unwrap();
+        let b = Store::generate_key(32).unwrap();
+        assert_eq!(a.len(), 44);
+        assert!(!a.ct_eq(&b));
+        assert!(Store::generate_key(15).is_err());
+        assert!(Store::generate_key(1025).is_err());
+    }
+
+    #[test]
+    fn matches_rfc4648_vectors() {
+        for (raw, want) in [
+            (&b""[..], ""),
+            (b"f", "Zg=="),
+            (b"fo", "Zm8="),
+            (b"foo", "Zm9v"),
+            (b"foob", "Zm9vYg=="),
+            (b"fooba", "Zm9vYmE="),
+            (b"foobar", "Zm9vYmFy"),
+            (&[0xfb, 0xff, 0xbf], "+/+/"),
+        ] {
+            assert_eq!(base64_standard(raw), want);
+        }
+    }
+}

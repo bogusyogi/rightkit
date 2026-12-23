@@ -130,3 +130,16 @@ fn pressed(id: i32) {
         apps::toggle(&path);
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::chord;
+
+    #[test]
+    fn a_shortcut_needs_one_key_and_a_modifier() {
+        assert!(chord("opt+1").is_some());
+        assert!(chord("cmd+shift+k").is_some());
+        assert!(chord("k").is_none());
+        assert!(chord("ctrl+a+b").is_none());
+    }
+}

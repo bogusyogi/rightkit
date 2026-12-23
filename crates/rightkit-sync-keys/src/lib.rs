@@ -48,3 +48,6 @@ pub use revoke::{learned_of_revocation, publish_revocation, REVOKED_ZONE};
 pub use revoke::{revoke_device, RevokeReport};
 pub use session::DeviceSessions;
 pub use transfer::{format_code, Approver, Requester, TransferContext};
+
+#[cfg(test)]
+mod test_backend;
