@@ -37,6 +37,7 @@ const BOOTSTRAP_KEYS = [
   "statusArgs",
   "preflightArgs",
   "postSwapArgs",
+  "windowsSwitchWaitSeconds",
   "expectedStatusKind",
   "expectedStatus",
   "healthAssertions",
