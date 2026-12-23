@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // right-release before-compile: everything `build-app` refuses from committed files and the registries, asked before anything compiles.
 // It signs, builds and changes nothing; the gate runs it in preflight.
+import { realpathSync } from "node:fs";
 import path from "node:path";
 import { spawnSync } from "./background-process.mjs";
 import { fileURLToPath } from "node:url";
@@ -40,7 +41,8 @@ export async function beforeCompile({ cwd = process.cwd(), configName = defaultR
   // The config as it loads, not its text: MailRight and RightPass take the version from another file, so the text search below found none and
   // their locked version was refused only after the whole build.
   const file = path.relative(repoRoot, configPath).split(path.sep).join("/");
-  for (const base of new Set([repoRoot, root])) problems.push(...sealedElsewhere({ sets: sealedSets(base), file, app: config.app, version: config.version, commit: releaseSource.commit }).map((f) => `version-already-sealed: ${f.problem} fix: ${f.fix}`));
+  // One folder can have two names (a Windows short name, a macOS link): its sealed sets are read once.
+  for (const base of new Set([repoRoot, root].map((folder) => realpathSync.native(folder)))) problems.push(...sealedElsewhere({ sets: sealedSets(base), file, app: config.app, version: config.version, commit: releaseSource.commit }).map((f) => `version-already-sealed: ${f.problem} fix: ${f.fix}`));
   // Every rule `package` asks, by its own list. Only the four a build refuses were asked here: Prana's 155 and RightPass's two findings came after
   // the whole build. The version is asked above, from the config as it loads.
   const rules = runAppCheck({ repo: repoRoot, commit: releaseSource.commit, only: [...COMPILE_TIER_IDS].filter((id) => id !== "version-already-sealed"), tier: "compile", refuse: BUILD_REFUSES, label: "before-compile" });

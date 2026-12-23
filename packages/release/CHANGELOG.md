@@ -1,4 +1,9 @@
 # Changelog
+## 0.6.120-rc.35
+
+- Fixed: on Windows, the signed-policy check of a Mac app's nested code compared `\` paths with the `/` paths a config writes, and refused a correct receipt.
+- Fixed: a version sealed from another commit was reported twice when the checkout's folder had two names (a Windows short name).
+
 ## 0.6.120-rc.34
 
 - Fixed: the fake-data and judge-file rules (EN1-EN7) no longer read the skill documents Prana ships to its users (`membrane/skill-library`, documents and data only). Nine documents about testing were refused as Prana's own test data and acceptance files. Code in that folder, and every other path, is judged as before.

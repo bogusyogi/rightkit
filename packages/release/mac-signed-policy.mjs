@@ -74,8 +74,9 @@ export function assertMacPolicyReceipt(receipt, target, root) {
   check(app, app.file, main);
   const byPath = new Map();
   for (const item of receipt.nestedCode ?? []) {
-    const rel = path.relative(app.file, item.file);
-    if (!rel || rel.startsWith(".." + path.sep) || rel === ".." || path.isAbsolute(rel) || byPath.has(rel)) fail(item.file);
+    // Compared with `embed`, which the config writes with forward slashes on every host.
+    const rel = path.relative(app.file, item.file).split(path.sep).join("/");
+    if (!rel || rel.startsWith("../") || rel === ".." || path.isAbsolute(rel) || byPath.has(rel)) fail(item.file);
     check(item, rel);
     byPath.set(rel, item);
   }
