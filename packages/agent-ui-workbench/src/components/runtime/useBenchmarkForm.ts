@@ -6,7 +6,7 @@ export const MIN_BENCHMARK_REPEATS = 1;
 export const MAX_BENCHMARK_REPEATS = 20;
 
 export function benchmarkRepeatsAllowed(repeats: number): boolean {
-  return repeats >= MIN_BENCHMARK_REPEATS && repeats <= MAX_BENCHMARK_REPEATS;
+  return Number.isInteger(repeats) && repeats >= MIN_BENCHMARK_REPEATS && repeats <= MAX_BENCHMARK_REPEATS;
 }
 
 export function useBenchmarkForm({

@@ -3,7 +3,7 @@
 "use strict";
 
 // cache: name of the store; a new name drops what an older worker kept.
-// shell: paths stored at install. fallback: the page shown when a navigation fails.
+// shell: paths stored at install, with the static files the fallback page names. fallback: the page shown when a navigation fails.
 // assets: path prefixes of the host's static files.
 // Only shell and asset paths are ever read from or written to the store. Every other request, a
 // daemon call included, is left to the network, so a new daemon route needs no entry here.
@@ -12,8 +12,21 @@ globalThis.serveOfflineShell = function serveOfflineShell({ cache, shell, fallba
   const isStatic = (path) => shell.includes(path) || assets.some((prefix) => path.startsWith(prefix));
 
   worker.addEventListener("install", (event) => {
-    event.waitUntil(caches.open(cache).then((store) => store.addAll(shell)).then(() => worker.skipWaiting()));
+    event.waitUntil(install().then(() => worker.skipWaiting()));
   });
+
+  // The fallback page is of no use without the scripts and styles it names, and their names change
+  // with every build, so they are read from the page itself.
+  async function install() {
+    const store = await caches.open(cache);
+    await store.addAll(shell);
+    const page = await (await store.match(fallback)).text();
+    const named = [...page.matchAll(/\b(?:src|href)\s*=\s*["']([^"']+)["']/g)]
+      .map(([, path]) => new URL(path, new URL(fallback, worker.location.origin)))
+      .filter((url) => url.origin === worker.location.origin && isStatic(url.pathname) && !shell.includes(url.pathname))
+      .map((url) => url.pathname + url.search);
+    await store.addAll([...new Set(named)]);
+  }
 
   worker.addEventListener("activate", (event) => {
     event.waitUntil(

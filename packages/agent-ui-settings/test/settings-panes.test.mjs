@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { createElement as h } from "react";
+import { createElement as h, useState } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { classifyShortcutConflicts, settleShortcutRecordingState, updateShortcutRecordingState } from "../dist/components/settings/keyboard/shortcutRecording.js";
 import { readShortcutOverrides, SHORTCUT_OVERRIDES_STORAGE_KEY } from "../dist/components/settings/keyboard/shortcutOverrides.js";
@@ -11,7 +11,7 @@ import CliUpdatePanel from "../dist/components/settings/cliUpdate/CliUpdatePanel
 import { largestGpuMemoryMb, localModelVram } from "../dist/components/settings/tabs/models/localModelVram.js";
 import { executionBackendSummary } from "../dist/components/settings/tabs/execution/executionBackendSummary.js";
 import { executionBackendActions } from "../dist/components/settings/tabs/execution/useExecutionDrafts.js";
-import { budgetFieldValue, withBudgetField } from "../dist/components/settings/tabs/useBudgetFields.js";
+import { budgetFieldValue, useBudgetFields, withBudgetField } from "../dist/components/settings/tabs/useBudgetFields.js";
 import { pluginFacts } from "../dist/components/settings/tabs/plugins/pluginFacts.js";
 import { proposalFacts, skillState } from "../dist/components/settings/tabs/skills/skillViews.js";
 import { canSaveLspServers, serversAwaitingApproval } from "../dist/components/settings/lsp/lspServers.js";
@@ -144,6 +144,25 @@ test("clearing a budget field keeps its limit", () => {
   assert.equal(withBudgetField(budget, "perGoalMaxUsd", ""), budget);
   assert.equal(withBudgetField(budget, "perGoalMaxUsd", "abc"), budget);
   assert.equal(budgetFieldValue({ perGoalMaxUsd: Number.NaN }, "perGoalMaxUsd"), 0);
+});
+
+test("deleting a budget one character at a time gives back the limit it had", () => {
+  for (const [start, inputs] of [[25, ["2", ""]], [0.5, ["0.", "0", ""]]]) {
+    let draft = { budget: { perAgentCallMaxUsd: start } };
+    const shown = [];
+    renderToStaticMarkup(h(function Probe() {
+      const [step, setStep] = useState(0);
+      const { fieldValue, changeField } = useBudgetFields(draft, (next) => (draft = next));
+      shown[step] = fieldValue("perAgentCallMaxUsd");
+      if (step < inputs.length) {
+        changeField("perAgentCallMaxUsd", inputs[step]);
+        setStep(step + 1);
+      }
+      return null;
+    }));
+    assert.equal(shown.at(-1), "");
+    assert.equal(draft.budget.perAgentCallMaxUsd, start);
+  }
 });
 test("a plugin's posture names the strongest limit it runs under", () => {
   const posture = (sandbox) => pluginFacts({ providesTools: [], providesCommands: [], sandbox }).posture;

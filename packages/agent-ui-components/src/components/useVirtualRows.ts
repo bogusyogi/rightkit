@@ -1,10 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject, type UIEvent } from "react";
-
-interface VirtualItem {
-  index: number;
-  start: number;
-  size: number;
-}
+import { layoutTranscriptRows, transcriptViewportWindow } from "@rightkit/agent-ui-core/lib/performance/longTranscriptRender";
 
 export interface VirtualRowsOptions {
   /** Space between two rows, in pixels. */
@@ -103,43 +98,21 @@ export function useVirtualRows<Row>(
 
   const container = scrollContainerRef?.current;
   const content = scrollerRef.current;
-  const scrollTop = container && content
+  const isVirtual = rows.length > threshold;
+  const scrollTop = isVirtual && container && content
     ? Math.max(0, container.getBoundingClientRect().top - content.getBoundingClientRect().top)
     : viewport.scrollTop;
 
-  const { totalSize, virtualItems } = useMemo(() => {
-    const starts: number[] = [];
-    let total = 0;
-    for (const [index, row] of rows.entries()) {
-      if (index > 0) total += gap;
-      starts.push(total);
-      total += measuredSizes.get(keyOf(row)) ?? estimateSize(row);
-    }
+  const layout = useMemo(() => {
+    const sizes = new Map(rows.map((row, index) => [index, measuredSizes.get(keyOf(row)) ?? estimateSize(row)]));
+    return layoutTranscriptRows(rows.length, sizes, 0, gap);
+  }, [estimateSize, gap, keyOf, rows, measuredSizes]);
+  const { totalSize, rows: virtualItems } = useMemo(
+    () => transcriptViewportWindow(layout, scrollTop, viewport.height, overscan),
+    [layout, scrollTop, viewport.height, overscan],
+  );
 
-    if (rows.length === 0) {
-      return { totalSize: 0, virtualItems: [] as VirtualItem[] };
-    }
-
-    const firstVisible = Math.max(0, upperBound(starts, scrollTop) - 1);
-    const lastVisible = Math.min(
-      rows.length,
-      upperBound(starts, scrollTop + viewport.height) + 1,
-    );
-    const first = Math.max(0, firstVisible - overscan);
-    const last = Math.min(rows.length, lastVisible + overscan);
-    const items = rows.slice(first, last).map((row, offset) => {
-      const index = first + offset;
-      return {
-        index,
-        size: measuredSizes.get(keyOf(row)) ?? estimateSize(row),
-        start: starts[index],
-      };
-    });
-
-    return { totalSize: total, virtualItems: items };
-  }, [estimateSize, gap, keyOf, rows, measuredSizes, overscan, scrollTop, viewport.height]);
-
-  return { scrollerRef, measureElement, totalSize, virtualItems, isVirtual: rows.length > threshold };
+  return { scrollerRef, measureElement, totalSize, virtualItems, isVirtual };
 }
 
 /** Blocks of at most this many fixed-height rows are cheaper to render whole. */
@@ -181,15 +154,4 @@ export function useFixedRowWindow(rowCount: number, rowHeight: number) {
     scrollerRef,
     onScroll: (event: UIEvent<HTMLDivElement>) => setScrollTop(event.currentTarget.scrollTop),
   };
-}
-
-function upperBound(values: number[], target: number) {
-  let low = 0;
-  let high = values.length;
-  while (low < high) {
-    const middle = (low + high) >>> 1;
-    if (values[middle] <= target) low = middle + 1;
-    else high = middle;
-  }
-  return low;
 }

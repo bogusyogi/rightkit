@@ -137,7 +137,7 @@ test("scores are graded at 0.85 and 0.6, and a MOP rate above 0.1 is a danger", 
   assert.deepEqual([0.1, 0.11].map(mopRateTier), ["good", "danger"]);
 });
 test("a benchmark repeats between 1 and 20 times", () => {
-  assert.deepEqual([0, 1, 20, 21, 500, Number.NaN].map(benchmarkRepeatsAllowed), [false, true, true, false, false, false]);
+  assert.deepEqual([0, 1, 2.5, 20, 21, 500, Number.NaN].map(benchmarkRepeatsAllowed), [false, true, false, true, false, false, false]);
 });
 test("only a ready, changed and settled buffer can be saved", () => {
   const buffer = { status: "ready", dirty: true, loading: false };

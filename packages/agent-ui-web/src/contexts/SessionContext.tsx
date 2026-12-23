@@ -1,7 +1,7 @@
 /* eslint-disable react-refresh/only-export-components */
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react'
 import { useDaemon, daemonFetch, daemonHeaders, eventStreamUrl } from './DaemonContext.js'
-import { type UsageState, EMPTY_USAGE } from '../components/UsagePanel.js'
+import { type UsageState, EMPTY_USAGE } from './usage.js'
 import { buildSessionMessageBody, hasOutgoingPayload } from './messagePayload.js'
 import {
   messageFromProtocolEvent,
@@ -88,6 +88,7 @@ export interface SessionContextValue {
   models: string[]
   setModel: (model: string) => Promise<void>
   createSession: (request: CreateSessionRequest) => Promise<void>
+  /** Rejects when the message did not reach the session, which then no longer shows it. */
   send: (text: string, attachments?: Attachment[]) => Promise<void>
   appendAssistant: (text: string, role?: Role) => void
   resolve: (toolCallId: string, approved: boolean) => Promise<void>
@@ -290,11 +291,17 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
     pendingNonces.current.add(nonce)
     setMsgs(p => [...p, { id: `u${Date.now()}`, role: 'user', text, nonce, attachments }])
     try {
-      await daemonFetch(`${base}/sessions/${session}/messages`, {
+      const res = await daemonFetch(`${base}/sessions/${session}/messages`, {
         method: 'POST',
         headers: daemonHeaders(token),
         body: JSON.stringify(buildSessionMessageBody(text, nonce, attachments, workspaceRoot)),
       })
+      if (!res.ok) throw new Error(`the daemon answered ${res.status}`)
+    } catch (error) {
+      // The feed may have confirmed the message before its answer was lost; then it was sent.
+      if (!pendingNonces.current.delete(nonce)) return
+      setMsgs(p => p.filter(m => m.nonce !== nonce))
+      throw error
     } finally {
       setBusy(false)
     }

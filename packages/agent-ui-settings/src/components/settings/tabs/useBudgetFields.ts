@@ -11,20 +11,25 @@ export function withBudgetField(budget: BudgetConfig, key: keyof BudgetConfig, i
   return input.trim() && Number.isFinite(value) ? { ...budget, [key]: value } : budget;
 }
 
-/** Edits a draft's budget. A cleared field stays blank until it is typed in or left; its limit is kept. */
+/**
+ * Edits a draft's budget. A cleared field stays blank until it is typed in or left, and goes back to
+ * the limit it had when editing began, not to the last digit left while deleting.
+ */
 export function useBudgetFields<D extends { budget: BudgetConfig }>(draft: D | null, onDraft: (draft: D) => void) {
-  const [cleared, setCleared] = useState<keyof BudgetConfig | null>(null);
+  const [editing, setEditing] = useState<{ key: keyof BudgetConfig; start: number; blank: boolean } | null>(null);
 
   function fieldValue(key: keyof BudgetConfig): number | "" {
-    return !draft || cleared === key ? "" : budgetFieldValue(draft.budget, key);
+    return !draft || (editing?.key === key && editing.blank) ? "" : budgetFieldValue(draft.budget, key);
   }
 
   function changeField(key: keyof BudgetConfig, input: string) {
-    setCleared(input.trim() ? null : key);
     if (!draft) return;
-    const budget = withBudgetField(draft.budget, key, input);
+    const start = editing?.key === key ? editing.start : budgetFieldValue(draft.budget, key);
+    const blank = !input.trim();
+    setEditing({ key, start, blank });
+    const budget = withBudgetField(draft.budget, key, blank ? String(start) : input);
     if (budget !== draft.budget) onDraft({ ...draft, budget });
   }
 
-  return { fieldValue, changeField, leaveField: () => setCleared(null) };
+  return { fieldValue, changeField, leaveField: () => setEditing(null) };
 }

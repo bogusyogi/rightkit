@@ -7,12 +7,15 @@ let stores;
 let listeners;
 let network;
 let requested;
+const PAGE = `<link rel="stylesheet" href="/assets/index-1a.css"><link rel="icon" href="https://cdn.example/assets/i.svg">
+<a href="/sessions">Sessions</a><script type="module" src="/assets/index-1a.js"></script>`;
 
 function store(name) {
   if (!stores.has(name)) stores.set(name, new Map());
   const rows = stores.get(name);
   return {
-    addAll: async (paths) => paths.forEach((path) => rows.set(ORIGIN + path, `shell ${path}`)),
+    addAll: async (paths) => paths.forEach((path) => rows.set(ORIGIN + path, new Response(path === "/index.html" ? PAGE : `shell ${path}`))),
+    match: async (path) => rows.get(ORIGIN + path)?.clone(),
     put: async (request, response) => rows.set(request.url, response),
   };
 }
@@ -39,7 +42,7 @@ beforeEach(() => {
         delete: async (name) => stores.delete(name),
         match: async (request) => {
           const url = typeof request === "string" ? ORIGIN + request : request.url;
-          for (const rows of stores.values()) if (rows.has(url)) return rows.get(url);
+          for (const rows of stores.values()) if (rows.has(url)) return rows.get(url).clone();
         },
       },
     },
@@ -97,7 +100,13 @@ test("a navigation goes to the network, is not kept, and falls back to the shell
   network = () => {
     throw new TypeError("offline");
   };
-  assert.equal((await get("/", { mode: "navigate" })).response, "shell /index.html");
+  assert.equal(await (await get("/", { mode: "navigate" })).response.text(), PAGE);
+});
+
+test("installing keeps the static files the fallback page names, and nothing else it links to", async () => {
+  await dispatch("install");
+  const paths = ["/", "/index.html", "/assets/index-1a.css", "/assets/index-1a.js"];
+  assert.deepEqual(kept(), paths.map((path) => ORIGIN + path));
 });
 
 test("a new store name drops what the older worker kept", async () => {

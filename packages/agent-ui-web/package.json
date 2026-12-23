@@ -32,9 +32,9 @@
       "types": "./dist/markdownParser.d.ts",
       "import": "./dist/markdownParser.js"
     },
-    "./components/UsagePanel": {
-      "types": "./dist/components/UsagePanel.d.ts",
-      "import": "./dist/components/UsagePanel.js"
+    "./contexts/usage": {
+      "types": "./dist/contexts/usage.d.ts",
+      "import": "./dist/contexts/usage.js"
     },
     "./components/diffUtils": {
       "types": "./dist/components/diffUtils.d.ts",

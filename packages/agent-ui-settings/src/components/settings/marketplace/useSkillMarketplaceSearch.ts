@@ -1,13 +1,12 @@
 import { useEffect, useState } from "react";
 import { toMarketplaceSkillSlug, type CommunitySkillDetail, type CommunitySkillResult } from "@rightkit/agent-ui-core/lib/daemon/marketplaces";
-import { type SkillMarketplaceScope, hasInstalledSkill } from "./skillInstall.js";
+import type { SkillMarketplaceScope } from "./skillInstall.js";
 
 export interface UseSkillMarketplaceSearchOptions {
   projectCwd: string;
   results: CommunitySkillResult[];
   popularResults: CommunitySkillResult[];
   selectedSkill: CommunitySkillDetail | null;
-  installedSlugs: string[] | Set<string>;
   onSearch: (query: string) => void;
   onInstall: (skill: CommunitySkillResult, scope: SkillMarketplaceScope, projectCwd?: string) => void;
   onScopeChange?: (scope: SkillMarketplaceScope) => void;
@@ -18,7 +17,6 @@ export function useSkillMarketplaceSearch({
   results,
   popularResults,
   selectedSkill,
-  installedSlugs,
   onSearch,
   onInstall,
   onScopeChange,
@@ -30,7 +28,6 @@ export function useSkillMarketplaceSearch({
   const selectedResult = selectedSkill
     ? displayResults.find((skill) => skill.id === selectedSkill.id) ?? results.find((skill) => skill.id === selectedSkill.id)
     : null;
-  const selectedIsInstalled = selectedResult ? hasInstalledSkill(installedSlugs, selectedResult.skillId) : false;
 
   useEffect(() => {
     const normalized = query.trim();
@@ -47,5 +44,5 @@ export function useSkillMarketplaceSearch({
     if (toMarketplaceSkillSlug(skill.skillId)) onInstall(skill, scope, projectCwd || undefined);
   }
 
-  return { query, setQuery, scope, changeScope, searchActive, displayResults, selectedResult, selectedIsInstalled, install };
+  return { query, setQuery, scope, changeScope, searchActive, displayResults, selectedResult, install };
 }
