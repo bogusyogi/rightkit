@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { moveIndex } from "@rightkit/platform-ui/headless";
-import type { DisplayJob, HistoryRow, JobInfo } from "../contract.js";
+import type { DisplayJob, HistoryRow } from "../contract.js";
 import { isTerminalStage } from "../lib/jobState.js";
 import { selectWorkbenchJobId } from "../lib/workbench.js";
 import {
@@ -23,7 +23,6 @@ export interface WorkspaceHistoryPage {
 export interface WorkspaceClient {
   /** One page of the unfiltered history; `null` asks for the first. */
   getHistoryPage: (cursor: string | null) => Promise<WorkspaceHistoryPage>;
-  transcribeSavedMedia: (id: string) => Promise<JobInfo>;
 }
 
 type SourceGroups<S> = { active: S[]; recent: S[]; saved: S[] };
@@ -32,11 +31,10 @@ type SourceGroups<S> = { active: S[]; recent: S[]; saved: S[] };
 export function useWorkspaceController<S extends WorkspaceSource>(args: {
   client: WorkspaceClient;
   jobs: DisplayJob[];
-  /** Adds an accepted job to the queue store that owns `jobs`. */
-  insertJobs: (added: JobInfo[]) => void;
+  /** `transcribeSaved` of the queue controller that owns `jobs`. */
+  transcribeSaved: (targetId: string) => void;
   requestedId?: string | null;
   onSelectionChange?: (id: string | null) => void;
-  onError: (message: string) => void;
   /** Builds the list rows from jobs and history (search and status filter). */
   groupSources: (
     jobs: DisplayJob[],
@@ -48,7 +46,7 @@ export function useWorkspaceController<S extends WorkspaceSource>(args: {
   mergeRows: (current: HistoryRow[], incoming: HistoryRow[]) => HistoryRow[];
   labels?: Partial<WorkspaceLabels>;
 }) {
-  const { jobs, insertJobs, requestedId, onSelectionChange, onError, groupSources, mergeRows } = args;
+  const { jobs, transcribeSaved, requestedId, onSelectionChange, groupSources, mergeRows } = args;
   const clientRef = useRef(args.client);
   clientRef.current = args.client;
   const [query, setQuery] = useState("");
@@ -91,18 +89,23 @@ export function useWorkspaceController<S extends WorkspaceSource>(args: {
     const reload = async () => {
       let page = await clientRef.current.getHistoryPage(null);
       let rows = page.rows;
-      while (current && page.next_cursor && lastRow && !rows.some((row) => row.id === lastRow)) {
-        page = await clientRef.current.getHistoryPage(page.next_cursor);
-        rows = mergeRows(rows, page.rows);
+      let error: string | null = null;
+      try {
+        while (current && page.next_cursor && lastRow && !rows.some((row) => row.id === lastRow)) {
+          page = await clientRef.current.getHistoryPage(page.next_cursor);
+          rows = mergeRows(rows, page.rows);
+        }
+      } catch (cause) {
+        error = String(cause);
       }
-      return { rows, cursor: page.next_cursor };
+      return { rows, cursor: page.next_cursor, error };
     };
     reload()
-      .then(({ rows, cursor }) => {
+      .then(({ rows, cursor, error }) => {
         if (current) {
           setHistory(rows);
           setHistoryCursor(cursor);
-          setHistoryError(null);
+          setHistoryError(error);
         }
       })
       .catch((cause) => {
@@ -151,24 +154,29 @@ export function useWorkspaceController<S extends WorkspaceSource>(args: {
   const selectedMetadata = history.find((row) => row.id === selectedId);
   const showDetail =
     selectedSource && (selectedSource.type === "saved" || selectedJob?.stage === "done");
+  /** The download of the selected attempt, kept after that attempt leaves the list. */
+  const attemptTarget = useRef<string | null | undefined>(null);
   useEffect(() => {
+    const listed = allSources.find((source) => source.id === selectedId);
+    if (listed) attemptTarget.current = listed.type === "queue" ? listed.job.attach_to : null;
     if (
-      (selectedId && allSources.some((source) => source.id === selectedId)) ||
+      listed ||
       (requestedId === selectedId && historyLoading)
     )
       return;
-    // The selected attempt finished: show the download it belongs to.
-    const target = jobs.find((job) => job.id === selectedId)?.attach_to;
+    // The selected attempt finished or was replaced: show its download, else the newer attempt.
+    const target = attemptTarget.current;
     const preferred =
       target && allSources.some((source) => source.id === target)
         ? target
-        : selectWorkbenchJobId(listedJobs, null);
+        : ((target ? listedJobs.find((job) => job.attach_to === target)?.id : undefined) ??
+          selectWorkbenchJobId(listedJobs, null));
     setSelectedId(
       allSources.some((source) => source.id === preferred)
         ? preferred
         : (allSources[0]?.id ?? null),
     );
-  }, [allSources, historyLoading, jobs, listedJobs, requestedId, selectedId]);
+  }, [allSources, historyLoading, listedJobs, requestedId, selectedId]);
   const select = (id: string | null) => {
     setSelectedId(id);
     onSelectionChange?.(id);
@@ -186,18 +194,6 @@ export function useWorkspaceController<S extends WorkspaceSource>(args: {
     const index = sources.findIndex((source) => source.id === selectedId);
     const next = sources[moveIndex(index, sources.length, move, false)];
     if (next) select(next.id);
-  };
-  const submittingTargets = useRef(new Set<string>());
-  /** Transcribes a saved download into its own row and tracks the attempt; a second call while one is being submitted does nothing. */
-  const transcribeSaved = (targetId: string) => {
-    const submitting = submittingTargets.current;
-    if (submitting.has(targetId)) return;
-    submitting.add(targetId);
-    void clientRef.current
-      .transcribeSavedMedia(targetId)
-      .then((job) => insertJobs([job]))
-      .catch((cause) => onError?.(String(cause)))
-      .finally(() => submitting.delete(targetId));
   };
   /** Set for a finished row, also while it is listed as a queue job. */
   const transcribeSelected =
@@ -221,7 +217,6 @@ export function useWorkspaceController<S extends WorkspaceSource>(args: {
     historyLoadingMore,
     loadMoreHistory,
     attemptByTarget,
-    transcribeSaved,
     allSources,
     sources,
     sections,

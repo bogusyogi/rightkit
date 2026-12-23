@@ -13,7 +13,7 @@
 //! `Pending` is only what the crate cannot hold: a terminal write it refused,
 //! and the follow-up of the writes it does hold.
 //!
-//! One store row per job. The the app job id is the row's `request_id` (the
+//! One store row per job. The app job id is the row's `request_id` (the
 //! store's own `job_id` is a uuid); the full `JobInfo` lives in the `info`
 //! extension column. The store status only says queued, running or which
 //! terminal state; the terminal `JobInfo` stage is derived from it on read, so

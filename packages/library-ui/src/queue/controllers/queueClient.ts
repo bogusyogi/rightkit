@@ -11,6 +11,8 @@ export interface QueueClient {
   /** `media` is omitted for dropped and picked files. */
   addJobs: (inputs: string[], media?: MediaSpec | null) => Promise<DisplayJob[]>;
   addPastedImage: (b64: string, ext: string) => Promise<DisplayJob[]>;
+  /** Transcribes a saved download into its own record. */
+  transcribeSavedMedia: (id: string) => Promise<DisplayJob>;
   removeJob: (id: string) => Promise<unknown>;
   cancelJob: (id: string) => Promise<unknown>;
   completeSignIn: (platform: string) => Promise<unknown>;
