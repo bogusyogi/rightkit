@@ -82,7 +82,7 @@ function printedLabel(field: PdfFormField, runs: readonly Run[]): string | null 
     run.left < right && run.right > left && run.baseline > (bottom + top) / 2 && run.baseline < top + 24
       ? Math.abs(run.baseline - top)
       : null;
-  return nearest(runs, before(24)) ?? nearest(runs, above) ?? nearest(runs, before(200));
+  return nearest(runs.filter((run) => run.text.length <= 60), before(24)) ?? nearest(runs, above) ?? nearest(runs, before(200));
 }
 
 /** Gives every field a name a person can read: its own, the printed words beside it, or its place. */

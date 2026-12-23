@@ -187,12 +187,20 @@ export function MarkdownInsertMenu({
       setTablePickerOpen((open) => !open);
       return;
     }
-    const edit: MarkdownTextEdit = {
-      from: insertAt,
-      to: insertAt,
-      insert: template.snippet,
-      inheritMode: "preserve",
-    };
+    // On an empty line the line break after the snippet is already there.
+    const source = core.snapshot().logicalSource;
+    const insert =
+      source[insertAt] === "\n" ? template.snippet.replace(/\n$/, "") : template.snippet;
+    const edit: MarkdownTextEdit = { from: insertAt, to: insertAt, insert, inheritMode: "preserve" };
+    const words = template.placeholder ?? "";
+    const anchor = insertAt + (words ? insert.indexOf(words) : template.cursorOffset);
+    core.postSelectionHint({
+      surface: "prosemirror",
+      nodeId: null,
+      anchor,
+      head: anchor + words.length,
+      assoc: -1,
+    });
     core.applyCommand({
       edits: [edit],
       expectedRevision: core.snapshot().revision,
