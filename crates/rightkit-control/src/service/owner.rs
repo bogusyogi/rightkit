@@ -265,6 +265,13 @@ fn inline_requested(params: &Value) -> bool {
     params.get("inline").and_then(Value::as_bool) == Some(true)
 }
 
+/// The order without its token. No order is routed before this, `health` included.
+fn admitted(expected: &str, params: &Value) -> Result<Value, ServiceError> {
+    token::authorize(expected, params)
+        .map_err(|r| ServiceError::new(token::REFUSED_CODE, r.message()))?;
+    Ok(token::without_token(params))
+}
+
 impl<R: Runtime> Handler for OwnerService<R> {
     fn call(
         &self,
@@ -281,9 +288,7 @@ impl<R: Runtime> Handler for OwnerService<R> {
         }
         session::verify_caller(self.app, self.owner.tester, cx)
             .map_err(|reason| ServiceError::new(token::REFUSED_CODE, reason))?;
-        token::authorize(&self.owner.token, params)
-            .map_err(|r| ServiceError::new(token::REFUSED_CODE, r.message()))?;
-        let params = token::without_token(params);
+        let params = admitted(&self.owner.token, params)?;
         if method == "health" {
             return Ok(self.health());
         }
@@ -617,10 +622,20 @@ pub fn host_owner<R: Runtime>(
 #[cfg(test)]
 mod tests {
     use super::{
-        configured_window_label, created_window_labels, declared_window_label, effect_kind,
-        readable_storage_key, EffectKind, OWNER_METHODS,
+        admitted, configured_window_label, created_window_labels, declared_window_label,
+        effect_kind, readable_storage_key, EffectKind, OWNER_METHODS,
     };
     use serde_json::json;
+
+    #[test]
+    fn the_service_refuses_an_order_without_this_runs_token() {
+        let (run, other) = ("a".repeat(64), "b".repeat(64));
+        for params in [json!({}), json!({ "rkAuth": other })] {
+            assert_eq!(admitted(&run, &params).unwrap_err().code, "unauthorized");
+        }
+        let order = json!({ "x": 1, "rkAuth": run.clone() });
+        assert_eq!(admitted(&run, &order).unwrap(), json!({"x": 1}));
+    }
 
     const READABLE: &[&str] = &["settings.panel", "onboarding.done"];
 
