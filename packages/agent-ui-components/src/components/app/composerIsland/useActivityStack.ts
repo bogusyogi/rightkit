@@ -10,6 +10,12 @@ export function agentOutcome(agent: SubAgentState): AgentOutcome {
   return agent.success === false ? "failed" : "succeeded";
 }
 
+/** What the goal's run control does: only an active goal pauses and only a paused one resumes. */
+export function goalRunAction(status: string | undefined): "pause" | "resume" | null {
+  if (status === "active") return "pause";
+  return status === "paused" ? "resume" : null;
+}
+
 /** Agent and goal activity: running set, token total, live elapsed clock and goal editing. */
 export function useActivityStack({
   agents,
@@ -61,6 +67,7 @@ export function useActivityStack({
     setGoalDraft,
     now,
     elapsedMinutes,
+    goalAction: goalRunAction(goal?.status),
     goalInputRef,
     running,
     totalTokens,

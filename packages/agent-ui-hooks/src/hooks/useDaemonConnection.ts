@@ -58,6 +58,19 @@ const LOCAL_HEALTH_POLL_MS = 10_000;
 const LOCAL_HEALTH_TIMEOUT_MS = 5_000;
 const LOCAL_RELAUNCH_WINDOW_MS = 5 * 60_000;
 
+export type EngineState = "connected" | "starting" | "stale" | "down";
+
+function pendingEngineState(status: string): "starting" | "stale" | null {
+  const lower = status.trim().toLowerCase();
+  if (lower.includes("starting") || lower.includes("connecting")) return "starting";
+  return lower.includes("stale") ? "stale" : null;
+}
+
+/** What the engine is doing: health decides first, then the words of the connection status. */
+export function engineState(health: { ok: boolean } | null | undefined, status: string): EngineState {
+  return health?.ok === true ? "connected" : pendingEngineState(status) ?? "down";
+}
+
 const STEADY_LABELS = new Set(["ready"]);
 function isSteadyLabel(label: string) {
   return STEADY_LABELS.has(label.trim().toLowerCase());
@@ -121,11 +134,9 @@ export function useDaemonConnection({ formatError, refresh }: UseDaemonConnectio
       window.clearTimeout(transientTimer.current);
       transientTimer.current = null;
     }
-    if (isSteadyLabel(next)) return;
+    if (isSteadyLabel(next) || pendingEngineState(next)) return;
     const lower = next.trim().toLowerCase();
     if (
-      lower.includes("connecting") ||
-      lower.includes("starting") ||
       lower.includes("reloading") ||
       lower.includes("failed") ||
       lower.includes("unavailable") ||

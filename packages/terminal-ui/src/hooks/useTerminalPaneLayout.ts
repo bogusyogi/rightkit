@@ -44,15 +44,51 @@ export function selectTerminalProcess<T extends { id: string }>(
   return processes.find((process) => process.id === selectedProcessId) ?? processes[0] ?? null;
 }
 
-/** Resizable process list: persisted width, selection, stop confirmation and output scroll. */
+/** What a terminal surface may do now, read from the pending-action key its host sets. */
+export function terminalControls({
+  processId,
+  stopCandidateId,
+  input,
+  actionPending,
+  hasSession,
+}: {
+  processId: string | null;
+  stopCandidateId: string | null;
+  input: string;
+  actionPending: string | null;
+  hasSession: boolean;
+}) {
+  const pending = (action: string, id: string | null) => id !== null && actionPending === `${action}:${id}`;
+  const creating = actionPending === "create";
+  const sending = pending("stdin", processId);
+  const canType = processId !== null && !sending;
+  return {
+    creating,
+    sending,
+    stopping: pending("kill", processId),
+    /** The stop confirmation cannot be answered or dismissed while its process is being stopped. */
+    stopLocked: pending("kill", stopCandidateId),
+    canOpen: hasSession && !creating,
+    canType,
+    canSend: canType && input.length > 0,
+  };
+}
+
+/** Resizable process list: persisted width, selection, stop confirmation, output scroll and allowed actions. */
 export function useTerminalPaneLayout({
   storageKey,
   processes,
   selectedProcessId,
+  input = "",
+  actionPending = null,
+  hasSession = false,
 }: {
   storageKey: string;
   processes: ExecutionProcessRow[];
   selectedProcessId: string | null;
+  input?: string;
+  actionPending?: string | null;
+  hasSession?: boolean;
 }) {
   const selectedProcess = selectTerminalProcess(processes, selectedProcessId);
   const outputRef = useRef<HTMLPreElement>(null);
@@ -125,6 +161,13 @@ export function useTerminalPaneLayout({
   }, []);
 
   return {
+    ...terminalControls({
+      processId: selectedProcess?.id ?? null,
+      stopCandidateId: stopCandidate?.id ?? null,
+      input,
+      actionPending,
+      hasSession,
+    }),
     selectedProcess,
     outputRef,
     stopCandidate,

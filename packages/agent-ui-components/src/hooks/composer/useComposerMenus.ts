@@ -3,6 +3,11 @@ import { useDismiss } from "@rightkit/platform-ui/headless";
 import type { ConductorOption } from "@rightkit/agent-ui-core/lib/conductorOptions";
 import { useMenuNavigation } from "./useMenuNavigation.js";
 
+/** Whether a conductor row opens a submenu of models instead of being chosen itself. */
+export function conductorHasModels(option: ConductorOption): boolean {
+  return option.available && (option.models?.length ?? 0) > 0;
+}
+
 /**
  * Open state, focus and dismissal of the composer's model, effort and permission menus. Elements
  * inside `[data-composer-menu]` or a popover count as inside. `extra` is one more host disclosure
@@ -28,8 +33,7 @@ export function useComposerMenus({
   const [expandedConductorKind, setExpandedConductorKind] = useState<string | null>(null);
   // Derived, so a conductor that loses its models cannot leave an orphaned submenu.
   const expandedFlyout = conductorOptions.find(
-    (option) =>
-      option.kind === expandedConductorKind && option.available && (option.models?.length ?? 0) > 0,
+    (option) => option.kind === expandedConductorKind && conductorHasModels(option),
   );
   const modelPickerTriggerRef = useRef<HTMLButtonElement | null>(null);
   const modelMenuRef = useRef<HTMLDivElement | null>(null);
@@ -60,6 +64,17 @@ export function useComposerMenus({
   const closeModelMenu = (restoreFocus = true) => {
     if (restoreFocus) modelPickerTriggerRef.current?.focus();
     setShowModelMenu(false);
+  };
+  /** Without a usable model the menu would have nothing to choose, so `onNoModel` runs instead. */
+  const toggleModelMenu = (modelUnavailable: boolean, onNoModel: () => void) => {
+    if (showModelMenu) closeModelMenu(false);
+    else if (modelUnavailable && !hasConcreteCatalogModels) onNoModel();
+    else openModelMenu();
+  };
+  const pressConductor = (option: ConductorOption, choose: (kind: ConductorOption["kind"]) => void) => {
+    if (!option.available) return;
+    if (conductorHasModels(option)) setExpandedConductorKind((current) => (current === option.kind ? null : option.kind));
+    else choose(option.kind);
   };
   const toggleEffortMenu = () => {
     setShowModelMenu(false);
@@ -163,6 +178,8 @@ export function useComposerMenus({
     usageDetailsRef,
     openModelMenu,
     closeModelMenu,
+    toggleModelMenu,
+    pressConductor,
     toggleEffortMenu,
     onModelMenuKeyDown,
     onModelTriggerKeyDown,

@@ -11,6 +11,7 @@ import {
 } from "@rightkit/agent-ui-core/hooks/runtime/useWebhookTriggersRuntime";
 import type { DaemonConfig } from "@rightkit/agent-ui-core/lib/types";
 
+export { isLearningProposalLocked, newestAuditEntriesFirst } from "./runtime/useLearningRuntime.js";
 export type { ScheduleDraft, WebhookTriggerDraft };
 
 interface UseRuntimeAggregatesOptions {

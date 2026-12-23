@@ -111,6 +111,11 @@ export function atLeastOne(raw: string): number {
   return Math.max(1, Number(raw) || 1);
 }
 
+/** Typed input held to an amount of zero or more. */
+export function atLeastZero(raw: string): number {
+  return Math.max(0, Number(raw) || 0);
+}
+
 /** Radius, circumference and filled fraction of a progress ring with a 3px allowance for its stroke. */
 export function ringGeometry(fraction: number, size: number) {
   const r = (size - 3) / 2;

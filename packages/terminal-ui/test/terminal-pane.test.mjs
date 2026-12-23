@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import { createElement, useState } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import TerminalPane from "@rightkit/terminal-ui/components/TerminalPane";
-import { useTerminalPaneLayout } from "@rightkit/terminal-ui/hooks/useTerminalPaneLayout";
+import { useTerminalOverlay } from "@rightkit/terminal-ui/hooks/useTerminalOverlay";
+import { terminalControls, useTerminalPaneLayout } from "@rightkit/terminal-ui/hooks/useTerminalPaneLayout";
 
 const KEY = "cr.terminalPane.width.v1";
 const real = {};
@@ -121,4 +122,46 @@ test("a long process command is truncated in the header and kept whole in its ti
   const markup = pane({ processes: [{ ...running, command }] });
   const header = [...markup.matchAll(/<div class="truncate[^"]*" title="([^"]*)">([^<]*)<\/div>/g)];
   assert.deepEqual(header.map((match) => [match[1], match[2]]), [[command, command]]);
+});
+
+test("a pending action blocks only the control it belongs to", () => {
+  const controls = (overrides) => terminalControls({
+    processId: "p1", stopCandidateId: "p1", input: "ls", actionPending: null, hasSession: true, ...overrides,
+  });
+  assert.deepEqual(controls(), {
+    creating: false, sending: false, stopping: false, stopLocked: false, canOpen: true, canType: true, canSend: true,
+  });
+  assert.equal(controls({ actionPending: "create" }).canOpen, false);
+  assert.equal(controls({ hasSession: false }).canOpen, false);
+  assert.equal(controls({ actionPending: "stdin:p1" }).canSend, false);
+  assert.equal(controls({ actionPending: "stdin:p2" }).canSend, true);
+  assert.equal(controls({ input: "" }).canSend, false);
+  assert.equal(controls({ processId: null }).canType, false);
+  assert.equal(controls({ actionPending: "kill:p1" }).stopLocked, true);
+  assert.equal(controls({ actionPending: "kill:p2" }).stopLocked, false);
+});
+
+test("in the overlay Tab accepts the ghost text, Enter sends, and five suggestions show at most", () => {
+  const calls = [];
+  let overlay;
+  renderToStaticMarkup(createElement(function Probe() {
+    overlay = useTerminalOverlay({
+      terminal: {
+        processes: [running], selectedProcessId: null, input: "git ", history: [], actionPending: null,
+        setInput: (value) => calls.push(value), sendInput: () => calls.push("send"),
+      },
+      ready: true,
+      hasSession: true,
+      history: ["git a", "git b", "git c", "git d", "git e", "git f"],
+    });
+    return null;
+  }));
+  const press = (key) => overlay.handleInputKeyDown({ key, preventDefault: () => {} });
+  assert.equal(overlay.selectedProcess.id, "proc-1");
+  assert.equal(overlay.suggestions.length, 5);
+  assert.ok(overlay.ghostSuggestion);
+  press("Tab");
+  press("Enter");
+  press("x");
+  assert.deepEqual(calls, [`git ${overlay.ghostSuggestion}`, "send"]);
 });
