@@ -1,5 +1,6 @@
 #[tokio::test]
 async fn plugin_marketplace_sync_requires_trust_and_catalog_checksum() {
+    crate::scratch_state::use_scratch_state();
     let root = unique_temp_dir("plugins-marketplace-sync");
     let plugin_dir = root.join("installed");
     let source_dir = root.join("sources");
@@ -140,6 +141,7 @@ async fn plugin_marketplace_sync_requires_trust_and_catalog_checksum() {
 
 #[tokio::test]
 async fn plugin_marketplace_installs_checksum_pinned_package_source() {
+    crate::scratch_state::use_scratch_state();
     let root = unique_temp_dir("plugins-marketplace-package");
     let plugin_dir = root.join("installed");
     let source_dir = root.join("sources");
@@ -240,6 +242,7 @@ async fn plugin_marketplace_installs_checksum_pinned_package_source() {
 
 #[tokio::test]
 async fn plugin_marketplace_slash_command_reports_catalog_entries() {
+    crate::scratch_state::use_scratch_state();
     let root = unique_temp_dir("plugins-marketplace-slash");
     let plugin_dir = root.join("installed");
     let source_dir = root.join("sources");
@@ -292,6 +295,7 @@ async fn plugin_marketplace_slash_command_reports_catalog_entries() {
 
 #[tokio::test]
 async fn plugin_commands_are_listed_and_execute_via_entry() {
+    crate::scratch_state::use_scratch_state();
     let plugin_dir = unique_temp_dir("plugins-command");
     write_executable_test_plugin(
         &plugin_dir,

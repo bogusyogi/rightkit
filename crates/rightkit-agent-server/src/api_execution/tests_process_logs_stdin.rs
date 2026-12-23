@@ -1,6 +1,5 @@
 #[cfg(test)]
 mod tests_process_logs_stdin {
-    #![allow(clippy::await_holding_lock)]
     use super::tests_support::*;
     use super::*;
     use axum::body::Body;
@@ -10,6 +9,7 @@ mod tests_process_logs_stdin {
     use tower::ServiceExt;
     #[tokio::test(flavor = "multi_thread")]
     async fn execution_process_logs_route_returns_tail_snapshot() {
+        crate::scratch_state::use_scratch_state();
         let root = test_workspace("process-logs");
         let state = DaemonState::new("");
         let live = state.create_session(
@@ -78,6 +78,7 @@ mod tests_process_logs_stdin {
 
     #[tokio::test(flavor = "multi_thread")]
     async fn execution_process_list_persists_history_for_workspace_reload() {
+        crate::scratch_state::use_scratch_state();
         let root = test_workspace("process-history");
         let root_query = encode_query_value(&root.to_string_lossy());
         let state = DaemonState::new("");
@@ -168,6 +169,7 @@ mod tests_process_logs_stdin {
 
     #[tokio::test(flavor = "multi_thread")]
     async fn execution_process_stdin_route_writes_to_live_background_shell() {
+        crate::scratch_state::use_scratch_state();
         let root = test_workspace("process-stdin");
         let state = DaemonState::new("");
         let live = state.create_session(

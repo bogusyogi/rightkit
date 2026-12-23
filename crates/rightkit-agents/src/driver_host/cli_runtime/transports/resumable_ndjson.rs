@@ -763,11 +763,8 @@ fn handle_for(
 
 #[cfg(test)]
 mod cursor_tests {
-    //! PR 10 acceptance: the Cursor NDJSON fallback is implemented
-    //! but **disabled by default** until the full-harness canary
-    //! flips the gate. Tests in this module exercise the gate,
-    //! argv shape, and wire-level event mapping without ever
-    //! accidentally launching the Cursor binary.
+    //! The Cursor NDJSON fallback is disabled by default. These tests cover the gate, the
+    //! argv shape and the wire-level event mapping without launching the Cursor binary.
 
     use super::*;
     use crate::driver_host::cli_runtime::adapter::CliMcpServerSpec;
@@ -843,9 +840,7 @@ mod cursor_tests {
         (launch, request)
     }
 
-    /// PR 10 acceptance: the Cursor NDJSON fallback is disabled by
-    /// default. A misconfigured harness must never accidentally
-    /// drive the fallback.
+    /// The Cursor NDJSON fallback is disabled by default.
     #[test]
     fn cursor_ndjson_dialect_is_not_qualified_by_default() {
         let _guard = GateGuard::new();
@@ -900,12 +895,8 @@ mod cursor_tests {
         assert_eq!(error.code, "resumable_ndjson_dialect_not_qualified");
     }
 
-    /// Once the gate is opened the dialect builds argv. The argv
-    /// shape is `agent --print --output-format stream-json
-    /// --managed-home <home> --mcp-config <path> --hooks-config
-    /// <path> --disable-native-write --disable-native-shell ... --
-    /// session-id <id>` for the first turn. The structural-deny
-    /// flags carry the §14.6 surface-deny list verbatim.
+    /// Once the gate is open the dialect builds argv. The first turn carries
+    /// `--session-id <id>` and the structural-deny flags.
     #[test]
     fn cursor_ndjson_first_turn_argv_carries_session_id_and_deny_flags() {
         let _guard = GateGuard::new();
@@ -938,8 +929,7 @@ mod cursor_tests {
                 "argv must carry {required}; argv = {argv:?}"
             );
         }
-        // The dialect must never emit the API-key path the plan
-        // forbids.
+        // The dialect never emits an API-key flag.
         assert!(
             !argv
                 .iter()
@@ -952,10 +942,8 @@ mod cursor_tests {
         );
     }
 
-    /// The resumed-turn argv substitutes `--resume <vendor_session_id>`
-    /// for `--session-id <id>` and keeps every structural-deny
-    /// flag in place. Resume is the documented "chat/session ID"
-    /// re-attachment from §14.7.
+    /// The resumed-turn argv carries `--resume <vendor_session_id>` in place of
+    /// `--session-id <id>` and keeps every structural-deny flag.
     #[test]
     fn cursor_ndjson_resumed_turn_argv_uses_resume_flag_with_chat_id() {
         let _guard = GateGuard::new();
@@ -1093,9 +1081,7 @@ mod cursor_tests {
         );
     }
 
-    /// The default `is_qualified` on the Command Code dialect
-    /// stays `true` so PR 11's existing tests and wire shape do
-    /// not break when PR 10 introduces the gate.
+    /// The Command Code dialect is qualified by default.
     #[test]
     fn commandcode_dialect_qualification_default_remains_open() {
         let _guard = GateGuard::new();
@@ -1151,9 +1137,7 @@ mod tests {
         (launch, request)
     }
 
-    /// First-turn argv uses `--session-id <seed>`. The plan section
-    /// 10 specifies the structured session id, so it must appear
-    /// verbatim in argv.
+    /// First-turn argv uses `--session-id <seed>`, verbatim.
     #[test]
     fn first_turn_argv_uses_session_id_flag() {
         let transport = ResumableNdjsonTransport::new(Box::new(CommandCodeDialect::new()));
@@ -1235,9 +1219,7 @@ mod tests {
         );
     }
 
-    /// Skills and updates are explicitly disabled by flag. Drift
-    /// here is a security-relevant diff because the plan keeps both
-    /// surfaces off until activation acceptance passes.
+    /// Skills and updates are explicitly disabled by flag.
     #[test]
     fn argv_disables_skills_and_updates() {
         let transport = ResumableNdjsonTransport::new(Box::new(CommandCodeDialect::new()));

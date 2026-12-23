@@ -552,10 +552,7 @@ mod tests {
             seconds_for_hhmm(23, 30),
         )
         .unwrap();
-        assert!(
-            !shown,
-            "notification must not be shown during quiet hours"
-        );
+        assert!(!shown, "notification must not be shown during quiet hours");
         assert_eq!(held.release_at, Some(seconds_for_hhmm(24 + 7, 0)));
         let stored = std::fs::read_to_string(notifications_store_path(root)).unwrap();
         assert!(stored.contains("releaseAt"), "the held row is stored");

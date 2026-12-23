@@ -779,8 +779,8 @@ mod run_report_tests {
 
     #[test]
     fn folds_agent_output_into_the_visible_message() {
-        // A /audit produced a 187-line report across six agents, and the user's
-        // session showed only "Accepted (GDS 1.00)…" — the work was invisible.
+        // The agents' reports must reach the user's session, not only the
+        // verdict line.
         let out = compose_run_report(
             "Accepted (GDS 1.00).",
             &[

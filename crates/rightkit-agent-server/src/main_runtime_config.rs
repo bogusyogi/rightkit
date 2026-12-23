@@ -502,7 +502,10 @@ pub(crate) fn engine_route_provider(
 ) -> Option<String> {
     let requested_model = requested_model.map(str::trim).unwrap_or_default();
     let (provider, model) = match requested_provider.map(str::trim).filter(|p| !p.is_empty()) {
-        Some(provider) => (provider, requested_model.rsplit("::").next().unwrap_or_default()),
+        Some(provider) => (
+            provider,
+            requested_model.rsplit("::").next().unwrap_or_default(),
+        ),
         None => {
             let (provider, model) = requested_model.split_once("::")?;
             let known = config.provider_routes.contains_key(provider)
@@ -1193,6 +1196,7 @@ mod model_visibility_store_tests {
 
     #[test]
     fn store_path_is_the_state_file_both_surfaces_use() {
+        crate::scratch_state::use_scratch_state();
         let path = model_visibility_path().expect("home directory");
         assert!(path.ends_with(std::path::Path::new("state").join("model-visibility.json")));
     }

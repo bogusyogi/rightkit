@@ -49,6 +49,7 @@ fn compose_session_system_prompt_includes_instinct_block() {
 
 #[test]
 fn instinct_guidance_block_recovers_from_poisoned_mutex() {
+    crate::scratch_state::use_scratch_state();
     let state = DaemonState::new("");
     let instincts = state.instincts.clone();
     let _ = std::thread::spawn(move || {
@@ -410,7 +411,8 @@ fn load_instruction_context_reads_workspace_agent_files() {
     std::fs::write(root.join("CLAUDE.md"), "Claude project rules").unwrap();
     std::fs::write(root.join("AGENTS.md"), "Agent project rules").unwrap();
     std::fs::write(
-        root.join(rightkit_agent_config::state_dir_name()).join("right.md"),
+        root.join(rightkit_agent_config::state_dir_name())
+            .join("right.md"),
         "Local project rules",
     )
     .unwrap();
@@ -429,10 +431,8 @@ fn load_instruction_context_reads_workspace_agent_files() {
             < context.find("Agent project rules").unwrap()
     );
     assert!(
-        context.find("Agent project rules").unwrap()
-            < context.find("Local project rules").unwrap()
+        context.find("Agent project rules").unwrap() < context.find("Local project rules").unwrap()
     );
 
     let _ = std::fs::remove_dir_all(root);
 }
-

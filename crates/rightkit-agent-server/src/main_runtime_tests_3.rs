@@ -1,4 +1,3 @@
-
 #[test]
 fn render_review_findings_markdown_reports_empty_state() {
     let body = serde_json::json!({
@@ -363,18 +362,16 @@ fn cli_instruction_context_reads_workspace_and_extra_roots() {
     std::fs::create_dir_all(&extra).unwrap();
     std::fs::write(root.join("AGENTS.md"), "Workspace agent rules").unwrap();
     std::fs::write(
-        root.join(rightkit_agent_config::state_dir_name()).join("right.md"),
+        root.join(rightkit_agent_config::state_dir_name())
+            .join("right.md"),
         "Local RightKit rules",
     )
     .unwrap();
     std::fs::write(extra.join("CLAUDE.md"), "Extra instruction rules").unwrap();
 
-    let context = load_cli_instruction_context_granted(
-        &root,
-        &[extra.to_string_lossy().to_string()],
-        true,
-    )
-    .expect("expected instruction context");
+    let context =
+        load_cli_instruction_context_granted(&root, &[extra.to_string_lossy().to_string()], true)
+            .expect("expected instruction context");
 
     assert!(context.contains("Workspace agent rules"));
     assert!(context.contains("Local RightKit rules"));

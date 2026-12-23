@@ -4,6 +4,7 @@ async fn schedule_webhook_and_ntfy_delivery_posts_script_result_to_targets() {
         State(received): State<Arc<Mutex<Vec<serde_json::Value>>>>,
         Json(body): Json<serde_json::Value>,
     ) -> StatusCode {
+        crate::scratch_state::use_scratch_state();
         lock_recover(&received, "test.received").push(body);
         StatusCode::NO_CONTENT
     }
@@ -26,7 +27,9 @@ async fn schedule_webhook_and_ntfy_delivery_posts_script_result_to_targets() {
     } else {
         "printf delivery-webhook-ok"
     };
-    let schedules_path = root.join(rightkit_agent_config::state_dir_name()).join("schedules.json");
+    let schedules_path = root
+        .join(rightkit_agent_config::state_dir_name())
+        .join("schedules.json");
     let mut schedules: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(&schedules_path).unwrap()).unwrap();
     schedules["daily-review"]["mode"] = serde_json::json!("scriptOnly");
@@ -105,7 +108,9 @@ async fn schedule_webhook_and_ntfy_delivery_posts_script_result_to_targets() {
     }
     drop(payloads);
 
-    let delivery_store = root.join(rightkit_agent_config::state_dir_name()).join("remote-deliveries.json");
+    let delivery_store = root
+        .join(rightkit_agent_config::state_dir_name())
+        .join("remote-deliveries.json");
     let deliveries: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(delivery_store).unwrap()).unwrap();
     assert_eq!(deliveries.as_array().unwrap().len(), 2);
@@ -153,6 +158,7 @@ async fn schedule_webhook_and_ntfy_delivery_posts_script_result_to_targets() {
 
 #[tokio::test]
 async fn schedule_desktop_notification_delivery_writes_notification_outbox() {
+    crate::scratch_state::use_scratch_state();
     let root = unique_temp_dir("schedules-desktop-notification-delivery");
     write_schedule_fixture(&root);
     let _trust = trust_test_workspaces(&[root.as_path()]);
@@ -161,7 +167,9 @@ async fn schedule_desktop_notification_delivery_writes_notification_outbox() {
     } else {
         "printf delivery-desktop-notification-ok"
     };
-    let schedules_path = root.join(rightkit_agent_config::state_dir_name()).join("schedules.json");
+    let schedules_path = root
+        .join(rightkit_agent_config::state_dir_name())
+        .join("schedules.json");
     let mut schedules: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(&schedules_path).unwrap()).unwrap();
     schedules["daily-review"]["mode"] = serde_json::json!("scriptOnly");

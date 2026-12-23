@@ -1,7 +1,4 @@
-//! Cross-module smoke tests for the L3 inventory port
-//! (`rightkit_agent_orchestration::l3_inventory`), exercising the composite entry points
-//! that call across several source `.mjs` files at once, rather than the
-//! per-function unit tests already inline in each `l3_inventory` submodule.
+//! Cross-module smoke tests for the composite L3 inventory entry points.
 
 use rightkit_agent_orchestration::l3_inventory::{components, journeys, product_targets, stacks};
 use serde_json::json;

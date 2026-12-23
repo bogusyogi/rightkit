@@ -554,6 +554,7 @@ mod tests {
     #[tokio::test]
     async fn post_edit_check_gate_sends_the_failing_check_back_before_the_turn_ends() {
         const MARKER: &str = "Fix the errors";
+        crate::engine::tests::use_scratch_state();
         let workspace = tempfile::tempdir().expect("workspace");
         let requests = Arc::new(Mutex::new(Vec::new()));
         let llm = Arc::new(Recording {

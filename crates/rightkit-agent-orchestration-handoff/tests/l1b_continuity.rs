@@ -8,7 +8,8 @@ use rightkit_agent_orchestration_handoff::l1_port::live_state::{bare_hex, Source
 use rightkit_agent_orchestration_handoff::l1_port::pointer::Platform;
 use rightkit_agent_orchestration_handoff::l1_port::{run as bootstrap_run, RunEnv};
 use rightkit_agent_orchestration_handoff::l1b_port::{
-    artifact_root_errors, continuity_errors, run as validate_run,
+    artifact_root_errors, continuity_errors, normalized_path, run as validate_run,
+    FORBIDDEN_STORAGE_PARTS,
 };
 use sha2::{Digest, Sha256};
 use std::fs;
@@ -136,13 +137,21 @@ impl Packet {
     }
 }
 
-/// A folder outside temp, cache and scratch storage (beside the test executable), for the checks
-/// that need an artifact root the validator accepts.
+/// A folder outside temp, cache and scratch storage, for the checks that need an artifact root the
+/// validator accepts: in this crate's own ignored `target` folder.
 fn durable_root() -> tempfile::TempDir {
-    let exe = std::env::current_exe().unwrap();
+    let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("target");
+    std::fs::create_dir_all(&base).unwrap();
+    let norm = normalized_path(&base.to_string_lossy(), cfg!(windows));
+    assert!(
+        !norm
+            .split('/')
+            .any(|part| FORBIDDEN_STORAGE_PARTS.contains(&part)),
+        "check the repository out outside temp, cache and scratch folders: {norm}"
+    );
     tempfile::Builder::new()
         .prefix("artifact-root-")
-        .tempdir_in(exe.parent().unwrap())
+        .tempdir_in(base)
         .unwrap()
 }
 

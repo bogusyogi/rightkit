@@ -2,6 +2,7 @@ use super::*;
 
 #[tokio::test]
 async fn hard_stopped_loop_emits_stalled_observation() {
+    let workspace = tempfile::tempdir().unwrap();
     let mk = |id: &str| ToolCall {
         id: id.into(),
         name: "shell".into(),
@@ -19,6 +20,7 @@ async fn hard_stopped_loop_emits_stalled_observation() {
     let tools = Arc::new(ToolRegistry::build_default());
     let conduit = Arc::new(Conduit::new(256));
     let cfg = SessionEngineConfig {
+        workspace_root: workspace.path().to_path_buf(),
         permission_mode: PermissionMode::Bypass,
         // This test exercises the five-repeat exact-shape stop, not MOP's
         // separate compaction threshold, which otherwise consumes a model call.
@@ -30,12 +32,12 @@ async fn hard_stopped_loop_emits_stalled_observation() {
     };
     let mut engine = crate::engine::tests::test_engine(llm, tools, conduit.clone(), cfg);
 
-    // v1 leaves the return type unchanged: a hard-stop still resolves Ok with the
+    // A hard-stop still resolves Ok with the
     // forced-stop text, not an Err.
     let out = engine.submit_user_message("loop please").await.unwrap();
     assert!(
         out.contains("Forced stop"),
-        "hard-stop should still return the forced-stop text in v1: {out:?}"
+        "hard-stop should still return the forced-stop text: {out:?}"
     );
 
     let stalled = conduit

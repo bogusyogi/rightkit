@@ -335,10 +335,7 @@ mod tests {
         }
     }
 
-    /// PR 6 acceptance: `seed_registry` installs both Claude and
-    /// Codex adapters **and** the matching transports, so the
-    /// executor can resolve either half of the open contract from
-    /// the moment the daemon comes up.
+    /// `seed_registry` installs the Claude and Codex adapters and the matching transports.
     #[test]
     fn seed_registry_wires_claude_and_codex_adapters_and_transports() {
         let registry = crate::driver_host::cli_runtime::registry::CliAdapterRegistry::new();
@@ -387,17 +384,9 @@ mod tests {
         assert!(registry.adapter(&CliProviderId::new("claude")).is_some());
     }
 
-    /// PR 8 acceptance: `seed_registry` registers the Grok adapter
-    /// behind the open `CliProviderAdapter` contract so the
-    /// executor can resolve a Grok provider the moment the daemon
-    /// comes up. Grok shares the ACP transport with Cline and
-    /// Cursor, so the transport registration is PR 7's job, not
-    /// PR 8's. The adapter's harness requirements honor every
-    /// Grok-specific restriction from §12.4 of the architecture
-    /// plan: native subagent, native shell, native browser, and
-    /// native memory writes are all forbidden in addition to the
-    /// required managed-profile / single-MCP / scoped-lease /
-    /// driver-sandbox block.
+    /// `seed_registry` registers the Grok adapter, which shares the ACP transport. Native
+    /// subagent, shell, browser and memory writes are all forbidden, on top of the
+    /// managed-profile, single-MCP, scoped-lease and driver-sandbox requirements.
     #[test]
     fn seed_registry_wires_grok_adapter() {
         let registry = crate::driver_host::cli_runtime::registry::CliAdapterRegistry::new();
@@ -414,12 +403,7 @@ mod tests {
             crate::driver_host::cli_runtime::ids::CliTransportKind::Acp
         );
 
-        // Resume strategy is process-restart-with-resume-flag per
-        // PR 8 acceptance. The registry seeded the trait object and
-        // did not require the resume strategy at registration time,
-        // but we re-assert it here as a regression check so future
-        // refactors that re-route through the strategy surface do
-        // not silently downgrade Grok.
+        // Resume is a process restart with a resume flag.
         assert_eq!(
             crate::driver_host::cli_runtime::providers::grok::GrokAdapter::RESUME_STRATEGY,
             crate::driver_host::cli_runtime::ids::ResumeStrategy::ProcessRestartWithResumeFlag
@@ -438,9 +422,7 @@ mod tests {
         assert!(reqs.forbids_native_browser);
         assert!(reqs.forbids_native_memory_writes);
 
-        // Capabilities target `ExclusiveCodeRightGateway` per §12.4;
-        // child delegation is denied so the Grok → Claude route
-        // (PR 5) is the only delegation path.
+        // Capabilities target the exclusive host gateway; child delegation is denied.
         let caps = adapter.capabilities();
         assert_eq!(
             caps.isolation_mode,
@@ -451,12 +433,7 @@ mod tests {
         assert!(caps.supports_native_account_login);
     }
 
-    /// PR 9 acceptance: `seed_registry` registers the Cline adapter
-    /// behind the open `CliProviderAdapter` contract so the
-    /// executor can resolve a Cline provider the moment the daemon
-    /// comes up. Cline shares the ACP transport with Grok and
-    /// Cursor, so the transport registration is PR 7's job, not
-    /// PR 9's.
+    /// `seed_registry` registers the Cline adapter, which shares the ACP transport.
     #[test]
     fn seed_registry_wires_cline_adapter() {
         let registry = crate::driver_host::cli_runtime::registry::CliAdapterRegistry::new();
@@ -482,20 +459,9 @@ mod tests {
         assert!(reqs.forbids_native_memory_writes);
     }
 
-    /// PR 10 acceptance: `seed_registry` registers the Cursor
-    /// adapter behind the open `CliProviderAdapter` contract so
-    /// the executor can resolve a Cursor provider the moment the
-    /// daemon comes up. Cursor shares the ACP transport with Grok
-    /// and Cline, so the transport registration is PR 7's job,
-    /// not PR 10's. The adapter's harness requirements honor
-    /// every Cursor-specific restriction from §14.6 of the
-    /// architecture plan: native subagent, native shell, native
-    /// browser, and native memory writes are all forbidden, and
-    /// the adapter's resume strategy is
-    /// `ProtocolLoadById` per §14.7. Live ACP capability
-    /// qualification is verified by the runner (the cursor-only
-    /// MCP attach and session load probes); unsupported versions
-    /// surface as `VersionUnsupported` with a repair message.
+    /// `seed_registry` registers the Cursor adapter, which shares the ACP transport. Native
+    /// subagent, shell, browser and memory writes are all forbidden and the resume strategy
+    /// is `ProtocolLoadById`.
     #[test]
     fn seed_registry_wires_cursor_adapter() {
         let registry = crate::driver_host::cli_runtime::registry::CliAdapterRegistry::new();
@@ -515,18 +481,13 @@ mod tests {
             crate::driver_host::cli_runtime::ids::CliTransportKind::Acp
         );
 
-        // Resume strategy is `ProtocolLoadById` per §14.7. The
-        // architecture plan names the resume strategy as a hard
-        // ceiling; drift here breaks the "same chat ID resumes"
-        // guarantee that downstream consumers depend on.
+        // Resume is `ProtocolLoadById`: the same chat id resumes.
         assert_eq!(
             crate::driver_host::cli_runtime::providers::cursor::CURSOR_RESUME_STRATEGY,
             crate::driver_host::cli_runtime::ids::ResumeStrategy::ProtocolLoadById
         );
 
-        // Capabilities target `ExclusiveCodeRightGateway` per
-        // §14.6; child delegation is denied so the only delegation
-        // path is the open the host app MCP delegation surface.
+        // Capabilities target the exclusive host gateway; child delegation is denied.
         let caps = adapter.capabilities();
         assert_eq!(
             caps.isolation_mode,
@@ -536,10 +497,8 @@ mod tests {
         assert!(caps.supports_session_resume);
         assert!(caps.supports_native_account_login);
 
-        // Harness requirements reflect every Cursor-specific
-        // restriction from §14.6. The registry refuses to register
-        // an inconsistent block, so this is also a regression
-        // check.
+        // Harness requirements reflect every Cursor-specific restriction; the registry refuses
+        // to register an inconsistent block.
         let reqs = adapter.harness_requirements();
         assert!(reqs.requires_managed_profile);
         assert!(reqs.requires_one_mcp_server);
@@ -576,14 +535,9 @@ mod tests {
         );
     }
 
-    /// PR 11 acceptance: `seed_registry` registers the Command
-    /// Code adapter **and** the ResumableNdjson transport it pairs
-    /// with, so the executor can resolve either half of the open
-    /// contract the moment the daemon comes up. The Command Code
-    /// adapter is default-off (its activation gate returns
-    /// `false`) so the registry's readiness gate refuses to launch
-    /// it; this test only asserts that the trait objects are
-    /// present so UI listings and dispatch resolution work.
+    /// `seed_registry` registers the Command Code adapter and the ResumableNdjson transport
+    /// it pairs with. The adapter is default-off (its activation gate returns `false`); this
+    /// test only asserts that the trait objects are present.
     #[test]
     fn seed_registry_wires_commandcode_adapter_and_resumable_ndjson_transport() {
         let registry = crate::driver_host::cli_runtime::registry::CliAdapterRegistry::new();
@@ -626,8 +580,7 @@ mod tests {
         assert!(reqs.forbids_native_browser);
         assert!(reqs.forbids_native_memory_writes);
 
-        // Activation gate is closed by default until activation
-        // acceptance passes.
+        // The activation gate is closed by default.
         assert!(
             !crate::driver_host::cli_runtime::providers::commandcode::CommandCodeAdapter::is_activation_passed(),
             "Command Code activation gate must stay closed (default-off)"

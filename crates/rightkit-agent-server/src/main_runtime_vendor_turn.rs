@@ -1699,6 +1699,17 @@ mod account_launch_tests {
         }
     }
 
+    fn claude_account_for_selection(
+        id: &str,
+        load_key: impl Fn(&str) -> Result<Option<String>, String>,
+        load_profile: impl Fn(
+            &str,
+        )
+            -> Result<Option<(std::path::PathBuf, ClaudeAccountIdentity)>, String>,
+    ) -> Result<Option<ResolvedClaudeAccount>, String> {
+        account_for_selection("claude", id, load_key, load_profile)
+    }
+
     #[test]
     fn subscription_selection_resolves_to_profile_home_without_touching_keys() {
         let resolved = claude_account_for_selection(
@@ -1756,9 +1767,8 @@ mod account_launch_tests {
             Some("api_key/claude/team")
         );
         let dir = tempfile::tempdir().unwrap();
-        let store = rightkit_agent_config::accounts::AccountStore::at(
-            dir.path().join("accounts.json"),
-        );
+        let store =
+            rightkit_agent_config::accounts::AccountStore::at(dir.path().join("accounts.json"));
         let entry = store.add_api_key_account("Team", "claude").unwrap();
         assert_eq!(entry.id, "api_key/claude/team");
         apply_api_key_label(&mut resolved.identity, &entry.id, &store);

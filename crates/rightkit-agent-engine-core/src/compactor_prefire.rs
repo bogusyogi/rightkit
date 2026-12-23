@@ -282,8 +282,7 @@ mod prefire_tests {
         );
     }
 
-    /// Regression test for the length-based-hash defect: two transcripts
-    /// identical except one message's content is swapped for DIFFERENT TEXT
+    /// Two transcripts identical except one message's content is swapped for DIFFERENT TEXT
     /// OF THE SAME BYTE LENGTH must fingerprint differently, and a prefire
     /// cache built from one must be rejected as stale against the other.
     #[tokio::test]
@@ -308,7 +307,7 @@ mod prefire_tests {
         assert_eq!(
             "request AAAA".len(),
             "request BBBB".len(),
-            "the two first messages must be same-length for this regression test to be meaningful"
+            "the two first messages must be same-length for this test to be meaningful"
         );
 
         let compactor = Compactor::new(usize::MAX, 1);

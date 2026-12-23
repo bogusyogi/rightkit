@@ -62,8 +62,6 @@ pub mod sentinel_client;
 pub mod session_state_summary;
 mod skill_plumbing;
 mod stall_strategy;
-#[cfg(test)]
-mod test_skill_catalog;
 pub mod tool_await;
 mod tool_dispatch_plumbing;
 #[cfg(feature = "qualification")]
@@ -162,3 +160,6 @@ pub use self_review::{
 pub use tool_result_store::{read_tool_result, ToolResultStore};
 pub use transcript::Transcript;
 pub use usage::{ModelPrices, UsageAccount};
+
+#[cfg(test)]
+mod test_skill_catalog;

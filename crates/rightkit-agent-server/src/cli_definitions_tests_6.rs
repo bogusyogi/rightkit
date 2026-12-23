@@ -87,13 +87,7 @@ fn parses_review_findings() {
         other => panic!("expected Review findings, got {other:?}"),
     }
 
-    let cli = parse(&[
-        "app",
-        "review",
-        "findings",
-        "--session",
-        "sess-review",
-    ]);
+    let cli = parse(&["app", "review", "findings", "--session", "sess-review"]);
     match &cli.command {
         Command::Review { focus, session, .. } => {
             assert_eq!(focus, &vec!["findings"]);
@@ -158,14 +152,7 @@ fn parses_mcp_management_commands() {
         }
     ));
 
-    let cli = parse(&[
-        "app",
-        "mcp",
-        "get",
-        "context7",
-        "--workspace-root",
-        "D:/ws",
-    ]);
+    let cli = parse(&["app", "mcp", "get", "context7", "--workspace-root", "D:/ws"]);
     match &cli.command {
         Command::Mcp {
             command:
@@ -408,14 +395,7 @@ fn parses_mcp_login() {
 
 #[test]
 fn parses_mcp_login_with_scope() {
-    let args = Cli::parse_from([
-        "app",
-        "mcp",
-        "login",
-        "my-server",
-        "--scope",
-        "workspace",
-    ]);
+    let args = Cli::parse_from(["app", "mcp", "login", "my-server", "--scope", "workspace"]);
     assert!(matches!(
         args.command,
         Command::Mcp {

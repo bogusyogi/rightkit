@@ -710,10 +710,7 @@ mod tests {
         assert_eq!(adapter.transport_kind(), TRANSPORT);
     }
 
-    /// PR 10 acceptance #1: build_launch must include the
-    /// `apiKeySource == login` assertion by **never** emitting
-    /// `--api-key` anywhere in argv. The Cursor adapter has no
-    /// API-key path at all.
+    /// The adapter has no API-key path: argv never carries `--api-key`.
     #[tokio::test]
     async fn build_launch_argv_never_contains_api_key_flag() {
         let adapter = CursorAdapter::new();
@@ -731,9 +728,8 @@ mod tests {
         }
     }
 
-    /// PR 10 acceptance #2: build_launch must strip every Cursor
-    /// API-key / endpoint variable so they cannot leak into the
-    /// subprocess environment.
+    /// Every Cursor API-key and endpoint variable is stripped from the subprocess
+    /// environment.
     #[tokio::test]
     async fn build_launch_env_remove_includes_cursor_api_key_vars() {
         let adapter = CursorAdapter::new();
@@ -757,10 +753,8 @@ mod tests {
         }
     }
 
-    /// PR 10 acceptance #3: native write/Bash must be denied
-    /// structurally. The argv shape the adapter emits must not
-    /// carry `--print` (Cursor print mode has all-tool access), nor
-    /// any `--allow-*` flag that would re-grant a denied route.
+    /// Native write and Bash are denied structurally: argv carries neither `--print` (print
+    /// mode has all-tool access) nor any `--allow-*` flag.
     #[tokio::test]
     async fn build_launch_denies_native_write_and_bash() {
         let adapter = CursorAdapter::new();
@@ -792,10 +786,8 @@ mod tests {
         assert_eq!(spec.argv.first().map(String::as_str), Some("acp"));
     }
 
-    /// PR 10 acceptance #4: resume must retain the chat/session
-    /// id. argv must carry the original session_id_seed as the
-    /// value of --resume, and the open session_id field must carry
-    /// the same id with a `resume:` prefix.
+    /// Resume keeps the chat id: argv carries it as the value of `--resume` and the
+    /// `session_id` field carries it with a `resume:` prefix.
     #[tokio::test]
     async fn build_launch_resume_retains_chat_session_id() {
         let adapter = CursorAdapter::new();
@@ -827,8 +819,7 @@ mod tests {
         assert_eq!(error.code, "cursor_launch_hostile_model");
     }
 
-    /// Harness requirements reflect every Cursor-specific
-    /// restriction from §14.6.
+    /// Harness requirements reflect every Cursor-specific restriction.
     #[test]
     fn harness_requirements_match_cursor_policy() {
         let adapter = CursorAdapter::new();
@@ -941,8 +932,7 @@ mod tests {
         );
     }
 
-    /// The Cursor resume strategy is `ProtocolLoadById` per §14.7.
-    /// Drift here breaks the "same chat ID resumes" guarantee.
+    /// The Cursor resume strategy is `ProtocolLoadById`: the same chat id resumes.
     #[test]
     fn resume_strategy_is_protocol_load_by_id() {
         assert_eq!(CURSOR_RESUME_STRATEGY, ResumeStrategy::ProtocolLoadById);

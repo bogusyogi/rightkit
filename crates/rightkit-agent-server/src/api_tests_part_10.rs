@@ -1,5 +1,6 @@
 #[tokio::test]
 async fn plugin_enable_disable_routes_persist_manifest_state() {
+    crate::scratch_state::use_scratch_state();
     let plugin_dir = unique_temp_dir("plugins-toggle");
     write_test_plugin(&plugin_dir, "fixture", true);
 
@@ -46,6 +47,7 @@ async fn plugin_enable_disable_routes_persist_manifest_state() {
 
 #[tokio::test]
 async fn plugin_install_route_requires_explicit_trust() {
+    crate::scratch_state::use_scratch_state();
     let plugin_dir = unique_temp_dir("plugins-install-requires-trust");
     let source_dir = unique_temp_dir("plugins-source-requires-trust");
     write_executable_test_plugin(
@@ -86,6 +88,7 @@ async fn plugin_install_route_requires_explicit_trust() {
 
 #[tokio::test]
 async fn plugin_install_route_copies_trusted_local_source_and_lists_it() {
+    crate::scratch_state::use_scratch_state();
     let plugin_dir = unique_temp_dir("plugins-install");
     let source_dir = unique_temp_dir("plugins-source");
     write_executable_test_plugin(
@@ -151,6 +154,7 @@ async fn plugin_install_route_copies_trusted_local_source_and_lists_it() {
 
 #[tokio::test]
 async fn plugin_marketplace_lists_and_installs_trusted_checksum_entry() {
+    crate::scratch_state::use_scratch_state();
     let root = unique_temp_dir("plugins-marketplace");
     let plugin_dir = root.join("installed");
     let source_dir = root.join("sources");

@@ -171,13 +171,17 @@ async fn pre_tool_use_skill_effect_disallows_readonly_batch_tool_execution() {
 
 #[tokio::test]
 async fn hooks_fire_around_tool_use() {
+    let workspace = tempfile::tempdir().unwrap();
     install_test_skill_catalog();
+    // This bus reads hooks from the process environment, which the hook tests set.
+    let _env_lock = super::engine_tests_basic::eff002_hook_env_guard().await;
     let call = ToolCall {
         id: "tc1".into(),
         name: "shell".into(),
         arguments_json: serde_json::json!({"command": "echo hi"}).to_string(),
     };
-    let (mut e, _c) = engine_with(
+    let (mut e, _c) = engine_in(
+        workspace.path(),
         vec![
             LlmResponse::default().with_tool_call(call),
             LlmResponse::text("done"),
@@ -244,7 +248,7 @@ async fn pre_tool_use_exit_2_blocks_tool_with_stdout_reason() {
     };
     // Hook env vars are process-wide; share the hook-test lock so another
     // test's hooks (e.g. a blocking Stop) cannot leak into this run.
-    let _env_lock = super::engine_tests_basic::eff002_hook_env_guard();
+    let _env_lock = super::engine_tests_basic::eff002_hook_env_guard().await;
     std::env::remove_var("RIGHTKIT_HOOKS_JSON");
     std::env::set_var("RIGHTKIT_HOOK_PRE_TOOL_USE", cmd);
     let _guard = EnvGuard("RIGHTKIT_HOOK_PRE_TOOL_USE");

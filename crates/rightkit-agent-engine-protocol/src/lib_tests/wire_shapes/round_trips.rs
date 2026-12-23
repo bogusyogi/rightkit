@@ -18,7 +18,7 @@ fn artifact_row_round_trip() {
             confidence: None,
         }),
         approvals: vec![ArtifactApproval {
-            approver: "alice".into(),
+            approver: "reviewer".into(),
             bound_hash: "abc123".into(),
             created_at: "2024-01-01T00:00:00Z".into(),
         }],
@@ -112,7 +112,7 @@ fn op_inject_steering_message_round_trip() {
         session_id: "s1".into(),
         content: "focus on tests".into(),
         injected_at: "t".into(),
-        injected_by: "alice".into(),
+        injected_by: "operator".into(),
     };
     let json = serde_json::to_string(&op).unwrap();
     assert!(

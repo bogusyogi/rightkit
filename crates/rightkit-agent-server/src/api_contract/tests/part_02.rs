@@ -1,5 +1,6 @@
 #[tokio::test]
 async fn openapi_route_generates_paths_from_daemon_endpoint_manifest() {
+    crate::scratch_state::use_scratch_state();
     let app = crate::api::build_router(DaemonState::new(""));
     let resp = app
         .oneshot(

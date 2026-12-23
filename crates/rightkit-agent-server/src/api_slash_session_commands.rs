@@ -506,6 +506,7 @@ mod tests {
         std::path::PathBuf,
         std::sync::Arc<crate::api::LiveSession>,
     ) {
+        crate::scratch_state::use_scratch_state();
         let dir = unique_temp_dir(label);
         std::fs::create_dir_all(&dir).unwrap();
         let storage = SharedStorage::new(
@@ -617,6 +618,7 @@ mod tests {
     /// silent no-op.
     #[tokio::test(flavor = "multi_thread")]
     async fn effort_command_reports_missing_session() {
+        crate::scratch_state::use_scratch_state();
         let dir = unique_temp_dir("effort-missing");
         std::fs::create_dir_all(&dir).unwrap();
         let storage = SharedStorage::new(
@@ -671,6 +673,7 @@ mod tests {
     /// pin from config_json).
     #[tokio::test(flavor = "multi_thread")]
     async fn effort_command_preserves_dormant_stored_provider_and_model() {
+        crate::scratch_state::use_scratch_state();
         let dir = unique_temp_dir("effort-dormant");
         std::fs::create_dir_all(&dir).unwrap();
         let storage = SharedStorage::new(

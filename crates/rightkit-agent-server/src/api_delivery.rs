@@ -2096,5 +2096,4 @@ mod tests {
             assert!(components.contains_key(name), "missing schema {name}");
         }
     }
-
 }

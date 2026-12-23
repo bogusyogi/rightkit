@@ -1,4 +1,3 @@
-
 impl DaemonState {
     pub fn get_session(&self, id: &str) -> Option<Arc<LiveSession>> {
         lock_recover(&self.sessions, "sessions").get(id).cloned()
@@ -932,6 +931,7 @@ mod hctx002_turn_input_delivery_tests {
     fn session_with_turn_queue(
         capacity: usize,
     ) -> (DaemonState, tokio::sync::mpsc::Receiver<String>) {
+        crate::scratch_state::use_scratch_state();
         let state = DaemonState::new("");
         state.create_session("s1", None, "/tmp", "Test", None);
         let live = lock_recover(&state.sessions, "sessions")

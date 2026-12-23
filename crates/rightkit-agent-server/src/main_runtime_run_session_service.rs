@@ -967,7 +967,7 @@ mod run_session_stream_tests {
     use super::*;
     use serde_json::json;
 
-    // Preserve-list item 2: a malformed event payload records `first_error`
+    // A malformed event payload records `first_error`
     // via `get_or_insert` and the surrounding loop is expected to continue,
     // never treating a parse failure as a transport-level reconnect. This
     // exercises `process_daemon_event_with_mode` directly, the function that
@@ -1017,7 +1017,7 @@ mod run_session_stream_tests {
         );
     }
 
-    // Preserve-list item 4: terminal/cursor detection stays at the raw
+    // Terminal/cursor detection stays at the raw
     // `Value` level. `daemon_event_kind` is what the resync branch in
     // `run_session` uses to distinguish a `streamResyncRequired` terminal
     // event (catch-up) from every other terminal event (exit) — confirm it
@@ -1056,7 +1056,7 @@ mod run_session_stream_tests {
         );
     }
 
-    // CR-01: a `streamResyncRequired` control frame carries a synthetic
+    // A `streamResyncRequired` control frame carries a synthetic
     // `seq = high_water + 1` (sse.rs). If the client's cursor loop advanced
     // `after` from that seq like any other event, the subsequent catch-up
     // query would ask for events after the gap it exists to fill,

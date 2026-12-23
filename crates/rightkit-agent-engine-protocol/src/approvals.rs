@@ -517,7 +517,7 @@ mod tests {
         assert_eq!(request.effective_approval_id(), "call-1");
     }
     #[test]
-    fn san_permission_gate_contract_round_trips() {
+    fn permission_gate_contract_round_trips() {
         let request = PermissionGateRequest {
             request_id: Some("req-1".into()),
             tool_call_id: "call-1".into(),

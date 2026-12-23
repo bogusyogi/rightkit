@@ -446,9 +446,21 @@ pub fn credential_deny_list() -> &'static BTreeSet<&'static str> {
 mod tests {
     use super::*;
 
+    fn use_scratch_state() {
+        static ONCE: std::sync::Once = std::sync::Once::new();
+        ONCE.call_once(|| {
+            let parent =
+                std::env::temp_dir().join(format!("rk-agents-state-{}", std::process::id()));
+            std::fs::create_dir_all(&parent).unwrap();
+            assert!(rightkit_agent_config::set_state_parent(
+                &parent.canonicalize().unwrap()
+            ));
+        });
+    }
+
     #[test]
-    #[ignore = "opens the real per-user state folder; state_root() has no override"]
     fn default_profile_home_is_under_managed_root() {
+        use_scratch_state();
         let provider = CliProviderId::new("claude");
         let home = default_profile_home(&provider);
         let s = home.to_string_lossy();
@@ -519,8 +531,8 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "opens the real per-user state folder; state_root() has no override"]
     fn delete_profile_rejects_unknown_label() {
+        use_scratch_state();
         let provider = CliProviderId::new("claude");
         let err = delete_profile(&provider, "no-such-profile-7f3a9c").unwrap_err();
         assert!(matches!(err, ProfileStoreError::UnknownProfile { .. }));

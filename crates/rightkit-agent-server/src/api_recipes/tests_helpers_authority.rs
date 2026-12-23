@@ -46,7 +46,10 @@ async fn lower_trust_recipe_request_status(
             .method(method)
             .uri(uri)
             .header("content-type", "application/json")
-            .header(rightkit_agent_daemon::source_trust_header(), "remoteAgentUntrusted")
+            .header(
+                rightkit_agent_daemon::source_trust_header(),
+                "remoteAgentUntrusted",
+            )
             .body(Body::from(serde_json::to_vec(&body).unwrap()))
             .unwrap(),
     )
@@ -103,6 +106,7 @@ fn test_store_path(name: &str) -> std::path::PathBuf {
 
 /// A daemon whose recipe store is a fresh temporary file, not the user's own.
 fn recipe_state(name: &str) -> DaemonState {
+    crate::scratch_state::use_scratch_state();
     DaemonState::new("").with_recipe_store_path(test_store_path(name))
 }
 

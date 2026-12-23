@@ -5,8 +5,7 @@ async fn remaining_control_plane_routes_reject_lower_trust_sources() {
     let state = state_with_session("s1").with_license_features(PRO_FEATURES);
     let app = build_router(state);
 
-    #[allow(unused_mut)]
-    let mut cases = vec![
+    let cases = vec![
         (
             "POST",
             format!("/schedules?workspaceRoot={workspace_query}"),
@@ -187,6 +186,8 @@ async fn remaining_control_plane_routes_reject_lower_trust_sources() {
             "toolUntrusted",
         ),
     ];
+    #[cfg(feature = "benchmarks")]
+    let mut cases = cases;
     #[cfg(feature = "benchmarks")]
     cases.extend([
         (

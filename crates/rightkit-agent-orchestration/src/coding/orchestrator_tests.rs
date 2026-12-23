@@ -168,7 +168,7 @@ async fn resumable_graph_skips_completed_nodes_after_interruption() {
 }
 
 // ---------------------------------------------------------------------------
-// Cross-worker prefix-cache sharing (ROADMAP P1)
+// Cross-worker prefix-cache sharing
 // ---------------------------------------------------------------------------
 
 mod cross_worker_cache_sharing {

@@ -13,8 +13,7 @@ use std::sync::{Mutex, MutexGuard};
 /// The three `env_override_*` tests mutate the process-global
 /// `MAX_AUTOCOMPACT_FAILURES` var. Rust runs tests concurrently within one
 /// binary and `set_var` mutates the whole process, so without this lock one test
-/// reads another's value between its set and remove (the flaky
-/// `falls_back_to_default_when_unparseable` seeing "5"). Hold it for the whole test.
+/// reads another's value between its set and remove. Hold it for the whole test.
 static ENV_LOCK: Mutex<()> = Mutex::new(());
 
 fn lock_env() -> MutexGuard<'static, ()> {

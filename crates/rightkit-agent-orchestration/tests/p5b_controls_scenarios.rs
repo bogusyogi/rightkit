@@ -1,5 +1,4 @@
-//! Port of tests/controls/scenarios/pairwise.test.mjs ("pairwise covers
-//! every pair") plus constraint coverage (packet P5b-controls-config).
+//! Pairwise coverage and constraints.
 
 use rightkit_agent_orchestration::p5_core::controls_scenarios::{pairwise, Constraint};
 use rightkit_agent_orchestration::p5_core::controls_support::Value;

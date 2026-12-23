@@ -44,6 +44,7 @@ mod tests {
     use std::sync::{Arc, Mutex};
 
     fn state_with_live_session(id: &str) -> (DaemonState, Arc<LiveSession>) {
+        crate::scratch_state::use_scratch_state();
         let state = DaemonState::new("test-token-deadbeef");
         let live = state.create_session(id, None, "/tmp", "Test", None);
         (state, live)

@@ -59,6 +59,7 @@ mod tests {
 
     #[test]
     fn permission_tightening_cascades_without_later_loosening_children() {
+        crate::scratch_state::use_scratch_state();
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
@@ -151,11 +152,13 @@ mod tests {
 
     #[tokio::test]
     async fn persistent_rule_list_carries_load_error_until_repaired() {
+        crate::scratch_state::use_scratch_state();
         use axum::{body::Body, http::Request};
         use http_body_util::BodyExt;
         use tower::ServiceExt;
 
-        let dir = std::env::temp_dir().join(format!("agent-server-perm-list-{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("agent-server-perm-list-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("permission-rules.json");
         std::fs::write(&path, "{ not json").unwrap();

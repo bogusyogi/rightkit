@@ -1,5 +1,6 @@
 #[tokio::test]
 async fn skill_governance_routes_reject_lower_trust_sources() {
+    crate::scratch_state::use_scratch_state();
     let skill_dir = temp_skill_dir("routes");
     let app = crate::api::build_router(DaemonState::new("").with_skills_dir(skill_dir.clone()));
 
@@ -74,7 +75,9 @@ async fn skill_governance_routes_reject_lower_trust_sources() {
         "lower-trust skill install/save must fail before writing"
     );
     assert!(
-        !skill_dir.join(state_file_name("skill-governance.json")).exists(),
+        !skill_dir
+            .join(state_file_name("skill-governance.json"))
+            .exists(),
         "lower-trust skill proposal routes must fail before writing governance state"
     );
 
@@ -83,6 +86,7 @@ async fn skill_governance_routes_reject_lower_trust_sources() {
 
 #[tokio::test]
 async fn skill_proposal_activation_requires_quarantine_and_passing_benchmark() {
+    crate::scratch_state::use_scratch_state();
     let skill_dir = temp_skill_dir("activation-gate");
     let app = crate::api::build_router(DaemonState::new("").with_skills_dir(skill_dir.clone()));
 

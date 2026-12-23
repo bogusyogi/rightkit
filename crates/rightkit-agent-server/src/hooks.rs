@@ -834,7 +834,11 @@ mod tests {
         spawn_hook_runner_with_config(
             &bus,
             HookRunnerConfig {
-                hooks: vec![configured("PreToolUse", HookKind::Mcp, "mcp__hooks__record")],
+                hooks: vec![configured(
+                    "PreToolUse",
+                    HookKind::Mcp,
+                    "mcp__hooks__record",
+                )],
                 mcp: Some(Arc::new(manager)),
                 ..Default::default()
             },

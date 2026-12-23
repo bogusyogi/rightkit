@@ -223,6 +223,7 @@ mod soak_route_tests {
     use crate::api::DaemonState;
 
     async fn publish(request: Value) -> Value {
+        crate::scratch_state::use_scratch_state();
         let response = soak_routes()
             .with_state(DaemonState::new(""))
             .oneshot(
@@ -284,7 +285,7 @@ mod soak_route_tests {
         }
     }
 
-    /// FM-189: with a real worker drive the receipt carries measured counts,
+    /// With a real worker drive the receipt carries measured counts,
     /// never the caller's numbers.
     #[tokio::test]
     async fn runtime_soak_drives_real_workers_and_publishes_measured_counts() {

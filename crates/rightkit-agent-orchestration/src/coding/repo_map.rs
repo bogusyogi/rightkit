@@ -695,8 +695,7 @@ mod tests {
     #[test]
     fn pagerank_is_uniform_and_harmless_with_no_reference_graph() {
         // No source shares any identifier, so PageRank has no edges to work
-        // with (uniform rank) and ranking must fall back to term relevance —
-        // matches the pre-PageRank behavior this ported the algorithm onto.
+        // with (uniform rank) and ranking must fall back to term relevance.
         let map = RepositoryMap::build(
             "repair authentication",
             [

@@ -1,5 +1,4 @@
 /// The session registry as the host builds it, with no memory backend.
-#[allow(clippy::too_many_arguments)]
 fn build_session_tool_registry(
     plugin_dir: std::path::PathBuf,
     safe_mode: bool,
@@ -25,6 +24,7 @@ fn build_session_tool_registry(
 
 #[tokio::test]
 async fn create_session_uses_workspace_config_defaults_when_request_is_silent() {
+    crate::scratch_state::use_scratch_state();
     let root = unique_temp_dir("session-config");
     write_session_config_fixture(&root);
     let state = DaemonState::new("").with_engine(EngineConfig {
@@ -84,6 +84,7 @@ async fn create_session_uses_workspace_config_defaults_when_request_is_silent() 
 
 #[tokio::test]
 async fn create_session_preserves_requested_active_skills() {
+    crate::scratch_state::use_scratch_state();
     let state = DaemonState::new("");
     let app = build_router(state.clone());
     let resp = app
@@ -112,6 +113,7 @@ async fn create_session_preserves_requested_active_skills() {
 
 #[tokio::test]
 async fn create_session_applies_workspace_local_provider_route() {
+    crate::scratch_state::use_scratch_state();
     let root = unique_temp_dir("session-local-provider-route");
     let state_dir = root.join(rightkit_agent_config::state_dir_name());
     std::fs::create_dir_all(&state_dir).unwrap();
@@ -169,6 +171,7 @@ api-key-required = false
 
 #[tokio::test]
 async fn create_session_rejects_invalid_effort() {
+    crate::scratch_state::use_scratch_state();
     let app = build_router(DaemonState::new(""));
     let resp = app
         .oneshot(
@@ -189,6 +192,7 @@ async fn create_session_rejects_invalid_effort() {
 
 #[tokio::test]
 async fn create_session_rejects_zero_thinking_budget() {
+    crate::scratch_state::use_scratch_state();
     let app = build_router(DaemonState::new(""));
     let resp = app
         .oneshot(
@@ -397,6 +401,7 @@ fn safe_mode_disables_user_surfaces() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn safe_mode_session_skips_persistent_permission_rules_and_persists_flag() {
+    crate::scratch_state::use_scratch_state();
     let root = unique_temp_dir("safe-mode-session");
     let workspace = root.join("workspace");
     std::fs::create_dir_all(&workspace).unwrap();

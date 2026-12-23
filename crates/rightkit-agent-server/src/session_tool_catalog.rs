@@ -598,10 +598,8 @@ mod live_plugin_catalog_tests {
         );
     }
 
-    /// Regression: `apply_post_build_policy` used to rebuild the safe-mode
-    /// read-only set from `build_default()` alone, stripping the Blueprint
-    /// read tools the host registers outside the builtin table — after the
-    /// pre-build filter had just admitted them. Both the initial
+    /// The safe-mode read-only set must keep the Blueprint read tools the host
+    /// registers outside the builtin table, which the pre-build filter admits. Both the initial
     /// construction and every reload must retain them.
     #[test]
     fn safe_mode_retains_host_blueprint_read_tools_on_build_and_reload() {

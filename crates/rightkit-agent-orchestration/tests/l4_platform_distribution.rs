@@ -1,6 +1,4 @@
-//! Integration coverage for `rightkit_agent_orchestration::l4_platform::distribution`,
-//! ported from `tests/public-l5-distribution.deepseek.test.mjs` (B8-017,
-//! B8-018, B8-024) in the JS legacy spec.
+//! Integration coverage for `l4_platform::distribution`.
 
 use rightkit_agent_orchestration::l4_platform::distribution::{
     build_notice_inventory, build_release_manifest, generate_claims,

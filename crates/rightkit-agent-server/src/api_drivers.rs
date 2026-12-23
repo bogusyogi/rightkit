@@ -1123,7 +1123,7 @@ mod tests {
 
     #[tokio::test]
     async fn can_use_tool_request_routes_through_approval_and_denies_without_a_live_session() {
-        let state = crate::api::DaemonState::new("test-token");
+        let state = crate::scratch_state::scratch_daemon();
         let params = json!({
             "tool_name": "mcp__host__write_file",
             "input": {"path": "a.txt"},
@@ -1362,6 +1362,7 @@ mod tests {
     fn state_with_storage_only_sessions(
         rows: &[rightkit_agent_engine_storage::SessionRow],
     ) -> DaemonState {
+        crate::scratch_state::use_scratch_state();
         let store = rightkit_agent_engine_storage::Storage::open_in_memory().unwrap();
         for row in rows {
             store.create_session(row).unwrap();
@@ -1711,6 +1712,7 @@ mod driver_lease_refusal_tests {
     /// unknown session answers the same way as a bad lease.
     #[tokio::test]
     async fn driver_start_without_a_valid_lease_is_unauthorized() {
+        crate::scratch_state::use_scratch_state();
         let state = DaemonState::new("");
         let workspace = tempfile::tempdir().unwrap();
         state.create_session(

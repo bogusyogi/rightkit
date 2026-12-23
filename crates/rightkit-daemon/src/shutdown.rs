@@ -255,7 +255,9 @@ mod tests {
     fn accumulates_failures_without_stopping_later_steps() {
         let (ran_tx, ran_rx) = mpsc::channel();
         let report = OrderedShutdown::new()
-            .phase("runtime", DEADLINE, || Err("runtime drain failed".to_string()))
+            .phase("runtime", DEADLINE, || {
+                Err("runtime drain failed".to_string())
+            })
             .phase("lock_release", DEADLINE, move || {
                 ran_tx.send(()).map_err(|e| e.to_string())
             })
@@ -303,7 +305,9 @@ mod tests {
                     .unwrap()
                     .recv_timeout(DEADLINE)
                     .map_err(|_| "watchdog never fired".to_string())?;
-                (code == 7).then_some(()).ok_or_else(|| "wrong code".to_string())
+                (code == 7)
+                    .then_some(())
+                    .ok_or_else(|| "wrong code".to_string())
             })
             .run();
         assert_eq!(report.phases[0].outcome, PhaseOutcome::Completed);

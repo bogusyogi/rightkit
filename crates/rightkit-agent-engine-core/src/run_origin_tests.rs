@@ -1,10 +1,8 @@
 //! Focused tests for the pre-effect origin seam integration with `SessionEngine`.
 //!
-//! C3 task 1 evidence: the dispatch seam refuses to execute a tool call
+//! The dispatch seam refuses to execute a tool call
 //! when the origin sink returns `Failed` or `Deferred`. The persistence
 //! path is stood in for by `InMemoryOriginSink`.
-
-#![cfg(test)]
 
 use crate::run_origin::{
     decide_after_origin, InMemoryOriginSink, OriginWriteResult, PreEffectDecision, RunOriginSink,
@@ -95,7 +93,7 @@ fn sink_is_replaceable_across_lifecycle() {
 
 #[test]
 fn origin_gate_fail_closed_under_typed_failure() {
-    // C3 task 1 invariant: when the sink returns `Failed`, the dispatch
+    // When the sink returns `Failed`, the dispatch
     // seam translates that into `PreEffectDecision::Abort` so the tool
     // side effect NEVER runs. This is the fail-closed property of the
     // origin seam — losing the durable artifact means losing the call.
@@ -114,7 +112,7 @@ fn origin_gate_fail_closed_under_typed_failure() {
 
 #[test]
 fn origin_gate_fail_closed_under_deferred_signal() {
-    // C3 task 1 invariant: when the sink returns `Deferred` (e.g. sink not
+    // When the sink returns `Deferred` (e.g. sink not
     // ready, queue retry), the dispatch seam translates that into
     // `PreEffectDecision::DeferUntilReady` so the side effect does NOT
     // fire on the partial state.

@@ -1090,7 +1090,7 @@ mod tests {
         assert!(!window_contains("22:00", "07:00", "21:59"));
     }
 
-    // FM-174: degenerate window with equal start/end. `start <= end` is true
+    // Degenerate window with equal start/end. `start <= end` is true
     // when they're equal, so this takes the daytime branch
     // (`start <= hhmm && hhmm < end`), which is unsatisfiable when
     // start == end — an equal-bounds window is defined as always-inactive

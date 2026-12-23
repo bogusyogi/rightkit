@@ -649,6 +649,7 @@ mod capability_discovery_tests {
 
     #[test]
     fn unified_index_dedupes_scans_risk_and_applies_request_exclusion() {
+        crate::scratch_state::use_scratch_state();
         let root = tempfile::tempdir().unwrap();
         let state = rightkit_agent_config::state_dir_name();
         std::fs::create_dir_all(root.path().join(format!("{state}/skills/review"))).unwrap();

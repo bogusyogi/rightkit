@@ -23,6 +23,7 @@ fn an_attached_licence_gate_replaces_the_fixed_feature_set() {
 
 #[test]
 fn license_feature_check_recovers_from_poisoned_mutex() {
+    crate::scratch_state::use_scratch_state();
     let state = DaemonState::new("");
     let features = state.licensed_features.clone();
     let _ = std::thread::spawn(move || {
@@ -37,6 +38,7 @@ fn license_feature_check_recovers_from_poisoned_mutex() {
 
 #[test]
 fn free_workspace_registry_inherits_the_conductor_model_for_every_role() {
+    crate::scratch_state::use_scratch_state();
     let state = DaemonState::new("");
     let mut config = rightkit_agent_config::HostConfig::default();
     config.orchestration.boss_model = "minimax/minimax-m3".to_string();
@@ -95,6 +97,7 @@ async fn orchestration_is_available_without_a_pro_license() {
 
 #[tokio::test]
 async fn a_child_of_an_ask_parent_stays_in_ask() {
+    crate::scratch_state::use_scratch_state();
     use rightkit_agent_policy::PermissionMode;
     // A child is never raised above its parent. Its gated calls are denied as unattended
     // rather than waiting for an approval nobody can give.
@@ -111,12 +114,14 @@ async fn a_child_of_an_ask_parent_stays_in_ask() {
         },
     );
     for requested in [None, Some(PermissionMode::Bypass)] {
-        let fork = test_fork(
-            "ask-child".into(),
-            "ask-parent".into(),
-            "worker".into(),
-            "inspect".into(),
-            "/tmp".into(),
+        let fork = build_subagent_fork(
+            SubagentIdentity {
+                sub_session_id: "ask-child".into(),
+                parent_session_id: "ask-parent".into(),
+                role: "worker".into(),
+                task: "inspect".into(),
+                workspace_root: "/tmp".into(),
+            },
             Some(&parent),
             &rightkit_agent_coding_tools::SubagentSpawnOptions {
                 permission_mode: requested,
@@ -199,6 +204,7 @@ async fn orchestrate_records_the_request_in_the_transcript() {
 
 #[test]
 fn missing_license_feature_returns_payment_required() {
+    crate::scratch_state::use_scratch_state();
     let state = DaemonState::new("").with_license_features(Vec::<String>::new());
 
     assert_eq!(
@@ -332,6 +338,7 @@ async fn dispatch_entry_respects_routing_feature_gate() {
 
 #[tokio::test]
 async fn free_license_rejects_schedule_creation_route() {
+    crate::scratch_state::use_scratch_state();
     let root = unique_temp_dir("free-schedule-gate");
     let root_query = encode_query_value(&root.to_string_lossy());
     let app = build_router(DaemonState::new("").with_license_features(Vec::<String>::new()));

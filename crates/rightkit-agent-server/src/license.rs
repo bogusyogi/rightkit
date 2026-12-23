@@ -697,11 +697,7 @@ mod tests {
         );
         assert!(gate.features().is_empty(), "tier");
 
-        deliver(
-            &gate,
-            Some(&token("testapp", "pro", DEVICE, 2_000)),
-            DEVICE,
-        );
+        deliver(&gate, Some(&token("testapp", "pro", DEVICE, 2_000)), DEVICE);
         assert!(gate.features().is_empty(), "expired");
 
         let other_key = gate_with([9_u8; 32], "testapp", (Duration::ZERO, Duration::ZERO));
@@ -813,8 +809,7 @@ mod tests {
             std::env::current_exe().expect("test executable"),
         );
         let deliver = |wire: &[u8]| gate.deliver_from_owner(&cx, &owner, wire);
-        let ack = deliver(&frame(41, snapshot(Some(&good), DEVICE)))
-            .expect("delivery");
+        let ack = deliver(&frame(41, snapshot(Some(&good), DEVICE))).expect("delivery");
         rightkit_credentials::handoff::expect_ack(
             rightkit_credentials::handoff::read_message(&mut ack.as_slice(), &Limits::default())
                 .expect("ack frame"),

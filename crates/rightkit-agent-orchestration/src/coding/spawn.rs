@@ -510,10 +510,8 @@ mod tests {
     }
     #[test]
     fn spawn_refuses_a_tier_above_the_routed_agents_ceiling() {
-        // End-to-end through spawn_with_capabilities, not resolve_invocation in
-        // isolation. The check existed as a unit-tested function nothing
-        // called, so a request could name any tier and be honoured; this test
-        // fails if the enforcement is ever lifted back out of the spawn path.
+        // End-to-end through spawn_with_capabilities, not resolve_invocation in isolation: the
+        // tier ceiling must be enforced on the spawn path.
         let mut registry = AgentRegistry::new();
         registry.register(agent("coder", "openrouter/fast-code", &["coding"], 1));
 

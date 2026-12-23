@@ -3256,12 +3256,16 @@ mod interactive_session {
             };
             // The engine answers on this chat's own request prefix and writes nothing back: no
             // transcript entry, no tool call, no fork, no workspace or session-store change.
-            self.enqueue_text("Side question asked. The answer shows here and is not added to this chat.");
+            self.enqueue_text(
+                "Side question asked. The answer shows here and is not added to this chat.",
+            );
             let events = std::sync::Arc::clone(&self.host_events);
             let question = question.to_string();
             tokio::spawn(async move {
                 let text = match host.side_question(&session_id, &question).await {
-                    Ok(answer) => format!("Side answer (not added to this chat):\n{}", answer.trim()),
+                    Ok(answer) => {
+                        format!("Side answer (not added to this chat):\n{}", answer.trim())
+                    }
                     Err(reason) => format!("Side answer: none ({reason})."),
                 };
                 if let Ok(mut queue) = events.lock() {
@@ -5592,20 +5596,36 @@ mod interactive_session {
             // history: the cursor starts just below that page and the view pages older history from its first
             // seq in the reader. With no readable page the whole history replays, as before.
             let newest_page = host
-                .fetch_history(&id.0, i64::MAX, rightkit_agent_engine_storage::RESUME_PAGE_ROWS)
+                .fetch_history(
+                    &id.0,
+                    i64::MAX,
+                    rightkit_agent_engine_storage::RESUME_PAGE_ROWS,
+                )
                 .await
                 .ok()
                 .and_then(|page| {
-                    page.as_array()
-                        .cloned()
-                        .or_else(|| page.get("events").and_then(serde_json::Value::as_array).cloned())
+                    page.as_array().cloned().or_else(|| {
+                        page.get("events")
+                            .and_then(serde_json::Value::as_array)
+                            .cloned()
+                    })
                 });
             let floor = newest_page.as_ref().and_then(|events| {
-                let oldest = events.iter().map(daemon_event_seq_of).filter(|seq| *seq > 0).min()?;
-                Some((oldest, events.len() < rightkit_agent_engine_storage::RESUME_PAGE_ROWS || oldest <= 1))
+                let oldest = events
+                    .iter()
+                    .map(daemon_event_seq_of)
+                    .filter(|seq| *seq > 0)
+                    .min()?;
+                Some((
+                    oldest,
+                    events.len() < rightkit_agent_engine_storage::RESUME_PAGE_ROWS || oldest <= 1,
+                ))
             });
             {
-                let mut cursors = self.timeline_cursors.lock().unwrap_or_else(|e| e.into_inner());
+                let mut cursors = self
+                    .timeline_cursors
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner());
                 match floor {
                     Some((oldest, _)) => cursors.insert(id.0.clone(), oldest - 1),
                     None => cursors.remove(&id.0),
@@ -5906,7 +5926,10 @@ mod interactive_session {
         }
 
         fn take_resume_floor(&self) -> Option<(i64, bool)> {
-            self.resume_floor.lock().unwrap_or_else(|e| e.into_inner()).take()
+            self.resume_floor
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .take()
         }
 
         async fn fetch_older_history_page(
@@ -6727,7 +6750,9 @@ mod interactive_session {
             value: Option<&str>,
         ) -> Result<String, String> {
             let host = super::SessionExecutionHost::select().await?;
-            let here = (action == "fork_here").then(|| self.active_directory()).flatten();
+            let here = (action == "fork_here")
+                .then(|| self.active_directory())
+                .flatten();
             let (action, value) = match (action, here.as_deref()) {
                 ("fork_here", Some(folder)) => ("fork_into", Some(folder)),
                 ("fork_here", None) => ("fork", value),
@@ -7186,23 +7211,23 @@ mod interactive_session {
         format!("Prompt cache miss ({reason}): {lost} tokens re-billed{cost}{detail}")
     }
 
-/// A hook that failed without blocking (`hookError`): one line naming the event and the cause.
-fn hook_error_notice(event: &serde_json::Value) -> String {
-    let hook_event = event
-        .get("hookEvent")
-        .and_then(serde_json::Value::as_str)
-        .unwrap_or("A");
-    let error = event
-        .get("error")
-        .and_then(serde_json::Value::as_str)
-        .unwrap_or("")
-        .trim();
-    if error.is_empty() {
-        format!("{hook_event} hook failed; the turn went on.")
-    } else {
-        format!("Hook error (the turn went on): {error}")
+    /// A hook that failed without blocking (`hookError`): one line naming the event and the cause.
+    fn hook_error_notice(event: &serde_json::Value) -> String {
+        let hook_event = event
+            .get("hookEvent")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or("A");
+        let error = event
+            .get("error")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or("")
+            .trim();
+        if error.is_empty() {
+            format!("{hook_event} hook failed; the turn went on.")
+        } else {
+            format!("Hook error (the turn went on): {error}")
+        }
     }
-}
 
     /// Clear system line for the live-only persistence latch event.
     fn persistence_failed_notice(event: &serde_json::Value) -> String {
@@ -8705,7 +8730,7 @@ fn hook_error_notice(event: &serde_json::Value) -> String {
             );
         }
 
-        /// 1C defect: the real wire schema nests the tool call —
+        /// The real wire schema nests the tool call —
         /// `{ $kind: "toolCallStarted", call: {id, name, argumentsJson} }`.
         /// The projection must preserve id/name/arguments verbatim.
         #[test]
@@ -9401,7 +9426,7 @@ fn hook_error_notice(event: &serde_json::Value) -> String {
 
         #[test]
         fn unknown_model_id_is_an_error_not_a_literal_fallback() {
-            // 1E: the route authority only ever sees catalog ids — a typo'd
+            // The route authority only ever sees catalog ids — a typo'd
             // model must fail here, not three turns later at the provider.
             let catalog = build_route_catalog(None, None, &test_statuses(vec!["gpt-6.1-sol"]), &[]);
             let err = resolve_model_selection(&catalog, "claude-opus").unwrap_err();
@@ -9488,7 +9513,7 @@ fn hook_error_notice(event: &serde_json::Value) -> String {
             assert!(capability_for_route("custom", "mystery-9").is_none());
         }
 
-        /// CR-24 fourth surface: help text is generated by iterating
+        /// Help text is generated by iterating
         /// COMMAND_REGISTRY filtered to interactive surfaces. Slash-canonical
         /// entries are asserted as an EXACT set of rendered tokens — every
         /// interactive slash entry appears, and nothing else does (substring

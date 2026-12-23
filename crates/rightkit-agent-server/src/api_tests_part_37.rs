@@ -1,6 +1,7 @@
 /// The loopback Membrane context route is gone after the CLI cutover.
 #[tokio::test]
 async fn removed_membrane_context_route_stays_absent() {
+    crate::scratch_state::use_scratch_state();
     let app = build_router(DaemonState::new(""));
     let resp = app
         .oneshot(
@@ -39,6 +40,7 @@ async fn removed_membrane_context_route_stays_absent() {
 /// assertion above is not a false positive from a misconfigured test router.
 #[tokio::test]
 async fn sessions_route_still_responds_to_a_real_endpoint() {
+    crate::scratch_state::use_scratch_state();
     let app = build_router(DaemonState::new(""));
     let resp = app
         .oneshot(
@@ -63,6 +65,7 @@ async fn sessions_route_still_responds_to_a_real_endpoint() {
 /// module compiled is insufficient: the production router must mount it.
 #[tokio::test]
 async fn workspace_tree_route_is_mounted_on_the_running_router() {
+    crate::scratch_state::use_scratch_state();
     let app = build_router(DaemonState::new(""));
     let resp = app
         .oneshot(
@@ -87,6 +90,7 @@ async fn workspace_tree_route_is_mounted_on_the_running_router() {
 /// the route exists misses the empty-path contract used by the frontend.
 #[tokio::test]
 async fn workspace_tree_lists_the_selected_workspace_root() {
+    crate::scratch_state::use_scratch_state();
     let root = unique_temp_dir("router-root");
     std::fs::write(root.join("visible.txt"), "visible").unwrap();
 

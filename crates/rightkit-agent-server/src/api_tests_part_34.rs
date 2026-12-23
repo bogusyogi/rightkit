@@ -1,5 +1,6 @@
 #[tokio::test(flavor = "multi_thread")]
 async fn permission_mode_resumes_a_persisted_session_before_updating_it() {
+    crate::scratch_state::use_scratch_state();
     let storage = Arc::new(tokio::sync::Mutex::new(
         rightkit_agent_engine_storage::Storage::open_in_memory().unwrap(),
     ));
@@ -31,6 +32,7 @@ async fn permission_mode_resumes_a_persisted_session_before_updating_it() {
 
 #[tokio::test]
 async fn permission_policy_mutations_reject_lower_trust_sources() {
+    crate::scratch_state::use_scratch_state();
     let root = unique_temp_dir("permission-policy-untrusted");
     let workspace = root.join("workspace");
     std::fs::create_dir_all(&workspace).unwrap();
@@ -259,6 +261,7 @@ async fn permission_policy_mutations_reject_lower_trust_sources() {
 
 #[tokio::test]
 async fn persistent_permission_rules_apply_to_new_sessions() {
+    crate::scratch_state::use_scratch_state();
     let root = unique_temp_dir("permission-rules-persist");
     let workspace = root.join("workspace");
     std::fs::create_dir_all(&workspace).unwrap();
@@ -328,6 +331,7 @@ async fn persistent_permission_rules_apply_to_new_sessions() {
 
 #[tokio::test]
 async fn permission_rules_export_and_import_roundtrip() {
+    crate::scratch_state::use_scratch_state();
     let root = unique_temp_dir("permission-rules-import");
     let source = DaemonState::new("").with_permission_rule_store_path(root.join("source.json"));
     let app = build_router(source);

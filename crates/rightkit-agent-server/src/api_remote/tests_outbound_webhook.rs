@@ -3,6 +3,7 @@ mod tests_outbound_webhook {
     use super::*;
     #[tokio::test(flavor = "multi_thread")]
     async fn remote_channel_outbound_posts_to_webhook_targets_and_records_sql_delivery() {
+        crate::scratch_state::use_scratch_state();
         use axum::body::Body;
         use axum::http::Request;
         use http_body_util::BodyExt;

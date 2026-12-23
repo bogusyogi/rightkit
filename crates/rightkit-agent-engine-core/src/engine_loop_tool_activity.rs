@@ -220,15 +220,14 @@ mod tests {
     }
 
     fn paged_tool_response(offset: usize) -> crate::llm::LlmResponse {
-        // Mirrors the installed Membrane pagination loop: a long shared
-        // id/hash prefix (>64 chars, identical across pages) with only the
-        // trailing offset advancing. With the old 64-char truncation these
-        // all hashed to the same signature and falsely triggered MOP.
+        // A pagination loop: a long shared id/hash prefix (>64 chars, identical
+        // across pages) with only the trailing offset advancing. These must not
+        // share a signature.
         crate::llm::LlmResponse::default().with_tool_call(ToolCall {
             id: format!("call-{offset}"),
-            name: "membrane_memory_read".into(),
+            name: "memory_read".into(),
             arguments_json: format!(
-                r#"{{"id":"host-absorption-20260922/taste_0190b974c08f2311ebae30b7","expectedContentHash":"sha256:c4b05bd3d26c6e02605fa563e86758561d6b434417ac35890bbdd20e47e73862","offset":{offset},"maxChars":1600}}"#
+                r#"{{"id":"shared-notes-20260101/entry_0190b974c08f2311ebae30b7","expectedContentHash":"sha256:c4b05bd3d26c6e02605fa563e86758561d6b434417ac35890bbdd20e47e73862","offset":{offset},"maxChars":1600}}"#
             ),
         })
     }

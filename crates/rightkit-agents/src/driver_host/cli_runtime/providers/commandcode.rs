@@ -797,9 +797,7 @@ mod tests {
         }
     }
 
-    /// The headline PR 11 acceptance criterion: `build_launch`
-    /// must emit `--managed-home <path>` and `--mcp-config <path>`
-    /// for every launch.
+    /// `build_launch` emits `--managed-home <path>` and `--mcp-config <path>`.
     #[tokio::test]
     async fn build_launch_includes_managed_home_and_mcp_config() {
         let adapter = CommandCodeAdapter::new();
@@ -826,34 +824,33 @@ mod tests {
         );
     }
 
-    /// Native file / shell / read / write hooks must be denied via
-    /// the hooks-config the adapter emits on argv. The harness
-    /// refuses to launch if the hook deny rules are absent, so the
-    /// adapter must register them.
+    /// The launch names the hooks config inside the managed home and switches off the native
+    /// skill and update surfaces.
     #[tokio::test]
     async fn build_launch_registers_native_file_shell_read_write_hooks_deny() {
         let adapter = CommandCodeAdapter::new();
         let request = sample_request(None, false);
+        let expected_hooks = request
+            .profile
+            .managed_home
+            .join("hooks.json")
+            .display()
+            .to_string();
         let spec = adapter.build_launch(&request).await.expect("build_launch");
-        // The hooks config path appears on argv with a stable name.
         assert!(
-            spec.argv.windows(2).any(|w| w[0] == "--hooks-config"),
-            "argv must carry --hooks-config <path>; argv = {:?}",
+            spec.argv
+                .windows(2)
+                .any(|w| w[0] == "--hooks-config" && w[1] == expected_hooks),
+            "argv must carry --hooks-config <managed_home>/hooks.json; argv = {:?}",
             spec.argv
         );
-        // The hooks JSON is a deny-everything manifest: file.read,
-        // file.write, file.shell, fs.read, fs.write, fs.shell,
-        // shell.* are all denied.
-        let hooks_path = spec
-            .argv
-            .windows(2)
-            .find(|w| w[0] == "--hooks-config")
-            .map(|w| PathBuf::from(&w[1]))
-            .expect("hooks config path present on argv");
-        assert!(
-            hooks_path.ends_with("hooks.json"),
-            "hooks config must live at <managed_home>/hooks.json"
-        );
+        for deny in ["--disable-skills", "--disable-updates"] {
+            assert!(
+                spec.argv.iter().any(|a| a == deny),
+                "argv must carry {deny}; argv = {:?}",
+                spec.argv
+            );
+        }
     }
 
     /// Skills and updates are explicitly disabled by flag so a
@@ -1003,9 +1000,8 @@ mod tests {
         assert_eq!(adapter.transport_kind(), TRANSPORT);
     }
 
-    /// Capabilities target `NativeReadOnlyCompatibility`. Command
-    /// Code is the read-only compatibility provider per the scope
-    /// lock in §10 of the plan.
+    /// Capabilities target `NativeReadOnlyCompatibility`: Command Code is the read-only
+    /// compatibility provider.
     #[test]
     fn capabilities_target_native_read_only_compatibility() {
         let adapter = CommandCodeAdapter::new();
@@ -1017,8 +1013,7 @@ mod tests {
         assert!(!caps.supports_child_delegation);
     }
 
-    /// Activation gate is `false` until activation acceptance
-    /// passes. The adapter is default-off until that gate flips.
+    /// The activation gate is `false`: the adapter is default-off.
     #[test]
     fn activation_gate_is_closed_by_default() {
         assert!(!CommandCodeAdapter::is_activation_passed());

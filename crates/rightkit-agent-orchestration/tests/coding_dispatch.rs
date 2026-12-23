@@ -35,6 +35,8 @@ impl DispatchClassifier for CountingClassifier {
     }
 }
 
+type StrategyCheck = fn(&ExecutionStrategy) -> bool;
+
 fn is_direct(strategy: &ExecutionStrategy) -> bool {
     matches!(strategy, ExecutionStrategy::Direct)
 }
@@ -51,8 +53,7 @@ async fn confident_heuristics_classify_without_classifier() {
     });
     let router = DispatchRouter::new();
 
-    #[allow(clippy::type_complexity)]
-    let cases: Vec<(&str, fn(&ExecutionStrategy) -> bool)> = vec![
+    let cases: Vec<(&str, StrategyCheck)> = vec![
         ("what does this function do?", is_direct),
         ("fix the typo in README.md", is_direct),
         (

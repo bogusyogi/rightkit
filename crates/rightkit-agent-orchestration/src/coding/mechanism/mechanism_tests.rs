@@ -1,4 +1,4 @@
-//! Focused cross-cutting tests for PL-010 mechanism resolution.
+//! Focused cross-cutting tests for mechanism resolution.
 //!
 //! Covers the canon invariants: deterministic resolution order (explicit
 //! binding → exact capability match → structured signals → bounded classifier

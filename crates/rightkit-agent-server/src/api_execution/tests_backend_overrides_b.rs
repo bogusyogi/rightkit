@@ -1,6 +1,5 @@
 #[cfg(test)]
 mod tests_backend_overrides_b {
-    #![allow(clippy::await_holding_lock)]
     use super::tests_support::*;
     use super::*;
     use axum::body::Body;
@@ -10,6 +9,7 @@ mod tests_backend_overrides_b {
     use tower::ServiceExt;
     #[tokio::test]
     async fn execution_backend_resource_limits_reject_zero_values() {
+        crate::scratch_state::use_scratch_state();
         let root = test_workspace("backend-resource-limits-zero");
         let root_query = encode_query_value(root.to_str().unwrap());
         let app = crate::api::build_router(DaemonState::new(""));
@@ -36,6 +36,7 @@ mod tests_backend_overrides_b {
 
     #[tokio::test]
     async fn execution_backend_network_profile_override_persists_per_workspace() {
+        crate::scratch_state::use_scratch_state();
         let root = test_workspace("backend-network-profile");
         let root_query = encode_query_value(root.to_str().unwrap());
         let app = crate::api::build_router(DaemonState::new(""));
@@ -90,6 +91,7 @@ mod tests_backend_overrides_b {
 
     #[tokio::test]
     async fn execution_backend_network_profile_rejects_unknown_profile() {
+        crate::scratch_state::use_scratch_state();
         let root = test_workspace("backend-network-profile-missing");
         let root_query = encode_query_value(root.to_str().unwrap());
         let app = crate::api::build_router(DaemonState::new(""));
@@ -116,6 +118,7 @@ mod tests_backend_overrides_b {
 
     #[tokio::test]
     async fn execution_network_profile_definition_persists_per_workspace() {
+        crate::scratch_state::use_scratch_state();
         let root = test_workspace("backend-network-profile-definition");
         let root_query = encode_query_value(root.to_str().unwrap());
         let app = crate::api::build_router(DaemonState::new(""));

@@ -354,6 +354,7 @@ mod tests {
     use super::*;
 
     fn state_with_session(id: &str) -> DaemonState {
+        crate::scratch_state::use_scratch_state();
         let s = DaemonState::new("");
         s.create_session(id, None, "/tmp", "Test", None);
         s

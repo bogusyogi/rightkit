@@ -3,6 +3,7 @@ mod tests_fanout {
     use super::*;
     #[tokio::test(flavor = "multi_thread")]
     async fn remote_channel_fanout_submits_untrusted_message_to_bound_sessions() {
+        crate::scratch_state::use_scratch_state();
         use axum::body::Body;
         use axum::http::Request;
         use http_body_util::BodyExt;
@@ -188,6 +189,7 @@ mod tests_fanout {
 
     #[tokio::test(flavor = "multi_thread")]
     async fn remote_channel_fanout_rejects_lower_trust_source_header() {
+        crate::scratch_state::use_scratch_state();
         use axum::body::Body;
         use axum::http::Request;
         use http_body_util::BodyExt;

@@ -657,6 +657,7 @@ mod tests {
                 pinned: false,
                 origin: None,
             },
+            phase: rightkit_agent_engine_protocol::AssistantMessagePhase::Final,
         };
         let events = vec![row(1, &user), row(2, &assistant)];
         let t = rehydrate_transcript(&events);
@@ -948,6 +949,7 @@ mod tests {
                 pinned: false,
                 origin: None,
             },
+            phase: rightkit_agent_engine_protocol::AssistantMessagePhase::Final,
         };
         let mut foreign = row(7, &event);
         assert!(rehydrate_transcript(&[foreign.clone()]).is_empty());
@@ -1008,6 +1010,7 @@ mod tests {
                     pinned: false,
                     origin: None,
                 },
+                phase: rightkit_agent_engine_protocol::AssistantMessagePhase::Final,
             },
         );
         let task = rightkit_agent_engine_protocol::TaskNode {
@@ -1124,6 +1127,7 @@ mod tests {
                     pinned: false,
                     origin: None,
                 },
+                phase: rightkit_agent_engine_protocol::AssistantMessagePhase::Final,
             },
         );
         let terminal = row(
@@ -1211,6 +1215,7 @@ mod tests {
                         pinned: false,
                         origin: None,
                     },
+                    phase: rightkit_agent_engine_protocol::AssistantMessagePhase::Final,
                 },
             ),
             (
@@ -1345,6 +1350,7 @@ mod tests {
                     pinned: false,
                     origin: None,
                 },
+                phase: rightkit_agent_engine_protocol::AssistantMessagePhase::Final,
             },
         )
     }

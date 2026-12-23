@@ -1,6 +1,5 @@
 #[cfg(test)]
 mod tests_process_lifecycle_b {
-    #![allow(clippy::await_holding_lock)]
     use super::tests_support::*;
     use super::*;
     use axum::body::Body;
@@ -10,6 +9,7 @@ mod tests_process_lifecycle_b {
     use tower::ServiceExt;
     #[tokio::test]
     async fn execution_process_detail_404s_unknown_process() {
+        crate::scratch_state::use_scratch_state();
         let app = crate::api::build_router(DaemonState::new(""));
         let resp = app
             .oneshot(
@@ -26,6 +26,7 @@ mod tests_process_lifecycle_b {
 
     #[tokio::test(flavor = "multi_thread")]
     async fn execution_process_create_route_starts_local_terminal_and_accepts_stdin() {
+        crate::scratch_state::use_scratch_state();
         let root = test_workspace("terminal-create");
         let state = DaemonState::new("");
         state.create_session(
@@ -99,11 +100,7 @@ mod tests_process_lifecycle_b {
         assert_eq!(write.status(), StatusCode::OK);
 
         let mut logs = serde_json::Value::Null;
-        // A cold PowerShell start can take well past 12s when the whole
-        // workspace suite is running in parallel on a loaded Windows host,
-        // which showed up as an intermittent empty-log failure here. The
-        // assertion below is unchanged -- this only widens the wait so a slow
-        // start is not reported as missing output.
+        // A cold PowerShell start on a loaded Windows host can take well past 12s.
         for _ in 0..300 {
             let resp = app
                 .clone()

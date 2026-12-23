@@ -1821,10 +1821,8 @@ mod tests {
             "browser_act",
             "enter_worktree",
             "schedule_cron",
-            // IOS-AUD-02: context-dependent tools MobileRuntime never wires
-            // a service for. Present in the registry (they need no
-            // process), but absent from THIS host's schema so the model
-            // never burns a turn on a call that cannot succeed.
+            // Context-dependent tools MobileRuntime wires no service for: they need no process,
+            // but a call to one cannot succeed, so this host's schema leaves them out.
             "ask_user",
             "exit_plan_mode",
             "spawn_subagent",
@@ -1935,13 +1933,9 @@ mod tests {
         assert!(!runtime.resolve_approval("no-such-call", true));
     }
 
-    /// IOS-AUD-01. `submit` blocks one OS thread for the whole call; this
-    /// hammers `drain_events`/`resolve_approval`/`cursor` from OTHER threads
-    /// the entire time it runs. The old `&mut self` design was undefined
-    /// behaviour here — two real threads holding mutable references to the
-    /// same object — which is exactly what running under Miri or TSan would
-    /// catch; this test exercises the same interleaving so the shape of the
-    /// bug is pinned down even without those tools in this workspace's CI.
+    /// `submit` blocks one OS thread for the whole call; this calls
+    /// `drain_events`/`resolve_approval`/`cursor` from another thread while it runs, so that
+    /// two threads use the same runtime at once.
     #[test]
     fn submit_is_genuinely_concurrent_with_events_and_approvals() {
         let dir = tempfile::tempdir().unwrap();
@@ -1971,9 +1965,8 @@ mod tests {
             let _ = runtime.tool_names();
         }
 
-        // Only asserting it returned at all — a UB data race would have no
-        // guaranteed observable symptom, so the real assertion is that this
-        // test runs clean under `cargo miri test` / TSan in CI, not this line.
+        // A data race has no guaranteed observable symptom: this only asserts that the call
+        // returned.
         let _ = submit_handle.join().expect("submit thread must not panic");
     }
 

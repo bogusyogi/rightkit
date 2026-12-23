@@ -221,7 +221,10 @@ mod tests {
         let stored = harness
             .proposal(&proposal.id)
             .expect("live proposal should be written to learning quarantine");
-        assert_eq!(stored.status, rightkit_agent_learning::ProposalStatus::Candidate);
+        assert_eq!(
+            stored.status,
+            rightkit_agent_learning::ProposalStatus::Candidate
+        );
         assert_eq!(stored.score, 0.0);
         assert!(harness.lessons().is_empty());
         assert_eq!(

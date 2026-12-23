@@ -5,6 +5,7 @@ mod tests_middleware_openapi {
 
     #[tokio::test]
     async fn runtime_middleware_route_lists_and_toggles_builtin_middleware() {
+        crate::scratch_state::use_scratch_state();
         let app = crate::api::build_router(DaemonState::new(""));
 
         let (status, json) = json_request(

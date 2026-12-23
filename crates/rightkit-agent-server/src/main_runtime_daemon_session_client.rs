@@ -1479,7 +1479,7 @@ mod daemon_session_client_tests {
         ));
     }
 
-    // Preserve-list item 3: `streamResyncRequired` must stay in the terminal
+    // `streamResyncRequired` must stay in the terminal
     // set — it is what drives the catch-up path in `run_session`, and a
     // silent drop here would make the resync event loop forever instead of
     // triggering history catch-up.
@@ -1490,7 +1490,7 @@ mod daemon_session_client_tests {
         ));
     }
 
-    // Preserve-list item 1: the initial cursor is the submit response's
+    // The initial cursor is the submit response's
     // `seq`. Losing this re-replays the user's own message once the stream
     // is opened at 0 instead of at the submitted sequence.
     #[tokio::test]
@@ -1592,7 +1592,7 @@ mod daemon_session_client_tests {
         mock.assert_async().await;
     }
 
-    // CR-04: exercise `DaemonEventStream` directly against a hand-fed byte
+    // Exercise `DaemonEventStream` directly against a hand-fed byte
     // stream so chunk boundaries can be placed exactly where each test
     // needs them — mockito serves a response body as one chunk, which
     // can't reproduce a mid-codepoint or mid-delimiter transport split.

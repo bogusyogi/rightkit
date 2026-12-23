@@ -1,5 +1,6 @@
 /// A daemon whose only skill root is `dir`.
 fn state_with_skill_dir(dir: std::path::PathBuf) -> DaemonState {
+    crate::scratch_state::use_scratch_state();
     let mut state = DaemonState::new("");
     state.skill_dirs = vec![dir];
     state
@@ -7,6 +8,7 @@ fn state_with_skill_dir(dir: std::path::PathBuf) -> DaemonState {
 
 #[tokio::test]
 async fn slash_commands_report_real_permissions_and_skills() {
+    crate::scratch_state::use_scratch_state();
     let root = unique_temp_dir("slash-permissions-skills");
     let skills_dir = root.join("skills");
     std::fs::create_dir_all(&skills_dir).unwrap();
@@ -282,6 +284,7 @@ async fn skills_routes_update_toggle_and_delete_managed_skill() {
 
 #[tokio::test]
 async fn lsp_routes_save_and_report_workspace_config() {
+    crate::scratch_state::use_scratch_state();
     let root = unique_temp_dir("lsp-routes");
     std::fs::create_dir_all(&root).unwrap();
     let app = build_router(DaemonState::new(""));

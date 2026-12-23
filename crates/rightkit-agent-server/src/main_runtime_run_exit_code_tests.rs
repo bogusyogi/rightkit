@@ -177,23 +177,34 @@ fn run_interrupted_yields_user_abort() {
 fn unknown_failure_kind_with_unmatched_error_falls_back_to_generic() {
     // Unknown kind AND error text contains none of the classifier keywords.
     let events = vec![run_failed("not_a_real_kind")];
-    assert_eq!(
-        first_exit_code(&events),
-        Some(RunExitCode::Generic)
-    );
+    assert_eq!(first_exit_code(&events), Some(RunExitCode::Generic));
 }
 
 #[test]
 fn unknown_failure_kind_falls_back_to_error_text_classifier() {
-    // REGRESSION PIN: an unmapped kind plus error text mentioning "api key"
-    // must still resolve to ProviderAuthFailure through the error-text
-    // fallback. Without that funnel the mapping regressed to Generic for
-    // auth-key failures.
+    // An unmapped kind plus error text mentioning "api key" must still resolve
+    // to ProviderAuthFailure through the error-text fallback.
     for (kind, error, expected) in [
-        ("provider_error", "missing api key", RunExitCode::ProviderAuthFailure),
-        ("provider_error", "401 Unauthorized", RunExitCode::ProviderAuthFailure),
-        ("other", "permission denied by rule", RunExitCode::ToolDenied),
-        ("other", "session budget exceeded", RunExitCode::BudgetExceeded),
+        (
+            "provider_error",
+            "missing api key",
+            RunExitCode::ProviderAuthFailure,
+        ),
+        (
+            "provider_error",
+            "401 Unauthorized",
+            RunExitCode::ProviderAuthFailure,
+        ),
+        (
+            "other",
+            "permission denied by rule",
+            RunExitCode::ToolDenied,
+        ),
+        (
+            "other",
+            "session budget exceeded",
+            RunExitCode::BudgetExceeded,
+        ),
     ] {
         assert_eq!(
             first_exit_code(&[run_failed_with_error(kind, error)]),

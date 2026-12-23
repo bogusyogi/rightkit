@@ -164,7 +164,6 @@ mod tests {
 
         const POLL_INTERVAL: Duration = Duration::from_millis(50);
 
-        #[allow(clippy::disallowed_methods)]
         let mut parent = Command::new("sh")
             .arg("-c")
             .arg("sleep 30 & echo $!; wait")
@@ -223,7 +222,6 @@ mod tests {
         use std::io::{BufRead, BufReader};
         use std::process::Stdio;
 
-        #[allow(clippy::disallowed_methods)]
         let mut parent = rightkit_child_process::command_std("powershell")
             .args([
                 "-NoProfile",

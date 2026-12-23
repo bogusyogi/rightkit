@@ -573,11 +573,8 @@ mod tests {
 
     #[test]
     fn explicit_override_wins_over_read_only_default_in_either_direction() {
-        // Read-only does not imply "doesn't need project conventions" — a
-        // read-only code-review subagent may still need CLAUDE.md style
-        // rules. An explicit per-call override must win outright over the
-        // read-only-derived default, mirroring runAgent.ts's
-        // `override.userContext` being preserved untouched.
+        // Read-only does not imply "doesn't need project conventions": an explicit per-call
+        // override wins over the read-only-derived default.
         let read_only_grant = CapabilityGrant::read_only(vec!["read".into()]);
         let overridden_on = derive_context_request(&read_only_grant, None, Some(true));
         assert!(
@@ -599,16 +596,9 @@ mod tests {
 
     // ── 13c drift-detection boundary guards ────────────────────────────
     //
-    // Rust has no `reflect.TypeOf` field enumeration, so the equivalent of
-    // the reference's `assertFieldSet` (profile_boundary_test.go:24-45) is
-    // an EXHAUSTIVE destructure of every field on each of the five spec
-    // types: Rust refuses to compile a `let Struct { a, b } = value;`
-    // pattern that is missing a field, so adding OR removing a field on
-    // any of the five fails the build here, not a runtime assertion that
-    // only catches today's shape. Whoever's compiler error lands here
-    // reads BOUNDARY_RULE below and either updates this guard (the field
-    // legitimately belongs here) or moves the field to the member that
-    // actually decides its value.
+    // Each spec type is destructured exhaustively: adding or removing a field fails the build
+    // here. Then either update the guard (the field belongs on that type) or move the field to
+    // the type that decides its value (see BOUNDARY_RULE).
 
     const BOUNDARY_RULE: &str = "A field belongs to the member that DECIDES its value:\n\
         Profile          - ceiling only: how a worker thinks, never what one call asked for\n\
@@ -688,21 +678,10 @@ mod tests {
         let _ = (priority, concurrency_group);
     }
 
-    // Routing metadata (capability tags, escalation path, jury tags — the
-    // things that decide WHICH worker gets picked) must never reach
-    // `Profile`: the exhaustive destructure above enumerates exactly
-    // {max_tier_ceiling, max_cost_usd_ceiling, max_retries_ceiling}, so a
-    // future `profile.capability_tags` or `profile.model_id` fails this
-    // guard to compile — the direct analog of
-    // `TestProfileFromSkillLeavesRoutingMetadataBehind`.
-
     #[test]
     fn boundary_guard_resolution_projection_drops_no_task_field() {
-        // The opposite failure direction
-        // (TestProfileFromSkillPopulatesEveryIdentityField's analog): a
-        // TaskSpec field that legitimately determines the resolved
-        // invocation must actually be threaded through by
-        // `resolve_invocation`, not silently dropped by the projection.
+        // A TaskSpec field that determines the resolved invocation must be threaded through by
+        // `resolve_invocation`, not dropped by the projection.
         let profile = Profile::new(3, 5);
         let task = TaskSpec::new("t-proj", "payload")
             .with_model_override("anthropic", "claude-opus")

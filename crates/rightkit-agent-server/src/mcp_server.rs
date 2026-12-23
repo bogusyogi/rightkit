@@ -649,7 +649,7 @@ mod tests {
         let storage = crate::api::SharedStorage::new(
             rightkit_agent_engine_storage::Storage::open(root.join("mcp-test.db")).unwrap(),
         );
-        crate::api::DaemonState::new("test-token").with_storage(storage)
+        crate::scratch_state::scratch_daemon().with_storage(storage)
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -911,7 +911,7 @@ mod eff001_mcp_ingress_tests {
             rightkit_agent_engine_storage::Storage::open(&storage_root.join("state.db"))
                 .expect("isolated MCP SQLite state must open"),
         );
-        let state = crate::api::DaemonState::new("test-token").with_storage(storage);
+        let state = crate::scratch_state::scratch_daemon().with_storage(storage);
         let options = McpServerOptions {
             workspace: Some(workspace.clone()),
             allow_mutate: false,

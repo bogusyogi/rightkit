@@ -46,7 +46,7 @@ mod tests {
 
     #[test]
     fn rejected_is_unmet_not_achieved() {
-        // jury Test-C: a rejected verdict never reaches `achieved`.
+        // A rejected verdict never reaches `achieved`.
         assert_eq!(
             goal_status_from_completion(CompletionState::Rejected),
             GoalStatus::Unmet

@@ -26,14 +26,7 @@ fn parses_hooks_test_with_optional_matcher() {
         }
         other => panic!("expected HooksCommand::Test, got {other:?}"),
     }
-    let cli = parse(&[
-        "app",
-        "hooks",
-        "test",
-        "Notification",
-        "--matcher",
-        "NOTI",
-    ]);
+    let cli = parse(&["app", "hooks", "test", "Notification", "--matcher", "NOTI"]);
     match &cli.command {
         Command::Hooks {
             command: HooksCommand::Test { event, matcher },

@@ -20,7 +20,7 @@ mod tests_trust {
                 .uri(uri)
                 .header("content-type", "application/json")
                 .header(
-                    rightkit_agent_daemon::authority::source_trust_header(),
+                    rightkit_agent_daemon::source_trust_header(),
                     "remoteAgentUntrusted",
                 )
                 .body(Body::from(body.to_string()))
@@ -33,6 +33,7 @@ mod tests_trust {
 
     #[tokio::test]
     async fn skillopt_and_skill_synthesis_routes_reject_lower_trust_sources() {
+        crate::scratch_state::use_scratch_state();
         let root = std::env::temp_dir().join(format!(
             "agent-server-skillopt-trust-gate-{}",
             crate::api::now_millis()
@@ -99,6 +100,7 @@ mod tests_trust {
 
     #[tokio::test]
     async fn runtime_admin_routes_reject_lower_trust_sources() {
+        crate::scratch_state::use_scratch_state();
         let root = std::env::temp_dir().join(format!(
             "agent-server-runtime-admin-trust-gate-{}",
             crate::api::now_millis()
@@ -143,7 +145,10 @@ mod tests_trust {
             assert_eq!(status, StatusCode::FORBIDDEN, "{uri}");
         }
         assert!(
-            !root.join(rightkit_agent_config::state_dir_name()).join("schedules.json").exists(),
+            !root
+                .join(rightkit_agent_config::state_dir_name())
+                .join("schedules.json")
+                .exists(),
             "lower-trust Harness Radar scheduling must fail before writing schedules"
         );
 

@@ -1,55 +1,63 @@
-#[tokio::test]
+#[test]
 #[ignore = "writes to the OS credential store; run by hand on a disposable account"]
-async fn provider_key_routes_save_and_report_status() {
+fn provider_key_routes_save_and_report_status() {
+    crate::scratch_state::use_scratch_state();
     let _guard = env_lock();
-    // Never overwrite a key somebody already stored.
-    if rightkit_llm::agent_providers::KeyStore::get_api_key("openrouter").is_ok() {
-        return;
-    }
-    let app = build_router(DaemonState::new(""));
-    let save = app
-        .clone()
-        .oneshot(
-            Request::builder()
-                .method("PUT")
-                .uri("/provider-keys/openrouter")
-                .header("content-type", "application/json")
-                .body(Body::from(r#"{"apiKey":"sk-test-route"}"#))
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-    // Keychain-only: a host without a usable keychain fails closed (500), never a file.
-    if save.status() == StatusCode::OK {
-        let body = save.into_body().collect().await.unwrap().to_bytes();
-        let saved: serde_json::Value = serde_json::from_slice(&body).unwrap();
-        assert_eq!(saved["provider"], "openrouter");
-        assert_eq!(saved["configured"], true);
-        assert_eq!(saved["source"], "keychain");
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+        .block_on(async {
+            // Never overwrite a key somebody already stored.
+            if rightkit_llm::agent_providers::KeyStore::get_api_key("openrouter").is_ok() {
+                return;
+            }
+            let app = build_router(DaemonState::new(""));
+            let save = app
+                .clone()
+                .oneshot(
+                    Request::builder()
+                        .method("PUT")
+                        .uri("/provider-keys/openrouter")
+                        .header("content-type", "application/json")
+                        .body(Body::from(r#"{"apiKey":"sk-test-route"}"#))
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            // Keychain-only: a host without a usable keychain fails closed (500), never a file.
+            if save.status() == StatusCode::OK {
+                let body = save.into_body().collect().await.unwrap().to_bytes();
+                let saved: serde_json::Value = serde_json::from_slice(&body).unwrap();
+                assert_eq!(saved["provider"], "openrouter");
+                assert_eq!(saved["configured"], true);
+                assert_eq!(saved["source"], "keychain");
 
-        let status = app
-            .oneshot(
-                Request::builder()
-                    .uri("/provider-keys/openrouter")
-                    .body(Body::empty())
-                    .unwrap(),
-            )
-            .await
-            .unwrap();
-        let code = status.status();
-        let body = status.into_body().collect().await.unwrap().to_bytes();
-        let _ = rightkit_llm::agent_providers::KeyStore::delete_api_key("openrouter");
-        assert_eq!(code, StatusCode::OK);
-        let status: serde_json::Value = serde_json::from_slice(&body).unwrap();
-        assert_eq!(status["configured"], true);
-        assert_eq!(status["source"], "keychain");
-    } else {
-        assert_eq!(save.status(), StatusCode::INTERNAL_SERVER_ERROR);
-    }
+                let status = app
+                    .oneshot(
+                        Request::builder()
+                            .uri("/provider-keys/openrouter")
+                            .body(Body::empty())
+                            .unwrap(),
+                    )
+                    .await
+                    .unwrap();
+                let code = status.status();
+                let body = status.into_body().collect().await.unwrap().to_bytes();
+                let _ = rightkit_llm::agent_providers::KeyStore::delete_api_key("openrouter");
+                assert_eq!(code, StatusCode::OK);
+                let status: serde_json::Value = serde_json::from_slice(&body).unwrap();
+                assert_eq!(status["configured"], true);
+                assert_eq!(status["source"], "keychain");
+            } else {
+                assert_eq!(save.status(), StatusCode::INTERNAL_SERVER_ERROR);
+            }
+        });
 }
 
 #[tokio::test]
 async fn create_session_uses_requested_model_override() {
+    crate::scratch_state::use_scratch_state();
     let state = DaemonState::new("").with_engine(EngineConfig {
         api_key: "test-key".into(),
         model_id: "openrouter/default-model".into(),
@@ -85,6 +93,7 @@ async fn create_session_uses_requested_model_override() {
 
 #[tokio::test]
 async fn create_session_preserves_requested_model_without_configured_engine() {
+    crate::scratch_state::use_scratch_state();
     let state = DaemonState::new("");
     let app = build_router(state.clone());
     let req = Request::builder()
@@ -115,6 +124,7 @@ async fn create_session_preserves_requested_model_without_configured_engine() {
 
 #[tokio::test]
 async fn patch_session_model_updates_live_provider_route() {
+    crate::scratch_state::use_scratch_state();
     let state = DaemonState::new("").with_engine(EngineConfig {
         api_key: "test-key".into(),
         model_id: "openrouter/default-model".into(),
@@ -156,6 +166,7 @@ async fn patch_session_model_updates_live_provider_route() {
 
 #[tokio::test]
 async fn patch_session_model_accepts_agent_alias_for_live_route() {
+    crate::scratch_state::use_scratch_state();
     let root = unique_temp_dir("patch-agent-alias");
     let state = DaemonState::new("").with_engine(EngineConfig {
         api_key: "fallback-key".into(),
@@ -208,6 +219,7 @@ async fn patch_session_model_accepts_agent_alias_for_live_route() {
 
 #[tokio::test]
 async fn patch_session_model_rejects_subagent_sessions() {
+    crate::scratch_state::use_scratch_state();
     let state = DaemonState::new("").with_engine(EngineConfig {
         api_key: "test-key".into(),
         model_id: "openrouter/default-model".into(),
@@ -250,6 +262,7 @@ async fn patch_session_model_rejects_subagent_sessions() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn patch_session_structured_selection_persists_binds_and_restarts_legacy_client() {
+    crate::scratch_state::use_scratch_state();
     let storage = Arc::new(tokio::sync::Mutex::new(
         rightkit_agent_engine_storage::Storage::open_in_memory().unwrap(),
     ));
@@ -325,6 +338,7 @@ async fn patch_session_structured_selection_persists_binds_and_restarts_legacy_c
 
 #[tokio::test]
 async fn patch_session_structured_selection_refuses_active_inference_without_mutation() {
+    crate::scratch_state::use_scratch_state();
     let state = DaemonState::new("");
     state.create_session("s-selection-active", None, "/tmp", "Original title", None);
     let live = state.get_session("s-selection-active").unwrap();
@@ -354,6 +368,7 @@ async fn patch_session_structured_selection_refuses_active_inference_without_mut
 
 #[tokio::test]
 async fn free_role_session_ignores_split_workspace_agent_override() {
+    crate::scratch_state::use_scratch_state();
     let root = unique_temp_dir("workspace-agent-override");
     // Trusted, so the workspace config layer is read at all.
     let _trust = trust_test_workspaces(&[root.as_path()]);
@@ -404,6 +419,7 @@ provider-id = "openrouter"
 
 #[tokio::test]
 async fn provider_route_for_model_uses_workspace_agent_override_for_alias() {
+    crate::scratch_state::use_scratch_state();
     let _guard = env_lock();
     let state = DaemonState::new("").with_engine(EngineConfig {
         api_key: "test-key".into(),
@@ -431,14 +447,15 @@ async fn provider_route_for_model_uses_workspace_agent_override_for_alias() {
 
 #[tokio::test]
 async fn provider_route_for_minimax_slug_uses_native_subscription_endpoint() {
+    crate::scratch_state::use_scratch_state();
     let state = DaemonState::new("").with_engine(EngineConfig {
         api_key: "fallback-key".into(),
         model_id: "openrouter/default-model".into(),
         base_url: "https://openrouter.ai/api/v1".into(),
         fallback_models: Vec::new(),
     });
-    let workspace_config = rightkit_agent_config::ConfigLoader::new()
-        .load_files_for_workspace(FsPath::new("/tmp"));
+    let workspace_config =
+        rightkit_agent_config::ConfigLoader::new().load_files_for_workspace(FsPath::new("/tmp"));
 
     let route = state.provider_route_for_model(
         &workspace_config,
@@ -455,6 +472,7 @@ async fn provider_route_for_minimax_slug_uses_native_subscription_endpoint() {
 
 #[tokio::test]
 async fn role_session_model_override_uses_minimax_subscription_route() {
+    crate::scratch_state::use_scratch_state();
     let state = DaemonState::new("").with_engine(EngineConfig {
         api_key: "fallback-key".into(),
         model_id: "openrouter/default-model".into(),
@@ -488,6 +506,7 @@ async fn role_session_model_override_uses_minimax_subscription_route() {
 
 #[tokio::test]
 async fn top_level_session_model_override_uses_minimax_subscription_route() {
+    crate::scratch_state::use_scratch_state();
     let state = DaemonState::new("").with_engine(EngineConfig {
         api_key: "openrouter-fallback-key".into(),
         model_id: "openrouter/default-model".into(),
@@ -557,6 +576,7 @@ fn test_driver_binding(
 
 #[tokio::test(flavor = "multi_thread")]
 async fn patch_session_driver_kind_switches_native_to_codex_and_persists() {
+    crate::scratch_state::use_scratch_state();
     let storage = Arc::new(tokio::sync::Mutex::new(
         rightkit_agent_engine_storage::Storage::open_in_memory().unwrap(),
     ));
@@ -609,6 +629,7 @@ async fn patch_session_driver_kind_switches_native_to_codex_and_persists() {
 
 #[tokio::test]
 async fn patch_session_driver_kind_rejects_invalid_value() {
+    crate::scratch_state::use_scratch_state();
     let state = DaemonState::new("");
     state.create_session("s-driver-invalid", None, "/tmp", "Driver invalid", None);
     let app = build_router(state);
@@ -628,6 +649,7 @@ async fn patch_session_driver_kind_rejects_invalid_value() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn patch_session_driver_kind_conflicts_with_existing_binding_of_a_different_kind() {
+    crate::scratch_state::use_scratch_state();
     let storage = Arc::new(tokio::sync::Mutex::new(
         rightkit_agent_engine_storage::Storage::open_in_memory().unwrap(),
     ));
@@ -668,6 +690,7 @@ async fn patch_session_driver_kind_conflicts_with_existing_binding_of_a_differen
 
 #[tokio::test(flavor = "multi_thread")]
 async fn patch_session_driver_kind_same_as_existing_binding_is_not_a_conflict() {
+    crate::scratch_state::use_scratch_state();
     let storage = Arc::new(tokio::sync::Mutex::new(
         rightkit_agent_engine_storage::Storage::open_in_memory().unwrap(),
     ));
@@ -709,6 +732,7 @@ async fn patch_session_driver_kind_same_as_existing_binding_is_not_a_conflict() 
 
 #[tokio::test]
 async fn slash_model_reports_current_session_model() {
+    crate::scratch_state::use_scratch_state();
     let state = DaemonState::new("").with_engine(EngineConfig {
         api_key: "test-key".into(),
         model_id: "openrouter/default-model".into(),

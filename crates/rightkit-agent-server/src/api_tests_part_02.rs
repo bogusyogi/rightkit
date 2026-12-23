@@ -1,31 +1,3 @@
-/// [`build_subagent_fork`] with the child's identity spelled out.
-#[allow(clippy::too_many_arguments)]
-fn test_fork(
-    sub_session_id: String,
-    parent_session_id: String,
-    role: String,
-    task: String,
-    workspace_root: String,
-    parent_session: Option<&Arc<LiveSession>>,
-    options: &rightkit_agent_coding_tools::SubagentSpawnOptions,
-    brief_default: bool,
-    inherited_model: Option<String>,
-) -> SubagentFork {
-    build_subagent_fork(
-        SubagentIdentity {
-            sub_session_id,
-            parent_session_id,
-            role,
-            task,
-            workspace_root,
-        },
-        parent_session,
-        options,
-        brief_default,
-        inherited_model,
-    )
-}
-
 #[tokio::test]
 async fn record_subagent_transcript_artifact_recovers_from_poisoned_live_mutexes() {
     let state = state_with_session("artifact-parent-poison");
@@ -39,12 +11,14 @@ async fn record_subagent_transcript_artifact_recovers_from_poisoned_live_mutexes
         "worker subtask",
         Some("artifact-parent-poison"),
     );
-    let fork = test_fork(
-        "artifact-child-poison".to_string(),
-        "artifact-parent-poison".to_string(),
-        "worker".to_string(),
-        "summarize the child transcript".to_string(),
-        "/tmp".to_string(),
+    let fork = build_subagent_fork(
+        SubagentIdentity {
+            sub_session_id: "artifact-child-poison".to_string(),
+            parent_session_id: "artifact-parent-poison".to_string(),
+            role: "worker".to_string(),
+            task: "summarize the child transcript".to_string(),
+            workspace_root: "/tmp".to_string(),
+        },
         Some(&parent),
         &rightkit_agent_coding_tools::SubagentSpawnOptions::default(),
         true,
@@ -68,12 +42,14 @@ async fn subagent_fork_carries_single_mode_parent_model() {
     let parent = state.get_session("model-parent").unwrap();
     *lock_recover(&parent.model, "session.model") = "minimax/minimax-m3".into();
     let inherited_model = lock_recover(&parent.model, "session.model").clone();
-    let fork = test_fork(
-        "model-child".into(),
-        "model-parent".into(),
-        "researcher".into(),
-        "inspect architecture".into(),
-        "/tmp".into(),
+    let fork = build_subagent_fork(
+        SubagentIdentity {
+            sub_session_id: "model-child".into(),
+            parent_session_id: "model-parent".into(),
+            role: "researcher".into(),
+            task: "inspect architecture".into(),
+            workspace_root: "/tmp".into(),
+        },
         Some(&parent),
         &rightkit_agent_coding_tools::SubagentSpawnOptions::default(),
         true,
@@ -88,6 +64,7 @@ async fn subagent_fork_carries_single_mode_parent_model() {
 
 #[tokio::test]
 async fn subagent_fork_cannot_expand_parent_authority_tools_or_budget() {
+    crate::scratch_state::use_scratch_state();
     let state = DaemonState::new("");
     let parent = state.create_session_with_options(
         "bounded-parent",
@@ -103,12 +80,14 @@ async fn subagent_fork_cannot_expand_parent_authority_tools_or_budget() {
             ..SessionRuntimeOptions::default()
         },
     );
-    let fork = test_fork(
-        "bounded-child".into(),
-        "bounded-parent".into(),
-        "researcher".into(),
-        "inspect only".into(),
-        "/tmp".into(),
+    let fork = build_subagent_fork(
+        SubagentIdentity {
+            sub_session_id: "bounded-child".into(),
+            parent_session_id: "bounded-parent".into(),
+            role: "researcher".into(),
+            task: "inspect only".into(),
+            workspace_root: "/tmp".into(),
+        },
         Some(&parent),
         &rightkit_agent_coding_tools::SubagentSpawnOptions {
             permission_mode: Some(rightkit_agent_policy::PermissionMode::Bypass),
@@ -148,6 +127,7 @@ async fn subagent_fork_cannot_expand_parent_authority_tools_or_budget() {
 
 #[tokio::test]
 async fn sibling_sessions_share_one_atomic_lineage_budget() {
+    crate::scratch_state::use_scratch_state();
     let state = DaemonState::new("");
     let parent = state.create_session_with_options(
         "lineage-parent",
@@ -234,6 +214,7 @@ async fn create_session_returns_existing_after_poisoned_sessions_mutex() {
 
 #[tokio::test]
 async fn create_recipe_session_recovers_from_poisoned_execution_backends_mutex() {
+    crate::scratch_state::use_scratch_state();
     let state = DaemonState::new("");
     let execution_backends = state.execution_backends.clone();
     let _ = std::thread::spawn(move || {
@@ -259,6 +240,7 @@ async fn create_recipe_session_recovers_from_poisoned_execution_backends_mutex()
 
 #[tokio::test]
 async fn create_session_recovers_backend_config_after_poisoned_execution_backends_mutex() {
+    crate::scratch_state::use_scratch_state();
     let state = DaemonState::new("");
     let execution_backends = state.execution_backends.clone();
     let _ = std::thread::spawn(move || {
@@ -288,6 +270,7 @@ async fn create_session_recovers_backend_config_after_poisoned_execution_backend
 
 #[tokio::test]
 async fn create_session_recovers_from_poisoned_settings_mutex() {
+    crate::scratch_state::use_scratch_state();
     let state = DaemonState::new("").with_engine(EngineConfig {
         api_key: "test-key".to_string(),
         model_id: "openrouter/test-model".to_string(),
@@ -309,6 +292,7 @@ async fn create_session_recovers_from_poisoned_settings_mutex() {
 
 #[tokio::test]
 async fn native_harness_explicit_openai_starts_without_default_engine() {
+    crate::scratch_state::use_scratch_state();
     let state = DaemonState::new("");
     assert!(state.engine_cfg.is_none());
     let session = state.create_session_with_options(
@@ -336,6 +320,7 @@ async fn native_harness_explicit_openai_starts_without_default_engine() {
 
 #[tokio::test]
 async fn native_harness_model_switch_updates_engine_without_default() {
+    crate::scratch_state::use_scratch_state();
     let state = DaemonState::new("");
     let session = state.create_session_with_options(
         "native-model-switch",
@@ -382,6 +367,7 @@ async fn native_harness_model_switch_updates_engine_without_default() {
 
 #[tokio::test]
 async fn native_harness_providerless_session_remains_without_engine() {
+    crate::scratch_state::use_scratch_state();
     let state = DaemonState::new("");
     let session = state.create_session("no-native-selection", None, "/tmp", "No model", None);
     assert!(session.msg_tx.is_none());
@@ -389,6 +375,7 @@ async fn native_harness_providerless_session_remains_without_engine() {
 
 #[tokio::test]
 async fn create_session_recovers_engine_registry_after_poisoned_execution_backends_mutex() {
+    crate::scratch_state::use_scratch_state();
     let state = DaemonState::new("").with_engine(EngineConfig {
         api_key: "test-key".to_string(),
         model_id: "openrouter/test-model".to_string(),
@@ -416,6 +403,7 @@ async fn create_session_recovers_engine_registry_after_poisoned_execution_backen
 
 #[test]
 fn workspace_trust_for_recovers_from_poisoned_mutex() {
+    crate::scratch_state::use_scratch_state();
     let state = DaemonState::new("");
     let workspace = "C:/work/trusted";
     let trust_store = state.workspace_trust_store.clone();
@@ -442,6 +430,7 @@ fn workspace_trust_for_recovers_from_poisoned_mutex() {
 
 #[test]
 fn seed_persistent_permission_rules_recovers_from_poisoned_mutex() {
+    crate::scratch_state::use_scratch_state();
     let root = tempfile::tempdir().unwrap();
     let state = DaemonState::new("")
         .with_permission_rule_store_path(root.path().join("permission-rules.json"));
@@ -583,6 +572,7 @@ async fn auth_status(app: &Router, method: &str, uri: &str, bearer: Option<&str>
 
 #[tokio::test]
 async fn mutating_routes_reject_missing_or_wrong_token() {
+    crate::scratch_state::use_scratch_state();
     const TOKEN: &str = "test-launch-token-deadbeef";
     let app = build_router(DaemonState::new(TOKEN));
 
@@ -610,6 +600,7 @@ async fn mutating_routes_reject_missing_or_wrong_token() {
 
 #[tokio::test]
 async fn exempt_routes_bypass_token_gate() {
+    crate::scratch_state::use_scratch_state();
     let app = build_router(DaemonState::new("test-launch-token-deadbeef"));
     // Unauthenticated connectivity probe.
     assert_ne!(
@@ -625,6 +616,7 @@ async fn exempt_routes_bypass_token_gate() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn concurrent_create_session_same_id_yields_one_live_session() {
+    crate::scratch_state::use_scratch_state();
     let state = DaemonState::new("");
     let mut tasks = Vec::new();
     for _ in 0..8 {

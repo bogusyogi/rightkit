@@ -476,15 +476,18 @@ mod tests {
     #[test]
     fn daemon_a2a_transport_performs_real_handshake_and_execution() {
         use ed25519_dalek::{Signer, SigningKey};
-        use tiny_http::{Response, Server};
+        use std::io::{BufRead, BufReader, Read, Write};
 
         // The remote executor's signing keypair (its cryptographic identity).
         let signing = SigningKey::from_bytes(&[7u8; 32]);
         let verifying = signing.verifying_key();
         let pubkey_hex = rightkit_crypto::hex_encode(&verifying.to_bytes());
 
-        let server = Server::http("127.0.0.1:0").expect("bind test A2A server");
-        let base = format!("http://{}", server.server_addr());
+        let server = std::net::TcpListener::bind("127.0.0.1:0").expect("bind test A2A server");
+        let base = format!(
+            "http://{}",
+            server.local_addr().expect("test server address")
+        );
         let challenge = b"a2a-handshake-challenge";
         let proof = serde_json::json!({
             "key_id": "remote-exec-1",
@@ -505,14 +508,38 @@ mod tests {
         let success_body = serde_json::to_string(&success).expect("success body");
         let handle = std::thread::spawn(move || {
             for _ in 0..2 {
-                if let Ok(request) = server.recv() {
-                    let body = match request.url() {
-                        "/a2a/v1/identity" => proof_body.clone(),
-                        "/a2a/v1/execute" => success_body.clone(),
-                        _ => "null".to_string(),
-                    };
-                    let _ = request.respond(Response::from_string(body));
+                let (stream, _) = server.accept().expect("accept");
+                let mut reader = BufReader::new(stream);
+                let mut request_line = String::new();
+                reader.read_line(&mut request_line).expect("request line");
+                let mut length = 0;
+                loop {
+                    let mut header = String::new();
+                    reader.read_line(&mut header).expect("header");
+                    if header.trim().is_empty() {
+                        break;
+                    }
+                    if let Some((name, value)) = header.split_once(':') {
+                        if name.eq_ignore_ascii_case("content-length") {
+                            length = value.trim().parse().expect("content length");
+                        }
+                    }
                 }
+                let mut request_body = vec![0_u8; length];
+                reader.read_exact(&mut request_body).expect("request body");
+                let body = match request_line.split_whitespace().nth(1) {
+                    Some("/a2a/v1/identity") => proof_body.clone(),
+                    Some("/a2a/v1/execute") => success_body.clone(),
+                    _ => "null".to_string(),
+                };
+                let response = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                reader
+                    .get_mut()
+                    .write_all(response.as_bytes())
+                    .expect("respond");
             }
         });
 
@@ -523,8 +550,8 @@ mod tests {
             rightkit_fs::digest::sha256_bytes(AsRef::<[u8]>::as_ref(&verifying.to_bytes()));
         // Construction performs the real trust handshake against the running
         // server and caches the remote's identity proof.
-        let transport = new_for_test(&base, &descriptor.workspace_root)
-            .expect("handshake transport");
+        let transport =
+            new_for_test(&base, &descriptor.workspace_root).expect("handshake transport");
         let adapter =
             A2aAdapter::with_transport(descriptor, Arc::new(verifier), Arc::new(transport))
                 .expect("live adapter");

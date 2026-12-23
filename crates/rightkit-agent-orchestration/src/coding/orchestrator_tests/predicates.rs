@@ -135,7 +135,7 @@ async fn empty_predicates_trust_success() {
 }
 
 // ---------------------------------------------------------------------------
-// Subagent error propagation (parity P-2): a worker cut off by a rate limit
+// Subagent error propagation: a worker cut off by a rate limit
 // or hit by an unrecovered API error must never be treated as satisfied for
 // spec-completion, even if it (incorrectly) reports `success: true` with the
 // partial text it produced before the cutoff.
@@ -149,7 +149,7 @@ mod subagent_error_propagation {
     /// A worker that always reports `success: true` (as a real subagent
     /// spawner would after extracting whatever partial text it had), but
     /// whose `outcome` tells the true story. Mirrors the mock-worker-hitting
-    /// a-429-mid-task scenario from the P-2 spec.
+    /// a-429-mid-task scenario.
     struct FixedOutcomeWorker {
         output: &'static str,
         outcome: WorkerOutcome,
@@ -242,11 +242,7 @@ mod subagent_error_propagation {
     }
 
     #[tokio::test]
-    async fn complete_outcome_path_is_byte_identical_to_today() {
-        // A worker reporting `WorkerOutcome::Complete` (the default every
-        // existing construction site uses) must behave exactly as before
-        // this change: `empty_predicates_trust_success` still passes with
-        // no predicates configured.
+    async fn complete_outcome_with_no_predicates_completes_the_task() {
         let mut g = TaskGraph::new();
         g.add_task(node("a", &[], "coder")).unwrap();
 
@@ -289,7 +285,7 @@ async fn schemaless_descriptor_runs_unchanged() {
 
     assert!(outcome.completed);
     assert!(outcome.failed.is_empty());
-    // The payload is now a handoff brief containing the task description.
+    // The payload is a handoff brief containing the task description.
     assert!(outcome.results[0].output.contains("do a"));
     assert!(outcome.results[0].output.contains("Handoff Brief"));
 }

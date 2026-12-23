@@ -1,6 +1,5 @@
 #[cfg(test)]
 mod tests_backend_overrides_a {
-    #![allow(clippy::await_holding_lock)]
     use super::tests_support::*;
     use super::*;
     use axum::body::Body;
@@ -10,6 +9,7 @@ mod tests_backend_overrides_a {
     use tower::ServiceExt;
     #[tokio::test]
     async fn execution_backend_default_override_persists_per_workspace() {
+        crate::scratch_state::use_scratch_state();
         let root = test_workspace("backend-default");
         let root_query = encode_query_value(root.to_str().unwrap());
         let app = crate::api::build_router(DaemonState::new(""));
@@ -70,6 +70,7 @@ mod tests_backend_overrides_a {
 
     #[tokio::test]
     async fn execution_backend_enabled_override_persists_per_workspace() {
+        crate::scratch_state::use_scratch_state();
         let root = test_workspace("backend-enabled");
         let root_query = encode_query_value(root.to_str().unwrap());
         let app = crate::api::build_router(DaemonState::new(""));
@@ -120,6 +121,7 @@ mod tests_backend_overrides_a {
 
     #[tokio::test]
     async fn execution_backend_resource_limits_override_persists_per_workspace() {
+        crate::scratch_state::use_scratch_state();
         let root = test_workspace("backend-resource-limits");
         let root_query = encode_query_value(root.to_str().unwrap());
         let app = crate::api::build_router(DaemonState::new(""));

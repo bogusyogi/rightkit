@@ -2684,7 +2684,7 @@ mod resource_recorder_tests {
     /// engine test that calls `submit_user_message` now records into it.
     /// Assertions here must therefore tolerate foreign samples, never assume
     /// exact totals.
-    static RECORDER_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    static RECORDER_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
     struct SingleTextProbe;
 
@@ -2707,9 +2707,8 @@ mod resource_recorder_tests {
     }
 
     #[tokio::test]
-    #[allow(clippy::await_holding_lock)]
     async fn completed_llm_round_trips_are_recorded_per_session_through_submit_user_message() {
-        let _guard = RECORDER_LOCK.lock().unwrap();
+        let _guard = RECORDER_LOCK.lock().await;
         rightkit_agent_telemetry::reset_resource_telemetry();
 
         let engine = Arc::new(SingleTextProbe);
@@ -2742,9 +2741,8 @@ mod resource_recorder_tests {
     }
 
     #[tokio::test]
-    #[allow(clippy::await_holding_lock)]
     async fn turn_latency_is_recorded_through_submit_user_message() {
-        let _guard = RECORDER_LOCK.lock().unwrap();
+        let _guard = RECORDER_LOCK.lock().await;
         rightkit_agent_telemetry::reset_resource_telemetry();
 
         let engine = Arc::new(SingleTextProbe);
@@ -3269,12 +3267,9 @@ mod lane_5b_stream_loop_tests {
         }
     }
 
-    /// Stage 1D regression: an oversized stable kernel must still serialize
+    /// An oversized stable kernel must still serialize
     /// onto the provider request verbatim; only its prompt-cache identity is
-    /// dropped. The previous counting stub tolerated any provider error —
-    /// including ones that never produced a completed request — so it proved
-    /// nothing about the wire body. This probe captures the completed
-    /// serialized request instead.
+    /// dropped. The probe captures the completed serialized request.
     #[tokio::test]
     async fn oversized_stable_kernel_serializes_complete_prompt_without_cache_identity() {
         let probe = StablePrefixCapturingProbe::new();

@@ -208,13 +208,7 @@ fn parses_caps() {
 
 #[test]
 fn parses_diagnostics_bundle_zip_output() {
-    let cli = parse(&[
-        "app",
-        "diagnostics",
-        "bundle",
-        "--output",
-        "bundle.zip",
-    ]);
+    let cli = parse(&["app", "diagnostics", "bundle", "--output", "bundle.zip"]);
     match &cli.command {
         Command::Diagnostics {
             command: DiagnosticsCommand::Bundle { output },

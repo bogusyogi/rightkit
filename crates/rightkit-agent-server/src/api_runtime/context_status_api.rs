@@ -73,6 +73,7 @@ mod context_status_tests {
 
     #[tokio::test]
     async fn context_status_requires_daemon_token() {
+        crate::scratch_state::use_scratch_state();
         let app = crate::api::build_router(DaemonState::new("context-token"));
         let response = app
             .oneshot(
@@ -88,6 +89,7 @@ mod context_status_tests {
 
     #[tokio::test]
     async fn context_status_is_typed_unavailable_without_pulse() {
+        crate::scratch_state::use_scratch_state();
         let Json(body) = get_context_status(State(DaemonState::new(""))).await;
         assert_eq!(body["state"], "unavailable");
         assert_eq!(body["reason"], rightkit_memory_client::membrane::OFF_REASON);

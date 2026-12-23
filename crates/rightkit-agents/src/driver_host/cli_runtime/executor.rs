@@ -1243,8 +1243,8 @@ mod tests {
     use super::*;
     use crate::driver_host::cli_runtime::adapter::AgentKind;
     use crate::driver_host::cli_runtime::ids::CliTransportKind;
-    use crate::driver_host::contracts::DriverKind;
     use crate::driver_host::cli_runtime::ids::{CliAccountProfileId, HarnessRequirements};
+    use crate::driver_host::contracts::DriverKind;
 
     fn open_native_root() -> (HostNativeExecutor, AgentRuntimeHandle) {
         let exec = HostNativeExecutor::new();
@@ -1504,8 +1504,7 @@ mod tests {
     #[test]
     fn registry_rejects_inconsistent_acp_provider() {
         let registry = Arc::new(CliAdapterRegistry::new());
-        // Register a hand-rolled adapter with a non-Claude/Codex
-        // transport; for PR 4 those are still pending.
+        // A hand-rolled adapter on a transport other than Claude's or Codex's.
         struct AcpAdapter;
         #[async_trait]
         impl crate::driver_host::cli_runtime::adapter::CliProviderAdapter for AcpAdapter {

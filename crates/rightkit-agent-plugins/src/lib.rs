@@ -159,7 +159,9 @@ mod runtime_tests {
 
     impl EnvGuard {
         fn set(vars: &[(&'static str, &str)]) -> Self {
-            let lock = ENV_LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+            let lock = ENV_LOCK
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
             // Read every value before setting any: names are case-insensitive on Windows.
             let previous = vars
                 .iter()
@@ -309,7 +311,6 @@ mod runtime_tests {
         )
         .await
         .unwrap();
-
 
         let launched = launcher.launched.lock().unwrap();
         let spec = &launched[0].0;

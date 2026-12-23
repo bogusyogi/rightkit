@@ -256,6 +256,7 @@ mod tests {
     #[test]
     fn same_binding_treats_missing_as_null() {
         assert!(same_binding(None, None));
+        assert!(same_binding(None, Some(&Value::Null)));
         assert!(!same_binding(Some(&Value::Null), Some(&Value::str("x"))));
     }
 }

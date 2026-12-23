@@ -2412,10 +2412,10 @@ fn inline_resync_event(
 mod mcp_launch_policy_tests {
     #[tokio::test]
     async fn normal_mcp_launch_honors_host_context_and_resource_admission() {
-        use rightkit_agent_engine_runtime_resources::ServiceScope;
         use rightkit_agent_coding_tools::process_resource_authority::{
             install_process_resource_profile, ResourceKind, ResourceProfile,
         };
+        use rightkit_agent_engine_runtime_resources::ServiceScope;
         use rightkit_sandbox::execution::{CommandLaunchSpec, ProcessLaunchContext};
         let governor = install_process_resource_profile(ResourceProfile::Expanded).unwrap();
         let root = std::env::temp_dir().to_string_lossy().into_owned();
@@ -2595,6 +2595,7 @@ mod inline_history_command_tests {
     }
 
     fn inline_host(storage: rightkit_agent_engine_storage::Storage) -> SessionExecutionHost {
+        crate::scratch_state::use_scratch_state();
         SessionExecutionHost::Inline(Box::new(InlineHost {
             state: api::DaemonState::new("").with_storage(api::SharedStorage::new(storage)),
         }))

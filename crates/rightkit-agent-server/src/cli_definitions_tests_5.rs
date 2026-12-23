@@ -1,13 +1,6 @@
 #[test]
 fn parses_session_subcommands() {
-    let cli = parse(&[
-        "app",
-        "session",
-        "list",
-        "--status",
-        "dormant",
-        "--json",
-    ]);
+    let cli = parse(&["app", "session", "list", "--status", "dormant", "--json"]);
     match &cli.command {
         Command::Session {
             command: SessionCommand::List { status, tag, json },
@@ -55,18 +48,8 @@ fn parses_session_subcommands() {
     }
 
     let cli = parse(&[
-        "app",
-        "session",
-        "set",
-        "s1",
-        "--title",
-        "Renamed",
-        "--model",
-        "coder",
-        "--tag",
-        "parity",
-        "--tag",
-        "cli",
+        "app", "session", "set", "s1", "--title", "Renamed", "--model", "coder", "--tag", "parity",
+        "--tag", "cli",
     ]);
     match &cli.command {
         Command::Session {

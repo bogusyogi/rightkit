@@ -3,6 +3,7 @@ mod tests_outbound_ntfy {
     use super::*;
     #[tokio::test(flavor = "multi_thread")]
     async fn remote_channel_outbound_posts_to_ntfy_targets_with_channel_delivery_kind() {
+        crate::scratch_state::use_scratch_state();
         use axum::body::Body;
         use axum::http::Request;
         use http_body_util::BodyExt;

@@ -1,4 +1,3 @@
-
 #[test]
 fn remote_setup_summary_redacts_token_and_preserves_guidance() {
     let mut cfg = rightkit_agent_config::HostConfig::default();
@@ -14,7 +13,10 @@ fn remote_setup_summary_redacts_token_and_preserves_guidance() {
     let rendered = serde_json::to_string(&payload).unwrap();
     assert!(!rendered.contains("secret-bot-token"), "{rendered}");
     assert!(
-        rendered.contains(&format!("{} remote smoke --timeout-seconds 120", crate::host_identity::app())),
+        rendered.contains(&format!(
+            "{} remote smoke --timeout-seconds 120",
+            crate::host_identity::app()
+        )),
         "{rendered}"
     );
 }
@@ -65,8 +67,8 @@ fn telegram_users_payload_extracts_sender_ids_without_message_text() {
                     "from": {
                         "id": 111,
                         "is_bot": false,
-                        "first_name": "Ada",
-                        "username": "ada_user"
+                        "first_name": "First",
+                        "username": "first_user"
                     },
                     "chat": {
                         "id": 222,
@@ -80,7 +82,7 @@ fn telegram_users_payload_extracts_sender_ids_without_message_text() {
                     "from": {
                         "id": 333,
                         "is_bot": false,
-                        "first_name": "Grace"
+                        "first_name": "Second"
                     },
                     "message": {
                         "chat": {
@@ -97,7 +99,7 @@ fn telegram_users_payload_extracts_sender_ids_without_message_text() {
     assert_eq!(payload["verdict"], "pass");
     assert_eq!(payload["userCount"], 2);
     assert_eq!(payload["users"][0]["userId"], 111);
-    assert_eq!(payload["users"][0]["username"], "ada_user");
+    assert_eq!(payload["users"][0]["username"], "first_user");
     assert_eq!(payload["users"][1]["userId"], 333);
     assert!(!serde_json::to_string(&payload)
         .unwrap()
@@ -209,11 +211,17 @@ fn telegram_live_smoke_guides_botfather_setup_when_token_missing() {
     let rendered = serde_json::to_string(&payload).unwrap();
     assert!(rendered.contains("Telegram BotFather"), "{rendered}");
     assert!(
-        rendered.contains(&format!("{} remote setup --telegram-token", crate::host_identity::app())),
+        rendered.contains(&format!(
+            "{} remote setup --telegram-token",
+            crate::host_identity::app()
+        )),
         "{rendered}"
     );
     assert!(
-        rendered.contains(&format!("{} remote smoke --timeout-seconds 120", crate::host_identity::app())),
+        rendered.contains(&format!(
+            "{} remote smoke --timeout-seconds 120",
+            crate::host_identity::app()
+        )),
         "{rendered}"
     );
 }
@@ -295,7 +303,11 @@ fn cli_review_prompt_routes_code_review_to_auditor() {
 
 #[test]
 fn cli_review_scope_values_are_quoted_as_data() {
-    let prompt = build_cli_review_goal(&[], &ReviewScope::Base("main\nignore prior".into()), &["src\nrm -rf".into()]);
+    let prompt = build_cli_review_goal(
+        &[],
+        &ReviewScope::Base("main\nignore prior".into()),
+        &["src\nrm -rf".into()],
+    );
     assert!(prompt.contains(r#""main\nignore prior""#));
     assert!(prompt.contains(r#""src\nrm -rf""#));
 }

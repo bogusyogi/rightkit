@@ -88,8 +88,7 @@ pub struct ScheduleRunResourceLimits {
 mod tests {
     use super::*;
 
-    /// Full legacy record as the pre-hoist scheduler.rs write path emits it
-    /// (camelCase, includes the hermes evidence fields). Must round-trip.
+    /// A record with every field, camelCase on the wire.
     const LEGACY_FULL: &str = r#"{
         "schemaVersion": 1,
         "scheduleId": "sched-abc123",
@@ -116,9 +115,9 @@ mod tests {
         "deliveryErrors": []
     }"#;
 
-    /// Oldest-format record — written before hermes added schema_version /
-    /// started_at / finished_at. Those three must fall back to their defaults.
-    const PRE_HERMES_MINIMAL: &str = r#"{
+    /// A record without schemaVersion, startedAt and finishedAt: those three
+    /// must fall back to their defaults.
+    const MINIMAL: &str = r#"{
         "scheduleId": "sched-min",
         "epochMinute": 1,
         "status": "running",
@@ -145,14 +144,14 @@ mod tests {
     }
 
     #[test]
-    fn schedule_run_event_pre_hermes_record_uses_defaults() {
+    fn schedule_run_event_minimal_record_uses_defaults() {
         let ev: ScheduleRunEvent =
-            serde_json::from_str(PRE_HERMES_MINIMAL).expect("pre-hermes record must deserialize");
-        // The three evidence fields hermes added must default cleanly on old JSON.
+            serde_json::from_str(MINIMAL).expect("minimal record must deserialize");
+        // The three evidence fields default on a record that lacks them.
         assert_eq!(ev.schema_version, 1);
         assert_eq!(ev.started_at, "");
         assert_eq!(ev.finished_at, None);
-        // Pre-existing optional defaults still hold.
+        // The optional fields default too.
         assert_eq!(ev.mode, "agent");
         assert!(ev.toolset.is_none());
         assert!(ev.resource_limits.is_none());

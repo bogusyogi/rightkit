@@ -154,6 +154,7 @@ mod tests {
 
     #[tokio::test]
     async fn drives_short_bounded_window_and_measures_workers() {
+        crate::scratch_state::use_scratch_state();
         let state = DaemonState::new("soak-driver-test-token");
         let outcome = drive_soak(
             &state,

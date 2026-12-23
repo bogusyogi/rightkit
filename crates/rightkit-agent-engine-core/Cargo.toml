@@ -50,3 +50,4 @@ qualification = ["rightkit-agent-coding-tools/qualification"]
 
 [dev-dependencies]
 tempfile = { version = "3" }
+rightkit-llm = { version = "0.9.0", path = "../rightkit-llm", features = ["agent_providers"] }

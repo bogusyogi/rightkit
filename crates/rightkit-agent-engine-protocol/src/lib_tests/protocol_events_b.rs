@@ -567,7 +567,7 @@ fn protocol_event_human_steering_injected_kind() {
         session_id: "s1".into(),
         seq: 18,
         created_at: "t".into(),
-        injected_by: "alice".into(),
+        injected_by: "operator".into(),
         content_preview: "focus on tests".into(),
         text: Some("focus on tests".into()),
     };

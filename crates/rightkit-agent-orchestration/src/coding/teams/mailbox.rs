@@ -134,17 +134,16 @@ fn row_to_message(row: &rusqlite::Row<'_>) -> rusqlite::Result<MailboxMessage> {
 mod tests {
     use super::*;
 
-    fn open_store() -> TeamCoordinationStore {
+    fn open_store() -> (tempfile::TempDir, TeamCoordinationStore) {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("mailbox.sqlite");
         let store = TeamCoordinationStore::open(&path).unwrap();
-        std::mem::forget(dir);
-        store
+        (dir, store)
     }
 
     #[test]
     fn direct_message_delivered_only_to_recipient() {
-        let store = open_store();
+        let (_dir, store) = open_store();
         store
             .mailbox_send(
                 "team-a",
@@ -159,7 +158,7 @@ mod tests {
 
     #[test]
     fn broadcast_message_visible_to_every_peer() {
-        let store = open_store();
+        let (_dir, store) = open_store();
         store
             .mailbox_send("team-a", "peer-1", None, serde_json::json!({"all": true}))
             .unwrap();
@@ -169,7 +168,7 @@ mod tests {
 
     #[test]
     fn ack_removes_message_from_peek() {
-        let store = open_store();
+        let (_dir, store) = open_store();
         let msg = store
             .mailbox_send("team-a", "peer-1", Some("peer-2"), serde_json::json!(null))
             .unwrap();

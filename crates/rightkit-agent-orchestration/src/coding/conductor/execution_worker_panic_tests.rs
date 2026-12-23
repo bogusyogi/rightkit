@@ -1,14 +1,4 @@
-//! Repro + regression coverage for audit B-1 (worker-panic hazard in
-//! `Conductor::run_parallel`).
-//!
-//! `run_parallel` spawns each worker's `run()` call inside a bare
-//! `tokio::spawn` and never inspects the resulting `JoinHandle`. If a worker
-//! panics, the spawned task unwinds, its `tx` sender clone is dropped without
-//! ever sending `(index, result)`, and that plan index's slot in `slots`
-//! stays `None`. The verdict this test settles: does the `.expect("every
-//! plan index must receive exactly one result")` at the end of
-//! `run_parallel` actually fire when that happens, panicking the WHOLE
-//! conductor run (not just the one worker)?
+//! A panicking worker in `Conductor::run_parallel` must cost only its own result.
 
 #[cfg(test)]
 mod worker_panic_tests {
@@ -65,14 +55,8 @@ mod worker_panic_tests {
         }
     }
 
-    /// THE VERDICT TEST: one sibling worker (out of several) panics under
-    /// `run_parallel`. Before the fix, this either (a) propagates the panic
-    /// out of `run_parallel` via the `.expect()` on the missing slot, taking
-    /// every sibling result down with it, or (b) hangs forever if the
-    /// dropped-sender accounting doesn't close the channel. After the fix,
-    /// the panicking worker's slot must resolve to a `WorkerResult` with
-    /// `success: false` and `failure_kind: Some(FailureKind::WorkerPanic)`,
-    /// while every sibling's real result survives untouched.
+    /// One sibling worker (out of several) panics under `run_parallel`: its slot resolves to a
+    /// failed `WorkerResult` with `FailureKind::WorkerPanic`, and every sibling's result survives.
     #[tokio::test]
     async fn one_worker_panicking_does_not_take_down_the_whole_run() {
         let worker = Arc::new(SometimesPanicsWorker {

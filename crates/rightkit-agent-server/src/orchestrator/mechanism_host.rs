@@ -594,7 +594,7 @@ mod pl010_mechanism_host_tests {
     /// than a fabricated success.
     #[tokio::test]
     async fn conductor_mechanism_worker_denied_never_reaches_inner_worker() {
-        let state = DaemonState::new("test-token");
+        let state = crate::scratch_state::scratch_daemon();
         let session_id = "sess-pl010-denied";
         state.create_session(session_id, None, "/tmp", "pl010 denial test", None);
 
@@ -625,7 +625,7 @@ mod pl010_mechanism_host_tests {
     /// before (no live capability match, so it resolves `Insufficient`).
     #[tokio::test]
     async fn conductor_mechanism_worker_unrelated_child_still_reaches_inner_worker() {
-        let state = DaemonState::new("test-token");
+        let state = crate::scratch_state::scratch_daemon();
         let session_id = "sess-pl010-unrelated";
         state.create_session(session_id, None, "/tmp", "pl010 unrelated test", None);
 

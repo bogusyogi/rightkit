@@ -9,6 +9,7 @@ mod tests_observability {
 
     #[tokio::test]
     async fn runtime_spans_route_filters_by_session_and_reads_span() {
+        crate::scratch_state::use_scratch_state();
         let state = DaemonState::new("");
         state
             .runtime_middleware
@@ -62,6 +63,7 @@ mod tests_observability {
 
     #[tokio::test]
     async fn runtime_spans_and_observations_survive_registry_reload() {
+        crate::scratch_state::use_scratch_state();
         let root =
             std::env::temp_dir().join(format!("agent-server-runtime-route-{}", std::process::id()));
         let _ = std::fs::create_dir_all(&root);
@@ -133,6 +135,7 @@ mod tests_observability {
 
     #[tokio::test]
     async fn resource_metrics_exposes_bounded_prompt_overhead_observations() {
+        crate::scratch_state::use_scratch_state();
         rightkit_agent_telemetry::record_prompt_overhead(
             rightkit_agent_telemetry::PromptOverheadEvent {
                 provider: Some("fixture-provider".to_string()),
@@ -157,11 +160,9 @@ mod tests_observability {
     #[cfg(target_os = "windows")]
     #[tokio::test]
     async fn resource_metrics_reports_rss_bytes_on_windows() {
-        // Windows previously fell through to the platform-agnostic `None`
-        // fallback (no `GetProcessMemoryInfo` call), losing memory telemetry
-        // on this desktop target. A running test process always has a
-        // non-zero working set, so a live daemon must report a real figure
-        // here rather than `null`.
+        crate::scratch_state::use_scratch_state();
+        // A running test process always has a non-zero working set, so a live daemon must
+        // report a real figure here rather than `null`.
         let metrics = resource_metrics_json(&DaemonState::new("")).await;
         let rss = metrics["daemon"]["rssBytes"]
             .as_u64()
@@ -173,10 +174,9 @@ mod tests_observability {
     /// the live `/runtime/resource-metrics` response, and must REFUSE a combined
     /// host and Membrane claim when no Membrane process was observed.
     ///
-    /// The adversarial pass noted the module was wired but nothing asserted the
-    /// endpoint's shape, so a revert of the wiring would have gone unnoticed.
     #[tokio::test]
     async fn live_metrics_report_incremental_cost_and_refuse_the_combined_claim() {
+        crate::scratch_state::use_scratch_state();
         let state = DaemonState::new("");
         let metrics = resource_metrics_json(&state).await;
 

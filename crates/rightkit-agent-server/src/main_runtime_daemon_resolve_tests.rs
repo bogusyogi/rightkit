@@ -83,7 +83,7 @@ fn repeated_health_probe_requires_two_failures_to_reject() {
     assert_eq!(attempts.get(), 2);
 }
 
-/// DL-014: `{app} stop`'s dispatch (`daemon_stop`, wired above) must
+/// `{app} stop`'s dispatch (`daemon_stop`, wired above) must
 /// route through the shared `authority()` singleton rather than an
 /// independent stop path. There is no seam to intercept a private free
 /// function's call graph directly, so this observes the effect only

@@ -267,6 +267,7 @@ async fn resumed_session_repairs_dangling_tool_calls_before_next_llm_call() {
         vec![LlmResponse::text("resumed safely")],
         PermissionMode::Bypass,
     );
+    let shell_reached = record_shell(&mut e);
     e.seed_transcript(vec![TranscriptMessage::Assistant {
         id: "ast-old".into(),
         created_at: "2026-06-08T00:00:00Z".into(),
@@ -280,6 +281,7 @@ async fn resumed_session_repairs_dangling_tool_calls_before_next_llm_call() {
     let out = e.submit_user_message("continue").await.unwrap();
 
     assert_eq!(out, "resumed safely");
+    assert_eq!(shell_reached.load(std::sync::atomic::Ordering::SeqCst), 0);
     let repaired = e.transcript().messages().iter().any(|m| {
         matches!(
             m,
@@ -334,12 +336,14 @@ async fn safety_finish_strips_tool_calls_and_completes_with_stop_note() {
 
 #[tokio::test]
 async fn non_safety_tool_calls_finish_reason_still_dispatches_tools() {
+    let workspace = tempfile::tempdir().unwrap();
     let call = ToolCall {
         id: "tc-normal".into(),
         name: "shell".into(),
         arguments_json: serde_json::json!({"command":"echo hi"}).to_string(),
     };
-    let (mut e, _c) = engine_with(
+    let (mut e, _c) = engine_in(
+        workspace.path(),
         vec![
             LlmResponse::default()
                 .with_tool_call(call)
@@ -367,6 +371,7 @@ fn repeated_shell_call(id: &str) -> ToolCall {
 
 #[tokio::test]
 async fn repeated_tool_shape_warning_is_injected_at_next_llm_boundary() {
+    let workspace = tempfile::tempdir().unwrap();
     let llm = Arc::new(CapturingLlm::new(vec![
         LlmResponse::default().with_tool_call(repeated_shell_call("tc-loop-1")),
         LlmResponse::default().with_tool_call(repeated_shell_call("tc-loop-2")),
@@ -376,6 +381,7 @@ async fn repeated_tool_shape_warning_is_injected_at_next_llm_boundary() {
     let tools = Arc::new(ToolRegistry::build_default());
     let conduit = Arc::new(Conduit::new(256));
     let cfg = SessionEngineConfig {
+        workspace_root: workspace.path().to_path_buf(),
         permission_mode: PermissionMode::Bypass,
         max_iterations: 8,
         ..Default::default()
@@ -399,6 +405,7 @@ async fn repeated_tool_shape_warning_is_injected_at_next_llm_boundary() {
 
 #[tokio::test]
 async fn repeated_tool_shape_hard_stop_strips_tool_calls_before_dispatch() {
+    let workspace = tempfile::tempdir().unwrap();
     let llm = Arc::new(CapturingLlm::new(vec![
         LlmResponse::default().with_tool_call(repeated_shell_call("tc-hard-1")),
         LlmResponse::default().with_tool_call(repeated_shell_call("tc-hard-2")),
@@ -409,10 +416,11 @@ async fn repeated_tool_shape_hard_stop_strips_tool_calls_before_dispatch() {
     let tools = Arc::new(ToolRegistry::build_default());
     let conduit = Arc::new(Conduit::new(256));
     let cfg = SessionEngineConfig {
+        workspace_root: workspace.path().to_path_buf(),
         permission_mode: PermissionMode::Bypass,
         max_iterations: 8,
         // MOP's independent lower repeat threshold otherwise consumes a
-        // model response before the exact-shape hard-stop regression does.
+        // model response before the exact-shape hard stop does.
         loop_detector_config: LoopDetectorConfig {
             mop_repeat_threshold: 10,
             ..Default::default()
@@ -1153,7 +1161,7 @@ async fn eff002_policy_authorized_call_without_approval_still_runs() {
     assert!(target.exists());
 }
 
-/// Issue #56: a consumed grant's marker is pruned at turn end, while the
+/// A consumed grant's marker is pruned at turn end, while the
 /// replay is still denied before then.
 #[tokio::test]
 async fn eff002_consumed_marker_is_pruned_after_turn_but_replay_denied_before() {

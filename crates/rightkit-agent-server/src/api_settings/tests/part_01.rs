@@ -177,6 +177,7 @@ fn settings_openapi_components_cover_orchestration_and_config_routes() {
 
 #[tokio::test]
 async fn settings_report_single_model_policy_when_role_split_is_not_entitled() {
+    crate::scratch_state::use_scratch_state();
     let app = crate::api::build_router(DaemonState::new(""));
     let response = app
         .oneshot(
@@ -197,6 +198,7 @@ async fn settings_report_single_model_policy_when_role_split_is_not_entitled() {
 
 #[tokio::test]
 async fn config_status_reports_workspace_config_fingerprint() {
+    crate::scratch_state::use_scratch_state();
     let workspace = temp_path("workspace");
     std::fs::create_dir_all(&workspace).unwrap();
     let config_dir = workspace.join(rightkit_agent_config::state_dir_name());
@@ -226,21 +228,17 @@ async fn config_status_reports_workspace_config_fingerprint() {
     assert_eq!(files.len(), 2);
     assert_eq!(files[1]["scope"], "workspace");
     assert_eq!(files[1]["exists"], true);
-    assert!(
-        files[1]["path"]
-            .as_str()
-            .unwrap()
-            .ends_with(&format!(
-                "{}{}config.toml",
-                rightkit_agent_config::state_dir_name(),
-                std::path::MAIN_SEPARATOR
-            ))
-    );
+    assert!(files[1]["path"].as_str().unwrap().ends_with(&format!(
+        "{}{}config.toml",
+        rightkit_agent_config::state_dir_name(),
+        std::path::MAIN_SEPARATOR
+    )));
     let _ = std::fs::remove_dir_all(&workspace);
 }
 
 #[tokio::test]
 async fn settings_reload_reapplies_workspace_budget_to_running_store() {
+    crate::scratch_state::use_scratch_state();
     let workspace = temp_path("workspace");
     std::fs::create_dir_all(&workspace).unwrap();
     let config_dir = workspace.join(rightkit_agent_config::state_dir_name());
@@ -284,6 +282,7 @@ async fn settings_reload_reapplies_workspace_budget_to_running_store() {
 
 #[tokio::test]
 async fn settings_mutations_reject_lower_trust_sources() {
+    crate::scratch_state::use_scratch_state();
     let workspace = temp_path("workspace-untrusted-settings");
     std::fs::create_dir_all(&workspace).unwrap();
     let workspace_query = query_encode(&workspace.display().to_string());
@@ -325,13 +324,10 @@ async fn settings_mutations_reject_lower_trust_sources() {
     ];
 
     for (method, uri, body) in cases {
-        let mut builder = Request::builder()
-            .method(method)
-            .uri(uri)
-            .header(
-                rightkit_agent_daemon::authority::source_trust_header(),
-                "remoteAgentUntrusted",
-            );
+        let mut builder = Request::builder().method(method).uri(uri).header(
+            rightkit_agent_daemon::authority::source_trust_header(),
+            "remoteAgentUntrusted",
+        );
         let body = if let Some(body) = body {
             builder = builder.header("content-type", "application/json");
             Body::from(body.to_string())
@@ -350,7 +346,10 @@ async fn settings_mutations_reject_lower_trust_sources() {
         state.settings.lock().unwrap().primary_orchestrator_model_id,
         "lower-trust-model"
     );
-    assert!(!workspace.join(rightkit_agent_config::state_dir_name()).join("config.toml").exists());
+    assert!(!workspace
+        .join(rightkit_agent_config::state_dir_name())
+        .join("config.toml")
+        .exists());
     let _ = std::fs::remove_dir_all(&workspace);
 }
 
@@ -375,7 +374,6 @@ fn save_provider_key_accepts_snake_case_alias_for_cli_payload() {
 
 #[test]
 fn provider_credential_resolution_serves_the_stored_key() {
-
     let backend = MemoryKeys::default();
     backend
         .set(
@@ -393,7 +391,6 @@ fn provider_credential_resolution_serves_the_stored_key() {
         },
         "a stored key is what the loader will use"
     );
-
 }
 
 #[test]
@@ -412,16 +409,13 @@ fn provider_credential_resolution_reports_unreadable_keychain_item() {
         }
         other => panic!("expected unreadable, got {other:?}"),
     }
-
 }
 
 #[test]
 fn provider_credential_resolution_is_missing_without_any_source() {
-
     let backend = MemoryKeys::default();
     let resolved = resolve_provider_credential_with(&backend, "openrouter").unwrap();
     assert_eq!(resolved, ResolvedProviderCredential::Missing);
-
 }
 
 #[test]
@@ -485,7 +479,6 @@ async fn provider_test_payload_reports_missing_without_a_probe() {
     assert_eq!(payload["state"], "missing");
     assert_eq!(payload["valid"], false);
     assert_eq!(payload["provider"], "openrouter");
-
 }
 
 #[tokio::test]
@@ -503,7 +496,6 @@ async fn provider_test_payload_reports_unreadable_with_remedy() {
         payload["remedy"].is_string(),
         "remedy guidance must be present"
     );
-
 }
 
 /// PUT writes the user config.toml, which every test in this process shares (it lives in the

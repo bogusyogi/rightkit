@@ -693,7 +693,7 @@ mod tests {
         assert!(contents[2].contains("supersedes earlier provider-boundary-world-state"));
     }
 
-    /// HCTX-002 regression: a full bounded queue must never silently discard
+    /// A full bounded queue must never silently discard
     /// accepted provider-visible host state. The producer neither blocks nor
     /// drops; the newest revision for each category survives to the next
     /// provider-turn boundary.

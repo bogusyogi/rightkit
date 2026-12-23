@@ -555,6 +555,7 @@ mod hooks_management_tests {
 
     #[tokio::test]
     async fn the_test_route_reports_no_match_for_an_unknown_event() {
+        crate::scratch_state::use_scratch_state();
         let Json(response) = test_hooks_handler(Json(HookTestRequest {
             event: "ALienEvent".to_string(),
             matcher: None,

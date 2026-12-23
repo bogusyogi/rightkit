@@ -1,5 +1,6 @@
 #[tokio::test(flavor = "multi_thread")]
 async fn schedule_session_message_delivery_posts_script_result_to_target_session() {
+    crate::scratch_state::use_scratch_state();
     let root = unique_temp_dir("schedules-session-message-delivery");
     write_schedule_fixture(&root);
     let _trust = trust_test_workspaces(&[root.as_path()]);
@@ -8,7 +9,9 @@ async fn schedule_session_message_delivery_posts_script_result_to_target_session
     } else {
         "printf delivery-session-message-ok"
     };
-    let schedules_path = root.join(rightkit_agent_config::state_dir_name()).join("schedules.json");
+    let schedules_path = root
+        .join(rightkit_agent_config::state_dir_name())
+        .join("schedules.json");
     let mut schedules: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(&schedules_path).unwrap()).unwrap();
     schedules["daily-review"]["mode"] = serde_json::json!("scriptOnly");
@@ -86,6 +89,7 @@ async fn schedule_session_message_delivery_posts_script_result_to_target_session
 
 #[tokio::test]
 async fn schedule_runs_route_returns_direct_history_for_schedule() {
+    crate::scratch_state::use_scratch_state();
     let root = unique_temp_dir("schedules-runs-route");
     write_schedule_fixture(&root);
     let app = build_router(DaemonState::new(""));
@@ -122,6 +126,7 @@ async fn schedule_runs_route_returns_direct_history_for_schedule() {
 
 #[tokio::test]
 async fn create_and_patch_schedule_routes_persist_rich_metadata() {
+    crate::scratch_state::use_scratch_state();
     let root = unique_temp_dir("schedules-create-patch");
     let workdir = root.join("jobs");
     std::fs::create_dir_all(&workdir).unwrap();
@@ -199,7 +204,9 @@ async fn create_and_patch_schedule_routes_persist_rich_metadata() {
     assert_eq!(patched["schedule"]["paused"], false);
     assert_eq!(patched["schedule"]["skills"][1], "qa");
 
-    let schedules_path = root.join(rightkit_agent_config::state_dir_name()).join("schedules.json");
+    let schedules_path = root
+        .join(rightkit_agent_config::state_dir_name())
+        .join("schedules.json");
     let persisted: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(schedules_path).unwrap()).unwrap();
     assert_eq!(persisted["morning-audit"]["cron_expr"], "30 10 * * 1");

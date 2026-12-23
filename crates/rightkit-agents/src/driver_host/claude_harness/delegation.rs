@@ -525,6 +525,7 @@ mod policy_tests {
     };
     use crate::driver_host::cli_runtime::adapter::{AgentKind, AgentRuntimeBackend};
     use crate::driver_host::cli_runtime::policy::RuntimeResolutionSource;
+    use crate::driver_host::RUN_SCOPED_POLICY;
     use std::path::PathBuf;
 
     fn registered(ids: &[&str]) -> RegisteredProviders {
@@ -694,9 +695,7 @@ mod policy_tests {
         assert!(inspect_tool_use_for_native_child_spawn("Bash").is_none());
     }
 
-    /// Donor test shape (`claude_root_can_spawn_codex_child_via_model_hint`),
-    /// re-exercised through the harness gate: the child backend is
-    /// resolved by the host app policy and the receipt records the
+    /// The child backend is resolved by the host app policy and the receipt records the
     /// source and session-policy digest.
     #[test]
     fn claude_root_child_delegation_resolves_through_host_policy() {
@@ -734,8 +733,7 @@ mod policy_tests {
         );
     }
 
-    /// Donor test shape (`claude_root_spawning_unlisted_provider_is_rejected`):
-    /// an unregistered provider never passes the gate.
+    /// An unregistered provider never passes the gate.
     #[test]
     fn claude_root_child_delegation_rejects_unregistered_provider() {
         let policy = allow_all_policy();
@@ -793,11 +791,8 @@ mod policy_tests {
         assert_eq!(ledger.active_count(), 0);
     }
 
-    /// S:F10 (per-lineage/per-child budgets, item 5): concurrent admits
-    /// racing on a nearly-exhausted budget must never over-admit past
-    /// `max_parallel_children`. Regression test for the prior
-    /// check-then-push race between the length check and the vec push
-    /// (two threads could both observe room and both admit).
+    /// Concurrent admits racing on a nearly exhausted budget never admit past
+    /// `max_parallel_children`.
     #[test]
     fn delegation_ledger_admit_is_race_safe_under_concurrent_callers() {
         let policy = std::sync::Arc::new(CliDelegationPolicy {

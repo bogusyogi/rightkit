@@ -7,6 +7,7 @@ fn cr3_state_with_storage() -> (
     DaemonState,
     std::sync::Arc<tokio::sync::Mutex<rightkit_agent_engine_storage::Storage>>,
 ) {
+    crate::scratch_state::use_scratch_state();
     let storage = Arc::new(tokio::sync::Mutex::new(
         rightkit_agent_engine_storage::Storage::open_in_memory().unwrap(),
     ));

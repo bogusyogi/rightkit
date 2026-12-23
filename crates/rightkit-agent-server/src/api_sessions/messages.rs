@@ -1554,7 +1554,10 @@ mod machine_contract_tests {
             "none",
         );
         assert_eq!(status, StatusCode::CONFLICT);
-        assert_eq!(value["schemaVersion"], crate::host_identity::schema("error.v1"));
+        assert_eq!(
+            value["schemaVersion"],
+            crate::host_identity::schema("error.v1")
+        );
         assert_eq!(value["correlationId"], "corr-1");
         assert_eq!(value["retryable"], false);
         assert_eq!(value["effectState"], "none");
@@ -1609,6 +1612,7 @@ mod restart_retry_tests {
         DaemonState,
         std::sync::Arc<tokio::sync::Mutex<rightkit_agent_engine_storage::Storage>>,
     ) {
+        crate::scratch_state::use_scratch_state();
         let request: PostMessage =
             serde_json::from_value(serde_json::json!({ "text": TEXT, "nonce": KEY }))
                 .expect("request body");

@@ -1,5 +1,6 @@
 #[tokio::test]
 async fn raw_event_restart_replay_covers_tool_invocation_lifecycle_matrix() {
+    crate::scratch_state::use_scratch_state();
     // Own the parent directory: `Storage::open` hardens the database's
     // parent, which fails when the system temp dir belongs to another
     // process. A private tempdir keeps this test independent of who owns
@@ -318,6 +319,7 @@ fn unmatched_pre_effect_origin_reconciles_once_as_interrupted_unknown() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn daemon_created_tool_invocations_replay_after_fresh_state_reopen() {
+    crate::scratch_state::use_scratch_state();
     let temp_dir = tempfile::tempdir().unwrap();
     let db_path = temp_dir.path().join("tool-invocation-engine-replay.sqlite");
     let storage = Arc::new(tokio::sync::Mutex::new(

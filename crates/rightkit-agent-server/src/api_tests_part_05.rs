@@ -1,5 +1,6 @@
 #[tokio::test]
 async fn create_session_uses_workspace_execution_backend_default() {
+    crate::scratch_state::use_scratch_state();
     let root = unique_temp_dir("session-backend-default");
     let state_dir = root.join(rightkit_agent_config::state_dir_name());
     std::fs::create_dir_all(&state_dir).unwrap();
@@ -218,6 +219,7 @@ async fn create_session_rejects_execution_workspace_backend_mismatch() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn resume_session_preserves_execution_workspace_id() {
+    crate::scratch_state::use_scratch_state();
     let root = unique_temp_dir("session-execution-workspace-resume");
     let storage = Arc::new(tokio::sync::Mutex::new(
         rightkit_agent_engine_storage::Storage::open_in_memory().unwrap(),
@@ -252,6 +254,7 @@ async fn resume_session_preserves_execution_workspace_id() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn create_session_resolves_backend_network_profile_override() {
+    crate::scratch_state::use_scratch_state();
     let root = unique_temp_dir("session-backend-network-profile");
     let state_dir = root.join(rightkit_agent_config::state_dir_name());
     std::fs::create_dir_all(&state_dir).unwrap();
@@ -300,6 +303,7 @@ async fn create_session_resolves_backend_network_profile_override() {
 
 #[tokio::test]
 async fn create_session_rejects_unknown_toolset_profile() {
+    crate::scratch_state::use_scratch_state();
     let app = build_router(DaemonState::new(""));
     let resp = app
         .oneshot(

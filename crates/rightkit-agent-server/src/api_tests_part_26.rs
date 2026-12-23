@@ -1,5 +1,6 @@
 #[tokio::test]
 async fn live_session_row_reports_distinct_updated_at() {
+    crate::scratch_state::use_scratch_state();
     let state = DaemonState::new("");
     let live = state.create_session("s1", None, "D:\\tmp", "S1", None);
     *lock_recover(&live.updated_at, "session.updated_at") = "2026-06-08T00:00:01Z".to_string();
@@ -12,6 +13,7 @@ async fn live_session_row_reports_distinct_updated_at() {
 
 #[tokio::test]
 async fn blueprint_only_session_does_not_qualify_for_recents() {
+    crate::scratch_state::use_scratch_state();
     let state = DaemonState::new("");
     let live = state.create_session("blueprint-only", None, "D:\\tmp", "demo-project", None);
     lock_recover(&live.transcript, "session.transcript").push(TranscriptMessage::Assistant {
@@ -48,6 +50,7 @@ async fn blueprint_only_session_does_not_qualify_for_recents() {
 
 #[tokio::test]
 async fn session_row_recovers_from_poisoned_metadata_mutexes() {
+    crate::scratch_state::use_scratch_state();
     let state = DaemonState::new("");
     let live = state.create_session("metadata-poison", None, "D:\\tmp", "Poison Row", None);
     *lock_recover(&live.spec_id, "session.spec_id") = Some("spec-poison".to_string());
@@ -86,6 +89,7 @@ async fn session_row_recovers_from_poisoned_metadata_mutexes() {
 
 #[tokio::test]
 async fn touch_session_recovers_from_poisoned_updated_at_mutex() {
+    crate::scratch_state::use_scratch_state();
     let state = DaemonState::new("");
     let live = state.create_session("touch-poison", None, "D:\\tmp", "Touch Poison", None);
     *lock_recover(&live.updated_at, "session.updated_at") = "2000-01-01T00:00:00Z".to_string();
@@ -104,6 +108,7 @@ async fn touch_session_recovers_from_poisoned_updated_at_mutex() {
 
 #[tokio::test]
 async fn live_session_row_matches_fixture_contract() {
+    crate::scratch_state::use_scratch_state();
     let state = DaemonState::new("");
     // Real temp workspace: a Windows-style literal is a relative path off
     // Windows, and a child session (parent-1) in the default Bypass mode forces
@@ -187,6 +192,7 @@ async fn live_session_row_matches_fixture_contract() {
 
 #[tokio::test]
 async fn create_session_returns_session_row() {
+    crate::scratch_state::use_scratch_state();
     let app = build_router(DaemonState::new(""));
     let req = Request::builder()
         .method("POST")
@@ -207,6 +213,7 @@ async fn create_session_returns_session_row() {
 
 #[tokio::test]
 async fn session_spec_binding_roundtrips_through_sessions_api() {
+    crate::scratch_state::use_scratch_state();
     let app = build_router(DaemonState::new(""));
     let create_spec = Request::builder()
         .method("POST")
@@ -277,6 +284,7 @@ async fn session_spec_binding_roundtrips_through_sessions_api() {
 
 #[tokio::test]
 async fn bound_spec_blocks_session_done_until_completion_gate_passes() {
+    crate::scratch_state::use_scratch_state();
     let app = build_router(DaemonState::new(""));
     let create_spec = Request::builder()
         .method("POST")
@@ -354,7 +362,9 @@ fn should_auto_title_covers_bootstrap_and_default_titles() {
     assert!(api_session_config::should_auto_title("  New Session  "));
     assert!(api_session_config::should_auto_title("Default session"));
     assert!(api_session_config::should_auto_title("default session"));
-    assert!(!api_session_config::should_auto_title("Fix Rust guardrails"));
+    assert!(!api_session_config::should_auto_title(
+        "Fix Rust guardrails"
+    ));
     assert!(should_auto_title_for_workspace(
         "demo-project",
         "/Users/example/demo-project/"
@@ -372,11 +382,18 @@ fn should_auto_title_covers_bootstrap_and_default_titles() {
 #[test]
 fn generated_session_title_is_sanitized() {
     assert_eq!(
-        api_session_config::sanitize_generated_session_title("\"Title: Fix Rust Guardrails.\"").as_deref(),
+        api_session_config::sanitize_generated_session_title("\"Title: Fix Rust Guardrails.\"")
+            .as_deref(),
         Some("Fix Rust Guardrails")
     );
-    assert_eq!(api_session_config::sanitize_generated_session_title("New session"), None);
-    assert_eq!(api_session_config::sanitize_generated_session_title("ok"), None);
+    assert_eq!(
+        api_session_config::sanitize_generated_session_title("New session"),
+        None
+    );
+    assert_eq!(
+        api_session_config::sanitize_generated_session_title("ok"),
+        None
+    );
 }
 
 #[test]

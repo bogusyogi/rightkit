@@ -1,5 +1,6 @@
 #[test]
 fn record_message_history_recovers_from_poisoned_mutex() {
+    crate::scratch_state::use_scratch_state();
     let root = unique_temp_dir("message-history-poison");
     let state = DaemonState::new("").with_message_store_path(root.join("messages.json"));
     let message_history = state.message_history.clone();
@@ -46,6 +47,7 @@ fn record_message_history_recovers_from_poisoned_mutex() {
 
 #[test]
 fn record_permission_denial_recovers_from_poisoned_mutex() {
+    crate::scratch_state::use_scratch_state();
     let root = unique_temp_dir("permission-denials-poison");
     let state = DaemonState::new("").with_permission_denial_store_path(root.join("denials.json"));
     let permission_denials = state.permission_denials.clone();
@@ -97,6 +99,7 @@ fn record_permission_denial_recovers_from_poisoned_mutex() {
 
 #[tokio::test]
 async fn live_team_directory_registers_and_deletes_definitions() {
+    crate::scratch_state::use_scratch_state();
     let root = unique_temp_dir("teams-live");
     let state = DaemonState::new("").with_team_store_path(root.join("teams.json"));
 
@@ -117,12 +120,10 @@ async fn live_team_directory_registers_and_deletes_definitions() {
     let team = state.live_team("review-squad").expect("team registered");
     assert_eq!(team.members, vec!["architect", "tester"]);
 
-    let summary = rightkit_agent_coding_tools::TeamDirectory::delete_team(
-        &state,
-        "review-squad".to_string(),
-    )
-    .await
-    .unwrap();
+    let summary =
+        rightkit_agent_coding_tools::TeamDirectory::delete_team(&state, "review-squad".to_string())
+            .await
+            .unwrap();
     assert!(summary.contains("review-squad"));
     assert!(state.live_team("review-squad").is_none());
 
@@ -131,6 +132,7 @@ async fn live_team_directory_registers_and_deletes_definitions() {
 
 #[tokio::test]
 async fn live_team_directory_persists_definitions_across_state_instances() {
+    crate::scratch_state::use_scratch_state();
     let root = unique_temp_dir("teams-persist");
     let team_store = root.join("teams.json");
     let state = DaemonState::new("").with_team_store_path(team_store.clone());
@@ -160,6 +162,7 @@ async fn live_team_directory_persists_definitions_across_state_instances() {
 
 #[tokio::test]
 async fn teams_routes_list_and_delete_persisted_definitions() {
+    crate::scratch_state::use_scratch_state();
     let root = unique_temp_dir("teams-routes");
     let state = DaemonState::new("").with_team_store_path(root.join("teams.json"));
     rightkit_agent_coding_tools::TeamDirectory::create_team(
@@ -215,6 +218,7 @@ async fn teams_routes_list_and_delete_persisted_definitions() {
 
 #[tokio::test]
 async fn messages_route_lists_inter_session_history() {
+    crate::scratch_state::use_scratch_state();
     let root = unique_temp_dir("messages-route");
     let state = DaemonState::new("").with_message_store_path(root.join("messages.json"));
     state.create_session("s1", None, "/tmp", "Sender", None);
@@ -259,6 +263,7 @@ async fn messages_route_lists_inter_session_history() {
 
 #[tokio::test]
 async fn mcp_route_lists_user_and_workspace_servers() {
+    crate::scratch_state::use_scratch_state();
     let root = unique_temp_dir("mcp-list");
     let workspace = root.join("workspace");
     std::fs::create_dir_all(&workspace).unwrap();

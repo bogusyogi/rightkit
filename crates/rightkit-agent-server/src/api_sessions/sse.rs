@@ -853,6 +853,7 @@ mod history_resync_tests {
     /// A daemon that came back on a database holding `count` events of a session
     /// no live session has been rebuilt for.
     fn state_with_history(count: i64) -> DaemonState {
+        crate::scratch_state::use_scratch_state();
         let mut store =
             rightkit_agent_engine_storage::Storage::open_in_memory().expect("in-memory storage");
         store

@@ -318,7 +318,7 @@ mod tests {
 
     #[test]
     fn distinct_from_idle_it_is_a_separate_turn_loop_state() {
-        // The donor contract requires this state be distinguishable from
+        // This state must be distinguishable from
         // both Idle (no recovery) and any proactive-compaction signal the
         // engine tracks separately — assert the recovering predicate is
         // true throughout Detected/Compacting/Retrying and false at the

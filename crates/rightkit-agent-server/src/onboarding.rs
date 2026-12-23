@@ -1178,6 +1178,7 @@ mod tests {
     /// Only a name the host's credential authority accepts as a route key counts as a
     /// configured credential; any other environment variable a route names does not.
     #[test]
+    #[ignore = "detection reads the operating system credential store"]
     fn route_api_key_env_refused_by_the_authority_is_not_a_credential() {
         let _env_guard = crate::test_support::process_env_lock();
         let var = "FIXTURE_UNRELATED_SECRET";
@@ -1201,6 +1202,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "detection reads the operating system credential store"]
     fn credential_free_route_satisfies_only_its_selected_model() {
         // detect_from_config reads the real keychain; settings tests write an
         // openrouter key under the process env lock, so take it to keep the

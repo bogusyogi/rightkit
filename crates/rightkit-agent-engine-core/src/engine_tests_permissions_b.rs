@@ -2,8 +2,10 @@ use super::*;
 
 #[tokio::test]
 async fn budget_exceeded_halts() {
-    let mut cfg = SessionEngineConfig::default();
-    cfg.budget_ceiling_usd = 0.001;
+    let cfg = SessionEngineConfig {
+        budget_ceiling_usd: 0.001,
+        ..Default::default()
+    };
     let llm = Arc::new(ScriptedLlm::new(vec![
         LlmResponse::text("").with_tokens(1, 1),
         LlmResponse::text("never reached"),
@@ -63,6 +65,7 @@ fn notebook_permission_is_operation_aware() {
 
 #[tokio::test]
 async fn max_iterations_guard() {
+    let workspace = tempfile::tempdir().unwrap();
     // Distinct ids per turn: a reused id is rejected as a cross-turn duplicate.
     let make_call = |i: usize| ToolCall {
         id: format!("tc-{i}"),
@@ -76,6 +79,7 @@ async fn max_iterations_guard() {
     let tools = Arc::new(ToolRegistry::build_default());
     let conduit = Arc::new(Conduit::new(256));
     let cfg = SessionEngineConfig {
+        workspace_root: workspace.path().to_path_buf(),
         max_iterations: 3,
         ..Default::default()
     };
@@ -86,12 +90,9 @@ async fn max_iterations_guard() {
 
 #[tokio::test]
 async fn max_iterations_attempts_graceful_summary_before_failure() {
-    // FEATURE-MATRIX par §#141: graceful summary on budget exhaustion
-    // now returns Ok(text) when the model produces a summary, instead
-    // of always returning Err(MaxIterations). The abrupt-failure
-    // regression path is preserved for when the summary turn itself
-    // fails (see `graceful_summary_failure_falls_through_to_run_failed`
-    // in `engine_tests_iteration_budget.rs`).
+    // Budget exhaustion returns Ok(text) when the model produces a summary;
+    // `graceful_summary_failure_falls_through_to_run_failed` covers the
+    // failing summary turn.
     let call = ToolCall {
         id: "tc-loop".into(),
         name: "read_file".into(),
@@ -195,19 +196,21 @@ async fn guardrail_forces_approval_even_in_bypass_mode() {
         ..Default::default()
     };
     let mut e = crate::engine::tests::test_engine(llm, tools, conduit.clone(), cfg);
+    let shell_reached = record_shell(&mut e);
     let approvals = e.pending_approvals.clone();
     let mut sub = conduit.subscribe();
 
     let engine_task = tokio::spawn(async move { e.submit_user_message("install").await });
 
-    loop {
-        if let crate::conduit::ConduitReceive::Event(ev) = sub.recv().await {
-            if let ProtocolEvent::ToolApprovalRequested {
+    // Bounded: with no approval request the conduit stays open and `recv` would wait forever.
+    tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        loop {
+            if let crate::conduit::ConduitReceive::Event(ProtocolEvent::ToolApprovalRequested {
                 policy_source,
                 call,
                 middleware_decisions,
                 ..
-            } = ev
+            }) = sub.recv().await
             {
                 assert_eq!(call.id, "tc-guardrail");
                 assert_eq!(
@@ -215,13 +218,13 @@ async fn guardrail_forces_approval_even_in_bypass_mode() {
                     Some("guardrail.shell.package_install")
                 );
                 assert!(
-                        middleware_decisions.iter().any(|decision| {
-                            decision.middleware_id == "builtin.guard-tool-arguments"
-                                && decision.decision == "requireApproval"
-                                && decision.reason.contains("guardrail.shell.package_install")
-                        }),
-                        "middleware evidence missing pre-tool policy decision: {middleware_decisions:?}"
-                    );
+                    middleware_decisions.iter().any(|decision| {
+                        decision.middleware_id == "builtin.guard-tool-arguments"
+                            && decision.decision == "requireApproval"
+                            && decision.reason.contains("guardrail.shell.package_install")
+                    }),
+                    "middleware evidence missing pre-tool policy decision: {middleware_decisions:?}"
+                );
                 assert!(
                     middleware_decisions.iter().any(|decision| {
                         decision.middleware_id == "builtin.observe-approvals"
@@ -236,10 +239,13 @@ async fn guardrail_forces_approval_even_in_bypass_mode() {
                 break;
             }
         }
-    }
+    })
+    .await
+    .expect("no approval was requested");
 
     let out = engine_task.await.unwrap().unwrap();
     assert_eq!(out, "done");
+    assert_eq!(shell_reached.load(std::sync::atomic::Ordering::SeqCst), 0);
     let registry = runtime_middleware.lock().unwrap();
     let spans = registry.spans(Some("s1"));
     assert!(
@@ -475,7 +481,7 @@ fn worker_spawning_classifier_counts_subagents_and_local_agent_tasks() {
 }
 
 // ---------------------------------------------------------------------------
-// #297: CR1 owning-process protection must not deny real approvals.
+// Owning-process protection must not deny real approvals.
 // ---------------------------------------------------------------------------
 
 fn cr1_write_call(id: &str, target: &std::path::Path, content: &str) -> ToolCall {

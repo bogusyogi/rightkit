@@ -1,9 +1,4 @@
-//! Packet P5c integration smoke tests.
-//!
-//! Requires the `pub mod p5_core;` lib.rs patch in the packet report to be
-//! applied (shared file — not edited directly by this packet). Exercises
-//! each ported module's production entry point end to end, not just the
-//! unit-level helper it happens to call.
+//! End-to-end smoke tests for the `p5_core` evidence, lens and verification entry points.
 
 use serde_json::json;
 

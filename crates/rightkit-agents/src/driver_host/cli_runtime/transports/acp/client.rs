@@ -545,11 +545,8 @@ mod tests {
         let events = block_on(AcpClient::new().stream(&session)).unwrap();
         assert!(matches!(events[0].body, AcpUpdateBody::Unknown));
     }
-}
 
-#[cfg(test)]
-mod block_on {
-    pub fn run<F: std::future::Future>(future: F) -> F::Output {
+    fn block_on<F: std::future::Future>(future: F) -> F::Output {
         use std::sync::{Arc, Condvar, Mutex};
         use std::task::{Context, Poll, Wake, Waker};
 
@@ -587,9 +584,4 @@ mod block_on {
             }
         }
     }
-}
-
-#[cfg(test)]
-fn block_on<F: std::future::Future>(future: F) -> F::Output {
-    block_on::run(future)
 }

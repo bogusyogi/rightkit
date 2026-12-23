@@ -857,9 +857,7 @@ mod tests {
         assert!(reqs.forbids_native_memory_writes);
     }
 
-    /// Capabilities: ExclusiveCodeRightGateway is the only isolation
-    /// target for Cline. Compatibility mode is a transition state for
-    /// Command Code, not Cline.
+    /// Capabilities: the exclusive host gateway is the only isolation target for Cline.
     #[test]
     fn capabilities_target_exclusive_host_gateway() {
         let adapter = ClineAdapter::new();
@@ -889,11 +887,9 @@ mod tests {
         );
     }
 
-    /// `build_launch` must include the full plugin/skill isolation
-    /// surface: `--disable-plugins`, `--disable-skills`, and
-    /// `--no-marketplace`. Cline supports native plugins and
-    /// marketplace skills; without these flags the model can reach
-    /// capability surfaces outside the the host app MCP.
+    /// `build_launch` must include the full plugin/skill isolation surface:
+    /// `--disable-plugins`, `--disable-skills`, and `--no-marketplace`. Without these flags
+    /// the model can reach capability surfaces outside the host app MCP.
     #[tokio::test]
     async fn build_launch_denies_all_native_tools() {
         let adapter = ClineAdapter::new();
@@ -927,9 +923,8 @@ mod tests {
         );
     }
 
-    /// `build_launch` must include `--data-dir <managed_home>` so the
-    /// vendor CLI writes credentials and conversation history inside
-    /// the the host app-owned profile directory.
+    /// `build_launch` must include `--data-dir <managed_home>` so the vendor CLI writes
+    /// credentials and conversation history inside the app-owned profile directory.
     #[tokio::test]
     async fn build_launch_sets_managed_data_dir() {
         let adapter = ClineAdapter::new();
@@ -1075,11 +1070,8 @@ mod tests {
         assert_ne!(a, profile_hash(&other));
     }
 
-    /// The qualification suite covers both negative and positive
-    /// probes, including the `pos.resume` probe that the plan
-    /// identifies as the continuity gate. Drift between the live
-    /// default suite and the inlined probe-id list is a
-    /// security-relevant diff — this test catches it.
+    /// The qualification suite covers both negative and positive probes, including the
+    /// `pos.resume` continuity probe.
     #[test]
     fn qualification_suite_includes_every_default_probe() {
         let adapter = ClineAdapter::new();
@@ -1100,9 +1092,7 @@ mod tests {
         );
     }
 
-    /// Negative probes are mandatory: a missing mandatory probe is
-    /// a security-relevant diff. The plan (§10) names every native
-    /// route as mandatory for Cline.
+    /// Negative probes are mandatory.
     #[test]
     fn qualification_suite_negative_probes_are_mandatory() {
         let adapter = ClineAdapter::new();

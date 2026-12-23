@@ -353,8 +353,7 @@ mod tests {
         }
     }
 
-    /// Headline PR 6 acceptance: the Codex adapter must produce
-    /// argv byte-equivalent to the frozen snapshot.
+    /// The Codex adapter's argv matches the frozen snapshot.
     #[tokio::test]
     async fn build_launch_argv_matches_frozen_snapshot() {
         let adapter = CodexAdapter::new();
@@ -411,8 +410,7 @@ mod tests {
         }
     }
 
-    /// Existing Codex event fixtures parse into the same
-    /// `NormalizedEvent`. PR 6 acceptance gate #2.
+    /// A Codex notification normalizes to a `NormalizedEvent`.
     #[test]
     fn normalize_provider_event_matches_legacy_for_agent_message_delta() {
         let adapter = CodexAdapter::new();

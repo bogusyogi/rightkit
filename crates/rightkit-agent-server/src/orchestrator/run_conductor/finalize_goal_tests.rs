@@ -2,7 +2,7 @@
 
 #[cfg(test)]
 mod finalize_goal_tests {
-    use rightkit_agent_orchestration::coding::completion::{CompletionInput, CompletionState};
+    use rightkit_agent_orchestration::coding::completion::CompletionInput;
     use rightkit_agent_orchestration::coding::run_governance::{
         GovernedArbiter, GovernedCompletionInput, RunDomain, RunGovernancePolicy, UnbackedVerdict,
     };

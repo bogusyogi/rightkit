@@ -382,6 +382,7 @@ mod adapt_contract_tests {
 
     #[tokio::test]
     async fn adapt_status_requires_daemon_authentication() {
+        crate::scratch_state::use_scratch_state();
         let app = crate::api::build_router(DaemonState::new("adapt-token"));
         let response = app
             .oneshot(
@@ -397,6 +398,7 @@ mod adapt_contract_tests {
 
     #[tokio::test]
     async fn adapt_status_reports_unavailable_without_membrane() {
+        crate::scratch_state::use_scratch_state();
         let app = crate::api::build_router(DaemonState::new("adapt-token"));
         let response = app
             .oneshot(

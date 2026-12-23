@@ -752,7 +752,7 @@ mod tests {
         assert_eq!(spawn.transcript_artifact.model_id, "deep/sec");
     }
 
-    // ----- Cross-worker prefix-cache sharing (ROADMAP P1) ---------------
+    // ----- Cross-worker prefix-cache sharing ---------------
 
     /// Records every task the worker observes so tests can inspect what
     /// the conductor stamped on each sibling.
@@ -806,7 +806,7 @@ mod tests {
         // Two sibling workers spawned under one conductor run with the
         // same identity + day MUST observe the SAME stable cache key on
         // their incoming `WorkerTask`. This is the structural guarantee
-        // behind cross-worker prefix-cache sharing (ROADMAP P1): sibling
+        // behind cross-worker prefix-cache sharing: sibling
         // workers cache-read against each other, not cache-break.
         let (worker, observed) = recording_worker();
         let conductor = Conductor::new(worker);

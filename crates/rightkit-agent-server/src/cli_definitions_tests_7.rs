@@ -18,14 +18,7 @@ fn parses_permission_management_commands() {
         }
     ));
 
-    let cli = parse(&[
-        "app",
-        "permission",
-        "rule-add",
-        "sess-1",
-        "deny",
-        "shell",
-    ]);
+    let cli = parse(&["app", "permission", "rule-add", "sess-1", "deny", "shell"]);
     match &cli.command {
         Command::Permission {
             command:
@@ -310,13 +303,7 @@ fn parses_run_max_budget_usd() {
 
 #[test]
 fn parses_run_system_prompt() {
-    let cli = parse(&[
-        "app",
-        "run",
-        "do it",
-        "--system-prompt",
-        "You are helpful.",
-    ]);
+    let cli = parse(&["app", "run", "do it", "--system-prompt", "You are helpful."]);
     match &cli.command {
         Command::Run { ref args, .. } => {
             assert_eq!(args.system_prompt.as_deref(), Some("You are helpful."));

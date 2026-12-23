@@ -1,8 +1,4 @@
-//! Tests for the P6 packet port: `rightkit_agent_orchestration::p6_inventory::artifacts`.
-//!
-//! Mirrors the behaviour exercised (directly or transitively) by the
-//! legacy JS in `src/lib/artifacts/{digests,paths}.mjs` and
-//! `src/lib/naming/{registry,migrations}.mjs`.
+//! Artifact digests and path safety in `p6_inventory::artifacts`.
 
 use std::path::Path;
 

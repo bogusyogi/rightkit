@@ -88,6 +88,7 @@ fn restart_round_trip() {
             note: "initial".into(),
         }),
         last_error: None,
+        proposal: None,
     };
     let capture = CaptureSnapshotRequest {
         run_id: "run-1".into(),
@@ -159,6 +160,7 @@ fn classifications_persisted() {
             modified_at: None,
             undo: None,
             last_error: None,
+            proposal: None,
         });
     }
     let capture = CaptureSnapshotRequest {
@@ -213,6 +215,7 @@ fn partial_failure_surfaces_last_error() {
         modified_at: None,
         undo: None,
         last_error: Some("write mid-flight: daemon lost connection".into()),
+        proposal: None,
     };
     let capture = CaptureSnapshotRequest {
         run_id: "run-3".into(),
@@ -269,6 +272,7 @@ fn stale_anchor_when_file_drifted() {
             note: "pre".into(),
         }),
         last_error: None,
+        proposal: None,
     };
     let capture = CaptureSnapshotRequest {
         run_id: "run-4".into(),
@@ -329,6 +333,7 @@ fn unified_and_split_diff_rendering() {
         modified_at: None,
         undo: None,
         last_error: None,
+        proposal: None,
     };
     let capture = CaptureSnapshotRequest {
         run_id: "run-5".into(),
@@ -345,6 +350,7 @@ fn unified_and_split_diff_rendering() {
         cursor: None,
         window: None,
         search: None,
+        mutation_id: None,
     });
     let split = store.diff_body(DiffBodyRequest {
         run_id: "run-5".into(),
@@ -354,6 +360,7 @@ fn unified_and_split_diff_rendering() {
         cursor: None,
         window: None,
         search: None,
+        mutation_id: None,
     });
     assert!(unified
         .rows
@@ -393,6 +400,7 @@ fn search_returns_match_count() {
         modified_at: None,
         undo: None,
         last_error: None,
+        proposal: None,
     };
     let capture = CaptureSnapshotRequest {
         run_id: "run-6".into(),
@@ -409,6 +417,7 @@ fn search_returns_match_count() {
         cursor: None,
         window: Some(1024),
         search: Some("hello".into()),
+        mutation_id: None,
     });
     let stats = response.search.expect("search present");
     assert!(stats.matches >= 1);
@@ -445,6 +454,7 @@ fn revision_comment_persists() {
             modified_at: None,
             undo: None,
             last_error: None,
+            proposal: None,
         }],
         expected_index_fingerprint: None,
     };
@@ -512,6 +522,7 @@ fn stage_and_revert_transitions() {
             note: "new file".into(),
         }),
         last_error: None,
+        proposal: None,
     };
     let capture = CaptureSnapshotRequest {
         run_id: "run-8".into(),
@@ -567,6 +578,7 @@ fn undo_fingerprint_mismatch_rejected() {
             note: "pre".into(),
         }),
         last_error: None,
+        proposal: None,
     };
     let capture = CaptureSnapshotRequest {
         run_id: "run-9".into(),
@@ -622,6 +634,7 @@ fn end_card_emits_classification_counts() {
                 modified_at: None,
                 undo: None,
                 last_error: None,
+                proposal: None,
             },
             ChangeEntry {
                 mutation_id: "b".into(),
@@ -643,6 +656,7 @@ fn end_card_emits_classification_counts() {
                 modified_at: None,
                 undo: None,
                 last_error: None,
+                proposal: None,
             },
         ],
         expected_index_fingerprint: None,
@@ -678,9 +692,7 @@ fn daemon_sink_records_observed_mutation_and_created_file_undo() {
     let store_dir = dir.path().join("store");
     std::fs::create_dir_all(&store_dir).unwrap();
     let store = RunChangeStore::open(store_dir).unwrap();
-    store.bind_file_service(Arc::new(
-        rightkit_agent_coding_tools::FileService::default(),
-    ));
+    store.bind_file_service(Arc::new(rightkit_agent_coding_tools::FileService::default()));
     let sink = DaemonRunChangesSink {
         store: Arc::clone(&store),
     };
@@ -744,9 +756,7 @@ fn daemon_sink_restores_exact_pre_effect_modified_content() {
     let store_dir = dir.path().join("store");
     std::fs::create_dir_all(&store_dir).unwrap();
     let store = RunChangeStore::open(store_dir).unwrap();
-    store.bind_file_service(Arc::new(
-        rightkit_agent_coding_tools::FileService::default(),
-    ));
+    store.bind_file_service(Arc::new(rightkit_agent_coding_tools::FileService::default()));
     let sink = DaemonRunChangesSink {
         store: Arc::clone(&store),
     };
@@ -933,6 +943,7 @@ fn partial_classification_is_not_laundered_by_secret_detection() {
             modified_at: None,
             undo: None,
             last_error: Some("partial write".into()),
+            proposal: None,
         }],
         expected_index_fingerprint: None,
     };
@@ -1015,6 +1026,7 @@ mod eff008_undo_revision_safety {
                 note: "pre-image".into(),
             }),
             last_error: None,
+            proposal: None,
         }
     }
 
@@ -1051,8 +1063,8 @@ mod eff008_undo_revision_safety {
         // External edit after the agent committed.
         std::fs::write(&file, "user edited afterwards\n").unwrap();
 
-        let error = apply_undo(&root, &entry, &undo)
-            .expect_err("undo must refuse to clobber newer bytes");
+        let error =
+            apply_undo(&root, &entry, &undo).expect_err("undo must refuse to clobber newer bytes");
         assert!(
             error.contains("changed after the agent wrote it"),
             "expected a typed staleness conflict, got: {error}"
@@ -1111,8 +1123,7 @@ mod eff008_undo_revision_safety {
         let (_dir, root) = workspace_tempdir();
         let entry = undo_entry(&root, "gone.txt", "", &undo_marker("DELETE"));
         let undo = entry.undo.clone().unwrap();
-        apply_undo(&root, &entry, &undo)
-            .expect("removing an already-absent file must not fail");
+        apply_undo(&root, &entry, &undo).expect("removing an already-absent file must not fail");
     }
 
     /// Reversal of a delete: the agent removed the file, undo recreates it.

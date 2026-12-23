@@ -1,11 +1,10 @@
 #[cfg(test)]
 mod client_presence_reaper_tests {
     use crate::api::SharedStorage;
-    use crate::main_runtime::{any_session_running, DaemonState};
+    use crate::main_runtime::any_session_running;
 
-    /// Before the fix, this call (from a plain, non-multi-thread async test)
-    /// panicked because `any_session_running` called `blocking_lock()`
-    /// synchronously inside an `async fn` with no `spawn_blocking` wrapper.
+    /// `any_session_running` is callable from a current-thread runtime: it must
+    /// not call `blocking_lock()` directly inside an `async fn`.
     #[tokio::test]
     async fn any_session_running_does_not_panic_under_current_thread_runtime() {
         let temp = tempfile::tempdir().unwrap();
@@ -15,7 +14,7 @@ mod client_presence_reaper_tests {
         let storage =
             rightkit_agent_engine_storage::Storage::open(&db_path).expect("open fresh db");
         let shared = SharedStorage::new(storage);
-        let state = DaemonState::new("test-token").with_storage(shared.clone());
+        let state = crate::scratch_state::scratch_daemon().with_storage(shared.clone());
 
         let live = state.create_session(
             "presence-session",
@@ -74,7 +73,7 @@ mod client_presence_reaper_tests {
         let storage =
             rightkit_agent_engine_storage::Storage::open(&db_path).expect("open fresh db");
         let shared = SharedStorage::new(storage);
-        let state = DaemonState::new("test-token").with_storage(shared.clone());
+        let state = crate::scratch_state::scratch_daemon().with_storage(shared.clone());
 
         let live = state.create_session(
             "idle-session",
@@ -105,7 +104,7 @@ mod client_presence_reaper_tests {
 
     #[tokio::test]
     async fn any_session_running_false_with_no_storage_and_no_live_sessions() {
-        let state = DaemonState::new("test-token");
+        let state = crate::scratch_state::scratch_daemon();
         assert!(!any_session_running(&state).await);
     }
 
@@ -113,7 +112,7 @@ mod client_presence_reaper_tests {
     async fn active_turn_is_authoritative_without_storage() {
         let temp = tempfile::tempdir().unwrap();
         let dir = temp.path().to_path_buf();
-        let state = DaemonState::new("test-token");
+        let state = crate::scratch_state::scratch_daemon();
         let live = state.create_session(
             "active-no-storage",
             None,
@@ -129,13 +128,13 @@ mod client_presence_reaper_tests {
         assert!(!any_session_running(&state).await);
     }
 
-    /// Lane-5 keep-alive: with `keep_daemon_resident` set, the reaper must
+    /// With `keep_daemon_resident` set, the reaper must
     /// skip its self-exit decision even after every client has detached.
     /// Without the flag and no live session, the owner's exit rule reports
     /// "shut down" once the linger window has elapsed.
     #[test]
     fn exit_rule_reports_shutdown_after_the_last_client_detaches_and_the_linger_elapses() {
-        let state = DaemonState::new("test-token");
+        let state = crate::scratch_state::scratch_daemon();
         let start = std::time::Instant::now();
         let grant = state
             .presence
@@ -168,7 +167,7 @@ mod client_presence_reaper_tests {
         let storage =
             rightkit_agent_engine_storage::Storage::open(&db_path).expect("open fresh db");
         let shared = SharedStorage::new(storage);
-        let mut state = DaemonState::new("test-token").with_storage(shared.clone());
+        let mut state = crate::scratch_state::scratch_daemon().with_storage(shared.clone());
         state.licensed_features = std::sync::Arc::new(std::sync::Mutex::new({
             let mut s = std::collections::HashSet::new();
             s.insert("schedules".to_string());

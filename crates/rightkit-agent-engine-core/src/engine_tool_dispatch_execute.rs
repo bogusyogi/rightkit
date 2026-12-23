@@ -608,9 +608,12 @@ mod pre_commit_gate_tests {
     }
 
     #[tokio::test]
+    #[cfg_attr(
+        windows,
+        ignore = "starts a sandboxed program, which writes a profile for the user's account"
+    )]
     async fn staged_diff_is_empty_outside_a_repo() {
-        let dir = std::env::temp_dir().join("cr-precommit-norepo-test");
-        let _ = std::fs::create_dir_all(&dir);
-        assert_eq!(staged_git_diff(&dir).await, "");
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(staged_git_diff(dir.path()).await, "");
     }
 }

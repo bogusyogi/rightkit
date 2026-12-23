@@ -126,9 +126,11 @@ async fn qualified_permission_rule_denies_shell_command_match() {
         PermissionMode::Bypass,
         Arc::new(Mutex::new(store)),
     );
+    let shell_reached = record_shell(&mut e);
 
     let out = e.submit_user_message("push").await.unwrap();
     assert_eq!(out, "after deny");
+    assert_eq!(shell_reached.load(std::sync::atomic::Ordering::SeqCst), 0);
     let denied = e.transcript().messages().iter().any(|m| {
         matches!(
             m,

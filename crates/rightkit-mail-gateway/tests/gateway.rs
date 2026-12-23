@@ -28,7 +28,7 @@ fn a_new_agent_is_read_only_and_its_key_verifies_until_revoked() {
         Verified::Agent(a) => {
             assert_eq!(a.id, id);
             assert_eq!(a.profile, Profile::ReadOnly);
-            assert!(a.accounts.is_empty());
+            assert!(a.scopes.is_empty());
         }
         other => panic!("expected an agent, got {other:?}"),
     }

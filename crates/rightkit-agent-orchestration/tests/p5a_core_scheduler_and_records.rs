@@ -1,9 +1,4 @@
-//! Packet P5a-core integration tests: exercise the p5_core public API
-//! surface for the src/lib/core scheduler and small record ports
-//! (scheduler.mjs, completeness.mjs, judgment-packets.mjs,
-//! reviewer-policy.mjs, claim-levels.mjs, run-layout.mjs,
-//! plan-stages/registry.mjs) from outside the crate, the way a caller
-//! would use them.
+//! Integration tests for the `p5_core` scheduler and record API, from outside the crate.
 
 use rightkit_agent_orchestration::p5_core::{
     achieved_claim_level, build_judgment_packet, reconcile_claim, required_stages_for,

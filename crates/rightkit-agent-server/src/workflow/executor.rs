@@ -1587,7 +1587,7 @@ mod tests {
             "spec": {
                 "inputs": {},
                 "budgets": {"maxTokens": 1024},
-                "workspace": {"root": "/tmp/coderight-test", "trust": "trusted"}
+                "workspace": {"root": "/tmp/fixture-workspace", "trust": "trusted"}
             }
         })
         .to_string();
@@ -1784,13 +1784,7 @@ mod tests {
             max_total_concurrent: 1,
             max_input_bytes: 1024,
         };
-        let executor = NodeExecutor::new(
-            storage.clone(),
-            supervisor,
-            dispatcher,
-            clock,
-            limiters,
-        );
+        let executor = NodeExecutor::new(storage.clone(), supervisor, dispatcher, clock, limiters);
 
         let pass = executor.run_pass(claim).await.expect("run_pass succeeds");
         match pass {
@@ -1856,8 +1850,7 @@ mod tests {
             max_total_concurrent: 0,
             max_input_bytes: 1024,
         };
-        let executor =
-            NodeExecutor::new(storage, supervisor, dispatcher, clock, limiters);
+        let executor = NodeExecutor::new(storage, supervisor, dispatcher, clock, limiters);
 
         let pass = executor.run_pass(claim).await.expect("run_pass");
         assert!(

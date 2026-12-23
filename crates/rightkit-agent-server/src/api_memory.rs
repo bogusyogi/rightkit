@@ -401,6 +401,7 @@ mod tests {
 
     #[tokio::test]
     async fn memory_write_rejects_lower_trust_sources() {
+        crate::scratch_state::use_scratch_state();
         let memory = crate::test_support::FakeMemoryBackend::new();
         let app = crate::api::build_router(DaemonState::new("").with_memory_backend(memory));
         let response = app

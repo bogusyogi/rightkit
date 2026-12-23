@@ -578,6 +578,7 @@ async fn journey_command_names(app: &axum::Router) -> Vec<String> {
 
 #[tokio::test]
 async fn a_builtin_command_beats_a_plugin_and_unknown_input_is_reported() {
+    crate::scratch_state::use_scratch_state();
     let plugins = unique_temp_dir("journey-shadow");
     write_executable_test_plugin(
         &plugins,
@@ -597,6 +598,7 @@ async fn a_builtin_command_beats_a_plugin_and_unknown_input_is_reported() {
 
 #[tokio::test]
 async fn disabling_and_removing_a_plugin_leaves_no_stale_command() {
+    crate::scratch_state::use_scratch_state();
     let plugins = unique_temp_dir("journey-reload");
     write_executable_test_plugin(
         &plugins,
@@ -636,6 +638,7 @@ async fn disabling_and_removing_a_plugin_leaves_no_stale_command() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn rename_archive_and_delete_are_read_back_from_storage_by_a_new_daemon() {
+    crate::scratch_state::use_scratch_state();
     let root = unique_temp_dir("journey-persisted");
     let (state, storage) = contract_state(&root);
     state.create_session("cl-parent", None, &root.to_string_lossy(), "Before", None);
@@ -715,6 +718,7 @@ async fn a_fork_is_searchable_and_exports_the_conversation_as_markdown_and_html(
 
 #[tokio::test]
 async fn a_paused_schedule_refuses_to_run_and_an_unknown_one_is_404() {
+    crate::scratch_state::use_scratch_state();
     let root = unique_temp_dir("journey-paused-schedule");
     write_schedule_fixture(&root);
     let _trust = trust_test_workspaces(&[root.as_path()]);

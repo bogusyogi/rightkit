@@ -303,6 +303,7 @@ mod tests {
 
     #[tokio::test]
     async fn tool_schemas_route_lists_default_tool_contracts() {
+        crate::scratch_state::use_scratch_state();
         let app = crate::api::build_router(DaemonState::new(""));
         let (status, json) = json_get(app, "/tool-schemas").await;
 
@@ -319,6 +320,7 @@ mod tests {
 
     #[tokio::test]
     async fn tool_schema_validate_accepts_valid_arguments() {
+        crate::scratch_state::use_scratch_state();
         let app = crate::api::build_router(DaemonState::new(""));
         let body = serde_json::json!({
             "toolName": "read_file",
@@ -333,6 +335,7 @@ mod tests {
 
     #[tokio::test]
     async fn tool_schema_validate_reports_missing_and_wrong_type_arguments() {
+        crate::scratch_state::use_scratch_state();
         let app = crate::api::build_router(DaemonState::new(""));
         let body = serde_json::json!({
             "toolName": "read_file",
@@ -354,6 +357,7 @@ mod tests {
 
     #[tokio::test]
     async fn tool_schema_validate_rejects_unknown_tool() {
+        crate::scratch_state::use_scratch_state();
         let app = crate::api::build_router(DaemonState::new(""));
         let body = serde_json::json!({
             "toolName": "not_a_tool",

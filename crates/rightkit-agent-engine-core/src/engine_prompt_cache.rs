@@ -411,6 +411,7 @@ mod tests {
     }
 
     fn rig() -> Rig {
+        crate::engine::tests::use_scratch_state();
         let workspace = tempfile::tempdir().expect("workspace");
         let conduit = Arc::new(Conduit::new(1024));
         let mut engine = SessionEngine::new(

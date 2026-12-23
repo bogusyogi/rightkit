@@ -927,9 +927,6 @@ mod tests {
             .as_object()
             .expect("components.schemas object");
         let serialized = serde_json::to_string(&schema).unwrap();
-        for (name, _) in components {
-            let _ = name; // components exist; nothing further asserted here.
-        }
         let mut cursor = 0;
         let needle = "\"$ref\":\"#/components/schemas/";
         while let Some(pos) = serialized[cursor..].find(needle) {

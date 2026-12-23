@@ -566,6 +566,7 @@ mod finalize_goal_integration_tests {
     /// updates without parsing prose.
     #[tokio::test]
     async fn finalize_goal_unbacked_keeps_session_active_and_emits_typed_rejection() {
+        crate::scratch_state::use_scratch_state();
         let state = DaemonState::new("test-token-deadbeef");
         state.create_session("s1", None, "/tmp", "s1", None);
         seed_goal_state(state.get_session("s1").as_ref().unwrap());
@@ -609,6 +610,7 @@ mod finalize_goal_integration_tests {
     /// call, not just the arbiter unit test.
     #[tokio::test]
     async fn finalize_goal_refused_after_cap_downgrades_to_unmet() {
+        crate::scratch_state::use_scratch_state();
         let state = DaemonState::new("test-token-deadbeef");
         state.create_session("s1", None, "/tmp", "s1", None);
         seed_goal_state(state.get_session("s1").as_ref().unwrap());
@@ -664,6 +666,7 @@ mod finalize_goal_integration_tests {
         let storage = Arc::new(tokio::sync::Mutex::new(
             rightkit_agent_engine_storage::Storage::open_in_memory().unwrap(),
         ));
+        crate::scratch_state::use_scratch_state();
         let state = DaemonState::new("test-token-deadbeef").with_storage(storage.clone());
         state.create_session("victory", None, "/tmp", "victory", None);
         for _ in 0..200 {

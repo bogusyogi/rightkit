@@ -1,4 +1,4 @@
-//! Tests for the L1b `validate_handoff.py` port.
+//! Tests for the handoff validator.
 
 use rightkit_agent_orchestration_handoff::l1b_port::{
     concrete, label_value, normalized_path, table_rows, validate_handoff,

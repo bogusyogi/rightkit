@@ -1,7 +1,4 @@
 mod tests {
-    // Test-only: env/state guards intentionally held across `.await` to serialize
-    // tests that mutate process env / shared state. Not a production deadlock path.
-    #![allow(clippy::await_holding_lock, clippy::field_reassign_with_default)]
     use super::api_session_bindings::session_spec_id;
     use super::api_session_config::SessionEntryOutcome;
     use super::api_session_contract::{

@@ -1,6 +1,5 @@
 #[cfg(test)]
 mod tests_workspaces {
-    #![allow(clippy::await_holding_lock)]
     use super::tests_support::*;
     use super::*;
     use axum::body::Body;
@@ -10,6 +9,7 @@ mod tests_workspaces {
     use tower::ServiceExt;
     #[tokio::test]
     async fn execution_backend_doctor_reports_local_workspace() {
+        crate::scratch_state::use_scratch_state();
         let app = crate::api::build_router(DaemonState::new(""));
         let resp = app
             .oneshot(
@@ -35,6 +35,7 @@ mod tests_workspaces {
 
     #[tokio::test]
     async fn execution_backend_doctor_404s_unknown_backend() {
+        crate::scratch_state::use_scratch_state();
         let app = crate::api::build_router(DaemonState::new(""));
         let resp = app
             .oneshot(
@@ -52,6 +53,7 @@ mod tests_workspaces {
 
     #[tokio::test]
     async fn execution_workspace_routes_create_and_list_backend_workspace() {
+        crate::scratch_state::use_scratch_state();
         let root = test_workspace("workspaces");
         let root_query = encode_query_value(&root.to_string_lossy());
         let app = crate::api::build_router(DaemonState::new(""));
@@ -110,6 +112,7 @@ mod tests_workspaces {
 
     #[tokio::test]
     async fn execution_workspace_create_rejects_unknown_backend() {
+        crate::scratch_state::use_scratch_state();
         let root = test_workspace("unknown-backend");
         let root_query = encode_query_value(&root.to_string_lossy());
         let app = crate::api::build_router(DaemonState::new(""));

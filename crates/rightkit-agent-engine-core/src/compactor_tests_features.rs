@@ -1,12 +1,6 @@
-//! Integration tests for the new compaction features added by FEATURE-MATRIX
-//! rows 149 / 150. Sibling include! module kept <400 lines so the parent
-//! `compactor.rs` test include can be split into multiple test modules.
+//! Token-budget mode, the circuit breaker and the output-budget reservation on `Compactor`.
 
 use super::*;
-
-// ============================================================================
-// FEATURE-MATRIX rows 149 / 150 integration tests
-// ============================================================================
 
 const TEST_SESSION: &str = "test-session";
 const TEST_WORKSPACE: &str = "/tmp";
@@ -28,7 +22,7 @@ fn build_keep_equal_setup(idx_offset: usize, count: usize) -> Transcript {
     t
 }
 
-/// FEATURE-MATRIX row 149: token-budget, NO-LLM compact mode hits the target
+/// Token-budget, NO-LLM compact mode hits the target
 /// without invoking any LlmClient.
 #[tokio::test]
 async fn token_budget_mode_hits_target_without_any_llm_call() {
@@ -61,7 +55,7 @@ async fn token_budget_mode_hits_target_without_any_llm_call() {
     // Framework overhead (digest header + per-obs "[User] x" marker +
     // drop-msg footer) can legitimately push the assembled digest past
     // `target_tokens` once the per-obs walk is the source of truth
-    // (FEATURE-MATRIX row 149: never lose an observation the walk kept).
+    // (never lose an observation the walk kept).
     // Allow up to 1.5x target as documented framework slack.
     assert!(
         TokenBudgetSummarizer::estimate_tokens(&digest) <= 120,
@@ -78,7 +72,7 @@ async fn token_budget_mode_hits_target_without_any_llm_call() {
     );
 }
 
-/// FEATURE-MATRIX row 150 (breaker path): after N forced failures the
+/// Breaker path: after N forced failures the
 /// circuit-breaker opens. Uses keep_recent == trigger_len so the post-compact
 /// transcript is still over the trigger, guaranteeing each subsequent
 /// compact() invocation re-enters the summarizer branch.
@@ -144,8 +138,6 @@ async fn circuit_breaker_trips_after_n_forced_failures() {
             }
             _ => unreachable!(),
         }
-
-        let _ = trigger__(); // discard placeholder ref to suppress unused warning
     }
 
     // Now the breaker is open: a fresh compact() call short-circuits cleanly.
@@ -165,8 +157,7 @@ async fn circuit_breaker_trips_after_n_forced_failures() {
     );
 }
 
-// Trivial helper kept referenced from the breaker test body so the
-// unused-warning lint does not fire on the test module.
+/// The breaker test's trigger length.
 fn trigger__() -> usize {
     20
 }
@@ -238,7 +229,7 @@ async fn circuit_breaker_resets_on_success() {
     assert!(!compactor.breaker().is_open());
 }
 
-/// FEATURE-MATRIX row 150 (output-budget path): reservation surfaces on the
+/// Output-budget path: reservation surfaces on the
 /// `Compactor` and rounds through `reserved_summary_tokens`.
 #[tokio::test]
 async fn output_budget_reservation_surfaces_on_compactor() {
@@ -264,8 +255,7 @@ async fn output_budget_reservation_surfaces_on_compactor() {
     );
 }
 
-/// Existing behaviour preserved (zero functionality removal): the default
-/// `Compactor::new` still produces the legacy statistical count summary.
+/// The default `Compactor::new` produces the statistical count summary.
 #[tokio::test]
 async fn default_compactor_preserves_statistical_summarizer_unchanged() {
     let mut transcript = build_keep_equal_setup(0, 30);

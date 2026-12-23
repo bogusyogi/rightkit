@@ -1185,7 +1185,8 @@ mod origin_seam_integration_tests {
     }
 }
 
-#[cfg(all(test, feature = "host"))]
+#[cfg(test)]
+#[cfg(feature = "host")]
 mod sandbox_grant_retry_tests {
     //! One operator approval buys one rerun of one exact call; without it the
     //! sandbox denial stands.

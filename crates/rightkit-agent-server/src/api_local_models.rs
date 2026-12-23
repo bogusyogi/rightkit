@@ -1086,6 +1086,7 @@ mod tests {
 
     #[tokio::test]
     async fn local_model_hardware_route_returns_cpu_threads() {
+        crate::scratch_state::use_scratch_state();
         install_process_authority();
         let app = crate::api::build_router(DaemonState::new(""));
         let resp = app
@@ -1134,6 +1135,7 @@ mod tests {
 
     #[tokio::test]
     async fn local_model_catalog_route_returns_recommendations() {
+        crate::scratch_state::use_scratch_state();
         install_process_authority();
         let app = crate::api::build_router(DaemonState::new(""));
         let resp = app
@@ -1153,6 +1155,7 @@ mod tests {
 
     #[tokio::test]
     async fn local_model_add_provider_returns_route_suggestion() {
+        crate::scratch_state::use_scratch_state();
         let workspace = temp_path("local-model-provider");
         std::fs::create_dir_all(&workspace).unwrap();
         let app = crate::api::build_router(DaemonState::new(""));
@@ -1178,18 +1181,16 @@ mod tests {
         let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
         assert_eq!(json["apiKeyRequired"], false);
         assert_eq!(json["providerId"], "ollama-local");
-        // Persisted, not live: the daemon resolves its engine provider once at
-        // boot, so a newly written route cannot be active in this process. The
-        // old `applied: true` here asserted a success the runtime never
-        // delivered — a caller that trusted it saw an inert route with no error.
+        // Persisted, not live: the daemon resolves its engine provider once at boot, so a
+        // newly written route cannot be active in this process.
         assert_eq!(json["applied"], false);
         assert_eq!(json["requiresRestart"], true);
         assert_eq!(json["activeInRunningDaemon"], false);
         assert_eq!(json["scope"], "workspace");
         assert_eq!(json["setDefault"], true);
 
-        let config = std::fs::read_to_string(workspace_config_path(&workspace))
-            .expect("workspace config");
+        let config =
+            std::fs::read_to_string(workspace_config_path(&workspace)).expect("workspace config");
         assert!(config.contains("[model]"), "{config}");
         assert!(
             config.contains("default-model = \"qwen2.5-coder:7b\""),
@@ -1209,6 +1210,7 @@ mod tests {
 
     #[tokio::test]
     async fn local_model_add_provider_rejects_metadata_endpoint_without_approval() {
+        crate::scratch_state::use_scratch_state();
         let workspace = temp_path("local-model-metadata-denied");
         std::fs::create_dir_all(&workspace).unwrap();
         let app = crate::api::build_router(DaemonState::new(""));
@@ -1236,6 +1238,7 @@ mod tests {
 
     #[tokio::test]
     async fn local_model_add_provider_allows_private_target_with_explicit_approval() {
+        crate::scratch_state::use_scratch_state();
         let workspace = temp_path("local-model-private-approved");
         std::fs::create_dir_all(&workspace).unwrap();
         let app = crate::api::build_router(DaemonState::new(""));
@@ -1260,14 +1263,15 @@ mod tests {
         let body = resp.into_body().collect().await.unwrap().to_bytes();
         let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
         assert_eq!(json["approvedPrivate"], true);
-        let config = std::fs::read_to_string(workspace_config_path(&workspace))
-            .expect("workspace config");
+        let config =
+            std::fs::read_to_string(workspace_config_path(&workspace)).expect("workspace config");
         assert!(config.contains("approved-private = true"), "{config}");
         let _ = std::fs::remove_dir_all(&workspace);
     }
 
     #[tokio::test]
     async fn local_model_mutations_reject_lower_trust_sources() {
+        crate::scratch_state::use_scratch_state();
         let workspace = temp_path("local-model-untrusted");
         std::fs::create_dir_all(&workspace).unwrap();
         let app = crate::api::build_router(DaemonState::new(""));
@@ -1321,6 +1325,7 @@ mod tests {
 
     #[tokio::test]
     async fn local_model_probe_reads_openai_models_endpoint() {
+        crate::scratch_state::use_scratch_state();
         let mut server = mockito::Server::new_async().await;
         let _mock = server
             .mock("GET", "/v1/models")
@@ -1357,6 +1362,7 @@ mod tests {
 
     #[tokio::test]
     async fn local_model_chat_smoke_posts_openai_chat_completion() {
+        crate::scratch_state::use_scratch_state();
         let reply = format!("{} local model ok", crate::host_identity::app());
         let mut server = mockito::Server::new_async().await;
         let _mock = server

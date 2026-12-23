@@ -2664,11 +2664,13 @@ mod daemon_router_gate_tests {
     }
 
     fn disabled_state() -> DaemonState {
+        crate::scratch_state::use_scratch_state();
         // Gate OFF, no per-router state — the surface must NOT be merged.
         DaemonState::new("").with_workflows_feature(FeatureGate::from_bool(false))
     }
 
     fn enabled_state(shared: SharedStorage) -> DaemonState {
+        crate::scratch_state::use_scratch_state();
         let api_state = WorkflowApiState::new(shared, FeatureGate::from_bool(true));
         DaemonState::new("")
             .with_storage(api_state.storage.clone())
@@ -2826,6 +2828,7 @@ mod tests {
     /// surfaces) and `DaemonState.workflow_api_state.storage` (used by the
     /// workflow handlers).
     fn gated_state(enabled: bool) -> DaemonState {
+        crate::scratch_state::use_scratch_state();
         let shared = open_storage();
         let api_state = WorkflowApiState::new(shared.clone(), FeatureGate::from_bool(enabled));
         DaemonState::new("")
@@ -3075,6 +3078,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_run_pauses_resumes_cancels_and_its_journal_is_durable() {
+        crate::scratch_state::use_scratch_state();
         let workspace = tempfile::tempdir().unwrap();
         let shared = open_storage();
         let state = |shared: SharedStorage| {

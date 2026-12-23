@@ -183,6 +183,12 @@ extra_build = [
   "cargo build -p rightkit-agent-tools --locked --release",
 ]
 
+[workspace.rightkit-agent-orchestration]
+features = "coding,spend"
+# coding-host links the OS credential store: only the supervision tests, which touch none, run with it.
+extra_b = ["cargo test -p rightkit-agent-orchestration --locked --release --features coding-host,spend --lib --no-run"]
+extra_tests = ["cargo test -p rightkit-agent-orchestration --locked --release --features coding-host,spend --lib coding::supervision::"]
+
 [workspace.rightkit-agent-engine-storage]
 features = "workflow"
 
@@ -190,7 +196,7 @@ features = "workflow"
 features = "legion"
 
 [workspace.rightkit-agents]
-features = "driver_host,session"
+features = "driver_host,session,agent_acp"
 
 [workspace.rightkit-android]
 features = "models,vault-jni"

@@ -1,8 +1,4 @@
-#![allow(clippy::result_large_err)] // the kernel lanes return the crate's KernelError, which carries diagnostic context
-//! Integration tests for the ported `p5_core::kernel_*` modules (packet
-//! P5d), mirroring key end-to-end cases from
-//! `src/packages/kernel/{index.mjs,lib/*.mjs}`. Exercises the crate's public
-//! entry points rather than internal helpers.
+//! Integration tests for the `p5_core::kernel_*` modules through the crate's public entry points.
 
 use rightkit_agent_orchestration::p5_core::{
     bind_run_identity, digest_content, mint_id, negotiate_capabilities, now_millis, random_entropy,

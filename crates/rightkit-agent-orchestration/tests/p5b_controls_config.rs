@@ -1,8 +1,4 @@
-//! Integration coverage for the P5b-controls-config packet's production
-//! entry points: control/pack validation, source ingest, and config
-//! merge/validate. Mirrors the intent of the JS suites under
-//! tests/controls/** and tests/config/** at the level this port reaches
-//! (see the packet report for exact per-file status).
+//! Control and pack validation, source ingest, and config merge and validation.
 
 use rightkit_agent_orchestration::p5_core::config_core::{
     merge_config, validate_config, CONFIG_SCHEMA_VERSION,

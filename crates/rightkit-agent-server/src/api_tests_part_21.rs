@@ -1,11 +1,14 @@
 #[tokio::test]
 async fn scheduled_sessions_require_schedule_admin_toolset_for_schedule_management() {
+    crate::scratch_state::use_scratch_state();
     let root = unique_temp_dir("schedules-admin-policy");
     write_schedule_fixture(&root);
     let admin_root = unique_temp_dir("schedules-admin-policy-allowed");
     write_schedule_fixture(&admin_root);
     let _trust = trust_test_workspaces(&[root.as_path(), admin_root.as_path()]);
-    let schedules_path = root.join(rightkit_agent_config::state_dir_name()).join("schedules.json");
+    let schedules_path = root
+        .join(rightkit_agent_config::state_dir_name())
+        .join("schedules.json");
     let mut schedules: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(&schedules_path).unwrap()).unwrap();
     schedules["daily-review"]["toolset"] = serde_json::json!("full");
@@ -46,7 +49,9 @@ async fn scheduled_sessions_require_schedule_admin_toolset_for_schedule_manageme
         .iter()
         .any(|tool| tool == "schedule_cron"));
 
-    let admin_schedules_path = admin_root.join(rightkit_agent_config::state_dir_name()).join("schedules.json");
+    let admin_schedules_path = admin_root
+        .join(rightkit_agent_config::state_dir_name())
+        .join("schedules.json");
     let mut admin_schedules: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(&admin_schedules_path).unwrap()).unwrap();
     admin_schedules["daily-review"]["toolset"] = serde_json::json!("schedule-admin");
@@ -116,6 +121,7 @@ async fn eff001_scheduled_provider(
 #[cfg(feature = "qualification")]
 #[tokio::test]
 async fn eff001_scheduled_run_now_reaches_shared_admission_trace() {
+    crate::scratch_state::use_scratch_state();
     rightkit_agent_coding_tools::process_resource_authority::install_process_resource_profile(
         rightkit_agent_coding_tools::process_resource_authority::ResourceProfile::Expanded,
     )
@@ -123,7 +129,9 @@ async fn eff001_scheduled_run_now_reaches_shared_admission_trace() {
     let root = unique_temp_dir("eff001-scheduled");
     write_schedule_fixture(&root);
     let _trust = trust_test_workspaces(&[root.as_path()]);
-    let schedules_path = root.join(rightkit_agent_config::state_dir_name()).join("schedules.json");
+    let schedules_path = root
+        .join(rightkit_agent_config::state_dir_name())
+        .join("schedules.json");
     let mut schedules: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(&schedules_path).unwrap()).unwrap();
     schedules["daily-review"]["toolset"] = serde_json::json!("full");
@@ -263,15 +271,14 @@ async fn eff001_scheduled_run_now_reaches_shared_admission_trace() {
         ],
         "scheduled admission diagnostics: transcript={transcript:?}, pending={pending:?}, persistence={persistence:?}");
     assert!(trace.is_canonically_ordered("eff001-scheduled-9f7e"));
-    assert!(rightkit_agent_engine_core::admission_trace::reached_execute(
-        "eff001-scheduled-9f7e"
-    ));
+    assert!(rightkit_agent_engine_core::admission_trace::reached_execute("eff001-scheduled-9f7e"));
     provider.abort();
     let _ = std::fs::remove_dir_all(root);
 }
 
 #[tokio::test]
 async fn run_schedule_now_executes_script_only_allowlisted_command_as_artifact() {
+    crate::scratch_state::use_scratch_state();
     let root = unique_temp_dir("schedules-script-only");
     write_schedule_fixture(&root);
     let _trust = trust_test_workspaces(&[root.as_path()]);
@@ -280,7 +287,9 @@ async fn run_schedule_now_executes_script_only_allowlisted_command_as_artifact()
     } else {
         "printf scheduled-script-ok"
     };
-    let schedules_path = root.join(rightkit_agent_config::state_dir_name()).join("schedules.json");
+    let schedules_path = root
+        .join(rightkit_agent_config::state_dir_name())
+        .join("schedules.json");
     let mut schedules: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(&schedules_path).unwrap()).unwrap();
     schedules["daily-review"]["mode"] = serde_json::json!("scriptOnly");
@@ -330,6 +339,7 @@ async fn run_schedule_now_executes_script_only_allowlisted_command_as_artifact()
 
 #[tokio::test]
 async fn run_schedule_now_times_out_script_only_command() {
+    crate::scratch_state::use_scratch_state();
     let root = unique_temp_dir("schedules-script-only-timeout");
     write_schedule_fixture(&root);
     let _trust = trust_test_workspaces(&[root.as_path()]);
@@ -338,7 +348,9 @@ async fn run_schedule_now_times_out_script_only_command() {
     } else {
         "sleep 5; echo late-script-output"
     };
-    let schedules_path = root.join(rightkit_agent_config::state_dir_name()).join("schedules.json");
+    let schedules_path = root
+        .join(rightkit_agent_config::state_dir_name())
+        .join("schedules.json");
     let mut schedules: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(&schedules_path).unwrap()).unwrap();
     schedules["daily-review"]["mode"] = serde_json::json!("scriptOnly");
@@ -388,10 +400,13 @@ async fn run_schedule_now_times_out_script_only_command() {
 
 #[tokio::test]
 async fn run_schedule_now_rejects_nonlocal_script_backend() {
+    crate::scratch_state::use_scratch_state();
     let root = unique_temp_dir("schedules-script-only-nonlocal-backend");
     write_schedule_fixture(&root);
     let _trust = trust_test_workspaces(&[root.as_path()]);
-    let schedules_path = root.join(rightkit_agent_config::state_dir_name()).join("schedules.json");
+    let schedules_path = root
+        .join(rightkit_agent_config::state_dir_name())
+        .join("schedules.json");
     let mut schedules: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(&schedules_path).unwrap()).unwrap();
     schedules["daily-review"]["mode"] = serde_json::json!("scriptOnly");
@@ -441,6 +456,7 @@ async fn run_schedule_now_rejects_nonlocal_script_backend() {
 
 #[tokio::test]
 async fn schedule_delivery_failure_does_not_discard_script_result() {
+    crate::scratch_state::use_scratch_state();
     let root = unique_temp_dir("schedules-delivery-result");
     write_schedule_fixture(&root);
     let _trust = trust_test_workspaces(&[root.as_path()]);
@@ -450,7 +466,9 @@ async fn schedule_delivery_failure_does_not_discard_script_result() {
         "printf delivery-result-ok"
     };
     let delivered_path = root.join("delivered-script-output.txt");
-    let schedules_path = root.join(rightkit_agent_config::state_dir_name()).join("schedules.json");
+    let schedules_path = root
+        .join(rightkit_agent_config::state_dir_name())
+        .join("schedules.json");
     let mut schedules: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(&schedules_path).unwrap()).unwrap();
     schedules["daily-review"]["mode"] = serde_json::json!("scriptOnly");

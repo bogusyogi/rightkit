@@ -32,7 +32,10 @@ async fn lower_trust_skill_request_status(
             .method(method)
             .uri(uri)
             .header("content-type", "application/json")
-            .header(rightkit_agent_daemon::authority::source_trust_header(), "untrusted")
+            .header(
+                rightkit_agent_daemon::authority::source_trust_header(),
+                "untrusted",
+            )
             .body(Body::from(body.to_string()))
             .unwrap(),
     )
@@ -53,7 +56,10 @@ async fn trusted_skill_request(
                 .method(method)
                 .uri(uri)
                 .header("content-type", "application/json")
-                .header(rightkit_agent_daemon::authority::source_trust_header(), "trusted")
+                .header(
+                    rightkit_agent_daemon::authority::source_trust_header(),
+                    "trusted",
+                )
                 .body(Body::from(body.to_string()))
                 .unwrap(),
         )

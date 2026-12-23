@@ -1714,7 +1714,7 @@ mod executed_bakeoff_runtime_tests {
 
     #[tokio::test]
     async fn bakeoff_parent_carries_the_operator_cost_ceiling() {
-        let state = DaemonState::new("test-token");
+        let state = crate::scratch_state::scratch_daemon();
         let dir = tempfile::tempdir().unwrap();
         let id = create_bakeoff_parent(
             &state,
@@ -1789,6 +1789,7 @@ mod executed_bakeoff_runtime_tests {
     }
 
     fn state_with_runtime(token: &str, runtime: Arc<dyn ExecutedBakeoffRuntime>) -> DaemonState {
+        crate::scratch_state::use_scratch_state();
         let mut state = DaemonState::new(token);
         state.executed_bakeoff_runtime = runtime;
         state
@@ -1876,6 +1877,7 @@ mod executed_bakeoff_runtime_tests {
 
     #[tokio::test]
     async fn session_guard_interrupts_and_removes_the_whole_bakeoff_tree() {
+        crate::scratch_state::use_scratch_state();
         let state = DaemonState::new("");
         state.create_session("bakeoff-parent", None, "/tmp", "parent", None);
         state.create_session(
@@ -1900,6 +1902,7 @@ mod executed_bakeoff_runtime_tests {
 
     #[tokio::test]
     async fn session_guard_finishes_storage_cleanup_when_writer_is_contended() {
+        crate::scratch_state::use_scratch_state();
         let storage = Arc::new(tokio::sync::Mutex::new(
             rightkit_agent_engine_storage::Storage::open_in_memory().unwrap(),
         ));
@@ -2153,6 +2156,7 @@ mod executed_bakeoff_runtime_tests {
 
     #[tokio::test]
     async fn production_runtime_fails_closed_without_a_live_provider() {
+        crate::scratch_state::use_scratch_state();
         let state = DaemonState::new("");
         let task = EvaluationTask::new(
             TaskIdentity {

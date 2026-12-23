@@ -739,7 +739,7 @@ mod tests {
             ))
         );
         assert!(store.state("s1").unwrap().is_none());
-        assert!(!fence.is_fenced("s1"));
+        assert!(!fence.inflight.lock().unwrap().contains_key("s1"));
         assert!(callbacks.calls.borrow().is_empty());
     }
 
@@ -770,7 +770,10 @@ mod tests {
             *callbacks.calls.borrow(),
             vec!["preflight", "drain", "stop"]
         );
-        assert!(!fence.is_fenced("s1"), "fence must release after publish");
+        assert!(
+            !fence.inflight.lock().unwrap().contains_key("s1"),
+            "fence must release after publish"
+        );
         assert_eq!(store.state("s1").unwrap().unwrap().phase, "completed");
     }
 
@@ -821,7 +824,7 @@ mod tests {
         );
         assert_eq!(outcome, SagaOutcome::Refused(SagaRefusal::StaleEpoch));
         assert!(
-            !fence.is_fenced("s1"),
+            !fence.inflight.lock().unwrap().contains_key("s1"),
             "a rejected claim must release the fence"
         );
     }
@@ -876,7 +879,7 @@ mod tests {
         );
         assert_eq!(*callbacks.calls.borrow(), vec!["preflight", "drain"]);
         assert_eq!(store.state("s1").unwrap().unwrap().phase, "cancelled");
-        assert!(!fence.is_fenced("s1"));
+        assert!(!fence.inflight.lock().unwrap().contains_key("s1"));
     }
 
     #[test]
@@ -930,7 +933,7 @@ mod tests {
             vec!["preflight", "drain", "stop"]
         );
         assert_eq!(store.state("s1").unwrap().unwrap().phase, "cancelled");
-        assert!(!fence.is_fenced("s1"));
+        assert!(!fence.inflight.lock().unwrap().contains_key("s1"));
     }
 
     // --- restart-resumable phases ---
@@ -960,7 +963,7 @@ mod tests {
             *callbacks.calls.borrow(),
             vec!["preflight", "drain", "stop"]
         );
-        assert!(!fence.is_fenced("s1"));
+        assert!(!fence.inflight.lock().unwrap().contains_key("s1"));
     }
 
     #[test]
@@ -1021,7 +1024,7 @@ mod tests {
         let callbacks = RecordingCallbacks::default();
         let outcome = resume_in_progress(&store, &fence, &callbacks, "ghost", "t1");
         assert_eq!(outcome, SagaOutcome::Refused(SagaRefusal::Missing));
-        assert!(!fence.is_fenced("ghost"));
+        assert!(!fence.inflight.lock().unwrap().contains_key("ghost"));
     }
 
     #[test]
@@ -1042,7 +1045,7 @@ mod tests {
         let callbacks = RecordingCallbacks::default();
         let outcome = resume_in_progress(&store, &fence, &callbacks, "s1", "t1");
         assert_eq!(outcome, SagaOutcome::Refused(SagaRefusal::InvalidPhase));
-        assert!(!fence.is_fenced("s1"));
+        assert!(!fence.inflight.lock().unwrap().contains_key("s1"));
     }
 
     #[test]

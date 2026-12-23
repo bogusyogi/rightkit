@@ -3,6 +3,7 @@ mod tests_telegram_status {
     use super::*;
     #[tokio::test]
     async fn remote_management_routes_reject_lower_trust_sources() {
+        crate::scratch_state::use_scratch_state();
         use axum::body::Body;
         use axum::http::{Method, Request};
         use tower::ServiceExt;
@@ -47,7 +48,10 @@ mod tests_telegram_status {
                         .method(method)
                         .uri(uri)
                         .header("content-type", "application/json")
-                        .header(rightkit_agent_daemon::source_trust_header(), "toolUntrusted")
+                        .header(
+                            rightkit_agent_daemon::source_trust_header(),
+                            "toolUntrusted",
+                        )
                         .body(Body::from(body.to_string()))
                         .unwrap(),
                 )
@@ -128,6 +132,7 @@ mod tests_telegram_status {
 
     #[test]
     fn telegram_status_payload_prefers_sql_count_when_positive() {
+        crate::scratch_state::use_scratch_state();
         // Write 3 JSON bindings to a temp file. The SQL store (in-memory
         // placeholder) is simulated by the `sql_binding_count` argument.
         let dir = std::env::temp_dir().join(format!(

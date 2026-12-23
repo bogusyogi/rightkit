@@ -12,6 +12,7 @@ use tokio_util::task::AbortOnDropHandle;
 type Capture = (Value, oneshot::Sender<String>);
 
 fn hosted_fixture_runtime() -> tokio::runtime::Runtime {
+    crate::scratch_state::use_scratch_state();
     tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -95,6 +96,10 @@ fn launch(
     })
 }
 
+async fn never_select(message: &str) -> Result<SessionExecutionHost, String> {
+    panic!("{message}")
+}
+
 #[tokio::test]
 async fn preadmission_cancel_never_selects_or_submits() {
     let mut args = super::super::run_session_unit_tests::output_mode_args();
@@ -103,10 +108,8 @@ async fn preadmission_cancel_never_selects_or_submits() {
     control.requested.cancel();
     let result = {
         let _completion = RunCompletionGuard(control.clone());
-        run_hosted_with(args, control.clone(), || async {
-            panic!("cancelled presentation selected an execution host");
-            #[allow(unreachable_code)]
-            Err("unreachable".into())
+        run_hosted_with(args, control.clone(), || {
+            never_select("cancelled presentation selected an execution host")
         })
         .await
     };
@@ -123,10 +126,8 @@ async fn unsupported_run_option_fails_before_host_selection() {
     let control = RunCancellation::new();
     let result = {
         let _completion = RunCompletionGuard(control.clone());
-        run_hosted_with(args, control.clone(), || async {
-            panic!("invalid option must not select an execution host");
-            #[allow(unreachable_code)]
-            Err("unreachable".into())
+        run_hosted_with(args, control.clone(), || {
+            never_select("invalid option must not select an execution host")
         })
         .await
     };
@@ -212,7 +213,6 @@ async fn headless_interaction_fixture(root: &tempfile::TempDir) {
     args.workspace = Some(root.path().to_string_lossy().into_owned());
     args.session_id = Some(id.into());
     args.allowed_tools = vec!["ask_user".into()];
-    args.auto_approve = false;
     let control = RunCancellation::new();
     let running = launch(args.clone(), host.clone(), control.clone());
     let (_, release) = captures.recv().await.unwrap();
@@ -309,8 +309,6 @@ async fn cancellation_fixture(roots: &[tempfile::TempDir; 2]) {
             args.prompt = "Wait for cancellation.".into();
             args.workspace = Some(root.path().to_string_lossy().into_owned());
             args.session_id = Some(id.into());
-            args.auto_approve = false;
-            args.bypass_approvals = false;
             args.output_format = OutputFormat::Silent;
 
             let control = RunCancellation::new();
@@ -477,7 +475,7 @@ async fn semantic_golden_fixture(root: &tempfile::TempDir) {
             let mut idle_cancellation_telemetry = Vec::new();
             let mut exits = Vec::new();
             for service in [false, true] {
-                // KRN-002 compares effects from identical workspace preimages.
+                // Effects are compared effects from identical workspace preimages.
                 // Both hosts must perform the same replacement, rather than
                 // the service host overwriting the inline host's new file.
                 std::fs::write(root.path().join("approval-fixture.txt"), "before").unwrap();
@@ -508,8 +506,6 @@ async fn semantic_golden_fixture(root: &tempfile::TempDir) {
                 args.prompt = if scenario == "error" { "__HOST_PARITY_ERROR__" } else { "Execute golden turn." }.into();
                 args.workspace = Some(root.path().to_string_lossy().into_owned());
                 args.session_id = Some(id.clone());
-                args.auto_approve = false;
-                args.bypass_approvals = false;
                 args.output_format = OutputFormat::Silent;
                 let control = RunCancellation::new();
                 let running = launch(args.clone(), host.clone(), control.clone());
@@ -518,7 +514,7 @@ async fn semantic_golden_fixture(root: &tempfile::TempDir) {
                     "cancel" => { control.cancel_and_wait().await.unwrap(); drop(release); }
                     "error" => drop(release),
                     "allow" | "deny" => {
-                        // EFF-005: replacing an existing file requires the
+                        // Replacing an existing file requires the
                         // session's complete read receipt. Exercise read_file
                         // through both hosts before requesting the overwrite.
                         let read_reply = format!(

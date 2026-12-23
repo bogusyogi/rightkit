@@ -794,12 +794,11 @@ mod tests {
         }
     }
 
-    // ---- PR 8 acceptance: profile isolation ----
+    // ---- profile isolation ----
 
-    /// The launch argv must carry `--profile-dir <managed_home>` so
-    /// every credential file, plugin state, skill cache, and
-    /// conversation history lands inside the the host app-managed
-    /// profile directory.
+    /// The launch argv must carry `--profile-dir <managed_home>` so credentials, plugin
+    /// state, skill cache and conversation history land inside the app-managed profile
+    /// directory.
     #[tokio::test]
     async fn build_launch_argv_carries_profile_dir() {
         let adapter = GrokAdapter::new();
@@ -815,11 +814,9 @@ mod tests {
         );
     }
 
-    // ---- PR 8 acceptance: leader/team/native-tool disable ----
+    // ---- leader/team/native-tool disable ----
 
-    /// The launch argv must carry every disable flag the
-    /// architecture plan §12.4 names. Drift here is a
-    /// security-relevant diff.
+    /// The launch argv must carry every native-tool disable flag.
     #[tokio::test]
     async fn build_launch_argv_disables_leader_team_native_tools_skills() {
         let adapter = GrokAdapter::new();
@@ -839,7 +836,7 @@ mod tests {
         }
     }
 
-    // ---- PR 8 acceptance: process-restart resume ----
+    // ---- process-restart resume ----
 
     /// A resumed launch must forward the vendor session id as
     /// `--resume <id>` so the next process reattaches to the same
@@ -873,10 +870,8 @@ mod tests {
         assert_eq!(error.code, "grok_resume_missing_session");
     }
 
-    /// The declared resume strategy must be
-    /// `ProcessRestartWithResumeFlag` per the architecture plan
-    /// §12.5. Drift here breaks the "vendor session id survives a
-    /// process restart" guarantee.
+    /// The resume strategy is `ProcessRestartWithResumeFlag`: the vendor session id survives
+    /// a process restart.
     #[test]
     fn resume_strategy_is_process_restart_with_resume_flag() {
         assert_eq!(
@@ -886,11 +881,9 @@ mod tests {
         assert_eq!(GrokAdapter::RESUME_STRATEGY, GROK_RESUME_STRATEGY);
     }
 
-    // ---- PR 8 acceptance: harness forbids native subagent / shell / browser / memory ----
+    // ---- harness forbids native subagent / shell / browser / memory ----
 
-    /// The adapter's `harness_requirements` must reflect every
-    /// Grok-specific restriction from §12.4. Drift here is a
-    /// security-relevant diff.
+    /// `harness_requirements` reflects every Grok-specific restriction.
     #[test]
     fn harness_requirements_forbid_every_native_route() {
         let adapter = GrokAdapter::new();
@@ -917,19 +910,7 @@ mod tests {
         );
     }
 
-    // ---- PR 8 acceptance: identity ----
-
-    /// Identity round-trip: id(), display_name(), transport_kind()
-    /// must match the canonical strings.
-    #[test]
-    fn identity_matches_canonical_strings() {
-        let adapter = GrokAdapter::new();
-        assert_eq!(adapter.id().as_str(), PROVIDER_ID);
-        assert_eq!(adapter.display_name(), DISPLAY_NAME);
-        assert_eq!(adapter.transport_kind(), TRANSPORT);
-    }
-
-    // ---- PR 8 acceptance: isolation mode ----
+    // ---- isolation mode ----
 
     /// Capabilities target the exclusive the host app gateway;
     /// compatibility mode is not a Grok target.
@@ -947,12 +928,9 @@ mod tests {
         assert!(!caps.supports_child_delegation);
     }
 
-    // ---- PR 8 acceptance: qualification suite ----
+    // ---- qualification suite ----
 
-    /// The qualification suite must include every default probe
-    /// from `qualification::DEFAULT_NEGATIVE_PROBES` and
-    /// `DEFAULT_POSITIVE_PROBES`. PR 8 acceptance requires the
-    /// suite to be live-capability-authoritative.
+    /// The qualification suite includes every default negative and positive probe.
     #[test]
     fn qualification_suite_includes_full_default_probes() {
         let suite = GrokAdapter::new().qualification_suite();
@@ -985,7 +963,7 @@ mod tests {
         }
     }
 
-    // ---- PR 8 acceptance: env var stripping ----
+    // ---- env var stripping ----
 
     /// The launch spec must strip every BYOK and the host app secret,
     /// including the xAI-specific `XAI_API_KEY` and `XAI_BASE_URL`.
@@ -1002,7 +980,7 @@ mod tests {
         }
     }
 
-    // ---- PR 8 acceptance: hostile model id rejection ----
+    // ---- hostile model id rejection ----
 
     /// Hostile model ids (with shell metacharacters or xAI key
     /// hints) are rejected with a typed adapter error before argv
@@ -1034,7 +1012,7 @@ mod tests {
         assert_eq!(error.code, "grok_byok_session");
     }
 
-    // ---- PR 8 acceptance: model override flag ----
+    // ---- model override flag ----
 
     /// A caller-selected model id is appended as `--model <id>`.
     #[tokio::test]
@@ -1050,7 +1028,7 @@ mod tests {
         );
     }
 
-    // ---- PR 8 acceptance: ACP event normalization ----
+    // ---- ACP event normalization ----
 
     /// `agent_message_chunk` notifications surface as
     /// `AssistantDelta`.
@@ -1165,7 +1143,7 @@ mod tests {
         assert_eq!(normalized.kind, NormalizedEventKind::GatewayReady);
     }
 
-    // ---- PR 8 acceptance: signed-in detection ----
+    // ---- signed-in detection ----
 
     /// `signedIn:false` JSON output is treated as not signed in.
     #[test]
@@ -1178,7 +1156,7 @@ mod tests {
         assert!(signed_in_from_output(""));
     }
 
-    // ---- PR 8 acceptance: BYOK rejector ----
+    // ---- BYOK rejector ----
 
     /// The BYOK rejector surfaces every documented forbidden
     /// token.

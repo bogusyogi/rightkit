@@ -9,6 +9,7 @@ fn env_lock() -> std::sync::MutexGuard<'static, ()> {
 }
 
 fn seeded_state() -> DaemonState {
+    crate::scratch_state::use_scratch_state();
     let mut store = rightkit_agent_engine_storage::Storage::open_in_memory().unwrap();
     store
         .create_session(&rightkit_agent_engine_storage::SessionRow {
@@ -48,6 +49,14 @@ fn seeded_state() -> DaemonState {
     DaemonState::new("").with_storage(storage)
 }
 
+fn block_on<F: std::future::Future>(future: F) -> F::Output {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+        .block_on(future)
+}
+
 fn tier_env() -> String {
     rightkit_agent_config::env_name("SANDBOX_TIER")
 }
@@ -76,68 +85,72 @@ fn encode_query_value(value: &str) -> String {
         .collect()
 }
 
-#[tokio::test]
-async fn sandbox_settings_persist_per_workspace() {
+#[test]
+fn sandbox_settings_persist_per_workspace() {
     let _guard = env_lock();
-    let previous = std::env::var_os(tier_env());
-    std::env::remove_var(tier_env());
-    let root = test_workspace("persist");
-    let root_query = encode_query_value(root.to_str().unwrap());
-    let app = crate::api::build_router(DaemonState::new(""));
+    block_on(async {
+        crate::scratch_state::use_scratch_state();
+        let previous = std::env::var_os(tier_env());
+        std::env::remove_var(tier_env());
+        let root = test_workspace("persist");
+        let root_query = encode_query_value(root.to_str().unwrap());
+        let app = crate::api::build_router(DaemonState::new(""));
 
-    let save = app
-        .clone()
-        .oneshot(
-            Request::builder()
-                .method("PUT")
-                .uri(format!("/sandbox/settings?workspaceRoot={root_query}"))
-                .header("content-type", "application/json")
-                .body(Body::from(r#"{"tier":"landlock"}"#))
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-    assert_eq!(save.status(), StatusCode::OK);
-    let save_body = save.into_body().collect().await.unwrap().to_bytes();
-    let saved: serde_json::Value = serde_json::from_slice(&save_body).unwrap();
-    assert_eq!(saved["tier"], "landlock-seccomp");
-    assert_eq!(saved["workspaceTier"], "landlock");
-    assert_eq!(saved["source"], "workspace");
-    assert!(root
-        .join(rightkit_agent_config::state_dir_name())
-        .join("sandbox-settings.json")
-        .exists());
+        let save = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("PUT")
+                    .uri(format!("/sandbox/settings?workspaceRoot={root_query}"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(r#"{"tier":"landlock"}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(save.status(), StatusCode::OK);
+        let save_body = save.into_body().collect().await.unwrap().to_bytes();
+        let saved: serde_json::Value = serde_json::from_slice(&save_body).unwrap();
+        assert_eq!(saved["tier"], "landlock-seccomp");
+        assert_eq!(saved["workspaceTier"], "landlock");
+        assert_eq!(saved["source"], "workspace");
+        assert!(root
+            .join(rightkit_agent_config::state_dir_name())
+            .join("sandbox-settings.json")
+            .exists());
 
-    let fresh_app = crate::api::build_router(DaemonState::new(""));
-    let read = fresh_app
-        .oneshot(
-            Request::builder()
-                .uri(format!("/sandbox/settings?workspaceRoot={root_query}"))
-                .body(Body::empty())
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-    assert_eq!(read.status(), StatusCode::OK);
-    let read_body = read.into_body().collect().await.unwrap().to_bytes();
-    let json: serde_json::Value = serde_json::from_slice(&read_body).unwrap();
-    assert_eq!(json["tier"], "landlock-seccomp");
-    assert_eq!(json["workspaceTier"], "landlock");
-    assert_eq!(json["source"], "workspace");
-    assert!(json["allowedTiers"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .any(|tier| tier == "none"));
+        let fresh_app = crate::api::build_router(DaemonState::new(""));
+        let read = fresh_app
+            .oneshot(
+                Request::builder()
+                    .uri(format!("/sandbox/settings?workspaceRoot={root_query}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(read.status(), StatusCode::OK);
+        let read_body = read.into_body().collect().await.unwrap().to_bytes();
+        let json: serde_json::Value = serde_json::from_slice(&read_body).unwrap();
+        assert_eq!(json["tier"], "landlock-seccomp");
+        assert_eq!(json["workspaceTier"], "landlock");
+        assert_eq!(json["source"], "workspace");
+        assert!(json["allowedTiers"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|tier| tier == "none"));
 
-    match previous {
-        Some(value) => std::env::set_var(tier_env(), value),
-        None => std::env::remove_var(tier_env()),
-    }
+        match previous {
+            Some(value) => std::env::set_var(tier_env(), value),
+            None => std::env::remove_var(tier_env()),
+        }
+    });
 }
 
 #[tokio::test]
 async fn sandbox_settings_reject_invalid_tier() {
+    crate::scratch_state::use_scratch_state();
     let root = test_workspace("invalid");
     let root_query = encode_query_value(root.to_str().unwrap());
     let app = crate::api::build_router(DaemonState::new(""));
@@ -156,75 +169,81 @@ async fn sandbox_settings_reject_invalid_tier() {
     assert_eq!(save.status(), StatusCode::BAD_REQUEST);
 }
 
-#[tokio::test]
-async fn sandbox_operator_floor_cannot_be_weakened_by_workspace_api() {
+#[test]
+fn sandbox_operator_floor_cannot_be_weakened_by_workspace_api() {
     let _guard = env_lock();
-    let previous = std::env::var_os(tier_env());
-    std::env::set_var(tier_env(), "strict");
-    let root = test_workspace("operator-floor");
-    let root_query = encode_query_value(root.to_str().unwrap());
-    let app = crate::api::build_router(DaemonState::new(""));
+    block_on(async {
+        crate::scratch_state::use_scratch_state();
+        let previous = std::env::var_os(tier_env());
+        std::env::set_var(tier_env(), "strict");
+        let root = test_workspace("operator-floor");
+        let root_query = encode_query_value(root.to_str().unwrap());
+        let app = crate::api::build_router(DaemonState::new(""));
 
-    let save = app
-        .oneshot(
-            Request::builder()
-                .method("PUT")
-                .uri(format!("/sandbox/settings?workspaceRoot={root_query}"))
-                .header("content-type", "application/json")
-                .body(Body::from(r#"{"tier":"none"}"#))
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-    assert_eq!(save.status(), StatusCode::OK);
-    let body = save.into_body().collect().await.unwrap().to_bytes();
-    let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
-    assert_eq!(json["workspaceTier"], "none");
-    assert_eq!(json["operatorTier"], "landlock-seccomp");
-    assert_eq!(json["tier"], "landlock-seccomp");
-    assert_eq!(json["source"], "environment+workspace");
+        let save = app
+            .oneshot(
+                Request::builder()
+                    .method("PUT")
+                    .uri(format!("/sandbox/settings?workspaceRoot={root_query}"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(r#"{"tier":"none"}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(save.status(), StatusCode::OK);
+        let body = save.into_body().collect().await.unwrap().to_bytes();
+        let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(json["workspaceTier"], "none");
+        assert_eq!(json["operatorTier"], "landlock-seccomp");
+        assert_eq!(json["tier"], "landlock-seccomp");
+        assert_eq!(json["source"], "environment+workspace");
 
-    match previous {
-        Some(value) => std::env::set_var(tier_env(), value),
-        None => std::env::remove_var(tier_env()),
-    }
+        match previous {
+            Some(value) => std::env::set_var(tier_env(), value),
+            None => std::env::remove_var(tier_env()),
+        }
+    });
 }
 
-#[tokio::test]
-async fn malformed_workspace_sandbox_tier_fails_closed_in_api() {
+#[test]
+fn malformed_workspace_sandbox_tier_fails_closed_in_api() {
     let _guard = env_lock();
-    let previous = std::env::var_os(tier_env());
-    std::env::remove_var(tier_env());
-    let root = test_workspace("invalid-file-fail-closed");
-    let settings_dir = root.join(rightkit_agent_config::state_dir_name());
-    std::fs::create_dir_all(&settings_dir).unwrap();
-    std::fs::write(
-        settings_dir.join("sandbox-settings.json"),
-        r#"{"tier":"weaker-than-none","updatedAt":"2026-07-17T00:00:00Z"}"#,
-    )
-    .unwrap();
-    let root_query = encode_query_value(root.to_str().unwrap());
-    let app = crate::api::build_router(DaemonState::new(""));
-
-    let read = app
-        .oneshot(
-            Request::builder()
-                .uri(format!("/sandbox/settings?workspaceRoot={root_query}"))
-                .body(Body::empty())
-                .unwrap(),
+    block_on(async {
+        crate::scratch_state::use_scratch_state();
+        let previous = std::env::var_os(tier_env());
+        std::env::remove_var(tier_env());
+        let root = test_workspace("invalid-file-fail-closed");
+        let settings_dir = root.join(rightkit_agent_config::state_dir_name());
+        std::fs::create_dir_all(&settings_dir).unwrap();
+        std::fs::write(
+            settings_dir.join("sandbox-settings.json"),
+            r#"{"tier":"weaker-than-none","updatedAt":"2026-07-17T00:00:00Z"}"#,
         )
-        .await
         .unwrap();
-    assert_eq!(read.status(), StatusCode::OK);
-    let body = read.into_body().collect().await.unwrap().to_bytes();
-    let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
-    assert_eq!(json["tier"], "landlock-seccomp");
-    assert_eq!(json["workspaceValid"], false);
+        let root_query = encode_query_value(root.to_str().unwrap());
+        let app = crate::api::build_router(DaemonState::new(""));
 
-    match previous {
-        Some(value) => std::env::set_var(tier_env(), value),
-        None => std::env::remove_var(tier_env()),
-    }
+        let read = app
+            .oneshot(
+                Request::builder()
+                    .uri(format!("/sandbox/settings?workspaceRoot={root_query}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(read.status(), StatusCode::OK);
+        let body = read.into_body().collect().await.unwrap().to_bytes();
+        let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(json["tier"], "landlock-seccomp");
+        assert_eq!(json["workspaceValid"], false);
+
+        match previous {
+            Some(value) => std::env::set_var(tier_env(), value),
+            None => std::env::remove_var(tier_env()),
+        }
+    });
 }
 
 #[tokio::test]
@@ -240,7 +259,10 @@ async fn sandbox_and_diagnostics_mutations_reject_lower_trust_sources() {
                 .method("PUT")
                 .uri(format!("/sandbox/settings?workspaceRoot={root_query}"))
                 .header("content-type", "application/json")
-                .header(rightkit_agent_daemon::source_trust_header(), "remoteAgentUntrusted")
+                .header(
+                    rightkit_agent_daemon::source_trust_header(),
+                    "remoteAgentUntrusted",
+                )
                 .body(Body::from(r#"{"tier":"landlock"}"#))
                 .unwrap(),
         )
@@ -258,7 +280,10 @@ async fn sandbox_and_diagnostics_mutations_reject_lower_trust_sources() {
                 .method("POST")
                 .uri("/diagnostics/bundle")
                 .header("content-type", "application/json")
-                .header(rightkit_agent_daemon::source_trust_header(), "toolUntrusted")
+                .header(
+                    rightkit_agent_daemon::source_trust_header(),
+                    "toolUntrusted",
+                )
                 .body(Body::from(
                     serde_json::json!({
                         "sessionId": "support-session",
@@ -273,59 +298,59 @@ async fn sandbox_and_diagnostics_mutations_reject_lower_trust_sources() {
     assert_eq!(diagnostics.status(), StatusCode::FORBIDDEN);
 }
 
-#[tokio::test]
-async fn diagnostics_report_workspace_sandbox_tier() {
+#[test]
+fn diagnostics_report_workspace_sandbox_tier() {
     let _guard = env_lock();
-    let previous = std::env::var_os(tier_env());
-    std::env::remove_var(tier_env());
-    let root = test_workspace("diagnostics");
-    let root_query = encode_query_value(root.to_str().unwrap());
-    let app = crate::api::build_router(DaemonState::new(""));
+    block_on(async {
+        crate::scratch_state::use_scratch_state();
+        let previous = std::env::var_os(tier_env());
+        std::env::remove_var(tier_env());
+        let root = test_workspace("diagnostics");
+        let root_query = encode_query_value(root.to_str().unwrap());
+        let app = crate::api::build_router(DaemonState::new(""));
 
-    let save = app
-        .clone()
-        .oneshot(
-            Request::builder()
-                .method("PUT")
-                .uri(format!("/sandbox/settings?workspaceRoot={root_query}"))
-                .header("content-type", "application/json")
-                .body(Body::from(r#"{"tier":"none"}"#))
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-    assert_eq!(save.status(), StatusCode::OK);
+        let save = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("PUT")
+                    .uri(format!("/sandbox/settings?workspaceRoot={root_query}"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(r#"{"tier":"none"}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(save.status(), StatusCode::OK);
 
-    let diagnostics = app
-        .oneshot(
-            Request::builder()
-                .uri(format!("/health/diagnostics?workspaceRoot={root_query}"))
-                .body(Body::empty())
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-    assert_eq!(diagnostics.status(), StatusCode::OK);
-    let body = diagnostics.into_body().collect().await.unwrap().to_bytes();
-    let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
-    let check = json["checks"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|check| check["id"] == "core_sandbox")
-        .unwrap();
-    assert!(check["detail"]
-        .as_str()
-        .unwrap()
-        .contains(&format!(
+        let diagnostics = app
+            .oneshot(
+                Request::builder()
+                    .uri(format!("/health/diagnostics?workspaceRoot={root_query}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(diagnostics.status(), StatusCode::OK);
+        let body = diagnostics.into_body().collect().await.unwrap().to_bytes();
+        let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        let check = json["checks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|check| check["id"] == "core_sandbox")
+            .unwrap();
+        assert!(check["detail"].as_str().unwrap().contains(&format!(
             "{}/sandbox-settings.json=landlock-seccomp",
             rightkit_agent_config::state_dir_name()
         )));
 
-    match previous {
-        Some(value) => std::env::set_var(tier_env(), value),
-        None => std::env::remove_var(tier_env()),
-    }
+        match previous {
+            Some(value) => std::env::set_var(tier_env(), value),
+            None => std::env::remove_var(tier_env()),
+        }
+    });
 }
 
 #[test]

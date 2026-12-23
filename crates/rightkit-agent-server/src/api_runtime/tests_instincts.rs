@@ -72,7 +72,8 @@ mod tests_instincts {
 
         persist_instinct_store(&store, &path).unwrap();
         let reloaded =
-            rightkit_agent_learning::InstinctStore::load_from_json(&path.to_string_lossy()).unwrap();
+            rightkit_agent_learning::InstinctStore::load_from_json(&path.to_string_lossy())
+                .unwrap();
 
         assert_eq!(reloaded.len(), 1);
         assert_eq!(reloaded.all()[0].rule, "remember the selected architecture");

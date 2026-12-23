@@ -1,6 +1,5 @@
 #[cfg(test)]
 mod tests_network_profiles {
-    #![allow(clippy::await_holding_lock)]
     use super::tests_support::*;
     use super::*;
     use axum::body::Body;
@@ -10,6 +9,7 @@ mod tests_network_profiles {
     use tower::ServiceExt;
     #[tokio::test]
     async fn execution_network_profile_definition_rejects_bad_host() {
+        crate::scratch_state::use_scratch_state();
         let root = test_workspace("backend-network-profile-bad-host");
         let root_query = encode_query_value(root.to_str().unwrap());
         let app = crate::api::build_router(DaemonState::new(""));
@@ -41,6 +41,7 @@ mod tests_network_profiles {
 
     #[tokio::test]
     async fn execution_network_profile_definition_delete_rejects_in_use() {
+        crate::scratch_state::use_scratch_state();
         let root = test_workspace("backend-network-profile-delete-in-use");
         let root_query = encode_query_value(root.to_str().unwrap());
         let app = crate::api::build_router(DaemonState::new(""));
@@ -103,6 +104,7 @@ mod tests_network_profiles {
 
     #[tokio::test]
     async fn execution_network_profile_definition_delete_rejects_builtin_profile() {
+        crate::scratch_state::use_scratch_state();
         let root = test_workspace("backend-network-profile-delete-builtin");
         let root_query = encode_query_value(root.to_str().unwrap());
         let app = crate::api::build_router(DaemonState::new(""));
@@ -128,6 +130,7 @@ mod tests_network_profiles {
 
     #[tokio::test]
     async fn execution_backend_default_override_rejects_disabled_backend() {
+        crate::scratch_state::use_scratch_state();
         let root = test_workspace("backend-default-disabled");
         let root_query = encode_query_value(root.to_str().unwrap());
         let app = crate::api::build_router(DaemonState::new(""));
@@ -151,6 +154,7 @@ mod tests_network_profiles {
 
     #[tokio::test]
     async fn execution_backend_enabled_override_rejects_disabling_default() {
+        crate::scratch_state::use_scratch_state();
         let root = test_workspace("backend-disable-default");
         let root_query = encode_query_value(root.to_str().unwrap());
         let app = crate::api::build_router(DaemonState::new(""));
@@ -174,6 +178,7 @@ mod tests_network_profiles {
 
     #[tokio::test]
     async fn execution_backend_default_override_rejects_unknown_backend() {
+        crate::scratch_state::use_scratch_state();
         let root = test_workspace("backend-default-missing");
         let root_query = encode_query_value(root.to_str().unwrap());
         let app = crate::api::build_router(DaemonState::new(""));

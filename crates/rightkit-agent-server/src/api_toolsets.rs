@@ -927,6 +927,7 @@ mod tests {
 
     #[tokio::test]
     async fn toolsets_route_lists_default_profiles() {
+        crate::scratch_state::use_scratch_state();
         let app = crate::api::build_router(DaemonState::new(""));
         let resp = app
             .oneshot(
@@ -973,6 +974,7 @@ mod tests {
 
     #[tokio::test]
     async fn toolset_gateways_route_reports_redacted_gateway_status() {
+        crate::scratch_state::use_scratch_state();
         let app = crate::api::build_router(DaemonState::new(""));
         let resp = app
             .oneshot(

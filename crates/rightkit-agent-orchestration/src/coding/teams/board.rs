@@ -193,17 +193,16 @@ fn row_to_item(row: &rusqlite::Row<'_>) -> rusqlite::Result<TaskBoardItem> {
 mod tests {
     use super::*;
 
-    fn open_store() -> TeamCoordinationStore {
+    fn open_store() -> (tempfile::TempDir, TeamCoordinationStore) {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("board.sqlite");
         let store = TeamCoordinationStore::open(&path).unwrap();
-        std::mem::forget(dir); // keep temp dir alive for test duration
-        store
+        (dir, store)
     }
 
     #[test]
     fn post_then_claim_transitions_open_to_claimed() {
-        let store = open_store();
+        let (_dir, store) = open_store();
         let item = store
             .board_post("team-a", "do the thing", serde_json::json!({"n": 1}))
             .unwrap();
@@ -223,7 +222,7 @@ mod tests {
 
     #[test]
     fn set_status_and_list_round_trip() {
-        let store = open_store();
+        let (_dir, store) = open_store();
         let item = store
             .board_post("team-a", "ship it", serde_json::json!(null))
             .unwrap();
@@ -237,7 +236,7 @@ mod tests {
 
     #[test]
     fn board_is_scoped_per_team() {
-        let store = open_store();
+        let (_dir, store) = open_store();
         store
             .board_post("team-a", "a-item", serde_json::json!(null))
             .unwrap();

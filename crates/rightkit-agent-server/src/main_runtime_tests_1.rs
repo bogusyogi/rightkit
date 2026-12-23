@@ -1,28 +1,12 @@
-
 #[test]
 fn default_db_path_nonempty() {
-    // `default_db_path` creates the folder and moves a legacy database into it, so the per-user
-    // data directory it reads from the environment is a scratch folder here.
-    struct Restore(&'static str, Option<std::ffi::OsString>);
-    impl Drop for Restore {
-        fn drop(&mut self) {
-            match self.1.take() {
-                Some(value) => std::env::set_var(self.0, value),
-                None => std::env::remove_var(self.0),
-            }
-        }
-    }
-    let _env = crate::test_support::process_env_lock();
-    let scratch = tempfile::tempdir().unwrap();
-    let _restore = ["LOCALAPPDATA", "HOME", "XDG_DATA_HOME"].map(|name| {
-        let previous = Restore(name, std::env::var_os(name));
-        std::env::set_var(name, scratch.path());
-        previous
-    });
+    // `default_db_path` creates the folder, so the state root is a scratch folder here.
+    crate::scratch_state::use_scratch_state();
+    let root = rightkit_agent_config::state_root().unwrap();
 
     let path = default_db_path().unwrap();
 
-    assert!(std::path::Path::new(&path).starts_with(scratch.path()), "{path}");
+    assert!(std::path::Path::new(&path).starts_with(&root), "{path}");
 }
 
 #[test]
@@ -130,11 +114,13 @@ fn recipe_cli_resolves_installed_id_and_deeplink() {
 
 #[test]
 fn merged_config_reads_workspace_config() {
+    crate::scratch_state::use_scratch_state();
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().to_path_buf();
     std::fs::create_dir_all(root.join(rightkit_agent_config::state_dir_name())).unwrap();
     std::fs::write(
-        root.join(rightkit_agent_config::state_dir_name()).join("config.toml"),
+        root.join(rightkit_agent_config::state_dir_name())
+            .join("config.toml"),
         r#"
 [model]
 default-model = "workspace-model"
@@ -152,7 +138,6 @@ telegram-token = "workspace-token"
         cfg.remote.telegram_token.as_deref(),
         Some("workspace-token")
     );
-
 }
 
 #[test]
@@ -168,6 +153,7 @@ fn resolve_engine_config_uses_keyless_configured_local_route() {
             api_key_required: false,
             api_key_env: None,
             approved_private: false,
+            ..Default::default()
         },
     );
 
@@ -205,11 +191,13 @@ fn default_hosted_provider_uses_openrouter_only() {
 
 #[test]
 fn merged_config_applies_env_overrides() {
+    crate::scratch_state::use_scratch_state();
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().to_path_buf();
     std::fs::create_dir_all(root.join(rightkit_agent_config::state_dir_name())).unwrap();
     std::fs::write(
-        root.join(rightkit_agent_config::state_dir_name()).join("config.toml"),
+        root.join(rightkit_agent_config::state_dir_name())
+            .join("config.toml"),
         r#"
 [model]
 default-model = "workspace-model"
@@ -221,7 +209,10 @@ mode = "ask"
     .unwrap();
 
     let mut env = std::collections::HashMap::new();
-    env.insert(rightkit_agent_config::env_name("MODEL"), "env-model".to_string());
+    env.insert(
+        rightkit_agent_config::env_name("MODEL"),
+        "env-model".to_string(),
+    );
     env.insert(
         rightkit_agent_config::env_name("PERMISSION_MODE"),
         "accept-edits".to_string(),
@@ -230,7 +221,6 @@ mode = "ask"
     let cfg = load_merged_config_for_workspace(&root, &env);
     assert_eq!(cfg.model.default_model, "env-model");
     assert_eq!(cfg.permissions.mode, "accept-edits");
-
 }
 
 #[test]
@@ -273,9 +263,10 @@ fn remote_setup_next_steps_guide_user_discovery_when_allowlist_missing() {
         "{steps:?}"
     );
     assert!(
-        steps
-            .iter()
-            .any(|step| step.contains(&format!("{} remote setup --allowed-user", crate::host_identity::app()))),
+        steps.iter().any(|step| step.contains(&format!(
+            "{} remote setup --allowed-user",
+            crate::host_identity::app()
+        ))),
         "{steps:?}"
     );
     assert!(
@@ -300,9 +291,10 @@ fn remote_setup_next_steps_include_final_smoke_when_allowlist_ready() {
         "{steps:?}"
     );
     assert!(
-        steps
-            .iter()
-            .any(|step| step.contains(&format!("{} remote smoke --timeout-seconds 120", crate::host_identity::app()))),
+        steps.iter().any(|step| step.contains(&format!(
+            "{} remote smoke --timeout-seconds 120",
+            crate::host_identity::app()
+        ))),
         "{steps:?}"
     );
 }

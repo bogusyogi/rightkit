@@ -2,8 +2,6 @@
 //! fixture over stdio, so spawn and protocol handling run end to end without a vendor
 //! binary. Nothing here ships: it is a test helper, compiled only into test targets.
 
-#![allow(dead_code)]
-
 use std::io::{BufRead, BufReader, Write};
 use std::path::PathBuf;
 use std::process::{Child, ChildStdout, Command, Stdio};

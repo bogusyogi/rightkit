@@ -1641,7 +1641,7 @@ mod event_retention_projection_tests {
 
         // Simulate canonical drift between ticks: a row already inside the
         // cached projection's range is mutated in place (the same failure
-        // mode CR-16 exists to catch -- a bypass that alters canonical rows
+        // mode the check exists to catch -- a bypass that alters canonical rows
         // a projection depends on).
         store
             .conn()

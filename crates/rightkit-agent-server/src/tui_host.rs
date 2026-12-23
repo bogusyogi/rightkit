@@ -2731,6 +2731,7 @@ impl SessionState {
                 // cell from an earlier turn would be re-appended out of order.
                 self.expandable = None;
                 self.expand_cursor = None;
+                self.tool_history.clear();
                 transcript.push(Message::user(text.clone()));
             }
             // An Esc rejection already printed its own stop notice; the
@@ -6816,18 +6817,16 @@ async fn handle_event(
                     }
                     _ => "txt",
                 };
-                let mut path = std::env::current_dir().unwrap_or_default().join(format!(
-                    "code-block-{}.{}",
-                    index + 1,
-                    extension
-                ));
+                let dir = host
+                    .active_directory()
+                    .map(std::path::PathBuf::from)
+                    .filter(|dir| dir.is_dir())
+                    .or_else(|| std::env::current_dir().ok())
+                    .unwrap_or_else(|| std::path::PathBuf::from("."));
+                let mut path = dir.join(format!("code-block-{}.{}", index + 1, extension));
                 let mut suffix = 1usize;
                 while path.exists() {
-                    path = std::env::current_dir().unwrap_or_default().join(format!(
-                        "code-block-{}-{suffix}.{}",
-                        index + 1,
-                        extension
-                    ));
+                    path = dir.join(format!("code-block-{}-{suffix}.{}", index + 1, extension));
                     suffix += 1;
                 }
                 match std::fs::write(&path, block) {
@@ -11838,219 +11837,6 @@ mod tests {
     use super::*;
     include!("tui_host_interaction_tests.rs");
 
-    // The functions under test take their loop state as grouped borrows; these
-    // adapters keep one argument per piece of state at the call sites.
-    #[allow(clippy::too_many_arguments)]
-    async fn handle_submit(
-        host: &impl TurnHost,
-        text: String,
-        composer: &mut Composer,
-        nav: &mut NavView,
-        session: &mut SessionState,
-        transcript: &mut Transcript,
-        surface: &mut Surface,
-        interjections: &InterjectionBuffer,
-        pending_echoes: &mut std::collections::VecDeque<String>,
-        viewed_agent: &mut Option<AgentId>,
-        paging: &mut HistoryPaging,
-        turn: &mut Option<JoinHandle<i32>>,
-        requester: &FrameRequester,
-    ) -> bool {
-        super::handle_submit(
-            host,
-            text,
-            TuiView {
-                composer,
-                nav,
-                session,
-                transcript,
-                viewed_agent,
-                paging,
-            },
-            surface,
-            interjections,
-            TurnSlots {
-                pending_echoes,
-                turn,
-            },
-            requester,
-        )
-        .await
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    async fn handle_event(
-        host: &impl TurnHost,
-        event: &TuiEvent,
-        composer: &mut Composer,
-        nav: &mut NavView,
-        session: &mut SessionState,
-        transcript: &mut Transcript,
-        surface: &mut Surface,
-        interjections: &InterjectionBuffer,
-        pending_echoes: &mut std::collections::VecDeque<String>,
-        turn: &mut Option<JoinHandle<i32>>,
-        requester: &FrameRequester,
-        _exit_code: &mut i32,
-        should_exit: &mut bool,
-        viewed_agent: &mut Option<AgentId>,
-        paging: &mut HistoryPaging,
-    ) {
-        super::handle_event(
-            host,
-            event,
-            TuiView {
-                composer,
-                nav,
-                session,
-                transcript,
-                viewed_agent,
-                paging,
-            },
-            surface,
-            interjections,
-            LoopState {
-                slots: TurnSlots {
-                    pending_echoes,
-                    turn,
-                },
-                should_exit,
-            },
-            requester,
-        )
-        .await
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    async fn apply_command_effect(
-        host: &impl TurnHost,
-        effect: CommandEffect,
-        composer: &mut Composer,
-        nav: &mut NavView,
-        session: &mut SessionState,
-        transcript: &mut Transcript,
-        interjections: &InterjectionBuffer,
-        turn: &mut Option<JoinHandle<i32>>,
-        requester: &FrameRequester,
-        viewed_agent: &mut Option<AgentId>,
-        paging: &mut HistoryPaging,
-    ) {
-        super::apply_command_effect(
-            host,
-            effect,
-            TuiView {
-                composer,
-                nav,
-                session,
-                transcript,
-                viewed_agent,
-                paging,
-            },
-            interjections,
-            turn,
-            requester,
-        )
-        .await
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    async fn switch_to_session(
-        host: &impl TurnHost,
-        id: SessionId,
-        composer: &mut Composer,
-        nav: &mut NavView,
-        session: &mut SessionState,
-        transcript: &mut Transcript,
-        surface: &mut Surface,
-        turn_in_flight: bool,
-        viewed_agent: &mut Option<AgentId>,
-        paging: &mut HistoryPaging,
-    ) {
-        super::switch_to_session(
-            host,
-            id,
-            TuiView {
-                composer,
-                nav,
-                session,
-                transcript,
-                viewed_agent,
-                paging,
-            },
-            surface,
-            turn_in_flight,
-        )
-        .await
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    async fn run_session_command(
-        host: &impl TurnHost,
-        name: &str,
-        rest: &str,
-        composer: &mut Composer,
-        nav: &mut NavView,
-        session: &mut SessionState,
-        transcript: &mut Transcript,
-        surface: &mut Surface,
-        interjections: &InterjectionBuffer,
-        viewed_agent: &mut Option<AgentId>,
-        paging: &mut HistoryPaging,
-        turn: &Option<JoinHandle<i32>>,
-    ) {
-        super::run_session_command(
-            host,
-            name,
-            rest,
-            TuiView {
-                composer,
-                nav,
-                session,
-                transcript,
-                viewed_agent,
-                paging,
-            },
-            surface,
-            interjections,
-            turn,
-        )
-        .await
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn footer_line(
-        width: u16,
-        cwd: &str,
-        branch: Option<&str>,
-        model: &str,
-        mode: rightkit_agent_policy::PermissionMode,
-        readiness: Option<&HostReadiness>,
-        crumb: Option<&str>,
-        warning: Option<&str>,
-        goal: Option<&str>,
-        shortcuts: bool,
-        startup_secs: u64,
-        theme: &Theme,
-    ) -> rightkit_terminal_ui::ratatui::text::Line<'static> {
-        super::footer_line(
-            width,
-            FooterContent {
-                cwd,
-                branch,
-                model,
-                mode,
-                readiness,
-                crumb,
-                warning,
-                goal,
-                context_host: None,
-            },
-            shortcuts,
-            startup_secs,
-            theme,
-        )
-    }
-
     fn approval_overlay_key(key: &KeyEvent, request: &ApprovalRequest) -> TuiEvent {
         super::approval_overlay_key(key, request, &crate::tui_projects::TuiSettings::default())
     }
@@ -12260,7 +12046,7 @@ mod tests {
         }
         let parker = pause.clone();
         let reader = std::thread::spawn(move || loop {
-            if parker.reader_park() {
+            if parker.reader_park_with(|| Ok(())) {
                 return;
             }
             std::thread::yield_now();
@@ -12318,7 +12104,7 @@ mod tests {
     struct QuitHost;
 
     #[test]
-    fn todo_overlay_tracks_todo_write_and_seeds_from_durable_tasks() {
+    fn todo_overlay_tracks_todo_write() {
         let mut session = SessionState::new("first");
         let mut transcript = Transcript::new();
         session.record(
@@ -12331,34 +12117,6 @@ mod tests {
         );
         assert_eq!(session.todo_overlay.items().len(), 2);
         assert_eq!(session.todo_overlay.done_count(), 1);
-
-        // After compaction/resume the durable task graph reseeds the list.
-        let mut resumed = SessionState::new("first");
-        let node = |i: usize, title: &str, state| rightkit_agent_engine_protocol::TaskNode {
-            id: format!("todo-{i}"),
-            title: title.into(),
-            deps: vec![],
-            done_when: String::new(),
-            done_when_predicates: vec![],
-            state,
-            category: "todo".into(),
-            estimated_duration: String::new(),
-            assigned_role: String::new(),
-            escalation_path: String::new(),
-            open_questions: vec![],
-            created_at: "t".into(),
-            updated_at: "t".into(),
-        };
-        resumed.seed_todo_from_tasks(&[
-            node(0, "A", rightkit_agent_engine_protocol::TaskState::Done),
-            node(
-                1,
-                "B",
-                rightkit_agent_engine_protocol::TaskState::InProgress,
-            ),
-        ]);
-        assert_eq!(resumed.todo_overlay.items().len(), 2);
-        assert_eq!(resumed.todo_overlay.done_count(), 1);
     }
 
     #[test]
@@ -12500,95 +12258,32 @@ mod tests {
             assert!(rest.is_empty());
             true
         }
-
     }
 
     #[tokio::test]
     async fn quit_command_signals_event_loop_exit() {
-        let mut composer = Composer::new();
-        let mut session = SessionState::new(LOCAL_SESSION_ID);
-        let mut transcript = Transcript::new();
-        let mut surface = Surface::new(
-            80,
-            24,
-            17,
-            7,
-            rightkit_terminal_ui::terminal::InsertMode::ScrollRegion,
-        );
-        let interjections = InterjectionBuffer::new();
-        let mut pending_echoes = std::collections::VecDeque::new();
-        let mut turn = None;
-        let (draw_tx, _) = broadcast::channel(1);
-        let requester = rightkit_terminal_ui::scheduler::spawn(draw_tx);
+        let mut fx = LoopFixture::new();
 
-        assert!(
-            handle_submit(
-                &QuitHost,
-                "/quit".to_string(),
-                &mut composer,
-                &mut NavView::new(),
-                &mut session,
-                &mut transcript,
-                &mut surface,
-                &interjections,
-                &mut pending_echoes,
-                &mut None,
-                &mut HistoryPaging::default(),
-                &mut turn,
-                &requester,
-            )
-            .await
-        );
-        assert!(turn.is_none());
+        assert!(fx.submit(&QuitHost, "/quit".to_string()).await);
+        assert!(fx.turn.is_none());
     }
 
     #[tokio::test]
     async fn bare_registered_words_are_submitted_as_prompts() {
         for text in ["quit", "help", "run ordinary prompt"] {
-            let mut composer = Composer::new();
-            let mut session = SessionState::new(LOCAL_SESSION_ID);
-            let mut transcript = Transcript::new();
-            let mut surface = Surface::new(
-                80,
-                24,
-                17,
-                7,
-                rightkit_terminal_ui::terminal::InsertMode::ScrollRegion,
-            );
-            let interjections = InterjectionBuffer::new();
-            let mut pending_echoes = std::collections::VecDeque::new();
-            let mut turn = None;
-            let (draw_tx, _) = broadcast::channel(1);
-            let requester = rightkit_terminal_ui::scheduler::spawn(draw_tx);
+            let mut fx = LoopFixture::new();
 
+            assert!(!fx.submit(&QuitHost, text.to_string()).await);
+            assert!(fx.turn.is_some(), "bare {text:?} must start a prompt turn");
             assert!(
-                !handle_submit(
-                    &QuitHost,
-                    text.to_string(),
-                    &mut composer,
-                    &mut NavView::new(),
-                    &mut session,
-                    &mut transcript,
-                    &mut surface,
-                    &interjections,
-                    &mut pending_echoes,
-                    &mut None,
-                    &mut HistoryPaging::default(),
-                    &mut turn,
-                    &requester,
-                )
-                .await
-            );
-            assert!(turn.is_some(), "bare {text:?} must start a prompt turn");
-            assert!(
-                session.timeline.entries().iter().any(|entry| matches!(
+                fx.session.timeline.entries().iter().any(|entry| matches!(
                     entry,
                     rightkit_terminal_ui::transcript::timeline::TimelineEntry::User { text: value }
                         if value == text
                 )),
                 "bare {text:?} must be echoed as user text"
             );
-            if let Some(handle) = turn.take() {
+            if let Some(handle) = fx.turn.take() {
                 handle.abort();
             }
         }
@@ -12596,75 +12291,35 @@ mod tests {
 
     #[tokio::test]
     async fn reset_settles_turn_before_clearing_state() {
-        let mut composer = Composer::new();
-        composer.set_streaming(true);
-        let mut nav = NavView::new();
-        let mut session = SessionState::new(LOCAL_SESSION_ID);
-        let mut transcript = Transcript::new();
-        let interjections = InterjectionBuffer::new();
-        let (draw_tx, _) = broadcast::channel(1);
-        let requester = rightkit_terminal_ui::scheduler::spawn(draw_tx);
-        let mut turn = Some(QuitHost.spawn_turn("old".into()));
-        let mut viewed_agent = None;
-        let mut paging = HistoryPaging::default();
+        let mut fx = LoopFixture::new();
+        fx.composer.set_streaming(true);
+        fx.turn = Some(QuitHost.spawn_turn("old".into()));
 
-        apply_command_effect(
-            &QuitHost,
-            CommandEffect::Reset,
-            &mut composer,
-            &mut nav,
-            &mut session,
-            &mut transcript,
-            &interjections,
-            &mut turn,
-            &requester,
-            &mut viewed_agent,
-            &mut paging,
-        )
-        .await;
+        fx.effect(&QuitHost, CommandEffect::Reset).await;
 
         assert!(
-            turn.is_none(),
+            fx.turn.is_none(),
             "successful reset must settle and drop handle"
         );
-        assert!(settled_transcript_text(&mut transcript).contains("cancelled the in-flight turn"));
+        assert!(
+            settled_transcript_text(&mut fx.transcript).contains("cancelled the in-flight turn")
+        );
     }
 
     #[tokio::test]
     async fn reset_refusal_preserves_busy_turn_handle() {
-        let mut composer = Composer::new();
-        composer.set_streaming(true);
-        let mut nav = NavView::new();
-        let mut session = SessionState::new(LOCAL_SESSION_ID);
-        let mut transcript = Transcript::new();
-        let interjections = InterjectionBuffer::new();
-        let (draw_tx, _) = broadcast::channel(1);
-        let requester = rightkit_terminal_ui::scheduler::spawn(draw_tx);
-        let mut turn = Some(RefusingCancelHost.spawn_turn("old".into()));
-        let mut viewed_agent = None;
-        let mut paging = HistoryPaging::default();
+        let mut fx = LoopFixture::new();
+        fx.composer.set_streaming(true);
+        fx.turn = Some(RefusingCancelHost.spawn_turn("old".into()));
 
-        apply_command_effect(
-            &RefusingCancelHost,
-            CommandEffect::Reset,
-            &mut composer,
-            &mut nav,
-            &mut session,
-            &mut transcript,
-            &interjections,
-            &mut turn,
-            &requester,
-            &mut viewed_agent,
-            &mut paging,
-        )
-        .await;
+        fx.effect(&RefusingCancelHost, CommandEffect::Reset).await;
 
         assert!(
-            turn.is_some(),
+            fx.turn.is_some(),
             "failed reset must retain presentation handle"
         );
-        assert!(settled_transcript_text(&mut transcript).contains("engine still active"));
-        turn.unwrap().abort();
+        assert!(settled_transcript_text(&mut fx.transcript).contains("engine still active"));
+        fx.turn.unwrap().abort();
     }
 
     /// A fake host whose daemon feed still holds the canonical tail of a
@@ -12695,7 +12350,7 @@ mod tests {
         }
     }
 
-    /// Regression for the cancel-tail ordering defect: Ctrl-C aborts the
+    /// Ctrl-C aborts the
     /// presentation handle, so `wait_turn` never drains the turn's queued
     /// canonical tail. The next idle submission must fold that tail through
     /// `record_polled_event` BEFORE recording its local echo — otherwise the
@@ -12705,6 +12360,8 @@ mod tests {
     /// rendered as a duplicate.
     #[tokio::test]
     async fn idle_submit_drains_cancelled_turn_tail_before_local_echo() {
+        let mut fx = LoopFixture::new();
+        fx.pending_echoes = std::collections::VecDeque::from(["old prompt".to_string()]);
         let host = TailHost {
             queued: std::sync::Mutex::new(
                 vec![
@@ -12722,46 +12379,14 @@ mod tests {
                 .into(),
             ),
         };
-        let mut composer = Composer::new();
-        let mut session = SessionState::new(LOCAL_SESSION_ID);
-        let mut transcript = Transcript::new();
-        let mut surface = Surface::new(
-            80,
-            24,
-            17,
-            7,
-            rightkit_terminal_ui::terminal::InsertMode::ScrollRegion,
-        );
-        let interjections = InterjectionBuffer::new();
         // The earlier prompt was echoed locally; its canonical
         // userMessageSubmitted is still queued in the tail.
-        let mut pending_echoes = std::collections::VecDeque::from(["old prompt".to_string()]);
-        let mut turn = None;
-        let (draw_tx, _) = broadcast::channel(1);
-        let requester = rightkit_terminal_ui::scheduler::spawn(draw_tx);
 
-        assert!(
-            !handle_submit(
-                &host,
-                "fresh prompt".to_string(),
-                &mut composer,
-                &mut NavView::new(),
-                &mut session,
-                &mut transcript,
-                &mut surface,
-                &interjections,
-                &mut pending_echoes,
-                &mut None,
-                &mut HistoryPaging::default(),
-                &mut turn,
-                &requester,
-            )
-            .await
-        );
-        assert!(turn.is_some());
+        assert!(!fx.submit(&host, "fresh prompt".to_string()).await);
+        assert!(fx.turn.is_some());
 
         use rightkit_terminal_ui::transcript::timeline::TimelineEntry;
-        let entries = session.timeline.entries();
+        let entries = fx.session.timeline.entries();
         assert_eq!(
             entries,
             &[
@@ -12779,7 +12404,7 @@ mod tests {
             "the cancelled turn's tail must settle before the new user entry"
         );
         assert_eq!(
-            pending_echoes.as_slices().0,
+            fx.pending_echoes.as_slices().0,
             &["fresh prompt".to_string()],
             "the old prompt's canonical echo is consumed, not rendered twice"
         );
@@ -13383,7 +13008,7 @@ mod tests {
         let stop_flag = stop.clone();
         let reader = std::thread::spawn(move || {
             while !stop_flag.load(Ordering::SeqCst) {
-                if reader_pause.reader_park() {
+                if reader_pause.reader_park_with(|| Ok(())) {
                     continue; // parked: never touches the "tty"
                 }
                 consumed_handle.fetch_add(1, Ordering::SeqCst);
@@ -13441,7 +13066,7 @@ mod tests {
         let stop_flag = stop.clone();
         let reader = std::thread::spawn(move || {
             while !stop_flag.load(Ordering::SeqCst) {
-                if reader_pause.reader_park() {
+                if reader_pause.reader_park_with(|| Ok(())) {
                     continue;
                 }
                 std::thread::sleep(Duration::from_millis(5));
@@ -13520,7 +13145,8 @@ mod tests {
         }
     }
 
-    struct PagingFixture {
+    /// The loop state the handlers under test borrow, owned in one place.
+    struct LoopFixture {
         composer: Composer,
         nav: NavView,
         session: SessionState,
@@ -13530,77 +13156,174 @@ mod tests {
         pending_echoes: std::collections::VecDeque<String>,
         turn: Option<JoinHandle<i32>>,
         requester: FrameRequester,
-        exit_code: i32,
         should_exit: bool,
         viewed_agent: Option<AgentId>,
         paging: HistoryPaging,
     }
 
-    impl PagingFixture {
+    impl LoopFixture {
+        fn new() -> Self {
+            crate::scratch_state::use_scratch_state();
+            let (draw_tx, _) = broadcast::channel(1);
+            Self {
+                composer: Composer::new(),
+                nav: NavView::new(),
+                session: SessionState::new(LOCAL_SESSION_ID),
+                transcript: Transcript::new(),
+                surface: Surface::new(
+                    80,
+                    24,
+                    17,
+                    7,
+                    rightkit_terminal_ui::terminal::InsertMode::ScrollRegion,
+                ),
+                interjections: InterjectionBuffer::new(),
+                pending_echoes: std::collections::VecDeque::new(),
+                turn: None,
+                requester: rightkit_terminal_ui::scheduler::spawn(draw_tx),
+                should_exit: false,
+                viewed_agent: None,
+                paging: HistoryPaging::default(),
+            }
+        }
+
         /// Two sessions ("a" current, "b" other) and paging state that has
         /// already advanced on session "a"'s ledger.
-        fn new() -> (SwitchingHost, Self) {
-            let (draw_tx, _) = broadcast::channel(1);
+        fn two_sessions() -> Self {
             let summary = |id: &str| SessionSummary {
                 id: SessionId(id.to_string()),
                 name: id.to_string(),
             };
-            let mut nav = NavView::new();
-            nav.set_sessions(vec![summary("a"), summary("b")], Some(summary("a")));
-            (
-                SwitchingHost,
-                Self {
-                    composer: Composer::new(),
-                    nav,
-                    session: SessionState::new("a"),
-                    transcript: Transcript::new(),
-                    surface: Surface::new(
-                        80,
-                        24,
-                        17,
-                        7,
-                        rightkit_terminal_ui::terminal::InsertMode::ScrollRegion,
-                    ),
-                    interjections: InterjectionBuffer::new(),
-                    pending_echoes: std::collections::VecDeque::new(),
-                    turn: None,
-                    requester: rightkit_terminal_ui::scheduler::spawn(draw_tx),
-                    exit_code: 0,
-                    should_exit: false,
-                    viewed_agent: None,
-                    paging: HistoryPaging {
-                        cursor: Some(7),
-                        exhausted: true,
-                        paged_through_evictions: 42,
-                    },
-                },
-            )
+            let mut fixture = Self::new();
+            fixture
+                .nav
+                .set_sessions(vec![summary("a"), summary("b")], Some(summary("a")));
+            fixture.session = SessionState::new("a");
+            fixture.paging = HistoryPaging {
+                cursor: Some(7),
+                exhausted: true,
+                paged_through_evictions: 42,
+            };
+            fixture
         }
 
-        async fn send_key(&mut self, host: &SwitchingHost, code: KeyCode) {
-            handle_event(
+        async fn submit(&mut self, host: &impl TurnHost, text: String) -> bool {
+            super::handle_submit(
                 host,
-                &TuiEvent::Key(KeyEvent::new(code, KeyModifiers::NONE)),
-                &mut self.composer,
-                &mut self.nav,
-                &mut self.session,
-                &mut self.transcript,
+                text,
+                TuiView {
+                    composer: &mut self.composer,
+                    nav: &mut self.nav,
+                    session: &mut self.session,
+                    transcript: &mut self.transcript,
+                    viewed_agent: &mut self.viewed_agent,
+                    paging: &mut self.paging,
+                },
                 &mut self.surface,
                 &self.interjections,
-                &mut self.pending_echoes,
+                TurnSlots {
+                    pending_echoes: &mut self.pending_echoes,
+                    turn: &mut self.turn,
+                },
+                &self.requester,
+            )
+            .await
+        }
+
+        async fn event(&mut self, host: &impl TurnHost, event: &TuiEvent) {
+            super::handle_event(
+                host,
+                event,
+                TuiView {
+                    composer: &mut self.composer,
+                    nav: &mut self.nav,
+                    session: &mut self.session,
+                    transcript: &mut self.transcript,
+                    viewed_agent: &mut self.viewed_agent,
+                    paging: &mut self.paging,
+                },
+                &mut self.surface,
+                &self.interjections,
+                LoopState {
+                    slots: TurnSlots {
+                        pending_echoes: &mut self.pending_echoes,
+                        turn: &mut self.turn,
+                    },
+                    should_exit: &mut self.should_exit,
+                },
+                &self.requester,
+            )
+            .await;
+        }
+
+        async fn effect(&mut self, host: &impl TurnHost, effect: CommandEffect) {
+            super::apply_command_effect(
+                host,
+                effect,
+                TuiView {
+                    composer: &mut self.composer,
+                    nav: &mut self.nav,
+                    session: &mut self.session,
+                    transcript: &mut self.transcript,
+                    viewed_agent: &mut self.viewed_agent,
+                    paging: &mut self.paging,
+                },
+                &self.interjections,
                 &mut self.turn,
                 &self.requester,
-                &mut self.exit_code,
-                &mut self.should_exit,
-                &mut self.viewed_agent,
-                &mut self.paging,
+            )
+            .await;
+        }
+
+        async fn switch(&mut self, host: &impl TurnHost, id: SessionId, turn_in_flight: bool) {
+            super::switch_to_session(
+                host,
+                id,
+                TuiView {
+                    composer: &mut self.composer,
+                    nav: &mut self.nav,
+                    session: &mut self.session,
+                    transcript: &mut self.transcript,
+                    viewed_agent: &mut self.viewed_agent,
+                    paging: &mut self.paging,
+                },
+                &mut self.surface,
+                turn_in_flight,
+            )
+            .await;
+        }
+
+        async fn command(&mut self, host: &impl TurnHost, name: &str, rest: &str) {
+            super::run_session_command(
+                host,
+                name,
+                rest,
+                TuiView {
+                    composer: &mut self.composer,
+                    nav: &mut self.nav,
+                    session: &mut self.session,
+                    transcript: &mut self.transcript,
+                    viewed_agent: &mut self.viewed_agent,
+                    paging: &mut self.paging,
+                },
+                &mut self.surface,
+                &self.interjections,
+                &self.turn,
+            )
+            .await;
+        }
+
+        async fn send_key(&mut self, host: &impl TurnHost, code: KeyCode) {
+            self.event(
+                host,
+                &TuiEvent::Key(KeyEvent::new(code, KeyModifiers::NONE)),
             )
             .await;
         }
 
         /// Open the session picker and accept the second row — the exact
         /// key path a user takes to produce `NavIntent::SwitchSession`.
-        async fn pick_second_session(&mut self, host: &SwitchingHost) {
+        async fn pick_second_session(&mut self, host: &impl TurnHost) {
             self.nav.open_sessions();
             self.nav.drain_intents();
             self.send_key(host, KeyCode::Down).await;
@@ -13608,37 +13331,24 @@ mod tests {
         }
     }
 
-    /// Regression: an accepted switch to another session rebinds all paging
+    /// An accepted switch to another session rebinds all paging
     /// state — cursor, exhaustion flag, and eviction baseline — so the new
     /// session's first page fetch cannot reuse the old session's cursor.
     #[tokio::test]
     async fn switching_sessions_rebinds_scrollback_paging_state() {
-        let (host, mut fx) = PagingFixture::new();
+        let (host, mut fx) = (SwitchingHost, LoopFixture::two_sessions());
         fx.pick_second_session(&host).await;
         assert_eq!(fx.session.active_session, "b");
         assert_eq!(fx.paging, HistoryPaging::default());
         assert!(fx.viewed_agent.is_none());
     }
 
-    /// Regression: `/new` lands on a different durable ledger too, so it
+    /// `/new` lands on a different durable ledger too, so it
     /// rebinds paging exactly like a session switch.
     #[tokio::test]
     async fn new_session_rebinds_scrollback_paging_state() {
-        let (host, mut fx) = PagingFixture::new();
-        apply_command_effect(
-            &host,
-            CommandEffect::New,
-            &mut fx.composer,
-            &mut fx.nav,
-            &mut fx.session,
-            &mut fx.transcript,
-            &fx.interjections,
-            &mut fx.turn,
-            &fx.requester,
-            &mut fx.viewed_agent,
-            &mut fx.paging,
-        )
-        .await;
+        let (host, mut fx) = (SwitchingHost, LoopFixture::two_sessions());
+        fx.effect(&host, CommandEffect::New).await;
         assert_eq!(fx.session.active_session, "fresh");
         assert_eq!(fx.paging, HistoryPaging::default());
     }
@@ -13704,7 +13414,7 @@ mod tests {
         }
     }
 
-    fn notice_text(fx: &PagingFixture) -> String {
+    fn notice_text(fx: &LoopFixture) -> String {
         fx.transcript.inspection_lines(200).join("\n")
     }
 
@@ -13712,21 +13422,9 @@ mod tests {
     /// switches to the past session instead of "Already on this session".
     #[tokio::test]
     async fn resume_by_id_switches_to_a_past_session() {
-        let (_, mut fx) = PagingFixture::new();
+        let (_, mut fx) = (SwitchingHost, LoopFixture::two_sessions());
         let host = OwningHost::new("a");
-        switch_to_session(
-            &host,
-            SessionId("b".into()),
-            &mut fx.composer,
-            &mut fx.nav,
-            &mut fx.session,
-            &mut fx.transcript,
-            &mut fx.surface,
-            false,
-            &mut fx.viewed_agent,
-            &mut fx.paging,
-        )
-        .await;
+        fx.switch(&host, SessionId("b".into()), false).await;
         assert_eq!(host.current_session().as_deref(), Some("b"));
         assert_eq!(fx.session.active_session, "b");
         assert!(!notice_text(&fx).contains("Already on this session"));
@@ -13735,46 +13433,20 @@ mod tests {
     /// B-5: resuming the session already being viewed stays a no-op notice.
     #[tokio::test]
     async fn resume_of_the_current_session_is_a_noop_notice() {
-        let (_, mut fx) = PagingFixture::new();
+        let (_, mut fx) = (SwitchingHost, LoopFixture::two_sessions());
         let host = OwningHost::new("a");
-        switch_to_session(
-            &host,
-            SessionId("a".into()),
-            &mut fx.composer,
-            &mut fx.nav,
-            &mut fx.session,
-            &mut fx.transcript,
-            &mut fx.surface,
-            false,
-            &mut fx.viewed_agent,
-            &mut fx.paging,
-        )
-        .await;
+        fx.switch(&host, SessionId("a".into()), false).await;
         assert!(notice_text(&fx).contains("Already on this session"));
         assert_eq!(fx.paging.cursor, Some(7));
     }
 
-    async fn run_session(host: &OwningHost, fx: &mut PagingFixture, name: &str, rest: &str) {
-        run_session_command(
-            host,
-            name,
-            rest,
-            &mut fx.composer,
-            &mut fx.nav,
-            &mut fx.session,
-            &mut fx.transcript,
-            &mut fx.surface,
-            &fx.interjections,
-            &mut fx.viewed_agent,
-            &mut fx.paging,
-            &fx.turn,
-        )
-        .await;
+    async fn run_session(host: &OwningHost, fx: &mut LoopFixture, name: &str, rest: &str) {
+        fx.command(host, name, rest).await;
     }
 
     #[tokio::test]
     async fn rename_targets_the_current_session_and_requires_a_title() {
-        let (_, mut fx) = PagingFixture::new();
+        let (_, mut fx) = (SwitchingHost, LoopFixture::two_sessions());
         let host = OwningHost::new("a");
         run_session(&host, &mut fx, "/rename", "").await;
         assert!(host.actions.lock().unwrap().is_empty());
@@ -13792,7 +13464,7 @@ mod tests {
 
     #[tokio::test]
     async fn clone_switches_the_view_to_the_clone() {
-        let (_, mut fx) = PagingFixture::new();
+        let (_, mut fx) = (SwitchingHost, LoopFixture::two_sessions());
         let host = OwningHost::new("a");
         run_session(&host, &mut fx, "/clone", "").await;
         assert_eq!(host.current_session().as_deref(), Some("clone-1"));
@@ -13801,7 +13473,7 @@ mod tests {
 
     #[tokio::test]
     async fn delete_needs_confirmation_then_lands_on_a_new_session() {
-        let (_, mut fx) = PagingFixture::new();
+        let (_, mut fx) = (SwitchingHost, LoopFixture::two_sessions());
         let host = OwningHost::new("a");
         run_session(&host, &mut fx, "/delete", "").await;
         assert!(host.actions.lock().unwrap().is_empty());
@@ -13813,7 +13485,7 @@ mod tests {
 
     #[tokio::test]
     async fn archive_of_another_session_keeps_the_current_view() {
-        let (_, mut fx) = PagingFixture::new();
+        let (_, mut fx) = (SwitchingHost, LoopFixture::two_sessions());
         let host = OwningHost::new("a");
         run_session(&host, &mut fx, "/archive", "b").await;
         assert_eq!(host.actions.lock().unwrap()[0].1, "b");
@@ -13873,7 +13545,7 @@ mod tests {
     /// so its cursor, exhaustion flag, and eviction baseline must survive.
     #[tokio::test]
     async fn refused_switch_retains_scrollback_paging_state() {
-        let (_, mut fx) = PagingFixture::new();
+        let (_, mut fx) = (SwitchingHost, LoopFixture::two_sessions());
         // A host that cannot switch sessions: the default TurnHost impl.
         struct RefusingSwitchHost;
         impl TurnHost for RefusingSwitchHost {
@@ -13897,22 +13569,9 @@ mod tests {
         fx.nav.open_sessions();
         fx.nav.drain_intents();
         for code in [KeyCode::Down, KeyCode::Enter] {
-            handle_event(
+            fx.event(
                 &host,
                 &TuiEvent::Key(KeyEvent::new(code, KeyModifiers::NONE)),
-                &mut fx.composer,
-                &mut fx.nav,
-                &mut fx.session,
-                &mut fx.transcript,
-                &mut fx.surface,
-                &fx.interjections,
-                &mut fx.pending_echoes,
-                &mut fx.turn,
-                &fx.requester,
-                &mut fx.exit_code,
-                &mut fx.should_exit,
-                &mut fx.viewed_agent,
-                &mut fx.paging,
             )
             .await;
         }
@@ -13969,73 +13628,45 @@ mod tests {
     /// the composer a "tell the model" placeholder.
     #[tokio::test]
     async fn approval_escape_rejects_stops_turn_and_keeps_queue() {
-        let (draw_tx, _) = broadcast::channel(1);
+        let mut fx = LoopFixture::new();
+        fx.turn = Some(tokio::spawn(async { std::future::pending::<i32>().await }));
         let host = RejectHost {
             decisions: Default::default(),
             cancels: Default::default(),
         };
-        let mut composer = Composer::new();
-        let mut nav = NavView::new();
-        let mut session = SessionState::new(LOCAL_SESSION_ID);
-        let mut transcript = Transcript::new();
-        let mut surface = Surface::new(
-            80,
-            24,
-            17,
-            7,
-            rightkit_terminal_ui::terminal::InsertMode::ScrollRegion,
-        );
-        let interjections = InterjectionBuffer::new();
-        let mut pending_echoes = std::collections::VecDeque::new();
-        let mut turn: Option<JoinHandle<i32>> =
-            Some(tokio::spawn(async { std::future::pending::<i32>().await }));
-        let requester = rightkit_terminal_ui::scheduler::spawn(draw_tx);
-        let (mut exit_code, mut should_exit, mut viewed, mut paging) =
-            (0, false, None, HistoryPaging::default());
-        interjections.push("later".into(), rightkit_terminal_ui::interject::Kind::Steer);
-        composer.set_streaming(true);
-        session.working_started = Some(Instant::now());
-        session.record(
-            &mut transcript,
+        fx.interjections
+            .push("later".into(), rightkit_terminal_ui::interject::Kind::Steer);
+        fx.composer.set_streaming(true);
+        fx.session.working_started = Some(Instant::now());
+        fx.session.record(
+            &mut fx.transcript,
             DaemonEvent::ApprovalRequested {
                 request_id: "req-1".into(),
                 summary: "run cargo test".into(),
             },
         );
-        draw_approval_card(&mut session);
-        session.approval_input_safe = true;
-        handle_event(
+        draw_approval_card(&mut fx.session);
+        fx.session.approval_input_safe = true;
+        fx.event(
             &host,
             &TuiEvent::Key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE)),
-            &mut composer,
-            &mut nav,
-            &mut session,
-            &mut transcript,
-            &mut surface,
-            &interjections,
-            &mut pending_echoes,
-            &mut turn,
-            &requester,
-            &mut exit_code,
-            &mut should_exit,
-            &mut viewed,
-            &mut paging,
         )
         .await;
         let decisions = host.decisions.lock().unwrap();
         assert_eq!(decisions.len(), 1);
         assert_eq!(decisions[0].0, "req-1");
         assert!(!decisions[0].1.is_approved(), "Esc must never approve");
-        assert!(turn.is_none(), "the running turn is stopped");
+        assert!(fx.turn.is_none(), "the running turn is stopped");
         assert_eq!(host.cancels.load(std::sync::atomic::Ordering::SeqCst), 1);
-        assert!(session.working_started.is_none());
-        assert!(session.approval_overlay.current_request().is_none());
-        assert!(session.pending_approvals.is_empty());
-        assert!(composer
+        assert!(fx.session.working_started.is_none());
+        assert!(fx.session.approval_overlay.current_request().is_none());
+        assert!(fx.session.pending_approvals.is_empty());
+        assert!(fx
+            .composer
             .placeholder_override()
             .is_some_and(|p| p.starts_with("Tell ") && p.ends_with("what to do instead")));
         assert_eq!(
-            interjections.texts(),
+            fx.interjections.texts(),
             vec!["later".to_string()],
             "Esc keeps the queue"
         );
@@ -14138,10 +13769,10 @@ mod tests {
         );
     }
 
-    /// Regression: the maintenance tick once awaited `poll_timeline_events()`
+    /// The maintenance tick must not await `poll_timeline_events()`
     /// inside its select arm. InlineHost can spend seconds rebuilding its
-    /// state there, which froze input, timers and redraws (typed text only
-    /// appeared on the next key; Enter arrived bunched with the text and read
+    /// state there, which would freeze input, timers and redraws (typed text would only
+    /// appear on the next key; Enter would arrive bunched with the text and read
     /// as a paste newline). The poll must be a pinned future with its own arm.
     #[test]
     fn maintenance_tick_never_awaits_the_timeline_poll_inline() {
@@ -14185,10 +13816,10 @@ mod tests {
         assert_eq!(text.matches("rejected run cargo test").count(), 1, "{text}");
     }
 
-    /// Regression: navigation refresh runs on the terminal loop (startup and
+    /// Navigation refresh runs on the terminal loop (startup and
     /// every turn start). It must read host state only when it is already
-    /// built; building it there froze the UI for seconds (Enter appeared to
-    /// do nothing).
+    /// built; building it there would freeze the UI for seconds (Enter would
+    /// appear to do nothing).
     #[test]
     fn nav_refresh_never_builds_the_inline_host() {
         let source = include_str!("main_runtime_interactive_session.rs").replace("\r\n", "\n");
@@ -14315,20 +13946,6 @@ mod tests {
         assert!(!visible.contains("<user_query>"));
     }
 
-    #[test]
-    fn chat_chrome_footer_keeps_directory_and_clips_by_display_width() {
-        use rightkit_terminal_ui::transcript::wrap::display_width;
-        let text =
-            |width, path| directory_footer_line(width, Some(path), &mono_theme()).to_string();
-        assert_eq!(text(80, r"\\?\D:\work\sample"), r"  D:\work\sample");
-        assert_eq!(text(80, r"\\?\UNC\server\share"), r"  \\server\share");
-        let clipped = text(16, "D:\\work\\長いディレクトリ");
-        assert!(clipped.starts_with("  D:\\work\\"), "{clipped}");
-        assert!(clipped.ends_with('…'));
-        assert!(display_width(&clipped) <= 16);
-        assert!(!text(40, "bad\u{1b}[2Jpath").contains('\u{1b}'));
-    }
-
     fn footer_text(line: rightkit_terminal_ui::ratatui::text::Line<'static>) -> String {
         line.spans
             .iter()
@@ -14342,14 +13959,17 @@ mod tests {
         let text = |mode| {
             footer_text(footer_line(
                 100,
-                r"D:\work\proj-app",
-                Some("main"),
-                "model-x · high",
-                mode,
-                None,
-                None,
-                None,
-                None,
+                FooterContent {
+                    cwd: r"D:\work\proj-app",
+                    branch: Some("main"),
+                    model: "model-x · high",
+                    mode: mode,
+                    readiness: None,
+                    crumb: None,
+                    warning: None,
+                    goal: None,
+                    context_host: None,
+                },
                 false,
                 0,
                 &mono_theme(),
@@ -14374,14 +13994,17 @@ mod tests {
         use rightkit_terminal_ui::transcript::wrap::display_width;
         let line = footer_text(footer_line(
             44,
-            r"D:\work\very\long\path\proj-app",
-            Some("main"),
-            "gpt-6.1-sol · high",
-            rightkit_agent_policy::PermissionMode::Ask,
-            None,
-            None,
-            None,
-            None,
+            FooterContent {
+                cwd: r"D:\work\very\long\path\proj-app",
+                branch: Some("main"),
+                model: "gpt-6.1-sol · high",
+                mode: rightkit_agent_policy::PermissionMode::Ask,
+                readiness: None,
+                crumb: None,
+                warning: None,
+                goal: None,
+                context_host: None,
+            },
             false,
             0,
             &mono_theme(),
@@ -14655,14 +14278,17 @@ mod tests {
         );
         let line = footer_text(footer_line(
             100,
-            r"D:\w",
-            None,
-            "gpt-6.1-sol · high · 5% ctx",
-            rightkit_agent_policy::PermissionMode::Ask,
-            None,
-            None,
-            None,
-            None,
+            FooterContent {
+                cwd: r"D:\w",
+                branch: None,
+                model: "gpt-6.1-sol · high · 5% ctx",
+                mode: rightkit_agent_policy::PermissionMode::Ask,
+                readiness: None,
+                crumb: None,
+                warning: None,
+                goal: None,
+                context_host: None,
+            },
             false,
             0,
             &mono_theme(),
@@ -14800,14 +14426,17 @@ mod tests {
     fn footer_surfaces_vendor_permission_warning() {
         let line = footer_line(
             110,
-            "/repo",
-            None,
-            "gemini",
-            rightkit_agent_policy::PermissionMode::Ask,
-            Some(&HostReadiness::Ready),
-            None,
-            Some("Antigravity uses its own permission rules"),
-            None,
+            FooterContent {
+                cwd: "/repo",
+                branch: None,
+                model: "gemini",
+                mode: rightkit_agent_policy::PermissionMode::Ask,
+                readiness: Some(&HostReadiness::Ready),
+                crumb: None,
+                warning: Some("Antigravity uses its own permission rules"),
+                goal: None,
+                context_host: None,
+            },
             false,
             0,
             &mono_theme(),
@@ -14927,14 +14556,6 @@ mod tests {
     /// What settles is one dim line of headings, never the raw `**` notes.
     #[test]
     fn reasoning_settles_as_one_summary_line_when_the_answer_starts() {
-        assert_eq!(
-            reasoning_summary("**Weighing options**\nlong notes\n**Picking one**\nmore notes"),
-            "Weighing options \u{b7} Picking one"
-        );
-        assert_eq!(
-            reasoning_summary("just some notes\nsecond line"),
-            "just some notes"
-        );
         let mut session = SessionState::new(LOCAL_SESSION_ID);
         let mut transcript = Transcript::new();
         session.record(
@@ -15561,14 +15182,17 @@ mod tests {
         let line = |secs| {
             footer_line(
                 110,
-                "/repo",
-                Some("main"),
-                "m",
-                rightkit_agent_policy::PermissionMode::Ask,
-                Some(&HostReadiness::StartingContext),
-                None,
-                None,
-                None,
+                FooterContent {
+                    cwd: "/repo",
+                    branch: Some("main"),
+                    model: "m",
+                    mode: rightkit_agent_policy::PermissionMode::Ask,
+                    readiness: Some(&HostReadiness::StartingContext),
+                    crumb: None,
+                    warning: None,
+                    goal: None,
+                    context_host: None,
+                },
                 false,
                 secs,
                 &theme,
@@ -15598,14 +15222,17 @@ mod tests {
         assert!(footer_text(line(75)).contains("Starting context… 1:15"));
         let ready = footer_text(footer_line(
             110,
-            "/repo",
-            None,
-            "m",
-            rightkit_agent_policy::PermissionMode::Ask,
-            Some(&HostReadiness::Ready),
-            None,
-            None,
-            None,
+            FooterContent {
+                cwd: "/repo",
+                branch: None,
+                model: "m",
+                mode: rightkit_agent_policy::PermissionMode::Ask,
+                readiness: Some(&HostReadiness::Ready),
+                crumb: None,
+                warning: None,
+                goal: None,
+                context_host: None,
+            },
             false,
             99,
             &theme,
@@ -15793,7 +15420,7 @@ mod tests {
         )));
     }
 
-    // Installed-fixture 106 signature: a turn's cells finalize, the scrollback
+    // A turn's cells finalize, the scrollback
     // insertion slides the footprint down, and the settle frame shrinks the
     // viewport in the same pass. The slide physically moved the old paint, so
     // the released tail sits `slide` rows below `old.bottom()` — erasing to

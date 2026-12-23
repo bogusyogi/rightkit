@@ -3,6 +3,7 @@ use std::io::Cursor;
 
 #[test]
 fn native_harness_repository_uses_committed_switch_before_first_turn() {
+    crate::scratch_state::use_scratch_state();
     let host = EngineTurnHost::new("launch-session".into(), "legacy".into(), false, false);
     host.seed_initial_model("gpt-6-astra");
     host.turn_model
@@ -44,9 +45,10 @@ fn native_harness_repository_uses_committed_switch_before_first_turn() {
 
 #[tokio::test]
 async fn native_harness_local_approval_uses_bound_repository_session() {
+    crate::scratch_state::use_scratch_state();
     let host = EngineTurnHost::new("launch-session".into(), "qa-mock".into(), false, false);
     *host.active_session_id.lock().unwrap() = "repository-session".into();
-    let state = crate::api::DaemonState::new("");
+    let state = crate::scratch_state::scratch_daemon();
     let live = state.create_session("repository-session", None, "D:/work", "Approval", None);
     let (tx, rx) = tokio::sync::oneshot::channel();
     live.pending_approvals
@@ -56,11 +58,8 @@ async fn native_harness_local_approval_uses_bound_repository_session() {
     live.pending_approval_contexts.lock().unwrap().insert(
         "write-1".into(),
         rightkit_agent_engine_protocol::PendingApprovalContext {
-            request_id: None,
             tool_name: "write_file".into(),
-            command: None,
-            network: None,
-            payload_digest: None,
+            ..Default::default()
         },
     );
     let control = crate::main_runtime::RunCancellation::new();
@@ -145,36 +144,43 @@ async fn context_readiness_retains_completion_before_tui_subscribes() {
     );
 }
 
-#[tokio::test]
-async fn inline_tui_rejects_even_a_cached_daemon_feed_but_service_retains_it() {
+#[test]
+fn inline_tui_rejects_even_a_cached_daemon_feed_but_service_retains_it() {
     let _lock = crate::test_support::process_env_lock();
-    // The host route is decided once per process; set the decision directly.
-    let route = |value: Option<bool>| {
-        std::mem::replace(
-            &mut *crate::main_runtime::HOST_ROUTE
-                .lock()
-                .unwrap_or_else(|error| error.into_inner()),
-            value,
-        )
-    };
-    let host = EngineTurnHost::new("local".into(), "qa-mock".into(), false, false);
-    let client = std::sync::Arc::new(crate::main_runtime::DaemonSessionClient::new(
-        "http://127.0.0.1:9".into(),
-        "unused-test-token".into(),
-    ));
-    *host.daemon.lock().unwrap() = Some(client.clone());
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+        .block_on(async {
+            // The host route is decided once per process; set the decision directly.
+            let route = |value: Option<bool>| {
+                std::mem::replace(
+                    &mut *crate::main_runtime::HOST_ROUTE
+                        .lock()
+                        .unwrap_or_else(|error| error.into_inner()),
+                    value,
+                )
+            };
+            crate::scratch_state::use_scratch_state();
+            let host = EngineTurnHost::new("local".into(), "qa-mock".into(), false, false);
+            let client = std::sync::Arc::new(crate::main_runtime::DaemonSessionClient::new(
+                "http://127.0.0.1:9".into(),
+                "unused-test-token".into(),
+            ));
+            *host.daemon.lock().unwrap() = Some(client.clone());
 
-    // An available/cached daemon must not change normal local host selection.
-    let previous = route(Some(false));
-    let inline = host.daemon_client().await;
-    route(Some(true));
-    let service = host.daemon_client().await;
-    route(previous);
+            // An available/cached daemon must not change normal local host selection.
+            let previous = route(Some(false));
+            let inline = host.daemon_client().await;
+            route(Some(true));
+            let service = host.daemon_client().await;
+            route(previous);
 
-    assert!(matches!(inline, Err(error)
+            assert!(matches!(inline, Err(error)
         if error == "daemon feed unavailable for InlineHost"));
-    let service_client = service.expect("explicit service feed");
-    assert!(std::sync::Arc::ptr_eq(&service_client, &client));
+            let service_client = service.expect("explicit service feed");
+            assert!(std::sync::Arc::ptr_eq(&service_client, &client));
+        });
 }
 
 #[test]
@@ -352,61 +358,67 @@ async fn run_loop_multiple_prompts_before_eof() {
     );
 }
 
-#[tokio::test]
-async fn model_switch_command_changes_model_for_next_turn_without_ending_session() {
+#[test]
+fn model_switch_command_changes_model_for_next_turn_without_ending_session() {
     let _lock = crate::test_support::process_env_lock();
-    let model_env = rightkit_agent_config::env_name("MODEL");
-    struct RestoreModel(String, Option<std::ffi::OsString>);
-    impl Drop for RestoreModel {
-        fn drop(&mut self) {
-            match self.1.take() {
-                Some(value) => std::env::set_var(&self.0, value),
-                None => std::env::remove_var(&self.0),
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+        .block_on(async {
+            let model_env = rightkit_agent_config::env_name("MODEL");
+            struct RestoreModel(String, Option<std::ffi::OsString>);
+            impl Drop for RestoreModel {
+                fn drop(&mut self) {
+                    match self.1.take() {
+                        Some(value) => std::env::set_var(&self.0, value),
+                        None => std::env::remove_var(&self.0),
+                    }
+                }
             }
-        }
-    }
-    let _restore = RestoreModel(model_env.clone(), std::env::var_os(&model_env));
-    // The loop now resolves only catalog routes. Bind the fixture's model
-    // through the configured authority pin, independent of user credentials.
-    std::env::set_var(&model_env, "claude-opus");
-    // 13a end-to-end: `/model` between two prompts must change the model
-    // used by the *second* turn only, and the loop must keep running (both
-    // prompts observed, exit code still clean) rather than treating the
-    // switch as session-ending.
-    let input = Cursor::new(
-        b"first
+            let _restore = RestoreModel(model_env.clone(), std::env::var_os(&model_env));
+            // The loop now resolves only catalog routes. Bind the fixture's model
+            // through the configured authority pin, independent of user credentials.
+            std::env::set_var(&model_env, "claude-opus");
+            // `/model` between two prompts must change the model
+            // used by the *second* turn only, and the loop must keep running (both
+            // prompts observed, exit code still clean) rather than treating the
+            // switch as session-ending.
+            let input = Cursor::new(
+                b"first
 /model claude-opus
 second
 /quit
 "
-        .to_vec(),
-    );
-    let seen_models = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
-    let seen_models_clone = seen_models.clone();
+                .to_vec(),
+            );
+            let seen_models = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+            let seen_models_clone = seen_models.clone();
 
-    let code = run_loop(
-        input,
-        launch("interactive-test", "openrouter"),
-        move |args| {
-            seen_models_clone.lock().unwrap().push(args.model.clone());
-            async move { 0 }
-        },
-    )
-    .await;
+            let code = run_loop(
+                input,
+                launch("interactive-test", "openrouter"),
+                move |args| {
+                    seen_models_clone.lock().unwrap().push(args.model.clone());
+                    async move { 0 }
+                },
+            )
+            .await;
 
-    assert_eq!(code, 0);
-    let seen = seen_models.lock().unwrap();
-    assert_eq!(
-        seen.len(),
-        2,
-        "both prompts before /quit must still run as turns"
-    );
-    assert_eq!(seen[0], None, "first turn predates the /model command");
-    assert_eq!(
-        seen[1],
-        Some("claude-opus".to_string()),
-        "second turn must pick up the switch queued by /model"
-    );
+            assert_eq!(code, 0);
+            let seen = seen_models.lock().unwrap();
+            assert_eq!(
+                seen.len(),
+                2,
+                "both prompts before /quit must still run as turns"
+            );
+            assert_eq!(seen[0], None, "first turn predates the /model command");
+            assert_eq!(
+                seen[1],
+                Some("claude-opus".to_string()),
+                "second turn must pick up the switch queued by /model"
+            );
+        });
 }
 
 #[test]
@@ -497,7 +509,7 @@ fn resolve_default_provider_id_falls_back_to_hosted_default() {
     );
 }
 
-// ── 1A/1C repairs: durable snapshot projection & pending-route merge ─────
+// ── Durable snapshot projection & pending-route merge ─────
 
 #[test]
 fn session_snapshot_route_restores_full_durable_tuple() {
@@ -586,8 +598,9 @@ fn merge_pending_route_preserves_untouched_fields() {
 #[tokio::test]
 async fn select_effort_without_repo_preserves_empty_model_pending() {
     // `/effort` with no committed model and no repository must merge into
-    // the pending tuple — this is the branch that previously overwrote a
+    // the pending tuple — this branch must not overwrite a
     // pending model/provider with empty strings.
+    crate::scratch_state::use_scratch_state();
     let host = EngineTurnHost::new("s".into(), "qa-mock".into(), false, false);
     *host.selected_repository.lock().unwrap() = None;
     *host.pending_route.lock().unwrap() = Some((String::new(), String::new(), None));
@@ -607,6 +620,7 @@ async fn select_effort_rejects_when_repo_selected_but_no_committed_model() {
     // Selected repository + no committed model is a typed error, not a
     // pending write — the durable session would otherwise accept an effort
     // with no route to apply it to.
+    crate::scratch_state::use_scratch_state();
     let host = EngineTurnHost::new("s".into(), "qa-mock".into(), false, false);
     *host.selected_repository.lock().unwrap() = Some(
         rightkit_memory_client::backend::repository_scope::CanonicalRepositoryScope {
@@ -835,6 +849,7 @@ fn launch_model_flag_resolves_provider_slash_model_and_bare_ids() {
 #[test]
 fn vendor_warning_follows_committed_route_before_next_turn() {
     use rightkit_agent_policy::PermissionMode;
+    crate::scratch_state::use_scratch_state();
     let host = EngineTurnHost::new("vendor-warning".into(), "openai".into(), false, false);
     *host.committed_provider.lock().unwrap() = Some("antigravity".into());
     for mode in [
@@ -854,6 +869,7 @@ fn vendor_warning_follows_committed_route_before_next_turn() {
 
 #[tokio::test]
 async fn vendor_selection_commits_to_vendor_launch_without_native_api_route() {
+    crate::scratch_state::use_scratch_state();
     let host = EngineTurnHost::new("vendor-selection".into(), "openai".into(), false, false);
     host.apply_route_selection_inner("sonnet", Some("claude-code"), None)
         .await
@@ -909,6 +925,7 @@ fn permission_slash_commands_set_the_live_mode() {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .build()
         .unwrap();
+    crate::scratch_state::use_scratch_state();
     let host = EngineTurnHost::new("s".into(), "qa-mock".into(), false, false);
     assert_eq!(host.permission_mode(), PermissionMode::Ask);
     for (command, mode) in [

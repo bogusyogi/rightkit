@@ -91,6 +91,7 @@ async fn events_sse_with_nonexistent_kind_returns_200() {
 
 #[tokio::test]
 async fn steer_unknown_session_returns_not_found() {
+    crate::scratch_state::use_scratch_state();
     let app = build_router(DaemonState::new(""));
     let req = Request::builder()
         .method("POST")
@@ -148,6 +149,7 @@ async fn set_goal_and_clear_goal() {
 
 #[tokio::test]
 async fn replacing_goal_dismisses_prior_goal_without_waiting_on_storage() {
+    crate::scratch_state::use_scratch_state();
     let storage = Arc::new(tokio::sync::Mutex::new(
         rightkit_agent_engine_storage::Storage::open_in_memory().unwrap(),
     ));
@@ -183,6 +185,7 @@ async fn replacing_goal_dismisses_prior_goal_without_waiting_on_storage() {
 
 #[tokio::test]
 async fn clear_goal_preserves_terminal_status() {
+    crate::scratch_state::use_scratch_state();
     let storage = Arc::new(tokio::sync::Mutex::new(
         rightkit_agent_engine_storage::Storage::open_in_memory().unwrap(),
     ));
@@ -292,6 +295,7 @@ async fn get_goal_snapshot_returns_null_then_live_goal() {
 
 #[tokio::test]
 async fn get_goal_snapshot_reads_persisted_only_session() {
+    crate::scratch_state::use_scratch_state();
     let storage = Arc::new(tokio::sync::Mutex::new(
         rightkit_agent_engine_storage::Storage::open_in_memory().unwrap(),
     ));
@@ -361,6 +365,7 @@ async fn get_goal_snapshot_reads_persisted_only_session() {
 
 #[tokio::test]
 async fn rewind_unknown_session_returns_not_found() {
+    crate::scratch_state::use_scratch_state();
     let app = build_router(DaemonState::new(""));
     let req = Request::builder()
         .method("POST")
@@ -435,6 +440,7 @@ async fn goal_set_pause_resume_drives_shared_state() {
 
 #[tokio::test]
 async fn goal_resume_resets_gap_audit_and_persists_active_status() {
+    crate::scratch_state::use_scratch_state();
     let storage = Arc::new(tokio::sync::Mutex::new(
         rightkit_agent_engine_storage::Storage::open_in_memory().unwrap(),
     ));
@@ -560,8 +566,8 @@ async fn agents_route_lists_roster_rows_with_usage() {
     {
         let parent = state.get_session("p").unwrap();
         let mut roster = lock_recover(&parent.agent_roster, "session.agent_roster");
-        roster.ensure("w1", "reviewer", "test/model");
-        roster.ensure("w2", "skeptic", "test/model");
+        roster.ensure("w1", "reviewer", "test/model", None);
+        roster.ensure("w2", "skeptic", "test/model", None);
         roster.record_usage("w1", 100, 20, 0, None);
         roster.record_tool("w1", "read_file");
     }
@@ -585,6 +591,7 @@ async fn agents_route_lists_roster_rows_with_usage() {
 #[cfg(feature = "benchmarks")]
 #[tokio::test]
 async fn compare_request_validates_required_fields() {
+    crate::scratch_state::use_scratch_state();
     let app = build_router(DaemonState::new(""));
     // Missing both models and task (invalid request)
     let req = Request::builder()
@@ -600,6 +607,7 @@ async fn compare_request_validates_required_fields() {
 #[cfg(feature = "benchmarks")]
 #[tokio::test]
 async fn compare_request_rejects_zero_max_turns() {
+    crate::scratch_state::use_scratch_state();
     let app = build_router(DaemonState::new(""));
     let req = Request::builder()
         .method("POST")
@@ -647,6 +655,7 @@ fn compare_request_deserializes_max_turns() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn deleting_parent_cancels_and_purges_entire_session_tree() {
+    crate::scratch_state::use_scratch_state();
     let storage = Arc::new(tokio::sync::Mutex::new(
         rightkit_agent_engine_storage::Storage::open_in_memory().unwrap(),
     ));

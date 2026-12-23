@@ -202,9 +202,7 @@ fn normalize_result(value: &Value) -> Result<NormalizedEventKind, DriverHostErro
 mod tests {
     use super::*;
 
-    /// Captured live: `agy -p "Reply with the single word OK"
-    /// --output-format stream-json` on agy v1.2.16 (the one sanctioned probe
-    /// prompt; no tool calls were exercised).
+    /// One `agy -p --output-format stream-json` turn answering "OK", with no tool calls.
     const FIXTURE: &str = include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/tests/fixtures/agy_stream_json_turn_ok.ndjson"
@@ -225,7 +223,7 @@ mod tests {
 
         assert!(matches!(
             kinds[0],
-            NormalizedEventKind::SessionStarted { vendor_session_id, .. } if vendor_session_id == "fe568285-d0b8-4d7b-b5aa-c73f5daf6904"
+            NormalizedEventKind::SessionStarted { vendor_session_id, .. } if vendor_session_id == "00000000-0000-4000-8000-000000000001"
         ));
         assert!(kinds.iter().any(|kind| matches!(
             kind,

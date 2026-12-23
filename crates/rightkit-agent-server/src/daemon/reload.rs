@@ -214,8 +214,7 @@ mod tests {
     #[test]
     fn replacement_command_preserves_daemon_launch_shape() {
         let dir = tempfile::tempdir().unwrap();
-        let command =
-            replacement_command_for_request(&spec(&dir.path().join("daemon.sock")), None);
+        let command = replacement_command_for_request(&spec(&dir.path().join("daemon.sock")), None);
         assert_eq!(command.get_program().to_string_lossy(), "/usr/bin/app");
         assert_eq!(
             command

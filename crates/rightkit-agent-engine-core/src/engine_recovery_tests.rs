@@ -48,6 +48,7 @@ impl LlmClient for Script {
 fn engine(name: &str, replies: Vec<Reply>) -> SessionEngine {
     let root = std::env::temp_dir().join(format!("rk-recovery-{name}-{}", std::process::id()));
     std::fs::create_dir_all(&root).expect("workspace");
+    crate::engine::tests::use_scratch_state();
     let mut engine = SessionEngine::new(
         Arc::new(Script(Mutex::new(replies.into()))),
         Arc::new(ToolRegistry::new()),
@@ -317,6 +318,8 @@ impl rightkit_hooks::agent_hooks::bus::ProcessLaunchAdapter for SteeringHook {
 }
 
 async fn steer_from_a_stop_hook(name: &str, texts: Vec<&'static str>) -> (String, String) {
+    // A hook bus also runs the hooks in the process environment, which the hook tests set.
+    let _env_lock = crate::engine::tests::eff002_hook_env_guard().await;
     let mut engine = engine(name, vec![streamed_text("first"), streamed_text("second")]);
     let (tx, rx) = tokio::sync::mpsc::channel(16);
     engine.set_steer_receiver(rx);
@@ -392,6 +395,7 @@ async fn steer_into_a_turn_that_does_not_finish(name: &str, interrupted: bool) {
     let (interrupt_tx, interrupt_rx) = tokio::sync::watch::channel(false);
     let root = std::env::temp_dir().join(format!("rk-{name}-{}", std::process::id()));
     std::fs::create_dir_all(&root).expect("workspace");
+    crate::engine::tests::use_scratch_state();
     let mut engine = SessionEngine::new(
         Arc::new(SteeringLlm {
             steer: tx.clone(),
@@ -447,6 +451,8 @@ impl rightkit_hooks::agent_hooks::bus::ProcessLaunchAdapter for BlockingHook {
 
 #[tokio::test]
 async fn hook_feedback_follows_every_result_of_the_reply() {
+    // A hook bus also runs the hooks in the process environment, which the hook tests set.
+    let _env_lock = crate::engine::tests::eff002_hook_env_guard().await;
     let mut engine = engine(
         "hook-feedback",
         vec![

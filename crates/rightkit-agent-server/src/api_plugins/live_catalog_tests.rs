@@ -146,6 +146,7 @@ mod live_plugin_catalog_tests {
 
     #[tokio::test]
     async fn routes_refresh_only_future_provider_requests_with_session_policy() {
+        crate::scratch_state::use_scratch_state();
         rightkit_agent_coding_tools::process_resource_authority::install_process_resource_profile(
             rightkit_agent_coding_tools::process_resource_authority::ResourceProfile::Expanded,
         )
@@ -244,6 +245,7 @@ mod live_plugin_catalog_tests {
 
     #[test]
     fn session_overrides_preserve_role_deny_and_safe_mode_filters() {
+        crate::scratch_state::use_scratch_state();
         let root = tempfile::tempdir().unwrap();
         write_plugin(root.path(), "alpha", false);
         write_plugin(root.path(), "beta", false);
@@ -267,7 +269,8 @@ mod live_plugin_catalog_tests {
                     requested_allowed_tools: &requested,
                     requested_disallowed_tools: &denied,
                     lazy_tool_loading: false,
-                    model_interface: rightkit_agent_coding_tools::ModelToolInterface::LegacyPromoted,
+                    model_interface:
+                        rightkit_agent_coding_tools::ModelToolInterface::LegacyPromoted,
                     memory: None,
                 },
             );
@@ -297,6 +300,7 @@ mod live_plugin_catalog_tests {
     #[cfg(feature = "qualification")]
     #[tokio::test]
     async fn eff001_real_session_route_records_shared_admission_trace() {
+        crate::scratch_state::use_scratch_state();
         rightkit_agent_coding_tools::process_resource_authority::install_process_resource_profile(
             rightkit_agent_coding_tools::process_resource_authority::ResourceProfile::Expanded,
         )
@@ -405,6 +409,7 @@ mod live_plugin_catalog_tests {
         async fn next_workflow_request(
             captured: &mut tokio::sync::mpsc::Receiver<Capture>,
         ) -> tokio::sync::oneshot::Sender<String> {
+            crate::scratch_state::use_scratch_state();
             loop {
                 let (body, release) = captured
                     .recv()
@@ -555,6 +560,7 @@ mod live_plugin_catalog_tests {
     #[cfg(feature = "qualification")]
     #[tokio::test]
     async fn eff001_denied_session_route_settles_without_execute() {
+        crate::scratch_state::use_scratch_state();
         rightkit_agent_coding_tools::process_resource_authority::install_process_resource_profile(
             rightkit_agent_coding_tools::process_resource_authority::ResourceProfile::Expanded,
         )

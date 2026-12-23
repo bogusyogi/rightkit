@@ -384,7 +384,7 @@ mod tests {
 
     #[test]
     fn trigger_leaves_a_gap_below_the_send_gate_on_128k_models() {
-        // Audit C9: trigger must sit well below `window - reserve`.
+        // The trigger must sit well below `window - reserve`.
         let policy = CompactionModelPolicy::known("model", 128_000, 95, 16_000, 8_192);
         let gate = 128_000 - 16_000;
         let trigger = policy.auto_trigger_tokens().unwrap();

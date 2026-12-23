@@ -3059,8 +3059,6 @@ mod tests {
 
     #[test]
     fn handoff_title_reads_as_a_sentence_not_raw_markdown() {
-        // The agent card used to show `## Handoff Brief\n\n### Goal\nRun the wh`
-        // — heading syntax, a mid-word cut, and none of the task.
         let brief = "## Handoff Brief\n\n### Goal\nRun the whole-repo auditor flow for the current workspace and report findings.\n\n### Constraints\n- read only";
         let title = handoff_task_title(brief);
         assert!(!title.contains('#'), "{title}");
@@ -3079,8 +3077,6 @@ mod tests {
             "Fix the failing test"
         );
     }
-
-
 
     fn assistant_done(text: &str) -> ProtocolEvent {
         ProtocolEvent::AssistantMessageCompleted {
@@ -3166,12 +3162,10 @@ mod tests {
     #[test]
     fn native_task_spec_keeps_explicit_route_outside_profile_state() {
         let options = rightkit_agent_coding_tools::SubagentSpawnOptions {
-            runtime: Some(
-                rightkit_agent_coding_tools::SpawnRuntimeKind::HostNative {
-                    provider_id: Some("anthropic".into()),
-                    model_id: "claude-haiku".into(),
-                },
-            ),
+            runtime: Some(rightkit_agent_coding_tools::SpawnRuntimeKind::HostNative {
+                provider_id: Some("anthropic".into()),
+                model_id: "claude-haiku".into(),
+            }),
             ..Default::default()
         };
         let task = native_spawn_task_spec("child".into(), "inspect".into(), &options, 1);
@@ -3220,7 +3214,7 @@ mod tests {
 
     #[tokio::test]
     async fn subagent_chain_depth_counts_live_ancestors() {
-        let state = DaemonState::new("test-token-deadbeef");
+        let state = crate::scratch_state::scratch_daemon();
         let deepest = build_chain(&state, 3); // root, s1, s2, s3
         assert_eq!(subagent_chain_depth(&state, "root"), 1);
         assert_eq!(subagent_chain_depth(&state, "s1"), 2);
@@ -3247,7 +3241,7 @@ mod tests {
 
     #[tokio::test]
     async fn spawn_refuses_past_max_depth() {
-        let state = DaemonState::new("test-token-deadbeef");
+        let state = crate::scratch_state::scratch_daemon();
         // Parent already at MAX_SUBAGENT_DEPTH ancestors → next spawn must refuse
         // (before any workspace/engine work).
         let deepest = build_chain(&state, MAX_SUBAGENT_DEPTH);
@@ -3261,18 +3255,15 @@ mod tests {
         assert!(state.get_session("sub-").is_none());
     }
 
-    /// R13 / CR-43, the load-bearing regression test: drives the REAL live
-    /// spawn path (`DaemonState::spawn`, the `SubagentSpawner` impl actually
-    /// wired to `spawn_subagent`/`delegate_task`), not `resolve_invocation`
-    /// or `spawn_with_capabilities` in isolation — that isolated test is
-    /// exactly the one that passed while production was open (CR-43).
+    /// Drives the live spawn path (`DaemonState::spawn`, the `SubagentSpawner`
+    /// wired to `spawn_subagent`/`delegate_task`), not `resolve_invocation`.
     ///
     /// A tier-1 parent ("coder") must not be able to spawn a tier-3 child
     /// ("conductor"): registered escalation tier is the profile ceiling, and
     /// a bounded worker cannot spawn a child registered above itself.
     #[tokio::test]
     async fn live_spawn_refuses_child_role_above_parents_tier_ceiling() {
-        let state = DaemonState::new("test-token-deadbeef");
+        let state = crate::scratch_state::scratch_daemon();
         // "coder" is a real builtin, registered at tier 1.
         let parent = state.create_session("tier1-parent", Some("coder"), "/tmp", "p", None);
         assert_eq!(parent.id, "tier1-parent");
@@ -3304,7 +3295,7 @@ mod tests {
     /// tier-ceiling message from the sibling test above.
     #[tokio::test]
     async fn live_spawn_permits_child_role_at_or_below_parents_tier_ceiling() {
-        let state = DaemonState::new("test-token-deadbeef");
+        let state = crate::scratch_state::scratch_daemon();
         let parent = state.create_session("tier3-parent", Some("conductor"), "/tmp", "p", None);
         assert_eq!(parent.id, "tier3-parent");
 
@@ -3324,7 +3315,7 @@ mod tests {
     /// used: the child runs on the model the parent session uses.
     #[tokio::test]
     async fn live_spawn_runs_a_builtin_role_pack_child_on_the_parents_single_model() {
-        let state = DaemonState::new("test-token-deadbeef");
+        let state = crate::scratch_state::scratch_daemon();
         let parent = state.create_session("parent-for-pack", Some("conductor"), "/tmp", "p", None);
         *lock_recover(&parent.model, "session.model") = "test/parent-model".to_string();
 
@@ -3347,7 +3338,7 @@ mod tests {
 
     #[tokio::test]
     async fn spawn_refuses_a_missing_parent_before_creating_a_worker() {
-        let state = DaemonState::new("test-token-deadbeef");
+        let state = crate::scratch_state::scratch_daemon();
 
         let err = state
             .spawn(
@@ -3365,7 +3356,7 @@ mod tests {
 
     #[tokio::test]
     async fn parent_agent_roster_helpers_recover_from_poisoned_mutex() {
-        let state = DaemonState::new("test-token-deadbeef");
+        let state = crate::scratch_state::scratch_daemon();
         let parent = state.create_session("parent", None, "/tmp", "parent", None);
         poison_agent_roster(&parent);
 
@@ -3386,7 +3377,7 @@ mod tests {
 
     #[test]
     fn subagent_wall_clock_ceiling_recovers_from_poisoned_settings_mutex() {
-        let state = DaemonState::new("test-token-deadbeef");
+        let state = crate::scratch_state::scratch_daemon();
         poison_mutex(state.settings.clone());
 
         assert_eq!(subagent_wall_clock_ceiling(&state).as_secs(), 60 * 60);
@@ -3404,7 +3395,7 @@ mod tests {
 
     fn state_with_team_store() -> (tempfile::TempDir, DaemonState) {
         let dir = tempfile::tempdir().expect("temp dir");
-        let mut state = DaemonState::new("test-token-deadbeef");
+        let mut state = crate::scratch_state::scratch_daemon();
         state.team_store_path = dir.path().join("teams.json");
         (dir, state)
     }
@@ -3453,7 +3444,7 @@ mod tests {
     /// presets only narrow the cap when one is named in the goal.
     #[tokio::test]
     async fn effective_run_budget_uses_settings_when_no_team_matches() {
-        let state = DaemonState::new("test-token-deadbeef");
+        let state = crate::scratch_state::scratch_daemon();
         // Settings default to max_workers = 4 unless overridden.
         {
             let mut settings = lock_recover(&state.settings, "settings");
@@ -3596,7 +3587,12 @@ mod tests {
         let handle = tokio::spawn(async {
             panic!("engine died");
         });
-        supervise_session_engine_task_persisting(handle, conduit.clone(), "child".to_string(), None);
+        supervise_session_engine_task_persisting(
+            handle,
+            conduit.clone(),
+            "child".to_string(),
+            None,
+        );
         let received = tokio::time::timeout(std::time::Duration::from_secs(2), sub.recv())
             .await
             .expect("failure must surface promptly, not wait for a ceiling");

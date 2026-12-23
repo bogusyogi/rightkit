@@ -1,4 +1,4 @@
-//! Tests for the L1 literal port of `transcript_handoff.py`'s pointer logic.
+//! Tests for the transcript source pointer.
 
 use rightkit_agent_orchestration_handoff::l1_port::pointer::{
     build_pointer, candidates, normalized_path, paste_prompt, read_header, resolve_source, Platform,

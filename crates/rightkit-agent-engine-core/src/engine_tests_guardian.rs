@@ -1,4 +1,4 @@
-//! Tests for the optional guardian LLM approval layer (FEATURE-MATRIX §#87).
+//! Tests for the optional guardian LLM approval layer.
 use super::*;
 use crate::guardian::{GuardianRequest, GuardianReviewer, GuardianVerdict};
 use crate::llm::{LlmResponse, ScriptedLlm};

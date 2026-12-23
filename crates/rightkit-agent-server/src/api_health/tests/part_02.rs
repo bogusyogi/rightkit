@@ -1,5 +1,8 @@
+use rightkit_agent_engine_api_platform::readiness::ReadinessState;
+
 #[tokio::test]
 async fn health_route_uses_health_response_shape() {
+    crate::scratch_state::use_scratch_state();
     let app = crate::api::build_router(DaemonState::new(""));
     let resp = app
         .oneshot(
@@ -30,6 +33,7 @@ async fn health_route_uses_health_response_shape() {
 
 #[tokio::test]
 async fn machine_status_reports_storage_read_pool_when_available() {
+    crate::scratch_state::use_scratch_state();
     let suffix = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default()
@@ -76,7 +80,8 @@ fn health_discloses_a_keychain_failure() {
 
 #[tokio::test]
 async fn readiness_snapshot_reports_provider_backend_remote_and_updates() {
-    let app = crate::api::build_router(DaemonState::new(""));
+    crate::scratch_state::use_scratch_state();
+    let app = crate::api::build_router(DaemonState::new("").with_engine(keyed_engine()));
     let resp = app
         .oneshot(
             Request::builder()
@@ -112,8 +117,9 @@ async fn readiness_snapshot_reports_provider_backend_remote_and_updates() {
 
 #[tokio::test]
 async fn readiness_snapshot_handles_partial_config() {
-    // Empty state: no engine config, no provider keys, no telegram, no license.
-    let snapshot = readiness_snapshot(&DaemonState::new("")).await;
+    crate::scratch_state::use_scratch_state();
+    // Only a startup engine key: with one the provider row never asks the credential store.
+    let snapshot = readiness_snapshot(&DaemonState::new("").with_engine(keyed_engine())).await;
     // Must always return every row (9 now, incl. permission-rules) even with nothing configured.
     assert_eq!(snapshot.rows.len(), 9, "must always return 9 rows");
     // local-backend and updater must never be blocked in a default state.
@@ -222,5 +228,14 @@ fn ao_02_machine_status_derivation_is_pure_and_deterministic() {
             machine_status_for_runtime(false, true, false),
             MachineStatus::Stopped
         );
+    }
+}
+
+fn keyed_engine() -> crate::api::EngineConfig {
+    crate::api::EngineConfig {
+        api_key: "test-key".into(),
+        model_id: "fixture-model".into(),
+        base_url: "http://127.0.0.1:9/v1".into(),
+        fallback_models: Vec::new(),
     }
 }

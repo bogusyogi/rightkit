@@ -1,5 +1,6 @@
 #[tokio::test]
 async fn subagent_spawn_records_runtime_middleware_spans() {
+    crate::scratch_state::use_scratch_state();
     use rightkit_agent_coding_tools::SubagentSpawner;
 
     let root = unique_temp_dir("subagent-runtime-middleware");
@@ -64,6 +65,7 @@ async fn subagent_spawn_records_runtime_middleware_spans() {
 
 #[tokio::test]
 async fn subagent_worktree_cleanup_runs_when_child_cannot_start() {
+    crate::scratch_state::use_scratch_state();
     use rightkit_agent_coding_tools::SubagentSpawner;
 
     let root = unique_temp_dir("subagent-worktree-cleanup");
@@ -79,13 +81,11 @@ async fn subagent_worktree_cleanup_runs_when_child_cannot_start() {
             "make an isolated change",
             "parent",
             rightkit_agent_coding_tools::SubagentSpawnOptions {
-                worktree: Some(
-                    rightkit_agent_coding_tools::SubagentWorktreeOptions {
-                        branch: Some("codex/subagent-cleanup".into()),
-                        path: Some(worktree.to_string_lossy().into_owned()),
-                        cleanup: true,
-                    },
-                ),
+                worktree: Some(rightkit_agent_coding_tools::SubagentWorktreeOptions {
+                    branch: Some("codex/subagent-cleanup".into()),
+                    path: Some(worktree.to_string_lossy().into_owned()),
+                    cleanup: true,
+                }),
                 max_iterations: None,
                 ..Default::default()
             },
@@ -103,6 +103,7 @@ async fn subagent_worktree_cleanup_runs_when_child_cannot_start() {
 
 #[tokio::test]
 async fn subagent_spawn_publishes_subagent_stop_hook_on_child_failure() {
+    crate::scratch_state::use_scratch_state();
     use rightkit_agent_coding_tools::SubagentSpawner;
 
     let root = unique_temp_dir("subagent-stop-hook");
@@ -181,6 +182,7 @@ async fn subagent_spawn_publishes_subagent_stop_hook_on_child_failure() {
 
 #[tokio::test]
 async fn slash_diff_reports_real_git_status_and_patch() {
+    crate::scratch_state::use_scratch_state();
     let root = unique_temp_dir("slash-diff");
     let workspace = root.join("workspace");
     write_git_diff_fixture(&workspace);
@@ -206,8 +208,7 @@ async fn slash_review_returns_auditor_code_review_action() {
 
     assert!(review.success);
     assert!(review.output.contains("read-only auditor review"));
-    let rightkit_agent_skills::CommandAction::ConductGoal(action) = review.action
-    else {
+    let rightkit_agent_skills::CommandAction::ConductGoal(action) = review.action else {
         panic!("review must produce a conductor goal");
     };
     assert!(action.contains("categorized as `code-review`"));
@@ -231,10 +232,7 @@ async fn slash_status_reports_real_daemon_state() {
         "{output}"
     );
     assert!(output.contains("Port: 61234"), "{output}");
-    assert!(
-        output.contains("Database: /tmp/state-test.db"),
-        "{output}"
-    );
+    assert!(output.contains("Database: /tmp/state-test.db"), "{output}");
     assert!(output.contains("Live sessions: 1"), "{output}");
     assert!(output.contains("s1"), "{output}");
     assert!(
@@ -280,6 +278,7 @@ async fn slash_context_reports_runtime_and_workspace_context() {
 
 #[tokio::test]
 async fn slash_caps_reports_real_tool_capabilities() {
+    crate::scratch_state::use_scratch_state();
     let app = build_router(DaemonState::new(""));
 
     let caps = execute_slash_command(app, "/caps").await;
@@ -301,6 +300,7 @@ async fn slash_caps_reports_real_tool_capabilities() {
 
 #[tokio::test]
 async fn slash_doctor_reports_runtime_diagnostics() {
+    crate::scratch_state::use_scratch_state();
     let app = build_router(DaemonState::new(""));
 
     let doctor = execute_slash_command(app, "/doctor").await;

@@ -1380,5 +1380,4 @@ mod environment_context_tests {
 </environment_context>"
         );
     }
-
 }

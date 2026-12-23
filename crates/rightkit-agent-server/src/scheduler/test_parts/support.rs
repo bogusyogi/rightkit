@@ -75,6 +75,7 @@ fn base_entry(id: &str) -> ScheduleEntry {
 
 /// A daemon that enforces licensing and holds the schedules feature.
 fn schedules_state() -> DaemonState {
+    crate::scratch_state::use_scratch_state();
     let mut state = DaemonState::new("");
     state.license_enforced = true;
     state

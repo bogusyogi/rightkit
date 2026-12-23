@@ -761,10 +761,9 @@ mod tests {
         assert_eq!(value["params"]["text"], "hello");
     }
 
-    /// `encode_initialize` must pin the the host app client identity,
-    /// the v1 protocol version, and the deny-by-default capability
-    /// shape so the provider cannot offer filesystem or terminal
-    /// execution through ACP.
+    /// `encode_initialize` pins the host app client identity, the v1 protocol version and
+    /// the deny-by-default capability shape, so the provider cannot offer filesystem or
+    /// terminal execution through ACP.
     #[test]
     fn encode_initialize_advertises_host_and_v1() {
         let codec = AcpCodec::new();

@@ -1,5 +1,6 @@
 #[tokio::test]
 async fn recipe_authority_routes_reject_lower_trust_sources() {
+    crate::scratch_state::use_scratch_state();
     let store_path = test_store_path("trust-gate");
     if let Some(parent) = store_path.parent() {
         let _ = std::fs::remove_dir_all(parent);
@@ -182,7 +183,9 @@ settings:
 
 #[tokio::test]
 async fn recipes_install_from_local_file_rejects_relative_path() {
-    let app = crate::api::build_router(recipe_state("recipes_install_from_local_file_rejects_relative_path"));
+    let app = crate::api::build_router(recipe_state(
+        "recipes_install_from_local_file_rejects_relative_path",
+    ));
 
     let (status, body) = json_post(
         app,
@@ -198,7 +201,9 @@ async fn recipes_install_from_local_file_rejects_relative_path() {
 #[tokio::test]
 async fn recipes_install_from_local_file_rejects_unknown_extension() {
     let file_path = test_recipe_file_path("toml").with_extension("toml");
-    let app = crate::api::build_router(recipe_state("recipes_install_from_local_file_rejects_unknown_extension"));
+    let app = crate::api::build_router(recipe_state(
+        "recipes_install_from_local_file_rejects_unknown_extension",
+    ));
 
     let (status, body) = json_post(
         app,
@@ -213,7 +218,9 @@ async fn recipes_install_from_local_file_rejects_unknown_extension() {
 
 #[tokio::test]
 async fn recipes_install_from_url_rejects_non_github_url() {
-    let app = crate::api::build_router(recipe_state("recipes_install_from_url_rejects_non_github_url"));
+    let app = crate::api::build_router(recipe_state(
+        "recipes_install_from_url_rejects_non_github_url",
+    ));
 
     let (status, body) = json_post(
         app,
@@ -276,7 +283,9 @@ async fn recipes_install_rejects_unknown_sub_recipe_reference() {
         "id": "missing-child",
         "params": { "feature": "delegation" }
     }]);
-    let app = crate::api::build_router(recipe_state("recipes_install_rejects_unknown_sub_recipe_reference"));
+    let app = crate::api::build_router(recipe_state(
+        "recipes_install_rejects_unknown_sub_recipe_reference",
+    ));
 
     let (status, body) = json_post(
         app,

@@ -884,11 +884,7 @@ mod tests {
 
     /// Negative control (Z24 / CRA-11 residual): lineage must commit inside
     /// the SAME transaction as the archive row and epoch advance, never
-    /// independently. Before this fix, `persist_lineage` was a second,
-    /// independent best-effort write behind its own `self.storage.lock()`
-    /// call, so a failed archive commit could not roll a persisted lineage
-    /// event back -- and, symmetrically, nothing stopped a future
-    /// regression from resurrecting that second path.
+    /// independently: a failed archive commit must roll the lineage event back with it.
     ///
     /// Fault: drive `archive()` with a session id that does not exist, so
     /// `commit_compaction`'s single transaction fails and rolls back --
@@ -970,6 +966,7 @@ mod tests {
 
     #[tokio::test]
     async fn archive_retrieval_requires_auth_and_returns_exact_messages() {
+        crate::scratch_state::use_scratch_state();
         const TOKEN: &str = "archive-test-token";
         let storage =
             SharedStorage::new(rightkit_agent_engine_storage::Storage::open_in_memory().unwrap());

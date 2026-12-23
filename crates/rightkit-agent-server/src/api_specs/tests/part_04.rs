@@ -1,5 +1,6 @@
 #[tokio::test]
 async fn bound_session_tool_approvals_are_spec_trace_evidence() {
+    crate::scratch_state::use_scratch_state();
     let state = DaemonState::new("");
     let app = crate::api::build_router(state.clone());
     let create_resp = app
@@ -111,6 +112,7 @@ async fn bound_session_tool_approvals_are_spec_trace_evidence() {
 
 #[tokio::test]
 async fn bound_session_verification_events_are_spec_trace_evidence() {
+    crate::scratch_state::use_scratch_state();
     let state = DaemonState::new("");
     let app = crate::api::build_router(state.clone());
     let create_resp = app
@@ -191,6 +193,7 @@ async fn bound_session_verification_events_are_spec_trace_evidence() {
 
 #[tokio::test]
 async fn bound_session_task_graph_events_are_spec_trace_evidence() {
+    crate::scratch_state::use_scratch_state();
     let state = DaemonState::new("");
     let app = crate::api::build_router(state.clone());
     let create_resp = app

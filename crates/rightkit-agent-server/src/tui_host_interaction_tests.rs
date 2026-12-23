@@ -82,88 +82,17 @@ mod interaction_gate_tests {
         }
     }
 
-    struct Fixture {
-        composer: Composer,
-        nav: NavView,
-        session: SessionState,
-        transcript: Transcript,
-        surface: Surface,
-        interjections: InterjectionBuffer,
-        pending_echoes: std::collections::VecDeque<String>,
-        turn: Option<JoinHandle<i32>>,
-        requester: FrameRequester,
-        exit_code: i32,
-        should_exit: bool,
-        viewed_agent: Option<AgentId>,
-        paging: HistoryPaging,
-    }
-
-    impl Fixture {
-        fn new() -> Self {
-            let (draw_tx, _) = broadcast::channel(1);
-            Self {
-                composer: Composer::new(),
-                nav: NavView::new(),
-                session: SessionState::new(LOCAL_SESSION_ID),
-                transcript: Transcript::new(),
-                surface: Surface::new(
-                    80,
-                    24,
-                    17,
-                    7,
-                    rightkit_terminal_ui::terminal::InsertMode::ScrollRegion,
-                ),
-                interjections: InterjectionBuffer::new(),
-                pending_echoes: std::collections::VecDeque::new(),
-                turn: None,
-                requester: rightkit_terminal_ui::scheduler::spawn(draw_tx),
-                exit_code: 0,
-                should_exit: false,
-                viewed_agent: None,
-                paging: HistoryPaging::default(),
-            }
-        }
-
+    impl LoopFixture {
         async fn key(&mut self, host: &GateHost, code: KeyCode) {
-            handle_event(
+            self.event(
                 host,
                 &TuiEvent::Key(KeyEvent::new(code, KeyModifiers::NONE)),
-                &mut self.composer,
-                &mut self.nav,
-                &mut self.session,
-                &mut self.transcript,
-                &mut self.surface,
-                &self.interjections,
-                &mut self.pending_echoes,
-                &mut self.turn,
-                &self.requester,
-                &mut self.exit_code,
-                &mut self.should_exit,
-                &mut self.viewed_agent,
-                &mut self.paging,
             )
             .await;
         }
 
         async fn paste(&mut self, host: &GateHost, text: String) {
-            handle_event(
-                host,
-                &TuiEvent::Paste(text),
-                &mut self.composer,
-                &mut self.nav,
-                &mut self.session,
-                &mut self.transcript,
-                &mut self.surface,
-                &self.interjections,
-                &mut self.pending_echoes,
-                &mut self.turn,
-                &self.requester,
-                &mut self.exit_code,
-                &mut self.should_exit,
-                &mut self.viewed_agent,
-                &mut self.paging,
-            )
-            .await;
+            self.event(host, &TuiEvent::Paste(text)).await;
         }
 
         fn question(&mut self, id: &str, prompts: Vec<UserQuestionPrompt>) {
@@ -207,7 +136,7 @@ mod interaction_gate_tests {
     #[tokio::test]
     async fn numeric_free_text_is_not_an_option_index() {
         let host = GateHost::default();
-        let mut fx = Fixture::new();
+        let mut fx = LoopFixture::new();
         fx.question("q1", vec![prompt("year", "Year", &["2025"], false)]);
         assert!(fx.session.interaction_text().is_some());
         for digit in "2026".chars() {
@@ -220,7 +149,7 @@ mod interaction_gate_tests {
     #[tokio::test]
     async fn two_questions_commit_sequentially_with_multiselect() {
         let host = GateHost::default();
-        let mut fx = Fixture::new();
+        let mut fx = LoopFixture::new();
         fx.question(
             "q2",
             vec![
@@ -244,7 +173,7 @@ mod interaction_gate_tests {
     #[tokio::test]
     async fn plan_y_then_enter_resolves() {
         let host = GateHost::default();
-        let mut fx = Fixture::new();
+        let mut fx = LoopFixture::new();
         fx.plan("p1", "Apply patch");
         fx.key(&host, KeyCode::Char('y')).await;
         assert!(host.plan_calls().is_empty());
@@ -255,7 +184,7 @@ mod interaction_gate_tests {
     #[tokio::test]
     async fn failed_answer_retains_payload_for_retry() {
         let host = GateHost::default();
-        let mut fx = Fixture::new();
+        let mut fx = LoopFixture::new();
         fx.question("retry", vec![prompt("answer", "Answer", &[], false)]);
         for ch in "persist".chars() {
             fx.key(&host, KeyCode::Char(ch)).await;
@@ -271,7 +200,7 @@ mod interaction_gate_tests {
     #[tokio::test]
     async fn escape_successfully_cancels_question_and_plan() {
         let host = GateHost::default();
-        let mut fx = Fixture::new();
+        let mut fx = LoopFixture::new();
         fx.turn = Some(tokio::spawn(async { std::future::pending::<i32>().await }));
         fx.question("cancel-q", vec![prompt("answer", "Answer", &[], false)]);
         fx.key(&host, KeyCode::Esc).await;
@@ -293,7 +222,7 @@ mod interaction_gate_tests {
     async fn escape_failed_cancellation_retains_gate() {
         let host = GateHost::default();
         host.set_cancel_error(Some("cancel failed"));
-        let mut fx = Fixture::new();
+        let mut fx = LoopFixture::new();
         fx.turn = Some(tokio::spawn(async { std::future::pending::<i32>().await }));
         fx.plan("cancel-p", "Plan");
         fx.key(&host, KeyCode::Esc).await;
@@ -305,7 +234,7 @@ mod interaction_gate_tests {
     #[tokio::test]
     async fn stale_input_is_swallowed_until_gate_is_safe() {
         let host = GateHost::default();
-        let mut fx = Fixture::new();
+        let mut fx = LoopFixture::new();
         fx.question("stale", vec![prompt("answer", "Answer", &[], false)]);
         fx.session.approval_input_safe = false;
         fx.key(&host, KeyCode::Char('x')).await;
@@ -323,7 +252,7 @@ mod interaction_gate_tests {
     #[tokio::test]
     async fn paste_feeds_question_answer_with_limit_and_never_composer() {
         let host = GateHost::default();
-        let mut fx = Fixture::new();
+        let mut fx = LoopFixture::new();
         fx.question("paste", vec![prompt("answer", "Answer", &[], false)]);
         fx.paste(&host, "2026".to_owned()).await;
         assert_eq!(
@@ -348,7 +277,7 @@ mod interaction_gate_tests {
     #[tokio::test]
     async fn paste_in_plan_gate_does_not_select_or_submit() {
         let host = GateHost::default();
-        let mut fx = Fixture::new();
+        let mut fx = LoopFixture::new();
         fx.plan("paste-plan", "Apply patch");
         fx.paste(&host, "y".to_owned()).await;
         assert_eq!(fx.session.pending_plan.as_ref().unwrap().decision, None);

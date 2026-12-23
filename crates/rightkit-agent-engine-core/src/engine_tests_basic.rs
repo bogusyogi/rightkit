@@ -5,12 +5,10 @@ use std::os::unix::process::ExitStatusExt;
 #[cfg(windows)]
 use std::os::windows::process::ExitStatusExt;
 
-static EFF002_HOOK_ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+static EFF002_HOOK_ENV_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
-pub(super) fn eff002_hook_env_guard() -> std::sync::MutexGuard<'static, ()> {
-    EFF002_HOOK_ENV_LOCK
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
+pub(crate) async fn eff002_hook_env_guard() -> tokio::sync::MutexGuard<'static, ()> {
+    EFF002_HOOK_ENV_LOCK.lock().await
 }
 
 struct Eff002HookLauncher {
@@ -64,12 +62,14 @@ async fn plain_response_completes() {
 
 #[tokio::test]
 async fn tool_call_then_completion() {
+    let workspace = tempfile::tempdir().unwrap();
     let call = ToolCall {
         id: "tc1".into(),
         name: "shell".into(),
         arguments_json: serde_json::json!({"command": "echo hi"}).to_string(),
     };
-    let (mut e, _c) = engine_with(
+    let (mut e, _c) = engine_in(
+        workspace.path(),
         vec![
             LlmResponse::default().with_tool_call(call),
             LlmResponse::text("finished"),
@@ -181,12 +181,14 @@ async fn local_runtime_middleware_can_deny_tool_execution() {
         ..Default::default()
     };
     let mut engine = test_engine(llm, tools, conduit, cfg);
+    let shell_reached = record_shell(&mut engine);
 
     let out = engine
         .submit_user_message("run unsafe shell")
         .await
         .unwrap();
     assert_eq!(out, "finished");
+    assert_eq!(shell_reached.load(std::sync::atomic::Ordering::SeqCst), 0);
     let denied = engine.transcript().messages().iter().any(|message| {
         matches!(
             message,
@@ -510,7 +512,7 @@ async fn external_dispatch_rebinds_missing_or_foreign_assurance_but_preserves_cu
 
 #[tokio::test]
 async fn eff002_hook_transform_then_middleware_deny_has_zero_origin() {
-    let _guard = eff002_hook_env_guard();
+    let _guard = eff002_hook_env_guard().await;
     std::env::set_var("RIGHTKIT_HOOK_PRE_TOOL_USE", "fixture");
     let middleware = Arc::new(Mutex::new(RuntimeMiddlewareRegistry::default()));
     middleware
@@ -576,7 +578,7 @@ async fn eff002_hook_transform_then_middleware_deny_has_zero_origin() {
 
 #[tokio::test]
 async fn eff002_hook_transform_invalid_has_zero_origin_or_effect() {
-    let _guard = eff002_hook_env_guard();
+    let _guard = eff002_hook_env_guard().await;
     std::env::set_var("RIGHTKIT_HOOK_PRE_TOOL_USE", "fixture");
     let conduit = Arc::new(Conduit::new(64));
     let mut engine = test_engine(
@@ -613,7 +615,7 @@ async fn eff002_hook_transform_invalid_has_zero_origin_or_effect() {
 
 #[tokio::test]
 async fn eff002_hook_transform_then_middleware_approval_binds_final_digest() {
-    let _guard = eff002_hook_env_guard();
+    let _guard = eff002_hook_env_guard().await;
     std::env::set_var("RIGHTKIT_HOOK_PRE_TOOL_USE", "fixture");
     let file = tempfile::NamedTempFile::new().unwrap();
     std::fs::write(file.path(), "effective payload").unwrap();
@@ -713,7 +715,7 @@ async fn eff002_hook_transform_then_middleware_approval_binds_final_digest() {
 
 #[tokio::test]
 async fn eff002_hook_transform_recomputes_skill_policy_on_effective_call() {
-    let _guard = eff002_hook_env_guard();
+    let _guard = eff002_hook_env_guard().await;
     std::env::set_var("RIGHTKIT_HOOK_PRE_TOOL_USE", "fixture");
     let tmp = tempfile::tempdir().unwrap();
     let skills_dir = tmp.path().join("skills");
@@ -785,6 +787,7 @@ fn eff002_hook_presence_disables_readonly_fast_path() {
 
 #[tokio::test]
 async fn eff002_approval_runtime_evidence_excludes_secret_argument() {
+    let workspace = tempfile::tempdir().unwrap();
     let secret = "EFF002_UNIQUE_RUNTIME_SECRET_7f3c";
     let args = serde_json::json!({"command": format!("printf {secret}")});
     let call = ToolCall {
@@ -802,6 +805,7 @@ async fn eff002_approval_runtime_evidence_excludes_secret_argument() {
         Arc::new(ToolRegistry::build_default()),
         conduit.clone(),
         SessionEngineConfig {
+            workspace_root: workspace.path().to_path_buf(),
             permission_mode: PermissionMode::Ask,
             runtime_middleware: Some(runtime_middleware.clone()),
             ..Default::default()
@@ -878,7 +882,7 @@ fn transcript_json(engine: &SessionEngine) -> String {
 
 #[tokio::test]
 async fn hook_ask_routes_through_approval_with_post_mutation_payload() {
-    let _guard = eff002_hook_env_guard();
+    let _guard = eff002_hook_env_guard().await;
     std::env::set_var("RIGHTKIT_HOOK_PRE_TOOL_USE", "fixture");
     let file = tempfile::NamedTempFile::new().unwrap();
     std::fs::write(file.path(), "ask payload").unwrap();
@@ -939,7 +943,7 @@ async fn hook_ask_routes_through_approval_with_post_mutation_payload() {
 
 #[tokio::test]
 async fn hook_ask_denied_by_operator_does_not_execute() {
-    let _guard = eff002_hook_env_guard();
+    let _guard = eff002_hook_env_guard().await;
     std::env::set_var("RIGHTKIT_HOOK_PRE_TOOL_USE", "fixture");
     let file = tempfile::NamedTempFile::new().unwrap();
     std::fs::write(file.path(), "never read").unwrap();
@@ -995,7 +999,7 @@ async fn hook_ask_denied_by_operator_does_not_execute() {
 
 #[tokio::test]
 async fn hook_additional_context_reaches_the_model() {
-    let _guard = eff002_hook_env_guard();
+    let _guard = eff002_hook_env_guard().await;
     std::env::set_var("RIGHTKIT_HOOK_PRE_TOOL_USE", "fixture");
     let file = tempfile::NamedTempFile::new().unwrap();
     std::fs::write(file.path(), "payload").unwrap();
@@ -1027,7 +1031,7 @@ async fn hook_additional_context_reaches_the_model() {
 
 #[tokio::test]
 async fn lifecycle_events_publish_once_per_session_and_per_run() {
-    let _guard = eff002_hook_env_guard();
+    let _guard = eff002_hook_env_guard().await;
     std::env::remove_var("RIGHTKIT_HOOKS_JSON");
     let (mut engine, _c) = engine_with(
         vec![LlmResponse::text("a"), LlmResponse::text("b")],
@@ -1056,7 +1060,7 @@ async fn lifecycle_events_publish_once_per_session_and_per_run() {
 
 #[tokio::test]
 async fn session_start_hook_context_is_injected_once() {
-    let _guard = eff002_hook_env_guard();
+    let _guard = eff002_hook_env_guard().await;
     std::env::set_var(
         "RIGHTKIT_HOOKS_JSON",
         r#"{"SessionStart":[{"command":"ctx"}]}"#,
@@ -1082,7 +1086,7 @@ async fn session_start_hook_context_is_injected_once() {
 
 #[tokio::test]
 async fn user_prompt_submit_hook_can_block_the_prompt() {
-    let _guard = eff002_hook_env_guard();
+    let _guard = eff002_hook_env_guard().await;
     std::env::remove_var("RIGHTKIT_HOOK_PRE_TOOL_USE");
     std::env::set_var(
         "RIGHTKIT_HOOKS_JSON",
@@ -1106,7 +1110,7 @@ async fn user_prompt_submit_hook_can_block_the_prompt() {
 
 #[tokio::test]
 async fn user_prompt_submit_additional_context_extends_the_prompt() {
-    let _guard = eff002_hook_env_guard();
+    let _guard = eff002_hook_env_guard().await;
     std::env::set_var(
         "RIGHTKIT_HOOKS_JSON",
         r#"{"UserPromptSubmit":[{"command":"ctx"}]}"#,
@@ -1125,7 +1129,7 @@ async fn user_prompt_submit_additional_context_extends_the_prompt() {
 
 #[tokio::test]
 async fn notification_hook_context_is_forwarded() {
-    let _guard = eff002_hook_env_guard();
+    let _guard = eff002_hook_env_guard().await;
     std::env::set_var(
         "RIGHTKIT_HOOKS_JSON",
         r#"{"Notification":[{"command":"note"}]}"#,
@@ -1141,7 +1145,7 @@ async fn notification_hook_context_is_forwarded() {
 
 #[tokio::test]
 async fn stop_hook_block_keeps_the_agent_going_with_the_reason() {
-    let _guard = eff002_hook_env_guard();
+    let _guard = eff002_hook_env_guard().await;
     std::env::remove_var("RIGHTKIT_HOOK_STOP_BLOCKING");
     std::env::set_var("RIGHTKIT_HOOKS_JSON", r#"{"Stop":[{"command":"gate"}]}"#);
     let (mut engine, _c) = engine_with(
@@ -1163,7 +1167,7 @@ async fn stop_hook_block_keeps_the_agent_going_with_the_reason() {
 
 #[tokio::test]
 async fn subagent_stop_hook_block_applies_only_to_subagent_engines() {
-    let _guard = eff002_hook_env_guard();
+    let _guard = eff002_hook_env_guard().await;
     std::env::remove_var("RIGHTKIT_HOOK_STOP_BLOCKING");
     std::env::set_var(
         "RIGHTKIT_HOOKS_JSON",
@@ -1194,7 +1198,7 @@ async fn subagent_stop_hook_block_applies_only_to_subagent_engines() {
 
 #[tokio::test]
 async fn configured_pre_tool_hooks_are_detected_for_serial_routing() {
-    let _guard = eff002_hook_env_guard();
+    let _guard = eff002_hook_env_guard().await;
     std::env::remove_var("RIGHTKIT_HOOKS_JSON");
     std::env::set_var("RIGHTKIT_HOOK_PRE_TOOL_USE", "fixture");
     let bus = eff002_hook_bus(serde_json::json!({}));

@@ -181,7 +181,7 @@ fn extract_structured_result(result: Value) -> std::io::Result<Value> {
 
 #[cfg(test)]
 mod tests {
-    use super::{extract_structured_result, SentinelClient};
+    use super::extract_structured_result;
     use serde_json::json;
 
     #[test]
@@ -224,7 +224,7 @@ rl.on('line', line => { const m=JSON.parse(line); if (!Object.hasOwn(m,'id')) re
 });"#,
         )
         .unwrap();
-        let mut client = SentinelClient::spawn("node", script.to_str().unwrap())
+        let mut client = super::SentinelClient::spawn("node", script.to_str().unwrap())
             .await
             .unwrap();
         let first = client

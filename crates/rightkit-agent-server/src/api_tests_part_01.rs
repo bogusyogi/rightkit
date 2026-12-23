@@ -8,6 +8,7 @@ const PRO_FEATURES: [&str; 5] = [
 ];
 
 fn licensed_state() -> DaemonState {
+    crate::scratch_state::use_scratch_state();
     DaemonState::new("").with_license_features(PRO_FEATURES)
 }
 
@@ -95,6 +96,7 @@ impl TestStateSeed for DaemonState {
 }
 
 fn state_with_session(id: &str) -> DaemonState {
+    crate::scratch_state::use_scratch_state();
     let s = DaemonState::new("");
     s.create_session(id, None, "/tmp", "Test", None);
     s
@@ -304,6 +306,7 @@ async fn update_session_model_recovers_from_poisoned_live_model_mutex() {
 
 #[tokio::test]
 async fn update_session_model_recovers_from_poisoned_live_model_route_mutex() {
+    crate::scratch_state::use_scratch_state();
     let state = DaemonState::new("").with_engine(EngineConfig {
         api_key: "test-key".into(),
         model_id: "openrouter/default-model".into(),
@@ -411,6 +414,7 @@ async fn set_goal_status_field_recovers_from_poisoned_goal_state_mutex() {
 
 #[tokio::test]
 async fn live_shell_statuses_recovers_from_poisoned_session_and_shell_mutexes() {
+    crate::scratch_state::use_scratch_state();
     let state = DaemonState::new("");
     let live = state.create_session("shell-status-poison", None, "/tmp", "Shells", None);
     poison_live_background_shells(&live);

@@ -1259,7 +1259,7 @@ mod retention_tests {
     }
 
     /// The store is rewritten in full on every record, so an uncapped map is an
-    /// O(n) write against unbounded n. It reached 6.4 MB on one machine.
+    /// O(n) write against unbounded n.
     #[test]
     fn oldest_spans_are_evicted_past_the_cap() {
         let mut map: BTreeMap<String, RuntimeSpan> = BTreeMap::new();

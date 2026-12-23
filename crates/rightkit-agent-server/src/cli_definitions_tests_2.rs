@@ -1,13 +1,6 @@
 #[test]
 fn parses_spec_subcommands() {
-    let cli = parse(&[
-        "app",
-        "spec",
-        "list",
-        "--workspace",
-        "D:/work",
-        "--json",
-    ]);
+    let cli = parse(&["app", "spec", "list", "--workspace", "D:/work", "--json"]);
     match &cli.command {
         Command::Spec {
             command: SpecCommand::List {

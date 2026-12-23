@@ -136,7 +136,7 @@ mod tests {
         assert_eq!(stored(&s), 3);
         let jsonl = s.export_jsonl(0.90);
         let lines: Vec<&str> = jsonl.lines().collect();
-        assert_eq!(linestored(&s), 2, "only gds>=0.90 exported");
+        assert_eq!(lines.len(), 2, "only gds>=0.90 exported");
         // Each line is a valid OpenAI chat fine-tune record.
         for line in lines {
             let v: serde_json::Value = serde_json::from_str(line).unwrap();

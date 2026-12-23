@@ -175,7 +175,6 @@ impl rightkit_memory_client::backend::MemoryBackend for FakeMemoryBackend {
             }),
         }
     }
-    #[allow(clippy::too_many_arguments)]
     async fn log_recall_with_replay(
         &self,
         _: &FakeCtx,

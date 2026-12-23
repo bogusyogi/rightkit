@@ -1,6 +1,5 @@
 #[cfg(test)]
 mod tests_process_contract {
-    #![allow(clippy::await_holding_lock)]
     use super::tests_support::*;
     use super::*;
     use axum::body::Body;
@@ -33,6 +32,7 @@ mod tests_process_contract {
     }
 
     fn app_with_session(label: &str, id: &str) -> axum::Router {
+        crate::scratch_state::use_scratch_state();
         let root = test_workspace(label);
         let state = DaemonState::new("");
         state.create_session(id, None, &root.to_string_lossy(), "Terminal", None);

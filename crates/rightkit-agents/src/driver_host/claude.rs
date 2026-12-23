@@ -1292,6 +1292,7 @@ mod tests {
 #[cfg(test)]
 mod stream_tests {
     use super::*;
+    use crate::driver_host::RUN_SCOPED_POLICY;
 
     fn options() -> ClaudeLaunchOptions {
         ClaudeLaunchOptions {

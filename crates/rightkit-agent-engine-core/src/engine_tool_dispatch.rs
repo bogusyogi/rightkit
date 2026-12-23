@@ -1370,7 +1370,6 @@ pub(super) fn tool_source_provenance(source: &str) -> rightkit_agent_policy::Con
 }
 
 #[cfg(test)]
-#[allow(clippy::items_after_test_module)]
 mod output_envelope_tests {
     use super::*;
 
@@ -1449,11 +1448,9 @@ mod concurrency_safe_batching_tests {
         }
     }
 
-    /// DoD #1: unknown/unparseable-by-name tools default to unsafe/serial --
-    /// can_dispatch_readonly_fast (the read-batch gate) must return false
-    /// for a tool name that is not in the registry, and true for a real
-    /// declared-read-only tool under a permissive mode. This is the exact
-    /// primitive dispatch_response_tools_and_post_checks partitions on.
+    /// Unknown tool names default to unsafe/serial: can_dispatch_readonly_fast
+    /// (the read-batch gate) returns false for a name that is not in the
+    /// registry, and true for a declared read-only tool under a permissive mode.
     #[tokio::test]
     async fn unregistered_tool_name_is_not_dispatched_concurrently() {
         let engine = bypass_engine(vec![]);
@@ -1476,19 +1473,12 @@ mod concurrency_safe_batching_tests {
         );
     }
 
-    /// CR-07 (Invariant X): mutating tools never execute concurrently, even
-    /// when their target paths are pairwise-disjoint. Path-prefix
-    /// disjointness alone is not a sufficient transaction boundary (symlinks,
-    /// case-folding, generated files, shared indexes, hooks, process-global
-    /// state, and multi-file invariants can still overlap), so the former
-    /// `parallel_write_prefix` leading-batch optimization is removed and
-    /// every non-concurrency-safe call runs strictly one at a time.
+    /// Mutating tools never execute concurrently, even when their target paths
+    /// are disjoint: path disjointness is not a sufficient transaction boundary
+    /// (symlinks, case-folding, shared indexes, hooks, process-global state).
     ///
-    /// This test instruments actual entry/exit of two disjoint-path writes
-    /// (not just their final file contents) and asserts the recorded
-    /// intervals never overlap -- a structural proof, not a timing guess: if
-    /// the calls ever again ran concurrently, both writers would be
-    /// in-flight past the barrier at once and `peak` would exceed 1.
+    /// Entry and exit of two disjoint-path writes are recorded and must never
+    /// overlap; concurrent writers would push `peak` above 1.
     struct MutationEntryExitProbe {
         peak: Arc<AtomicUsize>,
         in_flight: Arc<AtomicUsize>,
@@ -1630,7 +1620,7 @@ mod concurrency_safe_batching_tests {
         }
     }
 
-    /// DoD #2: for a chunk of N read-only calls with bound >= N, all N are in
+    /// For a chunk of N read-only calls with bound >= N, all N are in
     /// flight inside execute at once -- proved by every call reaching a
     /// Barrier sized exactly N. Uses dispatch_concurrent_batch_with_bound
     /// directly with an explicit bound -- no env var, no process-global
@@ -1674,16 +1664,10 @@ mod concurrency_safe_batching_tests {
         assert_eq!(turn_results.len(), 4);
     }
 
-    /// Regression test for the reorder defect found by cross-check against
-    /// claude-code's partitionToolCalls (toolOrchestration.ts:91-116): a turn
-    /// issuing [write A, read B, write C] must execute and record results in
-    /// ISSUE order -- write A, then read B, then write C -- never reads-first
-    /// (a prior version globally partitioned into read_calls/mut_calls and
-    /// ran every read before every write, silently reordering the turn; a
-    /// write-then-read-back-in-the-same-turn verification pattern would then
-    /// read pre-write state with no error). write_file and read_file both
-    /// touch the real filesystem here specifically so a reorder would be
-    /// observable as wrong file content, not just wrong event order.
+    /// A turn issuing [write A, read B, write C] executes and records results in
+    /// ISSUE order, never reads first: a write-then-read-back in the same turn
+    /// must not read pre-write state. The real filesystem is used so that a
+    /// reorder shows as wrong file content, not just wrong event order.
     #[tokio::test]
     async fn interleaved_write_read_write_executes_in_issue_order() {
         let tmp = tempfile::tempdir().unwrap();
@@ -1769,7 +1753,7 @@ mod concurrency_safe_batching_tests {
         );
     }
 
-    /// DoD #4: result ordering matches call order regardless of completion
+    /// Result ordering matches call order regardless of completion
     /// order. The first call sleeps far longer than the second; ordering is
     /// asserted on the recorded transcript, not on timing -- a fast/slow
     /// machine cannot make this assertion pass or fail differently, only
@@ -1898,7 +1882,8 @@ mod lane_5b_stream_dispatch_tests {
     }
 }
 
-#[cfg(all(test, feature = "host"))]
+#[cfg(test)]
+#[cfg(feature = "host")]
 mod background_shell_cancel_propagation_tests {
     use super::*;
     use crate::llm::{LlmResponse, ScriptedLlm};
@@ -1964,13 +1949,9 @@ mod background_shell_cancel_propagation_tests {
     /// Run the spawn turn and return the background shell id the tool
     /// reported in its real transcript result.
     ///
-    /// Scoped to messages appended by THIS turn only: the id is found by
-    /// scanning only the transcript tail added after `submit_user_message`
-    /// runs, never by falling back to an earlier turn's still-present
-    /// message. If this turn appended no message containing a quoted
-    /// shell id, that is a real spawn/admission failure and the helper
-    /// fails loudly with the turn's own tool-result text, rather than
-    /// silently returning a stale id from a previous turn.
+    /// Scoped to messages appended by THIS turn only: a turn that appended no
+    /// quoted shell id is a spawn/admission failure and the helper panics with
+    /// the turn's tool-result text rather than return an earlier turn's id.
     async fn run_spawn_turn(engine: &mut SessionEngine) -> String {
         let baseline = engine.transcript().messages().len();
         let out = tokio::time::timeout(
@@ -2059,8 +2040,7 @@ mod background_shell_cancel_propagation_tests {
         panic!("background shell {id} never reached a terminal status ({context})");
     }
 
-    /// DoD: a test starts a long-running child, cancels, and proves the child
-    /// is gone. The `Killed` status is written by the spawn supervisor only
+    /// Cancelling a long-running child proves it is gone. The `Killed` status is written by the spawn supervisor only
     /// after `terminate_tree` has reaped the real child, so this observes the
     /// process lifecycle end to end. Also proves double-cancel safety: a
     /// second interrupt is a no-op and leaves the terminal state intact.
@@ -2146,7 +2126,7 @@ mod background_shell_cancel_propagation_tests {
         assert!(!alive, "grandchild {grandchild} survived the cancel");
     }
 
-    /// DoD: a second session's work survives the first session's cancel.
+    /// A second session's work survives the first session's cancel.
     /// Stores and interrupt channels are per-engine; cancelling session one
     /// must not touch session two's running child.
     #[tokio::test]
@@ -2376,7 +2356,7 @@ mod cr28_externalization_policy_tests {
         assert_eq!(output.size_bytes, big.len() as i64);
     }
 
-    /// Audit M9: an exempt-class result past the inline cap spills instead of
+    /// An exempt-class result past the inline cap spills instead of
     /// staying verbatim in the transcript forever.
     #[tokio::test]
     async fn exempt_class_result_over_the_cap_spills_to_the_store() {

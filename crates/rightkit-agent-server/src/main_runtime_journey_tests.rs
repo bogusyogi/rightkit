@@ -1,6 +1,5 @@
 // Headless run journeys: the real CLI run path on an in-process host, with a
-// scripted provider on loopback. Restores the behaviour of the former
-// black-box journeys at the lowest layer that reproduces it.
+// scripted provider on loopback.
 // Included from main_runtime_run_session.rs.
 
 use axum::{body::Body, extract::State, Router};
@@ -192,6 +191,7 @@ where
     Fut: std::future::Future<Output = ()>,
 {
     let _env = crate::test_support::process_env_lock();
+    crate::scratch_state::use_scratch_state();
     let _ =
         rightkit_agent_coding_tools::process_resource_authority::install_process_resource_profile(
             rightkit_agent_coding_tools::process_resource_authority::ResourceProfile::Expanded,

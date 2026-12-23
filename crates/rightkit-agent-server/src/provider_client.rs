@@ -5666,6 +5666,7 @@ mod tests {
     // down to just its own rows, safe under parallel test execution.
 
     fn unreachable_dynamic_client(model_tag: &str, tools: Arc<ToolRegistry>) -> ProviderLlmClient {
+        crate::scratch_state::use_scratch_state();
         let route = Arc::new(Mutex::new(ProviderRoute {
             api_key: "test".into(),
             model_id: model_tag.into(),
@@ -6113,6 +6114,7 @@ mod tests {
         Arc<tokio::sync::Mutex<()>>,
         Arc<AtomicUsize>,
     ) {
+        crate::scratch_state::use_scratch_state();
         let route = Arc::new(Mutex::new(ProviderRoute {
             api_key: "test".into(),
             // Loaded capacity metadata is required before transport sends.

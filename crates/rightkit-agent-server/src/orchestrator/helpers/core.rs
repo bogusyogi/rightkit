@@ -451,6 +451,7 @@ mod core_helpers_tests {
         let storage = Arc::new(tokio::sync::Mutex::new(
             rightkit_agent_engine_storage::Storage::open_in_memory().unwrap(),
         ));
+        crate::scratch_state::use_scratch_state();
         let state = DaemonState::new("test-token-deadbeef").with_storage(storage.clone());
         state.create_session("graph", None, "/tmp", "graph", None);
         for _ in 0..200 {

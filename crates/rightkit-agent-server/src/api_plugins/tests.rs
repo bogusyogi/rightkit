@@ -104,9 +104,10 @@ mod tests {
     #[tokio::test]
     async fn plugin_list_publishes_extension_execution_diagnostics() {
         let plugin_dir = temp_plugin_dir("execution-trust");
-        let app = crate::api::build_router(
-            state_with_plugins(&plugin_dir, plugin_dir.join("marketplace.json")),
-        );
+        let app = crate::api::build_router(state_with_plugins(
+            &plugin_dir,
+            plugin_dir.join("marketplace.json"),
+        ));
         let response = app
             .oneshot(
                 Request::builder()
@@ -137,6 +138,7 @@ mod tests {
     }
 
     fn state_with_plugins(dir: &FsPath, marketplace: PathBuf) -> DaemonState {
+        crate::scratch_state::use_scratch_state();
         let mut state = DaemonState::new("");
         state.plugin_dir = dir.to_path_buf();
         state.plugin_marketplace_path = marketplace;
@@ -261,9 +263,8 @@ mod tests {
     async fn plugin_governance_routes_reject_lower_trust_sources() {
         let plugin_dir = temp_plugin_dir("trust-gate");
         let marketplace_path = plugin_dir.join("marketplace.json");
-        let app = crate::api::build_router(
-            state_with_plugins(&plugin_dir, marketplace_path.clone()),
-        );
+        let app =
+            crate::api::build_router(state_with_plugins(&plugin_dir, marketplace_path.clone()));
 
         let cases = [
             (
@@ -478,7 +479,7 @@ mod tests {
         );
         assert_eq!(decode_base64_field("  aA==\n", "signature").unwrap(), b"h");
         assert_eq!(decode_base64_field("aA", "signature").unwrap(), b"h");
-        // One `=` where two are needed (length 3 mod 4) used to be completed into valid input; it is refused now.
+        // One `=` where two are needed (length 3 mod 4) must not be completed into valid input.
         assert_eq!(
             decode_base64_field("aA=", "signature").unwrap_err(),
             "invalid base64 signature"

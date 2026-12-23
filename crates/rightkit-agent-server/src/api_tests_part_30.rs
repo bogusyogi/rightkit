@@ -124,6 +124,7 @@ async fn permission_rules_routes_add_list_and_delete_session_rules() {
 
 #[tokio::test]
 async fn workspace_trust_defaults_untrusted_and_session_uses_persisted_choice() {
+    crate::scratch_state::use_scratch_state();
     let root = unique_temp_dir("workspace-trust");
     let workspace = root.join("project");
     std::fs::create_dir_all(&workspace).unwrap();

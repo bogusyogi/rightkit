@@ -6,11 +6,7 @@
 //!  * Drops OLDEST observations first by walking newest -> oldest.
 //!  * Hard-truncates a single observation that blows the budget.
 //!
-//! The TokenBudgetSummarizer does NOT take an LlmClient and does NOT import
-//! host_llm. If a future regression wired the LLM into
-//! TokenBudgetSummarizer, this test would still pass -- but with a
-//! compile-time guarantee that the type signatures alone make such wiring
-//! impossible.
+//! The TokenBudgetSummarizer takes no LLM client, so it cannot call a model.
 
 use super::*;
 

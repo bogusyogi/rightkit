@@ -1874,9 +1874,9 @@ fn split_rpc_timeout(run_args: Vec<String>) -> Result<(Vec<String>, Option<u64>)
             break;
         }
         if arg == FLAG {
-            let value = args
-                .next()
-                .ok_or_else(|| format!("a value is required for '{FLAG} <APPROVAL_TIMEOUT_SECS>'"))?;
+            let value = args.next().ok_or_else(|| {
+                format!("a value is required for '{FLAG} <APPROVAL_TIMEOUT_SECS>'")
+            })?;
             timeout = Some(parse(&value)?);
         } else if let Some(value) = arg.strip_prefix("--approval-timeout-secs=") {
             timeout = Some(parse(value)?);
@@ -2183,16 +2183,9 @@ mod launch_layout_tests {
 
     #[test]
     fn print_launch_argv_carries_images() {
-        let launch = LaunchCli::try_parse_from([
-            "app",
-            "--image",
-            "a.png",
-            "--image",
-            "b.png",
-            "-p",
-            "hi",
-        ])
-        .unwrap();
+        let launch =
+            LaunchCli::try_parse_from(["app", "--image", "a.png", "--image", "b.png", "-p", "hi"])
+                .unwrap();
         let argv = print_launch_run_argv(&launch, "hi", None);
         let images: Vec<&String> = argv
             .iter()
@@ -2212,7 +2205,7 @@ mod launch_layout_tests {
 mod trust_command_tests {
     use super::{trust_command_refusal, trust_workspace};
 
-    /// R38: `trust` is granted only by a person at a terminal, never by a flag.
+    /// `trust` is granted only by a person at a terminal, never by a flag.
     #[test]
     fn trust_is_refused_for_yes_and_without_a_person_at_a_terminal() {
         assert!(trust_command_refusal(true, true).is_some_and(|r| r.contains("--yes")));
@@ -2223,6 +2216,7 @@ mod trust_command_tests {
     #[cfg(feature = "state-store-env")]
     #[test]
     fn trusting_a_workspace_persists_only_that_workspace_in_the_trust_store() {
+        crate::scratch_state::use_scratch_state();
         let _env = crate::test_support::process_env_lock();
         let dir = tempfile::tempdir().unwrap();
         let workspace = dir.path().canonicalize().unwrap().join("workspace");

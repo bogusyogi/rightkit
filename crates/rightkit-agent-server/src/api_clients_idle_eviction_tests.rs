@@ -44,6 +44,7 @@ fn parse_iso_to_millis_honours_offsets_and_rejects_impossible_dates() {
 
 #[tokio::test]
 async fn snapshot_of_missing_root_session_is_protected_not_ready() {
+    crate::scratch_state::use_scratch_state();
     let state = DaemonState::new("");
     let worker = worker_for("does-not-exist");
     let snapshot = build_worker_residency_snapshot(&state, &worker);
@@ -64,6 +65,7 @@ fn can_evict_worker_for_test(snapshot: &WorkerResidencySnapshot) -> bool {
 
 #[tokio::test]
 async fn real_attached_session_is_never_evicted() {
+    crate::scratch_state::use_scratch_state();
     let state = DaemonState::new("");
     let _session = state.create_session("root-attached", None, "", "root", None);
     supervisor_attach_session("client-1", "root-attached");
@@ -100,6 +102,7 @@ async fn real_attached_session_is_never_evicted() {
 
 #[tokio::test]
 async fn genuinely_idle_session_is_evicted() {
+    crate::scratch_state::use_scratch_state();
     let state = DaemonState::new("");
     let session = state.create_session("root-idle", None, "", "root", None);
     // Force the persisted-format timestamp far enough into the past to clear
@@ -126,6 +129,7 @@ async fn genuinely_idle_session_is_evicted() {
 
 #[tokio::test]
 async fn restart_replay_yields_identical_decision() {
+    crate::scratch_state::use_scratch_state();
     let state = DaemonState::new("");
     let session = state.create_session("root-replay", None, "", "root", None);
     *lock_recover(&session.updated_at, "test.updated_at") = "2000-01-01T00:00:00Z".to_string();

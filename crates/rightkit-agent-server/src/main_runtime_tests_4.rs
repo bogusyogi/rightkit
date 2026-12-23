@@ -91,9 +91,7 @@ fn render_cli_stream_event_adds_typed_error_for_failures() {
 #[test]
 fn parse_sse_json_event_kind_reads_data_lines() {
     assert_eq!(
-        sse_kind(
-            r#"data: {"$kind":"assistantMessageCompleted","sessionId":"s1"}"#
-        ),
+        sse_kind(r#"data: {"$kind":"assistantMessageCompleted","sessionId":"s1"}"#),
         Some("assistantMessageCompleted".to_string())
     );
     assert_eq!(

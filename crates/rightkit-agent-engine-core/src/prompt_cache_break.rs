@@ -962,7 +962,7 @@ mod tests {
     }
 
     #[test]
-    fn write_without_read_is_caught_the_donor_would_miss() {
+    fn write_without_read_is_a_break() {
         let mut detector = PromptCacheBreakDetector::new();
         detector.record_request(base(), 0);
         detector.check_response(ResponseCacheUsage {

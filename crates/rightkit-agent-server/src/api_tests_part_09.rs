@@ -1,5 +1,6 @@
 #[tokio::test]
 async fn mcp_server_status_reports_readonly_default_and_mutating_opt_in() {
+    crate::scratch_state::use_scratch_state();
     let app = build_router(DaemonState::new(""));
     let resp = app
         .oneshot(
@@ -38,6 +39,7 @@ async fn mcp_server_status_reports_readonly_default_and_mutating_opt_in() {
 
 #[tokio::test]
 async fn mcp_save_and_remove_persist_workspace_server() {
+    crate::scratch_state::use_scratch_state();
     let root = unique_temp_dir("mcp-save");
     let workspace = root.join("workspace");
     std::fs::create_dir_all(&workspace).unwrap();
@@ -107,6 +109,7 @@ async fn mcp_save_and_remove_persist_workspace_server() {
 #[tokio::test]
 async fn mcp_probe_http_server_reports_tool_count() {
     async fn mcp_handler(Json(body): Json<serde_json::Value>) -> Json<serde_json::Value> {
+        crate::scratch_state::use_scratch_state();
         let method = body["method"].as_str().unwrap_or("");
         if method == "initialize" {
             return Json(serde_json::json!({
@@ -187,6 +190,7 @@ async fn mcp_probe_http_server_reports_tool_count() {
 
 #[tokio::test]
 async fn mcp_probe_unknown_server_returns_not_found() {
+    crate::scratch_state::use_scratch_state();
     let root = unique_temp_dir("mcp-probe-missing");
     let user_config = root.join("user-mcp.json");
     write_mcp_config(&user_config, serde_json::json!({ "mcpServers": {} }));
@@ -210,6 +214,7 @@ async fn mcp_probe_unknown_server_returns_not_found() {
 #[tokio::test]
 async fn mcp_slash_commands_list_tools_resources_and_read_resource() {
     async fn mcp_handler(Json(body): Json<serde_json::Value>) -> Json<serde_json::Value> {
+        crate::scratch_state::use_scratch_state();
         let result = match body["method"].as_str().unwrap_or_default() {
             "tools/list" => serde_json::json!({
                 "tools": [
@@ -330,6 +335,7 @@ fn mcp_auth_status_reports_credential_status_without_secret_echo() {
 
 #[tokio::test]
 async fn plugins_route_discovers_local_manifests() {
+    crate::scratch_state::use_scratch_state();
     let plugin_dir = unique_temp_dir("plugins-list");
     write_test_plugin(&plugin_dir, "fixture", true);
 

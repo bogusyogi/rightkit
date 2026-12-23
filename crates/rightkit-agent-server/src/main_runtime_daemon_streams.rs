@@ -530,7 +530,7 @@ mod scrollback_client_tests {
     /// `before` + `limit` returns at most `limit` events with `seq < before`,
     /// seq-ascending (the `events_before` semantics). A request missing
     /// either cursor is rejected with 400 — so these tests behaviorally
-    /// enforce R11 invariant 1 (no unbounded history request on any path)
+    /// enforce the bounded-history rule (no unbounded history request on any path)
     /// instead of grepping source text.
     struct MockDaemon {
         events: Vec<serde_json::Value>,
@@ -611,8 +611,8 @@ mod scrollback_client_tests {
     /// Done-when: a multi-page session pages end to end and the reassembled
     /// sequence equals the original — one assertion that catches both
     /// duplicates and gaps. Also proves every request carried both cursors
-    /// and the exact bound (invariant 1), and that reaching seq 1
-    /// terminated cleanly in a finite number of requests (invariant 3).
+    /// and the exact bound, and that reaching seq 1
+    /// terminated cleanly in a finite number of requests.
     #[tokio::test]
     async fn paging_reassembles_multi_page_session_exactly_once() {
         let original = session_events(250);
@@ -645,7 +645,7 @@ mod scrollback_client_tests {
     /// end of history. The first page (cursor i64::MAX) succeeds; the second
     /// request's cursor (151) is at or below the failure threshold (200), so
     /// the fault hits mid-paging and must surface as
-    /// `HistoryCatchUpFailed`, never as an empty `Ok` (invariant 4).
+    /// `HistoryCatchUpFailed`, never as an empty `Ok`.
     #[tokio::test]
     async fn storage_failure_mid_paging_is_not_end_of_history() {
         let mock = Arc::new(MockDaemon {

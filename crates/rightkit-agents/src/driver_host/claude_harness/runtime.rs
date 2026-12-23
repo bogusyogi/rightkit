@@ -1471,10 +1471,13 @@ mod initialize_tests {
 #[cfg(test)]
 mod harness_tests {
     use super::*;
+    #[cfg(unix)]
     use crate::driver_host::claude_harness::binding::InMemoryBindingMetadataStore;
+    #[cfg(unix)]
     use crate::driver_host::claude_harness::test_support::claude_launch_for_workspace;
     #[cfg(unix)]
     use crate::driver_host::claude_harness::test_support::ScriptedVendor;
+    #[cfg(unix)]
     use crate::driver_host::claude_harness::workspace::TrustBoundary;
     #[cfg(unix)]
     use std::path::PathBuf;
@@ -1591,7 +1594,7 @@ mod harness_tests {
     #[cfg(unix)]
     #[test]
     fn start_refuses_untrusted_workspace_before_spawning() {
-        let mut fixture = open_fixture(vec![]);
+        let fixture = open_fixture(vec![]);
         let mut launch = claude_launch_for_workspace(&fixture.workspace);
         launch.cwd = PathBuf::from("/somewhere-else-entirely");
         let error = fixture.runtime.start(&launch).unwrap_err();
@@ -1607,7 +1610,7 @@ mod harness_tests {
     #[cfg(unix)]
     #[test]
     fn start_refuses_launch_spec_that_breaks_the_delegation_policy() {
-        let mut fixture = open_fixture(vec![]);
+        let fixture = open_fixture(vec![]);
         let mut launch = claude_launch_for_workspace(&fixture.workspace);
         let index = launch
             .argv
@@ -1633,7 +1636,7 @@ mod harness_tests {
     #[cfg(unix)]
     #[test]
     fn start_pins_the_managed_vendor_home_env() {
-        let mut fixture = open_fixture(vec![]);
+        let fixture = open_fixture(vec![]);
         let launch = claude_launch_for_workspace(&fixture.workspace);
         fixture.runtime.start(&launch).unwrap();
 
@@ -1680,7 +1683,7 @@ mod harness_tests {
     #[cfg(unix)]
     #[test]
     fn steer_requires_running_session() {
-        let mut fixture = open_fixture(vec![]);
+        let fixture = open_fixture(vec![]);
         // Not started: steering is rejected, nothing is queued.
         let error = fixture.runtime.steer("too early").unwrap_err();
         assert!(matches!(error, HarnessError::SteerRejected(_)));
@@ -1759,7 +1762,7 @@ mod harness_tests {
     #[cfg(unix)]
     #[test]
     fn resume_relaunches_with_resume_flag_and_bumps_process_generation() {
-        let mut fixture = open_fixture(vec![init_event_with_uuid("evt-resume")]);
+        let fixture = open_fixture(vec![init_event_with_uuid("evt-resume")]);
         let launch = claude_launch_for_workspace(&fixture.workspace);
         fixture.runtime.start(&launch).unwrap();
         fixture.runtime.stop().unwrap();
@@ -1857,7 +1860,7 @@ mod harness_tests {
     #[test]
     fn duplicate_vendor_events_are_admitted_exactly_once() {
         let line = init_event_with_uuid("evt-1");
-        let mut fixture = open_fixture(vec![
+        let fixture = open_fixture(vec![
             line.clone(),
             line,
             r#"{"type":"result","subtype":"success"}"#.to_string(),

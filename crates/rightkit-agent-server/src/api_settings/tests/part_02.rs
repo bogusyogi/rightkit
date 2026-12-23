@@ -1,5 +1,6 @@
 #[tokio::test]
 async fn settings_toolsets_save_list_and_delete_workspace_profile() {
+    crate::scratch_state::use_scratch_state();
     let workspace = temp_path("workspace");
     std::fs::create_dir_all(&workspace).unwrap();
 
@@ -86,8 +87,12 @@ async fn settings_toolsets_save_list_and_delete_workspace_profile() {
         .await
         .unwrap();
     assert_eq!(delete_resp.status(), StatusCode::OK);
-    let config = std::fs::read_to_string(workspace.join(rightkit_agent_config::state_dir_name()).join("config.toml"))
-        .expect("workspace config");
+    let config = std::fs::read_to_string(
+        workspace
+            .join(rightkit_agent_config::state_dir_name())
+            .join("config.toml"),
+    )
+    .expect("workspace config");
     assert!(!config.contains("[toolsets.remote-safe]"));
     let _ = std::fs::remove_dir_all(&workspace);
 }

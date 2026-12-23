@@ -1,5 +1,6 @@
 #[tokio::test]
 async fn schedule_admin_audit_records_redacted_mutations() {
+    crate::scratch_state::use_scratch_state();
     let root = unique_temp_dir("schedules-admin-audit");
     let app = build_router(DaemonState::new(""));
     let root_query = encode_query_value(&root.to_string_lossy());
@@ -141,7 +142,9 @@ async fn schedule_admin_audit_records_redacted_mutations() {
     assert!(!rendered.contains("new sensitive prompt"));
     assert!(!rendered.contains("example.invalid/private-hook"));
 
-    let audit_path = root.join(rightkit_agent_config::state_dir_name()).join("schedule-admin-audit.json");
+    let audit_path = root
+        .join(rightkit_agent_config::state_dir_name())
+        .join("schedule-admin-audit.json");
     let persisted: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(audit_path).unwrap()).unwrap();
     assert_eq!(persisted["history"].as_array().unwrap().len(), 6);
@@ -151,6 +154,7 @@ async fn schedule_admin_audit_records_redacted_mutations() {
 
 #[tokio::test]
 async fn create_schedule_rejects_absolute_workdir_outside_workspace() {
+    crate::scratch_state::use_scratch_state();
     let root = unique_temp_dir("schedules-workdir-trust");
     let outside = root
         .parent()
@@ -187,6 +191,7 @@ async fn create_schedule_rejects_absolute_workdir_outside_workspace() {
 
 #[tokio::test]
 async fn delete_schedule_route_removes_workspace_schedule() {
+    crate::scratch_state::use_scratch_state();
     let root = unique_temp_dir("schedules-delete");
     write_schedule_fixture(&root);
     let app = build_router(DaemonState::new(""));
@@ -212,7 +217,9 @@ async fn delete_schedule_route_removes_workspace_schedule() {
     assert_eq!(v["deleted"], true);
     assert_eq!(v["id"], "daily-review");
 
-    let schedules_path = root.join(rightkit_agent_config::state_dir_name()).join("schedules.json");
+    let schedules_path = root
+        .join(rightkit_agent_config::state_dir_name())
+        .join("schedules.json");
     let persisted: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(schedules_path).unwrap()).unwrap();
     assert_eq!(persisted.as_object().unwrap().len(), 0);
@@ -222,6 +229,7 @@ async fn delete_schedule_route_removes_workspace_schedule() {
 
 #[tokio::test]
 async fn update_schedule_timezone_route_persists_workspace_schedule_timezone() {
+    crate::scratch_state::use_scratch_state();
     let root = unique_temp_dir("schedules-timezone");
     write_schedule_fixture(&root);
     let app = build_router(DaemonState::new(""));
@@ -248,7 +256,9 @@ async fn update_schedule_timezone_route_persists_workspace_schedule_timezone() {
     assert_eq!(v["schedule"]["id"], "daily-review");
     assert_eq!(v["schedule"]["timeZone"], "America/New_York");
 
-    let schedules_path = root.join(rightkit_agent_config::state_dir_name()).join("schedules.json");
+    let schedules_path = root
+        .join(rightkit_agent_config::state_dir_name())
+        .join("schedules.json");
     let persisted: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(schedules_path).unwrap()).unwrap();
     assert_eq!(persisted["daily-review"]["time_zone"], "America/New_York");
@@ -297,6 +307,7 @@ async fn tasks_route_accepts_camel_case_session_id() {
 
 #[tokio::test]
 async fn tasks_route_lists_workspace_task_records_with_output_metadata() {
+    crate::scratch_state::use_scratch_state();
     let root = unique_temp_dir("tasks-list");
     write_task_fixture(&root);
     let app = build_router(DaemonState::new(""));
@@ -335,16 +346,14 @@ async fn tasks_route_lists_workspace_task_records_with_output_metadata() {
         .contains("not attached"));
     assert_eq!(v[0]["outputBytes"], 24);
     assert_eq!(v[0]["outputPreview"], "running tests\nall green\n");
-    assert!(
-        v[0]["taskStorePath"]
-            .as_str()
-            .unwrap()
-            .replace('\\', "/")
-            .ends_with(&format!(
-                "{}/tasks.json",
-                rightkit_agent_config::state_dir_name()
-            ))
-    );
+    assert!(v[0]["taskStorePath"]
+        .as_str()
+        .unwrap()
+        .replace('\\', "/")
+        .ends_with(&format!(
+            "{}/tasks.json",
+            rightkit_agent_config::state_dir_name()
+        )));
 
     let _ = std::fs::remove_dir_all(root);
 }

@@ -80,6 +80,7 @@ fn persist_tool_invocation_event_updates_sql_ledger() {
 
 #[tokio::test]
 async fn tool_invocation_route_returns_404_for_missing_invocation() {
+    crate::scratch_state::use_scratch_state();
     let app = crate::api::build_router(DaemonState::new(""));
     let (status, _) = json_get(app, "/tool-invocations/nope").await;
     assert_eq!(status, StatusCode::NOT_FOUND);
@@ -87,6 +88,7 @@ async fn tool_invocation_route_returns_404_for_missing_invocation() {
 
 #[tokio::test]
 async fn cancel_tool_invocation_resolves_pending_approval_as_denied() {
+    crate::scratch_state::use_scratch_state();
     let state = DaemonState::new("");
     state.create_session("s-tools", None, "/tmp", "Tools", None);
     let live = state.get_session("s-tools").unwrap();
@@ -151,6 +153,7 @@ async fn cancel_tool_invocation_resolves_pending_approval_as_denied() {
 
 #[tokio::test]
 async fn cancel_tool_invocation_settles_pending_ask_user() {
+    crate::scratch_state::use_scratch_state();
     let state = DaemonState::new("");
     state.create_session("s-question", None, "/tmp", "Question", None);
     let live = state.get_session("s-question").unwrap();

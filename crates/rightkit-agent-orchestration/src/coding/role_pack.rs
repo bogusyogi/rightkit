@@ -469,10 +469,7 @@ escalate_on = ["timeout"]
 
     #[test]
     fn parse_role_pack_strips_unquoted_comments_but_preserves_hash_in_quotes() {
-        // This is the exact defect router.rs::role_pack_values carries:
-        // `line.split('#').next()` truncates a quoted value containing `#`.
-        // This parser (now real TOML) must not repeat it: a `#` inside a
-        // quoted string is preserved, while an unquoted trailing comment is
+        // A `#` inside a quoted string is preserved, while an unquoted trailing comment is
         // stripped.
         let raw = valid_raw().replace(
             "reasoning = \"high\"",

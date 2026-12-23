@@ -321,8 +321,7 @@ mod tests {
         assert_eq!(compute_longest_varying_run(&runs), 4);
     }
 
-    // ── Lane P-3 SPEC test 1 ──────────────────────────────────────
-    //   "mutating call repeated 2× identically → warn appended"
+    // A mutating call repeated twice identically warns.
 
     #[test]
     fn mutating_call_repeated_twice_warns() {
@@ -360,8 +359,7 @@ mod tests {
         }
     }
 
-    // ── Lane P-3 SPEC test 2 ──────────────────────────────────────
-    //   "read-only 3× → no warn yet, 4× → warn"
+    // Read-only: no warning on the third identical call, a warning on the fourth.
 
     #[test]
     fn read_only_warns_on_fourth_identical_call() {
@@ -404,8 +402,7 @@ mod tests {
         }
     }
 
-    // ── Lane P-3 SPEC test 3 ──────────────────────────────────────
-    //   "same tool 6× varying args → warn"
+    // The same tool six times with varying arguments warns.
 
     #[test]
     fn same_tool_six_varying_args_warns() {
@@ -444,9 +441,7 @@ mod tests {
         }
     }
 
-    // ── Lane P-3 SPEC test 5 ──────────────────────────
-    //   The idempotency axis must NOT re-warn once its latch fires —
-    //   one warn per session per axis.
+    // One warning per session per axis: the latch never re-warns.
 
     #[test]
     fn idempotency_axis_warns_at_most_once_per_session() {

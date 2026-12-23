@@ -5,6 +5,7 @@ mod tests_harness_radar {
 
     #[tokio::test]
     async fn harness_radar_refresh_schedule_upserts_safe_research_job() {
+        crate::scratch_state::use_scratch_state();
         let root = std::env::temp_dir().join(format!(
             "agent-server-harness-radar-schedule-{}",
             std::process::id()
@@ -146,6 +147,7 @@ required_capabilities = ["protocol-contracts", "execution-sandbox"]
 
     #[tokio::test]
     async fn harness_radar_route_exposes_sources_and_capability_map() {
+        crate::scratch_state::use_scratch_state();
         if !with_watch_list("harness_radar_route_exposes_sources_and_capability_map") {
             return;
         }
@@ -195,7 +197,7 @@ required_capabilities = ["protocol-contracts", "execution-sandbox"]
             .as_array()
             .unwrap()
             .iter()
-            .any(|change| change["projectName"] == "Hermes Agent" && change["status"] == "new"));
+            .any(|change| change["projectName"] == "New Agent" && change["status"] == "new"));
         assert!(json["changes"].as_array().unwrap().iter().any(|change| {
             change["projectName"] == "Open Protocol"
                 && change["status"] == "changed"
@@ -208,6 +210,7 @@ required_capabilities = ["protocol-contracts", "execution-sandbox"]
 
     #[tokio::test]
     async fn harness_radar_proposal_can_be_promoted_to_learning_queue_once() {
+        crate::scratch_state::use_scratch_state();
         if !with_watch_list("harness_radar_proposal_can_be_promoted_to_learning_queue_once") {
             return;
         }

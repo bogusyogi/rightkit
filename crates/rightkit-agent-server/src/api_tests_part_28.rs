@@ -1,5 +1,6 @@
 #[tokio::test]
 async fn slash_model_updates_live_session_route() {
+    crate::scratch_state::use_scratch_state();
     let state = DaemonState::new("").with_engine(EngineConfig {
         api_key: "test-key".into(),
         model_id: "openrouter/default-model".into(),
@@ -33,6 +34,7 @@ async fn slash_model_updates_live_session_route() {
 
 #[tokio::test]
 async fn slash_model_uses_active_session_context_for_read() {
+    crate::scratch_state::use_scratch_state();
     let state = DaemonState::new("").with_engine(EngineConfig {
         api_key: "test-key".into(),
         model_id: "openrouter/default-model".into(),
@@ -55,6 +57,7 @@ async fn slash_model_uses_active_session_context_for_read() {
 
 #[tokio::test]
 async fn slash_model_updates_active_session_context_route() {
+    crate::scratch_state::use_scratch_state();
     let state = DaemonState::new("").with_engine(EngineConfig {
         api_key: "test-key".into(),
         model_id: "openrouter/default-model".into(),
@@ -92,6 +95,7 @@ async fn slash_model_updates_active_session_context_route() {
 
 #[tokio::test]
 async fn slash_model_rejects_subagent_sessions() {
+    crate::scratch_state::use_scratch_state();
     let state = DaemonState::new("").with_engine(EngineConfig {
         api_key: "test-key".into(),
         model_id: "openrouter/default-model".into(),
@@ -120,6 +124,7 @@ async fn slash_model_rejects_subagent_sessions() {
 
 #[tokio::test]
 async fn memory_routes_add_and_search_entries() {
+    crate::scratch_state::use_scratch_state();
     let memory = crate::test_support::FakeMemoryBackend::new();
     let app = build_router(DaemonState::new("").with_memory_backend(memory));
     let create = app
@@ -164,6 +169,7 @@ async fn memory_routes_add_and_search_entries() {
 
 #[tokio::test]
 async fn telegram_status_redacts_token_and_reports_bindings() {
+    crate::scratch_state::use_scratch_state();
     let binding_path = std::env::temp_dir().join(format!(
         "server-telegram-bindings-{}.json",
         std::process::id()
@@ -173,9 +179,11 @@ async fn telegram_status_redacts_token_and_reports_bindings() {
         r#"{"chats":{"12345":"default","67890":"review"}}"#,
     )
     .unwrap();
-    let mut cfg = rightkit_agent_config::RemoteConfig::default();
-    cfg.telegram_token = Some("secret-token".to_string());
-    cfg.telegram_allowed_users = vec![12345, 67890];
+    let cfg = rightkit_agent_config::RemoteConfig {
+        telegram_token: Some("secret-token".to_string()),
+        telegram_allowed_users: vec![12345, 67890],
+        ..Default::default()
+    };
     let mut state = DaemonState::new("").with_telegram_remote_config(cfg);
     state.telegram_status.binding_store_path = binding_path.clone();
     {
@@ -234,6 +242,7 @@ async fn telegram_status_redacts_token_and_reports_bindings() {
 
 #[tokio::test]
 async fn telegram_test_blocks_when_remote_is_not_configured() {
+    crate::scratch_state::use_scratch_state();
     let state = DaemonState::new("");
     let app = build_router(state);
 
@@ -260,6 +269,7 @@ async fn telegram_test_blocks_when_remote_is_not_configured() {
 
 #[tokio::test]
 async fn telegram_test_passes_when_configured_and_poll_succeeded_without_secret_echo() {
+    crate::scratch_state::use_scratch_state();
     let binding_path = std::env::temp_dir().join(format!(
         "server-telegram-test-bindings-{}.json",
         std::process::id()
@@ -269,9 +279,11 @@ async fn telegram_test_passes_when_configured_and_poll_succeeded_without_secret_
         r#"{"chats":{"12345":"default","67890":"session-2"}}"#,
     )
     .unwrap();
-    let mut cfg = rightkit_agent_config::RemoteConfig::default();
-    cfg.telegram_token = Some("secret-token".to_string());
-    cfg.telegram_allowed_users = vec![12345];
+    let cfg = rightkit_agent_config::RemoteConfig {
+        telegram_token: Some("secret-token".to_string()),
+        telegram_allowed_users: vec![12345],
+        ..Default::default()
+    };
     let storage = Arc::new(tokio::sync::Mutex::new(
         rightkit_agent_engine_storage::Storage::open_in_memory().unwrap(),
     ));

@@ -1,5 +1,6 @@
 #[tokio::test]
 async fn permission_denials_route_records_denied_tool_results() {
+    crate::scratch_state::use_scratch_state();
     let root = unique_temp_dir("permission-denials");
     let state = DaemonState::new("").with_permission_denial_store_path(root.join("denials.json"));
     state.create_session("s1", None, "/tmp", "Session", None);
@@ -147,6 +148,7 @@ async fn live_transcript_route_mirrors_conduit_completion_and_tool_results() {
 
 #[tokio::test]
 async fn post_message_threads_nonce_to_user_event() {
+    crate::scratch_state::use_scratch_state();
     let storage = Arc::new(tokio::sync::Mutex::new(
         rightkit_agent_engine_storage::Storage::open_in_memory().unwrap(),
     ));
@@ -255,6 +257,7 @@ async fn post_message_without_engine_emits_completion() {
 
 #[tokio::test]
 async fn interrupt_unknown_session() {
+    crate::scratch_state::use_scratch_state();
     let app = build_router(DaemonState::new(""));
     let resp = app
         .oneshot(
@@ -273,6 +276,7 @@ async fn interrupt_unknown_session() {
 /// descendants, including grandchildren.
 #[tokio::test]
 async fn interrupt_dormant_parent_cancels_live_descendants() {
+    crate::scratch_state::use_scratch_state();
     let state = DaemonState::new("");
     state.create_session("child", None, "/tmp", "Child", Some("dormant-parent"));
     state.create_session("grandchild", None, "/tmp", "Grandchild", Some("child"));
@@ -359,6 +363,7 @@ async fn interrupt_known_session() {
 
 #[tokio::test]
 async fn settings_returns_model_catalog() {
+    crate::scratch_state::use_scratch_state();
     let app = build_router(DaemonState::new(""));
     let resp = app
         .oneshot(
@@ -488,8 +493,15 @@ fn kind_matches_nonexistent_kind_blocks() {
 /// CQ-08: when the transcript/tasks/usage projection subscriber falls more
 /// than a broadcast window behind, it must catch up from the durable event
 /// log rather than silently serving a partial projection.
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn lagged_projection_rebuilds_transcript_from_durable_log() {
+#[test]
+fn lagged_projection_rebuilds_transcript_from_durable_log() {
+    crate::scratch_state::use_scratch_state();
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(4)
+        .enable_all()
+        .build()
+        .unwrap();
+    let _context = runtime.enter();
     let storage = Arc::new(tokio::sync::Mutex::new(
         rightkit_agent_engine_storage::Storage::open_in_memory().unwrap(),
     ));
@@ -518,8 +530,8 @@ async fn lagged_projection_rebuilds_transcript_from_durable_log() {
                 },
             });
     }
-    await_event_persistence(live.persistence_state.clone(), 3)
-        .await
+    runtime
+        .block_on(await_event_persistence(live.persistence_state.clone(), 3))
         .expect("durable facts should persist while projection is paused");
     assert!(held.is_empty());
     for i in 0..600 {
@@ -535,84 +547,85 @@ async fn lagged_projection_rebuilds_transcript_from_durable_log() {
     }
 
     drop(held);
-
-    // Poll: the projection must rebuild from the durable log and apply all
-    // three facts despite missing their live broadcasts.
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-    loop {
-        let len = lock_recover(&live.transcript, "session.transcript").len();
-        if len == 3 {
-            break;
-        }
-        assert!(
-            std::time::Instant::now() < deadline,
-            "projection never caught up; transcript len {len}"
-        );
-        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-    }
-    {
-        let transcript = lock_recover(&live.transcript, "session.transcript");
-        for i in 0..3 {
+    runtime.block_on(async {
+        // Poll: the projection must rebuild from the durable log and apply all
+        // three facts despite missing their live broadcasts.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        loop {
+            let len = lock_recover(&live.transcript, "session.transcript").len();
+            if len == 3 {
+                break;
+            }
             assert!(
+                std::time::Instant::now() < deadline,
+                "projection never caught up; transcript len {len}"
+            );
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        {
+            let transcript = lock_recover(&live.transcript, "session.transcript");
+            for i in 0..3 {
+                assert!(
                 transcript.iter().any(|msg| matches!(
                     msg,
                     TranscriptMessage::Assistant { content, .. } if content == &format!("fact-{i}")
                 )),
                 "missing rebuilt fact-{i}"
             );
+            }
         }
-    }
 
-    // A post-rebuild fact must apply exactly once (no duplicate from the
-    // durable tail overlapping the live broadcast).
-    let tail_seq = live.conduit.next_seq();
-    assert_eq!(
-        tail_seq, 4,
-        "live deltas must not reserve durable sequences"
-    );
-    live.conduit
-        .publish(ProtocolEvent::AssistantMessageCompleted {
-            session_id: session_id.to_string(),
-            seq: tail_seq,
-            created_at: "t".to_string(),
-            message: TranscriptMessage::Assistant {
-                id: "a-tail".to_string(),
-                created_at: "t".to_string(),
-                content: "fact-tail".to_string(),
-                reasoning_content: None,
-                tool_calls: vec![],
-                pinned: false,
-            },
-        });
-    // This delta broadcasts before the queued durable tail commits. Its
-    // anchor must not advance the durable replay cursor past that fact.
-    live.conduit.publish(ProtocolEvent::AssistantDelta {
-        session_id: session_id.to_string(),
-        seq: 0,
-        created_at: "t".to_string(),
-        text: "tail-inflight".to_string(),
-        is_reasoning: false,
-    });
-    await_event_persistence(live.persistence_state.clone(), tail_seq)
-        .await
-        .expect("tail fact should persist and publish before projection assertion");
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-    loop {
-        let transcript = lock_recover(&live.transcript, "session.transcript");
-        if transcript.iter().any(|msg| {
-            matches!(
-                msg,
-                TranscriptMessage::Assistant { content, .. } if content == "fact-tail"
-            )
-        }) {
-            assert_eq!(transcript.len(), 4, "durable tail must not re-apply");
-            break;
-        }
-        drop(transcript);
-        assert!(
-            std::time::Instant::now() < deadline,
-            "tail fact never applied"
+        // A post-rebuild fact must apply exactly once (no duplicate from the
+        // durable tail overlapping the live broadcast).
+        let tail_seq = live.conduit.next_seq();
+        assert_eq!(
+            tail_seq, 4,
+            "live deltas must not reserve durable sequences"
         );
-        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-    }
+        live.conduit
+            .publish(ProtocolEvent::AssistantMessageCompleted {
+                session_id: session_id.to_string(),
+                seq: tail_seq,
+                created_at: "t".to_string(),
+                message: TranscriptMessage::Assistant {
+                    id: "a-tail".to_string(),
+                    created_at: "t".to_string(),
+                    content: "fact-tail".to_string(),
+                    reasoning_content: None,
+                    tool_calls: vec![],
+                    pinned: false,
+                },
+            });
+        // This delta broadcasts before the queued durable tail commits. Its
+        // anchor must not advance the durable replay cursor past that fact.
+        live.conduit.publish(ProtocolEvent::AssistantDelta {
+            session_id: session_id.to_string(),
+            seq: 0,
+            created_at: "t".to_string(),
+            text: "tail-inflight".to_string(),
+            is_reasoning: false,
+        });
+        await_event_persistence(live.persistence_state.clone(), tail_seq)
+            .await
+            .expect("tail fact should persist and publish before projection assertion");
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        loop {
+            let transcript = lock_recover(&live.transcript, "session.transcript");
+            if transcript.iter().any(|msg| {
+                matches!(
+                    msg,
+                    TranscriptMessage::Assistant { content, .. } if content == "fact-tail"
+                )
+            }) {
+                assert_eq!(transcript.len(), 4, "durable tail must not re-apply");
+                break;
+            }
+            drop(transcript);
+            assert!(
+                std::time::Instant::now() < deadline,
+                "tail fact never applied"
+            );
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    });
 }

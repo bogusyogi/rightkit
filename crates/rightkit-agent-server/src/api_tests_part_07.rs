@@ -245,6 +245,7 @@ fn query_encode(value: &str) -> String {
 
 #[tokio::test]
 async fn live_message_dispatcher_routes_to_target_session() {
+    crate::scratch_state::use_scratch_state();
     let root = unique_temp_dir("message-history");
     let state = DaemonState::new("").with_message_store_path(root.join("messages.json"));
     state.create_session("s1", None, "/tmp", "Sender", None);

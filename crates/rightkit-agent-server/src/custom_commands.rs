@@ -605,14 +605,12 @@ mod tests {
 
     #[test]
     fn bare_name_resolves_namespaced_command() {
-        let cmds = vec![
-            parse_command(
-                "team:deploy",
-                "go",
-                CommandScope::Project,
-                Path::new("d.md"),
-            ),
-        ];
+        let cmds = vec![parse_command(
+            "team:deploy",
+            "go",
+            CommandScope::Project,
+            Path::new("d.md"),
+        )];
         let ws = tempfile::tempdir().unwrap();
         let out = expand_by_name(
             &cmds,
@@ -627,14 +625,12 @@ mod tests {
 
     #[test]
     fn frontmatter_tools_and_model_become_turn_overrides() {
-        let cmds = vec![
-            parse_command(
-                "audit",
-                "---\nallowed-tools: Read, Grep\nmodel: fast-model\n---\nlook $1",
-                CommandScope::Project,
-                Path::new("a.md"),
-            ),
-        ];
+        let cmds = vec![parse_command(
+            "audit",
+            "---\nallowed-tools: Read, Grep\nmodel: fast-model\n---\nlook $1",
+            CommandScope::Project,
+            Path::new("a.md"),
+        )];
         let ws = tempfile::tempdir().unwrap();
         let o = expand_by_name(
             &cmds,
@@ -743,14 +739,12 @@ mod tests {
 
     #[test]
     fn all_unknown_entries_keep_the_normal_toolset() {
-        let cmds = vec![
-            parse_command(
-                "odd",
-                "---\nallowed-tools: Teleport\n---\nhi",
-                CommandScope::User,
-                Path::new("o.md"),
-            ),
-        ];
+        let cmds = vec![parse_command(
+            "odd",
+            "---\nallowed-tools: Teleport\n---\nhi",
+            CommandScope::User,
+            Path::new("o.md"),
+        )];
         let ws = tempfile::tempdir().unwrap();
         let o = expand_by_name(
             &cmds,
@@ -786,12 +780,7 @@ mod tests {
         let ws = tempfile::tempdir().unwrap();
         let marker = ws.path().join("ran.txt");
         let body = format!("a !{{echo hi > \"{}\"}} b", marker.display());
-        let cmd = parse_command(
-            "sh",
-            &body,
-            CommandScope::User,
-            Path::new("sh.md"),
-        );
+        let cmd = parse_command("sh", &body, CommandScope::User, Path::new("sh.md"));
         let out = render(
             &cmd,
             "",
@@ -805,14 +794,12 @@ mod tests {
 
     #[test]
     fn expand_by_name_finds_namespaced_commands_case_insensitively() {
-        let cmds = vec![
-            parse_command(
-                "team:deploy",
-                "go $1",
-                CommandScope::Project,
-                Path::new("d.md"),
-            ),
-        ];
+        let cmds = vec![parse_command(
+            "team:deploy",
+            "go $1",
+            CommandScope::Project,
+            Path::new("d.md"),
+        )];
         let ws = tempfile::tempdir().unwrap();
         let out = expand_by_name(
             &cmds,

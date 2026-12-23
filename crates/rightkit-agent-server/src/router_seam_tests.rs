@@ -1,6 +1,5 @@
 #[cfg(test)]
-#[allow(clippy::module_inception)]
-mod router_seam_tests {
+mod cases {
     use rightkit_agent_orchestration::coding::registry::AgentDescriptor;
 
     use crate::api::DaemonState;
@@ -14,7 +13,7 @@ mod router_seam_tests {
 
     /// A daemon that enforces licensing and holds exactly `features`.
     fn state_with(features: &[&str]) -> DaemonState {
-        let mut state = DaemonState::new("test-token");
+        let mut state = crate::scratch_state::scratch_daemon();
         state.license_enforced = true;
         *state.licensed_features.lock().unwrap() =
             features.iter().map(|feature| feature.to_string()).collect();
@@ -43,7 +42,7 @@ mod router_seam_tests {
     // ─── TEST 1: flag off → today's behavior byte-identical ──────────────────
     #[test]
     fn flag_off_leaves_descriptor_unchanged() {
-        let state = DaemonState::new("test-token");
+        let state = crate::scratch_state::scratch_daemon();
         let cfg = rightkit_agent_config::HostConfig::default();
         // capability_router default = false.
         assert!(!cfg.orchestration.routing.capability_router());

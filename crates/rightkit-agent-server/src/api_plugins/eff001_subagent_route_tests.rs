@@ -47,6 +47,7 @@ mod eff001_subagent_route_tests {
     #[cfg(feature = "qualification")]
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn eff001_real_subagent_route_records_shared_admission_trace() {
+        crate::scratch_state::use_scratch_state();
         rightkit_agent_coding_tools::process_resource_authority::install_process_resource_profile(
             rightkit_agent_coding_tools::process_resource_authority::ResourceProfile::Expanded,
         )

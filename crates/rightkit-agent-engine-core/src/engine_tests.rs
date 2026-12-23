@@ -1,6 +1,3 @@
-// Test-only stylistic lints: fixture `Default::default()` field-assignment and
-// nested `if let` matching are clearer as written in test code.
-#![allow(clippy::field_reassign_with_default, clippy::collapsible_match)]
 use super::*;
 use crate::engine::engine_helpers::STABLE_SYSTEM_KERNEL_MAX_BYTES;
 use crate::llm::{
@@ -15,6 +12,25 @@ use std::sync::{
     Arc, RwLock,
 };
 
+/// The state folder for every test that builds an engine: a temp folder, never the user's. Set
+/// once for the whole test binary.
+pub(crate) fn use_scratch_state() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        let parent =
+            std::env::temp_dir().join(format!("rk-agent-engine-state-{}", std::process::id()));
+        std::fs::create_dir_all(&parent).expect("scratch state folder");
+        assert!(rightkit_agent_config::set_state_parent(
+            &parent.canonicalize().expect("canonical scratch folder")
+        ));
+        // On Windows a confined launch writes an AppContainer profile into the user's account
+        // and grants it access to the workspace folder, so shell calls here run unconfined,
+        // through the operator tier the coding tools' own tests use.
+        #[cfg(windows)]
+        std::env::set_var(rightkit_agent_config::env_name("SANDBOX_TIER"), "disabled");
+    });
+}
+
 /// A `SessionEngine` wired the way a host wires it: an always-ready run-origin
 /// sink and an in-memory run-changes sink, and no assurance broker on disk.
 /// A turn refuses to start without the run-changes sink.
@@ -24,6 +40,7 @@ pub(crate) fn test_engine(
     conduit: Arc<Conduit>,
     config: SessionEngineConfig,
 ) -> SessionEngine {
+    use_scratch_state();
     let mut engine = SessionEngine::new(llm, tools, conduit, config);
     engine.assurance_broker = None;
     engine.set_run_origin_sink(Arc::new(
@@ -33,6 +50,65 @@ pub(crate) fn test_engine(
         crate::run_changes::InMemoryRunChangesSink::default(),
     ));
     engine
+}
+
+/// Every answer the policy layer gets from `shell`, with nothing run: `execute` only counts.
+struct RecordingShell(Arc<AtomicUsize>);
+
+#[async_trait::async_trait]
+impl rightkit_agent_coding_tools::Tool for RecordingShell {
+    fn name(&self) -> &str {
+        rightkit_agent_coding_tools::Tool::name(&rightkit_agent_coding_tools::shell::ShellTool)
+    }
+    fn description(&self) -> &str {
+        rightkit_agent_coding_tools::Tool::description(
+            &rightkit_agent_coding_tools::shell::ShellTool,
+        )
+    }
+    fn input_schema(&self) -> serde_json::Value {
+        rightkit_agent_coding_tools::Tool::input_schema(
+            &rightkit_agent_coding_tools::shell::ShellTool,
+        )
+    }
+    fn capability_class(&self) -> Option<rightkit_agent_policy::CapabilityClass> {
+        rightkit_agent_coding_tools::Tool::capability_class(
+            &rightkit_agent_coding_tools::shell::ShellTool,
+        )
+    }
+    fn process_resource_kind(
+        &self,
+    ) -> Option<rightkit_agent_coding_tools::process_resource_authority::ResourceKind> {
+        rightkit_agent_coding_tools::Tool::process_resource_kind(
+            &rightkit_agent_coding_tools::shell::ShellTool,
+        )
+    }
+    fn durable_write_kind(
+        &self,
+        args: &serde_json::Value,
+    ) -> Option<rightkit_agent_policy::DurableWriteKind> {
+        rightkit_agent_coding_tools::Tool::durable_write_kind(
+            &rightkit_agent_coding_tools::shell::ShellTool,
+            args,
+        )
+    }
+    async fn execute(
+        &self,
+        _args: serde_json::Value,
+        _ctx: &rightkit_agent_coding_tools::ToolContext,
+    ) -> rightkit_agent_coding_tools::ToolResult {
+        self.0.fetch_add(1, Ordering::SeqCst);
+        rightkit_agent_coding_tools::ToolResult::ok("recorded, not run")
+    }
+}
+
+/// Swaps the engine's `shell` for a [`RecordingShell`], for tests whose command must never run
+/// even if the refusal they prove breaks. Returns the number of times it was reached.
+fn record_shell(engine: &mut SessionEngine) -> Arc<AtomicUsize> {
+    let reached = Arc::new(AtomicUsize::new(0));
+    let mut registry = ToolRegistry::build_default();
+    registry.replace(Box::new(RecordingShell(reached.clone())));
+    engine.tools = Arc::new(registry);
+    reached
 }
 
 fn parse_tool_arguments(
@@ -148,6 +224,7 @@ async fn governed_engine_path_denies_shell_guardrail_before_execution() {
         ],
         PermissionMode::Bypass,
     );
+    let shell_reached = record_shell(&mut engine);
 
     assert_eq!(
         engine
@@ -156,6 +233,7 @@ async fn governed_engine_path_denies_shell_guardrail_before_execution() {
             .unwrap(),
         "shell denied"
     );
+    assert_eq!(shell_reached.load(std::sync::atomic::Ordering::SeqCst), 0);
     assert!(engine.transcript().messages().iter().any(|message| {
         matches!(
             message,
@@ -169,6 +247,19 @@ async fn governed_engine_path_denies_shell_guardrail_before_execution() {
 }
 
 fn engine_with(responses: Vec<LlmResponse>, mode: PermissionMode) -> (SessionEngine, Arc<Conduit>) {
+    engine_in(
+        &SessionEngineConfig::default().workspace_root,
+        responses,
+        mode,
+    )
+}
+
+/// [`engine_with`] over a workspace of the test's own, for tests whose shell call runs.
+fn engine_in(
+    workspace: &std::path::Path,
+    responses: Vec<LlmResponse>,
+    mode: PermissionMode,
+) -> (SessionEngine, Arc<Conduit>) {
     let _ =
         rightkit_agent_coding_tools::process_resource_authority::install_process_resource_profile(
             rightkit_agent_coding_tools::process_resource_authority::ResourceProfile::Expanded,
@@ -177,6 +268,7 @@ fn engine_with(responses: Vec<LlmResponse>, mode: PermissionMode) -> (SessionEng
     let tools = Arc::new(ToolRegistry::build_default());
     let conduit = Arc::new(Conduit::new(256));
     let cfg = SessionEngineConfig {
+        workspace_root: workspace.to_path_buf(),
         permission_mode: mode,
         ..Default::default()
     };
@@ -649,6 +741,7 @@ fn is_structured_view_image_user_message(message: &TranscriptMessage) -> bool {
 
 #[path = "engine_tests_basic.rs"]
 mod engine_tests_basic;
+pub(crate) use engine_tests_basic::eff002_hook_env_guard;
 #[path = "engine_tests_execution.rs"]
 mod engine_tests_execution;
 #[path = "engine_tests_guardian.rs"]
@@ -668,9 +761,7 @@ mod engine_tests_transcript;
 #[path = "engine_tests_workers_goals.rs"]
 mod engine_tests_workers_goals;
 
-/// Three-tier prefix-cache discipline integration test (FEATURE-MATRIX row 152).
-///
-/// Verifies the Hermes-split invariants end-to-end through `SessionEngine`:
+/// Three-tier prefix-cache discipline, end to end through `SessionEngine`:
 ///   1. stable_system_cache_key is unchanged across two turns on the same day
 ///      with differing volatile content;
 ///   2. changing the day breaks the stable cache;
@@ -692,7 +783,7 @@ async fn stable_system_cache_key_three_tier_split_invariants() {
     let tools = Arc::new(ToolRegistry::build_default());
     let conduit = Arc::new(Conduit::new(256));
 
-    // Pre-set the day so the test never reads the clock. Lock to Monday.
+    // Pre-set the day so the test never reads the clock.
     let day_a = "2026-06-30".to_string();
     let day_b = "2026-07-01".to_string();
     let cfg = SessionEngineConfig {
@@ -735,7 +826,7 @@ async fn stable_system_cache_key_three_tier_split_invariants() {
         .clone()
         .expect("pinned system prompt → key");
 
-    // (1) Hermes invariant: stable key unchanged across turns on the same day
+    // (1) Stable key unchanged across turns on the same day
     //     with differing volatile/user content. The fork must carry the SAME key.
     assert_eq!(
         key1, key2,
@@ -760,7 +851,7 @@ async fn stable_system_cache_key_three_tier_split_invariants() {
         "fork carries parent's stable key verbatim — key matches recomputation from transcript bytes"
     );
 
-    // (4) PRODUCTION serialization contract (P2-6): the stable-system-prompt
+    // (4) Serialization contract: the stable-system-prompt
     //     bytes the real engine fork serialized over the real post-turn
     //     transcript must equal the pinned-System prefix of that same
     //     transcript — never a synthetic reordering, and the volatile overlay
@@ -810,22 +901,15 @@ async fn stable_system_cache_key_three_tier_split_invariants() {
     );
 }
 
-/// P2-6: the stable-prefix → history → volatile-overlay serialization is a
-/// TESTED CONTRACT, independent of which channel-priority measurement wins on
-/// a given provider/model route. It pins three structural properties:
+/// The stable-prefix, history and volatile-overlay serialization contract:
 ///
 /// 1. Only pinned System messages serialize into the stable prefix, and the
-///    walk STOPS at the first non-System message — history begins exactly
-///    there, so the stable tier is a true prefix of the wire list.
-/// 2. The prefix bytes are identical no matter which serializer derives them
+///    walk STOPS at the first non-System message.
+/// 2. The prefix bytes are identical whichever serializer derives them
 ///    (`pinned_system_prefix_as_stable` and `stable_system_prompt_bytes`),
 ///    so a cache key computed from either matches.
 /// 3. Volatile overlay (unpinned System, memory, per-turn reminders) serializes
 ///    AFTER every cache-stable field and never enters the key.
-///
-/// This is the contract P2-6's DoD names ("stable-prefix, history, and
-/// volatile-overlay serialization is a tested contract"); the measurement
-/// matrix that decides channel placement per route is a separate artifact.
 #[test]
 fn prompt_channel_serialization_contract_three_tiers() {
     use rightkit_agent_engine_protocol::TranscriptMessage;
@@ -896,7 +980,7 @@ fn prompt_channel_serialization_contract_three_tiers() {
     );
 }
 
-/// AE/P2-6: the stable system kernel has an explicit deterministic byte
+/// The stable system kernel has an explicit deterministic byte
 /// ceiling equivalent to the engine's <=3k-token chars/4 budget. Oversized
 /// prefixes disable the cache identity rather than being silently truncated.
 #[test]

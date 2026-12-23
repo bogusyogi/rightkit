@@ -154,6 +154,7 @@ async fn compact_session_without_a_live_engine_fails_closed() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn runtime_artifacts_replay_stored_trust_labels_after_live_session_drop() {
+    crate::scratch_state::use_scratch_state();
     let storage = Arc::new(tokio::sync::Mutex::new(
         rightkit_agent_engine_storage::Storage::open_in_memory().unwrap(),
     ));

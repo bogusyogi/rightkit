@@ -348,10 +348,11 @@ mod tests {
         // One admitted mutation that has not finished.
         fence.state.0.lock().unwrap().active_mutations = 1;
         assert_eq!(fence.active_mutations(), 1);
-        assert!(fence
-            .try_begin_eviction(Duration::from_millis(20))
-            .is_err());
-        assert!(!fence.is_fenced(), "a timed-out drain must reopen the fence");
+        assert!(fence.try_begin_eviction(Duration::from_millis(20)).is_err());
+        assert!(
+            !fence.is_fenced(),
+            "a timed-out drain must reopen the fence"
+        );
         fence.state.0.lock().unwrap().active_mutations = 0;
 
         let guard = fence.try_begin_eviction(Duration::from_secs(1)).unwrap();

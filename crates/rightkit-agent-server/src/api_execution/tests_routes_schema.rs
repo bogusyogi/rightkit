@@ -1,6 +1,5 @@
 #[cfg(test)]
 mod tests_routes_schema {
-    #![allow(clippy::await_holding_lock)]
     use super::*;
 
     use axum::body::Body;
@@ -10,6 +9,7 @@ mod tests_routes_schema {
     use tower::ServiceExt;
     #[tokio::test]
     async fn execution_backends_route_lists_default_registry() {
+        crate::scratch_state::use_scratch_state();
         let app = crate::api::build_router(DaemonState::new(""));
         let resp = app
             .oneshot(

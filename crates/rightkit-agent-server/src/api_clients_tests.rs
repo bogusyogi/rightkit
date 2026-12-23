@@ -4,6 +4,7 @@ use axum::http::Request;
 use tower::ServiceExt;
 
 fn state() -> DaemonState {
+    crate::scratch_state::use_scratch_state();
     DaemonState::new("")
 }
 

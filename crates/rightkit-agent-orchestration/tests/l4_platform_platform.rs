@@ -1,7 +1,4 @@
-//! Integration coverage for `rightkit_agent_orchestration::l4_platform` platform surface
-//! (contracts, artifact sanitize, promotion equivalence, release candidate,
-//! external evidence validation, faults, journeys, lifecycle), ported from
-//! `src/lib/platform/**` in the JS legacy spec.
+//! Integration coverage for the `l4_platform` platform surface.
 
 use rightkit_agent_orchestration::l4_platform::artifact_sanitize::sanitize_produced_artifact;
 use rightkit_agent_orchestration::l4_platform::contracts::{

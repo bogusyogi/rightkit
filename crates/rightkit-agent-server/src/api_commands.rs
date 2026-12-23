@@ -585,6 +585,7 @@ mod tests {
 
     #[tokio::test]
     async fn action_without_active_session_is_an_explicit_failure() {
+        crate::scratch_state::use_scratch_state();
         let state = DaemonState::new("");
         for input in ["/compact", "/audit"] {
             let result = execute_command_on_state(&state, input, None).await;
@@ -603,6 +604,7 @@ mod tests {
 
     #[tokio::test]
     async fn dream_action_fails_explicitly_without_memory_consumer() {
+        crate::scratch_state::use_scratch_state();
         let state = DaemonState::new("");
         let result = execute_command_on_state(&state, "/dream now", None).await;
         assert!(!result.success);
@@ -615,6 +617,7 @@ mod tests {
 
     #[tokio::test]
     async fn compact_action_dispatches_once_and_waits_for_existing_handler() {
+        crate::scratch_state::use_scratch_state();
         let state = DaemonState::new("");
         let session_id = "command-compact-success";
         let mut live = state.create_session(session_id, None, "/tmp", "Test", None);

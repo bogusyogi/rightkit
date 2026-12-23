@@ -25,7 +25,7 @@
 
 #[cfg(test)]
 mod fresh_db_boot_tests {
-    use crate::api::{DaemonState, SharedStorage};
+    use crate::api::SharedStorage;
 
     /// The exact repro: a genuinely fresh on-disk DB file (never opened
     /// before — the "fresh-install" condition), storage attached, and a
@@ -47,7 +47,7 @@ mod fresh_db_boot_tests {
             .expect("opening a brand-new on-disk DB must succeed (runs migrations cold)");
         let shared = SharedStorage::new(storage);
 
-        let state = DaemonState::new("test-token").with_storage(shared);
+        let state = crate::scratch_state::scratch_daemon().with_storage(shared);
 
         // This is the call that used to panic: create_session ->
         // create_session_with_options -> create_session_seeded_with_options
@@ -76,7 +76,7 @@ mod fresh_db_boot_tests {
         let storage =
             rightkit_agent_engine_storage::Storage::open(&db_path).expect("open fresh db");
         let shared = SharedStorage::new(storage);
-        let state = DaemonState::new("test-token").with_storage(shared);
+        let state = crate::scratch_state::scratch_daemon().with_storage(shared);
 
         let live = state.create_session(
             "cold-start-session-mt",
@@ -101,7 +101,7 @@ mod fresh_db_boot_tests {
         let storage =
             rightkit_agent_engine_storage::Storage::open(&db_path).expect("open fresh db");
         let shared = SharedStorage::new(storage);
-        let state = DaemonState::new("test-token").with_storage(shared.clone());
+        let state = crate::scratch_state::scratch_daemon().with_storage(shared.clone());
 
         let _live = state.create_session(
             "row-persist-session",

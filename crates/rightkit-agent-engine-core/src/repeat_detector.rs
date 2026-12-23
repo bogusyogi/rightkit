@@ -140,7 +140,6 @@ mod tests {
     fn flags_identical_tool_and_args_repeated_within_one_turn() {
         let turn_key = 0xAAAA_usize;
         let sid = "session-repeat-same-turn";
-        RepeatDetector::clear_session(sid);
 
         let first = RepeatDetector::observe(turn_key, sid, "shell", &json!({"command": "ls"}));
         assert!(!first.repeated, "first occurrence must not be flagged");
@@ -159,7 +158,6 @@ mod tests {
     fn key_order_does_not_defeat_repeat_detection() {
         let turn_key = 0xBBBB_usize;
         let sid = "session-key-order";
-        RepeatDetector::clear_session(sid);
 
         RepeatDetector::observe(
             turn_key,
@@ -183,7 +181,6 @@ mod tests {
     fn different_args_are_not_flagged_as_repeated() {
         let turn_key = 0xCCCC_usize;
         let sid = "session-different-args";
-        RepeatDetector::clear_session(sid);
 
         RepeatDetector::observe(turn_key, sid, "shell", &json!({"command": "ls"}));
         let second = RepeatDetector::observe(turn_key, sid, "shell", &json!({"command": "pwd"}));
@@ -195,7 +192,6 @@ mod tests {
     fn different_tool_name_same_args_are_not_flagged() {
         let turn_key = 0xDDDD_usize;
         let sid = "session-different-tool";
-        RepeatDetector::clear_session(sid);
 
         RepeatDetector::observe(turn_key, sid, "shell", &json!({"command": "ls"}));
         let second =
@@ -206,7 +202,6 @@ mod tests {
     #[test]
     fn repeat_across_two_different_turns_is_not_flagged() {
         let sid = "session-repeat-across-turns";
-        RepeatDetector::clear_session(sid);
 
         let turn_one = 0x1111_usize;
         let first = RepeatDetector::observe(turn_one, sid, "shell", &json!({"command": "ls"}));
@@ -225,21 +220,5 @@ mod tests {
             second.occurrence, 1,
             "turn boundary resets the occurrence count"
         );
-    }
-
-    #[test]
-    fn clear_session_drops_prior_state() {
-        let turn_key = 0xFFFF_usize;
-        let sid = "session-clear";
-        RepeatDetector::clear_session(sid);
-        RepeatDetector::observe(turn_key, sid, "shell", &json!({"command": "ls"}));
-        RepeatDetector::clear_session(sid);
-        let after_clear =
-            RepeatDetector::observe(turn_key, sid, "shell", &json!({"command": "ls"}));
-        assert!(
-            !after_clear.repeated,
-            "clearing a session's state must forget its prior calls"
-        );
-        assert_eq!(after_clear.occurrence, 1);
     }
 }

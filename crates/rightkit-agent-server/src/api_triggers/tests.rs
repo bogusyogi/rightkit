@@ -1,6 +1,3 @@
-// The env guard is held across `.await` on purpose: it keeps the trust-store variable stable.
-#![allow(clippy::await_holding_lock)]
-
 use super::*;
 use axum::body::Body;
 use axum::http::Request;
@@ -31,6 +28,7 @@ impl Drop for TestRoot {
 }
 
 fn test_context(label: &str) -> (TestRoot, PathBuf, String, DaemonState, Router) {
+    crate::scratch_state::use_scratch_state();
     let env = crate::test_support::process_env_lock();
     let seq = TEST_SEQ.fetch_add(1, Ordering::Relaxed);
     let dir = tempfile::Builder::new()

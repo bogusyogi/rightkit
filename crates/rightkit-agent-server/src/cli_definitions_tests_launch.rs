@@ -40,14 +40,7 @@ fn launch_permission_flags_are_mutually_exclusive() {
 
 #[test]
 fn launch_model_and_print_parse_and_combine() {
-    let parsed = launch(&[
-        "app",
-        "--model",
-        "openai/gpt-x",
-        "--yolo",
-        "-p",
-        "fix it",
-    ]);
+    let parsed = launch(&["app", "--model", "openai/gpt-x", "--yolo", "-p", "fix it"]);
     assert_eq!(parsed.model.as_deref(), Some("openai/gpt-x"));
     assert_eq!(parsed.print.as_deref(), Some("fix it"));
     assert!(parsed.yolo);
@@ -73,15 +66,7 @@ fn launch_image_flag_repeats_and_parses() {
 fn subcommands_keep_owning_their_own_model_and_permission_flags() {
     // `app run --model ...` stays the `run` subcommand's flag, unaffected
     // by the launch flags.
-    let cli = Cli::try_parse_from([
-        "app",
-        "run",
-        "--model",
-        "m",
-        "--yolo",
-        "hi",
-    ])
-    .unwrap();
+    let cli = Cli::try_parse_from(["app", "run", "--model", "m", "--yolo", "hi"]).unwrap();
     assert!(matches!(cli.command, Command::Run { .. }));
 }
 
@@ -102,24 +87,12 @@ fn p12_run_ephemeral_and_no_session_parse() {
 
 #[test]
 fn p12_run_ephemeral_conflicts_with_session_id() {
-    assert!(Cli::try_parse_from([
-        "app",
-        "run",
-        "hi",
-        "--ephemeral",
-        "--session-id",
-        "s1"
-    ])
-    .is_err());
-    assert!(Cli::try_parse_from([
-        "app",
-        "run",
-        "hi",
-        "--no-session",
-        "--session-id",
-        "s1"
-    ])
-    .is_err());
+    assert!(
+        Cli::try_parse_from(["app", "run", "hi", "--ephemeral", "--session-id", "s1"]).is_err()
+    );
+    assert!(
+        Cli::try_parse_from(["app", "run", "hi", "--no-session", "--session-id", "s1"]).is_err()
+    );
 }
 
 #[test]
@@ -143,10 +116,7 @@ fn p12_run_output_last_message_short_and_long() {
 
 #[test]
 fn p12_run_color_values_and_rejection() {
-    assert_eq!(
-        run_args_p12(&["app", "run", "hi"]).color,
-        CliColor::Auto
-    );
+    assert_eq!(run_args_p12(&["app", "run", "hi"]).color, CliColor::Auto);
     assert_eq!(
         run_args_p12(&["app", "run", "hi", "--color", "always"]).color,
         CliColor::Always

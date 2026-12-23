@@ -29,6 +29,7 @@ fn contract_state(
     DaemonState,
     std::sync::Arc<tokio::sync::Mutex<rightkit_agent_engine_storage::Storage>>,
 ) {
+    crate::scratch_state::use_scratch_state();
     let storage = Arc::new(tokio::sync::Mutex::new(
         rightkit_agent_engine_storage::Storage::open_in_memory().unwrap(),
     ));
@@ -667,6 +668,7 @@ async fn workspace_trust_validates_its_input_and_survives_a_restart() {
 
 #[tokio::test]
 async fn mcp_save_refuses_a_bad_scope_name_or_preset_and_writes_nothing() {
+    crate::scratch_state::use_scratch_state();
     let root = unique_temp_dir("contract-mcp-refusals");
     let config = root.join("mcp.json");
     let mut state = DaemonState::new("");
@@ -689,6 +691,7 @@ async fn mcp_save_refuses_a_bad_scope_name_or_preset_and_writes_nothing() {
 
 #[tokio::test]
 async fn plugin_install_over_an_installed_id_needs_overwrite() {
+    crate::scratch_state::use_scratch_state();
     let plugin_dir = unique_temp_dir("contract-plugin-install");
     let source_dir = unique_temp_dir("contract-plugin-source");
     write_executable_test_plugin(

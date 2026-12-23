@@ -1,5 +1,6 @@
 #[tokio::test]
 async fn operator_resolution_routes_reject_lower_trust_sources() {
+    crate::scratch_state::use_scratch_state();
     let state = DaemonState::new("");
     let live = state.create_session("s1", None, "D:/work", "Trusted resolution", None);
     let (approval_tx, _approval_rx) = tokio::sync::oneshot::channel();

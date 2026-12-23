@@ -71,7 +71,7 @@ fn apply_toolset_profile_intersects_with_toolset_profile() {
         "profile-level denylist must include shell regardless of requested list"
     );
 }
-// ── P-17: pi-style --tools / --exclude-tools / --no-mcp ───────────────
+// ── pi-style --tools / --exclude-tools / --no-mcp ───────────────
 // Semantics: https://github.com/badlogic/pi-mono/blob/main/packages/coding-agent/docs/cli.md
 fn p17_filters(
     allowed: &[&str],
@@ -267,7 +267,7 @@ fn schema_mode_is_machine_output_even_before_validator_loads() {
     );
 }
 
-// FM-107: Print is not a bare alias for the default (Text) one-shot output —
+// Print is not a bare alias for the default (Text) one-shot output —
 // the two modes render an identical event stream differently.
 // `process_daemon_event_with_mode` streams every event as it arrives under
 // Text, but under Print it renders nothing for intermediate events and

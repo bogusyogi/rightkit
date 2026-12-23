@@ -1,5 +1,6 @@
 #[tokio::test]
 async fn slash_export_returns_real_live_transcript_markdown_and_json() {
+    crate::scratch_state::use_scratch_state();
     let state = DaemonState::new("");
     state.create_session("exported", None, "/tmp", "Exported", None);
     let live = state.get_session("exported").unwrap();
@@ -73,6 +74,7 @@ async fn slash_export_returns_real_live_transcript_markdown_and_json() {
 
 #[tokio::test]
 async fn slash_export_uses_active_session_context() {
+    crate::scratch_state::use_scratch_state();
     let state = DaemonState::new("");
     state.create_session("active-export", None, "/tmp", "Exported", None);
     let live = state.get_session("active-export").unwrap();
@@ -99,6 +101,7 @@ async fn slash_export_uses_active_session_context() {
 
 #[tokio::test]
 async fn slash_summary_returns_deterministic_transcript_summary() {
+    crate::scratch_state::use_scratch_state();
     let state = DaemonState::new("");
     state.create_session("summarized", None, "/tmp", "Summarized", None);
     let live = state.get_session("summarized").unwrap();
@@ -160,6 +163,7 @@ async fn slash_summary_returns_deterministic_transcript_summary() {
 
 #[tokio::test]
 async fn slash_summary_uses_active_session_context() {
+    crate::scratch_state::use_scratch_state();
     let state = DaemonState::new("");
     state.create_session("active-summary", None, "/tmp", "Summarized", None);
     let live = state.get_session("active-summary").unwrap();
@@ -259,6 +263,7 @@ async fn slash_handoff_aliases_return_session_attach_payload() {
 
 #[tokio::test]
 async fn slash_handoff_redacts_daemon_access_token() {
+    crate::scratch_state::use_scratch_state();
     let state = DaemonState::new("secret-token").with_runtime_info(61234, "/tmp/cr.db");
     state.create_session("s1", None, "/tmp", "Test", None);
     let app = build_router(state);

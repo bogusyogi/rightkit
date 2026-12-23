@@ -5,6 +5,7 @@ use tower::ServiceExt;
 
 #[tokio::test]
 async fn api_contract_route_lists_stable_daemon_endpoints() {
+    crate::scratch_state::use_scratch_state();
     let app = crate::api::build_router(DaemonState::new(""));
     let resp = app
         .oneshot(

@@ -104,17 +104,16 @@ fn row_to_entry(row: &rusqlite::Row<'_>) -> rusqlite::Result<MissionLogEntry> {
 mod tests {
     use super::*;
 
-    fn open_store() -> TeamCoordinationStore {
+    fn open_store() -> (tempfile::TempDir, TeamCoordinationStore) {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("missionlog.sqlite");
         let store = TeamCoordinationStore::open(&path).unwrap();
-        std::mem::forget(dir);
-        store
+        (dir, store)
     }
 
     #[test]
     fn append_assigns_monotonic_per_team_sequence() {
-        let store = open_store();
+        let (_dir, store) = open_store();
         let e1 = store
             .missionlog_append(
                 "team-a",
@@ -132,7 +131,7 @@ mod tests {
 
     #[test]
     fn since_returns_only_entries_after_watermark() {
-        let store = open_store();
+        let (_dir, store) = open_store();
         store
             .missionlog_append("team-a", "peer-1", "claimed", serde_json::json!(null))
             .unwrap();
@@ -146,7 +145,7 @@ mod tests {
 
     #[test]
     fn sequences_are_independent_per_team() {
-        let store = open_store();
+        let (_dir, store) = open_store();
         store
             .missionlog_append("team-a", "peer-1", "claimed", serde_json::json!(null))
             .unwrap();

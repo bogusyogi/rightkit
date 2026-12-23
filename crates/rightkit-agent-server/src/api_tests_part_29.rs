@@ -1,118 +1,129 @@
-#[tokio::test]
-async fn remote_channels_lists_redacted_telegram_gateway_policy() {
+#[test]
+fn remote_channels_lists_redacted_telegram_gateway_policy() {
+    crate::scratch_state::use_scratch_state();
     // Reads state-root-derived channel-profile config; serialize against the tests
     // that change the process environment.
     let _guard = env_lock();
-    let binding_path = unique_temp_dir("remote-channel-bindings").join("bindings.json");
-    std::fs::write(&binding_path, r#"{"chats":{"12345":"default"}}"#).unwrap();
-    let mut cfg = rightkit_agent_config::RemoteConfig::default();
-    cfg.telegram_token = Some("secret-token".to_string());
-    cfg.telegram_allowed_users = vec![12345];
-    let storage = Arc::new(tokio::sync::Mutex::new(
-        rightkit_agent_engine_storage::Storage::open_in_memory().unwrap(),
-    ));
-    {
-        let store = storage.lock().await;
-        store
-            .upsert_remote_binding(&rightkit_agent_engine_storage::RemoteBindingRow {
-                id: "telegram-binding-1".to_string(),
-                channel_id: "telegram".to_string(),
-                target_key: "opaque-chat-key-1".to_string(),
-                session_id: Some("default".to_string()),
-                target_label: Some("chat-1".to_string()),
-                target_redacted: Some("telegram-chat:<redacted-1>".to_string()),
-                status: "active".to_string(),
-                created_at: "unix:1".to_string(),
-                updated_at: "unix:2".to_string(),
-            })
-            .unwrap();
-        store
-            .upsert_remote_binding(&rightkit_agent_engine_storage::RemoteBindingRow {
-                id: "telegram-binding-2".to_string(),
-                channel_id: "telegram".to_string(),
-                target_key: "opaque-chat-key-2".to_string(),
-                session_id: Some("session-2".to_string()),
-                target_label: Some("chat-2".to_string()),
-                target_redacted: Some("telegram-chat:<redacted-2>".to_string()),
-                status: "active".to_string(),
-                created_at: "unix:1".to_string(),
-                updated_at: "unix:2".to_string(),
-            })
-            .unwrap();
-    }
-    let mut state = DaemonState::new("")
-        .with_telegram_remote_config(cfg)
-        .with_storage(storage);
-    state.telegram_status.binding_store_path = binding_path.clone();
-    {
-        let mut runtime = lock_recover(&state.telegram_status.runtime, "telegram_status.runtime");
-        runtime.started_at = Some("unix:1".to_string());
-        runtime.last_success_at = Some("unix:3".to_string());
-        runtime.active_chat_count = 1;
-    }
-    let app = build_router(state);
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+        .block_on(async {
+            let binding_path = unique_temp_dir("remote-channel-bindings").join("bindings.json");
+            std::fs::write(&binding_path, r#"{"chats":{"12345":"default"}}"#).unwrap();
+            let cfg = rightkit_agent_config::RemoteConfig {
+                telegram_token: Some("secret-token".to_string()),
+                telegram_allowed_users: vec![12345],
+                ..Default::default()
+            };
+            let storage = Arc::new(tokio::sync::Mutex::new(
+                rightkit_agent_engine_storage::Storage::open_in_memory().unwrap(),
+            ));
+            {
+                let store = storage.lock().await;
+                store
+                    .upsert_remote_binding(&rightkit_agent_engine_storage::RemoteBindingRow {
+                        id: "telegram-binding-1".to_string(),
+                        channel_id: "telegram".to_string(),
+                        target_key: "opaque-chat-key-1".to_string(),
+                        session_id: Some("default".to_string()),
+                        target_label: Some("chat-1".to_string()),
+                        target_redacted: Some("telegram-chat:<redacted-1>".to_string()),
+                        status: "active".to_string(),
+                        created_at: "unix:1".to_string(),
+                        updated_at: "unix:2".to_string(),
+                    })
+                    .unwrap();
+                store
+                    .upsert_remote_binding(&rightkit_agent_engine_storage::RemoteBindingRow {
+                        id: "telegram-binding-2".to_string(),
+                        channel_id: "telegram".to_string(),
+                        target_key: "opaque-chat-key-2".to_string(),
+                        session_id: Some("session-2".to_string()),
+                        target_label: Some("chat-2".to_string()),
+                        target_redacted: Some("telegram-chat:<redacted-2>".to_string()),
+                        status: "active".to_string(),
+                        created_at: "unix:1".to_string(),
+                        updated_at: "unix:2".to_string(),
+                    })
+                    .unwrap();
+            }
+            let mut state = DaemonState::new("")
+                .with_telegram_remote_config(cfg)
+                .with_storage(storage);
+            state.telegram_status.binding_store_path = binding_path.clone();
+            {
+                let mut runtime =
+                    lock_recover(&state.telegram_status.runtime, "telegram_status.runtime");
+                runtime.started_at = Some("unix:1".to_string());
+                runtime.last_success_at = Some("unix:3".to_string());
+                runtime.active_chat_count = 1;
+            }
+            let app = build_router(state);
 
-    let resp = app
-        .oneshot(
-            Request::builder()
-                .method("GET")
-                .uri("/remote/channels")
-                .body(Body::empty())
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-    assert_eq!(resp.status(), StatusCode::OK);
-    let bytes = resp.into_body().collect().await.unwrap().to_bytes();
-    let raw = String::from_utf8(bytes.to_vec()).unwrap();
-    assert!(!raw.contains("secret-token"));
-    assert!(!raw.contains("12345"));
-    let body: serde_json::Value = serde_json::from_str(&raw).unwrap();
-    assert_eq!(body["channels"][0]["id"], "telegram");
-    assert_eq!(body["channels"][0]["kind"], "chat");
-    assert_eq!(body["channels"][0]["enabled"], true);
-    assert_eq!(body["channels"][0]["configured"], true);
-    assert_eq!(body["channels"][0]["profile"]["toolset"], "telegram-remote");
-    assert_eq!(
-        body["channels"][0]["profile"]["deliveryPolicy"],
-        "approval-required"
-    );
-    assert_eq!(
-        body["channels"][0]["profile"]["trust"],
-        "remoteAgentUntrusted"
-    );
-    assert_eq!(body["channels"][0]["status"]["state"], "ready");
-    assert_eq!(body["channels"][0]["status"]["bindingCount"], 2);
-    assert_eq!(body["channels"][0]["status"]["activeTargetCount"], 1);
-    assert_eq!(body["profiles"][0]["id"], "default");
-    assert_eq!(body["profiles"][0]["channels"][0], "telegram");
-    assert!(body["channels"].as_array().unwrap().iter().any(|channel| {
-        channel["id"] == "webhook"
-            && channel["profile"]["toolset"] == "outbound-notification"
-            && channel["profile"]["deliveryPolicy"] == "target-validated"
-    }));
-    assert!(body["channels"].as_array().unwrap().iter().any(|channel| {
-        channel["id"] == "ntfy"
-            && channel["notes"].as_array().unwrap().iter().any(|note| {
-                note.as_str()
-                    .unwrap_or_default()
-                    .contains("allowPrivateNetwork")
-            })
-    }));
-    assert!(body["profiles"].as_array().unwrap().iter().any(|profile| {
-        profile["id"] == "outbound-webhook"
-            && profile["channels"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .any(|channel| channel == "webhook")
-    }));
+            let resp = app
+                .oneshot(
+                    Request::builder()
+                        .method("GET")
+                        .uri("/remote/channels")
+                        .body(Body::empty())
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(resp.status(), StatusCode::OK);
+            let bytes = resp.into_body().collect().await.unwrap().to_bytes();
+            let raw = String::from_utf8(bytes.to_vec()).unwrap();
+            assert!(!raw.contains("secret-token"));
+            assert!(!raw.contains("12345"));
+            let body: serde_json::Value = serde_json::from_str(&raw).unwrap();
+            assert_eq!(body["channels"][0]["id"], "telegram");
+            assert_eq!(body["channels"][0]["kind"], "chat");
+            assert_eq!(body["channels"][0]["enabled"], true);
+            assert_eq!(body["channels"][0]["configured"], true);
+            assert_eq!(body["channels"][0]["profile"]["toolset"], "telegram-remote");
+            assert_eq!(
+                body["channels"][0]["profile"]["deliveryPolicy"],
+                "approval-required"
+            );
+            assert_eq!(
+                body["channels"][0]["profile"]["trust"],
+                "remoteAgentUntrusted"
+            );
+            assert_eq!(body["channels"][0]["status"]["state"], "ready");
+            assert_eq!(body["channels"][0]["status"]["bindingCount"], 2);
+            assert_eq!(body["channels"][0]["status"]["activeTargetCount"], 1);
+            assert_eq!(body["profiles"][0]["id"], "default");
+            assert_eq!(body["profiles"][0]["channels"][0], "telegram");
+            assert!(body["channels"].as_array().unwrap().iter().any(|channel| {
+                channel["id"] == "webhook"
+                    && channel["profile"]["toolset"] == "outbound-notification"
+                    && channel["profile"]["deliveryPolicy"] == "target-validated"
+            }));
+            assert!(body["channels"].as_array().unwrap().iter().any(|channel| {
+                channel["id"] == "ntfy"
+                    && channel["notes"].as_array().unwrap().iter().any(|note| {
+                        note.as_str()
+                            .unwrap_or_default()
+                            .contains("allowPrivateNetwork")
+                    })
+            }));
+            assert!(body["profiles"].as_array().unwrap().iter().any(|profile| {
+                profile["id"] == "outbound-webhook"
+                    && profile["channels"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .any(|channel| channel == "webhook")
+            }));
 
-    let _ = std::fs::remove_file(binding_path);
+            let _ = std::fs::remove_file(binding_path);
+        });
 }
 
 #[tokio::test]
 async fn memory_slash_command_reports_durable_entries() {
+    crate::scratch_state::use_scratch_state();
     let memory = crate::test_support::FakeMemoryBackend::new();
     memory.seed(
         "scheduler-tests",

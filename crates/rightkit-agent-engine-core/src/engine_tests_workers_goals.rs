@@ -265,8 +265,8 @@ fn goal_state(
     })))
 }
 
-/// Regression: continuation enabled but NO goal_state â‡’ identical to today
-/// (returns at the first no-tool response). Guards the shared turn loop.
+/// Continuation enabled but NO goal_state returns at the first no-tool
+/// response.
 #[tokio::test]
 async fn goalless_session_unchanged_even_with_continuation_enabled() {
     let (mut e, _c) = engine_with(vec![LlmResponse::text("done")], PermissionMode::Bypass);
@@ -326,6 +326,7 @@ async fn goal_continuation_stops_budget_limited_at_ceiling() {
 
 #[tokio::test]
 async fn goal_progress_reenters_once_then_completed_turn_hits_continuation_bound() {
+    let workspace = tempfile::tempdir().unwrap();
     let llm = Arc::new(ScriptedLlm::new(vec![
         LlmResponse::default().with_tool_call(ToolCall {
             id: "progress-1".into(),
@@ -341,6 +342,7 @@ async fn goal_progress_reenters_once_then_completed_turn_hits_continuation_bound
         Arc::new(ToolRegistry::build_default()),
         conduit.clone(),
         SessionEngineConfig {
+            workspace_root: workspace.path().to_path_buf(),
             permission_mode: PermissionMode::Bypass,
             ..Default::default()
         },
@@ -415,7 +417,7 @@ async fn blocking_stop_cap_returns_without_goal_continuation_redrive() {
         r#"if [ "$HOST_HOOK_SESSION" = "blocking-stop-cap-test" ]; then echo still unsafe; exit 2; else exit 0; fi"#
     };
     // Hook env vars are process-wide; share the hook-test lock.
-    let _env_lock = super::engine_tests_basic::eff002_hook_env_guard();
+    let _env_lock = super::engine_tests_basic::eff002_hook_env_guard().await;
     std::env::set_var("RIGHTKIT_HOOK_STOP_BLOCKING", cmd);
     let _guard = EnvGuard("RIGHTKIT_HOOK_STOP_BLOCKING");
 
@@ -498,10 +500,7 @@ async fn post_edit_diagnostics_reports_optional_lsp_gap_without_blocking() {
         workspace_root: dir.path().to_path_buf(),
         ..Default::default() // auto_post_edit_diagnostics defaults true
     };
-    let mut engine = SessionEngine::new(llm, tools, conduit, cfg);
-    engine.set_run_origin_sink(Arc::new(
-        crate::run_origin::InMemoryOriginSink::always_ready(),
-    ));
+    let mut engine = crate::engine::tests::test_engine(llm, tools, conduit, cfg);
     // The live post-edit fan-out (`ReceiptBinding::Enforced`, FM-179) only
     // considers a mutation verifiable once a host receipt backs it; wire a
     // broker rooted at this test's own tempdir so `record_assurance_receipt`
@@ -581,15 +580,12 @@ async fn required_verification_blocks_completion_but_allows_diagnostic_tools() {
         permission_mode: PermissionMode::Bypass,
         ..Default::default()
     };
-    let mut engine = SessionEngine::new(
+    let mut engine = crate::engine::tests::test_engine(
         llm,
         Arc::new(ToolRegistry::build_default()),
         Arc::new(Conduit::new(256)),
         cfg,
     );
-    engine.set_run_origin_sink(Arc::new(
-        crate::run_origin::InMemoryOriginSink::always_ready(),
-    ));
     let broker = crate::assurance_broker::AssuranceBroker::open(
         dir.path()
             .join(rightkit_agent_config::state_dir_name())
@@ -625,6 +621,7 @@ async fn required_verification_blocks_completion_but_allows_diagnostic_tools() {
 
 #[tokio::test]
 async fn detected_loop_injects_strategy_reset_directive() {
+    let workspace = tempfile::tempdir().unwrap();
     let mk = |id: &str| ToolCall {
         id: id.into(),
         name: "shell".into(),
@@ -639,6 +636,7 @@ async fn detected_loop_injects_strategy_reset_directive() {
     let tools = Arc::new(ToolRegistry::build_default());
     let conduit = Arc::new(Conduit::new(256));
     let cfg = SessionEngineConfig {
+        workspace_root: workspace.path().to_path_buf(),
         permission_mode: PermissionMode::Bypass,
         ..Default::default()
     };

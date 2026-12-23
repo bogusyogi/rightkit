@@ -1,5 +1,6 @@
 #[tokio::test]
 async fn tasks_route_marks_live_workspace_shell_records_running() {
+    crate::scratch_state::use_scratch_state();
     let root = unique_temp_dir("tasks-live-shell");
     let state = DaemonState::new("");
     let live = state.create_session(
@@ -14,9 +15,10 @@ async fn tasks_route_marks_live_workspace_shell_records_running() {
     } else {
         "sleep 30".to_string()
     };
-    let _ = rightkit_agent_coding_tools::process_resource_authority::install_process_resource_profile(
-        rightkit_agent_coding_tools::process_resource_authority::ResourceProfile::Expanded,
-    );
+    let _ =
+        rightkit_agent_coding_tools::process_resource_authority::install_process_resource_profile(
+            rightkit_agent_coding_tools::process_resource_authority::ResourceProfile::Expanded,
+        );
     let shell_id = rightkit_agent_coding_tools::background_shell::spawn_background(
         command.clone(),
         &root,
@@ -86,6 +88,7 @@ async fn submit_user_text_records_live_transcript_and_event() {
 /// is what let a full queue be mistaken for the benign "no live engine" case.
 #[tokio::test]
 async fn engine_text_admission_refuses_full_and_closed_queues() {
+    crate::scratch_state::use_scratch_state();
     let state = DaemonState::new("");
     drop(state.create_session("queue", None, "/tmp", "Queue", None));
     let mut live = lock_recover(&state.sessions, "sessions")
@@ -114,6 +117,7 @@ async fn engine_text_admission_refuses_full_and_closed_queues() {
 
 #[tokio::test]
 async fn resume_rehydrates_and_revives_dormant_session() {
+    crate::scratch_state::use_scratch_state();
     let storage = Arc::new(tokio::sync::Mutex::new(
         rightkit_agent_engine_storage::Storage::open_in_memory().unwrap(),
     ));
@@ -196,6 +200,7 @@ async fn resume_rehydrates_and_revives_dormant_session() {
 
 #[tokio::test]
 async fn resume_restores_and_shares_exhausted_lineage_budget() {
+    crate::scratch_state::use_scratch_state();
     let storage = Arc::new(tokio::sync::Mutex::new(
         rightkit_agent_engine_storage::Storage::open_in_memory().unwrap(),
     ));
@@ -263,6 +268,7 @@ async fn resume_restores_and_shares_exhausted_lineage_budget() {
 
 #[tokio::test]
 async fn health_ok() {
+    crate::scratch_state::use_scratch_state();
     let app = build_router(DaemonState::new("").with_runtime_info(54321, "/tmp/cr.db"));
     let resp = app
         .oneshot(
@@ -284,6 +290,7 @@ async fn health_ok() {
 
 #[tokio::test]
 async fn cors_preflight_allows_tauri_webview_origin() {
+    crate::scratch_state::use_scratch_state();
     let app = build_router(DaemonState::new(""));
     let resp = app
         .oneshot(
@@ -309,6 +316,7 @@ async fn cors_preflight_allows_tauri_webview_origin() {
 
 #[tokio::test]
 async fn cors_preflight_rejects_unknown_origin() {
+    crate::scratch_state::use_scratch_state();
     let app = build_router(DaemonState::new(""));
     let resp = app
         .oneshot(
@@ -328,6 +336,7 @@ async fn cors_preflight_rejects_unknown_origin() {
 
 #[tokio::test]
 async fn api_auth_accepts_canonical_bearer_header() {
+    crate::scratch_state::use_scratch_state();
     let app = build_router(DaemonState::new("secret-token"));
     let resp = app
         .oneshot(
@@ -345,6 +354,7 @@ async fn api_auth_accepts_canonical_bearer_header() {
 
 #[tokio::test]
 async fn list_sessions_empty() {
+    crate::scratch_state::use_scratch_state();
     let app = build_router(DaemonState::new(""));
     let resp = app
         .oneshot(
@@ -363,6 +373,7 @@ async fn list_sessions_empty() {
 
 #[tokio::test]
 async fn list_sessions_hides_child_workers_unless_explicitly_requested() {
+    crate::scratch_state::use_scratch_state();
     let state = DaemonState::new("");
     state.create_session("parent", None, "/tmp", "Parent", None);
     state.create_session("child", Some("auditor"), "/tmp", "Auditor", Some("parent"));
@@ -435,6 +446,7 @@ mod ext001_session_plugin_unload_wiring {
 
     #[tokio::test]
     async fn session_creation_unloads_plugins_disabled_for_that_session() {
+        crate::scratch_state::use_scratch_state();
         let dir = tempfile::TempDir::new().unwrap();
         let plugins_root = dir.path().join("plugins");
         write_plugin(&plugins_root, "alpha", &["alpha_tool"]);
@@ -508,6 +520,7 @@ mod eff006_journal_recovery_call_site {
 
     #[tokio::test]
     async fn session_creation_reconciles_an_unsettled_mutation_journal() {
+        crate::scratch_state::use_scratch_state();
         let workspace = tempfile::TempDir::new().unwrap();
         let root = workspace.path();
 
@@ -520,12 +533,12 @@ mod eff006_journal_recovery_call_site {
             rightkit_agent_coding_tools::file_service::observe_revision_for_tests(&applied)
                 .unwrap();
         let untouched_revision =
-            rightkit_agent_coding_tools::file_service::observe_revision_for_tests(
-                &untouched,
-            )
-            .unwrap();
+            rightkit_agent_coding_tools::file_service::observe_revision_for_tests(&untouched)
+                .unwrap();
 
-        let journal_dir = root.join(rightkit_agent_config::state_dir_name()).join("mutation-journal");
+        let journal_dir = root
+            .join(rightkit_agent_config::state_dir_name())
+            .join("mutation-journal");
         std::fs::create_dir_all(&journal_dir).unwrap();
         std::fs::write(
             journal_dir.join("batch-callsite.json"),

@@ -1,5 +1,6 @@
 #[tokio::test]
 async fn skill_provenance_review_normalizes_github_source_and_flags_review_gates() {
+    crate::scratch_state::use_scratch_state();
     use axum::body::Body;
     use axum::http::Request;
     use http_body_util::BodyExt;

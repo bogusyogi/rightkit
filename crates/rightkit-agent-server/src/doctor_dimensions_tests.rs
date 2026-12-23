@@ -26,6 +26,7 @@ fn all_pass_facts_for_dim() -> Facts {
 
 #[test]
 fn json_output_has_every_expected_dimension_key() {
+    crate::scratch_state::use_scratch_state();
     let report = evaluate(&all_pass_facts_for_dim());
     let json_text = cli_json(&report, false);
     let v: serde_json::Value = serde_json::from_str(&json_text).expect("json parseable");
@@ -49,11 +50,15 @@ fn json_output_has_every_expected_dimension_key() {
             "dimension {key} has no string detail"
         );
     }
-    assert_eq!(v["schema_version"], crate::host_identity::schema("cli.doctor.v1"));
+    assert_eq!(
+        v["schema_version"],
+        crate::host_identity::schema("cli.doctor.v1")
+    );
 }
 
 #[test]
 fn verbose_adds_evidence_field_to_dimensions() {
+    crate::scratch_state::use_scratch_state();
     let report = evaluate(&all_pass_facts_for_dim());
     let json_text = cli_json(&report, true);
     let v: serde_json::Value = serde_json::from_str(&json_text).expect("json parseable");
@@ -81,7 +86,7 @@ fn verbose_adds_evidence_field_to_dimensions() {
 
 #[test]
 fn clipboard_candidate_list_includes_target_os_binary() {
-    let bins = candidate_clipboard_bins();
+    let bins = rightkit_doctor::probe::clipboard_candidates();
     assert!(
         !bins.is_empty(),
         "clipboard candidate list must not be empty"
@@ -117,6 +122,7 @@ fn probe_csprng_status_is_pass_with_evidence() {
 
 #[test]
 fn probe_workspace_trust_status_is_known_token() {
+    crate::scratch_state::use_scratch_state();
     let dim = probe_workspace_trust(false);
     assert!(
         ["pass", "warn", "block", "unknown"].contains(&dim.status),
@@ -128,6 +134,7 @@ fn probe_workspace_trust_status_is_known_token() {
 
 #[test]
 fn collect_dimensions_returns_stable_alphabetical_keys() {
+    crate::scratch_state::use_scratch_state();
     let map = collect_dimensions(false);
     let mut keys: Vec<&str> = map.keys().copied().collect();
     keys.sort();

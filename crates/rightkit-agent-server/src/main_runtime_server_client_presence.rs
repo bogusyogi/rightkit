@@ -223,7 +223,10 @@ mod auxiliary_discovery_tests {
         );
         let in_state_root = auxiliary_discovery_path(Path::new("/home/u/.coderight/other.db"));
         assert_ne!(in_state_root, Path::new("/home/u/.coderight/daemon.port"));
-        assert_eq!(in_state_root, Path::new("/home/u/.coderight/other.db.daemon.port"));
+        assert_eq!(
+            in_state_root,
+            Path::new("/home/u/.coderight/other.db.daemon.port")
+        );
     }
 }
 

@@ -3365,6 +3365,7 @@ mod native_provider_route_tests {
 
     #[test]
     fn explicit_model_overrides_configured_provider_default() {
+        crate::scratch_state::use_scratch_state();
         let state = DaemonState::new("").with_engine(EngineConfig {
             api_key: "global-key".into(),
             model_id: "global-model".into(),
@@ -3409,6 +3410,7 @@ mod native_provider_route_tests {
 
     #[test]
     fn conductor_run_completion_evicts_only_matching_routing_cache_entries() {
+        crate::scratch_state::use_scratch_state();
         let state = DaemonState::new("");
         {
             let cache = crate::router_seam::routing_cache(&state);

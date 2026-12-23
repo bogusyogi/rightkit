@@ -797,7 +797,7 @@ mod effect_binding_tests {
         let engine_task = tokio::spawn(async move { engine.submit_user_message("edit").await });
 
         // Bounded wait: a missing approval event must fail this test, never
-        // hang the whole suite (an unbounded recv loop here wedged the run).
+        // hang the whole suite.
         let seen_target = tokio::time::timeout(std::time::Duration::from_secs(10), async {
             loop {
                 match sub.recv().await {

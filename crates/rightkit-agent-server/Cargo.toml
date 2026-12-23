@@ -116,6 +116,9 @@ base64 = { version = "0.23" }
 [dev-dependencies]
 # A paused clock for the waits that end after minutes.
 tokio = { version = "1", features = ["test-util"] }
+# A response body as bytes, and a localhost server that stands in for a provider.
+http-body-util = "0.1"
+mockito = "1"
 
 [target.'cfg(unix)'.dependencies]
 libc = { version = "0.2" }

@@ -1,6 +1,7 @@
 #[cfg(feature = "benchmarks")]
 #[tokio::test]
 async fn benchmark_proof_route_reports_aggregate_numbers() {
+    crate::scratch_state::use_scratch_state();
     let store = rightkit_agent_engine_storage::Storage::open_in_memory().unwrap();
     store
         .record_benchmark(
@@ -72,6 +73,7 @@ async fn benchmark_proof_route_reports_aggregate_numbers() {
 #[cfg(feature = "benchmarks")]
 #[tokio::test(flavor = "multi_thread")]
 async fn slash_terminal_bench_run_records_history() {
+    crate::scratch_state::use_scratch_state();
     let storage = Arc::new(tokio::sync::Mutex::new(
         rightkit_agent_engine_storage::Storage::open_in_memory().unwrap(),
     ));
@@ -98,6 +100,7 @@ async fn slash_terminal_bench_run_records_history() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn session_fork_route_creates_child_with_parent_lineage() {
+    crate::scratch_state::use_scratch_state();
     let root = unique_temp_dir("session-fork");
     let storage = Arc::new(tokio::sync::Mutex::new(
         rightkit_agent_engine_storage::Storage::open_in_memory().unwrap(),
@@ -171,6 +174,7 @@ async fn session_fork_route_creates_child_with_parent_lineage() {
 
 #[tokio::test]
 async fn subagent_spawn_can_use_isolated_git_worktree_workspace() {
+    crate::scratch_state::use_scratch_state();
     use rightkit_agent_coding_tools::SubagentSpawner;
 
     let root = unique_temp_dir("subagent-worktree");
@@ -186,13 +190,11 @@ async fn subagent_spawn_can_use_isolated_git_worktree_workspace() {
             "make an isolated change",
             "parent",
             rightkit_agent_coding_tools::SubagentSpawnOptions {
-                worktree: Some(
-                    rightkit_agent_coding_tools::SubagentWorktreeOptions {
-                        branch: Some("codex/subagent-isolation".into()),
-                        path: Some(worktree.to_string_lossy().into_owned()),
-                        cleanup: false,
-                    },
-                ),
+                worktree: Some(rightkit_agent_coding_tools::SubagentWorktreeOptions {
+                    branch: Some("codex/subagent-isolation".into()),
+                    path: Some(worktree.to_string_lossy().into_owned()),
+                    cleanup: false,
+                }),
                 max_iterations: None,
                 ..Default::default()
             },
@@ -216,6 +218,7 @@ async fn subagent_spawn_can_use_isolated_git_worktree_workspace() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn subagent_spawn_inherits_parent_execution_backend() {
+    crate::scratch_state::use_scratch_state();
     use rightkit_agent_coding_tools::SubagentSpawner;
 
     let root = unique_temp_dir("subagent-backend");
@@ -265,6 +268,7 @@ async fn subagent_spawn_inherits_parent_execution_backend() {
 
 #[tokio::test]
 async fn subagent_fork_does_not_seed_parent_transcript() {
+    crate::scratch_state::use_scratch_state();
     use rightkit_agent_coding_tools::SubagentSpawner;
 
     let root = unique_temp_dir("subagent-cache-safe-fork");
@@ -309,6 +313,7 @@ async fn subagent_fork_does_not_seed_parent_transcript() {
 
 #[tokio::test]
 async fn subagent_spawn_records_parent_sidechain_transcript_artifact() {
+    crate::scratch_state::use_scratch_state();
     use rightkit_agent_coding_tools::SubagentSpawner;
 
     let root = unique_temp_dir("subagent-sidechain-artifact");

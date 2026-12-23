@@ -1,5 +1,6 @@
 #[tokio::test]
 async fn plugin_commands_use_manifest_metadata() {
+    crate::scratch_state::use_scratch_state();
     let plugin_dir = unique_temp_dir("plugins-command-metadata");
     let plugin_root = plugin_dir.join("fixture");
     std::fs::create_dir_all(&plugin_root).unwrap();
@@ -92,6 +93,7 @@ async fn slash_usage_reports_latest_session_usage_event() {
 
 #[tokio::test]
 async fn slash_commands_report_real_mcp_and_plugin_state() {
+    crate::scratch_state::use_scratch_state();
     let root = unique_temp_dir("slash-runtime-state");
     let plugin_dir = root.join("plugins");
     write_test_plugin(&plugin_dir, "enabled-plugin", true);
@@ -138,6 +140,7 @@ async fn slash_commands_report_real_mcp_and_plugin_state() {
 
 #[tokio::test]
 async fn slash_commands_report_real_runtime_records() {
+    crate::scratch_state::use_scratch_state();
     let root = unique_temp_dir("slash-runtime-records");
     let workspace = root.join("workspace");
     write_task_fixture(&workspace);
@@ -182,6 +185,7 @@ async fn slash_commands_report_real_runtime_records() {
 
 #[tokio::test]
 async fn spec_slash_command_creates_analyzes_and_traces_specs() {
+    crate::scratch_state::use_scratch_state();
     let state = DaemonState::new("");
     state.create_session(
         "spec-slash-session",
@@ -285,6 +289,7 @@ async fn spec_slash_command_creates_analyzes_and_traces_specs() {
 
 #[tokio::test]
 async fn slash_benchmarks_and_terminal_bench_tasks_report_real_state() {
+    crate::scratch_state::use_scratch_state();
     let store = rightkit_agent_engine_storage::Storage::open_in_memory().unwrap();
     store
         .record_benchmark(

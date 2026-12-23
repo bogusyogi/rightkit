@@ -74,7 +74,7 @@ mod tests {
         let r = AgentRegistry::with_builtins();
         assert!(
             r.len() >= 21,
-            "expected ≥21 built-in agents after audit-stack retirement (2026-06-20), got {}",
+            "expected ≥21 built-in agents, got {}",
             r.len()
         );
     }

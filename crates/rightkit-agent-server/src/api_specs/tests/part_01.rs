@@ -147,6 +147,7 @@ fn collect_schema_refs(schema: &Value, refs: &mut BTreeSet<String>) {
 
 #[tokio::test]
 async fn specs_route_creates_and_lists_spec() {
+    crate::scratch_state::use_scratch_state();
     let app = crate::api::build_router(DaemonState::new(""));
     let resp = app
             .oneshot(
@@ -171,6 +172,7 @@ async fn specs_route_creates_and_lists_spec() {
 
 #[tokio::test]
 async fn specs_route_rejects_placeholder_heavy_specs() {
+    crate::scratch_state::use_scratch_state();
     let app = crate::api::build_router(DaemonState::new(""));
     let resp = app
             .oneshot(
@@ -191,6 +193,7 @@ async fn specs_route_rejects_placeholder_heavy_specs() {
 
 #[tokio::test]
 async fn spec_workflow_routes_plan_checklist_and_start_implementation() {
+    crate::scratch_state::use_scratch_state();
     let app = crate::api::build_router(DaemonState::new(""));
     let create_resp = app
             .clone()

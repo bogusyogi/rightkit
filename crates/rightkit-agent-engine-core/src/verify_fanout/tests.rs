@@ -1,13 +1,8 @@
 //! Focused tests for the PL-007 verification fan-out.
 //!
-//! Test shapes follow the donors: the receipt-binding cases mirror the
-//! `post_edit.rs` FM-179 test shapes (valid bind / missing receipt /
-//! wrong-call receipt / read-only bypass); the no-language-server case
-//! mirrors `post_edit_diagnostics::build_report_marks_no_server_as_
-//! unverified_not_clean`; the concurrency/budget cases exercise the Pi
-//! `executeToolCallsParallel` fan-out shape (bounded units, ordered
-//! reassembly) with stub futures; the compiler-output cases exercise the
-//! standard `path:line:col: severity: message` diagnostic contract.
+//! Covers receipt binding (valid / missing / wrong-call / read-only), the
+//! no-language-server case, bounded concurrency and budgets with stub futures,
+//! and the `path:line:col: severity: message` diagnostic contract.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -377,7 +372,7 @@ fn lsp_wire_line_parses_range_severity_and_message() {
     assert!(parse_lsp_finding_line("No diagnostics reported.").is_none());
 }
 
-// ─── Bounded concurrency machinery (Pi executeToolCallsParallel shape) ─────
+// ─── Bounded concurrency machinery ─────
 
 fn stub_task_with(
     id: &str,
@@ -576,6 +571,7 @@ async fn finding_cap_truncates_and_marks_the_outcome() {
 
 #[cfg(all(feature = "host", windows))]
 #[tokio::test]
+#[ignore = "sandboxed python launches create a persistent AppContainer profile and grant it access to the interpreter folder"]
 async fn real_python_project_checks_survive_optional_lsp_and_bulk_edits() {
     // The Windows Store `python.exe` alias is not an interpreter; skip when no
     // real one is provisioned rather than failing on the stub.

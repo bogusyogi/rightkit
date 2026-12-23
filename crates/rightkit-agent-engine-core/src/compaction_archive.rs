@@ -1241,11 +1241,8 @@ mod wire_projection_tests {
         };
 
         // t1's result is old and large → decayed to a size-stating stub.
-        // P2-2: decayed output MUST retain its retrievable reference so the
-        // model can re-read the full result via the normal file path -- the old
-        // contradictory fixture below asserted `output.is_none()` which
-        // directly violates invariant H (every large result keeps a recoverable
-        // full reference).
+        // Decayed output must keep its retrievable reference so the model can
+        // re-read the full result: every large result keeps a recoverable reference.
         let stale = &projected[2];
         if let TranscriptMessage::Tool {
             summary, output, ..
@@ -1570,17 +1567,11 @@ mod wire_projection_tests {
         }
     }
 
-    // ===== FM-178: lineage `materialize` / `truncate_at` test shapes =====
-    //
-    // Ported test SHAPES from codex's `rollout_lineage_tests.rs`. The donor
-    // builds lineages on disk through `LocalThreadStore` + rollout files; that
-    // IO/store machinery is absent from the host app, so the segments are built
-    // directly over in-memory canonical ranges (the faithful analog of codex's
-    // immutable rollout files) and the same assertions are made.
+    // Lineage `materialize` / `truncate_at`: segments are built directly over
+    // in-memory canonical ranges, which stand for immutable on-disk records.
 
     /// A segment whose `byte_length` is the serialized length of its canonical
-    /// range — the analog of the rollout file length codex validates a cutoff
-    /// against in `validate_cutoff_bounds`.
+    /// range: the length a cutoff is validated against.
     fn lineage_segment(
         session_id: &str,
         canonical_range: Vec<TranscriptMessage>,
@@ -1599,9 +1590,8 @@ mod wire_projection_tests {
         }
     }
 
-    /// Mirrors codex's `resolves_nested_lineage_with_empty_intermediate_segments`
-    /// plus materialization: nested immutable segments concatenate in fork
-    /// order, and a segment carrying a cutoff `end` contributes only up to it.
+    /// Nested immutable segments concatenate in fork order, and a segment
+    /// carrying a cutoff `end` contributes only up to it.
     #[test]
     fn compaction_lineage_materializes_nested_segments_in_fork_order() {
         let root_cut = CompactionHistoryPosition {
@@ -1642,9 +1632,8 @@ mod wire_projection_tests {
         assert_eq!(ids, vec!["r0", "r1", "c0", "c1", "c2"]);
     }
 
-    /// Mirrors codex's `resolves_lineage_at_explicit_history_position`: the
-    /// lineage is cut at a fork position and the cutoff bounds are validated
-    /// before the cut is committed.
+    /// The lineage is cut at a fork position and the cutoff bounds are
+    /// validated before the cut is committed.
     #[test]
     fn compaction_lineage_truncate_at_cuts_and_validates_bounds() {
         let root_cut = CompactionHistoryPosition {
@@ -1695,8 +1684,7 @@ mod wire_projection_tests {
         assert_eq!(ids, vec!["r0", "r1", "m0", "m1", "c0", "c1"]);
     }
 
-    /// Mirrors codex's `rejects_missing_cycles_and_out_of_bounds_offsets`: a
-    /// cutoff past the source range, and a cutoff at ordinal 0 (which would
+    /// A cutoff past the source range, and a cutoff at ordinal 0 (which would
     /// include source session metadata), are both rejected.
     #[test]
     fn compaction_lineage_truncate_at_rejects_out_of_bounds_offsets() {
@@ -1732,8 +1720,7 @@ mod wire_projection_tests {
         );
     }
 
-    /// A fork position that does not appear in the lineage is rejected
-    /// outright (codex returns "fork position is outside the source lineage").
+    /// A fork position that does not appear in the lineage is rejected.
     #[test]
     fn compaction_lineage_truncate_at_rejects_unknown_fork_position() {
         let child = lineage_segment("child", vec![user_turn("c0")], 1, None);
@@ -1771,7 +1758,7 @@ mod wire_projection_tests {
         );
     }
 
-    /// S:E3 (archive read-back path): a lineage truncated mid-record,
+    /// Archive read-back path: a lineage truncated mid-record,
     /// persisted to its durable JSON form, and reopened (as after a daemon
     /// restart or crash recovery) must materialize byte-for-byte identical to
     /// materializing the pre-persistence lineage. This is the same invariant
@@ -1820,7 +1807,7 @@ mod wire_projection_tests {
         );
     }
 
-    /// S:E3: a crash mid-write can leave a torn (truncated) tail on the
+    /// A crash mid-write can leave a torn (truncated) tail on the
     /// persisted JSON payload. Reopening it must surface an ordinary decode
     /// error — never panic — so the archive read-back path can fall back to
     /// an operationally-derived lineage instead of trusting partial data.

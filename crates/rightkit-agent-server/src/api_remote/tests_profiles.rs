@@ -14,6 +14,7 @@ mod tests_profiles {
 
     #[tokio::test]
     async fn remote_channel_profile_write_persists_sql_override_into_snapshot() {
+        crate::scratch_state::use_scratch_state();
         use axum::body::Body;
         use axum::http::Request;
         use http_body_util::BodyExt;

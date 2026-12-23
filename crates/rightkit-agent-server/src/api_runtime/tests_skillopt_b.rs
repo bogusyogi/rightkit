@@ -5,6 +5,7 @@ mod tests_skillopt_b {
 
     #[tokio::test]
     async fn skillopt_execute_epoch_rejects_then_accepts_and_persists_candidate_history() {
+        crate::scratch_state::use_scratch_state();
         let suffix = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()

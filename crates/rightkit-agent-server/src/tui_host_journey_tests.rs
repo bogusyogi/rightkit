@@ -1,6 +1,6 @@
 // Journeys through the drive loop's own event and submit paths: keys in, host
-// calls and transcript out. They replace the deleted PTY journeys at the lowest
-// layer that still reaches the same behaviour.
+// calls and transcript out. They run at the lowest
+// layer that reaches the behaviour.
 
 use super::*;
 use crate::api_sessions::rewind::{RewindMode, RewindPoint, RewindReport};
@@ -226,6 +226,7 @@ struct Rig {
 
 impl Rig {
     fn new() -> Self {
+        crate::scratch_state::use_scratch_state();
         let (draw_tx, _) = broadcast::channel(1);
         Self {
             host: RecordingHost::default(),
@@ -1084,7 +1085,9 @@ async fn the_copy_picker_lists_code_blocks_and_writes_the_chosen_one_to_a_file()
         "second block\n",
         "a numbered choice copies exactly that block"
     );
+    let dir = tempfile::tempdir().unwrap();
     let mut rig = Rig::new();
+    rig.host.0.lock().unwrap().directory = Some(dir.path().to_string_lossy().into_owned());
     rig.transcript.push(Message::assistant(markdown));
     rig.chord(KeyCode::Up, KeyModifiers::CONTROL).await;
     assert_eq!(rig.session.selected_copy_message, Some(0));
@@ -1094,11 +1097,7 @@ async fn the_copy_picker_lists_code_blocks_and_writes_the_chosen_one_to_a_file()
     rig.key(KeyCode::Char('1')).await;
 
     let shown = rig.shown().replace('\n', "");
-    let path = std::env::current_dir()
-        .unwrap()
-        .join("code-block-1.journeyfixture");
-    let written = std::fs::read_to_string(&path);
-    let _ = std::fs::remove_file(&path);
+    let written = std::fs::read_to_string(dir.path().join("code-block-1.journeyfixture"));
     assert_eq!(written.unwrap(), "fn first() {}\n", "{shown}");
 }
 

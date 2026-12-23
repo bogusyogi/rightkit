@@ -290,9 +290,8 @@ mod tests {
         }
     }
 
-    /// Donor shape (`managed_home_never_falls_back_to_ambient_home`):
-    /// the managed home is composed only from the supplied root and
-    /// label and is scoped under the claude profile directory.
+    /// The managed home is composed only from the supplied root and label and is scoped
+    /// under the claude profile directory.
     #[test]
     fn managed_home_is_scoped_under_the_host_profile_root_never_ambient_home() {
         let dir = tempfile::tempdir().unwrap();

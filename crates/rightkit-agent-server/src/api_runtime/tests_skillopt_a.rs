@@ -5,6 +5,7 @@ mod tests_skillopt_a {
 
     #[tokio::test]
     async fn skillopt_run_route_records_target_rejected_edits_and_gates() {
+        crate::scratch_state::use_scratch_state();
         let app = crate::api::build_router(DaemonState::new(""));
 
         let body = serde_json::json!({
@@ -63,8 +64,10 @@ mod tests_skillopt_a {
 
     #[test]
     fn a_damaged_skillopt_store_is_set_aside_and_loads_empty() {
-        let root =
-            std::env::temp_dir().join(format!("agent-server-skillopt-damaged-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!(
+            "agent-server-skillopt-damaged-{}",
+            std::process::id()
+        ));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root).unwrap();
         let path = root.join("skillopt-runs.json");
@@ -84,8 +87,11 @@ mod tests_skillopt_a {
 
     #[tokio::test]
     async fn skillopt_training_runs_persist_resume_cancel_and_alias_routes() {
-        let root =
-            std::env::temp_dir().join(format!("agent-server-skillopt-route-{}", std::process::id()));
+        crate::scratch_state::use_scratch_state();
+        let root = std::env::temp_dir().join(format!(
+            "agent-server-skillopt-route-{}",
+            std::process::id()
+        ));
         let _ = std::fs::create_dir_all(&root);
         let store_path = root.join("skillopt-runs.json");
         let _ = std::fs::remove_file(&store_path);

@@ -44,6 +44,7 @@ mod corpus_bakeoff_tests {
     }
 
     fn state_with_runtime(token: &str, runtime: Arc<dyn ExecutedBakeoffRuntime>) -> DaemonState {
+        crate::scratch_state::use_scratch_state();
         let mut state = DaemonState::new(token);
         state.executed_bakeoff_runtime = runtime;
         state
@@ -348,6 +349,7 @@ mod corpus_bakeoff_tests {
 
     #[tokio::test]
     async fn operator_route_requires_daemon_bearer() {
+        crate::scratch_state::use_scratch_state();
         let fixture = corpus_fixture(false);
         let response = crate::api::build_router(DaemonState::new("corpus-token"))
             .oneshot(

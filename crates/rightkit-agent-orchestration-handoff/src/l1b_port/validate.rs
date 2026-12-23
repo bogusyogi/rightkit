@@ -1199,16 +1199,18 @@ pub(crate) mod test_support {
 
     pub struct TestRoot(pub PathBuf);
 
+    /// This crate's own ignored `target` folder: outside temp, cache and scratch storage.
+    fn durable_base() -> PathBuf {
+        let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("target");
+        std::fs::create_dir_all(&base).expect("the crate's target folder");
+        base
+    }
+
     impl TestRoot {
         pub fn new(label: &str) -> Self {
             static NEXT: AtomicUsize = AtomicUsize::new(0);
-            let exe = std::env::current_exe().expect("current_exe");
-            let base = exe
-                .parent()
-                .expect("test exe has a parent dir")
-                .join("l1b-path-identity-tests");
-            let dir = base.join(format!(
-                "{label}-{}-{}",
+            let dir = durable_base().join(format!(
+                "l1b-path-identity-{label}-{}-{}",
                 std::process::id(),
                 NEXT.fetch_add(1, Ordering::SeqCst)
             ));

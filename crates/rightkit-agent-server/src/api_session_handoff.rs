@@ -964,6 +964,7 @@ mod tests {
 
     #[tokio::test]
     async fn session_handoff_payload_round_trips_through_typed_contract() {
+        crate::scratch_state::use_scratch_state();
         let state = DaemonState::new("secret-token").with_runtime_info(61234, "/tmp/cr.db");
         let worktree = format!(
             "/tmp/workspace/{}/worktrees/s1",
@@ -1065,7 +1066,10 @@ mod tests {
             serde_json::from_str(&raw).expect("deserialize handoff payload");
 
         assert_eq!(decoded, payload);
-        assert_eq!(decoded.kind, crate::host_identity::schema("session_handoff.v1"));
+        assert_eq!(
+            decoded.kind,
+            crate::host_identity::schema("session_handoff.v1")
+        );
         assert_eq!(decoded.daemon.access_token.as_deref(), Some("secret-token"));
         assert_eq!(decoded.endpoints.messages, "/sessions/s1/messages");
         assert_eq!(
@@ -1100,6 +1104,7 @@ mod tests {
 
     #[tokio::test]
     async fn displayed_session_handoff_redaction_preserves_round_trip_shape() {
+        crate::scratch_state::use_scratch_state();
         let state = DaemonState::new("secret-token").with_runtime_info(61234, "/tmp/cr.db");
         state.create_session("s1", None, "/tmp/workspace", "Bridge me", None);
 
@@ -1119,6 +1124,7 @@ mod tests {
 
     #[tokio::test]
     async fn session_handoff_payload_encodes_session_id_urls() {
+        crate::scratch_state::use_scratch_state();
         let state = DaemonState::new("").with_runtime_info(61234, "/tmp/cr.db");
         let payload = session_handoff_payload(
             &state,
@@ -1139,6 +1145,7 @@ mod tests {
 
     #[tokio::test]
     async fn session_handoff_payload_binds_reconnect_cursor_to_both_event_endpoints() {
+        crate::scratch_state::use_scratch_state();
         let state = DaemonState::new("").with_runtime_info(61234, "/tmp/cr.db");
         let payload = session_handoff_payload_after(
             &state,
@@ -1169,6 +1176,7 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread")]
     async fn dormant_session_handoff_preserves_safe_mode_and_fork_context() {
+        crate::scratch_state::use_scratch_state();
         let storage = Arc::new(tokio::sync::Mutex::new(
             rightkit_agent_engine_storage::Storage::open_in_memory().unwrap(),
         ));

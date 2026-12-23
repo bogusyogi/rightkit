@@ -1,9 +1,5 @@
-// Integration tests for the iteration-budget refund + graceful exhaustion
-// (FEATURE-MATRIX par §#141).
-//
-// Co-located with the other `engine_tests_*` files and pulled in via
-// `#[path] mod` from `engine_tests.rs`. These tests exercise the full
-// `SessionEngine` turn loop end-to-end, not just the unit-level helpers
+// Integration tests for the iteration-budget refund and graceful exhaustion.
+// These tests exercise the full `SessionEngine` turn loop end-to-end, not just the unit-level helpers
 // in `iteration_budget.rs`.
 
 use super::*;
@@ -143,6 +139,7 @@ async fn noop_empty_turn_is_refunded_not_charged() {
 
 #[tokio::test]
 async fn mixed_turns_refund_programmatic_chains() {
+    let workspace = tempfile::tempdir().unwrap();
     // 2-turn budget. Turn 1: read_file (programmatic, 0.25). Turn 2:
     // shell (non-programmatic, 1.0). Remaining: 2.0 - 0.25 - 1.0 = 0.75.
     // Turn 3: read_file (programmatic, 0.25). Remaining: 0.50.
@@ -165,6 +162,7 @@ async fn mixed_turns_refund_programmatic_chains() {
     let tools = Arc::new(ToolRegistry::build_default());
     let conduit = Arc::new(Conduit::new(256));
     let cfg = SessionEngineConfig {
+        workspace_root: workspace.path().to_path_buf(),
         permission_mode: PermissionMode::Bypass,
         max_iterations: 2,
         ..Default::default()
@@ -179,6 +177,7 @@ async fn mixed_turns_refund_programmatic_chains() {
 
 #[tokio::test]
 async fn budget_exhaustion_triggers_graceful_summary_not_immediate_failure() {
+    let workspace = tempfile::tempdir().unwrap();
     // 1-turn budget. Turn 1: shell call (non-programmatic, 1.0).
     // Remaining: 0.0, exhausted. Graceful summary fires.
     let responses = vec![
@@ -189,6 +188,7 @@ async fn budget_exhaustion_triggers_graceful_summary_not_immediate_failure() {
     let tools = Arc::new(ToolRegistry::build_default());
     let conduit = Arc::new(Conduit::new(256));
     let cfg = SessionEngineConfig {
+        workspace_root: workspace.path().to_path_buf(),
         permission_mode: PermissionMode::Bypass,
         max_iterations: 1,
         ..Default::default()
@@ -222,6 +222,7 @@ async fn budget_exhaustion_triggers_graceful_summary_not_immediate_failure() {
 
 #[tokio::test]
 async fn graceful_summary_failure_falls_through_to_run_failed() {
+    let workspace = tempfile::tempdir().unwrap();
     // 1-turn budget. Turn 1: shell call (non-programmatic, 1.0).
     // Remaining: 0.0, exhausted. Graceful summary turn is scripted to
     // produce empty text → summary fails → RunFailed.
@@ -233,6 +234,7 @@ async fn graceful_summary_failure_falls_through_to_run_failed() {
     let tools = Arc::new(ToolRegistry::build_default());
     let conduit = Arc::new(Conduit::new(256));
     let cfg = SessionEngineConfig {
+        workspace_root: workspace.path().to_path_buf(),
         permission_mode: PermissionMode::Bypass,
         max_iterations: 1,
         ..Default::default()
@@ -242,7 +244,7 @@ async fn graceful_summary_failure_falls_through_to_run_failed() {
     let result = engine.submit_user_message("loop").await;
     assert!(matches!(result, Err(EngineError::MaxIterations(1))));
 
-    // RunFailed MUST fire when graceful fails (regression guard).
+    // RunFailed MUST fire when the graceful summary fails.
     let events = conduit.events_after(0);
     let has_run_failed = events
         .iter()

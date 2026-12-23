@@ -321,13 +321,7 @@ fn parses_skill_governance_subcommands() {
         }
     ));
     assert!(matches!(
-        parse(&[
-            "app",
-            "skill",
-            "training-run-rejected-edits",
-            "skillopt-1"
-        ])
-        .command,
+        parse(&["app", "skill", "training-run-rejected-edits", "skillopt-1"]).command,
         Command::Skill {
             command: SkillCommand::TrainingRunRejectedEdits { .. }
         }

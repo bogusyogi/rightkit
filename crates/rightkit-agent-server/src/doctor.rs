@@ -306,6 +306,7 @@ mod tests {
 
     #[test]
     fn cli_json_adds_schema_version_without_changing_report_json() {
+        crate::scratch_state::use_scratch_state();
         let r = evaluate(&all_pass_facts());
         let report_json: serde_json::Value =
             serde_json::from_str(&serde_json::to_string_pretty(&r).unwrap()).unwrap();
@@ -313,7 +314,10 @@ mod tests {
 
         let cli_value: serde_json::Value =
             serde_json::from_str(&super::cli_json(&r, false)).unwrap();
-        assert_eq!(cli_value["schema_version"], crate::host_identity::schema("cli.doctor.v1"));
+        assert_eq!(
+            cli_value["schema_version"],
+            crate::host_identity::schema("cli.doctor.v1")
+        );
         assert_eq!(cli_value["verdict"], "pass");
     }
 

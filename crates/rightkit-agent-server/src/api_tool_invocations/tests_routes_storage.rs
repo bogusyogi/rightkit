@@ -1,5 +1,6 @@
 #[tokio::test]
 async fn tool_invocations_route_lists_normalized_lifecycle_records() {
+    crate::scratch_state::use_scratch_state();
     let state = DaemonState::new("");
     publish_read_file_lifecycle(&state);
     let app = crate::api::build_router(state);
@@ -26,6 +27,7 @@ async fn tool_invocations_route_lists_normalized_lifecycle_records() {
 
 #[tokio::test]
 async fn tool_invocation_detail_and_events_routes_find_live_invocation() {
+    crate::scratch_state::use_scratch_state();
     let state = DaemonState::new("");
     publish_read_file_lifecycle(&state);
     let app = crate::api::build_router(state);
@@ -51,6 +53,7 @@ async fn tool_invocation_detail_and_events_routes_find_live_invocation() {
 
 #[tokio::test]
 async fn tool_invocation_routes_replay_sql_ledger_after_storage_reopen() {
+    crate::scratch_state::use_scratch_state();
     let temp_dir = tempfile::tempdir().unwrap();
     let db_path = temp_dir.path().join("tool-invocation-replay.sqlite");
     {
@@ -154,6 +157,7 @@ async fn tool_invocation_routes_replay_sql_ledger_after_storage_reopen() {
 
 #[tokio::test]
 async fn tool_invocation_routes_rebuild_from_raw_events_after_fresh_state_reopen() {
+    crate::scratch_state::use_scratch_state();
     let temp_dir = tempfile::tempdir().unwrap();
     let db_path = temp_dir
         .path()

@@ -159,6 +159,7 @@ fn normalize_effort_rejects_unknown_values() {
 
 #[tokio::test]
 async fn create_session_response_surfaces_runtime_controls() {
+    crate::scratch_state::use_scratch_state();
     let state = DaemonState::new("");
     let app = build_router(state.clone());
     let resp = app
@@ -196,6 +197,7 @@ async fn create_session_response_surfaces_runtime_controls() {
 
 #[tokio::test]
 async fn create_session_applies_named_toolset_profile() {
+    crate::scratch_state::use_scratch_state();
     let state = DaemonState::new("");
     let app = build_router(state.clone());
     let resp = app
@@ -230,6 +232,7 @@ async fn create_session_applies_named_toolset_profile() {
 
 #[tokio::test]
 async fn create_session_applies_workspace_configured_toolset_profile() {
+    crate::scratch_state::use_scratch_state();
     let root = unique_temp_dir("session-configured-toolset");
     std::fs::create_dir_all(root.join(rightkit_agent_config::state_dir_name())).unwrap();
     std::fs::write(

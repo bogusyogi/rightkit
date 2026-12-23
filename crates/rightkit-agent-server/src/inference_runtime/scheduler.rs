@@ -373,24 +373,44 @@ mod tests {
     async fn per_connection_limit_prevents_one_provider_from_taking_every_slot() {
         let scheduler = InferenceScheduler::new(4);
         let first = scheduler
-            .acquire_lane_job(&scheduler.new_job(), InferenceLane::Interactive, "provider-a", None)
+            .acquire_lane_job(
+                &scheduler.new_job(),
+                InferenceLane::Interactive,
+                "provider-a",
+                None,
+            )
             .await
             .unwrap();
         let second = scheduler
-            .acquire_lane_job(&scheduler.new_job(), InferenceLane::Interactive, "provider-a", None)
+            .acquire_lane_job(
+                &scheduler.new_job(),
+                InferenceLane::Interactive,
+                "provider-a",
+                None,
+            )
             .await
             .unwrap();
         let third = tokio::spawn({
             let scheduler = scheduler.clone();
             async move {
                 scheduler
-                    .acquire_lane_job(&scheduler.new_job(), InferenceLane::Interactive, "provider-a", None)
+                    .acquire_lane_job(
+                        &scheduler.new_job(),
+                        InferenceLane::Interactive,
+                        "provider-a",
+                        None,
+                    )
                     .await
             }
         });
         wait_for_queued(&scheduler, 1).await;
         let other = scheduler
-            .acquire_lane_job(&scheduler.new_job(), InferenceLane::Interactive, "provider-b", None)
+            .acquire_lane_job(
+                &scheduler.new_job(),
+                InferenceLane::Interactive,
+                "provider-b",
+                None,
+            )
             .await
             .unwrap();
         drop(first);
@@ -407,9 +427,7 @@ mod tests {
             .unwrap();
         let second_background = tokio::spawn({
             let scheduler = scheduler.clone();
-            async move {
-                acquire_lane(&scheduler, InferenceLane::Background, "background-b").await
-            }
+            async move { acquire_lane(&scheduler, InferenceLane::Background, "background-b").await }
         });
         wait_for_queued(&scheduler, 1).await;
         let interactive = tokio::time::timeout(
@@ -449,5 +467,4 @@ mod tests {
             task.await.unwrap();
         }
     }
-
 }

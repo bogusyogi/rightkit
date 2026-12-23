@@ -70,7 +70,8 @@ async fn recipes_run_rejects_unknown_required_toolset() {
     let mut recipe = sample_recipe_json();
     recipe["requiredToolsets"] = serde_json::json!(["missing-recipe-toolset"]);
     recipe["settings"] = serde_json::json!({});
-    let app = crate::api::build_router(recipe_state("recipes_run_rejects_unknown_required_toolset"));
+    let app =
+        crate::api::build_router(recipe_state("recipes_run_rejects_unknown_required_toolset"));
     let (install_status, _) = json_post(
         app.clone(),
         "/recipes/install",
@@ -95,7 +96,9 @@ async fn recipes_run_rejects_unknown_required_toolset() {
 async fn recipes_schedule_rejects_toolset_override_outside_required_set() {
     let root = test_workspace_root("schedule-toolset");
     std::fs::create_dir_all(&root).unwrap();
-    let app = crate::api::build_router(recipe_state("recipes_schedule_rejects_toolset_override_outside_required_set"));
+    let app = crate::api::build_router(recipe_state(
+        "recipes_schedule_rejects_toolset_override_outside_required_set",
+    ));
     let (install_status, _) = json_post(
         app.clone(),
         "/recipes/install",
@@ -151,13 +154,10 @@ async fn recipes_create_and_parse_validated_deeplink() {
     assert_eq!(link_status, StatusCode::OK);
     assert_eq!(link["recipeId"], "recipe-test");
     assert_eq!(link["action"], "run");
-    assert!(link["url"]
-        .as_str()
-        .unwrap()
-        .starts_with(&format!(
-            "{}://recipes/recipe-test?",
-            rightkit_agent_recipes::deeplink_scheme()
-        )));
+    assert!(link["url"].as_str().unwrap().starts_with(&format!(
+        "{}://recipes/recipe-test?",
+        rightkit_agent_recipes::deeplink_scheme()
+    )));
 
     let (parse_status, parsed) = json_post(
         app,
@@ -172,7 +172,9 @@ async fn recipes_create_and_parse_validated_deeplink() {
 
 #[tokio::test]
 async fn recipe_deeplink_creation_requires_renderable_params() {
-    let app = crate::api::build_router(recipe_state("recipe_deeplink_creation_requires_renderable_params"));
+    let app = crate::api::build_router(recipe_state(
+        "recipe_deeplink_creation_requires_renderable_params",
+    ));
     let (install_status, _) = json_post(
         app.clone(),
         "/recipes/install",
@@ -197,6 +199,7 @@ async fn recipe_deeplink_creation_requires_renderable_params() {
 
 #[tokio::test]
 async fn recipes_reload_from_persisted_store() {
+    crate::scratch_state::use_scratch_state();
     let store_path = test_store_path("reload");
     let state = DaemonState::new("").with_recipe_store_path(store_path.clone());
     let app = crate::api::build_router(state);
@@ -251,6 +254,7 @@ async fn recipes_reload_from_persisted_store() {
 
 #[tokio::test]
 async fn recipes_can_create_schedulable_runbooks_with_run_history() {
+    crate::scratch_state::use_scratch_state();
     let root = test_workspace_root("schedule");
     std::fs::create_dir_all(&root).unwrap();
     let store_path = root.join("recipes.json");

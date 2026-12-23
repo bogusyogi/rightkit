@@ -361,10 +361,8 @@ mod tests {
         record
     }
 
-    /// Donor shape (`restart_cursor_round_trips_without_losing_identity`):
-    /// the persisted record must survive a serialize/deserialize
-    /// round-trip without losing identity, including the embedded
-    /// cursor.
+    /// The persisted record must survive a serialize/deserialize round-trip without losing
+    /// identity, including the embedded cursor.
     #[test]
     fn binding_record_round_trips_through_serde_without_losing_identity() {
         let dir = tempfile::tempdir().unwrap();

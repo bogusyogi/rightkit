@@ -436,8 +436,8 @@ mod tests {
 
     fn sample_mcp() -> CliMcpServerSpec {
         CliMcpServerSpec {
-            name: "rightkit-agent".into(),
-            command: PathBuf::from("/usr/local/bin/rightkit-agent-mcp"),
+            name: "host".into(),
+            command: PathBuf::from("/usr/local/bin/host-mcp"),
             args: Vec::new(),
             env: Vec::new(),
         }
@@ -471,9 +471,7 @@ mod tests {
         }
     }
 
-    /// The adapter must produce argv byte-equivalent to the frozen
-    /// snapshot. This is the headline PR 6 acceptance criterion:
-    /// byte-equivalent Claude launch evidence.
+    /// The adapter's argv matches the frozen snapshot.
     #[tokio::test]
     async fn build_launch_argv_matches_frozen_snapshot() {
         let adapter = ClaudeAdapter::new();
@@ -566,10 +564,8 @@ mod tests {
         }
     }
 
-    /// The adapter must round-trip a stream-event JSON payload
-    /// into the same `NormalizedEvent` kind the legacy parser
-    /// produced. PR 6 acceptance gate #2: existing event fixtures
-    /// parse into the same `NormalizedEvent`.
+    /// A stream-event payload normalizes to the same `NormalizedEvent` kind as the launch
+    /// parser gives.
     #[test]
     fn normalize_provider_event_matches_legacy_for_text_delta() {
         let adapter = ClaudeAdapter::new();
@@ -589,8 +585,7 @@ mod tests {
         );
     }
 
-    /// The adapter drops presentation heartbeats the same way the
-    /// legacy parser does.
+    /// The adapter drops presentation heartbeats.
     #[test]
     fn normalize_provider_event_returns_none_for_hook_started() {
         let adapter = ClaudeAdapter::new();
@@ -602,8 +597,7 @@ mod tests {
         assert!(normalized.is_none());
     }
 
-    /// Capabilities must declare `ExclusiveCodeRightGateway` as the
-    /// isolation target. Compatibility mode is not a Claude target.
+    /// Capabilities declare the exclusive host gateway as the isolation target.
     #[test]
     fn capabilities_target_exclusive_host_gateway() {
         let adapter = ClaudeAdapter::new();

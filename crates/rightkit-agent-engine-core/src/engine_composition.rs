@@ -905,6 +905,7 @@ mod tests {
         llm: Arc<dyn LlmClient>,
         rules: Option<Arc<Mutex<RuleStore>>>,
     ) -> (SessionEngine, Arc<Conduit>) {
+        crate::engine::tests::use_scratch_state();
         let _ = rightkit_agent_coding_tools::process_resource_authority::install_process_resource_profile(
             rightkit_agent_coding_tools::process_resource_authority::ResourceProfile::Expanded,
         );

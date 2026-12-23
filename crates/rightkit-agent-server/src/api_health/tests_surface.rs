@@ -1,5 +1,4 @@
 #[cfg(test)]
-#[allow(clippy::await_holding_lock)]
 mod api_health_surface_tests {
     use super::*;
     use axum::{body::Body, http::Request};
@@ -7,13 +6,14 @@ mod api_health_surface_tests {
     use tower::ServiceExt;
 
     // ── machine/status, machine/info ────────────────────────────────────────
-    // FM-118: these routes were added but had no test coverage. They share the
+    // FM-118: these routes share the
     // `bound_port == 0 && database_path.is_empty()` "not yet initialized" gate
     // with a typed 503 unavailable envelope, then otherwise report a typed,
     // non-secret snapshot of the daemon's live health state.
 
     #[tokio::test]
     async fn machine_status_reports_unavailable_before_runtime_info_is_set() {
+        crate::scratch_state::use_scratch_state();
         let app = crate::api::build_router(DaemonState::new(""));
         let resp = app
             .oneshot(
@@ -38,6 +38,7 @@ mod api_health_surface_tests {
 
     #[tokio::test]
     async fn machine_info_reports_unavailable_before_runtime_info_is_set() {
+        crate::scratch_state::use_scratch_state();
         let app = crate::api::build_router(DaemonState::new(""));
         let resp = app
             .oneshot(
@@ -61,6 +62,7 @@ mod api_health_surface_tests {
 
     #[tokio::test]
     async fn machine_status_reports_ready_once_runtime_info_is_set() {
+        crate::scratch_state::use_scratch_state();
         let state = DaemonState::new("").with_runtime_info(4123, "D:\\db\\state.sqlite");
         let app = crate::api::build_router(state);
         let resp = app
@@ -87,7 +89,9 @@ mod api_health_surface_tests {
 
     #[tokio::test]
     async fn machine_status_reports_corrupt_permission_rules_and_clears_on_repair() {
-        let dir = std::env::temp_dir().join(format!("agent-server-perm-status-{}", std::process::id()));
+        crate::scratch_state::use_scratch_state();
+        let dir =
+            std::env::temp_dir().join(format!("agent-server-perm-status-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("permission-rules.json");
         std::fs::write(&path, "{ not json").unwrap();
@@ -120,6 +124,7 @@ mod api_health_surface_tests {
 
     #[tokio::test]
     async fn machine_status_reflects_storage_availability() {
+        crate::scratch_state::use_scratch_state();
         let store = rightkit_agent_engine_storage::Storage::open_in_memory().unwrap();
         let storage = std::sync::Arc::new(tokio::sync::Mutex::new(store));
         let state = DaemonState::new("")
@@ -152,6 +157,7 @@ mod api_health_surface_tests {
 
     #[tokio::test]
     async fn machine_info_reports_process_and_runtime_fields_once_initialized() {
+        crate::scratch_state::use_scratch_state();
         let state = DaemonState::new("").with_runtime_info(4125, "D:\\db\\state.sqlite");
         let app = crate::api::build_router(state);
         let resp = app
@@ -178,6 +184,7 @@ mod api_health_surface_tests {
 
     #[tokio::test]
     async fn health_machine_status_alias_route_matches_machine_status() {
+        crate::scratch_state::use_scratch_state();
         let state = DaemonState::new("").with_runtime_info(4126, "aliased.sqlite");
         let app = crate::api::build_router(state);
         let resp = app
@@ -200,6 +207,7 @@ mod api_health_surface_tests {
     // `list_denials_handler` layers on top of `DenialTracker::query`.
 
     fn state_with_denials(records: &[(&str, &str, &str, &str)]) -> DaemonState {
+        crate::scratch_state::use_scratch_state();
         let state = DaemonState::new("");
         {
             let mut tracker = lock_recover(&state.denial_tracker, "denial_tracker");

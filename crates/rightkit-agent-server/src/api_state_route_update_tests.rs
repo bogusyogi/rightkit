@@ -30,6 +30,7 @@ mod route_update_tests {
     /// consumes.
     #[tokio::test(flavor = "multi_thread")]
     async fn route_update_commits_live_and_durable_state_together() {
+        crate::scratch_state::use_scratch_state();
         let temp = tempfile::tempdir().unwrap();
         let dir = temp.path();
         let storage = SharedStorage::new(
@@ -103,6 +104,7 @@ mod route_update_tests {
     /// An unresolvable explicit provider must fail before ANY state moves.
     #[tokio::test(flavor = "multi_thread")]
     async fn unknown_explicit_provider_rejects_before_effects() {
+        crate::scratch_state::use_scratch_state();
         let temp = tempfile::tempdir().unwrap();
         let dir = temp.path();
         let storage = SharedStorage::new(
@@ -146,6 +148,7 @@ mod route_update_tests {
     /// first provider request.
     #[tokio::test(flavor = "multi_thread")]
     async fn queued_admission_blocks_route_update_until_consumed() {
+        crate::scratch_state::use_scratch_state();
         let temp = tempfile::tempdir().unwrap();
         let dir = temp.path();
         let storage = SharedStorage::new(
@@ -207,6 +210,7 @@ mod route_update_tests {
     /// pending_admissions > 0 forever and every route update returned 409.
     #[tokio::test(flavor = "multi_thread")]
     async fn route_update_permitted_after_admitted_turn_settles() {
+        crate::scratch_state::use_scratch_state();
         let temp = tempfile::tempdir().unwrap();
         let dir = temp.path();
         let mut config = engine_cfg();
@@ -261,6 +265,7 @@ mod route_update_tests {
     /// A live in-flight turn is busy regardless of the admission counter.
     #[tokio::test(flavor = "multi_thread")]
     async fn active_turn_blocks_route_update() {
+        crate::scratch_state::use_scratch_state();
         let temp = tempfile::tempdir().unwrap();
         let dir = temp.path();
         let state = DaemonState::new("").with_engine(engine_cfg());
@@ -283,6 +288,7 @@ mod route_update_tests {
     /// durable row — a send on the update channel is not an acknowledgement.
     #[tokio::test(flavor = "multi_thread")]
     async fn qualified_session_rejects_legacy_route_patch_before_effects() {
+        crate::scratch_state::use_scratch_state();
         let temp = tempfile::tempdir().unwrap();
         let dir = temp.path();
         let state = DaemonState::new("").with_engine(engine_cfg());
@@ -319,6 +325,7 @@ mod route_update_tests {
     /// resolution, mutation, or persistence.
     #[tokio::test(flavor = "multi_thread")]
     async fn invalid_effort_rejects_before_effects() {
+        crate::scratch_state::use_scratch_state();
         let temp = tempfile::tempdir().unwrap();
         let dir = temp.path();
         let state = DaemonState::new("").with_engine(engine_cfg());
@@ -351,6 +358,7 @@ mod route_update_tests {
     /// is no rollback, nothing was ever published.
     #[tokio::test(flavor = "multi_thread")]
     async fn missing_durable_row_fails_without_touching_live_state() {
+        crate::scratch_state::use_scratch_state();
         let temp = tempfile::tempdir().unwrap();
         let dir = temp.path();
         let storage = SharedStorage::new(
@@ -438,6 +446,7 @@ mod route_update_tests {
     /// commit land and live + durable agree on the same tuple.
     #[tokio::test(flavor = "multi_thread")]
     async fn live_route_publishes_only_after_durable_commit() {
+        crate::scratch_state::use_scratch_state();
         let temp = tempfile::tempdir().unwrap();
         let dir = temp.path();
         let storage = SharedStorage::new(

@@ -159,7 +159,7 @@ fn events_round_trip_through_serde() {
 #[test]
 fn writer_frames_are_single_json_lines() {
     let turn = user_turn_frame("hi \"there\"\nnext");
-    // The writer adds the line break, so a frame carries none of its own (rightkit#706).
+    // The writer adds the line break, so a frame carries none of its own.
     assert!(!turn.contains('\n'));
     let value: serde_json::Value = serde_json::from_str(&turn).unwrap();
     assert_eq!(value["type"], "user");

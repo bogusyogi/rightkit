@@ -139,12 +139,14 @@ mod doctor_runtime_tests {
     // The runtime subset is served from an already-listening daemon, so the
     // bind probe must never be re-run and must always report success.
     #[test]
+    #[ignore = "reads the OS credential store and may probe the provider over the network"]
     fn gather_runtime_reports_bind_as_satisfied() {
         let report = gather_runtime();
         assert_eq!(check_of(&report, "network").status, Status::Pass);
     }
 
     #[test]
+    #[ignore = "reads the OS credential store and may probe the provider over the network"]
     fn sandbox_tier_override_is_trimmed_and_attributed() {
         let report = gather_runtime_with_sandbox_tier(Some("  strict  ".into()), "daemon-config");
         let sandbox = check_of(&report, "core_sandbox");
@@ -159,6 +161,7 @@ mod doctor_runtime_tests {
     // A blank or whitespace-only override carries no information; it must not
     // displace the probed default or invent a source attribution.
     #[test]
+    #[ignore = "reads the OS credential store and may probe the provider over the network"]
     fn blank_sandbox_tier_override_is_ignored() {
         for blank in ["", "   ", "	"] {
             let report = gather_runtime_with_sandbox_tier(Some(blank.into()), "daemon-config");
@@ -172,6 +175,7 @@ mod doctor_runtime_tests {
     }
 
     #[test]
+    #[ignore = "reads the OS credential store and may probe the provider over the network"]
     fn absent_sandbox_tier_override_matches_plain_runtime_gather() {
         let overridden = gather_runtime_with_sandbox_tier(None, "daemon-config");
         let plain = gather_runtime();
@@ -185,15 +189,20 @@ mod doctor_runtime_tests {
     // tag and expect the dimension probes alongside the base report.
     #[test]
     fn cli_json_carries_schema_tag_and_dimensions() {
+        crate::scratch_state::use_scratch_state();
         let report = evaluate(&Facts::default());
         let value: serde_json::Value = serde_json::from_str(&cli_json(&report, false)).unwrap();
-        assert_eq!(value["schema_version"], crate::host_identity::schema("cli.doctor.v1"));
+        assert_eq!(
+            value["schema_version"],
+            crate::host_identity::schema("cli.doctor.v1")
+        );
         assert!(value["dimensions"].is_object());
         assert!(value["checks"].is_array());
     }
 
     #[test]
     fn cli_json_reports_honest_extension_execution_classes() {
+        crate::scratch_state::use_scratch_state();
         let report = evaluate(&Facts::default());
         let value: serde_json::Value = serde_json::from_str(&cli_json(&report, false)).unwrap();
         let classes = value["extension_execution"]
@@ -217,6 +226,7 @@ mod doctor_runtime_tests {
     // `verbose` only adds evidence; it must not change the envelope shape.
     #[test]
     fn cli_json_verbose_keeps_envelope_shape() {
+        crate::scratch_state::use_scratch_state();
         let report = evaluate(&Facts::default());
         let plain: serde_json::Value = serde_json::from_str(&cli_json(&report, false)).unwrap();
         let verbose: serde_json::Value = serde_json::from_str(&cli_json(&report, true)).unwrap();
