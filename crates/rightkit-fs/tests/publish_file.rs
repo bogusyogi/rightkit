@@ -1,4 +1,6 @@
 //! `publish_file`: durably publish a file another process already wrote.
+#![cfg(feature = "fs")]
+
 use rightkit_fs::{publish_file, publish_file_with, AtomicWriteOptions, FsError, ReplaceMode};
 
 fn entries(dir: &std::path::Path) -> Vec<String> {

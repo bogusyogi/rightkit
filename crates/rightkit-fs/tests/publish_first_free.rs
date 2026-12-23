@@ -1,6 +1,8 @@
 //! `publish_file_first_free`: one finished file published under the first free name of a candidate
 //! list, exclusively, without being rewritten.
 
+#![cfg(feature = "fs")]
+
 use std::path::PathBuf;
 
 use rightkit_fs::{publish_file_first_free, AtomicWriteOptions, FsError};

@@ -1,5 +1,5 @@
 //! `sweep_stale_temps_report`: a dead writer's temp is removed, anything else is kept and counted.
-#![cfg(unix)]
+#![cfg(all(unix, feature = "fs"))]
 
 use rightkit_fs::sweep_stale_temps_report;
 

@@ -698,4 +698,368 @@ mod tests {
         .await;
         assert_eq!(d, InterceptDecision::Fail(InterceptFailure::Failed));
     }
+
+    fn id() -> RequestId {
+        RequestId::new("interception-job-1.0")
+    }
+
+    #[test]
+    fn continue_builds_a_bare_continue() {
+        let PausedCommand::Continue(p) = command_for(id(), InterceptDecision::Continue) else {
+            panic!("expected continue");
+        };
+        assert_eq!(
+            serde_json::to_value(&p).unwrap(),
+            json!({"requestId": "interception-job-1.0"})
+        );
+    }
+
+    #[test]
+    fn continue_with_overrides_sets_only_what_was_given() {
+        let d = InterceptDecision::ContinueWith(ContinueOverrides {
+            url: Some("https://example.test/other".into()),
+            headers: Some(vec![("X-Pin".into(), "1".into())]),
+            post_data: Some(b"ab".to_vec()),
+            ..Default::default()
+        });
+        let PausedCommand::Continue(p) = command_for(id(), d) else {
+            panic!("expected continue");
+        };
+        assert_eq!(
+            serde_json::to_value(&p).unwrap(),
+            json!({
+                "requestId": "interception-job-1.0",
+                "url": "https://example.test/other",
+                "headers": [{"name": "X-Pin", "value": "1"}],
+                "postData": "YWI="
+            })
+        );
+    }
+
+    #[test]
+    fn fulfill_carries_status_headers_and_a_base64_body() {
+        let d = InterceptDecision::Fulfill {
+            status: 200,
+            headers: vec![("Content-Type".into(), "text/plain".into())],
+            body: b"hello".to_vec(),
+            phrase: Some("OK".into()),
+        };
+        let PausedCommand::Fulfill(p) = command_for(id(), d) else {
+            panic!("expected fulfill");
+        };
+        assert_eq!(
+            serde_json::to_value(&p).unwrap(),
+            json!({
+                "requestId": "interception-job-1.0",
+                "responseCode": 200,
+                "responseHeaders": [{"name": "Content-Type", "value": "text/plain"}],
+                "body": "aGVsbG8=",
+                "responsePhrase": "OK"
+            })
+        );
+    }
+
+    #[test]
+    fn fulfill_with_an_empty_body_omits_it() {
+        let d = InterceptDecision::Fulfill {
+            status: 204,
+            headers: vec![],
+            body: vec![],
+            phrase: None,
+        };
+        let PausedCommand::Fulfill(p) = command_for(id(), d) else {
+            panic!("expected fulfill");
+        };
+        let v = serde_json::to_value(&p).unwrap();
+        assert!(v.get("body").is_none());
+        assert_eq!(v["responseCode"], 204);
+    }
+
+    #[test]
+    fn fail_maps_to_the_network_error_reason() {
+        for (f, name) in [
+            (InterceptFailure::BlockedByClient, "BlockedByClient"),
+            (InterceptFailure::AccessDenied, "AccessDenied"),
+            (InterceptFailure::Aborted, "Aborted"),
+            (InterceptFailure::NameNotResolved, "NameNotResolved"),
+        ] {
+            let PausedCommand::Fail(p) = command_for(id(), InterceptDecision::Fail(f)) else {
+                panic!("expected fail");
+            };
+            assert_eq!(
+                serde_json::to_value(&p).unwrap(),
+                json!({"requestId": "interception-job-1.0", "errorReason": name})
+            );
+        }
+    }
+
+    #[test]
+    fn base64_matches_the_rfc_vectors() {
+        for (i, o) in [
+            ("", ""),
+            ("f", "Zg=="),
+            ("fo", "Zm8="),
+            ("foo", "Zm9v"),
+            ("foob", "Zm9vYg=="),
+            ("fooba", "Zm9vYmE="),
+            ("foobar", "Zm9vYmFy"),
+        ] {
+            assert_eq!(base64(i.as_bytes()), o);
+        }
+    }
+
+    // Recorded Accessibility.getFullAXTree result (trimmed): a page with a heading and a button.
+    fn ax_tree() -> Value {
+        json!({"nodes": [
+            {
+                "nodeId": "1", "ignored": false,
+                "role": {"type": "internalRole", "value": "RootWebArea"},
+                "name": {"type": "computedString", "value": "Demo"},
+                "properties": [
+                    {"name": "focusable", "value": {"type": "booleanOrUndefined", "value": true}}
+                ],
+                "childIds": ["2", "3", "4"],
+                "backendDOMNodeId": 1,
+                "frameId": "FRAME-1"
+            },
+            {
+                "nodeId": "2", "ignored": false,
+                "role": {"type": "role", "value": "heading"},
+                "name": {"type": "computedString", "value": "Welcome"},
+                "properties": [
+                    {"name": "level", "value": {"type": "integer", "value": 1}}
+                ],
+                "parentId": "1", "childIds": [], "backendDOMNodeId": 7
+            },
+            {
+                "nodeId": "3", "ignored": false,
+                "role": {"type": "role", "value": "button"},
+                "name": {"type": "computedString", "value": "Save"},
+                "value": {"type": "string", "value": "go"},
+                "properties": [
+                    {"name": "disabled", "value": {"type": "boolean", "value": true}}
+                ],
+                "parentId": "1", "backendDOMNodeId": 9
+            },
+            {
+                "nodeId": "4", "ignored": true,
+                "ignoredReasons": [{"name": "notRendered", "value": {"type": "boolean", "value": true}}],
+                "role": {"type": "role", "value": "none"},
+                "parentId": "1"
+            },
+            {"ignored": false}
+        ]})
+    }
+
+    #[test]
+    fn decodes_the_ax_tree() {
+        let nodes = parse_ax_tree(&ax_tree());
+        assert_eq!(nodes.len(), 4, "a node without an id is dropped");
+        let root = &nodes[0];
+        assert_eq!(root.role.as_deref(), Some("RootWebArea"));
+        assert_eq!(root.name.as_deref(), Some("Demo"));
+        assert_eq!(root.child_ids, vec!["2", "3", "4"]);
+        assert_eq!(root.frame_id.as_deref(), Some("FRAME-1"));
+        assert_eq!(root.property("focusable"), Some(&json!(true)));
+
+        let heading = &nodes[1];
+        assert_eq!(heading.role.as_deref(), Some("heading"));
+        assert_eq!(heading.property("level"), Some(&json!(1)));
+        assert_eq!(heading.parent_id.as_deref(), Some("1"));
+        assert_eq!(heading.backend_dom_node_id, Some(7));
+
+        let button = &nodes[2];
+        assert_eq!(button.name.as_deref(), Some("Save"));
+        assert_eq!(button.value, Some(json!("go")));
+        assert_eq!(button.property("disabled"), Some(&json!(true)));
+
+        assert!(nodes[3].ignored);
+        assert_eq!(nodes[3].name, None);
+    }
+
+    #[test]
+    fn an_empty_or_malformed_ax_result_is_an_empty_tree() {
+        assert!(parse_ax_tree(&json!({})).is_empty());
+        assert!(parse_ax_tree(&json!({"nodes": "x"})).is_empty());
+    }
+
+    #[test]
+    fn the_typed_ax_result_round_trips_through_the_decoder() {
+        use chromiumoxide::cdp::browser_protocol::accessibility::GetFullAxTreeReturns;
+        let typed: GetFullAxTreeReturns = serde_json::from_value(ax_tree_typed_safe()).unwrap();
+        let nodes = parse_ax_tree(&serde_json::to_value(&typed).unwrap());
+        assert_eq!(nodes.len(), 2);
+        assert_eq!(nodes[1].name.as_deref(), Some("Welcome"));
+    }
+
+    fn ax_tree_typed_safe() -> Value {
+        json!({"nodes": [
+            {"nodeId": "1", "ignored": false,
+             "role": {"type": "internalRole", "value": "RootWebArea"},
+             "childIds": ["2"]},
+            {"nodeId": "2", "ignored": false,
+             "role": {"type": "role", "value": "heading"},
+             "name": {"type": "computedString", "value": "Welcome"},
+             "parentId": "1"}
+        ]})
+    }
+
+    // Recorded Runtime.exceptionThrown for `setTimeout(() => { throw new Error("boom") })`.
+    fn exception_event() -> Value {
+        json!({
+            "timestamp": 1760000000123.5,
+            "exceptionDetails": {
+                "exceptionId": 1,
+                "text": "Uncaught",
+                "lineNumber": 11,
+                "columnNumber": 14,
+                "scriptId": "42",
+                "url": "https://example.test/app.js",
+                "stackTrace": {"callFrames": [
+                    {"functionName": "tick", "scriptId": "42",
+                     "url": "https://example.test/app.js", "lineNumber": 11, "columnNumber": 14},
+                    {"functionName": "", "scriptId": "42",
+                     "url": "https://example.test/app.js", "lineNumber": 20, "columnNumber": 2}
+                ]},
+                "exception": {
+                    "type": "object", "subtype": "error", "className": "Error",
+                    "description": "Error: boom\n    at tick (https://example.test/app.js:12:15)",
+                    "objectId": "1.2.3"
+                },
+                "executionContextId": 3
+            }
+        })
+    }
+
+    #[test]
+    fn decodes_an_exception_event() {
+        let e = PageException::from_cdp_value(&exception_event()).unwrap();
+        assert_eq!(e.text, "Uncaught");
+        assert!(e.message().starts_with("Error: boom"));
+        assert_eq!(e.url.as_deref(), Some("https://example.test/app.js"));
+        assert_eq!((e.line, e.column), (11, 14));
+        assert_eq!(e.timestamp_ms, 1760000000123.5);
+        assert_eq!(e.stack.len(), 2);
+        assert_eq!(e.stack[0].function_name, "tick");
+        assert_eq!(e.stack[1].function_name, "");
+    }
+
+    #[test]
+    fn an_exception_without_a_thrown_value_falls_back_to_the_text() {
+        let e = PageException::from_cdp_value(&json!({
+            "timestamp": 1.0,
+            "exceptionDetails": {"exceptionId": 2, "text": "Uncaught (in promise)",
+                                  "lineNumber": 0, "columnNumber": 0}
+        }))
+        .unwrap();
+        assert_eq!(e.message(), "Uncaught (in promise)");
+        assert!(e.stack.is_empty());
+        assert!(PageException::from_cdp_value(&json!({"timestamp": 1.0})).is_none());
+    }
+
+    #[test]
+    fn the_typed_exception_round_trips_through_the_decoder() {
+        use chromiumoxide::cdp::js_protocol::runtime::EventExceptionThrown;
+        let typed: EventExceptionThrown = serde_json::from_value(exception_event()).unwrap();
+        let e = PageException::from_cdp_value(&serde_json::to_value(&typed).unwrap()).unwrap();
+        assert!(e.message().starts_with("Error: boom"));
+        assert_eq!(e.stack.len(), 2);
+        assert_eq!(e.timestamp_ms, 1760000000123.5);
+    }
+
+    #[test]
+    fn page_scale_must_be_positive_and_finite() {
+        assert_eq!(
+            serde_json::to_value(page_scale_params(1.5).unwrap()).unwrap(),
+            json!({"pageScaleFactor": 1.5})
+        );
+        for bad in [0.0, -1.0, f64::NAN, f64::INFINITY] {
+            assert!(matches!(
+                page_scale_params(bad),
+                Err(BrowserError::Invalid(_))
+            ));
+        }
+    }
+
+    #[test]
+    fn download_behaviour_carries_the_explicit_directory() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().to_path_buf();
+        let v = serde_json::to_value(
+            download_params(&DownloadBehavior::Allow { dir: path.clone() }).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(v["behavior"], "allow");
+        assert_eq!(v["downloadPath"], &*path.to_string_lossy());
+        let v = serde_json::to_value(
+            download_params(&DownloadBehavior::AllowAndName { dir: path }).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(v["behavior"], "allowAndName");
+        assert_eq!(
+            serde_json::to_value(download_params(&DownloadBehavior::Deny).unwrap()).unwrap(),
+            json!({"behavior": "deny"})
+        );
+        assert_eq!(
+            serde_json::to_value(download_params(&DownloadBehavior::Default).unwrap()).unwrap(),
+            json!({"behavior": "default"})
+        );
+    }
+
+    #[test]
+    fn download_directory_must_be_absolute_and_exist() {
+        let rel = DownloadBehavior::Allow {
+            dir: PathBuf::from("downloads"),
+        };
+        assert!(matches!(
+            download_params(&rel),
+            Err(BrowserError::Invalid(_))
+        ));
+        let temp = tempfile::tempdir().unwrap();
+        let missing = temp.path().join("nope");
+        let gone = DownloadBehavior::AllowAndName { dir: missing };
+        assert!(matches!(
+            download_params(&gone),
+            Err(BrowserError::Invalid(_))
+        ));
+    }
+
+    #[test]
+    fn ax_summary_drops_ignored_and_roleless_nodes() {
+        let node = |role: Option<&str>, name: Option<&str>, ignored: bool| AxNode {
+            node_id: "1".into(),
+            ignored,
+            role: role.map(str::to_string),
+            name: name.map(str::to_string),
+            description: None,
+            value: None,
+            properties: Vec::new(),
+            parent_id: None,
+            child_ids: Vec::new(),
+            backend_dom_node_id: None,
+            frame_id: Some("FRAME-1".into()),
+        };
+        let nodes = vec![
+            node(Some("button"), Some("Save"), false),
+            node(Some("generic"), None, true),
+            node(None, Some("orphan"), false),
+            node(Some(""), None, false),
+            node(Some("link"), None, false),
+        ];
+        assert_eq!(
+            summarize_ax(&nodes),
+            vec![
+                AxSummary {
+                    role: "button".into(),
+                    name: "Save".into(),
+                    frame_id: "FRAME-1".into(),
+                },
+                AxSummary {
+                    role: "link".into(),
+                    name: String::new(),
+                    frame_id: "FRAME-1".into(),
+                },
+            ]
+        );
+    }
 }

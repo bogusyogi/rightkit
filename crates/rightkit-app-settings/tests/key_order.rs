@@ -175,7 +175,9 @@ fn a_new_flat_file_is_in_the_types_field_order_or_sorted() {
     let sorted = dir.path().join("sorted.json");
     Store::<Cfg>::open_path(
         &sorted,
-        flat().key_order(KeyOrder::Sorted).persist_defaults_on_first_save(true),
+        flat()
+            .key_order(KeyOrder::Sorted)
+            .persist_defaults_on_first_save(true),
     )
     .unwrap()
     .update(|_| Ok(()))

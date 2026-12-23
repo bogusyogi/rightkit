@@ -1,4 +1,6 @@
 //! Achieved durability: what a write reports it flushed and published.
+#![cfg(feature = "fs")]
+
 use rightkit_fs::{
     atomic_write_reporting, AtomicWriteOptions, AtomicWriter, PublicationDurability, SyncLevel,
 };

@@ -1,4 +1,6 @@
 //! `append_record`: ordered appends, owner-only creation, and refusals that touch nothing.
+#![cfg(feature = "fs")]
+
 use rightkit_fs::{append_record, AppendOptions, FsError};
 
 #[test]

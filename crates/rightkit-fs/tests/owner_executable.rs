@@ -1,4 +1,6 @@
 //! `write_private_executable`: an owner-only script that its owner can run.
+#![cfg(feature = "fs")]
+
 use rightkit_fs::{write_private_executable, FsError};
 
 #[cfg(unix)]
