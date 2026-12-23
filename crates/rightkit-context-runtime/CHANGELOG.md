@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.1.12
+- `markdown` and `lifecycle_log` are public.
 
 
 - An installed binary is also one beside the engine binary on Linux or in a trusted shared runtime copy. The host names both at build time with `RIGHTKIT_CONTEXT_ENGINE_BINARY` and `RIGHTKIT_CONTEXT_SHARED_RUNTIME_DIR`.

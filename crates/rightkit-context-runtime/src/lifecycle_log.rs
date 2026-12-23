@@ -6,7 +6,7 @@ use serde_json::Value;
 /// Emit `value` (an object with an `"event"` name; every other key is a field) as one
 /// `EventRecord` line. A `failed`/`skipped` stage and the timeout and oversize events are
 /// warnings; everything else is info.
-pub(crate) fn emit(value: Value) {
+pub fn emit(value: Value) {
     let Value::Object(mut fields) = value else {
         return;
     };
