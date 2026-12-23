@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.1
+
+- Added feature `forward`: `forward::Program` locates an installed program's binary, and `forward::run` hands a hook to it with the Windows user folders restored, optionally failing open.
+
 ## 0.4.0
 
 - Requires `rightkit-agent-engine-protocol` 0.5.0.

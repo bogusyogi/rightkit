@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-hooks"
-version = "0.4.0"
+version = "0.4.1"
 edition = "2021"
 rust-version = "1.98.0"
 description = "Typed Claude Code and Codex hook payloads, a deadline-bound exit-0 dispatcher, exact output builders, and delivery receipts."
@@ -19,7 +19,9 @@ rightkit-agent-engine-protocol = {version = "0.5.0", path = "../rightkit-agent-e
 rightkit-sandbox = {version = "0.7.0", path = "../rightkit-sandbox", features = ["execution"], optional = true}
 rightkit-llm = {version = "0.9.0", path = "../rightkit-llm", features = ["agent_providers"], optional = true}
 regex = {version = "1", optional = true}
-rightkit-child-process = {version = "0.5.7", features = ["tokio"], path = "../rightkit-child-process", optional = true}
+rightkit-child-process = {version = "0.5.7", path = "../rightkit-child-process", optional = true}
+rightkit-env = {version = "0.1.0", path = "../rightkit-env", optional = true}
+rightkit-sys = {version = "0.1.0", path = "../rightkit-sys", optional = true}
 thiserror = {version = "2", optional = true}
 tokio = {version = "1", features = ["full"], optional = true}
 
@@ -35,4 +37,5 @@ continuous_reason = "thread-spawn: one short-lived thread per module per dispatc
 # The OS credential store behind the providers (rightkit-llm `agent_providers-os-keyring`). Off by default: a host without one (an iOS app) leaves it out.
 agent_hooks-os-keyring = ["agent_hooks", "rightkit-llm/agent_providers-os-keyring"]
 agent_hooks-host-env = ["agent_hooks"]
-agent_hooks = ["dep:async-trait", "dep:rightkit-agent-engine-protocol", "dep:rightkit-sandbox", "dep:rightkit-llm", "dep:regex", "dep:rightkit-child-process", "dep:thiserror", "dep:tokio"]
+agent_hooks = ["dep:async-trait", "dep:rightkit-agent-engine-protocol", "dep:rightkit-sandbox", "dep:rightkit-llm", "dep:regex", "dep:rightkit-child-process", "rightkit-child-process/tokio", "dep:thiserror", "dep:tokio"]
+forward = ["dep:rightkit-child-process", "dep:rightkit-env", "dep:rightkit-sys"]
