@@ -1,7 +1,8 @@
 import type { ResourceLimitsDraft, ResourceLimitsChange, ExecutionBackendConfig } from "./types.js";
 import { ResourceLimitInput } from "./TextSettingInput.js";
 import Icon from "@rightkit/agent-ui-core/components/Icon";
-import { resourceLimitsDraft, resourceDraftValid, parseResourceLimitsDraft } from "./drafts.js";
+import { parseResourceLimitsDraft } from "./drafts.js";
+import { resourceLimitsFormState } from "./useExecutionDrafts.js";
 
 interface ExecutionBackendLimitsFormProps {
   backend: ExecutionBackendConfig;
@@ -18,12 +19,7 @@ export function ExecutionBackendLimitsForm({
   onDraftChange,
   onSave,
 }: ExecutionBackendLimitsFormProps) {
-  const baseline = resourceLimitsDraft(backend);
-  const dirty =
-    draft.cpu !== baseline.cpu ||
-    draft.memoryMb !== baseline.memoryMb ||
-    draft.diskMb !== baseline.diskMb;
-  const valid = resourceDraftValid(draft);
+  const { dirty, valid } = resourceLimitsFormState(backend, draft);
   const formatted = formatResourceLimits(backend);
   return (
     <div className="flex flex-col gap-2 min-w-0">

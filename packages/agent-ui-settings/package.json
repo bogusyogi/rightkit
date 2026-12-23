@@ -27,6 +27,30 @@
       "types": "./dist/components/settings/helpers.d.ts",
       "import": "./dist/components/settings/helpers.js"
     },
+    "./components/settings/lsp/lspServers": {
+      "types": "./dist/components/settings/lsp/lspServers.d.ts",
+      "import": "./dist/components/settings/lsp/lspServers.js"
+    },
+    "./components/settings/marketplace/useSkillMarketplaceSearch": {
+      "types": "./dist/components/settings/marketplace/useSkillMarketplaceSearch.d.ts",
+      "import": "./dist/components/settings/marketplace/useSkillMarketplaceSearch.js"
+    },
+    "./components/settings/tools/toolsetDraft": {
+      "types": "./dist/components/settings/tools/toolsetDraft.d.ts",
+      "import": "./dist/components/settings/tools/toolsetDraft.js"
+    },
+    "./components/settings/tabs/execution/useExecutionDrafts": {
+      "types": "./dist/components/settings/tabs/execution/useExecutionDrafts.d.ts",
+      "import": "./dist/components/settings/tabs/execution/useExecutionDrafts.js"
+    },
+    "./components/settings/keyboard/useShortcutRecording": {
+      "types": "./dist/components/settings/keyboard/useShortcutRecording.d.ts",
+      "import": "./dist/components/settings/keyboard/useShortcutRecording.js"
+    },
+    "./components/settings/keyboard/useShortcutSettings": {
+      "types": "./dist/components/settings/keyboard/useShortcutSettings.d.ts",
+      "import": "./dist/components/settings/keyboard/useShortcutSettings.js"
+    },
     "./components/settings/keyboard/KeyboardShortcutsSettings": {
       "types": "./dist/components/settings/keyboard/KeyboardShortcutsSettings.d.ts",
       "import": "./dist/components/settings/keyboard/KeyboardShortcutsSettings.js"
